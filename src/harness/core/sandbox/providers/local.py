@@ -15,12 +15,12 @@ from __future__ import annotations
 
 import os
 import sys
-import uuid
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from typing import Any
 
 from harness.config.core import LocalConfig, PlatformSecretDefinition
 from harness.core.paths import DEFAULT_SANDBOX_ROOT
+from harness.core.sandbox.providers._machine_folder import folder_id
 from harness.core.sandbox.providers.local_runtime import (
     LocalRuntime,
     machine_home,
@@ -150,6 +150,10 @@ class LocalProvider(SandboxProvider):
 
     # -- SandboxProvider interface --
 
+    @classmethod
+    def sandbox_id_for(cls, computer_id: str) -> str:
+        return folder_id(computer_id)
+
     async def create(
         self,
         *,
@@ -157,6 +161,7 @@ class LocalProvider(SandboxProvider):
         platform_secret_bindings: dict[str, str] | None = None,
         tier: str | None = None,
         auto_stop_minutes: int | None = None,
+        computer_id: str | None = None,
         **kwargs: Any,
     ) -> LocalRuntime:
         """Lay out a new computer here and install its runtime.
@@ -164,7 +169,7 @@ class LocalProvider(SandboxProvider):
         The machine's size is its own, so ``tier`` is ignored; platform
         secrets and image packages never apply to it.
         """
-        runtime = self._runtime(uuid.uuid4().hex)
+        runtime = self._runtime(folder_id(computer_id))
         await runtime.create(env_vars or {})
         return runtime
 

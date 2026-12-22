@@ -21,7 +21,6 @@ import asyncio
 import contextlib
 import json
 import re
-import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
@@ -32,6 +31,7 @@ from harness.config.core import PlatformSecretDefinition, SSHConfig
 from harness.core.claude_code_managed import claude_code_managed_sh, parse_managed
 from harness.core.paths import DEFAULT_SANDBOX_ROOT
 from harness.core.sandbox.asset_batch import SSHAssetInstaller
+from harness.core.sandbox.providers._machine_folder import folder_id
 from harness.core.sandbox.providers._ssh_connect import (
     GatewayAccess,
     SSHTarget,
@@ -446,10 +446,9 @@ async def take_over_root(
     so it is short enough to run under the lock the insert holds. A mark
     there of any other computer is refused as the probe refuses it.
 
-    *claim_as*, a computer that already has its id on the machine, marks the
-    folder as its own at once (see :func:`claim_root_script`, which *forget*
-    is passed to); a create's computer marks it at its first start, and so
-    does one with no id yet, whose *forget* still runs.
+    *claim_as*, the computer taking the folder, marks it as its own at once
+    (see :func:`claim_root_script`, which *forget* is passed to); a create,
+    whose computer has no row yet, leaves that to the first start.
 
     Raises:
         SSHFolderMarked: Another computer's mark is on the folder now.
@@ -492,7 +491,7 @@ async def take_over_root(
             )
             if error is not None:
                 raise error
-            if claim_as or forget:
+            if claim_as:
                 # Under the hold starts take: one that took the folder since
                 # it was cleared keeps it, and the take-over is refused.
                 claimed = await link.run(
@@ -574,7 +573,7 @@ async def _check_root(
         sudo = await link.run(SUDO_CHECK, timeout=timeout)
         if sudo.exit_code == 0:
             await link.run(stop_script(cdir, root=True), timeout=timeout, root=True)
-    await link.run(delete_script(cdir, root=root_dir), timeout=timeout)
+    await link.run(delete_script(cdir, root_dir), timeout=timeout)
     again = await link.run(script, timeout=timeout)
     return RootCheck(again.exit_code, _marked_by(again), root_dir)
 
@@ -935,6 +934,10 @@ class SSHProvider(SandboxProvider):
 
     # -- SandboxProvider interface --
 
+    @classmethod
+    def sandbox_id_for(cls, computer_id: str) -> str:
+        return folder_id(computer_id)
+
     async def create(
         self,
         *,
@@ -942,6 +945,7 @@ class SSHProvider(SandboxProvider):
         platform_secret_bindings: dict[str, str] | None = None,
         tier: str | None = None,
         auto_stop_minutes: int | None = None,
+        computer_id: str | None = None,
         **kwargs: Any,
     ) -> SSHRuntime:
         """Lay out a new computer on the machine and install its runtime.
@@ -949,7 +953,7 @@ class SSHProvider(SandboxProvider):
         The machine's size is its own, so ``tier`` is ignored; platform
         secrets and image packages never apply to it.
         """
-        runtime = self._runtime(uuid.uuid4().hex)
+        runtime = self._runtime(folder_id(computer_id))
         await runtime.create(env_vars or {})
         return runtime
 

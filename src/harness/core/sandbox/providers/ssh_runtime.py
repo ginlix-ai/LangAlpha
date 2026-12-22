@@ -14,7 +14,7 @@ import json
 import secrets
 import shlex
 import stat
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -173,10 +173,6 @@ class SSHRuntime(MachineFolderRuntime[Link], BrowserArtifactProvider, AssetRepai
 
     def _log_fields(self) -> dict[str, Any]:
         return {"target": self._target.label, "sandbox_id": self._id}
-
-    def _hold(self, link: Link, coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
-        # Held by the link, so it outlives a cancelled caller.
-        return link.spawn(coro)
 
     async def login_home(self) -> str:
         """The login user's home, which ``~`` names on the machine."""
@@ -756,7 +752,7 @@ fi
     ) -> None:
         async with self._sftp(link, directory) as sftp:
             for name, data in files.items():
-                await write_atomic(sftp, f"{directory}/{name}", data, mode=0o600)
+                await write_atomic(sftp, f"{directory}/{name}", data, mode=0o600, parents=False)
 
     def transfer_deadline_s(self, size: int | None) -> float:
         # SFTP lets a transfer run as slow as _SFTP_MIN_RATE.

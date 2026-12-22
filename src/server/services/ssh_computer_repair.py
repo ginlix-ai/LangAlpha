@@ -43,6 +43,7 @@ from src.server.services.ssh_computers import (
     computer_sharing_folder,
     is_public_key,
     load_client_key,
+    machine_id,
     probe,
     provider_config_for,
 )
@@ -90,12 +91,6 @@ async def _own_key(computer: Dict[str, Any]) -> str:
     return await load_client_key(config.get("key_owner") or str(computer["user_id"]))
 
 
-def _own_ref(computer: Dict[str, Any]) -> Optional[str]:
-    """The computer's id on its machine, which its own mark names."""
-    ref = computer.get("provider_ref")
-    return str(ref) if ref else None
-
-
 async def _refuse_own_computer(computer: Dict[str, Any], owner: str) -> None:
     """A mark naming another of the owner's live computers is that computer's
     folder: removing it is how the folder frees, never a take-back."""
@@ -140,7 +135,7 @@ async def _probe_folder(
             **target,
             root_dir=root_dir,
             reclaim=await _removed_ssh_computers(str(computer["user_id"])),
-            taking_over=_own_ref(computer),
+            taking_over=machine_id(computer),
             known_as=known_as,
         )
     except SSHFolderMarked as e:
@@ -184,7 +179,7 @@ async def folder_owner(computer: Dict[str, Any], *, settings: SSHConfig) -> Opti
             **_target(computer),
             root_dir=computer.get("root_dir") or None,
             reclaim=await _removed_ssh_computers(str(computer["user_id"])),
-            taking_over=_own_ref(computer),
+            taking_over=machine_id(computer),
         )
     except SSHFolderMarked as e:
         await _refuse_own_computer(computer, e.owner)
@@ -220,7 +215,7 @@ async def take_back_folder(
             folder since it was checked.
         SSHConnectError: As :func:`ssh_provider.take_over_root` raises it.
     """
-    if owner == _own_ref(computer):
+    if owner == machine_id(computer):
         return
     target = _target(computer)
     try:
@@ -236,7 +231,7 @@ async def take_back_folder(
                 connect_timeout=settings.connect_timeout,
                 allow_private_addresses=settings.allow_private_addresses,
                 tunnel=target["tunnel_id"],
-                claim_as=_own_ref(computer),
+                claim_as=machine_id(computer),
                 forget=(SYNC_MARKER_NAME, DEFERRED_MARKER) if forget_restores else (),
             )
     except TimeoutError:
@@ -439,7 +434,7 @@ async def plan_reconnect(
             computer["root_dir"],
             settings=settings,
             take_over=take_over,
-            known_as=_own_ref(computer),
+            known_as=machine_id(computer),
         )
     except SSHConnectError as e:
         if e.code != "root_dir":
@@ -448,7 +443,7 @@ async def plan_reconnect(
         # again without it.
         if machine.tunnel_id is None:
             await spend_dials(user_id, 1, settings=settings)
-        found = await probe(key, settings=settings, **target, known_as=_own_ref(computer))
+        found = await probe(key, settings=settings, **target, known_as=machine_id(computer))
     if owner is not None and machine.tunnel_id is None:
         # The take-over's probe dialed again, and its clearing will.
         await spend_dials(user_id, 2, settings=settings)

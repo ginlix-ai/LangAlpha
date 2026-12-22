@@ -30,7 +30,7 @@ import posixpath
 import re
 import time
 from abc import abstractmethod
-from collections.abc import Awaitable, Callable, Coroutine, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, ClassVar, Generic, TypeVar
 
 import structlog
@@ -82,6 +82,16 @@ LIST_MAX_ENTRIES = 10_000
 L = TypeVar("L")
 
 
+def folder_id(computer_id: str | None) -> str:
+    """A computer's id on its machine, as its folder and its root's mark carry
+    it: its own id in the shape marks have (``MACHINE_ID_PATTERN``), so a
+    create tried again goes on in the folder an earlier one took."""
+    if not computer_id:
+        # A made-up one would be refused its own folder at the first retry.
+        raise ValueError("A computer on its owner's machine needs a computer_id")
+    return computer_id.replace("-", "")
+
+
 def too_large(path: str, size: int, cap: int) -> OSError:
     return OSError(
         errno.EFBIG,
@@ -129,7 +139,7 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
         """What reaches the machine, for a create, a start or a state read."""
 
     async def _on_live_link(self, step: Callable[[L], Awaitable[Any]]) -> Any:
-        """Run a start, a state read or a create's undoing, each safe to run twice."""
+        """Run a start or a state read, each safe to run twice."""
         return await step(await self._lifecycle_link())
 
     @abstractmethod
@@ -137,10 +147,6 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
 
     @abstractmethod
     def _user(self, link: L) -> str: ...
-
-    @abstractmethod
-    def _hold(self, link: L, coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
-        """Run *coro* in the background, held until it ends."""
 
     @abstractmethod
     async def _script(
@@ -172,7 +178,8 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
     async def _write_private(
         self, link: L, directory: str, files: Mapping[str, bytes]
     ) -> None:
-        """Write each file in *directory* whole, readable by its user alone."""
+        """Write each file in *directory* whole, readable by its user alone;
+        a directory that is gone is never made again."""
 
     def _install_groups(self) -> frozenset[str] | None:
         """What the runtime installs; None for the defaults."""
@@ -236,45 +243,22 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
     async def create(self, env: Mapping[str, str]) -> None:
         """Lay the computer out on the machine, install the runtime, mark it running.
 
-        A create that fails after taking the root takes its folder off the
-        machine again: a root whose mark names a computer with a folder is
-        refused as that computer's, and the retry comes with a new id. The
-        runtime it was installing stays, named by no computer, and the retry
-        takes it up where the install stopped, unless a complete runtime of
-        its recipe is there to join (``bootstrap``).
+        Each step may run again over what an earlier create left, and one that
+        fails leaves it: the retry has the same id, so the root's mark lets it
+        in, and the install goes on where it stopped (``bootstrap``). Nothing
+        is undone here, as the link that failed the create is the one an undo
+        would need, and a create given up on could then take the folder from
+        under the one that followed it.
         """
         link = await self._lifecycle_link()
         # First: a folder the user cannot have fails before anything is
-        # written, and before the install, which takes minutes. Taking it
-        # makes the computer's folder, so whatever fails after is undone.
+        # written, and before the install, which takes minutes.
         await self._ensure_root(link)
-        try:
-            await self._prepare(link)
-            await self._ensure_layout(link)
-            await self._bootstrap(link, timeout=self._bootstrap_timeout, creating=True)
-            await self._write_env(link, dict(env))
-            await self._mark_running(link)
-        except BaseException as e:
-            # Held, so a cancelled create still takes its folder back; any
-            # other failure waits for it, since a retry follows.
-            cleanup = self._hold(link, self._discard())
-            if not isinstance(e, asyncio.CancelledError):
-                await asyncio.shield(cleanup)
-            raise
-
-    async def _discard(self) -> None:
-        """Remove a computer whose create failed; best effort."""
-        try:
-            async with asyncio.timeout(SHORT_S):
-                await self._on_live_link(
-                    lambda link: self._run(link, delete_script(self._dir(link)))
-                )
-        except Exception as e:
-            logger.warning(
-                "Could not remove a computer whose create failed",
-                error=str(e) or type(e).__name__,
-                **self._log_fields(),
-            )
+        await self._prepare(link)
+        await self._ensure_layout(link)
+        await self._bootstrap(link, timeout=self._bootstrap_timeout, creating=True)
+        await self._write_env(link, dict(env))
+        await self._mark_running(link)
 
     async def start(self, timeout: int = 120) -> None:
         await self._on_live_link(lambda link: self._start_on(link, timeout))
@@ -307,7 +291,7 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
         """
         link = await self._link()
         await self._stop_processes(link)
-        await self._run(link, delete_script(self._dir(link), root=self._working_dir))
+        await self._run(link, delete_script(self._dir(link), self._working_dir))
         self._set_state(RuntimeState.STOPPED)
 
     async def get_state(self) -> RuntimeState:
@@ -359,7 +343,7 @@ class MachineFolderRuntime(ExecSessionRuntime, Generic[L]):
         )
 
     async def _ensure_layout(self, link: L) -> bool:
-        """Create the computer's folder; True when its env file is already there."""
+        """Lay out the computer's folder; True when its env file is already there."""
         return "has-env" in await self._run(link, layout_script(self._dir(link)))
 
     async def _mark_running(self, link: L) -> None:

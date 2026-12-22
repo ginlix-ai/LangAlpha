@@ -226,6 +226,7 @@ class Sandbox:
         # Set once a rebuild elsewhere is authorized: the host may come back,
         # and with it files the backup lacks, so cleanup never deletes this one.
         self._kept_for_salvage = False
+        self._being_removed = False
         # A reconnect after a transient found the sandbox gone. The handle then
         # reads as failed, so the next acquisition recovers instead of reusing it.
         self._lost: SandboxGoneError | None = None
@@ -658,6 +659,7 @@ class Sandbox:
                 mcp_packages=mcp_packages,
                 tier=tier,
                 auto_stop_minutes=auto_stop_minutes,
+                computer_id=self.computer_id,
                 retry_policy=RetryPolicy.SAFE,
                 allow_reconnect=False,
                 # Bounded by the provider: a create can first build an image or
@@ -1224,16 +1226,29 @@ class Sandbox:
 
 
     def release_for_removal(self) -> None:
-        """Let cleanup delete the sandbox though no reconnect completed on it.
+        """Let cleanup delete a sandbox it otherwise keeps: one no reconnect
+        completed on, or a computer on its owner's machine. One left for
+        salvage stays."""
+        self._being_removed = True
 
-        That keep is for evicting a failed open, whose sandbox may hold files
-        its backup lacks, and a computer is removed only once no workspace is
-        left on it. A sandbox kept for salvage stays kept.
-        """
-        self._reconnect_incomplete = False
+    @property
+    def _kept_by_cleanup(self) -> str | None:
+        """Why cleanup leaves the sandbox where it is, None when it goes."""
+        if self._kept_for_salvage:
+            return "left for salvage"
+        if self._being_removed:
+            return None
+        if self._reconnect_incomplete:
+            # Evicting a failed open: it may hold files its backup lacks.
+            return "no reconnect completed on it"
+        if not self.recreatable:
+            # Every start of the computer works in the one folder, so the one
+            # a failed or superseded start drops may be another start's by now.
+            return "on its owner's machine, and not being removed"
+        return None
 
     async def cleanup(self) -> None:
-        """Clean up and destroy the sandbox."""
+        """Clean up and destroy the sandbox, unless ``_kept_by_cleanup``."""
         await self.cancel_background_tasks()
 
         logger.info("Cleaning up sandbox", sandbox_id=self.sandbox_id)
@@ -1251,14 +1266,10 @@ class Sandbox:
                         logger.debug("Failed to delete session", session_id=sid)
                 self._preview_sessions.clear()
 
-                if self._kept_for_salvage:
+                kept = self._kept_by_cleanup
+                if kept:
                     logger.info(
-                        "Keeping sandbox left for salvage", sandbox_id=self.sandbox_id
-                    )
-                elif self._reconnect_incomplete:
-                    logger.info(
-                        "Keeping sandbox no reconnect completed on",
-                        sandbox_id=self.sandbox_id,
+                        "Keeping sandbox", sandbox_id=self.sandbox_id, reason=kept
                     )
                 else:
                     try:

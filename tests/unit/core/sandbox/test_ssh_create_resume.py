@@ -1,9 +1,9 @@
-"""A create that fails after the layout takes the computer's folder back.
+"""A create tried again goes on in the folder an earlier one took.
 
-The root's mark names the computer, and a root marked by a computer whose
-folder still exists is refused as that computer's, so a failed create left
-behind would lock the retry, which comes with a new id, out of the folder the
-user chose.
+A root marked by a computer whose folder still exists is refused as that
+computer's, so a retry under another id would be locked out of the folder the
+user chose, by the mark its own first try left. The link lost there is the one
+an undo would need, so the id is the computer's own instead.
 """
 
 from __future__ import annotations
@@ -11,124 +11,187 @@ from __future__ import annotations
 import asyncio
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
 
-import asyncssh
 import pytest
 
-from harness.core.sandbox.providers._ssh_root import root_dir_script
+from harness.config.core import SSHConfig
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox.providers._machine_folder import folder_id
+from harness.core.sandbox.providers._ssh_root import (
+    ROOT_MARKER,
+    claim_root_script,
+    root_dir_script,
+)
 from harness.core.sandbox.providers._ssh_shell import (
     computer_dir,
     computers_dir,
     delete_script,
     layout_script,
+    mark_running_script,
 )
-from harness.core.sandbox.providers._ssh_transport import HostFacts, Link
+from harness.core.sandbox.providers._ssh_transport import HostFacts, ScriptResult
+from harness.core.sandbox.providers.ssh import SSHProvider
+from harness.core.sandbox.providers.ssh_errors import SSHFolderMarked
 from harness.core.sandbox.providers.ssh_runtime import SSHRuntime
+from harness.core.sandbox.runtime import SandboxTransientError
 
-HOME = "/home/u"
-ID = "c1"
+COMPUTER = "3f2b8c1e-0d4a-4e55-9a70-1c2d3e4f5a6b"
+OTHER = "a" * 32
+_HOST_KEY = (
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+)
 
 
-def _runtime(*, fails_with: BaseException) -> tuple[SSHRuntime, Link, AsyncMock]:
-    # The constructor needs a target and a key loader; the key line's step
-    # reads the key and finds a server whose key options it does not know.
-    runtime = object.__new__(SSHRuntime)
-    runtime._id = ID
-    runtime._target = SimpleNamespace(host="m", label="u@m")
-    runtime._working_dir = "/home/u/langalpha"
-    runtime._bootstrap_timeout = 60
-    runtime._login_from = ()
-    runtime._load_key = AsyncMock(
-        return_value=asyncssh.generate_private_key("ssh-ed25519")
-        .export_private_key()
-        .decode()
+def _sh(script: str, home: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        env={"HOME": home, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"},
     )
-    link = Link(runtime._target, MagicMock())
-    link.conn.get_extra_info.return_value = "SSH-2.0-SomeSSH_1.0"
-    link.facts = HostFacts(uid=1000, user="u", home=HOME, os="Linux", arch="x86_64")
-    runtime._lifecycle_link = AsyncMock(return_value=link)
-    runtime._ensure_root = AsyncMock()
-    runtime._ensure_layout = AsyncMock(return_value=False)
-    runtime._bootstrap = AsyncMock(side_effect=fails_with)
-    runtime._run = AsyncMock(return_value="")
-    return runtime, link, runtime._run
 
 
-def _deletes(run: AsyncMock) -> list[str]:
-    script = delete_script(computer_dir(HOME, ID))
-    return [c.args[1] for c in run.await_args_list if c.args[1] == script]
+@pytest.fixture
+def machine(tmp_path, monkeypatch):
+    """A login's home whose scripts run for real; ``lose`` names the step
+    whose answer the connection loses, once."""
+    home = str(tmp_path.resolve())
+    state = SimpleNamespace(home=home, root=f"{home}/langalpha", lose=None)
 
+    async def link(self):
+        facts = HostFacts(uid=1000, user="u", home=home, os="Linux", arch="x86_64")
+        return SimpleNamespace(facts=facts)
 
-@pytest.mark.asyncio
-async def test_a_failed_install_removes_the_folder_before_raising():
-    runtime, _, run = _runtime(fails_with=RuntimeError("install failed"))
+    def lost(step: str) -> None:
+        if state.lose == step:
+            state.lose = None
+            raise SandboxTransientError("Lost the connection")
 
-    with pytest.raises(RuntimeError, match="install failed"):
-        await runtime.create({})
+    async def script(self, _link, text, *, timeout=30, root=False, long=False):
+        done = _sh(text, home)
+        lost("claim" if "claim()" in text else "other")
+        return ScriptResult(done.returncode, done.stdout, done.stderr)
 
-    assert len(_deletes(run)) == 1
+    async def step(self, *_, **__):
+        return None
 
+    async def install(self, *_, **__):
+        lost("install")
 
-@pytest.mark.asyncio
-async def test_a_cancelled_create_still_removes_the_folder():
-    runtime, link, run = _runtime(fails_with=asyncio.CancelledError())
-
-    with pytest.raises(asyncio.CancelledError):
-        await runtime.create({})
-    await asyncio.gather(*link._tasks)
-
-    assert len(_deletes(run)) == 1
-
-
-@pytest.mark.asyncio
-async def test_a_create_failing_right_after_taking_the_root_removes_the_folder():
-    """Taking the root made the computer's folder, which keeps the root marked
-    as this computer's for the retry."""
-    runtime, _, run = _runtime(fails_with=RuntimeError("unused"))
-    runtime._ensure_key_line = AsyncMock(side_effect=RuntimeError("connection lost"))
-
-    with pytest.raises(RuntimeError, match="connection lost"):
-        await runtime.create({})
-
-    assert len(_deletes(run)) == 1
+    for name, fake in {
+        "_link": link, "_lifecycle_link": link, "_script": script,
+        "_prepare": step, "_write_env": step, "_bootstrap": install,
+    }.items():
+        monkeypatch.setattr(SSHRuntime, name, fake)
+    monkeypatch.setattr("harness.core.sandbox.providers.ssh._client_key_loader", lambda _: None)
+    config = SSHConfig(host="m", username="u", host_key=_HOST_KEY, key_owner="user-1")
+    state.provider = SSHProvider(config, state.root)
+    return state
 
 
 @pytest.mark.asyncio
-async def test_a_root_refused_before_the_layout_removes_nothing():
-    runtime, _, run = _runtime(fails_with=RuntimeError("unused"))
-    runtime._ensure_root.side_effect = RuntimeError("root refused")
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
+@pytest.mark.parametrize("lose", ["claim", "install"])
+async def test_a_create_that_lost_its_connection_is_taken_up_by_the_next(machine, lose):
+    machine.lose = lose
+    with pytest.raises(SandboxTransientError):
+        await machine.provider.create(computer_id=COMPUTER)
+    (Path(machine.root) / "notes.txt").write_text("the owner's")
 
-    with pytest.raises(RuntimeError, match="root refused"):
-        await runtime.create({})
+    runtime = await machine.provider.create(computer_id=COMPUTER)
 
-    assert _deletes(run) == []
+    assert runtime.id == SSHProvider.sandbox_id_for(COMPUTER)
+    assert (Path(machine.root) / "notes.txt").read_text() == "the owner's"
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
+async def test_a_setup_whose_folder_was_taken_back_never_finishes(machine, monkeypatch):
+    """It went on after the take-over, making its folder again, and ran beside
+    the new holder in one root. The holder keeps the root before its own first
+    start, too."""
+
+    async def taken_over(self, link):
+        clear = delete_script(self._dir(link), machine.root)
+        take = claim_root_script(
+            machine.root, OTHER, computers=computers_dir(machine.home), cleared=self.id
+        )
+        assert [_sh(s, machine.home).returncode for s in (clear, take)] == [0, 0]
+
+    monkeypatch.setattr(SSHRuntime, "_prepare", taken_over)
+
+    with pytest.raises(RuntimeError, match="folder is gone"):
+        await machine.provider.create(computer_id=COMPUTER)
+
+    computers = Path(computers_dir(machine.home))
+    assert [c.name for c in computers.iterdir()] == [OTHER]
+    with pytest.raises(SSHFolderMarked) as refused:
+        await machine.provider.create(computer_id=COMPUTER)
+    assert refused.value.owner == OTHER
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
+@pytest.mark.parametrize(
+    "claimed,mark,goes",
+    [
+        (True, "own", True),
+        (True, None, True),
+        (True, OTHER, False),
+        (False, None, False),
+        (False, OTHER, False),
+    ],
+)
+async def test_a_delete_takes_credentials_only_from_the_computers_own_root(
+    machine, claimed, mark, goes
+):
+    """Removal reaches a computer no start finished, which may never have
+    claimed its folder, and one whose folder another took since."""
+    root = Path(machine.root)
+    runtime = machine.provider._runtime(folder_id(COMPUTER))
+    if claimed:
+        runtime = await machine.provider.create(computer_id=COMPUTER)
+        if mark is None:
+            (root / ROOT_MARKER).unlink()
+    if mark == OTHER:
+        root.mkdir(exist_ok=True)
+        (root / ROOT_MARKER).write_text(f"{OTHER}\n")
+    token = Path(SandboxLayout(machine.root).credential_files[0])
+    token.parent.mkdir(parents=True, exist_ok=True)
+    token.write_text("t")
+
+    await runtime.delete()
+
+    assert not Path(computer_dir(machine.home, runtime.id)).exists()
+    assert token.exists() is not goes
+    # A login nothing was ever set up on is left as it was.
+    assert Path(machine.home, ".langalpha").exists() is (claimed or mark == OTHER)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
-def test_the_retry_can_claim_the_root_once_the_folder_is_gone(tmp_path):
-    home = str(tmp_path.resolve())
-    root = f"{home}/langalpha"
+def test_a_folder_the_claim_refuses_is_left_unmarked(tmp_path):
+    """The computer goes to another folder under the same id, which would make
+    a mark left here read as a working computer's."""
+    home, shim = tmp_path / "home", tmp_path / "shim"
+    root = home / "langalpha"
+    root.mkdir(parents=True)
+    root.chmod(0o775)
+    shim.mkdir()
+    # A disk that keeps no permissions.
+    (shim / "chmod").write_text("#!/bin/sh\n")
+    (shim / "chmod").chmod(0o755)
+    script = root_dir_script(
+        str(root), computers=computers_dir(str(home)), computer_id="c1"
+    )
 
-    def sh(script: str) -> int:
-        return subprocess.run(["bash", "-c", script], check=False).returncode
+    done = subprocess.run(
+        ["bash", "-c", script],
+        env={"PATH": f"{shim}:/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(home)},
+    )
 
-    def claim(computer_id: str) -> int:
-        return sh(
-            root_dir_script(
-                root, computers=computers_dir(home), computer_id=computer_id
-            )
-        )
-
-    assert claim("c1") == 0
-    assert sh(layout_script(computer_dir(home, "c1"))) == 0
-    # The first create's install failed with its folder still there.
-    assert claim("c2") == 10
-
-    assert sh(delete_script(computer_dir(home, "c1"))) == 0
-
-    assert claim("c2") == 0
+    assert done.returncode == 14
+    assert not (root / ROOT_MARKER).exists()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
@@ -183,6 +246,33 @@ def test_the_create_probe_clears_only_a_removed_computers_mark(
         == (*checked, root)
     )
     assert (tmp_path / ".langalpha" / "computers" / "c1").exists() is not bool(reclaim)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
+def test_a_delete_that_cannot_hold_the_claims_deletes_nothing(tmp_path):
+    """The folder gone and the credentials left, its mark would let the next
+    computer in beside them."""
+    folder = tmp_path / "computers" / COMPUTER
+    folder.mkdir(parents=True)
+    (tmp_path / "computers" / ".claiming").touch()
+    script = delete_script(str(folder), str(tmp_path / "root"))
+
+    done = _sh(script.replace("sleep 1", ":"), str(tmp_path))
+
+    assert done.returncode == 15
+    assert folder.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
+@pytest.mark.parametrize("script", [layout_script, mark_running_script])
+def test_a_folder_cleared_while_a_step_runs_is_not_made_again(tmp_path, script):
+    folder = tmp_path / "computers" / COMPUTER
+    folder.mkdir(parents=True)
+    # Cleared right after the step looked.
+    text = script(str(folder)).replace("sub() {", 'rm -rf "$d"\nsub() {', 1)
+
+    assert _sh(text, str(tmp_path)).returncode != 0
+    assert not folder.exists()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
@@ -252,13 +342,17 @@ def test_a_folder_typed_in_another_spelling_is_kept_as_the_disk_has_it(
         done = subprocess.run(["bash", "-c", script], capture_output=True)
         return SimpleNamespace(exit_code=done.returncode, stdout=done.stdout)
 
-    exit_code, owner, root = asyncio.run(
+    found = asyncio.run(
         _check_root(
             SimpleNamespace(run=run), f"{home}/{typed}", home=home, reclaim=(), timeout=30
         )
     )
 
-    assert (exit_code, owner, root) == (checked[0], checked[1], f"{home}/{checked[2]}")
+    assert (found.exit_code, found.owner, found.root_dir) == (
+        checked[0],
+        checked[1],
+        f"{home}/{checked[2]}",
+    )
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")

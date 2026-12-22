@@ -27,6 +27,7 @@ from harness.config.core import (
     SecurityConfig,
 )
 from harness.core.sandbox.providers.daytona import DaytonaProvider
+from harness.core.sandbox.providers.ssh import SSHProvider
 from harness.core.sandbox.providers.ssh_runtime import SSHRuntime
 from harness.core.sandbox.sandbox import Sandbox
 from harness.core.sandbox.retry import RetryPolicy
@@ -130,6 +131,10 @@ class _Provider(DaytonaProvider):
 
     async def close(self):
         pass
+
+
+class _OwnMachine(_Provider):
+    recreatable = SSHProvider.recreatable
 
 
 def _policy(
@@ -414,6 +419,23 @@ async def test_a_removal_deletes_a_sandbox_no_reconnect_completed_on():
     await sandbox.cleanup()
 
     runtime.delete.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("removed", [True, False])
+async def test_a_computer_on_its_owners_machine_goes_only_with_its_removal(removed):
+    """A start that failed or lost its claim cleans up its session, and by
+    then the computer's folder, under the same id, may be the next start's."""
+    sandbox, runtime = _sandbox(None)
+    sandbox.computer_id = "3f2b8c1e-0d4a-4e55-9a70-1c2d3e4f5a6b"
+    sandbox.runtime = runtime
+    sandbox.provider.__class__ = _OwnMachine
+    if removed:
+        sandbox.release_for_removal()
+
+    await sandbox.cleanup()
+
+    assert runtime.delete.await_count == int(removed)
 
 
 @pytest.mark.asyncio

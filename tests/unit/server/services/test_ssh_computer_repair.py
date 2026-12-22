@@ -416,6 +416,18 @@ async def test_a_reconnect_points_the_computer_at_the_new_pairing(machine):
 
 
 @pytest.mark.asyncio
+async def test_a_computer_not_built_yet_is_asked_for_by_the_id_its_start_takes(machine):
+    """Its first start may have failed with its mark already on the folder."""
+    row = _computer(provider_ref=None)
+
+    await repair.plan_reconnect(row, _target(), settings=SETTINGS)
+
+    kwargs = machine.probe.await_args.kwargs
+    own = str(row["computer_id"]).replace("-", "")
+    assert kwargs["taking_over"] == kwargs["known_as"] == own
+
+
+@pytest.mark.asyncio
 async def test_a_machine_that_holds_nothing_of_the_computer_is_refused(machine):
     machine.probe.return_value = _found(knows_computer=False)
 
