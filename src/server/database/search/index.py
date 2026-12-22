@@ -18,9 +18,14 @@ read counts in ``read_failures`` and sets ``retry_at`` further off, up to
 retry, until a read of the turn (its turn end, a later attempt) succeeds,
 which clears both. A turn that committed no text is read, and empty.
 
-A turn is stale when its current response has no row, or its row was read
-from another one (an older attempt, before a retry settled). An unread
-answer is not stale: its retries are its own (``due_retries``).
+What people sent while the turn ran (``sent_during``) is read with the answer
+and written with it.
+
+A turn is stale when its current response has no row, its row was read from
+another one (an older attempt, before a retry settled), or its row holds no
+word of whether anything was sent while it ran and the response archived that
+something was (``steering_inputs``). An unread answer is not stale: its
+retries are its own (``due_retries``).
 
 The backfill's walk over every thread keeps its place in
 ``thread_search_walk``'s one row, so the deployment walks once.
@@ -28,8 +33,9 @@ The backfill's walk over every thread keeps its place in
 
 from __future__ import annotations
 
+import json
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from uuid import UUID
 
@@ -48,7 +54,8 @@ _CURRENT_ATTEMPTS = _sql.settled_attempts(
 )
 
 # A response ``r`` that is its turn's current one, joined to its turn's row
-# ``s``, which is missing or was read from another response.
+# ``s``, which is missing, was read from another response, or was written
+# before what was sent during the turn was read.
 _STALE_TURN = """
     LEFT JOIN thread_search_turns s
       ON s.conversation_thread_id = r.conversation_thread_id
@@ -61,7 +68,8 @@ _STALE_TURN = """
             AND n.status <> 'in_progress'
             AND n.attempt_no > r.attempt_no
       )
-      AND s.conversation_response_id IS DISTINCT FROM r.conversation_response_id
+      AND (s.conversation_response_id IS DISTINCT FROM r.conversation_response_id
+           OR (s.sent_during IS NULL AND s.answer_read AND r.metadata ? 'steering_inputs'))
 """
 
 # An unread answer's retries: the first after ``RETRY_BASE_S``, each after
@@ -113,13 +121,26 @@ class TurnSource:
 
 
 @dataclass(frozen=True)
+class SentMessage:
+    """One a person sent while the turn ran, as ``sent_during`` holds it."""
+
+    id: str
+    text: str
+    user_id: str | None
+    #: None for one whose time is not known, which takes the turn's.
+    at: datetime | None
+
+
+@dataclass(frozen=True)
 class IndexedTurn:
     response_id: str
     user_text: str
     answer_text: str
-    #: False when the answer exists but its read failed.
+    #: False when the answer exists but its read failed, which reads what was
+    #: sent during the turn too.
     answer_read: bool
     turn_at: datetime
+    sent_during: Sequence[SentMessage] = ()
 
 
 @dataclass(frozen=True)
@@ -193,6 +214,12 @@ async def turns_to_index(
     return sources, read_at
 
 
+def _sent_json(sent: Sequence[SentMessage]) -> str:
+    return json.dumps(
+        [{**asdict(one), "at": one.at.isoformat() if one.at else None} for one in sent]
+    )
+
+
 async def write_turns(
     thread_id: str, rows: Sequence[IndexedTurn], *, read_at: datetime | None
 ) -> int:
@@ -209,19 +236,21 @@ async def write_turns(
                 INSERT INTO thread_search_turns AS s (
                     conversation_thread_id, turn_index,
                     conversation_response_id, attempt_no, user_text,
-                    answer_text, answer_read, read_failures, retry_at,
-                    turn_at, read_at
+                    answer_text, sent_during, answer_read, read_failures,
+                    retry_at, turn_at, read_at
                 )
                 SELECT r.conversation_thread_id, r.turn_index,
                        r.conversation_response_id, r.attempt_no, u.user_text,
-                       u.answer_text, u.answer_read,
+                       u.answer_text,
+                       CASE WHEN u.answer_read THEN u.sent_during END,
+                       u.answer_read,
                        CASE WHEN u.answer_read THEN 0 ELSE 1 END,
                        {_retry_at("CASE WHEN u.answer_read THEN 0 ELSE 1 END")},
                        u.turn_at, %(read_at)s
                 FROM unnest(%(response_ids)s::uuid[], %(user_texts)s::text[],
-                            %(answer_texts)s::text[], %(answer_reads)s::boolean[],
-                            %(turn_ats)s::timestamptz[])
-                     AS u(response_id, user_text, answer_text, answer_read, turn_at)
+                            %(answer_texts)s::text[], %(sent_during)s::jsonb[],
+                            %(answer_reads)s::boolean[], %(turn_ats)s::timestamptz[])
+                     AS u(response_id, user_text, answer_text, sent_during, answer_read, turn_at)
                 JOIN conversation_responses r
                   ON r.conversation_response_id = u.response_id
                 WHERE r.conversation_thread_id = %(thread_id)s
@@ -243,6 +272,10 @@ async def write_turns(
                         WHEN EXCLUDED.answer_read
                           OR s.conversation_response_id <> EXCLUDED.conversation_response_id
                         THEN EXCLUDED.answer_text ELSE s.answer_text END,
+                    sent_during = CASE
+                        WHEN EXCLUDED.answer_read
+                          OR s.conversation_response_id <> EXCLUDED.conversation_response_id
+                        THEN EXCLUDED.sent_during ELSE s.sent_during END,
                     -- Whether the latest read reached the answer: a failed
                     -- reread of a read answer keeps its text searchable and
                     -- is retried, since the response may hold more now (an
@@ -260,12 +293,14 @@ async def write_turns(
                        OR NOT EXCLUDED.answer_read
                        OR (EXCLUDED.answer_read
                            AND (NOT s.answer_read
-                                OR s.answer_text IS DISTINCT FROM EXCLUDED.answer_text)))
+                                OR s.answer_text IS DISTINCT FROM EXCLUDED.answer_text
+                                OR s.sent_during IS DISTINCT FROM EXCLUDED.sent_during)))
                 """,
                 {
                     "response_ids": [row.response_id for row in rows],
                     "user_texts": [row.user_text for row in rows],
                     "answer_texts": [row.answer_text for row in rows],
+                    "sent_during": [_sent_json(row.sent_during) for row in rows],
                     "answer_reads": [row.answer_read for row in rows],
                     "turn_ats": [row.turn_at for row in rows],
                     "read_at": read_at,

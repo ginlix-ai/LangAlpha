@@ -42,7 +42,9 @@ from harness.agent.tools.plan import (
 )
 from harness.agent.transcript import (
     STEERING_MARKERS,
+    MemberSender as MemberSender,
     Written,
+    entry_sender as entry_sender,
     human_kind,
     opens_turn as opens_turn,
     written,
@@ -98,7 +100,7 @@ class HistoryEvent:
 
 
 #: The opening of a message the server posted (a report-back, a wake).
-_NOTICE_OPEN = "<system>"
+NOTICE_OPEN = "<system>"
 
 
 def people_wrote(message: HumanMessage) -> list[Written]:
@@ -106,7 +108,7 @@ def people_wrote(message: HumanMessage) -> list[Written]:
     nothing of what the server posted. The text is empty for a message of
     files alone."""
     said = [Written(member, text.strip()) for member, text in written(message)]
-    return [w for w in said if w.member or not w.text.startswith(_NOTICE_OPEN)]
+    return [w for w in said if w.member or not w.text.startswith(NOTICE_OPEN)]
 
 
 def messages_to_history_events(

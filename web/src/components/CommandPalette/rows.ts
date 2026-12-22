@@ -259,6 +259,7 @@ export const foundOf = (hit: SearchTurnHit, words: readonly string[]): Found => 
   words: words.join(' '),
   turn: hit.turn_index,
   side: hit.side,
+  message: hit.message_id,
   taskId: hit.task_id,
   postId: hit.post_id,
   commentId: hit.comment_id,
@@ -295,11 +296,12 @@ export function turnRow(hit: SearchTurnHit, words: readonly string[], v: Verbs, 
     ...(parent ? [] : threadChanges(thread, v)),
   ];
   const taskId = hit.task_id ?? undefined;
+  const messageId = hit.message_id ?? undefined;
   const postId = hit.comment_id ?? hit.post_id ?? undefined;
   const row = {
-    id: ['turn', threadId, postId ?? turnIndex, taskId ?? hit.side].join(':'),
+    id: ['turn', threadId, postId ?? turnIndex, taskId ?? messageId ?? hit.side].join(':'),
     icon: MessageSquareQuote,
-    preview: { kind: 'turn', threadId, turnIndex, side: hit.side, taskId, postId, conversationOf: botId },
+    preview: { kind: 'turn', threadId, turnIndex, side: hit.side, messageId, taskId, postId, conversationOf: botId },
     actions,
   } as const;
   if (inThread) {

@@ -9,7 +9,7 @@ import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useArrival } from '../../hooks/useArrival';
 import { findOf, readFind, withFind, type FindPlace } from '../../utils/findRoute';
 import { findInThread, stepTurn, type FoundTurn } from './threadFind';
-import type { TurnJump, useTurnJump } from './useTurnJump';
+import type { Landed, TurnJump, useTurnJump } from './useTurnJump';
 
 const DEBOUNCE_MS = 250;
 
@@ -137,13 +137,14 @@ export function useThreadFind({ isActive, threadId, onMain, turnJump, panel, cov
     else write(findOf(query));
   }, [open, query, found, stepTo, write]);
 
-  // A message may say the words on both sides: the address names the one stood on.
+  // A turn may say the words on both sides, and in several messages: the address names the one stood on.
   const words = place?.words ?? null;
   const side = place?.side;
+  const message = place?.message ?? null;
   useEffect(() => {
     if (words === null || !landed || landed.match !== askedRef.current || landed.turn !== turn) return;
-    if (landed.side !== side) write({ words, turn, side: landed.side });
-  }, [landed, words, turn, side, write]);
+    if (landed.side !== side || landed.message !== message) write({ words, turn, side: landed.side, message: landed.message });
+  }, [landed, words, turn, side, message, write]);
 
   const step = (by: 1 | -1) => {
     if (!going && stepMark(by)) return;
@@ -190,6 +191,9 @@ export function useThreadFind({ isActive, threadId, onMain, turnJump, panel, cov
   if (!place) return null;
   const at = turns ? turns.findIndex((one) => one.turn === turn) : -1;
   const hit = turns?.[at];
+  const stood = landed && landed.turn === hit?.turn ? landed : null;
+  // One that says only some of the words is no match, so the search does not name its writer.
+  const writer = (at: Landed) => hit?.authors.get(at.message) ?? (at.theirs ? { name: null } : null);
   return {
     inputRef,
     text,
@@ -207,7 +211,10 @@ export function useThreadFind({ isActive, threadId, onMain, turnJump, panel, cov
     at: at + 1,
     more: !!found?.more,
     /** The words stood on and whose they are, or, where the message draws them nowhere, as the search has them. */
-    here: hit && { ...(landed?.turn === hit.turn ? landed : { side: hit.side, said: hit.snippet }), author: hit.author },
+    here: hit && {
+      ...(stood ?? { side: hit.side, said: hit.snippet }),
+      author: stood ? writer(stood) : [...hit.authors.values()][0],
+    },
     /** The words searched in place of the ones typed. */
     corrected: found?.corrected && found.turns.length > 0 ? found.query : null,
     busy: !isError && query !== '' && (!found || !!going),

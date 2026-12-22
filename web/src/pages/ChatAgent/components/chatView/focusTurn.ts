@@ -8,7 +8,7 @@ import type { ConversationQuote } from '@/types/chat';
 import type { OlderHistoryStatus } from '../../session/history/historyWindow';
 import type { AnchorPart } from '../../utils/scrollDom';
 import { quotedOriginal, type QuotableMessage } from '../messageList/conversationMessage';
-import { opensTurn } from '../messageList/messagePredicates';
+import { isSteeringUserMessage, opensTurn, reportOf } from '../messageList/messagePredicates';
 
 /**
  * `reveal` the bubble named (`part` of it for a bot's message); `load` the
@@ -25,7 +25,7 @@ export type FocusTurnStep =
   | { kind: 'failed' }
   | { kind: 'missing' };
 
-type FocusMessage = QuotableMessage;
+type FocusMessage = QuotableMessage & { provenance?: unknown };
 
 /** Where a jump goes: a turn's opening, or a quote's original. */
 export type FocusTarget = number | ConversationQuote;
@@ -64,6 +64,22 @@ export function turnBubbleIds(messages: readonly FocusMessage[], turn: number, s
     else ids.push(m.id);
   }
   return ids;
+}
+
+/**
+ * What a search names a message sent while its turn was running by: its
+ * request key, or, for one sent with none (from a chat app), its place among
+ * those of the turn, counted as the server counts it (`_sent_during`,
+ * committed.py). Null for any other message.
+ */
+export function sentDuring(messages: readonly FocusMessage[], id: unknown): string | null {
+  const at = messages.findIndex((m) => m.id === id);
+  const m = messages[at];
+  if (!m || !isSteeringUserMessage(m) || reportOf(m)) return null;
+  if (typeof m.requestKey === 'string') return m.requestKey;
+  const keyless = messages.slice(0, at + 1).filter((one) =>
+    turnOf(one) === turnOf(m) && isSteeringUserMessage(one) && !reportOf(one) && typeof one.requestKey !== 'string');
+  return String(keyless.length);
 }
 
 /** A quote's original is found as `quotedOriginal` reads it; the turn's

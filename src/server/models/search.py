@@ -85,6 +85,10 @@ class TurnHit(BaseModel):
     bot_role: Optional[Literal["conversation", "work"]] = None
     archived: bool = False
     source: Source = "turn"
+    #: The message that says it, when it was sent while the turn was running:
+    #: the ``request_key`` its bubble carries, or its place among the turn's
+    #: that have none. None for the turn's own message and its answer.
+    message_id: Optional[str] = None
     #: The task that reported, which ``/chat/t/{thread_id}/{task_id}`` opens,
     #: and its description.
     task_id: Optional[str] = None
@@ -93,8 +97,7 @@ class TurnHit(BaseModel):
     #: whose comments hold it as ``comment_id``.
     post_id: Optional[str] = None
     comment_id: Optional[str] = None
-    #: Who sent the turn's message, or wrote the post, when it was not the
-    #: reader.
+    #: Who sent the message, or wrote the post, when it was not the reader.
     author: Optional[Author] = None
     #: The thread a side chat sits beside; None on every other thread.
     side_chat_of: Optional[str] = None
@@ -153,6 +156,7 @@ class TurnPreview(BaseModel):
     answer_text: str
     #: As on ``TurnHit``.
     source: Source = "turn"
+    message_id: Optional[str] = None
     task_id: Optional[str] = None
     post_id: Optional[str] = None
     comment_id: Optional[str] = None

@@ -64,13 +64,15 @@ export interface SearchTurnHit {
   archived?: boolean;
   /** What was found: a turn of the conversation, what a subagent reported back, or a group chat's message. */
   source?: 'turn' | 'task' | 'post';
+  /** The message that says it, when it was sent while the turn was running: its bubble's request key. */
+  message_id?: string | null;
   /** A `task` hit's subagent, whose transcript it opens, and what it was asked to do. */
   task_id?: string | null;
   task_name?: string | null;
   /** A `post` hit's message, and the comment under it the words are in, if one. */
   post_id?: string | null;
   comment_id?: string | null;
-  /** Who sent the turn's message, or wrote the post, when it was not the reader. */
+  /** Who sent the message, or wrote the post, when it was not the reader. */
   author?: SearchAuthor | null;
   /** The thread whose panel holds this one, for a side chat. */
   side_chat_of?: string | null;
@@ -130,6 +132,8 @@ export interface SearchParams {
 export interface SearchPreviewTarget {
   threadId: string;
   turnIndex: number | null;
+  /** One sent while the turn was running, in place of its own message. */
+  messageId?: string | null;
   taskId?: string | null;
   /** A message, or a comment under one. */
   postId?: string | null;
@@ -173,11 +177,11 @@ export async function searchConversations(
 
 /** What a row stands for, as text; 404 until it is indexed. */
 export async function getSearchPreview(
-  { threadId, turnIndex, taskId, postId, q }: SearchPreviewTarget,
+  { threadId, turnIndex, messageId, taskId, postId, q }: SearchPreviewTarget,
   { signal }: { signal?: AbortSignal } = {},
 ): Promise<SearchPreview> {
   const { data } = await api.get<SearchPreview>('/api/v1/search/preview', {
-    params: { thread_id: threadId, turn_index: turnIndex ?? undefined, task_id: taskId ?? undefined, post_id: postId ?? undefined, q: q || undefined },
+    params: { thread_id: threadId, turn_index: turnIndex ?? undefined, message_id: messageId ?? undefined, task_id: taskId ?? undefined, post_id: postId ?? undefined, q: q || undefined },
     signal,
   });
   return data;

@@ -1,7 +1,7 @@
 /**
  * Where a search found something, as an address: `?find=` the words, and
- * `turn` the turn they are in (`in=agent` when its answer held them), so a
- * refresh, a new tab, a copied link and Back all come to the same place. A
+ * `turn` the turn they are in (`in=agent` when its answer held them, `msg` the
+ * message that did when it was sent while the turn ran), so a refresh, a new tab, a copied link and Back all come to the same place. A
  * thread shows them in its find bar (useThreadFind); a subagent's transcript,
  * a side chat (`side`) and a group chat's message (`post`, and `comment` for
  * one under it) mark them.
@@ -12,6 +12,8 @@ export interface FindPlace {
   words: string;
   turn: number | null;
   side: 'user' | 'agent';
+  /** The message sent while the turn was running that says them, by its request key. */
+  message?: string | null;
 }
 
 export interface Found {
@@ -19,6 +21,7 @@ export interface Found {
   words: string;
   turn?: number;
   side?: 'user' | 'agent';
+  message?: string | null;
   taskId?: string | null;
   postId?: string | null;
   /** The comment under `postId` that said it. */
@@ -30,9 +33,9 @@ export interface Found {
 /** A bar with nothing found: opened on no words, or on ones nothing says. */
 export const findOf = (words: string): FindPlace => ({ words, turn: null, side: 'user' });
 
-const PARAMS = ['find', 'turn', 'in', 'post', 'comment', 'side'] as const;
+const PARAMS = ['find', 'turn', 'in', 'msg', 'post', 'comment', 'side'] as const;
 
-export function foundPath({ threadId, words, turn, side, taskId, postId, commentId, sideChatOf }: Found): string {
+export function foundPath({ threadId, words, turn, side, message, taskId, postId, commentId, sideChatOf }: Found): string {
   const params = new URLSearchParams();
   params.set('find', words);
   if (sideChatOf) params.set('side', threadId);
@@ -44,6 +47,7 @@ export function foundPath({ threadId, words, turn, side, taskId, postId, comment
     // opens at the turn that launched it.
     params.set('turn', String(turn));
     if (side === 'agent') params.set('in', side);
+    if (message) params.set('msg', message);
   }
   return `${sideChatOf ? threadPath(sideChatOf) : threadPath(threadId, taskId ?? undefined)}?${params}`;
 }
@@ -52,7 +56,13 @@ function placeIn(params: URLSearchParams): FindPlace | null {
   const words = params.get('find');
   if (words === null) return null;
   const turn = params.get('turn');
-  return { words, turn: turn && /^\d{1,9}$/.test(turn) ? Number(turn) : null, side: params.get('in') === 'agent' ? 'agent' : 'user' };
+  const message = params.get('msg');
+  return {
+    words,
+    turn: turn && /^\d{1,9}$/.test(turn) ? Number(turn) : null,
+    side: params.get('in') === 'agent' ? 'agent' : 'user',
+    ...(message ? { message } : {}),
+  };
 }
 
 /** The find the thread's own transcript is asked for, or null for none; empty words are a bar just opened. */
@@ -84,6 +94,7 @@ export function withFind(search: string, find: FindPlace | null): string {
     params.set('find', find.words);
     if (find.turn !== null) params.set('turn', String(find.turn));
     if (find.turn !== null && find.side === 'agent') params.set('in', 'agent');
+    if (find.turn !== null && find.message) params.set('msg', find.message);
   }
   const next = params.toString();
   return next ? `?${next}` : '';

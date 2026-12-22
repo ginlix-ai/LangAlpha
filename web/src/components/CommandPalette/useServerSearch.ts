@@ -157,7 +157,7 @@ function previewKey(target: PreviewTarget | undefined, words: readonly string[])
   if (!target || target.kind === 'pack') return '';
   const asked: SearchPreviewTarget =
     target.kind === 'turn'
-      ? { threadId: target.threadId, turnIndex: target.turnIndex, taskId: target.taskId, postId: target.postId, q: words.join(' ') }
+      ? { threadId: target.threadId, turnIndex: target.turnIndex, messageId: target.messageId, taskId: target.taskId, postId: target.postId, q: words.join(' ') }
       : { threadId: target.threadId, turnIndex: null };
   return JSON.stringify(asked);
 }

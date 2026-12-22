@@ -5,7 +5,7 @@ import { focusMessage } from '../../utils/focusMessage';
 import { findMessageElement, partElement, type AnchorPart } from '../../utils/scrollDom';
 import type { OlderHistoryStatus } from '../../session/history/historyWindow';
 import type { HoldPlace } from '../../session/history/olderHistory';
-import { focusTurnStep, targetTurn, turnBubbleIds, type FocusTarget } from './focusTurn';
+import { focusTurnStep, sentDuring, targetTurn, turnBubbleIds, type FocusTarget } from './focusTurn';
 import type { FindPlace } from '../../utils/findRoute';
 import { blockOf, markWords, messageAt, saidAt, sideAt, uncover, useWordMarks, type WordMarks } from './searchMarks';
 import type { Spot } from './transcriptFollow';
@@ -35,7 +35,7 @@ export function playEnter(el: HTMLElement) {
 export interface TurnJump {
   target: FocusTarget;
   /** The words a search found in the turn, and whose, which the jump lands on. */
-  match?: Pick<FindPlace, 'words' | 'side'>;
+  match?: Pick<FindPlace, 'words' | 'side' | 'message'>;
   /** Which of them it lands on: the last, for a reader stepping back. */
   end?: 'first' | 'last';
   /**
@@ -51,6 +51,10 @@ export interface Landed {
   match: TurnJump['match'];
   turn: number;
   side: 'user' | 'agent';
+  /** The message it is in, when one sent while the turn ran (`sentDuring`). */
+  message: string | null;
+  /** Whether its bubble is drawn as someone else's. */
+  theirs: boolean;
   said: string;
 }
 
@@ -80,7 +84,10 @@ interface JumpOptions {
 type Pending = TurnJump & { retried?: boolean };
 
 /** A match stood on, but for what its jump was asked. */
-const standing = (at: Range) => ({ side: sideAt(at), said: saidAt(at) });
+function standing(at: Range, messages: readonly Record<string, unknown>[]) {
+  const { messageId: id, sender } = messageAt(at)?.dataset ?? {};
+  return { side: sideAt(at), message: sentDuring(messages, id), theirs: sender === 'theirs', said: saidAt(at) };
+}
 
 /**
  * Takes a transcript to one of its turns, or to a quote's original
@@ -93,7 +100,8 @@ const standing = (at: Range) => ({ side: sideAt(at), said: saidAt(at) });
  *
  * With the words a search found there, the first of them is brought into
  * view, its paragraph takes the tint, its message focus, and all of them in
- * the turn stay marked until the reader clicks. Words the turn shows only in
+ * the turn stay marked until the reader clicks. Where a message sent while the
+ * turn ran said them, the jump lands on that one. Words the turn shows only in
  * its folded work open it (`openWork`); words it shows nowhere (a link's
  * address) leave the jump at the turn's opening.
  */
@@ -144,9 +152,9 @@ export function useTurnJump({
     pending && !pending.retried && ready && onMain && focusTurnStep(messages, pending.target, status).kind === 'failed'
       ? pending
       : null;
-  const latestRef = useRef({ load, place });
+  const latestRef = useRef({ load, place, messages });
   useEffect(() => {
-    latestRef.current = { load, place };
+    latestRef.current = { load, place, messages };
   });
   useEffect(() => {
     if (!retryFor) return;
@@ -193,14 +201,21 @@ export function useTurnJump({
       const root = scrollRoot();
       const { target, match, end, find } = pending;
       const elements = (ids: string[]) => (root ? ids.flatMap((id) => findMessageElement(root, id) ?? []) : []);
-      const id = (typeof target === 'number' && root && turnBubbleIds(messages, target).find((one) => findMessageElement(root, one))) || step.id;
+      const named = match?.message ? messages.find((m) => m.turnIndex === target && sentDuring(messages, m.id) === match.message)?.id : undefined;
+      const sent = root && typeof named === 'string' && findMessageElement(root, named) ? named : null;
+      // On its way to the DOM, as the turn's others may be there already.
+      if (named && !sent && performance.now() < waits.drawnBy) {
+        raf = requestAnimationFrame(run);
+        return;
+      }
+      const id = sent ?? ((typeof target === 'number' && root && turnBubbleIds(messages, target).find((one) => findMessageElement(root, one))) || step.id);
       const drawn = root && findMessageElement(root, id);
       let marks: WordMarks | null = null;
       if (drawn && match && typeof target === 'number') {
         const side = turnBubbleIds(messages, target, match.side);
         const marked = find ? turnBubbleIds(messages, target) : side;
         // A step comes in at one end of the whole turn.
-        const lead = end ? marked : side;
+        const lead = end ? marked : sent ? [sent] : side;
         marks = markWords(root, () => elements(marked), match.words, { lead: () => elements(lead), end, kept: find });
         if (!marks && match.side === 'agent') {
           if (waits.saidBy === null) {
@@ -219,7 +234,7 @@ export function useTurnJump({
         hold(marks);
         if (found && typeof target === 'number') {
           openingRef.current = id;
-          setLanded({ match, turn: target, ...standing(found) });
+          setLanded({ match, turn: target, ...standing(found, messages) });
         }
         const tinted = found ? blockOf(found) : drawn && ((step.part && partElement(drawn, step.part)) || drawn);
         if (tinted) playEnter(tinted);
@@ -245,7 +260,7 @@ export function useTurnJump({
     const at = marks.at();
     if (!at) return false;
     uncover(at);
-    setLanded((was) => was && { ...was, ...standing(at) });
+    setLanded((was) => was && { ...was, ...standing(at, latestRef.current.messages) });
     return reveal(opening, undefined, marks.at);
   }, [reveal, marksRef]);
 

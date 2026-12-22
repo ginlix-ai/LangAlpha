@@ -1,4 +1,5 @@
-"""Migration 185: what each background task reported, kept for search.
+"""Migration 185: what each background task reported, and what was sent while
+a turn ran, kept for search.
 
 ``thread_search_tasks`` is ``thread_search_turns`` (115) for a thread's
 background tasks: one row per task with its latest report, capped as a turn's
@@ -9,6 +10,12 @@ or a regenerate deletes the turn that launched the run. ``turn_index`` is that
 turn, and ``reported_at`` when the run ended. A write lands only over a row
 read from an older run or earlier (``run_started_at``, ``read_at``), so two
 writers racing never put the older report back.
+
+``thread_search_turns.sent_during`` holds the messages people sent while the
+turn was running, which open no turn and so have no query row: an array of
+``{id, text, user_id, at}``, empty for none, and NULL on a row written before
+they were read. The walk reads such a turn again only where its response
+archived one (``steering_inputs``), so the rest cost it no checkpoint read.
 
 ``idx_subagent_runs_finalized_at`` lets the sweep read only the runs that
 ended in its window. It is built as 115's index is: CONCURRENTLY in an
@@ -21,8 +28,8 @@ walk; turns already indexed cost it one read a page. A previous build still
 running beside this one may take that walk and index no task; the next one
 then does.
 
-Rollback: ``alembic downgrade 184`` drops the table and the index. The
-previous build reads neither.
+Rollback: ``alembic downgrade 184`` drops the table, the column and the index.
+The previous build reads none of them.
 
 Revision ID: 185
 Revises: 184
@@ -59,6 +66,7 @@ def upgrade() -> None:
                 REFERENCES subagent_tasks(thread_id, task_id) ON DELETE CASCADE
         )
     """)
+    op.execute("ALTER TABLE thread_search_turns ADD COLUMN IF NOT EXISTS sent_during JSONB")
     # The run cascade looks rows up by run.
     op.execute("""
         CREATE INDEX IF NOT EXISTS idx_thread_search_tasks_run
@@ -93,3 +101,4 @@ def downgrade() -> None:
         op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {_FINALIZED_INDEX}")
     op.execute("SET LOCAL lock_timeout = '5s'")
     op.execute("DROP TABLE IF EXISTS thread_search_tasks")
+    op.execute("ALTER TABLE thread_search_turns DROP COLUMN IF EXISTS sent_during")

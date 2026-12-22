@@ -15,7 +15,8 @@ from harness.agent.transcript.store import (
 )
 from harness.agent.transcript.classify import STEERING_MARKERS, human_kind
 from harness.agent.transcript.identity import Window
-from harness.agent.transcript.steer_text import Written, opens_turn, written
+from harness.agent.transcript.sender import MemberSender
+from harness.agent.transcript.steer_text import Written, entry_sender, opens_turn, written
 
 __all__ = [
     "MANIFEST",
@@ -25,11 +26,13 @@ __all__ = [
     "BorrowedFiles",
     "Directory",
     "EarlierTurnsMissing",
+    "MemberSender",
     "TranscriptOrigin",
     "TranscriptTarget",
     "Window",
     "Written",
     "build_directory",
+    "entry_sender",
     "human_kind",
     "load_manifest",
     "opens_turn",

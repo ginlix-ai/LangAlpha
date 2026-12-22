@@ -1,5 +1,6 @@
 """The palette's reads: the user's threads by their shown title, what was
-said in them (turns, what subagents reported, a group chat's posts),
+said in them (turns and what was sent during them, what subagents reported,
+a group chat's posts),
 backed-up files by path, and one hit's texts for the preview.
 
 Whose rows a search reads is its ``Scope`` (``scope.py``). Archived threads
@@ -33,6 +34,8 @@ from src.server.database.search.scope import (
     LISTED_FILE,
     MY_POST,
     POST_AUTHOR,
+    SENDER,
+    SENT_DURING,
     SHOWN_TURN,
     Scope,
     listed_sql,
@@ -200,7 +203,8 @@ class TurnMatch:
     #: Whether that side holds the query's words as typed.
     in_phrase: bool = False
     source: Source = "turn"
-    #: The task's or the post's own id; empty for a turn.
+    #: The task's or the post's own id, or that of a message sent while the
+    #: turn ran; empty for the turn's own message and answer.
     item: str = ""
     #: A task's description.
     task_name: str | None = None
@@ -292,7 +296,8 @@ async def search_turns(
                t.workspace_id::text AS workspace_id, w.name AS workspace_name,
                m.turn_index, m.at AS turn_at, m.in_user, m.live, m.in_phrase, m.source, m.item,
                CASE m.source WHEN 'task' THEN k.report WHEN 'post' THEN p.text
-                    ELSE CASE WHEN m.in_user THEN s.user_text ELSE s.answer_text END
+                    ELSE CASE WHEN sent.id IS NOT NULL THEN sent.text
+                              WHEN m.in_user THEN s.user_text ELSE s.answer_text END
                END AS text,
                task.description AS task_name, p.parent_post_id::text AS parent_post_id,
                CASE m.source WHEN 'turn' THEN {sent_by_another("m.in_shared")}
@@ -308,6 +313,7 @@ async def search_turns(
         LEFT JOIN thread_search_turns s
           ON m.source = 'turn' AND s.conversation_thread_id = m.held_in
          AND s.turn_index = m.turn_index
+        LEFT JOIN LATERAL {SENT_DURING} ON sent.id = m.item
         LEFT JOIN conversation_responses r
           ON r.conversation_response_id = s.conversation_response_id
         LEFT JOIN thread_search_tasks k
@@ -318,7 +324,7 @@ async def search_turns(
          AND task.task_id = m.item
         LEFT JOIN thread_posts p
           ON p.post_id = CASE WHEN m.source = 'post' THEN m.item::uuid END
-        LEFT JOIN users u ON u.user_id = COALESCE(p.user_id, r.user_id)
+        LEFT JOIN users u ON u.user_id = COALESCE(p.user_id, {SENDER})
         ORDER BY {_TURN_PAGE.order_by}
         """,
         params,
@@ -437,14 +443,17 @@ class TurnTexts:
 # (``t`` the searched thread), which row, and its columns.
 _PREVIEWS: dict[Source, str] = {
     "turn": f"""
-        SELECT s.turn_index, s.turn_at, s.user_text, s.answer_text,
+        SELECT s.turn_index, COALESCE(sent.at, s.turn_at) AS turn_at,
+               COALESCE(sent.text, s.user_text) AS user_text, s.answer_text,
                {sent_by_another("o.in_shared")} AS by_another, u.name AS author,
                NULL::uuid AS parent_post_id
         FROM owned o
         JOIN thread_search_turns s ON s.conversation_thread_id = o.held_in AND {SHOWN_TURN}
         JOIN conversation_responses r ON r.conversation_response_id = s.conversation_response_id
-        LEFT JOIN users u ON u.user_id = r.user_id
-        WHERE %(turn_index)s::int IS NULL OR s.turn_index = %(turn_index)s
+        LEFT JOIN LATERAL {SENT_DURING} ON sent.id = %(item)s
+        LEFT JOIN users u ON u.user_id = {SENDER}
+        WHERE (%(turn_index)s::int IS NULL OR s.turn_index = %(turn_index)s)
+          AND (%(item)s::text IS NULL OR sent.id IS NOT NULL)
         ORDER BY s.turn_index DESC LIMIT 1""",
     "task": """
         SELECT k.turn_index, k.reported_at AS turn_at, task.description AS user_text,
@@ -477,8 +486,9 @@ async def get_turn_texts(
 ) -> TurnTexts | None:
     """A hit's texts, each cut to ``clip`` characters plus one so a caller
     can tell a cut text (whole for None), from the one thread of ``scope``:
-    the turn at ``turn_index``, its newest indexed one when that is None, or
-    the task or the post ``item``. None when the thread is not the user's to
+    the turn at ``turn_index``, its newest indexed one when that is None, with
+    the message ``item`` sent while it ran in place of its own; or the task or
+    the post ``item``. None when the thread is not the user's to
     search or it holds no such row."""
     params: dict[str, Any] = {
         "turn_index": turn_index,

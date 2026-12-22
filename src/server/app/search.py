@@ -132,6 +132,10 @@ async def search_preview(
     user_id: PreviewingUserId,
     thread_id: UUID = Query(...),
     turn_index: Optional[int] = Query(None, ge=0, le=2**31 - 1),
+    message_id: Optional[str] = Query(
+        None, min_length=1, max_length=256,
+        description="with turn_index: a message sent while that turn was running",
+    ),
     task_id: Optional[str] = Query(None, min_length=1, max_length=64),
     post_id: Optional[UUID] = Query(None, description="a group chat's message or comment"),
     q: str = Query(
@@ -145,6 +149,7 @@ async def search_preview(
         user_id,
         str(thread_id),
         turn_index,
+        message_id=message_id,
         task_id=task_id,
         post_id=str(post_id) if post_id else None,
         q=q,

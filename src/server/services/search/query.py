@@ -4,8 +4,8 @@ files by path.
 A query is split into terms, each matched anywhere and case-insensitively,
 all of them required: in the thread's shown title, within one side of what
 was said, or in a file's path, so a folder's name finds its files. What was
-said is a turn's message or answer, what a subagent reported back, or a group
-chat's post, all in one order; a fork's is also what it shows of the threads
+said is a turn's message or answer, a message sent while it ran, what a
+subagent reported back, or a group chat's post, all in one order; a fork's is also what it shows of the threads
 it was made from, when the search is inside it. Threads rank by recency; what was said holding
 the query's words as typed comes before the rest, then by recency; and an
 archived thread's comes after every live one's. A thread contributes at most
@@ -321,7 +321,9 @@ def _told_by(source: db.Source, item: str | None, row: db.TurnMatch | db.TurnTex
     }
     if source == "task":
         said["task_id"] = item
-    elif source == "post":
+    elif source == "turn":
+        said["message_id"] = item or None
+    else:
         said["post_id"] = row.parent_post_id or item
         said["comment_id"] = item if row.parent_post_id else None
     return said
@@ -344,6 +346,7 @@ async def preview(
     thread_id: str,
     turn_index: int | None = None,
     *,
+    message_id: str | None = None,
     task_id: str | None = None,
     post_id: str | None = None,
     q: str = "",
@@ -352,11 +355,12 @@ async def preview(
     """What a hit was found in, each side ``PREVIEW_CHARS`` of it around the
     first match of ``q`` (``excerpt``), or its head for no match or no ``q``:
     a turn's message and answer as indexed, the thread's newest indexed turn
-    without ``turn_index``; with ``task_id`` what the task was asked and what
+    without ``turn_index``, and with ``message_id`` one sent while the turn ran
+    in place of its message; with ``task_id`` what the task was asked and what
     it reported; with ``post_id`` a group chat's post or comment. None when
     the thread is not the user's to search or holds no such row."""
     source: db.Source = "task" if task_id else "post" if post_id else "turn"
-    item = task_id or post_id
+    item = task_id or post_id or message_id
     terms, phrase = split_terms(q), phrase_of(q)
     row = await db.get_turn_texts(
         await _scope(user_id, thread_id=thread_id, shared=shared),

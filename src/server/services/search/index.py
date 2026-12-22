@@ -152,6 +152,10 @@ async def index_turns(
                 else "",
                 answer_read=s.response_id not in read.unread,
                 turn_at=s.turn_at,
+                sent_during=[
+                    db.SentMessage(m.id, clean_text(m.text), m.user_id, m.sent_at)
+                    for m in read.sent.get(s.response_id, ())
+                ],
             )
             for s in sources
         ],

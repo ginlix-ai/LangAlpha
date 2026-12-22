@@ -170,17 +170,25 @@ MY_POST = "(p.author_kind = 'member' AND p.user_id = %(user_id)s)"
 POST_AUTHOR = "CASE WHEN p.author_kind = 'bot' THEN p.bot_name ELSE u.name END"
 
 
+# The messages ``sent`` people sent while the turn ``s`` was running, a row each.
+SENT_DURING = """jsonb_to_recordset(s.sent_during)
+    AS sent(id text, text text, user_id text, at timestamptz)"""
+
+# Who sent the turn whose response is ``r``, or the message ``sent`` while it ran.
+SENDER = "CASE WHEN sent.id IS NULL THEN r.user_id ELSE sent.user_id END"
+
+
 def sent_by_another(in_shared: str) -> str:
-    """Whether the turn whose response is ``r`` was sent by someone other than
-    the user, ``in_shared`` being its thread's (:func:`said_in_sql`). A turn
-    naming no sender is taken for the user's, as its replay shows it."""
-    return f"COALESCE({in_shared} AND r.user_id <> %(user_id)s, FALSE)"
+    """Whether :data:`SENDER` is someone other than the user, ``in_shared``
+    being the thread's (:func:`said_in_sql`). A message naming no sender is
+    taken for the user's, as its replay shows it."""
+    return f"COALESCE({in_shared} AND {SENDER} <> %(user_id)s, FALSE)"
 
 
 def said_sql(params: dict[str, Any], scope: Scope) -> str:
     """Everything said in the threads of ``owned`` (:func:`said_in_sql`), a
-    row a turn, a task's report or a post, each with the text of its two
-    sides.
+    row a turn, a message sent while one ran (``item`` its id), a task's report
+    or a post, each with the text of its two sides.
 
     A turn or a report a copied fork holds is left out while its source,
     searched beside it, says the same."""
@@ -194,6 +202,7 @@ def said_sql(params: dict[str, Any], scope: Scope) -> str:
     def dated(column: str) -> str:
         return between(column, scope.since, scope.until, params)
 
+    sent_at = "COALESCE(sent.at, s.turn_at)"
     sources = [f"""
         SELECT o.*, s.turn_index, s.turn_at AS at, 'turn' AS source, '' AS item,
                s.user_text, s.answer_text
@@ -201,7 +210,14 @@ def said_sql(params: dict[str, Any], scope: Scope) -> str:
         JOIN thread_search_turns s ON s.conversation_thread_id = o.held_in AND {SHOWN_TURN}
         WHERE {copied("thread_search_turns", """x.turn_index = s.turn_index
             AND x.user_text = s.user_text AND x.answer_text = s.answer_text""")}
-          {dated("s.turn_at")}"""]
+          {dated("s.turn_at")}""", f"""
+        SELECT o.*, s.turn_index, {sent_at}, 'turn', sent.id, sent.text, ''
+        FROM owned o
+        JOIN thread_search_turns s ON s.conversation_thread_id = o.held_in AND {SHOWN_TURN}
+        CROSS JOIN LATERAL {SENT_DURING}
+        WHERE s.sent_during <> '[]'
+          AND {copied("thread_search_turns", "x.turn_index = s.turn_index AND x.sent_during = s.sent_during")}
+          {dated(sent_at)}"""]
     if scope.tasks:
         # A borrowed turn's tasks are left out: which of them the fork
         # carried, and so could open, is in its own ledger, not the source's.
