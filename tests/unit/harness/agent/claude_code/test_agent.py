@@ -266,6 +266,71 @@ def test_a_claude_code_turn_opens_with_the_skills_turn_and_baseline_hooks():
     assert {"Task", "TaskOutput"} <= {t.name for t in graph.turn(_RUN).spec.tools}
 
 
+@pytest.mark.asyncio
+async def test_context_counts_the_frozen_sections_even_when_the_session_already_holds_them(monkeypatch):
+    from harness.agent.claude_code import runtime
+
+    monkeypatch.setattr(runtime, "count_tokens_claude", lambda messages: sum(len(m.text) for m in messages))
+    turn = _built().turn(_RUN)
+    state = {
+        "runtime_baseline": {
+            "epoch": 1, "built_at": "then",
+            "blocks": {"mcp_servers": {"text": "search"}, "skills": {"text": "research"}},
+            "agent_md": {"text": "工作区说明"},
+            "memory": {"user": {"text": "ユーザー設定"}, "workspace": {"text": "프로젝트 기록"}},
+        },
+    }
+    key, block = turn._baseline_due(state)
+    assert block and all(s in block for s in ("search", "research", "工作区说明", "ユーザー設定", "프로젝트 기록"))
+    parts = await turn.ahead_parts(state)
+    assert list(parts) == ["system", "tools", "mcp", "skills", "memory", "environment"]
+    _, sections = turn._baseline_sections(state)
+    assert parts["mcp"] == len(sections["mcp_servers"])
+    assert parts["skills"] == len(sections["skills"])
+    memory = "\n\n".join(sections[k] for k in ("agent_md", "memory:user", "memory:workspace"))
+    assert parts["memory"] == len(memory)
+    # Each part counts its internal joins. Only the three joins between parts remain.
+    assert sum(parts[k] for k in ("mcp", "skills", "memory", "environment")) + 3 * len("\n\n") == len(block)
+
+    state["claude_session"] = {"session_id": "s", "baseline": key, "pinned": turn.current_pin()}
+    assert turn._baseline_due(state) == (key, None)
+    assert await turn.ahead_parts(state) == parts
+
+
+@pytest.mark.asyncio
+async def test_panel_follows_the_session_through_compaction_restart_and_resend(monkeypatch):
+    from harness.agent.claude_code import runtime
+    from harness.agent.claude_code.session import session_records_reducer
+
+    monkeypatch.setattr(runtime, "count_tokens_claude", lambda messages: sum(len(m.text) for m in messages))
+    turn = _built().turn(_RUN)
+    state = {
+        "messages": [HumanMessage("continue")],
+        "runtime_baseline": {"epoch": 1, "built_at": "then", "blocks": {"skills": {"text": "research"}}},
+    }
+    key, _ = turn._baseline_due(state)
+    pin = {"system_prompt": "old prompt", "tools": []}
+    held = {"session_id": "s", "entries": [], "pinned": pin, "baseline": key}
+    state["claude_session"] = held
+    parts = await turn.ahead_parts(state)
+    assert "skills" in parts and "tools" not in parts
+
+    boundary = {"session_id": "s", "entries": [{"subtype": "compact_boundary"}], "pinned": pin, "repin_due": True}
+    compacted = session_records_reducer(held, [boundary])
+    restarted = session_records_reducer(held, [{"session_id": "s2", "entries": [], "pinned": pin}])
+    for session in (compacted, restarted):
+        pending = {**state, "claude_session": session}
+        assert await turn.ahead_parts(pending) == {"system": parts["system"]}
+        assert turn._baseline_due(pending)[1]
+
+    # The first prompt after the restart carries the baseline once again.
+    turn.opening({**state, "claude_session": restarted})
+    writes = turn.commit([{"session_id": "s2", "entries": [{"type": "assistant", "uuid": "a"}]}])
+    state["claude_session"] = session_records_reducer(restarted, [writes["claude_session"]])
+    assert await turn.ahead_parts(state) == parts
+    assert turn._baseline_due(state) == (key, None)
+
+
 def test_a_claude_code_turn_can_answer_comments_on_a_file():
     """A comment send tells the agent to answer with this tool."""
     assert "reply_to_comment" in {t.name for t in _built().turn(_RUN).spec.tools}

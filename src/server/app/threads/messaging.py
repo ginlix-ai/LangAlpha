@@ -1594,8 +1594,8 @@ async def offload_thread(thread_id: str, x_user_id: CurrentUserId):
 
 @router.get("/{thread_id}/context")
 async def get_thread_context(thread_id: str, x_user_id: ReadUserId):
-    """What the thread's next model call sends ahead of its messages, in
-    tokens by part. Counted on request, for the composer's context panel."""
+    """Tokens ahead of the conversation, by part. An active Claude Code
+    session reports the prefix it holds. Other calls use the next launch."""
     await thread_access(thread_id, x_user_id)
     from src.server.handlers.thread_context import read_context_parts
 
