@@ -1053,7 +1053,7 @@
       "defaultModel": "默认模型",
       "defaultModelDesc": "运行所有对话，无论是在单个工作区还是跨所有工作区。",
       "backgroundModel": "后台模型",
-      "backgroundModelDesc": "运行后台任务：生成对话标题、读取网页。",
+      "backgroundModelDesc": "运行后台任务：生成对话标题和下一条消息建议、读取网页。",
       "backgroundPlaceholder": "选择后台模型...",
       "defaultsToBackground": "默认使用后台模型",
       "backgroundSameAsDefault": "与默认模型相同",

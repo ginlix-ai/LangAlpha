@@ -41,6 +41,8 @@ LIFECYCLE_TYPES = {
     "thread_tuning",
     # A summary written while the thread sat idle, which no stream carries.
     "thread_compacted",
+    # The next message predicted after a turn, for its sender's composer.
+    "prompt_suggestion",
     "thread_deleted",
     "thread_archived",
     "thread_unarchived",

@@ -350,6 +350,32 @@ _OWN: dict[str, FeatureSpec] = {
             ),
         ),
     ),
+    # A completed turn's next message, predicted for the composer
+    # (``services.prompt_suggestion``). What it is predicted from is the
+    # account's ``Tuning.suggestion_context``.
+    "prompt_suggestions": FeatureSpec(
+        key="prompt_suggestions",
+        label="Suggested next message",
+        description=(
+            "After each reply, the empty message box shows a message you might "
+            "send next. Press Tab to use it (on a phone, tap its arrow), or just "
+            "type your own."
+        ),
+        enabled=True,
+        gate=FeatureGate.OPT_OUT,
+        category=FeatureCategory.CHAT,
+        guide=FeatureGuide(
+            on_if="you often continue a conversation with a follow-up.",
+            off_if="you find the suggestions distracting or want no extra model calls.",
+            cost="One short model call per reply",
+            good_to_know=(
+                "Nothing is sent until you send it. On your own API key or "
+                "subscription the whole conversation is read, right after a reply "
+                "while that is cheap, and the call is on your account. Choose what "
+                "is read in Settings under Models."
+            ),
+        ),
+    ),
     "page_tabs": FeatureSpec(
         key="page_tabs",
         label="Page tabs",

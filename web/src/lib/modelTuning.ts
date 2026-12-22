@@ -122,17 +122,24 @@ export interface ModelProfile {
   native_compaction?: boolean | null;
 }
 
+/** `digest` reads the last messages on the Background model, `thread` the whole
+ *  conversation on its own. */
+export type SuggestionContext = 'digest' | 'thread';
+
 /** The account's settings: a profile's, and those it holds for every model
  *  (`ACCOUNT_FIELDS` on the Python side), which no profile sets. */
 export interface AccountTuning extends ModelProfile {
   /** Summarize a long thread before the first send after a break. Absent or
    *  null is on. */
   cold_compaction?: boolean | null;
+  /** What a suggested next message is predicted from. Absent or null goes by
+   *  who pays for the turn. */
+  suggestion_context?: SuggestionContext | null;
 }
 
 export type TuningField = keyof AccountTuning;
 
-const ACCOUNT_FIELDS: ReadonlySet<TuningField> = new Set(['cold_compaction']);
+const ACCOUNT_FIELDS: ReadonlySet<TuningField> = new Set(['cold_compaction', 'suggestion_context']);
 
 /** Same order as `TUNING_FIELDS` on the Python side. */
 export const TUNING_FIELDS: readonly TuningField[] = [
@@ -142,6 +149,7 @@ export const TUNING_FIELDS: readonly TuningField[] = [
   'fast_mode',
   'native_compaction',
   'cold_compaction',
+  'suggestion_context',
 ];
 
 /** What the server runs when neither the account nor the model declares a

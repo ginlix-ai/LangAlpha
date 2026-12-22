@@ -36,6 +36,7 @@ from harness.agent.middleware.compaction.offloading import (
     record_offloads,
 )
 from harness.agent.middleware.compaction.between_turns import (
+    CacheCold,
     Compact,
     HandOff,
     Measure,
@@ -43,6 +44,8 @@ from harness.agent.middleware.compaction.between_turns import (
     IdleCompact,
     IdleSkipped,
     NoCompaction,
+    Replied,
+    Reply,
     WriteBrief,
     ask_between_turns,
 )
@@ -54,6 +57,7 @@ from harness.agent.middleware.compaction.compact import (
 )
 
 __all__ = [
+    "CacheCold",
     "Compact",
     "Compaction",
     "HandOff",
@@ -62,6 +66,8 @@ __all__ = [
     "IdleCompact",
     "IdleSkipped",
     "NoCompaction",
+    "Replied",
+    "Reply",
     "WriteBrief",
     "ask_between_turns",
     "CompactionMiddleware",

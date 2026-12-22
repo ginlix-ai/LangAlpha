@@ -1,5 +1,6 @@
 """Threads: their messages and control, their lifecycle feed, and the
-summary an idle thread gets while its prompt cache is warm."""
+summary an idle thread gets while its prompt cache is warm, and the next
+message suggested after a turn."""
 
 from __future__ import annotations
 
@@ -25,11 +26,17 @@ def _idle_compaction() -> None:
     idle_compaction.register_outbox_executors()
 
 
+def _prompt_suggestion() -> None:
+    from src.server.handlers import prompt_suggestion
+
+    prompt_suggestion.register_outbox_executors()
+
+
 PACK = Pack(
     name="server.threads",
     server=ServerPart(
         http=_http,
-        outbox_executors=(_idle_compaction,),
+        outbox_executors=(_idle_compaction, _prompt_suggestion),
         services=(singleton("SideChatSweeper", "src.server.services.forks.cleanup"),),
     ),
 )

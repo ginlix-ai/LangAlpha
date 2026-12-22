@@ -888,6 +888,7 @@ async def resolve_llm_config(
             user_models.model_entry(model_pref, selection.effective_model),
             custom=custom_model(model_pref, selection.effective_model) is not None,
         )
+        config.prompt_suggestions.context = tuning.suggestion_context
         await gate_capabilities(config, user_id, model_pref, permits)
 
         # After the gate, whose tier check the merge reuses, and before the

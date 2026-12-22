@@ -31,6 +31,7 @@ import { kindOf } from '@/lib/artifactKind';
 import { ALL, refreshArtifactComments, refreshArtifactRecord, refreshArtifactThreads, refreshEveryArtifact } from '@/lib/artifactCache';
 import { threadFieldMutationKey } from '@/lib/threadFieldMutations';
 import { createEmitter } from '@/lib/emitter';
+import { takePromptSuggestion } from '@/lib/promptSuggestions';
 import { applyCommandProgressFrame } from '@/lib/jobProgress/events';
 import { applyPostFileEvent, applyThreadPostEvent } from '@/lib/threadPosts';
 import { dropThreadFromViews, patchThreadHandle, patchThreadTitle, threadRowsOf } from '@/lib/threadListCache';
@@ -415,6 +416,9 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       }
       return;
     }
+    case 'prompt_suggestion':
+      if (evt.thread_id) takePromptSuggestion(evt.thread_id, raw);
+      return;
     case 'run_started':
     case 'run_settled': {
       applyFeedEvent(raw as Parameters<typeof applyFeedEvent>[0]);

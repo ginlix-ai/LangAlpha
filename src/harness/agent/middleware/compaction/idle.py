@@ -26,8 +26,8 @@ from harness.agent.middleware.compaction.types import IdleClock
 from harness.agent.middleware.model_resilience import FALLBACK_KEY
 
 #: The feature (``src.config.features``), which each user opts in to. Off for
-#: the deployment, nothing arms or fires; off for a user, their answers are
-#: not stamped and leave no clock (``TurnStartRebuilds.idle_compaction``).
+#: the deployment, nothing arms or fires; off for a user, their answers keep
+#: no stamp and leave no clock (``TurnStartRebuilds.idle_compaction``).
 FEATURE = "idle_compaction"
 
 
@@ -43,6 +43,14 @@ REQUEST_STARTED_KEY = "request_started_at"
 
 def stamp_request_start(message: AIMessage, started: float) -> None:
     message.response_metadata = {**(message.response_metadata or {}), REQUEST_STARTED_KEY: started}
+
+
+def unstamp(message: AIMessage) -> None:
+    """Take the stamp off an answer no idle compaction may cut at: one from a
+    user not opted in, whose cache need not live the hour a cut counts on."""
+    message.response_metadata = {
+        key: value for key, value in (message.response_metadata or {}).items() if key != REQUEST_STARTED_KEY
+    }
 
 
 def request_started_at(message: Any) -> float | None:
@@ -113,8 +121,8 @@ def idle_clock(
     tail_cut: Callable[[list[AnyMessage]], int],
 ) -> IdleClock | None:
     """What a turn's final answer leaves for an idle compaction after it, or
-    None: only the main agent's, from Claude on an hour's cache, where its
-    provider compacts natively. The entry a summary keeping the tail would
+    None: only the main agent's, for a user with the feature on, from Claude on
+    an hour's cache, where its provider compacts natively. The entry a summary keeping the tail would
     read (the one at ``tail_cut``) is placed only from ``idle_tokens``, where such
     a summary is due by ``tokens``, the context the answer leaves, and only
     for a call sent the view as it was (``view``). A turn whose send asked to
@@ -123,7 +131,8 @@ def idle_clock(
     choose again. A deploy's rebuild, which a send never skips, still arms."""
     requested_at = request_started_at(answer)
     if (
-        not native
+        not rebuilds.idle_compaction
+        or not native
         or requested_at is None
         or answer.tool_calls
         or native_kind(request.model) != "anthropic"

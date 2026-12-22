@@ -41,6 +41,8 @@ export async function createThreadWithTitle(opts: {
   /** Lets title generation resolve relative dates ("today") on the user's
    *  wall clock; the server reads UTC without it. */
   timezone?: string;
+  /** The model the first message goes to, null for the account's default. */
+  llmModel?: string | null;
   /** Left out, the thread stores no value and follows the owner's default. */
   subagentsAllowed?: boolean;
   /** In a shared workspace, start the thread shared with everyone there;
@@ -53,7 +55,7 @@ export async function createThreadWithTitle(opts: {
   timeoutMs?: number;
 }): Promise<ThreadCreatedInfo> {
   const {
-    workspaceId, firstQuery, title, platform, timezone, subagentsAllowed, reasoningEffort, fastMode, sharedWithWorkspace,
+    workspaceId, firstQuery, title, platform, timezone, llmModel, subagentsAllowed, reasoningEffort, fastMode, sharedWithWorkspace,
     timeoutMs = 8000,
   } = opts;
 
@@ -62,6 +64,7 @@ export async function createThreadWithTitle(opts: {
   if (workspaceId) body.workspace_id = workspaceId;
   if (platform) body.platform = platform;
   if (timezone) body.timezone = timezone;
+  if (llmModel !== undefined) body.llm_model = llmModel;
   if (subagentsAllowed !== undefined) body.subagents_allowed = subagentsAllowed;
   if (reasoningEffort !== undefined) body.reasoning_effort = reasoningEffort;
   if (fastMode !== undefined) body.fast_mode = fastMode;

@@ -56,6 +56,7 @@ from langgraph.prebuilt import ToolNode
 from langgraph.types import Command
 from typing_extensions import NotRequired
 
+from harness.agent.claude_code import aside
 from harness.agent.claude_code.cli import RuntimeSpec, connected, launch, received, turn_failure
 from harness.agent.claude_code.cli_waits import CliWaits
 from harness.agent.claude_code.compaction import (
@@ -76,6 +77,7 @@ from harness.agent.claude_code.relay import ClaudeStreamRelay, DeltaJoin, anthro
 from harness.agent.claude_code.session import (
     ENDED,
     RULES_KEY,
+    claude_code_rules,
     SETTLE_TIMEOUT_S,
     CheckpointSessionStore,
     SessionDrift,
@@ -99,6 +101,7 @@ from harness.agent.claude_code.tools_bridge import (
     tool_specs,
 )
 from harness.agent.main_state import MainAgentState
+from harness.agent.middleware.compaction import CacheCold, Replied
 from harness.agent.middleware.compaction import parts as context_parts
 from harness.agent.middleware.compaction.brief import (
     BRIEF_CONFIG_KEY,
@@ -1026,6 +1029,24 @@ class ClaudeTurn:
                                records={**records, "entries": answered_in(entries, answered) if answered else entries},
                                transcript_note=self.compaction.transcript_note(self.thread_key, state, self.checkpoint_ns))
         return _pinned_after(writes, self.current_pin()) if self.spec.builds_pin else _pinned_after(writes, kept, due=True)
+
+    async def reply_between_turns(self, state: ClaudeCodeState, question: str) -> Replied:
+        """Claude's answer to one more message, off the cache the session's
+        last turn left, with nothing of it kept (``aside.ask``). On the
+        session's own pin, which is what that turn sent.
+
+        Raises:
+            CacheCold: The cache may be cold; no CLI was started.
+        """
+        records = state.get("claude_session") or {}
+        entries, answered = resume_from(records, state["messages"])
+        pin = records.get("pinned")
+        rules = claude_code_rules(state)
+        if answered or not pin or not records.get("session_id") or rules is None:
+            raise CacheCold("no_answer")
+        aside.unless_warm(records, rules, model=self.spec.model, effort=self.spec.effort, now=time.time())
+        return await aside.ask(self.spec, pin, self.launcher, question, plan=await self.watch(), thread_key=self.run_key,
+                               identity=self.identity, records={**records, "entries": entries})
 
     async def ahead_parts(self, state: ClaudeCodeState) -> dict[str, int]:
         """What the thread's next run sends ahead of its messages, in tokens

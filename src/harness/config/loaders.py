@@ -30,6 +30,7 @@ from harness.config.agent import (
     DEFAULT_USER_SKILLS_DIR,
     AgentConfig,
     CompactionConfig,
+    PromptSuggestionConfig,
     LLMConfig,
     SkillsConfig,
     SubagentConfig,
@@ -375,6 +376,7 @@ def load_from_dict(
     # Load Compaction configuration (optional section)
     compaction_data = config_data.get("compaction") or {}
     compaction_config = CompactionConfig(**compaction_data) if compaction_data else CompactionConfig()
+    prompt_suggestions = PromptSuggestionConfig(**(config_data.get("prompt_suggestions") or {}))
 
     # Search API provider + default depth level
     search_api = default_search_api(config_data, autodetect=autodetect)
@@ -391,6 +393,7 @@ def load_from_dict(
         skills=skills_config,
         subagents=subagents_config,
         compaction=compaction_config,
+        prompt_suggestions=prompt_suggestions,
         search_api=search_api,
         search_depth=search_depth,
         background_auto_wait=background_auto_wait,

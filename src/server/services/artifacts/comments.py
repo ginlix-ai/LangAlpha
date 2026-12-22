@@ -459,6 +459,7 @@ class CommentSendScope:
         owner_id: str,
         chief_of_staff: bool,
         timezone: str | None,
+        reply_model: str | None = None,
     ) -> None:
         self._thread_id = thread_id
         # The comments are the workspace's owner's rows (a shared workspace's
@@ -467,6 +468,7 @@ class CommentSendScope:
         self._user_id = user_id
         self._chief_of_staff = chief_of_staff
         self._timezone = timezone
+        self._reply_model = reply_model
         self._request_key: str | None = None
         #: None until a claim ran.
         self._claimed: list[ClaimedComment] | None = None
@@ -622,6 +624,7 @@ class CommentSendScope:
                 first_query=self._title_query,
                 expected_title=None,
                 timezone=self._timezone,
+                reply_model=self._reply_model,
             )
 
     async def run_never_began(self) -> None:

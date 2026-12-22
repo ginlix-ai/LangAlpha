@@ -84,11 +84,43 @@ class IdleCompact:
     expires, natively, or nothing (see ``rebuild.TurnStartRebuilds.idle``)."""
 
 
-Ask = Compact | HandOff | WriteBrief | Measure | Parts | IdleCompact
+@dataclass(frozen=True)
+class Reply:
+    """Have the agent's model answer ``prompt`` as one more message of the
+    thread, off its prompt cache, and leave the thread as it is.
+
+    Only while the entry the turn's last answer read or wrote is sure to be
+    there (``warm.unless_warm``): on any doubt the call is not made.
+    """
+
+    prompt: str
+
+
+@dataclass(frozen=True)
+class Replied:
+    """The model's answer to a :class:`Reply`: its text, "" when it called a
+    tool, and the tokens it was sent and read from the cache."""
+
+    text: str
+    input_tokens: int
+    cached_tokens: int
+
+
+Ask = Compact | HandOff | WriteBrief | Measure | Parts | IdleCompact | Reply
 
 
 class NoCompaction(RuntimeError):
     """The agent's model chain holds no ``CompactionMiddleware`` to answer."""
+
+
+class CacheCold(RuntimeError):
+    """A :class:`Reply` not sent, for ``reason``: the thread's prompt cache is
+    not known to be warm. ``unreported`` is a route that says nothing of its
+    cache, so no thread on it ever is."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 class IdleSkipped(RuntimeError):
@@ -104,7 +136,7 @@ class Asked:
     """An ask on its way through the model node, and what answered it."""
 
     ask: Ask
-    answer: Compaction | HumanMessage | dict[str, int] | int | None = None
+    answer: Compaction | HumanMessage | dict[str, int] | int | Replied | None = None
     answered: bool = False
 
 
@@ -124,7 +156,7 @@ async def ask_between_turns(
     *,
     thread_id: str,
     store: Any | None = None,
-) -> Compaction | HumanMessage | dict[str, int] | int | None:
+) -> Compaction | HumanMessage | dict[str, int] | int | Replied | None:
     """``ask``, a compaction or a measure of the context, answered by the
     ``CompactionMiddleware`` in ``agent``'s model chain, ``state`` being the
     thread's checkpoint values.
@@ -134,14 +166,16 @@ async def ask_between_turns(
     when that summary is not one only its provider can read, a ``WriteBrief``
     with the compaction whose summary message is the brief, a ``Measure``
     with the context's size and a ``Parts`` with what is sent ahead of the
-    messages by part, neither calling a model. The calls made
-    for it report to the callbacks of the caller's runnable config, which bill
-    and trace them, as a turn's summarizer call reports to the turn's.
+    messages by part, neither calling a model. A ``Reply`` answers with what
+    the model said. The calls made for it report to the callbacks of the
+    caller's runnable config, which bill and trace them, as a turn's summarizer
+    call reports to the turn's.
 
     Raises:
         ValueError: When the view leaves nothing to summarize, or the model
             wrote no hand-off.
         NoCompaction: When ``agent`` compacts nothing.
+        CacheCold: When a ``Reply`` would not be read from the cache.
     """
     # The middleware's hook is a node of its own, named after it, so an agent
     # built without it is told apart before its model is called as if for a

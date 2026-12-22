@@ -777,6 +777,7 @@ harness.config.agent.CredentialSource
 harness.config.agent.IdleCompactConfig
 harness.config.agent.LLMConfig
 harness.config.agent.LLMDefinition
+harness.config.agent.PromptSuggestionConfig
 harness.config.agent.RunModel
 harness.config.agent.RunOn
 harness.config.agent.SkillsConfig

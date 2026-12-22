@@ -11,13 +11,12 @@ messages they typed count: a hand-off, an automation's run, a report-back or
 a wake never does, nor a message steered into a running turn.
 
 Truth is the bot's row. ``notes_messages`` is how many of the person's
-messages the notes were last written from. Nothing is claimed before the
-call: the notes and the mark are written together after it, in one
+messages the notes were last written from. Nothing is claimed on it before
+the call: the notes and the mark are written together after it, in one
 conditional update, only while the description, the mark, the keeping and the
 conversation are still the ones read, so a person's edit always wins and a
-worker that dies mid-call leaves nothing behind. Two turns ending close
-together may both pay for a call; the second write then finds the mark moved
-and writes nothing. A result close to the current notes moves only the mark,
+worker that dies mid-call leaves nothing behind. A short Redis lock keeps two
+turns ending close together from both paying for a call. A result close to the current notes moves only the mark,
 since each write reaches the conversation as a ``profile_changed`` row. An
 edit or a regenerate can cut the history below the mark; the mark then comes
 down to the count as it stands, so the next notes are owed ``REFRESH_EVERY``
@@ -35,6 +34,8 @@ import secrets
 from pydantic import BaseModel, Field
 
 from src.server.database import bots as bots_db
+from src.server.services.persistence.between_turns import BetweenTurns
+from src.utils.cache.redis_cache import get_cache_client
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,9 @@ REFRESH_EVERY = 20
 
 # Nobody waits on this call, so the cap is looser than the title's.
 _LLM_TIMEOUT_S = 30.0
+# How long one call keeps another turn's from starting. Never released: a turn
+# that read the mark before the call moved it asks for the lock after that.
+_CALL_LOCK_MS = 60_000
 # What the call reads: the latest messages, each cut, since the notes carry
 # what came before.
 _MESSAGES = 30
@@ -84,6 +88,10 @@ class BotNotesSchema(BaseModel):
     """Structured output for the notes call."""
 
     notes: str = Field(..., description="The notes")
+
+
+def _call_lock_key(bot_id: str) -> str:
+    return f"bot_notes:call:{bot_id}"
 
 
 def build_user_prompt(current: str, messages: list[str]) -> str:
@@ -126,8 +134,11 @@ def due_mark(messages: int, mark: int | None) -> bool:
     return messages - mark >= REFRESH_EVERY
 
 
-async def keep_notes_current(bot_id: str, user_id: str, thread_id: str) -> None:
-    """Write the bot's notes when they are owed. Never raises (except
+async def keep_notes_current(
+    bot_id: str, user_id: str, thread_id: str, *, reply_payer: str | None = None
+) -> None:
+    """Write the bot's notes when they are owed, ``reply_payer`` having paid
+    for the turn that ended (``REPLY_PAYER_META``). Never raises (except
     CancelledError)."""
     from src.server import runtime
 
@@ -154,7 +165,11 @@ async def keep_notes_current(bot_id: str, user_id: str, thread_id: str) -> None:
         logger.warning("bot_notes.read_failed", extra={"bot_id": bot_id, "error": str(e)[:200]})
         return
 
-    notes = await _written(llm_service, user_id, current, messages)
+    # With Redis out nobody can tell, and the notes are owed still at the next turn.
+    if await get_cache_client().acquire_lock(_call_lock_key(bot_id), "1", _CALL_LOCK_MS) is not True:
+        return
+    use = BetweenTurns(thread_id, "bot_notes", reply_payer)
+    notes = await _written(llm_service, user_id, current, messages, use)
     if notes is None:
         return  # owed still, so the next turn tries again
     if current and same_enough(current, notes):
@@ -172,7 +187,9 @@ async def keep_notes_current(bot_id: str, user_id: str, thread_id: str) -> None:
         logger.info(f"[bots] notes written for bot_id={bot_id} at {now} messages")
 
 
-async def _written(llm_service, user_id: str, current: str, messages: list[str]) -> str | None:
+async def _written(
+    llm_service, user_id: str, current: str, messages: list[str], use: BetweenTurns
+) -> str | None:
     """The notes the call writes, or None on any failure or an empty answer."""
     try:
         result = await asyncio.wait_for(
@@ -182,6 +199,7 @@ async def _written(llm_service, user_id: str, current: str, messages: list[str])
                 user_prompt=build_user_prompt(current, messages),
                 response_schema=BotNotesSchema,
                 slot="background",
+                between_turns=use,
             ),
             timeout=_LLM_TIMEOUT_S,
         )

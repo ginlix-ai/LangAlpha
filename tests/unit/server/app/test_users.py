@@ -1991,6 +1991,22 @@ async def test_the_summary_after_a_break_is_set_for_the_account_and_never_per_mo
 
 
 @pytest.mark.asyncio
+async def test_what_a_suggestion_reads_is_one_of_two_or_automatic(client):
+    async with _prefs_endpoint() as upsert:
+        statuses = [
+            (
+                await client.put(
+                    "/api/v1/users/me/preferences", json={"model_preference": {"suggestion_context": value}}
+                )
+            ).status_code
+            for value in ("digest", "thread", None, "auto_thread", [])
+        ]
+
+    assert statuses == [200, 200, 200, 400, 400]
+    assert upsert.await_count == 3
+
+
+@pytest.mark.asyncio
 async def test_valid_tuning_is_accepted_on_the_account_level(client):
     async with _prefs_endpoint() as upsert:
         resp = await client.put(

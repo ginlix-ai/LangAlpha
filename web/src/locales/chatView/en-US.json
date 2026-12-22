@@ -203,6 +203,7 @@
       "chartAlt": "Chart",
       "send": "Send message",
       "messageLabel": "Message to the agent",
+      "useSuggestion": "Use this suggestion",
       "dropFiles": "Drop files to upload",
       "attachment": {
         "retry": "Retry",

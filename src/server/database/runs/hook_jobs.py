@@ -18,6 +18,7 @@ from src.server.contracts.status import (
     to_public,
 )
 from src.server.contracts.handoff_keys import ORIGIN_THREAD_META, report_back_thread_of
+from src.server.contracts.turn_kinds import RUN_ORIGIN_META, UNWATCHED_RUN_META
 
 
 @dataclass
@@ -84,6 +85,22 @@ class IdleCompactPayload(TypedDict):
     run_id: str
     user_id: str
     workspace_id: Optional[str]
+
+
+#: A completed turn's job predicting the person's next message
+#: (``services.prompt_suggestion``).
+PROMPT_SUGGESTION_HOOK = "prompt_suggestion"
+
+
+class PromptSuggestionPayload(TypedDict):
+    thread_id: str
+    run_id: str
+    #: The person the turn ran for, the one its suggestion is shown to.
+    user_id: str
+    #: ``PROMPT_SUGGESTION_META``.
+    context: str
+    #: ``REPLY_PAYER_META``.
+    reply_payer: Optional[str]
 
 
 #: Run metadata key naming the bot whose conversation a run is on.
@@ -219,6 +236,17 @@ SETTLE_NEWS_GRACE_SECONDS = 8.0
 #: Run metadata key for where an attempt ran ({"platform", ...}), stamped at
 #: START by ``request_prep.surface_stamp``.
 SURFACE_META = "surface"
+#: The surfaces the web app draws; any other surface a turn ran on is a chat
+#: app, which answers the user itself.
+APP_SURFACES = frozenset({"web", "market_view"})
+
+
+def ran_in_app(meta: Mapping[str, Any]) -> bool:
+    """Whether the run was sent from the web app, a plain turn of which
+    records no surface."""
+    surface = meta.get(SURFACE_META)
+    platform = (surface.get("platform") if isinstance(surface, dict) else None) or ""
+    return platform.partition(":")[0] in ("", *APP_SURFACES)
 
 #: Run metadata key naming the organization of the shared workspace a run is
 #: in, stamped at START; absent on every other run.
@@ -230,6 +258,15 @@ WAKEUP_QUIET_META = "wakeup_quiet"
 #: Run metadata key, true when the turn ran for a user with the
 #: ``idle_compaction`` feature on; stamped by the finalize.
 IDLE_COMPACTION_META = "idle_compaction"
+
+#: Run metadata key for what the completed turn's suggestion is predicted from
+#: (``prompt_suggestion.context.Context``); absent for a user with the feature
+#: off; stamped by the finalize.
+PROMPT_SUGGESTION_META = "prompt_suggestion"
+
+#: Run metadata key for who paid for the turn's model (``Payer``), which
+#: decides whether work beside its reply is charged; stamped by the finalize.
+REPLY_PAYER_META = "reply_payer"
 
 
 def is_unchanged_quiet(meta: Mapping[str, Any]) -> bool:
@@ -266,6 +303,8 @@ def build_finalize_jobs(
     push_enabled: bool = False,
     restart_interrupted: bool = False,
     idle_compaction: bool = False,
+    prompt_suggestion: Optional[str] = None,
+    reply_payer: Optional[str] = None,
     shared_org_id: Optional[str] = None,
     mention: Optional[Mapping[str, Any]] = None,
 ) -> Callable[[str], List[HookJob]]:
@@ -371,6 +410,21 @@ def build_finalize_jobs(
                         run_id=run_id,
                         user_id=user_id,
                         workspace_id=workspace_id,
+                    ),
+                )
+            )
+
+        if user_id and final_status == "completed" and not superseded and prompt_suggestion:
+            jobs.append(
+                HookJob(
+                    hook_type=PROMPT_SUGGESTION_HOOK,
+                    idempotency_key=f"{run_id}:{PROMPT_SUGGESTION_HOOK}",
+                    payload=PromptSuggestionPayload(
+                        thread_id=thread_id,
+                        run_id=run_id,
+                        user_id=user_id,
+                        context=prompt_suggestion,
+                        reply_payer=reply_payer,
                     ),
                 )
             )
@@ -489,6 +543,19 @@ def build_finalize_jobs(
     return _jobs
 
 
+def _suggestion_context(meta: Mapping[str, Any]) -> Optional[str]:
+    """What the run's suggestion is predicted from, or None where nobody is
+    there to be offered one: only the person's own turn, watched as it ran,
+    or a report-back that answers one. A chat app has no composer to offer
+    it in, and a bot's conversation none of its thread's own."""
+    if meta.get(UNWATCHED_RUN_META) or meta.get(BOT_RUN_META) or not ran_in_app(meta):
+        return None
+    if meta.get(RUN_ORIGIN_META) not in ("turn", "report"):
+        return None
+    context = meta.get(PROMPT_SUGGESTION_META)
+    return context if isinstance(context, str) else None
+
+
 def build_finalize_jobs_from_run_row(
     run: Dict[str, Any],
     *,
@@ -521,6 +588,8 @@ def build_finalize_jobs_from_run_row(
         push_enabled=env.APNS_ENABLED,
         restart_interrupted=not as_ordinary_stop and is_restart_interrupted(run),
         idle_compaction=meta.get(IDLE_COMPACTION_META) is True,
+        prompt_suggestion=_suggestion_context(meta),
+        reply_payer=meta.get(REPLY_PAYER_META),
         shared_org_id=meta.get(SHARED_ORG_META),
         mention=meta.get(MENTION_RUN_META),
     )

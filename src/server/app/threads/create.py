@@ -173,6 +173,8 @@ async def create_thread_endpoint(
         first_query=request.first_query,
         expected_title=title_stamp,
         timezone=request.timezone,
+        reply_model=request.llm_model,
+        model_named="llm_model" in request.model_fields_set,
     )
     if named_title is not None:
         # No title call will name it, so its handle comes from its title now.

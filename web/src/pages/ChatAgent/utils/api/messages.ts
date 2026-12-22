@@ -4,6 +4,7 @@
  */
 import { edgeBlockOf } from '@/api/errors';
 import { authSessionCheck } from '@/lib/authResets';
+import type { PromptSuggestion } from '@/lib/promptSuggestions';
 import { api } from '@/api/client';
 import { writePackContext, type PackRequestContext } from '@/packs/wire';
 import type { ArtifactCommentSendFields, CommentSend, WorkflowRunStatus } from '@/types/api';
@@ -372,6 +373,8 @@ export type WorkflowStatusResponse = Partial<ThreadReportBackStatus> & {
   // The user's steers an errored turn left queued, oldest first: the next
   // turn on the thread reads them. Absent on older backends.
   pending_steers?: HeldSteer[];
+  // The next message predicted for this user after the thread's latest run.
+  prompt_suggestion?: PromptSuggestion | null;
   [key: string]: unknown;
 };
 
