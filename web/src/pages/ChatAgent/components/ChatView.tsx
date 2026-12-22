@@ -182,6 +182,7 @@ import { useForkThread } from './chatView/useForkThread';
 import { ForkedFromLink } from './chatView/ForkedFromLink';
 import type { SubagentInfo } from './messageList/types';
 import { ThreadPrivacyRow } from './chatView/threadPrivacy';
+import { useSuggestedMessage } from './chatView/useSuggestedMessage';
 import { useThreadPrivacy } from './chatView/useThreadPrivacy';
 import { withCopy } from '@/i18n';
 import { draftKeys } from '@/lib/composerDrafts';
@@ -490,6 +491,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // to the panel would give every unsent chat in a workspace one shared strip.
   const liveThreadId = currentThreadId || threadId;
   const panelThreadId = liveThreadId && liveThreadId !== '__default__' ? liveThreadId : undefined;
+  const suggestedMessage = useSuggestedMessage(panelThreadId);
   // A standalone opener leaves the visible draft in place. Keep its key
   // through the optimistic message so useComposerDraft can move it to the
   // thread when the ID arrives. A different page's opener owns no draft here.
@@ -2191,6 +2193,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           onStop={handleStopButton}
                           isLoading={isLoading}
                           isCompacting={!!isCompacting}
+                          {...suggestedMessage}
                           files={mentionFiles}
                           tokenUsage={tokenUsage}
                           tokenUsagePending={isLoadingHistory}

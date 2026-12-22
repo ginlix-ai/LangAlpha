@@ -197,6 +197,7 @@
       "chartAlt": "图表",
       "send": "发送消息",
       "messageLabel": "发给 Agent 的消息",
+      "useSuggestion": "使用这条建议",
       "dropFiles": "拖放文件以上传",
       "attachment": {
         "retry": "重试",

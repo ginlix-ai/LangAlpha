@@ -23,6 +23,8 @@ export interface EnsureThreadIdArgs {
   platform: string | null | undefined;
   /** The user's zone, which the title reads relative dates on. */
   timezone: string;
+  /** The model the send names; absent when it follows the account's default. */
+  llmModel?: string;
   /** The composer's subagents pick for the new thread; absent leaves the
    *  owner's default to the server. */
   subagentsAllowed?: boolean;
@@ -58,6 +60,7 @@ export async function ensureThreadId({
   title,
   platform,
   timezone,
+  llmModel,
   subagentsAllowed,
   reasoningEffortOverride,
   fastModeOverride,
@@ -82,6 +85,7 @@ export async function ensureThreadId({
       title,
       platform,
       timezone,
+      llmModel: llmModel ?? null,
       subagentsAllowed,
       reasoningEffort: reasoningEffortOverride,
       fastMode: fastModeOverride,

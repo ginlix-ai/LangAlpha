@@ -57,6 +57,51 @@
   transform: translateY(-50%);
 }
 
+/* The predicted next message, over the empty field in the placeholder's place.
+   One line: taking it shows the whole of it in the box before it is sent. */
+.composer-suggestion {
+  position: absolute;
+  z-index: 1;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text-tertiary);
+  pointer-events: none;
+}
+
+.composer-suggestion-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-suggestion-key {
+  /* Room to the action bar below the line and the box's edge above it. */
+  --tap-target-h: 40px;
+  --tap-target-y: -4px;
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-text-tertiary);
+  pointer-events: auto;
+}
+
+.composer-suggestion-key kbd {
+  padding: 3px 5px;
+  border: 1px solid var(--color-border-muted);
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1;
+}
+
+@media (hover: hover) {
+  .composer-suggestion-key:hover { color: var(--color-text-primary); }
+}
+
 /* ====== A chip: a paste, a chart or a sheet range in the composer, and any of
    them or a quote once sent ====== */
 

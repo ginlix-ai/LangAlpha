@@ -9,6 +9,7 @@ import type React from 'react';
 import { useState, useRef, useEffect, useCallback, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
+import { takePromptSuggestion } from '@/lib/promptSuggestions';
 import { queryKeys } from '@/lib/queryKeys';
 import { holdReload } from '@/lib/reloadHolds';
 import { useHomeTimezone } from '@/hooks/useHomeTimezone';
@@ -1445,6 +1446,7 @@ export function useChatMessages(
       const counted = status.token_totals;
       setTokenUsage((prev) => (counted ? withServerTotals(prev, counted) : withoutServerTotals(prev)));
       setNextSummary(status.next_summary ?? null);
+      takePromptSuggestion(threadId, status.prompt_suggestion, snapshotAtMs);
 
       // Capture share status from workflow status response
       if (status.is_shared !== undefined) {
@@ -2688,6 +2690,7 @@ export function useChatMessages(
       title: threadTitle,
       platform,
       timezone: userTimezone,
+      llmModel: model || undefined,
       subagentsAllowed,
       reasoningEffortOverride,
       fastModeOverride,
