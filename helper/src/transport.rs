@@ -150,6 +150,22 @@ async fn tcp(
 }
 
 pub async fn connect(target: &Target) -> Result<Connection> {
+    connect_with(target, 443, || {
+        Ok(
+            rustls::ClientConfig::builder_with_provider(crate::tls::provider())
+                .with_safe_default_protocol_versions()?
+                .with_platform_verifier()?
+                .with_no_client_auth(),
+        )
+    })
+    .await
+}
+
+async fn connect_with(
+    target: &Target,
+    https_port: u16,
+    tls: impl FnOnce() -> Result<rustls::ClientConfig>,
+) -> Result<Connection> {
     let direct = async {
         let deadline = Instant::now() + Duration::from_secs(15);
         let (socket, peer) = tcp(&target.host, target.port, deadline).await?;
@@ -166,11 +182,13 @@ pub async fn connect(target: &Target) -> Result<Connection> {
     };
     let fallback = async {
         let deadline = Instant::now() + Duration::from_secs(7);
-        let (socket, peer) = tcp(host, 443, deadline).await?;
-        let stream = timeout_at(deadline, upgrade(host, path, socket))
-            .await
-            .context(ProxyReached)?
-            .context(ProxyReached)?;
+        let (socket, peer) = tcp(host, https_port, deadline).await?;
+        let stream = timeout_at(deadline, async {
+            upgrade(host, path, socket, tls()?).await
+        })
+        .await
+        .context(ProxyReached)?
+        .context(ProxyReached)?;
         tracing::info!("Connected to the gateway over secure WebSocket");
         Ok(Connection {
             stream: Box::new(stream),
@@ -188,11 +206,12 @@ pub async fn connect(target: &Target) -> Result<Connection> {
         })
 }
 
-async fn upgrade(host: &str, path: &str, socket: WriteWatch<TcpStream>) -> Result<DuplexStream> {
-    let config = rustls::ClientConfig::builder_with_provider(crate::tls::provider())
-        .with_safe_default_protocol_versions()?
-        .with_platform_verifier()?
-        .with_no_client_auth();
+async fn upgrade(
+    host: &str,
+    path: &str,
+    socket: WriteWatch<TcpStream>,
+    config: rustls::ClientConfig,
+) -> Result<DuplexStream> {
     let name = ServerName::try_from(host.to_owned())?;
     let tls = tokio_rustls::TlsConnector::from(Arc::new(config))
         .connect(name, socket)
@@ -273,6 +292,76 @@ mod tests {
     use super::*;
     use tokio::time::timeout;
     use tokio_tungstenite::tungstenite::protocol::Role;
+
+    #[tokio::test]
+    async fn split_host_fallback_uses_the_edge_for_tls_and_http() -> Result<()> {
+        use russh::keys::{Algorithm, PrivateKey};
+        use rustls::pki_types::PrivatePkcs8KeyDer;
+        use tokio::net::TcpListener;
+        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let port = listener.local_addr()?.port();
+        let direct = TcpListener::bind("127.0.0.1:0").await?;
+        let target = Target {
+            host: "127.0.0.1".into(),
+            port: direct.local_addr()?.port(),
+            websocket: WebSocket::Edge("localhost".into()),
+            pin: PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?
+                .public_key()
+                .clone(),
+        };
+        drop(direct);
+
+        let identity = rcgen::generate_simple_self_signed(vec!["localhost".into()])?;
+        let cert = identity.cert.der().clone();
+        let key = PrivatePkcs8KeyDer::from(identity.signing_key.serialize_der());
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(cert.clone())?;
+        let server = rustls::ServerConfig::builder_with_provider(crate::tls::provider())
+            .with_safe_default_protocol_versions()?
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key.into())?;
+        let client = || {
+            Ok(
+                rustls::ClientConfig::builder_with_provider(crate::tls::provider())
+                    .with_safe_default_protocol_versions()?
+                    .with_root_certificates(roots)
+                    .with_no_client_auth(),
+            )
+        };
+
+        const BANNER: &[u8] = b"SSH-2.0-test\r\n";
+        let edge = async {
+            let (socket, _) = listener.accept().await?;
+            let tls = tokio_rustls::TlsAcceptor::from(Arc::new(server))
+                .accept(socket)
+                .await?;
+            assert_eq!(tls.get_ref().1.server_name(), Some("localhost"));
+            #[expect(
+                clippy::result_large_err,
+                reason = "tungstenite requires an HTTP error response"
+            )]
+            let check = |req: &Request, response: Response| {
+                assert_eq!(req.headers()["host"], "localhost");
+                assert_eq!(req.uri(), "/ws/ssh");
+                Ok(response)
+            };
+            let mut ws = tokio_tungstenite::accept_hdr_async(tls, check).await?;
+            ws.send(Message::binary(BANNER)).await?;
+            Ok::<_, anyhow::Error>(())
+        };
+        timeout(Duration::from_secs(10), async {
+            let (mut route, ()) = tokio::try_join!(connect_with(&target, port, client), edge)?;
+            assert!(route.websocket);
+            let mut received = [0; BANNER.len()];
+            route.stream.read_exact(&mut received).await?;
+            assert_eq!(received, BANNER);
+            Ok(())
+        })
+        .await?
+    }
+
     #[test]
     fn reports_handshake_failures_without_response_text() {
         use tokio_tungstenite::tungstenite::{Error, http::Response};
