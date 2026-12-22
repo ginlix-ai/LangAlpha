@@ -346,6 +346,23 @@ class TestFormatPriceSummary:
 
 class TestFetchDailyPrices:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("days, chart_currency, expected_interval", [
+        (5, "USD", "5min"), (20, "USD", "1hour"), (5, "GBP", "daily"),
+    ])
+    async def test_london_dollar_bars_label_table_summary_and_chart(self, days, chart_currency, expected_interval):
+        provider = _make_fake_market_provider(
+            daily_bars=[dict(bar, currency="USD") for bar in _make_provider_bars(days)],
+            intraday_bars=[dict(bar, currency=chart_currency) for bar in _make_provider_bars(10)],
+            source="yfinance",
+        )
+        provider.get_snapshots.return_value = []
+        with patch(f"{_PRICES_MOD}.get_market_data_provider", return_value=provider):
+            content, artifact = await fetch_daily_prices("CSPX.L", limit=days)
+        assert "$150.00" in content and "£" not in content
+        assert artifact["price_currency"] == "USD"
+        assert artifact["chart_interval"] == expected_interval
+
+    @pytest.mark.asyncio
     async def test_side_reads_record_no_fallback_the_answer_did_not_take(self):
         # The live stamp and the intraday chart are extras to the daily table:
         # their misses are not the answer's, so they stay out of its note.
@@ -2926,6 +2943,17 @@ class TestFetchQuote:
         with patch(f"{_QCS_MOD}.get_cache_client", return_value=cache), \
                 patch(f"{_QCS_MOD}.fill_quote_names", new=AsyncMock()):
             yield
+
+    @pytest.mark.asyncio
+    async def test_different_quote_currencies_on_one_venue(self):
+        provider = _make_fake_snapshot_provider([
+            {"symbol": "CSPX.L", "price": 792.91, "currency": "USD"},
+            {"symbol": "VOD.L", "price": 1.25, "currency": "GBP"},
+        ])
+        with patch(f"{_QCS_MOD}.get_market_data_provider", return_value=provider):
+            content, artifact = await fetch_quote(["CSPX.L", "VOD.L"])
+        assert "$792.91" in content and "£1.25" in content
+        assert [row["currency"] for row in artifact["quotes"]] == ["USD", "GBP"]
 
     @pytest.mark.asyncio
     async def test_multi_symbol_quotes(self):

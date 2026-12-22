@@ -191,13 +191,15 @@ async def test_yfinance_intraday_us_untouched():
 
 
 @pytest.mark.asyncio
-async def test_yfinance_snapshot_lse_scaled_percent_and_volume_invariant():
+@pytest.mark.parametrize("currency", [None, "GBp", "GBX"])
+async def test_yfinance_snapshot_lse_scaled_percent_and_volume_invariant(currency):
     with patch(
         "src.data_client.yfinance.data_source._fetch_single_snapshot",
-        side_effect=lambda sym, ref: _yf_snapshot(sym),
+        side_effect=lambda sym, ref: _yf_snapshot(sym, currency=currency),
     ):
         snaps = await YFinanceDataSource().get_snapshots([LSE])
     s = snaps[0]
+    assert s.get("currency") == ("GBP" if currency else None)
     assert s["symbol"] == LSE
     assert s["price"] == pytest.approx(0.985)
     assert s["change"] == pytest.approx(0.015)
@@ -324,7 +326,7 @@ async def test_yfinance_london_dollar_prices_agree_across_native_reads():
         metrics = yf_key_metrics(symbol)[0]
         snapshot = (await YFinanceDataSource().get_snapshots([symbol]))[0]
         bar = (await YFinanceDataSource().get_daily(symbol))[0]
-    assert profile["currency"] == "USD"
+    assert profile["currency"] == snapshot["currency"] == bar["currency"] == "USD"
     assert profile["price"] == quote["price"] == snapshot["price"] == bar["close"] == 117.2
     assert profile["marketCap"] == quote["marketCap"] == metrics["marketCap"] == 117200
     assert quote["dayHigh"] == snapshot["high"] == bar["high"] == 118

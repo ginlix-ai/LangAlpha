@@ -15,6 +15,14 @@ def minor_unit(code: str | None) -> tuple[str, int] | None:
     return (major, 10**_MINOR_PLACES) if major else None
 
 
+def major_currency(code: str | None) -> str | None:
+    """The currency of a price after scaling, never the issuer's reporting currency."""
+    if not isinstance(code, str) or len(code) != 3 or not code.isascii() or not code.isalpha():
+        return None
+    minor = minor_unit(code)
+    return minor[0] if minor else code.upper()
+
+
 def price_places(currency: str | None, fallback: int) -> int:
     """A venue default only applies when Yahoo did not name the quote unit."""
     if not isinstance(currency, str) or not currency:

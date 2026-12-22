@@ -1303,7 +1303,7 @@
   },
   "mcp:yf_fundamentals:compare_financials": {
     "doc_lines": [
-      "Compare financial statements across symbols. Dates are YYYY-MM-DD, oldest first.",
+      "Compare financial statements across symbols.",
       "",
       "Args:",
       "    symbols: Symbols, e.g. [\"AAPL\", \"MSFT\"].",
@@ -1313,12 +1313,12 @@
       "",
       "Returns:",
       "    dict: {statement_type, period, currencies, count, data, units, source,",
-      "    successful_tickers, errors?}. data maps symbol to a list of dated",
-      "    records like the single-symbol tools. currencies maps each symbol to",
-      "    its reporting currency. count totals periods across distinct symbols.",
-      "    Check errors for missing symbols. If truncated, available_periods_by_symbol maps only",
-      "    symbols missing older periods to their full counts. Retry those symbols",
-      "    with limit set to the largest count. On error: {error, detail}."
+      "    successful_tickers, errors?}. data maps each symbol to statement rows",
+      "    dated YYYY-MM-DD, oldest first. currencies gives reporting currencies.",
+      "    count totals periods across distinct symbols. Check errors for missing",
+      "    symbols. If truncated, available_periods_by_symbol gives full counts",
+      "    only for symbols missing older periods. Retry those symbols with limit",
+      "    set to the largest count. On error: {error, detail}."
     ],
     "params": [
       "limit",
@@ -1358,7 +1358,7 @@
   },
   "mcp:yf_fundamentals:get_balance_sheet": {
     "doc_lines": [
-      "Balance sheet. Dates are YYYY-MM-DD, oldest first.",
+      "Balance sheet.",
       "",
       "Args:",
       "    symbol: Symbol, e.g. \"AAPL\".",
@@ -1368,7 +1368,8 @@
       "Returns:",
       "    dict: {symbol, currency?, period, count, data, units, source}. data is a",
       "    list of {date, total_assets, total_debt, ...} in reporting currency.",
-      "    If truncated, older periods were omitted. Repeat with limit=available_periods.",
+      "    Dates are YYYY-MM-DD, oldest first. If truncated, repeat with",
+      "    limit=available_periods to include older periods.",
       "    On error: {error, detail, symbol}."
     ],
     "params": [
@@ -1382,7 +1383,7 @@
   },
   "mcp:yf_fundamentals:get_cash_flow": {
     "doc_lines": [
-      "Cash flow statement. Dates are YYYY-MM-DD, oldest first.",
+      "Cash flow statement.",
       "",
       "Args:",
       "    symbol: Symbol, e.g. \"AAPL\".",
@@ -1392,7 +1393,8 @@
       "Returns:",
       "    dict: {symbol, currency?, period, count, data, units, source}. data is a",
       "    list of {date, operating_cash_flow, capital_expenditure, ...} in reporting currency.",
-      "    If truncated, older periods were omitted. Repeat with limit=available_periods.",
+      "    Dates are YYYY-MM-DD, oldest first. If truncated, repeat with",
+      "    limit=available_periods to include older periods.",
       "    On error: {error, detail, symbol}."
     ],
     "params": [
@@ -1475,7 +1477,7 @@
   },
   "mcp:yf_fundamentals:get_income_statement": {
     "doc_lines": [
-      "Income statement. Dates are YYYY-MM-DD, oldest first.",
+      "Income statement.",
       "",
       "Args:",
       "    symbol: Symbol, e.g. \"AAPL\".",
@@ -1485,7 +1487,8 @@
       "Returns:",
       "    dict: {symbol, currency?, period, count, data, units, source}. data is a",
       "    list of {date, revenue, net_income, eps, ...} in reporting currency.",
-      "    If truncated, older periods were omitted. Repeat with limit=available_periods.",
+      "    Dates are YYYY-MM-DD, oldest first. If truncated, repeat with",
+      "    limit=available_periods to include older periods.",
       "    On error: {error, detail, symbol}."
     ],
     "params": [

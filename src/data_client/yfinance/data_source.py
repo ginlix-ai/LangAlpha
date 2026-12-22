@@ -31,7 +31,7 @@ from market_protocol.enums import AssetClass, MarketPhase
 from market_protocol.symbology import ALWAYS_24_7, FUTURES_MIC, WEEKDAYS_24_5
 from src.packs.finance.market_hours import interval_seconds, is_pre_market_print
 
-from .units import price_places
+from .units import major_currency, price_places
 from .yahoo import yahoo_quotes, yahoo_symbol, yahoo_ticker
 
 logger = logging.getLogger(__name__)
@@ -178,7 +178,15 @@ def _fetch_history(
     df = df.copy().dropna(subset=["Open", "High", "Low", "Close"])
     if day_tz is not None:
         df.index = [datetime.combine(i.date(), time(), day_tz) for i in df.index]
-    return [_normalize_bar(idx, row, places) for idx, row in df.iterrows()]
+    # Bars can be sliced or cached independently before supplying a closing quote.
+    code = major_currency(currency)
+    bars = []
+    for idx, row in df.iterrows():
+        bar = _normalize_bar(idx, row, places)
+        if code:
+            bar["currency"] = code
+        bars.append(bar)
+    return bars
 
 
 def _place_in_sessions(
@@ -489,8 +497,10 @@ class YFinanceDataSource:
             if api in quotes:
                 snap = _pre_market_snapshot(snap, quotes[api], now)
             snap["symbol"] = original
-            places = price_places(snap.pop("currency", None), minor_unit_places(original))
-            scale_snapshot_prices(snap, places)
+            currency = snap.pop("currency", None)
+            scale_snapshot_prices(snap, price_places(currency, minor_unit_places(original)))
+            if not is_index and (code := major_currency(currency)):
+                snap["currency"] = code
             out.append(snap)
         return out
 

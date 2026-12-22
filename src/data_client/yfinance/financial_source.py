@@ -22,7 +22,7 @@ from src.data_client.base import SCREEN_HOME_EXCHANGES
 from src.data_client.normalize import minor_unit_places, route_ref, scale_price, scale_snapshot_prices
 
 from .data_source import _fetch_single_snapshot
-from .units import minor_unit, price_places
+from .units import major_currency, price_places
 from .yahoo import yahoo_ticker
 
 logger = logging.getLogger(__name__)
@@ -193,11 +193,10 @@ def _get_profile(symbol: str) -> list[dict[str, Any]]:
     currency = _quote_metadata(ticker, info, "currency")
     exchange = _quote_metadata(ticker, info, "exchange")
     places = price_places(currency, minor_unit_places(symbol))
-    minor = minor_unit(currency)
     profile = {
         "symbol": symbol,
         "companyName": info.get("longName") or info.get("shortName"),
-        "currency": minor[0] if minor else currency,
+        "currency": major_currency(currency),
         "exchange": exchange,
         "exchangeShortName": exchange,
         "industry": info.get("industry"),

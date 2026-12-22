@@ -197,7 +197,7 @@ _OUT_GET_INCOME_STATEMENT = output_model(
 def get_income_statement(
     symbol: Ticker, period: Period = "quarter", limit: int = 10
 ) -> _OUT_GET_INCOME_STATEMENT:
-    """Income statement. Dates are YYYY-MM-DD, oldest first.
+    """Income statement.
 
     Args:
         symbol: Symbol, e.g. "AAPL".
@@ -207,7 +207,8 @@ def get_income_statement(
     Returns:
         dict: {symbol, currency?, period, count, data, units, source}. data is a
         list of {date, revenue, net_income, eps, ...} in reporting currency.
-        If truncated, older periods were omitted. Repeat with limit=available_periods.
+        Dates are YYYY-MM-DD, oldest first. If truncated, repeat with
+        limit=available_periods to include older periods.
         On error: {error, detail, symbol}.
     """
     return _statement(symbol, "income", period, limit)
@@ -227,7 +228,7 @@ _OUT_GET_BALANCE_SHEET = output_model(
 def get_balance_sheet(
     symbol: Ticker, period: Period = "quarter", limit: int = 10
 ) -> _OUT_GET_BALANCE_SHEET:
-    """Balance sheet. Dates are YYYY-MM-DD, oldest first.
+    """Balance sheet.
 
     Args:
         symbol: Symbol, e.g. "AAPL".
@@ -237,7 +238,8 @@ def get_balance_sheet(
     Returns:
         dict: {symbol, currency?, period, count, data, units, source}. data is a
         list of {date, total_assets, total_debt, ...} in reporting currency.
-        If truncated, older periods were omitted. Repeat with limit=available_periods.
+        Dates are YYYY-MM-DD, oldest first. If truncated, repeat with
+        limit=available_periods to include older periods.
         On error: {error, detail, symbol}.
     """
     return _statement(symbol, "balance", period, limit)
@@ -257,7 +259,7 @@ _OUT_GET_CASH_FLOW = output_model(
 def get_cash_flow(
     symbol: Ticker, period: Period = "quarter", limit: int = 10
 ) -> _OUT_GET_CASH_FLOW:
-    """Cash flow statement. Dates are YYYY-MM-DD, oldest first.
+    """Cash flow statement.
 
     Args:
         symbol: Symbol, e.g. "AAPL".
@@ -267,7 +269,8 @@ def get_cash_flow(
     Returns:
         dict: {symbol, currency?, period, count, data, units, source}. data is a
         list of {date, operating_cash_flow, capital_expenditure, ...} in reporting currency.
-        If truncated, older periods were omitted. Repeat with limit=available_periods.
+        Dates are YYYY-MM-DD, oldest first. If truncated, repeat with
+        limit=available_periods to include older periods.
         On error: {error, detail, symbol}.
     """
     return _statement(symbol, "cash", period, limit)
@@ -422,7 +425,7 @@ def compare_financials(
     period: Period = "quarter",
     limit: int = 10,
 ) -> _OUT_COMPARE_FINANCIALS:
-    """Compare financial statements across symbols. Dates are YYYY-MM-DD, oldest first.
+    """Compare financial statements across symbols.
 
     Args:
         symbols: Symbols, e.g. ["AAPL", "MSFT"].
@@ -432,12 +435,12 @@ def compare_financials(
 
     Returns:
         dict: {statement_type, period, currencies, count, data, units, source,
-        successful_tickers, errors?}. data maps symbol to a list of dated
-        records like the single-symbol tools. currencies maps each symbol to
-        its reporting currency. count totals periods across distinct symbols.
-        Check errors for missing symbols. If truncated, available_periods_by_symbol maps only
-        symbols missing older periods to their full counts. Retry those symbols
-        with limit set to the largest count. On error: {error, detail}.
+        successful_tickers, errors?}. data maps each symbol to statement rows
+        dated YYYY-MM-DD, oldest first. currencies gives reporting currencies.
+        count totals periods across distinct symbols. Check errors for missing
+        symbols. If truncated, available_periods_by_symbol gives full counts
+        only for symbols missing older periods. Retry those symbols with limit
+        set to the largest count. On error: {error, detail}.
     """
     period = _period(period)
     if period not in ("annual", "quarter") or limit < 1:
