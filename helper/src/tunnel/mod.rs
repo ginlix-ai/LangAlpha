@@ -16,7 +16,6 @@ use anyhow::{Context, Result, bail};
 use russh::client::{self, ChannelOpenHandle, Handle};
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::{Channel, ChannelMsg};
-use tokio::net::TcpStream;
 use tokio::sync::{oneshot, watch};
 use tracing::{info, warn};
 
@@ -29,7 +28,7 @@ use crate::keys::Pinned;
 use crate::marker::RunFacts;
 use crate::power::{Power, PowerHub};
 use crate::server::{self, Machine};
-use crate::socket::{WriteWatch, give_up_unacked};
+use crate::transport;
 
 // The forward the gateway expects, the one `ssh -R langalpha:22:...` asks for.
 const FORWARD_HOST: &str = "langalpha";
@@ -42,11 +41,6 @@ const SUPERSEDE: &str = "supersede";
 const SUPERSEDE_TIMEOUT: Duration = Duration::from_secs(15);
 // How long the gateway may take to answer a login.
 const LOGIN_WAIT: Duration = Duration::from_secs(15);
-// How long the gateway may take none of what is sent before the connection
-// counts as dead. A live link, however saturated, acks within seconds; a
-// connection the gateway has left can otherwise hold until the kernel stops
-// retransmitting, about nine minutes on macOS.
-const STALL: Duration = Duration::from_secs(60);
 // How long the gateway may take to grant the forward.
 const FORWARD_WAIT: Duration = Duration::from_secs(15);
 // How long a login closed on purpose may take to end.
@@ -161,17 +155,19 @@ impl Gateway {
     }
 
     /// A login as the tunnel; None when the gateway refused it.
-    async fn log_in<H>(&self, config: client::Config, handler: H) -> Result<Option<Handle<H>>>
+    async fn log_in<H>(
+        &self,
+        stream: Box<dyn transport::Stream>,
+        config: client::Config,
+        handler: H,
+    ) -> Result<Option<Handle<H>>>
     where
         H: client::Handler<Error = anyhow::Error> + Send + 'static,
     {
-        let mut handle = tokio::time::timeout(LOGIN_WAIT, async {
-            let socket = TcpStream::connect((self.target.host.as_str(), self.target.port)).await?;
-            if let Err(e) = give_up_unacked(&socket, STALL) {
-                warn!("Could not bound the tunnel's retransmissions: {e}");
-            }
-            client::connect_stream(Arc::new(config), WriteWatch::new(socket, STALL), handler).await
-        })
+        let mut handle = tokio::time::timeout(
+            LOGIN_WAIT,
+            client::connect_stream(Arc::new(config), stream, handler),
+        )
         .await
         .context("no answer from the gateway")??;
         let key = PrivateKeyWithHashAlg::new(self.key.clone(), None);
@@ -189,6 +185,17 @@ impl Gateway {
         link: &watch::Sender<Link>,
         woke: u64,
     ) -> Result<Ended> {
+        let route = transport::connect(&self.target).await?;
+        self.hold_route(route, machine, link, woke).await
+    }
+
+    async fn hold_route(
+        &self,
+        route: transport::Connection,
+        machine: &Arc<Machine>,
+        link: &watch::Sender<Link>,
+        woke: u64,
+    ) -> Result<Ended> {
         let config = client::Config {
             keepalive_interval: Some(Duration::from_secs(15)),
             keepalive_max: 3,
@@ -202,7 +209,7 @@ impl Gateway {
             machine: machine.clone(),
             _session: session,
         };
-        let Some(mut handle) = self.log_in(config, client).await? else {
+        let Some(mut handle) = self.log_in(route.stream, config, client).await? else {
             return Ok(Ended::Refused);
         };
         if self.superseded() {
@@ -225,7 +232,10 @@ impl Gateway {
             control::open(&handle),
             &self.control,
             &self.power,
-            &self.target,
+            control::Route {
+                target: &self.target,
+                websocket: route.websocket,
+            },
             woke,
             link.subscribe(),
             machine,
@@ -274,7 +284,8 @@ impl Gateway {
                 preferred: server::preferred(),
                 ..Default::default()
             };
-            let Some(handle) = self.log_in(config, pinned).await? else {
+            let route = transport::connect(&self.target).await?;
+            let Some(handle) = self.log_in(route.stream, config, pinned).await? else {
                 bail!("the gateway refused the old tunnel's login");
             };
             let mut channel = handle.channel_open_session().await?;

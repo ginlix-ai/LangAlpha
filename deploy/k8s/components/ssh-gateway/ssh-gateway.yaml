@@ -82,6 +82,8 @@ spec:
               value: "true"
             - name: SSH_GATEWAY_LISTEN
               value: 0.0.0.0:2022
+            - name: SSH_GATEWAY_WSS_LISTEN
+              value: "0"
             - name: SSH_GATEWAY_DIAL_LISTEN
               value: 0.0.0.0:2023
             # A mass reconnect asks for a connection per tunnel at once; past

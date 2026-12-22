@@ -1,0 +1,393 @@
+//! Transport selection ends before SSH sees a byte. A refused key or login
+//! must never trigger another attempt through a different route.
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use futures_util::{SinkExt, StreamExt};
+use rustls::pki_types::ServerName;
+use rustls_platform_verifier::BuilderVerifierExt;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream};
+use tokio::net::{TcpStream, lookup_host};
+use tokio::time::{Instant, timeout, timeout_at};
+use tokio_tungstenite::tungstenite::{Message, protocol::WebSocketConfig};
+use tokio_tungstenite::{WebSocketStream, client_async_with_config};
+
+use crate::failure::Failure;
+use crate::folder::Target;
+use crate::socket::{WriteWatch, give_up_unacked};
+
+pub(crate) trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
+
+pub struct Connection {
+    pub stream: Box<dyn Stream>,
+    pub websocket: bool,
+}
+
+const FRAME: usize = 64 * 1024;
+const FALLBACK_DELAY: Duration = Duration::from_secs(4);
+const STALL: Duration = Duration::from_secs(60);
+
+// The proxy accepted TCP. A reset or timeout from here on is a failed
+// WebSocket route, not evidence that TCP is blocked.
+#[derive(Debug)]
+struct ProxyReached;
+
+impl std::fmt::Display for ProxyReached {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WebSocket handshake on port 443 failed")
+    }
+}
+
+pub fn failed_check(error: &anyhow::Error) -> (&'static str, Failure) {
+    let name = if error.is::<ProxyReached>() {
+        "wss_gateway"
+    } else {
+        "tcp_gateway"
+    };
+    (name, failure(error))
+}
+
+fn failure(error: &anyhow::Error) -> Failure {
+    use tokio_tungstenite::tungstenite::Error;
+    if let Some(kind) = error.downcast_ref::<Failure>() {
+        return *kind;
+    }
+    if let Some(Error::Http(response)) = error.downcast_ref::<Error>() {
+        return Failure::Http(response.status().as_u16());
+    }
+    if let Some(Error::Io(io)) = error.downcast_ref::<Error>() {
+        return Failure::of_io(io);
+    }
+    if error.is::<tokio::time::error::Elapsed>() {
+        return Failure::TimedOut;
+    }
+    error
+        .downcast_ref::<std::io::Error>()
+        .map_or(Failure::Refused, Failure::of_io)
+}
+
+// Start the second option after a delay or the first error. A slow first
+// option can still win. Keep both errors in preference order for diagnostics.
+async fn race<T, E>(
+    delay: Duration,
+    preferred: impl Future<Output = Result<T, E>>,
+    other: impl Future<Output = Result<T, E>>,
+) -> Result<T, (E, E)> {
+    tokio::pin!(preferred, other);
+    tokio::select! {
+        result = &mut preferred => return match result {
+            Ok(socket) => Ok(socket),
+            Err(first) => other.await.map_err(|second| (first, second)),
+        },
+        _ = tokio::time::sleep(delay) => (),
+    }
+    tokio::select! {
+        result = &mut preferred => match result {
+            Ok(socket) => Ok(socket),
+            Err(first) => other.await.map_err(|second| (first, second)),
+        },
+        result = &mut other => match result {
+            Ok(socket) => Ok(socket),
+            Err(second) => preferred.await.map_err(|first| (first, second)),
+        },
+    }
+}
+
+async fn tcp(target: &Target, port: u16) -> Result<WriteWatch<TcpStream>> {
+    // A silent IPv6 route must not exhaust both transport budgets before
+    // IPv4 gets a turn. Keep the resolver's preference on healthy networks.
+    let addresses: Vec<_> = lookup_host((target.host.as_str(), port)).await?.collect();
+    let first = addresses.first().context("no gateway address")?;
+    let (preferred, other): (Vec<_>, Vec<_>) = addresses
+        .iter()
+        .copied()
+        .partition(|a| a.is_ipv6() == first.is_ipv6());
+    let socket = if other.is_empty() {
+        TcpStream::connect(preferred.as_slice()).await?
+    } else {
+        race(
+            Duration::from_millis(250),
+            TcpStream::connect(preferred.as_slice()),
+            TcpStream::connect(other.as_slice()),
+        )
+        .await
+        .map_err(|(_, e)| e)?
+    };
+    if let Err(e) = give_up_unacked(&socket, STALL) {
+        tracing::warn!("Could not bound the tunnel's retransmissions: {e}");
+    }
+    // Observe progress below TLS. A single WebSocket frame can keep the
+    // SSH pipe full for longer than STALL while the socket is draining.
+    Ok(WriteWatch::new(socket, STALL))
+}
+
+pub async fn connect(target: &Target) -> Result<Connection> {
+    let direct = async {
+        let socket = timeout(Duration::from_secs(15), tcp(target, target.port))
+            .await
+            .context("gateway TCP timeout")??;
+        Ok(Connection {
+            stream: Box::new(socket),
+            websocket: false,
+        })
+    };
+    if !target.websocket {
+        return direct.await;
+    }
+    let fallback = async {
+        let config = rustls::ClientConfig::builder_with_provider(crate::tls::provider())
+            .with_safe_default_protocol_versions()?
+            .with_platform_verifier()?
+            .with_no_client_auth();
+        let deadline = Instant::now() + Duration::from_secs(7);
+        let socket = timeout_at(deadline, tcp(target, 443))
+            .await
+            .context("gateway TCP timeout on port 443")??;
+        let stream = timeout_at(deadline, upgrade(target, socket, config))
+            .await
+            .context(ProxyReached)?
+            .context(ProxyReached)?;
+        tracing::info!("Connected to the gateway over secure WebSocket");
+        Ok(Connection {
+            stream: Box::new(stream),
+            websocket: true,
+        })
+    };
+    race(FALLBACK_DELAY, direct, fallback)
+        .await
+        .map_err(|(direct, wss): (_, anyhow::Error)| {
+            wss.context(format!(
+                "direct SSH failed ({direct}), secure WebSocket unavailable"
+            ))
+        })
+}
+
+async fn upgrade(
+    target: &Target,
+    socket: WriteWatch<TcpStream>,
+    config: rustls::ClientConfig,
+) -> Result<DuplexStream> {
+    let name = ServerName::try_from(target.host.clone())?;
+    let tls = tokio_rustls::TlsConnector::from(Arc::new(config))
+        .connect(name, socket)
+        .await
+        .context(Failure::Tls)?;
+    let host = if target.host.contains(':') {
+        format!("[{}]", target.host)
+    } else {
+        target.host.clone()
+    };
+    let uri = format!("wss://{host}/langalpha/ssh");
+    let bounds = WebSocketConfig::default()
+        .max_frame_size(Some(FRAME))
+        .max_message_size(Some(FRAME));
+    let (ws, _) = client_async_with_config(uri, tls, Some(bounds)).await?;
+    open_relay(ws).await
+}
+
+async fn open_relay<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+    mut ws: WebSocketStream<S>,
+) -> Result<DuplexStream> {
+    // HTTP 101 can be followed by a busy close. AsyncSSH sends its banner
+    // on admission, before the client speaks. Keep racing TCP until then.
+    let first = loop {
+        match ws.next().await.transpose()? {
+            Some(Message::Binary(data)) if !data.is_empty() => break data,
+            Some(Message::Ping(_) | Message::Pong(_) | Message::Binary(_)) => continue,
+            Some(Message::Close(_)) | None => bail!(Failure::Reset),
+            _ => bail!("expected binary SSH traffic"),
+        }
+    };
+    let (ssh, mut pipe) = tokio::io::duplex(FRAME);
+    // The message size limit fits in the empty pipe. Replay every byte
+    // including any key exchange data sent with the identification line.
+    pipe.write_all(&first).await?;
+    tokio::spawn(async move {
+        if let Err(e) = bridge(ws, pipe).await {
+            tracing::debug!("Gateway WebSocket closed: {e}");
+        }
+    });
+    Ok(ssh)
+}
+
+async fn bridge<S: AsyncRead + AsyncWrite + Unpin>(
+    ws: WebSocketStream<S>,
+    pipe: DuplexStream,
+) -> Result<()> {
+    let (mut tx, mut rx) = ws.split();
+    let (mut reader, mut writer) = tokio::io::split(pipe);
+    let send = async {
+        let mut buf = vec![0; FRAME];
+        loop {
+            let n = reader.read(&mut buf).await?;
+            if n == 0 {
+                return Ok(());
+            }
+            tx.send(Message::binary(buf[..n].to_vec())).await?;
+        }
+    };
+    let receive = async {
+        while let Some(message) = rx.next().await {
+            match message? {
+                Message::Binary(data) => writer.write_all(&data).await?,
+                Message::Close(_) => break,
+                Message::Ping(_) | Message::Pong(_) => (),
+                _ => bail!("expected binary SSH traffic"),
+            }
+        }
+        Ok(())
+    };
+    tokio::select! {
+        result = send => result,
+        result = receive => result,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio_tungstenite::tungstenite::protocol::Role;
+    #[test]
+    fn reports_handshake_failures_without_response_text() {
+        use tokio_tungstenite::tungstenite::{Error, http::Response};
+        let refused = Response::builder().status(403).body(None).unwrap();
+        let error = anyhow::Error::new(Error::Http(Box::new(refused))).context("upgrade");
+        assert_eq!(failure(&error), Failure::Http(403));
+        let reset = Error::Io(std::io::ErrorKind::ConnectionReset.into());
+        let reset = anyhow::Error::new(reset)
+            .context(ProxyReached)
+            .context("upgrade");
+        assert_eq!(failed_check(&reset), ("wss_gateway", Failure::Reset));
+        let direct = std::io::Error::from(std::io::ErrorKind::ConnectionReset);
+        assert_eq!(
+            failed_check(&direct.into()),
+            ("tcp_gateway", Failure::Reset)
+        );
+        let error = anyhow::anyhow!("certificate")
+            .context(Failure::Tls)
+            .context("gateway");
+        assert_eq!(failure(&error), Failure::Tls);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn silent_first_address_family_does_not_hide_a_working_one() {
+        let started = tokio::time::Instant::now();
+        assert_eq!(
+            race(Duration::from_millis(250), std::future::pending(), async {
+                Ok::<_, ()>(4)
+            })
+            .await
+            .unwrap(),
+            4
+        );
+        assert_eq!(started.elapsed(), Duration::from_millis(250));
+        assert_eq!(
+            race(
+                Duration::from_millis(250),
+                async { Ok::<_, ()>(6) },
+                std::future::pending()
+            )
+            .await
+            .unwrap(),
+            6
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn slow_direct_login_survives_a_failed_upgrade() {
+        let start = tokio::time::Instant::now();
+        let direct = async {
+            tokio::time::sleep(Duration::from_secs(6)).await;
+            Ok("direct")
+        };
+        let fallback = async {
+            assert_eq!(start.elapsed(), FALLBACK_DELAY);
+            Err("upgrade refused")
+        };
+        assert_eq!(race(FALLBACK_DELAY, direct, fallback).await, Ok("direct"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_frame_can_take_longer_than_the_stall_limit_while_writes_progress() {
+        let (client, mut peer) = tokio::io::duplex(FRAME / 8);
+        let watched = WriteWatch::new(client, STALL);
+        let ws = WebSocketStream::from_raw_socket(watched, Role::Client, None).await;
+        let (mut ssh, pipe) = tokio::io::duplex(FRAME);
+        ssh.write_all(&vec![1; FRAME]).await.unwrap();
+        ssh.shutdown().await.unwrap();
+        let task = tokio::spawn(bridge(ws, pipe));
+        // The peer drains a single frame over two stall intervals.
+        let mut block = vec![0; FRAME / 8];
+        for _ in 0..8 {
+            tokio::time::sleep(STALL / 4).await;
+            peer.read_exact(&mut block).await.unwrap();
+        }
+        task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn relay_close_before_the_banner_keeps_direct_in_the_race() {
+        let (client, server) = tokio::io::duplex(FRAME);
+        let ws = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        let mut peer = WebSocketStream::from_raw_socket(server, Role::Server, None).await;
+        let direct = async {
+            tokio::time::sleep(Duration::from_secs(6)).await;
+            Ok::<_, anyhow::Error>(None)
+        };
+        let fallback = async {
+            peer.send(Message::binary(Vec::new())).await?;
+            peer.send(Message::Close(None)).await?;
+            open_relay(ws).await.map(Some)
+        };
+        assert!(
+            race(FALLBACK_DELAY, direct, fallback)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn relay_replays_the_entire_first_frame() {
+        let (client, server) = tokio::io::duplex(2 * FRAME);
+        let ws = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        let mut peer = WebSocketStream::from_raw_socket(server, Role::Server, None).await;
+        let mut first = vec![1; FRAME];
+        first[..8].copy_from_slice(b"SSH-2.0-");
+        peer.send(Message::binary(first.clone())).await.unwrap();
+        let mut ssh = timeout(Duration::from_secs(1), open_relay(ws))
+            .await
+            .unwrap()
+            .unwrap();
+        let mut bytes = vec![0; FRAME];
+        ssh.read_exact(&mut bytes).await.unwrap();
+        assert_eq!(bytes, first);
+    }
+
+    #[tokio::test]
+    async fn bidirectional_frames_and_teardown() {
+        let (client, server) = tokio::io::duplex(2 * FRAME);
+        let ws = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        let mut peer = WebSocketStream::from_raw_socket(server, Role::Server, None).await;
+        let (mut ssh, pipe) = tokio::io::duplex(FRAME);
+        let task = tokio::spawn(bridge(ws, pipe));
+        timeout(Duration::from_secs(3), async {
+            ssh.write_all(b"SSH-2.0-test\r\n").await.unwrap();
+            assert_eq!(
+                peer.next().await.unwrap().unwrap().into_data(),
+                b"SSH-2.0-test\r\n"[..]
+            );
+            peer.send(Message::binary(vec![0; FRAME])).await.unwrap();
+            let mut bytes = vec![1; FRAME];
+            ssh.read_exact(&mut bytes).await.unwrap();
+            assert!(bytes.iter().all(|b| *b == 0));
+            peer.send(Message::text("unexpected")).await.unwrap();
+            assert!(task.await.unwrap().is_err());
+            assert_eq!(ssh.read(&mut bytes).await.unwrap(), 0);
+        })
+        .await
+        .unwrap();
+    }
+}

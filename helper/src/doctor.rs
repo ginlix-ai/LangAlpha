@@ -15,14 +15,12 @@ use anyhow::Result;
 use russh::client;
 use russh::keys::PublicKey;
 use serde::{Deserialize, Serialize};
-use tokio::net::TcpStream;
 
 use crate::failure::Failure;
 use crate::folder::{Paired, Server, State, Target};
 use crate::http::{self, Redirects};
 use crate::keys::Pinned;
-use crate::socket::WriteWatch;
-use crate::{clock, server, supervision};
+use crate::{clock, server, supervision, transport};
 
 // Each network check's limit.
 const WITHIN: Duration = Duration::from_secs(10);
@@ -187,34 +185,37 @@ async fn gateway(target: &Target) -> (Check, Option<Check>, Option<Check>) {
         format!("{} → {}", target.host, listed.join(", ")),
     );
     let started = Instant::now();
-    let tcp = match tokio::time::timeout(WITHIN, TcpStream::connect(&addrs[..])).await {
-        Ok(Ok(_)) => Check::ok(
-            "tcp_gateway",
-            format!("{name}: connected in {} ms", started.elapsed().as_millis()),
-        ),
-        Ok(Err(e)) => Check::failed("tcp_gateway", Failure::of_io(&e), format!("{name}: {e}")),
-        Err(_) => Check::failed(
-            "tcp_gateway",
-            Failure::TimedOut,
-            format!("{name}: timed out after {}s", WITHIN.as_secs()),
-        ),
+    let route = match transport::connect(target).await {
+        Ok(route) => route,
+        Err(e) => {
+            let (check, failure) = transport::failed_check(&e);
+            return (
+                dns,
+                Some(Check::failed(check, failure, format!("{name}: {e:#}"))),
+                None,
+            );
+        }
     };
-    if !tcp.passed() {
-        return (dns, Some(tcp), None);
-    }
-    let host_key = host_key(&addrs, &target.pin).await;
+    let path = if route.websocket {
+        "secure WebSocket on port 443"
+    } else {
+        "direct SSH"
+    };
+    let tcp = Check::ok(
+        "tcp_gateway",
+        format!(
+            "{name}: connected via {path} in {} ms",
+            started.elapsed().as_millis()
+        ),
+    );
+    let host_key = host_key(route, &target.pin).await;
     (dns, Some(tcp), Some(host_key))
 }
 
-/// Whether the gateway shows the host key the pairing pinned, which a
-/// network that intercepts SSH would not.
-async fn host_key(addrs: &[SocketAddr], pin: &PublicKey) -> Check {
+async fn host_key(route: transport::Connection, pin: &PublicKey) -> Check {
     const NAME: &str = "gateway_host_key";
-    // The tunnel's own handler and stream, so this adds no copy of the SSH
-    // client to the binary.
     let tried = tokio::time::timeout(WITHIN, async {
-        let socket = TcpStream::connect(addrs).await?;
-        let socket = WriteWatch::new(socket, WITHIN);
+        let socket = route.stream;
         // What the tunnel itself negotiates, so a gateway it could not agree
         // with fails here too.
         let config = Arc::new(client::Config {
@@ -480,7 +481,8 @@ mod tests {
     async fn fails_a_gateway_showing_another_key() -> Result<()> {
         let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let other = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
-        let target = gateway(key, other.public_key().clone()).await?;
+        let mut target = gateway(key, other.public_key().clone()).await?;
+        target.websocket = true;
         let checks = run(Some(&target), None, Serving::Here).await;
         let host_key = checks.iter().find(|c| c.name() == "gateway_host_key");
         assert_eq!(host_key.and_then(Check::failure), Some(Failure::Mismatch));
@@ -496,6 +498,7 @@ mod tests {
         let target = Target {
             host: "127.0.0.1".into(),
             port,
+            websocket: false,
             pin: key.public_key().clone(),
         };
         let checks = run(Some(&target), None, Serving::Here).await;
