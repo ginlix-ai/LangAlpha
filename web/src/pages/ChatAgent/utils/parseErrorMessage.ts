@@ -59,18 +59,28 @@ export function parseErrorMessage(raw: string): ParsedError {
     return { title, detail: detail || null, model, statusCode };
   }
 
+  // The Anthropic SDK ends its wording with the request's facts:
+  // "429 text (request_id: ..., path: /v1/messages, type: ...)".
+  const text = raw.replace(/ \((?:[a-z_]+: [^,()]*, )*path: \/[^,()]*(?:, [a-z_]+: [^,()]*)*\)$/, '');
+
   // Rate limit pattern — but skip the generic "Rate limit exceeded" prefix
   // when the message is already descriptive (e.g. from the platform 429 response).
   if (/rate.?limit|too many requests|quota/i.test(raw)) {
     if (/^(Daily credit limit|Active workspace limit)/i.test(raw)) {
       return { title: raw, detail: null, model, statusCode: statusCode || 429 };
     }
-    return { title: 'Rate limit exceeded', detail: raw, model, statusCode: statusCode || 429 };
+    return { title: 'Rate limit exceeded', detail: text, model, statusCode: statusCode || 429 };
   }
 
   // Authentication pattern
   if (/auth|unauthorized|forbidden|api.?key/i.test(raw)) {
-    return { title: 'Authentication error', detail: raw, model, statusCode: statusCode || 401 };
+    return { title: 'Authentication error', detail: text, model, statusCode: statusCode || 401 };
+  }
+
+  // The model SDKs' own wording: "Error code: 400 - text", "400 text".
+  const sdkMatch = text.match(/^(?:Error code: )?([45]\d{2}) (?:- )?([^{].*)$/s);
+  if (sdkMatch) {
+    return { title: `Error ${sdkMatch[1]}`, detail: sdkMatch[2], model, statusCode };
   }
 
   // Fallback: keep the raw message but cap length for the title

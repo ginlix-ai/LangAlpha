@@ -466,9 +466,6 @@ class TestCrossWriterChanges:
         rows = _rows(second)
         assert len(rows) == 1
         message = rows[0]
-        # No id: the Pregel path stamps one, and a pre-stamped uuid re-rolls
-        # on every replay.
-        assert message.id is None
         assert "+beta" in message.content
 
         stamped = message.additional_kwargs[RUNTIME_UPDATE_KEY]

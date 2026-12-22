@@ -207,11 +207,17 @@ def _instrumentor_installers() -> dict[str, callable]:
     """
 
     def _httpx() -> None:
-        from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
-
-        HTTPXClientInstrumentor().instrument(
-            request_hook=redact_client_span, async_request_hook=redact_client_span_async
+        from opentelemetry.instrumentation.httpx import (
+            HTTPX2ClientInstrumentor,
+            HTTPXClientInstrumentor,
         )
+
+        # The model SDKs (OpenAI, Anthropic, google-genai) send on httpx2, and
+        # each instrumentor sees only its own library's clients.
+        for instrumentor in (HTTPXClientInstrumentor, HTTPX2ClientInstrumentor):
+            instrumentor().instrument(
+                request_hook=redact_client_span, async_request_hook=redact_client_span_async
+            )
 
     def _psycopg() -> None:
         from opentelemetry.instrumentation.psycopg import PsycopgInstrumentor

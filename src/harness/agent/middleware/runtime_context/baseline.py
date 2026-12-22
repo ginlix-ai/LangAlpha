@@ -385,8 +385,6 @@ class BaselineContextMiddleware(AgentMiddleware):
                 )
             written: dict[str, Any] = {STATE_BASELINE: advanced.to_state()}
             if rows:
-                # No ids: the Pregel path stamps them, and minting one here
-                # would re-roll a different uuid on every replay.
                 written["messages"] = [build_update_message(row) for row in rows]
             return written
         except Exception:  # noqa: BLE001 - context is never worth failing a turn for

@@ -19,10 +19,11 @@ dependencies = [
     "langchain[mcp]>=1.4.0",
     # >=1.6.11: src/observability/langsmith_tracer.py builds its tracer from
     # tracers.context._get_tracer_kwargs, which replaced _get_tracer_project there.
-    "langchain-core>=1.6.11",
-    "langchain-openai>=1.8.1",
+    # 1.9 sends a chain's inputs again at its close only if it got them there.
+    "langchain-core>=1.9.6",
+    "langchain-openai>=1.8.11",
     # Declared directly because src/llms/vendor/langchain_zai imports it; the 3.x floor is the HTTPX2 client migration.
-    "openai>=3.8.0",
+    "openai>=3.74.1",
     "langchain-anthropic>=1.0.0",
     "langchain_google_genai>=4.5.1",
     "langchain-deepseek>=0.1.4",
@@ -173,7 +174,7 @@ observability = [
     "opentelemetry-sdk>=1.41.1",
     "opentelemetry-exporter-otlp>=1.41.1",
     "opentelemetry-instrumentation-fastapi>=0.62b1",
-    "opentelemetry-instrumentation-httpx>=0.62b1",
+    "opentelemetry-instrumentation-httpx>=0.66b3",
     "opentelemetry-instrumentation-psycopg>=0.62b1",
     "opentelemetry-instrumentation-redis>=0.62b1",
     "opentelemetry-instrumentation-logging>=0.62b1",

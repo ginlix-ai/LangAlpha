@@ -294,6 +294,62 @@ def _patch_langchain_openai_reasoning_status():
         logger.warning(f"Failed to patch langchain_openai reasoning status: {e}")
 
 
+def _patch_langchain_openai_tool_strictness():
+    """Send a Responses function tool without ``strict`` when nothing set it.
+
+    From 1.8.11 langchain-openai adds ``strict: false`` to each. Left unset,
+    OpenAI turns strict mode on, so a GPT model has to fill in every parameter;
+    ``false`` lets it leave the optional ones out. That changes how the agent
+    calls its tools, and adds a field for every other Responses endpoint to
+    accept, so it is a change to measure and not one to take with an upgrade.
+    """
+    try:
+        import langchain_openai.chat_models.base as base
+
+        unset = base._LEAVE_STRICT_UNSET_KWARG
+        original = base.BaseChatOpenAI._get_request_payload
+        if getattr(original, "_leaves_strict_unset", False):
+            return
+
+        @functools.wraps(original)
+        def _patched(self, input_, *, stop=None, **kwargs):
+            return original(self, input_, stop=stop, **{**kwargs, unset: True})
+
+        _patched._leaves_strict_unset = True
+        base.BaseChatOpenAI._get_request_payload = _patched
+    except Exception as e:
+        logger.warning(f"Failed to patch langchain_openai tool strictness: {e}")
+
+
+def _patch_openai_error_text():
+    """Say what a refusal said when its body has no ``error.message``.
+
+    The SDK words a refusal by that field alone, and by a bare status when it is
+    missing: xAI's ``{"code", "error"}``, Codex's ``{"detail"}``, a local
+    server's plain sentence. The text is what the user is shown and what
+    ``provider_errors`` reads the reason from. Bounded, since a body can quote
+    the request back.
+    """
+    try:
+        from openai._base_client import BaseClient
+
+        original = BaseClient._parse_status_error_response
+        if getattr(original, "_keeps_body", False):
+            return
+
+        @functools.wraps(original)
+        def _patched(response):
+            text, body = original(response)
+            if body and text == f"Error code: {response.status_code}":
+                text = f"{text} - {str(body)[:2000]}"
+            return text, body
+
+        _patched._keeps_body = True
+        BaseClient._parse_status_error_response = staticmethod(_patched)
+    except Exception as e:
+        logger.warning(f"Failed to patch the openai error text: {e}")
+
+
 def _patch_langchain_anthropic_header_betas():
     """Keep the client's own betas on a request that names betas.
 

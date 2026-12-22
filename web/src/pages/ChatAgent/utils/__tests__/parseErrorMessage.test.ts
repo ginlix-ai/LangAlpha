@@ -33,3 +33,21 @@ describe('parseErrorMessage — rate limit passthrough', () => {
     expect(result.statusCode).toBe(429);
   });
 });
+
+describe('parseErrorMessage: the model SDKs\' wording', () => {
+  it.each([
+    'Error code: 400 - messages.0: text is empty',
+    '400 messages.0: text is empty (request_id: req_1, path: /v1/messages, type: invalid_request_error)',
+  ])('names the status and keeps the sentence: %s', (raw) => {
+    expect(parseErrorMessage(raw)).toEqual({
+      title: 'Error 400', detail: 'messages.0: text is empty', model: null, statusCode: 400,
+    });
+  });
+
+  it('drops only the request facts, never the provider\'s own brackets', () => {
+    expect(parseErrorMessage('Error code: 400 - Invalid field (parameter: temperature)').detail)
+      .toBe('Invalid field (parameter: temperature)');
+    expect(parseErrorMessage('429 Slow down (request_id: req_1, path: /v1/messages, type: rate_limit_error)'))
+      .toMatchObject({ title: 'Rate limit exceeded', detail: '429 Slow down' });
+  });
+});

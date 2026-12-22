@@ -90,8 +90,6 @@ class TestTheNotice:
         assert meta["kind"] == SUBAGENTS_ROW_KIND
         assert meta["provenance"] == {"source": "user", "allowed": False}
         assert row.content == OFF_TEXT
-        # The Pregel path mints ids for a row a hook returns.
-        assert row.id is None
 
     @pytest.mark.asyncio
     async def test_off_already_announced_is_not_repeated(self):

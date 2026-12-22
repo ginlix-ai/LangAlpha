@@ -50,7 +50,6 @@ from openai.types.responses import ResponseReasoningSummaryTextDeltaEvent
 from src.llms.content_utils import raw_reasoning_text
 from src.llms.error_classification import is_missing_response
 from src.llms.extension.responses_stream import ScopedResponsesStream
-from src.llms.persistent_items import carried
 from src.llms.provider_compaction import is_compaction_request
 from src.llms.reasoning_payload import EMPTY_REASONING_ITEM
 
@@ -62,6 +61,11 @@ CHAIN_KEY = "response_chain"
 # Items paired by ``call_id``. Their own id only names the server's copy, and
 # an API that finds the copy may insist on the reasoning item stored with it.
 _CALL_ITEMS = frozenset({"function_call", "custom_tool_call"})
+
+# A type langchain-openai replays field for field, and the side key an item's
+# own type rides on while it goes through as one.
+_CARRIER = "compaction"
+_REAL_TYPE = "__carried_item_type__"
 
 
 class ChatResponses(ScopedResponsesStream):
@@ -253,11 +257,12 @@ def _as_said(content: Any) -> list[Any]:
 
 def _carry_raw(message: BaseMessage) -> BaseMessage:
     """``message`` with its raw reasoning dressed to survive upstream's
-    stateless form, which keeps a reasoning item only for encrypted content."""
+    stateless form, which keeps a reasoning item only for encrypted content.
+    :func:`_self_contained` gives the item its own type back."""
     if not isinstance(message, AIMessage) or not isinstance(message.content, list):
         return message
     content = [
-        carried(b) if raw_reasoning_text(b) and not b.get("encrypted_content") else b
+        {**b, "type": _CARRIER, _REAL_TYPE: b["type"]} if raw_reasoning_text(b) and not b.get("encrypted_content") else b
         for b in message.content
     ]
     return message.model_copy(update={"content": content})
@@ -268,11 +273,16 @@ def _self_contained(item: Any) -> Any:
     merging of a stream, has a use for."""
     if not isinstance(item, dict):
         return item
+    if _REAL_TYPE in item:
+        item = {k: v for k, v in item.items() if k != _REAL_TYPE} | {"type": item[_REAL_TYPE]}
     if item.get("type") in _CALL_ITEMS:
         return {k: v for k, v in item.items() if k != "id"}
     if item.get("type") != "reasoning":
         return item
     item = {"summary": [], **item}
+    if item.get("status") == "in_progress":
+        # As the stream opened it. An item being sent back has finished.
+        item["status"] = "completed"
     if isinstance(item.get("content"), list):
         item["content"] = [
             {k: v for k, v in part.items() if k != "index"} if isinstance(part, dict) else part
