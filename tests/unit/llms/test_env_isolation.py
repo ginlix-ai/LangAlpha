@@ -10,8 +10,11 @@ the ones the built SDK client puts on every request.
 
 from __future__ import annotations
 
-import httpx
+import json
+
+import httpx2
 import pytest
+from langchain_core.exceptions import IncompleteStreamError
 
 from src.llms.llm import create_llm, create_llm_from_custom
 
@@ -136,7 +139,7 @@ def test_anthropic_clients_held_to_egress_are_cleaned_too():
         "claude-fable-5-2",
         api_key=USER_KEY,
         base_url=USER_HOST,
-        egress_transport=lambda _family: httpx.MockTransport(lambda request: httpx.Response(500)),
+        egress_transport=lambda _family: httpx2.MockTransport(lambda request: httpx2.Response(500)),
     )
     for sdk_client in (llm._client, llm._async_client):
         _assert_clean(_sent_headers(sdk_client))
@@ -157,6 +160,37 @@ def test_subscription_token_reaches_both_clients():
         _assert_clean(headers)
         assert headers["Authorization"] == f"Bearer {USER_KEY}"
         assert "X-Api-Key" not in headers
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "model, credential",
+    [
+        ("claude-fable-5-2", ("x-api-key", USER_KEY)),
+        ("claude-fable-5-2-oauth", ("authorization", f"Bearer {USER_KEY}")),
+    ],
+)
+async def test_a_cut_claude_stream_is_refused_under_a_key_and_a_subscription(model, credential):
+    """LangChain refuses one only for a client whose construction is its own."""
+    events = [
+        {"type": "message_start", "message": {
+            "id": "msg_1", "type": "message", "role": "assistant", "model": "m", "content": [],
+            "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}}},
+        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "half an"}},
+    ]
+    stream = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
+    sent = []
+
+    def answer(request):
+        sent.append(request)
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, text=stream)
+
+    llm = create_llm(model, api_key=USER_KEY, egress_transport=lambda _family: httpx2.MockTransport(answer))
+    with pytest.raises(IncompleteStreamError):
+        await llm.ainvoke("hi")
+    signed = {k: v for k, v in sent[0].headers.items() if k in ("x-api-key", "authorization")}
+    assert signed == dict([credential])
 
 
 # -- OpenAI SDK family ------------------------------------------------------------
