@@ -36,6 +36,7 @@ import {
   watchThread,
 } from '../../utils/api';
 import { useChatMessages } from '../useChatMessages';
+import { focusTurnStep } from '../../components/chatView/focusTurn';
 import { projectTurns } from '../../components/messageList/turnProjection';
 import type { MessageRecord } from '../utils/types';
 
@@ -158,6 +159,20 @@ describe('useChatMessages: a continued bubble keeps the turn it continues', () =
     const reply = result.current.messages.at(-1);
     expect(reply).toMatchObject({ replayRunId: 'rb-run-1' });
     expect(reply?.role === 'assistant' && reply.turnIndex).toBe(openRun === 'rb-run-1' ? 3 : undefined);
+  });
+
+  it('links to a freshly attached report before history reloads', async () => {
+    const { result } = await mountWithLiveReportBack([
+      {
+        event: 'metadata', thread_id: 'th-1', run_id: 'rb-run-1', turn_index: 3,
+        report_source: { kind: 'analyst', thread_id: 'th-a', workspace_name: 'Earnings' },
+      },
+      chunk('live report'),
+    ]);
+    await waitFor(() => expect(result.current.messages.at(-1)?.content).toBe('live report'));
+    const { messages } = result.current;
+    expect(focusTurnStep(messages, 3, 'idle', 'rb-run-1')).toEqual({ kind: 'reveal', id: 'report-rb-run-1' });
+    expect(focusTurnStep(messages, 3, 'idle', 'replaced')).toEqual({ kind: 'latest' });
   });
 
   it('a report-back in a view that missed a turn takes the turn the server admitted', async () => {
