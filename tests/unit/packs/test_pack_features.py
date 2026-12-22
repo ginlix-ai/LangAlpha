@@ -44,6 +44,7 @@ WITH_FINANCE = (
     "wakeups",
     "order_wakeups",
     "scratchpad",
+    "prompt_suggestions",
     "page_tabs",
     "provider_compaction",
     "idle_compaction",
