@@ -1,8 +1,8 @@
 /**
- * A jump to one turn of a thread (the command palette's "In conversations"
- * hit, `LocationState.focusTurn`), or to the original a bot's message quotes:
- * what the view does next to get there, from the transcript it holds and
- * what the top of it can do.
+ * A jump to one turn of a thread (what a search found, a linked thread's
+ * `LocationState.focusTurn`), or to the original a bot's message quotes: what
+ * the view does next to get there, from the transcript it holds and what the
+ * top of it can do.
  */
 import type { ConversationQuote } from '@/types/chat';
 import type { OlderHistoryStatus } from '../../session/history/historyWindow';
@@ -49,6 +49,21 @@ export function turnOpenerId(messages: readonly FocusMessage[], turn: number): s
     first ??= m.id;
   }
   return first;
+}
+
+/** The bubbles turn `turn` may draw, its opener first: a turn whose opener
+ *  is folded away or never drawn is landed on at the next one that is. With
+ *  a `side`, that speaker's alone. */
+export function turnBubbleIds(messages: readonly FocusMessage[], turn: number, side?: 'user' | 'agent'): string[] {
+  const opener = turnOpenerId(messages, turn);
+  const ids: string[] = [];
+  for (const m of messages) {
+    if (turnOf(m) !== turn || typeof m.id !== 'string' || m.role === 'notification') continue;
+    if (side && (m.role === 'user') !== (side === 'user')) continue;
+    if (m.id === opener) ids.unshift(m.id);
+    else ids.push(m.id);
+  }
+  return ids;
 }
 
 /** A quote's original is found as `quotedOriginal` reads it; the turn's

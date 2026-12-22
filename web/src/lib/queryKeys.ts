@@ -318,8 +318,10 @@ export const queryKeys = {
     // so a rename, archive or delete rereads the results already on screen.
     searchAll:   () => [...queryKeys.threads.all, 'search'],
     // `workspaceId` / `threadId` narrow it to one workspace or one thread.
-    search:      (params: { q: string; kinds?: SearchKind | readonly SearchKind[]; limit: number; paged?: boolean; workspaceId?: string; threadId?: string }) =>
+    search:      (params: { q: string; kinds?: SearchKind | readonly SearchKind[]; limit: number; paged?: boolean; workspaceId?: string; threadId?: string; since?: string; until?: string }) =>
       [...queryKeys.threads.searchAll(), params],
+    // Every turn of one thread that matches, for the thread's find bar.
+    find:        (threadId: string, q: string) => [...queryKeys.threads.searchAll(), 'find', threadId, q],
     // One turn as the palette's preview shows it; null is the newest turn.
     searchPreview: (threadId: string, turnIndex: number | null) =>
       [...queryKeys.threads.searchAll(), 'preview', threadId, turnIndex],

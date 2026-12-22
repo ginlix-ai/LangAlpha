@@ -157,6 +157,9 @@ html {
      alone is opaque and pale, which the theme's text cannot be read on; thinned,
      it reads as the selection the browser paints itself and keeps the OS accent. */
   --color-quote-highlight: color-mix(in srgb, Highlight 42%, transparent);
+  /* Words a search landed on, in the transcript. */
+  --color-search-match: color-mix(in srgb, var(--color-accent-bright) 34%, transparent);
+  --color-search-current: color-mix(in srgb, var(--color-accent-bright) 72%, transparent);
 
   /* Data cards in the transcript (charts/termCard.css): an unfilled box held
      by its edge, the rules inside it a step quieter. Light is cool against

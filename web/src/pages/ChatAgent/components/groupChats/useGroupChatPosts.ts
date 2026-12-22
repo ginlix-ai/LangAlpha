@@ -13,6 +13,7 @@ import { listPostComments, listThreadPosts, type PostsPage } from '@/api/threadP
 import { retryUnlessClientError } from '@/api/errors';
 import { comparePosts, mergePosts, postsAwaitingBot, postsKey, standInId, withNewestPage, type PostsWindow } from '@/lib/threadPosts';
 import type { ThreadPost, UnseenComments } from '@/types/bots';
+import type { JumpMiss } from '../chatView/useTurnJump';
 import { useOpenCalls, type PlaceCalls } from './useOpenCalls';
 import { useSentPosts, type PostDraft, type PostSender, type SendOutcome } from './postSend';
 
@@ -113,16 +114,18 @@ export function useGroupChatPosts({ threadId, parentId = null, sender }: {
     return reading;
   }, [queryClient, key, read]);
 
-  /** Reads back until `postId` is in the place (or is its message), however
-   *  far; resolves whether it is. */
-  const reveal = useCallback(async (postId: string): Promise<boolean> => {
-    for (let page = 0; page <= REVEAL_PAGES; page++) {
+  /** Reads back until `postId` is in the place (or is its message). Resolves
+   *  `missing` once the place is read whole without it, and `failed` when a
+   *  page did not arrive or it is further back than this reads. */
+  const reveal = useCallback(async (postId: string): Promise<'shown' | JumpMiss> => {
+    for (let page = 0; ; page++) {
       const window = queryClient.getQueryData<PostsWindow>(key);
-      if (!window) return false;
-      if (window.parent?.post_id === postId || window.posts.some((p) => p.post_id === postId)) return true;
-      if (!window.hasMore || !(await loadOlder())) return false;
+      if (!window) return 'failed';
+      if (window.parent?.post_id === postId || window.posts.some((p) => p.post_id === postId)) return 'shown';
+      if (!window.hasMore) return 'missing';
+      if (page === REVEAL_PAGES) return 'failed';
+      if (!(await loadOlder()) && queryClient.getQueryData<PostsWindow>(key)?.hasMore) return 'failed';
     }
-    return false;
   }, [queryClient, key, loadOlder]);
 
   // Sends not yet taken by the server; once taken, what they draw with is the sender's.

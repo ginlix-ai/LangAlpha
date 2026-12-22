@@ -1049,5 +1049,23 @@
       "reviewSent": "Human review requested. Our team will look at this conversation.",
       "withdrawn": "Report withdrawn."
     }
+  },
+  "find": {
+    "label": "Find in this thread",
+    "position_one": "{{at}} of {{total}} message",
+    "position_other": "{{at}} of {{total}} messages",
+    "total_one": "{{total}} message",
+    "total_other": "{{total}} messages",
+    "announce": "Message {{at}} of {{total}}.",
+    "busy": "Searching",
+    "going": "Finding that message",
+    "previous": "Previous match",
+    "next": "Next match",
+    "close": "Close find",
+    "none": "No matches",
+    "search": "Couldn't search this thread.",
+    "missing": "That message is no longer in this thread.",
+    "failed": "Couldn't load that message.",
+    "corrected": "No matches for “{{query}}”. Showing results for “{{corrected}}”."
   }
 }

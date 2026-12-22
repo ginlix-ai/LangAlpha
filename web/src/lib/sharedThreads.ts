@@ -13,6 +13,10 @@ export function personLabel(t: Translate, { name, mine }: BylinePerson): string 
   return mine ? t('sharedWorkspace.youShort') : name || t('sharedWorkspace.someone');
 }
 
+/** Whose words a search found, `author` being none for the viewer's own. */
+export const writerName = (author: { name: string | null } | null | undefined, t: Translate) =>
+  personLabel(t, { name: author?.name ?? null, mine: !author });
+
 /** Who started a shared workspace's thread, and who wrote in it last when
  *  that is someone else; both null on any other thread. */
 export function threadByline(
