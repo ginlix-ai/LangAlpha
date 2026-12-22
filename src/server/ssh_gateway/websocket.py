@@ -18,6 +18,7 @@ from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request
 
+from src.server.ssh_gateway import admission
 from src.server.ssh_gateway.login import Login
 
 if TYPE_CHECKING:
@@ -87,7 +88,26 @@ async def _copy(
 
 
 def listener(port: int, gateway: Gateway, options: asyncssh.SSHServerConnectionOptions):
-    slots = asyncio.Semaphore(_MAX_CONNECTIONS)
+    # Spend at most a quarter of the file limit on this listener. Each
+    # relay holds a client socket and a socket pair. Leave one more socket
+    # per relay for upgrades, which start before the relay semaphore.
+    budget = admission.unchecked_slots()
+    capacity = min(_MAX_CONNECTIONS, budget // 4)
+    slots = asyncio.Semaphore(capacity)
+    clients: set[ServerConnection] = set()
+
+    class Ingress(ServerConnection):
+        def connection_made(self, transport: asyncio.BaseTransport) -> None:
+            if len(clients) >= budget - 2 * capacity:
+                transport.close()
+                return
+            clients.add(self)
+            super().connection_made(transport)
+
+        def connection_lost(self, exc: Exception | None) -> None:
+            if self in clients:
+                clients.remove(self)
+                super().connection_lost(exc)
 
     async def relay(ws: ServerConnection):
         if slots.locked():
@@ -124,6 +144,9 @@ def listener(port: int, gateway: Gateway, options: asyncssh.SSHServerConnectionO
         relay,
         "127.0.0.1",
         port,
+        create_connection=Ingress,
+        # Bound the burst accepted before connection_made callbacks run.
+        backlog=min(100, max(1, capacity)),
         process_request=_accept,
         compression=None,
         max_size=_FRAME,

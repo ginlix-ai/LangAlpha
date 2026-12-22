@@ -3,6 +3,7 @@
 import asyncio
 import socket
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
 import asyncssh
 import pytest
@@ -36,7 +37,7 @@ async def serving(worker):
 
 
 async def test_websocket_limits_and_teardown(monkeypatch):
-    monkeypatch.setattr(websocket, "_MAX_CONNECTIONS", 1)
+    monkeypatch.setattr(admission, "unchecked_slots", lambda: 4)
     async with serving(asyncssh.generate_private_key("ssh-ed25519")) as (
         url,
         gateway,
@@ -69,6 +70,34 @@ async def test_websocket_limits_and_teardown(monkeypatch):
             await ws.wait_closed()
             assert ws.close_code == 1003
         await _until(lambda: not gateway._connections)
+
+
+async def test_small_file_budget_limits_relays_and_unfinished_upgrades(monkeypatch):
+    # Four descriptors allow one relay plus one client still sending HTTP.
+    monkeypatch.setattr(admission, "unchecked_slots", lambda: 4)
+    async with serving(asyncssh.generate_private_key("ssh-ed25519")) as (
+        url,
+        gateway,
+        _,
+    ):
+        port = urlsplit(url).port
+        async with client(url) as live:
+            assert (await live.recv()).startswith(b"SSH-2.0-")
+            reader, pending = await asyncio.open_connection("127.0.0.1", port)
+            try:
+                overflow, writer = await asyncio.open_connection("127.0.0.1", port)
+                try:
+                    assert await overflow.read(1) == b""
+                finally:
+                    writer.close()
+                # The admitted client can still finish its HTTP request.
+                pending.write(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                assert (await reader.readline()).startswith(b"HTTP/1.1 403")
+            finally:
+                pending.close()
+        await _until(lambda: not gateway._connections)
+        async with client(url) as replacement:
+            assert (await replacement.recv()).startswith(b"SSH-2.0-")
 
 
 async def test_only_machines_log_in_and_share_admission_by_real_source(

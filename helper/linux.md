@@ -189,16 +189,28 @@ Explicit HTTP proxies are unsupported.
    `/langalpha/ssh` with HTTP/1.1 Upgrade to that loopback listener. Replace
    `X-Real-IP` with the actual client address. Never pass a client-supplied
    value through. The gateway uses it for the same per-source limits as SSH.
-   Permit long connections and enforce per-client limits at the proxy too.
-   The relay caps active sessions at 256. Keep the worker dial port private.
+   Permit long connections and limit both total and per-client connections
+   at the proxy, including upgrades in progress. Each active relay uses
+   three gateway file descriptors. The gateway allows up to 256 relays,
+   or one per 16 open files allowed by its soft limit, whichever is lower.
+   Leave room for direct SSH and worker connections when sizing the proxy.
+   Keep the worker dial port private.
 3. Before advertising the route, check the address received by the gateway
    on a staging connection. Have the test client send an `X-Real-IP` value
    different from its address. The proxy must discard that value and send
    exactly one address taken from the client connection. If the gateway
    sees the supplied value, leave fallback disabled and fix the proxy.
 4. Set `SSH_GATEWAY_WSS=1` on the pairing API. Existing pairings remain
-   direct until re-paired. Older clients ignore the new line. Run
-   `langalpha-helper doctor` to check the route and SSH pin.
+   direct until re-paired. Older clients ignore the new line.
+5. Check the route and SSH pin as the pairing user. For an APT install,
+   run `langalpha-helper doctor`. For a standalone install, replace
+   `tunnel-01234567` with the deployment directory under
+   `~/.langalpha/helpers/` and run
+
+   ```sh
+   root="$HOME/.langalpha/helpers/tunnel-01234567"
+   "$root/current/langalpha-helper" doctor --dir "$root/state"
+   ```
 
 To roll back, unset the API flag for new pairings. Keep the relay for clients
 that still depend on it until direct access is restored. A helper older
