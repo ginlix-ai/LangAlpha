@@ -43,6 +43,24 @@
     "trading": "How far the agent may go with orders at your brokerages."
   },
   "investingAnswers": "Your answers",
+  "investingFields": {
+    "risk_level": "Risk level",
+    "investor_type": "Investor type",
+    "experience": "Experience",
+    "help_with": "Help with",
+    "familiar_instruments": "Traded before",
+    "markets": "Markets",
+    "asset_classes": "Interested in",
+    "approaches": "Analysis",
+    "styles": "Styles",
+    "horizon": "Usual holding time",
+    "sectors": "Sectors",
+    "brokerages": "Brokerages",
+    "risk_tolerance": "Risk tolerance",
+    "holding_period": "Holding period",
+    "company_interest": "Companies of interest",
+    "analysis_focus": "Analysis focus"
+  },
   "resetPreferencesDesc": "Clears your investing answers and agent settings. Your feature switches, models and API keys stay as they are.",
   "desktop": {
     "menubarItems": "In the menu bar",

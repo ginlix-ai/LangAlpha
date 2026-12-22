@@ -43,6 +43,24 @@
     "trading": "Agent 在你的券商账户中下单的权限范围。"
   },
   "investingAnswers": "你的回答",
+  "investingFields": {
+    "risk_level": "风险等级",
+    "investor_type": "投资者类型",
+    "experience": "投资经验",
+    "help_with": "希望获得的帮助",
+    "familiar_instruments": "交易过的品种",
+    "markets": "关注市场",
+    "asset_classes": "感兴趣的品种",
+    "approaches": "分析方法",
+    "styles": "偏好风格",
+    "horizon": "通常持仓时间",
+    "sectors": "关注行业",
+    "brokerages": "开户券商",
+    "risk_tolerance": "风险承受能力",
+    "holding_period": "持有期限",
+    "company_interest": "感兴趣的公司",
+    "analysis_focus": "分析重点"
+  },
   "resetPreferencesDesc": "清除你的投资回答和 Agent 设置。功能开关、模型和 API 密钥保持不变。",
   "desktop": {
     "menubarItems": "菜单栏显示",

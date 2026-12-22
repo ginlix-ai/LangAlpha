@@ -174,8 +174,8 @@ const sectorList = z.pipe(
   }),
 );
 
-type ProfileSection = 'risk_preference' | 'investment_preference' | 'agent_preference';
-type ProfileKey = keyof InvestingProfile;
+export type ProfileSection = 'risk_preference' | 'investment_preference' | 'agent_preference';
+export type ProfileKey = keyof InvestingProfile;
 /** One value of an answer: the answer itself, or one pick of a list. */
 type Pick1<V> = V extends readonly (infer I)[] ? I : NonNullable<V>;
 
@@ -311,7 +311,7 @@ export const PROFILE_FIELDS: { [K in ProfileKey]: Field<InvestingProfile[K]> } =
   },
 };
 
-const PROFILE_KEYS = Object.keys(PROFILE_FIELDS) as ProfileKey[];
+export const PROFILE_KEYS = Object.keys(PROFILE_FIELDS) as ProfileKey[];
 
 /** A profile built one answer at a time, each from its own key. */
 function eachField(value: <K extends ProfileKey>(key: K) => InvestingProfile[K]): InvestingProfile {

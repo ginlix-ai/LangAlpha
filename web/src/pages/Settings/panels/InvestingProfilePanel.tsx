@@ -2,37 +2,30 @@ import { useState } from 'react';
 import { SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { usePreferences } from '@/hooks/usePreferences';
 import { useClearPreferences } from '@/hooks/useUpdatePreferences';
+import { useLocale } from '@/hooks/useLocale';
+import { formatUnitList } from '@/lib/format';
 import { queryKeys } from '@/lib/queryKeys';
 import ConfirmDialog from '@/components/ui/confirm-dialog';
 import { welcomeUrl } from '@/packs/finance/welcome/paths';
+import { storedAnswer } from '@/packs/finance/welcome/storedAnswer';
 import { useWelcomeOffer } from '@/packs/finance/welcome/useWelcomeOffer';
 import { SettingRow, SettingsCardBody, SettingsGroup } from '../components/SettingsLayout';
 import { useSettingCopy } from '../components/useSettingCopy';
 import { FINANCE_SETTINGS } from '@/packs/finance/slots/settingsMeta';
 import type { Preferences } from './types';
 
-// The visibility test and the renderer used to disagree about what "empty"
-// means: the test counted keys, the renderer dropped nulls and empty strings.
-// A group holding only those passed the test and drew a labelled empty box.
-// Derive the rows once and let their count decide.
-//
-// A string of spaces is the same empty box with a different value in it.
-// These come from a free-text onboarding answer, so whitespace is what a user
-// submits by holding the spacebar, not a shape only a fuzzer produces.
-function renderableEntries(data?: Record<string, unknown> | null) {
-  return Object.entries(data ?? {}).filter(
-    ([, value]) => value != null && (typeof value !== 'string' || value.trim() !== ''),
-  );
-}
-
-function formatValue(value: unknown): string {
-  if (Array.isArray(value)) return value.join(', ');
-  if (typeof value === 'object') return JSON.stringify(value);
-  return String(value);
+// A key holding nothing to read (null, an empty list, spaces) is no row, and
+// the rows' count decides whether a section shows at all, so neither can draw
+// a labelled empty box.
+function answerRows(t: TFunction, preferences: Preferences | null, section: 'risk_preference' | 'investment_preference') {
+  return Object.entries(preferences?.[section] ?? {})
+    .map(([key, value]) => ({ key, ...storedAnswer(t, section, key, value) }))
+    .filter(({ values }) => values.length > 0);
 }
 
 /** Investing profile: the onboarding answers the agent's research is fitted
@@ -44,6 +37,7 @@ export function InvestingProfilePanel() {
   const queryClient = useQueryClient();
   const { mutateAsync: clearPreferences } = useClearPreferences();
   const { t } = useTranslation();
+  const locale = useLocale();
   const copy = useSettingCopy();
   // The answers a reset cleared, hidden until the refetch replaces them.
   const [clearedFrom, setClearedFrom] = useState<unknown>(undefined);
@@ -53,9 +47,9 @@ export function InvestingProfilePanel() {
 
   const preferences = clearedFrom === prefsData ? null : (prefsData as Preferences | null);
   const prefSections = [
-    { label: t('settings:riskTolerance'), entries: renderableEntries(preferences?.risk_preference) },
-    { label: t('settings:investmentStyle'), entries: renderableEntries(preferences?.investment_preference) },
-  ].filter((section) => section.entries.length > 0);
+    { label: t('settings:riskTolerance'), rows: answerRows(t, preferences, 'risk_preference') },
+    { label: t('settings:investmentStyle'), rows: answerRows(t, preferences, 'investment_preference') },
+  ].filter((section) => section.rows.length > 0);
 
   const handleResetConfirm = async () => {
     setIsResetting(true);
@@ -111,17 +105,15 @@ export function InvestingProfilePanel() {
         )}
       >
         {hasAnswers ? (
-          prefSections.map(({ label, entries }, index) => (
+          prefSections.map(({ label, rows }, index) => (
             <SettingsCardBody key={label} id={index === 0 ? FINANCE_SETTINGS.investingAnswers.anchor : undefined}>
               <h3 className="settings-row-label mb-2">{label}</h3>
               <dl className="settings-facts grid grid-cols-[minmax(0,38%)_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[0.8125rem] sm:grid-cols-[minmax(0,180px)_minmax(0,1fr)] sm:gap-x-4">
-                {entries.map(([key, value]) => (
+                {rows.map(({ key, label: name, values }) => (
                   <div key={key} className="contents">
-                    <dt style={{ color: 'var(--color-text-tertiary)' }}>
-                      {key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}
-                    </dt>
+                    <dt style={{ color: 'var(--color-text-tertiary)' }}>{name}</dt>
                     <dd style={{ color: 'var(--color-text-primary)', wordBreak: 'break-word' }}>
-                      {formatValue(value)}
+                      {formatUnitList(values, locale)}
                     </dd>
                   </div>
                 ))}
