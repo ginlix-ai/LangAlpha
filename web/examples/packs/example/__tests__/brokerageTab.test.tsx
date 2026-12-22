@@ -5,6 +5,7 @@ import i18n from '@/i18n';
 import { api } from '@/api/client';
 import { BrokeragesSection } from '@/pages/Plugins/components/BrokeragesSection';
 import { renderWithProviders } from '@/test/utils';
+import pluginsCopy from '@/locales/plugins/en-US.json';
 import copy from '../locales/example/en-US.json';
 import mainCopy from '../locales/+translation/en-US.json';
 
@@ -38,6 +39,17 @@ describe('the sample pack in the Brokerages section', () => {
     expect(await screen.findByText('the cards')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: mainCopy.sidebar.example }));
     expect(await screen.findByText(copy.empty)).toBeInTheDocument();
+  });
+
+  it('holds an address being typed while the connections are looked at', async () => {
+    offered.names = ['example'];
+    renderWithProviders(<BrokeragesSection />, { route: '/plugins?tab=brokerages' });
+    await userEvent.click(await screen.findByRole('button', { name: mainCopy.sidebar.example }));
+    await userEvent.type(await screen.findByLabelText(copy.addLabel), 'https://example.com/a');
+    await userEvent.click(screen.getByRole('button', { name: pluginsCopy.brokerages.connections }));
+    expect(screen.getByText('the cards')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: mainCopy.sidebar.example }));
+    expect(screen.getByLabelText(copy.addLabel)).toHaveValue('https://example.com/a');
   });
 
   it('leaves the connections alone on a server that does not run it', () => {
