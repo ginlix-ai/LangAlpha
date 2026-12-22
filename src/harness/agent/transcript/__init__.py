@@ -13,10 +13,13 @@ from harness.agent.transcript.store import (
     load_manifest,
     transcript_subdir,
 )
+from harness.agent.transcript.classify import STEERING_MARKERS, human_kind
 from harness.agent.transcript.identity import Window
+from harness.agent.transcript.steer_text import Written, opens_turn, written
 
 __all__ = [
     "MANIFEST",
+    "STEERING_MARKERS",
     "TASKS_DIR",
     "TASK_META",
     "BorrowedFiles",
@@ -25,7 +28,11 @@ __all__ = [
     "TranscriptOrigin",
     "TranscriptTarget",
     "Window",
+    "Written",
     "build_directory",
+    "human_kind",
     "load_manifest",
+    "opens_turn",
     "transcript_subdir",
+    "written",
 ]

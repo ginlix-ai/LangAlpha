@@ -40,7 +40,13 @@ from harness.agent.tools.plan import (
     plan_payload,
     settled,
 )
-from harness.agent.transcript.classify import STEERING_MARKERS, human_kind
+from harness.agent.transcript import (
+    STEERING_MARKERS,
+    Written,
+    human_kind,
+    opens_turn as opens_turn,
+    written,
+)
 from src.config.cli import CLI_CALLS_KEY
 from src.llms.claude_code import PLAN_NOTICE_KEY, QUEUE_EVENT_TYPE
 from src.llms.content_normalizer import normalize_text_content, tool_result_fields
@@ -89,6 +95,18 @@ class HistoryEvent:
     agent: str
     message_id: str | None = None
     data: dict[str, Any] = field(default_factory=dict)
+
+
+#: The opening of a message the server posted (a report-back, a wake).
+_NOTICE_OPEN = "<system>"
+
+
+def people_wrote(message: HumanMessage) -> list[Written]:
+    """What people wrote in ``message`` and which member each was, with
+    nothing of what the server posted. The text is empty for a message of
+    files alone."""
+    said = [Written(member, text.strip()) for member, text in written(message)]
+    return [w for w in said if w.member or not w.text.startswith(_NOTICE_OPEN)]
 
 
 def messages_to_history_events(

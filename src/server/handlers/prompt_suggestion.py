@@ -26,7 +26,7 @@ from src.server.services.features import user_feature_enabled
 from src.server.services.persistence.between_turns import BetweenTurns, charged_beside
 from src.server.services.prompt_suggestion import store
 from src.server.services.prompt_suggestion.context import FEATURE, Context
-from src.server.services.prompt_suggestion.digest import digest
+from src.server.services.prompt_suggestion.digest import digest, member_names
 from src.server.services.prompt_suggestion.prompt import (
     digest_prompt,
     digest_system_prompt,
@@ -162,6 +162,17 @@ async def _app_language(user_id: str) -> str | None:
     return (await get_user(user_id) or {}).get("locale")
 
 
+async def _named_among_others(messages: list[Any], user_id: str) -> str | None:
+    """The name the sender tags in ``messages`` give the user, where another
+    member wrote too. Compaction may have left none of the user's own."""
+    from src.server.services.shared_workspaces.turn import member_sender
+
+    names = member_names(messages)
+    if not names.keys() - {user_id}:
+        return None
+    return names.get(user_id) or (await member_sender(user_id)).name
+
+
 async def _from_digest(thread_id: str, run_id: str, user_id: str, reply_payer: str | None) -> str:
     from src.server import runtime
     from src.server.services.history.reader import CheckpointHistoryReader
@@ -171,12 +182,16 @@ async def _from_digest(thread_id: str, run_id: str, user_id: str, reply_payer: s
     state = await CheckpointHistoryReader.get_instance().aget_run_state(thread_id, run_id)
     messages = ((state.values if state else None) or {}).get("messages") or []
     settings = runtime.agent_config.prompt_suggestions
-    text = digest(messages, exchange_count=settings.digest_exchanges, tokens=settings.digest_tokens)
+    text = digest(
+        messages, user_id=user_id, exchange_count=settings.digest_exchanges, tokens=settings.digest_tokens
+    )
     if not text:
         raise _Skip("no_answer")
     return await runtime.llm_service.complete(
         user_id=user_id,
-        system_prompt=digest_system_prompt(await _app_language(user_id)),
+        system_prompt=digest_system_prompt(
+            await _app_language(user_id), shared=bool(member_names(messages).keys() - {user_id})
+        ),
         user_prompt=digest_prompt(text),
         slot="background",
         reasoning_effort="low",
@@ -200,12 +215,13 @@ async def _from_thread(thread_id: str, user_id: str, reply_payer: str | None) ->
         clear_dead=False,
         resolve=await _resolver(user_id, thread_id, meta, route),
     )
-    asked = thread_prompt(await _app_language(user_id))
+    language = await _app_language(user_id)
     async with AsyncExitStack() as held:
         with attach_only():
             agent = await _thread_agent(
                 thread_id, "prompt_suggestion", config=config, user_id=user_id, held=held, route=route
             )
+            asked = thread_prompt(language, await _named_among_others(agent.messages, user_id))
             async with _recorded(agent, "prompt_suggestion", charged=charged_beside(reply_payer)):
                 return await agent.reply(asked)
 

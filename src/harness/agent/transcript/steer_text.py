@@ -12,11 +12,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 from langchain_core.messages import HumanMessage
 
-from harness.agent.transcript.classify import STEERING_MARKERS
+from harness.agent.transcript.classify import STEERING_MARKERS, human_kind
 from harness.agent.transcript.sender import MemberSender, escape_unrecorded
 
 #: Who sent a steer, named mid-sentence.
@@ -172,6 +172,30 @@ def sent_steers(message: HumanMessage) -> list[SentSteer]:
             sender = "user" if marker == STEERING_MARKERS[0] else "agent"
             return [SentSteer(sender, content[len(marker):])]
     return [SentSteer("user", content)] if content else []
+
+
+class Written(NamedTuple):
+    """One person's words, and in a shared workspace the member they are."""
+
+    member: MemberSender | None
+    text: str
+
+
+def opens_turn(message: HumanMessage) -> bool:
+    """Whether ``message`` opened a turn. One recorded as a member's did,
+    whatever it says: a delivery records them on its entries instead."""
+    return human_kind(message) == "plain" or MemberSender.of(message) is not None
+
+
+def written(message: HumanMessage) -> list[Written]:
+    """What people wrote in ``message``, each in their own words: the message
+    itself where it opened a turn, or each one it delivers from those sent
+    while the agent worked. What another agent sent is not a person's."""
+    if opens_turn(message):
+        return [Written(MemberSender.of(message), message.text)]
+    if human_kind(message) == "steering":
+        return [Written(s.member, s.text) for s in sent_steers(message) if s.sender == "user"]
+    return []
 
 
 def _entry_sender(entry: dict[str, Any]) -> str:
