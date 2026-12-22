@@ -171,16 +171,31 @@ def _get_profile(symbol: str) -> list[dict[str, Any]]:
     info = ticker.info or {}
     if not info:
         return []
+
+    def quote_metadata(key: str) -> str | None:
+        value = info.get(key)
+        if isinstance(value, str) and value:
+            return value
+        # FastInfo loads fields lazily. One missing chart key must not lose the profile.
+        try:
+            value = ticker.fast_info.get(key)
+        except Exception:
+            logger.debug("Yahoo profile fallback failed for %s on %s", key, symbol)
+            return None
+        return value if isinstance(value, str) and value else None
+
     price = _clean_value(info.get("regularMarketPrice")) or _clean_value(info.get("currentPrice"))
     if not price:
         # Some listings have only chart data for the latest trade.
         price = ticker.fast_info.get("lastPrice")
+    currency = quote_metadata("currency")
+    exchange = quote_metadata("exchange")
     profile = {
         "symbol": symbol,
         "companyName": info.get("longName") or info.get("shortName"),
-        "currency": "GBP" if info.get("currency") in ("GBp", "GBX") else info.get("currency"),
-        "exchange": info.get("exchange"),
-        "exchangeShortName": info.get("exchange"),
+        "currency": "GBP" if currency in ("GBp", "GBX") else currency,
+        "exchange": exchange,
+        "exchangeShortName": exchange,
         "industry": info.get("industry"),
         "sector": info.get("sector"),
         "country": info.get("country"),

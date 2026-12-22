@@ -306,9 +306,12 @@ def test_yfinance_profile_prefers_info_price_and_labels_pounds():
 
 def test_yfinance_profile_lse_price_scaled_to_major_units():
     ticker = _lse_fast_info_ticker({"longName": "Vodafone Group Plc", "marketCap": 1172})
+    ticker.fast_info["exchange"] = "LSE"
     with patch("src.data_client.yfinance.financial_source.yahoo_ticker", return_value=ticker):
         row = yf_profile(LSE)[0]
     assert row["price"] == pytest.approx(1.172)
+    assert row["currency"] == "GBP"
+    assert row["exchange"] == row["exchangeShortName"] == "LSE"
     assert row["marketCap"] == 1172
 
 
