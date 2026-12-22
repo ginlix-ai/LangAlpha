@@ -205,11 +205,15 @@ async def _claim_owner_children(
     for child in claimed:
         tasks.append(child)
         writer = child.asyncio_task
-        if writer is not None and writer.done():
+        if writer is None:
+            continue
+        if child.is_pending:
+            pending[writer] = child
+        else:
+            # Done, or stamped cancelled by the parent and still unwinding,
+            # which the caller waits for before it replays.
             _mark_settled(child, writer)
             settled.append(child)
-        elif child.is_pending and writer is not None:
-            pending[writer] = child
     return settled
 
 
