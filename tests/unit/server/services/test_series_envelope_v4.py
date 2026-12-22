@@ -145,6 +145,22 @@ class TestEnvelopeV4:
         assert w["header"]["publisher"] == "yfinance"
         assert w["header"]["tier"] == "delayed_15m"
 
+    @pytest.mark.parametrize("schema", ["ohlcv-1d", "ohlcv-1h"])
+    def test_pre_currency_yahoo_prices_are_a_miss_even_when_complete(self, schema):
+        old = _build_envelope(
+            [_bar(_MS, 7.92, 7.90)], "closed", complete=True, stored_ttl=86400,
+            instrument_key="CSPX.XLON", schema=schema, publisher="yfinance",
+        )
+        old["v"] = 10
+        assert _parse_envelope(old) is None
+
+        fresh = _build_envelope(
+            [dict(_bar(_MS, 792, 790), currency="USD")], "closed", complete=True,
+            instrument_key="CSPX.XLON", schema=schema, publisher="yfinance",
+        )
+        bar = _parse_envelope(fresh)["bars"][0]
+        assert (bar["close"], bar["currency"]) == (792, "USD")
+
     def test_parse_accepts_legacy_v3(self):
         v3 = {
             "v": 3, "bars": [_bar(_MS)], "watermark": _MS, "fetched_at": 1.0,

@@ -350,9 +350,15 @@ class TestFetchDailyPrices:
         (5, "USD", "5min"), (20, "USD", "1hour"), (5, "GBP", "daily"),
     ])
     async def test_london_dollar_bars_label_table_summary_and_chart(self, days, chart_currency, expected_interval):
+        start = int(datetime(2025, 1, 3, 8, tzinfo=timezone.utc).timestamp() * 1000)
+        step_ms = (5 if days == 5 else 60) * 60_000
+        intraday = [
+            dict(bar, currency=chart_currency, time=start + i * step_ms)
+            for i, bar in enumerate(_make_provider_bars(6, base_price=160))
+        ]
         provider = _make_fake_market_provider(
             daily_bars=[dict(bar, currency="USD") for bar in _make_provider_bars(days)],
-            intraday_bars=[dict(bar, currency=chart_currency) for bar in _make_provider_bars(10)],
+            intraday_bars=intraday,
             source="yfinance",
         )
         provider.get_snapshots.return_value = []
@@ -361,6 +367,17 @@ class TestFetchDailyPrices:
         assert "$150.00" in content and "£" not in content
         assert artifact["price_currency"] == "USD"
         assert artifact["chart_interval"] == expected_interval
+        chart = artifact["chart_ohlcv"]
+        if expected_interval == "daily":
+            assert chart == artifact["ohlcv"]
+            assert [row["date"] for row in chart] == [f"2025-01-{day:02d}" for day in range(1, days + 1)]
+            assert [row["close"] for row in chart] == [151 + i * 0.5 for i in range(days)]
+        else:
+            assert [row["date"] for row in chart] == [
+                datetime.fromtimestamp(bar["time"] / 1000, ZoneInfo("Europe/London")).strftime("%Y-%m-%d %H:%M:%S")
+                for bar in intraday
+            ]
+            assert [row["close"] for row in chart] == [161 + i * 0.5 for i in range(6)]
 
     @pytest.mark.asyncio
     async def test_side_reads_record_no_fallback_the_answer_did_not_take(self):

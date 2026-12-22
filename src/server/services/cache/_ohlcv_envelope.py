@@ -38,7 +38,9 @@ from src.packs.finance.market_hours import current_trading_date, interval_second
 # v10: the header records the publisher a series stated (``stated_publisher``),
 # which decides what it compares with; a v9 worker would take live ticks onto
 # another publisher's series and rewrite its header without it.
-ENVELOPE_VERSION = 10
+# v11: Yahoo bars carry their major currency and use the declared quote unit.
+# A v10 USD-quoted London close can be 100 times too low even on a fresh hit.
+ENVELOPE_VERSION = 11
 _ENVELOPE_V3 = 3
 
 _SOFT_TTL_RATIO: float = get_infrastructure_config().redis.swr.soft_ttl_ratio
