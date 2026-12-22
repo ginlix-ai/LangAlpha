@@ -17,8 +17,6 @@ try:
 except ModuleNotFoundError:  # imported as a package module (tests)
     from mcp_servers import _bootstrap  # noqa: F401
 
-from mcp_servers._market import MarketDataServer
-
 from datetime import date, datetime, timedelta
 from typing import Annotated
 from zoneinfo import ZoneInfo
@@ -27,17 +25,20 @@ import pandas as pd
 import yfinance as yf
 from pydantic import Field
 
-from mcp_servers._envelope import make_error, make_response
+from mcp_servers._envelope import limit_error, make_error, make_response, page_error
 from mcp_servers._inputs import READ_ONLY
 from mcp_servers._schemas import (
     BOOL,
+    INT,
+    NULLABLE_INT,
     OBJECT,
     RECORDS,
     STR,
-    envelope_schema,
+    market_envelope_schema,
     output_model,
 )
-from mcp_servers._yf_common import clean_value, safe_detail, serialize_records
+from mcp_servers._yf_common import clean_value, serialize_records, yahoo_error
+from mcp_servers._yf_output import YahooServer, major_prices
 
 SOURCE = "yfinance"
 
@@ -55,7 +56,7 @@ _STALE_AFTER_SECONDS = 18 * 3600
 # MCP server + tools
 # ---------------------------------------------------------------------------
 
-mcp = MarketDataServer("YFinanceMarketMCP")
+mcp = YahooServer("YFinanceMarketMCP")
 
 
 def _build_equity_query(filter_dict: dict) -> yf.EquityQuery:
@@ -71,12 +72,19 @@ def _build_equity_query(filter_dict: dict) -> yf.EquityQuery:
     return yf.EquityQuery(operator, operands)
 
 
-_OUT_SEARCH_TICKERS = output_model("SearchTickersOut", envelope_schema(OBJECT))
+_OUT_SEARCH_TICKERS = output_model(
+    "SearchTickersOut",
+    market_envelope_schema(
+        {**OBJECT, "properties": {"quotes": RECORDS, "news": RECORDS}}
+    ),
+)
 
 
 @mcp.tool(annotations=READ_ONLY)
 def search_tickers(
-    query: Annotated[str, Field(examples=["Apple"])], limit: int = 8, news_count: int = 5
+    query: Annotated[str, Field(examples=["Apple"])],
+    limit: int = 8,
+    news_count: int = 5,
 ) -> _OUT_SEARCH_TICKERS:
     """Look up tickers and related news by free-text keyword. Use to resolve a
     company name to symbols or scan headlines.
@@ -87,33 +95,55 @@ def search_tickers(
         news_count: Max news articles to return (default 5).
 
     Returns:
-        dict: {count, data, source}. data is {quotes: [...], news: [...]}, both
-        Yahoo-native and in Yahoo's relevance order; quote dicts carry a
-        `symbol` key plus name/exchange fields, news dicts are raw Yahoo article
+        dict: {count, data, units, source}. data is {quotes: [...], news: [...]}, both
+        snake_case and in Yahoo's relevance order; quote dicts carry a
+        `symbol` key plus name/exchange fields, news dicts are snake_case article
         records. count is quotes + news. On error: {error, detail} with error
         upstream_error.
     """
+    if error := limit_error(limit):
+        return error
+    if news_count < 0:
+        return make_error("invalid_argument", "news_count cannot be negative.")
     try:
         s = yf.Search(query, max_results=limit, news_count=news_count)
         return make_response(
             {
-                "quotes": [clean_value(q) for q in s.quotes],
+                "quotes": [major_prices(clean_value(q)) for q in s.quotes],
                 "news": [clean_value(a) for a in s.news],
             },
             source=SOURCE,
         )
     except Exception as e:  # noqa: BLE001
-        return make_error("upstream_error", safe_detail("Ticker search", e))
+        return yahoo_error("Ticker search", e)
 
 
 _OUT_GET_MARKET_STATUS = output_model(
     "GetMarketStatusOut",
-    envelope_schema(OBJECT, frame=("timezone",), echo={"market": STR}),
+    market_envelope_schema(OBJECT, frame=("timezone",), echo={"market": STR}),
 )
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_market_status(market: str = "US") -> _OUT_GET_MARKET_STATUS:
+def get_market_status(
+    market: Annotated[
+        str,
+        Field(
+            json_schema_extra={
+                "enum": [
+                    "US",
+                    "GB",
+                    "ASIA",
+                    "EUROPE",
+                    "RATES",
+                    "COMMODITIES",
+                    "CURRENCIES",
+                    "CRYPTOCURRENCIES",
+                ]
+            }
+        ),
+    ] = "US",
+) -> _OUT_GET_MARKET_STATUS:
     """Current status and index summary for a market. Use to check whether a
     market is open and read headline index moves.
     Markets: US, GB, ASIA, EUROPE, RATES, COMMODITIES, CURRENCIES,
@@ -123,9 +153,9 @@ def get_market_status(market: str = "US") -> _OUT_GET_MARKET_STATUS:
         market: Market code (see above; default "US").
 
     Returns:
-        dict: {market, timezone, count, data, source}. data is
-        {status, summary}, both Yahoo-native: status holds open/close times
-        ("YYYY-MM-DD HH:MM:SS" in `timezone`) and timezone fields, summary is
+        dict: {market, timezone, count, data, units, source}. data is
+        {status, summary}, both snake_case: status holds open/close times
+        ("YYYY-MM-DDTHH:MM:SS" in `timezone`) and timezone fields, summary is
         keyed by exchange/index with price and change fields. count is 1. On
         error: {error, detail} with error upstream_error.
     """
@@ -139,29 +169,60 @@ def get_market_status(market: str = "US") -> _OUT_GET_MARKET_STATUS:
             if zone:
                 for key in ("open", "close"):
                     if isinstance(status.get(key), datetime):
-                        status[key] = status[key].astimezone(ZoneInfo(zone))
+                        status[key] = (
+                            status[key]
+                            .astimezone(ZoneInfo(zone))
+                            .strftime("%Y-%m-%dT%H:%M:%S")
+                        )
+        summary = clean_value(m.summary)
+        if isinstance(summary, dict):
+            for quote in summary.values():
+                if isinstance(quote, dict):
+                    major_prices(quote)
         return make_response(
-            clean_value({"status": status, "summary": m.summary}),
+            {"status": clean_value(status), "summary": summary},
             source=SOURCE,
             timezone=zone or "UTC",
             market=market,
             count=1,
         )
     except Exception as e:  # noqa: BLE001
-        return make_error(
-            "upstream_error", safe_detail("Market status", e), market=market
-        )
+        return yahoo_error("Market status", e, market=market)
 
 
-_OUT_SCREEN_STOCKS = output_model("ScreenStocksOut", envelope_schema(OBJECT))
+_PAGE = {"offset": INT, "next_offset": NULLABLE_INT}
+_SCREEN = {**OBJECT, "properties": {"quotes": RECORDS, "total": INT}}
+
+
+def _screen_page(result, offset, **echo):
+    quotes = result.get("quotes", [])
+    for quote in quotes:
+        major_prices(quote)
+    end = offset + len(quotes)
+    total = result.get("total")
+    echo["next_offset"] = (
+        end if quotes and isinstance(total, int) and end < total else None
+    )
+    return make_response(
+        result, source=SOURCE, count=len(quotes), offset=offset, **echo
+    )
+
+
+_OUT_SCREEN_STOCKS = output_model(
+    "ScreenStocksOut", market_envelope_schema(_SCREEN, echo=_PAGE)
+)
 
 
 @mcp.tool(annotations=READ_ONLY)
 def screen_stocks(
-    filters: Annotated[list[dict], Field(examples=[[{"operator": "gt", "operands": ["percentchange", 3]}]])],
+    filters: Annotated[
+        list[dict],
+        Field(examples=[[{"operator": "gt", "operands": ["percentchange", 3]}]]),
+    ],
     sort_field: str = "percentchange",
     sort_asc: bool = False,
     limit: int = 25,
+    offset: int = 0,
 ) -> _OUT_SCREEN_STOCKS:
     """Screen equities with Yahoo filters on numeric/categorical criteria.
     Each filter is {operator, operands}; operators: gt, lt, gte, lte, eq, btwn,
@@ -173,21 +234,35 @@ def screen_stocks(
         sort_field: Field to sort by (default "percentchange").
         sort_asc: Ascending if True (default False).
         limit: Max rows (default 25, max 250).
+        offset: Rows to skip. Continue with next_offset until null.
 
     Returns:
-        dict: {count, data, source}. data is the Yahoo-native screen result
-        {quotes: [...], ...}; quotes are raw Yahoo quote dicts ordered by
-        sort_field, plus stale_price? (true: last trade over 18h before the
+        dict: {count, data, units, source, offset, next_offset}. data.quotes
+        follows sort_field. Each quote may include change_fraction and
+        stale_price (true: last trade over 18h before the
         result's newest quote). On error: {error, detail} —
         invalid_argument | upstream_error.
     """
+    if error := page_error(limit, offset, 250):
+        return error
+    if not filters:
+        return make_error(
+            "invalid_argument", "Pass at least one {operator, operands} filter."
+        )
     try:
         if len(filters) == 1:
             query = _build_equity_query(filters[0])
         else:
             query = _build_equity_query({"operator": "AND", "operands": filters})
+    except (KeyError, ValueError, TypeError, IndexError) as e:
+        return make_error("invalid_argument", f"Invalid screen query: {str(e)[:300]}")
+    except Exception as exc:
+        return yahoo_error("Screen query", exc)
+    try:
         result = clean_value(
-            yf.screen(query, sortField=sort_field, sortAsc=sort_asc, size=limit)
+            yf.screen(
+                query, sortField=sort_field, sortAsc=sort_asc, size=limit, offset=offset
+            )
         )
         quotes = result.get("quotes", []) if isinstance(result, dict) else []
         traded = [
@@ -204,25 +279,28 @@ def screen_stocks(
                 and newest - last > _STALE_AFTER_SECONDS
             ):
                 q["stale_price"] = True
-        return make_response(result, source=SOURCE, count=len(quotes))
-    except (ValueError, TypeError) as e:
-        # Local EquityQuery validation — names the bad field/operator and
-        # carries no URLs, unlike yfinance I/O errors (requests exceptions),
-        # which stay in the sanitized branch below.
-        return make_error("invalid_argument", f"Invalid screen query: {str(e)[:300]}")
+        return _screen_page(result, offset)
     except Exception as e:  # noqa: BLE001
-        return make_error("upstream_error", safe_detail("Stock screen", e))
+        return yahoo_error("Stock screen", e)
 
 
 _OUT_GET_PREDEFINED_SCREEN = output_model(
     "GetPredefinedScreenOut",
-    envelope_schema(OBJECT, echo={"screen_name": STR}),
+    market_envelope_schema(_SCREEN, echo={"screen_name": STR, **_PAGE}),
 )
 
 
 @mcp.tool(annotations=READ_ONLY)
 def get_predefined_screen(
-    screen_name: Annotated[str, Field(examples=["day_gainers"])],
+    screen_name: Annotated[
+        str,
+        Field(
+            examples=["day_gainers"],
+            json_schema_extra={"enum": list(yf.PREDEFINED_SCREENER_QUERIES)},
+        ),
+    ],
+    limit: int = 25,
+    offset: int = 0,
 ) -> _OUT_GET_PREDEFINED_SCREEN:
     """Run a named Yahoo predefined screener. Use for common ready-made scans
     (day_gainers, day_losers, most_actives, most_shorted_stocks,
@@ -231,10 +309,12 @@ def get_predefined_screen(
 
     Args:
         screen_name: A Yahoo predefined screener name (see above).
+        limit: Maximum results per page (1–250).
+        offset: Rows to skip. Continue with next_offset until null.
 
     Returns:
-        dict: {screen_name, count, data, source}. data is the Yahoo-native
-        screen result {quotes: [...], ...}; quotes are raw Yahoo quote dicts,
+        dict: {screen_name, count, data, units, source, offset, next_offset}.
+        data.quotes may include change_fraction.
         count is the number returned. On an unknown name:
         {error: invalid_argument, detail, supported}. On upstream failure:
         {error: upstream_error, detail}.
@@ -246,19 +326,27 @@ def get_predefined_screen(
                 f"Unknown predefined screen '{screen_name}'.",
                 supported=list(yf.PREDEFINED_SCREENER_QUERIES.keys()),
             )
-        result = clean_value(yf.screen(screen_name))
-        n = len(result.get("quotes", [])) if isinstance(result, dict) else 0
-        return make_response(
-            result, source=SOURCE, screen_name=screen_name, count=n
-        )
+        if error := page_error(limit, offset, 250):
+            return error
+        result = clean_value(yf.screen(screen_name, count=limit, offset=offset))
+        return _screen_page(result, offset, screen_name=screen_name)
     except Exception as e:  # noqa: BLE001
-        return make_error("upstream_error", safe_detail("Predefined screen", e))
+        return yahoo_error("Predefined screen", e)
 
 
 _OUT_GET_EARNINGS_CALENDAR = output_model(
     "GetEarningsCalendarOut",
-    envelope_schema(
-        RECORDS, frame=("timezone",), echo={"start_date": STR, "end_date": STR, "start": STR, "end": STR, "truncated": BOOL}
+    market_envelope_schema(
+        RECORDS,
+        frame=("timezone",),
+        echo={
+            "start_date": STR,
+            "end_date": STR,
+            "start": STR,
+            "end": STR,
+            "truncated": BOOL,
+            **_PAGE,
+        },
     ),
 )
 
@@ -267,32 +355,43 @@ _OUT_GET_EARNINGS_CALENDAR = output_model(
 def get_earnings_calendar(
     start_date: Annotated[str, Field(examples=["2025-10-27"])],
     end_date: Annotated[str, Field(examples=["2025-10-31"])],
+    limit: int = _CALENDAR_ROWS,
+    offset: int = 0,
 ) -> _OUT_GET_EARNINGS_CALENDAR:
-    """Earnings announcements scheduled within a date range. Use to find which
-    companies report in a window.
-    US listings only; at most 100 rows.
+    """US earnings announcements within a date range.
 
     Args:
-        start_date: Start date "YYYY-MM-DD".
-        end_date: End date "YYYY-MM-DD", inclusive.
+        start_date: Inclusive YYYY-MM-DD.
+        end_date: Inclusive YYYY-MM-DD.
+        limit: Maximum results per page (1–100).
+        offset: Number of upstream rows to skip.
 
     Returns:
-        dict: {start_date, end_date, timezone, count, data, source, truncated?}. data is
-        a list of records {symbol, company (may be null), marketcap,
-        event_start_date, timing, eps_estimate, reported_eps, surprise_pct},
-        largest marketcap first; event_start_date is "YYYY-MM-DD HH:MM:SS" in
-        `timezone`. Field names are Yahoo-native. truncated: true if a size
-        cap cut the smallest-cap rows. On error: {error, detail} —
-        invalid_argument | upstream_error.
+        dict: {start_date, end_date, timezone, count, data, units, source,
+        offset, truncated?, next_offset}. Rows {symbol, company, market_cap,
+        event_start_date, timing, eps_estimated, eps_actual, surprise_fraction}
+        by market cap descending within each page. Times are local to timezone.
+        Repeat with offset=next_offset until null, even if
+        date filtering left no rows. On error: {error, detail}.
     """
-    bounds = dict(start_date=start_date, end_date=end_date, start=start_date, end=end_date)
+    bounds = dict(
+        start_date=start_date,
+        end_date=end_date,
+        start=start_date,
+        end=end_date,
+        offset=offset,
+    )
+    if error := page_error(limit, offset, _CALENDAR_ROWS):
+        return error
     try:
         first = date.fromisoformat(start_date)
         after = date.fromisoformat(end_date) + timedelta(days=1)
-    except ValueError:
+        if first >= after:
+            raise ValueError
+    except (ValueError, OverflowError):
         return make_error(
             "invalid_argument",
-            "start_date and end_date must be YYYY-MM-DD dates.",
+            "Use YYYY-MM-DD dates with start_date <= end_date.",
             **bounds,
         )
     try:
@@ -300,16 +399,24 @@ def get_earnings_calendar(
         # the default query is also the 12 most active names, newest day first.
         cal = yf.Calendars(start=first.isoformat(), end=after.isoformat())
         rows = cal.get_earnings_calendar(
-            filter_most_active=False, limit=_CALENDAR_ROWS, force=True
+            filter_most_active=False, limit=limit, offset=offset, force=True
         )
-        cut = {"truncated": True} if len(rows) >= _CALENDAR_ROWS else {}
+        cut = (
+            {"truncated": True, "next_offset": offset + len(rows)}
+            if len(rows) >= limit
+            else {"next_offset": None}
+        )
         if rows.empty:
             return make_response(
-                [], source=SOURCE, timezone=_CALENDAR_ZONE, **bounds
+                [], source=SOURCE, timezone=_CALENDAR_ZONE, **bounds, **cut
             )
         rows = rows[rows["Event Start Date"] < pd.Timestamp(after, tz="UTC")]
         rows = rows.assign(
-            **{"Event Start Date": rows["Event Start Date"].dt.tz_convert(_CALENDAR_ZONE)}
+            **{
+                "Event Start Date": rows["Event Start Date"].dt.tz_convert(
+                    _CALENDAR_ZONE
+                )
+            }
         ).sort_values("Marketcap", ascending=False)
         return make_response(
             serialize_records(rows),
@@ -319,22 +426,53 @@ def get_earnings_calendar(
             **cut,
         )
     except Exception as e:  # noqa: BLE001
-        return make_error(
-            "upstream_error",
-            safe_detail("Earnings calendar", e),
+        return yahoo_error(
+            "Earnings calendar",
+            e,
             **bounds,
         )
 
 
 _OUT_GET_SECTOR_INFO = output_model(
     "GetSectorInfoOut",
-    envelope_schema(OBJECT, echo={"sector": STR}),
+    market_envelope_schema(
+        {
+            **OBJECT,
+            "properties": {
+                "overview": OBJECT,
+                "top_companies": RECORDS,
+                "top_etfs": OBJECT,
+                "industries": RECORDS,
+            },
+        },
+        echo={"sector": STR},
+    ),
 )
 
 
 @mcp.tool(annotations=READ_ONLY)
 def get_sector_info(
-    sector_key: Annotated[str, Field(examples=["technology"])],
+    sector: Annotated[
+        str,
+        Field(
+            examples=["technology"],
+            json_schema_extra={
+                "enum": [
+                    "technology",
+                    "financial-services",
+                    "healthcare",
+                    "consumer-cyclical",
+                    "industrials",
+                    "communication-services",
+                    "consumer-defensive",
+                    "energy",
+                    "basic-materials",
+                    "real-estate",
+                    "utilities",
+                ]
+            },
+        ),
+    ],
 ) -> _OUT_GET_SECTOR_INFO:
     """Overview of a market sector — top companies, ETFs, and its industries.
     Use for sector-level context and constituents.
@@ -343,62 +481,74 @@ def get_sector_info(
     basic-materials, real-estate, utilities.
 
     Args:
-        sector_key: One of the keys above.
+        sector: One of the keys above.
 
     Returns:
-        dict: {sector, count, data, source}. data is {overview, top_companies,
-        top_etfs, industries}: overview and top_etfs are Yahoo-native dicts,
-        top_companies and industries are lists of Yahoo-native records. count is
+        dict: {sector, count, data, units, source}. data is {overview, top_companies,
+        top_etfs, industries}: overview and top_etfs are snake_case dicts,
+        top_companies and industries are lists of snake_case records. count is
         top_companies + industries. On error: {error, detail} with error
         upstream_error.
     """
     try:
-        s = yf.Sector(sector_key)
+        s = yf.Sector(sector)
         top_companies = serialize_records(s.top_companies)
         industries = serialize_records(s.industries)
         return make_response(
             {
                 "overview": clean_value(s.overview),
                 "top_companies": top_companies,
-                "top_etfs": clean_value(s.top_etfs),
+                "top_etfs": clean_value(s.top_etfs) or {},
                 "industries": industries,
             },
             source=SOURCE,
-            sector=sector_key,
+            sector=sector,
             count=len(top_companies) + len(industries),
         )
     except Exception as e:  # noqa: BLE001
-        return make_error(
-            "upstream_error", safe_detail("Sector info", e), sector=sector_key
-        )
+        return yahoo_error("Sector info", e, sector=sector)
 
 
 _OUT_GET_INDUSTRY_INFO = output_model(
     "GetIndustryInfoOut",
-    envelope_schema(OBJECT, echo={"industry": STR}),
+    market_envelope_schema(
+        {
+            **OBJECT,
+            "properties": {
+                "overview": OBJECT,
+                "top_performing_companies": RECORDS,
+                "top_growth_companies": RECORDS,
+                "sector": STR,
+                "sector_name": STR,
+            },
+        },
+        echo={"industry": STR},
+    ),
 )
 
 
 @mcp.tool(annotations=READ_ONLY)
 def get_industry_info(
-    industry_key: Annotated[str, Field(examples=["software-infrastructure"])],
+    industry: Annotated[
+        str, Field(examples=["software-infrastructure", "semiconductors"])
+    ],
 ) -> _OUT_GET_INDUSTRY_INFO:
     """Overview of an industry — top performing and top growth companies plus
     its parent sector. Use for industry-level context and constituents.
 
     Args:
-        industry_key: Yahoo industry key, e.g. "software-infrastructure".
+        industry: Yahoo industry key, e.g. "software-infrastructure".
 
     Returns:
-        dict: {industry, count, data, source}. data is {overview,
-        top_performing_companies, top_growth_companies, sector_key,
-        sector_name}: overview is a Yahoo-native dict, the two company lists are
-        Yahoo-native records (name, ytd_return, last_price/target_price or
+        dict: {industry, count, data, units, source}. data is {overview,
+        top_performing_companies, top_growth_companies, sector,
+        sector_name}: overview is a snake_case dict, the two company lists are
+        snake_case records (name, ytd_return, last_price/target_price or
         growth_estimate). count is top_performing + top_growth. On error:
         {error, detail} with error upstream_error.
     """
     try:
-        i = yf.Industry(industry_key)
+        i = yf.Industry(industry)
         top_performing = serialize_records(i.top_performing_companies)
         top_growth = serialize_records(i.top_growth_companies)
         return make_response(
@@ -406,18 +556,18 @@ def get_industry_info(
                 "overview": clean_value(i.overview),
                 "top_performing_companies": top_performing,
                 "top_growth_companies": top_growth,
-                "sector_key": i.sector_key,
+                "sector": i.sector_key,
                 "sector_name": i.sector_name,
             },
             source=SOURCE,
-            industry=industry_key,
+            industry=industry,
             count=len(top_performing) + len(top_growth),
         )
     except Exception as e:  # noqa: BLE001
-        return make_error(
-            "upstream_error",
-            safe_detail("Industry info", e),
-            industry=industry_key,
+        return yahoo_error(
+            "Industry info",
+            e,
+            industry=industry,
         )
 
 

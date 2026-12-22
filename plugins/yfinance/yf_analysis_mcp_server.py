@@ -17,17 +17,17 @@ try:
 except ModuleNotFoundError:  # imported as a package module (tests)
     from mcp_servers import _bootstrap  # noqa: F401
 
-from mcp_servers._market import MarketDataServer
-
-import math
 from datetime import datetime, timezone
+from typing import Literal
 
 import yfinance as yf
+from yfinance.exceptions import YFRateLimitError
 
-from mcp_servers._envelope import make_error, make_response
+from mcp_servers._envelope import limit_error, make_error, make_response
 from mcp_servers._inputs import READ_ONLY, Ticker
-from mcp_servers._schemas import OBJECT, RECORDS, envelope_schema, output_model
-from mcp_servers._yf_common import boundary, clean_value, safe_detail, serialize_records
+from mcp_servers._schemas import OBJECT, RECORDS, market_envelope_schema, output_model
+from mcp_servers._yf_common import boundary, clean_value, serialize_records, yahoo_error
+from mcp_servers._yf_output import YahooServer, major_prices
 
 SOURCE = "yfinance"
 
@@ -36,11 +36,11 @@ SOURCE = "yfinance"
 # MCP server + tools
 # ---------------------------------------------------------------------------
 
-mcp = MarketDataServer("YFinanceAnalysisMCP")
+mcp = YahooServer("YFinanceAnalysisMCP")
 
 
 _OUT_GET_ANALYST_RECOMMENDATIONS = output_model(
-    "GetAnalystRecommendationsOut", envelope_schema(RECORDS, frame=("symbol",))
+    "GetAnalystRecommendationsOut", market_envelope_schema(RECORDS, frame=("symbol",))
 )
 
 
@@ -53,8 +53,8 @@ def get_analyst_recommendations(symbol: Ticker) -> _OUT_GET_ANALYST_RECOMMENDATI
         symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
-        dict: {symbol, count, data, source}. data is a list of Yahoo-native
-        records {period, strongbuy, buy, hold, sell, strongsell} in Yahoo's
+        dict: {symbol, count, data, units, source}. data is a list of snake_case
+        records {period, strong_buy, buy, hold, sell, strong_sell} in Yahoo's
         order (period "0m" current, "-1m", "-2m", "-3m"). Empty data means none
         published. On error: {error, detail, symbol} with error upstream_error.
     """
@@ -63,51 +63,37 @@ def get_analyst_recommendations(symbol: Ticker) -> _OUT_GET_ANALYST_RECOMMENDATI
         data = serialize_records(yf.Ticker(yf_symbol).recommendations)
         return make_response(data, source=SOURCE, symbol=symbol)
     except Exception as e:  # noqa: BLE001
-        return make_error(
-            "upstream_error",
-            safe_detail("Analyst recommendations", e),
+        return yahoo_error(
+            "Analyst recommendations",
+            e,
             symbol=symbol,
         )
 
 
 _OUT_GET_SUSTAINABILITY_DATA = output_model(
-    "GetSustainabilityDataOut", envelope_schema(OBJECT, frame=("symbol",))
+    "GetSustainabilityDataOut", market_envelope_schema(OBJECT, frame=("symbol",))
 )
 
 
 @mcp.tool(annotations=READ_ONLY)
 def get_sustainability_data(symbol: Ticker) -> _OUT_GET_SUSTAINABILITY_DATA:
-    """ESG / sustainability scores for a company. Use for ESG risk context.
+    """Legacy ESG lookup. Yahoo stopped publishing sustainability scores.
 
     Args:
-        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol, e.g. "AAPL".
 
     Returns:
-        dict: {symbol, count, data, source}. data is a single Yahoo-native ESG
-        record mapping metric name → value (e.g. totalEsg, environmentScore,
-        socialScore, governanceScore); missing metrics are null. count is 1 when
-        data exists, else 0 (empty {} when Yahoo has no ESG coverage). On error:
-        {error, detail, symbol} with error upstream_error.
+        dict: {error: not_found, detail, symbol}. Use issuer disclosures for ESG data.
     """
-    symbol, yf_symbol, _ = boundary(symbol)
-    try:
-        sus = yf.Ticker(yf_symbol).sustainability
-        if sus is None or sus.empty:
-            return make_response({}, source=SOURCE, symbol=symbol, count=0)
-        data = {str(k): v for k, v in sus.iloc[:, 0].items()}
-        data = {
-            k: (None if isinstance(v, float) and math.isnan(v) else v)
-            for k, v in data.items()
-        }
-        return make_response(data, source=SOURCE, symbol=symbol, count=1)
-    except Exception as e:  # noqa: BLE001
-        return make_error(
-            "upstream_error", safe_detail("Sustainability data", e), symbol=symbol
-        )
+    return make_error(
+        "not_found",
+        "Yahoo retired ESG scores. Use issuer disclosures.",
+        symbol=boundary(symbol)[0],
+    )
 
 
 _OUT_GET_INSTITUTIONAL_HOLDERS = output_model(
-    "GetInstitutionalHoldersOut", envelope_schema(RECORDS, frame=("symbol",))
+    "GetInstitutionalHoldersOut", market_envelope_schema(RECORDS, frame=("symbol",))
 )
 
 
@@ -120,8 +106,8 @@ def get_institutional_holders(symbol: Ticker) -> _OUT_GET_INSTITUTIONAL_HOLDERS:
         symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
-        dict: {symbol, count, data, source}. data is a list of Yahoo-native
-        records {date_reported, holder, shares, value, pctheld} in Yahoo's order
+        dict: {symbol, count, data, units, source}. data is a list of snake_case
+        records {date_reported, holder, shares, value, pct_held} in Yahoo's order
         (largest holders first); date_reported is "YYYY-MM-DD". Empty data means
         none reported. On error: {error, detail, symbol} with error
         upstream_error.
@@ -131,15 +117,15 @@ def get_institutional_holders(symbol: Ticker) -> _OUT_GET_INSTITUTIONAL_HOLDERS:
         data = serialize_records(yf.Ticker(yf_symbol).institutional_holders)
         return make_response(data, source=SOURCE, symbol=symbol)
     except Exception as e:  # noqa: BLE001
-        return make_error(
-            "upstream_error",
-            safe_detail("Institutional holders", e),
+        return yahoo_error(
+            "Institutional holders",
+            e,
             symbol=symbol,
         )
 
 
 _OUT_GET_MUTUALFUND_HOLDERS = output_model(
-    "GetMutualfundHoldersOut", envelope_schema(RECORDS, frame=("symbol",))
+    "GetMutualfundHoldersOut", market_envelope_schema(RECORDS, frame=("symbol",))
 )
 
 
@@ -152,8 +138,8 @@ def get_mutualfund_holders(symbol: Ticker) -> _OUT_GET_MUTUALFUND_HOLDERS:
         symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
-        dict: {symbol, count, data, source}. data is a list of Yahoo-native
-        records {date_reported, holder, shares, value, pctheld} in Yahoo's order
+        dict: {symbol, count, data, units, source}. data is a list of snake_case
+        records {date_reported, holder, shares, value, pct_held} in Yahoo's order
         (largest first); date_reported is "YYYY-MM-DD". Empty data means none
         reported. On error: {error, detail, symbol} with error upstream_error.
     """
@@ -162,15 +148,15 @@ def get_mutualfund_holders(symbol: Ticker) -> _OUT_GET_MUTUALFUND_HOLDERS:
         data = serialize_records(yf.Ticker(yf_symbol).mutualfund_holders)
         return make_response(data, source=SOURCE, symbol=symbol)
     except Exception as e:  # noqa: BLE001
-        return make_error(
-            "upstream_error",
-            safe_detail("Mutual fund holders", e),
+        return yahoo_error(
+            "Mutual fund holders",
+            e,
             symbol=symbol,
         )
 
 
 _OUT_GET_INSIDER_TRANSACTIONS = output_model(
-    "GetInsiderTransactionsOut", envelope_schema(RECORDS, frame=("symbol",))
+    "GetInsiderTransactionsOut", market_envelope_schema(RECORDS, frame=("symbol",))
 )
 
 
@@ -182,7 +168,7 @@ def get_insider_transactions(symbol: Ticker) -> _OUT_GET_INSIDER_TRANSACTIONS:
         symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
-        dict: {symbol, count, data, source}. data is a list of Yahoo-native
+        dict: {symbol, count, data, units, source}. data is a list of snake_case
         records {start_date, insider, position, url, transaction, text, shares,
         value, ownership} in Yahoo's order (most recent first); start_date is
         "YYYY-MM-DD". Empty data means none reported. On error:
@@ -193,15 +179,15 @@ def get_insider_transactions(symbol: Ticker) -> _OUT_GET_INSIDER_TRANSACTIONS:
         data = serialize_records(yf.Ticker(yf_symbol).insider_transactions)
         return make_response(data, source=SOURCE, symbol=symbol)
     except Exception as e:  # noqa: BLE001
-        return make_error(
-            "upstream_error",
-            safe_detail("Insider transactions", e),
+        return yahoo_error(
+            "Insider transactions",
+            e,
             symbol=symbol,
         )
 
 
 _OUT_GET_INSIDER_ROSTER = output_model(
-    "GetInsiderRosterOut", envelope_schema(RECORDS, frame=("symbol",))
+    "GetInsiderRosterOut", market_envelope_schema(RECORDS, frame=("symbol",))
 )
 
 
@@ -214,7 +200,7 @@ def get_insider_roster(symbol: Ticker) -> _OUT_GET_INSIDER_ROSTER:
         symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
-        dict: {symbol, count, data, source}. data is a list of Yahoo-native
+        dict: {symbol, count, data, units, source}. data is a list of snake_case
         records {name, position, url, most_recent_transaction,
         latest_transaction_date, shares_owned_directly,
         shares_owned_indirectly, ...} in Yahoo's order; date fields are
@@ -226,9 +212,7 @@ def get_insider_roster(symbol: Ticker) -> _OUT_GET_INSIDER_ROSTER:
         data = serialize_records(yf.Ticker(yf_symbol).insider_roster_holders)
         return make_response(data, source=SOURCE, symbol=symbol)
     except Exception as e:  # noqa: BLE001
-        return make_error(
-            "upstream_error", safe_detail("Insider roster", e), symbol=symbol
-        )
+        return yahoo_error("Insider roster", e, symbol=symbol)
 
 
 def _search_news(yf_symbol: str, count: int) -> list[dict]:
@@ -242,6 +226,8 @@ def _search_news(yf_symbol: str, count: int) -> list[dict]:
     """
     try:
         items = yf.Search(yf_symbol, news_count=count, max_results=0).news
+    except YFRateLimitError:
+        raise
     except Exception:  # noqa: BLE001 - the caller decides what no result means
         return []
     articles = []
@@ -254,7 +240,9 @@ def _search_news(yf_symbol: str, count: int) -> list[dict]:
                 "content": {
                     "title": item.get("title"),
                     "contentType": item.get("type"),
-                    "pubDate": datetime.fromtimestamp(published, timezone.utc).isoformat()
+                    "pubDate": datetime.fromtimestamp(
+                        published, timezone.utc
+                    ).isoformat()
                     if isinstance(published, (int, float))
                     else None,
                     "provider": {"displayName": item.get("publisher")},
@@ -277,6 +265,8 @@ def _fetch_news(yf_symbol: str, count: int, tab: str) -> list[dict]:
         return ticker.get_news(count=count, tab=tab)
     try:
         articles = ticker.get_news(count=count, tab=tab)
+    except YFRateLimitError:
+        raise
     except Exception:  # noqa: BLE001
         articles = _search_news(yf_symbol, count)
         if not articles:
@@ -286,12 +276,16 @@ def _fetch_news(yf_symbol: str, count: int, tab: str) -> list[dict]:
 
 
 _OUT_GET_NEWS = output_model(
-    "GetNewsOut", envelope_schema(RECORDS, frame=("symbol",))
+    "GetNewsOut", market_envelope_schema(RECORDS, frame=("symbol",))
 )
 
 
 @mcp.tool(annotations=READ_ONLY)
-def get_news(symbol: Ticker, limit: int = 10, tab: str = "news") -> _OUT_GET_NEWS:
+def get_news(
+    symbol: Ticker,
+    limit: int = 10,
+    tab: Literal["news", "all", "press releases"] = "news",
+) -> _OUT_GET_NEWS:
     """Latest news articles for a stock. Use to pull recent headlines and
     coverage.
 
@@ -301,67 +295,77 @@ def get_news(symbol: Ticker, limit: int = 10, tab: str = "news") -> _OUT_GET_NEW
         tab: One of "news", "all", or "press releases".
 
     Returns:
-        dict: {symbol, count, data, source}. data is a list of raw Yahoo-native
+        dict: {symbol, count, data, units, source}. data is a list of snake_case
         article dicts in Yahoo's order (most recent first); each has nested
         `content` with title, publisher, url, and publish-date fields (exact
-        shape is Yahoo-native and varies). content.finance.stockTickers
-        [{symbol}] lists the tickers an article covers (relatedTickers on the
+        shape varies by article). content.finance.stock_tickers
+        [{symbol}] lists the tickers an article covers (related_tickers on the
         search fallback); check them before treating an item as about this
         ticker. Empty data means no articles. On error: {error, detail, symbol}
         with error upstream_error.
     """
     symbol, yf_symbol, _ = boundary(symbol)
+    if error := limit_error(limit, symbol=symbol):
+        return error
     try:
         articles = _fetch_news(yf_symbol, limit, tab)
         data = [clean_value(item) for item in articles or []]
         return make_response(data, source=SOURCE, symbol=symbol)
     except Exception as e:  # noqa: BLE001
-        return make_error("upstream_error", safe_detail("News", e), symbol=symbol)
+        return yahoo_error("News", e, symbol=symbol)
 
 
 _OUT_GET_ANALYST_PRICE_TARGETS = output_model(
-    "GetAnalystPriceTargetsOut", envelope_schema(OBJECT, frame=("symbol",))
+    "GetAnalystPriceTargetsOut",
+    market_envelope_schema(OBJECT, frame=("symbol", "currency")),
 )
 
 
 @mcp.tool(annotations=READ_ONLY)
 def get_analyst_price_targets(symbol: Ticker) -> _OUT_GET_ANALYST_PRICE_TARGETS:
-    """Analyst price-target summary for a stock. Use for consensus target vs.
-    current price.
+    """Analyst consensus and current price for a stock.
 
     Args:
-        symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
+        symbol: Symbol, e.g. "AAPL".
 
     Returns:
-        dict: {symbol, count, data, source}. data is a single Yahoo-native
-        record {current, low, high, mean, median}; price values are as reported
-        by Yahoo (minor units on some venues, e.g. LSE pence) and currency is
-        omitted — no declared-currency source on this path. count is 1 when data
-        exists, else 0 (empty {} when unavailable). On error:
-        {error, detail, symbol} with error upstream_error.
+        dict: {symbol, currency?, count, data, units, source}. data is one record
+        {current, low, high, mean, median} in major currency units. If currency
+        is missing, prices retain provider units. Verify the scale before
+        comparing. Empty data means no targets. On error: {error, detail, symbol}.
     """
     symbol, yf_symbol, _ = boundary(symbol)
     try:
-        targets = yf.Ticker(yf_symbol).analyst_price_targets
+        stock = yf.Ticker(yf_symbol)
+        targets = stock.analyst_price_targets
         if not targets:
             return make_response({}, source=SOURCE, symbol=symbol, count=0)
+        try:
+            currency = stock.info.get("currency")
+        except Exception:
+            currency = None
+        prices = clean_value(targets)
+        if isinstance(currency, str) and currency:
+            prices["currency"] = currency
+            major_prices(prices, {"current", "high", "low", "mean", "median"})
         return make_response(
-            clean_value(targets),
+            prices,
             source=SOURCE,
             symbol=symbol,
+            currency=prices.pop("currency", None),
             count=1,
         )
     except Exception as e:  # noqa: BLE001
-        return make_error(
-            "upstream_error",
-            safe_detail("Analyst price targets", e),
+        return yahoo_error(
+            "Analyst price targets",
+            e,
             symbol=symbol,
         )
 
 
 _OUT_GET_UPGRADES_DOWNGRADES = output_model(
     "GetUpgradesDowngradesOut",
-    envelope_schema(RECORDS, frame=("symbol", "timezone")),
+    market_envelope_schema(RECORDS, frame=("symbol", "timezone")),
 )
 
 
@@ -374,9 +378,9 @@ def get_upgrades_downgrades(symbol: Ticker) -> _OUT_GET_UPGRADES_DOWNGRADES:
         symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
-        dict: {symbol, timezone, count, data, source}. data is a list of
-        Yahoo-native records {gradedate, firm, tograde, fromgrade, action} in
-        Yahoo's order (most recent first); gradedate is "YYYY-MM-DD HH:MM:SS"
+        dict: {symbol, timezone, count, data, units, source}. data is a list of
+        snake_case records {grade_date, firm, to_grade, from_grade, action} in
+        Yahoo's order (most recent first); grade_date is "YYYY-MM-DDTHH:MM:SS"
         in `timezone`. Empty data means none reported. On error:
         {error, detail, symbol} with error upstream_error.
     """
@@ -387,15 +391,15 @@ def get_upgrades_downgrades(symbol: Ticker) -> _OUT_GET_UPGRADES_DOWNGRADES:
             serialize_records(grades), source=SOURCE, symbol=symbol, timezone="UTC"
         )
     except Exception as e:  # noqa: BLE001
-        return make_error(
-            "upstream_error",
-            safe_detail("Upgrades/downgrades", e),
+        return yahoo_error(
+            "Upgrades/downgrades",
+            e,
             symbol=symbol,
         )
 
 
 _OUT_GET_EARNINGS_HISTORY = output_model(
-    "GetEarningsHistoryOut", envelope_schema(RECORDS, frame=("symbol",))
+    "GetEarningsHistoryOut", market_envelope_schema(RECORDS, frame=("symbol",))
 )
 
 
@@ -408,9 +412,9 @@ def get_earnings_history(symbol: Ticker) -> _OUT_GET_EARNINGS_HISTORY:
         symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
-        dict: {symbol, count, data, source}. data is a list of Yahoo-native
-        records {quarter, epsestimate, epsactual, epsdifference,
-        surprisepercent, methodology?} in Yahoo's order (oldest first); quarter
+        dict: {symbol, count, data, units, source}. data is a list of snake_case
+        records {quarter, eps_estimated, eps_actual, eps_difference,
+        surprise_fraction, methodology?} in Yahoo's order (oldest first); quarter
         is "YYYY-MM-DD". methodology (gaap or normalized, a non-GAAP basis) is
         the basis of every EPS figure; do not compare across bases. Empty data
         means none reported. On error: {error, detail, symbol} with error
@@ -421,9 +425,7 @@ def get_earnings_history(symbol: Ticker) -> _OUT_GET_EARNINGS_HISTORY:
         data = serialize_records(yf.Ticker(yf_symbol).earnings_history)
         return make_response(data, source=SOURCE, symbol=symbol)
     except Exception as e:  # noqa: BLE001
-        return make_error(
-            "upstream_error", safe_detail("Earnings history", e), symbol=symbol
-        )
+        return yahoo_error("Earnings history", e, symbol=symbol)
 
 
 def _flag_stale_periods(
@@ -463,7 +465,11 @@ def _annotate_periods(
     cached = getattr(getattr(stock, "_analysis", None), "_earnings_trend", None) or {}
     # yfinance < 1.8 caches the trend list itself; 1.8 keys it by EPS methodology
     # and a computer keeps the yfinance it was built with, so both can run this file.
-    trend = cached if isinstance(cached, list) else (cached.get(None) or {}).get("trend", [])
+    trend = (
+        cached
+        if isinstance(cached, list)
+        else (cached.get(None) or {}).get("trend", [])
+    )
     ends = {item["period"]: item["endDate"] for item in trend if item.get("endDate")}
     try:
         history = stock.earnings_history
@@ -474,7 +480,7 @@ def _annotate_periods(
 
 
 _OUT_GET_EARNINGS_ESTIMATES = output_model(
-    "GetEarningsEstimatesOut", envelope_schema(RECORDS, frame=("symbol",))
+    "GetEarningsEstimatesOut", market_envelope_schema(RECORDS, frame=("symbol",))
 )
 
 
@@ -486,13 +492,13 @@ def get_earnings_estimates(symbol: Ticker) -> _OUT_GET_EARNINGS_ESTIMATES:
         symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
-        dict: {symbol, count, data, source}. data is a list of Yahoo-native
+        dict: {symbol, count, data, units, source}. data is a list of snake_case
         records, one per period {period (0q, +1q, 0y, +1y), period_end?,
-        numberofanalysts, avg, low, high, yearagoeps, growth, methodology?,
+        number_of_analysts, avg, low, high, year_ago_eps, growth, methodology?,
         year_ago_stale?} in Yahoo's period order; growth is a fraction (0.07
         = 7%). methodology (gaap or normalized, a non-GAAP basis) is the basis
         of every EPS figure; do not compare across bases. year_ago_stale: true
-        when the year-ago basis is out of date; yearagoeps and growth are then
+        when the year-ago basis is out of date; year_ago_eps and growth are then
         null and period_end may still name the period just reported. Empty
         data means none published. On error: {error, detail, symbol} with error
         upstream_error.
@@ -505,13 +511,11 @@ def get_earnings_estimates(symbol: Ticker) -> _OUT_GET_EARNINGS_ESTIMATES:
         )
         return make_response(data, source=SOURCE, symbol=symbol)
     except Exception as e:  # noqa: BLE001
-        return make_error(
-            "upstream_error", safe_detail("Earnings estimates", e), symbol=symbol
-        )
+        return yahoo_error("Earnings estimates", e, symbol=symbol)
 
 
 _OUT_GET_REVENUE_ESTIMATES = output_model(
-    "GetRevenueEstimatesOut", envelope_schema(RECORDS, frame=("symbol",))
+    "GetRevenueEstimatesOut", market_envelope_schema(RECORDS, frame=("symbol",))
 )
 
 
@@ -524,12 +528,12 @@ def get_revenue_estimates(symbol: Ticker) -> _OUT_GET_REVENUE_ESTIMATES:
         symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
-        dict: {symbol, count, data, source}. data is a list of Yahoo-native
+        dict: {symbol, count, data, units, source}. data is a list of snake_case
         records, one per period {period (0q, +1q, 0y, +1y), period_end?,
-        numberofanalysts, avg, low, high, yearagorevenue, growth,
+        number_of_analysts, avg, low, high, year_ago_revenue, growth,
         year_ago_stale?} in Yahoo's period order; growth is a fraction (0.07
         = 7%). year_ago_stale: true when the year-ago basis is out of date;
-        yearagorevenue and growth are then null and period_end may still
+        year_ago_revenue and growth are then null and period_end may still
         name the period just reported. Empty data means none published. On
         error: {error, detail, symbol} with error upstream_error.
     """
@@ -543,13 +547,11 @@ def get_revenue_estimates(symbol: Ticker) -> _OUT_GET_REVENUE_ESTIMATES:
         )
         return make_response(data, source=SOURCE, symbol=symbol)
     except Exception as e:  # noqa: BLE001
-        return make_error(
-            "upstream_error", safe_detail("Revenue estimates", e), symbol=symbol
-        )
+        return yahoo_error("Revenue estimates", e, symbol=symbol)
 
 
 _OUT_GET_GROWTH_ESTIMATES = output_model(
-    "GetGrowthEstimatesOut", envelope_schema(RECORDS, frame=("symbol",))
+    "GetGrowthEstimatesOut", market_envelope_schema(RECORDS, frame=("symbol",))
 )
 
 
@@ -561,11 +563,11 @@ def get_growth_estimates(symbol: Ticker) -> _OUT_GET_GROWTH_ESTIMATES:
         symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
-        dict: {symbol, count, data, source}. data is a list of Yahoo-native
+        dict: {symbol, count, data, units, source}. data is a list of snake_case
         records, one per period {period (0q, +1q, 0y, +1y, LTG), period_end?,
-        stocktrend, indextrend, year_ago_stale?} in Yahoo's period order; the
+        stock_trend, index_trend, year_ago_stale?} in Yahoo's period order; the
         trends are fractions (0.07 = 7%). year_ago_stale: true when the
-        year-ago basis is out of date; stocktrend is then null and period_end
+        year-ago basis is out of date; stock_trend is then null and period_end
         may still name the period just reported. Empty data means none
         published. On error: {error, detail, symbol} with error
         upstream_error.
@@ -578,13 +580,11 @@ def get_growth_estimates(symbol: Ticker) -> _OUT_GET_GROWTH_ESTIMATES:
         )
         return make_response(data, source=SOURCE, symbol=symbol)
     except Exception as e:  # noqa: BLE001
-        return make_error(
-            "upstream_error", safe_detail("Growth estimates", e), symbol=symbol
-        )
+        return yahoo_error("Growth estimates", e, symbol=symbol)
 
 
 _OUT_GET_MAJOR_HOLDERS = output_model(
-    "GetMajorHoldersOut", envelope_schema(RECORDS, frame=("symbol",))
+    "GetMajorHoldersOut", market_envelope_schema(RECORDS, frame=("symbol",))
 )
 
 
@@ -597,8 +597,8 @@ def get_major_holders(symbol: Ticker) -> _OUT_GET_MAJOR_HOLDERS:
         symbol: Symbol — US "AAPL", HK "0700.HK", A-share "600519.SH".
 
     Returns:
-        dict: {symbol, count, data, source}. data is a list of Yahoo-native
-        records {breakdown, value}: value is a fraction (0.66 = 66%) for
+        dict: {symbol, count, data, units, source}. data is a list of snake_case
+        records {breakdown, value, unit}: value is a fraction (0.66 = 66%) for
         *PercentHeld rows and a count for *Count rows. Empty data means
         unavailable. On error: {error, detail, symbol} with error
         upstream_error.
@@ -611,9 +611,7 @@ def get_major_holders(symbol: Ticker) -> _OUT_GET_MAJOR_HOLDERS:
         data = serialize_records(holders)
         return make_response(data, source=SOURCE, symbol=symbol)
     except Exception as e:  # noqa: BLE001
-        return make_error(
-            "upstream_error", safe_detail("Major holders", e), symbol=symbol
-        )
+        return yahoo_error("Major holders", e, symbol=symbol)
 
 
 if __name__ == "__main__":

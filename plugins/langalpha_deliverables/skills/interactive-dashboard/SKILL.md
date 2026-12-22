@@ -169,7 +169,7 @@ Use **YF MCP servers** as the default financial data source (no API keys needed)
 from tools.yf_price import get_stock_history, get_multiple_stocks_history
 from tools.yf_fundamentals import get_company_info, compare_valuations
 from tools.yf_analysis import get_analyst_price_targets, get_news
-from tools.yf_market import get_sector_info, screen_stocks
+from tools.yf_market import get_predefined_screen, get_sector_info, screen_stocks
 ```
 
 Always fetch and validate data **before** writing any HTML/React code. Check for empty responses.
@@ -183,11 +183,12 @@ import pandas as pd
 import json
 
 # Fetch
-history = get_stock_history("AAPL", period="1y", interval="1d")
-info = get_company_info("AAPL")
+history = get_stock_history("AAPL", period="1y", interval="1day")
+if "error" in history:
+    raise RuntimeError(history["detail"])
 
 # Process
-df = pd.DataFrame(history)
+df = pd.DataFrame(history["data"])
 df['change_pct'] = df['close'].pct_change() * 100
 
 # Prepare for frontend
@@ -302,58 +303,63 @@ Default data sources for common dashboard needs:
 
 | Need | MCP Server | Function | Key params |
 |------|------------|----------|------------|
-| Price history | `yf_price` | `get_stock_history` | `ticker, period="1y", interval="1d"` |
-| Multi-stock prices | `yf_price` | `get_multiple_stocks_history` | `tickers=["AAPL","MSFT"]` |
-| Dividends & splits | `yf_price` | `get_dividends_and_splits` | `ticker` |
-| Company profile | `yf_fundamentals` | `get_company_info` | `ticker` |
-| Income statement | `yf_fundamentals` | `get_income_statement` | `ticker, quarterly=True` |
-| Balance sheet | `yf_fundamentals` | `get_balance_sheet` | `ticker, quarterly=True` |
-| Cash flow | `yf_fundamentals` | `get_cash_flow` | `ticker, quarterly=True` |
-| Valuation comps | `yf_fundamentals` | `compare_valuations` | `tickers=["AAPL","MSFT","GOOGL"]` |
-| Financial comps | `yf_fundamentals` | `compare_financials` | `tickers, statement_type="income"` |
-| Earnings data | `yf_fundamentals` | `get_earnings_data` | `ticker` |
-| Analyst targets | `yf_analysis` | `get_analyst_price_targets` | `ticker` |
-| Recommendations | `yf_analysis` | `get_analyst_recommendations` | `ticker` |
-| Upgrades/downgrades | `yf_analysis` | `get_upgrades_downgrades` | `ticker` |
-| Earnings estimates | `yf_analysis` | `get_earnings_estimates` | `ticker` |
-| Revenue estimates | `yf_analysis` | `get_revenue_estimates` | `ticker` |
-| Growth estimates | `yf_analysis` | `get_growth_estimates` | `ticker` |
-| Institutional holders | `yf_analysis` | `get_institutional_holders` | `ticker` |
-| Insider transactions | `yf_analysis` | `get_insider_transactions` | `ticker` |
-| ESG data | `yf_analysis` | `get_sustainability_data` | `ticker` |
-| News | `yf_analysis` | `get_news` | `ticker, count=10` |
-| Ticker search | `yf_market` | `search_tickers` | `query, max_results=8` |
+| Price history | `yf_price` | `get_stock_history` | `symbol, period="1y", interval="1day"` |
+| Multi-stock prices | `yf_price` | `get_multiple_stocks_history` | `symbols=["AAPL","MSFT"]` |
+| Dividends & splits | `yf_price` | `get_dividends_and_splits` | `symbol` |
+| Company profile | `yf_fundamentals` | `get_company_info` | `symbol` |
+| Income statement | `yf_fundamentals` | `get_income_statement` | `symbol, period="quarter"` |
+| Balance sheet | `yf_fundamentals` | `get_balance_sheet` | `symbol, period="quarter"` |
+| Cash flow | `yf_fundamentals` | `get_cash_flow` | `symbol, period="quarter"` |
+| Valuation comps | `yf_fundamentals` | `compare_valuations` | `symbols=["AAPL","MSFT","GOOGL"]` |
+| Financial comps | `yf_fundamentals` | `compare_financials` | `symbols, statement_type="income"` |
+| Earnings data | `yf_fundamentals` | `get_earnings_data` | `symbol` |
+| Analyst targets | `yf_analysis` | `get_analyst_price_targets` | `symbol` |
+| Recommendations | `yf_analysis` | `get_analyst_recommendations` | `symbol` |
+| Upgrades/downgrades | `yf_analysis` | `get_upgrades_downgrades` | `symbol` |
+| Earnings estimates | `yf_analysis` | `get_earnings_estimates` | `symbol` |
+| Revenue estimates | `yf_analysis` | `get_revenue_estimates` | `symbol` |
+| Growth estimates | `yf_analysis` | `get_growth_estimates` | `symbol` |
+| Institutional holders | `yf_analysis` | `get_institutional_holders` | `symbol` |
+| Insider transactions | `yf_analysis` | `get_insider_transactions` | `symbol` |
+| News | `yf_analysis` | `get_news` | `symbol, limit=10` |
+| Ticker search | `yf_market` | `search_tickers` | `query, limit=8` |
 | Market status | `yf_market` | `get_market_status` | `market="US"` |
-| Stock screener | `yf_market` | `screen_stocks` | `filters, sort_field, count` |
+| Stock screener | `yf_market` | `screen_stocks` | `filters, sort_field, limit` |
 | Predefined screens | `yf_market` | `get_predefined_screen` | `screen_name` (day_gainers, most_actives, etc.) |
-| Earnings calendar | `yf_market` | `get_earnings_calendar` | `start, end` (YYYY-MM-DD) |
-| Sector info | `yf_market` | `get_sector_info` | `sector_key` (technology, healthcare, etc.) |
-| Industry info | `yf_market` | `get_industry_info` | `industry_key` |
+| Earnings calendar | `yf_market` | `get_earnings_calendar` | `start_date, end_date` (YYYY-MM-DD) |
+| Sector info | `yf_market` | `get_sector_info` | `sector` (technology, healthcare, etc.) |
+| Industry info | `yf_market` | `get_industry_info` | `industry` |
 
-### Yahoo Finance Field Conventions
+### Yahoo MCP results
 
-Many fields are already in display units — do NOT multiply by 100:
+Check `error` before reading `data`. Statements return dated rows, oldest
+first. Multi-symbol results use symbol keys. Check `errors` for missing
+symbols. For price history, supply both dates and set `end_date` to the day
+after the last day wanted. The earnings calendar includes its end date.
 
-| Field | Unit | Example | Note |
-|-------|------|---------|------|
-| `regularMarketChangePercent` | % (not decimal) | `0.389` = +0.39% | Do NOT multiply by 100 |
-| `dividendYield` | % (not decimal) | `0.41` = 0.41% | Same convention |
-| `marketCap` | Absolute USD | `3.71e12` | Divide by 1e9 for $B display |
-| `trailingPE` | Ratio | `31.98` | Display directly |
+| Field | Meaning | Display |
+|-------|---------|---------|
+| `change_fraction` | Price return | `f"{value:+.2%}"` |
+| `dividend_yield` | Fraction | `0.0041` displays as 0.41% |
+| `market_cap` | Absolute amount | Use the quote currency |
+| `trailing_pe` | Multiple | `31.98×` |
 
-### `get_predefined_screen` Response Structure
-
-Quotes are nested — not at the top level:
+Check `units` for exceptions. Screen filters keep Yahoo's input convention,
+so `percentchange > 3` means above 3%. Read the returned fraction as follows.
 
 ```python
-result = get_predefined_screen("day_gainers")
-quotes = result["data"]["quotes"]  # nested at result["data"]["quotes"], NOT result["quotes"]
-# Each quote: symbol, regularMarketPrice, regularMarketChangePercent, marketCap, ...
+result = get_predefined_screen("day_gainers", limit=5)
+if "error" in result:
+    raise RuntimeError(result["detail"])
+for quote in result["data"]["quotes"]:
+    change = quote.get("change_fraction")
+    if change is not None:
+        print(quote["symbol"], f"{change:+.2%}")
 ```
 
 ### Direct yfinance Usage (Docker / without MCP)
 
-Inside Docker containers, MCP tool modules are unavailable. Use `yfinance` directly:
+Inside Docker containers, MCP tool modules are unavailable. Use `yfinance` directly. Its field names and scales differ from the MCP results above.
 
 ```python
 import yfinance as yf

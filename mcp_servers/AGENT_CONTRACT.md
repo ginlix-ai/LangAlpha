@@ -1,7 +1,7 @@
 # Agent-Facing Market-Data Contract
 
 The prompt and generated Python wrappers share each tool's input schema.
-The four LangAlpha market-data servers use [compact discovery](../plugins/README.md#compact-tool-discovery).
+The four LangAlpha and four Yahoo market-data servers use [compact discovery](../plugins/README.md#compact-tool-discovery).
 Their signatures show defaults and collection types. Declare canonical choices
 with `enum` from the same constants used for validation. For `get_asset_data`,
 `interval` uses `x-enum-by` to narrow the stock intervals for other asset
@@ -20,7 +20,7 @@ cannot hide it. Check each return value in a batch. A missing `data` key can
 mean a failed call. An empty list on a successful call means there were no
 matching rows.
 
-For batch reads from the four LangAlpha market servers, retain successful
+For batch reads from LangAlpha or Yahoo market servers, retain successful
 rows. When a tool returns `rate_limited` with `retry_after_seconds`, skip the
 affected item for this batch. Otherwise retry that rate-limited read once.
 Report missing items and compute only from available values. This guidance
@@ -78,11 +78,15 @@ The quote tool takes `stock` or `index` and accepts the previous `stocks` and
 `forex`. The chart layer tool accepts `interval` and retains `timeframe` on
 stored chart identities and artifacts.
 
-Yahoo follows the shared names for instruments, row limits, intervals and
-calendar dates where applicable. Yahoo history takes an inclusive `start_date`
-and exclusive `end_date`, and still accepts `start` and `end`. Its history `period` is a duration, statements
-accept `quarterly`, and sector and industry keys are Yahoo slugs. These provider
-conventions are outside the cross-server parity test.
+Yahoo uses the same public argument names. History accepts a duration in
+`period` or a pair of dates. Its `start_date` is inclusive and its `end_date`
+is exclusive. The earnings calendar includes both dates. Statements keep
+Yahoo's quarterly default, expressed as `period="quarter"`. The legacy
+`quarterly=False` selects `annual`. Use `sector` and `industry` with Yahoo
+slugs. Old `sector_key`, `industry_key`, `start` and `end` keywords still
+work in generated Python wrappers and server calls. Screen filters retain
+Yahoo's field names and percentage points (`percentchange > 3` means >3%).
+Yahoo-specific conventions have their own tests outside the core parity gate.
 
 The bundled servers and generated Python wrappers translate old keywords before
 calling a tool. Unknown keywords and duplicate spellings fail before a fetch.
@@ -107,15 +111,43 @@ The price card reads `data.ohlcv` and `data.stats`. The options, movers and
 screener cards read `data` directly. The market overview uses `data.indices`
 and `data.sectors` lists. An index row has a `symbol`, `ohlcv` and `stats`.
 Its units have stable paths such as `indices.stats.volatility`. Saved cards can still read their earlier
-`ohlcv`, `stats` or `results` fields. Use `data` for arithmetic. Yahoo and brokers use their own contracts.
+`ohlcv`, `stats` or `results` fields. Use `data` for arithmetic. Yahoo shares the result conventions below. Broker schemas remain separate.
 
 Read `units` relative to `data`, joining nested fields with dots and skipping
 array indexes. For example, `units["session.change_fraction"]` describes
 `data[0]["session"]["change_fraction"]`. Empty data can have an empty map.
 Envelope fields like `count` and pagination offsets are outside that map.
 The screener compares London price thresholds in pence and returns prices in
-pounds. The four servers publish the shared unit rule in `x-compact-note`
+pounds. All eight servers publish the shared unit rule in `x-compact-note`
 so the agent sees it once before calling any of them.
+
+### Migrating Yahoo scripts
+
+Update saved Python and scheduled jobs together. Old keyword aliases do
+not preserve previous output fields or scales. The tool contract is unversioned.
+
+| Earlier Yahoo result | Current result |
+|---|---|
+| `data["Total Revenue"][date]` | One row per period with `date` and `revenue`. Read `data[-1]` for the latest. |
+| `compare_financials` metric maps | `data[symbol]` holds the same rows. `count` totals periods. |
+| `surprise_pct=6.7` or `surprisepercent=0.067` | `surprise_fraction=0.067` |
+| `epsestimate`, `epsactual`, `numberofanalysts` | `eps_estimated`, `eps_actual`, `number_of_analysts` |
+| `regularMarketChangePercent=3` | `change_fraction=0.03` |
+| `dividendYield=0.33` or `compare_valuations` returning `dividend_yield=0.33` | `dividend_yield=0.0033`. Remove any division by 100. |
+| `payoutRatio` and `trailingAnnualDividendYield` | `payout_ratio` and `trailing_annual_dividend_yield` stay fractions. |
+| Analyst targets in declared GBp | GBP in pounds. Check for `provider` when the currency is missing. |
+| ESG lookup | Yahoo retired the feed. The old call returns `not_found`. |
+
+Yahoo unit paths omit symbol and exchange keys. For mixed history batches,
+read `data[symbol]["units"]`. For major holders, read each row's `unit`.
+Treat `unknown` and `provider` as unverified. A quote currency can differ
+from `financial_currency` on the same listing.
+
+On Yahoo screens and the earnings calendar, continue with `offset=next_offset`
+until the cursor is null. The calendar may require one final empty request.
+For partial multi-symbol history, retry `remaining_tickers` separately.
+Fetch older bars for `partial_symbol` in shorter windows. For intraday
+bars overlap the boundary day and deduplicate by timestamp.
 
 ### Coordinating an upgrade or rollback
 
@@ -219,8 +251,8 @@ Rules:
   Provider-native spellings (`1m`, `1wk`, `daily`, ...) are accepted as input aliases
   and normalized; native-only granularities a provider supports may pass through but
   must be documented in that tool's docstring.
-- The four LangAlpha servers return snake_case rows. Document the fields
-  that reach the caller after normalization. Yahoo can retain vendor fields.
+- LangAlpha and Yahoo return snake_case fields. Preserve identifiers in maps
+  keyed by symbol or exchange. Document the normalized fields.
 - **A read a page or row cap cut short says so**: `truncated: true` beside `data`
   (`make_response(truncated=...)`), absent on a complete read. A cut read keeps
   the end its reader wants and the docstring names the end lost: price and rate
@@ -281,7 +313,7 @@ Construction rules (both SDK eras derive these identically):
   `anyOf` of the arms' required-key sets (`["count","data","source"]` vs
   `["error","detail"]`). Never a root `anyOf` (breaks pre-2026 `tools/list`
   parsers) and never a Python union annotation (the SDK nests unions under a
-  `result` wrapper). The four LangAlpha servers also require
+  `result` wrapper). All eight market servers also require
   `units` on success.
 - Envelope tools build schemas with `envelope_schema(data_shape, frame=, echo=)`;
   `data` is described at container level only (`RECORDS`, `RECORDS_BY_KEY`,

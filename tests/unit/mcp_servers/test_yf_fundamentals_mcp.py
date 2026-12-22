@@ -100,10 +100,10 @@ class TestGetIncomeStatement:
         mock_stock.quarterly_income_stmt = mock_financial_df
         mock_ticker_cls.return_value = mock_stock
 
-        result = get_income_statement("AAPL", quarterly=True)
-        assert_ok_envelope(result, source="yfinance", symbol="AAPL", count=3)  # metrics
+        result = get_income_statement("AAPL", period="quarter")
+        assert_ok_envelope(result, source="yfinance", symbol="AAPL", count=2)  # periods
         assert result["quarterly"] is True
-        assert "Total Revenue" in result["data"]
+        assert "revenue" in result["data"][-1]
 
     @patch("plugins.yfinance.yf_fundamentals_mcp_server.yf.Ticker")
     def test_success_annual(self, mock_ticker_cls, mock_financial_df):
@@ -111,9 +111,9 @@ class TestGetIncomeStatement:
         mock_stock.income_stmt = mock_financial_df
         mock_ticker_cls.return_value = mock_stock
 
-        result = get_income_statement("AAPL", quarterly=False)
+        result = get_income_statement("AAPL", period="annual")
         assert result["quarterly"] is False
-        assert "Total Revenue" in result["data"]
+        assert "revenue" in result["data"][-1]
 
     @patch("plugins.yfinance.yf_fundamentals_mcp_server.yf.Ticker")
     def test_empty_is_not_found(self, mock_ticker_cls):
@@ -145,7 +145,7 @@ class TestGetBalanceSheet:
 
         result = get_balance_sheet("AAPL")
         assert_ok_envelope(result, symbol="AAPL")
-        assert "Total Revenue" in result["data"]
+        assert "revenue" in result["data"][-1]
 
     @patch("plugins.yfinance.yf_fundamentals_mcp_server.yf.Ticker")
     def test_empty(self, mock_ticker_cls):
@@ -202,9 +202,9 @@ class TestGetCompanyInfo:
 
         result = get_company_info("AAPL")
         assert_ok_envelope(result, symbol="AAPL", currency="USD", count=1)
-        assert result["data"]["shortName"] == "Placeholder Inc."
+        assert result["data"]["short_name"] == "Placeholder Inc."
         # None values should be stripped
-        assert "emptyField" not in result["data"]
+        assert "empty_field" not in result["data"]
 
     @patch("plugins.yfinance.yf_fundamentals_mcp_server.yf.Ticker")
     def test_empty_info(self, mock_ticker_cls):
@@ -226,15 +226,15 @@ class TestGetCompanyInfo:
         assert "currency" not in result
 
     @patch("plugins.yfinance.yf_fundamentals_mcp_server.yf.Ticker")
-    def test_declared_minor_unit_currency_label_preserved(self, mock_ticker_cls):
+    def test_declared_minor_unit_prices_converted(self, mock_ticker_cls):
         mock_stock = Mock()
-        mock_stock.info = {"shortName": "Placeholder Inc.", "currency": "GBp"}
+        mock_stock.info = {"shortName": "Placeholder Inc.", "currency": "GBp", "currentPrice": 125.6, "marketCap": 900}
         mock_ticker_cls.return_value = mock_stock
 
         result = get_company_info("TEST.L")
-        # Values are Yahoo-native (unconverted); label honestly reflects the
-        # declared minor unit rather than guessing a major code.
-        assert_ok_envelope(result, currency="GBp")
+        assert_ok_envelope(result, currency="GBP")
+        assert result["data"]["current_price"] == 1.256
+        assert result["data"]["market_cap"] == 900
 
     @patch("plugins.yfinance.yf_fundamentals_mcp_server.yf.Ticker")
     def test_exception(self, mock_ticker_cls):
@@ -258,9 +258,9 @@ class TestGetEarningsDates:
         result = get_earnings_dates("AAPL")
         assert_ok_envelope(result, symbol="AAPL", count=2)
         record = result["data"][0]
-        assert "eps_estimate" in record
-        assert "reported_eps" in record
-        assert "surprise_pct" in record
+        assert "eps_estimated" in record
+        assert "eps_actual" in record
+        assert "surprise_fraction" in record
 
     @patch("plugins.yfinance.yf_fundamentals_mcp_server.yf.Ticker")
     def test_empty(self, mock_ticker_cls):
@@ -287,10 +287,10 @@ class TestGetEarningsData:
         result = get_earnings_data("AAPL")
         assert_ok_envelope(result, symbol="AAPL", count=3)
         record = result["data"][0]
-        assert "epsestimate" in record
-        assert "epsactual" in record
-        assert "epsdifference" in record
-        assert "surprisepercent" in record
+        assert "eps_estimated" in record
+        assert "eps_actual" in record
+        assert "eps_difference" in record
+        assert "surprise_fraction" in record
 
     @patch("plugins.yfinance.yf_fundamentals_mcp_server.yf.Ticker")
     def test_empty(self, mock_ticker_cls):
@@ -330,7 +330,7 @@ class TestCompareFinancials:
         mock_ticker_cls.return_value = mock_stock
 
         result = compare_financials(["AAPL", "MSFT"])
-        assert_ok_envelope(result, source="yfinance", count=6)  # 3 metrics x 2 tickers
+        assert_ok_envelope(result, source="yfinance", count=4)  # 2 periods x 2 tickers
         assert result["statement_type"] == "income"
         assert "AAPL" in result["data"]
         assert "MSFT" in result["data"]
@@ -375,7 +375,7 @@ class TestCompareValuations:
         result = compare_valuations(["AAPL", "MSFT"])
         assert_ok_envelope(result, source="yfinance", count=2)
         assert "AAPL" in result["data"]
-        assert "trailing_p_e" in result["data"]["AAPL"]
+        assert "trailing_pe" in result["data"]["AAPL"]
         assert result["data"]["AAPL"]["current_price"] == 195.0
 
     @patch("plugins.yfinance.yf_fundamentals_mcp_server.yf.Ticker")
@@ -413,8 +413,8 @@ class TestGetMultipleStocksEarnings:
         assert "MSFT" in result["data"]
         assert result["data"]["AAPL"]["count"] == 3
         record = result["data"]["AAPL"]["earnings"][0]
-        assert "epsestimate" in record
-        assert "epsactual" in record
+        assert "eps_estimated" in record
+        assert "eps_actual" in record
 
     @patch("plugins.yfinance.yf_fundamentals_mcp_server.yf.Ticker")
     def test_partial_failure(self, mock_ticker_cls, mock_earnings_history_df):
@@ -464,15 +464,15 @@ class TestStatementCurrency:
     def test_missing_cells_are_null_not_a_string(self, mock_ticker_cls):
         stock = Mock()
         stock.quarterly_income_stmt = pd.DataFrame(
-            {pd.Timestamp("2024-03-31"): [1.0], pd.Timestamp("2023-12-31"): [None]},
-            index=["Total Revenue"],
+            {pd.Timestamp("2024-03-31"): [1.0, 2], pd.Timestamp("2023-12-31"): [None, 1]},
+            index=["Total Revenue", "Net Income"],
         )
         stock.info = {}
         mock_ticker_cls.return_value = stock
 
         result = get_income_statement("AAPL")
 
-        assert result["data"]["Total Revenue"]["2023-12-31"] is None
+        assert result["data"][0]["revenue"] is None
         assert "currency" not in result
 
     @patch("plugins.yfinance.yf_fundamentals_mcp_server.yf.Ticker")
@@ -519,7 +519,7 @@ class TestValuationCurrencies:
             "enterprise_value",
         ):
             assert row[key] is None
-        assert row["trailing_p_e"] == 26.0
+        assert row["trailing_pe"] == 26.0
         assert row["market_cap"] == 2.1e12
 
     @patch("plugins.yfinance.yf_fundamentals_mcp_server.yf.Ticker")

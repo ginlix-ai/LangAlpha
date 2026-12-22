@@ -175,7 +175,7 @@ def envelope_schema(data_shape: dict[str, Any], **kwargs: Any) -> dict[str, Any]
 
 
 def market_envelope_schema(data_shape: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
-    """The four normalized servers publish the same schema at registration and discovery."""
+    """Normalized servers publish the same schema at registration and discovery."""
     props = _envelope_properties(data_shape, **kwargs)
     props["units"] = described(
         {"type": "object", "additionalProperties": STR},

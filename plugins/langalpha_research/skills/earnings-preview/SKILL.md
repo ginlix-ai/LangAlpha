@@ -42,7 +42,7 @@ Five expectation sources, kept separate because they say different things. Colla
 | Source | What it is | Where it comes from |
 |---|---|---|
 | Company guide | the range management put in force, with its date and venue | prior release, prior transcript, any 8-K since |
-| Published consensus | the mean estimate and the analyst count, with its vintage | `yf_analysis` MCP `get_earnings_estimates` and `get_revenue_estimates`, the `0q` record's `avg` and `numberofanalysts`; the feed carries no observation date, so the vintage is the retrieval time, labelled as such |
+| Published consensus | the mean estimate and the analyst count, with its vintage | `yf_analysis` MCP `get_earnings_estimates` and `get_revenue_estimates`, the `0q` record's `avg` and `number_of_analysts`; the feed carries no observation date, so the vintage is the retrieval time, labelled as such |
 | Whisper | the buy-side number, when it is genuinely sourced | see the whisper rules below |
 | Our base | what we expect, built from the drivers | our own model or the driver work in this note |
 | Last-reported baseline | the operating run-rate the company actually printed last quarter | prior release |

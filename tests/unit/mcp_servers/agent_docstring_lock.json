@@ -986,19 +986,16 @@
   },
   "mcp:yf_analysis:get_analyst_price_targets": {
     "doc_lines": [
-      "Analyst price-target summary for a stock. Use for consensus target vs.",
-      "current price.",
+      "Analyst consensus and current price for a stock.",
       "",
       "Args:",
-      "    symbol: Symbol — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".",
+      "    symbol: Symbol, e.g. \"AAPL\".",
       "",
       "Returns:",
-      "    dict: {symbol, count, data, source}. data is a single Yahoo-native",
-      "    record {current, low, high, mean, median}; price values are as reported",
-      "    by Yahoo (minor units on some venues, e.g. LSE pence) and currency is",
-      "    omitted — no declared-currency source on this path. count is 1 when data",
-      "    exists, else 0 (empty {} when unavailable). On error:",
-      "    {error, detail, symbol} with error upstream_error."
+      "    dict: {symbol, currency?, count, data, units, source}. data is one record",
+      "    {current, low, high, mean, median} in major currency units. If currency",
+      "    is missing, prices retain provider units. Verify the scale before",
+      "    comparing. Empty data means no targets. On error: {error, detail, symbol}."
     ],
     "params": [
       "symbol"
@@ -1016,8 +1013,8 @@
       "    symbol: Symbol — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".",
       "",
       "Returns:",
-      "    dict: {symbol, count, data, source}. data is a list of Yahoo-native",
-      "    records {period, strongbuy, buy, hold, sell, strongsell} in Yahoo's",
+      "    dict: {symbol, count, data, units, source}. data is a list of snake_case",
+      "    records {period, strong_buy, buy, hold, sell, strong_sell} in Yahoo's",
       "    order (period \"0m\" current, \"-1m\", \"-2m\", \"-3m\"). Empty data means none",
       "    published. On error: {error, detail, symbol} with error upstream_error."
     ],
@@ -1036,13 +1033,13 @@
       "    symbol: Symbol — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".",
       "",
       "Returns:",
-      "    dict: {symbol, count, data, source}. data is a list of Yahoo-native",
+      "    dict: {symbol, count, data, units, source}. data is a list of snake_case",
       "    records, one per period {period (0q, +1q, 0y, +1y), period_end?,",
-      "    numberofanalysts, avg, low, high, yearagoeps, growth, methodology?,",
+      "    number_of_analysts, avg, low, high, year_ago_eps, growth, methodology?,",
       "    year_ago_stale?} in Yahoo's period order; growth is a fraction (0.07",
       "    = 7%). methodology (gaap or normalized, a non-GAAP basis) is the basis",
       "    of every EPS figure; do not compare across bases. year_ago_stale: true",
-      "    when the year-ago basis is out of date; yearagoeps and growth are then",
+      "    when the year-ago basis is out of date; year_ago_eps and growth are then",
       "    null and period_end may still name the period just reported. Empty",
       "    data means none published. On error: {error, detail, symbol} with error",
       "    upstream_error."
@@ -1063,9 +1060,9 @@
       "    symbol: Symbol — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".",
       "",
       "Returns:",
-      "    dict: {symbol, count, data, source}. data is a list of Yahoo-native",
-      "    records {quarter, epsestimate, epsactual, epsdifference,",
-      "    surprisepercent, methodology?} in Yahoo's order (oldest first); quarter",
+      "    dict: {symbol, count, data, units, source}. data is a list of snake_case",
+      "    records {quarter, eps_estimated, eps_actual, eps_difference,",
+      "    surprise_fraction, methodology?} in Yahoo's order (oldest first); quarter",
       "    is \"YYYY-MM-DD\". methodology (gaap or normalized, a non-GAAP basis) is",
       "    the basis of every EPS figure; do not compare across bases. Empty data",
       "    means none reported. On error: {error, detail, symbol} with error",
@@ -1086,11 +1083,11 @@
       "    symbol: Symbol — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".",
       "",
       "Returns:",
-      "    dict: {symbol, count, data, source}. data is a list of Yahoo-native",
+      "    dict: {symbol, count, data, units, source}. data is a list of snake_case",
       "    records, one per period {period (0q, +1q, 0y, +1y, LTG), period_end?,",
-      "    stocktrend, indextrend, year_ago_stale?} in Yahoo's period order; the",
+      "    stock_trend, index_trend, year_ago_stale?} in Yahoo's period order; the",
       "    trends are fractions (0.07 = 7%). year_ago_stale: true when the",
-      "    year-ago basis is out of date; stocktrend is then null and period_end",
+      "    year-ago basis is out of date; stock_trend is then null and period_end",
       "    may still name the period just reported. Empty data means none",
       "    published. On error: {error, detail, symbol} with error",
       "    upstream_error."
@@ -1111,7 +1108,7 @@
       "    symbol: Symbol — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".",
       "",
       "Returns:",
-      "    dict: {symbol, count, data, source}. data is a list of Yahoo-native",
+      "    dict: {symbol, count, data, units, source}. data is a list of snake_case",
       "    records {name, position, url, most_recent_transaction,",
       "    latest_transaction_date, shares_owned_directly,",
       "    shares_owned_indirectly, ...} in Yahoo's order; date fields are",
@@ -1133,7 +1130,7 @@
       "    symbol: Symbol — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".",
       "",
       "Returns:",
-      "    dict: {symbol, count, data, source}. data is a list of Yahoo-native",
+      "    dict: {symbol, count, data, units, source}. data is a list of snake_case",
       "    records {start_date, insider, position, url, transaction, text, shares,",
       "    value, ownership} in Yahoo's order (most recent first); start_date is",
       "    \"YYYY-MM-DD\". Empty data means none reported. On error:",
@@ -1155,8 +1152,8 @@
       "    symbol: Symbol — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".",
       "",
       "Returns:",
-      "    dict: {symbol, count, data, source}. data is a list of Yahoo-native",
-      "    records {date_reported, holder, shares, value, pctheld} in Yahoo's order",
+      "    dict: {symbol, count, data, units, source}. data is a list of snake_case",
+      "    records {date_reported, holder, shares, value, pct_held} in Yahoo's order",
       "    (largest holders first); date_reported is \"YYYY-MM-DD\". Empty data means",
       "    none reported. On error: {error, detail, symbol} with error",
       "    upstream_error."
@@ -1177,8 +1174,8 @@
       "    symbol: Symbol — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".",
       "",
       "Returns:",
-      "    dict: {symbol, count, data, source}. data is a list of Yahoo-native",
-      "    records {breakdown, value}: value is a fraction (0.66 = 66%) for",
+      "    dict: {symbol, count, data, units, source}. data is a list of snake_case",
+      "    records {breakdown, value, unit}: value is a fraction (0.66 = 66%) for",
       "    *PercentHeld rows and a count for *Count rows. Empty data means",
       "    unavailable. On error: {error, detail, symbol} with error",
       "    upstream_error."
@@ -1199,8 +1196,8 @@
       "    symbol: Symbol — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".",
       "",
       "Returns:",
-      "    dict: {symbol, count, data, source}. data is a list of Yahoo-native",
-      "    records {date_reported, holder, shares, value, pctheld} in Yahoo's order",
+      "    dict: {symbol, count, data, units, source}. data is a list of snake_case",
+      "    records {date_reported, holder, shares, value, pct_held} in Yahoo's order",
       "    (largest first); date_reported is \"YYYY-MM-DD\". Empty data means none",
       "    reported. On error: {error, detail, symbol} with error upstream_error."
     ],
@@ -1222,11 +1219,11 @@
       "    tab: One of \"news\", \"all\", or \"press releases\".",
       "",
       "Returns:",
-      "    dict: {symbol, count, data, source}. data is a list of raw Yahoo-native",
+      "    dict: {symbol, count, data, units, source}. data is a list of snake_case",
       "    article dicts in Yahoo's order (most recent first); each has nested",
       "    `content` with title, publisher, url, and publish-date fields (exact",
-      "    shape is Yahoo-native and varies). content.finance.stockTickers",
-      "    [{symbol}] lists the tickers an article covers (relatedTickers on the",
+      "    shape varies by article). content.finance.stock_tickers",
+      "    [{symbol}] lists the tickers an article covers (related_tickers on the",
       "    search fallback); check them before treating an item as about this",
       "    ticker. Empty data means no articles. On error: {error, detail, symbol}",
       "    with error upstream_error."
@@ -1249,12 +1246,12 @@
       "    symbol: Symbol — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".",
       "",
       "Returns:",
-      "    dict: {symbol, count, data, source}. data is a list of Yahoo-native",
+      "    dict: {symbol, count, data, units, source}. data is a list of snake_case",
       "    records, one per period {period (0q, +1q, 0y, +1y), period_end?,",
-      "    numberofanalysts, avg, low, high, yearagorevenue, growth,",
+      "    number_of_analysts, avg, low, high, year_ago_revenue, growth,",
       "    year_ago_stale?} in Yahoo's period order; growth is a fraction (0.07",
       "    = 7%). year_ago_stale: true when the year-ago basis is out of date;",
-      "    yearagorevenue and growth are then null and period_end may still",
+      "    year_ago_revenue and growth are then null and period_end may still",
       "    name the period just reported. Empty data means none published. On",
       "    error: {error, detail, symbol} with error upstream_error."
     ],
@@ -1267,17 +1264,13 @@
   },
   "mcp:yf_analysis:get_sustainability_data": {
     "doc_lines": [
-      "ESG / sustainability scores for a company. Use for ESG risk context.",
+      "Legacy ESG lookup. Yahoo stopped publishing sustainability scores.",
       "",
       "Args:",
-      "    symbol: Symbol — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".",
+      "    symbol: Symbol, e.g. \"AAPL\".",
       "",
       "Returns:",
-      "    dict: {symbol, count, data, source}. data is a single Yahoo-native ESG",
-      "    record mapping metric name → value (e.g. totalEsg, environmentScore,",
-      "    socialScore, governanceScore); missing metrics are null. count is 1 when",
-      "    data exists, else 0 (empty {} when Yahoo has no ESG coverage). On error:",
-      "    {error, detail, symbol} with error upstream_error."
+      "    dict: {error: not_found, detail, symbol}. Use issuer disclosures for ESG data."
     ],
     "params": [
       "symbol"
@@ -1295,9 +1288,9 @@
       "    symbol: Symbol — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".",
       "",
       "Returns:",
-      "    dict: {symbol, timezone, count, data, source}. data is a list of",
-      "    Yahoo-native records {gradedate, firm, tograde, fromgrade, action} in",
-      "    Yahoo's order (most recent first); gradedate is \"YYYY-MM-DD HH:MM:SS\"",
+      "    dict: {symbol, timezone, count, data, units, source}. data is a list of",
+      "    snake_case records {grade_date, firm, to_grade, from_grade, action} in",
+      "    Yahoo's order (most recent first); grade_date is \"YYYY-MM-DDTHH:MM:SS\"",
       "    in `timezone`. Empty data means none reported. On error:",
       "    {error, detail, symbol} with error upstream_error."
     ],
@@ -1310,25 +1303,24 @@
   },
   "mcp:yf_fundamentals:compare_financials": {
     "doc_lines": [
-      "Financial statements for several companies for side-by-side comparison.",
+      "Compare financial statements across symbols. Dates are YYYY-MM-DD, oldest first.",
       "",
       "Args:",
-      "    symbols: Symbols, e.g. [\"AAPL\", \"MSFT\", \"GOOGL\"].",
-      "    statement_type: \"income\", \"balance\", or \"cashflow\".",
-      "    quarterly: Quarterly if True, else annual.",
+      "    symbols: Symbols, e.g. [\"AAPL\", \"MSFT\"].",
+      "    statement_type: income, balance or cash.",
+      "    period: quarter or annual.",
+      "    limit: Most recent periods per symbol, up to Yahoo's available history.",
       "",
       "Returns:",
-      "    dict: {statement_type, quarterly, currencies, count, data, source,",
-      "    successful_tickers, errors?}. data is keyed by canonical symbol →",
-      "    Yahoo-native {metric: {date: value}} (date keys \"YYYY-MM-DD\" newest",
-      "    first, Yahoo-native metric names, null where missing); currencies maps",
-      "    each symbol to its values' currency; count is total metrics across",
-      "    symbols. Failed/empty symbols are omitted and listed in errors as",
-      "    {error, detail, symbol}. On a bad statement_type:",
-      "    {error: invalid_argument, detail, supported}."
+      "    dict: {statement_type, period, currencies, count, data, units, source,",
+      "    successful_tickers, errors?}. data maps symbol to a list of dated",
+      "    records like the single-symbol tools. currencies maps each symbol to",
+      "    its reporting currency. count totals all periods. Check errors for",
+      "    missing symbols. On error: {error, detail}."
     ],
     "params": [
-      "quarterly",
+      "limit",
+      "period",
       "statement_type",
       "symbols"
     ],
@@ -1344,11 +1336,11 @@
       "    symbols: Symbols, e.g. [\"AAPL\", \"MSFT\", \"GOOGL\"].",
       "",
       "Returns:",
-      "    dict: {count, data, source, successful_tickers, errors?}. data is keyed",
+      "    dict: {count, data, units, source, successful_tickers, errors?}. data is keyed",
       "    by canonical symbol → metrics: currency, financial_currency,",
-      "    trailing_p_e, forward_p_e, price_to_book,",
+      "    trailing_pe, forward_pe, price_to_book,",
       "    price_to_sales_trailing12_months, enterprise_to_ebitda,",
-      "    enterprise_to_revenue, peg_ratio, dividend_yield (percent),",
+      "    enterprise_to_revenue, peg_ratio, dividend_yield (fraction),",
       "    payout_ratio (fraction), market_cap, enterprise_value, beta,",
       "    fifty_two_week_high/low, fifty_day_average, two_hundred_day_average,",
       "    current_price. price_to_book, price_to_sales_*, enterprise_* are null",
@@ -1364,23 +1356,21 @@
   },
   "mcp:yf_fundamentals:get_balance_sheet": {
     "doc_lines": [
-      "Balance sheet (assets, liabilities, equity). Use for leverage, liquidity,",
-      "and capital-structure analysis.",
+      "Balance sheet. Dates are YYYY-MM-DD, oldest first.",
       "",
       "Args:",
-      "    symbol: Symbol — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".",
-      "    quarterly: Quarterly if True, else annual.",
+      "    symbol: Symbol, e.g. \"AAPL\".",
+      "    period: quarter or annual.",
+      "    limit: Most recent periods per symbol, up to Yahoo's available history.",
       "",
       "Returns:",
-      "    dict: {symbol, currency?, quarterly, count, data, source}. data is",
-      "    Yahoo-native {metric: {date: value}}, metric names Yahoo-native",
-      "    (e.g. \"Total Assets\", \"Total Debt\"); date keys \"YYYY-MM-DD\" newest",
-      "    first; values in `currency`, the reporting currency (may differ from",
-      "    the trading one), null where missing. count is the number of metrics.",
-      "    On error: {error, detail, symbol} with error not_found|upstream_error."
+      "    dict: {symbol, currency?, period, count, data, units, source}. data is a",
+      "    list of {date, total_assets, total_debt, ...} in reporting currency.",
+      "    On error: {error, detail, symbol}."
     ],
     "params": [
-      "quarterly",
+      "limit",
+      "period",
       "symbol"
     ],
     "required": [
@@ -1389,24 +1379,21 @@
   },
   "mcp:yf_fundamentals:get_cash_flow": {
     "doc_lines": [
-      "Cash flow statement (operating, investing, financing). Use for cash",
-      "generation and capex analysis.",
+      "Cash flow statement. Dates are YYYY-MM-DD, oldest first.",
       "",
       "Args:",
-      "    symbol: Symbol — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".",
-      "    quarterly: Quarterly if True, else annual.",
+      "    symbol: Symbol, e.g. \"AAPL\".",
+      "    period: quarter or annual.",
+      "    limit: Most recent periods per symbol, up to Yahoo's available history.",
       "",
       "Returns:",
-      "    dict: {symbol, currency?, quarterly, count, data, source}. data is",
-      "    Yahoo-native {metric: {date: value}}, metric names Yahoo-native",
-      "    (e.g. \"Operating Cash Flow\", \"Capital Expenditure\"); date keys",
-      "    \"YYYY-MM-DD\" newest first; values in `currency`, the reporting",
-      "    currency (may differ from the trading one), null where missing. count",
-      "    is the number of metrics. On error: {error, detail, symbol} with",
-      "    error not_found|upstream_error."
+      "    dict: {symbol, currency?, period, count, data, units, source}. data is a",
+      "    list of {date, operating_cash_flow, capital_expenditure, ...} in reporting currency.",
+      "    On error: {error, detail, symbol}."
     ],
     "params": [
-      "quarterly",
+      "limit",
+      "period",
       "symbol"
     ],
     "required": [
@@ -1415,21 +1402,18 @@
   },
   "mcp:yf_fundamentals:get_company_info": {
     "doc_lines": [
-      "Company profile and key statistics. Use for sector/industry, market cap,",
-      "valuation ratios, and business summary.",
+      "Company profile, sector, valuation and trading statistics.",
       "",
       "Args:",
-      "    symbol: Symbol — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".",
+      "    symbol: Symbol, e.g. \"AAPL\".",
       "",
       "Returns:",
-      "    dict: {symbol, currency?, count, data, source}. data is one Yahoo-native",
-      "    record — a flat dict of Yahoo `info` fields (e.g. shortName, sector,",
-      "    industry, marketCap, trailingPE, forwardPE, dividendYield,",
-      "    longBusinessSummary); field names are Yahoo-native, price-scale fields",
-      "    are unconverted, and None values are dropped. currency is Yahoo's",
-      "    declared trading currency (a minor-unit label like GBp on some venues),",
-      "    omitted when Yahoo declares none; count is 1. On error:",
-      "    {error, detail, symbol} with error not_found|upstream_error."
+      "    dict: {symbol, currency?, count, data, units, source}. data is one",
+      "    record with short_name, sector, industry, market_cap, trailing_pe,",
+      "    forward_pe, dividend_yield, long_business_summary and other Yahoo",
+      "    fields. Quote prices use major currency units. Check financial_currency",
+      "    for reported figures and units before using additional fields.",
+      "    On error: {error, detail, symbol} with error not_found|upstream_error."
     ],
     "params": [
       "symbol"
@@ -1447,10 +1431,10 @@
       "    symbol: Symbol — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".",
       "",
       "Returns:",
-      "    dict: {symbol, count, data, source}. data is a list of Yahoo-native",
-      "    records {quarter, epsestimate, epsactual, epsdifference,",
-      "    surprisepercent, methodology?} in Yahoo's order (oldest first); quarter",
-      "    is \"YYYY-MM-DD\"; surprisepercent is a fraction (0.067 = 6.7%).",
+      "    dict: {symbol, count, data, units, source}. data is a list of snake_case",
+      "    records {quarter, eps_estimated, eps_actual, eps_difference,",
+      "    surprise_fraction, methodology?} in Yahoo's order (oldest first); quarter",
+      "    is \"YYYY-MM-DD\"; surprise_fraction is a fraction (0.067 = 6.7%).",
       "    methodology (gaap or normalized, a non-GAAP basis) is the basis of",
       "    every EPS figure; do not compare across bases. On error:",
       "    {error, detail, symbol} with error not_found|upstream_error."
@@ -1471,11 +1455,11 @@
       "    symbol: Symbol — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".",
       "",
       "Returns:",
-      "    dict: {symbol, timezone, count, data, source}. data is a list of",
-      "    Yahoo-native records {earnings_date, eps_estimate, reported_eps,",
-      "    surprise_pct} ordered newest first (future dates included, with null",
-      "    reported_eps/surprise_pct); earnings_date is \"YYYY-MM-DD HH:MM:SS\" in",
-      "    `timezone`; surprise_pct is in percent (6.7 = 6.7%). On error:",
+      "    dict: {symbol, timezone, count, data, units, source}. data is a list of",
+      "    snake_case records {earnings_date, eps_estimated, eps_actual,",
+      "    surprise_fraction} ordered oldest first (future dates included, with null",
+      "    eps_actual/surprise_fraction); earnings_date is \"YYYY-MM-DDTHH:MM:SS\" in",
+      "    `timezone`; surprise_fraction is a fraction (0.067 = 6.7%). On error:",
       "    {error, detail, symbol} with error not_found|upstream_error."
     ],
     "params": [
@@ -1487,23 +1471,21 @@
   },
   "mcp:yf_fundamentals:get_income_statement": {
     "doc_lines": [
-      "Income statement (revenue, expenses, margins, net income). Use for",
-      "profitability and top-line trends.",
+      "Income statement. Dates are YYYY-MM-DD, oldest first.",
       "",
       "Args:",
-      "    symbol: Symbol — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".",
-      "    quarterly: Quarterly if True, else annual.",
+      "    symbol: Symbol, e.g. \"AAPL\".",
+      "    period: quarter or annual.",
+      "    limit: Most recent periods per symbol, up to Yahoo's available history.",
       "",
       "Returns:",
-      "    dict: {symbol, currency?, quarterly, count, data, source}. data is",
-      "    Yahoo-native {metric: {date: value}}, metric names Yahoo-native",
-      "    (e.g. \"Total Revenue\", \"Net Income\"); date keys \"YYYY-MM-DD\" newest",
-      "    first; values in `currency`, the reporting currency (may differ from",
-      "    the trading one), null where missing. count is the number of metrics.",
-      "    On error: {error, detail, symbol} with error not_found|upstream_error."
+      "    dict: {symbol, currency?, period, count, data, units, source}. data is a",
+      "    list of {date, revenue, net_income, eps, ...} in reporting currency.",
+      "    On error: {error, detail, symbol}."
     ],
     "params": [
-      "quarterly",
+      "limit",
+      "period",
       "symbol"
     ],
     "required": [
@@ -1518,11 +1500,11 @@
       "    symbols: Symbols, e.g. [\"AAPL\", \"MSFT\", \"GOOGL\"].",
       "",
       "Returns:",
-      "    dict: {count, data, source, successful_tickers, errors?}. data is keyed",
+      "    dict: {count, data, units, source, successful_tickers, errors?}. data is keyed",
       "    by canonical symbol → {count, earnings}; each earnings is a list of",
-      "    Yahoo-native records {quarter, epsestimate, epsactual, epsdifference,",
-      "    surprisepercent, methodology?} in Yahoo's order (oldest first), quarter",
-      "    \"YYYY-MM-DD\", surprisepercent a fraction (0.067 = 6.7%). methodology",
+      "    snake_case records {quarter, eps_estimated, eps_actual, eps_difference,",
+      "    surprise_fraction, methodology?} in Yahoo's order (oldest first), quarter",
+      "    \"YYYY-MM-DD\", surprise_fraction a fraction (0.067 = 6.7%). methodology",
       "    (gaap or normalized, a non-GAAP basis) is the basis of every EPS",
       "    figure; do not compare across bases. Top-level",
       "    count is total earnings records across symbols. Failed/empty symbols",
@@ -1537,25 +1519,26 @@
   },
   "mcp:yf_market:get_earnings_calendar": {
     "doc_lines": [
-      "Earnings announcements scheduled within a date range. Use to find which",
-      "companies report in a window.",
-      "US listings only; at most 100 rows.",
+      "US earnings announcements within a date range.",
       "",
       "Args:",
-      "    start_date: Start date \"YYYY-MM-DD\".",
-      "    end_date: End date \"YYYY-MM-DD\", inclusive.",
+      "    start_date: Inclusive YYYY-MM-DD.",
+      "    end_date: Inclusive YYYY-MM-DD.",
+      "    limit: Maximum results per page (1–100).",
+      "    offset: Number of upstream rows to skip.",
       "",
       "Returns:",
-      "    dict: {start_date, end_date, timezone, count, data, source, truncated?}. data is",
-      "    a list of records {symbol, company (may be null), marketcap,",
-      "    event_start_date, timing, eps_estimate, reported_eps, surprise_pct},",
-      "    largest marketcap first; event_start_date is \"YYYY-MM-DD HH:MM:SS\" in",
-      "    `timezone`. Field names are Yahoo-native. truncated: true if a size",
-      "    cap cut the smallest-cap rows. On error: {error, detail} —",
-      "    invalid_argument | upstream_error."
+      "    dict: {start_date, end_date, timezone, count, data, units, source,",
+      "    offset, truncated?, next_offset}. Rows {symbol, company, market_cap,",
+      "    event_start_date, timing, eps_estimated, eps_actual, surprise_fraction}",
+      "    by market cap descending within each page. Times are local to timezone.",
+      "    Repeat with offset=next_offset until null, even if",
+      "    date filtering left no rows. On error: {error, detail}."
     ],
     "params": [
       "end_date",
+      "limit",
+      "offset",
       "start_date"
     ],
     "required": [
@@ -1569,21 +1552,21 @@
       "its parent sector. Use for industry-level context and constituents.",
       "",
       "Args:",
-      "    industry_key: Yahoo industry key, e.g. \"software-infrastructure\".",
+      "    industry: Yahoo industry key, e.g. \"software-infrastructure\".",
       "",
       "Returns:",
-      "    dict: {industry, count, data, source}. data is {overview,",
-      "    top_performing_companies, top_growth_companies, sector_key,",
-      "    sector_name}: overview is a Yahoo-native dict, the two company lists are",
-      "    Yahoo-native records (name, ytd_return, last_price/target_price or",
+      "    dict: {industry, count, data, units, source}. data is {overview,",
+      "    top_performing_companies, top_growth_companies, sector,",
+      "    sector_name}: overview is a snake_case dict, the two company lists are",
+      "    snake_case records (name, ytd_return, last_price/target_price or",
       "    growth_estimate). count is top_performing + top_growth. On error:",
       "    {error, detail} with error upstream_error."
     ],
     "params": [
-      "industry_key"
+      "industry"
     ],
     "required": [
-      "industry_key"
+      "industry"
     ]
   },
   "mcp:yf_market:get_market_status": {
@@ -1597,9 +1580,9 @@
       "    market: Market code (see above; default \"US\").",
       "",
       "Returns:",
-      "    dict: {market, timezone, count, data, source}. data is",
-      "    {status, summary}, both Yahoo-native: status holds open/close times",
-      "    (\"YYYY-MM-DD HH:MM:SS\" in `timezone`) and timezone fields, summary is",
+      "    dict: {market, timezone, count, data, units, source}. data is",
+      "    {status, summary}, both snake_case: status holds open/close times",
+      "    (\"YYYY-MM-DDTHH:MM:SS\" in `timezone`) and timezone fields, summary is",
       "    keyed by exchange/index with price and change fields. count is 1. On",
       "    error: {error, detail} with error upstream_error."
     ],
@@ -1617,15 +1600,19 @@
       "",
       "Args:",
       "    screen_name: A Yahoo predefined screener name (see above).",
+      "    limit: Maximum results per page (1–250).",
+      "    offset: Rows to skip. Continue with next_offset until null.",
       "",
       "Returns:",
-      "    dict: {screen_name, count, data, source}. data is the Yahoo-native",
-      "    screen result {quotes: [...], ...}; quotes are raw Yahoo quote dicts,",
+      "    dict: {screen_name, count, data, units, source, offset, next_offset}.",
+      "    data.quotes may include change_fraction.",
       "    count is the number returned. On an unknown name:",
       "    {error: invalid_argument, detail, supported}. On upstream failure:",
       "    {error: upstream_error, detail}."
     ],
     "params": [
+      "limit",
+      "offset",
       "screen_name"
     ],
     "required": [
@@ -1641,20 +1628,20 @@
       "basic-materials, real-estate, utilities.",
       "",
       "Args:",
-      "    sector_key: One of the keys above.",
+      "    sector: One of the keys above.",
       "",
       "Returns:",
-      "    dict: {sector, count, data, source}. data is {overview, top_companies,",
-      "    top_etfs, industries}: overview and top_etfs are Yahoo-native dicts,",
-      "    top_companies and industries are lists of Yahoo-native records. count is",
+      "    dict: {sector, count, data, units, source}. data is {overview, top_companies,",
+      "    top_etfs, industries}: overview and top_etfs are snake_case dicts,",
+      "    top_companies and industries are lists of snake_case records. count is",
       "    top_companies + industries. On error: {error, detail} with error",
       "    upstream_error."
     ],
     "params": [
-      "sector_key"
+      "sector"
     ],
     "required": [
-      "sector_key"
+      "sector"
     ]
   },
   "mcp:yf_market:screen_stocks": {
@@ -1669,17 +1656,19 @@
       "    sort_field: Field to sort by (default \"percentchange\").",
       "    sort_asc: Ascending if True (default False).",
       "    limit: Max rows (default 25, max 250).",
+      "    offset: Rows to skip. Continue with next_offset until null.",
       "",
       "Returns:",
-      "    dict: {count, data, source}. data is the Yahoo-native screen result",
-      "    {quotes: [...], ...}; quotes are raw Yahoo quote dicts ordered by",
-      "    sort_field, plus stale_price? (true: last trade over 18h before the",
+      "    dict: {count, data, units, source, offset, next_offset}. data.quotes",
+      "    follows sort_field. Each quote may include change_fraction and",
+      "    stale_price (true: last trade over 18h before the",
       "    result's newest quote). On error: {error, detail} —",
       "    invalid_argument | upstream_error."
     ],
     "params": [
       "filters",
       "limit",
+      "offset",
       "sort_asc",
       "sort_field"
     ],
@@ -1698,9 +1687,9 @@
       "    news_count: Max news articles to return (default 5).",
       "",
       "Returns:",
-      "    dict: {count, data, source}. data is {quotes: [...], news: [...]}, both",
-      "    Yahoo-native and in Yahoo's relevance order; quote dicts carry a",
-      "    `symbol` key plus name/exchange fields, news dicts are raw Yahoo article",
+      "    dict: {count, data, units, source}. data is {quotes: [...], news: [...]}, both",
+      "    snake_case and in Yahoo's relevance order; quote dicts carry a",
+      "    `symbol` key plus name/exchange fields, news dicts are snake_case article",
       "    records. count is quotes + news. On error: {error, detail} with error",
       "    upstream_error."
     ],
@@ -1721,7 +1710,7 @@
       "    symbol: Symbol — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".",
       "",
       "Returns:",
-      "    dict: {symbol, currency, timezone, count, data, source,",
+      "    dict: {symbol, currency, timezone, count, data, units, source,",
       "    dividend_count, split_count}. data is",
       "    {dividends: [{date, amount}], splits: [{date, ratio}]}, each ascending",
       "    (oldest first); date is exchange-local \"YYYY-MM-DD\"; amount is per",
@@ -1746,7 +1735,7 @@
       "    symbols: Symbols, e.g. [\"AAPL\", \"MSFT\", \"JNJ\"].",
       "",
       "Returns:",
-      "    dict: {count, data, source, errors?}. data is keyed by canonical symbol",
+      "    dict: {count, data, units, source, errors?}. data is keyed by canonical symbol",
       "    → {count, currency?, dividends}; each dividends is a list of",
       "    {date, amount} ascending (oldest first), date exchange-local",
       "    \"YYYY-MM-DD\", amount per share as paid, in that symbol's major",
@@ -1770,14 +1759,14 @@
       "    symbols: Symbols, e.g. [\"AAPL\", \"MSFT\", \"0700.HK\"].",
       "    period: 1d,5d,1mo,3mo,6mo,1y,2y,5y,10y,ytd,max.",
       "    interval: 1min|5min|15min|30min|1hour|1day|1week|1month or 2m|90m|5d|3mo.",
-      "    start_date: Inclusive YYYY-MM-DD. Set both dates to override period.",
+      "    start_date: Inclusive YYYY-MM-DD. Both dates override period.",
       "    end_date: Exclusive YYYY-MM-DD.",
       "",
       "Returns:",
-      "    dict: {interval, count (total bars), data, source, period or start/end}.",
-      "    data maps canonical symbol to {count, currency?, timezone?, price_treatment,",
+      "    dict: {interval, count (total bars), data, units, source, period or start_date/end_date}.",
+      "    data maps canonical symbol to {count, units, currency?, timezone?, price_treatment,",
       "    in_progress?, data}. Bars {date, open, high, low, close, volume, dividends?,",
-      "    splits?} oldest first, exchange-local YYYY-MM-DD[ HH:MM:SS], major units.",
+      "    splits?} oldest first, exchange-local YYYY-MM-DD[THH:MM:SS], major units.",
       "    If truncated, retry remaining_tickers. partial_symbol keeps newest bars",
       "    from earliest_returned. See hint. errors lists {symbol, error, detail}.",
       "    Invalid interval: {error, detail, supported}."
@@ -1795,26 +1784,29 @@
   },
   "mcp:yf_price:get_stock_history": {
     "doc_lines": [
-      "Historical OHLCV price bars for one stock.",
+      "OHLCV bars for one stock.",
       "",
       "Args:",
       "    symbol: Symbol — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\".",
       "    period: 1d,5d,1mo,3mo,6mo,1y,2y,5y,10y,ytd,max.",
       "    interval: 1min|5min|15min|30min|1hour|1day|1week|1month (native",
       "        2m|90m|5d|3mo accepted; 4hour unsupported).",
+      "    start_date: Inclusive YYYY-MM-DD. Both dates override period.",
+      "    end_date: Exclusive YYYY-MM-DD.",
       "",
       "Returns:",
-      "    dict: {symbol, interval, period, currency, timezone, count, data,",
+      "    dict: {symbol, interval, period or start_date/end_date, currency, timezone, count, data, units,",
       "    source, price_treatment, in_progress?}. data: list of {date, open, high,",
-      "    low, close, volume, dividends?, splits?} ascending (oldest first); date",
-      "    exchange-local \"YYYY-MM-DD[ HH:MM:SS]\"; prices in `currency` major",
-      "    units. price_treatment: raw|dividend_adjusted. in_progress: date of the",
-      "    last bar while it forms.",
-      "    On error: {error, detail} — not_found|unsupported_interval|upstream_error."
+      "    low, close, volume, dividends?, splits?} oldest first; date",
+      "    exchange-local \"YYYY-MM-DD[THH:MM:SS]\"; major currency units. price_treatment: raw|dividend_adjusted. in_progress: date of the",
+      "    forming bar.",
+      "    On error: {error, detail} — not_found|invalid_argument|unsupported_interval|rate_limited|upstream_error."
     ],
     "params": [
+      "end_date",
       "interval",
       "period",
+      "start_date",
       "symbol"
     ],
     "required": [

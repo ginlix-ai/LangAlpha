@@ -11,7 +11,6 @@ from datetime import tzinfo
 from typing import Optional
 
 import pandas as pd
-
 from market_protocol import (
     AssetClass,
     InstrumentRef,
@@ -21,6 +20,8 @@ from market_protocol import (
     vendor_symbol,
 )
 from market_protocol.symbology import UNKNOWN_MIC
+
+from mcp_servers._envelope import make_error
 
 
 class _CookieCacheWithA3:
@@ -121,11 +122,18 @@ def safe_detail(action: str, exc: Exception) -> str:
     return f"{action} failed via yfinance ({type(exc).__name__})."
 
 
+def yahoo_error(action: str, exc: Exception, **context) -> dict:
+    from yfinance.exceptions import YFRateLimitError
+
+    code = "rate_limited" if isinstance(exc, YFRateLimitError) else "upstream_error"
+    return make_error(code, safe_detail(action, exc), **context)
+
+
 def format_datetime(value) -> str:
-    """YYYY-MM-DD for dates, YYYY-MM-DD HH:MM:SS for datetimes with a time."""
+    """YYYY-MM-DD for dates, YYYY-MM-DDTHH:MM:SS for datetimes with a time."""
     if hasattr(value, "hour"):
         if value.hour or value.minute or value.second:
-            return value.strftime("%Y-%m-%d %H:%M:%S")
+            return value.strftime("%Y-%m-%dT%H:%M:%S")
     if hasattr(value, "strftime"):
         return value.strftime("%Y-%m-%d")
     return str(value)
