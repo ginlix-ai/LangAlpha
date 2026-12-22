@@ -115,6 +115,7 @@ def native_kind(model: Any) -> NativeKind | None:
     from langchain_openai import ChatOpenAI
 
     from src.llms.extension.codex import ChatCodexOpenAI
+    from src.llms.extension.responses import ChatResponses
 
     if isinstance(model, ChatAnthropic):
         if not _on_anthropic_api(model):
@@ -122,9 +123,9 @@ def native_kind(model: Any) -> NativeKind | None:
         return "anthropic" if COMPACTION_BETA in client_betas(model) else None
     if not (isinstance(model, ChatOpenAI) and model.output_version == "responses/v1"):
         return None
-    # Exactly these two: the DashScope subclass speaks the Responses API to a
+    # Exactly these: the DashScope subclass speaks the Responses API to a
     # host that does not compact.
-    if type(model) is ChatOpenAI and is_official_openai_endpoint(model.openai_api_base):
+    if type(model) in (ChatOpenAI, ChatResponses) and is_official_openai_endpoint(model.openai_api_base):
         return "openai"
     if type(model) is ChatCodexOpenAI and url_host(model.openai_api_base) == _CODEX_HOST:
         return "openai"

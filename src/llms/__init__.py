@@ -9,7 +9,7 @@ from src.llms.patches import (
     _patch_langchain_openai_input_transformations,
     _patch_langchain_openai_reasoning_status,
 )
-from src.llms.extension.dashscope import _install_responses_stream_bridge
+from src.llms.extension.responses_stream import install_responses_stream_hook
 _patch_langchain_anthropic_usage_metadata()
 _patch_langchain_anthropic_context_management()
 _patch_langchain_anthropic_header_betas()
@@ -19,12 +19,12 @@ _patch_langchain_anthropic_input_transformations()
 _patch_langchain_openai_compaction_trigger()
 _patch_langchain_openai_input_transformations()
 _patch_langchain_openai_reasoning_status()
-# Here rather than at first client construction: the bridge rewrites a module
+# Here rather than at first client construction: the hook rewrites a module
 # global, so installing it lazily would let two workers disagree about whether
 # a Responses stream reports its reasoning, names its failures and keeps its
 # parallel tool calls' arguments.
-_install_responses_stream_bridge()
-# After the bridge, so a persistent item reaches the bridge already dressed as
+install_responses_stream_hook()
+# After the hook, so a persistent item reaches the hook already dressed as
 # a type langchain-openai keeps (``persistent_items``).
 from src.llms.persistent_items import install as _install_persistent_items
 

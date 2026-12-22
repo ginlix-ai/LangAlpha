@@ -53,6 +53,12 @@ def is_hosted_persistent(payload: dict) -> bool:
     return isinstance(experimental, dict) and bool(experimental.get("persistent"))
 
 
+def carried(block: dict) -> dict:
+    """``block`` dressed as a type langchain-openai replays field for field.
+    The replay patch puts the real type back on the item sent."""
+    return {**block, "type": _CARRIER, _REAL_TYPE: block["type"]}
+
+
 def _dress_item(item: Any) -> Any:
     if getattr(item, "type", None) not in PERSISTENT_ITEM_TYPES:
         return item
@@ -74,7 +80,7 @@ def _dress_message(message: Any) -> Any:
     if not any(is_persistent_item(b) for b in message.content):
         return message
     content = [
-        {**b, "type": _CARRIER, _REAL_TYPE: b["type"]} if is_persistent_item(b) else b
+        carried(b) if is_persistent_item(b) else b
         for b in message.content
     ]
     return message.model_copy(update={"content": content})
