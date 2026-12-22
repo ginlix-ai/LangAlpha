@@ -3486,10 +3486,11 @@ export function useChatMessages(
     // refusal that needs the turn's input sent again gives back to the
     // composer. A request that carries its own text, or a reply to an answered
     // pause, was asked by something else.
-    const asked = !message && before?.role === 'user' && !isSteeringUserMessage(before)
+    const retainedOpener = !message && before?.role === 'user' && !isSteeringUserMessage(before)
       && projected[truncateIndex - 1]?.turnIndex === turnIndex
-      ? before.content
+      ? before
       : null;
+    const asked = retainedOpener?.content ?? null;
     // A fork cut turns the server still holds, so a refused one puts them
     // back, its resends included. A retry replaced only its own reply, which
     // shows the refusal as before, unless the chat changed under it, the
@@ -3530,10 +3531,18 @@ export function useChatMessages(
         if (forkFromTurn !== null && !refusalFrame && event.run_id && !isSubagentEvent(event)
           && (event.event === 'error' || event.event === 'retry')) request.onAccepted?.();
         admission?.observe(event);
-        if (event.event === 'metadata' && !isSubagentEvent(event)) runFrameSeen = true;
+        if (event.event === 'metadata' && !isSubagentEvent(event)) {
+          runFrameSeen = true;
+          spendNextSummary();
+          // Regenerate and retry can keep a replayed question. Only the
+          // accepted replacement run can take over its turn link.
+          const runId = event.run_id;
+          if (retainedOpener?.isHistory && runId && event.turn_index === turnIndex) {
+            setMessages((prev) => updateMessage(prev, retainedOpener.id, (m) =>
+              m === retainedOpener ? { ...m, replayRunId: runId } : m));
+          }
+        }
         if (event.event === 'metadata' || event.event === 'steering_accepted') requestKeys.settle(requestKey, 'accepted', event.turn_index, event.event === 'steering_accepted');
-        // As for a send: the hint goes once the run this request starts does.
-        if (event.event === 'metadata' && !isSubagentEvent(event)) spendNextSummary();
         processStreamFrame(event);
       };
 

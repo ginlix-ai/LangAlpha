@@ -241,8 +241,8 @@ export function handleHistoryUserMessage({
   // maps onto them. Any other copy on screen gives way to the replay's below.
   // A repeat of the same words can be a separate request. Keep distinct
   // runs apart and never infer a live row's identity from the text match.
-  const differentRun = replayRunId && refs.currentRunId && replayRunId !== refs.currentRunId;
-  if (isDuplicate && currentMessageRef.current && !differentRun) {
+  const canReuse = !replayRunId || replayRunId === refs.currentRunId;
+  if (isDuplicate && currentMessageRef.current && canReuse) {
     // Map turn_index to the streaming assistant message ID
     const liveId = currentMessageRef.current;
     assistantMessagesByPair.set(pairIndex, liveId);

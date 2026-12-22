@@ -35,6 +35,7 @@ import {
   sendChatMessageStream,
   sendHitlResponse,
 } from '../../utils/api';
+import { focusTurnStep } from '../../components/chatView/focusTurn';
 import { useChatMessages } from '../useChatMessages';
 import { projectTurns } from '../../components/messageList/turnProjection';
 import type { MessageRecord } from '../utils/types';
@@ -157,6 +158,27 @@ describe('useChatMessages: live bubbles land on their backend turn', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockStatus.mockResolvedValue(threadStatus({ latest_turn_index: 42 }));
+  });
+
+  it('links a regenerated run to the replayed question it kept, retiring the old link', async () => {
+    const hook = await mountOnPage();
+    const streams = captureStreams(mockSendStream);
+    const reply = hook.result.current.messages.find((m) => m.content === 'answer 42')!;
+    mockFetchTurns.mockResolvedValue({
+      turns: [{ turn_index: 42, edit_checkpoint_id: 'cp-41', regenerate_checkpoint_id: 'cp-42' }],
+    });
+    await act(async () => {
+      const regenerate = hook.result.current.handleRegenerate(reply.id);
+      await flush();
+      streams[0].emit({ event: 'metadata', thread_id: 'th-1', run_id: 'new-run', turn_index: 42 });
+      streams[0].emit(chunk('new answer'));
+      streams[0].end();
+      await regenerate;
+    });
+    const { messages } = hook.result.current;
+    expect(focusTurnStep(messages, 42, 'idle', 'new-run')).toEqual({ kind: 'reveal', id: 'history-user-42' });
+    expect(focusTurnStep(messages, 42, 'idle', 'run-42')).toEqual({ kind: 'latest' });
+    expect(focusTurnStep(messages, 41, 'idle', 'run-41')).toEqual({ kind: 'reveal', id: 'history-user-41' });
   });
 
   it('a steering message and the continuation it starts sit in the turn they steered', async () => {
@@ -456,6 +478,9 @@ describe('useChatMessages: live bubbles land on their backend turn', () => {
     await act(async () => {
       send = hook.result.current.handleSendMessage('go on');
       await flush();
+      // The send's response identifies the run before its first chunk.
+      // Only replay supplies its turn number.
+      mockSendStream.mock.lastCall?.[3].onRunIdResolved('run-43', 'th-1');
       streams[0].emit(chunk('working'));
       await flush();
     });
@@ -467,6 +492,7 @@ describe('useChatMessages: live bubbles land on their backend turn', () => {
     expect(turnOfText(live(hook), 'assistant', 'answer 42')).toBe(42);
     expect(turnOfText(live(hook), 'assistant', 'working')).toBe(43);
     // The send's own bubble is the only one for the turn: the replay's is dropped.
+    expect(hook.result.current.messages.filter((m) => m.content === 'go on')).toHaveLength(1);
     expect(turnOfText(live(hook), 'user', 'go on')).toBe(43);
 
     await act(async () => {

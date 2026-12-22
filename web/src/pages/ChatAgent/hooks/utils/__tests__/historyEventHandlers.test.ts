@@ -167,11 +167,11 @@ describe('handleHistoryUserMessage, a copy a dead stream left', () => {
     expect(state.map((m) => m.id)).toEqual(['history-user-1', 'history-assistant-1', 'user-0', 'assistant-0']);
   });
 
-  it('keeps an earlier request and its reply separate from an identical live send', () => {
+  it.each(['newer', undefined])('keeps an earlier request separate from a repeated send (live run %s)', (currentRunId) => {
     const state = replayTurn([
       live({ id: 'user-1', role: 'user', content: 'go on', turnIndex: 2 }),
       live({ id: 'assistant-1', turnIndex: 2, isStreaming: true }),
-    ], 'go on', 1, { streaming: 'assistant-1', openRunId: 'original', currentRunId: 'newer' });
+    ], 'go on', 1, { streaming: 'assistant-1', openRunId: 'original', currentRunId });
 
     expect(state.map((m) => m.id)).toEqual(['history-user-1', 'history-assistant-1', 'user-1', 'assistant-1']);
     expect(state.map((m) => m.turnIndex)).toEqual([1, 1, 2, 2]);
@@ -181,7 +181,7 @@ describe('handleHistoryUserMessage, a copy a dead stream left', () => {
     const state = replayTurn([
       live({ id: 'user-1', role: 'user', content: 'go on', turnIndex: 1, replayRunId: run }),
       live({ id: 'assistant-1', content: 'The Nile', turnIndex: 1, isStreaming: true, replayRunId: run }),
-    ], 'go on', 2, { streaming: 'assistant-1', openRunId: 'original' });
+    ], 'go on', 2, { streaming: 'assistant-1', openRunId: run, currentRunId: run });
 
     expect(state.map((m) => m.replayRunId)).toEqual([run, run]);
     if (run === 'original') expect(state.map((m) => m.turnIndex)).toEqual([2, 2]);

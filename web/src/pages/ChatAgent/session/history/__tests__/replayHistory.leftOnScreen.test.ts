@@ -15,6 +15,7 @@ vi.mock('../../../utils/api', () => ({
   replayThreadHistory: api.replayThreadHistory,
 }));
 
+import { focusTurnStep } from '../../../components/chatView/focusTurn';
 import { planBotRows } from '../../../components/messageList/botTurnWork';
 import { projectTurns } from '../../../components/messageList/turnProjection';
 import { loadConversationHistory } from '../replayHistory';
@@ -167,6 +168,11 @@ describe('history replay: a running turn an attach already streams', () => {
     expect(live).toMatchObject({ id: 'assistant-reconnect-1' });
     expect(live).not.toHaveProperty('turnIndex');
     expect(live).not.toMatchObject({ replayRunId: 'active' });
+  });
+
+  it('does not land on another run when a hidden replay has no visible content', async () => {
+    const messages = await reloadUnder(1, 'other');
+    expect(focusTurnStep(messages, 1, 'idle', 'active')).toEqual({ kind: 'latest' });
   });
 
   it('drops the empty bubble the replay gave the run', async () => {
