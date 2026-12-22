@@ -11,7 +11,7 @@ import { isValidUuid } from '../utils/uuid';
 export const CONTEXT_STALE_MS = 60_000;
 
 /**
- * What the thread's next call sends ahead of its messages, part by part. The
+ * The prefix held by Claude Code or planned for the next call. The
  * server counts it on request, which takes it about half a second, so only
  * the context panel calls this, and the panel exists only while it is open.
  * The panel moves the conversation row with the live window itself, so a

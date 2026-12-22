@@ -271,11 +271,12 @@ export async function fetchCommands(threadId: string): Promise<CommandsResponse>
  *  resolved. The panel words only the first; the rest show the window alone. */
 export type ThreadContextUnavailable = 'computer_stopped' | 'no_compaction' | 'refused';
 
-/** The parts the thread's next model call sends ahead of its messages. */
+/** Parts of the current Claude Code session's prefix or the next call's prefix. */
 export type ThreadContextPart = 'system' | 'tools' | 'mcp' | 'skills' | 'memory' | 'environment';
 
-/** Tokens per part; a part may be absent. `parts` is null when they cannot
- *  be counted, and `reason` says why. */
+/** Empty parts are explicit zeros. Missing counts are unknown, including
+ *  on older servers that returned only part of the prefix.
+ *  When the breakdown is unavailable, `parts` is null and `reason` says why. */
 export interface ThreadContextResponse {
   thread_id: string;
   parts: Partial<Record<ThreadContextPart, number>> | null;

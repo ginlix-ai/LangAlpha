@@ -205,7 +205,8 @@ async def test_a_turn_hands_claude_its_rows_and_only_a_baseline_it_does_not_hold
         return {"messages": [build_update_message(row)]}
 
     graph = new_graph(entry=[("opens", opens)])
-    epochs = [("e1", "BASELINE one"), ("e1", "BASELINE one"), ("e2", "BASELINE two")]
+    first = ("e1", {"workspace": "BASELINE one"})
+    epochs = [first, first, ("e2", {"workspace": "BASELINE two"})]
     sent = []
     async with FakeMessagesAPI() as api:
         for n, epoch in enumerate(epochs):
@@ -311,20 +312,25 @@ async def test_a_session_the_cli_compacted_on_an_old_pin_moves_at_its_next_launc
     deployed = dataclasses.replace(started, system_prompt="You are the redeployed test agent. Reply tersely.")
     graph = build_claude_code_graph(ToolNode([long_output]), checkpointer=InMemorySaver())
 
+    def baseline(_state):
+        return "e1", {"skills": "FROZEN SKILL LIST"}
+
     async with FakeMessagesAPI(first_party=True) as api:
         env = {**api.cli_env(), "CLAUDE_CODE_MAX_RETRIES": "0"}
-        await run_turn(started, LocalLauncher(env=env, token=TOKEN), graph, "t-due", [HumanMessage("FACT: the code word is heron")])
+        await run_turn(started, LocalLauncher(env=env, token=TOKEN), graph, "t-due", [HumanMessage("FACT: the code word is heron")], baseline=baseline)
         compacted = await run_turn(deployed, LocalLauncher(env={**env, **COMPACTS_EARLY}, token=TOKEN), graph, "t-due",
-                                   [HumanMessage("RUN_TOOL please")])
+                                   [HumanMessage("RUN_TOOL please")], baseline=baseline)
         last = api.model_requests[-1]
         n = len(api.model_requests)
-        moved = await run_turn(deployed, LocalLauncher(env=env, token=TOKEN), graph, "t-due", [HumanMessage("RECALL it")])
+        moved = await run_turn(deployed, LocalLauncher(env=env, token=TOKEN), graph, "t-due", [HumanMessage("RECALL it")], baseline=baseline)
         (after,) = api.model_requests[n:]
         m = len(api.model_requests)
-        await run_turn(deployed, LocalLauncher(env=env, token=TOKEN), graph, "t-due", [HumanMessage("ECHO again")])
+        await run_turn(deployed, LocalLauncher(env=env, token=TOKEN), graph, "t-due", [HumanMessage("ECHO again")], baseline=baseline)
         (later,) = api.model_requests[m:]
     session = compacted["claude_session"]
     assert any(e.get("subtype") == "compact_boundary" for e in session["entries"]) and session["repin_due"]
+    assert "baseline" not in session and "FROZEN SKILL LIST" not in json.dumps(last["messages"])
+    assert moved["claude_session"]["baseline"] == "e1" and "FROZEN SKILL LIST" in json.dumps(after["messages"])
     assert session["pinned"]["system_prompt"] == started.system_prompt in json.dumps(last["system"])
     assert deployed.system_prompt in json.dumps(after["system"]) and started.system_prompt not in json.dumps(after["system"])
     # It goes on from the context the CLI's compaction left, the turn that compacted included
@@ -581,7 +587,7 @@ async def test_a_session_due_a_new_pin_compacts_under_its_old_one_and_runs_the_t
     async def turn_on(spec_, text):
         launcher = LocalLauncher(env={**api.cli_env(), "CLAUDE_CODE_MAX_RETRIES": "0"}, token=TOKEN)
         turn_ = ClaudeTurn(spec_, launcher, identity="test-user", thread_key="t-repin", compaction=Due(1),
-                           baseline=lambda _s: ("epoch-1", "The thread's baseline."))
+                           baseline=lambda _s: ("epoch-1", {"workspace": "The thread's baseline."}))
         config = {"configurable": {"thread_id": "t-repin", TURN_KEY: turn_}}
         try:
             await graph.ainvoke({"messages": [HumanMessage(text)]}, config)

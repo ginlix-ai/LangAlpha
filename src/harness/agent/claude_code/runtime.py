@@ -116,6 +116,7 @@ from harness.agent.middleware.compaction.utils import count_tokens_claude, stamp
 from harness.agent.middleware.utils import nostream
 from harness.agent.pending_calls import pending_calls
 from harness.agent.middleware.comment_guidance import is_guidance_row
+from harness.agent.middleware.runtime_context.baseline import block_of
 from harness.agent.middleware.runtime_context.carrier import compose_request
 from harness.agent.middleware.runtime_context.envelope import frame_reminder
 from harness.agent.middleware.steering import SteeringMiddleware
@@ -143,6 +144,10 @@ DRAIN_TIMEOUT_S = 5.0
 #: (``BackgroundSubagentOrchestrator.max_iterations``).
 TURN_QUERIES = 3
 TOKEN_CHECK_TIMEOUT_S = 60
+# Anthropic count_tokens on the CLI's system blocks and tool schemas,
+# less the user message alone, was 0.931 of the local estimate across four
+# Analyst builds. The baseline varies with user content and language.
+_PANEL_PIN_SCALE = 0.93
 #: How a query fails: as its end reads (``turn_failure``), or as the SDK
 #: reports a CLI that exited or lost its connection after its init, out of
 #: the run's reads and its writes to the CLI.
@@ -1049,23 +1054,32 @@ class ClaudeTurn:
                                identity=self.identity, records={**records, "entries": entries})
 
     async def ahead_parts(self, state: ClaudeCodeState) -> dict[str, int]:
-        """What the thread's next run sends ahead of its messages, in tokens
-        by part: the prompt and tools of the pin it launches on, which are all
-        the CLI is given ahead of them.
+        """Estimate locally against the session behind the displayed usage.
 
-        Estimated as Claude counts (``count_tokens_claude``) rather than asked
-        of the CLI, whose ``/context`` answers either from character counts,
-        about a third low on this prompt, or by sending each category to the
-        token-count API on the user's login from a CLI started for the
-        purpose. The baseline is no part here: it goes in a turn's prompt,
-        among the messages.
+        A compaction or restart can drop the baseline mid-turn. Calls before
+        the next prompt then include neither that baseline nor a pending repin.
+        Without a session, show what a fresh launch would send.
         """
-        pin, _ = self._launch_pin(state)
+        session = state.get("claude_session") or {}
+        active = bool(session.get("session_id"))
+        pin = (session.get("pinned") if active else None) or self.current_pin()
         prompt = pin.get("system_prompt")
-        return await context_parts.ahead_parts(PromptMessage(prompt) if prompt else None, pin.get("tools"), {},
-                                               model=None, counter=count_tokens_claude)
+        if active and not session.get("baseline"):
+            sections = {}
+        else:
+            key, sections = self._baseline_sections(state)
+            if active and session.get("baseline") != key:
+                # The session holds an older epoch whose contents we can't count.
+                sections = None
+        parts = await context_parts.ahead_parts(
+            PromptMessage(prompt) if prompt else None, pin.get("tools"), sections,
+            model=None, counter=count_tokens_claude,
+        )
+        for part in context_parts.PIN_PARTS:
+            parts[part] = round(parts[part] * _PANEL_PIN_SCALE)
+        return parts
 
-    def _launch_pin(self, state: ClaudeCodeState, *, moves: bool = True) -> tuple[SessionPin, SessionPin | None]:
+    def _launch_pin(self, state: ClaudeCodeState, *, moves: bool) -> tuple[SessionPin, SessionPin | None]:
         """The pin the next run launches on, and the session's own, if it has
         a session: its own, unless it has none, it sends this build's prefix,
         or the CLI compacted it on that pin mid-turn (``repin_due``), which a
@@ -1136,18 +1150,21 @@ class ClaudeTurn:
         return {"claude_session": _pinned_after(session, pin, due=bool(pin) and not same_pin(pin, self.current_pin())),
                 **({"ui": waited} if waited else {})}
 
+    def _baseline_sections(self, state: ClaudeCodeState) -> tuple[str, dict[str, str] | None]:
+        if self._baseline is None:
+            return "", {}
+        try:
+            return self._baseline(state)
+        except Exception:  # noqa: BLE001 - context is never worth failing a turn for
+            logger.warning("[ClaudeCode] baseline render failed; omitting its sections", exc_info=True)
+            return "", None
+
     def _baseline_due(self, state: ClaudeCodeState) -> tuple[str, str | None]:
         """The thread's baseline, unless Claude's session already holds its epoch."""
-        if self._baseline is None:
-            return "", None
-        try:
-            key, block = self._baseline(state)
-        except Exception:  # noqa: BLE001 - context is never worth failing a turn for
-            logger.warning("[ClaudeCode] baseline render failed; the turn opens without it", exc_info=True)
-            return "", None
-        if not block or (state.get("claude_session") or {}).get("baseline") == key:
+        key, sections = self._baseline_sections(state)
+        if not sections or (state.get("claude_session") or {}).get("baseline") == key:
             return key, None
-        return key, block
+        return key, block_of(sections)
 
     async def close(self) -> None:
         """End the run's CLI, then wait, briefly, for what its responses said
@@ -1178,8 +1195,8 @@ def _turn(config: RunnableConfig) -> ClaudeTurn:
 Prompt = str | list[dict[str, Any]]
 #: One output of the tool node, as the ``tools`` step returns it.
 _Update = dict[str, Any] | Command
-#: The thread's baseline as one block, with a key naming its epoch.
-Baseline = Callable[[Any], tuple[str, str]]
+#: The thread's frozen epoch key and the sections it names.
+Baseline = Callable[[Any], tuple[str, dict[str, str]]]
 #: What a message sent to Claude is followed by, if anything.
 Follow = Callable[[BaseMessage], HumanMessage | None]
 

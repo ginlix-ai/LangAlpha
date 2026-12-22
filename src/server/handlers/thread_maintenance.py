@@ -126,9 +126,8 @@ class ThreadAgent:
             return await turn.compact_between_turns(self.state.values)
 
     async def ahead_parts(self) -> dict[str, int]:
-        """What the thread's next call sends ahead of its messages, in tokens
-        by part: its Claude Code session's (``ClaudeTurn.ahead_parts``), else
-        as the agent's own model chain counts them (``Parts``)."""
+        """The prefix held by a Claude Code session or planned for its first
+        launch. Other agents count the next call through their model chain."""
         if not self.claude_code:
             return await self.ask(between_turns.Parts())
         with self._claude_turn() as turn:

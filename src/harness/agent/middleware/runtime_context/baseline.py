@@ -797,17 +797,16 @@ class BaselineContextMiddleware(AgentMiddleware):
         ``_render_sections`` keys them, for a reader that sizes each; empty
         where ``sent_block`` is."""
         try:
-            epoch = BaselineEpoch.from_state(state_get(state, STATE_BASELINE))
-            return self._cached_sections(epoch)
+            return self.frozen_sections(state)[1]
         except Exception:  # noqa: BLE001
             logger.warning("[Baseline] render failed; sending the call without it", exc_info=True)
             return {}
 
-    def frozen_block(self, state: Any) -> tuple[str, str]:
-        """The epoch frozen in ``state`` as one block, and a key naming that
-        epoch, for a carrier that has to know whether the model already holds it."""
+    def frozen_sections(self, state: Any) -> tuple[str, dict[str, str]]:
+        """The epoch key and its sections. Claude Code counts the sections
+        even when its session already holds the block."""
         epoch = BaselineEpoch.from_state(state_get(state, STATE_BASELINE))
-        return f"{epoch.epoch}:{epoch.built_at}", block_of(self._cached_sections(epoch))
+        return f"{epoch.epoch}:{epoch.built_at}", self._cached_sections(epoch)
 
     def _cached_sections(self, epoch: BaselineEpoch) -> dict[str, str]:
         scratchpad = epoch.blocks.get("scratchpad")

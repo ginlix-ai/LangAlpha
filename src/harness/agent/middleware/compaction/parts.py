@@ -26,7 +26,8 @@ logger = logging.getLogger(__name__)
 
 #: The parts of what a call sends ahead of its messages, in the order it is
 #: sent. The rest of a context is its conversation.
-AHEAD_PARTS = ("system", "tools", "mcp", "skills", "memory", "environment")
+PIN_PARTS = ("system", "tools")
+AHEAD_PARTS = (*PIN_PARTS, "mcp", "skills", "memory", "environment")
 
 #: How long a provider's count of the parts may take, and each request of
 #: it, before the estimate stands in: the panel that asked is open and waiting.
@@ -52,7 +53,7 @@ class _Held(NamedTuple):
 async def ahead_parts(
     system_message: SystemMessage | None,
     tools: Sequence[Any] | None,
-    sections: Mapping[str, str],
+    sections: Mapping[str, str] | None,
     *,
     model: Any,
     counter: TokenCounter,
@@ -65,16 +66,19 @@ async def ahead_parts(
     (``token_counting_client``), else an estimate by ``counter``, which also
     stands in for a count that fails or runs late.
     """
-    held = _held(system_message, tools, sections)
+    # An empty baseline is known to cost zero. None means the baseline
+    # couldn't be reconstructed, so only the pin can be reported.
+    zeros = dict.fromkeys(PIN_PARTS if sections is None else AHEAD_PARTS, 0)
+    held = _held(system_message, tools, sections or {})
     client = token_counting_client(model, timeout=PROVIDER_COUNT_TIMEOUT_S)
     if client is not None:
         try:
             async with asyncio.timeout(PROVIDER_COUNT_TIMEOUT_S):
-                return await _counted_parts(client, held)
+                return zeros | await _counted_parts(client, held)
         except Exception:  # noqa: BLE001 - the estimate stands in
             logger.warning("[Compaction] the provider's count of the context parts failed; estimating", exc_info=True)
     # Off the loop: every tool schema is converted and tokenized.
-    return await asyncio.to_thread(_estimated_parts, held, counter)
+    return zeros | await asyncio.to_thread(_estimated_parts, held, counter)
 
 
 def _held(

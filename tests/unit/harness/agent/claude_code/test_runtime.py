@@ -186,9 +186,11 @@ def test_a_baseline_goes_ahead_of_the_turn_until_claude_holds_its_epoch():
         return ClaudeTurn(RuntimeSpec(system_prompt="s", model="m", tools=[], billing={}), LocalLauncher(),
                           identity="u", thread_key="t", baseline=baseline)
 
-    assert turn(lambda _s: ("e1", "BASE"))._baseline_due({}) == ("e1", "BASE")
-    assert turn(lambda _s: ("e1", "BASE"))._baseline_due({"claude_session": {"baseline": "e1"}}) == ("e1", None)
-    assert turn(lambda _s: ("e2", "BASE"))._baseline_due({"claude_session": {"baseline": "e1"}}) == ("e2", "BASE")
+    held = {"claude_session": {"baseline": "e1"}}
+    first = turn(lambda _s: ("e1", {"workspace": "BASE", "skills": "SKILLS"}))
+    assert first._baseline_due({}) == ("e1", "BASE\n\nSKILLS")
+    assert first._baseline_due(held) == ("e1", None)
+    assert turn(lambda _s: ("e2", {"workspace": "BASE"}))._baseline_due(held) == ("e2", "BASE")
 
     def broken(_s):
         raise ValueError("render failed")
@@ -222,7 +224,7 @@ def test_a_session_the_cli_compacted_forgets_the_baseline_it_was_handed():
     from harness.agent.claude_code.session import session_records_reducer
 
     turn = ClaudeTurn(RuntimeSpec(system_prompt="s", model="m", tools=[], billing={}), LocalLauncher(),
-                      identity="u", thread_key="t", baseline=lambda _s: ("e1", "BASE"))
+                      identity="u", thread_key="t", baseline=lambda _s: ("e1", {"workspace": "BASE"}))
     held = {"session_id": "s", "entries": [], "pinned": turn.current_pin()}
     turn.opening({"messages": [HumanMessage("hi")], "claude_session": held})
     plain = [{"session_id": "s", "entries": [{"uuid": "a", "type": "assistant"}]}]
@@ -242,7 +244,7 @@ def test_a_session_the_cli_starts_over_holds_only_what_the_run_handed_it():
     old = {"system_prompt": "then", "tools": []}
     held = {"session_id": "s", "entries": [{"uuid": "x"}], "pinned": old, "baseline": "e1"}
     turn = ClaudeTurn(RuntimeSpec(system_prompt="now", model="m", tools=[], billing={}), LocalLauncher(),
-                      identity="u", thread_key="t", baseline=lambda _s: ("e1", "BASE"))
+                      identity="u", thread_key="t", baseline=lambda _s: ("e1", {"workspace": "BASE"}))
     assert turn.opening({"messages": [HumanMessage("hi")], "claude_session": held}) == (old, "hi")
     over = turn.commit([{"session_id": "s2", "entries": [{"uuid": "a"}]}])["claude_session"]
     assert over[0]["pinned"] == old and "baseline" not in over[0]
@@ -1422,7 +1424,7 @@ async def test_a_turn_start_counts_the_prompt_and_baseline_the_turn_sends_toward
     for text, baseline in (("short", None), (long, None), ("short again", long)):
         turn = ClaudeTurn(RuntimeSpec(system_prompt="now", model="m", tools=[], billing={}), LocalLauncher(), identity="u",
                           thread_key="t", compaction=CompactionRules(0, threshold=10_000),
-                          baseline=(lambda _s, block=baseline: ("e1", block)) if baseline else None)
+                          baseline=(lambda _s, block=baseline: ("e1", {"workspace": block})) if baseline else None)
 
         async def compact(_, text=text):
             made.append(text)
@@ -1513,7 +1515,8 @@ async def test_a_turn_start_compaction_runs_on_the_session_without_a_deferral_th
 
     compacted = []
 
-    async def compact(spec, pin, launcher, *, records, **kwargs):
+    async def compact(spec, pin, launcher, *, records, transcript_note, **kwargs):
+        await transcript_note
         compacted.append(records["entries"])
         return []
 
