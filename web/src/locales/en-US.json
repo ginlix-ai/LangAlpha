@@ -1249,30 +1249,8 @@
     "dismiss": "Dismiss"
   },
   "palette": {
-    "copyFailed": "Couldn't copy to the clipboard",
-    "untitledThread": "Untitled thread",
     "analystIn": "Analyst in {{workspace}}",
-    "askTitle": "Ask “{{query}}”",
-    "kind": {
-      "bot": "Bot"
-    },
-    "do": {
-      "open": "Open",
-      "openInNewTab": "Open in new tab",
-      "copyLink": "Copy link",
-      "ask": "Ask",
-      "openAtTurn": "Open at this turn",
-      "openThread": "Open thread",
-      "copyPath": "Copy path"
-    },
-    "search": "Search",
-    "inThisThread": "{{agent}}, in this thread",
-    "you": "You",
-    "pinned": "Pinned",
-    "unpinned": "Unpinned",
-    "rename": {
-      "placeholder": "New title"
-    }
+    "search": "Search"
   },
   "report": {
     "menuItem": "Report a problem",

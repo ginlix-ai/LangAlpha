@@ -47,7 +47,7 @@ export function PaletteFooter({ keys, describedId }: { keys: KeysOffered; descri
       <div className="command-palette-footer" aria-hidden>
         {keys.move && <span><kbd>↑↓</kbd>{t('commandPalette:palette.do.move')}</span>}
         {keys.enter && <span><kbd>↵</kbd>{keys.enter}</span>}
-        {keys.ask && <span><kbd>{mac ? '⌘↵' : 'Ctrl ↵'}</kbd>{t('palette.do.ask')}</span>}
+        {keys.ask && <span><kbd>{mac ? '⌘↵' : 'Ctrl ↵'}</kbd>{t('commandPalette:palette.do.ask')}</span>}
         {keys.actions && <span><kbd>→</kbd>{t('commandPalette:palette.do.actions')}</span>}
         {keys.scope && <span><kbd>tab</kbd>{t('commandPalette:palette.do.searchIn')}</span>}
         {keys.back && <span><kbd>←</kbd>{t('commandPalette:palette.do.back')}</span>}

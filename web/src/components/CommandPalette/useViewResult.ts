@@ -1,11 +1,16 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { SearchKind } from '@/api/search';
+import { localDayStart, mediumDate } from '@/lib/format';
+import { inBounds, readDates, type DateBounds } from '@/lib/searchDates';
 import { queryWords } from '@/lib/textMatch';
+import { useLocale } from '@/hooks/useLocale';
+import { useNow } from '@/hooks/useNow';
 import { useServerPacks } from '@/hooks/useServerPacks';
 import { recentThreadsQuery, workspaceThreadsQuery } from '@/pages/ChatAgent/utils/threadQueries';
 import { packKind, PACK_KINDS, usePackFinds } from './packKinds';
-import { askRow, fileRow, threadOfHit, threadOfList, threadRow, turnRow, type Verbs } from './rows';
+import type { Found } from '@/pages/ChatAgent/utils/findRoute';
+import { askRow, fileRow, foundOf, threadOfHit, threadOfList, threadRow, turnRow, type Verbs } from './rows';
 import { searchWithin } from './scope';
 import { arrangeSearch, findItems, mergeThreads, serverGroup } from './search';
 import type { LocalSources } from './useLocalSources';
@@ -61,6 +66,15 @@ interface Shown {
 
 const group = (id: string, label: string, items: PaletteItem[]): PaletteGroup[] => (items.length > 0 ? [{ id, label, items }] : []);
 
+/** The dates a search keeps to, in words. `until` is the first day left out. */
+function datesNote({ since, until }: DateBounds, locale: string, t: Verbs['t']): string | null {
+  if (!since && !until) return null;
+  const last = until && new Date(until.getFullYear(), until.getMonth(), until.getDate() - 1);
+  if (!since) return t('commandPalette:palette.dates.until', { until: mediumDate(last!, locale) });
+  if (!last) return t('commandPalette:palette.dates.since', { since: mediumDate(since, locale) });
+  return t('commandPalette:palette.dates.between', { since: mediumDate(since, locale), until: mediumDate(last, locale) });
+}
+
 /** A user's newest threads, everywhere or in one workspace (the list the sidebar reads). */
 function useRecentThreads(workspaceId: string | null) {
   const { data, isLoading } = useQuery(
@@ -82,58 +96,75 @@ function useRecentThreads(workspaceId: string | null) {
  * the reader saw: what a pack's kind says the words most likely name (the
  * chart of a typed ticker), the recent threads on a cold open, and the
  * server where it is the only source, or where nothing but Ask matched while
- * it answers.
+ * it answers. Dates typed with the words (`after:7d`) keep it to threads and
+ * what was said in them, and files, since nothing else has a date.
  */
 export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs, local: LocalSources): ViewResult {
   const { t } = v;
   // A term's view searches for the term, and for what is typed with it.
   const about = isTermLens(lens) ? lens : null;
-  const text = about ? `${about.term} ${query}`.trim() : query;
+  const typed = about ? `${about.term} ${query}`.trim() : query;
+  const locale = useLocale();
+  const today = localDayStart(useNow());
+  const dated = useMemo(() => readDates(typed, new Date(today)), [typed, today]);
+  const { text } = dated;
+  const inDates = !!dated.since || !!dated.until;
   // One array per query, not per render: the preview pane parses its turn
   // again, and scrolls back to the first match, when its words change.
   const words = useMemo(() => queryWords(text), [text]);
   const searching = words.length > 0;
-  const within = searchWithin(place);
+  const within = searchWithin(place, dated);
   const view = isTermLens(lens) ? 'about' : lens ? lens.kind : place?.kind === 'thread' ? 'thread' : 'all';
 
   const recent = useRecentThreads(place?.kind === 'workspace' ? place.workspaceId : null);
   const offered = useServerPacks();
-  const kinds = usePackFinds({ query, view, inPlace: !!place, verbs: v, offered });
-  const capped = useConversationSearch(query, SERVER_LIMIT, view === 'all' && searching, within);
+  const kinds = usePackFinds({ query: inDates ? '' : query, view, inPlace: !!place, verbs: v, offered });
+  const capped = useConversationSearch(text, SERVER_LIMIT, view === 'all' && searching, within);
   const threadPages = useSearchPages(text, 'threads', view === 'threads', within);
   // A term's view asks for its threads with its first page of
   // conversations, in one request: its threads never page.
   const turnPages = useSearchPages(text, 'turns', view === 'turns' || view === 'about' || view === 'thread', within, view === 'about' ? ABOUT_FIRST : undefined);
   const filePages = useSearchPages(text, 'files', view === 'files', within);
 
-  const recentRows = recent.threads.map((thread) => threadRow(threadOfList(thread, v), v));
-  const kindsWaiting = kinds.some((found) => found.waits);
+  const pages = view === 'threads' ? threadPages : view === 'files' ? filePages : view === 'turns' || view === 'about' || view === 'thread' ? turnPages : null;
+  // What the server searched instead of words nothing says: the ones its rows hold.
+  const corrected = view === 'all' ? capped.corrected : (pages?.corrected ?? null);
+  const said = useMemo(() => (corrected ? queryWords(corrected) : words), [corrected, words]);
+  // Where each thread with a conversation match has its first, for its own row to open.
+  const foundIn = new Map<string, Found>();
+  for (const hit of view === 'all' ? capped.answer.turns : view === 'about' ? turnPages.turns : []) {
+    if (!foundIn.has(hit.thread_id)) foundIn.set(hit.thread_id, foundOf(hit, said));
+  }
+
+  const recentThreads = recent.threads.filter((thread) => inBounds(thread.updated_at, dated));
+  const recentRows = recentThreads.map((thread) => threadRow(threadOfList(thread, v), v, foundIn.get(thread.thread_id)));
+  const kindsWaiting = !inDates && kinds.some((found) => found.waits);
   const noMatches = (rows: readonly unknown[], pending: boolean, failure: SearchFailure | null = null) =>
     searching && rows.length === 0 && !pending && !failure ? t('commandPalette:palette.noMatches') : null;
   // Before a word is typed, a view of threads (or a workspace) lists its newest.
   const newest = (): Shown => ({
     groups: group('recent', t('commandPalette:palette.group.recent'), recentRows.slice(0, RECENT_SHOWN)),
     pending: recent.loading,
-    hint: !recent.loading && recentRows.length === 0 ? t('commandPalette:palette.scope.noThreads') : null,
+    hint: recent.loading || (recentRows.length > 0 && !inDates) ? null : t(`commandPalette:palette.${inDates ? 'dates.wordsNeeded' : 'scope.noThreads'}`),
   });
   // Every thread whose title matches: the recent ones at once, the server's pages after them.
   const allThreads = (served: typeof threadPages.threads) =>
     mergeThreads(
       findItems(recentRows, words, RECENT_THREADS),
-      served.map((hit) => threadRow(threadOfHit(hit, v), v)),
-      words,
+      served.map((hit) => threadRow(threadOfHit(hit, v), v, foundIn.get(hit.thread_id))),
+      said,
       Infinity,
     ).hits.map((hit) => hit.item);
-  const turnRows = (inThread = false) => turnPages.turns.map((hit) => turnRow(hit, v, { inThread }));
+  const turnRows = (inThread = false) => turnPages.turns.map((hit) => turnRow(hit, said, v, { inThread }));
 
   const shown = ((): Shown => {
     switch (view) {
       case 'all': {
-        if (!searching && place) return newest();
+        if (!searching && (place || inDates)) return newest();
         if (!searching) {
           // Recent places, newest first: threads and what each pack's kind used lately.
           const mixed = [
-            ...recentRows.slice(0, 5).map((item, i) => ({ item, at: Date.parse(recent.threads[i].updated_at ?? '') || 0 })),
+            ...recentRows.slice(0, 5).map((item, i) => ({ item, at: Date.parse(recentThreads[i].updated_at ?? '') || 0 })),
             ...kinds.flatMap((found) => found.recent),
           ].sort((a, b) => b.at - a.at);
           return {
@@ -147,11 +178,11 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
         const localThreads = findItems(recentRows, words, CAP.threads);
         const threads = mergeThreads(
           localThreads,
-          answer.threads.map((hit) => threadRow(threadOfHit(hit, v), v)),
-          words,
+          answer.threads.map((hit) => threadRow(threadOfHit(hit, v), v, foundIn.get(hit.thread_id))),
+          said,
           CAP.threads,
         );
-        const turns = answer.turns.map((hit, rank) => ({ item: turnRow(hit, v), rank }));
+        const turns = answer.turns.map((hit, rank) => ({ item: turnRow(hit, said, v), rank }));
         const files = answer.files.map((hit, rank) => ({ item: fileRow(hit, v), rank }));
         const more = {
           threads: threads.more || !!answer.next_cursor.threads,
@@ -163,8 +194,8 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
         // something it holds. A row found here stays the one Enter takes.
         const onlyAsk = (found: number) => found === 0 && capped.settling;
         const serverShown = { failure: capped.failure, failedKinds: capped.failedKinds };
-        if (place) {
-          // A workspace's own threads, conversations and files, each group opening whole.
+        if (place || inDates) {
+          // A workspace's own (or those dates') threads, conversations and files, each group opening whole.
           const items = { threads: threads.hits, turns: turns.slice(0, CAP.turns), files: files.slice(0, CAP.files) };
           const groups = (['threads', 'turns', 'files'] as const).map((kind) =>
             serverGroup(kind, items[kind].map((hit) => hit.item), more[kind], t),
@@ -266,19 +297,24 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
   // ⌘↵ asks the place's agent, or where new work goes; a prefix says what is
   // being looked for, so it asks nothing. The Ask row is a view of
   // everything's (a place's included) last row.
-  const ask = lens?.via === 'prefix' ? null : askRow(place, text, v);
-  const pages = view === 'threads' ? threadPages : view === 'files' ? filePages : view === 'turns' || view === 'about' || view === 'thread' ? turnPages : null;
+  const ask = lens?.via === 'prefix' ? null : askRow(place, typed, v);
   const failure = shown.failure ?? null;
   // A kind the server ran out of time on is said once, above the rows; the others still show.
   const kindsNote = (shown.failedKinds ?? []).map((kind) => t(`commandPalette:palette.kindFailed.${kind}`)).join(' ') || null;
+  const answer = failure === 'busy' ? t('commandPalette:palette.busy') : failure ? t('commandPalette:palette.searchFailed') : (kindsNote ?? shown.hint ?? null);
+  const notes = [
+    datesNote(dated, locale, t),
+    corrected && shown.groups.length > 0 ? t('commandPalette:palette.corrected', { query: text.trim(), corrected }) : null,
+    answer,
+  ];
   return {
     groups: lens || !ask ? shown.groups : [...shown.groups, { id: 'ask', label: t('commandPalette:palette.group.ask'), items: [ask] }],
     rowsPending: searching && !!shown.rowsPending,
     serverMayLead: searching && !!shown.serverMayLead,
     pending: !!shown.pending,
-    note: failure === 'busy' ? t('commandPalette:palette.busy') : failure ? t('commandPalette:palette.searchFailed') : (kindsNote ?? shown.hint ?? null),
+    note: notes.filter(Boolean).join(' ') || null,
     ask,
-    words,
+    words: said,
     loadMore: pages?.loadMore ?? null,
     // A file has no preview; a thread's own search shows its latest exchange until a row is picked.
     preview: !pages || view === 'files' ? null : { fallback: place?.kind === 'thread' ? { kind: 'thread', threadId: place.threadId, conversationOf: place.conversationOf } : undefined },

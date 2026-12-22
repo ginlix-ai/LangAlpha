@@ -127,6 +127,16 @@ export interface SearchParams {
 }
 
 /** What the preview pane asks for: a turn (the newest with none named), a subagent's report or a group chat's message. */
+export interface SearchPreviewTarget {
+  threadId: string;
+  turnIndex: number | null;
+  taskId?: string | null;
+  /** A message, or a comment under one. */
+  postId?: string | null;
+  /** The words searched for: each side comes cut around where it says them. */
+  q?: string;
+}
+
 export interface SearchPreview {
   thread_id: string;
   title: string;
@@ -134,9 +144,12 @@ export interface SearchPreview {
   workspace_name: string;
   turn_index: number;
   turn_at: string;
-  /** Each side clipped to about 4000 characters. */
+  /** Each side clipped to about 4000 characters, around the words asked for. */
   user_text: string;
   answer_text: string;
+  source?: 'turn' | 'task' | 'post';
+  /** As on its hit. */
+  author?: SearchAuthor | null;
 }
 
 export async function searchConversations(
@@ -158,14 +171,13 @@ export async function searchConversations(
   };
 }
 
-/** One turn of a thread, or its newest indexed turn when `turnIndex` is unset; 404 until it is indexed. */
+/** What a row stands for, as text; 404 until it is indexed. */
 export async function getSearchPreview(
-  threadId: string,
-  turnIndex: number | null,
+  { threadId, turnIndex, taskId, postId, q }: SearchPreviewTarget,
   { signal }: { signal?: AbortSignal } = {},
 ): Promise<SearchPreview> {
   const { data } = await api.get<SearchPreview>('/api/v1/search/preview', {
-    params: { thread_id: threadId, turn_index: turnIndex ?? undefined },
+    params: { thread_id: threadId, turn_index: turnIndex ?? undefined, task_id: taskId ?? undefined, post_id: postId ?? undefined, q: q || undefined },
     signal,
   });
   return data;

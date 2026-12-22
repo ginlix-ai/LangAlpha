@@ -19,6 +19,11 @@ export function PrefixHint() {
           {prefixLabel(kind, t)}
         </span>
       ))}
+      <span>
+        <kbd>after:7d</kbd>
+        <kbd>before:2026</kbd>
+        {t('commandPalette:palette.prefixes.dates')}
+      </span>
     </p>
   );
 }

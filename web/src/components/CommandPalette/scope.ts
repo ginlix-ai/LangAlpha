@@ -1,3 +1,4 @@
+import type { DateBounds } from '@/lib/searchDates';
 import { BUILD_PACKS, type OfferedPacks } from '@/packs/offered';
 import { PREFIXES, kindOfPrefix } from './prefixes';
 import { isTermLens, type Kind, type Lens, type Place, type ViewSpec } from './types';
@@ -135,10 +136,15 @@ export function scopeOf(frames: readonly Frame[]): ViewSpec {
 export interface SearchWithin {
   workspaceId?: string;
   threadId?: string;
+  /** ISO times, `until` exclusive: the dates typed with the words (lib/searchDates.ts). */
+  since?: string;
+  until?: string;
 }
 
-export function searchWithin(place: Place | null): SearchWithin {
-  if (place?.kind === 'workspace') return { workspaceId: place.workspaceId };
-  if (place?.kind === 'thread') return { threadId: place.threadId };
-  return {};
+export function searchWithin(place: Place | null, { since, until }: DateBounds = {}): SearchWithin {
+  return {
+    ...(place?.kind === 'workspace' ? { workspaceId: place.workspaceId } : place?.kind === 'thread' ? { threadId: place.threadId } : {}),
+    ...(since ? { since: since.toISOString() } : {}),
+    ...(until ? { until: until.toISOString() } : {}),
+  };
 }

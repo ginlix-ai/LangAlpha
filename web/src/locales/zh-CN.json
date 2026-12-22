@@ -1242,30 +1242,8 @@
     "dismiss": "关闭"
   },
   "palette": {
-    "copyFailed": "无法复制到剪贴板",
-    "untitledThread": "未命名对话",
     "analystIn": "{{workspace}} 的分析师",
-    "askTitle": "提问“{{query}}”",
-    "kind": {
-      "bot": "Bot"
-    },
-    "do": {
-      "open": "打开",
-      "openInNewTab": "在新标签页打开",
-      "copyLink": "复制链接",
-      "ask": "提问",
-      "openAtTurn": "定位到这一轮",
-      "openThread": "打开对话",
-      "copyPath": "复制路径"
-    },
-    "search": "搜索",
-    "inThisThread": "{{agent}}，在此对话中",
-    "you": "你",
-    "pinned": "已置顶",
-    "unpinned": "已取消置顶",
-    "rename": {
-      "placeholder": "新标题"
-    }
+    "search": "搜索"
   },
   "report": {
     "menuItem": "报告问题",

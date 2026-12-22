@@ -1,5 +1,5 @@
 import type { QueryMeta } from '@tanstack/react-query';
-import type { SearchKind } from '@/api/search';
+import type { SearchKind, SearchPreviewTarget } from '@/api/search';
 import type { DriveMemoQuery } from '@/types/drive';
 import type { ArtifactKind } from '@/types/artifacts';
 import { targetKeyPart } from '@/lib/artifactKind';
@@ -322,9 +322,9 @@ export const queryKeys = {
       [...queryKeys.threads.searchAll(), params],
     // Every turn of one thread that matches, for the thread's find bar.
     find:        (threadId: string, q: string) => [...queryKeys.threads.searchAll(), 'find', threadId, q],
-    // One turn as the palette's preview shows it; null is the newest turn.
-    searchPreview: (threadId: string, turnIndex: number | null) =>
-      [...queryKeys.threads.searchAll(), 'preview', threadId, turnIndex],
+    // What the palette's preview shows of a row.
+    searchPreview: (target: SearchPreviewTarget) =>
+      [...queryKeys.threads.searchAll(), 'preview', target],
     // The thread's public link: whether it is shared, its URL, what visitors
     // may open. The chat header and every share panel read this one entry.
     share:       (threadId: string) => [...queryKeys.threads.all, 'share', threadId],

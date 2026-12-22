@@ -121,8 +121,8 @@ export interface PaletteGroup {
 }
 
 export type PreviewTarget =
-  /** The turn a conversation match is in. */
-  | { kind: 'turn'; threadId: string; turnIndex: number; side: 'user' | 'agent'; conversationOf?: string }
+  /** The turn a conversation match is in, or the subagent's report or group chat message it is. */
+  | { kind: 'turn'; threadId: string; turnIndex: number; side: 'user' | 'agent'; taskId?: string; postId?: string; conversationOf?: string }
   /** A thread's latest exchange. */
   | { kind: 'thread'; threadId: string; conversationOf?: string }
   /** What a row of a pack's kind shows, drawn by that kind. */
