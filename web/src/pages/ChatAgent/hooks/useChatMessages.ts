@@ -88,7 +88,7 @@ import type { CardUpdater } from '../session/streamRefs';
 import { prependSubagentRuns, projectSubagentHistory } from '../session/subagents/projectHistory';
 import { createSubagentMuxController, getTaskIdFromEvent } from '../session/subagents/muxSink';
 import { sendTaskInstruction } from '../session/subagents/sendTaskInstruction';
-import { loadConversationHistory as replayConversationHistory } from '../session/history/replayHistory';
+import { dropReplayedSend, loadConversationHistory as replayConversationHistory } from '../session/history/replayHistory';
 import { createHistoryWindow } from '../session/history/historyWindow';
 import { createOlderHistory, type HoldPlace } from '../session/history/olderHistory';
 import { currentScreenBudget } from '../session/history/pageBudget';
@@ -2622,12 +2622,13 @@ export function useChatMessages(
       setThreadModels(prev => prev.includes(model) ? prev : [...prev, model]);
     }
 
-    // Add user message after history messages
+    // An in-flight replay still needs to insert older turns before this send.
+    const overlapsHistory = historyLoadingRef.current;
     if (userMessage) {
       setMessages((prev) => {
         const newMessages = appendMessage(prev,userMessage);
         // Update new messages start index if this is the first new message
-        if (newMessagesStartIndexRef.current === prev.length) {
+        if (!overlapsHistory && newMessagesStartIndexRef.current === prev.length) {
           newMessagesStartIndexRef.current = newMessages.length;
         }
         return newMessages;
@@ -2673,8 +2674,7 @@ export function useChatMessages(
     // Add assistant message after history messages
     setMessages((prev) => {
       const newMessages = appendMessage(prev,assistantMessage);
-      // Update new messages start index
-      newMessagesStartIndexRef.current = newMessages.length;
+      if (!overlapsHistory) newMessagesStartIndexRef.current = newMessages.length;
       return newMessages;
     });
     currentMessageRef.current = assistantMessageId;
@@ -2742,7 +2742,10 @@ export function useChatMessages(
         // Only a run of this send's own spends what the hint said, and its
         // closing frame says what the next send summarizes. A send refused or
         // lost before that, or steered into another run, leaves both standing.
-        if (event.event === 'metadata' && !isSubagentEvent(event)) spendNextSummary();
+        if (event.event === 'metadata' && !isSubagentEvent(event)) {
+          if (overlapsHistory && userMessage && event.run_id) dropReplayedSend(runtime, event.run_id, userMessage.id);
+          spendNextSummary();
+        }
         processStreamFrame(event);
       };
 

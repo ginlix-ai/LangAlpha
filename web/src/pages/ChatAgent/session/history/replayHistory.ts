@@ -60,6 +60,24 @@ function isEmptyStub(m: AssistantMessage): boolean {
     && m.completedAt === undefined;
 }
 
+/**
+ * History can name a send before its stream does. Once admission confirms
+ * the run, keep the live pair just as if its metadata had arrived first.
+ * The replay cursor counts only rows before the next insertion.
+ */
+export function dropReplayedSend(rt: HistoryRuntime, runId: string, userId: string) {
+  rt.setMessages((prev) => {
+    if (!prev.some((m) => m.id === userId && !m.isHistory)) return prev;
+    const cursor = rt.newMessagesStartIndexRef.current;
+    const kept = prev.filter((m, i) => {
+      if (!m.isHistory || m.role === 'notification' || m.replayRunId !== runId) return true;
+      if (i < cursor) rt.newMessagesStartIndexRef.current--;
+      return false;
+    });
+    return kept.length === prev.length ? prev : kept;
+  });
+}
+
 export interface ReplayHistoryDeps {
   /** Fold a model-fallback replay event into the fallback banner state. */
   applyFallbackSuggestion: (event: Record<string, unknown>) => void;

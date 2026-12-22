@@ -458,12 +458,15 @@ describe('useChatMessages: live bubbles land on their backend turn', () => {
     expect(users.find((m) => m.content === 'from the web')?.provenance).toBeUndefined();
   });
 
-  it('a send the replay already holds takes the turn the replay names', async () => {
+  it.each(['send first', 'replay first', 'different runs'])('matches overlapping sends by run (%s)', async (order) => {
     const opened = { open: () => {} };
     const gate = new Promise<void>((resolve) => {
       opened.open = resolve;
     });
-    const running = [{ event: 'user_message', turn_index: 43, content: 'go on', run_id: 'run-43' }];
+    const repeated = order === 'different runs';
+    const running = repeated
+      ? [{ event: 'user_message', turn_index: 43, content: 'go on', run_id: 'older' }, { ...chunk('previous answer'), turn_index: 43 }]
+      : [{ event: 'user_message', turn_index: 43, content: 'go on', open_run_id: 'run-43' }];
     mockReplay.mockImplementation(async (_tid: string, onEvent: Emit) => {
       await gate;
       for (const item of pageOf(40, 42, running)) onEvent(item);
@@ -472,28 +475,35 @@ describe('useChatMessages: live bubbles land on their backend turn', () => {
     await waitFor(() => expect(mockReplay).toHaveBeenCalledTimes(1));
     const streams = captureStreams(mockSendStream);
 
-    // Sent while the transcript is still on its way: nothing on screen counts
-    // the turn, so the replay is what names the live bubble's.
+    // Nothing on screen yet, so the provisional turn count is behind.
     let send!: Promise<unknown>;
     await act(async () => {
       send = hook.result.current.handleSendMessage('go on');
       await flush();
-      // The send's response identifies the run before its first chunk.
-      // Only replay supplies its turn number.
-      mockSendStream.mock.lastCall?.[3].onRunIdResolved('run-43', 'th-1');
-      streams[0].emit(chunk('working'));
-      await flush();
     });
+    const turn = repeated ? 44 : 43;
+    const identify = () => {
+      mockSendStream.mock.lastCall?.[3].onRunIdResolved(`run-${turn}`, 'th-1');
+      // With headers alone, the replay still supplies the turn number.
+      if (order !== 'send first') streams[0].emit({ event: 'metadata', thread_id: 'th-1', run_id: `run-${turn}`, turn_index: turn });
+      streams[0].emit(chunk('working'));
+    };
+    if (order === 'send first') act(identify);
     await act(async () => {
       opened.open();
       await flush();
     });
     await waitFor(() => expect(hook.result.current.isLoadingHistory).toBe(false));
-    expect(turnOfText(live(hook), 'assistant', 'answer 42')).toBe(42);
-    expect(turnOfText(live(hook), 'assistant', 'working')).toBe(43);
-    // The send's own bubble is the only one for the turn: the replay's is dropped.
-    expect(hook.result.current.messages.filter((m) => m.content === 'go on')).toHaveLength(1);
-    expect(turnOfText(live(hook), 'user', 'go on')).toBe(43);
+    if (order !== 'send first') act(identify);
+    const rows = () => live(hook) as MessageRecord[];
+    await waitFor(() => expect(rows().at(-1)?.content).toBe('working'));
+    expect(turnOfText(rows(), 'assistant', 'answer 42')).toBe(42);
+    expect(turnOfText(rows(), 'assistant', 'working')).toBe(turn);
+    expect(rows().filter((m) => m.content === 'go on').map((m) => m.turnIndex)).toEqual(repeated ? [43, 44] : [43]);
+    expect(rows().filter((m) => m.turnIndex === turn)).toHaveLength(2);
+    if (repeated) {
+      expect(focusTurnStep(hook.result.current.messages, 43, 'idle', 'older')).toEqual({ kind: 'reveal', id: 'history-user-43' });
+    }
 
     await act(async () => {
       streams[0].end();
