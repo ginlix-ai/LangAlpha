@@ -30,6 +30,7 @@ from src.server.contracts.status import (
 from src.server.database.runs.hook_jobs import (
     IDLE_COMPACTION_META,
     POSTED_NOTHING_META,
+    PROMPT_SUGGESTION_META,
     REPLY_PAYER_META,
     WAKEUP_QUIET_META,
 )
@@ -38,6 +39,7 @@ from src.server.database.runs.lifecycle import (
     RunOutcome,
     get_run_settled,
 )
+from src.server.services.prompt_suggestion.context import context_for
 from src.server.services.answer_model import AnswerModel, ReplyModel, reply_model_fields
 from src.server.services.thread_status import UNREAD
 from src.server.services.runs.stream_errors import (
@@ -221,6 +223,9 @@ async def assemble_finalize_artifacts(
         persist_metadata[IDLE_COMPACTION_META] = True
     if payer := getattr(agent_config, "credential_payer", None):
         persist_metadata[REPLY_PAYER_META] = payer.payer
+    if status == "completed" and agent_config is not None:
+        if (context := context_for(agent_config)) is not None:
+            persist_metadata[PROMPT_SUGGESTION_META] = context
     # Steering inputs archive on the owning response (v4 identity model:
     # steering = no run, no turn), from the steer rows this run confirmed
     # delivered.

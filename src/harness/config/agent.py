@@ -102,6 +102,18 @@ class IdleCompactConfig(BaseModel):
     start_computer: bool = True
 
 
+class PromptSuggestionConfig(BaseModel):
+    """The next message suggested after a completed turn (the
+    ``prompt_suggestions`` feature): how much of the conversation the digest
+    it is predicted from holds."""
+
+    digest_exchanges: int = Field(default=4, ge=1, le=20)
+    digest_tokens: int = Field(default=4000, ge=500, le=20000)
+    #: What the user chose to predict from (``Tuning.suggestion_context``),
+    #: set by ``resolve_llm_config``; None goes by who pays for the turn.
+    context: str | None = Field(default=None, exclude=True)
+
+
 class CompactionConfig(BaseModel):
     """Context compaction settings.
 
@@ -557,6 +569,8 @@ class AgentConfig(BaseModel):
 
     # Compaction middleware configuration
     compaction: CompactionConfig = Field(default_factory=CompactionConfig)
+
+    prompt_suggestions: PromptSuggestionConfig = Field(default_factory=PromptSuggestionConfig)
 
     #: How much prompt scaffolding the main model gets, resolved per model and
     #: stamped by ``resolve_llm_config``, the twin of ``CompactionConfig

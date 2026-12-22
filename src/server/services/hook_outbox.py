@@ -67,6 +67,8 @@ MARKET_TARGET_INFLIGHT_QUOTA = 3
 # A wakeup's notice rides out refusals the same way, and a market-wide move
 # fires every price wakeup on the venue together, so it gets the same share.
 WAKEUP_INFLIGHT_QUOTA = 3
+# A suggestion waits on a model call, and nearly every finished turn makes one.
+PROMPT_SUGGESTION_INFLIGHT_QUOTA = 3
 # A push job waits on APNs once per device, and every finished turn makes one,
 # so an APNs that hangs would otherwise fill every slot with them and stall
 # steers and report-backs for everyone.
@@ -84,6 +86,7 @@ _INFLIGHT_QUOTAS = {
     "market_target": MARKET_TARGET_INFLIGHT_QUOTA,
     "wakeup": WAKEUP_INFLIGHT_QUOTA,
     "push": PUSH_INFLIGHT_QUOTA,
+    "prompt_suggestion": PROMPT_SUGGESTION_INFLIGHT_QUOTA,
 }
 # How long shutdown waits for the loop, and then for its in-flight jobs.
 STOP_GRACE = 10.0

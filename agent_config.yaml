@@ -320,6 +320,14 @@ compaction:
     lead_seconds: 900
     start_computer: true
 
+# The next message suggested after a reply (on unless the user turns it off).
+# Each user picks what it is predicted from (Settings > Model); unset, a turn on
+# the deployment's credential reads a digest on the Background model, and one on
+# the user's own reads the whole thread from its warm prompt cache.
+prompt_suggestions:
+  digest_exchanges: 4 # newest messages and final answers the digest holds
+  digest_tokens: 4000 # about how long it may get
+
 # =============================================================================
 # TOOL CONFIGURATION
 # =============================================================================

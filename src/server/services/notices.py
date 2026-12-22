@@ -20,9 +20,9 @@ from src.server.contracts.notices import Notice, PushKind, SettleNews
 from src.server.contracts.turn_kinds import BACKGROUND_ORIGINS, RunOrigin, run_origin
 from src.server.database import push_devices as push_db
 from src.server.database.runs.hook_jobs import (
-    SURFACE_META,
     USER_NOTIFICATION_HOOK,
     is_news_to_nobody,
+    ran_in_app,
 )
 from src.server.contracts.handoff_keys import ORIGIN_THREAD_META, report_back_thread_of
 from src.server.ports.thread_lifecycle_feed import (
@@ -36,10 +36,6 @@ from src.server.services.shared_workspaces.access import thread_access, verdict
 logger = logging.getLogger(__name__)
 
 TITLE_LIMIT = 80
-
-#: The surfaces the web app draws; any other surface a turn ran on is a chat
-#: app, which answers the user itself.
-APP_SURFACES = frozenset({"web", "market_view"})
 
 _NEEDS_INPUT_BODIES = {
     "approval_required": "Waiting for your approval",
@@ -85,9 +81,7 @@ def push_owed(status: str, thread_id: str, run_meta: Mapping[str, Any]) -> bool:
     )
     if reports_elsewhere and status != "interrupted":
         return False
-    surface = run_meta.get(SURFACE_META)
-    platform = (surface.get("platform") if isinstance(surface, dict) else None) or ""
-    return platform.partition(":")[0] in ("", *APP_SURFACES)
+    return ran_in_app(run_meta)
 
 
 def compose(
