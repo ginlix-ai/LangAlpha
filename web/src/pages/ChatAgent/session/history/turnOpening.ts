@@ -254,7 +254,7 @@ export function handleHistoryUserMessage({
         if (!(m.id === liveId || (!m.isHistory && counted !== undefined && m.turnIndex === counted))) return m;
         const placed = homeFallback && m.role === 'user' ? { homeFallback } : null;
         const model = m.id === liveId && !m.turnModel && turnModel ? { turnModel } : null;
-        return { ...m, turnIndex: pairIndex, ...placed, ...model };
+        return { ...m, turnIndex: pairIndex, ...(replayRunId && { replayRunId }), ...placed, ...model };
       });
     });
     return true;

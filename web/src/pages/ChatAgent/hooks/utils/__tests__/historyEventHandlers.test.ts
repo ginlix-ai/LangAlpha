@@ -128,13 +128,13 @@ describe('handleHistoryUserMessage, a copy a dead stream left', () => {
     role: 'assistant', content: '', isStreaming: false, ...over,
   } as MessageRecord);
 
-  function replayTurn(prev: MessageRecord[], content: string, turn: number, opts: { tracked?: boolean; streaming?: string } = {}) {
+  function replayTurn(prev: MessageRecord[], content: string, turn: number, opts: { tracked?: boolean; streaming?: string; openRunId?: string } = {}) {
     const { state, setMessages } = makeStore(prev);
     const refs = makeRefs();
     refs.recentlySentTracker = { isRecentlySent: () => opts.tracked ?? true };
     refs.currentMessageRef.current = opts.streaming ?? null;
     handleHistoryUserMessage({
-      event: { event: 'user_message', role: 'user', content, turn_index: turn },
+      event: { event: 'user_message', role: 'user', content, turn_index: turn, open_run_id: opts.openRunId },
       pairIndex: turn,
       assistantMessagesByPair: new Map(),
       pairStateByPair: new Map(),
@@ -165,6 +165,18 @@ describe('handleHistoryUserMessage, a copy a dead stream left', () => {
     ], 'go on', 1);
 
     expect(state.map((m) => m.id)).toEqual(['history-user-1', 'history-assistant-1', 'user-0', 'assistant-0']);
+  });
+
+  it('carries the replay identity onto both retained live bubbles', () => {
+    const state = replayTurn([
+      live({ id: 'user-1', role: 'user', content: 'go on', turnIndex: 1 }),
+      live({ id: 'assistant-1', content: 'The Nile', turnIndex: 1, isStreaming: true }),
+    ], 'go on', 2, { streaming: 'assistant-1', openRunId: 'replacement' });
+
+    expect(state).toMatchObject([
+      { id: 'user-1', turnIndex: 2, replayRunId: 'replacement' },
+      { id: 'assistant-1', turnIndex: 2, replayRunId: 'replacement' },
+    ]);
   });
 
   it('leaves the bubbles of a stream still writing, with the tracker past its window', () => {
