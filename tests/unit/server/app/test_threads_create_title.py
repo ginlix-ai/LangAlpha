@@ -77,13 +77,23 @@ async def test_a_named_title_gives_the_thread_its_handle_at_once():
 
 @pytest.mark.asyncio
 async def test_without_one_the_first_query_is_stamped_and_generated_from():
-    resp, create, generate = await _create({"workspace_id": "ws-1", "first_query": "hello"})
+    resp, create, generate = await _create({"workspace_id": "ws-1", "first_query": "hello", "llm_model": "m-1"})
 
     assert resp.status_code == 201
     assert create.await_args.kwargs["title"] == "hello"
     generate.assert_called_once()
     assert generate.call_args.kwargs["first_query"] == "hello"
     assert generate.call_args.kwargs["expected_title"] == "hello"
+    assert (generate.call_args.kwargs["reply_model"], generate.call_args.kwargs["model_named"]) == ("m-1", True)
+
+
+@pytest.mark.asyncio
+async def test_a_client_that_says_nothing_of_the_model_is_told_from_one_on_the_default():
+    """The title goes beside a reply nobody has named the payer of yet."""
+    _, _, generate = await _create({"workspace_id": "ws-1", "first_query": "hello"})
+    assert generate.call_args.kwargs["model_named"] is False
+    _, _, generate = await _create({"workspace_id": "ws-1", "first_query": "hello", "llm_model": None})
+    assert generate.call_args.kwargs["model_named"] is True
 
 
 @pytest.mark.asyncio

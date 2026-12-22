@@ -64,14 +64,16 @@ def _patched(state, *, written=True, messages=("hi", "memory prices please", "sh
     )
 
 
-async def _run(llm, patches):
+async def _run(llm, patches, *, lock=True):
+    cache = SimpleNamespace(acquire_lock=AsyncMock(return_value=lock))
     with (
         patch("src.server.runtime.llm_service", llm, create=True),
+        patch("src.server.services.bots.notes.get_cache_client", lambda: cache),
         patches[0] as state,
         patches[1] as read,
         patches[2] as write,
     ):
-        await keep_notes_current(BOT, USER, THREAD)
+        await keep_notes_current(BOT, USER, THREAD, reply_payer="credits")
     return state, read, write
 
 
@@ -85,6 +87,7 @@ async def test_the_first_notes_are_written_from_the_persons_own_messages():
     state.assert_awaited_once_with(BOT, USER, THREAD)
     kwargs = llm.complete.await_args.kwargs
     assert kwargs["slot"] == "background"
+    assert kwargs["between_turns"] == (THREAD, "bot_notes", "credits")
     assert kwargs["system_prompt"] == notes.SYSTEM_PROMPT
     # Read by the bot and shown in its settings, so they carry no subject.
     assert "Have no subject, the way a job description reads" in kwargs["system_prompt"]
@@ -169,17 +172,20 @@ async def test_a_second_worker_finds_the_mark_moved_and_writes_nothing():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("lock", "calls"), [(False, 0), (None, 0), (True, 1)])
+async def test_two_turns_ending_together_pay_for_one_call(lock, calls):
+    """The other turn's worker holds the lock, or with Redis out (None) may."""
+    llm = _llm("Memory prices.")
+    await _run(llm, _patched({"description": "", "mark": None, "messages": 3}), lock=lock)
+    assert llm.complete.await_count == calls
+
+
+@pytest.mark.asyncio
 async def test_a_write_that_fails_never_raises():
-    with (
-        patch("src.server.runtime.llm_service", _llm("Uses it for prices."), create=True),
-        patch(
-            f"{DB}.notes_state",
-            AsyncMock(return_value={"description": "", "mark": None, "messages": 3}),
-        ),
-        patch(f"{DB}.persons_messages", AsyncMock(return_value=["a", "b", "c"])),
-        patch(f"{DB}.write_notes", AsyncMock(side_effect=RuntimeError("db"))),
-    ):
-        await keep_notes_current(BOT, USER, THREAD)
+    state, read, _ = _patched({"description": "", "mark": None, "messages": 3})
+    failing = patch(f"{DB}.write_notes", AsyncMock(side_effect=RuntimeError("db")))
+    _, _, write = await _run(_llm("Uses it for prices."), (state, read, failing))
+    write.assert_awaited_once()
 
 
 @pytest.mark.asyncio

@@ -487,3 +487,18 @@ class TestPlatformKeyFallbackSignal:
             await service.complete(user_id=None, user_prompt="system task")
 
         mock_logger.info.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("return_token_usage", [False, True])
+async def test_a_reasoning_models_blocks_come_back_as_the_answers_text(return_token_usage):
+    blocks = [{"type": "thinking", "thinking": "hmm"}, {"type": "text", "text": "The answer."}]
+    answered = (blocks, {"input_tokens": 3}) if return_token_usage else blocks
+    with (
+        patch("src.server.services.llm.service.create_llm", return_value=MagicMock()),
+        patch("src.server.services.llm.service.make_api_call", new_callable=AsyncMock, return_value=answered),
+    ):
+        result = await LLMService(agent_config=_make_agent_config()).complete(
+            user_id=None, user_prompt="hi", return_token_usage=return_token_usage
+        )
+    assert result == (("The answer.", {"input_tokens": 3}) if return_token_usage else "The answer.")

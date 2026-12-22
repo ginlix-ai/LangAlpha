@@ -1472,18 +1472,14 @@ async def test_a_claude_code_thread_is_compacted_by_claude_code(base_config, hel
 @pytest.mark.asyncio
 async def test_a_claude_code_compactions_summary_request_lands_in_the_usage_records(base_config, usage_rows):
     """On the compact's row, as an API thread's summary calls do."""
-    from claude_agent_sdk import ResultMessage
-
     from harness.agent.claude_code import compaction as compaction_module
     from harness.agent.claude_code.cli import RuntimeSpec
 
     async def compacted(state):
-        result = ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False, num_turns=0,
-                               session_id="s", model_usage={"claude-test": {"inputTokens": 200, "outputTokens": 300,
-                                                                            "cacheReadInputTokens": 1000,
-                                                                            "cacheCreationInputTokens": 0}})
         spec = RuntimeSpec(system_prompt="s", model="claude-test", tools=[], billing={"billing_type": "oauth"})
-        await compaction_module._metered(spec, result)
+        await compaction_module.meter(spec, {"claude-test": {
+            "inputTokens": 200, "outputTokens": 300, "cacheReadInputTokens": 1000, "cacheCreationInputTokens": 0,
+        }})
         return _claude_code_compaction()
 
     with patch("src.server.database.api_keys.is_byok_active", new=AsyncMock(return_value=False)):
