@@ -1,6 +1,7 @@
 from .codex import ChatCodexOpenAI
 from .anthropic_oauth import ChatAnthropicOAuth
-from .dashscope import ChatDashScope, ResponsesStreamFailedError
+from .dashscope import ChatDashScope
+from .responses_stream import ResponsesStreamFailedError
 from .openrouter import ChatOpenRouterClient, OpenRouterStreamError, OpenRouterStreamStalledError
 
 __all__ = [

@@ -1,4 +1,4 @@
-"""The Responses converter bridge: what it rescues, and for whom.
+"""The Responses converter hook: what it rescues, and for whom.
 
 Every test drives ``stream``/``astream``, the entry point production uses, over
 a stubbed SDK client. Reaching in at ``_stream_responses`` instead would pass
@@ -27,13 +27,13 @@ from openai.types.responses import (
 from openai.types.responses.response import Response
 from openai.types.responses.response_error import ResponseError
 
-import src.llms  # noqa: F401  installs the bridge
+import src.llms  # noqa: F401  installs the hook
 from src.llms.extension.codex import ChatCodexOpenAI
-from src.llms.extension.dashscope import (
-    ChatDashScope,
+from src.llms.extension.dashscope import ChatDashScope
+from src.llms.extension.responses_stream import (
     ResponsesStreamFailedError,
-    _in_dashscope_stream,
     _status_for_failure_code,
+    _stream_rescue,
 )
 
 
@@ -243,7 +243,7 @@ def converter_spy(monkeypatch):
 
     def _spy(chunk, *args, **kwargs):
         event = getattr(chunk, "type", None)
-        seen.setdefault(event, set()).add(_in_dashscope_stream.get())
+        seen.setdefault(event, set()).add(_stream_rescue.get() is not None)
         return installed(chunk, *args, **kwargs)
 
     monkeypatch.setattr(base, "_convert_responses_chunk_to_generation_chunk", _spy)
@@ -312,7 +312,7 @@ class TestScopeDoesNotLeak:
 
     def test_caller_never_observes_the_flag(self):
         llm, _ = _client(ChatDashScope, [_reasoning_delta() for _ in range(3)])
-        seen = [_in_dashscope_stream.get() for _ in llm.stream([HumanMessage(content="hi")])]
+        seen = [_stream_rescue.get() is not None for _ in llm.stream([HumanMessage(content="hi")])]
         assert seen and set(seen) == {False}
 
     def test_a_plain_stream_interleaved_with_a_live_one_stays_unscoped(self, converter_spy):
