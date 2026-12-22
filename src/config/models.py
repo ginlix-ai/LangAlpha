@@ -307,15 +307,15 @@ class McpDescriptionsConfig(BaseModel):
 class ThreadSearchConfig(BaseModel):
     """The sweep that keeps conversation search's index whole.
 
-    A turn is indexed as it settles, in the process that ran it; each pass
-    finds the recently settled turns that trigger missed (a worker lost, a
-    deploy) and retries the answers whose read failed, and the deployment
-    walks every thread, the backfill for turns that settled before search
-    existed, then again each day. One worker sweeps at a time. Each batch
-    takes ``batch_threads`` threads; the walk goes in slices of a few
-    seconds' work, each resting at least as long as it took and never less
-    than ``pause_seconds``, so a backfill never holds the database or the
-    checkpoint reader for long. Off, turns are still indexed as they settle.
+    A turn is indexed as it settles, in the process that ran it, and so is a
+    background task's report; each pass finds the recently settled ones that
+    trigger missed (a worker lost, a deploy) and retries those whose read
+    failed, and the deployment walks every thread, the backfill for what
+    settled before search existed, then again each day. One worker sweeps at a
+    time. Each batch takes ``batch_threads`` threads; the walk goes in slices
+    of a few seconds' work, each resting at least as long as it took and never
+    less than ``pause_seconds``, so a backfill never holds the database or the
+    checkpoint reader for long. Off, both are still indexed as they settle.
     """
 
     enabled: bool = Field(default=True)

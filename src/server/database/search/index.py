@@ -1,4 +1,5 @@
-"""Filling ``thread_search_turns``, and finding the turns it is missing.
+"""Filling ``thread_search_turns``, and finding what it and
+``thread_search_tasks`` (``tasks``) are missing.
 
 A turn's row is written only from its current response, the newest settled
 attempt at its turn index, which is the row every history reader shows. The
@@ -38,6 +39,7 @@ from src.server.contracts.status import POSTED_NOTHING_META
 from src.server.database import pool
 from src.server.database.conversation import _sql
 from src.server.database.search.sql import Keyset
+from src.server.database.search.tasks import stale_tasks_sql
 from src.server.utils.pg_sanitize import normalize_uuid
 
 # The current response of each settled turn of a thread, as history reads it.
@@ -123,7 +125,7 @@ class IndexedTurn:
 @dataclass(frozen=True)
 class StaleThread:
     thread_id: str
-    #: Its stale turns, in order.
+    #: Its stale turns, in order; empty when only a task's report is stale.
     turns: list[int]
 
 
@@ -133,6 +135,8 @@ class WalkedThread:
     created_at: datetime
     #: Its stale turns, in order; empty for most.
     turns: list[int]
+    #: Whether a background task's report is not indexed (``tasks``).
+    stale_tasks: bool = False
 
     @property
     def key(self) -> tuple[datetime, str]:
@@ -380,7 +384,7 @@ async def save_walk(
 _BY_THREAD = Keyset((("r.conversation_thread_id", UUID),))
 
 
-async def stale_since(
+async def stale_turns_since(
     since: datetime, *, limit: int, after: str | None = None
 ) -> list[StaleThread]:
     """Threads with a stale turn whose response settled since ``since``, each
@@ -411,6 +415,39 @@ async def stale_since(
             return await cur.fetchall()
 
 
+async def stale_tasks_since(
+    since: datetime, *, limit: int, after: str | None = None
+) -> list[StaleThread]:
+    """As :func:`stale_turns_since`, the threads with a stale task among those
+    where a run, or a turn that may have launched one, ended since ``since``."""
+    params: dict = {"since": since, "limit": limit}
+    keyset = _BY_THREAD.after((after,) if after else None, params)
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor(row_factory=class_row(StaleThread)) as cur:
+            await cur.execute(
+                f"""
+                SELECT r.conversation_thread_id::text AS thread_id, '{{}}'::int[] AS turns
+                FROM (
+                    SELECT thread_id AS conversation_thread_id FROM subagent_runs
+                    WHERE finalized_at >= %(since)s
+                    UNION
+                    SELECT conversation_thread_id FROM conversation_responses
+                    WHERE usage_settled_at >= %(since)s
+                ) r
+                JOIN conversation_threads t
+                  ON t.conversation_thread_id = r.conversation_thread_id
+                JOIN workspaces w ON w.workspace_id = t.workspace_id
+                WHERE w.status <> 'deleted'
+                  AND EXISTS ({stale_tasks_sql("t.conversation_thread_id")})
+                  {keyset}
+                ORDER BY {_BY_THREAD.order_by}
+                LIMIT %(limit)s
+                """,
+                params,
+            )
+            return await cur.fetchall()
+
+
 # Thread creation: never changes, so a walk by it passes every thread once.
 # The column defaults to NOW() and nothing clears it.
 _BY_CREATION = Keyset(
@@ -422,8 +459,9 @@ async def walk_threads(
     *, limit: int, after: tuple[datetime, str] | None = None
 ) -> list[WalkedThread]:
     """The next ``limit`` threads, newest created first, each with its stale
-    turns (none for most); ``after`` is the ``key`` of the last thread of the
-    page before. Threads in a deleted workspace are left out."""
+    turns (none for most) and whether it has a stale task; ``after`` is the
+    ``key`` of the last thread of the page before. Threads in a deleted
+    workspace are left out."""
     params: dict = {"limit": limit}
     keyset = _BY_CREATION.after(after, params)
     async with pool.get_db_connection() as conn:
@@ -440,7 +478,8 @@ async def walk_threads(
                     LIMIT %(limit)s
                 )
                 SELECT p.conversation_thread_id::text AS thread_id, p.created_at,
-                       COALESCE(stale.turns, '{{}}') AS turns
+                       COALESCE(stale.turns, '{{}}') AS turns,
+                       EXISTS ({stale_tasks_sql("p.conversation_thread_id")}) AS stale_tasks
                 FROM page p
                 CROSS JOIN LATERAL (
                     SELECT array_agg(r.turn_index ORDER BY r.turn_index) AS turns
