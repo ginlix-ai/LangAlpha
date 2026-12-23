@@ -210,21 +210,24 @@ async def _drop(tx: Tx, ids: list[str], roles: tuple[str, ...], before: int | No
     return [r["sha256"] for r in rows]
 
 
-async def carry_savers(tx: Tx, ids: list[str], srcs: list[str]) -> None:
-    """Remember for each file of ``ids`` everyone who saved the file at its
-    place in ``srcs``, whose bytes it was just given (``reads.writers_of``).
-    One it did not know is a change of the file, even where the bytes were its
-    own already: a link kept updated has their secrets to keep out too."""
+async def carry_origin(tx: Tx, ids: list[str], srcs: list[str]) -> None:
+    """Remember for each entry of ``ids`` where the one at its place in
+    ``srcs``, whose bytes it was just given, came from: everyone who saved it
+    (``reads.writers_of``), and the copy from someone's link it is of. News of
+    either is a change of the entry, even where the bytes were its own
+    already: a link kept updated has a new saver's secrets to keep out too."""
     await tx.cur.execute(
-        "UPDATE drive_entries t SET changed_seq = %s, past_savers = ARRAY("
-        "SELECT unnest(t.past_savers || n.savers))"
-        " FROM (SELECT u.id, ARRAY(SELECT unnest(s.past_savers) UNION"
+        "UPDATE drive_entries t SET changed_seq = %s,"
+        " past_savers = ARRAY(SELECT unnest(t.past_savers || n.savers)),"
+        " from_link = COALESCE(n.from_link, t.from_link)"
+        " FROM (SELECT u.id, s.from_link, ARRAY(SELECT unnest(s.past_savers) UNION"
         " SELECT v.actor_user_id FROM drive_versions v WHERE v.entry_id = s.entry_id"
         " EXCEPT SELECT unnest(d.past_savers) EXCEPT"
         " SELECT v.actor_user_id FROM drive_versions v WHERE v.entry_id = d.entry_id) AS savers"
         " FROM unnest(%s::uuid[], %s::uuid[]) AS u(id, src)"
         " JOIN drive_entries s ON s.entry_id = u.src JOIN drive_entries d ON d.entry_id = u.id) n"
-        " WHERE t.entry_id = n.id AND n.savers <> '{}'",
+        " WHERE t.entry_id = n.id AND (n.savers <> '{}' OR n.from_link <> t.from_link"
+        " OR (n.from_link IS NOT NULL AND t.from_link IS NULL))",
         (await tx.seq(), ids, srcs),
     )
 

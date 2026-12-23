@@ -61,6 +61,12 @@ def path_key(path: str) -> str:
     return "/".join(_fold(s) for s in path.split("/")) if path else ""
 
 
+def at_or_below(path: str, top: str) -> bool:
+    """Whether ``path`` is the entry at ``top`` or under it, by the names a
+    case-insensitive disk would take them for; everything is under ``''``."""
+    return not top or f"{path_key(path)}/".startswith(f"{path_key(top)}/")
+
+
 def _invalid(message: str) -> DriveError:
     return DriveError("invalid_path", message)
 

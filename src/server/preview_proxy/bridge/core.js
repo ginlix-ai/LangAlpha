@@ -116,11 +116,12 @@ function round(n) {
 /** @type {typeof import('../../../../web/src/pages/ChatAgent/components/viewers/html/pageProtocol').MAX_DOC_PATH} */
 var MAX_DOC_PATH = 1024;
 
-// The file this document is, workspace-relative: the part of the URL after
-// a version's /v/<seq>/, or after the grant of the owner's live view
-// (/wsfiles/g/<grant>/). The first such step is the prefix; a later one is
-// part of the path. A path too long to be a file's is left out, not cut.
-var DOC_PATH = /\/(?:v\/[0-9]+|wsfiles\/g\/[^\/]+)\/(.+)$/;
+// The file this document is, by its path in the workspace or the Drive: the
+// part of the URL after a version's /v/<seq>/, or after the grant of the
+// owner's live view (/wsfiles/g/<grant>/, /drive-pages/<grant>/). The first
+// such step is the prefix; a later one is part of the path. A path too long to
+// be a file's is left out, not cut.
+var DOC_PATH = /\/(?:v\/[0-9]+|wsfiles\/g\/[^\/]+|drive-pages\/[^\/]+)\/(.+)$/;
 
 function docPath() {
   var match = DOC_PATH.exec(location.pathname);

@@ -7,11 +7,11 @@
 // not carry: followed as written, it would land on the next file with no
 // bridge, unthemed, and a reader of the owner's live view could not comment
 // on it. So a link that stays under this view's prefix (the owner's file
-// grant, or a shared thread's serve route) gets this document's inject value
+// grant, a Drive page's, or a shared thread's serve route) gets this document's inject value
 // before the browser follows it, its fragment and other parameters kept.
 // Other origins and prefixes are left as written. A GET form carries it as a
 // field (carryFormMode); a script that sets location itself is not covered.
-var LIVE_PREFIX = /^.*?\/(?:wsfiles\/g\/[^\/]+|api\/v1\/public\/shared\/[^\/]+\/files\/serve)\//;
+var LIVE_PREFIX = /^.*?\/(?:wsfiles\/g\/[^\/]+|drive-pages\/[^\/]+|api\/v1\/public\/shared\/[^\/]+\/files\/serve)\//;
 
 /** @param {string} pathname */
 function livePrefixOf(pathname) {
@@ -23,7 +23,7 @@ var livePrefix = livePrefixOf(location.pathname);
 // The part of the address a renewed grant replaces: the live view's prefix, or
 // a published version's grant (/artifacts/g/<grant>/v/<seq>/ on the API
 // origin, /g/<grant>/v/<seq>/ on a version's own host).
-var GRANT_PREFIX = /^.*?\/(?:wsfiles\/g\/[^\/]+|api\/v1\/public\/shared\/[^\/]+\/files\/serve|g\/[^\/]+\/v\/[0-9]+)\//;
+var GRANT_PREFIX = /^.*?\/(?:wsfiles\/g\/[^\/]+|drive-pages\/[^\/]+|api\/v1\/public\/shared\/[^\/]+\/files\/serve|g\/[^\/]+\/v\/[0-9]+)\//;
 
 /** @param {string} pathname */
 function grantPrefixOf(pathname) {
@@ -32,11 +32,11 @@ function grantPrefixOf(pathname) {
 }
 
 var grantPrefix = grantPrefixOf(location.pathname);
-// In the owner's view, a link to another of the workspace's files opens beside
-// this one, in a tab of the viewer's with the viewer that suits it (a CSV as a
+// In the owner's view, a link to another of the workspace's files, or the
+// Drive's, opens beside this one, in a tab of the viewer's with the viewer that suits it (a CSV as a
 // table), and this document stays. A section of this document stays here. A
 // share's route keeps to the frame, where only what it shares answers.
-var ownerView = livePrefix !== null && /\/wsfiles\/g\/[^\/]+\/$/.test(livePrefix);
+var ownerView = livePrefix !== null && /\/(?:wsfiles\/g|drive-pages)\/[^\/]+\/$/.test(livePrefix);
 /** @type {string | null} */
 var LIVE_MODE = null;
 try {
@@ -47,6 +47,10 @@ try {
 } catch (e) {
   LIVE_MODE = null;
 }
+
+// The version a Drive page is shown at rides on its URL too. Every other file
+// is read at its head, but a link to the page itself keeps to the one shown.
+var DRIVE_VERSION = new URLSearchParams(location.search).get('drive_version');
 
 /** @param {Element} link */
 function carryMode(link) {
@@ -60,10 +64,12 @@ function carryMode(link) {
   }
   if (url.protocol !== location.protocol || url.host !== location.host) return;
   if (url.pathname.indexOf(livePrefix) !== 0) return;
+  var version = url.pathname === location.pathname ? DRIVE_VERSION : null;
   // Already carried, a section of this same document included: rewritten,
   // the jump would reload the page.
-  if (url.searchParams.get('inject') === LIVE_MODE) return;
+  if (url.searchParams.get('inject') === LIVE_MODE && (!version || url.searchParams.has('drive_version'))) return;
   url.searchParams.set('inject', LIVE_MODE);
+  if (version) url.searchParams.set('drive_version', version);
   link.setAttribute('href', url.href);
 }
 
@@ -99,7 +105,7 @@ listen('page:address', function (message) {
 });
 
 /**
- * The workspace path an address names in the owner's view, when it is another
+ * The path in the workspace or the Drive an address names in the owner's view, when it is another
  * file than this document.
  * @param {{ host: string, pathname: string }} address
  * @returns {string | null}
@@ -145,6 +151,11 @@ function saveOwnFile(link) {
  * @returns {(() => void) | null}
  */
 function linkAction(link) {
+  // A document framed as text (a file on a chat's message) has no address of
+  // its own, so a section of it would read as one of the app's.
+  var section = location.protocol === 'about:' && /^\s*#/.test(link.getAttribute('href') || '');
+  // By the whole address: setting the hash it has already scrolls nowhere.
+  if (section) return function () { location.href = location.href.split('#')[0] + (link.hash || '#'); };
   // Another site opens in a tab of its own: the viewer lets a page's frame load
   // only the page's own origin and the mail and phone hand-offs, so followed in
   // place it would be a dead click.

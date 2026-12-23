@@ -23,8 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from src.server.app.drive_http import byte_range, etag_of, http_error
-from src.server.database.drive.records import DriveError
+from src.server.app.drive_http import asked_part
 from src.server.dependencies.principal import ReadUserId
 from src.server.models.bot import BotOwner, WorkspaceBot, WorkspaceBotsOut, stored_look
 from src.server.models.thread_post import (
@@ -196,8 +195,6 @@ async def file_content(
     ETag is the file's id, as a post's file never changes."""
     found = await post_files.file_bytes(user_id, thread_id, post_id, file_id)
     headers = {
-        "ETag": f'"{found.file_id}"',
-        "Accept-Ranges": "bytes",
         "Content-Disposition": post_files.disposition(
             found.name, found.mime_type, download=download
         ),
@@ -205,21 +202,9 @@ async def file_content(
         "Cache-Control": "private, max-age=3600",
         **INERT_FILE_HEADERS,
     }
-    if etag_of(request.headers.get("if-none-match")) == found.file_id:
-        return Response(status_code=304, headers=headers)
-    span = None
-    if_range = request.headers.get("if-range")
-    if if_range is None or etag_of(if_range) == found.file_id:
-        try:
-            span = byte_range(request.headers.get("range"), found.size)
-        except DriveError as e:
-            raise http_error(e, {"Content-Range": f"bytes */{found.size}"}) from None
-    start, end = span if span is not None else (0, found.size)
-    headers["Content-Length"] = str(end - start)
-    status = 200
-    if span is not None:
-        status = 206
-        headers["Content-Range"] = f"bytes {start}-{end - 1}/{found.size}"
+    status, start, end = asked_part(request, headers, tag=found.file_id, size=found.size)
+    if status == 304:
+        return Response(status_code=status, headers=headers)
     return StreamingResponse(
         await post_files.stream(found, start, end),
         status_code=status,
@@ -248,9 +233,8 @@ async def file_page(
     inject: str = Query(..., max_length=16, description="comments or view."),
 ) -> Response:
     """An HTML file on a message of the chat, its text with the page bridge
-    first in its head, for the app's sandboxed frame; served inert, as a
-    Drive page's ``content?inject=``. 409 ``not_a_page`` or ``not_text``,
-    413 ``too_large``."""
+    first in its head, for the app's sandboxed frame; served inert. 409
+    ``not_a_page`` or ``not_text``, 413 ``too_large``."""
     found = await post_files.page(user_id, thread_id, post_id, file_id, inject)
     return Response(
         content=found.content,
