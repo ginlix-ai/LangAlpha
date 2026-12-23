@@ -13,7 +13,7 @@
  * the frame and its parent say to each other (widgetProtocol.ts).
  */
 import { escapeAttr, scriptJson } from './docUtils';
-import { BRIDGE_SCRIPT, EARLY_SCRIPT, STREAM_RECEIVER_SCRIPT } from './frameScripts';
+import { BRIDGE_SCRIPT, EARLY_SCRIPT, OPAQUE_SCRIPT, STREAM_RECEIVER_SCRIPT } from './frameScripts';
 import { frameStyles, ownsScrollbar } from './frameStyles';
 import { paletteCss, readThemePalette, type ThemePalette } from './frameTheme';
 import { SEND_PROMPT_DATA_MAX_BYTES } from './widgetProtocol';
@@ -102,7 +102,8 @@ export function buildWidgetSrcDoc(
     ? `<script>window.__WIDGET_DATA__ = ${scriptJson(widgetData)};</script>\n`
     : '';
   const head = `${frameHead({ base, theme, csp: WIDGET_CSP, scrollbars: !ownsScrollbar(html) })}<script>
-${EARLY_SCRIPT}(${scriptJson(storageSeed ?? {})},${scriptJson(base ?? '')});
+${OPAQUE_SCRIPT}(${scriptJson(storageSeed ?? {})});
+${EARLY_SCRIPT}(${scriptJson(base ?? '')});
 </script>
 ${dataScript}<script>
 ${BRIDGE_SCRIPT}(${SEND_PROMPT_DATA_MAX_BYTES});

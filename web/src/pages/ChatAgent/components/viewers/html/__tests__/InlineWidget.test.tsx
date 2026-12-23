@@ -481,12 +481,12 @@ describe('InlineWidget — bridge additions', () => {
     postFromIframe(iframe, { type: 'widget:storage', key: 'gone', value: 'x' });
     postFromIframe(iframe, { type: 'widget:storage', key: 'gone', value: null });
     // The frame that wrote it keeps its document: no reload per write.
-    expect(iframe.getAttribute('srcdoc')).toContain('})({},');
+    expect(iframe.getAttribute('srcdoc')).toContain('})({});');
     first.unmount();
 
     const second = render(<InlineWidget base={null} html="<div>hi</div>" widgetId="call_2" />);
     const iframe2 = second.container.querySelector('iframe.inline-widget-frame') as HTMLIFrameElement;
-    expect(iframe2.getAttribute('srcdoc')).toContain('})({"pick":"NVDA"},');
+    expect(iframe2.getAttribute('srcdoc')).toContain('})({"pick":"NVDA"});');
   });
 
   // Each frame holds its own copy of the items: unless the other's writes reach

@@ -392,7 +392,7 @@ async def prepare_relay(
     # the address the grant was issued for and never on the row's name: the
     # family whose rules are read below is the one about to be dialled.
     member = connector_families.member_for_url(grant["destination_url"])
-    if member is not None:
+    if member is not None and not _reads_a_page(canonical, claims):
         _check_frame(canonical, _GOVERNED_METHODS, "connection", grant=grant)
     if canonical.method == "tools/call":
         denylist = grant.get("tool_denylist")
@@ -607,6 +607,16 @@ _PLATFORM_METHODS: frozenset[str | None] = frozenset(
 #: an account the family governs with nothing that governs it, so it is
 #: refused rather than judged.
 _GOVERNED_METHODS = _PLATFORM_METHODS | {"notifications/cancelled", None}
+
+
+def _reads_a_page(canonical: CanonicalRequest, claims: RelayClaims) -> bool:
+    """The host fetching the page a tool's result is shown in (an MCP App): a
+    template the server publishes, with nothing of the account in it."""
+    if canonical.method != "resources/read" or claims.caller != CALLER_HOST:
+        return False
+    params = (canonical.frame or {}).get("params")
+    uri = params.get("uri") if isinstance(params, dict) else None
+    return isinstance(uri, str) and uri.startswith("ui://")
 
 
 def _check_frame(

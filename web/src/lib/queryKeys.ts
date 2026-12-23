@@ -399,6 +399,9 @@ export const queryKeys = {
     workspace: (wsId: string) => [...queryKeys.mcp.all, 'workspace', wsId],
     // Discovered tool snapshot for one catalog server (the detail view).
     serverTools: (name: string) => [...queryKeys.mcp.all, 'serverTools', name],
+    // A connector's own page, one entry for every result it draws. By the
+    // server as well as its name, which the user may give to another.
+    appPage: (wsId: string, name: string, connector: string, uri: string) => [...queryKeys.mcp.all, 'appPage', wsId, name, connector, uri],
     // A builtin's tools, read from the frozen process registry. Its own family
     // rather than a child of `builtins()`: schemas are fixed for the process
     // lifetime, so a toggle there has nothing to tell this.

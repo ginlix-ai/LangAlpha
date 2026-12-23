@@ -8,9 +8,14 @@ Bridges two LLM-side serialization quirks before tool args hit Pydantic:
    JSON payloads (Write/Edit on ``.json`` files in particular). Models often
    pass the parsed dict directly, which would otherwise trip a Pydantic
    ``string_type`` error before our backend ever runs.
+
+A connector's tool says which of its arguments are text (``text_args``), so a
+JSON document it takes as text reaches it as one.
 """
 import json
 import logging
+from collections.abc import Mapping
+from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware
 
@@ -27,19 +32,46 @@ _STRING_VALUED_ARGS: dict[str, frozenset[str]] = {
 }
 
 
-def parse_tool_args(args, tool_name: str | None = None):
+def _is_text(schema: Any) -> bool:
+    """Whether the property takes text and no structure."""
+    if not isinstance(schema, Mapping):
+        return False
+    options = schema.get("anyOf") or schema.get("oneOf") or [schema]
+    kinds: set[str] = set()
+    for option in options:
+        kind = option.get("type") if isinstance(option, Mapping) else None
+        kinds.update(kind if isinstance(kind, list) else [str(kind)])
+    return "string" in kinds and kinds <= {"string", "null"}
+
+
+def text_args(tool: Any) -> frozenset[str]:
+    """The arguments a tool bound from a plain JSON schema declares as text.
+
+    Our own tools carry a Pydantic model instead and keep the table above.
+    """
+    schema = getattr(tool, "args_schema", None)
+    properties = schema.get("properties") if isinstance(schema, Mapping) else None
+    if not isinstance(properties, Mapping):
+        return frozenset()
+    return frozenset(name for name, prop in properties.items() if _is_text(prop))
+
+
+def parse_tool_args(
+    args, tool_name: str | None = None, text: frozenset[str] = frozenset()
+):
     """Coerce a tool-call args dict to match the tool's Pydantic schema.
 
     Canonical for the live middleware, checkpoint replay, and the order ledger,
     which has to hash the same form the relay will see: string-valued JSON args
-    (Write/Edit payloads) are JSON-encoded, and JSON-looking strings on other
-    args are decoded. Non-dict input passes through unchanged. Idempotent, so a
-    caller that parses early does not stop the middleware parsing again.
+    (Write/Edit payloads, and ``text``, what ``text_args`` read off the tool)
+    are JSON-encoded, and JSON-looking strings on other args are decoded.
+    Non-dict input passes through unchanged. Idempotent, so a caller that
+    parses early does not stop the middleware parsing again.
     """
     if not isinstance(args, dict):
         return args
 
-    string_args = _STRING_VALUED_ARGS.get(tool_name or "", frozenset())
+    string_args = _STRING_VALUED_ARGS.get(tool_name or "", frozenset()) | text
 
     parsed_args = {}
     for key, value in args.items():
@@ -80,8 +112,8 @@ class ToolArgumentParsingMiddleware(AgentMiddleware):
     See module docstring for the two failure modes this handles.
     """
 
-    def _parse_args(self, args, tool_name: str | None = None):
-        return parse_tool_args(args, tool_name)
+    def _parse_args(self, args, tool_name: str | None = None, tool: Any = None):
+        return parse_tool_args(args, tool_name, text_args(tool))
 
     def _parsed(self, request):
         """The request with parsed args, the model's own tool call left as sent.
@@ -94,7 +126,9 @@ class ToolArgumentParsingMiddleware(AgentMiddleware):
         tool_call = request.tool_call
         if "args" not in tool_call:
             return request
-        args = self._parse_args(tool_call["args"], tool_name=tool_call.get("name"))
+        args = self._parse_args(
+            tool_call["args"], tool_name=tool_call.get("name"), tool=request.tool
+        )
         return request.override(tool_call={**tool_call, "args": args})
 
     def wrap_tool_call(self, request, handler):

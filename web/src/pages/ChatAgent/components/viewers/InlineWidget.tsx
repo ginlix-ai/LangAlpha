@@ -10,6 +10,7 @@ import { buildHtmlSrcDoc } from './html/buildHtmlSrcDoc';
 import { useHtmlSandbox } from './html/useHtmlSandbox';
 import FrameActionHint from './html/FrameActionHint';
 import { useHtmlActions } from './html/useHtmlActions';
+import { canMoveFrame, moveFrame } from './html/moveFrame';
 import { readWidgetStorage } from './html/widgetStorage';
 import { inlineWorkspaceImages } from './html/widgetExport';
 import { WIDGET_FRAME } from './html/sandbox';
@@ -91,17 +92,6 @@ function widgetHeightKey(html: string, data?: Record<string, string>): string {
     for (const k of Object.keys(data)) dataSig += `${k}:${data[k].length};`;
   }
   return `${h}|${html.length}|${dataSig}`;
-}
-
-/** Whether the browser can move a frame without reloading its document. */
-const canMoveFrame = () => typeof Element !== 'undefined' && 'moveBefore' in Element.prototype;
-
-/** DOM's lib types `moveBefore` on Document only. */
-type MovingParent = Element & { moveBefore(node: Node, child: Node | null): void };
-
-/** Moves `host` to the end of `parent`, its frame keeping its document. */
-function moveFrame(parent: Element, host: Element): void {
-  if (host.parentNode !== parent) (parent as MovingParent).moveBefore(host, null);
 }
 
 export default function InlineWidget({

@@ -12,9 +12,12 @@ Both serialization directions matter:
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 from harness.agent.middleware.tool.argument_parsing import (
     ToolArgumentParsingMiddleware,
+    parse_tool_args,
+    text_args,
 )
 
 
@@ -120,3 +123,40 @@ class TestStringValuedArgsEncoding:
         # content here is dict but tool isn't Write/Edit → no encoding
         out = mw._parse_args({"content": {"a": 1}}, tool_name=None)
         assert out == {"content": {"a": 1}}
+
+
+class TestDeclaredTextArgs:
+    """A connector's tool names its text arguments in its own JSON schema."""
+
+    TOOL = SimpleNamespace(
+        args_schema={
+            "properties": {
+                "elements": {"type": "string"},
+                "note": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                "legs": {"type": "array"},
+                "either": {"type": ["string", "array"]},
+                "maybe": {"oneOf": [{"type": ["string", "null"]}]},
+                "mixed": {"anyOf": [{"type": "string"}, {"type": ["integer", "null"]}]},
+                "untyped": {"description": "anything"},
+            }
+        }
+    )
+
+    def test_reads_only_the_arguments_that_take_nothing_but_text(self):
+        assert text_args(self.TOOL) == {"elements", "note", "maybe"}
+
+    def test_a_document_sent_as_text_stays_text(self):
+        out = parse_tool_args(
+            {"elements": '[{"type":"text"}]', "legs": '[{"side":"buy"}]'},
+            "mcp__excalidraw__create_view",
+            text_args(self.TOOL),
+        )
+        assert out == {"elements": '[{"type":"text"}]', "legs": [{"side": "buy"}]}
+
+    def test_a_document_sent_as_an_object_becomes_text(self):
+        out = parse_tool_args({"elements": [{"a": 1}]}, "t", text_args(self.TOOL))
+        assert json.loads(out["elements"]) == [{"a": 1}]
+
+    def test_a_tool_with_a_model_or_no_schema_declares_none(self):
+        assert text_args(None) == frozenset()
+        assert text_args(SimpleNamespace(args_schema=dict)) == frozenset()

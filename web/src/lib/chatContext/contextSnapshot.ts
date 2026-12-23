@@ -23,6 +23,14 @@ import { useEffect, useSyncExternalStore } from 'react';
 /** The `widget_type` of what a ShowWidget widget in the chat sent with a message. */
 export const SHOW_WIDGET_CONTEXT_TYPE = 'chat.show_widget';
 
+/** The `widget_type` of what the user did in a connector's page in the chat. */
+export const MCP_APP_CONTEXT_TYPE = 'chat.mcp_app';
+
+/** Whether a card is from something in one chat, and so in that chat's box alone. A dashboard's is in every box. */
+export function isChatCard(card: WidgetContextSnapshot): boolean {
+  return card.widget_type === SHOW_WIDGET_CONTEXT_TYPE || card.widget_type === MCP_APP_CONTEXT_TYPE;
+}
+
 export interface WidgetContextSnapshot {
   widget_type: string;
   widget_id: string;

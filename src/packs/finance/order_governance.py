@@ -46,7 +46,7 @@ from harness.agent.middleware.direct_mcp import (
     stamp_result,
     vendor_questions,
 )
-from harness.agent.middleware.tool.argument_parsing import parse_tool_args
+from harness.agent.middleware.tool.argument_parsing import parse_tool_args, text_args
 from harness.agent.middleware.tool.error_handling import format_tool_error
 from harness.agent.pending_calls import pending_calls
 from harness.agent.wire import USER_REPLIED
@@ -278,10 +278,12 @@ class OrderGovernanceMiddleware(AgentMiddleware):
     def __init__(self, ledger: OrderLedger, tools: Sequence[BaseTool]) -> None:
         self._ledger = ledger
         self._stamps: dict[str, dict[str, Any]] = {}
+        self._text_args: dict[str, frozenset[str]] = {}
         for tool in tools:
             stamp = direct_tool_meta(tool)
             if stamp and _order_of(stamp):
                 self._stamps[tool.name] = stamp
+                self._text_args[tool.name] = text_args(tool)
         # Per-turn execution context, rebuilt by the node that proposes: which
         # attempt each call in flight belongs to. Never truth about whether a
         # call may run -- that answer is the guarded consume, on the row. A
@@ -370,7 +372,12 @@ class OrderGovernanceMiddleware(AgentMiddleware):
         # message keeps the args as the model sent them, since every later
         # request carries it and its thinking was produced behind that form.
         calls = [
-            {**call, "args": parse_tool_args(call.get("args") or {}, call["name"])}
+            {
+                **call,
+                "args": parse_tool_args(
+                    call.get("args") or {}, call["name"], self._text_args[call["name"]]
+                ),
+            }
             for call in calls
         ]
         proposals: dict[str, Proposed] = {}

@@ -6,7 +6,7 @@ import {
   buildWidgetSrcDoc,
   WIDGET_CSP,
 } from '../buildHtmlSrcDoc';
-import { BRIDGE_SCRIPT, EARLY_SCRIPT, STREAM_RECEIVER_SCRIPT } from '../frameScripts';
+import { BRIDGE_SCRIPT, EARLY_SCRIPT, OPAQUE_SCRIPT, STREAM_RECEIVER_SCRIPT } from '../frameScripts';
 import { LIGHT_PALETTE, paletteCss, THEME_VARS } from '../frameTheme';
 // Byte-exact srcDoc for the inline variant, captured under jsdom
 // (getComputedStyle resolves themeCSS to '' there, so output is deterministic).
@@ -77,13 +77,13 @@ describe('buildHtmlSrcDoc — the widget document', () => {
     }
   });
 
-  it('carries the CSP meta, the early and runtime scripts and the data', () => {
+  it('carries the CSP meta, the stand-in, early and runtime scripts and the data', () => {
     // The served-report load policy (src/server/utils/html_policy.py).
     expect(inline).toContain(
       `<meta http-equiv="Content-Security-Policy" content="${WIDGET_CSP}">`,
     );
-    // Both programs as the files hold them, called with their arguments.
-    expect(inline).toContain(`<script>\n${EARLY_SCRIPT}({},"");\n</script>`);
+    // The programs as the files hold them, called with their arguments.
+    expect(inline).toContain(`<script>\n${OPAQUE_SCRIPT}({});\n${EARLY_SCRIPT}("");\n</script>`);
     expect(inline).toContain(`<script>\n${BRIDGE_SCRIPT}(32768);\n</script>`);
     expect(inline).toContain('window.__WIDGET_DATA__ =');
   });
@@ -103,7 +103,7 @@ describe('buildHtmlSrcDoc — load policy, base, storage seed, theme', () => {
     expect(doc.startsWith('<!DOCTYPE html><html><head>\n<base href="https://api.example.com/api/v1/wsfiles/g/tok&quot;&amp;/">\n<meta'))
       .toBe(true);
     // The click handler keeps links under it out of address bars.
-    expect(doc).toContain(`,${JSON.stringify(base)});`);
+    expect(doc).toContain(`(${JSON.stringify(base)});`);
   });
 
   it('emits no <base> without one', () => {
@@ -252,6 +252,7 @@ describe('buildStreamSrcDoc', () => {
   it('carries none of the widget: an empty body, no data, no storage stand-in', () => {
     expect(doc).toContain('<body></body>');
     expect(doc).not.toContain('__WIDGET_DATA__ =');
+    expect(doc).not.toContain(OPAQUE_SCRIPT);
     expect(doc).not.toContain(EARLY_SCRIPT);
     expect(doc).toContain(`\n${STREAM_RECEIVER_SCRIPT}();\n`);
   });

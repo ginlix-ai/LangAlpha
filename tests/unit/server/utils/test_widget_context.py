@@ -363,3 +363,21 @@ class TestSentByWidget:
         assert result is not None
         assert "widget you drew with ShowWidget" in result
         assert "<widget-context" not in result
+
+    def test_a_connectors_page_speaks_for_itself(self):
+        """The dashboard's preamble says the user attached a snapshot with a
+        button, and none of that is true of what they did in the page."""
+        note = "<widget-context type='chat.mcp_app' title='Draw'>\nmoved a box\n</widget-context>"
+        [widget] = parse_widget_contexts(
+            [{"type": "widget", "widget_type": "chat.mcp_app", "widget_id": "mcp-app:v1", "label": "Draw", "text": note}]
+        )
+        assert build_widget_context_reminder([widget]) == (
+            f"\n\n<system-reminder>\n{note}\n</system-reminder>"
+        )
+
+    def test_a_connectors_page_with_nothing_to_say_is_still_named(self):
+        """The page wrote the message, so it must not read as typed by the user."""
+        [widget] = parse_widget_contexts(
+            [{"type": "widget", "widget_type": "chat.mcp_app", "widget_id": "mcp-app:v1", "label": "Dr<aw", "text": ""}]
+        )
+        assert "sent this message from Dr&lt;aw's view" in build_widget_context_reminder([widget])

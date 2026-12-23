@@ -11,6 +11,7 @@ checks (the order gate) are its pack's, tested there.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -18,7 +19,7 @@ import pytest
 from src.server.services import connector_families
 from src.server.services.egress.errors import RelayError, RelayRejection
 from src.server.services.egress.relay import prepare_relay
-from src.server.services.egress.relay_jwt import RelayClaims
+from src.server.services.egress.relay_jwt import CALLER_HOST, CALLER_SANDBOX, RelayClaims
 
 USER_ID = "usr-family-guards-0001"
 WORKSPACE_ID = "11111111-2222-3333-4444-666666666666"
@@ -99,7 +100,7 @@ class _Relay:
     def __init__(self) -> None:
         self.member = True
 
-    async def run(self, body: bytes):
+    async def run(self, body: bytes, claims=None):
         with (
             patch(
                 "src.server.services.egress.relay.fetch_grant_for_relay",
@@ -110,7 +111,7 @@ class _Relay:
                 AsyncMock(side_effect=_Dialled),
             ),
         ):
-            return await prepare_relay(GRANT_ID, claims=CLAIMS, raw_body=body)
+            return await prepare_relay(GRANT_ID, claims=claims or CLAIMS, raw_body=body)
 
 
 @pytest.fixture
@@ -147,6 +148,22 @@ async def test_a_method_off_the_governed_set_is_refused_on_a_members_connection(
         await relay.run(body)
 
     assert (excinfo.value.status, excinfo.value.code) == (403, RelayError.METHOD_BLOCKED)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("caller", "uri", "served"),
+    [
+        (CALLER_HOST, "ui://acme/view", True),
+        (CALLER_HOST, "file:///orders", False),
+        (CALLER_SANDBOX, "ui://acme/view", False),
+    ],
+)
+async def test_only_the_host_reads_a_page_and_nothing_else_on_a_members_connection(relay, caller, uri, served):
+    """The page a tool's result is shown in is the server's published template."""
+    claims = replace(CLAIMS, caller=caller)
+    with pytest.raises(_Dialled if served else RelayRejection):
+        await relay.run(_frame("resources/read", {"uri": uri}), claims)
 
 
 @pytest.mark.asyncio

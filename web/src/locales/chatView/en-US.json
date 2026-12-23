@@ -384,6 +384,16 @@
       "offline": "Not running",
       "private": "Private · only the owner can open it"
     },
+    "mcpApp": {
+      "expand": "Full screen",
+      "close": "Exit full screen",
+      "loading": "Loading {{name}}",
+      "wantsLink": "{{name}} wants to open {{host}}",
+      "openLink": "Open",
+      "dismiss": "Dismiss",
+      "unavailable": "Couldn’t load this view. Open the result instead.",
+      "private": "Interactive view · only the owner can use it"
+    },
     "modelTroubleTitle": "{{from}} couldn’t respond",
     "modelFallbackAnswer": "{{to}} answered instead.",
     "switchModel": "Switch model",

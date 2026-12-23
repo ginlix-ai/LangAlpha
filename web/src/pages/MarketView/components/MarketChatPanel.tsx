@@ -44,7 +44,7 @@ import { useTranscriptFollow } from '../../ChatAgent/components/chatView/useTran
 import { useActiveThreadPublisher } from '@/lib/threadLifecycle/useActiveThreadPublisher';
 import { appendPathSuffix, getPreviewUrl, previewFailure, summarizeThread, offloadThread, type NextSummary } from '../../ChatAgent/utils/api';
 import { attachmentSendParts, type AttachmentMeta } from '../../ChatAgent/utils/fileUpload';
-import type { WidgetSendParts } from '../../ChatAgent/utils/widgetPrompt';
+import { snapshotSendParts, type WidgetSendParts } from '../../ChatAgent/utils/widgetPrompt';
 import type { SendOptions } from '../../ChatAgent/session/types';
 import type { SubagentInfo } from '../../ChatAgent/components/ToolCallDetailView';
 import { useToolCallLookup } from '../../ChatAgent/components/chatView/toolCallLookup';
@@ -481,6 +481,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
       const attached = attachmentSendParts(files);
       contexts.push(...attached.contexts);
       metaItems.push(...attached.meta);
+      contexts.push(...snapshotSendParts(modelOptions.widgetSnapshots).contexts);
 
       const additionalContext = contexts.length > 0 ? contexts : null;
       const attachmentMeta = metaItems.length > 0 ? metaItems : null;
@@ -594,6 +595,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   };
   const widgetPrompts = useWidgetPromptActions({
     chatInputRef,
+    sendHeld: isLoadingHistory || !!pendingInterrupt || !!captureStatus || !!isCompacting,
     send: (text, parts) => sendFromWidget(text, parts, { ...readComposerOptions(), subagentsAllowed: subagentsToSend, ...tuningToSend }),
     openThread: (text, parts, carry) => onStartThread({ text, parts, options: carry }),
     readCarry: () => newThreadCarry(readComposerOptions(), threadSubagents, threadTuning.tuning),

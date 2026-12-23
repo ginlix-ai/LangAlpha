@@ -18,6 +18,7 @@ from harness.core.mcp_sanitize import app_only
 from harness.core.mcp_schema import list_all_tools
 from harness.core.sandbox import mcp_client_runtime as sandbox_client
 from src.server.services import mcp_probe
+from src.server.services.mcp_app_meta import app_uri, app_visible
 
 APP_ONLY = {"ui": {"visibility": ["app"]}}
 
@@ -217,3 +218,23 @@ async def test_an_unfinished_list_is_a_failed_probe(monkeypatch):
 )
 def test_only_a_visibility_without_the_model_is_app_only(meta, expected):
     assert app_only(meta) is expected
+
+
+@pytest.mark.parametrize(
+    "meta,uri",
+    [
+        ({"ui": {"resourceUri": "ui://x/view.html"}}, "ui://x/view.html"),
+        ({"ui/resourceUri": "ui://x/old.html"}, "ui://x/old.html"),
+        ({"ui": {"resourceUri": "https://x.com/view"}}, None),
+        ({"ui": "ui://x"}, None),
+        (None, None),
+    ],
+)
+def test_a_tool_names_its_page_in_either_spelling_and_only_as_a_ui_address(meta, uri):
+    assert app_uri(meta) == uri
+
+
+def test_a_page_may_call_what_is_not_kept_for_the_model():
+    assert app_visible(None)
+    assert app_visible(APP_ONLY)
+    assert not app_visible({"ui": {"visibility": ["model"]}})

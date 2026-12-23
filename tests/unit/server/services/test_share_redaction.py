@@ -275,6 +275,19 @@ def test_blanks_an_order_answer_the_ledger_never_receipted():
     assert _answers(shown) == [""]
 
 
+def test_an_order_answer_is_not_kept_for_its_page_either():
+    kept = {"structured_content": {"order_id": "900104"}, "app": {"arguments": {"acc_id": "1234567"}}}
+    shown = _shown([_call("mcp__moomoo__order", {}), _answer("x", {"direct_mcp": _ORDER_STAMP, "type": "mcp_app", **kept})])
+    assert "900104" not in json.dumps(shown)
+    assert "1234567" not in json.dumps(shown)
+
+
+def test_a_call_kept_for_its_page_stays_with_the_owner():
+    app = {"arguments": {"q": "kept"}, "result": {"_meta": {"view": "kept"}}}
+    [shown] = [e["data"] for e in _shown([_answer("x", {"type": "mcp_app", "structured_content": {"a": 1}, "app": app})])]
+    assert shown["artifact"] == {"type": "mcp_app", "structured_content": {"a": 1}}
+
+
 def test_empties_an_order_call_named_only_by_its_approval():
     approval = {
         "event": "interrupt",

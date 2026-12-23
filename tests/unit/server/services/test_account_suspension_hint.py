@@ -101,7 +101,7 @@ async def _refusals(cache) -> dict:
             AsyncMock(return_value=True),
         ),
         patch.object(account_stop, "stop_account_work", stop),
-        patch("src.server.services.egress.direct_tools.get_connection", AsyncMock()),
+        patch("src.server.services.egress.standing.get_connection", AsyncMock()),
     ):
         epoch = cache.store.get(EPOCH)
         out = {

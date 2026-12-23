@@ -48,7 +48,7 @@ import { invalidateNewWorkspace } from './workspaceRowActions';
 import { ensureThreadId } from '../session/threadCreation';
 export { removeStoredThreadId } from './utils/threadStorage';
 import { carriesContext, createUserMessage, createAssistantMessage, createNotificationMessage, appendMessage, updateMessage } from './utils/messageHelpers';
-import { namesStagedFiles, stagedFilesOf, type AttachmentMeta } from '../utils/fileUpload';
+import { namesStagedFiles, needsOwnTurn, stagedFilesOf, type AttachmentMeta } from '../utils/fileUpload';
 import { discardAttachment, freshenStaged, withRestagedFiles } from '../utils/attachmentUpload';
 import type { HitlResponseBody } from '@/types/api';
 import type { AssistantMessage, UserMessage, ChatMessage } from '@/types/chat';
@@ -2080,12 +2080,14 @@ export function useChatMessages(
     // One handoff preserves the order of plain and chip-bearing steers.
     if (!drafts.length && texts.length) giveBackSteering(texts.join('\n'));
     const files = unsent.flatMap((u) => (u.modelOptions?.draft ? [] : stagedFilesOf(u.additionalContext, u.attachmentMeta)));
-    if (drafts.length > 0 || files.length > 0) {
+    const cards = unsent.flatMap((u) => u.modelOptions?.widgetSnapshots ?? []);
+    if (drafts.length > 0 || files.length > 0 || cards.length > 0) {
       setReturnedDraft((prev) => ({
         text: [prev?.text, ...(drafts.length ? texts : [])].filter(Boolean).join('\n'),
         files: [...(prev?.files ?? []), ...drafts.flatMap((d) => d.files), ...files],
         mentions: [...(prev?.mentions ?? []), ...drafts.flatMap((d) => d.mentions)],
         commands: [...(prev?.commands ?? []), ...drafts.flatMap((d) => d.commands)],
+        widgetSnapshots: cards.length > 0 ? [...(prev?.widgetSnapshots ?? []), ...cards] : prev?.widgetSnapshots,
       }));
     }
   };
@@ -2554,11 +2556,11 @@ export function useChatMessages(
       return;
     }
 
-    // A steer reaches the running turn as its text alone, so the server
-    // refuses one naming staged files. Such a send waits instead and opens
-    // the next turn, as a refused steer does, behind any sent before it; a
-    // stop gives its files back to the composer with its text.
-    if (isLoading && namesStagedFiles(additionalContext)) {
+    // A steer reaches the running turn as its text alone, so a send with
+    // staged files or a widget's card waits instead and opens the next turn,
+    // as a refused steer does, behind any sent before it; a stop gives both
+    // back to the composer with its text.
+    if (isLoading && needsOwnTurn(additionalContext)) {
       queueBehindRefused(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, packContext, draft }, resend);
       tookIn(threadId);
       return;

@@ -48,6 +48,7 @@ from src.server.services.account_contract import OrgConnector
 from src.server.services.mcp_audience import Withheld, withheld_builtins
 from src.server.services.tool_binding import (
     BindingPlan,
+    app_tools,
     inputs_from_row,
     resolve_plan,
 )
@@ -63,7 +64,7 @@ if TYPE_CHECKING:
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
-def _canonical_server_url(url: str | None) -> str:
+def canonical_server_url(url: str | None) -> str:
     """Normalize an MCP endpoint for consent comparison.
 
     Case-folds scheme/host, drops the default port, and trims a trailing path
@@ -94,7 +95,7 @@ def _canonical_server_url(url: str | None) -> str:
 
 def same_consented_url(a: str | None, b: str | None) -> bool:
     """Whether two URLs address the same consented endpoint (see canonicalizer)."""
-    return _canonical_server_url(a) == _canonical_server_url(b)
+    return canonical_server_url(a) == canonical_server_url(b)
 
 # Same hard-coded logger name request_prep uses — existing log routing keys off it.
 logger = logging.getLogger("src.server.handlers.chat_handler")
@@ -529,13 +530,10 @@ async def resolve_mcp_config(
     # (``grant_scope._probe_ok``). Honouring it earlier would take the tool out
     # of the sandbox with nothing to replace it, so an unprobed row clamps to
     # the sandbox exactly like a stdio one and the override goes live the
-    # moment a verdict lands. Read only where some row could be in that
-    # position: an OAuth row is decided by its connection instead.
+    # moment a verdict lands. The list also says which tools have a page of
+    # their own, signed in or not, so any row the relay can dial reads it.
     snapshots = None
-    if any(
-        row.get("transport") == "http" and row["name"] not in connection_by_server
-        for row in user_rows
-    ):
+    if any(row.get("transport") == "http" for row in user_rows):
         from src.server.database.mcp_tool_schemas import get_user_tool_schemas
         from src.server.services.mcp_discovery import ToolSnapshotIndex
 
@@ -705,7 +703,10 @@ async def resolve_mcp_config(
         the headers work.
         """
         connection = connection_by_server.get(cfg.name)
-        inputs = inputs_from_row(user_row_by_name.get(cfg.name))
+        snapshot = snapshots.snapshot(cfg) if snapshots is not None else None
+        inputs = inputs_from_row(
+            user_row_by_name.get(cfg.name), app_tools((snapshot or {}).get("tools"))
+        )
         if connection is not None:
             return resolve_plan(
                 connector_families.member_for_url(connection.get("server_url")),
@@ -717,7 +718,6 @@ async def resolve_mcp_config(
         # its uncurated tools still take the path the row asked for.
         vendor = connector_families.member_for_url(cfg.url)
         plan = resolve_plan(vendor, (), inputs)
-        snapshot = snapshots.snapshot(cfg) if snapshots is not None else None
         if not inputs.relayable or probe_ok(snapshot):
             return plan, False
         return (

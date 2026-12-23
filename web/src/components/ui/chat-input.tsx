@@ -20,7 +20,7 @@ import { AnimatePresence } from '@/lib/framer';
 import { isImeComposing } from '@/lib/ime';
 import { focusWithoutRing } from '@/lib/inputModality';
 import { cn } from '@/lib/utils';
-import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
+import { isChatCard, type WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import './chat-input.css';
 import type { TurnModel } from '@/types/chat';
 import type { ComposerDraft, ComposerScope, ComposerSend, ContextPayload, ModelOptions, ReadyAttachment, SlashCommand, ThreadTuning, Workspace } from './chat-input.types';
@@ -64,9 +64,12 @@ export interface ChatInputHandle {
    * this does NOT publish to ContextBus. Use this when re-seeding the deck
    * from `location.state` after a navigate (e.g. dashboard → chat handoff).
    * Use `ContextBus.attach` when the user clicks "+" on a widget so every
-   * mounted chat input sees it.
+   * mounted chat input sees it. A card already here for the same id stays
+   * as it is, unless `replace` puts this newer one in its place.
    */
-  addWidgetSnapshot: (snapshot: WidgetContextSnapshot) => void;
+  addWidgetSnapshot: (snapshot: WidgetContextSnapshot, options?: { replace?: boolean }) => void;
+  /** Takes a card out of the deck and returns it, for a message the box does not send itself. */
+  takeWidgetSnapshot: (widgetId: string) => WidgetContextSnapshot | null;
   /** Replaces the text: pills it no longer names drop, and `commands` are picked beside it. */
   setValue: (text: string, commands?: SlashCommand[]) => void;
   /**
@@ -79,7 +82,7 @@ export interface ChatInputHandle {
   giveBack: (
     text: string,
     files?: ReadyAttachment[],
-    rest?: Partial<Pick<ComposerDraft, 'mentions' | 'commands'>> & { focus?: boolean },
+    rest?: Partial<Pick<ComposerDraft, 'mentions' | 'commands' | 'widgetSnapshots'>> & { focus?: boolean },
   ) => void;
   /** Sends what is written, as Enter does. Returns whether it went: false
    *  when there was nothing to send, or files hold it (`holdsSend`). */
@@ -420,7 +423,14 @@ function ChatInput({
   // (when re-seeding from location.state after a navigate). Each input
   // mirrors the same global ContextBus state so two visible inputs always
   // show the same deck.
-  const [widgetSnapshots, setWidgetSnapshots] = useState<WidgetContextSnapshot[]>([]);
+  const [widgetSnapshots, showWidgetSnapshots] = useState<WidgetContextSnapshot[]>([]);
+  // Beside the state, for a card put in and taken out before a render: a
+  // connector's page says what the user picked and sends a message at once.
+  const deckRef = useRef<WidgetContextSnapshot[]>([]);
+  const setWidgetSnapshots = useCallback((next: (prev: WidgetContextSnapshot[]) => WidgetContextSnapshot[]) => {
+    deckRef.current = next(deckRef.current);
+    showWidgetSnapshots(deckRef.current);
+  }, []);
   const [deckFanned, setDeckFanned] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -546,11 +556,18 @@ function ChatInput({
       // Focus the textarea
       setTimeout(() => focusWithoutRing(textareaRef.current), 0);
     },
-    addWidgetSnapshot(snapshot) {
+    addWidgetSnapshot(snapshot, { replace = false } = {}) {
       setWidgetSnapshots((prev) => {
-        if (prev.some((s) => s.widget_id === snapshot.widget_id)) return prev;
+        if (prev.some((s) => s.widget_id === snapshot.widget_id)) {
+          return replace ? prev.map((s) => (s.widget_id === snapshot.widget_id ? snapshot : s)) : prev;
+        }
         return [...prev, snapshot];
       });
+    },
+    takeWidgetSnapshot(widgetId) {
+      const card = deckRef.current.find((s) => s.widget_id === widgetId) ?? null;
+      if (card) setWidgetSnapshots((prev) => prev.filter((s) => s !== card));
+      return card;
     },
     setValue(text, commands = []) {
       // Dictation rewrites the draft from what it held when it started.
@@ -564,7 +581,7 @@ function ChatInput({
       // click) carries on that action, so it draws no keyboard ring.
       setTimeout(() => focusWithoutRing(textareaRef.current), 0);
     },
-    giveBack(text, files = [], { mentions = [], commands = [], focus = true } = {}) {
+    giveBack(text, files = [], { mentions = [], commands = [], widgetSnapshots: cards = [], focus = true } = {}) {
       // Through a ref, for what else comes back in the same commit to number against.
       const back = readGivenBack(text, mentions.map(restoreSideReference), givenBackBesideRef.current);
       givenBackBesideRef.current = [...givenBackBesideRef.current, ...back.mentions];
@@ -572,6 +589,9 @@ function ChatInput({
       restoreFiles(files);
       if (back.mentions.length > 0) setMentionedFiles((prev) => [...prev, ...back.mentions]);
       restoreSlash(commands);
+      // One card a widget, the newest: one put here since stays.
+      const latest = [...new Map(cards.map((c) => [c.widget_id, c])).values()];
+      setWidgetSnapshots((prev) => [...prev, ...latest.filter((c) => !prev.some((s) => s.widget_id === c.widget_id))]);
       // Handed back by the app, not reached by a key: no keyboard ring.
       if (focus) setTimeout(() => focusWithoutRing(textareaRef.current), 0);
     },
@@ -584,7 +604,7 @@ function ChatInput({
     focus() {
       textareaRef.current?.focus();
     },
-  }), [sentModel, sentEffort, resolvedFastMode, effectiveMarketWatch, draftSubagents, ownOverrides, mentionedFiles, setMentionedFiles, addMention, addQuote, restoreFiles, holdsStale, restoreSlash, pruneDraft, handleFiles, abandonListening]);
+  }), [setWidgetSnapshots, sentModel, sentEffort, resolvedFastMode, effectiveMarketWatch, draftSubagents, ownOverrides, mentionedFiles, setMentionedFiles, addMention, addQuote, restoreFiles, holdsStale, restoreSlash, pruneDraft, handleFiles, abandonListening]);
 
   // Subscribe to ContextBus so this input mirrors the global widget-context
   // deck. Multiple chat inputs can be visible simultaneously (hero card +
@@ -601,11 +621,15 @@ function ChatInput({
       } else if (event.type === 'detach') {
         setWidgetSnapshots((prev) => prev.filter((s) => s.widget_id !== event.widgetId));
       } else if (event.type === 'clear') {
-        setWidgetSnapshots([]);
+        setWidgetSnapshots((prev) => prev.filter(isChatCard));
       }
     });
     return off;
   }, []);
+  const clearDeck = useCallback(() => {
+    setWidgetSnapshots(() => []);
+    ContextBus.clear();
+  }, [setWidgetSnapshots]);
 
   // Register this chat input's root element so the global ContextOverflowPill
   // can probe visibility via IntersectionObserver and only show when zero
@@ -726,11 +750,13 @@ function ChatInput({
       finalMessage = finalMessage.trimEnd() + '\n' + blocks.join('\n');
     }
     if (!bareSideChat) dropDraft();
+    const cards = !bareSideChat && widgetSnapshots.length ? widgetSnapshots : undefined;
     const send: ComposerSend = {
       text: message,
       files: readyAttachments,
       mentions: bareSideChat ? [] : heldMentions,
       commands: slashCommands,
+      widgetSnapshots: cards,
       message: finalMessage,
       modelOptions: {
         model: sentModel,
@@ -739,17 +765,16 @@ function ChatInput({
         marketWatch: effectiveMarketWatch,
         subagentsAllowed: draftSubagents,
         ...ownOverrides,
-        widgetSnapshots: !bareSideChat && widgetSnapshots.length ? widgetSnapshots : undefined,
+        widgetSnapshots: cards,
       },
     };
     setMessage('');
     if (!bareSideChat) resetMentions();
     resetSlash();
     // Clear widget deck on send. Other mounted chat inputs hear the same
-    // clear via ContextBus so the deck empties everywhere — single source
-    // of truth.
+    // clear via ContextBus and drop the dashboard's cards too.
     if (!bareSideChat && widgetSnapshots.length > 0) {
-      ContextBus.clear();
+      clearDeck();
     }
     setDeckFanned(false);
     settleAfterSend(textareaRef.current);
@@ -791,7 +816,7 @@ function ChatInput({
       discardFiles();
       resetMentions();
       if (widgetSnapshots.length > 0) {
-        ContextBus.clear();
+        clearDeck();
       }
       setDeckFanned(false);
       settleAfterSend(textareaRef.current);
@@ -986,7 +1011,7 @@ function ChatInput({
                 ContextBus.detach(widgetId);
               }}
               onClear={() => {
-                ContextBus.clear();
+                clearDeck();
                 setDeckFanned(false);
               }}
             />

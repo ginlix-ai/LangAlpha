@@ -1,7 +1,7 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 
-import { EARLY_SCRIPT } from '../frameScripts';
+import { EARLY_SCRIPT, OPAQUE_SCRIPT } from '../frameScripts';
 
 type Listener = (e: unknown) => void;
 
@@ -23,7 +23,7 @@ class FakeStorageEvent {
   }
 }
 
-/** Runs the early program in its own realm as an opaque-origin frame sees it: storage and cookies refused. */
+/** Runs both programs, in the document's order, in their own realm as an opaque-origin frame sees it: storage and cookies refused. */
 function boot(base = '') {
   const on: Record<string, Listener[]> = {};
   const posted: unknown[] = [];
@@ -51,7 +51,7 @@ function boot(base = '') {
       throw new Error('SecurityError');
     },
   });
-  runInNewContext(`${EARLY_SCRIPT}({},${JSON.stringify(base)});`, {
+  runInNewContext(`${OPAQUE_SCRIPT}({});${EARLY_SCRIPT}(${JSON.stringify(base)});`, {
     URL,
     window: win,
     document: doc,
@@ -62,7 +62,7 @@ function boot(base = '') {
   return { win, doc, posted, dispatched, clock, fire, parent };
 }
 
-describe('early script storage stand-in', () => {
+describe('opaque script storage stand-in', () => {
   it('tells the host of a delete or clear that finds nothing here to drop', () => {
     const { win, posted } = boot();
     const local = win.localStorage as Storage;
@@ -86,7 +86,7 @@ describe('early script storage stand-in', () => {
   });
 });
 
-describe('early script cookie stand-in', () => {
+describe('opaque script cookie stand-in', () => {
   it('drops a cookie once its Max-Age or Expires has passed', () => {
     const { doc, clock } = boot();
     doc.cookie = 'a=1; Max-Age=1';

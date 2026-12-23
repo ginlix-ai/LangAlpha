@@ -73,6 +73,9 @@ class DirectiveContext(AdditionalContextBase):
 #: (``SHOW_WIDGET_CONTEXT_TYPE``).
 SENT_BY_WIDGET_TYPE = "chat.show_widget"
 
+#: The ``widget_type`` of what the user did in a connector's page in the chat.
+MCP_APP_TYPE = "chat.mcp_app"
+
 
 class WidgetContext(AdditionalContextBase):
     """Context from a widget: a dashboard widget snapshot the user attached, or

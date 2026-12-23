@@ -44,6 +44,8 @@ OWNER_ONLY_SITES: dict[tuple[str, str, str], str] = {
     ("src/server/services/automations/lifecycle.py", "require_target_ownership", "require_workspace_owner"): _AUTOMATIONS,
     ("src/server/app/mcp_servers.py", "_require_owned_workspace", "require_workspace_owner"): _CONNECTORS,
     ("src/server/services/mcp_saves.py", "_owned_workspace", "require_workspace_owner"): _CONNECTORS,
+    # A connector's page in the chat calls through the holder's own sign-in.
+    ("src/server/app/mcp_apps.py", "_owned", "require_workspace_owner"): _CONNECTORS,
     ("src/server/app/skills.py", "_require_owned_workspace", "require_workspace_owner"): _CONNECTORS,
     # Publishing a workspace's skill to the organization reads the holder's
     # skill rows, the same tier only the holder writes.

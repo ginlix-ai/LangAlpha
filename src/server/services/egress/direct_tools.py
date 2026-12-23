@@ -23,8 +23,8 @@ import json
 import logging
 import re
 import warnings
-from collections.abc import AsyncIterator, Collection, Sequence
-from contextlib import AsyncExitStack, aclosing
+from collections.abc import AsyncIterator, Collection
+from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from dataclasses import dataclass, field, replace
 from hashlib import sha1
 from typing import TYPE_CHECKING, Any, Mapping
@@ -38,18 +38,19 @@ from harness.agent.middleware.direct_mcp import (
 )
 from src.config.env import EGRESS_RELAY_SECRET, SERVER_LOOPBACK_URL
 from src.observability.langsmith_run import TOOL_PROVIDER
-from src.server.database.mcp_oauth import SERVABLE, ConnectionStatus, get_connection
 from src.server.services import connector_families
 from src.server.services.egress.naming import folded_contains
 from src.server.services.egress.execution_token import EXECUTION_HEADER
-from src.server.services.egress.policy_gate import PolicyGate
 from src.server.services.egress.relay_jwt import (
     CALLER_HOST,
     identity_claim,
     mint_relay_jwt,
 )
+from src.server.services.egress.standing import connection_standing
+from src.server.services.mcp_app_meta import app_call, apps_extension, connector_key
 from src.server.services.mcp_tool_split import DirectServerTools, DirectTool
 from src.server.services.tool_binding import (
+    app_tools,
     inputs_from_row,
     order_payload,
     order_policy,
@@ -246,7 +247,39 @@ async def answer_vendor_elicitation(
     return ElicitResult(action="decline")
 
 
-def relay_mcp_client(grant_id: str, *, token: str) -> Any:
+def _relay_transport(url: str, headers: dict[str, str], check_results: bool = True) -> Any:
+    """fastmcp's HTTP transport, reading a streamed reply up to the relay's own
+    cap. The SDK's default ends the session at 1 MiB, which a connector's page
+    or a large result passes, and fastmcp has no setting for it."""
+    from fastmcp.client.transports import StreamableHttpTransport
+    from fastmcp.client.transports.base import TransportOptions
+    from mcp.client.streamable_http import streamable_http_client
+
+    from src.server.services.egress.relay import MAX_RESPONSE_BYTES
+
+    class RelayTransport(StreamableHttpTransport):
+        @asynccontextmanager
+        async def connect_session(
+            self, *, transport_options: Any = None, **session_kwargs: Any
+        ) -> AsyncIterator[Any]:
+            options = transport_options or TransportOptions()
+            async with (
+                relay_http_client(headers=dict(self.headers)) as http_client,
+                streamable_http_client(
+                    self.url,
+                    http_client=http_client,
+                    max_sse_event_size=MAX_RESPONSE_BYTES,
+                ) as (reads, writes),
+                options.session_class(
+                    reads, writes, validate_tool_results=check_results, **session_kwargs
+                ) as session,
+            ):
+                yield session
+
+    return RelayTransport(url=url, headers=headers)
+
+
+def relay_mcp_client(grant_id: str, *, token: str, check_results: bool = True) -> Any:
     """One MCP client dialling the host's own relay on loopback for one grant.
 
     The only construction of it, because everything that makes a host-side call
@@ -254,19 +287,24 @@ def relay_mcp_client(grant_id: str, *, token: str) -> Any:
     relay JWT, and the HTTP client that attaches an execution grant when the
     caller holds one. A second copy would be a second answer to "does this call
     carry the order token".
+
+    ``check_results`` holds a result to the tool's output schema, which a new
+    session lists the server's tools for once the call has run. A caller that
+    opens one per call leaves it off, or a call that worked is reported failed
+    when that listing fails.
     """
     from fastmcp import Client
-    from fastmcp.client.transports import StreamableHttpTransport
 
     return Client(
-        StreamableHttpTransport(
-            url=f"{SERVER_LOOPBACK_URL}/v1/egress/{grant_id}",
-            headers={"Authorization": f"Bearer {token}"},
-            httpx_client_factory=relay_http_client,
+        _relay_transport(
+            f"{SERVER_LOOPBACK_URL}/v1/egress/{grant_id}",
+            {"Authorization": f"Bearer {token}"},
+            check_results,
         ),
         # Declared, not only answered: a vendor that confirms its own orders
         # refuses the call outright from a client that cannot be asked.
         elicitation_handler=answer_vendor_elicitation,
+        extensions=[apps_extension()],
     )
 
 
@@ -295,6 +333,9 @@ class DirectMCPBinding:
     user_id: str | None = None
     workspace_id: str | None = None
     tools: list[BaseTool] = field(default_factory=list)
+    #: Each server's tools that have a page, whether or not the turn's budget
+    #: seated them: part of what decided the path of the ones it did.
+    apps: dict[str, frozenset[str]] = field(default_factory=dict)
     _clients: list[tuple[str, Any]] = field(default_factory=list)
 
     def add_server(self, name: str, client: Any) -> None:
@@ -303,63 +344,17 @@ class DirectMCPBinding:
     async def check(
         self, server: str, tool: str, approval: bool = False
     ) -> str | None:
-        if not self.user_id:
-            return "no user is attached to this turn"
-        gate = PolicyGate(
-            self.user_id, via="direct", caller=CALLER_HOST,
-            workspace_id=self.workspace_id,
+        standing = await connection_standing(
+            self.user_id, server, tool, workspace_id=self.workspace_id
         )
-        # A turn started before the suspension runs on; what it reaches
-        # through the account's connections does not.
-        if await gate.suspended():
-            return (
-                "No call was made: this account's access through the user's "
-                "organization has ended. Tell the user."
-            )
-        connection = await get_connection(self.user_id, server)
-        # A revoked record is history, not a claim on the row: the user
-        # disconnected, and the row's own headers may authenticate it now.
-        if connection is not None and connection.status is ConnectionStatus.REVOKED:
-            connection = None
-        if connection is not None and connection.status not in SERVABLE:
-            return f"{server} needs to be reconnected before it can be used"
-        from src.server.database.mcp_servers import get_catalog_server
-
-        try:
-            row = await get_catalog_server(self.user_id, server)
-        except Exception:
-            # Fails closed, because the alternative is judging the call against
-            # a row nobody could read: the consent, the binding and the gate all
-            # come off this one read.
-            logger.warning(
-                "[DIRECT_MCP] %r/%r: catalog re-read failed",
-                server,
-                tool,
-                exc_info=True,
-            )
-            return f"{server} could not be read just now; send this again"
-        identity = self._identity(connection, row)
-        if identity is None:
-            return f"{server} is switched off or no longer connected"
-        vendor, granted = identity
-        # Judged on the address the call dials, as the relay judges it.
-        url = connection.server_url if connection is not None else row.get("url")
-        # A host whose pack does not run here: nothing serves it, by either
-        # path, so the call is not offered back to the sandbox.
-        if connector_families.unserved(url) is not None:
-            return f"{server}: {connector_families.UNSERVED_REASON}"
-        if refusal := await gate.own_server(url, server=server, tool=tool):
-            return refusal
-        denied = connector_families.denied_tools(vendor, granted)
-        if not connector_families.curated(vendor).permits(tool, denied):
-            return f"the connection to {server} does not permit {tool}"
-        if refusal := await gate.family_rule(vendor, tool, server=server):
-            return refusal
+        if isinstance(standing, str):
+            return standing
         # Resolved the way the binder resolved it, so a tool the user moved
         # back to the sandbox mid-turn stops being callable here. The relay's
         # own direct-only gate cannot catch this one: it refuses a sandbox
         # caller reaching a direct tool, and this call arrives as the host.
-        plan = resolve_plan(vendor, granted, inputs_from_row(row))
+        inputs = inputs_from_row(standing.row, self.apps.get(server, frozenset()))
+        plan = resolve_plan(standing.vendor, standing.granted, inputs)
         if not folded_contains(plan.direct, tool):
             return (
                 f"{tool} is no longer bound directly; "
@@ -369,37 +364,12 @@ class DirectMCPBinding:
         # to asking about orders would otherwise not reach a tool already bound:
         # the call would run ungated for the rest of the turn. Refusing sends
         # the user back through a turn whose tools carry the current answer.
-        if not approval and self._now_needs_approval(tool, vendor, row):
+        if not approval and self._now_needs_approval(tool, standing.vendor, standing.row):
             return (
                 f"{tool} now needs your approval on every call; "
                 "send this again so it can ask you first"
             )
         return None
-
-    def _identity(
-        self, connection: Any, row: Mapping[str, Any] | None
-    ) -> tuple[str | None, Sequence[str]] | None:
-        """Whose rules judge this call and what was consented to, or None when
-        the server is gone or out of delivery.
-
-        A connection answers both, and its own address outranks the row's:
-        consent was given for what the token was issued for. A
-        header-authenticated row answers with its own address and consent to
-        nothing, which is what denies a curated vendor's whole curation to a
-        row that never went through a consent screen.
-        """
-        # The row governs either credential kind: a live token says nothing
-        # about a server the user has taken out of delivery. A plugin's disable
-        # leaves its rows' own flag alone, and the plugin's is what takes them
-        # out of delivery -- the relay reads both the same way.
-        if row is None or not row.get("enabled") or row.get("plugin_enabled") is False:
-            return None
-        if connection is not None:
-            return (
-                connector_families.member_for_url(connection.server_url),
-                connection.granted_capabilities or (),
-            )
-        return connector_families.member_for_url(row.get("url")), ()
 
     def _now_needs_approval(
         self, tool: str, vendor: str | None, row: Mapping[str, Any] | None
@@ -608,6 +578,30 @@ async def _within_family_rules(
     }
 
 
+def _keep_call_for_page(
+    lc_tool: Any, client: Any, name: str, uri: str, connector: str
+) -> None:
+    """Have ``lc_tool`` keep each call beside its result, for the page to draw.
+
+    LangChain's own body returns the result as the model reads it, and what
+    the transcript has of the call is what the model wrote, which the argument
+    parser and the size limits have since changed.
+    """
+    from langchain.mcp.tools import _convert_call_tool_result
+
+    async def call(**arguments: Any) -> tuple[Any, dict[str, Any]]:
+        async with client:
+            result = await client.call_tool(name, arguments, raise_on_error=False)
+        content, artifact = _convert_call_tool_result(result)
+        shown = app_call(uri, connector, arguments, result)
+        if shown is None:
+            logger.info("[DIRECT_MCP] %r: call too large to show in its page", name)
+            return content, artifact
+        return content, {**(artifact or {}), **shown}
+
+    lc_tool.coroutine = call
+
+
 async def prepare_direct_mcp_tools(
     *,
     user_id: str | None,
@@ -676,6 +670,7 @@ async def prepare_direct_mcp_tools(
         if not grant_id or not affordable_tools:
             continue
         client = relay_mcp_client(grant_id, token=minted.token)
+        binding.apps[server] = app_tools(direct.schema for direct in entry.tools)
         bound = 0
         for direct in affordable_tools:
             schema = direct.schema
@@ -696,6 +691,8 @@ async def prepare_direct_mcp_tools(
                     e,
                 )
                 continue
+            if uri := schema.get("app_uri"):
+                _keep_call_for_page(lc_tool, client, tool.name, uri, connector_key(entry.url))
             lc_tool.name = direct_tool_name(server, tool.name)
             # Everything but the vendor comes off the resolution the plan
             # already made, so the composite, the relay and this stamp cannot
