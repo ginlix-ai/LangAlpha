@@ -755,6 +755,37 @@ describe('useChatMessages: a send naming staged files while a turn runs', () => 
     expect(posts[2].message).toBe('and then this');
   });
 
+  it('holds a widget card the same way, which a steer would drop', async () => {
+    const { hook, posts } = await startTurn();
+    const CARD = [{ type: 'widget', widget_type: 'chat.mcp_app', widget_id: 'mcp-app:v1', label: 'Draw', text: 'note', data: {} }];
+    await settle(() => hook.result.current.handleSendMessage('Compare them', CARD));
+    expect(posts).toHaveLength(1);
+    await settle(() => posts[0].end());
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect((posts[1].opts as SendOpts & { additionalContext?: unknown }).additionalContext).toEqual(CARD);
+  });
+
+  it('steers one whose card says nothing, as text loses nothing', async () => {
+    const { hook, posts } = await startTurn();
+    const CARD = [{ type: 'widget', widget_type: 'chat.show_widget', widget_id: 'w1', label: 'Scenarios', text: '', data: {} }];
+    // The steer's POST is never answered here, so its send is not waited for.
+    await settle(() => { void hook.result.current.handleSendMessage('Go on', CARD); });
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1].opts.steerOnly).toBe(true);
+  });
+
+  it('gives a waiting card back with its text on a stop', async () => {
+    const { hook, posts } = await startTurn();
+    const snapshot = { widget_type: 'chat.mcp_app', widget_id: 'mcp-app:v1', label: 'Draw', captured_at: '', text: 'note', data: {} };
+    await settle(() => hook.result.current.handleSendMessage(
+      'Compare them', [{ type: 'widget', ...snapshot }], null, { widgetSnapshots: [snapshot] },
+    ));
+    await settle(() => hook.result.current.stopWorkflow());
+    expect(hook.result.current.returnedSteering).toBe('Compare them');
+    expect(hook.result.current.returnedDraft?.widgetSnapshots).toEqual([snapshot]);
+    expect(posts).toHaveLength(1);
+  });
+
   it('goes back to the composer with its files on a stop', async () => {
     const { hook, posts } = await startTurn();
     await sendFiles(hook, 'read this');

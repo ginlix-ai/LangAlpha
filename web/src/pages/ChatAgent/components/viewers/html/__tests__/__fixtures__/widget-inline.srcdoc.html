@@ -49,22 +49,9 @@ body > :nth-child(1 of :not(style, script, link, meta, template, noscript)):not(
 }
 </style>
 <script>
-(function(SEED,BASE){
-  var W=window,embedded=false;
-  try{embedded=W.parent!==W;}catch(e){}
-  function post(m){if(!embedded)return;try{W.parent.postMessage(m,'*');}catch(e){}}
-  function clip(s){return String(s==null?'':s).slice(0,500);}
-  var _p=JSON.parse;
-  JSON.parse=function(t,r){
-    if(typeof t==='string'&&(t.indexOf('NaN')!==-1||t.indexOf('Infinity')!==-1)){
-      var inString=false;
-      t=t.replace(/\\[\s\S]|"|(?<!\w)(?:NaN|-?Infinity)\b/g,function(token){
-        if(token==='"'){inString=!inString;return token;}
-        return inString||token.charAt(0)==='\\'?token:'null';
-      });
-    }
-    return _p.call(this,t,r);
-  };
+(function(SEED){
+  var W=window;
+  function post(m){try{if(W.parent!==W)W.parent.postMessage(m,'*');}catch(e){}}
   function standIn(f){try{f();}catch(e){}}
   function memoryStorage(items,initial,persist){
     if(initial)Object.keys(initial).forEach(function(k){items.set(k,String(initial[k]));});
@@ -173,6 +160,24 @@ body > :nth-child(1 of :not(style, script, link, meta, template, noscript)):not(
     Worker.prototype=Native.prototype;
     W.Worker=Worker;
   });
+})({});
+(function(BASE){
+  var W=window,embedded=false;
+  try{embedded=W.parent!==W;}catch(e){}
+  function post(m){if(!embedded)return;try{W.parent.postMessage(m,'*');}catch(e){}}
+  function clip(s){return String(s==null?'':s).slice(0,500);}
+  function standIn(f){try{f();}catch(e){}}
+  var _p=JSON.parse;
+  JSON.parse=function(t,r){
+    if(typeof t==='string'&&(t.indexOf('NaN')!==-1||t.indexOf('Infinity')!==-1)){
+      var inString=false;
+      t=t.replace(/\\[\s\S]|"|(?<!\w)(?:NaN|-?Infinity)\b/g,function(token){
+        if(token==='"'){inString=!inString;return token;}
+        return inString||token.charAt(0)==='\\'?token:'null';
+      });
+    }
+    return _p.call(this,t,r);
+  };
   var seen={},sent=0;
   function diag(m,key){if(seen[key]||sent>=20)return;seen[key]=1;sent++;m.type='widget:diag';post(m);}
   function scriptError(message,source,line){
@@ -419,7 +424,7 @@ body > :nth-child(1 of :not(style, script, link, meta, template, noscript)):not(
       }catch(e){}
     });
   });
-})({},"");
+})("");
 </script>
 <script>window.__WIDGET_DATA__ = {"a.json":"{\"x\":1}"};</script>
 <script>

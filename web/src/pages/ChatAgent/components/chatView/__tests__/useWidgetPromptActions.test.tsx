@@ -49,16 +49,16 @@ describe('newThreadCarry', () => {
 });
 
 function host() {
-  const composer = { addWidgetSnapshot: vi.fn(), addContext: vi.fn() };
+  const composer = { addWidgetSnapshot: vi.fn(), takeWidgetSnapshot: vi.fn((): unknown => null), addContext: vi.fn() };
   const chatInputRef = { current: composer as unknown as ChatInputHandle };
   const send = vi.fn();
   const openThread = vi.fn();
   const carry = { model: 'm-box' };
   const hook = renderHook(
-    ({ opens }: { opens: boolean }) => useWidgetPromptActions({
-      chatInputRef, send: (...a) => send(...a), openThread: opens ? (...a) => openThread(...a) : undefined, readCarry: () => carry,
+    ({ opens, held }: { opens: boolean; held?: boolean }) => useWidgetPromptActions({
+      chatInputRef, send: (...a) => send(...a), sendHeld: !!held, openThread: opens ? (...a) => openThread(...a) : undefined, readCarry: () => carry,
     }),
-    { initialProps: { opens: true } },
+    { initialProps: { opens: true } as { opens: boolean; held?: boolean } },
   );
   return { ...hook, composer, send, openThread, carry };
 }
@@ -88,6 +88,32 @@ describe('useWidgetPromptActions', () => {
     const ids = composer.addWidgetSnapshot.mock.calls.map(([s]) => s.widget_id);
     expect(ids[0]).toBe(ids[1]);
     expect(ids[2]).not.toBe(ids[0]);
+  });
+
+  it('takes the card a page left in the box with its message, or says only where it came from', () => {
+    const { result, composer, send } = host();
+    const card = { widget_type: 'chat.mcp_app', widget_id: 'mcp-app:v1', label: 'Draw', captured_at: '', text: 'note', data: {} };
+    const bare = { ...card, text: '' };
+    const sent = { widgetId: 'mcp-app:v1', title: 'Draw', fromBox: bare };
+    result.current.draftPrompt!('Compare them', sent);
+    // Beside a note already there, which it does not replace.
+    expect(composer.addWidgetSnapshot).toHaveBeenCalledWith(bare);
+    expect(composer.takeWidgetSnapshot).not.toHaveBeenCalled();
+    composer.takeWidgetSnapshot.mockReturnValueOnce(card);
+    result.current.sendPrompt!('Compare them', sent);
+    expect(composer.takeWidgetSnapshot).toHaveBeenCalledWith('mcp-app:v1');
+    expect(send.mock.calls[0][1].options.widgetSnapshots).toEqual([card]);
+    result.current.sendPrompt!('Again', sent);
+    expect(send.mock.calls[1][1].options.widgetSnapshots).toEqual([bare]);
+  });
+
+  it('leaves a message in the box while the box takes no send', () => {
+    const { result, rerender, composer, send } = host();
+    rerender({ opens: true, held: true });
+    result.current.sendPrompt!('Compare them', { widgetId: 'w1' });
+    expect(send).not.toHaveBeenCalled();
+    expect(composer.takeWidgetSnapshot).not.toHaveBeenCalled();
+    expect(composer.addContext).toHaveBeenCalledWith({ kind: 'attachment', files: [], text: 'Compare them' });
   });
 
   it('drafts a call with no data with a card for its widget', () => {

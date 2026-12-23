@@ -795,6 +795,16 @@ describe('MarketChatPanel', () => {
     ]));
   });
 
+  it('sends the cards in the box to the agent, not only to the bubble', () => {
+    renderPanel();
+    const card = { widget_type: 'chat.mcp_app', widget_id: 'mcp-app:v1', label: 'Draw', captured_at: '', text: 'note', data: {} };
+    act(() => (ci.props!.onSend as (s: unknown) => void)({
+      message: 'Compare them', text: 'Compare them', files: [], mentions: [], commands: [], modelOptions: { widgetSnapshots: [card] },
+    }));
+    const [, contexts] = h.handleSendMessage.mock.calls.at(-1)!;
+    expect(contexts.filter((c: { type: string }) => c.type === 'widget')).toEqual([expect.objectContaining({ widget_id: 'mcp-app:v1', text: 'note' })]);
+  });
+
   it('does not claim the single chart is visible while a layout is unavailable', () => {
     renderPanel({ readLayout: () => null });
     (ci.props!.onSend as OnSend)(composed('Why did this happen?', []));
