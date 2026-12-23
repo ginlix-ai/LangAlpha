@@ -13,7 +13,7 @@
  * It is sized for a host that keeps its height for the chart: the ticker
  * legend and the host's actions ride the chart's toolbar row, the day's
  * figures a thin row beneath, the host frames the chart as a card, bars pack
- * across the width, light chart only, and no company overview, whose
+ * across the width, our chart only, and no company overview, whose
  * full-height sheet has no room beside a narrow chart.
  */
 
@@ -192,7 +192,6 @@ function MarketChartSurfaceInner({
           wsStatus={wsStatus}
           marketStatus={marketStatus}
           defaultView="fill"
-          modeSwitcher={false}
           comments={comments}
           toolbarLead={legend.toolbarLead}
           toolbarLeadKey={legend.toolbarLeadKey}

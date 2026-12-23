@@ -341,8 +341,8 @@
   },
   "chart": {
     "modeLabel": "模式",
-    "light": "简版",
-    "advanced": "高级",
+    "builtIn": "内置",
+    "tradingView": "TradingView",
     "log": "对数",
     "more": "更多",
     "fourHourNeedsProvider": "4 小时数据需要 FMP 或 LangAlpha Data 数据源",

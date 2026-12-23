@@ -1,4 +1,12 @@
 {
+  "features": {
+    "groups": {
+      "dashboard": {
+        "title": "Dashboard and Market View",
+        "description": "What your dashboard and Market View show."
+      }
+    }
+  },
   "desktop": {
     "menubarIconDesc": "Markets, your portfolio and the agent's activity, a click away.",
     "notifyWakeup": "Wakeups and price alerts",

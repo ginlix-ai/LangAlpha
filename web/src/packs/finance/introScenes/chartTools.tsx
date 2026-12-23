@@ -712,20 +712,18 @@ export function ChartCommentTools({
 }
 
 /** A segmented control (`.interval-selector`), the picked one raised. */
-export function Segmented({
+function Segmented({
   items,
   active,
   mono = false,
-  className,
 }: {
   items: ReactNode[];
   active: number;
   mono?: boolean;
-  className?: string;
 }) {
   return (
     <span
-      className={cn('flex shrink-0 gap-[1px] rounded-[3px] p-[1px]', className)}
+      className="flex shrink-0 gap-[1px] rounded-[3px] p-[1px]"
       style={{ background: 'var(--color-bg-surface)' }}
     >
       {items.map((item, i) => (

@@ -51,6 +51,7 @@ import { TextShimmer } from '@/components/ui/text-shimmer';
 import { CrosshairTooltipLayer, type CrosshairTooltipState } from './CrosshairTooltip';
 import { createValueStore, type ValueStore } from '@/lib/valueStore';
 import TradingViewWidget from './TradingViewWidget';
+import { useFeatureEnabled } from '@/hooks/useFeatures';
 import { TradingViewAttribution } from '@/pages/Dashboard/widgets/framework/TradingViewAttribution';
 import { useChartAnnotations } from '../hooks/useChartAnnotations';
 import { useChartOverlays } from '../hooks/useChartOverlays';
@@ -115,7 +116,8 @@ interface MarketChartProps {
    * host such as a side panel. Policy in `defaultBarsView`.
    */
   defaultView?: DefaultBarsView;
-  /** Offer the Light / Advanced (TradingView) switch. Off forces the light chart. */
+  /** Offer the switch to the TradingView chart, to a user who turned it on in
+   *  Experiments (`tradingview_chart`). Off keeps to our own chart. */
   modeSwitcher?: boolean;
   /**
    * Called with the layer renderer's report after each painted frame (null
@@ -156,7 +158,7 @@ export interface MarketChartHandle {
   getChartMetadata: () => Record<string, unknown> | null;
   /**
    * What the chart shows right now, as the chart view a chat message carries
-   * (`chart_views`). Null in the Advanced (TradingView) mode, before bars load, and
+   * (`chart_views`). Null in TradingView mode, before bars load, and
    * while the chart has no size.
    */
   getViewForContext: () => SingleChartView | null;
@@ -227,7 +229,7 @@ const MarketChart = React.memo(function MarketChart({
   snapshot,
   comments = null,
   defaultView = 'centered',
-  modeSwitcher = true,
+  modeSwitcher = false,
   onLayerFrame,
   toolbarLead,
   toolbarLeadKey,
@@ -291,12 +293,13 @@ const MarketChart = React.memo(function MarketChart({
 
   // Chart mode: 'custom' (our lightweight-charts) or 'tradingview' (full TV widget) (persisted)
   const [chartMode, setChartMode] = useState<string>(() => loadPref('chartMode', 'custom'));
-  // Mobile only ever shows the Light chart — the Advanced (TradingView) embed is
-  // dropped on phones. `effectiveChartMode` is what every behavioural consumer
-  // reads so the light chart stays fully live on mobile, while the raw
-  // `chartMode` (and its toggle/pref) is preserved for the desktop switcher.
+  // The TradingView embed is opt-in, and never offered on phones.
+  // `effectiveChartMode` is what every behavioural consumer reads, so our chart
+  // stays fully live wherever the switch is absent, while the raw `chartMode`
+  // pref is kept for where it is offered.
   const isMobile = useIsMobile();
-  const showModeSwitch = !isMobile && modeSwitcher;
+  const offersModes = !isMobile && modeSwitcher;
+  const showModeSwitch = useFeatureEnabled('tradingview_chart', offersModes) && offersModes;
   const effectiveChartMode = showModeSwitch ? chartMode : 'custom';
 
   // Chart feature toggles (persisted)
@@ -485,7 +488,7 @@ const MarketChart = React.memo(function MarketChart({
   // --- Agent chart layers: drawn here, before the load effect, as the other overlays are ---
   const isCustom = effectiveChartMode === 'custom';
   const layerChartKey = chartKeyFor(workspaceId, symbol, interval);
-  // Comments are kept on the chart its layers are drawn on, and only the Light chart draws them.
+  // Comments are kept on the chart its layers are drawn on, and only our chart draws them.
   const chartId = chartIdFor(symbol, interval);
   const chartComments = useChartComments(comments, isCustom, { workspaceId, chartId });
   // What the chart plots itself, so a layer's copy of it is not drawn twice.
@@ -610,7 +613,7 @@ const MarketChart = React.memo(function MarketChart({
     updateHead(folded, prev[prev.length - 1]);
   }, [dayQuote, interval, marketPhase, effectiveChartMode, updateHead]);
 
-  // Temporarily reveal the hidden Light chart for capture, then restore.
+  // Temporarily reveal our hidden chart for capture, then restore.
   // Since it's behind the TV widget (z-index: -1), no visual flash occurs.
   const revealForCapture = useCallback(async <T,>(fn: () => Promise<T>): Promise<T> => {
     const wrapper = lightWrapperRef.current;
@@ -1259,9 +1262,13 @@ const MarketChart = React.memo(function MarketChart({
 
       const lastCandle = data[data.length - 1];
 
+      const style = showBaseline ? 'Baseline' :
+        [priceStyle.candle ?? 'standard', ...(priceStyle.volumeOverlays ?? [])].join(' · ');
+
       return {
-        chartMode: effectiveChartMode === 'tradingview' ? 'Advanced (TradingView)' : showBaseline ? 'Baseline' :
-          [priceStyle.candle ?? 'standard', ...(priceStyle.volumeOverlays ?? [])].join(' · '),
+        // The capture and every figure here are our chart's, in TradingView mode too:
+        // the embed is an iframe that can be neither captured nor read.
+        chartMode: effectiveChartMode === 'tradingview' ? `${style} (the app's built-in chart; the user has the TradingView chart open, which cannot be captured)` : style,
         dateRange: { from: formatDate(firstTime), to: formatDate(lastTime) },
         dataPoints: data.length,
         enabledMAs,
@@ -1543,7 +1550,7 @@ const MarketChart = React.memo(function MarketChart({
   );
 
 
-  // Light / Advanced (custom vs TradingView) mode toggle. Inline by default;
+  // Built-in / TradingView mode toggle. Inline by default;
   // tucked into the overflow menu at the narrowest tier (phone widths).
   const renderModeButtons = () => (
     <div className="interval-selector">
@@ -1553,7 +1560,7 @@ const MarketChart = React.memo(function MarketChart({
         className={`interval-btn open-style:control-voice${!isTV ? ' interval-btn-active' : ''}`}
         onClick={() => { setChartMode('custom'); setOpenMenu(null); }}
       >
-        {t('marketView:chart.light')}
+        {t('marketView:chart.builtIn')}
       </button>
       <button
         type="button"
@@ -1561,7 +1568,7 @@ const MarketChart = React.memo(function MarketChart({
         className={`interval-btn open-style:control-voice${isTV ? ' interval-btn-active' : ''}`}
         onClick={() => { setChartMode('tradingview'); setOpenMenu(null); }}
       >
-        {t('marketView:chart.advanced')}
+        {t('marketView:chart.tradingView')}
       </button>
     </div>
   );
@@ -1703,7 +1710,7 @@ const MarketChart = React.memo(function MarketChart({
         <div className="chart-tools-right">
           {!isTV && (
             <>
-              {/* Comments on the Light chart, inline at every width, as the
+              {/* Comments on our chart, inline at every width, as the
                   other viewers keep their comment mode one click away. */}
               {chartComments.tools}
               {/* Tools dropdown — inline until tier 3, then into the menu */}
@@ -1777,15 +1784,14 @@ const MarketChart = React.memo(function MarketChart({
               )}
             </>
           )}
-          {/* Mode switch. Hidden entirely on mobile — phones only ever show the
-              Light chart. On desktop, Light (custom) mode tucks it into the
-              overflow menu at tier 4 to save room; Advanced (TV) mode keeps it
+          {/* Mode switch, for a user who opted in. Our chart tucks it into the
+              overflow menu at tier 4 to save room; TradingView mode keeps it
               inline so the required TV attribution is never hidden. */}
           {showModeSwitch && (
             <div className={`chart-mode-switcher${!isTV ? ' toolbar-item--mode' : ''}`}>
               {/* TV embed-terms attribution. Sibling of the pill so the pill's
-                  own background stays symmetric. Only shown when Advanced is
-                  active — anchors the attribution to the mode that actually
+                  own background stays symmetric. Only shown in TradingView
+                  mode — anchors the attribution to the mode that actually
                   renders TV content. */}
               {isTV && <TradingViewAttribution />}
               {renderModeButtons()}
@@ -1805,8 +1811,8 @@ const MarketChart = React.memo(function MarketChart({
 
       {/* ---- Charts area: shared flex container for both modes ---- */}
       <div style={{ flex: 1, position: 'relative', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-        {/* Light chart: always in DOM with layout preserved for screenshot capture.
-            When Advanced is active, positioned absolutely behind TV widget (invisible). */}
+        {/* Our chart: always in DOM with layout preserved for screenshot capture.
+            In TradingView mode, positioned absolutely behind the TV widget (invisible). */}
         <div
           ref={lightWrapperRef}
           className={isTV ? 'light-chart-hidden' : 'light-chart-visible'}
