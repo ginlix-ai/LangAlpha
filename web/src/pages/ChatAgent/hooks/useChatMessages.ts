@@ -48,13 +48,13 @@ import { invalidateNewWorkspace } from './workspaceRowActions';
 import { ensureThreadId } from '../session/threadCreation';
 export { removeStoredThreadId } from './utils/threadStorage';
 import { carriesContext, createUserMessage, createAssistantMessage, createNotificationMessage, appendMessage, updateMessage } from './utils/messageHelpers';
-import { namesStagedFiles, needsOwnTurn, stagedFilesOf, type AttachmentMeta } from '../utils/fileUpload';
+import { inlinePicturesOf, namesStagedFiles, needsOwnTurn, stagedFilesOf, type AttachmentMeta } from '../utils/fileUpload';
 import { discardAttachment, freshenStaged, withRestagedFiles } from '../utils/attachmentUpload';
 import type { HitlResponseBody } from '@/types/api';
 import type { AssistantMessage, UserMessage, ChatMessage } from '@/types/chat';
 import type { ArtifactCommentsShown, ForkDividerEvent } from '@/types/api';
 import type { PreviewData } from './utils/types';
-import type { ComposerDraft } from '@/components/ui/chat-input.types';
+import type { ComposerDraft, ReturnedDraft } from '@/components/ui/chat-input.types';
 import { createRecentlySentTracker } from './utils/recentlySentTracker';
 import { onSideChatAccepted, returnedSideDrafts, rewindShared, undoReturnedShares } from './utils/sideChatBookmarks';
 import { createRequestKeyTracker, sendFingerprint, sharedSideIds, type SendOutcome } from './utils/requestKey';
@@ -350,7 +350,7 @@ export function useChatMessages(
   const [returnedEdit, setReturnedEdit] = useState<string | null>(null);
   const clearReturnedEdit = useCallback(() => setReturnedEdit(null), []);
   // A send the server did not keep, as the composer held it (`returnsUnsent`).
-  const [returnedDraft, setReturnedDraft] = useState<ComposerDraft | null>(null);
+  const [returnedDraft, setReturnedDraft] = useState<ReturnedDraft | null>(null);
   const clearReturnedDraft = useCallback(() => setReturnedDraft(null), []);
   // HITL (Human-in-the-Loop) interrupt state
   const [pendingInterrupt, setPendingInterrupt] = useState<PendingInterrupt | null>(null);
@@ -1460,7 +1460,7 @@ export function useChatMessages(
       // blanket completion of inline subagent cards: each is born with its real
       // status from the replayed task-artifact stamp, and one would clobber a
       // legitimately 'cancelled' card.
-      const pendingSteers = (status.pending_steers ?? []).filter((p) => p.content || p.artifact_comments);
+      const pendingSteers = (status.pending_steers ?? []).filter((p) => p.content || p.artifact_comments || p.widget_contexts?.length);
       const pendingKeys = new Set(pendingSteers.map((p) => p.request_key).filter((key): key is string => !!key));
       const settleEndedRun = (ok: boolean) => {
         if (cancelled || sessionEpochRef.current !== sessionEpochAtStart) return;
@@ -1511,6 +1511,7 @@ export function useChatMessages(
                   ...(turn !== null && turn >= 0 ? { turnIndex: turn } : {}),
                   ...(p.request_key ? { requestKey: p.request_key } : {}),
                   ...(shown ? { artifactComments: shown } : {}),
+                  ...(p.widget_contexts?.length ? { widgetSnapshots: p.widget_contexts } : {}),
                   ...(sender ? { sender } : {}),
                 };
               });
@@ -2079,8 +2080,15 @@ export function useChatMessages(
     if (drop.size > 0) setMessages((prev) => prev.filter((m) => !drop.has(m.id as string)));
     // One handoff preserves the order of plain and chip-bearing steers.
     if (!drafts.length && texts.length) giveBackSteering(texts.join('\n'));
-    const files = unsent.flatMap((u) => (u.modelOptions?.draft ? [] : stagedFilesOf(u.additionalContext, u.attachmentMeta)));
-    const cards = unsent.flatMap((u) => u.modelOptions?.widgetSnapshots ?? []);
+    // The box's draft has its files, but not a picture its host sent beside them.
+    const files = unsent.flatMap((u) => [
+      ...(u.modelOptions?.draft ? [] : stagedFilesOf(u.additionalContext, u.attachmentMeta)),
+      ...inlinePicturesOf(u.attachmentMeta),
+    ]);
+    const cards = [
+      ...restore.flatMap((s) => s.widget_contexts ?? []),
+      ...unsent.flatMap((u) => u.modelOptions?.widgetSnapshots ?? []),
+    ];
     if (drafts.length > 0 || files.length > 0 || cards.length > 0) {
       setReturnedDraft((prev) => ({
         text: [prev?.text, ...(drafts.length ? texts : [])].filter(Boolean).join('\n'),
@@ -2165,7 +2173,7 @@ export function useChatMessages(
     // answer was lost reuses the key and dedups against the accepted copy.
     // Other steers can be waiting on their answers too, and each keeps its own
     // key for its own re-send.
-    const requestKey = requestKeys.take(sendFingerprint(threadId, message, commentSend, modelOptions.draft), {
+    const requestKey = requestKeys.take(sendFingerprint(threadId, message, commentSend, modelOptions.draft, widgetSnapshots), {
       alongside: true, key: resend.requestKey, comments: artifactComments,
       sideIds: sharedSideIds(modelOptions.draft), shareDraft: modelOptions.draft,
       onAccepted: onSideChatAccepted(threadId, modelOptions.draft, steeredTurn, true, queuedShares),
@@ -2347,7 +2355,7 @@ export function useChatMessages(
    * A message sent while refused steers wait to go out joins them, behind the
    * last: the first of them opens the next turn, and steered into that turn
    * this one would reach the model ahead of the others, typed before it. So
-   * does one naming staged files while a turn runs, which a steer cannot
+   * does one with files or a picture while a turn runs, which a steer cannot
    * carry: it opens the next turn itself.
    */
   const queueBehindRefused = (
@@ -2359,7 +2367,7 @@ export function useChatMessages(
   ): void => {
     // Parked with the others, it holds its comments until it goes out.
     const requestKey = requestKeys.take(
-      sendFingerprint(threadId, message, commentSendOf(modelOptions.artifactComments), modelOptions.draft),
+      sendFingerprint(threadId, message, commentSendOf(modelOptions.artifactComments), modelOptions.draft, modelOptions.widgetSnapshots),
       { alongside: true, key, comments: modelOptions.artifactComments, sideIds: sharedSideIds(modelOptions.draft) },
     );
     const waiting: ChatMessage = {
@@ -2527,7 +2535,7 @@ export function useChatMessages(
       }
       // Alongside, as a steer's: whether the send it becomes drops the
       // others' keys is the flush's to decide.
-      const requestKey = requestKeys.take(sendFingerprint(threadId, message, commentSend, draft), { alongside: true, comments: artifactComments, sideIds: sharedSideIds(draft) });
+      const requestKey = requestKeys.take(sendFingerprint(threadId, message, commentSend, draft, widgetSnapshots), { alongside: true, comments: artifactComments, sideIds: sharedSideIds(draft) });
       // The subagents setting stays behind: compaction only runs on a thread
       // that exists, whose row a flip made since has already PATCHed, and the
       // value captured now would store over that flip when the send flushes.
@@ -2556,10 +2564,10 @@ export function useChatMessages(
       return;
     }
 
-    // A steer reaches the running turn as its text alone, so a send with
-    // staged files or a widget's card waits instead and opens the next turn,
-    // as a refused steer does, behind any sent before it; a stop gives both
-    // back to the composer with its text.
+    // A steer reaches the running turn as text, so a send that needs more
+    // (`needsOwnTurn`) waits instead and opens the next turn, as a refused
+    // steer does, behind any sent before it; a stop gives it back to the
+    // composer.
     if (isLoading && needsOwnTurn(additionalContext)) {
       queueBehindRefused(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, packContext, draft }, resend);
       tookIn(threadId);
@@ -2612,7 +2620,7 @@ export function useChatMessages(
         recorded = true;
         receipt(...args);
       };
-      return requestKeys.take(sendFingerprint(tid, message, commentSend, draft), {
+      return requestKeys.take(sendFingerprint(tid, message, commentSend, draft, widgetSnapshots), {
         key: resend.requestKey, comments: artifactComments, onAccepted: accepted, sideIds, shareDraft: draft,
       });
     };

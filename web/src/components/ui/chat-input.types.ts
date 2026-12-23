@@ -147,6 +147,11 @@ export interface ComposerDraft {
   widgetSnapshots?: WidgetContextSnapshot[];
 }
 
+/** A draft on its way back to the box, whose files may have to upload again. */
+export interface ReturnedDraft extends Omit<ComposerDraft, 'files'> {
+  files: HeldFile[];
+}
+
 /**
  * One send from the box: the box as the person wrote it, which a host whose
  * send fails out of their sight hands back whole, and what the send carries

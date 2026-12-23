@@ -1,4 +1,4 @@
-import type { ReadyAttachment } from '@/components/ui/chat-input.types';
+import type { HeldFile, ReadyAttachment } from '@/components/ui/chat-input.types';
 import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 
 /** An image by its MIME type, the server's `image` tag, or its name, for a file the browser could not type. */
@@ -60,11 +60,16 @@ export function namesStagedFiles(contexts: readonly Record<string, unknown>[] | 
 
 /**
  * Whether a send needs a turn of its own. A steer reaches the running turn as
- * its text alone, so staged files and what a widget's card says would be lost.
- * A card that says nothing but which widget sent the message can go without.
+ * text, its cards' included, so a file or a picture sent with it would be lost.
+ * A card waits too beside anything else a steer would drop, such as a skill or
+ * subagents the user picked. Only a skill the page attaches to every send,
+ * which has an instruction, may be dropped: it goes with the next one.
  */
 export function needsOwnTurn(contexts: readonly Record<string, unknown>[] | null | undefined): boolean {
-  return namesStagedFiles(contexts) || !!contexts?.some((c) => c.type === 'widget' && !!c.text);
+  const has = (test: (c: Record<string, unknown>) => boolean) => !!contexts?.some(test);
+  return has((c) => c.type === 'image' || c.type === 'pdf' || c.type === 'file')
+    || (has((c) => c.type === 'widget' && !!c.text)
+      && has((c) => c.type !== 'widget' && !(c.type === 'skills' && c.instruction)));
 }
 
 /**
@@ -84,6 +89,19 @@ export function stagedFilesOf(
     attachmentId,
     ...(files[i].readyAt !== undefined ? { readyAt: files[i].readyAt } : {}),
   }));
+}
+
+/**
+ * The pictures a send carried inline, as files for the composer to upload: a
+ * chart capture has no file behind it, only its data URL.
+ */
+export function inlinePicturesOf(meta: readonly AttachmentMeta[] | null | undefined): HeldFile[] {
+  return (meta ?? []).flatMap(({ name, file, dataUrl }) => {
+    const [, type, data] = (!file && dataUrl?.match(/^data:(image\/(?:\w+));base64,(.+)$/s)) || [];
+    if (!type) return [];
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    return [{ file: new File([bytes], `${name}.${type.slice('image/'.length)}`, { type }), type }];
+  });
 }
 
 /**

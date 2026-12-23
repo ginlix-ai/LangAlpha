@@ -52,6 +52,9 @@ export interface WidgetContextSnapshot {
   image_jpeg_data_url?: string;
 }
 
+/** A card on a sent message. One read by a running turn keeps its raw data only when it has no text to draw. */
+export type SentCard = Omit<WidgetContextSnapshot, 'data'> & Partial<Pick<WidgetContextSnapshot, 'data'>>;
+
 export interface WidgetContextExporters {
   /** Snapshot the entire widget. Always required. */
   full: () => WidgetContextSnapshot;

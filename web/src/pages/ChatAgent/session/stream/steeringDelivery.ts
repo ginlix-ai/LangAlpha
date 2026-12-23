@@ -68,8 +68,9 @@ export function deliveredEntryRow(
       ...(turnIndex !== undefined ? { turnIndex } : {}),
     });
   }
-  // A comment send's note may be empty: its comments are the message.
-  if (!entry.content && !entry.artifact_comments) return null;
+  // A comment send's note may be empty, its comments being the message; so may
+  // the words of one that is its card.
+  if (!entry.content && !entry.artifact_comments && !entry.widget_contexts?.length) return null;
   const provenance = senderProvenance({ origin: entry.origin, platform: entry.platform });
   return {
     id: rowId('user'),
@@ -86,6 +87,7 @@ export function deliveredEntryRow(
     ...(entry.user_id && !provenance ? { sender: { userId: entry.user_id, name: null } } : {}),
     ...(entry.request_key ? { requestKey: entry.request_key } : {}),
     ...(entry.artifact_comments ? { artifactComments: entry.artifact_comments } : {}),
+    ...(entry.widget_contexts?.length ? { widgetSnapshots: entry.widget_contexts } : {}),
   };
 }
 
