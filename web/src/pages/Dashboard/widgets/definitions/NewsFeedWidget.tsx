@@ -200,7 +200,7 @@ function NewsFeedWidget({ instance, updateConfig }: WidgetRenderProps<NewsFeedCo
         widget_type: 'news.feed',
         widget_id: instance.id,
         label: t('dashboard:widgets.newsFeed.title') + ` · ${t(SOURCE_KEY[activeTab])}`,
-        description: `${newsItems.length} headline${newsItems.length === 1 ? '' : 's'}`,
+        description: t('dashboard:widgets.context.headlines', { count: newsItems.length }),
         captured_at: new Date().toISOString(),
         text,
         data: { items: newsItems, tab: activeTab, dateRange, tickerFilter, sourceFilter },

@@ -2278,7 +2278,7 @@ export function useChatMessages(
       // sent. A load clears the banner as it starts, so the refusal is
       // carried past the next one: a reload may be waiting on this answer,
       // or asked for and yet to run.
-      const banner = meetRefusal(err).banner ?? 'Failed to send message';
+      const banner = meetRefusal(err).banner ?? t('chatView:chat.sendFailed');
       refusalAfterReloadRef.current = { epoch: sessionEpochRef.current, banner };
       ended = { refused: banner, awaitingDelivery: !refused };
       // Update user message to show steering failure. A stream end or a
@@ -2886,7 +2886,7 @@ export function useChatMessages(
           } else {
             setMessages((prev) =>
               updateMessage(prev, assistantMessageId, (msg) =>
-                failAssistantMessage(msg, { message: 'Failed to send message. Please try again.' }))
+                failAssistantMessage(msg, { message: t('chatView:chat.sendFailedRetry') }))
             );
           }
         } finally {
@@ -3180,8 +3180,7 @@ export function useChatMessages(
         const info = (errObj.rateLimitInfo ||
           errObj.errorInfo ||
           {}) as Record<string, unknown>;
-        const platformUrl = (import.meta.env.VITE_PLATFORM_URL as string | undefined) || '/account';
-        setMessageError(buildRateLimitError(info, platformUrl));
+        setMessageError(buildRateLimitError(info, t));
         setMessages((prev) =>
           updateMessage(prev, assistantMessageId, (msg) => finalizeAssistantMessage(msg, wasInterruptedRef.current ? 'paused' : 'completed'))
         );
@@ -3191,7 +3190,7 @@ export function useChatMessages(
         if (banner !== null) setMessageError(banner);
         setMessages((prev) =>
           updateMessage(prev, assistantMessageId, (msg) =>
-            failAssistantMessage(msg, { message: 'Failed to resume this turn. Please try again.' }))
+            failAssistantMessage(msg, { message: t('chatView:chat.resumeFailedRetry') }))
         );
       }
     } finally {
@@ -3689,7 +3688,7 @@ export function useChatMessages(
       if (banner !== null) setMessageError(banner);
       setMessages((prev) =>
         updateMessage(prev, assistantMessageId, (msg) =>
-          failAssistantMessage(msg, { message: 'Failed to process request. Please try again.' }))
+          failAssistantMessage(msg, { message: t('chatView:chat.requestFailedRetry') }))
       );
     } finally {
       requestKeys.settle(requestKey, ended);

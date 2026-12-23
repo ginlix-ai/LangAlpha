@@ -47,7 +47,9 @@
       "dropped": "{{name}} 已放到 {{over}} 的位置。",
       "cancelled": "已取消移动 {{name}}。"
     },
-    "infoAbout": "关于“{{name}}”"
+    "infoAbout": "关于“{{name}}”",
+    "quotedAsk": "“{{name}}”",
+    "deleting": "正在删除..."
   },
   "auth": {
     "login": "登录",
@@ -125,7 +127,11 @@
       "weakPassword": "密码还不符合要求。",
       "otpExpired": "链接无效或已过期。",
       "samePassword": "新密码不能与当前密码相同。",
-      "generic": "出错了，请重试。"
+      "generic": "出错了，请重试。",
+      "loginFailed": "登录失败",
+      "signupFailed": "注册失败",
+      "linkNotSent": "链接发送失败",
+      "emailNotSent": "邮件发送失败"
     }
   },
   "sidebar": {
@@ -304,7 +310,12 @@
     "filesUploadNote": "工作区创建后上传 · 单个文件最大 50 MB",
     "dragFilesHere": "拖放文件到此处或",
     "clickToBrowse": "点击浏览",
-    "cosWorksOn": "运行于"
+    "cosWorksOn": "运行于",
+    "deleteConfirm": {
+      "title": "删除工作区",
+      "ask": "确定要删除这个工作区吗？",
+      "cannotUndo": "此操作无法撤销，工作区中的所有数据都会被永久删除。"
+    }
   },
   "computer": {
     "nameLabel": "名称",
@@ -830,7 +841,17 @@
     "noArchivedThreads": "暂无已归档的对话",
     "failedPinThread": "置顶对话失败，请重试。",
     "failedUnpinThread": "取消置顶对话失败，请重试。",
-    "failedArchiveThread": "归档对话失败，请重试。"
+    "failedArchiveThread": "归档对话失败，请重试。",
+    "deleteConfirm": {
+      "title": "删除对话",
+      "ask": "确定要删除这个对话吗？",
+      "cannotUndo": "此操作无法撤销，对话中的所有数据都会被永久删除。"
+    },
+    "deleteGroupChatConfirm": {
+      "title": "删除群聊",
+      "ask": "确定要删除这个群聊吗？",
+      "cannotUndo": "此操作无法撤销，群聊中的所有数据都会被永久删除。"
+    }
   },
   "share": {
     "copyLink": "复制链接"
@@ -944,7 +965,9 @@
     "groupChat": {
       "unread": "未读",
       "showMore_other": "还有 {{count}} 个群聊"
-    }
+    },
+    "tooManyRequests": "同时进行的请求过多，请稍等片刻。",
+    "rateLimited": "请求过于频繁，请稍后重试。"
   },
   "context": {
     "quote": {

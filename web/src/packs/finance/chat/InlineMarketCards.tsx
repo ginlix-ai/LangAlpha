@@ -67,7 +67,7 @@ export function InlineMarketIndicesCard({ artifact, onClick, meta }: DatedCardPr
 
 export function InlineSectorPerformanceCard({ artifact, onClick, meta }: DatedCardProps): React.ReactElement | null {
   const { t } = useTranslation();
-  const rows = sectorRows(artifact);
+  const rows = sectorRows(artifact, t);
   if (!rows.length) return null;
   return (
     <TermCard title={t('toolArtifact:sectorPerformance')} meta={meta} onClick={onClick}>
@@ -90,7 +90,7 @@ export function InlineMarketOverviewCard({ artifact, onClick }: InlineCardProps)
   const locale = useLocale();
   const { indicesArtifact, sectorsArtifact } = unwrapMarketOverview(artifact);
   const indices = indexRows(indicesArtifact);
-  const sectors = sectorRows(sectorsArtifact);
+  const sectors = sectorRows(sectorsArtifact, t);
   const day = text(artifact.date);
   const requested = text(artifact.requested_date);
   // The sectors name their own session, which can differ from the indices'

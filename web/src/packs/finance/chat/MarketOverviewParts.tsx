@@ -18,7 +18,7 @@ import { commonFreshness } from './termFreshness';
 
 export function SectorPerformanceChart({ data }: PanelProps): React.ReactElement {
   const { t } = useTranslation();
-  const rows = sectorRows(data);
+  const rows = sectorRows(data, t);
   return rows.length ? (
     <TermCard title={t('toolArtifact:sectorPerformance')}>
       <TermBars rows={rows} />

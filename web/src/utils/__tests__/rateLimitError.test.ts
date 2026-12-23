@@ -1,11 +1,16 @@
 // @vitest-environment node
-import { describe, it, expect } from 'vitest';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
+import i18n from 'i18next';
 import { buildRateLimitError } from '../rateLimitError';
 
-// Deliberately not a host we operate. The portal URL is injected
-// (`VITE_PLATFORM_URL`), so a neutral origin here is what proves it: a fixture
-// naming our own deployment would still pass if the value were hardcoded.
+const t = i18n.getFixedT('en-US');
+
+// Deliberately not a host we operate. The portal URL is the build's, so a
+// neutral origin here is what proves it: a fixture naming our own deployment
+// would still pass if the value were hardcoded.
 const PORTAL = 'https://account.example.com';
+const build = vi.hoisted(() => ({ portal: null as string | null }));
+vi.mock('@/config/supportLinks', () => ({ get PLATFORM_URL() { return build.portal; } }));
 const PORTAL_LINKS = [
   {
     url: `${PORTAL}/plans`,
@@ -22,6 +27,8 @@ const PORTAL_LINKS = [
 ];
 
 describe('buildRateLimitError', () => {
+  beforeEach(() => { build.portal = PORTAL; });
+
   it('forwards the quota service message verbatim', () => {
     const result = buildRateLimitError(
       {
@@ -30,7 +37,7 @@ describe('buildRateLimitError', () => {
         credit_limit: 100,
         message: 'Daily credit limit reached (80/100 credits). Resets at midnight.',
       },
-      PORTAL,
+      t,
     );
     expect(result.message).toBe('Daily credit limit reached (80/100 credits). Resets at midnight.');
     expect(result.links).toEqual(PORTAL_LINKS);
@@ -41,7 +48,7 @@ describe('buildRateLimitError', () => {
     // no change here, and gets the same two CTAs.
     const result = buildRateLimitError(
       { type: 'some_future_limit', message: 'A limit we do not know about yet.' },
-      PORTAL,
+      t,
     );
     expect(result.message).toBe('A limit we do not know about yet.');
     expect(result.links).toEqual(PORTAL_LINKS);
@@ -53,16 +60,17 @@ describe('buildRateLimitError', () => {
     // assembled here out of used/limit.
     const result = buildRateLimitError(
       { type: 'credit_limit', used_credits: 80, credit_limit: 100 },
-      PORTAL,
+      t,
     );
     expect(result.message).toBe('Rate limit exceeded. Please try again later.');
   });
 
-  it('marks the CTA external even when platformUrl is a same-origin path', () => {
+  it('marks the CTA external even when the portal is a same-origin path', () => {
     // The default. A path-shaped portal URL is same-origin and shaped exactly
     // like one of our routes, so without the flag the router swallows the click
     // and the CTA does nothing.
-    const result = buildRateLimitError({ type: 'monthly_credit_limit' }, '/account');
+    build.portal = '/account';
+    const result = buildRateLimitError({ type: 'monthly_credit_limit' }, t);
     expect(result.links).toEqual([
       {
         url: '/account/plans',
@@ -80,20 +88,20 @@ describe('buildRateLimitError', () => {
   });
 
   it('omits links when no portal is configured', () => {
-    expect(buildRateLimitError({ type: 'credit_limit', message: 'Denied.' }).links).toBeUndefined();
-    expect(buildRateLimitError({ type: 'credit_limit', message: 'Denied.' }, null).links).toBeUndefined();
+    build.portal = null;
+    expect(buildRateLimitError({ type: 'credit_limit', message: 'Denied.' }, t).links).toBeUndefined();
   });
 
   it('keeps our own copy for burst_limit, and offers no portal link', () => {
     // This one is ours: raised by this service's concurrency gate, and nothing
     // on the account portal clears it.
-    const result = buildRateLimitError({ type: 'burst_limit' }, PORTAL);
+    const result = buildRateLimitError({ type: 'burst_limit' }, t);
     expect(result.message).toBe('Too many concurrent requests. Please wait a moment.');
     expect(result.links).toBeUndefined();
   });
 
   it('ignores a quota service message for burst_limit', () => {
-    const result = buildRateLimitError({ type: 'burst_limit', message: 'not ours to say' }, PORTAL);
+    const result = buildRateLimitError({ type: 'burst_limit', message: 'not ours to say' }, t);
     expect(result.message).toBe('Too many concurrent requests. Please wait a moment.');
   });
 
@@ -102,22 +110,20 @@ describe('buildRateLimitError', () => {
     // cap. "Manage plan" here invites the user to buy their way out of an outage.
     const result = buildRateLimitError(
       { type: 'service_unavailable', message: 'Service temporarily unavailable. Please try again shortly.' },
-      PORTAL,
+      t,
     );
     expect(result.message).toBe('Service temporarily unavailable. Please try again shortly.');
     expect(result.links).toBeUndefined();
   });
 
   it('falls back to a generic message when there is no type or message', () => {
-    const result = buildRateLimitError({});
-    expect(result.message).toBe('Rate limit exceeded. Please try again later.');
-    expect(result.links).toBeUndefined();
+    expect(buildRateLimitError({}, t).message).toBe('Rate limit exceeded. Please try again later.');
   });
 
   it("shows an organization seat's used allowance as a limit, in the server's words, with no links", () => {
     const result = buildRateLimitError(
       { type: 'seat_allowance_used', message: "Your organization seat's credits for this period are used up." },
-      PORTAL,
+      t,
     );
     expect(result).toEqual({
       message: "Your organization seat's credits for this period are used up.",

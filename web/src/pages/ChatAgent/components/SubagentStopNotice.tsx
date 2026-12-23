@@ -3,18 +3,9 @@ import { useTranslation } from 'react-i18next';
 import { PauseCircle } from 'lucide-react';
 import { ErrorLink } from '@/components/ui/error-banner';
 import { CREDIT_STOP_ERROR_TYPE } from '@/types/sse';
-import { buildRateLimitError } from '@/utils/rateLimitError';
+import { denialLinks } from '@/utils/rateLimitError';
 import { useSubagentTelemetries } from './SubagentTelemetryContext';
 import { clampReason } from './messageList/subagentRun/text';
-
-function accountLinks(reason: string) {
-  // Same builder the pause card uses, so the two surfaces send the user to the
-  // same pages with the same wording rather than growing a second answer.
-  return buildRateLimitError(
-    { message: reason },
-    (import.meta.env.VITE_PLATFORM_URL as string | undefined) || '/account',
-  ).links;
-}
 
 /**
  * A credit stop, as a notice at the foot of the message in the MAIN transcript.
@@ -67,7 +58,9 @@ export const SubagentStopNotices = React.memo(function SubagentStopNotices({
 
 function CreditStopNotice({ reason }: { reason: string }): React.ReactElement {
   const { t } = useTranslation();
-  const links = accountLinks(reason);
+  // The pause card's links, so the two surfaces send the user to the same
+  // pages with the same wording.
+  const links = denialLinks();
   return (
     <div
       data-testid="subagent-credit-stop-notice"

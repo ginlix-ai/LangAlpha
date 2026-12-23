@@ -53,8 +53,9 @@ export function serializeOhlcvToMarkdown(bars: OhlcvBar[], opts: { headRows?: nu
   return lines.join('\n');
 }
 
-export function summarizeOhlcv(bars: OhlcvBar[]): string {
-  if (!bars.length) return '';
+/** What a run of bars comes to, printed: the last close, its move over the run and the range. */
+export function ohlcvFigures(bars: OhlcvBar[]): { close: string; change: string; low: string; high: string; count: number } | null {
+  if (!bars.length) return null;
   const last = bars[bars.length - 1];
   const first = bars[0];
   const pctChange = ((last.close - first.close) / first.close) * 100;
@@ -63,7 +64,19 @@ export function summarizeOhlcv(bars: OhlcvBar[]): string {
   const minLow = Math.min(...lows);
   const maxHigh = Math.max(...highs);
   const sign = pctChange >= 0 ? '+' : '';
-  return `last close ${last.close.toFixed(2)} (${sign}${pctChange.toFixed(2)}%), range ${minLow.toFixed(2)}–${maxHigh.toFixed(2)} over ${bars.length} bars`;
+  return {
+    close: last.close.toFixed(2),
+    change: `${sign}${pctChange.toFixed(2)}%`,
+    low: minLow.toFixed(2),
+    high: maxHigh.toFixed(2),
+    count: bars.length,
+  };
+}
+
+/** `ohlcvFigures` as the agent reads it. */
+export function summarizeOhlcv(bars: OhlcvBar[]): string {
+  const f = ohlcvFigures(bars);
+  return f ? `last close ${f.close} (${f.change}), range ${f.low}–${f.high} over ${f.count} bars` : '';
 }
 
 // ---------------------------------------------------------------------------

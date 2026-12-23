@@ -15,7 +15,7 @@ function uploadErrorMessage(err: unknown, file: globalThis.File, t: TFunction): 
     // The server's 413 names its own limit; one without a detail came from
     // something in front of it, whose limit this page cannot know.
     case 'tooLarge':
-      return `File is too large to upload (${(file.size / (1024 * 1024)).toFixed(1)} MB).`;
+      return t('filePanel:uploadTooLarge', { size: (file.size / (1024 * 1024)).toFixed(1) });
     case 'blocked':
       return t('filePanel:uploadBlocked');
     case 'challenged':
@@ -24,7 +24,7 @@ function uploadErrorMessage(err: unknown, file: globalThis.File, t: TFunction): 
       if (failure.message) return failure.message;
       break;
   }
-  return (err instanceof Error && err.message) || 'Upload failed';
+  return (err instanceof Error && err.message) || t('filePanel:uploadFailed');
 }
 
 /** Upload + drag-and-drop state for FilePanel (authenticated mode only —

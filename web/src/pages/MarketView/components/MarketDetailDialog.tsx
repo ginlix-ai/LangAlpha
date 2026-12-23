@@ -51,7 +51,7 @@ export default function MarketDetailDialog({ payload, onClose, getToolCallProces
     title = (
       <span className="flex items-center gap-2">
         <Zap className="h-4 w-4 shrink-0" style={{ color: 'var(--color-accent-primary)' }} />
-        <span>{payload.preview.title || 'Preview'}</span>
+        <span>{payload.preview.title || t('toolArtifact:preview')}</span>
       </span>
     );
   }
@@ -82,7 +82,7 @@ export default function MarketDetailDialog({ payload, onClose, getToolCallProces
             border: 0,
           }}
         >
-          {payload?.type === 'toolcall' ? 'Tool call detail' : 'Preview'}
+          {payload?.type === 'toolcall' ? t('toolArtifact:toolCall') : t('toolArtifact:preview')}
         </DialogTitle>
 
         {/* Custom header */}

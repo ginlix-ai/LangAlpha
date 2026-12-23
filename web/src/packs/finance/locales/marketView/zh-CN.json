@@ -242,7 +242,8 @@
     "volumeHint": "按每根 K 线的高低价区间估算成交量分布。POC 为成交量峰值，VAH 和 VAL 为价值区间上下沿。",
     "visible": "可见范围",
     "previous": "前一交易日",
-    "profileWindow": "成交量统计范围"
+    "profileWindow": "成交量统计范围",
+    "drawingTimedOut": "绘图超时"
   },
   "pageHeading": "{{symbol}} 行情",
   "showChat": "显示对话",
@@ -526,5 +527,6 @@
     "q6": "{{symbol}} 上有哪些正在形成的图表形态？",
     "q7": "{{symbol}} 相对 52 周区间表现如何？",
     "q8": "{{symbol}} 的 MACD 交叉状态如何？"
-  }
+  },
+  "otherSuggestions": "换一批建议"
 }

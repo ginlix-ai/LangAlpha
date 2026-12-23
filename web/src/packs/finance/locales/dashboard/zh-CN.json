@@ -598,6 +598,29 @@
       "untitled": "未命名对话",
       "empty": "暂无近期对话",
       "emptyHint": "开始一段对话，记录会出现在这里。"
+    },
+    "context": {
+      "indices_one": "{{count}} 个指数",
+      "indices_other": "{{count}} 个指数",
+      "symbols_one": "{{count}} 只标的",
+      "symbols_other": "{{count}} 只标的",
+      "headlines_one": "{{count}} 条新闻",
+      "headlines_other": "{{count}} 条新闻",
+      "holdings_one": "{{count}} 笔持仓",
+      "holdings_other": "{{count}} 笔持仓",
+      "threads_one": "{{count}} 个对话",
+      "threads_other": "{{count}} 个对话",
+      "workspaces_one": "{{count}} 个工作区",
+      "workspaces_other": "{{count}} 个工作区",
+      "automations_one": "{{count}} 个自动化",
+      "automations_other": "{{count}} 个自动化",
+      "bars_one": "{{count}} 根 K 线",
+      "bars_other": "{{count}} 根 K 线",
+      "empty": "空",
+      "noWorkspace": "未选工作区",
+      "nextDays": "未来 {{days}} 天",
+      "symbolsOver": "{{count}} 只标的，近 {{days}} 天",
+      "ohlcv": "收盘 {{close}}（{{change}}），区间 {{low}}–{{high}}，共 {{count}} 根 K 线"
     }
   },
   "brief": {
@@ -708,5 +731,28 @@
       "loss": "利空",
       "muted": "中性"
     }
-  }
+  },
+  "holdingToast": {
+    "added": "已添加持仓",
+    "addedBody": "{{symbol}} 已加入你的投资组合。",
+    "tooLarge": "持仓金额过大",
+    "tooLargeBody": "持仓总值超出系统上限，请减少数量或价格。",
+    "addFailed": "无法添加持仓",
+    "addFailedBody": "添加持仓失败，请重试。",
+    "updateFailed": "更新失败",
+    "updateFailedBody": "保存投资组合时出错了。",
+    "removeTitle": "移除持仓",
+    "removeBody": "要把这笔持仓从投资组合中移除吗？"
+  },
+  "watchlistToast": {
+    "added": "已添加自选股",
+    "addedBody": "{{symbol}} 已加入自选股。",
+    "duplicate": "已在自选股中",
+    "duplicateBody": "{{symbol}} 已经在你的自选股中。",
+    "addFailed": "无法添加自选股",
+    "addFailedBody": "添加自选股失败，请重试。"
+  },
+  "saveFailed": "仪表盘保存失败",
+  "saveFailedBody": "最近的改动没有同步，已恢复上次保存的布局。",
+  "workspaceFailed": "无法访问工作区，请重试。"
 }

@@ -62,8 +62,7 @@ export function readTurnFailure(err: unknown, { t, standing, workspaceId }: {
   if (packWords !== null) return answer(packWords, false);
   if (errObj.status === 429) {
     const info = (errObj.rateLimitInfo || {}) as Record<string, unknown>;
-    const platformUrl = (import.meta.env.VITE_PLATFORM_URL as string | undefined) || '/account';
-    return answer(buildRateLimitError(info, platformUrl), true);
+    return answer(buildRateLimitError(info, t), true);
   }
   const errorInfo = errObj.errorInfo as Record<string, unknown> | undefined;
   const refusal = readTurnRefusal(errorInfo);
@@ -94,7 +93,7 @@ export function readTurnFailure(err: unknown, { t, standing, workspaceId }: {
     const ours = typeof errorInfo.type === 'string' ? WORDED_LINK_REFUSALS[errorInfo.type] : undefined;
     return answer(
       {
-        message: ours?.messageKey ? t(ours.messageKey) : (errorInfo.message as string) || message || 'An error occurred.',
+        message: ours?.messageKey ? t(ours.messageKey) : (errorInfo.message as string) || message || t('chatView:chat.errorTitle.generic'),
         links: [ours ? { ...link, labelKey: ours.labelKey } : link],
       },
       true,
@@ -107,10 +106,9 @@ export function readTurnFailure(err: unknown, { t, standing, workspaceId }: {
   const edge = edgeBlockOf(err);
   if (edge) return answer(t(edge === 'content' ? 'chatView:chat.sendBlocked' : 'chatView:chat.sendChallenged'), false);
   if (errObj.status === 403) {
-    return answer({ message: message || 'Access denied.', links: [{ url: '/setup/method', label: 'Configure providers' }] }, true);
+    return answer({ message: message || t('chatView:chat.errorTitle.accessDenied'), links: [{ url: '/setup/method', label: 'Configure providers', labelKey: 'chatView:chat.errorLinkConfigureProviders' }] }, true);
   }
-  // The transport words an upload too large for the server itself.
-  if (errObj.status === 413) return answer(message, false);
+  if (errObj.status === 413) return answer(t('chatView:chat.sendTooLarge'), false);
   // No computer to run on, and none will be built: the way out is adding one.
   if (isNeedsComputer(err)) return answer(needsComputerError(t), true);
   // A computer Home could live on, but with its backup off: the way out is turning it on.

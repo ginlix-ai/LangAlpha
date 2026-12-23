@@ -231,7 +231,7 @@ function MiniChartGridWidget({ instance }: WidgetRenderProps<MiniChartGridConfig
         widget_type: 'markets.miniChartGrid',
         widget_id: instance.id,
         label: `${t('dashboard:widgets.miniChartGrid.title')} · ${rows.length}`,
-        description: rows.length ? `${rows.length} symbols, last ${SPARK_DAYS}d` : 'empty',
+        description: rows.length ? t('dashboard:widgets.context.symbolsOver', { count: rows.length, days: SPARK_DAYS }) : t('dashboard:widgets.context.empty'),
         captured_at: new Date().toISOString(),
         text,
         data: { span_days: SPARK_DAYS, cells: rows },

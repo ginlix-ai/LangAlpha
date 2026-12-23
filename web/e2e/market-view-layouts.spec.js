@@ -771,6 +771,18 @@ test('a pane draws in chart coordinates and isolates an invalid drawing on its n
   }).toBe(true);
 });
 
+test('a drawing that never finishes says so in the reader\'s language', async ({ page, context, baseURL }) => {
+  await context.addCookies([{ name: 'locale', value: 'zh-CN', url: baseURL }]);
+  const layout = { name: 'Runaway', arrangement: 'stack', sessions: 80, panes: [{ symbol: '$symbol', study: 'price', draw: 'while (true) {}' }] };
+  await mockAPI(page, {
+    'GET /market-data/daily/stocks/AAPL': { data: bars },
+    'GET /users/me/market-layouts': route => route.fulfill({ json: [{ id: 'runaway', revision: 1, layout }] }),
+  });
+  await page.setViewportSize({ width: 1750, height: 1080 });
+  await page.goto('/market?symbol=AAPL&layout=runaway');
+  await expect(page.locator('[data-drawing=error] [role=alert]')).toHaveText('绘图超时', { timeout: 15000 });
+});
+
 test('live layout follows both sides of a spread, reruns drawings and preserves panel filters', async ({ page }) => {
   const now = Date.UTC(2026, 8, 18, 15);
   await page.clock.install({ time: new Date(now) });

@@ -72,7 +72,7 @@ import { queryKeys } from '@/lib/queryKeys';
 import { BRIEF_PREAMBLE, kickoffSend, type OnboardingKickoff } from '@/packs/finance/welcome/kickoff';
 import { screenshotAttachment } from '@/packs/finance/welcome/screenshots';
 
-const EMPTY_CHAT = 'Start a conversation by typing a message below';
+const EMPTY_CHAT = 'chatView:chat.emptyConversation';
 const TITLE = 'welcome:onboarding.kickoff.threadTitle';
 
 /** A kickoff with nothing but what a test sets. */

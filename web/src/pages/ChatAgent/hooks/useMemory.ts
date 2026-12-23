@@ -16,7 +16,7 @@ interface ListResult {
   /** True while a background refetch is in flight (e.g. after invalidation).
    *  Distinct from `loading`, which is only true on the very first fetch. */
   isFetching: boolean;
-  error: string | null;
+  error: boolean;
   refresh: () => void;
 }
 
@@ -38,7 +38,7 @@ export function useUserMemory(enabled: boolean = true): ListResult {
     entries: data?.entries ?? [],
     loading: isLoading,
     isFetching,
-    error: error ? (error as Error).message || 'Failed to load memory' : null,
+    error: error !== null,
     refresh,
   };
 }
@@ -65,7 +65,7 @@ export function useWorkspaceMemory(
     entries: data?.entries ?? [],
     loading: isLoading,
     isFetching,
-    error: error ? (error as Error).message || 'Failed to load memory' : null,
+    error: error !== null,
     refresh,
   };
 }
@@ -73,7 +73,7 @@ export function useWorkspaceMemory(
 interface ReadResult {
   data: MemoryReadResponse | undefined;
   loading: boolean;
-  error: string | null;
+  error: boolean;
 }
 
 export function useReadUserMemory(key: string | null): ReadResult {
@@ -86,7 +86,7 @@ export function useReadUserMemory(key: string | null): ReadResult {
   return {
     data,
     loading: isLoading,
-    error: error ? (error as Error).message || 'Failed to read memory file' : null,
+    error: error !== null,
   };
 }
 
@@ -103,6 +103,6 @@ export function useReadWorkspaceMemory(
   return {
     data,
     loading: isLoading,
-    error: error ? (error as Error).message || 'Failed to read memory file' : null,
+    error: error !== null,
   };
 }

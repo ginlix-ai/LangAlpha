@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { TickerLogo } from '@/components/TickerLogo';
 import { Input } from '@/components/ui/input';
 import { useSymbolSearch } from '@/hooks/useSymbolSearch';
@@ -14,6 +15,7 @@ interface TickerAutocompleteProps {
 }
 
 export default function TickerAutocomplete({ value, onChange, label }: TickerAutocompleteProps) {
+  const { t } = useTranslation();
   const [query, setQuery] = useState(value);
   const { hits } = useSymbolSearch(query, 20);
   const [showDropdown, setShowDropdown] = useState(false);
@@ -30,10 +32,11 @@ export default function TickerAutocomplete({ value, onChange, label }: TickerAut
     if (!query) return [];
     const q = query.toUpperCase();
     const indexMatches: SearchResult[] = INDEX_SYMBOLS
-      .filter((idx) => idx.symbol.includes(q) || idx.name.toUpperCase().includes(q))
-      .map((idx) => ({ symbol: idx.symbol, name: idx.name, exchangeShortName: 'INDEX', isIndex: true }));
+      .map((idx) => ({ ...idx, shown: t(`automation:price.index.${idx.symbol}`) }))
+      .filter((idx) => [idx.symbol, idx.name, idx.shown].some((word) => word.toUpperCase().includes(q)))
+      .map((idx) => ({ symbol: idx.symbol, name: idx.shown, exchangeShortName: 'INDEX', isIndex: true }));
     return [...indexMatches, ...hits.map((r) => ({ ...r, isIndex: false }))];
-  }, [query, hits]);
+  }, [query, hits, t]);
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {

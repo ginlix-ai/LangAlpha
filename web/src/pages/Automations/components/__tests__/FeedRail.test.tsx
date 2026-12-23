@@ -10,6 +10,11 @@ import { FeedRail } from '../FeedRail';
 
 // With nothing scheduled the rail offers starters, whose cadence reads the
 // user's home zone from a query this test does not answer.
+vi.mock('@/config/supportLinks', async (original) => ({
+  ...(await original<typeof import('@/config/supportLinks')>()),
+  PLATFORM_URL: '/account',
+}));
+
 vi.mock('@/hooks/useHomeTimezone', () => ({ useHomeTimezone: () => 'America/New_York' }));
 
 vi.mock('../../utils/api', async (importOriginal) => ({

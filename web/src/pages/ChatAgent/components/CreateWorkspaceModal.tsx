@@ -354,8 +354,8 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
             {creationStep === 'done' && queuedFiles.length > 0 && (
               <div className="cwm-done-summary">
                 <div className="cwm-done-subtitle">
-                  {doneCount} file{doneCount !== 1 ? 's' : ''} uploaded
-                  {failedCount > 0 && ` · ${failedCount} failed`}
+                  {t('workspaces:filesUploaded', { count: doneCount })}
+                  {failedCount > 0 && ` · ${t('workspaces:filesFailed', { count: failedCount })}`}
                 </div>
               </div>
             )}

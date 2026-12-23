@@ -267,7 +267,7 @@ export function McpImportModal({
               {text.trim() && (
                 <div className="text-[0.6875rem]" style={{ color: preview.error ? 'var(--color-loss)' : 'var(--color-text-tertiary)' }}>
                   {preview.error
-                    ? preview.error
+                    ? t(preview.error.key, preview.error.values)
                     : t('mcp:import.found', { count: preview.servers.length }) +
                       (parseableCount !== preview.servers.length
                         ? ' ' + t('mcp:import.unparseable', { count: preview.servers.length - parseableCount })

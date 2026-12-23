@@ -33,6 +33,13 @@ interface DeleteConfirmModalProps {
   onDeleteFilesChange?: (deleteFiles: boolean) => void;
 }
 
+/** What the dialog says for each kind of thing it deletes. */
+const COPY = {
+  workspace: { title: 'workspace.deleteConfirm.title', ask: 'workspace.deleteConfirm.ask', cannotUndo: 'workspace.deleteConfirm.cannotUndo' },
+  thread: { title: 'thread.deleteConfirm.title', ask: 'thread.deleteConfirm.ask', cannotUndo: 'thread.deleteConfirm.cannotUndo' },
+  groupChat: { title: 'thread.deleteGroupChatConfirm.title', ask: 'thread.deleteGroupChatConfirm.ask', cannotUndo: 'thread.deleteGroupChatConfirm.cannotUndo' },
+} as const;
+
 /**
  * DeleteConfirmModal Component
  *
@@ -53,8 +60,7 @@ function DeleteConfirmModal({
   onDeleteFilesChange,
 }: DeleteConfirmModalProps) {
   const { t } = useTranslation();
-  const itemLabel = itemType === 'thread' ? 'thread' : itemType === 'groupChat' ? 'group chat' : 'workspace';
-  const itemLabelCapitalized = itemType === 'thread' ? 'Thread' : itemType === 'groupChat' ? 'group chat' : 'Workspace';
+  const copy = COPY[itemType];
   const kept = itemType === 'workspace' ? ownMachine : null;
 
   return (
@@ -74,7 +80,7 @@ function DeleteConfirmModal({
             <AlertTriangle className="h-5 w-5" style={{ color: 'var(--color-loss)' }} />
           </div>
           <DialogTitle className="text-xl font-semibold" style={{ color: 'var(--color-text-primary)' }}>
-            Delete {itemLabelCapitalized}
+            {t(copy.title)}
           </DialogTitle>
         </div>
 
@@ -82,10 +88,10 @@ function DeleteConfirmModal({
         <DialogDescription asChild>
           <div>
             <p className="text-sm mb-2" style={{ color: 'var(--color-text-primary)' }}>
-              Are you sure you want to delete the {itemLabel}
+              {t(copy.ask)}
             </p>
             <p className="text-base font-medium mb-4" style={{ color: 'var(--color-text-primary)' }}>
-              &ldquo;{workspaceName}&rdquo;?
+              {t('common.quotedAsk', { name: workspaceName })}
             </p>
             {kept ? (
               <>
@@ -102,7 +108,7 @@ function DeleteConfirmModal({
               </>
             ) : (
               <p className="text-xs" style={{ color: 'var(--color-loss)', opacity: 0.8 }}>
-                This action cannot be undone. All data in this {itemLabel} will be permanently deleted.
+                {t(copy.cannotUndo)}
               </p>
             )}
             {note && (
@@ -147,7 +153,7 @@ function DeleteConfirmModal({
             className="px-4 py-2 rounded-md text-sm font-medium transition-colors hover:bg-foreground/10 disabled:opacity-50 disabled:cursor-not-allowed"
             style={{ color: 'var(--color-text-primary)' }}
           >
-            Cancel
+            {t('common.cancel')}
           </button>
           <button
             type="button"
@@ -155,7 +161,7 @@ function DeleteConfirmModal({
             disabled={isDeleting}
             className="px-4 py-2 rounded-md text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed bg-(--color-btn-danger) text-white"
           >
-            {isDeleting ? 'Deleting...' : 'Delete'}
+            {isDeleting ? t('common.deleting') : t('common.delete')}
           </button>
         </div>
       </DialogContent>

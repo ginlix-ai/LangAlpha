@@ -255,7 +255,7 @@ export function ErrorBanner({ error, className, style, reportThreadId }: ErrorBa
     );
   }
 
-  const parsed = parseErrorMessage(error as string);
+  const parsed = parseErrorMessage(error as string, t);
   return (
     <div className={baseClass} style={baseStyle}>
       <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" style={{ color: 'var(--color-loss)' }} />

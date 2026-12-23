@@ -27,6 +27,8 @@
     "kit.*": "lib/appBridge/hostContext.ts reads the whole section with i18n.getResource, which names no key",
     "auth.*": "the sign-in pages' copy: what an oss build drops is platform mode's sign-in, and VITE_PRIVACY_URL picks agreeToTerms or agreeToTermsOnly",
     "computer.largerSlot.*": "the composer's plan notice, which only platform mode's entry draws",
+    "chat.errorLinkManagePlan": "platform mode's entry reads it",
+    "chat.errorLinkViewUsage": "platform mode's entry reads it",
     "workspace.notOnPlan": "platform mode's entry reads it",
     "workspace.tierLimitReached": "platform mode's entry reads it",
     "workspace.workspaceLimitReached": "platform mode's entry reads it",

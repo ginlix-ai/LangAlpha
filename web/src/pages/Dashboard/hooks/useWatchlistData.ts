@@ -1,4 +1,5 @@
 import { useCallback, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useToast } from '@/components/ui/use-toast';
 import { addWatchlistItem, deleteWatchlistItem, type AddWatchlistItemPayload } from '../utils/watchlistItems';
@@ -58,6 +59,7 @@ interface ApiError {
  * Refactored to use TanStack Query for optimal polling and caching.
  */
 export function useWatchlistData() {
+  const { t } = useTranslation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
@@ -125,8 +127,8 @@ export function useWatchlistData() {
         queryClient.invalidateQueries({ queryKey: watchlistItemsQuery.queryKey });
 
         toast({
-          title: 'Stock added',
-          description: `${itemData.symbol} has been added to your watchlist.`,
+          title: t('dashboard:watchlistToast.added'),
+          description: t('dashboard:watchlistToast.addedBody', { symbol: itemData.symbol }),
         });
         return true;
       } catch (e: unknown) {
@@ -141,20 +143,20 @@ export function useWatchlistData() {
         if (status === 409 || msg.toLowerCase().includes('already exists')) {
           toast({
             variant: 'destructive',
-            title: 'Already in watchlist',
-            description: `${itemData.symbol} is already in your watchlist.`,
+            title: t('dashboard:watchlistToast.duplicate'),
+            description: t('dashboard:watchlistToast.duplicateBody', { symbol: itemData.symbol }),
           });
         } else {
           toast({
             variant: 'destructive',
-            title: 'Cannot add stock',
-            description: msg || 'Failed to add to watchlist. Please try again.',
+            title: t('dashboard:watchlistToast.addFailed'),
+            description: msg || t('dashboard:watchlistToast.addFailedBody'),
           });
         }
         return false;
       }
     },
-    [currentWatchlistId, queryClient, toast]
+    [currentWatchlistId, queryClient, toast, t]
   );
 
   const handleDelete = useCallback(

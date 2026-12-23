@@ -279,6 +279,7 @@
     "busyRunningSend": "Another reply was still running in this chat, so this message wasn't sent. Retry once it finishes.",
     "reconnectFailed": "Couldn't reconnect to this reply. Refresh to see where it stands.",
     "reconnectSignedOut": "You've been signed out. Sign in again to keep following this reply.",
+    "sendTooLarge": "Files too large. Try smaller files or fewer attachments.",
     "sendBlocked": "A firewall blocked this message, most likely because of something in it, such as pasted code or HTML.",
     "sendChallenged": "A firewall stopped this message until the page is reloaded. Reload it and send again.",
     "historyLoadFailed": "This chat couldn't be loaded. Refresh to try again.",
@@ -1012,7 +1013,35 @@
     "dockRestore": "Message",
     "dockWorking": "Working",
     "dockPillHint": "Click to open, drag to move",
-    "dockWaiting": "Waiting for you"
+    "dockWaiting": "Waiting for you",
+    "emptyConversation": "Start a conversation by typing a message below",
+    "sendFailed": "Failed to send message",
+    "sendFailedRetry": "Failed to send message. Please try again.",
+    "resumeFailedRetry": "Failed to resume this turn. Please try again.",
+    "requestFailedRetry": "Failed to process request. Please try again.",
+    "turnError": "An error occurred while processing your request.",
+    "errorLinkConfigureProviders": "Configure providers",
+    "errorTitle": {
+      "generic": "An error occurred",
+      "accessDenied": "Access denied.",
+      "status": "Error {{code}}",
+      "request": "Request failed",
+      "model": "Model error",
+      "rateLimit": "Rate limit exceeded",
+      "auth": "Authentication error",
+      "unknown": "Something went wrong"
+    },
+    "sourceAria": "Source: {{name}}",
+    "shared": {
+      "back": "Back to {{brand}}",
+      "untitled": "Shared Conversation",
+      "loadingHistory": "Loading history...",
+      "loading": "Loading conversation...",
+      "files": "Workspace Files",
+      "readOnly": "This is a read-only shared conversation",
+      "poweredBy": "Powered by <1>{{brand}}</1>"
+    },
+    "openChat": "Open chat"
   },
   "report": {
     "bannerAction": "Report this",

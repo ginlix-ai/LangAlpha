@@ -158,3 +158,12 @@ export function formatPct(val: number | null | undefined): string {
 export function itemNumber(item: string): string {
   return item.replace(/^item\s+/i, '');
 }
+
+/** A sector in the reader's language. The catalog keys a name by its words in
+ *  camel case (`Real Estate` is `realEstate`), with a shorter form for a bar's
+ *  narrow label where one is needed; a name it does not hold prints as it came. */
+export function sectorLabel(name: string, t: TFunction, form: 'full' | 'short' = 'full'): string {
+  const key = name.toLowerCase().replace(/[^a-z]+([a-z])/g, (_, letter: string) => letter.toUpperCase());
+  const full = t(`toolArtifact:sectorName.${key}`, { defaultValue: name });
+  return form === 'short' ? t(`toolArtifact:sectorShort.${key}`, { defaultValue: full }) : full;
+}

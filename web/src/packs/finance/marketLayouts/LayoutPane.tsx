@@ -61,6 +61,7 @@ export function LayoutPane({ spec, preferredStyle, timeframe, timezone, selected
   const dates = history.dates;
   const drawn = usePaneDrawing(spec.draw, bars, symbol, theme === 'dark', timezone);
   const drawing = drawn?.drawing;
+  const drawError = drawn?.timedOut ? t('marketView:layouts.drawingTimedOut') : drawn?.error;
   const candles = isCandlePane(spec);
   const { code, decimals } = history.display[symbol];
   const priceFormat = useMemo(() => chartPriceFormat({ current: { code, decimals } }), [code, decimals]);
@@ -307,11 +308,11 @@ export function LayoutPane({ spec, preferredStyle, timeframe, timezone, selected
   const insufficient = !bars.length || (!candles && bars.length <= (period ?? 0));
   return (
     <section data-active={active || undefined} data-timeframe={timeframe} onFocusCapture={() => onActivate(index)} className={candles ? 'layout-pane layout-candles' : 'layout-pane'}>
-      <header data-drawing={spec.draw ? !drawn ? 'pending' : drawn.error ? 'error' : 'ready' : undefined}>
+      <header data-drawing={spec.draw ? !drawn ? 'pending' : drawError ? 'error' : 'ready' : undefined}>
         {pinned && <Pin size={12} aria-label={t('marketView:layouts.pinned')} />}
         {candles && onStyle && <PriceStylePicker compact allowProfile={timeframe !== '1min'} style={preferredStyle} onChange={style => onStyle(index, style)} />}
         {heading}
-        {drawn?.error && <span role="alert" title={drawn.error}>{drawn.error}</span>}
+        {drawError && <span role="alert" title={drawError}>{drawError}</span>}
         {profile && <span data-profile={profile.status} title={t('marketView:priceStyle.volume-profileHint')}>{profile.label}</span>}
         {spec.ma?.map((n, j) => <span key={n} style={{ color: maColor(n, j) }}>MA{n}</span>)}
         {onLatest && focus && (

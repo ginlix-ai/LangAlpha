@@ -40,7 +40,7 @@ function WatchlistWidget({ instance }: WidgetRenderProps<WatchlistConfig>) {
         widget_type: 'watchlist.list',
         widget_id: instance.id,
         label: t('dashboard:widgets.watchlist.title') + ' · ' + rows.length,
-        description: rows.length ? `${rows.length} symbol${rows.length === 1 ? '' : 's'}` : 'empty',
+        description: rows.length ? t('dashboard:widgets.context.symbols', { count: rows.length }) : t('dashboard:widgets.context.empty'),
         captured_at: new Date().toISOString(),
         text,
         data: { rows },

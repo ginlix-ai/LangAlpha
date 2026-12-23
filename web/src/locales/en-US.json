@@ -47,7 +47,9 @@
       "dropped": "{{name}} was dropped over {{over}}.",
       "cancelled": "Moving {{name}} was cancelled."
     },
-    "infoAbout": "About {{name}}"
+    "infoAbout": "About {{name}}",
+    "quotedAsk": "“{{name}}”?",
+    "deleting": "Deleting..."
   },
   "auth": {
     "login": "Sign in",
@@ -125,7 +127,11 @@
       "weakPassword": "Password doesn't meet the requirements yet.",
       "otpExpired": "This link is invalid or has expired.",
       "samePassword": "Your new password must be different from your current one.",
-      "generic": "Something went wrong. Please try again."
+      "generic": "Something went wrong. Please try again.",
+      "loginFailed": "Login failed",
+      "signupFailed": "Sign up failed",
+      "linkNotSent": "Failed to send link",
+      "emailNotSent": "Failed to send email"
     }
   },
   "sidebar": {
@@ -304,7 +310,12 @@
     "filesUploadNote": "Uploaded after workspace is created · 50 MB max per file",
     "dragFilesHere": "Drag files here or ",
     "clickToBrowse": "click to browse",
-    "cosWorksOn": "Works on"
+    "cosWorksOn": "Works on",
+    "deleteConfirm": {
+      "title": "Delete Workspace",
+      "ask": "Are you sure you want to delete the workspace",
+      "cannotUndo": "This action cannot be undone. All data in this workspace will be permanently deleted."
+    }
   },
   "computer": {
     "nameLabel": "Name",
@@ -836,7 +847,17 @@
     "noArchivedThreads": "No archived threads",
     "failedPinThread": "Failed to pin thread. Please try again.",
     "failedUnpinThread": "Failed to unpin thread. Please try again.",
-    "failedArchiveThread": "Failed to archive thread. Please try again."
+    "failedArchiveThread": "Failed to archive thread. Please try again.",
+    "deleteConfirm": {
+      "title": "Delete Thread",
+      "ask": "Are you sure you want to delete the thread",
+      "cannotUndo": "This action cannot be undone. All data in this thread will be permanently deleted."
+    },
+    "deleteGroupChatConfirm": {
+      "title": "Delete group chat",
+      "ask": "Are you sure you want to delete the group chat",
+      "cannotUndo": "This action cannot be undone. All data in this group chat will be permanently deleted."
+    }
   },
   "share": {
     "copyLink": "Copy link"
@@ -951,7 +972,9 @@
       "unread": "Unread",
       "showMore_one": "{{count}} more group chat",
       "showMore_other": "{{count}} more group chats"
-    }
+    },
+    "tooManyRequests": "Too many concurrent requests. Please wait a moment.",
+    "rateLimited": "Rate limit exceeded. Please try again later."
   },
   "context": {
     "quote": {

@@ -217,5 +217,7 @@
   "freqDays": "按星期",
   "monthDay": "{{day}} 日",
   "lastDay": "最后一天",
-  "skipsShortMonths": "不足 {{day}} 天的月份会被跳过。选择“最后一天”可在每月月底运行。"
+  "skipsShortMonths": "不足 {{day}} 天的月份会被跳过。选择“最后一天”可在每月月底运行。",
+  "censusFinished_one": "{{count}} 个已结束",
+  "censusFinished_other": "{{count}} 个已结束"
 }

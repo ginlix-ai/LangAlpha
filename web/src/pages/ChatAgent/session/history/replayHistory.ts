@@ -375,7 +375,7 @@ export async function loadConversationHistory(
           const failure = readStreamFailure(event, text, readTurnRefusal(event), rt.workspaceId, rt.t);
           handleHistoryError({
             assistantMessageId: msgId,
-            failure: failure ?? { message: text || 'An error occurred while processing your request.' },
+            failure: failure ?? { message: text || rt.t('chatView:chat.turnError') },
             unloaded: event.type === 'replay_unavailable',
             setMessages: setMessagesForHandlers,
           });

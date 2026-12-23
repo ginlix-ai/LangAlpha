@@ -95,7 +95,6 @@
     "filledFrom": "Filled from \"{{name}}\".",
     "filledFromMore_one": "Filled from \"{{name}}\". {{count}} more connector in the config: use Import JSON to add them all.",
     "filledFromMore_other": "Filled from \"{{name}}\". {{count}} more connectors in the config: use Import JSON to add them all.",
-    "pasteNoServer": "No connector found in the pasted config.",
     "nameLabel": "Name",
     "namePlaceholder": "my_server",
     "nameHint": "Letters, digits and underscores. Suggested from the address; change it if you like.",
@@ -171,7 +170,16 @@
     "urlUserinfo": "Take the user name and password out of the address, and send the key as a header instead.",
     "urlSecret": "Keys can't go in the address. Add the key as a header instead.",
     "urlMalformed": "This isn't a complete address. Check it for a typo.",
-    "importNotAdded": "The import didn't add this connector:"
+    "importNotAdded": "The import didn't add this connector:",
+    "urlRequired": "Enter an address.",
+    "openQuote": "The command has a quote that is never closed.",
+    "commandRequired": "Enter a command.",
+    "textTooLong": "Use {{max}} characters or fewer.",
+    "invalidValue": "This value can't be used here.",
+    "envKeyInvalid": "\"{{name}}\" can't be a variable name. Start with a letter or underscore, then use letters, digits, - or _.",
+    "headerNameInvalid": "\"{{name}}\" can't be a header name. Start with a letter or underscore, then use letters, digits, - or _.",
+    "secretRefMalformed": "This secret reference is incomplete. Write it as ${vault:NAME}.",
+    "hostVariable": "Variables like $NAME aren't filled in here. Use the value itself, or ${vault:NAME} for a key in Secrets."
   },
   "probe": {
     "checking": "Checking the connector…",
@@ -244,7 +252,12 @@
     "enable": "Switch on",
     "enabled": "On",
     "enableHint": "Imported connectors start off. Switch them on to use them in your workspaces. Each one passed its check before it was added.",
-    "fix": "Fix"
+    "fix": "Fix",
+    "noServers": "No connector found. The config should look like {\"mcpServers\": { … }}.",
+    "badName": "A connector in this config has no name.",
+    "notObject": "\"{{name}}\" isn't set up as a connector: its value should be a JSON object.",
+    "unknownType": "\"{{name}}\" has a type that isn't supported: {{type}}.",
+    "noTransport": "\"{{name}}\" needs a command or an address."
   },
   "check": {
     "failedLead_one": "Not saved. This connector did not pass its check:",

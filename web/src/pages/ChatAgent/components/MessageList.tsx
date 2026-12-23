@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { useBotChatMode } from '@/lib/transcriptDisplay';
 import { CardColumn } from './charts/TermCard';
 import { useStableArray } from '@/hooks/useStableArray';
@@ -180,6 +181,7 @@ interface HeldTranscript {
 }
 
 function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagentView, readOnly, allowFiles, feedbackByTurn, dispatcherContext, starting, ranHere: rememberedRanHere, plans: latestPlans, holding, holdLine, forkDivider: latestForkDivider = null, emptyState, waitingOnReader = false, currentSteps, onCountedRows, openWork = null }: MessageListProps): React.ReactElement | null {
+  const { t } = useTranslation();
   // A history load writes the transcript an event at a time as its response
   // arrives. Drawn as it went, a finished turn showed its work open above no
   // answer and then folded it away once the answer and its end landed. The
@@ -607,7 +609,7 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
       <div className="flex flex-col items-center justify-center min-h-full py-12">
         {emptyState ?? (
           <p className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
-            Start a conversation by typing a message below
+            {t('chatView:chat.emptyConversation')}
           </p>
         )}
       </div>

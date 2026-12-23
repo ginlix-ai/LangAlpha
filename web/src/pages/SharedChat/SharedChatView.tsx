@@ -22,7 +22,7 @@ import { LinkActionsContext, SHARE_LINK_ACTIONS } from '../ChatAgent/contexts/Li
 import { useAuth } from '../../contexts/AuthContext';
 import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
 import { useShareInApp } from './shareInApp';
-import { useTranslation } from 'react-i18next';
+import { Trans, useTranslation } from 'react-i18next';
 import { toast } from '@/components/ui/use-toast';
 import {
   handleHistoryUserMessage,
@@ -635,16 +635,16 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
               to="/"
               className="p-2 rounded-md transition-colors shrink-0 hover:bg-(--color-border-muted)"
               style={{ color: 'var(--color-text-primary)' }}
-              title={`Back to ${BRAND_NAME}`}
+              title={t('chatView:chat.shared.back')}
             >
               <ArrowLeft className="h-5 w-5" />
             </Link>}
             <h1 className="title-font text-[length:var(--cs-text-heading,1rem)] leading-6 font-semibold tracking-[var(--cs-title-track,-0.01em)] whitespace-nowrap truncate" style={{ color: 'var(--color-text-primary)' }}>
-              {metadata.workspace_name || metadata.title || 'Shared Conversation'}
+              {metadata.workspace_name || metadata.title || t('chatView:chat.shared.untitled')}
             </h1>
             {loading && (
               <span className="text-xs whitespace-nowrap" style={{ color: 'var(--color-text-tertiary)' }}>
-                Loading history...
+                {t('chatView:chat.shared.loadingHistory')}
               </span>
             )}
           </div>
@@ -659,8 +659,8 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
                 aria-pressed={showFilePanel}
                 className={cn('transition-colors hover:bg-(--color-border-muted)', isMobile ? 'p-2 rounded-md' : 'p-1.5 -mr-2 rounded-[4px]')}
                 style={{ color: 'var(--color-text-primary)' }}
-                title="Workspace Files"
-                aria-label="Workspace Files"
+                title={t('chatView:chat.shared.files')}
+                aria-label={t('chatView:chat.shared.files')}
               >
                 <PanelRight className={isMobile ? 'h-5 w-5' : 'h-4 w-4'} />
               </button>
@@ -688,7 +688,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
                         <span aria-hidden="true" className="shrink-0">
                           <Loader size={20} className="text-(--color-text-tertiary)" />
                         </span>
-                        <span className="ml-2 text-sm" style={{ color: 'var(--color-text-tertiary)' }}>Loading conversation...</span>
+                        <span className="ml-2 text-sm" style={{ color: 'var(--color-text-tertiary)' }}>{t('chatView:chat.shared.loading')}</span>
                       </div>
                     ) : (
                       <WorkspaceProvider workspaceId={null} downloadFile={imageDownloader} folders={folders}>
@@ -725,14 +725,15 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
                       className="text-sm px-1 py-2"
                       style={{ color: 'var(--color-text-tertiary)' }}
                     >
-                      This is a read-only shared conversation
+                      {t('chatView:chat.shared.readOnly')}
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-xs px-1" style={{ color: 'var(--color-text-tertiary)' }}>
-                        Powered by{' '}
-                        <Link to="/" className="font-medium text-(--color-graphite) hover:underline">
-                          {BRAND_NAME}
-                        </Link>
+                        <Trans
+                          t={t}
+                          i18nKey="chatView:chat.shared.poweredBy"
+                          components={{ 1: <Link to="/" className="font-medium text-(--color-graphite) hover:underline" /> }}
+                        />
                       </span>
                       <button
                         disabled

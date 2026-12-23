@@ -43,7 +43,7 @@
   "back": "后退",
   "forward": "前进",
   "noFilesYet": "暂无文件",
-  "noTypeMatches": "没有 {{type}} 文件",
+  "noTypeMatches": "没有{{type}}类文件",
   "openFile": "打开文件",
   "driveUnavailable": "Drive 暂时无法使用。",
   "files": "文件",
@@ -380,5 +380,38 @@
     "openInWorkspace": "在工作区中打开",
     "openInNewTab": "在新标签页中打开",
     "copyLink": "复制链接"
-  }
+  },
+  "sort": {
+    "nameAsc": "名称 A-Z",
+    "nameDesc": "名称 Z-A",
+    "type": "类型"
+  },
+  "fileType": {
+    "Docs": "文档",
+    "Code": "代码",
+    "Data": "数据",
+    "Image": "图片",
+    "Other": "其他"
+  },
+  "backedUp": "已备份",
+  "modifiedSinceBackup": "上次备份后有改动",
+  "backupFailed": "备份失败",
+  "uploadFailed": "上传失败",
+  "uploadTooLarge": "文件过大，无法上传（{{size}} MB）。",
+  "listFailed": "文件列表加载失败",
+  "listUnavailable": "沙箱不可用",
+  "csvEmpty": "没有数据",
+  "csvTruncated": "仅显示前 {{shown}} 行，共 {{total}} 行",
+  "exportPreset": {
+    "equityResearch": "股票研究",
+    "academic": "学术",
+    "technical": "技术",
+    "general": "通用"
+  },
+  "fontGroup": {
+    "sans": "无衬线",
+    "serif": "衬线",
+    "mono": "等宽"
+  },
+  "fontSystem": "系统字体"
 }

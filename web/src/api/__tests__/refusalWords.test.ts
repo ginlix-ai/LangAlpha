@@ -82,7 +82,7 @@ describe("a pack's words for its refusal", () => {
 
   it("leaves base's words for that status to a refusal no pack words", () => {
     expect(turnRefused({ code: 'p.unworded', message: 'English.' }, 403).banner).toEqual({
-      message: 'English.', links: [{ url: '/setup/method', label: 'Configure providers' }],
+      message: 'English.', links: [{ url: '/setup/method', label: 'Configure providers', labelKey: 'chatView:chat.errorLinkConfigureProviders' }],
     });
     expect(turnRefused({ message: 'Slow down.' }, 429).answered).toBe(true);
   });

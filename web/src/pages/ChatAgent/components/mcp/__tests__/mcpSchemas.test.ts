@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest';
+import i18n from '@/i18n';
 import {
   serverNameError,
   validateMcpServer,
-  validateRemoteUrl,
-  validateArg,
-  isValidSecretValue,
+  remoteUrlProblem,
+  secretValueProblem,
   collectVaultRefs,
   refsOnlyValue,
   DESCRIPTION_MAX,
@@ -75,8 +75,8 @@ describe('mcpSchemas — name shape', () => {
     const result = validateMcpServer(stdio({ name: '__has-dash' }));
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.errors.map((e) => e.message)).toEqual([
-      'name must be 1-64 chars: letter/underscore then letters/digits/underscores',
+    expect(result.errors.map((e) => e.key)).toEqual([
+      'mcp:modal.nameShape',
     ]);
   });
 });
@@ -109,7 +109,7 @@ describe('mcpSchemas — command shape', () => {
 
 describe('mcpSchemas — URL policy', () => {
   it('accepts a plain https url', () => {
-    expect(validateRemoteUrl('https://api.example.com/mcp')).toBeNull();
+    expect(remoteUrlProblem('https://api.example.com/mcp')).toBeNull();
     expect(validateMcpServer(http({ url: 'https://api.example.com/mcp' })).ok).toBe(true);
   });
 
@@ -117,14 +117,14 @@ describe('mcpSchemas — URL policy', () => {
     ['OData batch path', 'https://api.example.com/$batch'],
     ['OData query options', "https://api.example.com/odata?$filter=status%20eq%20'active'&$top=100"],
   ])('accepts bare $$word URL conventions — %s', (_label, url) => {
-    expect(validateRemoteUrl(url)).toBeNull();
+    expect(remoteUrlProblem(url)).toBeNull();
   });
 
   it.each([
     ['brace env placeholder', 'https://api.example.com/${VAR}/mcp'],
     ['unclosed brace form', 'https://api.example.com/${vault:TOK'],
   ])('rejects brace placeholder forms — %s', (_label, url) => {
-    expect(validateRemoteUrl(url)).not.toBeNull();
+    expect(remoteUrlProblem(url)).not.toBeNull();
   });
 
   it.each([
@@ -148,23 +148,23 @@ describe('mcpSchemas — URL policy', () => {
     ['ipv6 loopback', 'https://[::1]/mcp'],
     ['vault smuggle', 'https://example.com/${vault:TOKEN}'],
   ])('rejects %s', (_label, url) => {
-    expect(validateRemoteUrl(url)).not.toBeNull();
+    expect(remoteUrlProblem(url)).not.toBeNull();
     expect(validateMcpServer(http({ url })).ok).toBe(false);
   });
 
   it('rejects the GCP/AWS metadata IP specifically (169.254.169.254)', () => {
-    expect(validateRemoteUrl('https://169.254.169.254/')).toMatch(/disallowed IP/);
+    expect(remoteUrlProblem('https://169.254.169.254/')).toBe('local');
   });
 });
 
 describe('mcpSchemas — secret value policy (vault-ref vs bare $VAR)', () => {
   it('accepts a full ${vault:NAME} reference', () => {
-    expect(isValidSecretValue('${vault:MY_TOKEN}')).toBe(true);
+    expect(secretValueProblem('${vault:MY_TOKEN}')).toBeNull();
   });
 
   it('accepts a clean literal', () => {
-    expect(isValidSecretValue('plain-literal-123')).toBe(true);
-    expect(isValidSecretValue('')).toBe(true);
+    expect(secretValueProblem('plain-literal-123')).toBeNull();
+    expect(secretValueProblem('')).toBeNull();
   });
 
   it('rejects two spellings of one header name', () => {
@@ -172,7 +172,7 @@ describe('mcpSchemas — secret value policy (vault-ref vs bare $VAR)', () => {
       http({ headers: { Authorization: 'Bearer a', authorization: 'Bearer b' } }),
     );
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.errors.map((e) => e.message)).toContain('header names must be unique case-insensitively');
+    if (!result.ok) expect(result.errors.map((e) => e.key)).toContain('mcp:modal.duplicateHeader');
   });
 
   it('keeps env names case-sensitive', () => {
@@ -183,8 +183,8 @@ describe('mcpSchemas — secret value policy (vault-ref vs bare $VAR)', () => {
   });
 
   it('accepts a ref embedded in a literal, the shape an auth header takes', () => {
-    expect(isValidSecretValue('Bearer ${vault:TOKEN}')).toBe(true);
-    expect(isValidSecretValue('use ${vault:X} here')).toBe(true);
+    expect(secretValueProblem('Bearer ${vault:TOKEN}')).toBeNull();
+    expect(secretValueProblem('use ${vault:X} here')).toBeNull();
   });
 
   it.each([
@@ -194,7 +194,7 @@ describe('mcpSchemas — secret value policy (vault-ref vs bare $VAR)', () => {
     ['malformed vault ref', '${vault:bad'],
     ['malformed ref beside a good one', '${vault:A} ${vault:'],
   ])('rejects %s', (_label, value) => {
-    expect(isValidSecretValue(value)).toBe(false);
+    expect(secretValueProblem(value)).not.toBeNull();
   });
 
   it('rejects an env map with a bare host-env value', () => {
@@ -244,7 +244,7 @@ describe('mcpSchemas — stdio args policy (vault refs vs host-env placeholders)
     ['non-identifier dollar ($100)', '$100'],
     ['bare dollar before digit', '--cost=$50'],
   ])('accepts %s', (_label, arg) => {
-    expect(validateArg(arg)).toBeNull();
+    expect(secretValueProblem(arg)).toBeNull();
     expect(validateMcpServer(stdio({ args: [arg] })).ok).toBe(true);
   });
 
@@ -253,7 +253,7 @@ describe('mcpSchemas — stdio args policy (vault refs vs host-env placeholders)
     ['dollar host-env', '$HOME'],
     ['embedded host-env', '--dir=${HOME}/x'],
   ])('rejects host-env placeholder %s', (_label, arg) => {
-    expect(validateArg(arg)).toMatch(/host-env placeholder/);
+    expect(secretValueProblem(arg)).toBe('mcp:modal.hostVariable');
     expect(validateMcpServer(stdio({ args: [arg] })).ok).toBe(false);
   });
 
@@ -261,7 +261,7 @@ describe('mcpSchemas — stdio args policy (vault refs vs host-env placeholders)
     ['unterminated vault ref', '--x=${vault:bad'],
     ['bare malformed vault', '${vault:'],
   ])('rejects malformed vault ref %s', (_label, arg) => {
-    expect(validateArg(arg)).toMatch(/malformed vault reference/);
+    expect(secretValueProblem(arg)).toBe('mcp:modal.secretRefMalformed');
     expect(validateMcpServer(stdio({ args: [arg] })).ok).toBe(false);
   });
 
@@ -303,18 +303,47 @@ describe('mcpSchemas — length caps', () => {
   });
 });
 
-// zod/mini carries no locale, so an issue without a message of its own would
-// read "Invalid input" in the modal unless validateMcpServer supplies English.
-describe('mcpSchemas: messages for issues without their own', () => {
-  it('explains the cap and the type in English', () => {
-    const result = validateMcpServer(stdio({ description: 'a'.repeat(DESCRIPTION_MAX + 1), args: ['ok', 3] }));
-    expect(result).toEqual({
-      ok: false,
-      errors: [
-        { path: 'args.1', message: 'Invalid input: expected string, received number' },
-        { path: 'description', message: `Too big: expected string to have <=${DESCRIPTION_MAX} characters` },
-      ],
+// Every refusal is a copy key the form passes to `t`, so one left without words
+// would show as a bare key, or as zod's own English.
+describe('mcpSchemas: what a refusal says', () => {
+  it('names the cap and the entry, and has words in both languages', () => {
+    const checked = [
+      stdio({
+        command: ' ',
+        description: 'a'.repeat(DESCRIPTION_MAX + 1),
+        args: ['ok', 3],
+        env: { 'a b': '$HOME', T: '${vault:' },
+      }),
+      stdio({ name: 'a-b', command: 'x'.repeat(257) }),
+      stdio({ name: 'class' }),
+      http({ url: '', headers: { 'a b': 'v', A: '1', a: '2' } }),
+    ].flatMap((input) => {
+      const result = validateMcpServer(input);
+      return result.ok ? [] : result.errors;
     });
+    expect(checked).toContainEqual(
+      expect.objectContaining({ path: 'description', key: 'mcp:modal.textTooLong', values: expect.objectContaining({ max: DESCRIPTION_MAX }) }),
+    );
+    expect(checked).toContainEqual(expect.objectContaining({ path: 'args.1', key: 'mcp:modal.invalidValue' }));
+    for (const lng of ['en-US', 'zh-CN']) {
+      for (const { key, values } of checked) {
+        expect(i18n.exists(key, { lng }), `${lng} ${key}`).toBe(true);
+        expect(i18n.t(key, { lng, ...values })).not.toMatch(/\{\{|undefined/);
+      }
+    }
+    expect(i18n.t('mcp:modal.envKeyInvalid', { lng: 'en-US', name: 'a b' })).toContain('"a b"');
+  });
+});
+
+describe('mcpSchemas: an http address', () => {
+  it.each([
+    ['http://example.com/mcp', 'scheme'],
+    ['http://localhost:3000/mcp', 'local'],
+    ['http://user:pw@example.com/', 'userinfo'],
+    ['ftp://example.com/', 'scheme'],
+    ['ht\ttp://example.com/', 'scheme'],
+  ])('says what still blocks %s once https is used', (url, problem) => {
+    expect(remoteUrlProblem(url)).toBe(problem);
   });
 });
 
