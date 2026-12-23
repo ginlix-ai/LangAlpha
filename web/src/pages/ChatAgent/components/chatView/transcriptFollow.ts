@@ -289,7 +289,7 @@ export function createTranscriptFollow({
     },
     attach(el, hold) {
       engine?.stop();
-      const own = createStreamFollow(el, following);
+      const own = createStreamFollow(el, following, claimed);
       c = el;
       engine = own;
       const releaseView = holdThroughViewResize(el, follow, hold);

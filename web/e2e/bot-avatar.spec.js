@@ -16,7 +16,14 @@ test.beforeEach(async ({ page }) => {
     'GET /bots': { bots: [bot] },
   });
   await replayNothing();
-  await page.goto(`/chat/t/${TH}`);
+  // The page load can outlast an assertion's wait on a slow CPU, so it is
+  // waited for here rather than by whichever check a test makes first.
+  await Promise.all([
+    page.waitForEvent('requestfinished', (request) => request.url().includes(`/threads/${TH}/messages/replay`)),
+    page.goto(`/chat/t/${TH}`),
+  ]);
+  // Disabled until the history is drawn, and focus() does not wait for that.
+  await expect(page.locator('[data-handoff="composer"] textarea')).toBeEnabled();
 });
 
 test('the idle bot looks across the chat even beyond its button', async ({ page }) => {
@@ -40,8 +47,6 @@ test('hover only enlarges the avatar, clicking the name opens settings and copy 
   const drawing = avatar.getByTestId('bot-character');
   const options = page.getByRole('dialog', { name: 'Options for Sprout' });
   const input = page.locator('[data-handoff="composer"] textarea');
-  // Disabled until the history loads, and focus() does not wait for that.
-  await expect(input).toBeEnabled();
   await input.focus();
   await expect(avatar).toBeVisible();
   const before = await drawing.boundingBox();

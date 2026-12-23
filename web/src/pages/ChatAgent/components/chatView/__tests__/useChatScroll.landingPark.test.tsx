@@ -2,7 +2,8 @@
  * A send's landing owns the view until it ends, so a reply that outgrows the
  * view under it cannot let a reader who stays put go there and then. When
  * nothing grows again afterwards (the reply landed whole, or the turn ended),
- * the end of the landing is the only moment left to offer them the jump.
+ * the end of the landing is the only moment left to offer them the jump. A
+ * reply that outgrows it later lets them go without moving them.
  */
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -11,6 +12,7 @@ import { scrollMemory } from '@/lib/scrollMemory';
 import { useChatScroll } from '../useChatScroll';
 
 const VIEW_H = 500;
+let viewH = VIEW_H;
 // Where the sent message sits in the transcript, and the scrollTop that pins
 // it under the top of the view.
 const SENT_AT = 1916;
@@ -21,7 +23,7 @@ let ownH = 2000;
 
 const measureViewport = (el: HTMLElement | null) => {
   if (!el) return;
-  Object.defineProperty(el, 'clientHeight', { value: VIEW_H, configurable: true });
+  Object.defineProperty(el, 'clientHeight', { get: () => viewH, configurable: true });
   Object.defineProperty(el, 'scrollHeight', { get: () => contentH, configurable: true });
   el.getBoundingClientRect = () => ({ top: 0, height: VIEW_H }) as DOMRect;
 };
@@ -32,7 +34,9 @@ const measureSent = (el: HTMLElement | null) => {
   if (el) el.getBoundingClientRect = () => ({ top: SENT_AT - viewport().scrollTop, height: 40 }) as DOMRect;
 };
 
-let resize: (height: number) => void = () => {};
+/** `composer` is the bottom padding, which only the composer's height sets. */
+let resize: (height: number, composer?: number) => void = () => {};
+let resizeView: () => void = () => {};
 let scroll: ReturnType<typeof useChatScroll>;
 
 function Harness({ sent, isStreaming }: { sent: boolean; isStreaming: boolean }) {
@@ -69,27 +73,36 @@ const viewport = () => document.querySelector<HTMLElement>('[data-radix-scroll-a
 /** Clamped the way a browser clamps, so a request past the end lands on it. */
 function scrollTo(top: number) {
   const v = viewport();
-  const clamped = Math.max(0, Math.min(top, contentH - VIEW_H));
+  const clamped = Math.max(0, Math.min(top, contentH - viewH));
   Object.defineProperty(v, 'scrollTop', { value: clamped, writable: true, configurable: true });
   v.dispatchEvent(new Event('scroll'));
 }
 
-describe('a reply that outgrows the view while the send is still landing', () => {
+describe('a reply that outgrows the view of a reader who stays put', () => {
   const OriginalRO = window.ResizeObserver;
 
   beforeEach(() => {
     contentH = 2000;
     ownH = 2000;
+    viewH = VIEW_H;
     vi.useFakeTimers({ shouldAdvanceTime: true });
     HTMLElement.prototype.scrollTo = function (this: HTMLElement, opts?: unknown) {
       const top = (opts as { top?: number } | undefined)?.top;
       if (typeof top === 'number' && this === viewport()) scrollTo(top);
     } as HTMLElement['scrollTo'];
     window.ResizeObserver = class {
+      run: () => void;
       constructor(cb: ResizeObserverCallback) {
-        resize = (height) => cb([{ contentRect: { height } } as ResizeObserverEntry], this as unknown as ResizeObserver);
+        this.run = () => cb([], this as unknown as ResizeObserver);
+        resize = (height, composer = 0) => cb([{
+          contentRect: { height: height - composer },
+          borderBoxSize: [{ blockSize: height }],
+          contentBoxSize: [{ blockSize: height - composer }],
+        } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
       }
-      observe() {}
+      observe(el: Element) {
+        if (el === viewport()) resizeView = this.run;
+      }
       unobserve() {}
       disconnect() {}
     } as unknown as typeof ResizeObserver;
@@ -99,7 +112,7 @@ describe('a reply that outgrows the view while the send is still landing', () =>
     vi.useRealTimers();
   });
 
-  it('offers the jump once the landing ends, with nothing growing after it', async () => {
+  it('offers the jump once the send has landed, with nothing growing after it', async () => {
     const { rerender } = render(<Harness sent={false} isStreaming={false} />);
     act(() => { scrollTo(contentH - VIEW_H); });
     act(() => { resize(contentH); });
@@ -149,5 +162,76 @@ describe('a reply that outgrows the view while the send is still landing', () =>
     expect(viewport().scrollTop).toBe(PINNED);
     expect(scroll.jumpPill.visible).toBe(false);
     expect(scroll.parked).toBe(false);
+  });
+
+  // A glide's frame comes ahead of the resize that says what grew, so growth
+  // landing between the two must not move a reader that resize lets go.
+  describe('between a resize and the next frame', () => {
+    // A clock that also ran on real time could fit a second frame in ahead of
+    // the resize, which a browser delivers in the first.
+    beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: false }); });
+
+    const settled = async (own: number) => {
+      const { rerender } = render(<Harness sent={false} isStreaming={false} />);
+      act(() => { scrollTo(contentH - VIEW_H); });
+      act(() => { resize(contentH); });
+      act(() => { scroll.follow.rejoin('send'); });
+      contentH = PINNED + VIEW_H;
+      ownH = 2100;
+      rerender(<Harness sent isStreaming />);
+      act(() => { resize(ownH); });
+      await act(async () => { vi.advanceTimersByTime(1000); });
+      grow(own);
+      act(() => { resize(ownH); });
+      expect(viewport().scrollTop).toBe(PINNED);
+    };
+    const grow = (own: number) => {
+      ownH = own;
+      contentH = Math.max(own, PINNED + VIEW_H);
+    };
+    // One frame with `own` landed ahead of it, then the resize it ends with.
+    const frameThenResize = async (own: number, composer = 0) => {
+      grow(own);
+      await act(async () => { vi.advanceTimersByTime(17); });
+      act(() => { resize(own, composer); });
+      await act(async () => { vi.advanceTimersByTime(1000); });
+    };
+
+    it('moves nothing when the reply outgrows the room', async () => {
+      await settled(2300);
+      await frameThenResize(2800);
+      expect(viewport().scrollTop).toBe(PINNED);
+      expect(scroll.jumpPill.visible).toBe(true);
+      expect(scroll.parked).toBe(true);
+    });
+
+    it('moves nothing when a shorter view takes the end out of sight', async () => {
+      await settled(2300);
+      viewH = 300;
+      await act(async () => { vi.advanceTimersByTime(17); });
+      act(() => { resizeView(); });
+      await act(async () => { vi.advanceTimersByTime(1000); });
+      expect(viewport().scrollTop).toBe(PINNED);
+      expect(scroll.jumpPill.visible).toBe(true);
+      expect(scroll.parked).toBe(true);
+    });
+
+    it('carries the reader when it is the composer that grew', async () => {
+      await settled(2390);
+      await frameThenResize(2430, 40);
+      expect(viewport().scrollTop).toBe(2430 - VIEW_H);
+      expect(scroll.jumpPill.visible).toBe(false);
+      expect(scroll.parked).toBe(false);
+    });
+
+    it('moves nothing when the reply outgrows the room right after the composer grew', async () => {
+      await settled(2390);
+      grow(2430);
+      act(() => { resize(2430, 40); });
+      await frameThenResize(2800, 40);
+      expect(viewport().scrollTop).toBe(PINNED);
+      expect(scroll.jumpPill.visible).toBe(true);
+      expect(scroll.parked).toBe(true);
+    });
   });
 });

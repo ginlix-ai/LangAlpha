@@ -98,7 +98,9 @@ type Motion =
   | { kind: 'chase' }
   | { kind: 'land'; from: number; start: number | null; target: () => number | null; onEnd?: () => void };
 
-export function createStreamFollow(c: HTMLElement, following: { current: boolean }): StreamFollow {
+/** `staying` says the reader asked the page to stay put and has yet to be let
+ *  go: whether an end that moved may carry them is judged on each resize. */
+export function createStreamFollow(c: HTMLElement, following: { current: boolean }, staying?: () => boolean): StreamFollow {
   const bottom = () => Math.max(0, c.scrollHeight - c.clientHeight);
   // Where the view last was by this engine's, layout's or the reader's doing.
   // A write sets it, so a reader who scrolls between a write and its scroll
@@ -127,6 +129,8 @@ export function createStreamFollow(c: HTMLElement, following: { current: boolean
   let pressing = false;
   // How tall the content was at the last known place.
   let lastHeight = c.scrollHeight;
+  // Where the end was when it was last judged worth following to.
+  let judgedEnd = bottom();
 
   // Takes where the view is as this engine's own: its scroll event, when it
   // comes, decides nothing.
@@ -205,6 +209,15 @@ export function createStreamFollow(c: HTMLElement, following: { current: boolean
     } else {
       if (!following.current) return end();
       const target = bottom();
+      // An end that has moved since (more landed, or the view got shorter) is
+      // judged by the resize this frame ends with, which may let a staying
+      // reader go: moved toward it first, they would be let go off the place
+      // they asked to stay at. One frame per change, since a floor moving the
+      // end resizes nothing.
+      if (target !== judgedEnd && staying?.()) {
+        judgedEnd = target;
+        return schedule();
+      }
       const gap = target - x;
       if (gap < 0.5) {
         // There, or the bottom receded under the view, which the browser has
@@ -286,6 +299,7 @@ export function createStreamFollow(c: HTMLElement, following: { current: boolean
         if (target > c.scrollTop) write(target);
         return;
       }
+      judgedEnd = bottom();
       motion ??= { kind: 'chase' };
       schedule();
     },
