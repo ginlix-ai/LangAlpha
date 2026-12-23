@@ -120,8 +120,8 @@ interface FilePanelProps {
   transcript?: TranscriptReader | null;
   /** Opens a reference to another workspace (a `__wsref__` link inside a viewed file). */
   onOpenFile?: OpenFileHandler | null;
-  /** This thread's Write/Edit paths, newest first, for resolving a reference by name. */
-  getRecentWritePaths?: (() => string[]) | null;
+  /** This thread's Write/Edit paths in one workspace, newest first, for resolving a reference by name. */
+  getRecentWritePaths?: ((workspaceId: string) => string[]) | null;
   files?: string[];
   /** The listing is the first of more: the folder holds more files than one listing brings back. */
   filesTruncated?: boolean;
@@ -131,7 +131,6 @@ interface FilePanelProps {
    *  computer away with no backup. While it is away nothing can change. */
   filesSource?: FilesSource | null;
   onRefreshFiles?: () => void;
-  readOnly?: boolean;
   /** Whether this viewer may save a file's bytes. A copy-link share grants
    *  `allow_files` without `allow_download`, and the download endpoint refuses
    *  what `allow_files` alone opened, so an offered save fails after the click. */
@@ -163,8 +162,8 @@ interface FilePanelProps {
    *  The host that sizes the panel reads this, since a pack's tab (a chart)
    *  can have a floor of its own. */
   onActiveTabKindChange?: ((kind: TabKindName | null) => void) | null;
-  /** Set while a Home or analyst panel shows a sibling's files in place of
-   *  its own: the panel names that workspace and offers the way back, asking
+  /** Set while the panel shows another workspace's files in place of the
+   *  view's own: it names that workspace and offers the way back, asking
    *  first about unsaved edits as its own close does. */
   onReturnHome?: (() => void) | null;
   /** What the way back is labelled with; Home when unset. */
@@ -199,7 +198,6 @@ function WorkspacePanel({
   filesError = null,
   filesSource = null,
   onRefreshFiles,
-  readOnly = false,
   canDownload = true,
   singleFileMode = false,
   persistTabs = true,
@@ -230,7 +228,7 @@ function WorkspacePanel({
   // Memoised as one object: every hook below closes over these, and rebuilding
   // them per render would make each of those callbacks unstable in turn.
   const { readFileFn, readFileFullFn, downloadFileAsArrayBufferFn, openRangedFn, triggerDownloadFn, writeFileFn, resolveFileFn } = useMemo(() => {
-    const adapter: ApiAdapter = apiAdapter ?? {};
+    const adapter: Partial<ApiAdapter> = apiAdapter ?? {};
     const { readFile, readFileFull, downloadFileAsArrayBuffer, triggerDownload, writeFile, resolveFile } = adapter;
     return {
       // A share serves its files as they stand, never from a backup.
@@ -290,13 +288,7 @@ function WorkspacePanel({
     }
   });
 
-  // A peek at one file borrows its workspace's id for its reads; its strip
-  // must not become that workspace's seed, so it is kept in memory only, and
-  // the last chart symbol is neither read nor left behind. The strip is still
-  // this workspace's: pointing the panel at another one starts that
-  // workspace's strip rather than leaving these tabs under the new id.
-  const persistStrip = !singleFileMode && persistTabs;
-  const tabs = useFileTabs(workspaceId, threadId, { persist: persistStrip, active: isActive, chat: chatKey });
+  const tabs = useFileTabs(workspaceId, threadId, { persist: persistTabs, active: isActive, chat: chatKey });
   const activeTab = tabs.activeTab;
   // The tree lists the workspace's files, so it sits beside a file or the
   // empty tab and nothing else: a chart, a tool result or an app is its own
@@ -324,13 +316,14 @@ function WorkspacePanel({
     if (browserGone && browserTabId) closeBrowserTab(browserTabId);
   }, [browserGone, browserTabId, closeBrowserTab]);
   // Publishing, comments, versions and a file's record are the owner's: a
-  // read-only panel, or a share's, shows a file alone. Decided here once, and
-  // what acts on it reads this rather than deciding again.
+  // share's panel changes nothing and shows a file alone. Decided here once,
+  // and what acts on it reads this rather than deciding again.
   const servePrefix = apiAdapter?.servePrefix;
   const access = useMemo<PanelAccess>(
-    () => (servePrefix ? { kind: 'share', servePrefix } : readOnly || !workspaceId ? { kind: 'readOnly' } : { kind: 'owner' }),
-    [servePrefix, readOnly, workspaceId],
+    () => (servePrefix != null ? { kind: 'share', servePrefix } : { kind: 'owner' }),
+    [servePrefix],
   );
+  const readOnly = access.kind === 'share';
 
   const { body, loading: fileLoading, error: readError, readAt, refetch } = useFileBody({
     cache, path: selectedFile, workspaceStatus: wsData?.status,
@@ -343,7 +336,7 @@ function WorkspacePanel({
   const commentUi = useCommentUi(onAddContext ? askAboutWords : null);
   const comments = access.kind === 'owner' ? commentUi : undefined;
 
-  const { markRead, forget: forgetChanged, hasChanged } = useChangedFiles(transcript);
+  const { markRead, forget: forgetChanged, hasChanged } = useChangedFiles(transcript, workspaceId);
   useEffect(() => {
     if (selectedFile && readAt) markRead(selectedFile);
   }, [selectedFile, readAt, markRead]);
@@ -518,6 +511,7 @@ function WorkspacePanel({
     files,
     workspaceStatus: wsData?.status,
     resolveFileFn,
+    workspaceId,
     getRecentWritePaths,
     onBeforeOpen,
     clearSearch,
@@ -815,7 +809,7 @@ function WorkspacePanel({
   const liveViews: PanelLauncher[] = readOnly ? [] : liveViewsFor(offered).flatMap((view): PanelLauncher[] => {
     if ('pack' in view) {
       const { key, labelKey, icon, kind, ask } = view.pack;
-      return [{ key, label: t(labelKey), icon, open: () => { cancelPending(); tabs.openTab(kind, ask({ workspaceId, persist: persistStrip })); } }];
+      return [{ key, label: t(labelKey), icon, open: () => { cancelPending(); tabs.openTab(kind, ask({ workspaceId, persist: persistTabs })); } }];
     }
     return browserView && workspaceId && browserHere ? [{ key: 'browser', label: t('filePanel:browserTab'), icon: Globe, open: () => { cancelPending(); tabs.openBrowser(); } }] : [];
   });
@@ -867,7 +861,7 @@ function WorkspacePanel({
         onClose={closeTabs}
         onPin={tabs.pinTab}
         transcript={transcript}
-        onNewTab={singleFileMode || readOnly ? null : newTab}
+        onNewTab={readOnly ? null : newTab}
         newTabMenu={newTabMenu}
         // A panel locked to one file still replaces it in place, and a step
         // only revisits what this panel already showed.
@@ -879,9 +873,6 @@ function WorkspacePanel({
         treeOpen={treeShown}
         // On the empty tab the tree is the tab, not a column to fold.
         onToggleTree={singleFileMode || activeTab.kind !== 'file' ? null : () => setTreeOpen((v) => !v)}
-        // Locked to one file, the panel has no tree to pin the store in, so
-        // the strip offers it instead.
-        onOpenMemory={singleFileMode && stores ? openMemory : null}
         expanded={expanded}
         onToggleExpanded={onToggleExpanded}
         onPanelClose={closePanel}

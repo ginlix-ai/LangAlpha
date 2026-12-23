@@ -11,10 +11,12 @@
 
 import { SYSTEM_DIR_PREFIXES } from '../components/filePanel/fileMeta';
 import {
+  calledOn,
   folderWorkspacePath,
   normalizeAgentPath,
+  namesOwnComputer,
+  otherComputerPath,
   parseAgentPath,
-  ranElsewhere,
   workspaceScopedPath,
   type AgentPathParts,
   type ComputerFolders,
@@ -164,6 +166,8 @@ export interface WriteCall {
   /** The named path, read once; `parts.path` is its canonical form. */
   parts: AgentPathParts;
   call: ToolCallLike;
+  /** The computer the call named, which its path is on, or '' for the thread's own (`calledOn`). */
+  computer: string;
 }
 
 export function writeCalls(message: TurnMessage, root?: string | null): WriteCall[] {
@@ -177,27 +181,42 @@ export function writeCalls(message: TurnMessage, root?: string | null): WriteCal
     .sort(([, a], [, b]) => (a.order ?? 0) - (b.order ?? 0));
   for (const [id, call] of calls) {
     const args = call.toolCall?.args;
-    if (ranElsewhere(args)) continue;
     const named = args?.file_path ?? args?.filePath ?? args?.path ?? args?.filename;
     if (typeof named !== 'string' || !named) continue;
     const parts = parseAgentPath(named, root);
-    if (parts.path) out.push({ id, parts, call });
+    if (parts.path) out.push({ id, parts, call, computer: calledOn(args) });
   }
   return out;
 }
 
-/**
- * What places a write in the workspace: its own folders, and the computer root
- * an absolute path starts with, or one it was written under before a move. A
- * sibling's folders do not, so a refreshed sibling list leaves the logs alone.
- */
-export type WriteScope = Pick<ComputerFolders, 'dirName' | 'previousDirNames' | 'rootDir' | 'otherRoots'>;
-
-/** One Write or Edit the agent made, as the changed-file dot sees it. */
+/** One Write or Edit the agent made: the workspace it landed in, and the path there. */
 export interface WriteEvent {
   /** The tool call's id, which is what tells two writes of one file apart. */
   id: string;
+  workspaceId: string;
   path: string;
+}
+
+/**
+ * The writes of a thread in `workspaceId`, newest first, each placed in the
+ * workspace it landed in: another one's where the path goes through its folder
+ * (`folderWorkspacePath`), else the thread's own. One made on another computer
+ * is placed among the workspaces on that one, or left out.
+ */
+function* placedWrites(
+  messages: readonly TurnMessage[],
+  workspaceId: string,
+  folders: ComputerFolders | null | undefined,
+): Generator<WriteEvent> {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    for (const { id, parts, computer } of writeCalls(messages[i] ?? {}, folders?.rootDir).reverse()) {
+      const at = computer && !namesOwnComputer(computer, folders)
+        ? otherComputerPath(parts, folders?.otherComputers ?? [], computer)
+        : folderWorkspacePath(parts, folders)
+          ?? { workspaceId, path: workspaceScopedPath(parts, folders?.dirName, folders?.previousDirNames, folders?.otherRoots) };
+      if (at) yield { id, ...at };
+    }
+  }
 }
 
 /**
@@ -206,13 +225,14 @@ export interface WriteEvent {
  * file changed needs the write itself, since a rewrite of the newest file
  * leaves that list byte-identical.
  */
-export function collectWriteLog(messages: readonly TurnMessage[], scope?: WriteScope | null): WriteEvent[] {
+export function collectWriteLog(
+  messages: readonly TurnMessage[],
+  workspaceId: string,
+  folders?: ComputerFolders | null,
+): WriteEvent[] {
   const out: WriteEvent[] = [];
-  for (let i = messages.length - 1; i >= 0 && out.length < RECENT_WRITE_LIMIT; i--) {
-    const calls = writeCalls(messages[i] ?? {}, scope?.rootDir);
-    for (let j = calls.length - 1; j >= 0 && out.length < RECENT_WRITE_LIMIT; j--) {
-      out.push({ id: calls[j].id, path: workspaceScopedPath(calls[j].parts, scope?.dirName, scope?.previousDirNames, scope?.otherRoots) });
-    }
+  for (const write of placedWrites(messages, workspaceId, folders)) {
+    if (out.push(write) >= RECENT_WRITE_LIMIT) break;
   }
   return out;
 }
@@ -228,18 +248,16 @@ export function collectWriteLog(messages: readonly TurnMessage[], scope?: WriteS
  */
 export const RECENT_WRITE_LIMIT = 200;
 
-/** Paths the agent wrote or edited in this thread, newest first. */
-export function collectRecentWritePaths(messages: readonly TurnMessage[], scope?: WriteScope | null): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (let i = messages.length - 1; i >= 0 && out.length < RECENT_WRITE_LIMIT; i--) {
-    const calls = writeCalls(messages[i] ?? {}, scope?.rootDir);
-    for (let j = calls.length - 1; j >= 0 && out.length < RECENT_WRITE_LIMIT; j--) {
-      const path = workspaceScopedPath(calls[j].parts, scope?.dirName, scope?.previousDirNames, scope?.otherRoots);
-      if (seen.has(path)) continue;
-      seen.add(path);
-      out.push(path);
-    }
+/** Paths in `shown` that a thread in `workspaceId` wrote or edited, newest first. */
+export function collectRecentWritePaths(
+  messages: readonly TurnMessage[],
+  workspaceId: string,
+  folders?: ComputerFolders | null,
+  shown: string = workspaceId,
+): string[] {
+  const out = new Set<string>();
+  for (const write of placedWrites(messages, workspaceId, folders)) {
+    if (write.workspaceId === shown && out.add(write.path).size >= RECENT_WRITE_LIMIT) break;
   }
-  return out;
+  return [...out];
 }

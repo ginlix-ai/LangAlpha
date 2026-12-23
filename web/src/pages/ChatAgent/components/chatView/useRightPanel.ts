@@ -417,20 +417,11 @@ export function useRightPanel({
 
   // The file panel reads the transcript through a subscription instead: a
   // tool or sources tab follows its records, and the changed-file dot the
-  // write log, without the panel rendering on every streamed chunk. Only the
-  // workspace's own folders place what it wrote, so a refreshed list of its
-  // siblings does not remake the log.
-  const dirName = folders?.dirName;
-  const previousDirNames = folders?.previousDirNames;
-  const rootDir = folders?.rootDir;
-  const otherRoots = folders?.otherRoots;
-  const writeScope = useMemo(
-    () => ({ dirName, previousDirNames, rootDir, otherRoots }),
-    [dirName, previousDirNames, rootDir, otherRoots],
-  );
+  // write log, without the panel rendering on every streamed chunk. The
+  // folders keep their identity until one changes (`useComputerFolders`).
   const collectWrites = useCallback(
-    (msgs: readonly TranscriptMessage[]) => collectWriteLog(msgs, writeScope),
-    [writeScope],
+    (msgs: readonly TranscriptMessage[]) => collectWriteLog(msgs, workspaceId, folders),
+    [workspaceId, folders],
   );
 
   // The mobile sheet's tool call comes through the lookup above, not through
@@ -442,7 +433,7 @@ export function useRightPanel({
   // needs this thread's Write/Edit paths when it resolves a reference, and a
   // memo over `messages` would rebuild on every streamed chunk.
   const getRecentWritePaths = useStableHandler(
-    () => collectRecentWritePaths(messages, writeScope),
+    (inWorkspace: string) => collectRecentWritePaths(messages, workspaceId, folders, inWorkspace),
   );
 
   // The ?file= link opens the file panel at that file. Only the visible

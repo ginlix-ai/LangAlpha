@@ -56,9 +56,6 @@ interface TabStripProps {
   treeOpen: boolean;
   /** Null where the panel is locked to one file and has no tree to show. */
   onToggleTree: (() => void) | null;
-  /** The reader's memory, offered here only where the tree that pins it
-   *  never renders: a panel locked to one file has no other way to it. */
-  onOpenMemory?: (() => void) | null;
   /** Null where the host cannot lay the panel over what it sits beside. */
   onToggleExpanded?: (() => void) | null;
   expanded?: boolean;
@@ -433,7 +430,6 @@ export function TabStrip({
   transcript = null,
   treeOpen,
   onToggleTree,
-  onOpenMemory = null,
   onToggleExpanded = null,
   expanded = false,
   onPanelClose,
@@ -638,11 +634,6 @@ export function TabStrip({
               <ChevronRight className="h-4 w-4" />
             </button>
           </>
-        )}
-        {onOpenMemory && (
-          <button type="button" onClick={onOpenMemory} className="file-panel-icon-btn" title={t('filePanel:tabs.memory')} aria-label={t('filePanel:tabs.memory')}>
-            <BookMarked className="h-4 w-4" />
-          </button>
         )}
         {onToggleExpanded && (
           <button

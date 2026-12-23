@@ -5,8 +5,9 @@ import { useTranscriptRead, type TranscriptReader } from './useTranscript';
 const NO_WRITES: readonly WriteEvent[] = [];
 const NO_MARKS: ReadonlyMap<string, string | null> = new Map();
 
-/** The newest write of one path in a newest-first log, or null for none. */
-const newestWriteOf = (log: readonly WriteEvent[], path: string) => log.find((w) => w.path === path)?.id ?? null;
+/** The newest write of one file in a newest-first log, or null for none. */
+const newestWriteOf = (log: readonly WriteEvent[], workspaceId: string, path: string) =>
+  log.find((w) => w.workspaceId === workspaceId && w.path === path)?.id ?? null;
 
 const readWriteLog = (reader: TranscriptReader) => reader.writeLog();
 
@@ -23,9 +24,10 @@ const readWriteLog = (reader: TranscriptReader) => reader.writeLog();
  * anything, which is correct: nothing is writing.
  *
  * The log is subscribed to, so a write marks its tab as it lands even while
- * nothing else about the panel changes.
+ * nothing else about the panel changes. It holds the thread's writes in every
+ * workspace, and one path names a file in each: `workspaceId` is the one shown.
  */
-export function useChangedFiles(transcript?: TranscriptReader | null) {
+export function useChangedFiles(transcript: TranscriptReader | null | undefined, workspaceId: string) {
   const writes = useTranscriptRead(transcript, readWriteLog) ?? NO_WRITES;
   // Per path, the newest write it had when its tab last read it (null: none
   // yet). Replaced rather than edited, so `hasChanged` is a new function
@@ -34,9 +36,9 @@ export function useChangedFiles(transcript?: TranscriptReader | null) {
 
   /** This path's bytes are now in hand; writes after this moment are changes. */
   const markRead = useCallback((path: string) => {
-    const mark = newestWriteOf(transcript?.writeLog() ?? NO_WRITES, path);
+    const mark = newestWriteOf(transcript?.writeLog() ?? NO_WRITES, workspaceId, path);
     setMarks((prev) => (prev.has(path) && prev.get(path) === mark ? prev : new Map(prev).set(path, mark)));
-  }, [transcript]);
+  }, [transcript, workspaceId]);
 
   const forget = useCallback((path: string) => {
     setMarks((prev) => {
@@ -50,10 +52,10 @@ export function useChangedFiles(transcript?: TranscriptReader | null) {
   const hasChanged = useCallback((path: string) => {
     const mark = marks.get(path);
     if (mark === undefined) return false;
-    const newest = newestWriteOf(writes, path);
+    const newest = newestWriteOf(writes, workspaceId, path);
     // A write that has scrolled off the capped log is unknowable, not a change.
     return newest !== null && newest !== mark;
-  }, [marks, writes]);
+  }, [marks, writes, workspaceId]);
 
   return { markRead, forget, hasChanged };
 }

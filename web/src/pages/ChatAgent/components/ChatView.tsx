@@ -177,6 +177,7 @@ import { handChatStrips, releaseChatStrips } from './filePanel/freshStrips';
 import { handOffToggleFocus } from './filePanel/panelToggleFocus';
 import { packTabView } from './filePanel/tabViews';
 import { PanelLoadingStrip } from './filePanel/PanelLoadingStrip';
+import { usePanelContext } from './filePanel/usePanelContext';
 import { usePanelFiles } from './chatView/usePanelFiles';
 import { PackChatProviders, PackThreadProviders } from './chatView/packProviders';
 import { createSendContext } from './chatView/sendContext';
@@ -333,9 +334,9 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     loading: filesLoading,
     error: filesError,
     refresh: refreshFiles,
-    refreshOwn: refreshOwnFiles,
+    refreshAfterWrite,
     mentionFiles,
-    panelAccess: filePanelAccess,
+    panelOrigin,
   } = usePanelFiles({ isHome, workspaceId, workspaceName, includeSystem: showSystemFiles });
   // A path names a sibling by its folder from the workspace it was written
   // in: the chat's for the transcript, the panel's for the files it shows.
@@ -353,7 +354,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // without a manual refresh. classifyAgentPath is the single source of
   // truth — same logic the chat row click routing uses.
   const handleFileArtifact = useCallback((event: { payload?: Record<string, unknown> }, profileWritten = profileWrittenRef) => {
-    refreshOwnFiles();
+    refreshAfterWrite();
     const filePath = fileArtifactPath(event?.payload as FileOperationArtifactPayload | undefined);
     if (!filePath) return;
     const info = classifyAgentPath(filePath, chatRootDir);
@@ -374,7 +375,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     // The Subagents pane is a page away, so this only marks its list stale
     // for the way back.
     if (isSubagentFilePath(filePath, chatRootDir)) invalidateSubagents(queryClient);
-  }, [refreshOwnFiles, queryClient, workspaceId, chatRootDir]);
+  }, [refreshAfterWrite, queryClient, workspaceId, chatRootDir]);
 
   // Stable ref-based callback for opening preview URLs from SSE events.
   // Defined here so it can be passed to useChatMessages; assigned after
@@ -1134,7 +1135,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
       setWasStopped(false);
     }
     if (!isLoading && wasLoading) {
-      refreshOwnFiles();
+      refreshAfterWrite();
       // Whether onboarding is done is the profile's to say, and the app reads
       // it off the user row. A turn that wrote the profile re-reads that row
       // and the preferences. So does any Home turn while onboarding is still
@@ -1153,7 +1154,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
         void queryClient.invalidateQueries({ queryKey: automationsSavedFromQuery(currentThreadId).queryKey });
       }
     }
-  }, [isLoading, refreshOwnFiles, queryClient, isHome, currentThreadId]);
+  }, [isLoading, refreshAfterWrite, queryClient, isHome, currentThreadId]);
 
 
 
@@ -1269,14 +1270,11 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     if (!wsId) return;
     return trackPending(downloadKeyFor(path, targetWorkspaceId), async () => {
       try {
-        // This thread's writes break ties between namesakes, and they only name
-        // files in its own workspace, so a card pointing elsewhere resolves
-        // without them.
-        const writes = wsId === workspaceId ? getRecentWritePaths() : [];
         const target = await downloadTarget(
           path,
           (candidates, recentWrites) => resolveWorkspaceFile(wsId, candidates, recentWrites),
-          writes,
+          // This thread's writes there break ties between namesakes.
+          getRecentWritePaths(wsId),
         );
         // The lookup found namesakes and could not pick one, so there is no file
         // to save and a fetch of the reference as written would 404 in silence.
@@ -1504,6 +1502,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     }
     chatInputRef.current?.addContext(ctx);
   });
+  const handleAddPanelContext = usePanelContext(handleAddContext, { otherId: filePanelWorkspaceId, folders: chatFolders });
 
   const msgAreaRef = useRef<HTMLDivElement>(null);
   // Collapse avatars when the messages column is too narrow to comfortably
@@ -2374,7 +2373,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                   filesError={filesError}
                   onRefreshFiles={refreshFiles}
                   onFileArtifact={handleFileArtifact}
-                  onAddContext={activeAgentId === 'main' ? handleAddContext : null}
+                  onAddContext={activeAgentId === 'main' ? handleAddPanelContext : null}
                   agentName={agentName}
                   showSystemFiles={showSystemFiles}
                   onToggleSystemFiles={() => {
@@ -2383,7 +2382,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                       return !v;
                     });
                   }}
-                  {...filePanelAccess}
+                  {...panelOrigin}
                   browserView={browserViewFor(panelWorkspaceId)}
                 />
                 </WorkspaceProvider>
@@ -2451,7 +2450,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                       filesError={filesError}
                       onRefreshFiles={refreshFiles}
                       onFileArtifact={handleFileArtifact}
-                      onAddContext={activeAgentId === 'main' ? handleAddContext : null}
+                      onAddContext={activeAgentId === 'main' ? handleAddPanelContext : null}
                       agentName={agentName}
                       showSystemFiles={showSystemFiles}
                       onToggleSystemFiles={() => {
@@ -2460,7 +2459,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           return !v;
                         });
                       }}
-                      {...filePanelAccess}
+                      {...panelOrigin}
                       browserView={browserViewFor(panelWorkspaceId)}
                     />
                     </WorkspaceProvider>
