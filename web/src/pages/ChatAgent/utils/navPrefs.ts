@@ -12,6 +12,10 @@ export type NavOrderBy = 'activity' | 'name' | 'custom';
  *  bot, in their workspace, or in both. */
 export type BotThreadsPlace = 'bot' | 'workspace' | 'both';
 
+const NAV_SECTIONS = ['bots', 'workspaces', 'shared'] as const;
+/** A section of the panel's list, each folded on its own. */
+export type NavSectionName = (typeof NAV_SECTIONS)[number];
+
 export interface NavDisplayPrefs {
   /** Workspaces visible before the "Load all" row; 'all' shows everything. */
   workspaceLimit: number | 'all';
@@ -23,6 +27,8 @@ export interface NavDisplayPrefs {
   /** Where a bot's handed-off threads are listed. With 'workspace' a bot is
    *  one row; with 'bot' its workspace's list leaves them out. */
   botThreadsIn: BotThreadsPlace;
+  /** Sections folded to their header. */
+  foldedSections: readonly NavSectionName[];
 }
 
 const STORAGE_KEY = 'nav.display';
@@ -35,12 +41,13 @@ export const NAV_PREFS_DEFAULTS: NavDisplayPrefs = {
   threadPageSize: 10,
   orderBy: 'custom',
   botThreadsIn: 'bot',
+  foldedSections: [],
 };
 
 function sanitize(raw: unknown): NavDisplayPrefs {
   const prefs = { ...NAV_PREFS_DEFAULTS };
   if (raw && typeof raw === 'object') {
-    const { workspaceLimit, threadPageSize, orderBy, botThreadsIn, groupBotThreads } = raw as Record<string, unknown>;
+    const { workspaceLimit, threadPageSize, orderBy, botThreadsIn, groupBotThreads, foldedSections } = raw as Record<string, unknown>;
     if (workspaceLimit === 'all' || (typeof workspaceLimit === 'number' && Number.isInteger(workspaceLimit) && workspaceLimit > 0)) {
       prefs.workspaceLimit = workspaceLimit;
     }
@@ -55,6 +62,9 @@ function sanitize(raw: unknown): NavDisplayPrefs {
     } else if (groupBotThreads === false) {
       // The switch this choice replaced: off listed them in their workspace only.
       prefs.botThreadsIn = 'workspace';
+    }
+    if (Array.isArray(foldedSections)) {
+      prefs.foldedSections = NAV_SECTIONS.filter((section) => foldedSections.includes(section));
     }
   }
   return prefs;
@@ -103,4 +113,14 @@ function subscribe(fn: () => void): () => void {
 
 export function useNavPrefs(): NavDisplayPrefs {
   return useSyncExternalStore(subscribe, getNavPrefs);
+}
+
+export function useSectionFolded(section: NavSectionName): boolean {
+  return useSyncExternalStore(subscribe, () => _prefs.foldedSections.includes(section));
+}
+
+export function setSectionFolded(section: NavSectionName, folded: boolean): void {
+  if (_prefs.foldedSections.includes(section) === folded) return;
+  const others = _prefs.foldedSections.filter((name) => name !== section);
+  setNavPrefs({ foldedSections: folded ? [...others, section] : others });
 }

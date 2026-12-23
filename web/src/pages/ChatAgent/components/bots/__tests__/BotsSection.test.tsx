@@ -19,7 +19,7 @@ import { loadNavTreeKit } from '../../navTreeKit';
 import { BOT_WAKE_ATTR } from '../botAvatarLoad';
 import { BotsSection } from '../BotsSection';
 import { NavThreadActionsContext } from '../../navThreadActions';
-import { useBotsLead } from '../useBotsLead';
+import { useNavLead } from '../../useNavLead';
 import { botsClient, makeBot } from './fixtures';
 
 vi.mock('@/api/bots', () => ({
@@ -98,8 +98,8 @@ describe('BotsSection', () => {
     const row = screen.getByTestId('bot-row');
     if (trigger === 'hover') await userEvent.hover(row);
     else {
-      await userEvent.tab();
-      await userEvent.tab();
+      // Past the section's fold and its New bot button.
+      for (let i = 0; i < 3; i += 1) await userEvent.tab();
       expect(row).toHaveFocus();
     }
     const name = await screen.findByText('Sonnet 4.6');
@@ -119,8 +119,7 @@ describe('BotsSection', () => {
       threads: [{ thread_id: 't-bot', handle: 'scout-1234' }],
     });
     renderSection(client);
-    await user.tab();
-    await user.tab();
+    for (let i = 0; i < 3; i += 1) await user.tab();
     expect(screen.getByTestId('bot-row')).toHaveFocus();
     await user.hover(screen.getByTestId('bot-row'));
     const copy = await screen.findByTestId('thread-handle');
@@ -133,7 +132,7 @@ describe('BotsSection', () => {
   it('leads with the section, then the header it is handed', () => {
     const header = <div data-testid="ws-header" />;
     function Lead() {
-      return <>{useBotsLead(header, null)}</>;
+      return <>{useNavLead(header, null)}</>;
     }
     render(
       <QueryClientProvider client={botsClient({ bots: [makeBot()] })}>

@@ -271,20 +271,37 @@ html.desktop-mac .sidebar-history {
   flex-shrink: 0;
 }
 
-/* As tall as the Workspaces header with its 24px action buttons, so a group
-   with no actions (shared workspaces) starts as far under its title. */
+/* A section's header in the nav's one list. It stays on the list's top edge
+   while its own rows scroll under it, until the next section's takes the
+   place, so it paints the ground it sits on. As tall with no action buttons
+   as with them. */
 .sidebar-section-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--nav-panel-surface);
   display: flex;
   align-items: center;
   gap: 2px;
-  min-height: 36px;
+  min-height: var(--nav-header-height, 36px);
   padding: 10px 12px 2px 19px;
   flex-shrink: 0;
 }
 
+.sidebar-section-heading {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
 .sidebar-section-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
   padding: 0;
-  margin-right: auto;
+  text-align: start;
   border: none;
   background: none;
   font-size: 0.6875rem;
@@ -309,6 +326,22 @@ html.desktop-mac .sidebar-history {
   color: var(--color-text-secondary);
 }
 
+/* Shown for a folded section, and otherwise under the pointer or focus. */
+.sidebar-section-chevron {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: rotate var(--motion-fold) var(--ease-out), opacity var(--motion-quick) var(--ease-out);
+}
+
+.sidebar-section-header:hover .sidebar-section-chevron,
+.sidebar-section-title:focus-visible .sidebar-section-chevron,
+.sidebar-section-title[aria-expanded='false'] .sidebar-section-chevron {
+  opacity: 1;
+}
+
+
 .sidebar-section-actions {
   display: flex;
   align-items: center;
@@ -322,6 +355,55 @@ html.desktop-mac .sidebar-history {
   opacity: 1;
 }
 
+/* A finger never hovers, and needs the header as tall as its rows are. */
+@media (hover: none) {
+  .sidebar-section-chevron,
+  .sidebar-section-actions {
+    opacity: 1;
+  }
+}
+
+@media (pointer: coarse) {
+  .sidebar-section-header {
+    padding-block: 0;
+  }
+
+  .sidebar-section-action-btn:not(:only-child) {
+    --tap-target-w: 26px;
+  }
+}
+
+/* A section's rows, folding under their header. A transition takes the timing
+   of the state it is going to. Folded, the rows are hidden once the fold has
+   landed, which also takes them from find-in-page. */
+.nav-section-fold {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows var(--motion-fold) var(--ease-out),
+    opacity var(--motion-fold) var(--ease-out),
+    visibility var(--motion-fold);
+}
+
+.nav-section-fold > div {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Room for a row's focus ring above, and before the next section below, both
+   folding away with the rows. */
+.nav-section-rows {
+  padding-block: 4px 8px;
+}
+
+.nav-section-fold.is-folded {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition-timing-function: var(--ease-collapse);
+}
+
 .sidebar-section-action-btn {
   display: flex;
   align-items: center;
@@ -333,22 +415,11 @@ html.desktop-mac .sidebar-history {
   cursor: pointer;
 }
 
-/* A section title that only names its section (Bots): no pointer, no hover. */
-.sidebar-section-title.is-static,
-.sidebar-section-title.is-static:hover {
-  cursor: default;
-  color: var(--color-text-quaternary);
-}
-
-/* The Workspaces header where it follows the Bots section in one scroll:
-   while it is below the fold it stays on the list's bottom edge, so however
-   many bots there are, the workspaces read as the list going on, one click
-   (or a scroll) away. In view, it scrolls as any row does. */
+/* The Workspaces header, while it is below the fold, also stays on the
+   list's bottom edge, so however many bots there are, the workspaces read as
+   the list going on, one click (or a scroll) away. */
 .sidebar-section-header.is-sticky-foot {
-  position: sticky;
   bottom: 0;
-  z-index: 1;
-  background: var(--nav-panel-surface);
 }
 
 .sidebar-tree {

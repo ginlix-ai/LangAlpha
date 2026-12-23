@@ -6,8 +6,17 @@
    sets it to that ground. */
 .nav-panel {
   --nav-panel-surface: var(--color-bg-page);
+  /* A section header's (Sidebar.css), which its rows scroll clear of. */
+  --nav-header-height: 36px;
   background: var(--nav-panel-surface);
   border-right: 1px solid var(--color-border-muted);
+}
+
+/* A row scrolled to by focus or by "Show in workspace" stops clear of the
+   section headers held on the list's edges (Sidebar.css). On the rows, not as
+   the list's scroll padding, which would scroll a held header on focus too. */
+.nav-panel-scroll :is(.nav-panel-row, .nav-panel-row :is(button, [role='button'])) {
+  scroll-margin-block: var(--nav-header-height);
 }
 
 /* A row's margin from its panel's edge. A bot's thread tree measures its
@@ -15,6 +24,15 @@
 .nav-panel-row,
 .bot-tree {
   --nav-row-inset: 6px;
+}
+
+/* Registered so it can fade: the row's ground and its actions overlay both
+   read it, and take the same step of the fade. Fading the ground alone left
+   the overlay a jump ahead, a dark end on the stripe as the pointer left. */
+@property --nav-row-fill {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
 }
 
 /* The open thread, the hovered one and one with its menu open share a tint
@@ -28,7 +46,7 @@
   padding-inline: 10px;
   cursor: pointer;
   margin: 1px var(--nav-row-inset);
-  transition: background-color var(--motion-quick) var(--ease-out);
+  transition: --nav-row-fill var(--motion-quick) var(--ease-out);
   min-height: 28px;
   /* The row's fill and corner, read by the actions overlay too, so the two
      cannot drift apart. */
@@ -214,6 +232,7 @@ button.nav-panel-row {
    sidebar on a tablet included: the rows touch, so each grows, and the
    desktop's padding stays. */
 @media (pointer: coarse) {
+  .nav-panel { --nav-header-height: 44px; }
   .nav-panel-row { min-height: 44px; }
 }
 

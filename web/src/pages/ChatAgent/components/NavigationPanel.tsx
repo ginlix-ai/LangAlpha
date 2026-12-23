@@ -2,7 +2,7 @@ import React, { Suspense, lazy, useState, useCallback, useMemo, useRef, useSyncE
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { DragStartEvent, DragEndEvent, Modifier } from '@dnd-kit/core';
-import { ChevronsDown } from 'lucide-react';
+import { ChevronsDown, LayoutGrid } from 'lucide-react';
 import { useWorkspaceActions } from './workspaceActions';
 import { isEffectivelyPinned } from '../hooks/useNavigationData';
 import type { NavWorkspace } from '../hooks/useNavigationData';
@@ -15,15 +15,18 @@ import {
   toggleWorkspaceExpansion,
   useRevealRequest,
   finishReveal,
+  startReveal,
 } from './navExpansionStore';
 import { BOTS_FEATURE, useBots } from '@/hooks/useBots';
 import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
 import { cachedThreadRow } from '@/lib/threadListCache';
 import { resetSharedWorkspaceThreads } from '@/lib/navThreadsStore';
-import { useNavPrefs } from '../utils/navPrefs';
+import { getNavPrefs, setSectionFolded, useNavPrefs } from '../utils/navPrefs';
 import { botFilterMoved, threadPlaces, useNavHidesBotWork, type ThreadPlaces } from '../utils/navBotThreads';
 import { THREAD_LIST_MAX } from '../utils/api/threads';
 import { useLiveThread } from '../utils/threadQueries';
+import { NavSectionAction, NavSectionFold, NavSectionHeader } from './NavSection';
+import { NAV_SCROLLER, rowOffset, travelTo } from './navSectionScroll';
 import { WorkspaceTreeRow, WorkspaceDragChip } from './NavigationRows';
 import { NavThreadActionsContext, type NavThreadActions } from './navThreadActions';
 import type { ThreadsData } from './NavigationRows';
@@ -82,8 +85,8 @@ interface NavigationPanelProps {
   onDeleteThread?: (wsId: string, threadId: string) => Promise<unknown>;
   /** Right-aligned controls (pin, minimize) rendered in a header row above the list. */
   headerActions?: React.ReactNode;
-  /** What scrolls above the workspaces in a host with no header of its own
-   *  for them (the phone's drawer: the Bots section). */
+  /** What scrolls above the workspaces, ending with their header, which folds
+   *  them (`useNavLead`). */
   lead?: React.ReactNode;
   /** The organization's workspaces the person is in, drawn as a second group
    *  after their own; absent with shared workspaces off or none to show. */
@@ -114,17 +117,13 @@ function SharedGroup({ entries, onOpenPeople, renderSection }: {
     } satisfies SharedNavRow,
   })), [entries, onOpenPeople]);
   return (
-    // Spaced as the person's own group is under its header: the tree's 8px
-    // above and below each list.
-    <div role="group" className="mt-2" aria-label={t('sharedWorkspace.sectionLabel', { organization })} data-testid="sidebar-shared-workspaces">
-      <div className="sidebar-section-header">
-        <button type="button" className="sidebar-section-title truncate" onClick={() => navigate('/chat')}>
-          {t('sharedWorkspace.kicker', { organization })}
-        </button>
-      </div>
-      <div className="pt-2">
+    <div role="group" aria-label={t('sharedWorkspace.sectionLabel', { organization })} data-testid="sidebar-shared-workspaces">
+      <NavSectionHeader section="shared" title={t('sharedWorkspace.kicker', { organization })}>
+        <NavSectionAction icon={LayoutGrid} label={t('sidebar.workspaceGallery')} onClick={() => navigate('/chat')} />
+      </NavSectionHeader>
+      <NavSectionFold section="shared">
         {rows.map(({ ws, shared }) => renderSection(ws, true, shared))}
-      </div>
+      </NavSectionFold>
     </div>
   );
 }
@@ -150,7 +149,13 @@ function flashRow(row: Element): void {
   // Restarts the animation on a row marked a moment ago.
   void (row as HTMLElement).offsetWidth;
   row.classList.add('nav-panel-row-flash');
-  row.addEventListener('animationend', () => row.classList.remove('nav-panel-row-flash'), { once: true });
+  const ended = (e: Event) => {
+    // One from inside the row, such as a title's fade, bubbles here too.
+    if (e.target !== row) return;
+    row.classList.remove('nav-panel-row-flash');
+    row.removeEventListener('animationend', ended);
+  };
+  row.addEventListener('animationend', ended);
 }
 
 /**
@@ -374,8 +379,8 @@ function NavigationPanel({
       expandWorkspace(wsId);
     }
     const attempt = requestAttemptRef.current;
-    const inTree = workspaces.some((ws) => ws.workspace_id === wsId)
-      || !!sharedWorkspaces?.some((e) => e.workspace.workspace_id === wsId);
+    const own = workspaces.some((ws) => ws.workspace_id === wsId);
+    const inTree = own || !!sharedWorkspaces?.some((e) => e.workspace.workspace_id === wsId);
     if (!inTree) {
       if (hasMore && onLoadMore && !attempt.loadedAll) {
         attempt.loadedAll = true;
@@ -383,14 +388,20 @@ function NavigationPanel({
       }
       return; // waits for the workspace to join the tree
     }
+    const section = own ? 'workspaces' : 'shared';
+    if (startReveal(seq)) setSectionFolded(section, false);
     const show = (selector: string) => {
       finishReveal(seq);
-      requestAnimationFrame(() => {
-        const section = rootRef.current?.querySelector(`[data-ws-id="${wsId}"]`);
-        const row = section?.querySelector(selector)?.closest('.nav-panel-row');
-        if (!row) return;
-        row.scrollIntoView({ block: 'center' });
-        flashRow(row);
+      if (getNavPrefs().foldedSections.includes(section)) return;
+      const list = rootRef.current?.querySelector<HTMLElement>(NAV_SCROLLER);
+      let flashed: Element | null = null;
+      if (list) travelTo(list, () => {
+        const row = list.querySelector(`[data-ws-id="${wsId}"]`)?.querySelector(selector)?.closest('.nav-panel-row');
+        if (!row) return null;
+        // Marked again if the kit's swap remounts it on the way.
+        if (row !== flashed) flashRow(row);
+        flashed = row;
+        return rowOffset(row, list);
       });
     };
     const cached = cachedThreadRow(queryClient, (r) => r.thread_id === threadId);
@@ -593,10 +604,14 @@ function NavigationPanel({
       {/* No scrollbar: the app's styled one is a classic bar that takes its lane
           out of the rows, narrowing every title the moment a section expands
           past the panel. The row cut off at the bottom says there is more. */}
-      <div className="flex-1 overflow-y-auto scrollbar-none">
+      <div className="nav-panel-scroll flex-1 overflow-y-auto scrollbar-none">
         <div className="py-2">
-          <NavThreadActionsContext value={leadThreadActions}>{lead}</NavThreadActionsContext>
           <NavTreeContext value={navTree}>
+          {/* A sticky header is held within its parent: this one ends where
+              the shared group begins, whose header then takes the top. */}
+          <div>
+          <NavThreadActionsContext value={leadThreadActions}>{lead}</NavThreadActionsContext>
+          <NavSectionFold section="workspaces">
           <TreeRoot
             ids={sortableIds}
             onDragStart={handleWorkspaceDragStart}
@@ -639,10 +654,13 @@ function NavigationPanel({
               </span>
             </button>
           )}
+          </TreeRoot>
+          </NavSectionFold>
+          </div>
+          {/* Outside the drag's root: a shared row is never dragged. */}
           {!!sharedWorkspaces?.length && (
             <SharedGroup entries={sharedWorkspaces} onOpenPeople={openPeople} renderSection={renderSection} />
           )}
-          </TreeRoot>
           </NavTreeContext>
         </div>
       </div>
