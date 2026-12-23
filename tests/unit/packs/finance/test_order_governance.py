@@ -577,3 +577,19 @@ async def test_executed_order_provenance_uses_the_receipt(monkeypatch):
     monkeypatch.setattr(ledger, "_receipt", lambda _: {RECEIPT_KEY: {**intent, "account_ref": "a"}})
     result = await mw.awrap_tool_call(_Request(), _Handler())
     assert result.artifact["direct_mcp"]["order"] == intent
+
+
+@pytest.mark.asyncio
+async def test_an_argument_the_order_tool_declares_as_text_is_proposed_as_text(monkeypatch):
+    """The tool's parser leaves it text, so the ledger has to hash it as text."""
+    ledger = _FakeLedger()
+    tool = _tool()
+    tool.args_schema = {"type": "object", "properties": {"legs": {"type": "string"}}}
+    mw = OrderGovernanceMiddleware(ledger, [tool])
+    _answer(monkeypatch, {})
+    state = _state()
+    state["messages"][0].tool_calls[0]["args"] = {"legs": '[{"side": "buy"}]'}
+
+    await mw.aafter_model(state, None)
+
+    assert ledger.proposed_args[0]["legs"] == '[{"side": "buy"}]'

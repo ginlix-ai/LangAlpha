@@ -379,6 +379,15 @@ async def test_a_steer_naming_uploaded_files_waits_for_a_turn_of_its_own():
     assert steer_allowed(inline, dispatched=False, steerable=True)
 
 
+@pytest.mark.parametrize("text, steers", [("The user picked 2023.", False), ("", True)])
+async def test_a_steer_with_a_widgets_card_waits_unless_the_card_says_nothing(text, steers):
+    from src.server.handlers.chat.admission_gate import steer_allowed
+
+    card = {"type": "widget", "widget_type": "chat.mcp_app", "widget_id": "w", "label": "Draw", "text": text}
+    request = ChatRequest(messages=[{"role": "user", "content": "look"}], additional_context=[card])
+    assert steer_allowed(request, dispatched=False, steerable=True) is steers
+
+
 async def test_a_history_link_keeps_a_name_with_url_characters_whole():
     key = f"attachments/{CSV_ID}/chart#1 v2?.png"
     attachments = TurnAttachments([turns._from_row(_stored(CSV_ID, "chart#1 v2?.png", "image/png", 4) | {"object_key": key}, None)])
