@@ -1171,8 +1171,9 @@ async def stop_hand_off_steers(thread_id: str, run_id: str) -> List[str]:
 
 
 def _returned_entry(row: Dict[str, Any]) -> Dict[str, Any]:
-    """A user's steer as the user reads it. One carrying file comments is the
-    note they typed and the comments' chips, never the block the agent reads."""
+    """A user's steer as the user reads it, with the cards sent beside it. One
+    carrying file comments is the note they typed and the comments' chips,
+    never the block the agent reads."""
     payload = row.get("payload") or {}
     shown = payload.get("artifact_comments")
     entry = {
@@ -1182,6 +1183,8 @@ def _returned_entry(row: Dict[str, Any]) -> Dict[str, Any]:
     }
     if shown:
         entry["artifact_comments"] = shown
+    if cards := payload.get("widget_contexts"):
+        entry["widget_contexts"] = cards
     return entry
 
 

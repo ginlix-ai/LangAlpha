@@ -161,7 +161,10 @@ def build_widget_context_reminder(widgets: List[WidgetContext]) -> Optional[str]
 def serialize_widget_contexts_for_metadata(
     widgets: List[WidgetContext],
 ) -> List[dict]:
-    """Serialize widgets for persistence in ``query_metadata['widget_contexts']``.
+    """Serialize widgets for persistence in ``query_metadata['widget_contexts']``,
+    and on a steer, whose job carries them to the turn that reads it. Each is
+    still an ``additional_context`` item, so ``parse_widget_contexts`` reads
+    them back.
 
     Keeps ``text`` so the chip preview UI can show exactly what the agent
     saw on history replay. ``data`` is kept for replay UIs that want to
@@ -171,6 +174,7 @@ def serialize_widget_contexts_for_metadata(
     for w in widgets:
         out.append(
             {
+                "type": w.type,
                 "widget_type": w.widget_type,
                 "widget_id": w.widget_id,
                 "label": w.label,

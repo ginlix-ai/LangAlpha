@@ -46,10 +46,12 @@ from harness.agent.transcript.sender import (
 )
 from harness.agent.transcript.steer_text import (
     STEERS_AT,
+    STEERS_ATTACHED,
     SteerSender,
     sender_runs,
     sent_by,
     steer_text,
+    with_attached,
 )
 
 logger = logging.getLogger(__name__)
@@ -82,8 +84,10 @@ class SteeredReport:
     (``ReportInbox.render_group``): a wakeup's ``content`` is its one line,
     and the notices share one ``<wakeup>`` block. ``shown`` is the reader's
     view of a report, the one key its ``steering_delivered`` entry carries
-    (``report_source``, ``market_alert`` or ``wakeup``), and of a steer
-    carrying file comments (``artifact_comments``), beside its text."""
+    (``report_source``, ``market_alert`` or ``wakeup``), and of a steer what
+    it carries beside its text: file comments (``artifact_comments``) and
+    cards (``widget_contexts``). ``attached`` is what the model reads of the
+    cards, after the steer's words; ``content`` stays the words alone."""
 
     job_id: str
     content: str                    # what the model reads
@@ -102,10 +106,12 @@ class SteeredReport:
     #: What the agent may call a steer, in a conversation whose messages it
     #: can quote. It opens the steer's words as the model reads them.
     ref: str | None = None
+    attached: str = ""
 
     @property
     def read_as(self) -> str:
-        return f"[{self.ref}] {self.content}" if self.ref else self.content
+        words = f"[{self.ref}] {self.content}" if self.ref else self.content
+        return with_attached(words, self.attached)
 
 
 @dataclass(frozen=True)
@@ -662,6 +668,9 @@ def _steering_message(
         STEERS_AT: len(content) - len(sent),
         _HELD_JOBS: _HeldJobs(run_id=run_id, job_ids=[t.job_id for t in taken]),
     }
+    if any(s.attached for s in steers):
+        ahead = len(delivered["messages"]) - len(steers)
+        additional_kwargs[STEERS_ATTACHED] = [""] * ahead + [s.attached for s in steers]
     if named:
         # Its tags are the harness's, each member's words escaped under them.
         additional_kwargs[HARNESS_NAMED_KEY] = True

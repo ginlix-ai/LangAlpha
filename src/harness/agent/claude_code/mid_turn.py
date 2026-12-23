@@ -362,7 +362,8 @@ class AfterTool:
 
 def mid_turn_messages(message: HumanMessage, *, shared: bool = False) -> list[str]:
     """The steers a steering message carries, as the CLI is handed them to
-    deliver mid-turn in its own words: each of the user's as written, and
+    deliver mid-turn in its own words: each of the user's as written, with
+    what they sent beside it, and
     each run of another sender's in the line naming who sent it. A steer no
     member is recorded as writing is escaped beside a member's, as
     ``_steering_message`` escapes it, and anywhere in a shared run, as the API
@@ -370,7 +371,7 @@ def mid_turn_messages(message: HumanMessage, *, shared: bool = False) -> list[st
     named = shared or bool((message.additional_kwargs or {}).get(HARNESS_NAMED_KEY))
     texts: list[str] = []
     for sender, contents in sender_runs(
-        (s.steer_sender, s.text if s.member is not None or not named else escape_unrecorded(s.text))
+        (s.steer_sender, s.read_as if s.member is not None or not named else escape_unrecorded(s.read_as))
         for s in sent_steers(message)
     ):
         if sender == SteerSender("user"):

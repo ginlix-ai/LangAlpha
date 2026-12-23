@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import zip_longest
 from typing import Any, NamedTuple
 
 from langchain_core.messages import HumanMessage
@@ -35,6 +36,11 @@ _ON_USERS_BEHALF = frozenset({"chief_of_staff"})
 #: Where a steering message's steers start. What comes before them is reports
 #: owed to the thread, which read the same to every reader.
 STEERS_AT = "steers_at"
+
+#: What was sent beside each entry's words, as the model read it: a list in
+#: step with the ``steering_delivered`` entries, "" where nothing was. It is
+#: kept off the entries, which readers are shown.
+STEERS_ATTACHED = "steers_attached"
 
 # The opening of the first steer block in a message from before the wording
 # above, which carries no ``STEERS_AT``.
@@ -127,6 +133,12 @@ def sender_block(sender: SteerSender, contents: Sequence[str]) -> str:
     return f"{name[:1].upper()}{name[1:]} sent {what}{behalf} while you were working:\n{body}"
 
 
+def with_attached(words: str, attached: str) -> str:
+    """A steer's words with what was sent beside them after, as in a message
+    that opens a turn."""
+    return "\n\n".join(part for part in (words, attached) if part)
+
+
 @dataclass(frozen=True)
 class SentSteer:
     """One steer as its sender wrote it."""
@@ -135,6 +147,12 @@ class SentSteer:
     text: str
     #: The member who wrote it, for a steer in a shared workspace.
     member: MemberSender | None = None
+    #: What was sent beside the words, as the model reads it.
+    attached: str = ""
+
+    @property
+    def read_as(self) -> str:
+        return with_attached(self.text, self.attached)
 
     @property
     def steer_sender(self) -> SteerSender:
@@ -157,12 +175,13 @@ def sent_steers(message: HumanMessage) -> list[SentSteer]:
             ]
         messages = payload.get("messages")
         if isinstance(messages, list):
+            attached = (message.additional_kwargs or {}).get(STEERS_ATTACHED) or []
             return [
-                SentSteer(entry_sender(entry), entry["content"], MemberSender.of(entry))
-                for entry in messages
+                SentSteer(entry_sender(entry), entry.get("content") or "", MemberSender.of(entry), beside)
+                for entry, beside in zip_longest(messages, attached, fillvalue="")
                 # A report's entry carries no text: what it reports is model-facing.
                 if isinstance(entry, dict)
-                and entry.get("content")
+                and (entry.get("content") or beside)
                 and not entry.get("report_source")
             ]
         if isinstance(payload.get("content"), str) and payload["content"]:
@@ -194,7 +213,7 @@ def written(message: HumanMessage) -> list[Written]:
     if opens_turn(message):
         return [Written(MemberSender.of(message), message.text)]
     if human_kind(message) == "steering":
-        return [Written(s.member, s.text) for s in sent_steers(message) if s.sender == "user"]
+        return [Written(s.member, s.text) for s in sent_steers(message) if s.sender == "user" and s.text]
     return []
 
 

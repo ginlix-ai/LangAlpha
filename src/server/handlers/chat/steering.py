@@ -16,6 +16,11 @@ from fastapi import HTTPException
 
 from harness.agent.middleware.runtime_context.surface import is_chat_app
 from harness.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
+from src.server.models.additional_context import (
+    MultimodalContext,
+    SkillContext,
+    WidgetContext,
+)
 from src.server.models.chat import ShownSend
 
 if TYPE_CHECKING:
@@ -113,6 +118,30 @@ async def opening_message_ref(
     return await number_opening(chat, run_id, opener)
 
 
+def needs_own_turn(request: "ChatRequest") -> bool:
+    """A steer carries text, its cards' included, so a file or a picture sent
+    with it would never reach the agent. The web app asks the same
+    (``needsOwnTurn``) of a turn it knows is running. A chat app's picture
+    comes inline, and its message steers without it.
+
+    A card waits too beside anything a steer would drop, such as a skill or
+    subagents the user picked. Only a skill the page attaches to every send,
+    which has an instruction, may be dropped: it goes with the next one."""
+    contexts = request.additional_context or ()
+    inline_waits = not is_chat_app(request.platform)
+    if any(
+        isinstance(ctx, MultimodalContext)
+        and (inline_waits or ctx.attachment_id is not None)
+        for ctx in contexts
+    ):
+        return True
+    return any(isinstance(ctx, WidgetContext) and ctx.text for ctx in contexts) and any(
+        not isinstance(ctx, WidgetContext)
+        and not (isinstance(ctx, SkillContext) and ctx.instruction)
+        for ctx in contexts
+    )
+
+
 #: The steer payload key naming the member a shared thread's steer is for.
 MEMBER_KEY = "member"
 
@@ -128,6 +157,7 @@ def steer_payload(
     request_key: str | None = None,
     origin: dict | None = None,
     artifact_comments: ShownSend | None = None,
+    widget_contexts: list[dict[str, Any]] | None = None,
     member: str | None = None,
     written_by: MemberSender | None = None,
     checked_computer_id: str | None = None,
@@ -136,7 +166,10 @@ def steer_payload(
     """A main-thread steer job's payload, before any lifecycle key.
 
     ``artifact_comments`` is what a reader is shown for a send carrying file
-    comments, kept with it whichever turn reads it. ``member`` is the sender
+    comments, kept with it whichever turn reads it. ``widget_contexts`` is
+    the cards sent with it, as the query row keeps a turn's: whichever turn
+    reads the steer reads them after its words, and a reader is shown them
+    beside it. ``member`` is the sender
     of a steer in a shared workspace's thread: only a turn of theirs takes it
     in (``_outbox_sql._TAKEABLE_STEER_SQL``), so a message one member queued never
     becomes another member's words. ``written_by`` is that member as the
@@ -168,6 +201,8 @@ def steer_payload(
     }
     if artifact_comments is not None:
         payload["artifact_comments"] = artifact_comments.model_dump(mode="json")
+    if widget_contexts:
+        payload["widget_contexts"] = widget_contexts
     if member is not None:
         payload[MEMBER_KEY] = member
     if written_by is not None:
