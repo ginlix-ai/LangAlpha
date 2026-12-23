@@ -25,6 +25,7 @@ import {
   type DriveVersions,
   type DriveVersionText,
 } from '@/types/drive';
+import type { FileGrant } from '@/types/api';
 
 const BASE = '/api/v1/drive';
 
@@ -129,24 +130,19 @@ export async function readBytes(space: string, entryId: string, seq?: number | n
   return { buffer: res.data, sha: etagValue(res.headers.etag) };
 }
 
-/**
- * Which page bridge an HTML file is read with: `comments` for the comment
- * layer over its page, `view` for a page shown read only.
- */
-export type DrivePageBridge = 'comments' | 'view';
+/** The prefix an HTML file is framed under, by its path in the space, with the files it names. */
+export async function createPageGrant(space: string, entryId: string): Promise<FileGrant> {
+  const { data } = await api.post<FileGrant>(at(space, 'page-grant'), undefined, { params: { id: entryId } });
+  return data;
+}
 
-/**
- * An HTML file's text with the page bridge first in its head, for a frame
- * drawn from it (`srcDoc`). The server answers any other file's bytes as they
- * are.
- */
-export async function readPage(space: string, entryId: string, inject: DrivePageBridge, seq?: number | null): Promise<string> {
-  const res = await api.get<string>(contentUrl(space), {
-    params: { ...contentParams(entryId, seq), inject },
-    responseType: 'text',
-    cache: 'no-store',
-  });
-  return res.data;
+/** Whether a framed page's address answers with a page: its grant is the whole of the credential, so no session goes with it. */
+export async function pageAnswers(url: string): Promise<boolean> {
+  try {
+    return (await fetch(url, { method: 'HEAD' })).ok;
+  } catch {
+    return false;
+  }
 }
 
 /** The space's files shared by link now. */

@@ -73,6 +73,16 @@ export function buildServeUrl(
 }
 
 /**
+ * An HTML file in the Drive under the prefix its grant gave it, at version
+ * `seq`; what it names by relative path is read as it is now.
+ */
+export function drivePageUrl(prefix: string, path: string, inject: ServeInject, seq: number | null): string {
+  const query = new URLSearchParams({ inject });
+  if (seq !== null) query.set('drive_version', String(seq));
+  return `${absolutePrefix(prefix)}/${path.split('/').map(encodeURIComponent).join('/')}?${query}`;
+}
+
+/**
  * The workspace folder under a serve prefix, absolute and ending in `/`: what
  * a widget's `<base href>` is, so its relative URLs name workspace files. Absolute
  * because the widget resolves it inside a srcdoc frame and reports what it
@@ -83,8 +93,8 @@ export function serveBase(prefix: string): string {
 }
 
 // The part of a served address that names its route and credential: the
-// owner's grant, or a shared thread's serve route (links.js reads it the same).
-const SERVE_PREFIX = /^.*?\/(?:wsfiles\/g\/[^/]+|api\/v1\/public\/shared\/[^/]+\/files\/serve)\//;
+// owner's grant, a Drive page's, or a shared thread's serve route (links.js reads it the same).
+const SERVE_PREFIX = /^.*?\/(?:wsfiles\/g\/[^/]+|drive-pages\/[^/]+|api\/v1\/public\/shared\/[^/]+\/files\/serve)\//;
 
 /**
  * Where a frame that left its view goes back with it: `doc`, another file
