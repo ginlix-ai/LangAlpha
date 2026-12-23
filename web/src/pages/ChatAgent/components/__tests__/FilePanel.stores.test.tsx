@@ -91,8 +91,8 @@ describe('FilePanel store tabs', () => {
     expect(tabNames()).toEqual(['notes.md']);
   });
 
-  it('withholds computer controls from a read-only panel', () => {
-    renderWithProviders(panel({ readOnly: true }));
+  it('withholds computer controls from a share', () => {
+    renderWithProviders(panel({ workspaceId: '', apiAdapter: { servePrefix: '/s/' } }));
     expect(screen.queryByRole('button', { name: 'Computer settings' })).toBeNull();
   });
 
@@ -132,31 +132,11 @@ describe('FilePanel store tabs', () => {
 
   it('offers no store where the reader has none', () => {
     // A share reads through an adapter and has no workspace of its own.
-    renderWithProviders(panel({ workspaceId: '', apiAdapter: {}, target: { kind: 'file', path: 'notes.md', seq: 1 } }));
+    renderWithProviders(panel({ workspaceId: '', apiAdapter: { servePrefix: '/s/' }, target: { kind: 'file', path: 'notes.md', seq: 1 } }));
 
     expect(screen.queryByRole('button', { name: 'Memory' })).toBeNull();
   });
 
-  it('offers the store from the strip where the panel is locked to one file', async () => {
-    // A link into a sibling workspace shows only that file: no tree, so no pinned rows.
-    renderWithProviders(panel({ singleFileMode: true, readOnly: true, target: { kind: 'file', path: 'notes.md', seq: 1 } }));
-    await screen.findByText('notes.md', { selector: '.file-panel-tab-name' });
-    expect(document.querySelector('.file-panel-store-group')).toBeNull();
-
-    const strip = document.querySelector<HTMLElement>('.file-panel-strip-right')!;
-    fireEvent.click(within(strip).getByRole('button', { name: 'Memory' }));
-    expect(await screen.findByTestId('memory-panel')).toBeTruthy();
-    expect(tabNames()).toEqual(['notes.md', 'Memory']);
-  });
-
-  it('keeps the strip clear of store buttons where the tree pins them', async () => {
-    renderWithProviders(panel({ target: { kind: 'file', path: 'notes.md', seq: 1 } }));
-    await screen.findByText('notes.md', { selector: '.file-panel-tab-name' });
-
-    const strip = document.querySelector<HTMLElement>('.file-panel-strip-right')!;
-    expect(within(strip).queryByRole('button', { name: 'Memory' })).toBeNull();
-    expect(storeRow('Memory')).toBeTruthy();
-  });
 
   it('keeps the store tabs in the strip it saves, and not the watch', async () => {
     renderWithProviders(panel({ marketWatch: { symbols: [] }, threadId: 't1' }));

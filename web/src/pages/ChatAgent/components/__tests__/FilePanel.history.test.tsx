@@ -30,6 +30,11 @@ const panel = () => (
   <FilePanel workspaceId="ws" onClose={() => {}} files={['notes.md']} target={null} />
 );
 
+const SHARE = {
+  servePrefix: '/s/',
+  readFile: async () => ({ content: '# Notes', mime: 'text/markdown' }),
+};
+
 const back = () => screen.getByRole('button', { name: 'Back' });
 const forward = () => screen.getByRole('button', { name: 'Forward' });
 
@@ -92,7 +97,7 @@ describe('FilePanel back and forward', () => {
 
   it('steps back in a panel locked to one file', async () => {
     const locked = (path: string, seq: number) => (
-      <FilePanel workspaceId="ws" onClose={() => {}} files={['notes.md', 'plan.md']} singleFileMode readOnly target={{ kind: 'file', path, seq }} />
+      <FilePanel workspaceId="" apiAdapter={SHARE} onClose={() => {}} files={[]} singleFileMode target={{ kind: 'file', path, seq }} />
     );
     const { rerender } = renderWithProviders(locked('notes.md', 1));
     await screen.findByText('notes.md', { selector: '.file-panel-tab-name' });

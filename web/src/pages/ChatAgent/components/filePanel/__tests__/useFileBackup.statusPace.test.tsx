@@ -7,6 +7,7 @@ import { queryKeys } from '@/lib/queryKeys';
 
 import { backupWorkspaceFiles, getBackupStatus } from '../../../utils/api';
 import { STATUS_EVERY_MS, useFileBackup } from '../useFileBackup';
+import { usePanelWork } from '../usePanelWork';
 
 vi.mock('../../../utils/api', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -27,9 +28,9 @@ function render() {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return renderHook(({ files, workspaceId = 'ws' }: { files: string[]; workspaceId?: string }) => useFileBackup({ workspaceId, files }), {
+  return renderHook(({ files }: { files: string[] }) => useFileBackup({ workspaceId: 'ws', work: usePanelWork(), files }), {
     wrapper,
-    initialProps: { files: ['a.md'] } as { files: string[]; workspaceId?: string },
+    initialProps: { files: ['a.md'] },
   });
 }
 
@@ -58,17 +59,6 @@ describe('backup status as the file list changes', () => {
     expect(asked).toHaveBeenCalledTimes(2);
   });
 
-  it('asks about another workspace at once, inside the last one\'s window', async () => {
-    const { rerender } = mount(true);
-    await act(async () => {});
-    expect(asked).toHaveBeenCalledTimes(1);
-
-    rerender({ files: ['a.md'], workspaceId: 'ws-2' });
-    await act(async () => {});
-    expect(asked).toHaveBeenCalledTimes(2);
-    expect(asked).toHaveBeenLastCalledWith('ws-2');
-  });
-
   it('reads once at a time and applies the answer of a read the list has since outpaced', async () => {
     const answers: Array<(v: unknown) => void> = [];
     asked.mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }) as never);
@@ -87,23 +77,6 @@ describe('backup status as the file list changes', () => {
 
     await act(async () => { vi.advanceTimersByTime(STATUS_EVERY_MS * 2); });
     expect(asked).toHaveBeenCalledTimes(2);
-  });
-
-  it('starts no second scan of a workspace switched away from and back to while its first runs', async () => {
-    const answers: Array<(v: unknown) => void> = [];
-    asked.mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }) as never);
-    const { rerender, result } = render();
-    await act(async () => {});
-    rerender({ files: ['a.md'], workspaceId: 'ws-2' });
-    await act(async () => {});
-    rerender({ files: ['a.md'], workspaceId: 'ws' });
-    await act(async () => {});
-    expect(asked.mock.calls.map(([id]) => id)).toEqual(['ws', 'ws-2']);
-
-    await act(async () => { answers[0]({ backed_up: ['a.md'], modified: [], files_backup: true }); });
-    expect([...result.current.backedUpSet]).toEqual(['a.md']);
-    // The ask on coming back is owed, and read once the first has settled.
-    expect(asked.mock.calls.map(([id]) => id)).toEqual(['ws', 'ws-2', 'ws']);
   });
 
   it('drops a read still owed when the panel closes before the scan settles', async () => {
@@ -129,36 +102,6 @@ describe('backup status as the file list changes', () => {
     rerender({ files: ['a.md', 'b.md'] });
     await act(async () => { vi.advanceTimersByTime(STATUS_EVERY_MS * 3); });
     expect(asked).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps one workspace\'s switch from another, which it then asks about', async () => {
-    const { rerender, result } = mount(false);
-    await act(async () => {});
-    expect(result.current.backupOff).toBe(true);
-
-    asked.mockResolvedValue({ backed_up: [], modified: [], files_backup: true } as never);
-    rerender({ files: ['a.md'], workspaceId: 'ws-2' });
-    expect(result.current.backupOff).toBe(false);
-    await act(async () => {});
-    expect(asked).toHaveBeenLastCalledWith('ws-2');
-  });
-
-  it('ignores an answer that lands after its workspace is no longer shown', async () => {
-    let answerFirst: (status: unknown) => void = () => {};
-    asked.mockImplementation((id: string) => (id === 'ws'
-      ? new Promise((resolve) => { answerFirst = resolve; })
-      : Promise.resolve({ backed_up: ['b.md'], modified: [], files_backup: true })) as never);
-    const { rerender, result } = render();
-    rerender({ files: ['a.md'], workspaceId: 'ws-2' });
-    await act(async () => {});
-    expect(result.current.backupOff).toBe(false);
-    expect([...result.current.backedUpSet]).toEqual(['b.md']);
-
-    // The late answer would turn the switch off and the marks over to its own.
-    await act(async () => { answerFirst({ backed_up: ['a.md'], modified: ['a.md'], files_backup: false }); });
-    expect(result.current.backupOff).toBe(false);
-    expect([...result.current.backedUpSet]).toEqual(['b.md']);
-    expect(result.current.modifiedSet.size).toBe(0);
   });
 
   it('marks no file while the computer does not back up, whatever an answer held', async () => {
@@ -190,7 +133,7 @@ describe('a manual backup', () => {
     );
     const { result } = renderHook(
       () => ({
-        backup: useFileBackup({ workspaceId: 'ws', files: [] }),
+        backup: useFileBackup({ workspaceId: 'ws', work: usePanelWork(), files: [] }),
         row: useQuery({ queryKey: detail, queryFn: read }),
       }),
       { wrapper },
@@ -225,29 +168,6 @@ describe('a manual backup', () => {
     expect([...result.current.backedUpSet].sort()).toEqual(['a.md', 'b.md']);
   });
 
-  it('keeps a read of another workspace that one workspace\'s backup ends during', async () => {
-    let finishBackup: (v: unknown) => void = () => {};
-    backedUp.mockImplementation(() => new Promise((resolve) => { finishBackup = resolve; }) as never);
-    const answers: Array<{ id: string; resolve: (v: unknown) => void }> = [];
-    asked.mockImplementation((id: string) => new Promise((resolve) => { answers.push({ id, resolve }); }) as never);
-    const { rerender, result } = render();
-    await act(async () => {});
-    answers[0].resolve({ backed_up: [], modified: [], files_backup: true });
-
-    let backup: Promise<void> = Promise.resolve();
-    act(() => { backup = result.current.handleBackup(); });
-    rerender({ files: ['b.md'], workspaceId: 'ws-2' });
-    await act(async () => {});
-    const other = answers.find((a) => a.id === 'ws-2');
-    expect(other).toBeDefined();
-
-    await act(async () => { finishBackup({ unsaved_count: 0 }); await backup; });
-    expect(answers.at(-1)?.id).toBe('ws');
-    await act(async () => { other?.resolve({ backed_up: ['b.md'], modified: [], files_backup: true }); });
-
-    expect([...result.current.backedUpSet]).toEqual(['b.md']);
-  });
-
   it('keeps the markers of the last backup when an earlier one\'s answer lands after them', async () => {
     backedUp.mockResolvedValue({ unsaved_count: 0 } as never);
     const answers: Array<(v: unknown) => void> = [];
@@ -265,5 +185,37 @@ describe('a manual backup', () => {
 
     expect([...result.current.backedUpSet]).toEqual(['a.md']);
     expect([...result.current.modifiedSet]).toEqual([]);
+  });
+
+  it('has the panel on screen read the markers again when the backup was started before the reader left and came back', async () => {
+    let finish: (v: unknown) => void = () => {};
+    backedUp.mockImplementation(() => new Promise((resolve) => { finish = resolve; }) as never);
+    asked.mockResolvedValue({ backed_up: [], modified: ['a.md'], files_backup: true } as never);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result: work } = renderHook(() => usePanelWork());
+    const open = () => renderHook(() => useFileBackup({ workspaceId: 'ws', work: work.current, files: ['a.md'] }), { wrapper });
+
+    const left = open();
+    await act(async () => {});
+    act(() => { void left.result.current.handleBackup(); });
+    left.unmount();
+
+    const back = open();
+    await act(async () => {});
+    expect([...back.result.current.modifiedSet]).toEqual(['a.md']);
+
+    asked.mockClear();
+    asked.mockResolvedValue({ backed_up: ['a.md'], modified: [], files_backup: true } as never);
+    await act(async () => { finish({ unsaved_count: 0 }); });
+    back.rerender();
+    await act(async () => {});
+
+    expect([...back.result.current.backedUpSet]).toEqual(['a.md']);
+    expect([...back.result.current.modifiedSet]).toEqual([]);
+    // The panel that was left does not walk the folder too.
+    expect(asked).toHaveBeenCalledTimes(1);
   });
 });

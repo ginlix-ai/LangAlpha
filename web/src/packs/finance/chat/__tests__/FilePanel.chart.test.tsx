@@ -271,8 +271,8 @@ describe('FilePanel chart tabs', () => {
     expect(screen.queryByTestId('chart-surface')).toBeNull();
   });
 
-  it('offers no chart on a read-only panel', () => {
-    renderWithProviders(panel({ readOnly: true }));
+  it('offers no chart on a share', () => {
+    renderWithProviders(panel({ workspaceId: '', apiAdapter: { servePrefix: '/s/' } }));
     expect(document.querySelector('.file-panel-tree')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Chart' })).toBeNull();
   });
