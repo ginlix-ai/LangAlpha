@@ -14,6 +14,8 @@ const verbs = (extra: Partial<Verbs> = {}): Verbs => ({
   openFound: vi.fn(),
   newThread: vi.fn(),
   openFile: vi.fn(),
+  openPlace: vi.fn(),
+  saveShared: vi.fn(),
   go: vi.fn(),
   copy: vi.fn(),
   openInNewTab: vi.fn(),
@@ -36,6 +38,12 @@ describe('tickerRow', () => {
   it('starts no thread where none can be started', () => {
     const v = verbs({ newWork: { workspaceId: undefined, pending: false, canStartThread: false, where: undefined } });
     expect(ids(tickerRow('NVDA', '', undefined, v).actions)).toEqual(['chart', 'new-tab', 'mentioning', 'copy-symbol']);
+  });
+
+  it('waits to start a thread only while where it goes is being read', () => {
+    const thread = (pending: boolean) => tickerRow('NVDA', '', undefined, verbs({ newWork: { workspaceId: 'ws', pending, canStartThread: true, where: '' } })).actions.find((a) => a.id === 'new-thread');
+    expect(thread(true)).toMatchObject({ pending: true });
+    expect(thread(false)).not.toHaveProperty('pending');
   });
 
   it('opens its chart, here or in a new tab, at the market page', () => {

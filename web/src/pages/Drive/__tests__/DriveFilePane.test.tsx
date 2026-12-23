@@ -108,7 +108,7 @@ function renderPane(
   } as unknown as DriveActions;
   const go = vi.fn();
   const ctx: DriveContextValue = {
-    here: personalHere(SPACE), actions, go, open: vi.fn(), trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false,
+    here: personalHere(SPACE), actions, go, open: vi.fn(), trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, openRoute: vi.fn(), showView: vi.fn(), host: 'page' as const, fileCrumbs: false,
     ask: askStub(),
   };
   renderWithProviders(

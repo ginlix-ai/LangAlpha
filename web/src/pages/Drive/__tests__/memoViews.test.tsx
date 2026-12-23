@@ -44,7 +44,7 @@ const v = (seq: number, actor: DriveVersion['actor'] = person, created_at = '202
 
 function withContext(ui: React.ReactElement, over: Partial<DriveContextValue> = {}) {
   const ctx = {
-    here: personalHere(), actions: { pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(), trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(),
+    here: personalHere(), actions: { pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(), trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, openRoute: vi.fn(), showView: vi.fn(),
     ask: askStub(),
     ...over,
   } as DriveContextValue;

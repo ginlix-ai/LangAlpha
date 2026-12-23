@@ -1,9 +1,10 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import type { SearchFileHit, SearchThreadHit, SearchTurnHit } from '@/api/search';
+import type { LinkOpens } from '@/api/linkOpens';
 import type { Thread } from '@/types/api';
 import { formatQuoteBlock } from '@/components/ui/chat-input.wire';
-import { askRow, fileRow, foundOf, threadOfHit, threadOfList, threadRow, turnRow, type Verbs } from '../rows';
+import { askRow, fileRow, foundOf, sharedLinkRow, threadOfHit, threadOfList, threadRow, turnRow, type LinkRead, type Verbs } from '../rows';
 import type { PaletteAction } from '../types';
 
 const verbs = (extra: Partial<Verbs> = {}): Verbs => ({
@@ -16,6 +17,8 @@ const verbs = (extra: Partial<Verbs> = {}): Verbs => ({
   openFound: vi.fn(),
   newThread: vi.fn(),
   openFile: vi.fn(),
+  openPlace: vi.fn(),
+  saveShared: vi.fn(),
   go: vi.fn(),
   copy: vi.fn(),
   openInNewTab: vi.fn(),
@@ -254,9 +257,11 @@ describe('askRow', () => {
     const v = verbs();
     const row = askRow(null, ' margins ', v);
     expect(row).toMatchObject({ id: 'ask', accent: true, meta: 'Analyst in Semis' });
-    expect(row?.actions[0]).toMatchObject({ effect: 'run', startsThread: true });
+    expect(row?.actions[0]).not.toHaveProperty('pending');
     run(row!.actions[0]);
     expect(v.newThread).toHaveBeenCalledWith(undefined, { message: 'margins' });
+    const unread = askRow(null, 'margins', verbs({ newWork: { ...v.newWork, pending: true } }));
+    expect(unread?.actions[0]).toMatchObject({ effect: 'run', pending: true });
   });
 
   it('in a place, drafts to its agent unsent: a new thread in the workspace, or the thread’s own composer', () => {
@@ -268,7 +273,7 @@ describe('askRow', () => {
 
     const inThread = askRow({ kind: 'thread', threadId: 't1', workspaceId: 'home', title: 'Brief' }, 'again', v);
     expect(inThread?.meta).toBe('commandPalette:palette.inThisThread:{"agent":"agents.chiefOfStaff"}');
-    expect(inThread?.actions[0]).not.toHaveProperty('startsThread');
+    expect(inThread?.actions[0]).not.toHaveProperty('pending');
     run(inThread!.actions[0]);
     expect(v.openThread).toHaveBeenCalledWith('t1', 'home', { draftMessage: 'again' });
   });
@@ -330,5 +335,63 @@ describe('what else a search finds', () => {
     const row = turnRow(turnHit(), ['gross', 'margin'], v);
     run(row.actions.find((action) => action.id === 'new-tab')!);
     expect(v.openInNewTab).toHaveBeenCalledWith('/chat/t/t1?find=gross+margin&turn=4&in=agent');
+  });
+});
+
+describe('sharedLinkRow', () => {
+  const link = { code: 'TnVftlXfU0nN', label: 'app.example.com/a/TnVftlXfU0nN', route: '/shared/TnVftlXfU0nN?path=/#costs', within: { search: '?path=/', hash: '#costs' } };
+  const opens = (extra: Partial<LinkOpens> = {}): LinkOpens => ({
+    kind: 'file', name: 'q3.md', audience: 'public', audience_name: null, shared_by: null, place: null, ...extra,
+  });
+  const read = (answer: LinkOpens | undefined, extra: Partial<LinkRead> = {}): LinkRead => ({ opens: answer, hasDrive: true, pending: false, ...extra });
+  const enter = (known: LinkRead, v: Verbs) => run(sharedLinkRow(link, known, v).actions[0]);
+
+  it('opens a view-only file beside the files shared with the person, and saves a copy of it', () => {
+    const v = verbs();
+    const row = sharedLinkRow(link, read(opens()), v);
+    expect(ids(row.actions)).toEqual(['open', 'save-copy', 'new-tab']);
+    run(row.actions[0]);
+    expect(v.openPlace).toHaveBeenCalledWith({ kind: 'shared', code: link.code }, link.within);
+    run(row.actions[1]);
+    expect(v.saveShared).toHaveBeenCalledWith({ code: link.code, name: 'q3.md' });
+  });
+
+  it.each<NonNullable<LinkOpens['place']>>([
+    { kind: 'drive', space: 'team-semis', path: 'a/q3.md', name: 'Semis' },
+    { kind: 'workspace', workspace_id: 'ws2', path: 'q3.md', name: 'Earnings' },
+    { kind: 'thread', thread_id: 't1' },
+  ])('opens what the person reaches where it lives, with no copy offered: $kind', (place) => {
+    const v = verbs();
+    const known = read(opens({ place }));
+    expect(ids(sharedLinkRow(link, known, v).actions)).toEqual(['open', 'new-tab']);
+    enter(known, v);
+    expect(v.openPlace).toHaveBeenCalledWith(place, link.within);
+    expect(v.go).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a chat', opens({ kind: 'thread' })],
+    ['an app', opens({ kind: 'app' })],
+    ['a link whose read failed', undefined],
+  ])('opens %s on its page in the app, keeping the page and section named, with no copy offered', (_what, answer) => {
+    const v = verbs();
+    expect(ids(sharedLinkRow(link, read(answer), v).actions)).toEqual(['open', 'new-tab']);
+    enter(read(answer), v);
+    expect(v.go).toHaveBeenCalledWith(link.route);
+    expect(v.openPlace).not.toHaveBeenCalled();
+  });
+
+  it('opens a view-only file on its page for someone with no Drive, who may still save a copy', () => {
+    const v = verbs();
+    const row = sharedLinkRow(link, read(opens(), { hasDrive: false }), v);
+    run(row.actions[0]);
+    expect(v.go).toHaveBeenCalledWith(link.route);
+    expect(ids(row.actions)).toContain('save-copy');
+  });
+
+  it('waits to open while the link is being read, and for nothing in a new tab', () => {
+    const [open, newTab] = sharedLinkRow(link, read(undefined, { pending: true }), verbs()).actions;
+    expect(open).toMatchObject({ id: 'open', pending: true });
+    expect(newTab).not.toHaveProperty('pending');
   });
 });

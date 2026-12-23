@@ -33,7 +33,7 @@ function inKnowledgeBase(manages: boolean, go = vi.fn()) {
   const ctx = {
     here: knowledgeHere('kb', manages),
     actions: { pending: {}, purge: vi.fn(), restoreFromTrash: vi.fn() } as unknown as DriveActions,
-    go, open: vi.fn(), trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const,
+    go, open: vi.fn(), trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, openRoute: vi.fn(),
     showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: askStub(),
   } as DriveContextValue;
   return ({ children }: { children: React.ReactNode }) => <DriveContext value={ctx}>{children}</DriveContext>;

@@ -146,6 +146,15 @@ describe('the group chat\'s workspace panel', () => {
     await panelOpen();
   });
 
+  it.each([
+    ['a file of its workspace', 'file=reports%2Fq3.md', { kind: 'file', path: 'reports/q3.md' }],
+    ['a file shared by link', 'drive=shared%3D1%26link%3Dchip', { kind: 'drive', loc: { shared: true, link: 'chip' } }],
+  ])('opens %s an address names beside the chat', async (_what, query, target) => {
+    show({}, `/chat/t/g1?${query}`);
+    await panelOpen();
+    expect(panel.props?.target).toMatchObject(target);
+  });
+
   it('gives way to a message a search found, asking for a draft first', async () => {
     const hit = () => act(() => goTo.current!('/chat/t/g1?find=wafers&post=p-kit'));
     mobile.on = true;
