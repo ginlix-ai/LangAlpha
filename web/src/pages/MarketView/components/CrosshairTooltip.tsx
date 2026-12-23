@@ -1,7 +1,7 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
-import { currencySymbol } from '@/lib/bars';
+import { currencySymbol, formatBarVolume } from '@/lib/bars';
 import { createDateFormatter } from '@/lib/format';
 import type { ValueStore } from '@/lib/valueStore';
 import './CrosshairTooltip.css';
@@ -58,12 +58,6 @@ function CrosshairTooltip({ visible, x, y, data, containerWidth, containerHeight
   const priceDecimals = typeof decimals === 'number' && decimals >= 0 ? decimals : 2;
   const priceSymbol = currency ? currencySymbol(currency) : '';
   const formatPrice = (v: number | null | undefined): string => v != null ? `${priceSymbol}${v.toFixed(priceDecimals)}` : '\u2014';
-  const formatVol = (v: number | null | undefined): string => {
-    if (v == null) return '\u2014';
-    if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
-    if (v >= 1e3) return `${(v / 1e3).toFixed(1)}K`;
-    return String(v);
-  };
 
   return (
     <div
@@ -83,7 +77,7 @@ function CrosshairTooltip({ visible, x, y, data, containerWidth, containerHeight
       </div>
       <div className="crosshair-tooltip-row">
         <span className="crosshair-tooltip-label">{t('marketView:quote.volume')}</span>
-        <span>{formatVol(data.volume)}</span>
+        <span>{data.volume != null ? formatBarVolume(data.volume, locale) : '\u2014'}</span>
       </div>
       {data.maValues && Object.keys(data.maValues).length > 0 && (
         <div className="crosshair-tooltip-ma-section">

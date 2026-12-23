@@ -134,3 +134,5 @@ export type {
   LiveBarsMeta,
   UseLiveBarsOptions,
 } from './useLiveBars';
+
+export { chartLocalization, chartVolumeFormat, formatBarVolume, useChartLocalization } from './chartLocale';

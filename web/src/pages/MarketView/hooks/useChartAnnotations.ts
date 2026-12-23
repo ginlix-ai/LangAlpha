@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react';
+import { useTranslation } from 'react-i18next';
 import { LineStyle, type ISeriesApi, type IPriceLine } from 'lightweight-charts';
 
 interface QuoteData {
@@ -29,6 +30,7 @@ export function useChartAnnotations(
   annotationsVisible: boolean,
   symbol: string | null
 ): void {
+  const { t } = useTranslation();
   const priceLinesRef = useRef<IPriceLine[]>([]);
 
   useEffect(() => {
@@ -61,22 +63,22 @@ export function useChartAnnotations(
 
     // 52-week high/low from quote data (real values from FMP quote API)
     if (quoteData) {
-      addLine(quoteData.yearHigh, '52W High', 'rgba(63,185,80,0.5)', LineStyle.Dashed);
-      addLine(quoteData.yearLow, '52W Low', 'rgba(248,81,73,0.5)', LineStyle.Dashed);
+      addLine(quoteData.yearHigh, t('marketView:priceLine.high52w'), 'rgba(63,185,80,0.5)', LineStyle.Dashed);
+      addLine(quoteData.yearLow, t('marketView:priceLine.low52w'), 'rgba(248,81,73,0.5)', LineStyle.Dashed);
     }
 
     // Day range + previous close from quote data
     if (quoteData) {
-      addLine(quoteData.dayHigh, 'Day High', 'rgba(34,211,238,0.4)', LineStyle.Dotted);
-      addLine(quoteData.dayLow, 'Day Low', 'rgba(248,81,73,0.4)', LineStyle.Dotted);
-      addLine(quoteData.previousClose, 'Prev Close', 'rgba(139,143,163,0.5)', LineStyle.LargeDashed);
+      addLine(quoteData.dayHigh, t('marketView:priceLine.dayHigh'), 'rgba(34,211,238,0.4)', LineStyle.Dotted);
+      addLine(quoteData.dayLow, t('marketView:priceLine.dayLow'), 'rgba(248,81,73,0.4)', LineStyle.Dotted);
+      addLine(quoteData.previousClose, t('marketView:priceLine.prevClose'), 'rgba(139,143,163,0.5)', LineStyle.LargeDashed);
     }
 
     // Price targets from analyst data
     if (priceTargets) {
-      addLine(priceTargets.targetHigh, 'PT High', 'rgba(34,211,238,0.4)', LineStyle.Dotted);
-      addLine(priceTargets.targetLow, 'PT Low', 'rgba(251,191,36,0.4)', LineStyle.Dotted);
-      addLine(priceTargets.targetConsensus, 'PT Consensus', 'rgba(168,85,247,0.5)', LineStyle.Dashed);
+      addLine(priceTargets.targetHigh, t('marketView:priceLine.targetHigh'), 'rgba(34,211,238,0.4)', LineStyle.Dotted);
+      addLine(priceTargets.targetLow, t('marketView:priceLine.targetLow'), 'rgba(251,191,36,0.4)', LineStyle.Dotted);
+      addLine(priceTargets.targetConsensus, t('marketView:priceLine.targetConsensus'), 'rgba(168,85,247,0.5)', LineStyle.Dashed);
     }
 
     priceLinesRef.current = lines;
@@ -88,5 +90,5 @@ export function useChartAnnotations(
         });
       }
     };
-  }, [candlestickSeriesRef, quoteData, priceTargets, annotationsVisible, symbol]);
+  }, [candlestickSeriesRef, quoteData, priceTargets, annotationsVisible, symbol, t]);
 }

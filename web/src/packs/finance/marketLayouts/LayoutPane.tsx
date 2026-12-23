@@ -6,7 +6,8 @@ import { usePaneDrawing } from './usePaneDrawing';
 import { useCandleProfiles } from './useCandleProfiles';
 import { useTranslation } from 'react-i18next';
 import { ColorType, createChart, createSeriesMarkers, CrosshairMode, type ISeriesMarkersPluginApi, HistogramSeries, LineSeries, TickMarkType, type IChartApi, type LogicalRange, type Time, type UTCTimestamp } from 'lightweight-charts';
-import { chartPriceFormat, formatPrice } from '@/lib/bars';
+import { chartLocalization, chartPriceFormat, formatPrice } from '@/lib/bars';
+import { useLocale } from '@/hooks/useLocale';
 import { withAlpha } from '@/pages/MarketView/utils/canvasKit';
 import { useTheme } from '@/contexts/ThemeContext';
 import { SessionIcon } from '@/pages/MarketView/components/ExtendedHoursPair';
@@ -42,6 +43,7 @@ export function LayoutPane({ spec, preferredStyle, timeframe, timezone, selected
 }) {
   const { theme } = useTheme();
   const { t } = useTranslation();
+  const locale = useLocale();
   const host = useRef<HTMLDivElement>(null);
   const intraday = timeframe !== '1day';
   const { study, benchmark, period } = spec;
@@ -78,11 +80,11 @@ export function LayoutPane({ spec, preferredStyle, timeframe, timezone, selected
   [bars, symbol, intraday, spec.profileRange, spec.volumeOverlays]);
   const draw = useRef<((candles: typeof bars, points: typeof rows, lines: typeof averages, spec: Pane, overlay: typeof drawing, rangeStudy: RangeStudy | undefined, prior: typeof priorSessions, focus?: ChartFocus, rule?: SelectionRule) => void) | null>(null);
   // Use the same identity for the chart and everything attached to it.
-  const setup = useMemo(() => ({ study, candles, priceFormat, colors, ink, onHover, driverRef, index, periods: spec.ma, timezone, showSessions }),
-    [study, candles, priceFormat, colors, ink, onHover, driverRef, index, spec.ma, timezone, showSessions]);
+  const setup = useMemo(() => ({ study, candles, priceFormat, colors, ink, onHover, driverRef, index, periods: spec.ma, timezone, showSessions, locale }),
+    [study, candles, priceFormat, colors, ink, onHover, driverRef, index, spec.ma, timezone, showSessions, locale]);
   useEffect(() => {
     if (!host.current) return;
-    const { study, candles, priceFormat, colors, ink, onHover, driverRef, index, periods, timezone, showSessions } = setup;
+    const { study, candles, priceFormat, colors, ink, onHover, driverRef, index, periods, timezone, showSessions, locale } = setup;
     const element = host.current;
     const chart = createChart(element, {
       autoSize: true,
@@ -97,7 +99,10 @@ export function LayoutPane({ spec, preferredStyle, timeframe, timezone, selected
         borderColor: colors.grid, minimumWidth: axisWidth,
         scaleMargins: { top: 0.1, bottom: 0.1 },
       },
-      localization: timezone ? { timeFormatter: (time: Time) => day(Number(time), undefined, timezone).replace('T', ' ') } : {},
+      localization: {
+        ...chartLocalization(locale),
+        ...(timezone && { timeFormatter: (time: Time) => day(Number(time), undefined, timezone).replace('T', ' ') }),
+      },
       timeScale: {
         timeVisible: intraday, secondsVisible: false, borderColor: colors.grid, minBarSpacing: 0.5, lockVisibleTimeRangeOnResize: true,
         fixLeftEdge: true,
@@ -331,7 +336,7 @@ export function LayoutPane({ spec, preferredStyle, timeframe, timezone, selected
       </header>
       {candles && inspecting && i >= 0 && <div className="relative">
         <div className="layout-ohlc">
-          {stamp(bars[i].time)} · O&nbsp;{format(bars[i].open)} H&nbsp;{format(bars[i].high)} L&nbsp;{format(bars[i].low)} C&nbsp;{format(bars[i].close)}
+          {stamp(bars[i].time)} · {t('marketView:quote.open')}&nbsp;{format(bars[i].open)} {t('marketView:quote.high')}&nbsp;{format(bars[i].high)} {t('marketView:quote.low')}&nbsp;{format(bars[i].low)} {t('marketView:quote.close')}&nbsp;{format(bars[i].close)}
         </div>
       </div>}
       {insufficient || missing ? <small className="layout-no-data">
