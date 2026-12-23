@@ -981,6 +981,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // workspace (Home's, in the Chief of Staff) as a new chat's composer opens one.
   const widgetPrompts = useWidgetPromptActions({
     chatInputRef,
+    sendHeld: isLoadingHistory || !workspaceId || !!pendingInterrupt || !!othersTurn || !!isCompacting,
     send: (text, parts) => {
       const composer = readComposerOptions();
       const host = pageSendParts(composer?.marketWatch, parts.contexts);

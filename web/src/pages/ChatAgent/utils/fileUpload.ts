@@ -59,6 +59,15 @@ export function namesStagedFiles(contexts: readonly Record<string, unknown>[] | 
 }
 
 /**
+ * Whether a send needs a turn of its own. A steer reaches the running turn as
+ * its text alone, so staged files and what a widget's card says would be lost.
+ * A card that says nothing but which widget sent the message can go without.
+ */
+export function needsOwnTurn(contexts: readonly Record<string, unknown>[] | null | undefined): boolean {
+  return namesStagedFiles(contexts) || !!contexts?.some((c) => c.type === 'widget' && !!c.text);
+}
+
+/**
  * The staged files a send carries, as the composer holds them, read back from
  * what `attachmentSendParts` made of them: its items name them in the order
  * its records hold the files.

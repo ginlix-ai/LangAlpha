@@ -132,7 +132,7 @@ def steer_allowed(
         steerable
         and request.retry_of_run_id is None
         and not is_fork
-        and not _names_uploaded_files(request)
+        and not _needs_own_turn(request)
     )
 
 
@@ -140,11 +140,13 @@ def _run_model(row: dict) -> str | None:
     return (row.get("metadata") or {}).get("llm_model")
 
 
-def _names_uploaded_files(request: ChatRequest) -> bool:
-    """A steer carries its text alone, so files uploaded for the message would
-    never reach the agent; it waits for a turn of its own instead."""
+def _needs_own_turn(request: ChatRequest) -> bool:
+    """A steer carries its text alone, so files uploaded for the message, or
+    what a widget's card says, would never reach the agent. The web app asks
+    the same (``needsOwnTurn``) of a turn it knows is running."""
     return any(
         getattr(ctx, "attachment_id", None) is not None
+        or (ctx.type == "widget" and bool(ctx.text))
         for ctx in request.additional_context or ()
     )
 
