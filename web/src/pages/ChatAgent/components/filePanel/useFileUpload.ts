@@ -5,6 +5,7 @@ import { holdReload } from '@/lib/reloadHolds';
 import { classifyUploadError } from '@/lib/partUpload';
 import { uploadToWorkspace } from '../../utils/workspaceUpload';
 import type { ComputerAway } from './useComputerAway';
+import type { PanelWork } from './usePanelWork';
 
 function uploadErrorMessage(err: unknown, file: globalThis.File, t: TFunction): string {
   const failure = classifyUploadError(err);
@@ -28,51 +29,42 @@ function uploadErrorMessage(err: unknown, file: globalThis.File, t: TFunction): 
 
 /** Upload + drag-and-drop state for FilePanel (authenticated mode only —
  * upload has no ApiAdapter override; readOnly panels hide the affordances). */
-export function useFileUpload({ workspaceId, onRefreshFiles, away }: {
+export function useFileUpload({ workspaceId, work, onRefreshFiles, away }: {
   workspaceId: string;
+  work: PanelWork;
   onRefreshFiles?: () => void;
   /** The workspace's computer, while it may be away. */
   away: ComputerAway;
 }) {
   const { blockedReason, describe: describeAway } = away;
   const { t } = useTranslation();
-  // Upload state: a percentage while the bytes go up, then `uploadSaving`
-  // while the workspace takes the file.
-  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
-  const [uploadSaving, setUploadSaving] = useState(false);
-  const [uploadError, setUploadError] = useState<string | null>(null);
+  const { put, uploads } = work;
+  const { uploadProgress, uploadSaving, uploadError } = work.of(workspaceId);
+  const setUploadError = useCallback((error: string | null) => put(workspaceId, { uploadError: error }), [put, workspaceId]);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  // One upload at a time: a second would share the one progress bar.
-  const uploadRef = useRef<AbortController | null>(null);
 
   // Drag-and-drop state
   const [isDragOver, setIsDragOver] = useState(false);
   const dragCounterRef = useRef(0);
 
   const handleUpload = useCallback(async (file: globalThis.File) => {
-    if (!file || !workspaceId || uploadRef.current) return;
+    if (!file || !workspaceId || uploads.has(workspaceId)) return;
     if (blockedReason) {
       setUploadError(blockedReason);
       return;
     }
     const ctrl = new AbortController();
-    uploadRef.current = ctrl;
-    setUploadError(null);
-    setUploadSaving(false);
-    setUploadProgress(0);
+    uploads.set(workspaceId, ctrl);
+    put(workspaceId, { uploadProgress: 0, uploadSaving: false, uploadError: null });
     const release = holdReload();
     try {
       await uploadToWorkspace(workspaceId, file, {
         signal: ctrl.signal,
         onProgress: (progress) => {
-          if (progress.phase === 'saving') {
-            setUploadProgress(null);
-            setUploadSaving(true);
-          } else {
+          put(workspaceId, progress.phase === 'saving'
+            ? { uploadProgress: null, uploadSaving: true }
             // Parts the store did not get go again, and can be cancelled again.
-            setUploadSaving(false);
-            setUploadProgress(progress.percent);
-          }
+            : { uploadProgress: progress.percent, uploadSaving: false });
         },
       });
       onRefreshFiles?.();
@@ -83,14 +75,13 @@ export function useFileUpload({ workspaceId, onRefreshFiles, away }: {
       }
     } finally {
       release();
-      uploadRef.current = null;
-      setUploadProgress(null);
-      setUploadSaving(false);
+      uploads.delete(workspaceId);
+      put(workspaceId, { uploadProgress: null, uploadSaving: false });
     }
-  }, [workspaceId, onRefreshFiles, blockedReason, describeAway, t]);
+  }, [workspaceId, put, uploads, setUploadError, onRefreshFiles, blockedReason, describeAway, t]);
 
   /** Ends an upload still sending; once the workspace is taking the file it runs to the end. */
-  const cancelUpload = useCallback(() => uploadRef.current?.abort(), []);
+  const cancelUpload = useCallback(() => uploads.get(workspaceId)?.abort(), [uploads, workspaceId]);
 
   const handleFileInputChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

@@ -34,6 +34,7 @@ import type { ContextPayload } from '@/components/ui/chat-input.types';
 import type { ApiAdapter, ChatTabSpec, PackTarget, PanelAccess, PanelTarget, TabKindName } from './filePanel/types';
 import { EDITABLE_EXTENSIONS, getFileExtension, viewerFor } from './filePanel/fileMeta';
 import { useFileUpload } from './filePanel/useFileUpload';
+import { usePanelWork, type PanelWork } from './filePanel/usePanelWork';
 import { useFileEdit } from './filePanel/useFileEdit';
 import { usePanelConfirm } from './filePanel/usePanelConfirm';
 import { selectionSourceName, useSelectionContext } from './filePanel/useSelectionContext';
@@ -176,8 +177,9 @@ interface FilePanelProps {
   fileCommentStore?: CommentStore | null;
 }
 
-function FilePanel({
+function WorkspacePanel({
   workspaceId,
+  work,
   threadId = null,
   onClose,
   onToggleExpanded = null,
@@ -215,7 +217,7 @@ function FilePanel({
   returnLabel = null,
   browserView = null,
   fileCommentStore = null,
-}: FilePanelProps): React.ReactElement {
+}: FilePanelProps & { work: PanelWork }): React.ReactElement {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -364,7 +366,7 @@ function FilePanel({
   const [pageCounts, setPageCounts] = useState<Record<string, number>>({});
 
   const { uploadProgress, uploadSaving, cancelUpload, uploadError, setUploadError, fileInputRef, isDragOver, handleFileInputChange, handleDragEnter, handleDragLeave, handleDragOver, handleDrop } =
-    useFileUpload({ workspaceId, onRefreshFiles, away });
+    useFileUpload({ workspaceId, work, onRefreshFiles, away });
 
   const setFileContent = useCallback((next: React.SetStateAction<string | null>) => {
     if (!selectedFile) return;
@@ -466,11 +468,12 @@ function FilePanel({
     }
     tabs.forgetPaths(paths);
   }, [tabs, forgetTab, forgetChanged, cache]);
-  const selection = useFileSelection({ workspaceId, filteredSortedFiles: filter.filteredSortedFiles, targetDirectory: scopeDir, onRefreshFiles, onDeleted: forgetDeleted, away });
+  const selection = useFileSelection({ workspaceId, work, filteredSortedFiles: filter.filteredSortedFiles, targetDirectory: scopeDir, onRefreshFiles, onDeleted: forgetDeleted, away });
   // A restore offer holds the folder's backup until the reader answers it.
   const restoreOffered = !!wsData?.files_restore_offered_at;
   const backup = useFileBackup({
     workspaceId,
+    work,
     files,
     readOnly,
     computerId: wsData?.computer_id ?? null,
@@ -481,7 +484,7 @@ function FilePanel({
   const { setDeleteError } = selection;
   const { setBackupResult } = backup;
 
-  const { open: treeOpen, setOpen: setTreeOpen } = useTreeOpen(workspaceId, narrow);
+  const { open: treeOpen, setOpen: setTreeOpen } = useTreeOpen(workspaceId, narrowOrUnmeasured);
   // The empty tab is the listing itself, laid across the whole body whatever
   // the column's own state; a file opened from it narrows it to the column,
   // or folds it away for a reader who keeps the column folded.
@@ -566,9 +569,7 @@ function FilePanel({
     : null;
   // A workspace file copied into that Drive, from the tree's menu: the file the
   // picker is open for.
-  // The workspace is kept with the path: the panel can be given another
-  // workspace while the dialog is up, and the copy is of the file chosen.
-  const [saveToDrive, setSaveToDrive] = useState<{ workspaceId: string; path: string } | null>(null);
+  const [saveToDrive, setSaveToDrive] = useState<string | null>(null);
 
 
   // The chat's status, which the Status tab follows: a market watch, or a
@@ -616,9 +617,9 @@ function FilePanel({
     } else if (action === 'download-many') {
       void downloads.downloadMany([...selection.selectedPaths]);
     } else if (action === 'save-to-drive') {
-      setSaveToDrive({ workspaceId, path: filePath });
+      setSaveToDrive(filePath);
     }
-  }, [onAddContext, openFileAt, downloads, selection.selectedPaths, setContextMenu, tabs, workspaceId]);
+  }, [onAddContext, openFileAt, downloads, selection.selectedPaths, setContextMenu, tabs]);
 
   /**
    * Coming back to a tab whose file the agent has rewritten re-reads it. The
@@ -1169,9 +1170,9 @@ function FilePanel({
       {saveToDrive && (
         <Suspense fallback={null}>
           <SaveToDrive
-            name={saveToDrive.path.split('/').pop() || saveToDrive.path}
+            name={saveToDrive.split('/').pop() || saveToDrive}
             // The bytes a download gives, whatever the file is.
-            read={async () => (await downloadFileAsArrayBufferFn(saveToDrive.workspaceId, saveToDrive.path)).buffer}
+            read={async () => (await downloadFileAsArrayBufferFn(workspaceId, saveToDrive)).buffer}
             onClose={() => setSaveToDrive(null)}
             onOpenFolder={openDriveFolder}
           />
@@ -1183,6 +1184,17 @@ function FilePanel({
     {confirmDialog}
     </RouteLeaveGuardContext>
   );
+}
+
+/**
+ * One mount per workspace. A host points its panel at another workspace while
+ * it is up, and everything the panel holds by path (the files picked for a
+ * delete, the tree's search and folder, a page count) names a different file
+ * there. What runs on past the switch is held here.
+ */
+function FilePanel(props: FilePanelProps): React.ReactElement {
+  const work = usePanelWork();
+  return <WorkspacePanel key={props.workspaceId} work={work} {...props} />;
 }
 
 export default FilePanel;
