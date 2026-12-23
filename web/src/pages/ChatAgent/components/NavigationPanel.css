@@ -17,6 +17,15 @@
   --nav-row-inset: 6px;
 }
 
+/* Registered so it can fade: the row's ground and its actions overlay both
+   read it, and take the same step of the fade. Fading the ground alone left
+   the overlay a jump ahead, a dark end on the stripe as the pointer left. */
+@property --nav-row-fill {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+
 /* The open thread, the hovered one and one with its menu open share a tint
    and sit a collapsed 1px apart. */
 .nav-panel-row {
@@ -28,7 +37,7 @@
   padding-inline: 10px;
   cursor: pointer;
   margin: 1px var(--nav-row-inset);
-  transition: background-color var(--motion-quick) var(--ease-out);
+  transition: --nav-row-fill var(--motion-quick) var(--ease-out);
   min-height: 28px;
   /* The row's fill and corner, read by the actions overlay too, so the two
      cannot drift apart. */
