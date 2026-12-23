@@ -20,6 +20,8 @@ import { handOffToggleFocus } from '../ChatAgent/components/filePanel/panelToggl
 import { WorkspaceProvider } from '../ChatAgent/contexts/WorkspaceContext';
 import { LinkActionsContext, SHARE_LINK_ACTIONS } from '../ChatAgent/contexts/LinkActionsContext';
 import { useAuth } from '../../contexts/AuthContext';
+import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
+import { useShareInApp } from './shareInApp';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@/components/ui/use-toast';
 import {
@@ -109,6 +111,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
   const filePanelTargetSeq = useRef(0);
   const { isLoggedIn, isInitialized: authInitialized } = useAuth();
   const isMobile = useIsMobile();
+  const inApp = useShareInApp();
   const [rightPanelWidth, setRightPanelWidth] = useState(750);
   // What the panel has in front: a pack's tab with a floor (a chart) holds the divider there.
   const [panelTabKind, setPanelTabKind] = useState<TabKindName | null>(null);
@@ -553,13 +556,15 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
     e.preventDefault();
     isDraggingRef.current = true;
     const startX = e.clientX;
-    const startWidth = rightPanelWidth;
+    // The view's own width: in the app the sidebar takes some of the window's.
+    const cap = e.currentTarget.parentElement!.clientWidth * panelMaxRatio;
+    const startWidth = Math.min(rightPanelWidth, cap);
 
     const onMouseMove = (moveEvent: MouseEvent) => {
       if (!isDraggingRef.current) return;
       const delta = startX - moveEvent.clientX;
       // The floor goes in before the cap so a narrow window still wins.
-      const newWidth = Math.max(PANEL_MIN_WIDTH, Math.min(Math.max(startWidth + delta, panelMinWidth), window.innerWidth * panelMaxRatio));
+      const newWidth = Math.max(PANEL_MIN_WIDTH, Math.min(Math.max(startWidth + delta, panelMinWidth), cap));
       setRightPanelWidth(newWidth);
     };
 
@@ -618,23 +623,23 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
   return (
     <LinkActionsContext value={SHARE_LINK_ACTIONS}>
     <div
-      className="pf-shell relative flex h-screen w-full overflow-hidden"
+      className={cn('pf-shell relative flex w-full overflow-hidden', inApp ? 'h-full' : 'h-screen')}
       style={{ backgroundColor: 'var(--color-bg-page)' }}
     >
       {/* Left Side: Topbar + Chat Window — identical structure to ChatView,
           inert and isolated under an expanded panel as there. */}
       <div className={cn('flex flex-col flex-1 min-w-0', panelExpanded && 'isolate')} inert={panelExpanded}>
         {/* Top bar — matches ChatView's top bar exactly */}
-        <div className="flex items-center justify-between px-4 py-2 border-b min-w-0 shrink-0" style={{ borderColor: 'var(--color-border-muted)' }}>
+        <div data-chrome={inApp ? 'drag' : undefined} className="flex items-center justify-between px-4 py-2 border-b min-w-0 shrink-0" style={{ borderColor: 'var(--color-border-muted)' }}>
           <div className="flex items-center gap-4 min-w-0 shrink">
-            <Link
+            {inApp ? <SidebarReveal titlebar /> : <Link
               to="/"
               className="p-2 rounded-md transition-colors shrink-0 hover:bg-(--color-border-muted)"
               style={{ color: 'var(--color-text-primary)' }}
               title={`Back to ${BRAND_NAME}`}
             >
               <ArrowLeft className="h-5 w-5" />
-            </Link>
+            </Link>}
             <h1 className="title-font text-[length:var(--cs-text-heading,1rem)] leading-6 font-semibold tracking-[var(--cs-title-track,-0.01em)] whitespace-nowrap truncate" style={{ color: 'var(--color-text-primary)' }}>
               {metadata.workspace_name || metadata.title || 'Shared Conversation'}
             </h1>
@@ -780,7 +785,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
           {!panelExpanded && <div className="chat-split-divider" onMouseDown={handleDividerMouseDown} />}
           <div
             className={panelExpanded ? 'absolute inset-0 z-10' : 'shrink-0'}
-            style={panelExpanded ? undefined : { width: rightPanelWidth }}
+            style={panelExpanded ? undefined : { width: rightPanelWidth, maxWidth: `${panelMaxRatio * 100}%` }}
           >
             {filePanel}
           </div>

@@ -57,8 +57,8 @@ export function useDriveMove({ space, at, mobile }: { space: string | null; at: 
       if (latest.current === seq) navigate(href, opts);
     });
     const folder = folderOf(to);
-    // The trash and the memo list show no folder, so there is no listing to wait for.
-    if (!space || to.trash || to.memos || drivePathKey(folder) === drivePathKey(folderOf(at))) {
+    // The trash, the memo list and the files shared with the person show no folder, so there is no listing to wait for.
+    if (!space || to.trash || to.memos || to.shared || drivePathKey(folder) === drivePathKey(folderOf(at))) {
       land();
       return;
     }

@@ -1,5 +1,6 @@
 import type React from 'react';
 import { createContext, use } from 'react';
+import type { SharedFileRef } from '@/api/sharedWithMe';
 import type { DriveLocation } from '@/lib/driveLinks';
 import type { DriveEntry } from '@/types/drive';
 import type { SpaceInView } from './driveSpaces';
@@ -7,6 +8,9 @@ import type { DriveActions } from './useDriveActions';
 
 /** Where the Drive is shown: its own page, or a tab of the chat's panel. */
 export type DriveHost = 'page' | 'panel';
+
+/** What the list shows: the space's files by folder, its memos, or the files others shared with the person. */
+export type DriveListView = 'files' | 'memos' | 'shared';
 
 /** A folder or file the view is held to, such as a knowledge base entry, and the name its crumbs start with. */
 export interface DriveWithin {
@@ -25,9 +29,11 @@ export interface DriveContextValue {
    * was opened from there, else its folder.
    */
   back: () => void;
-  backTo: 'memos' | 'folder';
-  /** Shows the list's other view; an open file stays open beside it. */
-  showView: (view: 'files' | 'memos') => void;
+  backTo: 'memos' | 'shared' | 'folder';
+  /** Shows another of the list's views; an open file of the space stays open beside its files and memos. */
+  showView: (view: DriveListView) => void;
+  /** Opens an app address: a Drive place in this view, any other in the app. */
+  openRoute: (route: string, opts?: { replace?: boolean }) => void;
   /** Opens an entry: a folder in the list, a file beside it. */
   open: (entry: DriveEntry) => void;
   /** Moves an entry to the trash, leaving the open file when it went with it. */
@@ -58,6 +64,8 @@ export interface DriveContextValue {
     share: (entry: DriveEntry) => void;
     /** Publishes a file, folder or memo to a knowledge base, or an update of what it was published as. */
     publish: (entry: DriveEntry) => void;
+    /** Asks where to save a copy of a file shared by link. */
+    saveShared: (file: SharedFileRef) => void;
   };
 }
 

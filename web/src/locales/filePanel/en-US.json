@@ -4,6 +4,7 @@
     "memory": "Memory",
     "drive": "Drive",
     "driveMemos": "Memos",
+    "driveShared": "Shared with me",
     "driveTrash": "Trash",
     "status": "Status",
     "post": "{{name}}'s message",
@@ -375,6 +376,7 @@
   "linkMenu": {
     "openInBrowser": "Open in agent browser",
     "openInDrive": "Open in Drive",
+    "openInWorkspace": "Open in workspace",
     "openInNewTab": "Open in new tab",
     "copyLink": "Copy link"
   }

@@ -157,7 +157,7 @@ export function DriveList({ dir, entries, loading, error, openPath, compact, upl
   return (
     <PaneFrame
       title={!within && <SpaceTitle />}
-      views={!within && <DriveViews current="files" />}
+      views={!within && <DriveViews current="files" compact={compact} />}
       compact={compact}
       className={cn('drive-list', compact && 'is-compact', drop.filesOver && 'is-files-over')}
       {...drop.listProps}

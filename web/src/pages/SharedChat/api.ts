@@ -88,7 +88,15 @@ export interface SharedDriveMetadata {
   drive: { space: string; path: string };
 }
 
-export type ShareMetadata = SharedThreadMetadata | SharedFileMetadata | SharedAppMetadata | SharedDriveMetadata;
+/** As `SharedDriveMetadata`, for a shared workspace's file and a viewer in the workspace. */
+export interface SharedWorkspaceFileMetadata {
+  kind: 'workspace';
+  name: string;
+  workspace: { id: string; path: string };
+}
+
+export type ShareMetadata =
+  | SharedThreadMetadata | SharedFileMetadata | SharedAppMetadata | SharedDriveMetadata | SharedWorkspaceFileMetadata;
 
 export interface SharedFileListResponse {
   path: string;
