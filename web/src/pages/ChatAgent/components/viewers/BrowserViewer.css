@@ -281,10 +281,6 @@
   box-shadow: var(--shadow-card);
 }
 
-.browser-start-box:focus-within {
-  border-color: var(--color-focus-ring);
-}
-
 .browser-start-input {
   flex: 1 1 auto;
   min-width: 0;
