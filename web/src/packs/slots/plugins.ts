@@ -41,6 +41,8 @@ export interface BrokerageTab {
   gate?: string;
   /** The section opens on this tab, where a link names none, on a settled `true` for this name, which it waits a moment for. */
   landsOn?: string;
+  /** Once opened, it stays mounted and hidden behind the other tabs, for one whose state costs something to load again. */
+  keepMounted?: boolean;
 }
 
 /** What a pack adds to the Plugins page, from `src/packs/<name>/slots/plugins.ts(x)`. */

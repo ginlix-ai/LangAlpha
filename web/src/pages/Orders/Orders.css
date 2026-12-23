@@ -20,12 +20,13 @@
   font-size: 0.8125rem;
 }
 .orders-facet svg { right: 8px; width: 14px; height: 14px; }
+/* Set out by the space around its icon, so the icon ends where the rows do. */
 .orders-eye {
   display: grid;
   place-items: center;
   width: 30px;
   height: 30px;
-  margin-left: auto;
+  margin: 0 -7px 0 auto;
   border-radius: 8px;
   color: var(--color-text-tertiary);
   transition: background-color var(--motion-quick) var(--ease-out), color var(--motion-quick) var(--ease-out);

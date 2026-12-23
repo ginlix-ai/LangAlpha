@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, useSearchParams } from 'react-router';
 import { useShellGates } from '@/components/nav/useNavItems';
@@ -37,26 +37,33 @@ export function BrokeragesSection() {
     return () => clearTimeout(timer);
   }, []);
 
+  const [opened, setOpened] = useState<readonly string[]>([]);
+
   const asked = params.get(VIEW_PARAM);
   // A broker's own page takes the column over, and closes onto the cards.
   const brokerOpen = parseDetail(params)?.kind === 'brokerage';
+  // Shown in the column's place, so the tabs kept behind it stay mounted.
+  let settling: ReactNode = null;
   if (!asked && brokerageTabs.length > 0) {
     const landings = brokerOpen ? [] : brokerageTabs.flatMap(({ id, pack, landsOn }) => (landsOn ? [{ id, answer: gates[pack]?.[landsOn] }] : []));
     const landing = landings.find(({ answer }) => answer ?? !waited);
-    if (landing && landing.answer === undefined) return <ListSkeleton rows={5} />;
     const next = new URLSearchParams(params);
     next.set(VIEW_PARAM, landing?.id ?? CONNECTIONS_VIEW);
-    return <Navigate replace to={{ search: `?${next}` }} />;
+    settling = landing && landing.answer === undefined
+      ? <ListSkeleton rows={5} />
+      : <Navigate replace to={{ search: `?${next}` }} />;
   }
   const offered = brokerageTabs.filter((tab) => tab.id === asked || !tab.gate || settled(tab.pack, tab.gate));
   const current = brokerOpen ? undefined : offered.find((tab) => tab.id === asked);
+  if (current?.keepMounted && !opened.includes(current.id)) setOpened([...opened, current.id]);
 
   return (
     <>
-      {offered.length > 0 && !brokerOpen && (
+      {offered.length > 0 && !brokerOpen && !settling && (
         <div className="brokerages-tabs">
           <AnimatedTabs
             layoutId="brokerages-tabs"
+            variant="underline"
             tabs={[
               ...offered.map((tab) => ({ id: tab.id, label: t(tab.labelKey) })),
               { id: CONNECTIONS_VIEW, label: t('plugins:brokerages.connections') },
@@ -67,13 +74,14 @@ export function BrokeragesSection() {
           />
         </div>
       )}
-      {current ? (
-        <Suspense fallback={<ListSkeleton rows={5} />}>
-          <current.Body />
-        </Suspense>
-      ) : (
-        <Brokerages />
-      )}
+      {brokerageTabs.map((tab) => (tab === current || (tab.keepMounted && opened.includes(tab.id))) && (
+        <div key={tab.id} hidden={tab !== current}>
+          <Suspense fallback={<ListSkeleton rows={5} />}>
+            <tab.Body />
+          </Suspense>
+        </div>
+      ))}
+      {settling ?? (!current && <Brokerages />)}
     </>
   );
 }
