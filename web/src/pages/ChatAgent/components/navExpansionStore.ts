@@ -169,6 +169,8 @@ export interface RevealRequest {
   threadId: string;
   /** Tells one request from the next, for the same thread or after one is done. */
   seq: number;
+  /** Its section has been unfolded for it (`startReveal`). */
+  started?: boolean;
 }
 
 // Counts every request, never reset with one: the panel tells a new request
@@ -186,6 +188,17 @@ export function revealInWorkspace(wsId: string, threadId: string): void {
 /** The reveal waiting to be done, as a snapshot that changes with it. */
 export function useRevealRequest(): RevealRequest | null {
   return useSyncExternalStore(subscribeNavExpansion, () => state.reveal ?? null);
+}
+
+/**
+ * Whether this is a reveal's first start, which unfolds its section. Kept with
+ * the request, not the panel: a fold made since holds when another panel, or
+ * the phone's drawer opened again, takes the request up.
+ */
+export function startReveal(seq: number): boolean {
+  if (state.reveal?.seq !== seq || state.reveal.started) return false;
+  state.reveal.started = true;
+  return true;
 }
 
 /** Marks a reveal done, unless a newer one has replaced it. */

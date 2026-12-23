@@ -17,8 +17,8 @@ vi.mock('@/pages/ChatAgent/components/NavigationPanel', () => ({
   default: ({ lead }: { lead?: ReactNode }) => <div data-testid="tree-scroll">{lead}<div data-testid="tree-rows" /></div>,
 }));
 // The lead's own order (section, then header) is BotsSection's test.
-vi.mock('@/pages/ChatAgent/components/bots/useBotsLead', () => ({
-  useBotsLead: (header: ReactNode) => (flags.bots ? <><section data-testid="sidebar-bots" />{header}</> : undefined),
+vi.mock('@/pages/ChatAgent/components/useNavLead', () => ({
+  useNavLead: (header: ReactNode) => <>{flags.bots && <section data-testid="sidebar-bots" />}{header}</>,
 }));
 vi.mock('@/pages/ChatAgent/components/NavDisplayOptions', () => ({ default: () => null }));
 vi.mock('@/pages/ChatAgent/hooks/useNavTreeProps', () => ({ useNavTreeProps: () => ({}) }));
@@ -59,12 +59,11 @@ describe('AppSidebar with bots', () => {
     expect(screen.getAllByRole('button', { name: 'Workspaces' })).toHaveLength(1);
   });
 
-  it('keeps the Workspaces header above the tree, and still, with bots off', () => {
+  it('leads the scroll with the Workspaces header alone with bots off', () => {
     flags.bots = false;
     renderSidebar();
     expect(screen.queryByTestId('sidebar-bots')).toBeNull();
     const header = screen.getByRole('button', { name: 'Workspaces' }).closest('.sidebar-section-header');
-    expect(screen.getByTestId('tree-scroll')).not.toContainElement(header as HTMLElement);
-    expect(header).not.toHaveClass('is-sticky-foot');
+    expect(screen.getByTestId('tree-scroll')).toContainElement(header as HTMLElement);
   });
 });

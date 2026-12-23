@@ -5,7 +5,7 @@
  * its chevron folds away. The bots come latest active first, the first few
  * listed and the rest behind "Show N more", but the bot open and any bot at
  * work or waiting on its person always listed. Its hosts mount it only with
- * the `bots` feature on (`useBotsLead`), so off, the sidebar is as it always
+ * the `bots` feature on (`useNavLead`), so off, the sidebar is as it always
  * was.
  */
 import { lazy, memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
@@ -24,7 +24,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/compon
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu';
 import type { Bot } from '@/types/bots';
 import type { ThreadsResponse } from '@/types/api';
-import { useNavPrefs } from '../../utils/navPrefs';
+import { setSectionFolded, useNavPrefs } from '../../utils/navPrefs';
 import { botSettingsPath } from '../../utils/chatRoutes';
 import { useLiveThread } from '../../utils/threadQueries';
 import { useRemoveThread } from '../../hooks/useRemoveThread';
@@ -34,13 +34,13 @@ import {
 import { CHEVRON_CLASS, ThreadStateMark } from '../navRowMarks';
 import { NAV_MENU_PARTS, type NavMenu } from '../navMenuParts';
 import { NavTreeContext, useNavTree, useNavTreeKit } from '../navTreeKit';
+import { NavSectionAction, NavSectionFold, NavSectionHeader } from '../NavSection';
 import { ThreadHoverCard, ThreadTreeRow } from '../navThreadRow';
 import { useNavThreadActions } from '../navThreadActions';
 import { BotAvatar } from './BotAvatar';
 import { BOT_WAKE_ATTR, preloadBotAvatar } from './botAvatarLoad';
 import { useBotTurnState } from './useBotTurnState';
 import type { BotCharacterState } from '@/components/botCharacter/look';
-import '@/components/Sidebar/Sidebar.css';
 import '../NavigationPanel.css';
 
 // Off first load: it opens only from the section's "+" or its empty row.
@@ -157,6 +157,10 @@ export function BotsSection({ currentThreadId, onPicked }: BotsSectionProps) {
   const canShowFewer = allShown && listedFirst.length < (bots?.length ?? 0);
 
   const openCreate = () => setCreating(true);
+  const showCreated = () => {
+    setSectionFolded('bots', false);
+    onPicked?.();
+  };
 
   return (
     <NavTreeContext.Provider value={navTree}>
@@ -165,24 +169,13 @@ export function BotsSection({ currentThreadId, onPicked }: BotsSectionProps) {
         aria-labelledby={titleId}
         data-testid="sidebar-bots"
       >
-        <div className="sidebar-section-header">
-          <h2 id={titleId} className="sidebar-section-title is-static">{t('nav.bots.title')}</h2>
-          <div className="sidebar-section-actions">
-            <button
-              type="button"
-              className="nav-panel-dismiss-btn sidebar-section-action-btn"
-              onClick={openCreate}
-              aria-label={t('nav.bots.new')}
-              title={t('nav.bots.new')}
-            >
-              <Plus className="h-3.5 w-3.5" style={{ color: 'var(--color-text-tertiary)' }} />
-            </button>
-          </div>
-        </div>
+        <NavSectionHeader section="bots" title={t('nav.bots.title')} titleId={titleId}>
+          <NavSectionAction icon={Plus} label={t('nav.bots.new')} onClick={openCreate} />
+        </NavSectionHeader>
         {/* It leads the workspace tree's own scroll (NavigationPanel's
             `lead`), in the sidebar as in the phone's drawer, so its rows sit
             on that panel's surface and scroll with the workspaces. */}
-        <div className="pt-1 pb-1">
+        <NavSectionFold section="bots">
           {isError && !bots ? (
             <button type="button" className="nav-panel-row" style={{ paddingLeft: 10 }} onClick={() => void refetch()}>
               <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('nav.bots.loadFailed')}</span>
@@ -230,9 +223,9 @@ export function BotsSection({ currentThreadId, onPicked }: BotsSectionProps) {
               )}
             </>
           )}
-        </div>
+        </NavSectionFold>
         <MountOnceOpen open={creating}>
-          <CreateBotDialog open={creating} onOpenChange={setCreating} onCreated={onPicked} />
+          <CreateBotDialog open={creating} onOpenChange={setCreating} onCreated={showCreated} />
         </MountOnceOpen>
       </section>
     </NavTreeContext.Provider>

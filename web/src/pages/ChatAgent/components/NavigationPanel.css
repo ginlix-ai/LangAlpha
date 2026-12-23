@@ -6,8 +6,17 @@
    sets it to that ground. */
 .nav-panel {
   --nav-panel-surface: var(--color-bg-page);
+  /* A section header's (Sidebar.css), which its rows scroll clear of. */
+  --nav-header-height: 36px;
   background: var(--nav-panel-surface);
   border-right: 1px solid var(--color-border-muted);
+}
+
+/* A row scrolled to by focus or by "Show in workspace" stops clear of the
+   section headers held on the list's edges (Sidebar.css). On the rows, not as
+   the list's scroll padding, which would scroll a held header on focus too. */
+.nav-panel-scroll :is(.nav-panel-row, .nav-panel-row :is(button, [role='button'])) {
+  scroll-margin-block: var(--nav-header-height);
 }
 
 /* A row's margin from its panel's edge. A bot's thread tree measures its
@@ -223,6 +232,7 @@ button.nav-panel-row {
    sidebar on a tablet included: the rows touch, so each grows, and the
    desktop's padding stays. */
 @media (pointer: coarse) {
+  .nav-panel { --nav-header-height: 44px; }
   .nav-panel-row { min-height: 44px; }
 }
 
