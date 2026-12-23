@@ -356,7 +356,17 @@
     "commentsGoHere": "Comments go to this thread",
     "commentsGoNew": "Comments go to a new thread",
     "unbind": "Unbind",
-    "unbindFailed": "Couldn't unbind the file."
+    "unbindFailed": "Couldn't unbind the file.",
+    "assign": "Assign",
+    "assignTitle": "Assign this file to a bot",
+    "assignedTo": "Comments go to {{bot}}. Assign the file to someone else",
+    "commentsGoToWhom": "Comments on this file go to",
+    "botSent": "sent out this work",
+    "botMade": "made this file",
+    "toCreator": "The thread that made it",
+    "toBeside": "The chat beside the file",
+    "toNew": "A new thread",
+    "assignFailed": "Couldn't change who has the file."
   },
   "memoryPanel": {
     "backToList": "Back to memory list",

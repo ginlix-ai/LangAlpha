@@ -347,7 +347,17 @@
     "commentsGoHere": "评论发送至当前对话",
     "commentsGoNew": "评论发送至新对话",
     "unbind": "解除绑定",
-    "unbindFailed": "无法解除绑定。"
+    "unbindFailed": "无法解除绑定。",
+    "assign": "指派",
+    "assignTitle": "将此文件指派给 Bot",
+    "assignedTo": "评论发送至 {{bot}}，可改为指派给其他 Bot",
+    "commentsGoToWhom": "此文件的评论发送至",
+    "botSent": "交办了这项工作",
+    "botMade": "生成了此文件",
+    "toCreator": "生成它的对话",
+    "toBeside": "文件旁的对话",
+    "toNew": "新对话",
+    "assignFailed": "无法更改此文件的指派。"
   },
   "memoryPanel": {
     "backToList": "返回记忆列表",

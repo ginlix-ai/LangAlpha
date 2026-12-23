@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Select } from '@/components/ui/select';
 import { useChangeMembers, useWorkspaceMembers } from '@/hooks/useSharedWorkspaces';
 import { useUser } from '@/hooks/useUser';
+import { refreshBots } from '@/lib/artifactCache';
 import { queryKeys } from '@/lib/queryKeys';
 import { sharedRefusal, type SharedRefusal } from '@/lib/sharedWorkspaceRefusal';
 import { deleteWorkspace } from '@/pages/ChatAgent/utils/api';
@@ -54,7 +55,7 @@ export function WorkspaceRemovalDialog({ action, workspaceId, workspaceName, onC
       } else {
         setDeleting(true);
         await deleteWorkspace(workspaceId);
-        void queryClient.invalidateQueries({ queryKey: queryKeys.bots.all });
+        refreshBots(queryClient);
         void queryClient.invalidateQueries({ queryKey: queryKeys.workspaces.all });
         void queryClient.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.list() });
       }

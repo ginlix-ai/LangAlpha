@@ -55,6 +55,7 @@ import { useSharedEntry, useWorkspaceCapabilities } from '@/hooks/useSharedWorks
 import { FileContextMenu, type FileMenuAction } from './filePanel/FileContextMenu';
 import { useFileDownloads } from './filePanel/useFileDownloads';
 import { useFileBodyCache, useFileBody } from './filePanel/useFileBody';
+import { useAnsweredElsewhere } from './filePanel/useAnsweredElsewhere';
 import { useChangedFiles } from './filePanel/useChangedFiles';
 import { countLines } from '../utils/fileLocation';
 import { TabStrip } from './filePanel/TabStrip';
@@ -421,6 +422,11 @@ function WorkspacePanel({
   useEffect(() => {
     if (htmlChanged && htmlArtifactPath) cache.invalidate(htmlArtifactPath);
   }, [htmlChanged, htmlArtifactPath, cache]);
+  // So is one another chat's agent answers comments on, a bot's above all.
+  useAnsweredElsewhere({
+    workspaceId, threadId: threadId ?? null, readAt: readAt || null, onAnswer: cache.invalidate,
+    path: comments && !fileCommentStore && !edit.isEditing ? selectedFile : null,
+  });
 
   // Replay the tab's own location whenever it comes back to the front. A
   // location the tab has already been to is a replay; a new one is an ask.

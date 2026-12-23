@@ -4,6 +4,7 @@
  * workspace-relative.
  * `types/api.ts` re-exports them all.
  */
+import type { StoredBotLook } from '@/types/bots';
 
 /** Who cut a version: the owner's Publish or Update, the end of a turn for a file kept updated, or the snapshot of a link shared before versions. */
 export type ArtifactVersionOrigin = 'owner' | 'keep_updated' | 'legacy';
@@ -129,21 +130,46 @@ export interface ArtifactThread {
 }
 
 /**
- * Which rule picked the default: bound thread, the thread beside the panel,
- * the creator, the chat that last worked on a Drive file, or a new thread.
+ * Which rule picked the default: bound thread, the bot that handed off the
+ * work the file came from, the thread beside the panel, the creator, the chat
+ * that last worked on a Drive file, or a new thread.
  */
-export type ArtifactDestinationRule = 'bound' | 'beside' | 'creator' | 'worked' | 'new';
+export type ArtifactDestinationRule = 'bound' | 'bot' | 'beside' | 'creator' | 'worked' | 'new';
+
+/** A thread as an answer names it for a file already there: the web can write one itself (`putBinding`). */
+export type AnsweredThread = Pick<ArtifactThread, 'thread_id' | 'title' | 'usable'>;
+
+export interface ArtifactDefaultDestination {
+  rule: ArtifactDestinationRule;
+  /** Null with rule `new`. */
+  thread: AnsweredThread | null;
+  /** Where a new thread would be made. */
+  workspace_id: string;
+}
+
+/** One of the viewer's bots that can take the comments. Binding the file to `thread_id`, its own conversation, assigns it. */
+export interface DestinationBot {
+  bot_id: string;
+  name: string;
+  handle: string;
+  avatar: StoredBotLook;
+  thread_id: string;
+  /** `file` for the bot that made it, `work` for the one that handed off the work it came from. */
+  made?: 'file' | 'work' | null;
+}
 
 /** Where a comment goes unless the owner picks another thread, and the candidates for the "To:" menu. */
 export interface ArtifactDestinations {
-  default: {
-    rule: ArtifactDestinationRule;
-    /** Null with rule `new`. */
-    thread: ArtifactThread | null;
-    /** Where a new thread would be made. */
-    workspace_id: string;
-  };
-  bound: ArtifactThread | null;
+  default: ArtifactDefaultDestination;
+  /** Where comments go once the file is unbound. Absent from an older server, as `bots` is. */
+  automatic?: ArtifactDefaultDestination;
+  /**
+   * The viewer's bots that can take the comments, in the order menus list
+   * them: the one that made it, the one beside, then the latest active.
+   * Empty while they have none.
+   */
+  bots?: DestinationBot[];
+  bound: AnsweredThread | null;
   beside: ArtifactThread | null;
   creator: ArtifactThread | null;
   /**

@@ -437,7 +437,7 @@
   "composerGroup": "输入框",
   "artifacts": {
     "destination": "评论发送到",
-    "destinationDesc": "每条评论的默认去向。可在评论框里为单条评论另选对话；把文件绑定到对话后，它的评论都会发到那里。",
+    "destinationDesc": "每条评论的默认去向。可在评论框里为单条评论另选对话；把文件绑定到对话后，它的评论都会发到那里。选择第一项时，Bot 交办的工作会发给该 Bot。",
     "destinationBeside": "文件旁的对话",
     "destinationCreator": "生成它的对话",
     "destinationNew": "新对话",

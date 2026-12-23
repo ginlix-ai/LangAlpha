@@ -321,7 +321,7 @@
   "composerGroup": "Composer",
   "artifacts": {
     "destination": "Send comments to",
-    "destinationDesc": "Each comment's default. Pick another thread in the comment box for any one comment, or bind a file to a thread to send all its comments there.",
+    "destinationDesc": "Each comment's default. Pick another thread in the comment box for any one comment, or bind a file to a thread to send all its comments there. With the first choice, work a bot sent out goes to that bot.",
     "destinationBeside": "The chat beside the file",
     "destinationCreator": "The thread that made it",
     "destinationNew": "A new thread",

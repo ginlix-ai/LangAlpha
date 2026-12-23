@@ -158,7 +158,7 @@ function Counts({ open, unread, bar, failed = false }: { open: number; unread: n
             className="page-comment-unread-badge"
             text={t('pageViewer:comments.unreadBadge', { count: unread })}
             count={unread}
-            fold={bar ? BAR_FOLD : undefined}
+            fold={bar ? BAR_FOLD : CRUMB_FOLD}
             title={t('pageViewer:comments.unreadTitle', { count: unread })}
           />
         </Grow>
@@ -475,11 +475,12 @@ function Tools({
         disabled={modeDisabled}
         className={cn('page-comment-mode-btn press shrink-0', mode && 'is-on')}
         aria-pressed={mode}
+        aria-label={t('pageViewer:comments.comment')}
         aria-keyshortcuts="C"
         title={modeTitle ?? t('pageViewer:comments.modeTitle')}
       >
         <MessageSquarePlus className="h-3.5 w-3.5" />
-        <span>{t('pageViewer:comments.comment')}</span>
+        <span className="page-comment-mode-words">{t('pageViewer:comments.comment')}</span>
       </button>
       <button
         type="button"

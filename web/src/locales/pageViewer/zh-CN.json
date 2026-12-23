@@ -142,7 +142,16 @@
     "modeHintPdfTouch": "点一下段落、表格或图表",
     "modeHintImageTouch": "点一下要标的位置",
     "modeHintCellsTouch": "点一下单元格",
-    "notSentBecause": "未发送。{{reason}} {{kept}}"
+    "notSentBecause": "未发送。{{reason}} {{kept}}",
+    "holderTag": "负责此文件",
+    "besideTag": "当前对话",
+    "assignTo": "将此文件指派给 {{bot}}",
+    "assignFailed": "无法将文件指派给 {{bot}}。",
+    "unassign": "取消指派给 {{bot}}",
+    "botList": "Bot",
+    "otherBotOrChat": "其他 Bot 或对话…",
+    "otherBotOrChatSearch": "搜索 Bot 和对话",
+    "otherBotOrChatNoMatch": "没有与“{{query}}”匹配的 Bot 或对话"
   },
   "excelViewer": {
     "parsing": "正在解析表格…",

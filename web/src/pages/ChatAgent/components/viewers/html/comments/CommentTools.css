@@ -114,3 +114,9 @@
     display: inline;
   }
 }
+/* A phone's row: the mode keeps its icon, or the file's last actions are pushed out. */
+@container file-crumbs (max-width: 420px) {
+  .page-comment-mode-words {
+    display: none;
+  }
+}
