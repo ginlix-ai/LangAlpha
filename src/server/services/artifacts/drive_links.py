@@ -58,7 +58,7 @@ async def ensure(space: Space, entry: Entry) -> Artifact:
     )
 
 
-async def _space_of(artifact: Artifact, caller: str) -> Space | None:
+async def space_of(artifact: Artifact, caller: str) -> Space | None:
     """The space the link's file is in, or None for a caller who does not reach
     it. Raises ``unavailable`` where that cannot be told now."""
     if artifact.space_id is None:
@@ -75,15 +75,8 @@ async def reached(artifact_id: str, caller: str) -> tuple[Artifact, Space] | Non
     """A link by its id with the space its file is in, for a caller who may
     share there; None for any other, as for an id that names none."""
     artifact = await artifacts_db.find_drive_link(artifact_id=artifact_id)
-    space = await _space_of(artifact, caller) if artifact else None
+    space = await space_of(artifact, caller) if artifact else None
     return (artifact, space) if artifact and space and space.writable else None
-
-
-async def place_of(artifact: Artifact, viewer_id: str) -> tuple[str, str] | None:
-    """The folder and path the viewer opens the file at in their own Drive, or
-    None where they do not reach it. Raises ``unavailable`` as ``_space_of``."""
-    space = await _space_of(artifact, viewer_id)
-    return (space.folder, artifact.path) if space else None
 
 
 async def drive_on(owner_id: str, viewer_id: str | None) -> bool:
