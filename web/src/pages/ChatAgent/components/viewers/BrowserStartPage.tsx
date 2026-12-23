@@ -88,7 +88,7 @@ export function BrowserStartPage({
         <span aria-hidden="true">·</span>
         <span>{t(statusKey, statusFallback)}</span>
       </div>
-      <div className="browser-start-box">
+      <div className="browser-start-box rings-within owns-its-edge">
         {going
           ? <Loader size={14} className="shrink-0 text-current" />
           : <Search className="h-4 w-4 shrink-0" aria-hidden="true" />}
