@@ -712,7 +712,7 @@ export type UserMessage = {
    * chip cards below the user bubble (like attachments) and forwarded to the
    * backend via `additional_context`.
    */
-  widgetSnapshots?: import('@/lib/chatContext/contextSnapshot').WidgetContextSnapshot[];
+  widgetSnapshots?: import('@/lib/chatContext/contextSnapshot').SentCard[];
   /**
    * Regions and price levels a message picked on a chart carried, read back
    * from its turn's query metadata and drawn as read-only cards below the

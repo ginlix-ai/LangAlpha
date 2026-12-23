@@ -2465,3 +2465,21 @@ async def test_another_members_turn_ending_leaves_a_kept_message_kept(
     mine = await _member_run(thread, thread.user_id)
     await _end(thread, mine)
     assert (await _row(db_conn, job))["due"]
+
+
+async def test_another_members_stop_gives_back_only_their_own(thread, db_conn, other_member):
+    """A member who stops their own turn gets back what they queued. A message
+    another member kept for their next move stays theirs, unread."""
+    from src.server.database.runs.lifecycle import request_run_cancel
+
+    first = await _member_run(thread, thread.user_id)
+    kept = await _member_steer(thread, first, "mine", thread.user_id)
+    await _member_stop(thread, first)
+
+    theirs = await _member_run(thread, other_member)
+    await _member_steer(thread, theirs, "theirs", other_member)
+    intent = await request_run_cancel(theirs, thread_id=thread.id)
+
+    assert [s["content"] for s in intent["returned_steers"]] == ["theirs"]
+    row = await _row(db_conn, kept)
+    assert row["status"] == "pending" and row["parked"]

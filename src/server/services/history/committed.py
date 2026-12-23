@@ -327,7 +327,9 @@ def _sent_during(items: Iterable[dict[str, Any]]) -> Iterator[SentDuring]:
         # Every sent message drawn has its place, an agent's and one with
         # nothing to search too, or the app would count another.
         key = entry.get("request_key")
-        if not key and (entry.get("content") or entry.get("artifact_comments")):
+        if not key and any(
+            entry.get(part) for part in ("content", "artifact_comments", "widget_contexts")
+        ):
             keyless += 1
         sent_as = str(key) if key else str(keyless)
         if entry_sender(entry) != "user" or not sent_as.isprintable():

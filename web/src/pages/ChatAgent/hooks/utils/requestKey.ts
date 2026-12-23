@@ -17,6 +17,7 @@
  */
 
 import type { ComposerDraft } from '@/components/ui/chat-input.types';
+import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import { randomUUID } from '@/lib/randomUUID';
 import type { ArtifactCommentsShown, CommentSend } from '@/types/api';
 import type { StructuredError } from '@/utils/rateLimitError';
@@ -79,9 +80,11 @@ export interface RequestKeyTracker {
 }
 
 /** The fingerprint of a plain send or a steer: one text, sent on one thread,
- *  with the file comments it carries, so the same note sent with other
- *  comments is another send. */
-export const sendFingerprint = (threadId: string, message: string, comments?: CommentSend | null, draft?: ComposerDraft): string => {
+ *  with the cards and file comments it carries, so the same words sent with
+ *  another selection or other comments are another send. */
+export const sendFingerprint = (
+  threadId: string, message: string, comments?: CommentSend | null, draft?: ComposerDraft, cards?: readonly WidgetContextSnapshot[] | null,
+): string => {
   // Two private chats can quote identical text. Only reuse a receipt for
   // the same selection, even when both messages look identical on the wire.
   const shares = draft?.mentions?.flatMap((m) => m.kind === 'chip' && m.source === 'side-chat'
@@ -89,8 +92,9 @@ export const sendFingerprint = (threadId: string, message: string, comments?: Co
   const base = shares?.length
     ? `share|${JSON.stringify([threadId, message, shares])}`
     : `send|${threadId}|${message}`;
+  const sent = cards?.length ? `${base}|cards:${JSON.stringify(cards.map((c) => [c.widget_id, c.text]))}` : base;
   const key = commentSendKey(comments);
-  return key ? `${base}|comments:${key}` : base;
+  return key ? `${sent}|comments:${key}` : sent;
 };
 
 export const carriedIds = (comments: CarriedComments | null | undefined): string[] => {

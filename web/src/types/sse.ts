@@ -8,6 +8,7 @@ import type {
   OrderSummary,
 } from './orders';
 import type { ArtifactCommentsShown, ReportSource, ThreadOrigin } from './api';
+import type { SentCard } from '@/lib/chatContext/contextSnapshot';
 import type { MarketTargetNotice } from '@/pages/ChatAgent/session/wakeupEvents';
 import type { WakeNotice } from './wakeups';
 
@@ -301,6 +302,8 @@ export interface DeliveredSteer {
   origin?: ThreadOrigin;
   /** On a steer that sent file comments, what the chat shows for it. */
   artifact_comments?: ArtifactCommentsShown;
+  /** The cards sent with it. */
+  widget_contexts?: SentCard[];
   report_source?: never;
   market_alert?: never;
   wakeup?: never;

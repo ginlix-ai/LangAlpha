@@ -23,7 +23,7 @@ import { cn } from '@/lib/utils';
 import { isChatCard, type WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import './chat-input.css';
 import type { TurnModel } from '@/types/chat';
-import type { ComposerDraft, ComposerScope, ComposerSend, ContextPayload, ModelOptions, ReadyAttachment, SlashCommand, ThreadTuning, Workspace } from './chat-input.types';
+import type { ComposerDraft, ComposerScope, ComposerSend, ContextPayload, HeldFile, ModelOptions, SlashCommand, ThreadTuning, Workspace } from './chat-input.types';
 import { isLargePaste, getModelDisplayName, sideChatPrompt, withGivenBack } from './chat-input.helpers';
 import { isCodexModel, offersPersistent, persistentClosed, resolveEffort } from '@/lib/modelTuning';
 import { PERSISTENT } from '@/lib/effortLabels';
@@ -81,7 +81,7 @@ export interface ChatInputHandle {
    */
   giveBack: (
     text: string,
-    files?: ReadyAttachment[],
+    files?: HeldFile[],
     rest?: Partial<Pick<ComposerDraft, 'mentions' | 'commands' | 'widgetSnapshots'>> & { focus?: boolean },
   ) => void;
   /** Sends what is written, as Enter does. Returns whether it went: false

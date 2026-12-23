@@ -482,7 +482,7 @@ def _turn_block(
             # Each sender's own words: the line that asked the model to answer
             # them was for the run that read them.
             for steer in sent_steers(message):
-                added = said(steer.text.strip(), steer.member)
+                added = said(steer.read_as.strip(), steer.member)
                 if not added:
                     continue
                 unnamed_user = steer.sender == "user" and steer.member is None

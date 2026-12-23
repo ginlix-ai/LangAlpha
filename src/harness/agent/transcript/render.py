@@ -103,7 +103,7 @@ def _emit_steering(message: HumanMessage, emit: Any) -> None:
         event = {"type": "user", "id": message.id, "text": reports, "steering": True, "report": True}
         emit(event, message)
     for steer in sent_steers(message):
-        event = {"type": "user", "id": message.id, "text": steer.text, "steering": True}
+        event = {"type": "user", "id": message.id, "text": steer.read_as, "steering": True}
         if steer.sender != "user":
             event["from"] = steer.sender
         if steer.member is not None:
