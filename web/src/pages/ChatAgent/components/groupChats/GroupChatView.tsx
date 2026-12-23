@@ -26,6 +26,7 @@ import { useWorkspace } from '@/hooks/useWorkspace';
 import { withCopy } from '@/i18n';
 import { preloadableLazy } from '@/lib/lazyWithMotion';
 import { clampPanelWidth } from '@/lib/panelUtils';
+import { readDriveLocation } from '@/lib/driveLinks';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useSharedEntry } from '@/hooks/useSharedWorkspaces';
 import { useLocale } from '@/hooks/useLocale';
@@ -49,6 +50,7 @@ import { DEFAULT_PANEL_WIDTH } from '../filePanel/detailWidth';
 import { useSidePanelWidth, type FitPanelWidth } from '../filePanel/useSidePanel';
 import { useThreadRowActions } from '../useThreadRowActions';
 import { useWorkspacePanel } from '../filePanel/useWorkspacePanel';
+import { useDeepLink, useFileDeepLink } from '../chatView/useFileDeepLink';
 import { SharedThreadContext } from '../messageList/SharedThreadContext';
 import { ChatBotsContext } from '../threadPosts/chatBots';
 import { PostFileOpenContext } from '../threadPosts/postFileOpen';
@@ -158,7 +160,12 @@ export default function GroupChatView({ workspaceId, threadId, workspaceName, is
   // The workspace's panel, as the workspace's page holds it; every ask opens it.
   const onLand = useCallback((target: UnsequencedTarget) => openPanel(target.kind), [openPanel]);
   const panel = useWorkspacePanel({ workspaceId, workspaceName: place, isHome: false, onLand });
-  const { leaveFiles, openInPanel } = panel;
+  const { leaveFiles, openInPanel, handleOpenFile } = panel;
+  // The panel's links in the address (one picked in search), as a thread's view reads them.
+  useFileDeepLink(isActive, workspaceId, handleOpenFile);
+  useDeepLink('drive', isActive, useCallback((place: string) => {
+    openInPanel({ kind: 'drive', loc: readDriveLocation(new URLSearchParams(place)) });
+  }, [openInPanel]));
   const { setOverride: setPanelOverride, refresh: refreshPanelFiles, shownWorkspaceId } = panel.files;
   usePageTabLeaveGuard(isActive ? leaveFiles : null);
   const togglePanel = useCallback(() => {

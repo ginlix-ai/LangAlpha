@@ -57,8 +57,8 @@ export type PaletteAction = {
   | {
       effect: 'run';
       run: () => void;
-      /** Starts a thread where new work goes, so it waits for that place to be known. */
-      startsThread?: boolean;
+      /** What it goes by is still being read (where new work goes, what a link is), so it waits for that. */
+      pending?: boolean;
     }
   | { effect: 'open'; view: Lens }
   | {

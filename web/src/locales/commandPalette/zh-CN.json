@@ -14,7 +14,8 @@
       "places": "页面与设置",
       "ask": "提问",
       "turns": "对话内容",
-      "files": "文件"
+      "files": "文件",
+      "link": "分享链接"
     },
     "kind": {
       "workspace": "工作区",
@@ -38,7 +39,10 @@
       "open": "打开",
       "openAtTurn": "定位到这一轮",
       "openInNewTab": "在新标签页打开",
-      "openThread": "打开对话"
+      "openThread": "打开对话",
+      "openInDrive": "在 Drive 中打开",
+      "openInWorkspace": "在工作区中打开",
+      "saveCopy": "保存副本"
     },
     "action": {
       "newThread": "新建对话",
@@ -136,6 +140,20 @@
       "placeholder": "新标题"
     },
     "unpinned": "已取消置顶",
-    "untitledThread": "未命名对话"
+    "untitledThread": "未命名对话",
+    "link": {
+      "anyone": "任何人可通过链接查看",
+      "organization": "组织内所有人",
+      "sharedBy": "{{by}} 分享",
+      "sharedByWith": "{{by}} 分享给 {{named}}",
+      "sharedWith": "已分享给 {{named}}",
+      "viewOnly": "仅可查看",
+      "canEdit": "可编辑",
+      "drive": "{{name}} 的 Drive",
+      "yourDrive": "你的 Drive",
+      "conversation": "对话",
+      "app": "应用",
+      "unavailable": "你无法打开此链接。它可能已停止分享，或只分享给了其他人。"
+    }
   }
 }

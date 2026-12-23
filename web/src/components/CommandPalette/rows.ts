@@ -12,13 +12,16 @@ import {
   PinOff,
   Sparkles,
 } from 'lucide-react';
+import type { LinkOpens } from '@/api/linkOpens';
+import type { SharedFileRef } from '@/api/sharedWithMe';
 import type { MatchRange, SearchFileHit, SearchThreadHit, SearchTurnHit } from '@/api/search';
+import { sharedLinkPlace, type LinkWithin, type SharedLink, type SharedLinkPlace } from '@/lib/sharedLinks';
 import type { SlashCommand } from '@/components/ui/chat-input.types';
 import { answererName, conversationBotId } from '@/lib/bots';
 import { writerName } from '@/lib/sharedThreads';
 import { fileGlyph } from '@/pages/ChatAgent/components/filePanel/fileMeta';
 import { sentMessageWords, threadName } from '@/pages/ChatAgent/components/messageList/sentMessage';
-import { threadPath } from '@/pages/ChatAgent/utils/chatRoutes';
+import { threadPath, workspaceFilePath } from '@/pages/ChatAgent/utils/chatRoutes';
 import { foundPath, type Found } from '@/pages/ChatAgent/utils/findRoute';
 import type { Thread } from '@/types/api';
 import type { PaletteAction, PaletteItem, Place } from './types';
@@ -74,6 +77,10 @@ export interface Verbs extends Names {
   /** A new thread in the workspace (where new work goes when unset), its composer holding a draft. */
   newThread: (workspaceId: string | undefined, draft?: { message?: string; commands?: SlashCommand[] }) => void;
   openFile: (workspaceId: string, path: string) => void;
+  /** Where a share link opens, beside the chat on screen where it can. */
+  openPlace: (place: SharedLinkPlace, within: LinkWithin) => void;
+  /** Asks where to save a copy of a file shared by link. */
+  saveShared: (file: SharedFileRef) => void;
   /** An app path, as a link to it would open it. */
   go: (path: string) => void;
   copy: (text: string) => void;
@@ -92,12 +99,9 @@ export interface Verbs extends Names {
 
 type Actions = [PaletteAction, ...PaletteAction[]];
 
-export function runs(id: string, label: string, icon: PaletteAction['icon'], run: () => void, startsThread = false): PaletteAction {
-  return startsThread ? { id, label, icon, effect: 'run', run, startsThread } : { id, label, icon, effect: 'run', run };
+export function runs(id: string, label: string, icon: PaletteAction['icon'], run: () => void, pending = false): PaletteAction {
+  return pending ? { id, label, icon, effect: 'run', run, pending } : { id, label, icon, effect: 'run', run };
 }
-
-/** A file's link: the chat and the workspace page both open the file panel at `?file=`. */
-export const fileHref = (workspaceId: string, path: string) => `/chat/${workspaceId}?${new URLSearchParams({ file: path })}`;
 
 export function inNewTab(path: string, v: Verbs): PaletteAction[] {
   const open = v.openInNewTab;
@@ -340,8 +344,67 @@ export function fileRow(hit: SearchFileHit, v: Verbs): PaletteItem {
     meta: [path.slice(0, Math.max(cut - 1, 0)), v.workspaceName(workspaceId, hit.workspace_name)].filter(Boolean).join(' · '),
     actions: [
       runs('open', v.t('commandPalette:palette.do.open'), FileText, () => v.openFile(workspaceId, path)),
-      ...inNewTab(fileHref(workspaceId, path), v),
+      ...inNewTab(workspaceFilePath(workspaceId, path), v),
       runs('copy-path', v.t('commandPalette:palette.do.copyPath'), Copy, () => v.copy(path)),
+    ],
+  };
+}
+
+/** Who a link opens to and what they may do there, for a link that opens as its page. */
+function linkAudience({ audience, audience_name: named, shared_by: by }: LinkOpens, t: T): string {
+  if (audience === 'public') return t('commandPalette:palette.link.anyone');
+  if (by) return named ? t('commandPalette:palette.link.sharedByWith', { by, named }) : t('commandPalette:palette.link.sharedBy', { by });
+  return named ? t('commandPalette:palette.link.sharedWith', { named }) : t('commandPalette:palette.link.organization');
+}
+
+function linkFacts(opens: LinkOpens, t: T): { icon: PaletteItem['icon']; meta: string; open: string } {
+  const { kind, name, place } = opens;
+  const icon = kind === 'thread' ? MessageSquare : kind === 'app' ? ExternalLink : fileGlyph(name ?? '');
+  const open = t('commandPalette:palette.do.open');
+  const canEdit = t('commandPalette:palette.link.canEdit');
+  switch (place?.kind) {
+    case 'drive': {
+      const drive = place.name ? t('commandPalette:palette.link.drive', { name: place.name }) : t('commandPalette:palette.link.yourDrive');
+      return { icon, meta: `${drive} · ${canEdit}`, open: t('commandPalette:palette.do.openInDrive') };
+    }
+    case 'workspace':
+      return { icon, meta: [place.name, canEdit].filter(Boolean).join(' · '), open: t('commandPalette:palette.do.openInWorkspace') };
+    case 'thread':
+      return { icon, meta: t('commandPalette:palette.link.conversation'), open: t('commandPalette:palette.do.openThread') };
+    case undefined:
+      if (kind === 'app') return { icon, meta: t('commandPalette:palette.link.app'), open };
+      // What they may do comes first: a long name behind it is cut short.
+      return { icon, meta: `${t('commandPalette:palette.link.viewOnly')} · ${linkAudience(opens, t)}`, open };
+  }
+}
+
+/** What is known of a pasted link: `opens` once the server says, and `pending` while where it opens is still being read. */
+export interface LinkRead {
+  opens: LinkOpens | undefined;
+  hasDrive: boolean;
+  pending: boolean;
+}
+
+/**
+ * A share link pasted into the field, opened here rather than on its public
+ * page: a file beside the chat on screen, where there is one. While it is
+ * being read the row is the link itself, and Enter waits, since the page at
+ * the link's own route could not open it beside the chat. A read that failed
+ * goes to that page, which says why.
+ */
+export function sharedLinkRow({ code, label, route, within }: SharedLink, { opens, hasDrive, pending }: LinkRead, v: Verbs): PaletteItem {
+  const facts = opens && linkFacts(opens, v.t);
+  const place = opens ? sharedLinkPlace(code, opens, hasDrive) : null;
+  const viewOnly = opens?.kind === 'file' && !opens.place;
+  return {
+    id: 'shared-link',
+    icon: facts?.icon ?? Link2,
+    title: opens?.name || label,
+    meta: facts?.meta,
+    actions: [
+      runs('open', facts?.open ?? v.t('commandPalette:palette.do.open'), facts?.icon ?? Link2, () => (place ? v.openPlace(place, within) : v.go(route)), pending),
+      ...(viewOnly ? [runs('save-copy', v.t('commandPalette:palette.do.saveCopy'), Copy, () => v.saveShared({ code, name: opens.name || label }))] : []),
+      ...inNewTab(route, v),
     ],
   };
 }
@@ -363,8 +426,8 @@ export function askRow(place: Place | null, text: string, v: Verbs): PaletteItem
     meta,
     actions: [action],
   });
-  const ask = (run: () => void, startsThread = false) => runs('ask', v.t('commandPalette:palette.do.ask'), Sparkles, run, startsThread);
-  if (!place) return row(v.newWork.where, ask(() => v.newThread(undefined, { message: words }), true));
+  const ask = (run: () => void, pending = false) => runs('ask', v.t('commandPalette:palette.do.ask'), Sparkles, run, pending);
+  if (!place) return row(v.newWork.where, ask(() => v.newThread(undefined, { message: words }), v.newWork.pending));
   const agent = v.isHome(place.workspaceId)
     ? v.t('agents.chiefOfStaff')
     : v.t('palette.analystIn', { workspace: place.kind === 'workspace' ? place.name : v.workspaceName(place.workspaceId) });

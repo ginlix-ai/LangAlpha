@@ -1,16 +1,20 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { apiErrorStatus } from '@/api/errors';
+import { linkOpensQuery } from '@/api/linkOpens';
 import type { SearchKind } from '@/api/search';
 import { localDayStart, mediumDate } from '@/lib/format';
 import { inBounds, readDates, type DateBounds } from '@/lib/searchDates';
+import { readSharedLink } from '@/lib/sharedLinks';
 import { queryWords } from '@/lib/textMatch';
+import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { useServerPacks } from '@/hooks/useServerPacks';
 import { recentThreadsQuery, workspaceThreadsQuery } from '@/pages/ChatAgent/utils/threadQueries';
 import { packKind, PACK_KINDS, usePackFinds } from './packKinds';
 import type { Found } from '@/pages/ChatAgent/utils/findRoute';
-import { askRow, fileRow, foundOf, threadOfHit, threadOfList, threadRow, turnRow, type Verbs } from './rows';
+import { askRow, fileRow, foundOf, sharedLinkRow, threadOfHit, threadOfList, threadRow, turnRow, type Verbs } from './rows';
 import { searchWithin } from './scope';
 import { arrangeSearch, findItems, mergeThreads, serverGroup } from './search';
 import type { LocalSources } from './useLocalSources';
@@ -114,7 +118,12 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
   const words = useMemo(() => queryWords(text), [text]);
   const searching = words.length > 0;
   const within = searchWithin(place, dated);
-  const view = isTermLens(lens) ? 'about' : lens ? lens.kind : place?.kind === 'thread' ? 'thread' : 'all';
+  // A share link pasted whole is the one thing it names, whatever is being
+  // searched, so nothing else is looked for.
+  const link = readSharedLink(query);
+  const opens = useQuery({ ...linkOpensQuery(link?.code ?? ''), enabled: !!link });
+  const features = useFeatures();
+  const view = link ? 'link' : isTermLens(lens) ? 'about' : lens ? lens.kind : place?.kind === 'thread' ? 'thread' : 'all';
 
   const recent = useRecentThreads(place?.kind === 'workspace' ? place.workspaceId : null);
   const offered = useServerPacks();
@@ -159,6 +168,12 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
 
   const shown = ((): Shown => {
     switch (view) {
+      case 'link': {
+        if (!link) return { groups: [] };
+        if (apiErrorStatus(opens.error) === 404) return { groups: [], hint: t('commandPalette:palette.link.unavailable') };
+        const read = { opens: opens.data, hasDrive: isFeatureEnabled(features.data, 'drive'), pending: opens.isLoading || features.isLoading };
+        return { groups: group('link', t('commandPalette:palette.group.link'), [sharedLinkRow(link, read, v)]), pending: read.pending };
+      }
       case 'all': {
         if (!searching && (place || inDates)) return newest();
         if (!searching) {
