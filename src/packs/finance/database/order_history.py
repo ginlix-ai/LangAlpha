@@ -21,7 +21,12 @@ from uuid import UUID
 
 from psycopg.rows import dict_row
 
-from src.packs.finance.database.order_attempts import CONFIRM_TOKEN_KEY, row_as_json
+from src.packs.finance.database.order_attempts import (
+    CONFIRM_TOKEN_KEY,
+    TAKEN_STATUSES,
+    renamed_sql,
+    row_as_json,
+)
 from src.server.pack_api.db import get_db_connection
 from src.server.pack_api.wakeup_rows import pending_sql
 from src.server.services.brokerage_capabilities import OrderAction
@@ -54,19 +59,6 @@ _COLUMNS = ", ".join(
 )
 
 _AMENDING = (OrderAction.REPLACE, OrderAction.CANCEL, OrderAction.UNSTAGE)
-
-# Where the broker took the call: from here its status is the order's, not its
-# own. ``pending_confirm`` and ``unknown`` are left out: the first still asks
-# somebody something, and nobody knows whether the second was taken.
-_TAKEN = (
-    AttemptStatus.SUBMITTED,
-    AttemptStatus.WORKING,
-    AttemptStatus.PARTIALLY_FILLED,
-    AttemptStatus.FILLED,
-    AttemptStatus.CANCELLED,
-    AttemptStatus.EXPIRED,
-    AttemptStatus.HANDED_OFF,
-)
 
 # A question the broker asked about a change or a cancel, that nothing has
 # answered. The sweep reads the order such a call names, finds it as it was and
@@ -105,8 +97,10 @@ def _same_order(order: str, row: str) -> str:
     The broker's id ties them, within one account. It can come round again:
     IBKR numbers its instructions from 100 and names no account, so the next
     account's first draft has the last one's id. A change was written with the
-    placement it acts on, and anything else is about another order where one of
-    the two had ended before the other was made.
+    placement it acts on, so it is never about a change of another placement,
+    and a placement is an order of its own, never about a change. Anything else
+    is about another order where one of the two had ended before the other was
+    made.
     """
     return f"""(
         {row}.user_id = {order}.user_id AND {row}.vendor = {order}.vendor
@@ -115,17 +109,23 @@ def _same_order(order: str, row: str) -> str:
         AND CASE WHEN {row}.parent_attempt_id IS NOT NULL AND {row}.action = ANY(%(amending)s)
                       AND {order}.action = ANY(%(creating)s)
                  THEN {row}.parent_attempt_id = {order}.attempt_id
+                 WHEN {order}.action = '{OrderAction.REPLACE}' AND ({row}.action = ANY(%(creating)s)
+                      OR ({row}.parent_attempt_id IS NOT NULL AND {row}.action = ANY(%(amending)s)
+                          AND {row}.parent_attempt_id IS DISTINCT FROM {order}.parent_attempt_id))
+                 THEN FALSE
                  ELSE COALESCE({order}.completed_at >= {row}.created_at, TRUE)
                       AND COALESCE({row}.completed_at >= {order}.created_at, TRUE) END)"""
 
 
 # The order's row is the call that placed it or, for one placed
-# elsewhere, whichever watch of it was written last. Read from both ends, so a
-# call left out of the list is one its order's row speaks for.
+# elsewhere, whichever watch of it was written last. A change that got a new id
+# is the row for that id, and speaks for the calls that name it. Read from both
+# ends, so a call left out of the list is one its order's row speaks for.
 _TOLD_BY_ORDER = f"""
     {_same_order("placed", "call")} AND CASE
         WHEN call.action = ANY(%(amending)s)
-            THEN call.status = ANY(%(taken)s) AND placed.action = ANY(%(owning)s)
+            THEN call.status = ANY(%(taken)s) AND (placed.action = ANY(%(owning)s)
+                OR ({renamed_sql("placed")} AND call.order_json ->> 'target_ref' = placed.vendor_order_id))
         WHEN call.action = '{OrderAction.WATCH}' THEN placed.action = ANY(%(creating)s) OR (
             placed.action = '{OrderAction.WATCH}'
             AND (placed.updated_at, placed.attempt_id) > (call.updated_at, call.attempt_id))
@@ -156,9 +156,10 @@ _TOLD_BY_QUESTIONED = f"""
 # Every report is of the order's running total, so the largest one stands and
 # they are never added up; its price and fees go with it.
 #
-# ``settled`` is how the order ended, where a watch of it says it has not. A
-# watch nothing waits on is no longer read, and a cancel sent since is then the
-# only row that learns the order is over.
+# ``settled`` is how the order ended, where a watch of it, or the change that got
+# it a new id, says it has not. A watch nothing waits on is no longer read, and a
+# broker can stop answering for an id once its order ends: a cancel sent since is
+# then the only row that learns the order is over.
 _FROM = f"""
     order_attempts AS call
     LEFT JOIN order_attempts AS parent
@@ -176,7 +177,7 @@ _FROM = f"""
     LEFT JOIN LATERAL (
         SELECT other.filled_qty, other.avg_fill_price, other.fees
           FROM order_attempts AS other
-         WHERE call.action = ANY(%(owning)s)
+         WHERE (call.action = ANY(%(owning)s) OR {renamed_sql("call")})
            AND {_same_order("call", "other")}
            AND other.filled_qty > COALESCE(call.filled_qty, 0)
          ORDER BY other.filled_qty DESC, other.updated_at DESC LIMIT 1
@@ -184,7 +185,8 @@ _FROM = f"""
     LEFT JOIN LATERAL (
         SELECT other.status, other.completed_at
           FROM order_attempts AS other
-         WHERE call.action = '{OrderAction.WATCH}' AND NOT (call.status = ANY(%(terminal)s))
+         WHERE (call.action = '{OrderAction.WATCH}' OR {renamed_sql("call")})
+           AND NOT (call.status = ANY(%(terminal)s))
            AND {_same_order("call", "other")}
            AND other.status = ANY(%(taken)s) AND other.status = ANY(%(terminal)s)
          ORDER BY other.updated_at DESC LIMIT 1
@@ -222,7 +224,7 @@ _STATE: dict[OrderState, str] = {
 
 _SELECT = f"""
     SELECT {_COLUMNS},
-           CASE WHEN {_ASKING} THEN '{AttemptStatus.PENDING_CONFIRM}'
+           CASE WHEN settled.status IS NULL AND {_ASKING} THEN '{AttemptStatus.PENDING_CONFIRM}'
                 WHEN {_PASSED_ON} THEN '{AttemptStatus.SUBMITTED}' ELSE {_STATUS} END AS status,
            COALESCE(settled.completed_at, call.completed_at) AS completed_at,
            {_FILLED} AS filled_qty,
@@ -235,18 +237,22 @@ _SELECT = f"""
 
 # An edit can reuse a turn number. Resolve the original response only for the
 # rows on this page, so a replacement is never highlighted as the trade.
+#
+# ``placed`` is read again from the ledger: the page's status is the one shown,
+# and a call the list left out has to be found under the order that spoke for it.
 _READ = f"""
-    SELECT placed.*,
+    SELECT page.*,
            (SELECT r.turn_index FROM conversation_responses AS r
-             WHERE r.conversation_response_id = placed.conversation_response_id
-               AND r.conversation_thread_id = placed.thread_id) AS turn_index,
+             WHERE r.conversation_response_id = page.conversation_response_id
+               AND r.conversation_thread_id = page.thread_id) AS turn_index,
            (SELECT jsonb_agg(jsonb_build_object(
                        'attempt_id', call.attempt_id, 'action', call.action,
                        'order_json', call.order_json, 'dispatched_at', call.dispatched_at
                    ) ORDER BY call.dispatched_at, call.created_at, call.attempt_id)
-              FROM order_attempts AS call
-             WHERE call.action = ANY(%(amending)s) AND {_TOLD_BY_ORDER} AND NOT {_ASKING}) AS amendments
-      FROM page AS placed
+              FROM order_attempts AS placed JOIN order_attempts AS call ON {_TOLD_BY_ORDER}
+             WHERE placed.attempt_id = page.attempt_id
+               AND call.action = ANY(%(amending)s) AND NOT {_ASKING}) AS amendments
+      FROM page
 """
 
 _PARAMS: dict[str, Any] = {
@@ -254,7 +260,7 @@ _PARAMS: dict[str, Any] = {
     "amending": [str(a) for a in _AMENDING],
     "asked": [str(a) for a in (*_AMENDING, OrderAction.CONFIRM)],
     "owning": [str(a) for a in WAKEUP_ACTIONS],
-    "taken": [str(s) for s in _TAKEN],
+    "taken": [str(s) for s in TAKEN_STATUSES],
     "creating": [str(a) for a in CREATING_ACTIONS],
 }
 
@@ -349,7 +355,7 @@ async def list_orders(
                      LIMIT %(limit)s
                 )
                 {_READ}
-                ORDER BY placed.is_open DESC, placed.created_at DESC, placed.attempt_id DESC
+                ORDER BY page.is_open DESC, page.created_at DESC, page.attempt_id DESC
                 """,
                 {
                     **_PARAMS,

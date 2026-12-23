@@ -552,10 +552,11 @@ async def test_an_amend_is_written_against_the_attempt_that_placed_the_order(
     written: dict[str, Any] = {}
 
     async def latest_attempt_for_vendor_order(
-        user_id: str, vendor: str, vendor_order_id: str, *, account_ref: str | None
+        user_id: str, vendor: str, vendor_order_id: str, *, account_ref: str | None, follow_changes: bool
     ) -> str | None:
         # Scoped to the account the call names: an order id is unique only there.
         assert (user_id, vendor, account_ref) == ("u1", "moomoo", "1234567")
+        assert follow_changes
         return PARENT_ATTEMPT if vendor_order_id == "900101" else None
 
     async def insert_attempt(**kwargs: Any) -> dict[str, Any]:
@@ -703,16 +704,23 @@ class _ChainDb:
         return max(found, key=lambda r: r["created_at"]) if found else None
 
     async def latest_attempt_for_vendor_order(
-        self, user_id, vendor, vendor_order_id, *, account_ref
+        self, user_id, vendor, vendor_order_id, *, account_ref, follow_changes
     ) -> str | None:
         row = self._newest(
             user_id,
             vendor,
             account_ref,
             lambda r: r["vendor_order_id"] == vendor_order_id
-            and r["action"] in ("place", "stage"),
+            and (
+                r["action"] in ("place", "stage")
+                or (r["action"] == "replace" and r["order_json"]["target_ref"] != vendor_order_id)
+            ),
         )
-        return row["attempt_id"] if row else None
+        if row is None:
+            return None
+        if row["action"] == "replace":
+            return row["parent_attempt_id"] if follow_changes else None
+        return row["attempt_id"]
 
     async def latest_attempt_for_confirm_token(
         self, user_id, vendor, confirm_token, *, account_ref
@@ -896,6 +904,31 @@ async def test_a_moomoo_confirm_naming_its_confirmation_links_to_the_placement(c
 
     assert place["vendor_order_id"] == "7654321"
     assert confirm["parent_attempt_id"] == place["attempt_id"]
+
+
+@pytest.mark.asyncio
+async def test_a_changed_orders_new_id_links_a_cancel_and_not_a_confirm(chain):
+    """A confirm releases its parent, and the placement of a changed order has ended."""
+    db, ledger = chain
+
+    async def call(tool, action, args, order_id):
+        return await _call(
+            db, ledger, "moomoo", tool, action, {"acc_id": "1234567", **args},
+            {"s": "ok", "d": {"order_id": order_id, "order_status": "SUBMITTED"}},
+        )
+
+    place = await call(
+        "trading_order_place", "place",
+        {"qty": "1", "code": "US.AAPL", "side": "BUY", "price": "100", "order_type": "LIMIT", "time_in_force": "DAY"},
+        "11",
+    )
+    change = await call("trading_order_replace", "replace", {"order_id": "11", "price": "101"}, "12")
+    confirm = await call("trading_order_confirm", "confirm", {"order_id": "12"}, "12")
+    cancel = await call("trading_order_cancel", "cancel", {"order_id": "12"}, "12")
+
+    assert change["vendor_order_id"] == "12"
+    assert change["parent_attempt_id"] == cancel["parent_attempt_id"] == place["attempt_id"]
+    assert confirm["parent_attempt_id"] is None
 
 
 @pytest.mark.asyncio
