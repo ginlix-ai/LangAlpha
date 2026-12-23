@@ -54,7 +54,7 @@ function ordinarySettledFile(item: ActivityItem): boolean {
   return GROUPABLE_FILE_TOOLS.has(item.toolName) && (category === 'fileRead' || category === 'fileEdit');
 }
 
-export function filePathOf(item: ToolActivityItem): string | null {
+export function filePathOf(item: { toolCall?: ToolActivityItem['toolCall'] | null }): string | null {
   const args = item.toolCall?.args;
   if (!args) return null;
   const path = args.file_path || args.filePath || args.path || args.filename;

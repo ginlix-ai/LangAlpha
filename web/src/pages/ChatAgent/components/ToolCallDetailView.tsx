@@ -11,16 +11,19 @@ import { TermPanel } from './charts/TermPanel';
 import { hostOf, readWebSearch, text } from './charts/cardReaders';
 import { artifactPanel } from './charts/panelArtifacts';
 import Markdown, { CodeBlock } from './Markdown';
+import WorkspaceImage from './WorkspaceImage';
 import { TaskStatusChip, taskCardStatusKind } from './taskStatusUi';
 import iconRobo from '../../../assets/img/icon-robo.png';
 import iconRoboSing from '../../../assets/img/icon-robo-sing.png';
 import { parseDisplayableResults, buildRichResultMap, resolveSnippet } from './webSearchUtils';
 import { isDirectToolName } from '../utils/directTools';
+import { ranElsewhere } from '../utils/agentPaths';
 import { webHref } from '@/lib/webHref';
 import { DirectToolDetail } from './mcp/DirectToolDetail';
 import { ToolCallCommandState } from './commands/CommandState';
 import { ToolCallProgress } from '@/components/jobProgress/JobProgressSlots';
 import { isCommandTool } from './commands/commandWords';
+import { filePathOf } from './messageList/groupFileToolRuns';
 import { AgentMessageDetail } from './agentMessages/AgentMessageDetail';
 import { MESSAGE_AGENT_TOOL } from './agentMessages/messageCall';
 
@@ -362,6 +365,9 @@ function ArtifactOrMarkdown(props: ArtifactOrMarkdownProps): React.ReactElement 
   const panel = panelBody(props, t);
   if (panel) return <TermPanel>{panel}</TermPanel>;
 
+  const thumbnail = toolName === 'Read' && !toolCallProcess.isFailed ? props.artifact?.read_thumbnail : null;
+  if (typeof thumbnail === 'string') return <ReadImage call={toolCallProcess} thumbnail={thumbnail} />;
+
   const rawContent = typeof content === 'string' ? content : content ? String(content) : '';
   const truncated = parseTruncatedResult(rawContent);
   if (truncated.isTruncated) {
@@ -386,6 +392,21 @@ function ArtifactOrMarkdown(props: ArtifactOrMarkdownProps): React.ReactElement 
 
   const displayContent = stripLineNumbers(rawContent || t('toolArtifact:noResultContent'));
   return <Markdown variant="panel" content={displayContent || ''} className="text-sm" />;
+}
+
+/**
+ * The image a Read looked at, whose text says only that it was attached. The
+ * file is drawn at full size, as it is now; the small copy taken at the read
+ * stands in while it loads, and where it is gone or on another computer.
+ */
+function ReadImage({ call, thumbnail }: { call: ToolCallProcessRecord; thumbnail: string }): React.ReactElement {
+  const snapshot = `data:image/webp;base64,${thumbnail}`;
+  const path = filePathOf(call) ?? '';
+  // WorkspaceImage reads a markdown destination, which it decodes once.
+  const file = /^https?:\/\//i.test(path) ? path : path.split('/').map(encodeURIComponent).join('/');
+  return (
+    <WorkspaceImage src={path && !ranElsewhere(call.toolCall?.args) ? file : snapshot} alt={path.split('/').pop()} standIn={snapshot} zoomButton />
+  );
 }
 
 /**
