@@ -375,6 +375,16 @@
       "offline": "未运行",
       "private": "私有 · 仅所有者可以打开"
     },
+    "mcpApp": {
+      "expand": "全屏",
+      "close": "退出全屏",
+      "loading": "正在加载 {{name}}",
+      "wantsLink": "{{name}} 想打开 {{host}}",
+      "openLink": "打开",
+      "dismiss": "关闭",
+      "unavailable": "无法加载此视图，可以打开结果查看。",
+      "private": "交互视图 · 仅所有者可以使用"
+    },
     "modelTroubleTitle": "{{from}} 出现问题",
     "modelFallbackAnswer": "本次由 {{to}} 回答。",
     "switchModel": "切换模型",
