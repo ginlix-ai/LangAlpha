@@ -696,6 +696,7 @@ async def _probe(
     secrets: tuple[str, ...],
 ) -> ProbeOutcome:
     from harness.core.mcp_schema import client_identity, list_all_tools
+    from src.server.services.mcp_app_meta import apps_extension
     from src.server.services.mcp_discovery import sanitize_discovered_tools
 
     # The first attempt's failure, when it never connected and a second one
@@ -741,7 +742,7 @@ async def _probe(
                             http_client=http_client,
                             max_sse_event_size=DISCOVERY_MAX_BYTES,
                         )
-                        async with Client(transport) as client:
+                        async with Client(transport, extensions=[apps_extension()]) as client:
                             listed = await list_all_tools(client)
                             # The handshake already asked who this is; read it
                             # here rather than reconnect later. Never raises.

@@ -28,6 +28,7 @@ from harness.core.mcp_sanitize import (
 from src.server.database.mcp_tool_schemas import get_tool_schemas, upsert_tool_schemas
 from src.server.database.org_keys import org_key
 from src.server.services.mcp_descriptions.jobs import enqueue_if_new
+from src.server.services.mcp_app_meta import app_uri
 from src.server.services.mcp_identity import bounded_identity
 
 logger = logging.getLogger(__name__)
@@ -234,6 +235,8 @@ def sanitize_discovered_tools(
         }
         if tool.get("read_only_hint") is True:
             entry["read_only_hint"] = True
+        if uri := app_uri(tool.get("meta")):
+            entry["app_uri"] = uri
         entry_chars = len(json.dumps(entry, ensure_ascii=False))
         if total_chars + entry_chars > MAX_SCHEMA_CHARS_PER_SERVER:
             skipped.append((name, "server exceeds total schema size cap"))

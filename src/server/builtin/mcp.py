@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
 def _http() -> HttpPart:
     from src.server.app.egress_relay import router as egress_relay_router
+    from src.server.app.mcp_apps import router as mcp_apps_router
     from src.server.app.mcp_builtin import router as mcp_builtin_router
     from src.server.app.mcp_catalog import router as mcp_catalog_router
     from src.server.app.mcp_icons import router as mcp_icons_router
@@ -34,6 +35,7 @@ def _http() -> HttpPart:
             user_vault_router,  # /api/v1/mcp/vault/secrets - User-level vault (merged into sandbox pushes)
             egress_relay_router,  # /v1/egress/{grant_id} - Sandbox egress relay (relay-JWT auth, not user auth)
             mcp_servers_router,  # /api/v1/workspaces/{id}/mcp/servers - Per-workspace MCP server config
+            mcp_apps_router,  # /api/v1/workspaces/{id}/mcp/servers/{name}/app - A connector's page in the chat
         ),
     )
 

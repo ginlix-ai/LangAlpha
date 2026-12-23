@@ -42,8 +42,10 @@ _DROPPED_EVENTS = frozenset({"provenance", "tool_call_chunks", "interrupt", "err
 _ERROR_TEXT_EVENTS = frozenset({"workflow_lifecycle", "model_fallback"})
 # The packs name their own private keys (``ServerPart.private_artifact_keys``),
 # the order receipt among them.
-# A file the agent inspected is not necessarily part of the shared answer.
-_PRIVATE_ARTIFACT_KEYS = frozenset({"provenance", "read_thumbnail"})
+# A file the agent inspected is not necessarily part of the shared answer, and
+# the call kept for a connector's own page (``app``) is for the owner's alone.
+_PRIVATE_ARTIFACT_KEYS = frozenset({"provenance", "read_thumbnail", "app"})
+_ORDER_ANSWER_KEYS = frozenset({"structured_content"})
 # The owner's own turn, and the resume that answers an approval names every
 # order it decided by the attempt's ledger id. A viewer cannot answer one and
 # must not read which of the owner's orders were approved. A report-back's
@@ -378,6 +380,9 @@ class ShareRedaction:
                 # The vendor's own answer to an order names the account and
                 # the fill.
                 data["content"] = ""
+                # Both are that answer again, the page's with the arguments.
+                artifact = without_keys(artifact, _ORDER_ANSWER_KEYS)
+                data["artifact"] = artifact
             if any(key in artifact for key in self._private_keys):
                 data["artifact"] = {
                     k: v

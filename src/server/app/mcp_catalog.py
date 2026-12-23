@@ -220,12 +220,11 @@ async def get_server_tools(name: str, user_id: CurrentUserId) -> dict:
     )
     from src.server.services.mcp_config import user_row_to_server_config
     from src.server.services.mcp_discovery import ToolSnapshotIndex
-    from src.server.services.tool_binding import inputs_from_row
+    from src.server.services.tool_binding import app_tools, inputs_from_row
 
     row = await get_catalog_server(user_id, name)
     if not row:
         raise HTTPException(status_code=404, detail="MCP server not found")
-    binding_inputs = inputs_from_row(row)
     snapshot = None
     try:
         schema_rows = await get_user_tool_schemas(user_id)
@@ -237,6 +236,7 @@ async def get_server_tools(name: str, user_id: CurrentUserId) -> dict:
             "[mcp_catalog] tool-schema lookup failed for %s", user_id, exc_info=True
         )
     tools = (snapshot or {}).get("tools") or []
+    binding_inputs = inputs_from_row(row, app_tools(tools))
     # The vendor is the row's address, not its name: the name is the user's to
     # choose, and joining on it drew somebody's own row wearing a broker's
     # curation (or missed the curation of a row that had been repointed).
