@@ -1,12 +1,12 @@
 import React from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { act, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import NavigationPanel from '../NavigationPanel';
 import { expandedWorkspaces, resetNavPanelExpansion, revealInWorkspace, useRevealRequest } from '../navExpansionStore';
 import { loadNavTreeKit } from '../navTreeKit';
-import { resetNavPrefs, setNavPrefs } from '../../utils/navPrefs';
+import { getNavPrefs, resetNavPrefs, setNavPrefs, setSectionFolded } from '../../utils/navPrefs';
 import { queryKeys } from '@/lib/queryKeys';
 import { runAuthResets } from '@/lib/authResets';
 import type { ThreadsData } from '../NavigationRows';
@@ -262,6 +262,34 @@ describe('NavigationPanel — Show in workspace', () => {
     act(() => revealInWorkspace(WS_ID, 't-b'));
     expect(onLoadMoreThreads).not.toHaveBeenCalled();
     await waitFor(() => expect(flashed(view, `[data-ws-id="${WS_ID}"] [data-nav-key="header"]`)).toBe(true));
+  });
+
+  it('unfolds the section once, a refold holding when another panel picks the request up', () => {
+    setNavPrefs({ botThreadsIn: 'both', foldedSections: ['workspaces'] });
+    const qc = client();
+    const props = { ...elsewhere, onLoadMoreThreads: vi.fn(), workspaceThreads: threads(['t-a'], 2) };
+    const drawer = render(panel(qc, props));
+
+    act(() => revealInWorkspace(WS_ID, 't-b'));
+    expect(getNavPrefs().foldedSections).toEqual([]);
+    act(() => setSectionFolded('workspaces', true));
+    // The phone's drawer, closed and opened again while the page is still out.
+    drawer.unmount();
+    render(panel(qc, props));
+    expect(getNavPrefs().foldedSections).toEqual(['workspaces']);
+  });
+
+  it('keeps the mark while something inside the row ends an animation of its own', async () => {
+    const title = '[data-nav-key="thread:t-a:title"]';
+    const view = render(panel(client(), { ...elsewhere, workspaceThreads: threads(['t-a'], 1) }));
+    act(() => revealInWorkspace(WS_ID, 't-a'));
+    await waitFor(() => expect(flashed(view, title)).toBe(true));
+
+    const words = view.container.querySelector(title)!;
+    fireEvent.animationEnd(words);
+    expect(flashed(view, title)).toBe(true);
+    fireEvent.animationEnd(words.closest('.nav-panel-row')!);
+    expect(flashed(view, title)).toBe(false);
   });
 
   it('serves a second request after the first is done, reading its workspace too', async () => {
