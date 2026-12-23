@@ -428,7 +428,7 @@ def publishing(monkeypatch):
         AsyncMock(return_value=SimpleNamespace(max_request_bytes=CAP, too_large=lambda *_: None)),
     )
     monkeypatch.setattr(knowledge.drive, "changing", changing)
-    monkeypatch.setattr(knowledge, "is_storage_enabled", lambda: False)
+    monkeypatch.setattr(knowledge._bytes, "is_storage_enabled", lambda: False)
     monkeypatch.setattr(content_bytes, "upload", AsyncMock(side_effect=AssertionError("stored")))
     monkeypatch.setattr(knowledge.publishing, "publish_bytes", publish_bytes)
     monkeypatch.setattr(knowledge.publications, "record", record)

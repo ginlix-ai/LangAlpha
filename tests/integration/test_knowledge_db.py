@@ -475,7 +475,7 @@ async def test_the_service_publishes_through_one_handle_and_refuses_every_other_
     space, seed_workspace, monkeypatch  # noqa: F811
 ):
     monkeypatch.setattr(drive, "limits", _limits)
-    monkeypatch.setattr(knowledge, "is_storage_enabled", lambda: False)
+    monkeypatch.setattr(knowledge._bytes, "is_storage_enabled", lambda: False)
     kb = dataclasses.replace(await _kb(), manager=False)
     await save_text(space, "notes.md", "hello")
     actor = person_of(space)
@@ -527,7 +527,7 @@ async def test_publish_refuses_side_chat_turns_even_through_a_fork(
     from unittest.mock import AsyncMock
 
     monkeypatch.setattr(drive, "limits", _limits)
-    monkeypatch.setattr(knowledge, "is_storage_enabled", lambda: stored)
+    monkeypatch.setattr(knowledge._bytes, "is_storage_enabled", lambda: stored)
     monkeypatch.setattr(knowledge._bytes, "kept_as_text", lambda *_: not stored)
     upload = AsyncMock()
     monkeypatch.setattr(knowledge._bytes, "upload", upload)
@@ -760,7 +760,7 @@ async def test_the_takedown_owed_names_every_entry_left_that_a_thread_or_workspa
 
 async def _service_kb(monkeypatch):
     monkeypatch.setattr(drive, "limits", _limits)
-    monkeypatch.setattr(knowledge, "is_storage_enabled", lambda: False)
+    monkeypatch.setattr(knowledge._bytes, "is_storage_enabled", lambda: False)
     return dataclasses.replace(await _kb(), manager=False)
 
 

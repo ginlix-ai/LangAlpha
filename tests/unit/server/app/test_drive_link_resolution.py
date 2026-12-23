@@ -27,6 +27,7 @@ _AT = datetime(2026, 1, 1, tzinfo=timezone.utc)
 SPACE = "drive-space-s1"
 TEAMMATE, COLLEAGUE, OUTSIDER = "teammate", "colleague", "outsider"
 ORG = Org("org-a", "Acme")
+PLACE = share_access.DriveAt("team-research", "Coverage/a.md", "Research")
 
 
 def _link(*, shared=True, audience="organization", team="t-1", owner=SPACE) -> ShareLink:
@@ -49,16 +50,16 @@ def world(monkeypatch):
     """A team's file: ``reaches`` are who has its Drive."""
     state = SimpleNamespace(link=_link(), reaches={TEAMMATE}, unknown=False, on=True)
 
-    async def place_of(artifact, viewer):
+    async def space_of(artifact, viewer):
         if state.unknown:
             raise DriveError("unavailable", "try again")
-        return ("team-research", artifact.path) if viewer in state.reaches else None
+        return SimpleNamespace(folder="team-research", name="Research") if viewer in state.reaches else None
 
     async def member_of(user):
         return ORG if user in (SPACE, TEAMMATE, COLLEAGUE) else None
 
     monkeypatch.setattr(share_access, "get_link", AsyncMock(side_effect=lambda code: state.link))
-    monkeypatch.setattr(share_access.drive_links, "place_of", place_of)
+    monkeypatch.setattr(share_access.drive_links, "space_of", space_of)
     monkeypatch.setattr(share_access.drive_links, "drive_on", AsyncMock(side_effect=lambda o, v: state.on))
     monkeypatch.setattr(share_access, "serves_public_links", AsyncMock(return_value=True))
     monkeypatch.setattr(share_audience, "teams_door_open", lambda: True)
@@ -83,7 +84,7 @@ async def _status(viewer) -> int:
 
 async def test_a_teams_link_opens_for_the_team_alone(world):
     seen = await _resolve(TEAMMATE)
-    assert (seen.owner, seen.member, seen.drive_place) == (False, True, ("team-research", "Coverage/a.md"))
+    assert (seen.owner, seen.member, seen.place) == (False, True, PLACE)
     assert await _status(COLLEAGUE) == 404
     assert await _status(OUTSIDER) == 404
     assert await _status(None) == 401
@@ -92,13 +93,13 @@ async def test_a_teams_link_opens_for_the_team_alone(world):
 async def test_opened_to_the_organization_a_member_gets_the_page_and_no_place(world):
     world.link = _link(team=None)
     seen = await _resolve(COLLEAGUE)
-    assert (seen.owner, seen.member, seen.drive_place) == (False, True, None)
+    assert (seen.owner, seen.member, seen.place) == (False, True, None)
 
 
 async def test_not_shared_it_takes_whoever_reaches_the_file_to_it(world):
     world.link = _link(shared=False)
     seen = await _resolve(TEAMMATE)
-    assert (seen.owner, seen.drive_place) == (True, ("team-research", "Coverage/a.md"))
+    assert (seen.owner, seen.place) == (True, PLACE)
     assert await _status(COLLEAGUE) == 404
     assert await _status(None) == 404
 
@@ -138,7 +139,7 @@ async def test_whether_the_drive_is_on_is_never_guessed(monkeypatch):
 async def test_a_reach_that_cannot_be_told_is_not_a_refusal(world):
     world.unknown = True
     # Shared with them anyway: the page, without the way to the Drive.
-    assert (await _resolve(TEAMMATE)).drive_place is None
+    assert (await _resolve(TEAMMATE)).place is None
     world.link = _link(shared=False)
     assert await _status(TEAMMATE) == 503
 

@@ -109,6 +109,10 @@ NO_USER_CREDENTIAL = {
     ("GET", "/api/v1/wsfiles/g/{grant}/{path:path}"),
     ("GET", "/api/v1/artifacts/g/{grant}/v/{seq}/{path:path}"),
     ("HEAD", "/api/v1/artifacts/g/{grant}/v/{seq}/{path:path}"),
+    # A Drive page's files, by a token that ends with its holder's account
+    # where they are served.
+    ("GET", "/api/v1/drive-pages/{grant}/{path:path}"),
+    ("HEAD", "/api/v1/drive-pages/{grant}/{path:path}"),
     # The relay refuses every frame for a suspended account itself.
     ("POST", "/v1/egress/{grant_id}"),
     # A connector sign-in's return, bound to a state its start minted.
