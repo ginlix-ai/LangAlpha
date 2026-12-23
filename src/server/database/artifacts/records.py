@@ -393,12 +393,13 @@ async def artifact_workspace_id(artifact_id: str) -> str | None:
 async def record_creator(
     *, workspace_id: str, path: str, thread_id: str
 ) -> Artifact | None:
-    """Name ``thread_id`` the file's creator unless one is named already.
+    """Name ``thread_id`` the file's creator unless one is named already:
+    the record once it is, None where nothing was written.
 
     The first writer wins; a creator whose thread was deleted has been
     cleared, so the next writer takes its place. The thread must be in the
-    file's workspace: None, and nothing written, when it is not and the file
-    has no record.
+    file's workspace. An agent's every write of a page or report runs this,
+    so it is one statement.
     """
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -416,10 +417,7 @@ async def record_creator(
                 """,
                 (mint_share_code(), path, thread_id, workspace_id),
             )
-            written = artifact_from_row(await cur.fetchone())
-            if written is not None:
-                return written
-            return await _select_record(cur, workspace_id, "file", path)
+            return artifact_from_row(await cur.fetchone())
 
 
 async def ensure_drive_link(
