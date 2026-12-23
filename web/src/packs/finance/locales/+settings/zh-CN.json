@@ -1,4 +1,14 @@
 {
+  "featureCatalog": {
+    "tradingview_chart": {
+      "label": "TradingView 图表",
+      "description": "在行情中心的图表工具栏中加入切换按钮，可把内置图表换成 TradingView 的嵌入式图表。",
+      "on_if": "你需要 TradingView 自带的画线工具和指标库。",
+      "off_if": "你希望 Agent 能在图表上标注，并看到你正在看的画面。",
+      "cost": "不产生额外费用",
+      "good_to_know": "使用 TradingView 图表时，Agent 的标注和图表评论不会显示，行情由 TradingView 提供，可能与应用其他地方的数据不同。手机上不提供。"
+    }
+  },
   "tradingPermission": {
     "desc": "决定 Agent 如何处理你已连接券商的订单，模拟订单不受影响。你在对话中的要求可以进一步收紧这里的范围，但只有这项设置能让订单不经你批准就发出。",
     "noTrading": "不交易",

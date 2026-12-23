@@ -18,7 +18,7 @@
     "needs": "需要先开启“{{name}}”",
     "preview": "预览",
     "defaultLabel": "默认",
-    "costLabel": "代价",
+    "costLabel": "须知",
     "on": "开启",
     "off": "关闭",
     "isOn": "“{{name}}”已开启",

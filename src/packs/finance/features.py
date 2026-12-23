@@ -84,6 +84,33 @@ _A_SHARE_PACK = FeatureSpec(
     category=FeatureCategory.DASHBOARD,
 )
 
+# The agent's drawings, chart comments and layouts are on our own chart alone,
+# so TradingView's is an alternative to ask for, not a step up from it.
+_TRADINGVIEW_CHART = FeatureSpec(
+    key="tradingview_chart",
+    label="TradingView chart",
+    description=(
+        "Adds a switch to Market View's chart toolbar that swaps the "
+        "built-in chart for TradingView's embedded one."
+    ),
+    enabled=True,
+    gate=FeatureGate.OPT_IN,
+    category=FeatureCategory.DASHBOARD,
+    guide=FeatureGuide(
+        on_if="you want TradingView's own drawing tools and indicator library.",
+        off_if=(
+            "you want the agent to draw on your chart and see what you are "
+            "looking at."
+        ),
+        cost="No extra cost",
+        good_to_know=(
+            "The agent's drawings and chart comments do not show on the "
+            "TradingView chart, and its prices come from TradingView, so they "
+            "can differ from the rest of the app. It is not offered on phones."
+        ),
+    ),
+)
+
 
 def features() -> tuple[PlacedFeature, ...]:
     # Placed where the base catalog listed them, which is the order settings
@@ -92,4 +119,5 @@ def features() -> tuple[PlacedFeature, ...]:
         PlacedFeature(_MARKET_WATCH, after="agent_plan"),
         PlacedFeature(_ORDER_WAKEUPS, after="wakeups"),
         PlacedFeature(_A_SHARE_PACK, after="idle_compaction"),
+        PlacedFeature(_TRADINGVIEW_CHART, after="a_share_pack"),
     )

@@ -227,7 +227,7 @@
 .interval-btn-active:hover { color: var(--color-text-primary); background: var(--color-bg-card); }
 .interval-btn-disabled { opacity: 0.4; cursor: not-allowed; }
 
-/* Intervals and Light / Advanced in the open card styles: Terminal's
+/* Intervals and the chart mode switch in the open card styles: Terminal's
    bracketed words with the picked one in full ink, Soft's pills; the
    filled track goes in both. Beside a legend (below), its hover wash
    outranks their unwashed buttons and its padding Soft's, while
@@ -260,7 +260,7 @@
    track the choice still has to read as one, so a divider sets the group
    apart from the readouts, the selected interval is underlined like a tab,
    and hover brings back a light fill. Only the intervals group changes: the
-   Light / Advanced switch shares `.interval-selector` and keeps its track. */
+   chart mode switch shares `.interval-selector` and keeps its track. */
 .chart--with-lead .interval-selector--intervals {
   background: none;
   padding: 0 0 0 8px;
@@ -359,7 +359,7 @@
    hover edge replaces it. */
 :root:not([data-card-style='balanced']) .chart-tool-btn-active { border-color: var(--color-accent-primary); }
 
-/* Light chart visible in Light mode: fills parent flex column */
+/* Our chart, when it is the one shown: fills parent flex column */
 .light-chart-visible {
   flex: 1;
   display: flex;
@@ -367,7 +367,7 @@
   min-height: 0;
 }
 
-/* Light chart hidden behind Advanced mode: keeps layout for screenshot capture */
+/* Our chart hidden behind the TradingView one: keeps layout for screenshot capture */
 .light-chart-hidden {
   position: absolute;
   inset: 0;
@@ -560,10 +560,10 @@
 .chart--c3 .toolbar-item--indicators,
 .chart--c3 .toolbar-item--tools { display: none; }
 
-/* Tier 4 (phone): tuck the Light/Advanced switch into the menu. Keeps the
+/* Tier 4 (phone): tuck the chart mode switch into the menu. Keeps the
    interval selector and the selection tools on a single row at the narrowest
-   widths. The mode switch is only tagged collapsible in Light mode, so the
-   required TradingView attribution (Advanced mode) is never hidden. */
+   widths. The mode switch is only tagged collapsible on our chart, so the
+   required TradingView attribution is never hidden. */
 .chart--c4 .toolbar-item--mode { display: none; }
 
 /* Tier 5 (under 300px, a lead slot taking most of a narrow row): the

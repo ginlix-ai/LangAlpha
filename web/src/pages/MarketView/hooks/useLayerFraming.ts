@@ -49,7 +49,7 @@ export interface UseLayerFramingArgs {
   interval: string;
   theme: 'light' | 'dark';
   defaultView: DefaultBarsView | undefined;
-  /** Off on the Advanced chart, which has no view to report. */
+  /** Off on the TradingView chart, which has no view to report. */
   enabled: boolean;
   /** Bars are still loading: a frame request waits for them and the view they open on. */
   loading: boolean;

@@ -15,7 +15,7 @@ import {
 import { useLocale } from '@/hooks/useLocale';
 import { fixed2, signedFixed2 } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { ChartCommentTools, Intervals, Segmented, ToolBtn } from './chartTools';
+import { ChartCommentTools, Intervals, ToolBtn } from './chartTools';
 import { InputDock, signColor } from '@/pages/Onboarding/engine/introScenes/kit';
 import { NVDA_LAST, NVDA_QUOTE } from './nvdaSeries';
 import { Transcript } from '@/pages/Onboarding/engine/introScenes/transcriptParts';
@@ -48,15 +48,16 @@ export const CHART = {
 /** The chat panel's left edge. */
 export const CHAT_X = CHART_W + STRIP_W;
 
-/** The toolbar's right group, laid from the right: the mode switch, the menu,
-    the tools, then the comment list and Comment. */
-const MODE_W = 48;
+/** The toolbar's right group, laid from the right: the menu, the tools, then
+    the comment list and Comment. */
 const BTN = 11;
+/** The list's button sizes to its content, a pixel wider than the rest. */
+const LIST_BTN = 12;
 const GAP = 2;
 const PAD_X = 5;
 /** The Comment button's center, while the list beside it holds no count. */
 export const COMMENT_BTN = {
-  x: CHART_W - PAD_X - MODE_W - 3 * (BTN + GAP) - GAP - BTN / 2,
+  x: CHART_W - PAD_X - 2 * (BTN + GAP) - (LIST_BTN + GAP) - BTN / 2,
   y: HEAD_H + METRICS_H + TOOLS_H / 2 - 0.5,
 };
 
@@ -240,11 +241,9 @@ function Metrics() {
 }
 
 /** The chart's toolbar (`.chart-tools`) as a page-width chart lays it out:
-    intervals and indicators on the left; the comment tools, the tools, the
-    menu (the view buttons fold into it at this width) and the Light /
-    Advanced switch on the right. */
+    intervals and indicators on the left; the comment tools, the tools and
+    the menu (the view buttons fold into it at this width) on the right. */
 function ChartTools({ comments }: { comments?: ChartComments }) {
-  const { t } = useTranslation();
   return (
     <div
       className="flex shrink-0 items-center gap-1 border-b"
@@ -261,11 +260,6 @@ function ChartTools({ comments }: { comments?: ChartComments }) {
         <ChartCommentTools {...comments} />
         <ToolBtn icon={Settings2} />
         <ToolBtn icon={Menu} />
-        <Segmented
-          active={0}
-          className="w-[48px]"
-          items={[t('marketView:chart.light'), t('marketView:chart.advanced')]}
-        />
       </span>
     </div>
   );

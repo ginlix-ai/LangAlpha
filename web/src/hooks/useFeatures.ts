@@ -47,7 +47,8 @@ export function useFeatureEnabled(key: string, read = true): boolean {
 }
 
 /** Mutation for a user override; setQueryData propagates the returned list
- *  instantly, and whatever is read under the flag's own key is read again.
+ *  instantly, then the list and whatever is read under the flag's own key are
+ *  read again.
  *  Toggling Claude Code also reads its choice for cloud computers again,
  *  kept under the keys, and its status and computers, success or not:
  *  turning it off drops a stored token, choice too, even where a turn on it
@@ -59,7 +60,7 @@ export function useSetFeatureOverride() {
       setFeatureOverride(key, enabled),
     onSuccess: (features: FeatureState[], { key, enabled }) => {
       // The override's answer carries the flags alone; the packs stay as read.
-      queryClient.setQueryData<FeaturesResponse>(featuresQuery.queryKey, (envelope) => ({ ...envelope, features }));
+      queryClient.setQueryData<FeaturesResponse>(featuresQuery.queryKey, (envelope) => envelope && { ...envelope, features });
       // The setup answer says whether Claude Code is on; a reread that fails
       // must not leave it saying otherwise.
       if (key === 'claude_code_runtime' && enabled !== null) {
@@ -67,10 +68,10 @@ export function useSetFeatureOverride() {
       }
       queryClient.invalidateQueries({ queryKey: queryKeys.features.of(key) });
     },
-    onError: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.features.list() });
-    },
     onSettled: (_features, _error, { key }) => {
+      // Always read again: it replaces a read still in flight, which holds the
+      // flags as they were, and settles two overrides answered out of order.
+      queryClient.invalidateQueries({ queryKey: featuresQuery.queryKey });
       if (key === 'claude_code_runtime') {
         queryClient.invalidateQueries({ queryKey: queryKeys.user.claudeCodeCustody() });
         queryClient.invalidateQueries({ queryKey: queryKeys.features.claudeCode() });

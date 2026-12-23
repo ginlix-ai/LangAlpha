@@ -341,8 +341,8 @@
   },
   "chart": {
     "modeLabel": "Mode",
-    "light": "Light",
-    "advanced": "Advanced",
+    "builtIn": "Built-in",
+    "tradingView": "TradingView",
     "log": "Log",
     "more": "More",
     "fourHourNeedsProvider": "4H data requires FMP or LangAlpha Data provider",

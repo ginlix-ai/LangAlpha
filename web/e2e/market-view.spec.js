@@ -73,6 +73,44 @@ test('chart menus switch by keyboard and close on selection, outside press and r
   await expect(panels).toHaveCount(0);
 });
 
+test('the TradingView chart is offered only to a user who turned it on', async ({ page }) => {
+  // One picked it before it was opt-in: the stored pick alone must not open it.
+  await page.addInitScript(() => localStorage.setItem('market-chart:chartMode', JSON.stringify('tradingview')));
+  await page.route('https://s3.tradingview.com/**', (route) => route.abort());
+  let features = [{ key: 'tradingview_chart', enabled: false }];
+  await mockAPI(page, {
+    'GET /features': (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ features }) }),
+    'GET /market-data/daily/stocks/AAPL': { data: bars },
+  });
+  await page.setViewportSize({ width: 2200, height: 1000 });
+  const read = page.waitForResponse('**/api/v1/features');
+  await page.goto('/market?symbol=AAPL');
+  await read;
+  await expect(page.locator('.light-chart-visible')).toBeVisible();
+  await expect(page.locator('.chart-mode-switcher')).toHaveCount(0);
+
+  features = [{ key: 'tradingview_chart', enabled: true }];
+  await page.reload();
+  const modes = page.locator('.chart-mode-switcher .interval-btn');
+  await expect(modes).toHaveText(['Built-in', 'TradingView']);
+  await expect(page.locator('.light-chart-hidden')).toHaveCount(1);
+  await modes.first().click();
+  await expect(page.locator('.light-chart-visible')).toBeVisible();
+  await expect(page.locator('.chart-indicators')).toContainText(/MA20: \d/);
+
+  // The embed cannot be captured, so the picture sent is the built-in chart's and says so.
+  await modes.last().click();
+  await page.getByRole('button', { name: 'Capture chart' }).click();
+  await expect(page.locator('img[src^="data:image/jpeg"]').first()).toBeVisible();
+  await page.route('**/threads/**/messages', (route) => route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' }));
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/messages'));
+  const composer = page.getByRole('textbox', { name: 'Message to the agent' });
+  await composer.fill('What do you see?');
+  await composer.press('Enter');
+  const image = (await sent).postDataJSON().additional_context.find((c) => c.type === 'image');
+  expect(image.description).toContain("Chart mode: standard · session (the app's built-in chart; the user has the TradingView chart open");
+});
+
 test('hiding market chat gives the chart the whole row and keeps the draft', async ({ page }) => {
   await mockAPI(page, { 'GET /market-data/daily/stocks/AAPL': { data: bars } });
   await page.setViewportSize({ width: 950, height: 800 });

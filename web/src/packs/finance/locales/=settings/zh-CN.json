@@ -1,4 +1,12 @@
 {
+  "features": {
+    "groups": {
+      "dashboard": {
+        "title": "仪表盘与行情中心",
+        "description": "仪表盘和行情中心显示的内容。"
+      }
+    }
+  },
   "desktop": {
     "menubarIconDesc": "行情、持仓和 Agent 动态，一键可见。",
     "notifyWakeup": "唤醒与价格提醒",

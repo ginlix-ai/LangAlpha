@@ -59,6 +59,8 @@ describe('the base strings finance rewords', () => {
       'settings:desktop.notifyStartedDesc',
       'settings:desktop.notifyWakeup',
       'settings:desktop.notifyWakeupDesc',
+      'settings:features.groups.dashboard.description',
+      'settings:features.groups.dashboard.title',
       'settings:menubar.signedOut.body',
       'translation:onboarding.gettingStarted.tasks.firstChat.desc',
       'translation:sharedWorkspace.create.namePlaceholder',
