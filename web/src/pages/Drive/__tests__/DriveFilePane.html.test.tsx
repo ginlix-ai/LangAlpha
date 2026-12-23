@@ -1,22 +1,22 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { QueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
+import { ApiError } from '@/api/client';
 import type { FileBody } from '@/pages/ChatAgent/components/filePanel/fileBody';
 import type { ViewerCommentsTarget } from '@/pages/ChatAgent/components/viewers/comments/ViewerComments';
 import { LIVE } from '@/pages/ChatAgent/utils/api/readFrom';
 import { renderWithProviders } from '@/test/utils';
 import type { DriveEntry, DriveVersions } from '@/types/drive';
 import { DriveFilePane } from '../components/DriveFilePane';
-import { DriveHtml } from '../components/DriveHtml';
 import { DriveContext, type DriveContextValue } from '../driveContext';
 import { askStub, personalHere } from './spaceFixture';
 import type { DriveActions } from '../useDriveActions';
 import type { DriveEditor } from '../useDriveEditor';
 
-const api = vi.hoisted(() => ({ readPage: vi.fn(), getEntry: vi.fn(), getHomeWorkspace: vi.fn() }));
+const api = vi.hoisted(() => ({ createPageGrant: vi.fn(), getEntry: vi.fn(), getHomeWorkspace: vi.fn() }));
 vi.mock('@/api/drive', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  readPage: api.readPage,
+  createPageGrant: api.createPageGrant,
   getEntry: api.getEntry,
 }));
 vi.mock('@/pages/ChatAgent/utils/api/workspaces', async (importOriginal) => ({
@@ -24,12 +24,13 @@ vi.mock('@/pages/ChatAgent/utils/api/workspaces', async (importOriginal) => ({
   getHomeWorkspace: api.getHomeWorkspace,
 }));
 
-const layer = vi.hoisted(() => ({ fileSha: undefined as string | null | undefined, key: '' }));
+vi.mock('@/pages/ChatAgent/components/viewers/comments/code/CodeFile', () => ({ CodeFile: () => <pre /> }));
+const layer = vi.hoisted(() => ({ fileSha: undefined as string | null | undefined, shown: false }));
 vi.mock('@/pages/ChatAgent/components/viewers/html/comments/lazyCommentLayer', () => ({
   LazyCommentLayer: Object.assign(
-    (props: { fileSha?: string | null; view: { key: string } }) => {
+    (props: { fileSha?: string | null; view: { shown: boolean } }) => {
       layer.fileSha = props.fileSha;
-      layer.key = props.view.key;
+      layer.shown = props.view.shown;
       return <div data-testid="comment-layer" />;
     },
     { preload: () => Promise.resolve() },
@@ -45,7 +46,7 @@ vi.mock('../useDriveFileComments', async (importOriginal) => ({
         ui: {} as ViewerCommentsTarget['ui'], fileSha: entry.sha256,
       } satisfies ViewerCommentsTarget)
       : null,
-    tools: null,
+    tools: <span data-testid="comment-tools" />,
   }),
 }));
 
@@ -64,7 +65,7 @@ const viewing = { session: null, dirty: false, theirs: null, behind: false, edit
 const noVersions = { data: undefined, isPending: false, error: null } as unknown as UseQueryResult<DriveVersions>;
 const ctx = {
   here: personalHere(), actions: { pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(), trash: vi.fn(),
-  leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: askStub(),
+  leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, openRoute: vi.fn(), showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask: askStub(),
 } as DriveContextValue;
 
 const pane = (entry: DriveEntry, head: UseQueryResult<FileBody>) => (
@@ -77,57 +78,93 @@ const pane = (entry: DriveEntry, head: UseQueryResult<FileBody>) => (
   </DriveContext>
 );
 
-describe('an HTML file saved again while its page is framed with comments', () => {
-  it('comments on the bytes the frame shows until the new page swaps in, not on the new head\'s', async () => {
-    api.getHomeWorkspace.mockResolvedValue({ workspace_id: 'home' });
-    api.getEntry.mockImplementation(() => new Promise(() => {}));
-    let arrive: () => void = () => {};
-    api.readPage
-      .mockResolvedValueOnce('<p>a</p>')
-      .mockImplementationOnce(() => new Promise((resolve) => { arrive = () => resolve('<p>b</p>'); }));
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const framed = () => [...document.querySelectorAll<HTMLIFrameElement>('iframe')].map((f) => new URL(f.src));
+const opens = () => {
+  api.getHomeWorkspace.mockResolvedValue({ workspace_id: 'home' });
+  api.getEntry.mockImplementation(() => new Promise(() => {}));
+  api.createPageGrant.mockResolvedValue({ prefix: '/api/v1/drive-pages/g1/', expires_in: 43_200 });
+  return { queryClient: new QueryClient({ defaultOptions: { queries: { retry: false } } }) };
+};
+/** What the document in the last frame says to the app, as from its opaque origin. */
+const fromPage = (data: unknown) => {
+  const frame = [...document.querySelectorAll<HTMLIFrameElement>('iframe')].at(-1)!;
+  act(() => { window.dispatchEvent(new MessageEvent('message', { data, origin: 'null', source: frame.contentWindow })); });
+};
 
-    const { rerender } = renderWithProviders(pane(report(A, 1), body('<p>a</p>', A)), { queryClient: qc });
+describe('an HTML file in the Drive', () => {
+  it('is framed at its own address, and a save builds the new page over the one on screen', async () => {
+    const { rerender } = renderWithProviders(pane(report(A, 1), body('<p>a</p>', A)), opens());
     await screen.findByTestId('comment-layer');
+    expect(framed().map((u) => u.pathname + u.search)).toEqual(['/api/v1/drive-pages/g1/report.html?inject=comments&drive_version=1']);
     expect(layer.fileSha).toBe(A);
+    fireEvent.load(document.querySelector('iframe')!);
 
-    // The head's body arrives before its page: the frame still shows A, so a comment made now is on A.
     rerender(pane(report(B, 2), body('<p>b</p>', B)));
-    expect(layer.key).toBe(`e1:${A}`);
-    expect(layer.fileSha).toBe(A);
-
-    await act(async () => arrive());
-    await waitFor(() => expect(layer.key).toBe(`e1:${B}`));
-    expect(layer.fileSha).toBe(B);
+    await waitFor(() => expect(layer.fileSha).toBe(B));
+    expect(framed().map((u) => u.searchParams.get('drive_version'))).toEqual(['1', '2']);
+    // The layer waits for the page it is for to be the one on screen.
+    expect(layer.shown).toBe(false);
   });
-});
 
-describe('an HTML file whose page could not be read with its bridge', () => {
-  const page = { entryId: 'e1', sha: A, seq: null, at: 1 };
-  const html = (onUnbridged: (unbridged: boolean) => void) => (
-    <DriveContext value={ctx}>
-      <DriveHtml content="<p>a</p>" name="report.html" source={false} page={page} comments={null} onUnbridged={onUnbridged} />
-    </DriveContext>
-  );
-  const fresh = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  it('is framed past what the Drive keeps as text, with no source to show', async () => {
+    const large = { ...report(A, 1), is_text: false, size: 2 * 1024 * 1024 };
+    renderWithProviders(pane(large, { data: undefined, isPending: true, error: null } as unknown as UseQueryResult<FileBody>), opens());
+    await screen.findByTestId('comment-layer');
+    expect(framed()).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: /source/i })).toBeNull();
+  });
 
-  it('says it is framed with no bridge, so nothing offers a comment it cannot take', async () => {
-    api.getHomeWorkspace.mockResolvedValue({ workspace_id: 'home' });
-    api.readPage.mockReset().mockRejectedValue(new Error('too large'));
-    const onUnbridged = vi.fn();
-    renderWithProviders(html(onUnbridged), { queryClient: fresh() });
-    await waitFor(() => expect(onUnbridged).toHaveBeenLastCalledWith(true));
+  it('opens the section a link in it names, as the heading spells it', async () => {
+    renderWithProviders(pane(report(A, 1), body('<p>a</p>', A)), opens());
+    await screen.findByTestId('comment-layer');
+    fireEvent.load(document.querySelector('iframe')!);
+    document.querySelector('iframe')!.focus();
+    fromPage({ type: 'page:open-file', path: 'detail.html', fragment: '%E6%A6%82%E8%A7%88' });
+    expect(ctx.go).toHaveBeenLastCalledWith({ file: 'detail.html', section: '概览' });
+  });
+
+  it('takes no comment on another file a link led the frame to', async () => {
+    renderWithProviders(pane(report(A, 1), body('<p>a</p>', A)), opens());
+    await screen.findByTestId('comment-layer');
+    fromPage({ type: 'page:ready', path: 'report.html' });
+    expect(screen.getByTestId('comment-layer')).toBeInTheDocument();
+    fromPage({ type: 'page:ready', path: 'detail.html' });
     expect(screen.queryByTestId('comment-layer')).toBeNull();
   });
 
-  it('says nothing of the kind for a page read with its bridge', async () => {
-    api.getHomeWorkspace.mockResolvedValue({ workspace_id: 'home' });
-    api.readPage.mockReset().mockResolvedValue('<p>a</p>');
-    const onUnbridged = vi.fn();
-    renderWithProviders(html(onUnbridged), { queryClient: fresh() });
-    await waitFor(() => expect(api.readPage).toHaveBeenCalled());
-    await act(async () => {});
-    expect(onUnbridged).toHaveBeenCalledWith(false);
-    expect(onUnbridged).not.toHaveBeenCalledWith(true);
+  it('offers comments again on its source once the frame was left on something that takes none', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true })));
+    renderWithProviders(pane(report(A, 1), body('<p>a</p>', A)), opens());
+    await screen.findByTestId('comment-layer');
+    expect(screen.getByTestId('comment-tools')).toBeInTheDocument();
+    fireEvent.load(document.querySelector('iframe')!);
+    await waitFor(() => expect(screen.queryByTestId('comment-tools')).toBeNull(), { timeout: 4000 });
+    fireEvent.click(screen.getByRole('button', { name: 'Source' }));
+    expect(screen.getByTestId('comment-tools')).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+
+  it('offers comments again once the page itself is back in the frame', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true })));
+    renderWithProviders(pane(report(A, 1), body('<p>a</p>', A)), opens());
+    await screen.findByTestId('comment-layer');
+    fireEvent.load(document.querySelector('iframe')!);
+    await waitFor(() => expect(screen.queryByTestId('comment-tools')).toBeNull(), { timeout: 4000 });
+    fromPage({ type: 'page:ready', path: 'detail.html' });
+    expect(screen.queryByTestId('comment-tools')).toBeNull();
+    fromPage({ type: 'page:ready', path: 'report.html' });
+    expect(screen.getByTestId('comment-tools')).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+
+  it('shows why nothing is framed when its address could not be had, and asks again', async () => {
+    const providers = opens();
+    api.createPageGrant.mockRejectedValue(new ApiError('refused', 'ERR_BAD_REQUEST', { data: null, status: 404, statusText: '', headers: {} }));
+    renderWithProviders(pane(report(A, 1), body('<p>a</p>', A)), providers);
+    const again = await screen.findByRole('button', { name: /retry/i });
+    expect(framed()).toEqual([]);
+    api.createPageGrant.mockResolvedValue({ prefix: '/api/v1/drive-pages/g1/', expires_in: 43_200 });
+    fireEvent.click(again);
+    await waitFor(() => expect(framed()).toHaveLength(1));
   });
 });

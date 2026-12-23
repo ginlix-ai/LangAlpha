@@ -227,6 +227,33 @@
     "label": "Drive 视图",
     "files": "文件"
   },
+  "shared": {
+    "title": "与我共享",
+    "back": "返回与我共享",
+    "none": "还没有文件。分享给你所在团队的文件会显示在这里，你打开过的分享链接也会。",
+    "new": "尚未打开",
+    "publicLink": "公开链接",
+    "anyone": "任何人",
+    "viewOnly": "仅可查看",
+    "by": "{{by}} 分享",
+    "byWith": "{{by}} 分享给 {{named}}",
+    "with": "分享给 {{named}}",
+    "columns": {
+      "by": "分享者",
+      "with": "分享范围",
+      "changed": "最近更改"
+    },
+    "saveCopyAsk": "保存副本…",
+    "copyLink": "复制链接",
+    "remove": "从此列表移除",
+    "removed": "已将 {{name}} 从此列表移除",
+    "undo": "撤销",
+    "removeFailed": "无法更改列表",
+    "gone": "你已无法打开此链接。它可能已停止分享，或分享给了其他人。",
+    "truncated_other": "仅显示最近的 {{count}} 个文件。",
+    "short": "共享",
+    "elsewhere": "此内容会在自己的页面中打开。"
+  },
   "spaces": {
     "label": "Drive 空间",
     "personal": "个人",
@@ -316,6 +343,20 @@
     "saved": "已将 {{name}} 保存到 {{folder}}",
     "open": "打开",
     "failed": "没能将 {{name}} 保存到 Drive"
+  },
+  "saveShared": {
+    "title": "保存 {{name}} 的副本",
+    "description": "原文件之后的更改不会同步到你的副本。",
+    "descriptionWithFiles": "它用到的图片和数据会一并保存。原文件之后的更改不会同步到你的副本。",
+    "where": "保存位置",
+    "workspaces": "工作区",
+    "starts": "它的计算机已关闭，会先启动。",
+    "submit": "保存副本",
+    "saving": "正在保存 {{name}} 的副本",
+    "starting": "正在启动计算机",
+    "copying": "正在复制文件",
+    "saved": "已将 {{name}} 保存到 {{where}}",
+    "failed": "无法保存 {{name}} 的副本"
   },
   "upload": {
     "title": "上传",

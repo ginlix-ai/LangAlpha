@@ -204,10 +204,12 @@ function sameView(a: TabBody, b: TabBody): boolean {
 /**
  * One place in a Drive, its path matched as the server matches names, read
  * as the page reads its address: the trash over all, else a file wherever it
- * was opened from, else the memo list or a folder.
+ * was opened from, else the memo list or a folder; a file shared by link, or
+ * the list of them, is of no space.
  */
 function drivePlaceKey(loc: DriveLocation): string {
   const where = loc.trash ? 'trash'
+    : loc.shared ? `shared:${loc.link ?? ''}`
     : loc.file ? `file:${drivePathKey(loc.file)}`
     : loc.memos ? 'memos'
     : `dir:${drivePathKey(loc.dir ?? '')}`;

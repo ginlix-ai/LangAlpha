@@ -16,9 +16,9 @@ import { partialMatchKey, useIsMutating, useMutation, useQuery, useQueryClient, 
 import { queryKeys } from '@/lib/queryKeys';
 import { ALL, refreshArtifactComments, refreshArtifactRecord } from '@/lib/artifactCache';
 import { artifactUnread, readAll, readThrough, unreadComments, type ArtifactUnread } from '@/lib/artifactCommentReads';
-import { GRANT_RENEW_MARGIN_MS, MIN_RENEW_INTERVAL_MS, msUntilRenewal } from '@/lib/expiry';
+import { grantRenewal } from '@/hooks/grantRenewal';
 import { NO_PAGE_LOADS, usePageLoads } from '@/lib/pageLoads';
-import { isClientError, retryUnlessClientError } from '@/api/errors';
+import { retryUnlessClientError } from '@/api/errors';
 import { workspaceRelativePath } from '@/pages/ChatAgent/utils/agentPaths';
 import {
   bindArtifact,
@@ -58,9 +58,6 @@ import type {
   AudienceChoice,
   LinkShown,
 } from '@/types/api';
-
-/** A grant lasts 12h; keep the entry that long so a re-opened version does not mint again. */
-const GRANT_GC_MS = 12 * 60 * 60_000;
 
 /**
  * The version visitors see, or 0 when there is none. A page kept as a
@@ -506,14 +503,7 @@ export function useArtifactGrant(artifactId: string | null | undefined): UseQuer
     queryKey: queryKeys.artifacts.grant(artifactId ?? ''),
     queryFn: () => createArtifactGrant(artifactId!),
     enabled: !!artifactId,
-    staleTime: ({ state }) =>
-      msUntilRenewal(state.data?.expires_in, state.dataUpdatedAt, GRANT_RENEW_MARGIN_MS, state.dataUpdatedAt),
-    refetchInterval: ({ state }) =>
-      isClientError(state.error)
-        ? false
-        : Math.max(msUntilRenewal(state.data?.expires_in, state.dataUpdatedAt, GRANT_RENEW_MARGIN_MS), MIN_RENEW_INTERVAL_MS),
-    gcTime: GRANT_GC_MS,
-    retry: retryUnlessClientError,
+    ...grantRenewal,
   });
 }
 

@@ -71,6 +71,8 @@ Where the user belongs to an organization, `.agents/drive/` also holds `org/`, w
 
 To give people a link to a Drive file, the user opens it on the Drive page and presses Share, then chooses who can open it: anyone, their organization or one of their teams. Files in a team or organization Drive never open to anyone outside the organization. You cannot share one yourself.
 
+To open a link someone sent them, the user pastes it into the app's search. A file they can already reach opens where it lives; any other opens view only under **Shared with me** on the Drive page, which also lists the files shared with their teams. **Save a copy** there puts it, with the images and data it uses, in a Drive or a workspace, where you can work on it. The copy does not follow later changes to the original. An HTML page in the Drive can `fetch` any file in its Drive, but one saved from a link reads only its own copy: the folder it was saved in with its files, where data you add for it goes, or itself alone where it came with none.
+
 ## Knowledge bases
 
 Where the organization has the knowledge base, `.agents/drive/` also holds `kb-org/`, the organization's, and one `kb-team-<name>/` for each of the user's teams: what the organization or team settled and shares, such as its standards, procedures, templates, house views and company documents. Work stays in the Drive while it is drafted, a working memo included, and a member publishes it to a knowledge base once it is settled. To read, publish or change one, read `.agents/skills/knowledge-base/SKILL.md`; what follows is for answering the user.

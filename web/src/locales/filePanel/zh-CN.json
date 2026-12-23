@@ -4,6 +4,7 @@
     "memory": "记忆",
     "drive": "Drive",
     "driveMemos": "备忘录",
+    "driveShared": "与我共享",
     "driveTrash": "回收站",
     "status": "状态",
     "post": "{{name}} 的消息",
@@ -366,6 +367,7 @@
   "linkMenu": {
     "openInBrowser": "在 Agent 浏览器中打开",
     "openInDrive": "在 Drive 中打开",
+    "openInWorkspace": "在工作区中打开",
     "openInNewTab": "在新标签页中打开",
     "copyLink": "复制链接"
   }

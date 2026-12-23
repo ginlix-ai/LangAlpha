@@ -37,6 +37,7 @@ import { SidePanelColumn } from './filePanel/SidePanelColumn';
 import { isValidUuid } from '../utils/uuid';
 import { useWorkspacePanel } from './filePanel/useWorkspacePanel';
 import { useFileDeepLink } from './chatView/useFileDeepLink';
+import type { OpenFileHandler } from '../utils/fileLocation';
 import { saveChatSession } from '../hooks/utils/chatSessionRestore';
 import iconComputerLight from '../../../assets/img/icon-computer.svg';
 import iconComputerDark from '../../../assets/img/icon-computer-dark.svg';
@@ -266,8 +267,8 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
     setShowFilePanel(true);
   }, [showFilePanel, clampPanelWidth, setFilePanelWidth]);
   // The ?file= link (a file picked in the command palette) opens the panel at it.
-  const openLinkedFile = useCallback((path: string) => {
-    handleOpenFile(path);
+  const openLinkedFile = useCallback((...file: Parameters<OpenFileHandler>) => {
+    handleOpenFile(...file);
     openFilePanel();
   }, [handleOpenFile, openFilePanel]);
   useFileDeepLink(true, workspaceId, openLinkedFile);

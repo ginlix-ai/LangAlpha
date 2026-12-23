@@ -42,7 +42,7 @@ from src.server.services.policy import PUBLIC_LINKS
 from src.server.services.account import require_policy
 from src.server.services.shared_workspaces.share_out import link_opens_for
 from src.server.database.drive.records import is_space_owner
-from src.server.services.account_contract import Team
+from src.server.services.account_contract import Account, Team
 
 Audience = Literal["public", "organization"]
 PUBLIC: Audience = "public"
@@ -87,6 +87,18 @@ def link_audience(stored: str | None) -> Audience:
 def shown_audience(stored: str | None, team_id: str | None) -> Literal["public", "organization", "team"]:
     """A file link's audience as the API says it."""
     return TEAM if team_id else link_audience(stored)
+
+
+def audience_name(
+    account: Account | None, stored: str | None, team_id: str | None
+) -> str | None:
+    """What ``account``'s own organization, or team of it, that a link opens to
+    is called; None for a link open to anyone, and where they are in neither."""
+    if account is None or link_audience(stored) != ORGANIZATION:
+        return None
+    if team_id is not None:
+        return next((t.name for t in account.teams if t.id == team_id), None)
+    return account.org.name if account.org else None
 
 
 async def offered(owner_id: str, current: Audience = PUBLIC) -> list[Audience]:

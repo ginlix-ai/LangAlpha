@@ -235,6 +235,34 @@
     "label": "Drive views",
     "files": "Files"
   },
+  "shared": {
+    "title": "Shared with me",
+    "back": "Back to Shared with me",
+    "none": "Nothing yet. Files shared with your teams show up here, and so does any shared link you open.",
+    "new": "Not opened yet",
+    "publicLink": "Public link",
+    "anyone": "Anyone",
+    "viewOnly": "View only",
+    "by": "Shared by {{by}}",
+    "byWith": "Shared by {{by}} with {{named}}",
+    "with": "Shared with {{named}}",
+    "columns": {
+      "by": "Shared by",
+      "with": "Shared with",
+      "changed": "Last change"
+    },
+    "saveCopyAsk": "Save a copy…",
+    "copyLink": "Copy link",
+    "remove": "Remove from this list",
+    "removed": "Removed {{name}} from this list",
+    "undo": "Undo",
+    "removeFailed": "Could not change the list",
+    "gone": "This link no longer opens for you. It may have been stopped, or shared with other people.",
+    "truncated_one": "Showing the latest file.",
+    "truncated_other": "Showing the latest {{count}} files.",
+    "short": "Shared",
+    "elsewhere": "This opens on a page of its own."
+  },
   "spaces": {
     "label": "Drive spaces",
     "personal": "Personal",
@@ -335,6 +363,20 @@
     "saved": "Saved {{name}} to {{folder}}",
     "open": "Open",
     "failed": "Could not save {{name}} to Drive"
+  },
+  "saveShared": {
+    "title": "Save a copy of {{name}}",
+    "description": "Later changes to the original won't reach your copy.",
+    "descriptionWithFiles": "Images and data it uses are saved with it. Later changes to the original won't reach your copy.",
+    "where": "Where to save it",
+    "workspaces": "Workspaces",
+    "starts": "Its computer is off and will start first.",
+    "submit": "Save a copy",
+    "saving": "Saving a copy of {{name}}",
+    "starting": "Starting the computer",
+    "copying": "Copying its files",
+    "saved": "Saved {{name}} to {{where}}",
+    "failed": "Could not save a copy of {{name}}"
   },
   "upload": {
     "title": "Uploads",

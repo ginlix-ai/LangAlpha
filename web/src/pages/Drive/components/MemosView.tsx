@@ -179,7 +179,7 @@ export function MemosView({ openPath, compact, foot }: {
     <PaneFrame
       className={cn('drive-memos', compact && 'is-compact')}
       title={<SpaceTitle />}
-      views={<DriveViews current="memos" />}
+      views={<DriveViews current="memos" compact={compact} />}
       compact={compact}
       below={(
         <div className="drive-memos-filters">

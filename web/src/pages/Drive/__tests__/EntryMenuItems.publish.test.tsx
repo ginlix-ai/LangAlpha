@@ -23,7 +23,7 @@ async function openMenu(readOnly: boolean, entry: DriveEntry) {
   const ask = askStub();
   const ctx = {
     here: readOnly ? knowledgeHere() : personalHere(), actions: { moveInto: vi.fn(), pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(),
-    trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask,
+    trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, openRoute: vi.fn(), showView: vi.fn(), host: 'page' as const, fileCrumbs: false, ask,
   } as DriveContextValue;
   renderWithProviders(
     <DriveContext value={ctx}>

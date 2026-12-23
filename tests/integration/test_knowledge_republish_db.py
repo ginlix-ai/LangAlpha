@@ -16,6 +16,8 @@ from tests.integration.drive_helpers import (
     LIMITS,
     counts_of,
     mark,
+    mark_from_link,
+    marked_from_link,
     person_of,
     ref_of,
     save_text,
@@ -227,3 +229,24 @@ async def test_a_republish_keeps_the_knowledge_base_spelling_of_a_folder(space):
     second, _ = await _publish(space, kb, "Case", root=first.root.entry_id)
     assert [e.path for e in second.made] == ["Case/Sub/b.md"]
     assert second.withdrawn == []
+
+
+async def test_a_publish_marks_what_its_source_got_from_a_link(space):  # noqa: F811
+    """As it lands, and where a copy from a link has since taken a file's or a
+    folder's place in the source, whether or not its bytes are the same."""
+    kb = await _kb()
+    for path in ("desk/own.md", "desk/page/a.html", "desk/page/b.html"):
+        await save_text(space, path, path)
+    first, _ = await _publish(space, kb, "desk")
+    assert await marked_from_link(kb) == set()
+    async with writes.locked(space.space_id, LIMITS) as tx:
+        await trash.trash(tx, "desk/page", person_of(space), None, False)
+    for path, text in (("a.html", "desk/page/a.html"), ("b.html", "theirs"), ("c.html", "theirs too")):
+        await save_text(space, f"desk/page/{path}", text)
+    await mark_from_link(space, "desk/page")
+    page = {"desk/page", "desk/page/a.html", "desk/page/b.html", "desk/page/c.html"}
+    await _publish(space, kb, "desk", root=first.root.entry_id)
+    assert await marked_from_link(kb) == page
+    fresh = await _kb()
+    await _publish(space, fresh, "desk")
+    assert await marked_from_link(fresh) == page

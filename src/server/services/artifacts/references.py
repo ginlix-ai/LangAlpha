@@ -7,12 +7,14 @@ marked ``script`` so the dialog can say so.
 
 from __future__ import annotations
 
+import html
 import logging
 import re
 import time
 from collections.abc import Callable, Iterator
 from html.parser import HTMLParser
 from typing import Literal
+from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +80,15 @@ _MD_ESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])")
 _MD_REF_RE = re.compile(
     r"^ {0,3}\[([^\[\]\n]{1,2048})\]:[ \t]{0,64}(?:<([^<>\n]{1,2048})>|(\S{1,2048}))",
     re.MULTILINE,
+)
+# The address of an image or a link written as raw HTML in a document, quoted
+# or not. The attributes before it are read by their quotes, which may hold a
+# ">" or the text of an address.
+_MD_HTML_REF_RE = re.compile(
+    r"<(?:img|a)\b(?:\"[^\"]{0,2048}\"|'[^']{0,2048}'|[^<>\"']){0,2048}?"
+    r"\s(?:src|href)\s{0,64}=\s{0,64}"
+    r"(?:\"([^\"<>]{1,2048})\"|'([^'<>]{1,2048})'|([^\s\"'<>][^\s<>]{0,2047}))",
+    re.IGNORECASE,
 )
 _META_REFRESH_RE = re.compile(r"url\s*=\s*(['\"]?)([^'\"]+)\1", re.IGNORECASE)
 # A comment, or a string kept whole so a "/*" inside one opens nothing. An
@@ -548,7 +559,8 @@ def _css_unescaped(value: str) -> str:
 
 def _without_markdown_code(text: str) -> str:
     """The document less its code blocks and spans, which the viewer shows as
-    text: an image written in one is an example, never loaded."""
+    text: an image written in one is an example, never loaded. Blanked in
+    place, so what is found in the rest stands where it does in ``text``."""
     kept: list[str] = []
     fence: str | None = None
     for line in text.splitlines(keepends=True):
@@ -556,7 +568,7 @@ def _without_markdown_code(text: str) -> str:
         if fence is None:
             if mark and not (mark.group(1)[0] == "`" and "`" in line[mark.end():]):
                 fence = mark.group(1)
-                kept.append("\n")
+                kept.append(_blank(line))
             else:
                 kept.append(line)
             continue
@@ -567,8 +579,16 @@ def _without_markdown_code(text: str) -> str:
             and not line[mark.end():].strip()
         ):
             fence = None
-        kept.append("\n")
-    return _MD_CODE_SPAN_RE.sub(" ", "".join(kept))
+        kept.append(_blank(line))
+    text, out, at = "".join(kept), [], 0
+    for m in _scan(_MD_CODE_SPAN_RE, text):
+        out += [text[at : m.start()], " " * len(m.group())]
+        at = m.end()
+    return "".join([*out, text[at:]])
+
+
+def _blank(line: str) -> str:
+    return " " * (len(line) - 1) + "\n" if line.endswith("\n") else " " * len(line)
 
 
 def srcset_urls(value: str) -> list[str]:
@@ -625,6 +645,54 @@ def markdown_refs(text: str) -> list[str]:
         if _md_label(m.group(1)) in labels
     )
     return refs
+
+
+def respelled_markdown(text: str, spell: Callable[[str], str | None]) -> str:
+    """The document with each image and link destination that ``spell`` gives
+    another spelling for written that way: what ``markdown_refs`` reads, and an
+    image's or a link's address in raw HTML, where the viewer reads them. The
+    query and fragment a destination has stay on it (``chart.svg#view``). Code
+    is left as it is."""
+    read = _without_markdown_code(text)
+    #: Where each destination starts, as written, and whether it is raw HTML's.
+    spans: list[tuple[int, str, bool]] = []
+    end = 0
+    for m in _scan(_MD_INLINE_RE, read):
+        if m.group(1) is not None:
+            spans.append((m.start(1), m.group(1), False))
+        elif m.start(2) >= end:
+            ref = _md_destination(m.group(2))
+            end = m.start(2) + len(ref)
+            spans.append((m.start(2), ref, False))
+    for m in _scan(_MD_REF_RE, read):
+        spans.append((m.start(m.lastindex or 0), m.group(m.lastindex or 0), False))
+    for m in _scan(_MD_HTML_REF_RE, read):
+        spans.append((m.start(m.lastindex or 0), m.group(m.lastindex or 0), True))
+    out, at = [], 0
+    for start, ref, raw in sorted(spans):
+        if start < at:
+            continue
+        read_as = html.unescape(ref) if raw else _md_unescaped(ref)
+        new = spell(read_as)
+        if new is not None:
+            path = re.split(r"[?#]", read_as, maxsplit=1)[0]
+            new = _md_escaped(new) + _md_bare(read_as[len(path) :])
+            out += [text[at:start], html.escape(new) if raw else new]
+            at = start + len(ref)
+    return "".join([*out, text[at:]])
+
+
+def _md_escaped(path: str) -> str:
+    """``path`` as a destination: percent-encoded only where a bare one would
+    end, or a URL (``Q3: rates/`` for a scheme) or an entity (``&copy;``) would
+    read more than a path."""
+    return re.sub(r"[%&:\s()<>\\#?]", lambda m: quote(m.group(), safe=""), path)
+
+
+def _md_bare(suffix: str) -> str:
+    """A query and fragment as a destination has them: as they were, but for
+    what a bare one would end at."""
+    return re.sub(r"[\s()<>\\]", lambda m: quote(m.group(), safe=""), suffix)
 
 
 def _md_destination(run: str) -> str:

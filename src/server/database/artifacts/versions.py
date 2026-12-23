@@ -688,6 +688,32 @@ async def get_version_file(
             return _stored_file(await cur.fetchone())
 
 
+async def shared_version_files(artifact: Artifact) -> dict[str, StoredVersionFile]:
+    """Every file of the version visitors of ``artifact``'s link see, by path;
+    none once the link was stopped, or opened to others, since it was read, or
+    its file was deleted. Whether the caller may open the link is theirs to
+    judge."""
+    async with get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                f"""
+                SELECT f.path, f.user_id, f.sha256, f.byte_len, f.content_type, f.content
+                  FROM share_links l
+                  JOIN artifact_version_files f
+                    ON f.artifact_id = l.artifact_id AND f.seq = l.shared_seq
+                 WHERE l.artifact_id = %s AND {LINK_RECORDS} AND {OWNER_SQL} IS NOT NULL
+                   AND l.shared_at IS NOT NULL AND l.revision = %s AND l.shared_seq = %s
+                   AND l.audience IS NOT DISTINCT FROM %s::text
+                   AND l.audience_team_id IS NOT DISTINCT FROM %s::text
+                """,
+                (
+                    artifact.artifact_id, artifact.revision, artifact.shared_seq,
+                    artifact.audience, artifact.audience_team_id,
+                ),
+            )
+            return {row["path"]: _stored_file(row) for row in await cur.fetchall()}
+
+
 async def get_shared_version_file(
     *, code: str, artifact_id: str, revision: int, seq: int, path: str,
     members: bool = False,

@@ -18,9 +18,10 @@ import { withCopy } from '@/i18n';
 import { preloadChatRoute } from '@/pages/ChatAgent/routePrefetch';
 
 const pluginsChunk = withCopy(() => import('../../pages/Plugins/Plugins'), ['chatView', 'mcp', 'models', 'org', 'plugins', 'settings', 'vault']);
-// The knowledge bases are read in the Drive, so its page carries their copy.
+// The knowledge bases and the files shared with the person are read in the
+// Drive, so its page carries their copy.
 const driveChunk = withCopy(() => import('../../pages/Drive/Drive'), [
-  'chatView', 'drive', 'filePanel', 'knowledge', 'mcp', 'pageViewer', 'toolArtifact',
+  'chatView', 'drive', 'filePanel', 'knowledge', 'mcp', 'pageViewer', 'toolArtifact', ...__PACK_COPY_SHARE_PAGE__,
 ]);
 
 // Chunk thunks shared by the lazy components and preloadRouteChunk — import()
@@ -44,6 +45,7 @@ const routeChunks = {
   ]),
   // Alias so preloading /connectors (the legacy path) warms the right chunk.
   connectors: pluginsChunk,
+  shared: withCopy(() => import('../../pages/SharedChat/SharedInApp'), [...__PACK_COPY_SHARE_PAGE__]),
 } satisfies Record<BaseSection, () => Promise<unknown>>;
 
 const ChatAgent = lazyWithMotion(routeChunks.chat);
@@ -75,6 +77,7 @@ const Plugins = lazyWithMotion(routeChunks.plugins);
 // does not re-animate between a bot's chat and its settings.
 const BotSettings = lazyWithMotion(withCopy(() => import('../../pages/Bots/BotSettings'), ['bots', 'chatView', 'models', 'org', 'settings', 'workspaces']));
 const Settings = lazyWithMotion(routeChunks.settings);
+const SharedInApp = lazyWithMotion(routeChunks.shared);
 
 /** Each pack route's page, made once here as the base pages are above. */
 const packPages = PACK_ROUTES.map((route) => ({
@@ -98,6 +101,7 @@ const basePreloads = {
   plugins: Plugins.preload,
   settings: Settings.preload,
   connectors: Plugins.preload,
+  shared: SharedInApp.preload,
 } satisfies Record<BaseSection, () => Promise<unknown>>;
 
 const routePreloads: Readonly<Record<AppSection, () => Promise<boolean>>> = {
@@ -176,6 +180,7 @@ function Main() {
           <Route path="/plugins" element={<Plugins />} />
           <Route path="/connectors" element={<LegacyConnectorsRedirect />} />
           <Route path="/settings" element={<Settings />} />
+          <Route path="/shared/:shareToken" element={<SharedInApp />} />
           {packPages.flatMap(({ pack, paths, feature, Page }) =>
             !offered.has(pack) ? [] : paths.map((path) => (
               <Route

@@ -1,60 +1,24 @@
-import React, { Suspense, useMemo, useState } from 'react';
-import { Download, HardDrive } from 'lucide-react';
+import React, { Suspense } from 'react';
+import { Download, FolderOpen, HardDrive } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
-import { toast } from '@/components/ui/use-toast';
-import { driveHref } from '@/lib/driveLinks';
-import { bodyMode } from '../ChatAgent/components/filePanel/fileBody';
-import { BridgedFrame, type FrameSource } from '../ChatAgent/components/viewers/html/BridgedFrame';
-import { ISOLATED_PAGE_SANDBOX, SERVED_HTML_SANDBOX } from '../ChatAgent/components/viewers/html/sandbox';
-import { buildServeUrl, versionPrefix } from '../ChatAgent/components/viewers/html/wsfilesUrl';
-import { ShareTopBar, ShareTopBarAction } from './ShareTopBar';
-import { downloadServedFile, type SharedPublicFileMetadata } from './api';
 import { withCopy } from '@/i18n';
-import './SharePage.css';
+import { driveHref } from '@/lib/driveLinks';
+import { workspaceFilePath } from '../ChatAgent/utils/chatRoutes';
+import { ShareTopBar, ShareTopBarAction } from './ShareTopBar';
+import { SharedVersion } from './SharedVersion';
+import { useShareInApp } from './shareInApp';
+import { useSharedVersion } from './useSharedVersion';
+import type { SharedPublicFileMetadata } from './api';
 
-// A visitor to an HTML version never loads the file viewers.
-const FileBody = React.lazy(withCopy(() => import('./SharedFileView').then((m) => ({ default: m.FileBody })), [
-  'chatView', 'pageViewer', 'toolArtifact',
-]));
+// Only in the app: a visitor has nowhere to save one.
+const SaveCopyAction = React.lazy(withCopy(() => import('./SaveCopyAction'), ['drive']));
 
 interface SharedPageViewProps {
   code: string;
   metadata: SharedPublicFileMetadata;
   /** Read the link again: the version on screen has stopped answering, or may have. */
   onStale: () => void;
-}
-
-/**
- * The version in a frame, its bridge giving it the app's theme and taking no
- * comments. A load with no hello is a document that is not the version's,
- * most likely the 404 its files answer once an Update or an unshare ended it,
- * and the link is read again for what replaced it.
- */
-function VersionFrame({ metadata, title, onStale }: {
-  metadata: SharedPublicFileMetadata;
-  title: string;
-  onStale: () => void;
-}) {
-  const { artifact_id: artifactId, seq, path, frame_base: base, isolated } = metadata;
-  const doc = `${seq}\u0000${path}`;
-  // Keyed by the version: a renewed grant names the same one under a new
-  // base, and the document on screen keeps the address it loaded from. That
-  // address lapses with its grant, so a frame that lost its document on one
-  // since renewed loads the renewed one, once: then it is on the current base.
-  const [loaded, setLoaded] = useState({ doc, base, reloads: 0 });
-  if (loaded.doc !== doc) setLoaded({ doc, base, reloads: loaded.reloads });
-  const source = useMemo<FrameSource>(() => ({
-    key: `${doc}\u0000${loaded.reloads}`,
-    src: buildServeUrl(versionPrefix(base, seq), path),
-    sandbox: isolated ? ISOLATED_PAGE_SANDBOX : SERVED_HTML_SANDBOX,
-  }), [doc, loaded.reloads, seq, path, base, isolated]);
-  const lost = () => {
-    onStale();
-    if (loaded.base !== base) setLoaded({ doc, base, reloads: loaded.reloads + 1 });
-  };
-
-  return <BridgedFrame source={source} title={title} groundKey={artifactId} onUnbridged={lost} />;
 }
 
 /**
@@ -67,30 +31,18 @@ function VersionFrame({ metadata, title, onStale }: {
 export default function SharedPageView({ code, metadata, onStale }: SharedPageViewProps): React.ReactElement {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  // For a viewer who reaches the file itself, in the Drive it was published from.
-  const { name, path, seq, frame_base: base, drive } = metadata;
+  // For a viewer who reaches the file itself, in the Drive or shared workspace it was published from.
+  const { name, drive, workspace } = metadata;
   const label = metadata.title || name;
-  const isHtml = bodyMode(path) === 'html';
-  const prefix = versionPrefix(base, seq);
-  const [busy, setBusy] = useState(false);
-
-  const download = () => {
-    setBusy(true);
-    downloadServedFile(buildServeUrl(prefix, path), name)
-      .catch((err: unknown) => {
-        console.error('[SharedPageView] Download failed:', err);
-        toast({ description: t('filePanel:downloadFailed'), variant: 'destructive' });
-        // Most likely the version ended under the reader.
-        onStale();
-      })
-      .finally(() => setBusy(false));
-  };
+  const version = useSharedVersion(metadata, onStale);
+  const { isHtml, download, downloading } = version;
+  const copies = useShareInApp() && !drive && !workspace;
 
   return (
     <div className="share-page">
       <ShareTopBar
         name={label}
-        actions={(drive || !isHtml) && (
+        actions={(drive || workspace || copies || !isHtml) && (
           <>
             {drive && (
               <ShareTopBarAction
@@ -99,20 +51,19 @@ export default function SharedPageView({ code, metadata, onStale }: SharedPageVi
                 onClick={() => void navigate(driveHref({ space: drive.space, file: drive.path }))}
               />
             )}
-            {!isHtml && <ShareTopBarAction icon={Download} label={t('filePanel:download')} onClick={download} disabled={busy} />}
+            {workspace && (
+              <ShareTopBarAction
+                icon={FolderOpen}
+                label={t('filePanel:linkMenu.openInWorkspace')}
+                onClick={() => void navigate(workspaceFilePath(workspace.id, workspace.path))}
+              />
+            )}
+            {copies && <Suspense fallback={null}><SaveCopyAction code={code} name={name} /></Suspense>}
+            {!isHtml && <ShareTopBarAction icon={Download} label={t('filePanel:download')} onClick={download} disabled={downloading} />}
           </>
         )}
       />
-      <div className="share-content">
-        {isHtml
-          ? <VersionFrame metadata={metadata} title={label} onStale={onStale} />
-          : (
-            <Suspense fallback={null}>
-              {/* Scoped by the version too: an Update keeps the path and changes the bytes. */}
-              <FileBody scope={`share:${code}:v${seq}`} path={path} frameBase={prefix} foldersDropped={metadata.folders_dropped} onDownload={download} downloading={busy} onGone={onStale} />
-            </Suspense>
-          )}
-      </div>
+      <SharedVersion code={code} metadata={metadata} version={version} title={label} onStale={onStale} />
     </div>
   );
 }

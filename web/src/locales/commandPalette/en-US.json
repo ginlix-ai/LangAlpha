@@ -14,7 +14,8 @@
       "places": "Pages and settings",
       "ask": "Ask",
       "turns": "In conversations",
-      "files": "Files"
+      "files": "Files",
+      "link": "Shared link"
     },
     "kind": {
       "workspace": "Workspace",
@@ -38,7 +39,10 @@
       "open": "Open",
       "openAtTurn": "Open at this turn",
       "openInNewTab": "Open in new tab",
-      "openThread": "Open thread"
+      "openThread": "Open thread",
+      "openInDrive": "Open in Drive",
+      "openInWorkspace": "Open in workspace",
+      "saveCopy": "Save a copy"
     },
     "action": {
       "newThread": "New thread",
@@ -136,6 +140,20 @@
       "placeholder": "New title"
     },
     "unpinned": "Unpinned",
-    "untitledThread": "Untitled thread"
+    "untitledThread": "Untitled thread",
+    "link": {
+      "anyone": "Anyone with the link",
+      "organization": "Everyone in your organization",
+      "sharedBy": "Shared by {{by}}",
+      "sharedByWith": "Shared by {{by}} with {{named}}",
+      "sharedWith": "Shared with {{named}}",
+      "viewOnly": "View only",
+      "canEdit": "Can edit",
+      "drive": "{{name}} Drive",
+      "yourDrive": "Your Drive",
+      "conversation": "Conversation",
+      "app": "App",
+      "unavailable": "This link isn't available to you. It may have been stopped, or shared with other people."
+    }
   }
 }

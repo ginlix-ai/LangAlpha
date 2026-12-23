@@ -52,6 +52,23 @@ async def mark(space, path: str, **change) -> bool:
         return await memos.set_mark(tx, entry, person_of(space), change, note=None) is not None
 
 
+async def mark_from_link(space, path: str) -> None:
+    """Mark the entry at ``path``, and what is under it, as a copy saved from
+    someone's link leaves it."""
+    async with writes.locked(space.space_id, LIMITS) as tx:
+        await tx.mark_from_link(await tx.found(path))
+
+
+async def marked_from_link(space) -> set[str]:
+    """The paths of the space's live entries that came from someone's link."""
+    rows = await reads.fetch(
+        "SELECT path FROM drive_entries"
+        " WHERE space_id = %(space)s AND deleted_at IS NULL AND from_link IS NOT NULL",
+        {"space": space.space_id},
+    )
+    return {r["path"] for r in rows}
+
+
 async def make_due(db_conn, path: str, space) -> None:
     """Back-date a file's undo window, as if its days had passed."""
     async with db_conn.cursor() as cur:

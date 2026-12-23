@@ -40,7 +40,9 @@ from src.packs import load_packs
 
 from src.server.app.share_access import (
     LINK_NOT_FOUND,
+    DriveAt,
     LinkAccess,
+    WorkspaceAt,
     get_permissions,
     get_shared_thread,
     resolve_link,
@@ -107,7 +109,11 @@ async def get_public_packs(response: Response) -> PublicPacksResponse:
 # =============================================================================
 
 
-async def _latest_shared_version(artifact: Artifact | None) -> tuple[Artifact, Version]:
+def _audience(artifact: Artifact) -> tuple[str | None, str | None]:
+    return artifact.audience, artifact.audience_team_id
+
+
+async def latest_shared_version(artifact: Artifact | None) -> tuple[Artifact, Version]:
     """The record behind a shared file link and the version its visitors see.
 
     A link shared before versions has none until this first asks, which cuts
@@ -119,17 +125,20 @@ async def _latest_shared_version(artifact: Artifact | None) -> tuple[Artifact, V
     if artifact is None or not artifact.shared:
         raise HTTPException(status_code=404, detail=LINK_NOT_FOUND)
     if artifact.shared_seq == 0:
+        admitted = _audience(artifact)
         try:
             artifact = await legacy_snapshot(artifact)
         except LegacyRefused:
             raise HTTPException(status_code=404, detail=LINK_NOT_FOUND) from None
         except SnapshotUnavailable as e:
             logger.warning(
-                f"First version of shared link {artifact.code} unavailable: "
+                f"First version of artifact {artifact.artifact_id} unavailable: "
                 f"{single_line(str(e))}"
             )
             raise HTTPException(status_code=503, detail="File unavailable") from None
-        if not artifact.shared:
+        # The row is read again here: opened to others since, it is not the link
+        # the caller was let in by.
+        if not artifact.shared or _audience(artifact) != admitted:
             raise HTTPException(status_code=404, detail=LINK_NOT_FOUND)
     # The revision and the seq come from one read of the row, so the grant
     # minted from them names a version the row named at that revision. Never
@@ -145,17 +154,22 @@ async def _file_metadata(access: LinkAccess, viewer_id: str | None) -> dict[str,
     else.
 
     The owner reads and comments on the file as it is now, framed through the
-    workspace file grant; a Drive file's are sent to it in their Drive. A
-    visitor gets a grant for one version at the link's
-    current revision, which each of its files is checked against, so an
-    unshare or the next Update ends it and the page asks here again.
+    workspace file grant; whoever else reads it live is sent to it where they
+    have it (``LinkAccess.place``), which shows the file with everything it
+    does there. A visitor gets a grant for one version at the link's current
+    revision, which each of its files is checked against, so an unshare or
+    the next Update ends it and the page asks here again.
     """
     link = access.link
-    place = access.drive_place
-    drive = {"space": place[0], "path": place[1]} if place else None
-    if access.owner and link.kind == KIND_DRIVE:
-        # Their Drive shows the file with everything it does there.
-        return {"kind": "drive", "name": link.display_title, "drive": drive}
+    place: dict[str, Any] = {}
+    match access.place:
+        case DriveAt(folder, path):
+            place = {"drive": {"space": folder, "path": path}}
+        case WorkspaceAt(workspace_id, path):
+            place = {"workspace": {"id": workspace_id, "path": path}}
+    if access.owner and place:
+        [kind] = place
+        return {"kind": kind, "name": link.display_title, **place}
     if access.owner:
         grant = await mint_file_grant(link.workspace_id)
         return {
@@ -172,7 +186,7 @@ async def _file_metadata(access: LinkAccess, viewer_id: str | None) -> dict[str,
             "expires_in": seconds_left(grant.expires_at),
         }
 
-    artifact, latest = await _latest_shared_version(link.artifact)
+    artifact, latest = await latest_shared_version(link.artifact)
     seq = latest.seq
     if access.member:
         # Bound to this member, and judged again on every frame request.
@@ -205,7 +219,7 @@ async def _file_metadata(access: LinkAccess, viewer_id: str | None) -> dict[str,
         # A Drive file's Markdown reads its images from its own folder, and
         # those it names from the Drive's top without the folders left out.
         **({"folders_dropped": latest.folders_dropped} if link.kind == KIND_DRIVE else {}),
-        **({"drive": drive} if drive else {}),
+        **place,
     }
 
 
@@ -313,13 +327,13 @@ async def get_shared_thread_metadata(
     }
 
 
-async def _shared_thread_for(
+async def shared_thread_link(
     share_token: str, viewer_id: str | None
-) -> tuple[dict[str, Any], member_grants.ThreadGrant | None]:
-    """The thread a token opens for this viewer, with the grant a member's
-    page carries to the replay and file routes. A link that opens to anyone
-    answers as ``get_shared_thread`` does; a members-only one asks a
-    signed-out visitor to sign in and is not found by a non-member."""
+) -> tuple[dict[str, Any], bool]:
+    """The thread a token opens for this viewer, and whether as a member. A
+    link that opens to anyone answers as ``get_shared_thread`` does; a
+    members-only one asks a signed-out visitor to sign in and is not found by
+    a non-member."""
     thread = await get_thread_by_share_token(share_token)
     if not thread:
         raise HTTPException(status_code=404, detail=LINK_NOT_FOUND)
@@ -327,13 +341,24 @@ async def _shared_thread_for(
     if thread_audience(get_permissions(thread)) != ORGANIZATION:
         if not await serves_public_links(owner_id):
             raise HTTPException(status_code=404, detail=LINK_NOT_FOUND)
-        return thread, None
+        return thread, False
     if viewer_id is None:
         raise members_only()
     if not member_grants.can_hold(viewer_id) or not await admits_member(
         viewer_id, owner_id
     ):
         raise HTTPException(status_code=404, detail=LINK_NOT_FOUND)
+    return thread, True
+
+
+async def _shared_thread_for(
+    share_token: str, viewer_id: str | None
+) -> tuple[dict[str, Any], member_grants.ThreadGrant | None]:
+    """:func:`shared_thread_link`, with the grant a member's page carries to
+    the replay and file routes."""
+    thread, member = await shared_thread_link(share_token, viewer_id)
+    if not member or viewer_id is None:
+        return thread, None
     return thread, await member_grants.mint_thread_grant(share_token, viewer_id)
 
 

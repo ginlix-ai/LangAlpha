@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, ArrowLeft, BookMarked, BookOpen, ChevronLeft, ChevronRight, Folder, FolderOpen, FolderTree, Globe, HardDrive, LayoutDashboard, Mail, Maximize2, MessageSquare, Minimize2, PanelRight, Plus, ScrollText, Trash2, X, XCircle, type LucideIcon } from 'lucide-react';
+import { Activity, ArrowLeft, BookMarked, BookOpen, ChevronLeft, ChevronRight, Folder, FolderOpen, FolderTree, Globe, HardDrive, LayoutDashboard, Mail, Maximize2, MessageSquare, Minimize2, PanelRight, Plus, ScrollText, Trash2, Users, X, XCircle, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -30,6 +30,7 @@ import { useWorkspaceFolders, useWorkspaceId } from '../../contexts/WorkspaceCon
 import { useLaNames } from '../../hooks/useLaNames';
 import { useLinkActions } from '../../contexts/LinkActionsContext';
 import { useBots } from '@/hooks/useBots';
+import { useSharedLinkNames } from '@/hooks/useSharedWithMe';
 import type { Bot } from '@/types/bots';
 import type { LaNames } from '../laStepLabels';
 import type { NewTabMenu, PanelLauncher } from './panelLaunchers';
@@ -70,7 +71,7 @@ interface TabStripProps {
   panelToggle?: boolean;
 }
 
-/** What a tool or sources tab is named from; the tab itself holds only an id. */
+/** What a tool, sources or shared file's tab is named from; the tab itself holds only an id. */
 type TabSource = ToolCallProcessRecord | Record<string, ProvenanceRecord> | string | undefined;
 
 function readTabSource(reader: TranscriptReader, tab: FileTab): TabSource {
@@ -146,11 +147,16 @@ function readToolCall(proc: ToolCallProcessRecord, t: TFunction, root: string | 
 }
 
 /** A Drive tab is named for the place it is at, with the Drive and the folder it sits in as its detail. */
-function describeDrive({ loc }: DriveTabSpec, t: TFunction): TabReading {
-  const { file, trash, memos, dir } = fillLocation(loc);
+function describeDrive({ loc }: DriveTabSpec, t: TFunction, linkName: string | undefined): TabReading {
+  const { file, trash, memos, dir, shared, link } = fillLocation(loc);
   const drive = t('filePanel:tabs.drive');
   const inFolder = (folder: string) => (folder ? `${drive} · ${folder}` : drive);
   if (trash) return { name: t('filePanel:tabs.driveTrash'), Glyph: Trash2, detail: drive };
+  if (shared) {
+    const list = t('filePanel:tabs.driveShared');
+    if (link && linkName) return { name: linkName, Glyph: fileGlyph(linkName), detail: list };
+    return { name: list, Glyph: Users, detail: drive };
+  }
   if (file) return { name: nameOf(file), Glyph: fileGlyph(file), detail: inFolder(parentOf(file)) };
   if (memos) return { name: t('filePanel:tabs.driveMemos'), Glyph: ScrollText, detail: drive };
   if (!dir) return { name: drive, Glyph: HardDrive, detail: null };
@@ -172,7 +178,7 @@ function describe(tab: FileTab, t: TFunction, source: TabSource, root: string | 
       return { name: tab.path.slice(slash + 1), Glyph: fileGlyph(tab.path), detail: slash > 0 ? tab.path.slice(0, slash) : null };
     }
     case 'drive':
-      return describeDrive(tab, t);
+      return describeDrive(tab, t, typeof source === 'string' ? source : undefined);
     case 'memory':
       return { name: t('filePanel:tabs.memory'), Glyph: BookMarked, detail: null };
     case 'status':
@@ -450,6 +456,10 @@ export function TabStrip({
   // The row's width as it was before a close made with the pointer: see closeFrom.
   const [heldWidth, setHeldWidth] = useState<number | null>(null);
   const sources = useTranscriptReads(transcript, tabs, readTabSource);
+  const linked = tabs.flatMap((tab) => (tab.kind === 'drive' && tab.loc.shared && tab.loc.link ? [tab.loc.link] : []));
+  const linkNames = useSharedLinkNames(linked);
+  const sourceOf = (tab: FileTab, i: number): TabSource =>
+    (tab.kind === 'drive' && tab.loc.link ? linkNames[linked.indexOf(tab.loc.link)] : sources[i]);
   const laNames = useLaNames(
     tabs.flatMap((tab, i) => {
       const proc = tab.kind === 'tool' ? (sources[i] as ToolCallProcessRecord | undefined) : undefined;
@@ -538,7 +548,7 @@ export function TabStrip({
         data-more-end={overflow.end || undefined}
       >
         {tabs.map((tab, i) => {
-          const { name, Glyph, detail, failed } = describe(tab, t, sources[i], root, laNames, bots);
+          const { name, Glyph, detail, failed } = describe(tab, t, sourceOf(tab, i), root, laNames, bots);
           const hasHint = detail != null || tab.kind === 'file';
           const active = tab.id === activeId;
           const onLoan = isOnLoan(tab);

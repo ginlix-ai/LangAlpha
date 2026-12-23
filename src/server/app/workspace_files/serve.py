@@ -17,6 +17,7 @@ from src.server.preview_proxy.page_bridge import (
     bridged,
     is_html,
     parse_inject,
+    variant_asked,
 )
 from src.server.services.file_grants import (
     FileGrantError,
@@ -118,10 +119,6 @@ _WSFILES_CACHE_CONTROL = "private, max-age=60"
 # Otherwise a document loads what it likes (``utils/html_policy``): the route
 # below decides what it can read.
 _WSFILES_CSP = html_document_csp()
-
-# What a browser says it fetches a document inside a page for
-# (``Sec-Fetch-Dest``): a frame, or an <object> or <embed> showing HTML.
-_FRAME_DESTS = ("iframe", "frame", "object", "embed")
 
 #: How long the grant a PDF render goes under lasts: past the render's own
 #: time limit, and over long before its PDF is likely to reach anyone else.
@@ -473,21 +470,13 @@ async def serve_workspace_file_endpoint(
             visible=_owner_visible,
             serve_base=grant_prefix(render_grant),
         )
-    asked = parse_inject(inject)
-    # A page framing another of the workspace's files (<iframe src="detail.html">)
-    # asks for no bridge, and served as it is that file would run without the
-    # stand-ins an opaque origin needs, its loads never reaching the page's list.
-    framed = asked is None and (sec_fetch_dest or "").lower() in _FRAME_DESTS
     response = await serve_workspace_file(
         workspace_id,
         path,
         visible=_owner_visible,
-        inject="nested" if framed else asked,
+        inject=variant_asked(inject, sec_fetch_dest),
         workspace=workspace,
     )
-    if asked is None and is_html(response.media_type or ""):
-        # One URL with two bodies: a download, a fetch of the file or the PDF
-        # render must never get the framed copy from the browser's cache, nor a
-        # frame the bytes as they are.
+    if parse_inject(inject) is None and is_html(response.media_type or ""):
         response.headers["Vary"] = "Sec-Fetch-Dest"
     return response

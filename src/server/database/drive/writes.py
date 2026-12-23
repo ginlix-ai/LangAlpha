@@ -243,6 +243,30 @@ class Tx:
             check(stored)
         return stored
 
+    async def free_name(self, path: str, *, folder: bool, below: int = 0) -> str:
+        """``path``, or the first numbered name beside it that nothing live
+        has (``trash.beside``). ``below``: as ``beside`` takes it."""
+        target, n = path, 1
+        while await self.live(target) is not None:
+            n += 1
+            if n > trash.NAMES_TRIED:
+                raise DriveError("exists", f"No free name beside {path}")
+            target = trash.beside(path, n, folder=folder, below=below)
+        return target
+
+    async def mark_from_link(self, top: Entry) -> None:
+        """Mark the live entry ``top`` and everything under it as one copy saved
+        from someone's link (``services/drive/from_link``)."""
+        await self.cur.execute(
+            "UPDATE drive_entries SET from_link = %(copy)s"
+            " WHERE space_id = %(space)s AND deleted_at IS NULL AND (entry_id = %(id)s"
+            " OR (path_key >= %(key)s || '/' AND path_key < %(key)s || '0'))",
+            {
+                "space": self.space_id, "id": top.entry_id, "key": path_key(top.path),
+                "copy": uuid.uuid4(),
+            },
+        )
+
     async def relocate(
         self, top_id: str, old: str, new: str, *, revive: list[str] | None = None
     ) -> None:
@@ -632,7 +656,7 @@ class Tx:
         head = await self.stored(found.entry_id, found.head_seq)
         assert head is not None  # a live file's head version always exists
         target = await self.write(taken, taken.path, head, actor)
-        await retention.carry_savers(self, [target.entry_id], [found.entry_id])
+        await retention.carry_origin(self, [target.entry_id], [found.entry_id])
         # The head lives on as the target's version; earlier versions of the
         # source, or its record as a memo, would end with a notice nobody
         # can restore, so a source with either goes to the trash instead,

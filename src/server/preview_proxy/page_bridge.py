@@ -8,7 +8,8 @@ the panel or a share reads. The owner's live view of a file adds the
 ``comments-*.js`` parts (``comments``). A live file is bridged only when its URL
 asks (``?inject=``, ``parse_inject``), or, in the owner's view, when a page frames
 it (``nested``: the stand-ins and a reporter of what the frame loads); a PDF
-render or a download reads the bytes as they are.
+render or a download reads the bytes as they are. A page in the Drive is
+served as a live file is.
 """
 
 from __future__ import annotations
@@ -31,12 +32,13 @@ __all__ = [
     "bridged",
     "is_html",
     "parse_inject",
+    "variant_asked",
     "with_bridge",
 ]
 
 Inject = Literal["view", "comments"]
 # What a document is served with: what its URL asks for, or ``nested`` for a
-# workspace file a page in the owner's view frames, which asks for nothing.
+# file a page in the owner's view frames, which asks for nothing.
 Variant = Literal["view", "comments", "nested"]
 
 # In the order they run, which is the order their listeners hear an event.
@@ -138,6 +140,27 @@ def parse_inject(value: str | None) -> Inject | None:
     if value == "comments":
         return "comments"
     return None
+
+
+# What a browser says it fetches a document inside a page for
+# (``Sec-Fetch-Dest``): a frame, or an <object> or <embed> showing HTML.
+_FRAME_DESTS = ("iframe", "frame", "object", "embed")
+
+
+def variant_asked(inject: str | None, fetch_dest: str | None) -> Variant | None:
+    """The bridge a live file is served with: what ``?inject=`` asks for, or
+    ``nested`` for a file a page frames (``<iframe src="detail.html">``), which
+    asks for none, and served as it is would run without the stand-ins an
+    opaque origin needs, its loads never reaching the page's list.
+
+    So an address with no ``inject`` has two bodies, and its answer varies on
+    ``Sec-Fetch-Dest``: a download, a fetch of the file or the PDF render must
+    never get the framed copy from the browser's cache, nor a frame the bytes
+    as they are."""
+    asked = parse_inject(inject)
+    if asked is None and (fetch_dest or "").lower() in _FRAME_DESTS:
+        return "nested"
+    return asked
 
 
 #: The types a browser parses as HTML, the only documents the bridge is

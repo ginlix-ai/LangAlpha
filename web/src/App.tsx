@@ -53,6 +53,7 @@ import { SuspendedGate } from './components/organization/SuspendedAccount';
 import { forgetHostedSignIn, hostedSignInReturn, landAfterSignIn } from './lib/hostedSignIn';
 import { markBooted, reloadIfStale, watchStaleBuild } from './lib/staleBuild';
 import { appSectionOf, openingPathFor } from './lib/appRoutes';
+import { publicSharePath } from './lib/sharedLinks';
 import { lazyWithMotion } from './lib/lazyWithMotion';
 import { CommandPaletteProvider } from './components/CommandPalette/CommandPaletteProvider';
 import { CreateWorkspaceHost } from './components/CreateWorkspaceHost';
@@ -509,8 +510,18 @@ function AppearanceSync() {
   return null;
 }
 
+/** Where an app address goes signed out: the entry, but a shared link opened
+ *  in the app still has a public page, so its address passed on still opens.
+ *  Someone who was signed in here (`left`) goes to the entry from there too. */
+function SignedOutRedirect({ left }: { left: boolean }) {
+  const shared = publicSharePath(useLocation());
+  return <Navigate to={(!left && shared) || APP_ENTRY_PATH} replace />;
+}
+
 function App() {
   const { isLoggedIn, isInitialized, userId } = useAuth();
+  const [wasLoggedIn, setWasLoggedIn] = useState(isLoggedIn);
+  if (isLoggedIn && !wasLoggedIn) setWasLoggedIn(true);
   useFinderSync(isInitialized, isLoggedIn ? userId : null);
   const packPublicRoutes = usePackPublicRoutes();
 
@@ -617,7 +628,7 @@ function App() {
       {/* The pages packs serve signed in or out (`ShellPart.publicPages`). */}
       {packPublicRoutes}
       <Route path="/*" element={
-        isLoggedIn ? <SuspendedGate><AuthenticatedShell /></SuspendedGate> : <Navigate to={APP_ENTRY_PATH} replace />
+        isLoggedIn ? <SuspendedGate><AuthenticatedShell /></SuspendedGate> : <SignedOutRedirect left={wasLoggedIn} />
       } />
     </Routes>
     </AriaLocale>

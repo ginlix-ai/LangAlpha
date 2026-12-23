@@ -72,6 +72,7 @@ function renderAt(route = `/s/${CODE}`) {
       <Route path="/a/:shareToken" element={<SharePage />} />
       <Route path="/app" element={<EntryProbe />} />
       <Route path="/drive" element={<EntryProbe />} />
+      <Route path="/chat/:workspaceId" element={<EntryProbe />} />
     </Routes>,
     { route },
   );
@@ -110,6 +111,13 @@ describe('SharePage', () => {
     renderAt(`/a/${CODE}`);
     const at = new URL((await screen.findByTestId('entry')).textContent!, 'http://x');
     expect([at.pathname, at.searchParams.get('space'), at.searchParams.get('file')]).toEqual(['/drive', 'team-research', 'Coverage/a b.md']);
+  });
+
+  it("a shared workspace's file not shared with a viewer in the workspace is opened there", async () => {
+    mockMetadata.mockResolvedValue({ kind: 'workspace', name: 'q3.md', workspace: { id: 'ws-1', path: 'results/q3 notes.md' } });
+    renderAt(`/a/${CODE}`);
+    const at = new URL((await screen.findByTestId('entry')).textContent!, 'http://x');
+    expect([at.pathname, at.searchParams.get('file')]).toEqual(['/chat/ws-1', 'results/q3 notes.md']);
   });
 
   it("a visitor to a file link gets the version view, not the owner's file view", async () => {

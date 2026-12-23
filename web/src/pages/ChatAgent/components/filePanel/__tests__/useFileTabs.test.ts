@@ -1223,4 +1223,18 @@ describe('useFileTabs Drive tabs', () => {
     expect(tab).toMatchObject({ kind: 'drive', loc: { file: 'a.md' } });
     expect(tab?.kind === 'drive' && tab.loc.tab).toBeFalsy();
   });
+
+  it('gives each file shared by link a tab of its own, which a reload brings back', () => {
+    const first = renderHook(() => useFileTabs('ws', 't1'));
+    const open = (link: string) => act(() => first.result.current.openDrive({ loc: { shared: true, link }, pin: true }));
+    open('codeA');
+    open('codeB');
+    open('codeA');
+    const links = (tabs: FileTab[]) => tabs.flatMap((t) => (t.kind === 'drive' ? [t.loc.shared && t.loc.link] : []));
+    expect(links(first.result.current.tabs)).toEqual(['codeA', 'codeB']);
+    first.unmount();
+
+    const second = renderHook(() => useFileTabs('ws', 't1'));
+    expect(links(second.result.current.tabs)).toEqual(['codeA', 'codeB']);
+  });
 });

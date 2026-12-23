@@ -24,7 +24,7 @@ _URL_USERINFO_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]{0,63}://)(?:[^/?#\s]*@|[
 #: grant, a share-link code, a helper's pairing): group 1 is the prefix, the
 #: segment after it the credential.
 CAPABILITY_PATH_RE = re.compile(
-    r"(/(?:api/v1/public/shared|wsfiles/g|artifacts/g|share-links|pairings)/)[^/?#\s\"'()<>]+"
+    r"(/(?:api/v1/public/shared|wsfiles/g|artifacts/g|share-links|shared-with-me|drive-pages|pairings)/)[^/?#\s\"'()<>]+"
 )
 
 #: Query parameters whose value is a credential, compared decoded and

@@ -531,7 +531,7 @@ def knowledge_writes(monkeypatch):
         return LIMITS
 
     monkeypatch.setattr(drive, "limits", limits)
-    monkeypatch.setattr(knowledge, "is_storage_enabled", lambda: False)
+    monkeypatch.setattr(knowledge._bytes, "is_storage_enabled", lambda: False)
     monkeypatch.setattr(thread_visibility, "publish_user_event", AsyncMock())
     monkeypatch.setattr(knowledge, "manager_say", AsyncMock(return_value=knowledge.ManagerSay()))
 

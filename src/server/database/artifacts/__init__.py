@@ -140,6 +140,7 @@ from src.server.database.artifacts.versions import (
     looked_at,
     publish_version,
     refuse_legacy,
+    shared_version_files,
     turn_version,
     visitors_follow_turn,
 )
@@ -231,6 +232,7 @@ __all__ = [
     "set_keep_updated",
     "set_left_out",
     "shared_on_other_auto_link",
+    "shared_version_files",
     "spaces_behind",
     "stop_keeping",
     "unbind",

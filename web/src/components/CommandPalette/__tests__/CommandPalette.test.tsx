@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { queryOptions } from '@tanstack/react-query';
 import { useLocation } from 'react-router';
 import { renderWithProviders } from '@/test/utils';
@@ -18,6 +18,18 @@ vi.mock('@/pages/ChatAgent/utils/api', () => ({
   getWorkspaceThreads: vi.fn(async () => ({
     threads: [{ thread_id: 't1', title: 'NVDA margins', workspace_id: 'ws1', updated_at: '2026-11-08T00:00:00Z' }],
   })),
+}));
+const getOpens = vi.hoisted(() => vi.fn());
+vi.mock('@/api/linkOpens', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  linkOpensQuery: (code: string) => queryOptions({ queryKey: ['opens', code], queryFn: () => getOpens(code), retry: false }),
+}));
+vi.mock('@/hooks/useFeatures', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useFeatures: () => ({ data: [{ key: 'drive', enabled: true }], isLoading: false }),
+}));
+vi.mock('@/pages/Drive/SaveSharedCopy', () => ({
+  default: ({ code, name }: { code: string; name: string }) => <div role="dialog" aria-label={`Save a copy of ${name}`}>{code}</div>,
 }));
 vi.mock('@/api/search', () => ({
   searchConversations: vi.fn(async () => ({ threads: [], turns: [], files: [], next_cursor: { threads: null, turns: null, files: null }, failed: [] })),
@@ -53,7 +65,13 @@ vi.mock('@/pages/ChatAgent/components/CreateWorkspaceModal', () => ({
 
 /** Where the app is, so a test reads which row ran. */
 function Path() {
-  return <output aria-label="Path">{useLocation().pathname}</output>;
+  const { pathname, search } = useLocation();
+  return (
+    <>
+      <output aria-label="Path">{pathname}</output>
+      <output aria-label="Query">{search}</output>
+    </>
+  );
 }
 
 /** A surface that opens the palette at a kind, as the phone's Dashboard field does. */
@@ -79,6 +97,7 @@ function renderShell(route?: string) {
   );
 }
 const path = () => screen.getByLabelText('Path').textContent;
+const query = () => screen.getByLabelText('Query').textContent;
 
 // The shortcut as this keyboard sends it (jsdom's user agent can read as Windows).
 const shortcut = () =>
@@ -216,6 +235,127 @@ describe('scopes', () => {
     expect(input).toHaveAccessibleName(/Search threads/);
     expect(input).toHaveValue('semis');
     await selected(/Semis/);
+  });
+
+  it('opens a pasted share link in the app, in a workspace scope too, and searches for nothing', async () => {
+    renderShell();
+    shortcut();
+    const input = await field();
+    fireEvent.change(input, { target: { value: 'semis' } });
+    await selected(/Semis/);
+    fireEvent.keyDown(input, { key: 'Tab' });
+    vi.mocked(searchConversations).mockClear();
+    getOpens.mockResolvedValue({ kind: 'app', name: 'Screener', audience: 'public', audience_name: null, shared_by: null, place: null });
+    fireEvent.change(input, { target: { value: `${window.location.origin}/a/TnVftlXfU0nN` } });
+    // Not the Ask row, which quotes the link.
+    await selected(/^Screener/);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(path()).toBe('/shared/TnVftlXfU0nN'));
+    expect(searchConversations).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ audience: 'team', place: { kind: 'drive', space: 'team-semis', path: 'a.md', name: 'Semis' } }, /q3\.md.*Semis Drive · Can edit/],
+    [{ audience: null, place: { kind: 'workspace', workspace_id: 'w', path: 'q3.md', name: 'Earnings' } }, /q3\.md.*Earnings · Can edit/],
+    [{ audience: 'organization', audience_name: 'Acme', shared_by: 'Mei' }, /q3\.md.*View only · Shared by Mei with Acme/],
+    [{ audience: 'public' }, /q3\.md.*View only · Anyone with the link/],
+  ])('says what a pasted link is and what may be done with it: %o', async (answer, row) => {
+    getOpens.mockResolvedValue({ kind: 'file', name: 'q3.md', audience_name: null, shared_by: null, place: null, ...answer });
+    renderShell();
+    shortcut();
+    fireEvent.change(await field(), { target: { value: `${window.location.origin}/a/TnVftlXfU0nN` } });
+    await selected(row);
+  });
+
+  describe('a pasted link to a view-only file', () => {
+    const paste = async (route: string) => {
+      getOpens.mockResolvedValue({ kind: 'file', name: 'q3.md', audience: 'public', audience_name: null, shared_by: null, place: null });
+      renderShell(route);
+      shortcut();
+      const input = await field();
+      fireEvent.change(input, { target: { value: `${window.location.origin}/a/TnVftlXfU0nN` } });
+      await selected(/q3\.md.*View only/);
+      return input;
+    };
+
+    it('opens in the Drive, beside the files shared with the person', async () => {
+      fireEvent.keyDown(await paste('/dashboard'), { key: 'Enter' });
+      await waitFor(() => expect(path()).toBe('/drive'));
+      expect(query()).toBe('?shared=1&link=TnVftlXfU0nN');
+    });
+
+    it('opens beside the chat on screen, which stays', async () => {
+      fireEvent.keyDown(await paste('/chat/t/t1'), { key: 'Enter' });
+      await waitFor(() => expect(query()).not.toBe(''));
+      expect(path()).toBe('/chat/t/t1');
+      expect(new URLSearchParams(query()!).get('drive')).toBe('shared=1&link=TnVftlXfU0nN');
+    });
+
+    it('asks where to save a copy once the palette has closed, going nowhere', async () => {
+      const input = await paste('/dashboard');
+      fireEvent.keyDown(input, { key: 'ArrowRight' });
+      fireEvent.click(await screen.findByRole('option', { name: /Save a copy/ }));
+      expect(await screen.findByRole('dialog', { name: 'Save a copy of q3.md' })).toHaveTextContent('TnVftlXfU0nN');
+      expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+      expect(path()).toBe('/dashboard');
+    });
+  });
+
+  describe('Enter on a pasted link still being read', () => {
+    /** Pastes the link beside a chat and presses Enter, both before the server answers. */
+    const pasteAndEnter = async () => {
+      let answer!: (opens: object) => void;
+      let fail!: (err: Error) => void;
+      getOpens.mockReturnValue(new Promise((resolve, reject) => { answer = resolve; fail = reject; }));
+      renderShell('/chat/t/t1');
+      shortcut();
+      const input = await field();
+      fireEvent.change(input, { target: { value: `${window.location.origin}/a/TnVftlXfU0nN` } });
+      await selected(/^localhost\S*\/a\/TnVftlXfU0nN/);
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await act(async () => {});
+      // It waits in the open palette, which shows it's busy.
+      expect(input).toBeInTheDocument();
+      expect(within(input.parentElement!).getByRole('status')).toBeInTheDocument();
+      expect(path() + query()!).toBe('/chat/t/t1');
+      return { answer, fail };
+    };
+    const gone = () => waitFor(() => expect(screen.queryByRole('combobox')).not.toBeInTheDocument());
+
+    it.each([
+      ['a view-only file', null, { drive: 'shared=1&link=TnVftlXfU0nN' }],
+      ["a file of the chat's workspace", { kind: 'workspace', workspace_id: 'ws1', path: 'q3.md', name: 'Semis' }, { file: 'q3.md' }],
+    ])('opens %s beside the chat once the answer lands, from the one request', async (_what, place, beside) => {
+      const { answer } = await pasteAndEnter();
+      answer({ kind: 'file', name: 'q3.md', audience: 'public', audience_name: null, shared_by: null, place });
+      await gone();
+      expect(path()).toBe('/chat/t/t1');
+      expect(Object.fromEntries(new URLSearchParams(query()!))).toEqual(beside);
+      expect(getOpens).toHaveBeenCalledTimes(1);
+    });
+
+    it('goes to its page in the app, which says why, when the request fails', async () => {
+      const { fail } = await pasteAndEnter();
+      fail(Object.assign(new Error('down'), { response: { status: 503 } }));
+      await gone();
+      expect(path()).toBe('/shared/TnVftlXfU0nN');
+    });
+
+    it('stays, and says so, when the link does not open for the person', async () => {
+      const { fail } = await pasteAndEnter();
+      fail(Object.assign(new Error('gone'), { response: { status: 404 } }));
+      expect(await screen.findByText(/This link isn't available to you/)).toBeInTheDocument();
+      expect(path()).toBe('/chat/t/t1');
+    });
+  });
+
+  it('says a pasted link does not open for the person, in place of a row', async () => {
+    getOpens.mockRejectedValue(Object.assign(new Error('gone'), { response: { status: 404 } }));
+    renderShell();
+    shortcut();
+    fireEvent.change(await field(), { target: { value: `${window.location.origin}/a/TnVftlXfU0nN` } });
+    expect(await screen.findByText(/This link isn't available to you/)).toBeInTheDocument();
+    expect(screen.queryByText('Shared link')).not.toBeInTheDocument();
   });
 
   it('takes a leading $ as the tickers chip, and Escape steps out of it before closing', async () => {

@@ -15,6 +15,7 @@ Patch targets name the module holding the reference, not the one defining it:
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -233,6 +234,22 @@ async def test_a_link_shared_before_versions_is_snapshotted_first():
     assert resp.json()["seq"] == 1
     legacy.assert_awaited_once()
     versions.get_version.assert_awaited_once_with(ARTIFACT, 1)
+
+
+async def test_a_first_version_cut_as_the_link_opened_to_others_is_not_shown():
+    """The snapshot reads the row again: an audience changed since is not the
+    one the visitor was let in by."""
+    team = replace(_artifact(latest_seq=1), audience="team", audience_team_id="t1")
+    with (
+        patch(_ACCESS_LINK, AsyncMock(return_value=_link(artifact=_artifact(latest_seq=0)))),
+        patch(_ACCESS_WS, AsyncMock(return_value=_workspace())),
+        patch(_ARTIFACTS_DB, _versions()),
+        patch(_LEGACY, AsyncMock(return_value=team)),
+        patch(_PUBLIC_BASE, return_value=None),
+    ):
+        async with _client(None) as client:
+            resp = await client.get(f"/api/v1/public/shared/{CODE}")
+    assert resp.status_code == 404
 
 
 async def test_a_first_version_that_cannot_be_read_is_503():

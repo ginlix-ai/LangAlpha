@@ -31,7 +31,7 @@ from fastapi.responses import StreamingResponse
 from src.config.cli import CLI_COMMAND
 from src.config.core import get_infrastructure_config
 from src.server import runtime
-from src.server.app.drive_http import Errors, actor, byte_range, etag_of, http_error, receive
+from src.server.app.drive_http import Errors, actor, asked_part, etag_of, http_error, receive
 from src.server.database import artifacts as artifacts_db
 from src.server.dependencies import cli_approval
 from src.server.dependencies.principal import Principal, require_scopes
@@ -50,6 +50,7 @@ from src.server.models.drive import (
     MoveBetweenIn,
     MovedOut,
     MoveIn,
+    PageGrantOut,
     PathIn,
     PersonOut,
     PurgedOut,
@@ -68,10 +69,12 @@ from src.server.models.drive import (
     VersionsOut,
 )
 from src.server.services.drive import service as drive
-from src.server.services.drive.service import Content, DriveError, Entry, Version
+from src.server.services.drive.service import DriveError, Entry, Version
 from src.server.services.drive import extract, former_memos, knowledge, uploads
+from src.server.services.drive_page_grants import mint_page_grant
+from src.server.services.file_grants import seconds_left
 from src.server.services.shared_workspaces import access as shared_access
-from src.server.preview_proxy.page_bridge import Bridge, bridge_for, bridged, parse_inject
+from src.server.utils.api import CurrentUserId
 from src.server.utils.uploads import read_body
 from src.utils.storage import browser_uploads_enabled
 from src.server.utils.http_headers import content_disposition
@@ -240,26 +243,16 @@ async def get_content(
     id: str | None = None,
     seq: int | None = Query(None, ge=1),
     download: bool = False,
-    inject: str | None = Query(None, max_length=16),
 ) -> Response:
-    """A file's bytes. ``inject=comments`` (or ``view``) gives an HTML file's
-    text with the page bridge first in its head, for the app's frame; any
-    other file comes as it is."""
+    """A file's bytes."""
     _one_of(path, id)
-    asked = parse_inject(inject)
     with Errors("read a Drive file"):
         sp = await drive.open(principal.user_id, space)
         entry, found = await drive.content(sp, path, entry_id=id, seq=seq)
-        if asked is not None and not download and _framed_as_page(entry.name, found):
-            if found.size > _BRIDGED_MAX_BYTES:
-                raise http_error(DriveError("too_large", "The page is too large to open here"))
-            return await _bridged(found, bridge_for(asked))
     media = found.content_type
     if found.is_text and media.startswith("text/") and "charset" not in media:
         media += "; charset=utf-8"
     headers = {
-        "ETag": f'"{found.sha256}"',
-        "Accept-Ranges": "bytes",
         "Cache-Control": "private, no-cache",
         # The bytes are anyone's who can write to the Drive, an agent's
         # included: opened from this origin, they must not run.
@@ -268,64 +261,22 @@ async def get_content(
     }
     if download:
         headers["Content-Disposition"] = content_disposition(entry.name)
-    if etag_of(request.headers.get("if-none-match")) == found.sha256:
-        return Response(status_code=304, headers=headers)
-    span = None
-    if_range = request.headers.get("if-range")
-    if if_range is None or etag_of(if_range) == found.sha256:
-        try:
-            span = byte_range(request.headers.get("range"), found.size)
-        except DriveError as e:
-            raise http_error(e, {"Content-Range": f"bytes */{found.size}"}) from None
-    start, end = span if span is not None else (0, found.size)
-    headers["Content-Length"] = str(end - start)
-    status = 200
-    if span is not None:
-        status = 206
-        headers["Content-Range"] = f"bytes {start}-{end - 1}/{found.size}"
+    status, start, end = asked_part(request, headers, tag=found.sha256, size=found.size)
+    if status == 304:
+        return Response(status_code=status, headers=headers)
     return StreamingResponse(
         drive.stream(found, start, end), status_code=status, media_type=media, headers=headers
     )
 
 
-#: The most a bridged page is read whole for, as a published version holds.
-_BRIDGED_MAX_BYTES = 25 * 1024 * 1024
-
-_PAGE_NAMES = (".html", ".htm")
-
-
-def _framed_as_page(name: str, found: Content) -> bool:
-    """Whether the app frames this file as a page. It goes by the name, and
-    frames the text itself, which a browser then parses as HTML whatever type
-    the bytes were stored under (a note renamed to ``.html``, a page uploaded
-    as plain text). So the name decides here too, or such a page would be
-    framed with no bridge."""
-    return found.is_text and name.lower().endswith(_PAGE_NAMES)
-
-
-async def _bridged(found: Content, bridge: Bridge) -> Response:
-    """An HTML file whole, with ``bridge`` in its head. Its ETag names the
-    bridge, so the framed copy and the bytes as they are never stand for
-    each other in a cache. A page in another encoding takes no bridge
-    (``bridged``), and the read says so rather than hand back bytes the app
-    would frame as bridged and wait on."""
-    document = b"".join([chunk async for chunk in drive.stream(found, 0, found.size)])
-    data = await bridged(document, bridge)
-    if data is document:
-        raise http_error(DriveError("not_text", "The page is not UTF-8, so it opens as it is"))
-    media = found.content_type
-    if "charset" not in media:
-        media += "; charset=utf-8"
-    return Response(
-        content=data,
-        media_type=media,
-        headers={
-            "ETag": f'"{found.sha256}.{bridge.digest}"',
-            "Cache-Control": "private, no-cache",
-            "Content-Security-Policy": "sandbox; default-src 'none'",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
+@router.post("/{space}/page-grant", response_model=PageGrantOut)
+async def grant_page(space: str, id: str, caller: CurrentUserId) -> PageGrantOut:
+    """The prefix the app frames the HTML page ``id`` under, by its path in
+    the space (``services/drive_page_grants``)."""
+    with Errors("open a Drive page"):
+        sp = await drive.open(caller, space)
+        prefix, expires_at = await mint_page_grant(sp, caller, await drive.stat(sp, entry_id=id))
+    return PageGrantOut(prefix=prefix, expires_in=seconds_left(expires_at))
 
 
 @router.get("/{space}/comment-counts", response_model=CommentCountsOut)

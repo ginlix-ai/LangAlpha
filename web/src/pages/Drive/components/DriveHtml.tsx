@@ -1,157 +1,89 @@
-import React, { Suspense, useEffect, useEffectEvent, useRef, useState } from 'react';
-import { useDrivePage } from '@/hooks/useDriveComments';
-import { cn } from '@/lib/utils';
+import { Suspense, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useDriveFrame, type DrivePage } from '@/hooks/useDriveComments';
+import { sectionOf } from '@/lib/driveLinks';
 import type { ViewerCommentsTarget } from '@/pages/ChatAgent/components/viewers/comments/ViewerComments';
 import { CodeFile } from '@/pages/ChatAgent/components/viewers/comments/code/CodeFile';
+import { BridgedFrame } from '@/pages/ChatAgent/components/viewers/html/BridgedFrame';
 import { LazyCommentLayer } from '@/pages/ChatAgent/components/viewers/html/comments/lazyCommentLayer';
-import { SERVED_HTML_PERMISSIONS, SERVED_HTML_SANDBOX } from '@/pages/ChatAgent/components/viewers/html/sandbox';
-import { useBridgeMessage, usePageBridge } from '@/pages/ChatAgent/components/viewers/html/usePageBridge';
+import { useFragmentScroll, useFrameLinks } from '@/pages/ChatAgent/components/viewers/html/liveFrame';
+import type { PageBridge } from '@/pages/ChatAgent/components/viewers/html/usePageBridge';
 import { useDriveContext } from '../driveContext';
-import { DriveLoading } from './DriveLoading';
-import '@/pages/ChatAgent/components/viewers/html/BridgedFrame.css';
+import { PaneProblem } from './PaneProblem';
+
+/** A load waits on every script and font the page pulls, so past this the page shows as it draws. */
+const COVER_CAP_MS = 800;
 
 /**
- * The longest the frame stays out of sight waiting for its `load`, which waits
- * on every script and font the page pulls: past it the page shows as it draws.
+ * An HTML file in the Drive, framed at an address of its own as a workspace's
+ * is (`useDriveFrame`): its scripts run on an opaque origin and read nothing of
+ * the app, what it names by relative path is the file beside it, and a link to
+ * another file opens that in the Drive. The comment layer draws over it where
+ * its current content takes comments; a page the server cannot bridge (one
+ * that is not UTF-8) still shows, and `onDocumentFailed` says it takes none,
+ * or that the page is back.
  */
-const REVEAL_CAP_MS = 800;
-
-/** The file and version a page is drawn from: its head, or one version looked back at. */
-export interface DrivePage {
-  entryId: string;
-  /** The bytes' hash, which keys the text read with its bridge. */
-  sha: string;
-  seq: number | null;
-  /**
-   * The version those bytes are read at: `seq`, or for the head the version
-   * the entry named with `sha`, so a save made since never lands under it.
-   */
-  at: number | null;
-}
-
-/**
- * An HTML file in the Drive. A workspace's HTML is served from the file
- * server's origin; a Drive file has no such origin, so the page frames its
- * markup in an opaque origin under the same sandbox tokens served HTML gets:
- * its scripts run, and it reads nothing of the app. A file that loads its
- * neighbours by relative path finds none here.
- *
- * The page is read with the bridge first in its head (`comments` where its
- * current content takes comments, `view` otherwise), so the comment layer
- * draws over it as it does over a workspace page. Should that read fail (a
- * page past what the server reads whole), the markup is framed as it is, with
- * no bridge and no comments, and `onUnbridged` says so, so nothing offers a
- * comment the page cannot take.
- */
-export function DriveHtml({ content, name, source, page, comments, onUnbridged }: {
-  content: string;
+export function DriveHtml({ content, name, source, page, comments, onDocumentFailed }: {
+  content: string | null;
   name: string;
   source: boolean;
-  page: DrivePage | null;
+  page: DrivePage;
   comments: ViewerCommentsTarget | null;
-  /** The page is framed with no bridge, or has one again. */
-  onUnbridged?: (unbridged: boolean) => void;
+  onDocumentFailed?: (failed: boolean) => void;
 }) {
-  const { here: { ref: space } } = useDriveContext();
-  const read = useDrivePage(source ? null : space, page && { ...page, inject: comments ? 'comments' : 'view' });
-  // Its source takes comments on its lines, bridge or none.
-  const unbridged = !source && (!page || (!read.isPending && !read.data));
-  const report = useEffectEvent((now: boolean) => onUnbridged?.(now));
-  // Said again for each content: what hears it keeps it by the bytes it was said of.
-  useEffect(() => report(unbridged), [unbridged, content]);
   if (source) {
     return (
       <div className="p-4">
-        <CodeFile content={content} language="html" lineRange={null} comments={comments} />
+        <CodeFile content={content ?? ''} language="html" lineRange={null} comments={comments} />
       </div>
     );
   }
-  // Pending covers a read still waiting to be asked (`useDrivePage`), which is not loading yet.
-  if (page && read.isPending) {
-    return <div className="drive-html"><DriveLoading /></div>;
-  }
-  const shown = read.data;
-  // A new text is a new page, so it waits to be shown again.
-  if (!page || !shown) return <DriveFrame key={content} docKey={null} doc={content} title={name} comments={null} />;
-  const docKey = `${page.entryId}:${shown.sha}`;
-  return (
-    <DriveFrame
-      // A new document is a new frame, which says hello again.
-      key={`${docKey}:${comments ? 'c' : 'v'}`}
-      docKey={docKey}
-      doc={shown.doc}
-      title={name}
-      // A comment is made on the page on screen, which trails the head while
-      // a new save of it is read.
-      comments={comments && { ...comments, fileSha: shown.sha }}
-    />
-  );
+  return <DrivePageFrame name={name} page={page} comments={comments} onDocumentFailed={onDocumentFailed} />;
 }
 
-/**
- * The page as a `srcDoc` frame. With a `docKey` it speaks the page bridge,
- * with the comment layer over it: its origin is opaque, so the bridge knows it
- * by its window alone (`usePageBridge` with origin `'null'`), and
- * `allow-same-origin` never joins its sandbox, since a `srcDoc` frame with it
- * would be the app. With none it is the markup as it is, on paper, no bridge:
- * what a page shows when its bridged read failed.
- */
-export function DriveFrame({ docKey, doc, title, comments }: {
-  /** Which document this is, one file at one content; null for the markup with no bridge. */
-  docKey: string | null;
-  doc: string;
-  title: string;
+function DrivePageFrame({ name, page, comments, onDocumentFailed }: {
+  name: string;
+  page: DrivePage;
   comments: ViewerCommentsTarget | null;
+  onDocumentFailed?: (failed: boolean) => void;
 }) {
-  const frameRef = useRef<HTMLIFrameElement>(null);
-  // Out of sight until its document has loaded, or for a short while at
-  // most: before that it is the blank paper a frame starts on, which flashed
-  // white over a dark page before the report painted its own ground.
-  const [shown, setShown] = useState(false);
-  useEffect(() => {
-    const cap = setTimeout(() => setShown(true), REVEAL_CAP_MS);
-    return () => clearTimeout(cap);
-  }, []);
-  const bridge = usePageBridge({ frameRef, origin: docKey ? 'null' : null, frameKey: docKey });
-  // The ground the page paints, drawn behind the frame and the layer.
-  const [ground, setGround] = useState<string | null>(null);
-  useBridgeMessage(bridge, 'page:ground', (message) => setGround(message.color));
-
+  const { t } = useTranslation();
+  const { here: { ref: space }, go } = useDriveContext();
+  const { source, failed, retry, onUnbridged: unbridged } = useDriveFrame(space, page, comments ? 'comments' : 'view', () => onDocumentFailed?.(true));
+  const [bridge, setBridge] = useState<PageBridge | null>(null);
+  useFrameLinks(bridge, (path, fragment) => go({ file: path, section: sectionOf(fragment) }));
+  // A link with a query of its own, or a script, leads the frame to another file, which this one's comments are not on.
+  const onThisPage = (b: PageBridge) => b.path === null || b.path === page.path;
+  useFragmentScroll(bridge, page.section ?? null, null);
   return (
-    <div
-      className={cn('drive-html', docKey && 'bridged-frame drive-html-page', shown && 'is-shown')}
-      style={ground ? ({ '--page-ground': ground } as React.CSSProperties) : undefined}
-    >
-      {!shown && <DriveLoading />}
-      <iframe
-        ref={frameRef}
-        className={docKey ? 'bridged-frame-doc' : cn('drive-html-frame', shown && 'is-shown')}
-        data-state={docKey ? (shown ? 'shown' : 'pending') : undefined}
-        title={title}
-        srcDoc={doc}
-        sandbox={SERVED_HTML_SANDBOX}
-        allow={SERVED_HTML_PERMISSIONS}
-        // A crafted link's query must not reach a page that reads its referrer.
-        referrerPolicy="no-referrer"
-        onLoad={() => setShown(true)}
-      />
-      {docKey && comments && (
-        <div className="bridged-frame-overlay">
-          {/* Its own boundary: the layer's chunk loading must not hide the page. */}
+    <div className="drive-html">
+      <BridgedFrame
+        source={source}
+        title={name}
+        groundKey={page.entryId}
+        coverCapMs={COVER_CAP_MS}
+        notice={failed ? <PaneProblem line={t('drive:errors.loadFailed')} onRetry={retry} /> : undefined}
+        onBridge={(next) => {
+          setBridge(next);
+          if (next.ready && onThisPage(next)) onDocumentFailed?.(false);
+        }}
+        onUnbridged={unbridged}
+        overlay={(shown, view) => comments && onThisPage(shown) && (
+          // Its own boundary: the layer's chunk loading must not hide the page.
           <Suspense fallback={null}>
             <LazyCommentLayer
               tabId={comments.tabId}
               workspaceId={comments.workspaceId}
               target={comments}
-              bridge={bridge}
-              view={{ key: docKey, shown }}
+              bridge={shown}
+              view={view}
               active={comments.active}
               ui={comments.ui}
-              fileSha={comments.fileSha}
+              fileSha={page.sha}
             />
           </Suspense>
-        </div>
-      )}
+        )}
+      />
     </div>
   );
 }

@@ -719,23 +719,12 @@ async def write(
         mark = memos.checked(mark)
     bounds = bounds or await limits(space)
     path = normalize(path)
-    is_text = _bytes.kept_as_text(path, data)
-    stored = is_storage_enabled() and not is_text
-    cap = bounds.max_request_bytes
-    if not (stored or is_text):
-        cap = min(cap, _config().max_file_bytes_in_database)
-    bounds.too_large(len(data), cap)
-    sha = await _bytes.digest(data)
-    ref = ContentRef(
-        sha256=sha,
-        size=len(data),
-        is_text=is_text,
-        content_type=_bytes.content_type(path.rsplit("/", 1)[-1], is_text, content_type),
-    )
+    ref = await _bytes.described(path, data, bounds, content_type)
+    stored = _bytes.for_store(ref)
     blob_user_id = None
     if stored:
         blob_user_id = space.bytes_owner
-        if not await _bytes.registered(blob_user_id, sha):
+        if not await _bytes.registered(blob_user_id, ref.sha256):
             await room_for(
                 space,
                 path,
@@ -748,7 +737,7 @@ async def write(
                 bounds=bounds,
                 note=note,
             )
-            await _bytes.upload(blob_user_id, sha, data)
+            await _bytes.upload(blob_user_id, ref.sha256, data)
     return await save(
         space,
         path,

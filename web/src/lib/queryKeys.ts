@@ -201,6 +201,10 @@ export const queryKeys = {
     shared:      (wsId: string) => [...queryKeys.shareLinks.byWorkspace(wsId), 'shared'],
     // One of the owner's links read by its code, where the workspace is not at hand.
     byCode:      (code: string) => [...queryKeys.shareLinks.all, 'code', code],
+    // Where anyone's link opens for the person, and what it is.
+    opens:       (code: string) => [...queryKeys.shareLinks.all, 'opens', code],
+    // The files others shared with the person.
+    withMe:      ['shareLinks', 'with-me'],
   },
   // What an `/s/` or `/a/` page resolves to. The visitor flag is part of the
   // question: the owner gets a different answer for the same code.
@@ -557,10 +561,9 @@ export const queryKeys = {
     links:    (space: string) => [...queryKeys.drive.linksAll, space],
     commentCountsAll: ['drive', 'comment-counts'],
     commentCounts: (space: string) => [...queryKeys.drive.commentCountsAll, space],
-    // An HTML file's text with a page bridge in its head, fixed by its bytes'
-    // hash and the bridge asked for (`comments` or `view`).
-    page:     (space: string, entryId: string, sha: string, inject: string, seq: number | null) =>
-      [...queryKeys.drive.all, 'page', space, entryId, sha, inject, seq ?? 0],
+    // Where an HTML file is framed. Apart from the space's own keys, which a
+    // change to its files reads again: its grant holds until it runs out.
+    pageGrant: (space: string, entryId: string) => [...queryKeys.drive.all, 'page-grant', space, entryId],
   },
   sharedWorkspaces: {
     all:     ['sharedWorkspaces'],

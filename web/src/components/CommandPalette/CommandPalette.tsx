@@ -1,10 +1,12 @@
-import { useEffect, useId, useMemo, useRef, type KeyboardEvent } from 'react';
+import { Suspense, useEffect, useId, useMemo, useRef, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { isImeComposing } from '@/lib/ime';
 import { focusIsLost, focusWithoutRing, lastInputWasPointer } from '@/lib/inputModality';
 import { cn } from '@/lib/utils';
+import { SaveSharedCopy } from '@/pages/Drive/LazySaveSharedCopy';
 import { PaletteField } from './PaletteField';
 import { PaletteFooter } from './PaletteFooter';
 import { PaletteRow } from './PaletteRow';
@@ -17,7 +19,7 @@ import type { PaletteAction, PaletteItem } from './types';
 import type { Verbs } from './rows';
 import { useLocalSources } from './useLocalSources';
 import { usePaletteView, type PaletteDispatch, type Wait } from './usePaletteView';
-import { useArchiveThread, useVerbs } from './useVerbs';
+import { useArchiveThread, useSaveShared, useVerbs } from './useVerbs';
 import { useViewResult } from './useViewResult';
 import './CommandPalette.css';
 
@@ -47,6 +49,8 @@ export default function CommandPalette({ open, onClose, typed, returnFocus }: Co
   // none of, so it hands it back itself, to where its host saw it last.
   const returnRef = useRef<HTMLElement | null>(null);
   const { archiveThread, dialog: archiveConfirm } = useArchiveThread();
+  const { saving, saveShared, close: closeSaving } = useSaveShared();
+  const navigate = useNavigate();
 
   return (
     <>
@@ -78,10 +82,15 @@ export default function CommandPalette({ open, onClose, typed, returnFocus }: Co
           }}
         >
           <DialogTitle className="sr-only">{t('commandPalette:palette.title')}</DialogTitle>
-          <PaletteBody open={open} onClose={onClose} typed={typed} archiveThread={archiveThread} />
+          <PaletteBody open={open} onClose={onClose} typed={typed} archiveThread={archiveThread} saveShared={saveShared} />
         </DialogContent>
       </Dialog>
       {archiveConfirm}
+      {saving && (
+        <Suspense fallback={null}>
+          <SaveSharedCopy {...saving} onClose={closeSaving} onOpen={(route) => void navigate(route)} />
+        </Suspense>
+      )}
     </>
   );
 }
@@ -103,24 +112,22 @@ function performAction(action: PaletteAction, dispatch: PaletteDispatch, close: 
   action.run();
 }
 
-interface BodyProps {
+interface BodyProps extends Pick<Verbs, 'archiveThread' | 'saveShared'> {
   open: boolean;
   onClose: () => void;
   typed: string;
-  archiveThread: Verbs['archiveThread'];
 }
 
 /** Mounted with the dialog's content, so every open starts from an empty field. */
-function PaletteBody({ open, onClose, typed, archiveThread }: BodyProps) {
+function PaletteBody({ open, onClose, typed, archiveThread, saveShared }: BodyProps) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const listId = useId();
   const listRef = useRef<HTMLDivElement>(null);
   const { frames, top, drilled, actionsOf: actionsOfId, actionIndex, edit, waiting, waitedOut, dispatch } = usePaletteView(open, typed);
   const { spec, query, chosenId, lead } = top;
-  const verbs = useVerbs(archiveThread);
+  const verbs = useVerbs({ archiveThread, saveShared });
   const view = useViewResult(spec, query, verbs, useLocalSources(verbs));
-  const placePending = verbs.newWork.pending;
 
   const flat = useMemo(() => view.groups.flatMap((group) => group.items), [view.groups]);
   const chosenAt = chosenId ? flat.findIndex((item) => item.id === chosenId) : -1;
@@ -153,16 +160,16 @@ function PaletteBody({ open, onClose, typed, archiveThread }: BodyProps) {
   const perform = (action: PaletteAction) => performAction(action, dispatch, onClose);
   // Enter on the first row waits for rows that may still arrive above it
   // (what a pack's kind says the words most likely name, a thread they
-  // name), then an action that starts a thread waits out the place's lookup.
-  // Then it runs on this render's rows, unless the palette closed meanwhile
-  // (it stays mounted for its exit). Every action that runs closes the
-  // palette, so a wait fires at most once an open. A wait on a server that
-  // may only add rows above Ask lasts SERVER_LEAD_WAIT_MS at most, then takes
-  // the row that leads.
+  // name), then an action waits out what it goes by (`pending`: where new
+  // work goes, what a pasted link is). Then it runs on this render's rows,
+  // unless the palette closed meanwhile (it stays mounted for its exit).
+  // Every action that runs closes the palette, so a wait fires at most once
+  // an open. A wait on a server that may only add rows above Ask lasts
+  // SERVER_LEAD_WAIT_MS at most, then takes the row that leads.
   const mustWait = (wait: Wait) => {
     const action = target(wait);
     const rowsComing = view.rowsPending || (view.serverMayLead && !(waitedOut && wait === waiting));
-    return (wait.kind === 'row' && !wait.id && rowsComing) || (placePending && action?.effect === 'run' && !!action.startsThread);
+    return (wait.kind === 'row' && !wait.id && rowsComing) || (action?.effect === 'run' && !!action.pending);
   };
   const runWhenReady = (wait: Wait) => {
     const action = target(wait);
@@ -318,7 +325,7 @@ function PaletteBody({ open, onClose, typed, archiveThread }: BodyProps) {
         chips={chips}
         onLeave={() => dispatch(editing ? { type: 'endEdit' } : { type: 'leave' })}
         trailing={trailing}
-        busy={view.rowsPending || view.serverMayLead || view.pending || (!!waiting && placePending)}
+        busy={view.rowsPending || view.serverMayLead || view.pending || (!!waiting && !ready)}
         combobox={{
           'aria-describedby': describedId,
           'aria-controls': listId,

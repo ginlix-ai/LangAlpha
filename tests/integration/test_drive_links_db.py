@@ -243,6 +243,35 @@ async def test_a_page_moved_alone_never_takes_its_new_folders_files(space):
     assert now.seq == link.shared_seq + 1
 
 
+async def test_a_copy_is_read_whole_from_the_version_visitors_see(space):
+    page, link = await _site(space)
+    held = await artifacts.shared_version_files(link)
+    assert {p: f.content for p, f in held.items()} == {
+        "pages/index.html": _PAGE.format("one").encode(),
+        "pages/data.json": b'{"n": 1}',
+        "assets/app.css": b"a{}",
+    }
+    # Read before the next version, or before it was stopped: nothing, so no
+    # copy mixes two versions or outlives the link.
+    await save_text(space, "Site/pages/data.json", '{"n": 2}')
+    after, _ = await _follow(space, page)
+    assert await artifacts.shared_version_files(link) == {}
+    assert (await artifacts.shared_version_files(after))["pages/data.json"].content == b'{"n": 2}'
+    await artifacts.unshare(user_id=space.bytes_owner, artifact_id=link.artifact_id)
+    assert await artifacts.shared_version_files(after) == {}
+
+
+async def test_a_copy_reads_nothing_once_its_link_opens_to_others_or_its_file_is_gone(space):
+    page, link = await _site(space)
+    owner = {"user_id": space.bytes_owner, "artifact_id": link.artifact_id}
+    narrowed = await artifacts.set_audience(**owner, audience="organization", team_id="t-1")
+    assert await artifacts.shared_version_files(link) == {}
+    assert await artifacts.shared_version_files(narrowed)
+    async with writes.locked(space.space_id, LIMITS) as tx:
+        await trash_rows.trash(tx, page.path, person_of(space), None, False)
+    assert await artifacts.shared_version_files(narrowed) == {}
+
+
 async def _behind(space):
     return [a.artifact_id for a in await artifacts.list_drive_links(space.space_id, behind=True)]
 

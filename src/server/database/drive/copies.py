@@ -117,13 +117,15 @@ _CONTENTS_SQL = """
 
 _ENTRIES_SQL = """
     INSERT INTO drive_entries (entry_id, space_id, path, path_key, parent, name, kind,
-                               head_seq, changed_seq, created_at, modified_at, past_savers)
+                               head_seq, changed_seq, created_at, modified_at, past_savers,
+                               from_link)
     SELECT u.made, %(space)s, u.path, u.key, u.parent, u.name, e.kind,
            CASE WHEN e.kind = 'file' THEN 1 END, %(seq)s,
            CASE WHEN %(moved)s THEN e.created_at ELSE now() END,
            CASE WHEN %(moved)s THEN e.modified_at ELSE now() END,
            ARRAY(SELECT unnest(e.past_savers) UNION
-                 SELECT v.actor_user_id FROM drive_versions v WHERE v.entry_id = e.entry_id)
+                 SELECT v.actor_user_id FROM drive_versions v WHERE v.entry_id = e.entry_id),
+           e.from_link
       FROM unnest(%(ids)s::uuid[], %(made)s::uuid[], %(paths)s::text[], %(keys)s::text[],
                   %(parents)s::text[], %(names)s::text[])
            AS u(id, made, path, key, parent, name)
@@ -304,11 +306,6 @@ async def _place(
     below = max(path_bytes(r["path"]) for r in rows) - path_bytes(found.path)
     deeper = max(path_depth(r["path"]) for r in rows) - path_depth(found.path)
     wanted = await dst.place(to, len(rows))
-    target, n = wanted, 1
-    while await dst.live(target) is not None:
-        n += 1
-        if n > trash.NAMES_TRIED:
-            raise DriveError("exists", f"No free name beside {wanted}")
-        target = trash.beside(wanted, n, folder=found.kind == "folder", below=below)
+    target = await dst.free_name(wanted, folder=found.kind == "folder", below=below)
     check_under(target, below, deeper)
     return target

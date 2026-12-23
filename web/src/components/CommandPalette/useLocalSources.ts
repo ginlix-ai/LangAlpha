@@ -89,7 +89,7 @@ export function useLocalSources(v: Verbs) {
                     message: `/${command} `,
                     commands: [{ type: 'skill', name: command, skillName: skill.name, description: skill.description }],
                   }),
-                true,
+                newWork.pending,
               ),
               plugins,
             ]
@@ -154,16 +154,16 @@ export function useLocalSources(v: Verbs) {
 
   const nextTheme = theme === 'dark' ? 'light' : 'dark';
   /** One of the app's actions: `name` is its keywords' key, and its id. */
-  const action = (name: string, title: string, icon: PaletteItem['icon'], run: () => void, meta?: string, startsThread = false): PaletteItem => ({
+  const action = (name: string, title: string, icon: PaletteItem['icon'], run: () => void, meta?: string, pending = false): PaletteItem => ({
     id: `action:${name}`,
     icon,
     title,
     keywords: t(`commandPalette:palette.keywords.${name}`),
     meta,
-    actions: [runs('run', t('commandPalette:palette.do.run'), icon, run, startsThread)],
+    actions: [runs('run', t('commandPalette:palette.do.run'), icon, run, pending)],
   });
   const actions = [
-    ...(newWork.canStartThread ? [action('newThread', t('commandPalette:palette.action.newThread'), SquarePen, () => v.newThread(undefined), newWork.where, true)] : []),
+    ...(newWork.canStartThread ? [action('newThread', t('commandPalette:palette.action.newThread'), SquarePen, () => v.newThread(undefined), newWork.where, newWork.pending)] : []),
     // A turn later: the dialog's field takes focus as it mounts, and in the
     // same commit the palette's focus trap would take it back.
     action('newWorkspace', t('commandPalette:palette.action.newWorkspace'), FolderPlus, () => window.setTimeout(() => openCreateWorkspace?.(), 0)),

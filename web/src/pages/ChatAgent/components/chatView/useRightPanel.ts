@@ -23,8 +23,8 @@ import { DEFAULT_PANEL_WIDTH, detailPanelWidth } from '../filePanel/detailWidth'
 import { panelWidthFor, panelWidthKind, readKeptWidths, saveKeptWidths, withKeptWidth, type PanelTabKind } from '../filePanel/panelWidths';
 import { usePanelAsks, usePanelLinkOpen, usePanelOpen } from './usePanelLinks';
 import { driveRouteLocation } from '../../utils/agentArtifactRouting';
-import type { DriveLocation } from '@/lib/driveLinks';
-import { useFileDeepLink } from './useFileDeepLink';
+import { DRIVE_ROUTE, type DriveLocation } from '@/lib/driveLinks';
+import { useDeepLink, useFileDeepLink } from './useFileDeepLink';
 import { useChatBrowser } from './useChatBrowser';
 import { showsLiveInStatus } from '../toolDisplayConfig';
 
@@ -605,6 +605,11 @@ export function useRightPanel({
     if (loc) openInPanel({ kind: 'drive', loc });
     return loc !== null;
   }, [isMobile, offered, landInFilePanel, openInPanel]);
+
+  // The ?drive= link opens the panel at a place in the person's Drive, spelled
+  // as the Drive page's own query.
+  const openDrivePlace = useCallback((place: string) => void handleOpenAppRoute(`${DRIVE_ROUTE}?${place}`), [handleOpenAppRoute]);
+  useDeepLink('drive', isActive, openDrivePlace);
 
   // Whether the reader has a Drive, and how a thread opens, are the view's to add (ChatView).
   const linkActions = useMemo<Omit<LinkActions, 'drive' | 'openThread' | 'threads'>>(
