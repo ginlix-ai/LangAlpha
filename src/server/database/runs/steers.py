@@ -1229,10 +1229,11 @@ async def cancel_run_steers(
     (not chat-app) steers, oldest first, as ``[{content, request_key,
     timestamp}]``; a chat-app steer reaches its gateway at the run's end
     instead. A stop by an agent leaves the user's for the run's ending to
-    settle, as nobody is there to take them back. The rows the run holds wait
-    for its ending (``count_held_user_steers``)."""
+    settle, as nobody is there to take them back, and what another member of a
+    shared workspace keeps stays theirs, as at the run's ending. The rows the
+    run holds wait for its ending (``count_held_user_steers``)."""
     params = {"okey": steer_ordering_key(thread_id), "run_id": run_id}
-    free = _NOT_HELD_BY_RUN_SQL
+    free = f"{_NOT_HELD_BY_RUN_SQL} AND {_SETTLED_BY_RUN_SQL}"
     async with conn.cursor(row_factory=dict_row) as cur:
         if not by_user:
             await _end_thread_steers(
