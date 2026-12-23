@@ -19,6 +19,7 @@
 import { test, expect, mockAPI } from './fixtures.js';
 import { edgeOn, keyboardFocus, outlineOn, tabTo, unpainted } from './helpers/focusPaint.js';
 import { sampleWorkspace } from './helpers/mockResponses.js';
+import { TH, WS, chatViewOverrides, replayNothing } from './helpers/chatScenario.js';
 
 // The account button in the sidebar footer, chosen because it is a plain
 // DropdownMenu over the shared ui/ wrapper -- whatever is true here is true of
@@ -46,6 +47,23 @@ async function openGallery(page) {
     return route.fulfill({ json: { workspaces, total: workspaces.length, limit: 100, offset: 0 } });
   });
   await page.goto('/chat');
+}
+
+// The Browser tab with no browser open, which is its start page.
+async function openBrowserStart(page) {
+  await mockAPI(page, {
+    ...chatViewOverrides({ workspaces: [sampleWorkspace({ computer_id: 'c-1' })] }),
+    'GET /features': { features: [{ key: 'browser', enabled: true }] },
+    'GET /computers': {
+      computers: [{ computer_id: 'c-1', kind: 'cloud', name: 'Cloud computer', status: 'running', is_primary: true, workspace_count: 1 }],
+    },
+    [`POST /workspaces/${WS}/sandbox/browser-view`]: { state: 'idle' },
+  });
+  await replayNothing();
+  await page.goto(`/chat/t/${TH}`);
+  await page.locator('button[title="Workspace Files"]').click();
+  await page.getByRole('button', { name: 'New tab', exact: true }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Browser' }).click();
 }
 
 /** Is a focus indicator actually painted on the element that holds focus? */
@@ -248,6 +266,8 @@ const WORKSPACE_PILL = `.rings-within:has(> ${WORKSPACE_SEARCH})`;
 // The name field of the Create Workspace modal: a call site of the shared
 // ui/ Input, which drew a ring of its own rather than the baseline.
 const SHARED_INPUT = '.cwm-modal .cwm-field input';
+const BROWSER_BOX = '.browser-start-box';
+const BROWSER_START = `${BROWSER_BOX} > input`;
 
 /**
  * One row per kind of text field in the app; `open` is how to get to it, and
@@ -262,6 +282,7 @@ const CLICKED = [
     rings: WORKSPACE_PILL,
     open: openGallery,
   },
+  { field: "the Browser tab's start page", sel: BROWSER_START, rings: BROWSER_BOX, open: openBrowserStart },
   {
     // The shared primitive is the other half of the app's text fields: it drew
     // its own `focus-visible:ring-2` rather than the baseline, on the same
@@ -287,7 +308,9 @@ test.describe('a text field clicked with the mouse', () => {
       // question as "no outline": half the app draws its ring as a Tailwind
       // box-shadow, and `outline: none` cannot suppress one. Reading the shadow
       // against its own resting value is what makes restoring a `ring-2` on
-      // this field fail here instead of passing quietly.
+      // this field fail here instead of passing quietly. Blurred first: the
+      // start page's field takes focus as it opens.
+      await target.blur();
       const resting = await outlineOn(page, sel);
 
       await target.click();
@@ -331,6 +354,7 @@ test.describe('a borderless field inside a box that owns the edge', () => {
       box: WORKSPACE_PILL,
       open: openGallery,
     },
+    { field: "the Browser tab's start page", sel: BROWSER_START, box: BROWSER_BOX, open: openBrowserStart },
   ];
 
   for (const { field, sel, box, open, lit = true } of BOXED) {
@@ -338,7 +362,7 @@ test.describe('a borderless field inside a box that owns the edge', () => {
       if (open) await open(page);
       const target = page.locator(sel);
       await expect(target).toBeVisible(FIRST_PAINT);
-      if (!lit) await target.blur();
+      await target.blur();
       const restingBox = lit ? null : await edgeOn(page, box);
       const resting = await outlineOn(page, sel);
 
@@ -347,7 +371,7 @@ test.describe('a borderless field inside a box that owns the edge', () => {
       expect(clicked.focused).toBe(true);
       expect(unpainted(clicked.style, clicked.color)).toBe(true);
       expect(clicked.shadow).toBe(resting.shadow);
-      if (lit) await expect.poll(() => edgeOn(page, box)).toMatchObject({ accent: true });
+      if (lit) await expect.poll(() => edgeOn(page, box)).toMatchObject({ accent: true, halo: true });
       else expect(await edgeOn(page, box)).toEqual(restingBox);
     });
   }
@@ -364,7 +388,10 @@ test.describe('a text field reached by keyboard', () => {
       await expect(page.locator(sel)).toBeVisible(FIRST_PAINT);
       await keyboardFocus(page, sel);
       expect(await outlineOn(page, sel)).toMatchObject({ focused: true });
-      expect(await outlineOn(page, rings ?? sel)).toMatchObject({ style: 'solid' });
+      // Held off under the pointer, the ring is still solid, only transparent.
+      const ring = await outlineOn(page, rings ?? sel);
+      expect(ring.style).toBe('solid');
+      expect(unpainted(ring.style, ring.color)).toBe(false);
     });
   }
 
