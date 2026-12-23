@@ -53,6 +53,29 @@ _DECISIONS = {
 # the answer back to the attempt that was asked.
 CONFIRM_TOKEN_KEY = "confirm_token"
 
+# Where the broker took the call: from here its status is the order's, not its
+# own. ``pending_confirm`` and ``unknown`` are left out: the first still asks
+# somebody something, and nobody knows whether the second was taken.
+TAKEN_STATUSES: tuple[AttemptStatus, ...] = (
+    AttemptStatus.SUBMITTED,
+    AttemptStatus.WORKING,
+    AttemptStatus.PARTIALLY_FILLED,
+    AttemptStatus.FILLED,
+    AttemptStatus.CANCELLED,
+    AttemptStatus.EXPIRED,
+    AttemptStatus.HANDED_OFF,
+)
+
+
+def renamed_sql(call: str) -> str:
+    """``call`` is a change the broker took and answered with a new id for the order.
+
+    The order it changed has ended under the old id, so this is the one row that
+    stands for the new one.
+    """
+    return f"""({call}.action = '{OrderAction.REPLACE}' AND {call}.status = ANY(%(taken)s)
+        AND {call}.vendor_order_id <> {call}.order_json ->> 'target_ref')"""
+
 
 def row_as_json(row: dict[str, Any] | None) -> dict[str, Any] | None:
     """UUIDs as strings at the boundary, so a row is JSON-serializable as read.
@@ -764,39 +787,48 @@ async def fetch_attempt_status(attempt_id: str) -> dict[str, Any] | None:
 
 
 async def latest_attempt_for_vendor_order(
-    user_id: str, vendor: str, vendor_order_id: str, *, account_ref: str | None
+    user_id: str, vendor: str, vendor_order_id: str, *, account_ref: str | None, follow_changes: bool
 ) -> str | None:
-    """The newest attempt of this user's that owns a vendor order id, or None.
+    """The attempt of this user's that placed the order a vendor order id names, or None.
 
     An amend names an order somebody already placed, and this is what turns
     that name back into the attempt that placed it, so a cancel and its
     placement read as one order's history rather than two unrelated rows. The
     account is part of that name: an order id is unique only within one.
+
+    Some brokers give an order a new id when it is changed, and only the
+    replace learned that one. With ``follow_changes`` the answer for it is the
+    placement that was changed, and without it None. Whichever call got the id
+    last is asked, since an id can come round again.
     """
     if not (vendor_order_id or "").strip() or not (vendor or "").strip():
         return None
     async with get_db_connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
-                """
-                SELECT attempt_id FROM order_attempts
-                 WHERE user_id = %s AND vendor = %s
-                   AND account_ref IS NOT DISTINCT FROM %s
-                   AND vendor_order_id = %s
-                   AND action = ANY(%s)
+                f"""
+                SELECT CASE WHEN action = ANY(%(creating)s) THEN attempt_id
+                            WHEN %(follow)s THEN parent_attempt_id END
+                  FROM order_attempts AS call
+                 WHERE user_id = %(user)s AND vendor = %(vendor)s
+                   AND account_ref IS NOT DISTINCT FROM %(account)s
+                   AND vendor_order_id = %(order)s
+                   AND (action = ANY(%(creating)s) OR {renamed_sql("call")})
                  ORDER BY created_at DESC, attempt_id DESC
                  LIMIT 1
                 """,
-                (
-                    user_id,
-                    vendor,
-                    account_ref,
-                    vendor_order_id,
-                    [str(a) for a in CREATING_ACTIONS],
-                ),
+                {
+                    "user": user_id,
+                    "vendor": vendor,
+                    "account": account_ref,
+                    "order": vendor_order_id,
+                    "creating": [str(a) for a in CREATING_ACTIONS],
+                    "taken": [str(s) for s in TAKEN_STATUSES],
+                    "follow": follow_changes,
+                },
             )
             row = await cur.fetchone()
-    return None if row is None else str(row[0])
+    return str(row[0]) if row and row[0] else None
 
 
 async def latest_attempt_for_confirm_token(

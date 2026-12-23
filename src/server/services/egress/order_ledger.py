@@ -238,7 +238,13 @@ class OrderAttemptLedger:
             return None
         try:
             parent = await latest_attempt_for_vendor_order(
-                self._user_id, vendor, target, account_ref=parsed.account_ref
+                self._user_id,
+                vendor,
+                target,
+                account_ref=parsed.account_ref,
+                # A confirm releases its parent, and the placement of an order
+                # since changed has ended.
+                follow_changes=action != OrderAction.CONFIRM,
             )
             if parent is None and action == OrderAction.CONFIRM:
                 parent = await latest_attempt_for_confirm_token(
