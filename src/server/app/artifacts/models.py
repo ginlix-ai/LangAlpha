@@ -37,6 +37,7 @@ from src.server.database.artifacts.comments import (
     CommentPicture,
     picture_type,
 )
+from src.server.models.bot import BotAvatar
 from src.server.services.artifacts import snapshot
 from src.server.utils.pg_sanitize import uuid_text
 
@@ -218,19 +219,38 @@ class ArtifactThreadResponse(BaseModel):
 
 
 class DefaultDestination(BaseModel):
-    rule: Literal["bound", "beside", "creator", "worked", "new"]
+    rule: Literal["bound", "bot", "beside", "creator", "worked", "new"]
     thread: ArtifactThreadResponse | None
     workspace_id: str
 
 
+class DestinationBotResponse(BaseModel):
+    """A bot comments may go to; ``thread_id`` is its own conversation, which
+    a binding names to assign it the file."""
+
+    bot_id: str
+    name: str
+    handle: str
+    avatar: BotAvatar | None = None
+    thread_id: str
+    #: ``file`` for the bot that made it, ``work`` for the one that handed off
+    #: the work it came from.
+    made: Literal["file", "work"] | None = None
+
+
 class DestinationsResponse(BaseModel):
     default: DefaultDestination
+    #: Where comments go once the file is unbound; ``default`` when it is not bound.
+    automatic: DefaultDestination
     bound: ArtifactThreadResponse | None
     beside: ArtifactThreadResponse | None
     creator: ArtifactThreadResponse | None
     #: A Drive file's: the thread that last worked on it, where the caller
     #: may still send its comments; null for any other record.
     worked: ArtifactThreadResponse | None = None
+    #: The caller's bots that can take the comments, in the order menus list
+    #: them: the one that made it, the one beside, then the latest active.
+    bots: list[DestinationBotResponse] = Field(default_factory=list)
     #: The Home a new Chief of Staff thread may take a comment in: the
     #: owner's, for a file or a Drive file the caller owns. Null for a chart,
     #: whose comments stay with its workspace, and for a member of a shared

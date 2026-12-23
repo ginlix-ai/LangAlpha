@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from psycopg.rows import dict_row
 
@@ -31,18 +31,24 @@ from src.server.database.conversation.thread_reach import (
     personal_workspace_sql,
     visible_sql,
 )
-from src.server.database.conversation._sql import group_chat
+from src.server.database.conversation._sql import bot_conversation, conversation_of, group_chat
 from src.server.database.home_workspace import excluding_stand_in, get_home_workspace_id
 from src.server.database.pool import get_db_connection
 from src.server.utils.pg_sanitize import like_escape, normalize_uuid
 
-#: Which rule picked a comment's default thread: ``worked`` for a Drive file's.
-DestinationRule = Literal["bound", "beside", "creator", "worked", "new"]
+#: Which rule picked a comment's default thread: ``bot`` for the bot that
+#: handed off the work the file came from, ``worked`` for a Drive file's.
+DestinationRule = Literal["bound", "bot", "beside", "creator", "worked", "new"]
+#: What a bot has to do with a file: it made it, or it handed off the work
+#: the file came from.
+BotPart = Literal["file", "work"]
 #: The owner's ``other_preference.artifact_comment_destination``: which thread
 #: an unbound file's comments go to.
 CommentDestination = Literal["beside", "creator", "new"]
 _FALLS_THROUGH: dict[CommentDestination, tuple[DestinationRule, ...]] = {
-    "beside": ("beside", "creator"),
+    # Work a bot handed off is the bot's to answer for, from any chat; an
+    # owner who picked one of the others keeps what they picked.
+    "beside": ("bot", "beside", "creator"),
     "creator": ("creator", "beside"),
     "new": (),
 }
@@ -145,10 +151,25 @@ async def bind(*, user_id: str, artifact_id: str, thread_id: str, caller: str) -
 
     ``DestinationUnavailable`` when the thread is not one they may go to, or
     one ``caller`` may not see.
+
+    A bot of ``user_id``'s whose conversation it is gets held first, before the record, the
+    order its delete takes them in (``bots._delete_bots``): the delete then
+    clears this binding, or this one finds the conversation archived.
     """
     async with get_db_connection() as conn:
         async with conn.transaction():
             async with conn.cursor(row_factory=dict_row) as cur:
+                await cur.execute(
+                    f"""
+                    SELECT 1 FROM bots b
+                      JOIN conversation_threads t ON t.bot_id = b.bot_id
+                      JOIN workspaces tw ON tw.workspace_id = t.workspace_id
+                     WHERE t.conversation_thread_id = %s AND tw.user_id = %s
+                       AND {bot_conversation('t')}
+                       FOR KEY SHARE OF b
+                    """,
+                    (thread_id, user_id),
+                )
                 await lock_owned(
                     cur,
                     user_id=user_id,
@@ -196,6 +217,19 @@ class DestinationThread:
 
 
 @dataclass(frozen=True)
+class DestinationBot:
+    """A bot of the caller's that comments may go to: ``thread`` is its own
+    conversation, so binding a file to that thread assigns it to the bot."""
+
+    bot_id: str
+    name: str
+    handle: str
+    settings: dict[str, Any] | None
+    thread: DestinationThread
+    made: BotPart | None = None
+
+
+@dataclass(frozen=True)
 class Destinations:
     artifact: Artifact
     bound: DestinationThread | None
@@ -204,6 +238,19 @@ class Destinations:
     preference: CommentDestination = "beside"
     #: A Drive file's: the usable thread that last worked on it (``worked``).
     worked: DestinationThread | None = None
+    #: The caller's bots that can take the comments, in the order menus list
+    #: them (``_bots``).
+    bots: tuple[DestinationBot, ...] = ()
+
+    @property
+    def bot(self) -> DestinationThread | None:
+        return next((b.thread for b in self.bots if b.made), None)
+
+    @property
+    def automatic(self) -> tuple[DestinationThread | None, DestinationRule]:
+        """Where comments go with no binding, which is what unbinding brings back."""
+        order = _DRIVE_FALLS_THROUGH if self.artifact.kind == "drive" else _FALLS_THROUGH
+        return self._first(order[self.preference])
 
     @property
     def default(self) -> tuple[DestinationThread | None, DestinationRule]:
@@ -213,8 +260,14 @@ class Destinations:
         first whatever the preference, being the owner's pick for this one
         file. One that cannot take comments now, archived or moved out of
         reach, falls through to the next."""
-        order = _DRIVE_FALLS_THROUGH if self.artifact.kind == "drive" else _FALLS_THROUGH
-        for rule in ("bound", *order[self.preference]):
+        if self.bound is not None and self.bound.usable:
+            return self.bound, "bound"
+        return self.automatic
+
+    def _first(
+        self, rules: tuple[DestinationRule, ...]
+    ) -> tuple[DestinationThread | None, DestinationRule]:
+        for rule in rules:
             thread: DestinationThread | None = getattr(self, rule)
             if thread is not None and thread.usable:
                 return thread, rule
@@ -232,12 +285,14 @@ async def destinations(
     artifact_id: str,
     beside_thread_id: str | None,
     caller: str,
+    with_bots: bool = False,
 ) -> Destinations:
     """The threads a comment on the artifact could go to by default.
 
     A thread that is not the owner's, or is gone, or one ``caller`` may not
     see, comes back as None, so a ``beside_thread_id`` from the client names
-    nothing it may not see.
+    nothing it may not see. ``with_bots`` reads the caller's bots too: off
+    where they may not use them.
     """
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -296,6 +351,17 @@ async def destinations(
                 )
                 for row in await cur.fetchall():
                     threads[row["thread_id"]] = DestinationThread(**row)
+            bots = (
+                await _bots(
+                    cur,
+                    user_id=user_id,
+                    artifact=artifact,
+                    beside_thread_id=beside_thread_id,
+                    caller=caller,
+                )
+                if with_bots
+                else ()
+            )
     return Destinations(
         artifact=artifact,
         bound=threads.get(artifact.bound_thread_id or ""),
@@ -310,6 +376,71 @@ async def destinations(
             ),
             None,
         ),
+        bots=bots,
+    )
+
+
+async def _bots(
+    cur,
+    *,
+    user_id: str,
+    artifact: Artifact,
+    beside_thread_id: str | None,
+    caller: str,
+) -> tuple[DestinationBot, ...]:
+    """The caller's bots whose conversation the record's comments may go to:
+    first the one its creator thread belongs to (its own conversation, or a
+    thread it handed work to), then the one beside, then the latest active.
+    A menu lists only the first few."""
+    await cur.execute(
+        f"""
+        SELECT b.bot_id::text, b.name, b.handle, b.settings,
+               t.conversation_thread_id::text AS thread_id, t.title,
+               t.workspace_id::text, (t.workspace_id = %(home_id)s) AS home,
+               CASE WHEN c.conversation_thread_id = t.conversation_thread_id
+                    THEN 'file'
+                    WHEN c.conversation_thread_id IS NOT NULL THEN 'work'
+               END AS made
+          FROM bots b
+          JOIN conversation_threads t ON {conversation_of('b.bot_id')}
+          JOIN workspaces tw
+            ON tw.workspace_id = t.workspace_id
+           AND tw.user_id = %(user_id)s AND tw.status <> 'deleted'
+          JOIN share_links l ON l.artifact_id = %(artifact_id)s
+          LEFT JOIN conversation_threads c
+            ON c.conversation_thread_id = l.created_thread_id
+           AND c.bot_id = b.bot_id
+         WHERE b.user_id = %(caller)s
+           AND {destination_sql('l', 't', 'tw')}
+           AND {visible_sql('t', 'tw.user_id', '%(caller)s')}
+         ORDER BY c.conversation_thread_id IS NULL,
+                  t.conversation_thread_id IS DISTINCT FROM %(beside_id)s::uuid,
+                  t.updated_at DESC, b.bot_id
+        """,
+        {
+            "caller": caller,
+            "user_id": user_id,
+            "artifact_id": artifact.artifact_id,
+            "beside_id": beside_thread_id,
+            "home_id": get_home_workspace_id(user_id),
+        },
+    )
+    return tuple(
+        DestinationBot(
+            bot_id=row["bot_id"],
+            name=row["name"],
+            handle=row["handle"],
+            settings=row["settings"],
+            thread=DestinationThread(
+                thread_id=row["thread_id"],
+                title=row["title"],
+                workspace_id=row["workspace_id"],
+                usable=True,
+                home=row["home"],
+            ),
+            made=row["made"],
+        )
+        for row in await cur.fetchall()
     )
 
 

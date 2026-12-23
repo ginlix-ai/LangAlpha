@@ -38,6 +38,7 @@ from src.server.app.artifacts.models import (
     CHART_ID_CHARS,
     ChartRecordsResponse,
     DefaultDestination,
+    DestinationBotResponse,
     DestinationsResponse,
     DestinationThreadsResponse,
     DriftResponse,
@@ -62,6 +63,7 @@ from src.server.database.drive.reads import live_file
 from src.server.database.drive.records import Space
 from src.server.database.home_workspace import get_home_workspace_id
 from src.server.database.share_codes import share_path
+from src.server.models.bot import stored_look
 from src.server.models.chart_layer import normalize_chart_id, normalize_chart_symbol
 from src.server.services.drive import service as drive
 from src.server.services.artifacts import drive_links, snapshot
@@ -71,6 +73,7 @@ from src.server.services.artifacts.grants import (
     mint_artifact_grant,
     mint_artifact_member_grant,
 )
+from src.server.services.features import user_feature_enabled
 from src.server.services.file_grants import seconds_left
 from src.server.services import activity
 from src.server.services.activity import Action
@@ -577,16 +580,35 @@ async def get_destinations(
             artifact_id=path_id(artifact_id),
             beside_thread_id=normalize_uuid(beside) if beside else None,
             caller=x_user_id,
+            with_bots=await user_feature_enabled(x_user_id, "bots"),
         )
-    default, rule = found.default
+
+    def goes_to(
+        pick: tuple[artifacts_db.DestinationThread | None, artifacts_db.DestinationRule],
+    ) -> DefaultDestination:
+        thread, rule = pick
+        return DefaultDestination(
+            rule=rule, thread=_thread(thread), workspace_id=found.artifact.workspace_id
+        )
+
     return DestinationsResponse(
-        default=DefaultDestination(
-            rule=rule, thread=_thread(default), workspace_id=found.artifact.workspace_id
-        ),
+        default=goes_to(found.default),
+        automatic=goes_to(found.automatic),
         bound=_thread(found.bound),
         beside=_thread(found.beside),
         creator=_thread(found.creator),
         worked=_thread(found.worked),
+        bots=[
+            DestinationBotResponse(
+                bot_id=bot.bot_id,
+                name=bot.name,
+                handle=bot.handle,
+                avatar=stored_look(bot.settings),
+                thread_id=bot.thread.thread_id,
+                made=bot.made,
+            )
+            for bot in found.bots
+        ],
         home_workspace_id=(
             get_home_workspace_id(access.owner_id)
             if found.artifact.kind in artifacts_db.HOME_KINDS and not access.is_shared

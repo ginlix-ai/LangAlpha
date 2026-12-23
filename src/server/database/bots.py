@@ -130,6 +130,8 @@ async def _delete_bots(cur, where: str, params: tuple) -> list[dict[str, Any]]:
     """Delete the bots ``where`` picks, first clearing both marks on every
     thread each had, its conversation and the work it handed off, so they
     stay as ordinary threads: the foreign key would clear ``bot_id`` alone.
+    The files assigned to each are let go too, or its conversation, brought
+    back as an ordinary thread, would take their comments again.
     The bots are locked first, so a hand-off marking a thread meanwhile
     either commits before the clear reads, or fails on the deleted bot.
 
@@ -137,6 +139,13 @@ async def _delete_bots(cur, where: str, params: tuple) -> list[dict[str, Any]]:
     the delete itself, so the caller can delete its photo once the
     transaction has committed (``services.bots.avatar.drop_removed``)."""
     await cur.execute(f"SELECT 1 FROM bots WHERE {where} FOR UPDATE", params)
+    await cur.execute(
+        "UPDATE share_links SET bound_thread_id = NULL WHERE bound_thread_id IN"
+        " (SELECT t.conversation_thread_id FROM conversation_threads t"
+        f" WHERE {_sql.bot_conversation('t')}"
+        f" AND t.bot_id IN (SELECT bot_id FROM bots WHERE {where}))",
+        params,
+    )
     await cur.execute(
         "UPDATE conversation_threads SET bot_id = NULL, bot_role = NULL"
         f" WHERE bot_id IN (SELECT bot_id FROM bots WHERE {where})",
