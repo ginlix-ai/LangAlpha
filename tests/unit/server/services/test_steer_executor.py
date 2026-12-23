@@ -25,6 +25,16 @@ _NOTIFY = "src.server.services.report_back.notify_turn"
 
 THREAD_ID = "t-1"
 JOB_ID = "job-1"
+CARD = {
+    "type": "widget",
+    "widget_type": "chat.mcp_app",
+    "widget_id": "w1",
+    "label": "Draw",
+    "text": "<widget-context>picked 2024</widget-context>",
+    "data": {},
+    "captured_at": None,
+    "description": None,
+}
 
 
 def _job(attempts: int = 1) -> dict:
@@ -129,6 +139,18 @@ async def test_a_user_steer_that_becomes_its_own_turn_keeps_its_device():
     mocks = await _execute(_payload(device="phone"))
 
     assert mocks["post"].await_args.kwargs["body"]["device"] == "phone"
+
+
+@pytest.mark.asyncio
+async def test_a_user_steer_that_becomes_its_own_turn_keeps_its_cards():
+    from src.server.models.chat import ChatRequest
+    from src.server.utils.widget_context import parse_widget_contexts
+
+    mocks = await _execute(_payload(request_key=None, widget_contexts=[CARD]))
+
+    request = ChatRequest(**mocks["post"].await_args.kwargs["body"])
+    (card,) = parse_widget_contexts(request.additional_context)
+    assert card.text == CARD["text"]
 
 
 @pytest.mark.asyncio

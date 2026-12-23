@@ -16,7 +16,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { vi } from 'vitest';
 import type { ChatInputHandle, ChatInputProps } from '@/components/ui/chat-input';
-import type { ModelOptions, ReadyAttachment } from '@/components/ui/chat-input.types';
+import type { HeldFile, ModelOptions, ReadyAttachment } from '@/components/ui/chat-input.types';
 import { queryKeys } from '@/lib/queryKeys';
 import type { WelcomeFlow } from '../Welcome';
 import { welcomeSteps } from '../paths';
@@ -55,7 +55,7 @@ export const CHART: ReadyAttachment = {
 export const composerSend: {
   attachments: ReadyAttachment[];
   options: ModelOptions;
-  givenBack: ReadyAttachment[];
+  givenBack: HeldFile[];
   /** Files still uploading, or failed, hold the send. */
   holding: boolean;
 } = {
@@ -126,7 +126,7 @@ export function composerMock() {
     };
     useImperativeHandle(ref, () => ({
       setValue,
-      giveBack: (text: string, files: ReadyAttachment[] = []) => {
+      giveBack: (text: string, files: HeldFile[] = []) => {
         if (text) setValue((v) => (v ? `${v}\n\n${text}` : text));
         composerSend.givenBack.push(...files);
       },

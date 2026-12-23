@@ -372,19 +372,43 @@ async def test_a_steer_naming_uploaded_files_waits_for_a_turn_of_its_own():
     from src.server.handlers.chat.admission_gate import steer_allowed
 
     assert not steer_allowed(_request(("file", CSV_ID, "prices.csv")), dispatched=False, steerable=True)
-    inline = ChatRequest(
-        messages=[{"role": "user", "content": "look"}],
-        additional_context=[{"type": "image", "data": "data:image/png;base64,AA==", "description": "x.png"}],
-    )
-    assert steer_allowed(inline, dispatched=False, steerable=True)
 
 
-@pytest.mark.parametrize("text, steers", [("The user picked 2023.", False), ("", True)])
-async def test_a_steer_with_a_widgets_card_waits_unless_the_card_says_nothing(text, steers):
+@pytest.mark.parametrize("platform, steers", [("web", False), ("telegram", True)])
+async def test_a_picture_sent_inline_waits_except_from_a_chat_app(platform, steers):
+    """The app draws the picture on the message, so a turn that never saw it
+    must not answer it. A chat app's message has always steered without."""
     from src.server.handlers.chat.admission_gate import steer_allowed
 
-    card = {"type": "widget", "widget_type": "chat.mcp_app", "widget_id": "w", "label": "Draw", "text": text}
-    request = ChatRequest(messages=[{"role": "user", "content": "look"}], additional_context=[card])
+    request = ChatRequest(
+        messages=[{"role": "user", "content": "look"}],
+        platform=platform,
+        additional_context=[{"type": "image", "data": "data:image/png;base64,AA==", "description": "x.png"}],
+    )
+    assert steer_allowed(request, dispatched=False, steerable=True) is steers
+
+
+@pytest.mark.parametrize(
+    "beside, steers",
+    [
+        ({"type": "skills", "name": "chart-annotation", "instruction": "The user is viewing NVDA."}, True),
+        ({"type": "skills", "name": "dcf-model"}, False),
+        ({"type": "directive", "content": "Use subagents."}, False),
+        ({"type": "image", "data": "data:image/png;base64,AA=="}, False),
+        (
+            {"type": "chart_selection", "symbol": "NVDA", "timeframe": "1day", "selection_type": "price_level",
+             "price_low": 130, "price_high": 130},
+            False,
+        ),
+    ],
+)
+async def test_a_card_waits_beside_what_a_steer_would_drop(beside, steers):
+    from src.server.handlers.chat.admission_gate import steer_allowed
+
+    card = {"type": "widget", "widget_type": "chat.mcp_app", "widget_id": "w", "label": "Draw", "text": "Picked 2023."}
+    request = ChatRequest(
+        messages=[{"role": "user", "content": "look"}], platform="telegram", additional_context=[beside, card]
+    )
     assert steer_allowed(request, dispatched=False, steerable=True) is steers
 
 
