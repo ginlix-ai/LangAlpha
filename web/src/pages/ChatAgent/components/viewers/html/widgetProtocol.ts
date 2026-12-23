@@ -15,7 +15,7 @@ export type WidgetPromptHandler = (text: string, data?: unknown) => void;
 /** A host's answer to each prompt call; a call it leaves out goes unanswered. */
 export type FramePrompts = Partial<Record<WidgetPromptCall, WidgetPromptHandler>>;
 
-/** A localStorage write from the frame's stand-in (frameScripts/early.js). */
+/** A localStorage write from the frame's stand-in (frameScripts/opaque.js). */
 export type WidgetStorageWrite = { key: string; value: string | null } | { clear: true };
 
 /** A diagnostic the frame posted (`widget:diag`), as the render contract shapes it. */
