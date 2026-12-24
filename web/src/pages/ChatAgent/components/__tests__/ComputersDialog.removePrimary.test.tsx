@@ -11,6 +11,7 @@ import type { Mock } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
+import { ApiError } from '@/api/client';
 import { runAuthResets } from '@/lib/authResets';
 import type { HomePlacement } from '../../utils/api';
 
@@ -134,10 +135,12 @@ function placement(patch: Partial<HomePlacement> = {}): HomePlacement {
   };
 }
 
-function conflict(code: string, message: string) {
-  return Object.assign(new Error('Request failed with status code 409'), {
+function conflict(code: string, message: string, extra: Record<string, unknown> = {}) {
+  return new ApiError('Request failed with status code 409', 'ERR_BAD_REQUEST', {
     status: 409,
-    response: { status: 409, data: { detail: { code, message } }, headers: {} },
+    statusText: 'Conflict',
+    data: { detail: { code, message, ...extra } },
+    headers: {},
   });
 }
 
@@ -167,8 +170,7 @@ describe('ComputersDialog: removing a primary the user brought', () => {
   it('sends one DELETE naming where Home goes, follows the move, and is done once the computer is gone', async () => {
     acceptRemoval({ move: homeMove('done'), list: macGone() });
     const { user, confirm } = await openRemove('Office Mac');
-    const picker = within(confirm).getByRole('radiogroup', { name: 'Home moves to' });
-    expect(within(picker).getByRole('radio', { name: /^Second machine/ })).toBeChecked();
+    expect(within(confirm).getByRole('combobox', { name: 'Home moves to' })).toHaveValue(SECOND_ID);
 
     await user.click(within(confirm).getByRole('button', { name: 'Remove computer' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Remove Office Mac?' })).toBeNull());
@@ -232,15 +234,15 @@ describe('ComputersDialog: removing a primary the user brought', () => {
     };
     mockGetComputers.mockResolvedValue(macPrimary(true, [asleep, { ...SECOND, status: 'running', provider_ref: 'sbx-2' }]));
     const { confirm } = await openRemove('Office Mac');
-    const picker = within(confirm).getByRole('radiogroup', { name: 'Home moves to' });
-    const laptop = within(picker).getByRole('radio', { name: /^Laptop/ });
+    const picker = within(confirm).getByRole('combobox', { name: 'Home moves to' });
+    const laptop = within(picker).getByRole('option', { name: /^Laptop/ });
     expect(laptop).toBeDisabled();
-    expect(laptop.closest('label') ?? laptop.parentElement).toHaveTextContent("Can't be reached");
-    expect(within(picker).getByRole('radio', { name: /^Second machine/ })).toBeChecked();
+    expect(laptop).toHaveTextContent("Can't be reached");
+    expect(picker).toHaveValue(SECOND_ID);
   });
 
   it('says how the removal ended once Home stopped moving after the dialog closed', async () => {
-    acceptRemoval({ move: homeMove('preparing'), list: macPrimary() });
+    acceptRemoval({ move: homeMove('preparing'), list: macKept('waiting_for_home', null, false) });
     const user = userEvent.setup();
     const view = open();
     await openDetails(user, 'Office Mac', 'Manage computer');
@@ -292,11 +294,31 @@ describe('ComputersDialog: removing a primary the user brought', () => {
     );
   });
 
-  it('holds the confirmation while a removal from before it opened still waits on Home', async () => {
-    mockGetComputers.mockResolvedValue(macKept('waiting_for_home', null, false));
-    mockGetMove.mockResolvedValue(homeMove('backing_up'));
-    const { confirm } = await openRemove('Office Mac');
+  it('names where Home went though the list could not be read since', async () => {
+    acceptRemoval({ move: homeMove('preparing'), list: macKept('waiting_for_home', null, false) });
+    const { user, confirm } = await openRemove('Office Mac');
+    await user.click(within(confirm).getByRole('button', { name: 'Remove computer' }));
+    await within(confirm).findByRole('button', { name: 'Moving Home…' });
+    await user.click(within(confirm).getAllByRole('button', { name: 'Close' }).at(-1)!);
+
+    mockGetMove.mockResolvedValue(homeMove('done'));
+    mockGetComputers.mockRejectedValue(new Error('Network Error'));
+    mockRemoval.mockResolvedValue(removalOn(macKept('not_removed', { code: 'has_workspaces', message: 'A workspace is on it.' }, true)));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      description: expect.stringContaining("Home moved to Second machine, but Office Mac wasn't removed."),
+    })), { timeout: 5000 });
+  });
+
+  it('holds the confirmation while a removal from before it opened still waits on Home, and lets it be closed', async () => {
+    const waiting = macKept('waiting_for_home', null, false);
+    mockGetComputers.mockResolvedValue(waiting);
+    mockRemoval.mockResolvedValue(removalOn(waiting));
+    // Home has moved, and the computer is still being removed.
+    mockGetMove.mockResolvedValue(homeMove('done'));
+    const { user, confirm } = await openRemove('Office Mac');
     expect(await within(confirm).findByRole('button', { name: 'Moving Home…' })).toBeDisabled();
+    await user.click(within(confirm).getAllByRole('button', { name: 'Close' }).at(-1)!);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Remove Office Mac?' })).toBeNull());
   });
 
   it("says nothing of a removal whose move is not Home's latest", async () => {
@@ -332,6 +354,40 @@ describe('ComputersDialog: refusals to remove', () => {
     const alert = await within(confirm).findByRole('alert');
     expect(alert).toHaveTextContent("This is your only computer, so it can't be removed. Add another computer first.");
     expect(within(alert).getByRole('button', { name: 'Add a computer' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['turn_active', 'A chat in Home is still running. Wait for it to finish or stop it, then remove this computer.'],
+    ['command_running', 'A command is still running on this computer. Wait for it to end or stop it in its chat, then remove this computer.'],
+    // One with no words of its own here says the server's sentence, never only "try again".
+    ['move_in_progress', 'A workspace is already moving.'],
+  ])('says why Home cannot move off it yet: %s', async (code, said) => {
+    mockGetComputers.mockResolvedValue(macPrimary());
+    mockDelete.mockRejectedValue(conflict(code, 'A workspace is already moving.'));
+    const { user, confirm } = await openRemove('Office Mac');
+    await user.click(within(confirm).getByRole('button', { name: 'Remove computer' }));
+
+    expect(await within(confirm).findByRole('alert')).toHaveTextContent(said);
+  });
+
+  it('names the chats running on it, then stops them and removes it', async () => {
+    mockGetComputers.mockResolvedValue(macPrimary());
+    mockDelete.mockRejectedValueOnce(conflict('turn_active', 'This workspace has work running.', {
+      running: [{ thread_id: 't-1', title: 'NVDA deep dive' }, { thread_id: 't-2', title: null }],
+    }));
+    mockDelete.mockResolvedValueOnce({ workspaces_deleted: [] });
+    const { user, confirm } = await openRemove('Office Mac');
+    await user.click(within(confirm).getByRole('button', { name: 'Remove computer' }));
+
+    expect(await within(confirm).findByRole('alert')).toHaveTextContent(
+      'Still running on this computer: NVDA deep dive and Untitled. Going on stops everything running on it; unfinished work is lost.',
+    );
+    expect(mockDelete.mock.calls[0][1]).not.toHaveProperty('stopRunning', true);
+
+    await user.click(within(confirm).getByRole('button', { name: 'Stop and remove' }));
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledTimes(2));
+    expect(mockDelete.mock.calls[1][1]).toMatchObject({ stopRunning: true, homeTo: SECOND_ID });
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Office Mac removed' })));
   });
 
   it('names the machine Home is waiting on when a hand-back is owed', async () => {
