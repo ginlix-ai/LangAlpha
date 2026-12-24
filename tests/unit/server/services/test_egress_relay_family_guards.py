@@ -67,7 +67,7 @@ def _grant() -> dict:
         "server_name": None,
         "destination_url": DESTINATION,
         "allowed_methods": ["POST"],
-        "tool_denylist": [],
+        "granted_capabilities": ["read"],
         "tool_direct_only": [],
         "grant_status": "active",
         "connection_status": "connected",

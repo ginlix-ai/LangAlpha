@@ -127,7 +127,7 @@ def _grant(url: str, **over) -> dict:
         "server_name": None,
         "destination_url": url,
         "allowed_methods": ["POST"],
-        "tool_denylist": [],
+        "granted_capabilities": ["read", "write"],
         "tool_direct_only": [],
         "grant_status": "active",
         "connection_status": "connected",
@@ -282,12 +282,12 @@ async def test_a_read_is_never_put_to_the_family(acme):
 
 
 @pytest.mark.asyncio
-async def test_the_familys_rule_and_the_denylist_refuse_before_it_is_asked(acme):
+async def test_the_familys_rule_and_the_consent_refuse_before_it_is_asked(acme):
     with pytest.raises(RelayRejection) as withheld:
         await _relay(_grant(ACME_URL), "place", acme.events, policy=NO_TRADING)
     assert (withheld.value.status, withheld.value.code) == (403, RelayError.POLICY_WITHHELD)
     with pytest.raises(RelayRejection) as blocked:
-        await _relay(_grant(ACME_URL, tool_denylist=["place"]), "place", acme.events)
+        await _relay(_grant(ACME_URL, granted_capabilities=["read"]), "place", acme.events)
     assert blocked.value.code == RelayError.TOOL_BLOCKED
     assert "authorize" not in acme.events
 

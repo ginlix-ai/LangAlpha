@@ -22,6 +22,7 @@ class RelayError(StrEnum):
     NEEDS_REAUTH = "needs_reauth"
     METHOD_BLOCKED = "method_blocked"
     TOOL_BLOCKED = "tool_blocked"
+    # Sent by the version before; this one derives the policy on every call.
     POLICY_MISSING = "policy_missing"
     EXECUTION_REQUIRED = "execution_required"
     REFRESH_IN_PROGRESS = "refresh_in_progress"

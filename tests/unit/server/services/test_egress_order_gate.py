@@ -82,7 +82,7 @@ def _grant(**overrides) -> dict:
         "server_name": None,
         "destination_url": DESTINATION,
         "allowed_methods": ["POST"],
-        "tool_denylist": [],
+        "granted_capabilities": ["account", "paper_trading", "trading"],
         "tool_direct_only": [],
         "grant_status": "active",
         "connection_status": "connected",

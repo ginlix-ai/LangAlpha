@@ -1,5 +1,6 @@
 """A deleted project must lose relay access before its shared computer stops."""
 
+import json
 import uuid
 from unittest.mock import AsyncMock, patch
 
@@ -74,3 +75,53 @@ async def test_stale_sync_cannot_reactivate_deleted_project(claimed_grants):
         refs=[GrantRef(kind='header_mcp', server_name='private')],
     ) is None
     assert (await fetch_grant_for_relay(grants['private']))['grant_status'] == 'revoked'
+
+
+@pytest.mark.pack("finance")
+async def test_a_grant_no_one_has_synced_refuses_what_its_consent_never_covered(
+    claimed_grants, test_db_pool
+):
+    """A group gains tools between releases, and the grant of a workspace
+    nobody has opened since still stores the denial from before. A sibling on
+    the same computer can hold that grant."""
+    from src.server.services.egress import relay
+    from src.server.services.egress.relay_jwt import RelayClaims
+
+    class Dialled(Exception):
+        """Past every check of the call."""
+
+    owner, wid, cid, _ = claimed_grants
+    url = 'https://agent.robinhood.com/mcp/trading'
+    connection, gid = str(uuid.uuid4()), str(uuid.uuid4())
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO user_mcp_oauth_connections (connection_id,user_id,server_name,server_url,granted_capabilities) "
+            "VALUES (%s,%s,'robinhood',%s,'[\"market_data\", \"account\"]')",
+            (connection, owner, url),
+        )
+        await conn.execute(
+            "INSERT INTO sandbox_egress_grants (grant_id,user_id,workspace_id,computer_id,kind,connection_id,destination_url,tool_denylist) "
+            "VALUES (%s,%s,%s,%s,'oauth_mcp',%s,%s,'[]')",
+            (gid, owner, wid, cid, connection, url),
+        )
+        sibling = await (await conn.execute(
+            'SELECT workspace_id FROM workspaces WHERE computer_id=%s AND workspace_id<>%s', (cid, wid)
+        )).fetchone()
+    claims = RelayClaims(
+        user_id=owner, workspace_id=str(sibling['workspace_id']), sandbox_id=None,
+        jti='test', expires_at=2**31, computer_id=cid,
+    )
+
+    async def call(tool):
+        body = json.dumps(
+            {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': tool, 'arguments': {}}}
+        ).encode()
+        with patch.object(relay, 'pin_public_url', AsyncMock(side_effect=Dialled)):
+            await relay.prepare_relay(gid, claims=claims, raw_body=body)
+
+    for tool in ('get_bank_accounts', 'get_credit_transactions', 'place_equity_order'):
+        with pytest.raises(relay.RelayRejection) as refusal:
+            await call(tool)
+        assert refusal.value.code == relay.RelayError.TOOL_BLOCKED
+    with pytest.raises(Dialled):
+        await call('get_portfolio')

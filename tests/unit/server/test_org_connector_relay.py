@@ -50,7 +50,6 @@ def _grant(connector=CRM, **overrides) -> dict:
         "resolver_config": {"connector_id": connector.id},
         "destination_url": connector.url,
         "allowed_methods": ["POST"],
-        "tool_denylist": None,
         "tool_direct_only": None,
         "grant_status": "active",
         "connection_status": None,

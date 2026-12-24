@@ -395,30 +395,13 @@ async def prepare_relay(
     if member is not None and not _reads_a_page(canonical, claims):
         _check_frame(canonical, _GOVERNED_METHODS, "connection", grant=grant)
     if canonical.method == "tools/call":
-        denylist = grant.get("tool_denylist")
-        # NULL means the denial was never computed, and for a family's member
-        # that is a bug rather than a state: every member derives a policy, an
-        # uncurated one deriving the empty list. Under an allowlist NULL served
-        # nothing and was loud; under a denylist it serves everything and looks
-        # healthy, so it has to be refused here rather than trusted. This is the
-        # one place that can see it -- the grant row is written by a sync that
-        # may have failed, been rolled back, or been blanked by a migration,
-        # while the destination is pinned from the address consent was given
-        # for and cannot drift.
-        if denylist is None and member is not None:
-            refused(
-                logger, "relay.policy_missing",
-                "refused %s tool %r on grant %s: the connection's capability "
-                "policy (tool_denylist) has not been computed; reconnect or resync it",
-                member, canonical.tool_name, _grant_label(grant), key=_grant_label(grant),
-            )
-            raise RelayRejection(
-                403,
-                RelayError.POLICY_MISSING,
-                "this connection's capability policy has not been computed",
-            )
-        # Recheck the current catalog even for grants issued before discovery.
-        if not connector_families.curated(member).permits(canonical.tool_name or "", denylist):
+        # Judged on the consent and today's groups, as the host's own path is
+        # (``connection_standing``), not on anything the grant stored: a tool
+        # joins a group between two syncs of the workspace holding it. No
+        # consent on record, or no connection to hold one, grants no group.
+        policy = connector_families.curated(member)
+        denied = policy.denied_tools(grant.get("granted_capabilities") or ())
+        if not policy.permits(canonical.tool_name or "", denied):
             refused(
                 logger, "relay.tool_blocked",
                 "refused tool %r on grant %s (%s): the connector policy or grant forbids it",

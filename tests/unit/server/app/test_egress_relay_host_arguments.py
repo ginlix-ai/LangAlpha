@@ -826,7 +826,6 @@ async def test_the_familys_approval_sees_the_filled_arguments(env, client, wareh
             seen.append(dict(arguments))
             raise RelayRejection(403, RelayError.POLICY_WITHHELD, "judged")
 
-    env.grant = {**env.grant, "tool_denylist": []}
     families = "src.server.services.egress.relay.connector_families"
     with (
         patch(f"{families}.member_for_url", return_value="acme"),
