@@ -20,7 +20,7 @@
   "downloadCount": "下载 {{count}} 个文件",
   "dropToUpload": "拖放到此处上传",
   "editingHint": "编辑中 — 更改在按下保存前不会生效",
-  "discardUnsaved": "您有未保存的更改，确定要丢弃吗？",
+  "discardUnsaved": "你有未保存的更改，确定要丢弃吗？",
   "discardChanges": "丢弃未保存的更改？",
   "confirmSave": "保存更改？这将覆盖沙箱中的文件，且无法撤销。",
   "saveTitle": "保存更改",

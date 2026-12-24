@@ -76,7 +76,7 @@
         "intelligenceLabel": "智能洞察",
         "intelligenceBlurb": "AI 生成的简报与精选新闻流。",
         "personalLabel": "个人持仓",
-        "personalBlurb": "您的投资组合、自选股与持仓。",
+        "personalBlurb": "你的投资组合、自选股与持仓。",
         "agentLabel": "Agent",
         "agentBlurb": "从仪表板启动一次研究会话。",
         "workspaceLabel": "工作区",
@@ -89,7 +89,7 @@
       "eyebrow": "仪表板布局",
       "title": "从预设开始",
       "description": "六套精心调校的布局，适配不同工作流。任选其一作为起点，再自由排列与替换小组件。原布局会被保存，可随时恢复。",
-      "tailoredBadge": "贴合您的持仓",
+      "tailoredBadge": "贴合你的持仓",
       "popularBadge": "最受欢迎",
       "bestWhen": "适用场景：{{bestFor}}",
       "useLayout": "使用此布局 →"
@@ -120,7 +120,7 @@
       "morningBrief": {
         "name": "晨间简报",
         "tag": "均衡",
-        "description": "开盘前的五分钟。AI 每日简报居中坐镇，市场新闻、财报与您的投资组合 + 自选股一目了然。",
+        "description": "开盘前的五分钟。AI 每日简报居中坐镇，市场新闻、财报与你的投资组合 + 自选股一目了然。",
         "bestFor": "每日打开一次应用，想纵览全局。",
         "pills": {
           "aiBrief": "AI 每日简报",
@@ -133,7 +133,7 @@
       "agentDesk": {
         "name": "Agent 工作台",
         "tag": "Agent 主导",
-        "description": "Agent 的工作面板。全宽提问控制台坐镇顶部——先把问题摆上桌，再往下读今日 AI 简报。工作区、近期对话、自动化与您的持仓一并陈列。",
+        "description": "Agent 的工作面板。全宽提问控制台坐镇顶部——先把问题摆上桌，再往下读今日 AI 简报。工作区、近期对话、自动化与你的持仓一并陈列。",
         "bestFor": "与 Agent 并肩工作——阅读、提问、运行自动化、跨工作区切换。",
         "pills": {
           "aiBrief": "AI 简报",
@@ -189,7 +189,7 @@
       "portfolioSteward": {
         "name": "持仓管家",
         "tag": "财富优先",
-        "description": "您的持仓，主动打理。重仓股图表与合并的投资组合 + 自选股并列居中；右侧是按组合过滤的纵向新闻栏。下方是提问控制台与近期对话，便于深入研究。",
+        "description": "你的持仓，主动打理。重仓股图表与合并的投资组合 + 自选股并列居中；右侧是按组合过滤的纵向新闻栏。下方是提问控制台与近期对话，便于深入研究。",
         "bestFor": "打理集中持仓并追问个股动向。",
         "pills": {
           "topHoldingChart": "重仓股图表",
@@ -503,7 +503,7 @@
     },
     "portfolio": {
       "title": "投资组合",
-      "description": "您的持仓，含市值与未实现盈亏。",
+      "description": "你的持仓，含市值与未实现盈亏。",
       "header": "持仓",
       "addTransaction": "添加交易"
     },
@@ -624,13 +624,13 @@
     }
   },
   "brief": {
-    "basedOnWatchlistPortfolio": "基于您的自选股与投资组合",
+    "basedOnWatchlistPortfolio": "基于你的自选股与投资组合",
     "updatedWhen": "更新于 {{when}}",
     "generatingFirst": "正在生成首条洞察...",
     "readFullBrief": "阅读完整简报",
     "generatePersonalized": "生成个性化简报",
     "generating": "生成中...",
-    "generateTooltip": "根据您的自选股与投资组合持仓，生成个性化市场简报",
+    "generateTooltip": "根据你的自选股与投资组合持仓，生成个性化市场简报",
     "earlierInsights": "更早的洞察",
     "earlierToday_one": "今日还有 {{count}} 条",
     "earlierToday_other": "今日还有 {{count}} 条",
