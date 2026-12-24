@@ -125,7 +125,12 @@ def _has_ancestor_in(path: str, names: set[str]) -> bool:
 
 
 async def sync_to_db(
-    workspace_id: str, sandbox: Any, *, layout: WorkspaceLayout, routine: bool = False
+    workspace_id: str,
+    sandbox: Any,
+    *,
+    layout: WorkspaceLayout,
+    routine: bool = False,
+    last_copy: bool = False,
 ) -> SyncResult:
     """
     Snapshot workspace files from the sandbox into the manifest.
@@ -150,6 +155,11 @@ async def sync_to_db(
     than where its pass was planned: a machine-wide pass runs for as long as
     its projects take, and the owner may turn backups off meanwhile.
 
+    ``last_copy`` is a backup that is all that is kept of the folder: it reads
+    every file again rather than trust an unchanged size and time, takes a Git
+    history whatever its size, and reports each one it could not take as it
+    is now.
+
     Returns:
         What the pass saved, and every file it could not
     """
@@ -169,7 +179,9 @@ async def sync_to_db(
                     workspace_id, sandbox, layout=layout, conn=conn
                 ):
                     return SyncResult(held=True)
-                result = await _sync_locked(workspace_id, sandbox, conn, layout)
+                result = await _sync_locked(
+                    workspace_id, sandbox, conn, layout, last_copy=last_copy
+                )
                 # Last, under the same lock: a mark says everything changed before
                 # it is saved, so it moves only once the writes above landed, the
                 # prune ran, and nothing a retry could save was left behind. A pass
@@ -255,6 +267,18 @@ def _git_file(item: dict[str, Any]) -> ScanEntry:
     )
 
 
+def _is_saved(row: dict[str, Any] | None, entry: ScanEntry) -> bool:
+    """Whether ``row`` would bring back what ``entry`` is, its times aside. A
+    file's mode counts, since git skips a hook that is not executable."""
+    if entry.kind == "file":
+        return _content_matches(row, entry) and row["permissions"] == _entry_mode_string(entry)
+    return (
+        row is not None
+        and row.get("kind") == entry.kind
+        and row.get("symlink_target") == entry.symlink_target
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class _Triage:
     """What a scan could not hand over as entries, and what the prune must
@@ -283,7 +307,8 @@ def _triage_scan(
     scan_cap: int | None,
     restore_incomplete: bool,
     withheld: frozenset[str],
-    max_history_bytes: int,
+    max_history_bytes: int | None,
+    last_copy: bool,
 ) -> _Triage:
     """Files what ``scan`` could not take in ``result.unsaved`` (and
     ``result.root_missing``), and drops from ``scan.entries`` what no row may
@@ -401,6 +426,19 @@ def _triage_scan(
         pending={repo for p in withheld if (repo := repo_of(p))},
         max_bytes=max_history_bytes,
     )
+    if last_copy:
+        # One held for this pass's sake (an unfinished restore) has no line,
+        # since its last backup stands and a later pass takes it. Here none
+        # follows, so what changed since would go without a word.
+        told = {f.path for f in hold.unsaved}
+        changed = {
+            repo
+            for e in scan.entries
+            if (repo := repo_of(e.path)) in hold.kept - told
+            and e.path not in hold.transient
+            and not _is_saved(existing.get(e.path), e)
+        }
+        hold.unsaved.extend(UnsavedFile(repo, "history_held") for repo in sorted(changed))
     scan.entries = [e for e in scan.entries if hold.stores(e.path)]
     if hold.repos:
         result.unsaved = hold.unsaved
@@ -481,7 +519,12 @@ async def _persist_inline_by_repo(
 
 
 async def _sync_locked(
-    workspace_id: str, sandbox: Any, conn: Any, layout: WorkspaceLayout
+    workspace_id: str,
+    sandbox: Any,
+    conn: Any,
+    layout: WorkspaceLayout,
+    *,
+    last_copy: bool = False,
 ) -> SyncResult:
     """One sync pass, holding this workspace's lock on ``conn``.
 
@@ -495,13 +538,14 @@ async def _sync_locked(
     existing = await get_file_metadata_for_sync(workspace_id, conn=conn)
     blobs_on = is_storage_enabled()
     rules = ScanRules.of(
-        scan_cap_bytes(sandbox, blobs_on=blobs_on), history_cap_bytes(blobs_on=blobs_on)
+        scan_cap_bytes(sandbox, blobs_on=blobs_on),
+        history_cap_bytes(blobs_on=blobs_on, last_copy=last_copy),
     )
     scan_cap = rules.max_file_bytes
     result = SyncResult(max_file_bytes=scan_cap)
     scan = await scan_workspace(
         sandbox,
-        prior_from_meta(existing),
+        {} if last_copy else prior_from_meta(existing),
         max_file_bytes=scan_cap,
         layout=layout,
         max_history_bytes=rules.max_history_bytes,
@@ -539,6 +583,7 @@ async def _sync_locked(
         restore_incomplete=not may_prune,
         withheld=withheld,
         max_history_bytes=rules.max_history_bytes,
+        last_copy=last_copy,
     )
     oversized_paths, unkeyable_dirs, kept_rows = (
         triage.oversized_paths,

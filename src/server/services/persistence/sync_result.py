@@ -4,7 +4,8 @@ A caller acts differently per reason, which is why failures carry one rather
 than being counted: some are refused the same way by every later sync on
 this deployment, while the rest can save on the next pass. A caller about to
 destroy the sandbox waits on every one whose only copy is still in it, which
-is all of them but a repository's history past its limit.
+is all of them but a repository's history past its limit; one that keeps
+nothing else waits on that too (``backup_project_files``).
 """
 
 from __future__ import annotations

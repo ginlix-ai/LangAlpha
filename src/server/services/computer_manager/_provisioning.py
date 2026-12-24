@@ -856,6 +856,7 @@ class ProvisioningMixin:
         layout: WorkspaceLayout | None = None,
         held_folder: str | None = None,
         routine: bool = False,
+        last_copy: bool = False,
     ) -> bool:
         """Always fence backups: sync_to_db overwrites the durable file copy.
 
@@ -873,7 +874,9 @@ class ProvisioningMixin:
         (the post-turn mirror), because the session and the fence are the
         machine's: requiring it of every caller made that one fail on its
         signature and stop mirroring turns at all. ``routine`` is a backup the
-        computer's switch governs (``sync_to_db``)."""
+        computer's switch governs, and ``last_copy`` one that is all that
+        is kept (both ``sync_to_db``): nothing it leaves out may be let go, a
+        history past its limit included."""
         binding = None
         if computer_id is None:
             binding = await self.resolve_binding(workspace_id)
@@ -946,6 +949,7 @@ class ProvisioningMixin:
                         workspace_id, computer_id, dir_name=dir_name or "", root=root
                     ),
                     routine=routine,
+                    last_copy=last_copy,
                 )
         except WorkspaceFolderMoving as e:
             message = f"Folder of workspace {workspace_id} is moving; not backed up this pass"
@@ -977,14 +981,15 @@ class ProvisioningMixin:
         # workspace has to stay up holding it until an operator gives it a
         # transfer path that fits. The message names paths because a count
         # gives the user nothing to act on.
-        if result.at_risk:
+        at_risk = result.unsaved if last_copy else result.at_risk
+        if at_risk:
             message = (
-                f"File backup for {workspace_id} left {len(result.at_risk)} "
+                f"File backup for {workspace_id} left {len(at_risk)} "
                 f"file(s) unsaved: {result.describe_unsaved()}"
             )
             if strict:
                 raise BackupIncomplete(
-                    f"{message}; aborting before sandbox teardown", result.at_risk
+                    f"{message}; aborting before sandbox teardown", at_risk
                 )
             logger.warning(message)
             return False
