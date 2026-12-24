@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -29,7 +30,7 @@ from harness.agent.tools.context_file_policy import (
 from harness.agent.tools.edit_match import FOLDED_EDIT_NOTE, not_found_error
 from harness.agent.tools.turn_tool import turn_tool
 from harness.agent.tools.utils import mark_sandbox_raised, stamp_sandbox_served
-from harness.core.paths import lexical_path, logged_path
+from harness.core.paths import WSREF_PREFIX, lexical_path, logged_path
 from harness.agent.transcript.reading import READ_CHARS as TRANSCRIPT_READ_CHARS
 from harness.agent.transcript.reading import cut_window, is_segment
 from src.observability.private_errors import failure
@@ -49,6 +50,27 @@ VISUAL_EXTENSIONS = IMAGE_EXTENSIONS | DOCUMENT_EXTENSIONS
 OperationCallback = Callable[[dict[str, Any]], None]
 
 _ARTIFACT_SUFFIXES = (".html", ".htm")
+
+#: A workspace named in place of a folder, at the start or under one.
+_WSREF = re.compile(rf"(?:^@?|/){WSREF_PREFIX}/([^/]*)")
+
+
+def _refusal(backend: FilesystemBackend, file_path: str) -> str | None:
+    """Why no file tool takes ``file_path``, as its error result, or None."""
+    if named := _WSREF.search(file_path):
+        # The app's links and the files a user adds from another workspace may
+        # name one so. Taken as a path it is a folder nobody made: a read finds
+        # nothing, and a write would make it.
+        workspace_id = named[1]
+        return (
+            f"ERROR: `{WSREF_PREFIX}/{workspace_id}/` stands for a workspace's folder and is not a path. "
+            f"`la workspaces list --include-home` shows the folder and the computer of workspace {workspace_id}: "
+            "use the file's path there."
+        )
+    if backend.filesystem_config.enable_path_validation and not backend.validate_path(file_path):
+        logger.error("Access denied: path outside the allowed directories", file_path=logged_path(file_path))
+        return f"ERROR: Access denied: {file_path} is not in allowed directories"
+    return None
 
 
 async def _record_creator(workspace_dir: str, normalized_path: str) -> None:
@@ -200,10 +222,8 @@ def create_filesystem_tools(
                     normalized_path=logged_path(normalized_path),
                 )
 
-                if backend.filesystem_config.enable_path_validation and not backend.validate_path(file_path):
-                    error_msg = f"Access denied: {file_path} is not in allowed directories"
-                    logger.error("Access denied: path outside the allowed directories", file_path=logged_path(file_path))
-                    return f"ERROR: {error_msg}"
+                if (refused := _refusal(backend, file_path)) is not None:
+                    return refused
 
                 file_type = "image" if suffix in IMAGE_EXTENSIONS else "document"
                 return f"Loading {file_type}: {file_path}"
@@ -218,10 +238,8 @@ def create_filesystem_tools(
                 limit=limit,
             )
 
-            if backend.filesystem_config.enable_path_validation and not backend.validate_path(file_path):
-                error_msg = f"Access denied: {file_path} is not in allowed directories"
-                logger.error("Access denied: path outside the allowed directories", file_path=logged_path(file_path))
-                return f"ERROR: {error_msg}"
+            if (refused := _refusal(backend, file_path)) is not None:
+                return refused
 
             start_offset = offset or 0
             max_lines = limit or DEFAULT_READ_LINES
@@ -365,10 +383,8 @@ def create_filesystem_tools(
                 size=len(content),
             )
 
-            if backend.filesystem_config.enable_path_validation and not backend.validate_path(file_path):
-                error_msg = f"Access denied: {file_path} is not in allowed directories"
-                logger.error("Access denied: path outside the allowed directories", file_path=logged_path(file_path))
-                return f"ERROR: {error_msg}"
+            if (refused := _refusal(backend, file_path)) is not None:
+                return refused
 
             admission = await _admit(normalized_path, file_path, lambda _before: content)
             if admission is not None and admission.refused:
@@ -440,10 +456,8 @@ def create_filesystem_tools(
                 replace_all=replace_all,
             )
 
-            if backend.filesystem_config.enable_path_validation and not backend.validate_path(file_path):
-                error_msg = f"Access denied: {file_path} is not in allowed directories"
-                logger.error("Access denied: path outside the allowed directories", file_path=logged_path(file_path))
-                return f"ERROR: {error_msg}"
+            if (refused := _refusal(backend, file_path)) is not None:
+                return refused
 
             # An empty string occurs between every character, so the backends
             # would count it as a match: with replace_all the file came back
