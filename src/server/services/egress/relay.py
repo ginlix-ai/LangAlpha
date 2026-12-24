@@ -878,11 +878,16 @@ async def open_upstream(
 
     # Vendor 401: disambiguate a stale-token race from a dead grant. If the
     # stored bundle rotated since our read, retry once with the new token;
-    # otherwise the vendor is rejecting a current token → needs_reauth.
+    # otherwise the vendor is rejecting a current token → needs_reauth. A
+    # newer one from a sign-in at another address is not this vendor's to see.
     await response.aclose()
     rejected = prepared.credential.token
     current = await current_access_token(connection_id)
-    if current is not None and current.generation > rejected.generation:
+    if (
+        current is not None
+        and current.generation > rejected.generation
+        and current.belongs_at(prepared.grant["destination_url"])
+    ):
         headers["authorization"] = current.header()
         retry = await _send(headers)
         if retry.status_code != 401:

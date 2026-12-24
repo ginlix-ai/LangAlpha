@@ -384,7 +384,8 @@ class TestHotPath:
         token = await ensure_fresh_access_token(CONNECTION_ID)
 
         assert token == AccessToken(
-            access_token="access-old", token_type="Bearer", generation=3
+            access_token="access-old", token_type="Bearer", generation=3,
+            server_url=SERVER_URL,
         )
         # The whole point of the margin: one read, and the lock manager is
         # never consulted.
@@ -632,7 +633,8 @@ class TestWinner:
 
         # generation 4: the CAS committed exactly one bump over the row we read.
         assert token == AccessToken(
-            access_token="access-new", token_type="Bearer", generation=4
+            access_token="access-new", token_type="Bearer", generation=4,
+            server_url=SERVER_URL,
         )
         [call] = token_endpoint.calls
         assert call["method"] == "POST"

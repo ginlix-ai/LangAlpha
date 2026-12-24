@@ -31,6 +31,7 @@ import asyncio
 import gzip
 import json
 from contextlib import ExitStack, asynccontextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -290,7 +291,7 @@ class RelayEnv:
         self.grant: dict | None = _grant()
         self.grant_lookups: list[str] = []
         self.token = AccessToken(
-            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1
+            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1, server_url=DESTINATION
         )
         self.token_error: Exception | None = None
         # The connection an ``oauth_mcp`` grant names, and the catalog row it
@@ -699,6 +700,21 @@ class TestGrantAuthorization:
         assert env.vendor.sends == 1
 
     @pytest.mark.asyncio
+    async def test_a_connection_moved_to_another_address_is_not_spent_at_the_old_one(
+        self, env, client
+    ):
+        """A sign-in at a new address keeps the connection's id, so a grant no
+        sync has rewritten still dials the old host: neither the new token nor
+        the consent given for the new address belongs there."""
+        env.token = replace(env.token, server_url="https://elsewhere.example.test/mcp")
+
+        resp = await _post(client, token=_jwt(), body=_rpc())
+
+        assert resp.status_code == 401
+        assert _error(resp) == "needs_reauth"
+        assert env.vendor.sends == 0
+
+    @pytest.mark.asyncio
     async def test_a_directly_bound_tool_is_refused_to_the_sandbox(self, env, client):
         """The composite drops the wrapper; this is what makes that a gate.
 
@@ -786,6 +802,7 @@ class TestGrantAuthorization:
         louder failure than the one being prevented and a different one.
         """
         env.grant = _grant(destination_url="https://mcp.moomoo.com/mcp")
+        env.token = replace(env.token, server_url="https://mcp.moomoo.com/mcp")
 
         resp = await _post(client, token=_jwt(), body=_rpc(method="tools/list"))
 
@@ -1162,7 +1179,7 @@ class TestOutboundHeaders:
     @pytest.mark.asyncio
     async def test_vendor_token_type_from_the_bundle_is_honoured(self, env, client):
         env.token = AccessToken(
-            access_token=ACCESS_TOKEN, token_type="DPoP", generation=1
+            access_token=ACCESS_TOKEN, token_type="DPoP", generation=1, server_url=DESTINATION
         )
 
         await _post(client, token=_jwt())
@@ -1428,7 +1445,7 @@ class TestVendor401Disambiguation:
     ):
         env.set_vendor(_vendor_json(status=401), _vendor_json(status=200))
         env.connection = AccessToken(
-            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2
+            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2, server_url=DESTINATION
         )
 
         resp = await _post(client, token=_jwt())
@@ -1441,10 +1458,31 @@ class TestVendor401Disambiguation:
         assert env.reauth_reports == []
 
     @pytest.mark.asyncio
+    async def test_a_bundle_from_a_sign_in_somewhere_else_is_not_retried_here(
+        self, env, client
+    ):
+        """The user signed in at a new address while this call was out. That
+        token is newer and still not this vendor's to see."""
+        env.set_vendor(_vendor_json(status=401))
+        env.connection = AccessToken(
+            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2,
+            server_url="https://elsewhere.example.test/mcp",
+        )
+
+        resp = await _post(client, token=_jwt())
+
+        assert (resp.status_code, _error(resp)) == (401, "needs_reauth")
+        assert env.vendor.sends == 1
+        assert env.vendor.requests[0].headers["authorization"] == f"Bearer {ACCESS_TOKEN}"
+        # The one the vendor turned down: naming the newer would sign the user
+        # out of the address they just signed in at.
+        assert env.reauth_reports == [(CONNECTION_ID, 1)]
+
+    @pytest.mark.asyncio
     async def test_retry_that_also_401s_stops_and_reports_needs_reauth(self, env, client):
         env.set_vendor(_vendor_json(status=401))
         env.connection = AccessToken(
-            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2
+            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2, server_url=DESTINATION
         )
 
         resp = await _post(client, token=_jwt())
@@ -1463,7 +1501,7 @@ class TestVendor401Disambiguation:
     ):
         env.set_vendor(_vendor_coded(401, coding))
         env.connection = AccessToken(
-            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1
+            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1, server_url=DESTINATION
         )
 
         resp = await _post(client, token=_jwt())
@@ -1477,7 +1515,7 @@ class TestVendor401Disambiguation:
     ):
         env.set_vendor(_vendor_coded(401, "br"), _vendor_json(status=200))
         env.connection = AccessToken(
-            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2
+            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2, server_url=DESTINATION
         )
 
         resp = await _post(client, token=_jwt())
@@ -1492,7 +1530,7 @@ class TestVendor401Disambiguation:
     ):
         env.set_vendor(_vendor_json(status=401))
         env.connection = AccessToken(
-            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1
+            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1, server_url=DESTINATION
         )  # unchanged since our read
 
         resp = await _post(client, token=_jwt())
@@ -1608,7 +1646,7 @@ class TestVendorRedirects:
             _vendor_json(status=308, headers={"location": f"https://{VENDOR_HOST}/v2"}),
         )
         env.connection = AccessToken(
-            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2
+            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2, server_url=DESTINATION
         )
 
         resp = await _post(client, token=_jwt())
@@ -1900,7 +1938,7 @@ class TestLimits:
         env.set_vendor(_vendor_json(status=401))
         # Unchanged generation → no retry, straight to reject.
         env.connection = AccessToken(
-            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1
+            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1, server_url=DESTINATION
         )
 
         with patch("src.server.app.egress_relay.acquire_slot", _slot_spy(record)):
@@ -2049,6 +2087,7 @@ class TestSsrfPosture:
         # bare-host header would silently drop. An IP-literal destination could
         # never prove any of this (host == ip), so a real hostname is required.
         env.grant = _grant(destination_url=f"https://{VENDOR_HOST}:8443/mcp")
+        env.token = replace(env.token, server_url=env.grant["destination_url"])
 
         async def _resolve(host, *, port=443, allow_non_global=False):
             assert host == VENDOR_HOST

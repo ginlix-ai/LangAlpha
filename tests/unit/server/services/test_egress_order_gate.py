@@ -148,7 +148,8 @@ async def _prepare(*, body: bytes | None = None, headers=None, attempt=_UNSET):
             "src.server.services.egress.credentials.ensure_fresh_access_token",
             AsyncMock(
                 return_value=AccessToken(
-                    access_token="vendor-token", token_type="Bearer", generation=1
+                    access_token="vendor-token", token_type="Bearer", generation=1,
+                    server_url=DESTINATION,
                 )
             ),
         ),

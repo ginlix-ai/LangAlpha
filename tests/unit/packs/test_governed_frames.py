@@ -169,7 +169,9 @@ async def _relay(grant: dict, tool: str, events: list, *, policy=ALLOW_ALL, send
         patch("src.server.services.egress.relay.get_relay_client", lambda: client),
         patch(
             "src.server.services.egress.credentials.ensure_fresh_access_token",
-            AsyncMock(return_value=AccessToken(access_token="t", token_type="Bearer", generation=1)),
+            AsyncMock(return_value=AccessToken(
+                access_token="t", token_type="Bearer", generation=1, server_url=grant["destination_url"]
+            )),
         ),
         patch(
             "src.server.services.egress.credentials.get_connection_by_id",
