@@ -7,7 +7,7 @@ a vendor publishes or drops a tool; the groups and the policy over them do not.
 from __future__ import annotations
 
 # Tool names exactly as the vendor publishes them, which is what the relay
-# compares against. Counted against live discovery: moomoo 170, Robinhood 91,
+# compares against. Counted against live discovery: moomoo 170, Robinhood 105,
 # IBKR 45, Webull 103, and ``UNCURATED`` names the ones deliberately left out.
 CURATION: dict[str, dict[str, tuple[str, ...]]] = {
     "moomoo": {
@@ -267,15 +267,25 @@ CURATION: dict[str, dict[str, tuple[str, ...]]] = {
             "update_alert",
         ),
         # Robinhood Legend's saved charts: their layouts and display settings,
-        # and the indicators applied to them, added, changed and removed.
+        # the bars they draw, and the indicators and drawings on them, added,
+        # changed and removed. The user's own indicator scripts go with them.
         "charts": (
+            "add_legend_drawing",
             "add_legend_indicator",
+            "create_legend_custom_indicator",
+            "delete_legend_drawing",
+            "get_legend_chart_values",
             "get_legend_charts",
+            "get_legend_custom_indicators",
+            "get_legend_drawings",
             "get_legend_indicator_catalog",
             "get_legend_indicators",
             "get_legend_layouts",
+            "get_legend_script_reference",
             "remove_legend_indicator",
             "set_legend_chart_settings",
+            "update_legend_custom_indicator",
+            "update_legend_drawing",
             "update_legend_indicator",
         ),
         "account": (
@@ -284,6 +294,7 @@ CURATION: dict[str, dict[str, tuple[str, ...]]] = {
             "get_crypto_account_onboarding_info",
             "get_crypto_orders",
             "get_crypto_positions",
+            "get_crypto_tax_lots",
             "get_equity_orders",
             "get_equity_positions",
             "get_equity_tax_lots",
@@ -298,6 +309,14 @@ CURATION: dict[str, dict[str, tuple[str, ...]]] = {
             # user's decision in the Robinhood app, read only.
             "get_trade_approval_setting",
             "get_trade_approvals",
+        ),
+        # The user's Robinhood checking, savings and credit card: what they
+        # spend and are paid, not what they invest.
+        "banking": (
+            "get_bank_accounts",
+            "get_banking_transactions",
+            "get_credit_card_account",
+            "get_credit_transactions",
         ),
         "order_preview": (
             "preview_crypto_order",

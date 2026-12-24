@@ -31,6 +31,7 @@ import asyncio
 import gzip
 import json
 from contextlib import ExitStack, asynccontextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -42,6 +43,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.requests import Request
 
 from src.server.database.mcp_oauth import ConnectionStatus
+from src.server.services import connector_families
 from src.server.services.egress.jsonrpc import MAX_BODY_BYTES
 from src.server.services.egress.limits import RelayLimited, SharedKeyLimits
 from src.server.services.egress.relay import close_relay_client, get_relay_client
@@ -59,6 +61,19 @@ finance = pytest.mark.pack("finance")
 def _fresh_refusal_log(monkeypatch):
     # Refusal lines are written once a minute per key; every test starts clean.
     monkeypatch.setattr("src.utils.refusals._seen", {})
+
+
+@pytest.fixture
+def curated_vendor(monkeypatch):
+    """A made-up vendor's groups behind the test's grant, so what a consent
+    refuses is proved with no pack running."""
+    policy = connector_families.Curated(
+        {"read": connector_families.Group("read", 0), "trade": connector_families.Group("trade", 10)},
+        connector_families.Curation(
+            tools={"read": ("list_positions",), "trade": ("place_order",)}
+        ),
+    )
+    monkeypatch.setattr(connector_families, "curated", lambda member: policy)
 
 
 def _guard_lines(caplog, guard: str) -> list[str]:
@@ -115,10 +130,10 @@ def _grant(**overrides) -> dict:
         "server_name": None,
         "destination_url": DESTINATION,
         "allowed_methods": ["POST"],
-        "tool_denylist": None,
         "tool_direct_only": None,
         "grant_status": "active",
         "connection_status": "connected",
+        "granted_capabilities": None,
         # NULL until the grant's workspace is bound to a machine; the relay
         # falls back to the project comparison while it is.
         "computer_id": None,
@@ -276,7 +291,7 @@ class RelayEnv:
         self.grant: dict | None = _grant()
         self.grant_lookups: list[str] = []
         self.token = AccessToken(
-            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1
+            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1, server_url=DESTINATION
         )
         self.token_error: Exception | None = None
         # The connection an ``oauth_mcp`` grant names, and the catalog row it
@@ -647,8 +662,8 @@ class TestGrantAuthorization:
         assert env.vendor.sends == 1
 
     @pytest.mark.asyncio
-    async def test_a_tool_the_grant_denies_is_blocked(self, env, client, caplog):
-        env.grant = _grant(tool_denylist=["place_order"])
+    async def test_a_tool_of_a_declined_group_is_blocked(self, env, client, caplog, curated_vendor):
+        env.grant = _grant(granted_capabilities=["read"])
 
         with caplog.at_level("WARNING", logger="src.server.services.egress.relay"):
             resp = await _post(client, token=_jwt(), body=_rpc(name="place_order"))
@@ -660,8 +675,8 @@ class TestGrantAuthorization:
         assert "'place_order'" in line and CONNECTION_ID in line
 
     @pytest.mark.asyncio
-    async def test_a_tool_the_grant_does_not_deny_passes(self, env, client):
-        env.grant = _grant(tool_denylist=["place_order"])
+    async def test_a_tool_of_a_granted_group_passes(self, env, client, curated_vendor):
+        env.grant = _grant(granted_capabilities=["read"])
 
         resp = await _post(client, token=_jwt(), body=_rpc(name="list_positions"))
 
@@ -669,7 +684,7 @@ class TestGrantAuthorization:
         assert env.vendor.sends == 1
 
     @pytest.mark.asyncio
-    async def test_a_tool_no_group_names_passes(self, env, client):
+    async def test_a_tool_no_group_names_passes(self, env, client, curated_vendor):
         """The policy regulates what is curated and does not block what is not.
 
         A vendor publishing a tool between our releases is the case this exists
@@ -677,7 +692,7 @@ class TestGrantAuthorization:
         the connector goes on covering what the broker offers instead of
         refusing until a deploy catches up.
         """
-        env.grant = _grant(tool_denylist=["place_order"])
+        env.grant = _grant(granted_capabilities=["read"])
 
         resp = await _post(client, token=_jwt(), body=_rpc(name="brand_new_tool"))
 
@@ -685,19 +700,19 @@ class TestGrantAuthorization:
         assert env.vendor.sends == 1
 
     @pytest.mark.asyncio
-    async def test_an_empty_denial_blocks_nothing(self, env, client):
-        """Empty and NULL are the same answer now, which they were not before.
+    async def test_a_connection_moved_to_another_address_is_not_spent_at_the_old_one(
+        self, env, client
+    ):
+        """A sign-in at a new address keeps the connection's id, so a grant no
+        sync has rewritten still dials the old host: neither the new token nor
+        the consent given for the new address belongs there."""
+        env.token = replace(env.token, server_url="https://elsewhere.example.test/mcp")
 
-        Under the allowlist an empty list served nothing, so a derivation that
-        came out empty failed shut and was obvious. Here it serves everything,
-        which is why ``policy_required`` can no longer prove a policy is right.
-        """
-        env.grant = _grant(tool_denylist=[])
+        resp = await _post(client, token=_jwt(), body=_rpc())
 
-        resp = await _post(client, token=_jwt(), body=_rpc(name="place_order"))
-
-        assert resp.status_code == 200
-        assert env.vendor.sends == 1
+        assert resp.status_code == 401
+        assert _error(resp) == "needs_reauth"
+        assert env.vendor.sends == 0
 
     @pytest.mark.asyncio
     async def test_a_directly_bound_tool_is_refused_to_the_sandbox(self, env, client):
@@ -726,9 +741,9 @@ class TestGrantAuthorization:
         assert env.vendor.sends == 1
 
     @pytest.mark.asyncio
-    async def test_the_host_still_honours_the_consent_denial(self, env, client):
+    async def test_the_host_still_honours_the_consent_denial(self, env, client, curated_vendor):
         """The caller claim lifts one refusal, never the user's own."""
-        env.grant = _grant(tool_denylist=["place_order"], tool_direct_only=["place_order"])
+        env.grant = _grant(granted_capabilities=["read"], tool_direct_only=["place_order"])
 
         resp = await _post(
             client, token=_jwt(caller="host"), body=_rpc(name="place_order")
@@ -748,40 +763,29 @@ class TestGrantAuthorization:
 
     @finance
     @pytest.mark.asyncio
-    async def test_a_brokerage_grant_with_no_policy_is_refused(self, env, client, caplog):
-        """The fail-open hole the denylist inversion opened, closed here.
-
-        A shipped broker always derives a denial -- an uncurated one derives the
-        empty list -- so NULL is a bug, not a state: a sync that failed, a
-        rollback, a migration that blanked the column. It has to be refused at
-        the one point that can still see the difference, because everything
-        downstream reads it as "no policy" and passes the vendor's order tools.
-        """
-        env.grant = _grant(
-            destination_url="https://mcp.moomoo.com/mcp", tool_denylist=None
-        )
+    async def test_a_brokerage_connection_with_no_recorded_consent_grants_nothing(
+        self, env, client, caplog
+    ):
+        """Nobody was asked, which is not an answer of yes: every curated tool
+        is refused, the vendor's order tools with them."""
+        env.grant = _grant(destination_url="https://mcp.moomoo.com/mcp")
 
         with caplog.at_level("WARNING", logger="src.server.services.egress.relay"):
             resp = await _post(client, token=_jwt(), body=_rpc(name="trading_order_place"))
 
         assert resp.status_code == 403
-        assert _error(resp) == "policy_missing"
+        assert _error(resp) == "tool_blocked"
         assert env.vendor.sends == 0
-        [line] = _guard_lines(caplog, "relay.policy_missing")
+        [line] = _guard_lines(caplog, "relay.tool_blocked")
         assert "moomoo" in line and "'trading_order_place'" in line
-        assert "tool_denylist" in line
 
     @pytest.mark.asyncio
     async def test_a_grant_on_a_users_own_server_still_needs_no_policy(
         self, env, client
     ):
-        """The half that must not move: NULL is legitimate everywhere else.
-
-        Most OAuth MCP servers are the user's own and have no curation to
-        derive from, so making NULL fatal in general would break every one of
-        them. It is fatal only where a policy was supposed to exist.
-        """
-        env.grant = _grant(tool_denylist=None)
+        """Most OAuth MCP servers are the user's own, with no groups to consent
+        to, so no consent on record refuses nothing there."""
+        env.grant = _grant()
 
         resp = await _post(client, token=_jwt(), body=_rpc(name="place_order"))
 
@@ -790,16 +794,15 @@ class TestGrantAuthorization:
 
     @finance
     @pytest.mark.asyncio
-    async def test_a_missing_policy_does_not_break_discovery(self, env, client):
+    async def test_a_missing_consent_does_not_break_discovery(self, env, client):
         """Only tools/call is gated, and the rest of the session has to survive.
 
         Refusing ``tools/list`` or ``initialize`` here would take the whole
         connector down rather than the tools the user declined, which is a
         louder failure than the one being prevented and a different one.
         """
-        env.grant = _grant(
-            destination_url="https://mcp.moomoo.com/mcp", tool_denylist=None
-        )
+        env.grant = _grant(destination_url="https://mcp.moomoo.com/mcp")
+        env.token = replace(env.token, server_url="https://mcp.moomoo.com/mcp")
 
         resp = await _post(client, token=_jwt(), body=_rpc(method="tools/list"))
 
@@ -808,7 +811,7 @@ class TestGrantAuthorization:
 
     @pytest.mark.asyncio
     async def test_a_variant_spelling_of_a_denied_tool_is_still_blocked(
-        self, env, client
+        self, env, client, curated_vendor
     ):
         """The denial is exact strings; the vendor decides what it matches.
 
@@ -817,7 +820,7 @@ class TestGrantAuthorization:
         comparison folds case and width on the call side only -- what is
         forwarded is still the exact bytes the sandbox sent.
         """
-        env.grant = _grant(tool_denylist=["place_order"])
+        env.grant = _grant(granted_capabilities=["read"])
 
         resp = await _post(client, token=_jwt(), body=_rpc(name="Place_Order"))
 
@@ -1115,12 +1118,12 @@ class TestBodyHandling:
 
     @pytest.mark.asyncio
     async def test_policy_is_derived_from_the_body_not_from_client_headers(
-        self, env, client
+        self, env, client, curated_vendor
     ):
         # There is no header-declared method to disagree with the frame: the
         # denial reads the canonicalized body, so a header advertising an
         # innocent method buys the caller nothing.
-        env.grant = _grant(tool_denylist=["place_order"])
+        env.grant = _grant(granted_capabilities=["read"])
 
         resp = await _post(
             client,
@@ -1176,7 +1179,7 @@ class TestOutboundHeaders:
     @pytest.mark.asyncio
     async def test_vendor_token_type_from_the_bundle_is_honoured(self, env, client):
         env.token = AccessToken(
-            access_token=ACCESS_TOKEN, token_type="DPoP", generation=1
+            access_token=ACCESS_TOKEN, token_type="DPoP", generation=1, server_url=DESTINATION
         )
 
         await _post(client, token=_jwt())
@@ -1442,7 +1445,7 @@ class TestVendor401Disambiguation:
     ):
         env.set_vendor(_vendor_json(status=401), _vendor_json(status=200))
         env.connection = AccessToken(
-            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2
+            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2, server_url=DESTINATION
         )
 
         resp = await _post(client, token=_jwt())
@@ -1455,10 +1458,31 @@ class TestVendor401Disambiguation:
         assert env.reauth_reports == []
 
     @pytest.mark.asyncio
+    async def test_a_bundle_from_a_sign_in_somewhere_else_is_not_retried_here(
+        self, env, client
+    ):
+        """The user signed in at a new address while this call was out. That
+        token is newer and still not this vendor's to see."""
+        env.set_vendor(_vendor_json(status=401))
+        env.connection = AccessToken(
+            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2,
+            server_url="https://elsewhere.example.test/mcp",
+        )
+
+        resp = await _post(client, token=_jwt())
+
+        assert (resp.status_code, _error(resp)) == (401, "needs_reauth")
+        assert env.vendor.sends == 1
+        assert env.vendor.requests[0].headers["authorization"] == f"Bearer {ACCESS_TOKEN}"
+        # The one the vendor turned down: naming the newer would sign the user
+        # out of the address they just signed in at.
+        assert env.reauth_reports == [(CONNECTION_ID, 1)]
+
+    @pytest.mark.asyncio
     async def test_retry_that_also_401s_stops_and_reports_needs_reauth(self, env, client):
         env.set_vendor(_vendor_json(status=401))
         env.connection = AccessToken(
-            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2
+            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2, server_url=DESTINATION
         )
 
         resp = await _post(client, token=_jwt())
@@ -1477,7 +1501,7 @@ class TestVendor401Disambiguation:
     ):
         env.set_vendor(_vendor_coded(401, coding))
         env.connection = AccessToken(
-            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1
+            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1, server_url=DESTINATION
         )
 
         resp = await _post(client, token=_jwt())
@@ -1491,7 +1515,7 @@ class TestVendor401Disambiguation:
     ):
         env.set_vendor(_vendor_coded(401, "br"), _vendor_json(status=200))
         env.connection = AccessToken(
-            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2
+            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2, server_url=DESTINATION
         )
 
         resp = await _post(client, token=_jwt())
@@ -1506,7 +1530,7 @@ class TestVendor401Disambiguation:
     ):
         env.set_vendor(_vendor_json(status=401))
         env.connection = AccessToken(
-            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1
+            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1, server_url=DESTINATION
         )  # unchanged since our read
 
         resp = await _post(client, token=_jwt())
@@ -1622,7 +1646,7 @@ class TestVendorRedirects:
             _vendor_json(status=308, headers={"location": f"https://{VENDOR_HOST}/v2"}),
         )
         env.connection = AccessToken(
-            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2
+            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2, server_url=DESTINATION
         )
 
         resp = await _post(client, token=_jwt())
@@ -1914,7 +1938,7 @@ class TestLimits:
         env.set_vendor(_vendor_json(status=401))
         # Unchanged generation → no retry, straight to reject.
         env.connection = AccessToken(
-            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1
+            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1, server_url=DESTINATION
         )
 
         with patch("src.server.app.egress_relay.acquire_slot", _slot_spy(record)):
@@ -2063,6 +2087,7 @@ class TestSsrfPosture:
         # bare-host header would silently drop. An IP-literal destination could
         # never prove any of this (host == ip), so a real hostname is required.
         env.grant = _grant(destination_url=f"https://{VENDOR_HOST}:8443/mcp")
+        env.token = replace(env.token, server_url=env.grant["destination_url"])
 
         async def _resolve(host, *, port=443, allow_non_global=False):
             assert host == VENDOR_HOST
@@ -2155,7 +2180,6 @@ def _header_grant(**overrides) -> dict:
         "server_name": HEADER_SERVER,
         "destination_url": DESTINATION,
         "allowed_methods": ["POST"],
-        "tool_denylist": None,
         "tool_direct_only": None,
         "grant_status": "active",
         "connection_status": None,

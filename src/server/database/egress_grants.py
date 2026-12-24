@@ -181,24 +181,19 @@ async def _tool_policies(
 
     Read inside the caller's transaction and keyed only by connection_id, so
     the policy has the same provenance as ``destination_url``: the DB row, not
-    a caller argument. Expansion happens here rather than being stored because
-    the curation map is source, so a curation change ships with a deploy and
-    applies at the next sync, with no row to migrate and no way for the two to
-    drift.
+    a caller argument.
 
     The denial names the curated tools whose group the user declined, so
     curating a tool the user did not consent to is what *adds* a refusal. A
     vendor's newly published tool is in no group and so in no denial, which is
     the deliberate choice this policy makes.
 
-    The permitted set is derived alongside it and written to the old
-    ``tool_allowlist`` column, which nothing in this version reads. That column
-    is what the previous version enforces, and both versions serve at once
-    through a blue/green cutover -- so writing only the denial left the draining
-    colour reading a policy frozen at the last deploy, still honouring a group
-    the user had since declined. The two disagree on an uncurated tool (the
-    allowlist refuses it, the denylist permits it), and the stricter reading is
-    the right one to hand a version on its way out.
+    This version's relay reads neither the denial nor the permitted set beside
+    it (``tool_allowlist``): it derives the denial from the consent on every
+    call, because a stored one is as old as its workspace's last sync and a
+    curation change since would not reach it. Both are written for the version
+    before, which enforces the denial and serves beside this one through a
+    blue/green cutover.
 
     The fifth array is the direct-only set: granted tools bound to the model
     as JSON tools, which the relay refuses to a sandbox caller so the one
@@ -953,6 +948,9 @@ async def fetch_grant_for_relay(grant_id: str) -> dict[str, Any] | None:
     ``computer_id`` comes back because one row now serves every project on a
     machine, so the machine is what the relay compares when both sides name
     one; ``workspace_id`` is still the answer for a row that has no machine.
+
+    ``granted_capabilities`` is the consent on the connection itself, None for
+    a grant that has none, and what the relay judges a tool by.
     """
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -960,10 +958,9 @@ async def fetch_grant_for_relay(grant_id: str) -> dict[str, Any] | None:
                 """
                 SELECT g.user_id, g.workspace_id, g.computer_id, g.kind,
                        g.connection_id, g.server_name, g.resolver_config,
-                       g.destination_url, g.allowed_methods, g.tool_denylist,
-                       g.tool_direct_only,
+                       g.destination_url, g.allowed_methods, g.tool_direct_only,
                        g.status AS grant_status,
-                       c.status AS connection_status
+                       c.status AS connection_status, c.granted_capabilities
                 FROM sandbox_egress_grants g
                 LEFT JOIN user_mcp_oauth_connections c
                        ON c.connection_id = g.connection_id
@@ -989,23 +986,22 @@ async def fetch_grant_for_relay(grant_id: str) -> dict[str, Any] | None:
                 "resolver_config": row["resolver_config"] or {},
                 "destination_url": row["destination_url"],
                 "allowed_methods": row["allowed_methods"],
-                "tool_denylist": row["tool_denylist"],
                 "tool_direct_only": row["tool_direct_only"],
                 "grant_status": row["grant_status"],
                 "connection_status": row["connection_status"],
+                "granted_capabilities": row["granted_capabilities"],
             }
 
 
 async def apply_consent_to_active_grants(connection_id: str, *, conn=None) -> int:
-    """Rewrite the denial on every active grant of a connection. Returns count.
+    """Rewrite the policy on every active grant of a connection. Returns count.
 
-    Narrowing consent has to bite when the user confirms it, not when something
-    later happens to resolve. A reconnect writes the new keys onto the
-    connection and then leans on a version bump plus a best-effort re-apply to
-    reach the grants -- and the relay reads the grant, not the connection. So a
-    user who reconnected specifically to switch trading *off* kept an agent that
-    could place orders: for as long as the proactive apply took, and
-    indefinitely if it failed, since its failure is a warning log.
+    What the grant stores has to follow a changed consent or binding when the
+    user confirms it, not when something later happens to resolve. The relay
+    reads the consent itself off the connection, but the direct-only set off
+    the grant, and the version before enforces the grant's denial: a user who
+    reconnected to switch trading *off* would keep an agent that could place
+    orders on that one until the next sync, which a reconnect only asks for.
 
     Cheap enough to be unconditional (one UPDATE keyed on an indexed column) and
     idempotent, so it costs a widening reconnect nothing to run it too. The

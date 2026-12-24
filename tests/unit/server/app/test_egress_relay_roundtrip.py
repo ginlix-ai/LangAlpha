@@ -93,7 +93,6 @@ def _grant() -> dict:
         "server_name": None,
         "destination_url": VENDOR_URL,
         "allowed_methods": ["POST"],
-        "tool_denylist": None,
         "grant_status": "active",
         "connection_status": "connected",
     }
@@ -272,7 +271,8 @@ class _Harness:
         async def _ensure_token(connection_id: str):
             self.token_lookups.append(connection_id)
             return AccessToken(
-                access_token=VENDOR_TOKEN, token_type="Bearer", generation=1
+                access_token=VENDOR_TOKEN, token_type="Bearer", generation=1,
+                server_url=VENDOR_URL,
             )
 
         async def _connection_by_id(connection_id: str, **kwargs):

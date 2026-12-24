@@ -47,6 +47,8 @@ class CapabilityGroupOption(BaseModel):
     # One of the steps between reading and placing an order, which is the thing
     # a row is asked first. False for the reading groups.
     rung: bool = False
+    # Whether a first connect opens with it ticked.
+    default_on: bool = True
     # The other groups this one needs granted to be in force. The dialog links
     # its switches by it, so no vendor's rule is restated in the client.
     requires: list[str] = []
@@ -105,6 +107,7 @@ def brokerage_to_response(brokerage: Brokerage) -> BrokerageOption:
                     "key": g.key,
                     "tone": g.tone,
                     "rung": g.rung,
+                    "default_on": g.default_on,
                     "requires": list(required_groups(brokerage.name, g.key)),
                 }
                 for g in groups_for(brokerage.name)

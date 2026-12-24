@@ -92,9 +92,18 @@ class AccessToken:
     access_token: str
     token_type: str
     generation: int
+    #: Where the sign-in that issued it was made. A sign-in at a new address
+    #: keeps the connection's id, so the id alone does not say.
+    server_url: str
 
     def header(self) -> str:
         return f"{self.token_type} {self.access_token}"
+
+    def belongs_at(self, url: str | None) -> bool:
+        """Whether the bearer may be sent to ``url``."""
+        from src.server.services.mcp_config import same_consented_url
+
+        return same_consented_url(self.server_url, url)
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -217,6 +226,7 @@ def _token_view(row: BearerBundle) -> AccessToken:
         access_token=row.access_token,
         token_type=row.token_type or "Bearer",
         generation=row.token_generation,
+        server_url=row.server_url,
     )
 
 
@@ -452,6 +462,7 @@ async def _do_refresh(
         access_token=token.access_token,
         token_type=token.token_type,
         generation=row.token_generation + 1,
+        server_url=row.server_url,
     )
 
 

@@ -50,7 +50,6 @@ def _grant(connector=CRM, **overrides) -> dict:
         "resolver_config": {"connector_id": connector.id},
         "destination_url": connector.url,
         "allowed_methods": ["POST"],
-        "tool_denylist": None,
         "tool_direct_only": None,
         "grant_status": "active",
         "connection_status": None,
@@ -317,7 +316,7 @@ def _connection(**overrides):
 async def test_a_member_connector_spends_only_the_members_own_connection(connection):
     from src.server.services.mcp_oauth.lifecycle import AccessToken
 
-    mint = AsyncMock(return_value=AccessToken("tok", "Bearer", 1))
+    mint = AsyncMock(return_value=AccessToken("tok", "Bearer", 1, WIKI.url))
     grant = _grant(WIKI, connection_id="conn-9", connection_status="connected")
     auth = _AuthService()
     with (
@@ -335,7 +334,7 @@ async def test_a_member_connector_spends_only_the_members_own_connection(connect
 async def test_a_member_connector_sends_the_members_bearer():
     from src.server.services.mcp_oauth.lifecycle import AccessToken
 
-    token = AccessToken("member-tok", "Bearer", 3)
+    token = AccessToken("member-tok", "Bearer", 3, WIKI.url)
     grant = _grant(WIKI, connection_id="conn-9", connection_status="connected")
     with (
         patch(f"{CRED}.get_connection_by_id", AsyncMock(return_value=_connection())),
@@ -344,6 +343,21 @@ async def test_a_member_connector_sends_the_members_bearer():
         credential = await _credential(grant)
     assert credential.headers == {"authorization": "Bearer member-tok"}
     assert credential.token is token
+
+
+@pytest.mark.asyncio
+async def test_a_member_signed_in_elsewhere_before_the_mint_is_asked_to_sign_in():
+    from src.server.services.mcp_oauth.lifecycle import AccessToken
+
+    token = AccessToken("member-tok", "Bearer", 4, "https://elsewhere.example.test/mcp")
+    grant = _grant(WIKI, connection_id="conn-9", connection_status="connected")
+    with (
+        patch(f"{CRED}.get_connection_by_id", AsyncMock(return_value=_connection())),
+        patch(f"{CRED}.ensure_fresh_access_token", AsyncMock(return_value=token)),
+        pytest.raises(RelayRejection) as refused,
+    ):
+        await _credential(grant)
+    _refused(refused, 401, RelayError.ORG_SIGN_IN_REQUIRED)
 
 
 @pytest.mark.asyncio
@@ -453,7 +467,7 @@ async def test_a_vendor_refusing_a_members_sign_in_asks_for_that_sign_in():
         ),
         credential=VendorCredential(
             headers={"authorization": "Bearer member-tok"},
-            token=AccessToken("member-tok", "Bearer", 1),
+            token=AccessToken("member-tok", "Bearer", 1, WIKI.url),
         ),
         target=_pinned(WIKI.url),
         governed=None,
