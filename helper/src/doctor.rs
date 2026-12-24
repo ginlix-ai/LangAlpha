@@ -120,13 +120,10 @@ pub async fn run(target: Option<&Target>, api: Option<&str>, serving: Serving<'_
     let mut checks = Vec::new();
     if let Some(target) = target {
         let (gateway, api) = tokio::join!(gateway(target), self::api(api));
-        let (dns, tcp, host_key) = gateway;
+        let (routes, host_key) = gateway;
         let (https, clock) = api;
-        checks.extend(
-            [Some(dns), tcp, https, host_key, clock]
-                .into_iter()
-                .flatten(),
-        );
+        checks.extend(routes);
+        checks.extend([https, host_key, clock].into_iter().flatten());
     }
     checks.push(service(serving));
     checks.push(match server::sftp_server() {
@@ -148,7 +145,10 @@ pub async fn run(target: Option<&Target>, api: Option<&str>, serving: Serving<'_
     checks
 }
 
-async fn gateway(target: &Target) -> (Check, Option<Check>, Option<Check>) {
+/// How each route to the gateway went, and the key it showed on the one that
+/// got through. The WebSocket route has a check of its own only when it failed
+/// too, so neither cause hides the other.
+async fn gateway(target: &Target) -> (Vec<Check>, Option<Check>) {
     // Let the real transport race decide first. A filtered direct DNS name
     // must not block the independent HTTPS route or delay its SSH handshake.
     let fallback = match &target.websocket {
@@ -159,23 +159,26 @@ async fn gateway(target: &Target) -> (Check, Option<Check>, Option<Check>) {
     let route = match transport::connect(target).await {
         Ok(route) => route,
         Err(e) => {
-            // When both routes fail, connect reports the fallback error
-            // with the direct failure as context.
-            let (host, port) = if target.websocket == crate::folder::WebSocket::Disabled {
-                (&target.host, target.port)
-            } else {
-                (fallback, 443)
-            };
-            let (check, failure) = transport::failed_check(&e);
-            let failed = Check::failed(check, failure, format!("{host}:{port}: {e:#}"));
-            if check == "dns_gateway" {
-                return (failed, None, None);
+            let transport::Unreached { direct, websocket } = e;
+            let (check, failure) = transport::failed_check(&direct);
+            let (host, port) = (&target.host, target.port);
+            let mut routes = Vec::new();
+            if check != "dns_gateway" {
+                routes.push(Check::ok("dns_gateway", format!("Resolved {host}")));
             }
-            return (
-                Check::ok("dns_gateway", format!("Resolved {host}")),
-                Some(failed),
-                None,
-            );
+            routes.push(Check::failed(
+                check,
+                failure,
+                format!("{host}:{port}: {direct:#}"),
+            ));
+            routes.extend(websocket.map(|e| {
+                Check::failed(
+                    "wss_gateway",
+                    transport::failure(&e),
+                    format!("{fallback}:443: {e:#}"),
+                )
+            }));
+            return (routes, None);
         }
     };
     let (host, port) = if route.websocket {
@@ -204,7 +207,7 @@ async fn gateway(target: &Target) -> (Check, Option<Check>, Option<Check>) {
         ),
     );
     let host_key = host_key(route, &target.pin).await;
-    (dns, Some(tcp), Some(host_key))
+    (vec![dns, tcp], Some(host_key))
 }
 
 async fn host_key(route: transport::Connection, pin: &PublicKey) -> Check {
@@ -372,14 +375,16 @@ pub async fn print(dir: &Path) -> Result<bool> {
     let target = paired.as_ref().map(Paired::target).transpose()?;
     match &paired {
         None => println!("This folder is not paired; only this machine's checks run.\n"),
-        Some(paired) if paired.api.is_none() => println!(
+        Some(paired) if paired.settings.api.is_none() => println!(
             "This pairing predates the helper keeping its deployment's address, \
              which it learns the next time its tunnel connects; until then HTTPS \
              goes unchecked.\n"
         ),
         Some(_) => {}
     }
-    let api = paired.as_ref().and_then(|paired| paired.api.as_deref());
+    let api = paired
+        .as_ref()
+        .and_then(|paired| paired.settings.api.as_deref());
     let checks = run(target.as_ref(), api, Serving::Folder(dir)).await;
     let width = checks.iter().map(|c| c.name.len()).max().unwrap_or(0);
     for check in &checks {
@@ -485,7 +490,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_closed_direct_port_does_not_mask_a_failed_edge_lookup() -> Result<()> {
+    async fn says_what_each_route_failed_with() -> Result<()> {
         let closed = TcpListener::bind("127.0.0.1:0").await?;
         let port = closed.local_addr()?.port();
         drop(closed);
@@ -497,13 +502,20 @@ mod tests {
             websocket: crate::folder::WebSocket::Edge("edge\0.invalid".into()),
             pin: key.public_key().clone(),
         };
-        let (dns, tcp, key) = super::gateway(&target).await;
-        assert_eq!(dns.name(), "dns_gateway");
-        assert_eq!(dns.failure(), Some(Failure::Dns));
-        assert!(dns.note.contains("edge"));
-        // The transport error also goes into last_error in remote health reports.
-        assert!(!dns.note.contains(&target.host));
-        assert!(tcp.is_none() && key.is_none());
+        let (routes, key) = super::gateway(&target).await;
+        let failed: Vec<_> = routes.iter().map(|c| (c.name(), c.failure())).collect();
+        assert_eq!(
+            failed,
+            [
+                ("dns_gateway", None),
+                ("tcp_gateway", Some(Failure::Refused)),
+                ("wss_gateway", Some(Failure::Dns)),
+            ]
+        );
+        // Each names the host it tried, for the person running doctor.
+        assert!(routes[1].note.contains(&target.host) && !routes[1].note.contains("edge"));
+        assert!(routes[2].note.contains("edge") && !routes[2].note.contains(&target.host));
+        assert!(key.is_none());
         Ok(())
     }
 

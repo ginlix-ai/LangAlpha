@@ -92,7 +92,10 @@ export function awayDetail(t: Translate, away: ShownAway, way: OwnMachineWay): s
   const command = helperCommand(t, away.reason === 'silent' ? 'status' : 'doctor');
   if (away.reason !== 'failing') return t(`computer.health.${part}.${away.reason}`, { command, log: TUNNEL_LOG });
   const { why } = away;
-  if (why && 'check' in why) return t(`computer.health.${part}.failing`, { why: failedCheckPhrase(t, why.check), command });
+  if (why && 'checks' in why) {
+    const phrase = why.checks.map((check) => failedCheckPhrase(t, check)).join(t('computer.health.why.and'));
+    return t(`computer.health.${part}.failing`, { why: phrase, command });
+  }
   if (why) return t(`computer.health.${part}.failingError`, { error: why.error, command });
   return t(`computer.health.${part}.failingNoWhy`, { command });
 }
@@ -205,17 +208,16 @@ export function lineSizers(
 }
 
 /** Checks the helper runs, each named for what it shows a person. */
-const CHECKS = new Set(['dns_gateway', 'tcp_gateway', 'https_api', 'gateway_host_key', 'clock', 'service', 'sftp', 'xvfb']);
+const CHECKS = new Set(['dns_gateway', 'tcp_gateway', 'wss_gateway', 'https_api', 'gateway_host_key', 'clock', 'service', 'sftp', 'xvfb']);
 
 /** The failure kinds the helper reports, each in plain words; `error` stands in for none given. */
-const FAILURES = new Set(['timed_out', 'refused', 'reset', 'dns', 'tls', 'mismatch', 'missing', 'skew', 'error']);
+const FAILURES = new Set(['timed_out', 'refused', 'reset', 'stalled', 'dns', 'tls', 'mismatch', 'missing', 'skew', 'error']);
 
 /** `http_403`: the server answered, with a status that isn't success. */
 const HTTP_FAILURE = /^http_(\d{3})$/;
 
 /** A check's name as a row reads it; an unknown one shows as the helper named it. */
 export function checkLabel(t: Translate, name: string): string {
-  if (name === 'wss_gateway') return 'WebSocket';
   return CHECKS.has(name) ? t(`computer.health.check.${name}`) : name.replace(/_/g, ' ');
 }
 
@@ -230,17 +232,14 @@ export function failureWords(t: Translate, failure: string | null): string {
 /** Checks whose own phrase holds only for one kind of failure. */
 const PHRASED_FOR: Record<string, string> = { gateway_host_key: 'mismatch' };
 
-/** The end of "its helper says …", for the first check that failed. */
+/** The end of "its helper says …", for one check that failed. */
 function failedCheckPhrase(t: Translate, check: HelperCheck): string {
   const only = PHRASED_FOR[check.name];
-  // The proxy answered. Show the HTTP status or TLS failure instead of "can't be reached".
-  const handshake = check.name === 'tcp_gateway' && (check.failure === 'tls' || HTTP_FAILURE.test(check.failure ?? ''));
-  if (!handshake && CHECKS.has(check.name) && (!only || check.failure === only)) {
-    return t(`computer.health.why.${check.name}`);
+  if (CHECKS.has(check.name) && (!only || check.failure === only)) {
+    return t(`computer.health.why.${check.name}`, { failure: failureWords(t, check.failure) });
   }
   // A row's label starts a line; mid-sentence it reads lower case, an
   // acronym ("SFTP") kept.
-  const name = checkLabel(t, check.name);
-  const label = check.name === 'wss_gateway' ? name : name.replace(/^(\p{Lu})(?=\p{Ll})/u, (c) => c.toLowerCase());
+  const label = checkLabel(t, check.name).replace(/^(\p{Lu})(?=\p{Ll})/u, (c) => c.toLowerCase());
   return t('computer.health.why.other', { check: label, failure: failureWords(t, check.failure) });
 }

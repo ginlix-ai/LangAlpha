@@ -40,7 +40,9 @@ them, so neither side can drift alone.
   comes only from a system that does, as systemd does.
 - `collect` asks for `diagnostics`, which answers with the same `id`. Each
   check is a fixed name, `ok`, and when not ok a fixed `failure` kind, never
-  free text, so the checks can travel with every failure report. `log_tail`
+  free text, so the checks can travel with every failure report. When both
+  routes to the gateway fail, `dns_gateway` or `tcp_gateway` says what direct
+  SSH failed with and `wss_gateway` what the WebSocket did. `log_tail`
   is sent only when `collect` asked for logs, which only the machine's owner
   can ask for.
 - `settings` carries the machine's choices the helper acts on. A setting
@@ -49,7 +51,13 @@ them, so neither side can drift alone.
   changes a choice, with `api`, the deployment's API as the pairing's URL
   names it, when the deployment has one a machine elsewhere can reach; the
   helper keeps that in `paired` when it differs, so a helper paired before
-  it kept one can still send a `report`.
+  it kept one can still send a `report`. It also carries the WebSocket route
+  the deployment offers, in the words a pairing's answer uses:
+  `gateway_wss_host` for a separate host, or `gateway_wss` for the gateway's
+  own. The helper keeps it in `paired` and falls back to it from its next
+  login, the tunnel that is up left alone. With no offer neither is sent and
+  the helper keeps the route it has, so a gateway missing the setting takes
+  nothing away.
 - `removed` comes just before the gateway closes a tunnel whose computer was
   removed. The helper then stops rather than connect again, keeps that across
   restarts until it is paired again, and no longer keeps the machine awake.

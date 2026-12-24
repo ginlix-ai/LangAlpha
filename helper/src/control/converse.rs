@@ -14,7 +14,6 @@ use super::diagnostics::Diagnostics;
 use super::lines::Lines;
 use super::wire::{FromGateway, FromHelper};
 use super::{Context, LINE_MAX};
-use crate::folder::Target;
 use crate::power::{Power, PowerHub, SLEEP_WAIT, Why};
 
 // How long a farewell may take, said and heard: inside the time a Mac's sleep
@@ -25,13 +24,6 @@ const _: () = assert!(ACK_WAIT.as_millis() < SLEEP_WAIT.as_millis());
 // lost, or a write the gateway stopped reading would hold up the sleeps,
 // wakes and stops this conversation watches for.
 const SEND_WAIT: Duration = Duration::from_secs(5);
-
-/// The target advertises available routes. Only the current login knows
-/// which one carried SSH.
-pub struct Route<'a> {
-    pub target: &'a Target,
-    pub websocket: bool,
-}
 
 type Stream = ChannelStream<client::Msg>;
 
@@ -121,12 +113,13 @@ impl Talk {
 /// gateway removes the machine, or the machine sleeps, stops or wakes again
 /// after wake `woke`, the one the login was made in. Without a channel, as
 /// when the gateway refuses or later closes it, it only watches the
-/// machine's power, the tunnel kept up.
+/// machine's power, the tunnel kept up. `websocket` is whether that carries
+/// this login, which only the login knows.
 pub async fn converse<L: Standing>(
     opening: impl Future<Output = Result<Channel<client::Msg>>>,
     context: &Context,
     power: &PowerHub,
-    route: Route<'_>,
+    websocket: bool,
     woke: u64,
     mut link: watch::Receiver<L>,
     _machine: &std::sync::Arc<crate::server::Machine>,
@@ -149,7 +142,7 @@ pub async fn converse<L: Standing>(
     let state = |link: &L| FromHelper::State {
         attempts: link.attempts(),
         last_error: link.last_error().map(String::from),
-        transport: if route.websocket { "443" } else { "2022" }.into(),
+        transport: if websocket { "443" } else { "2022" }.into(),
     };
     loop {
         tokio::select! {
@@ -216,7 +209,7 @@ pub async fn converse<L: Standing>(
                     }
                     Ok(FromGateway::Collect { id, logs }) => {
                         info!(logs, "The gateway asked for diagnostics");
-                        diagnostics.ask(id, logs, route.target, context.api());
+                        diagnostics.ask(id, logs, context.target(), context.api());
                     }
                     Ok(FromGateway::InventoryV1 { id }) => {
                         // A new ID supersedes an expired probe. Drop its tasks so the

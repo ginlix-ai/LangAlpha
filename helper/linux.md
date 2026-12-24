@@ -189,7 +189,7 @@ are unsupported.
    when all configured listeners bind. If the port is occupied, unset
    `SSH_GATEWAY_WSS_LISTEN` and restart to restore direct SSH and worker access.
 2. Choose the public TLS endpoint on port 443. For a separate HTTPS host,
-   set `SSH_GATEWAY_WSS_HOST=api.example.com` on the pairing API and route
+   set `SSH_GATEWAY_WSS_HOST=api.example.com` with step 4 and route
    exactly `/ws/ssh` on that host to `http://127.0.0.1:8023/langalpha/ssh`.
    This requires helper 0.6.1 or later. Older helpers continue with direct SSH.
    Supply only a DNS name. An invalid name disables the offer. With the setting
@@ -210,8 +210,15 @@ are unsupported.
    different from its address. The proxy must discard that value and send
    exactly one address taken from the client connection. If the gateway
    sees the supplied value, leave fallback disabled and fix the proxy.
-4. Set `SSH_GATEWAY_WSS=1` on the pairing API. Existing pairings keep
-   their saved routes until re-paired. Keep old endpoints available during migration.
+4. Set `SSH_GATEWAY_WSS=1`, with the host from step 2 if separate, on the
+   pairing API and on the gateway. The API offers the route to new pairings.
+   The gateway tells it to helpers already paired, from 0.6.2, each time they
+   connect. A helper saves it and uses it from its next login, so nobody pairs
+   again and no tunnel drops. A machine that cannot connect at all never hears
+   it and has to pair again. Older helpers keep the route from their pairing,
+   so keep old endpoints available during migration. A helper replaces its saved
+   route with the one it is told, so before moving to another host check that
+   machines on restricted networks can reach it.
 5. Check the route and SSH pin as the pairing user. Replace
    `tunnel-01234567` with the deployment name under `~/.langalpha/helpers/`.
    For an APT install, run `langalpha-helper doctor tunnel-01234567`.
@@ -222,8 +229,9 @@ are unsupported.
    LANGALPHA_BUNDLED_SFTP=1 "$root/current/langalpha-helper" doctor --dir "$root/state"
    ```
 
-To stop offering fallback to new pairings, unset `SSH_GATEWAY_WSS` on the
-API. Keep the relay running for computers that still depend on it. Before
+To stop offering fallback, unset `SSH_GATEWAY_WSS` on the API and the
+gateway. Helpers keep the last route they were told, so keep the relay
+running for computers that still depend on it. Before
 downgrading a helper, verify direct SSH works on each computer that would
 lose its route.
 
@@ -233,8 +241,8 @@ lose its route.
   Both same-host and separate-host pairings rely on direct SSH.
 
 An older helper can drop an unsupported route when it saves the pairing.
-To restore a lost route, upgrade to 0.6.1 or later and re-pair while the
-API advertises fallback.
+To restore a lost route, upgrade to 0.6.2 or later and let it connect once
+while the gateway offers fallback, or re-pair.
 
 ### Built-in browser
 

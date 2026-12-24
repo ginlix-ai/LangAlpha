@@ -235,9 +235,6 @@ class TestWhatIsStored:
     @pytest.mark.parametrize(
         "name,failure,reason",
         [
-            ("tcp_gateway", "http_403", "failing"),
-            ("tcp_gateway", "http_502", "failing"),
-            ("tcp_gateway", "tls", "failing"),
             ("tcp_gateway", "timed_out", "blocked"),
             ("tcp_gateway", "refused", "blocked"),
             ("tcp_gateway", "reset", "blocked"),
@@ -249,6 +246,31 @@ class TestWhatIsStored:
         self, name, failure, reason
     ):
         checks = [{"name": name, "ok": False, "failure": failure}]
+        stored = health.from_report(NOTHING, _report(checks=checks), NOW)
+
+        assert stored.health == reason
+        assert stored.detail["checks"] == checks
+
+    @pytest.mark.parametrize(
+        "wss,reason",
+        [
+            ("timed_out", "blocked"),
+            ("dns", "blocked"),
+            ("refused", "blocked"),
+            ("reset", "failing"),
+            ("stalled", "failing"),
+            ("http_403", "failing"),
+            ("tls", "failing"),
+        ],
+    )
+    def test_a_blocked_port_is_a_block_only_while_nothing_answered_over_443(
+        self, wss, reason
+    ):
+        checks = [
+            {"name": "dns_gateway", "ok": True, "failure": None},
+            {"name": "tcp_gateway", "ok": False, "failure": "timed_out"},
+            {"name": "wss_gateway", "ok": False, "failure": wss},
+        ]
         stored = health.from_report(NOTHING, _report(checks=checks), NOW)
 
         assert stored.health == reason

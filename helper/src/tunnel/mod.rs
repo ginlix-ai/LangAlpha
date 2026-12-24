@@ -22,8 +22,8 @@ use tracing::{info, warn};
 pub use link::{Link, Phase, Since, update};
 
 use crate::clock;
-use crate::control::{self, Parted, Settings, Standing};
-use crate::folder::{Paired, Target, Wait};
+use crate::control::{self, Parted, Standing};
+use crate::folder::{Paired, Settings, Target, Wait};
 use crate::keys::Pinned;
 use crate::marker::RunFacts;
 use crate::power::{Power, PowerHub};
@@ -49,14 +49,14 @@ const CLOSE_WAIT: Duration = Duration::from_secs(2);
 const HELD: Duration = Duration::from_secs(60);
 
 pub struct Gateway {
-    target: Target,
     login: String,
     key: Arc<PrivateKey>,
     // Set once a newer pairing superseded the tunnel, which is then not made
     // again: one made after the gateway recorded that would clear it.
     superseded: AtomicBool,
     power: Arc<PowerHub>,
-    // What the control channel keeps across this tunnel's logins.
+    // What the control channel keeps across this tunnel's logins, where the
+    // gateway is included.
     control: control::Context,
 }
 
@@ -117,12 +117,11 @@ impl Gateway {
         facts: Arc<RunFacts>,
     ) -> Result<Self> {
         Ok(Self {
-            target: paired.target()?,
             login: paired.tunnel_id.clone(),
             key: Arc::new(key),
             superseded: AtomicBool::new(false),
             power,
-            control: control::Context::new(Settings::of(paired), facts),
+            control: control::Context::new(paired, facts)?,
         })
     }
 
@@ -136,8 +135,8 @@ impl Gateway {
         &self.power
     }
 
-    pub(crate) fn target(&self) -> &Target {
-        &self.target
+    pub(crate) fn target(&self) -> Target {
+        self.control.target()
     }
 
     pub(crate) fn tunnel_id(&self) -> &str {
@@ -185,7 +184,7 @@ impl Gateway {
         link: &watch::Sender<Link>,
         woke: u64,
     ) -> Result<Ended> {
-        let route = transport::connect(&self.target).await?;
+        let route = transport::connect(&self.target()).await?;
         self.hold_route(route, machine, link, woke).await
     }
 
@@ -205,7 +204,7 @@ impl Gateway {
         };
         let (session, session_ended) = oneshot::channel::<()>();
         let client = Client {
-            pin: Pinned::new(self.target.pin.clone()),
+            pin: Pinned::new(self.target().pin),
             machine: machine.clone(),
             _session: session,
         };
@@ -232,10 +231,7 @@ impl Gateway {
             control::open(&handle),
             &self.control,
             &self.power,
-            control::Route {
-                target: &self.target,
-                websocket: route.websocket,
-            },
+            route.websocket,
             woke,
             link.subscribe(),
             machine,
@@ -279,12 +275,13 @@ impl Gateway {
     pub async fn supersede(&self) -> Result<()> {
         self.superseded.store(true, Ordering::Relaxed);
         let ran = async {
-            let pinned = Pinned::new(self.target.pin.clone());
+            let target = self.target();
+            let pinned = Pinned::new(target.pin.clone());
             let config = client::Config {
                 preferred: server::preferred(),
                 ..Default::default()
             };
-            let route = transport::connect(&self.target).await?;
+            let route = transport::connect(&target).await?;
             let Some(handle) = self.log_in(route.stream, config, pinned).await? else {
                 bail!("the gateway refused the old tunnel's login");
             };

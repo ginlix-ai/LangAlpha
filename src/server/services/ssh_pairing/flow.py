@@ -518,7 +518,7 @@ async def issue_tunnel(token: str, form: ComputerSSHTunnelRequest) -> Tuple[int,
             f"tunnel_id={row['tunnel_id']}",
             f"gateway_host={gateway.host}",
             f"gateway_port={gateway.port}",
-            *([wss] if wss else []),
+            *(["=".join(wss)] if wss else []),
             f"known_hosts={gateway.display} {' '.join(host_key.split()[:2])}",
         ]
     )

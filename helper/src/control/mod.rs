@@ -21,8 +21,7 @@ use russh::client::{self, Handle};
 use russh::{Channel, ChannelMsg};
 
 pub use context::Context;
-pub use converse::{Parted, Route, Standing, converse};
-pub use settings::Settings;
+pub use converse::{Parted, Standing, converse};
 pub use wire::SettingsPatch;
 
 pub const SUBSYSTEM: &str = "langalpha-control";

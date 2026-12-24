@@ -251,14 +251,18 @@ function wayOf(ssh: Computer['ssh']): OwnMachineWay {
 
 /**
  * What the helper said of being away. A failing report says why where it
- * can: the first check that failed, else its last error.
+ * can: the first check that failed, or every way to the connection server that
+ * did, each having its own fix; else its last error.
  */
 export type ShownAway =
   | { reason: Exclude<AwayReason, 'failing'>; since: string | null }
-  | { reason: 'failing'; since: string | null; why: { check: HelperCheck } | { error: string } | null };
+  | { reason: 'failing'; since: string | null; why: { checks: HelperCheck[] } | { error: string } | null };
 
 /** The reasons whose detail is the helper's failure report, with the checks it ran. */
 const REPORTS: ReadonlySet<string> = new Set<AwayReason>(['blocked', 'failing']);
+
+/** The checks of a way to the connection server: direct SSH's two, then the one tried when it fails. */
+const ROUTES: ReadonlySet<string> = new Set(['dns_gateway', 'tcp_gateway', 'wss_gateway']);
 
 /**
  * The checks of the failure report a health stands for; null for any other
@@ -278,9 +282,10 @@ export function awayFromHealth(health: ComputerSshHealth | null | undefined): Sh
   if (!health || !isAwayReason(health.reason)) return null;
   const since = health.since ?? null;
   if (health.reason !== 'failing') return { reason: health.reason, since };
-  const check = reportedChecks(health)?.find((c) => !c.ok);
+  const failed = reportedChecks(health)?.filter((c) => !c.ok) ?? [];
+  const checks = failed.length && ROUTES.has(failed[0].name) ? failed.filter((c) => ROUTES.has(c.name)) : failed.slice(0, 1);
   const error = health.detail.last_error;
-  return { reason: 'failing', since, why: check ? { check } : error ? { error } : null };
+  return { reason: 'failing', since, why: checks.length ? { checks } : error ? { error } : null };
 }
 
 /**

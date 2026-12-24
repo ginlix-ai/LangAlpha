@@ -17,7 +17,7 @@ use anyhow::{Context, Result, bail};
 use russh::keys::{Algorithm, EcdsaCurve};
 
 pub use identity::Identity;
-pub use paired::{Paired, Target, WebSocket, may_tell_api};
+pub use paired::{Paired, Settings, Target, WebSocket, may_tell_api};
 pub use request::Request;
 pub use state::{Connection, LinkRecord, Outcome, ReportOutcome, Server, State, Wait, Written};
 
@@ -386,7 +386,7 @@ mod tests {
         let old = Identity::fresh(Account::current()?)?;
         paired_on(dir.path(), &old, &paired("old")?)?;
         let new = Identity::fresh(old.account.clone())?;
-        let record = paired("new")?;
+        let mut record = paired("new")?;
         // Something in the way of the new host key.
         fs::remove_file(dir.path().join(HOST_KEY))?;
         fs::create_dir_all(dir.path().join(HOST_KEY).join("in the way"))?;
@@ -399,7 +399,12 @@ mod tests {
         assert!(later.adopt(&paired("later")?, dir.path()).is_err());
         assert_eq!(Paired::load(&dir.path().join(NEXT))?, Some(record.clone()));
 
+        // Nor is what its gateway told since, which moves it in once it can be.
+        record.settings.keep_awake = Some(true);
+        assert!(record.update(dir.path()).is_err());
         fs::remove_dir_all(dir.path().join(HOST_KEY))?;
+        assert!(paired("old")?.update(dir.path()).is_err());
+        record.update(dir.path())?;
         let (loaded, loaded_record) = load_paired(dir.path())?;
         assert_eq!(loaded.host_key, new.host_key);
         assert_eq!(loaded.tunnel_key, new.tunnel_key);

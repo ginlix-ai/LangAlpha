@@ -20,7 +20,7 @@ function away(reason: Exclude<AwayReason, 'failing'>, since: string | null = nul
   return { reason, since };
 }
 
-function failing(why: { check: HelperCheck } | { error: string } | null = null): ShownAway {
+function failing(why: { checks: HelperCheck[] } | { error: string } | null = null): ShownAway {
   return { reason: 'failing', since: null, why };
 }
 
@@ -61,7 +61,7 @@ describe('the connection line', () => {
     expect(line(away('blocked'))).toBe(
       "Blocked. It can't reach the connection server, which the network may block. Run langalpha-helper doctor --dir <folder> there.",
     );
-    expect(line(failing({ check: { name: 'clock', ok: false, failure: 'skew' } }))).toBe(
+    expect(line(failing({ checks: [{ name: 'clock', ok: false, failure: 'skew' }] }))).toBe(
       "Can't connect. Its helper says its clock is off. Run langalpha-helper doctor --dir <folder> there.",
     );
   });
@@ -93,32 +93,36 @@ describe('the connection line', () => {
     const shown = [
       away('silent'),
       away('blocked'),
-      failing({ check: tcp }),
+      failing({ checks: [tcp] }),
       failing({ error: 'connect timed out' }),
       failing(),
     ];
     for (const each of shown) {
       for (const t of [en, zh]) expect(awayDetail(t, each, 'remoteControl')).not.toMatch(/langalpha-helper/);
     }
-    expect(awayDetail(en, failing({ check: tcp }), 'remoteControl')).toBe(
+    expect(awayDetail(en, failing({ checks: [tcp] }), 'remoteControl')).toBe(
       "Its helper says the connection server can't be reached. See its checks in the computer's details.",
     );
   });
 
-  it('shows the gateway handshake error when the proxy answered', () => {
-    for (const failure of ['http_403', 'tls']) {
-      const check = { name: 'tcp_gateway', ok: false, failure };
-      for (const t of [en, zh]) {
-        expect(awayDetail(t, failing({ check }), 'helper')).toContain(failureWords(t, failure));
-      }
-    }
+  it('says what both ways to the connection server failed with', () => {
+    const checks = [
+      { name: 'tcp_gateway', ok: false, failure: 'timed_out' },
+      { name: 'wss_gateway', ok: false, failure: 'http_403' },
+    ];
+    expect(awayDetail(en, failing({ checks }), 'remoteControl')).toBe(
+      "Its helper says the connection server can't be reached and the connection over port 443 failed (Answered with HTTP 403). See its checks in the computer's details.",
+    );
+    expect(awayDetail(zh, failing({ checks }), 'remoteControl')).toBe(
+      '辅助程序报告：无法访问连接服务器，通过 443 端口连接失败（返回 HTTP 403）。可在这台计算机的详情中查看检查结果。',
+    );
   });
 
   it('identifies a WebSocket reset after reaching the proxy', () => {
     const check = { name: 'wss_gateway', ok: false, failure: 'reset' };
     for (const t of [en, zh]) {
-      const message = awayDetail(t, failing({ check }), 'helper');
-      expect(message).toContain('WebSocket');
+      const message = awayDetail(t, failing({ checks: [check] }), 'helper');
+      expect(message).toContain('443');
       expect(message).toContain(failureWords(t, 'reset'));
     }
   });
@@ -137,14 +141,14 @@ describe('the connection line', () => {
   });
 
   it("says the connection server's key doesn't match only when the helper saw a mismatch", () => {
-    const key = (failure: string) => failing({ check: { name: 'gateway_host_key', ok: false, failure } });
+    const key = (failure: string) => failing({ checks: [{ name: 'gateway_host_key', ok: false, failure }] });
     expect(awayDetail(en, key('mismatch'), 'helper')).toMatch(/key doesn't match the pairing/);
     const timedOut = awayDetail(en, key('timed_out'), 'helper');
     expect(timedOut).toBe("Its helper says the connection server's key check failed (Timed out). Run langalpha-helper doctor --dir <folder> there.");
   });
 
   it('words an unknown failed check by its name and failure kind', () => {
-    const unknown = failing({ check: { name: 'disk_space', ok: false, failure: 'too_full' } });
+    const unknown = failing({ checks: [{ name: 'disk_space', ok: false, failure: 'too_full' }] });
     expect(awayDetail(en, unknown, 'helper')).toBe('Its helper says the disk space check failed (too full). Run langalpha-helper doctor --dir <folder> there.');
   });
 
@@ -208,12 +212,12 @@ describe('crashes', () => {
 
 describe('check words', () => {
   it('has a label for every known check and words for every known failure, in both languages', () => {
-    const checks = ['dns_gateway', 'tcp_gateway', 'https_api', 'gateway_host_key', 'clock', 'service', 'sftp', 'xvfb'];
-    const failures = ['timed_out', 'refused', 'reset', 'dns', 'tls', 'http_403', 'mismatch', 'missing', 'skew', 'error'];
+    const checks = ['dns_gateway', 'tcp_gateway', 'wss_gateway', 'https_api', 'gateway_host_key', 'clock', 'service', 'sftp', 'xvfb'];
+    const failures = ['timed_out', 'refused', 'reset', 'stalled', 'dns', 'tls', 'http_403', 'mismatch', 'missing', 'skew', 'error'];
     for (const t of [en, zh]) {
       for (const name of checks) {
         expect(checkLabel(t, name)).not.toMatch(/computer\.health/);
-        expect(awayDetail(t, failing({ check: { name, ok: false, failure: null } }), 'helper')).not.toMatch(
+        expect(awayDetail(t, failing({ checks: [{ name, ok: false, failure: null }] }), 'helper')).not.toMatch(
           /computer\.health/,
         );
       }

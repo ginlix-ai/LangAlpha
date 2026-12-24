@@ -1,31 +1,15 @@
-//! The computer's choices the helper acts on, as the pairing kept them and
-//! the gateway tells them since. One copy, which the service keeps in
-//! `paired` and the failure report and the diagnostics read.
+//! How the settings a pairing left take in what the gateway tells since. One
+//! copy, which the service keeps in `paired` and the logins, the failure
+//! report and the diagnostics read.
 
 use tracing::warn;
 
 use super::SettingsPatch;
-use crate::folder::{Paired, may_tell_api};
-
-/// None is what neither the pairing nor the gateway has said.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Settings {
-    /// The deployment's API, where the failure report goes and what
-    /// diagnostics check.
-    pub api: Option<String>,
-    pub keep_awake: Option<bool>,
-}
+use crate::folder::{Settings, WebSocket, may_tell_api};
 
 impl Settings {
-    pub fn of(paired: &Paired) -> Self {
-        Self {
-            api: paired.api.clone(),
-            keep_awake: paired.keep_awake,
-        }
-    }
-
-    /// Takes in what `settings` said, a setting left out kept as it was and
-    /// an API it may not move to left out. Whether anything changed.
+    /// Takes in what `settings` said, a setting left out kept as it was, as
+    /// is one it may not take. Whether anything changed.
     pub fn apply(&mut self, patch: SettingsPatch) -> bool {
         let before = self.clone();
         if let Some(api) = patch.api {
@@ -42,6 +26,14 @@ impl Settings {
         if let Some(on) = patch.keep_awake {
             self.keep_awake = Some(on);
         }
+        match WebSocket::offered(
+            patch.gateway_wss.as_deref(),
+            patch.gateway_wss_host.as_deref(),
+        ) {
+            Ok(Some(route)) => self.websocket = route,
+            Ok(None) => {}
+            Err(e) => warn!("Refused the WebSocket route the gateway told: {e:#}"),
+        }
         *self != before
     }
 }
@@ -54,6 +46,33 @@ mod tests {
         SettingsPatch {
             api: api.map(String::from),
             keep_awake,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn takes_the_route_told_and_keeps_its_own_when_none_or_a_bad_one_is() {
+        let route = |wss: Option<&str>, host: Option<&str>| SettingsPatch {
+            gateway_wss: wss.map(String::from),
+            gateway_wss_host: host.map(String::from),
+            ..Default::default()
+        };
+        let mut settings = Settings::default();
+        assert!(settings.apply(route(Some("1"), None)));
+        assert_eq!(settings.websocket, WebSocket::Gateway);
+        assert!(settings.apply(route(None, Some("api.example.com"))));
+        let edge = WebSocket::Edge("api.example.com".into());
+        assert_eq!(settings.websocket, edge);
+        // A gateway that says nothing of it, or says it badly, takes nothing away.
+        for kept in [
+            route(None, None),
+            route(Some("0"), None),
+            route(None, Some("https://api.example.com")),
+            route(None, Some("192.0.2.1")),
+            route(Some("1"), Some("other.example.com")),
+        ] {
+            assert!(!settings.apply(kept));
+            assert_eq!(settings.websocket, edge);
         }
     }
 
@@ -70,6 +89,7 @@ mod tests {
             Settings {
                 api: Some("https://app.example.com/api/v1".into()),
                 keep_awake: Some(true),
+                ..Default::default()
             }
         );
         // Never moved into the clear.

@@ -21,7 +21,6 @@ mod pairing;
 use pairing::{Attempt, Held, Pairing, Staged, finished, pair_with};
 
 use crate::account::Account;
-use crate::control::Settings;
 use crate::folder::{
     self, Connection, Identity, LinkRecord, Outcome, Paired, Request, State, Wait,
 };
@@ -182,7 +181,7 @@ impl Service {
             warn!("This folder's tunnel cannot be held: {e:#}");
             None
         });
-        let mut service = Self {
+        let service = Self {
             dir: dir.to_path_buf(),
             account,
             run,
@@ -191,7 +190,7 @@ impl Service {
             state,
             written: None,
         };
-        service.keep_told();
+        service.keep_awake();
         service
     }
 
@@ -199,6 +198,12 @@ impl Service {
         let mut pairing: Option<Pairing> = None;
         let mut beat = tokio::time::interval(BEAT);
         loop {
+            // What the gateway told is not kept while a pairing runs, which
+            // may move a new `paired` in between this reading the folder's
+            // and writing it back, but once it settles.
+            if pairing.is_none() {
+                self.keep_told();
+            }
             self.publish(self.connection());
             watchdog::beat();
             watchdog::tunnel(
@@ -212,21 +217,14 @@ impl Service {
                 result = finished(&mut pairing) => {
                     if let Some((id, _, hold)) = pairing.take() {
                         self.settle(id, result);
-                        self.keep_told();
+                        self.keep_awake();
                         tokio::spawn(async move {
                             tokio::time::sleep(OUTCOME_SEEN).await;
                             drop(hold);
                         });
                     }
                 }
-                // What the gateway told is not kept while a pairing runs,
-                // which may move a new `paired` in between this reading the
-                // folder's and writing it back, but once it settles.
-                () = changed(&mut self.held) => if pairing.is_none() {
-                    self.keep_told();
-                } else {
-                    self.keep_awake();
-                },
+                () = changed(&mut self.held) => self.keep_awake(),
             }
         }
     }
@@ -234,45 +232,33 @@ impl Service {
     /// Keeps the held tunnel's settings, as its gateway told them, in its
     /// `paired`, so a restart acts on them before the gateway is reached
     /// again. A removal is kept too, so the next start waits for a new
-    /// pairing, and lets the tunnel go.
+    /// pairing, and lets the tunnel go. What cannot be written is tried again
+    /// on the next turn of the loop: a route lost to a full disk would leave
+    /// the machine offline at its next start on a network that blocks SSH.
     fn keep_told(&mut self) {
-        self.keep_awake();
         let Some(held) = self.held.as_mut() else {
             return;
         };
-        let Some(live) = &held.live else {
-            return;
-        };
-        let Settings { api, keep_awake } = live.settings.borrow().clone();
         let removed = {
             let link = held.link.borrow();
             (link.waiting() == Some(Wait::Removed)).then(|| link.phase.since().wall)
         };
         let kept = Paired {
-            api,
-            keep_awake,
+            settings: held.settings.borrow().clone(),
             removed,
             ..held.paired.clone()
         };
         if kept == held.paired {
             return;
         }
-        // Written only over this tunnel's own record: the folder may still
-        // hold the one before, until the next start moves this one in.
-        let ours = matches!(Paired::load(&self.dir), Ok(Some(folder)) if folder.tunnel_id == kept.tunnel_id);
-        if ours && let Err(e) = kept.save(&self.dir) {
-            warn!("Could not keep what the gateway told: {e:#}");
-        }
         if kept.removed.is_some() {
-            info!("Kept that the deployment removed this machine; waiting for a new pairing");
             held.live = None;
         }
-        if kept.api != held.paired.api {
-            info!(
-                api = kept.api.as_deref(),
-                "Keeping the deployment's API the gateway told"
-            );
+        if let Err(e) = kept.update(&self.dir) {
+            warn!("Could not keep what the gateway told: {e:#}");
+            return;
         }
+        info!(settings = ?kept.settings, removed = kept.removed.is_some(), "Kept what the gateway told");
         held.paired = kept;
     }
 
@@ -282,10 +268,8 @@ impl Service {
     /// awake until it is up again.
     fn keep_awake(&self) {
         let wanted = self.held.as_ref().is_some_and(|held| {
-            held.live.as_ref().is_some_and(|live| {
-                held.link.borrow().connection() != Connection::Refused
-                    && live.settings.borrow().keep_awake.unwrap_or(false)
-            })
+            held.link.borrow().connection() != Connection::Refused
+                && held.settings.borrow().keep_awake.unwrap_or(false)
         });
         match power::keep_awake(wanted) {
             Ok(true) => info!(keep_awake = wanted, "Settings applied"),
@@ -398,18 +382,11 @@ async fn changed(held: &mut Option<Held>) {
     let Some(held) = held else {
         return std::future::pending().await;
     };
-    let settings = held.live.as_mut().map(|live| &mut live.settings);
-    let told = async move {
-        match settings {
-            Some(settings) => settings.changed().await,
-            None => std::future::pending().await,
-        }
-    };
     // A side whose sender went, as a removed tunnel's does, is left out.
     tokio::select! {
         Ok(()) = held.link.changed() => {}
         Ok(()) = held.report.changed() => {}
-        Ok(()) = told => {}
+        Ok(()) = held.settings.changed() => {}
         else => std::future::pending().await,
     }
 }
@@ -418,6 +395,7 @@ async fn changed(held: &mut Option<Held>) {
 mod tests {
     use super::*;
     use crate::fake_gateway::FakeGateway;
+    use crate::folder::WebSocket;
 
     impl Run {
         fn first() -> Self {
@@ -446,7 +424,7 @@ mod tests {
             to_helper.send(format!(r#"{{"type":"settings","api":"{API}"}}"#))?;
             loop {
                 if Paired::load(dir.path())?
-                    .and_then(|paired| paired.api)
+                    .and_then(|paired| paired.settings.api)
                     .as_deref()
                     == Some(API)
                 {
@@ -460,13 +438,56 @@ mod tests {
             told = tokio::time::timeout(Duration::from_secs(10), told) => told??,
         }
         let held = service.held.as_ref().unwrap();
-        assert_eq!(held.paired.api.as_deref(), Some(API));
+        assert_eq!(held.paired.settings.api.as_deref(), Some(API));
         let live = held.live.as_ref().unwrap();
         assert_eq!(
             live.gateway.settings().borrow().api.as_deref(),
             Some(API),
             "it does not report to the API told"
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_route_told_is_dialed_next_and_saved_once_the_folder_takes_it() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let identity = Identity::fresh(Account::current()?)?;
+        let mut fake = FakeGateway::new(identity.tunnel_key.public_key().clone())
+            .listen()
+            .await?;
+        identity.adopt(&fake.paired()?, dir.path())?;
+        let mut service = Service::start(dir.path(), Account::current()?, Run::first());
+        let gateway = service.held.as_ref().unwrap().live.as_ref().unwrap();
+        let gateway = gateway.gateway.clone();
+        let told = WebSocket::Edge("api.example.com".into());
+        // Where `paired` is written aside, taken by something it cannot replace.
+        let blocker = dir.path().join("paired.new");
+        std::fs::create_dir(&blocker)?;
+
+        let saved = async {
+            let to_helper = fake.login().await;
+            let mut settings = gateway.settings();
+            to_helper.send(r#"{"type":"settings","gateway_wss_host":"api.example.com"}"#.into())?;
+            settings.wait_for(|now| now.websocket == told).await?;
+            assert_eq!(gateway.target().websocket, told);
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let folder = Paired::load(dir.path())?.unwrap();
+            assert_eq!(
+                folder.settings.websocket,
+                WebSocket::Disabled,
+                "nothing blocked it"
+            );
+            // Told once: what saves it now is the service trying again.
+            std::fs::remove_dir(&blocker)?;
+            while Paired::load(dir.path())?.unwrap().settings.websocket != told {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            anyhow::Ok(())
+        };
+        tokio::select! {
+            never = service.serve() => match never {},
+            saved = tokio::time::timeout(BEAT * 3, saved) => saved??,
+        }
         Ok(())
     }
 
@@ -482,7 +503,13 @@ mod tests {
         let mut service = start();
 
         let removed = async {
+            // Let go at once, and kept once the folder takes it.
+            let blocker = dir.path().join("paired.new");
+            std::fs::create_dir(&blocker)?;
             fake.login().await.send(r#"{"type":"removed"}"#.into())?;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert!(Paired::load(dir.path())?.is_some_and(|p| p.removed.is_none()));
+            std::fs::remove_dir(&blocker)?;
             while Paired::load(dir.path())?.and_then(|p| p.removed).is_none() {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
