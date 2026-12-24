@@ -1,6 +1,7 @@
 'use strict'
 
 const { app, dialog } = require('electron')
+const { t } = require('./language')
 const notify = require('./notify')
 
 // Sessions, not windows: the app and the console share the default session, and
@@ -52,7 +53,7 @@ function attach(session) {
         console.log(`[download] interrupted ${name}`)
         dialog.showErrorBox(
           app.getName(),
-          `The download of ${name} did not finish.\n\nCheck your connection and try again.`,
+          `${t('dialog.downloadStopped', { name })}\n\n${t('dialog.downloadStoppedDetail')}`,
         )
       }
     })

@@ -58,6 +58,10 @@ os.homedir = () => home
 let online = true
 const setOnline = (value) => { online = value }
 
+// The system's language, as `app.getLocale()` reports it.
+let systemLocale = 'en-US'
+const setSystemLocale = (value) => { systemLocale = value }
+
 // What the save dialog answers. Mutable for the same reason: a user who
 // dismissed the dialog and a user who chose a path are two different endings of
 // the PDF export, and neither is reachable without driving the dialog.
@@ -248,16 +252,20 @@ class FakeSession extends EventEmitter {
     this.jar = []
     this.cleared = []
     const jar = this.jar
-    this.cookies = {
-      get: async () => jar.map((c) => ({ ...c })),
+    this.cookies = Object.assign(new EventEmitter(), {
+      // As Electron's: a `url` reads only the cookies its host would be sent.
+      get: async ({ name, url } = {}) => jar.filter((c) => (
+        (!name || c.name === name) && (!url || `.${new URL(url).hostname}`.endsWith(`.${c.domain.replace(/^\./, '')}`))
+      )).map((c) => ({ ...c })),
       // As Electron's: a cookie of the same name, domain and path is replaced.
       set: async (details) => {
         const cookie = { ...details, domain: details.domain || new URL(details.url).hostname, path: details.path || '/' }
         const same = jar.findIndex((c) => c.name === cookie.name && c.domain === cookie.domain && c.path === cookie.path)
         if (same === -1) jar.push(cookie)
         else jar[same] = cookie
+        this.cookies.emit('changed', {}, cookie, 'explicit', false)
       },
-    }
+    })
   }
 
   setPermissionRequestHandler(handler) { this.requestHandler = handler }
@@ -363,6 +371,8 @@ const electronStub = {
     // against a real packaged build, not against a stub that re-implements it.
     getPath: () => userData,
     getVersion: () => '0.0.0-test',
+    get name() { return appName },
+    getLocale: () => systemLocale,
     isPackaged: false,
     isReady: () => false,
     setAsDefaultProtocolClient: () => true,
@@ -405,6 +415,8 @@ const electronStub = {
   BaseWindow: FakeBaseWindow,
   WebContentsView: FakeWebContentsView,
   session: {
+    // The app's windows' own, made afresh by every `loadShell`.
+    defaultSession: null,
     fromPartition: (partition) => {
       if (!sessions.has(partition)) sessions.set(partition, new FakeSession(partition))
       return sessions.get(partition)
@@ -492,7 +504,7 @@ function loadShell({ platform, ...options } = {}) {
 
 function loadShellAs({
   edition = 'oss', appOrigin, platformOrigin, serverUrl = null, loginPath, settings, ready: readyApp = false,
-  buildConfig,
+  buildConfig, language,
 } = {}) {
   if (edition === 'saas') {
     fs.writeFileSync(BUILD_CONFIG, JSON.stringify({
@@ -519,6 +531,7 @@ function loadShellAs({
   quits.length = 0
   trays.length = 0
   applicationMenu = null
+  electronStub.session.defaultSession = new FakeSession('')
   ready = readyApp
   fs.rmSync(path.join(userData, 'settings.json'), { force: true })
   // Written before the store is required, so a test can hand it the contents of
@@ -554,6 +567,10 @@ function loadShellAs({
   // cancelled rather than passed.
   SHELLS.push(shell.oauth)
   HOSTS.push(shell.main.browserHost)
+  // Before the launch gets to read it: nothing runs until this returns.
+  if (language) {
+    electronStub.session.defaultSession.cookies.set({ url: shell.origins.appOrigin(), name: 'locale', value: language })
+  }
   return shell
 }
 
@@ -763,5 +780,5 @@ module.exports = {
   loginItems, resetLoginItems, messageBoxes, setMessageBox, ipcHandlers, ipcListeners, quits, trays, display,
   logged, from, closeEvent, sweep, menubarWindow, readyShell, fakeTimers, appMenuItem, findMenuItem,
   notifications, FakeNotification, useNotifications, dropNotifications,
-  home, baseWindows, sessions, FakeWebContentsView, FakeViewContents,
+  setSystemLocale, home, baseWindows, sessions, FakeWebContentsView, FakeViewContents,
 }

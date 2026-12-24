@@ -170,7 +170,7 @@ describe('which Macs can run it', () => {
     assert.deepEqual(await remote.disable(), expected)
     assert.deepEqual(remote.pause(), expected)
     assert.deepEqual(remote.resume(), expected)
-    assert.equal(remote.menuView(), null)
+    assert.equal(remote.menuState(), null)
     remote.watch()
     remote.unwatch()
     assert.equal(messageBoxes.length, 0)
@@ -866,17 +866,21 @@ describe('the menu', () => {
       ['no status', null, null],
       ['unsupported', { ...on, supported: false }, null],
       ['nothing paired, nothing on', { ...on, paired: false, service: 'off' }, null],
-      ['paused', { ...on, service: 'off' }, { line: 'Paused', paused: true }],
-      ['awaiting approval', { ...on, service: 'needs_approval' }, { line: 'Allow in System Settings', paused: false }],
+      ['paused', { ...on, service: 'off' }, 'paused'],
+      ['awaiting approval', { ...on, service: 'needs_approval' }, 'needsApproval'],
       ['awaiting approval, unpaired', { ...on, paired: false, service: 'needs_approval' },
-        { line: 'Allow in System Settings', paused: false }],
-      ['on', { ...on, helper: 'connected' }, { line: 'On', paused: false }],
-      ['connecting', { ...on, helper: 'connecting' }, { line: 'Connecting', paused: false }],
-      ['between helpers', on, { line: 'Connecting', paused: false }],
-      ['paired, its helper just started', { ...on, helper: 'unpaired' }, { line: 'Connecting', paused: false }],
-      ['refused', { ...on, helper: 'refused' }, { line: 'Not connected', paused: false }],
-      ['on and unpaired', { ...on, paired: false, helper: 'unpaired' }, { line: 'Not connected', paused: false }],
-    ]) assert.deepEqual(state.menuView(status), view, why)
+        'needsApproval'],
+      ['on', { ...on, helper: 'connected' }, 'on'],
+      ['connecting', { ...on, helper: 'connecting' }, 'connecting'],
+      ['between helpers', on, 'connecting'],
+      ['paired, its helper just started', { ...on, helper: 'unpaired' }, 'connecting'],
+      ['refused', { ...on, helper: 'refused' }, 'notConnected'],
+      ['on and unpaired', { ...on, paired: false, helper: 'unpaired' }, 'notConnected'],
+    ]) {
+      assert.equal(state.menuState(status), view, why)
+      // The menu words it by this key, which no scan of the source can see.
+      if (view) assert.ok(require('../src/locales/en-US.json').remote[view], view)
+    }
   })
 
   test('it is told of a change, and only of a change', async () => {
@@ -884,7 +888,7 @@ describe('the menu', () => {
     let changes = 0
     const remote = onMac({ onMenuChange: () => { changes += 1 } })
     writeState(remote.dir, { state: 'connected', tunnel_id: 'tun_1' })
-    assert.deepEqual(remote.menuView(), { line: 'On', paused: false })
+    assert.deepEqual(remote.menuState(), 'on')
 
     remote.pause()
     assert.equal(changes, 1)
@@ -897,7 +901,7 @@ describe('the menu', () => {
     assert.equal(changes, 2, 'a cancelled enable')
     await remote.disable()
     assert.equal(changes, 3)
-    assert.equal(remote.menuView(), null)
+    assert.equal(remote.menuState(), null)
   })
 
   test('lifecycle observers see a key replacement even when the menu stays On', async (t) => {
@@ -923,7 +927,7 @@ describe('the menu', () => {
     let changes = 0
     const remote = onMac({ onMenuChange: () => { changes += 1 } })
     writeState(remote.dir, { state: 'connected', tunnel_id: 'tun_1' })
-    remote.menuView()
+    remote.menuState()
     remote.watch(1000)
     t.after(remote.unwatch)
 
@@ -993,11 +997,11 @@ describe('the menu', () => {
         .find((item) => item.label === 'Remote Control')
 
       assert.equal(remoteMenu(null), undefined)
-      const on = remoteMenu({ line: 'On', paused: false }).submenu
+      const on = remoteMenu('on').submenu
       assert.deepEqual(on[0], { label: 'On', enabled: false })
       assert.equal(on.at(-1).label, 'Pause Remote Control')
       on.at(-1).click()
-      const paused = remoteMenu({ line: 'Paused', paused: true }).submenu
+      const paused = remoteMenu('paused').submenu
       assert.equal(paused.at(-1).label, 'Resume Remote Control')
       paused.at(-1).click()
       assert.deepEqual(calls, ['pause', 'resume'])

@@ -23,7 +23,6 @@ describe('the help prompt', () => {
       ...base,
       failure: {
         step: 'migrate',
-        label: 'Updating the database',
         message: 'The database update failed.',
         dataNote: 'Your data was not changed.',
         log: '/x/logs/migrate.log',
@@ -50,7 +49,7 @@ describe('the help prompt', () => {
     const text = helpPrompt({
       ...base,
       source: null,
-      failure: { step: 'server', label: 'Starting LangAlpha', message: 'x', log: '/x/server.log', tail: 'a ``` b' },
+      failure: { step: 'server', message: 'x', log: '/x/server.log', tail: 'a ``` b' },
     })
     assert.match(text, /\n````\na ``` b\n````/)
     assert.match(text, /The commit it was built from is not recorded, so read main\./)

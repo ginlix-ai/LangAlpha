@@ -58,17 +58,17 @@ const SERVER_STOP_GRACE_SECONDS = 75
 const DOCKER_SANDBOX_IMAGE = 'ghcr.io/ginlix-ai/langalpha/sandbox:latest'
 
 /**
- * The steps a launch shows, in order. `init` only when there is no data folder
+ * The steps a launch shows, in order, worded by the catalogs (`setup.step`). `init` only when there is no data folder
  * yet: it is the slow one on a first run and meaningless on any other.
  */
 function stepsFor({ firstRun, externalDb }) {
   return [
-    { id: 'prepare', label: 'Preparing your data folder' },
-    ...(firstRun && !externalDb ? [{ id: 'init', label: 'Creating the database' }] : []),
-    ...(externalDb ? [] : [{ id: 'database', label: 'Starting the database' }]),
-    { id: 'cache', label: 'Starting the cache' },
-    { id: 'migrate', label: 'Updating the database' },
-    { id: 'server', label: 'Starting LangAlpha' },
+    'prepare',
+    ...(firstRun && !externalDb ? ['init'] : []),
+    ...(externalDb ? [] : ['database']),
+    'cache',
+    'migrate',
+    'server',
   ]
 }
 

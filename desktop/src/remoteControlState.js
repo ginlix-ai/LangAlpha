@@ -136,22 +136,23 @@ function unsupportedStatus(reason) {
 }
 
 /**
- * What the app menu shows for remote control, or null for nothing: a switch
- * wherever a helper is paired or the login item is on, so a pairing left running
- * when the app quit mid-wait still has a way to be stopped.
+ * What the app menu says remote control is doing, as the key under `remote` that
+ * words it, or null for nothing: a switch wherever a helper is paired or the
+ * login item is on, so a pairing left running when the app quit mid-wait still
+ * has a way to be stopped.
  */
-function menuView(status) {
+function menuState(status) {
   if (!status?.supported || (!status.paired && status.service === 'off')) return null
-  if (status.service === 'off') return { line: 'Paused', paused: true }
-  if (status.service === 'needs_approval') return { line: 'Allow in System Settings', paused: false }
+  if (status.service === 'off') return 'paused'
+  if (status.service === 'needs_approval') return 'needsApproval'
   // The deployment refuses a tunnel only once it is gone, so `refused` is a Mac
   // removed from LangAlpha somewhere else: the app turns it off the next time
   // it lists computers, and until then nothing can reach it.
-  if (!status.paired || status.helper === 'refused') return { line: 'Not connected', paused: false }
-  return { line: status.helper === 'connected' ? 'On' : 'Connecting', paused: false }
+  if (!status.paired || status.helper === 'refused') return 'notConnected'
+  return status.helper === 'connected' ? 'on' : 'connecting'
 }
 
 module.exports = {
   isLoopbackHost,
-  unsupportedReason, serviceOf, scriptUrlFrom, parseState, pidOf, toStatus, unsupportedStatus, menuView,
+  unsupportedReason, serviceOf, scriptUrlFrom, parseState, pidOf, toStatus, unsupportedStatus, menuState,
 }

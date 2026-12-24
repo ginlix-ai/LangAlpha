@@ -64,13 +64,13 @@
     <path d="M35.282 47L35.6587 50.0175C35.7338 50.6188 35.2611 51.1482 34.6551 51.1413L25.1712 51.034C24.5829 51.0273 24.1274 50.5167 24.1878 49.9315L25.1428 40.668C25.2309 39.8127 24.2701 39.2523 23.5691 39.7501L15.853 45.2293C15.3591 45.58 14.6693 45.4146 14.3882 44.8781L9.68991 35.911C9.41644 35.389 9.65127 34.745 10.1965 34.5215L18.1128 31.2775C18.9026 30.9539 18.9499 29.8532 18.1909 29.4629L17.5 29.1076L10.2106 25.3592C9.70888 25.1012 9.51977 24.4795 9.79284 23.9858L14.7222 15.0745C15.0166 14.5423 15.714 14.3939 16.1995 14.7603L18.5 16.4959" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
   </svg>
 
-  <h1 id="title">Can't reach LangAlpha</h1>
+  <h1 id="title"></h1>
   <p class="lede" id="lede"></p>
 
   <div class="row">
-    <button id="retry" type="button">Try again</button>
-    <button id="browser" class="secondary" type="button">Open in browser</button>
-    <button id="server" class="secondary" type="button" hidden>Change server…</button>
+    <button id="retry" type="button" data-copy="retry"></button>
+    <button id="browser" class="secondary" type="button" data-copy="openInBrowser"></button>
+    <button id="server" class="secondary" type="button" data-copy="changeServer" hidden></button>
   </div>
 
   <p class="status" id="status" role="status" aria-live="polite"></p>
@@ -79,11 +79,12 @@
 
   <div class="detail">
     <dl>
-      <dt>Address</dt><dd id="target"></dd>
-      <dt id="detail-label" hidden>Error</dt><dd id="detail" hidden></dd>
+      <dt data-copy="address"></dt><dd id="target"></dd>
+      <dt id="detail-label" data-copy="error" hidden></dt><dd id="detail" hidden></dd>
     </dl>
   </div>
 </main>
+<script src="../src/pageCopy.js"></script>
 <script src="./outage.js"></script>
 </body>
 </html>

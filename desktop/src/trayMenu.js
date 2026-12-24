@@ -1,6 +1,7 @@
 'use strict'
 
-const { INDEXES, PANEL_SECTIONS, itemKey } = require('./desktopSettings')
+const { INDEXES, itemKey } = require('./desktopSettings')
+const { t } = require('./language')
 const { offers } = require('./packItems')
 
 /**
@@ -9,7 +10,7 @@ const { offers } = require('./packItems')
  * menu bar and which panel sections show can be changed here without opening
  * Settings.
  *
- * Pure. A click edits through `actions.edit(fn)`, where `fn` gets the settings
+ * Pure, but for the language it is worded in. A click edits through `actions.edit(fn)`, where `fn` gets the settings
  * as they are at the click, not as they were when the menu was built, so a menu
  * opened before a change elsewhere edits what is there now. `actions` also
  * carries `showGlance`, `showMain`, `command(name)` and `quit`. `packs` is what
@@ -30,51 +31,55 @@ function trayMenuTemplate(settings, { traits, appName, actions, packs = null }) 
   }))
   const setStyle = (style) => actions.edit(() => ({ menubar: { style } }))
 
+  const nameOf = (item) => {
+    if (item.kind === 'portfolio') return t('tray.portfolio')
+    if (item.kind === 'index' && INDEXES.includes(item.symbol)) return t(`tray.index.${item.symbol}`)
+    return item.symbol
+  }
+
   const items = bar.items.length
     ? bar.items.map((item) => {
       const key = itemKey(item)
       return {
-        label: item.kind === 'portfolio'
-          ? 'Portfolio'
-          // Electron reads a lone `&` in a menu label as a mnemonic marker and
-          // drops it, on macOS too, so `S&P` would show as `SP`.
-          : ((item.kind === 'index' && INDEXES[item.symbol]) || item.symbol).replace(/&/g, '&&'),
+        // Electron reads a lone `&` in a menu label as a mnemonic marker and
+        // drops it, on macOS too, so `S&P` would show as `SP`.
+        label: nameOf(item).replace(/&/g, '&&'),
         type: 'checkbox',
         checked: true,
         click: () => removeItem(key),
       }
     })
-    : [{ label: 'None', enabled: false }]
+    : [{ label: t('tray.none'), enabled: false }]
 
   return [
     // With no panel, Market Glance is a window, and this menu is the way to it
     // while the app offers its pack.
-    ...(traits.panel || !offered('market-glance') ? [] : [{ label: 'Open Market Glance…', click: () => actions.showGlance() }]),
-    { label: `Open ${appName}`, click: () => actions.showMain() },
+    ...(traits.panel || !offered('market-glance') ? [] : [{ label: t('tray.openMarketGlance'), click: () => actions.showGlance() }]),
+    { label: t('tray.openApp', { app: appName }), click: () => actions.showMain() },
     { type: 'separator' },
     ...(offered('menubar-items') ? [
-      header('In the menu bar'),
+      header(t('tray.inMenuBar')),
       ...items,
       {
-        label: 'With more than one',
+        label: t('tray.withMoreThanOne'),
         submenu: [
-          { label: 'Rotate', type: 'radio', checked: bar.style === 'rotate', click: () => setStyle('rotate') },
-          { label: 'Side by side', type: 'radio', checked: bar.style === 'side', click: () => setStyle('side') },
+          { label: t('tray.rotate'), type: 'radio', checked: bar.style === 'rotate', click: () => setStyle('rotate') },
+          { label: t('tray.sideBySide'), type: 'radio', checked: bar.style === 'side', click: () => setStyle('side') },
         ],
       },
     ] : []),
     {
-      label: 'Panel sections',
+      label: t('tray.panelSections'),
       submenu: panel.sections.filter((section) => offered(`panel:${section.id}`)).map((section) => ({
-        label: PANEL_SECTIONS[section.id],
+        label: t(`tray.section.${section.id}`),
         type: 'checkbox',
         checked: section.visible,
         click: () => toggleSection(section.id),
       })),
     },
     { type: 'separator' },
-    { label: 'Customize…', click: () => actions.command('open-settings') },
-    { label: 'Quit', click: () => actions.quit() },
+    { label: t('tray.customize'), click: () => actions.command('open-settings') },
+    { label: t('tray.quit'), click: () => actions.quit() },
   ]
 }
 
