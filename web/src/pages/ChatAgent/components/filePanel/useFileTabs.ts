@@ -384,10 +384,7 @@ function closeIn(state: TabsState, id: string): TabsState {
  * strip is held under the chat, so it outlives this mount.
  *
  * `persist: false` keeps a strip in memory for the life of the mount: it reads
- * and writes nothing, nor tells a pack's kind the views picked. Its identity still
- * follows the real workspace, so it is rebuilt when the panel is pointed at
- * another one rather than showing the first workspace's tabs under the
- * second's id.
+ * and writes nothing, nor tells a pack's kind the views picked.
  *
  * `active: false` is a panel that is mounted but not on screen: it reads its
  * strip and keeps it, but writes nothing while hidden. It writes again once it
@@ -425,10 +422,9 @@ export function useFileTabs(
   // empty. The thread a fresh chat in this workspace just became keeps what is
   // on screen instead (and its locations with it); the chat keys the panel by
   // instance, so the mount lives through that change. Switched during render, not in an effect: the
-  // panel's target opens its file in a layout effect of the same update (a
-  // link to another workspace's file moves the panel and opens the file at
-  // once), and a switch landing after it would replace that tab with the new
-  // workspace's empty strip.
+  // panel's target opens its file in a layout effect of the same update, and a
+  // switch landing after it would replace that tab with the new thread's
+  // empty strip.
   const [shownKey, setShownKey] = useState(key);
   if (shownKey !== key) {
     const minted = shownKey === freshKey;

@@ -43,7 +43,7 @@ vi.mock('../../chatView/usePanelFiles', () => ({
   usePanelFiles: ({ workspaceId }: { workspaceId: string }) => ({
     override: null, setOverride: vi.fn(), shownWorkspaceId: workspaceId, files: [], truncated: false, loading: false, error: null,
     refresh: vi.fn(),
-    panelAccess: { readOnly: false, singleFileMode: false, isHome: false, onReturnHome: null, returnLabel: null, filesSource: null },
+    panelOrigin: { onReturnHome: null, returnLabel: null, filesSource: null },
   }),
 }));
 vi.mock('../../useThreadRowActions', () => ({

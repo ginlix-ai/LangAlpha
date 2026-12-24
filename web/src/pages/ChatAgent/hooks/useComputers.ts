@@ -148,7 +148,7 @@ export function useComputerRoots(options: { enabled: boolean }): readonly Comput
   const { data } = useQuery({
     ...computersList(),
     enabled: options.enabled,
-    select: (list) => list.computers.map((c) => ({ computer_id: c.computer_id, root_dir: c.root_dir })),
+    select: (list) => list.computers.map((c) => ({ computer_id: c.computer_id, name: c.name, root_dir: c.root_dir })),
   });
   return data;
 }

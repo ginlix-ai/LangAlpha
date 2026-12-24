@@ -115,6 +115,11 @@ LEFTOVERS_TRASH_PREFIX = "removed."
 # The script an SSH computer writes at its root to run code, deleted after:
 EXEC_SCRIPT_PREFIX = "_exec_"
 
+#: How a link names a file by its workspace, where a path cannot: the prefix,
+#: the workspace's id, then the path in its folder. Spelled as a path, not
+#: a ``ws://`` address, to survive HTML sanitizers.
+WSREF_PREFIX = "__wsref__"
+
 
 def _class_constants(cls: type, names: Sequence[str]) -> dict[str, str]:
     return {name: getattr(cls, name) for name in names}

@@ -497,7 +497,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
   // This thread's writes break ties between namesakes, the same tiebreak the
   // owner view passes. Identity-stable, so the actions memo below does not
   // rebuild on every replayed message.
-  const getRecentWritePaths = useStableHandler(() => collectRecentWritePaths(messages as TurnMessage[], folders));
+  const getRecentWritePaths = useStableHandler(() => collectRecentWritePaths(messages as TurnMessage[], '', folders));
 
   // Read-only adapter for the transcript's action surface. The shared view has
   // no turn to edit/regenerate/rate and no interrupt to approve. Subagent-task
@@ -590,7 +590,6 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
   const filePanel = (
     <WorkspaceProvider workspaceId={null} downloadFile={null} folders={folders}>
       <FilePanel
-        readOnly
         canDownload={canDownload}
         workspaceId=""
         apiAdapter={fileApiAdapter}

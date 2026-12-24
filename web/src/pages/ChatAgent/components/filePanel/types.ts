@@ -58,22 +58,20 @@ export interface ApiAdapter {
   triggerDownload?: (path: string) => Promise<void>;
   resolveFile?: (candidates: string[], recentWrites: string[]) => Promise<FileRefResolution>;
   /** The serve prefix, ending in `/`, a share's HTML is served under (the served
-   *  URL is this plus the encoded path). Omitted, the owner's grant serves it. */
-  servePrefix?: string;
+   *  URL is this plus the encoded path). */
+  servePrefix: string;
 }
 
 /**
  * Who the panel shows the files to, decided once by the panel and handed to
  * whatever acts on it. Only the owner publishes, comments, and has a file's
- * record made by looking at it. A read-only panel is the owner looking at a
- * sibling's files, served under the grant like their own but changed in no
- * way, a record included. A member of a shared workspace is its owner
- * here: the records, publishing and comments are the workspace's, which
- * every member keeps. A share's visitor reads under the share's prefix.
+ * record made by looking at it, whichever of their workspaces the panel
+ * shows. A member of a shared workspace is its owner here: the records,
+ * publishing and comments are the workspace's, which every member keeps. A
+ * share's visitor reads under the share's prefix and changes nothing.
  */
 export type PanelAccess =
   | { kind: 'owner' }
-  | { kind: 'readOnly' }
   | { kind: 'share'; servePrefix: string };
 
 export type { UnsavedFile, UnsavedReason } from '@/types/api';

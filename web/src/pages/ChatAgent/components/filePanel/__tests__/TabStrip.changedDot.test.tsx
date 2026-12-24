@@ -18,7 +18,7 @@ const tabs: FileTab[] = [{ id: 'a', kind: 'file', path: 'notes.md', preview: fal
 const noop = () => {};
 
 function Strip({ transcript }: { transcript: TranscriptReader }) {
-  const changed = useChangedFiles(transcript);
+  const changed = useChangedFiles(transcript, 'ws');
   return (
     <>
       <TabStrip
@@ -47,7 +47,7 @@ describe('TabStrip changed dot', () => {
     fireEvent.click(screen.getByText('read'));
     expect(screen.queryByTitle('Changed since you opened it')).toBeNull();
 
-    log = [{ id: 'w1', path: 'notes.md' }];
+    log = [{ id: 'w1', workspaceId: 'ws', path: 'notes.md' }];
     act(() => store.publish({ messages: [], collectWrites }));
     expect(screen.getByTitle('Changed since you opened it')).toBeInTheDocument();
 

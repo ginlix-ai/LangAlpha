@@ -16,7 +16,9 @@ interface RefOpenArgs {
   files: string[];
   workspaceStatus?: string;
   resolveFileFn: ((candidates: string[], recentWrites: string[]) => Promise<FileRefResolution>) | null;
-  getRecentWritePaths?: (() => string[]) | null;
+  /** The workspace the panel shows, whose files a reference names. */
+  workspaceId: string;
+  getRecentWritePaths?: ((workspaceId: string) => string[]) | null;
   /** Clear whatever the panel is showing over the viewer before a file lands. */
   onBeforeOpen: () => void;
   /** A reference arrives from outside the tree, so it leaves no filter behind. */
@@ -39,7 +41,7 @@ interface RefOpenArgs {
  * server's lookup.
  */
 export function useFileRefOpen({
-  tabs, cache, hasChanged, files, workspaceStatus, resolveFileFn, getRecentWritePaths,
+  tabs, cache, hasChanged, files, workspaceStatus, resolveFileFn, workspaceId, getRecentWritePaths,
   onBeforeOpen, clearSearch, onLandOnSearch, refetch, root,
 }: RefOpenArgs) {
   // Bumped by every open, direct or by reference, so a slow lookup cannot land
@@ -125,7 +127,7 @@ export function useFileRefOpen({
       return false;
     };
     const search = async () => {
-      const writes = getRecentWritePaths?.() ?? [];
+      const writes = getRecentWritePaths?.(workspaceId) ?? [];
 
       // A known path can still be stale (the agent moved it), so a miss falls through.
       const exact = resolveExact(candidates, files, writes);
@@ -166,7 +168,7 @@ export function useFileRefOpen({
     };
     await search();
     if (missed.size) tabs.forgetPaths([...missed]);
-  }, [openAt, tabs, clearSearch, onLandOnSearch, resolveFileFn, getRecentWritePaths, files, root]);
+  }, [openAt, tabs, clearSearch, onLandOnSearch, resolveFileFn, workspaceId, getRecentWritePaths, files, root]);
 
   /** The error card's retry: re-ask the lookup where this tab was owed one, else re-read. */
   const retryOpen = useCallback((path: string | null) => {

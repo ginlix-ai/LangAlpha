@@ -26,35 +26,26 @@ function readDocked(key: string): boolean {
  * opener needs it (a missed reference lands on the tree's search) and the
  * tree's clicks need the file opener.
  */
-export function useTreeOpen(workspaceId: string, narrow: boolean): { open: boolean; setOpen: SetOpen } {
+export function useTreeOpen(workspaceId: string, narrow: boolean | null): { open: boolean; setOpen: SetOpen } {
   // Two states, because the column means two different things. Beside the
   // viewer it is furniture and the reader's choice is worth remembering; over
   // it, it is a sheet, and a remembered sheet would greet every narrow panel
   // with a scrim over the file it was opened to show.
-  // Keyed the way useFileTabs keys its strip: a workspace switch must reload
-  // the new workspace's choice, and must not write the old one's under its key
-  // on the render in between.
   const storageKey = `filePanel.treeOpen.${workspaceId}`;
-  const [dock, setDock] = useState(() => ({ key: storageKey, docked: readDocked(storageKey) }));
+  const [docked, setDocked] = useState(() => readDocked(storageKey));
   useEffect(() => {
-    if (dock.key === storageKey) return;
-    setDock({ key: storageKey, docked: readDocked(storageKey) });
-  }, [storageKey, dock.key]);
-  useEffect(() => {
-    if (dock.key !== storageKey) return;
-    try { userLocalStorage.setItem(storageKey, String(dock.docked)); } catch { /* blocked store */ }
-  }, [dock, storageKey]);
-  const docked = dock.docked;
-  const setDocked = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
-    setDock((prev) => ({ ...prev, docked: typeof next === 'function' ? next(prev.docked) : next }));
-  }, []);
+    try { userLocalStorage.setItem(storageKey, String(docked)); } catch { /* blocked store */ }
+  }, [docked, storageKey]);
   const [sheet, setSheet] = useState(false);
-  useEffect(() => { if (narrow) setSheet(false); }, [narrow]);
+  useEffect(() => { if (narrow === false) setSheet(false); }, [narrow]);
 
   const open = narrow ? sheet : docked;
   const setOpen = useCallback<SetOpen>((next) => {
-    (narrow ? setSheet : setDocked)(next);
-  }, [narrow, setDocked]);
+    // Asked for before the width is known, as a panel that opens on a folder
+    // does, it shows whichever of the two the width makes it.
+    if (narrow !== false) setSheet(next);
+    if (!narrow) setDocked(next);
+  }, [narrow]);
   return { open, setOpen };
 }
 

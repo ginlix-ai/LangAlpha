@@ -35,6 +35,7 @@ import { workspaceComputerAction } from '../hooks/computerPanelStore';
 import { useSidePanelWidth } from './filePanel/useSidePanel';
 import { SidePanelColumn } from './filePanel/SidePanelColumn';
 import { isValidUuid } from '../utils/uuid';
+import { usePanelContext } from './filePanel/usePanelContext';
 import { useWorkspacePanel } from './filePanel/useWorkspacePanel';
 import { useFileDeepLink } from './chatView/useFileDeepLink';
 import type { OpenFileHandler } from '../utils/fileLocation';
@@ -214,10 +215,11 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
   const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
 
   // Shared workspace files for the FilePanel.
-  // A link in one of them can open a sibling's files read-only in their
+  // A link in one of them can open another workspace's files in their
   // place; the composer and the Files card keep listing the workspace's own.
   const panel = useWorkspacePanel({ workspaceId, workspaceName, isHome });
-  const { showSystemFiles, askPanel, leaveFiles, handleOpenFile } = panel;
+  const { showSystemFiles, leaveFiles, openInPanel, handleOpenFile } = panel;
+  const handleAddPanelContext = usePanelContext(handleAddContext, { otherId: panel.files.override, folders: panel.folders });
   const {
     setOverride: setPanelOverride,
     shownWorkspaceId,
@@ -565,9 +567,9 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
                           onClick={(e) => {
                             e.stopPropagation();
                             // The card lists the workspace's own files, so a
-                            // sibling's on show gives way to them.
-                            setPanelOverride(null);
-                            askPanel({ kind: 'file', path: filePath });
+                            // sibling's on show gives way to them, once any
+                            // unsaved edits there are settled.
+                            openInPanel({ kind: 'file', path: filePath });
                             openFilePanel();
                           }}
                         >
@@ -707,7 +709,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
             onClose={() => setShowFilePanel(false)}
             expanded={panelExpanded}
             onToggleExpanded={isMobile ? null : handleTogglePanelExpanded}
-            onAddContext={handleAddContext}
+            onAddContext={handleAddPanelContext}
             agentName={isHome ? t('agents.chiefOfStaff') : t('agents.analyst')}
             browserView={browserViewFor(shownWorkspaceId ?? workspaceId)}
           />,

@@ -20,7 +20,7 @@ from datetime import datetime, timezone as dt_timezone
 from typing import Any, NamedTuple
 from urllib.parse import quote, unquote
 
-from harness.core.paths import computer_roots
+from harness.core.paths import WSREF_PREFIX, computer_roots
 from src.llms.model_identity import model_label
 from src.server.database.computer import get_computer_for_workspace
 from src.server.database.conversation.responses import get_recent_responses_for_thread
@@ -83,10 +83,6 @@ _FILE_EXTS = (
     r"mp3|wav|mp4|mov|webm|"
     r"zip|tar|tgz|gz|bz2|xz|7z|rar"
 )
-
-# Workspace-qualified path prefix: __wsref__/{workspace_id}/relative/path
-# Uses a path-based encoding instead of ws:// protocol to survive HTML sanitizers.
-_WSREF_PREFIX = "__wsref__"
 
 # A markdown link or image and its destination, bare or in angle brackets.
 # A bare destination carries one level of balanced parens, as CommonMark says and
@@ -292,7 +288,7 @@ def _qualify_file_paths(
             path = path[2:]
         if (
             not path
-            or path.startswith(("/", "#", f"{_WSREF_PREFIX}/"))
+            or path.startswith(("/", "#", f"{WSREF_PREFIX}/"))
             or _SCHEME_RE.match(path)
             # A destination that climbs out of the working directory names no
             # workspace file, and `file_refs.clean_path` refuses one, so
@@ -305,7 +301,7 @@ def _qualify_file_paths(
             or not _FILE_NAME_RE.search(path)
         ):
             return m.group(0)
-        qualified = f"{_WSREF_PREFIX}/{workspace_id}/{path}{tail}"
+        qualified = f"{WSREF_PREFIX}/{workspace_id}/{path}{tail}"
         if bracketed or any(c.isspace() for c in qualified):
             qualified = f"<{qualified}>"
         return f"{prefix}{qualified}{suffix}"

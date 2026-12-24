@@ -6,6 +6,7 @@ import type { BackupStatusResponse, Workspace } from '@/types/api';
 import { backupWorkspaceFiles, getBackupStatus } from '../../utils/api';
 import { useComputers } from '../../hooks/useComputers';
 import type { BackupResult } from './types';
+import type { PanelWork } from './usePanelWork';
 
 /** The least time between two backup-status reads as the file list changes. */
 export const STATUS_EVERY_MS = 30_000;
@@ -17,8 +18,9 @@ const sameMembers = (set: ReadonlySet<string>, list: readonly string[]) =>
   set.size === list.length && list.every((path) => set.has(path));
 
 /** Backup status + manual backup trigger (skipped entirely in readOnly). */
-export function useFileBackup({ workspaceId, files, readOnly, computerId, restoreOffered = false }: {
+export function useFileBackup({ workspaceId, work, files, readOnly, computerId, restoreOffered = false }: {
   workspaceId: string;
+  work: PanelWork;
   files: string[];
   readOnly?: boolean;
   /** The computer the workspace is on, whose switch says whether it backs up. */
@@ -28,23 +30,21 @@ export function useFileBackup({ workspaceId, files, readOnly, computerId, restor
 }) {
   const queryClient = useQueryClient();
   // The computer's switch from its row, which a toggle patches at once; the
-  // status read stands in until the list has it, for the workspace it was
-  // read for only.
+  // status read stands in until the list has it.
   const { data: computerData } = useComputers({ enabled: !!computerId && !readOnly });
   const rowSwitch = computerData?.computers?.find((c) => c.computer_id === computerId)?.files_backup;
-  const [statusSwitch, setStatusSwitch] = useState<{ workspaceId: string; on: boolean } | null>(null);
+  const [statusSwitch, setStatusSwitch] = useState<boolean | null>(null);
   // Backup state
   const [backedUpSet, setBackedUpSet] = useState<Set<string>>(new Set());
   const [modifiedSet, setModifiedSet] = useState<Set<string>>(new Set());
-  const [backingUp, setBackingUp] = useState(false);
-  const [backupResult, setBackupResult] = useState<BackupResult | null>(null);
+  const { put } = work;
+  const { backingUp, backupResult, backupsDone } = work.of(workspaceId);
+  const setBackupResult = useCallback((result: BackupResult | null) => put(workspaceId, { backupResult: result }), [put, workspaceId]);
   // An earlier result's dismissal must not clear a later one, which may be
   // a list of unsaved files meant to stay until the reader dismisses it.
-  const dismissTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const dismissAfter = useCallback((ms: number) => {
-    dismissTimer.current = setTimeout(() => setBackupResult(null), ms);
-  }, []);
-  useEffect(() => () => clearTimeout(dismissTimer.current), []);
+  const dismissAfter = useCallback((result: BackupResult, ms: number) => {
+    setTimeout(() => put(workspaceId, (now) => (now.backupResult === result ? { backupResult: null } : {})), ms);
+  }, [put, workspaceId]);
 
   // Asked again after every file list, and usually unchanged: an equal answer
   // keeps the old sets so the tree is not re-rendered for nothing.
@@ -59,7 +59,7 @@ export function useFileBackup({ workspaceId, files, readOnly, computerId, restor
   // listing it follows may be what found the folder gone. The row is what
   // shows the offer, so it is read again when the two disagree.
   const noticeStatus = useCallback((status: BackupStatusResponse) => {
-    if (typeof status.files_backup === 'boolean') setStatusSwitch({ workspaceId, on: status.files_backup });
+    if (typeof status.files_backup === 'boolean') setStatusSwitch(status.files_backup);
     if (status.files_restore_offered_at === undefined) return;
     const key = queryKeys.workspaces.detail(workspaceId);
     const row = queryClient.getQueryData<Workspace>(key);
@@ -71,45 +71,33 @@ export function useFileBackup({ workspaceId, files, readOnly, computerId, restor
     }
   }, [queryClient, workspaceId]);
 
-  // An answer counts only while its workspace is still the one shown: one
-  // landing after a switch would put another workspace's marks and switch here.
-  const shownWorkspace = useLatestRef(workspaceId);
-  const takeStatus = useCallback((askedFor: string, status: BackupStatusResponse) => {
-    if (askedFor !== shownWorkspace.current) return;
-    updateBackupStatus(status);
-    noticeStatus(status);
-  }, [shownWorkspace, updateBackupStatus, noticeStatus]);
-
-  // Reads of one workspace can overlap (a backup's beside an automatic one)
+  // Reads can overlap (a backup's beside an automatic one)
   // and answer out of order, so an answer older than one already applied is
   // dropped. The button also comes back before its read lands, so an answer
   // asked before the latest backup is dropped even when it lands first: it
-  // would mark that backup's files modified again. Both per workspace, since
-  // the panel can stay mounted across a switch.
+  // would mark that backup's files modified again.
   const lastAsk = useRef(0);
-  const lastBackupAsk = useRef(new Map<string, number>());
-  const lastApplied = useRef(new Map<string, number>());
-  const readStatus = useCallback((askedFor: string, afterBackup: boolean) => {
+  const lastBackupAsk = useRef(0);
+  const lastApplied = useRef(0);
+  const readStatus = useCallback((afterBackup: boolean) => {
     const ask = ++lastAsk.current;
-    if (afterBackup) lastBackupAsk.current.set(askedFor, ask);
-    return getBackupStatus(askedFor)
+    if (afterBackup) lastBackupAsk.current = ask;
+    return getBackupStatus(workspaceId)
       .then((status) => {
-        if (ask < (lastBackupAsk.current.get(askedFor) ?? 0)) return;
-        if (ask < (lastApplied.current.get(askedFor) ?? 0)) return;
-        lastApplied.current.set(askedFor, ask);
-        takeStatus(askedFor, status);
+        if (ask < lastBackupAsk.current || ask < lastApplied.current) return;
+        lastApplied.current = ask;
+        updateBackupStatus(status);
+        noticeStatus(status);
       })
       .catch(() => {});
-  }, [takeStatus]);
+  }, [workspaceId, updateBackupStatus, noticeStatus]);
 
-  const backupOff = (rowSwitch ?? (statusSwitch?.workspaceId === workspaceId ? statusSwitch.on : undefined)) === false;
+  const backupOff = (rowSwitch ?? statusSwitch) === false;
 
   // Automatic reads coalesce: a scan slower than the pace would otherwise see
   // each answer superseded by the next ask and never land. While one is in
-  // flight for a workspace a new ask for it only notes that one more is owed,
-  // read when it settles if the workspace is still shown and still read
-  // automatically (mounted, writable, backed up); switching away and back
-  // starts no second scan beside the first.
+  // flight a new ask only notes that one more is owed, read when it settles if
+  // the workspace is still read automatically (mounted, writable, backed up).
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -118,45 +106,34 @@ export function useFileBackup({ workspaceId, files, readOnly, computerId, restor
     };
   }, []);
   const autoReads = useLatestRef(!readOnly && !backupOff);
-  const autoBusy = useRef(new Set<string>());
-  const autoOwed = useRef(new Set<string>());
-  const readAutomatic = useCallback(function readAutomatic(askedFor: string) {
-    if (autoBusy.current.has(askedFor)) {
-      autoOwed.current.add(askedFor);
-      return;
-    }
-    autoBusy.current.add(askedFor);
-    void readStatus(askedFor, false).finally(() => {
-      autoBusy.current.delete(askedFor);
-      if (
-        autoOwed.current.delete(askedFor)
-        && askedFor === shownWorkspace.current
-        && mounted.current
-        && autoReads.current
-      ) {
-        readAutomatic(askedFor);
-      }
+  const autoBusy = useRef(false);
+  const autoOwed = useRef(false);
+  const readAutomatic = useCallback(function readAutomatic() {
+    autoOwed.current = autoBusy.current;
+    if (autoBusy.current) return;
+    autoBusy.current = true;
+    void readStatus(false).finally(() => {
+      autoBusy.current = false;
+      if (autoOwed.current && mounted.current && autoReads.current) readAutomatic();
     });
-  }, [readStatus, shownWorkspace, autoReads]);
+  }, [readStatus, autoReads]);
 
   // Asked on mount and again as the file list changes, at most once per
   // STATUS_EVERY_MS: the answer walks the whole folder on the computer, over
   // the owner's own link when it is their own machine, and a list refreshes
   // far more often than a backup changes. A change inside the window is asked about
   // once at its end. Not asked at all while the computer does not back up,
-  // when there is nothing to mark. The window is the workspace's own, so
-  // another workspace is asked about at once.
-  const lastAsked = useRef<{ workspaceId: string; at: number } | null>(null);
+  // when there is nothing to mark.
+  const lastAsked = useRef<number | null>(null);
   const trailing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
     if (!workspaceId || readOnly || backupOff) return;
     const ask = () => {
-      lastAsked.current = { workspaceId, at: Date.now() };
-      readAutomatic(workspaceId);
+      lastAsked.current = Date.now();
+      readAutomatic();
     };
     clearTimeout(trailing.current);
-    const last = lastAsked.current;
-    const wait = last?.workspaceId === workspaceId ? last.at + STATUS_EVERY_MS - Date.now() : 0;
+    const wait = lastAsked.current === null ? 0 : lastAsked.current + STATUS_EVERY_MS - Date.now();
     if (wait <= 0) ask();
     else trailing.current = setTimeout(ask, wait);
     return () => clearTimeout(trailing.current);
@@ -164,9 +141,7 @@ export function useFileBackup({ workspaceId, files, readOnly, computerId, restor
 
   const handleBackup = useCallback(async () => {
     if (!workspaceId || backingUp) return;
-    setBackingUp(true);
-    clearTimeout(dismissTimer.current);
-    setBackupResult(null);
+    put(workspaceId, { backingUp: true, backupResult: null });
     let done = false;
     try {
       const result = await backupWorkspaceFiles(workspaceId);
@@ -176,13 +151,14 @@ export function useFileBackup({ workspaceId, files, readOnly, computerId, restor
       // files stays until dismissed: it is the only place the reader learns
       // which files are not safe.
       if (!result.unsaved_count && !result.unsaved?.length) {
-        dismissAfter(3000);
+        dismissAfter(result, 3000);
       }
     } catch (err: unknown) {
       const e = err as { response?: { data?: { detail?: string } }; message?: string };
       const msg = e?.response?.data?.detail || e?.message || 'Backup failed';
-      setBackupResult({ error: msg });
-      dismissAfter(4000);
+      const failed = { error: msg };
+      setBackupResult(failed);
+      dismissAfter(failed, 4000);
     }
     // The row carries whether backups keep failing, which this attempt may
     // have cleared or started, and nothing else reads the row again soon.
@@ -190,9 +166,17 @@ export function useFileBackup({ workspaceId, files, readOnly, computerId, restor
     void queryClient.invalidateQueries({ queryKey: queryKeys.workspaces.detail(workspaceId), exact: true });
     // After the try rather than in a `finally`, which the compiler cannot
     // build: the catch above cannot throw, so both paths reach it.
-    setBackingUp(false);
-    if (done) void readStatus(workspaceId, true);
-  }, [workspaceId, backingUp, readStatus, dismissAfter, queryClient]);
+    put(workspaceId, (now) => ({ backingUp: false, backupsDone: now.backupsDone + (done ? 1 : 0) }));
+  }, [workspaceId, backingUp, put, setBackupResult, dismissAfter, queryClient]);
+
+  // Read by the panel on screen, not by the one that started the backup: the
+  // reader may have left and come back while it ran.
+  const backupsSeen = useRef(backupsDone);
+  useEffect(() => {
+    if (backupsSeen.current === backupsDone) return;
+    backupsSeen.current = backupsDone;
+    void readStatus(true);
+  }, [backupsDone, readStatus]);
 
   return {
     // A switch turned off leaves the last answer behind, which nothing asks

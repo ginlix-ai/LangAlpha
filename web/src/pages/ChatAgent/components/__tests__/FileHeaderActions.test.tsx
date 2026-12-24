@@ -519,27 +519,6 @@ describe('FileHeaderActions', () => {
     open.mockRestore();
   });
 
-  // A read-only look at a sibling's files changes nothing there, a record
-  // included: it reads one the file already has and offers its page, and
-  // offers none for a file never recorded.
-  it('makes no record for a read-only look, and opens one the file already has', () => {
-    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
-    ownedAsks.length = 0;
-    artifactRecord = null;
-    const props = { ...defaultProps, selectedFile: 'results/report.html', fileMime: 'text/html', access: { kind: 'readOnly' } as PanelAccess };
-    const { rerender } = render(<FileHeaderActions {...props} />);
-    expect(ownedAsks.every((ws) => ws === null)).toBe(true);
-    expect(screen.queryByRole('button', { name: 'filePanel:openInNewTab' })).not.toBeInTheDocument();
-
-    artifactRecord = { artifact_id: 'art-3', shared: false, bound_thread_id: null, url: '/a/sibling00001' };
-    rerender(<FileHeaderActions {...props} fileContent="<p>again</p>" />);
-    fireEvent.click(screen.getByRole('button', { name: 'filePanel:openInNewTab' }));
-    expect(open).toHaveBeenCalledWith('/a/sibling00001', '_blank', 'noopener,noreferrer');
-    expect(ownedAsks.every((ws) => ws === null)).toBe(true);
-    artifactRecord = null;
-    open.mockRestore();
-  });
-
   it('renders only Download for binary file', () => {
     render(
       <FileHeaderActions
