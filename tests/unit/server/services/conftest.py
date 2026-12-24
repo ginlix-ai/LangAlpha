@@ -57,6 +57,9 @@ def _no_workspace_moving():
     ) as moving, patch(
         "src.server.services.workspace_manager.workspace_has_active_work",
         AsyncMock(return_value=False),
+    ), patch(
+        "src.server.services.workspace_manager.runs_for_elsewhere",
+        AsyncMock(return_value=False),
     ):
         yield moving
 

@@ -20,6 +20,7 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from src.server.contracts.computer_errors import ProviderNotOffered, UnknownResourceTier
+from src.server.services.removal_moves import RemovalPlan
 from tests.conftest import create_test_app
 
 USER = "test-user-123"
@@ -2235,7 +2236,7 @@ async def test_remove_of_a_hosted_computer_has_no_key_to_report(
     }
     # Naming none, the computer must be empty: nothing on it is deleted.
     mock_computer_manager.remove_computer_with_workspaces.assert_awaited_once_with(
-        COMPUTER_ID, [], delete_files=False
+        COMPUTER_ID, [], delete_files=False, go_ahead=None
     )
     leave.assert_not_awaited()
 
@@ -2258,7 +2259,7 @@ async def test_remove_naming_workspaces_deletes_those_first(
     assert resp.status_code == 200
     assert resp.json()["workspaces_deleted"] == ["ws-a"]
     mock_computer_manager.remove_computer_with_workspaces.assert_awaited_once_with(
-        COMPUTER_ID, ["ws-a", "ws-b"], delete_files=False
+        COMPUTER_ID, ["ws-a", "ws-b"], delete_files=False, go_ahead=None
     )
 
 
@@ -2277,7 +2278,7 @@ async def test_remove_joins_the_workspaces_an_older_client_names_in_the_query(
 
     assert resp.status_code == 200
     mock_computer_manager.remove_computer_with_workspaces.assert_awaited_once_with(
-        COMPUTER_ID, ["ws-a", "ws-b", "ws-c"], delete_files=False
+        COMPUTER_ID, ["ws-a", "ws-b", "ws-c"], delete_files=False, go_ahead=None
     )
 
 
@@ -2315,7 +2316,7 @@ async def test_remove_asked_to_delete_files_passes_it_on_and_reports_them(
     assert resp.status_code == 200
     assert resp.json()["files"] == files.model_dump()
     mock_computer_manager.remove_computer_with_workspaces.assert_awaited_once_with(
-        COMPUTER_ID, ["ws-a"], delete_files=True
+        COMPUTER_ID, ["ws-a"], delete_files=True, go_ahead=None
     )
     assert leave.await_args.kwargs["delete_files"] is True
 
@@ -2405,7 +2406,7 @@ async def test_removing_the_primary_with_home_to_moves_home_first_and_answers_20
     """The owner's checks run with Home leaving, then Home's move; the
     computer goes once the move commits, not in this request."""
     move = {"move_id": "44444444-4444-4444-8444-444444444444"}
-    mock_computer_manager.move_home_then_remove = AsyncMock(return_value=move)
+    mock_computer_manager.move_then_remove = AsyncMock(return_value=move)
     get_row, get_manager = _removing(computer, mock_computer_manager)
     with get_row, get_manager:
         resp = await client.request(
@@ -2418,8 +2419,12 @@ async def test_removing_the_primary_with_home_to_moves_home_first_and_answers_20
     assert resp.status_code == 202
     assert resp.json()["move_id"] == move["move_id"]
     assert mock_computer_manager.removal_refusal.await_args.kwargs["home_leaves"] is True
-    mock_computer_manager.move_home_then_remove.assert_awaited_once_with(
-        computer, OTHER_COMPUTER_ID, ["ws-a"], delete_files=True, remove_key=True
+    mock_computer_manager.move_then_remove.assert_awaited_once_with(
+        computer,
+        RemovalPlan(
+            home_to=OTHER_COMPUTER_ID, from_backup=True,
+            delete_workspaces=["ws-a"], delete_files=True,
+        ),
     )
     mock_computer_manager.remove_computer_with_workspaces.assert_not_awaited()
 
@@ -2428,7 +2433,7 @@ async def test_removing_the_primary_with_home_to_moves_home_first_and_answers_20
 async def test_removing_the_primary_whose_home_need_not_move_removes_it_now(
     client, computer, mock_computer_manager
 ):
-    mock_computer_manager.move_home_then_remove = AsyncMock(return_value=None)
+    mock_computer_manager.move_then_remove = AsyncMock(return_value=None)
     get_row, get_manager = _removing(computer, mock_computer_manager)
     with get_row, get_manager:
         resp = await client.delete(
@@ -2438,7 +2443,7 @@ async def test_removing_the_primary_whose_home_need_not_move_removes_it_now(
     assert resp.status_code == 200
     assert resp.json()["move_id"] is None
     mock_computer_manager.remove_computer_with_workspaces.assert_awaited_once_with(
-        COMPUTER_ID, [], delete_files=False
+        COMPUTER_ID, [], delete_files=False, go_ahead=None
     )
 
 
@@ -2448,7 +2453,7 @@ async def test_removing_the_primary_is_refused_with_make_primary_s_codes(
 ):
     from src.server.database.workspace_move import MoveRefused
 
-    mock_computer_manager.move_home_then_remove = AsyncMock(
+    mock_computer_manager.move_then_remove = AsyncMock(
         side_effect=MoveRefused("not_backed_up")
     )
     get_row, get_manager = _removing(computer, mock_computer_manager)
@@ -2462,12 +2467,166 @@ async def test_removing_the_primary_is_refused_with_make_primary_s_codes(
     mock_computer_manager.remove_computer_with_workspaces.assert_not_awaited()
 
 
+_CHAT = {"thread_id": "55555555-5555-4555-8555-555555555555", "title": "Deep dive"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("running", [[_CHAT], []], ids=["running", "ended-since"])
+async def test_a_removal_refused_for_running_work_names_the_chats(
+    client, computer, mock_computer_manager, running
+):
+    from src.server.database.workspace_move import MoveRefused
+
+    mock_computer_manager.move_then_remove = AsyncMock(side_effect=MoveRefused("turn_active"))
+    get_row, get_manager = _removing(computer, mock_computer_manager)
+    read = AsyncMock(return_value=running)
+    stop = AsyncMock()
+    with (
+        get_row, get_manager,
+        patch("src.server.app.computers.running_threads", read),
+        patch("src.server.app.computers.stop_work_on_computer", stop),
+    ):
+        resp = await client.delete(
+            f"/api/v1/computers/{COMPUTER_ID}", params={"home_to": OTHER_COMPUTER_ID}
+        )
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["code"] == "turn_active"
+    assert resp.json()["detail"].get("running", []) == running
+    stop.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_stop_running_stops_the_work_before_home_moves(
+    client, computer, mock_computer_manager
+):
+    order = []
+    mock_computer_manager.move_then_remove = AsyncMock(
+        side_effect=lambda *a, **k: order.append("move") or {"move_id": "m-1"}
+    )
+    get_row, get_manager = _removing(computer, mock_computer_manager)
+    stop = AsyncMock(side_effect=lambda _id: order.append("stop"))
+    with get_row, get_manager, patch("src.server.app.computers.stop_work_on_computer", stop):
+        resp = await client.delete(
+            f"/api/v1/computers/{COMPUTER_ID}",
+            params={"home_to": OTHER_COMPUTER_ID, "stop_running": "true"},
+        )
+
+    assert resp.status_code == 202
+    assert order == ["stop", "move"]
+    stop.assert_awaited_once_with(COMPUTER_ID)
+    assert mock_computer_manager.removal_refusal.await_args.kwargs["stopping_work"] is True
+
+
+@pytest.mark.asyncio
+async def test_stop_running_stops_nothing_when_something_else_refuses(
+    client, computer, mock_computer_manager
+):
+    from src.server.contracts.computer_errors import Retirement
+
+    get_row, get_manager = _removing(computer, mock_computer_manager)
+    mock_computer_manager.removal_refusal = AsyncMock(return_value=Retirement.HAS_WORKSPACES)
+    stop = AsyncMock()
+    with get_row, get_manager, patch("src.server.app.computers.stop_work_on_computer", stop):
+        resp = await client.delete(
+            f"/api/v1/computers/{COMPUTER_ID}", params={"stop_running": "true"}
+        )
+
+    assert resp.status_code == 409
+    stop.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_only_the_app_stops_the_work_to_remove_a_computer(pat_client):
+    stop = AsyncMock()
+    with patch("src.server.app.computers.stop_work_on_computer", stop):
+        resp = await pat_client.delete(
+            f"/api/v1/computers/{COMPUTER_ID}", params={"stop_running": "true"}
+        )
+
+    assert resp.status_code == 403
+    stop.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_moving_its_workspaces_first_answers_202_and_deletes_none_of_them(
+    client, computer, mock_computer_manager
+):
+    order = []
+    mock_computer_manager.check_removal_moves = AsyncMock(
+        side_effect=lambda *a: order.append("check")
+    )
+    mock_computer_manager.move_then_remove = AsyncMock(
+        side_effect=lambda *a: order.append("move") or {"move_id": "m-1"}
+    )
+    get_row, get_manager = _removing(computer, mock_computer_manager)
+    stop = AsyncMock(side_effect=lambda _id: order.append("stop"))
+    with get_row, get_manager, patch("src.server.app.computers.stop_work_on_computer", stop):
+        resp = await client.request(
+            "DELETE",
+            f"/api/v1/computers/{COMPUTER_ID}",
+            params={"home_to": OTHER_COMPUTER_ID, "stop_running": "true"},
+            # One in both lists is kept.
+            json={
+                "move": {"to": OTHER_COMPUTER_ID, "workspaces": ["ws-a", "ws-b"]},
+                "delete_workspaces": ["ws-b", "ws-c"],
+            },
+        )
+
+    assert resp.status_code == 202
+    assert resp.json()["move_id"] == "m-1"
+    assert order == ["check", "stop", "move"]
+    assert set(mock_computer_manager.removal_refusal.await_args.args[1]) == {"ws-a", "ws-b", "ws-c"}
+    mock_computer_manager.move_then_remove.assert_awaited_once_with(
+        computer,
+        RemovalPlan(
+            move_to=OTHER_COMPUTER_ID, move_workspaces=["ws-a", "ws-b"],
+            home_to=OTHER_COMPUTER_ID, delete_workspaces=["ws-c"],
+        ),
+    )
+    mock_computer_manager.remove_computer_with_workspaces.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_move_sure_to_be_refused_stops_nothing(client, computer, mock_computer_manager):
+    from src.server.database.workspace_move import MoveRefused
+
+    mock_computer_manager.check_removal_moves = AsyncMock(
+        side_effect=MoveRefused("target_unreachable", "Research")
+    )
+    mock_computer_manager.move_then_remove = AsyncMock()
+    get_row, get_manager = _removing(computer, mock_computer_manager)
+    stop = AsyncMock()
+    with get_row, get_manager, patch("src.server.app.computers.stop_work_on_computer", stop):
+        resp = await client.request(
+            "DELETE",
+            f"/api/v1/computers/{COMPUTER_ID}",
+            params={"home_to": OTHER_COMPUTER_ID, "stop_running": "true"},
+            json={"move": {"to": OTHER_COMPUTER_ID, "workspaces": ["ws-a"]}},
+        )
+
+    assert resp.status_code == 409
+    detail = resp.json()["detail"]
+    assert (detail["code"], detail["workspace_name"]) == ("target_unreachable", "Research")
+    stop.assert_not_awaited()
+    mock_computer_manager.move_then_remove.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_only_the_app_moves_the_workspaces_to_remove_a_computer(pat_client):
+    resp = await pat_client.request(
+        "DELETE",
+        f"/api/v1/computers/{COMPUTER_ID}",
+        json={"move": {"to": OTHER_COMPUTER_ID, "workspaces": ["ws-a"]}},
+    )
+    assert resp.status_code == 403
+
+
 @pytest.mark.asyncio
 async def test_home_to_is_read_only_for_the_primary(
     client, sample_computer_dict, mock_computer_manager
 ):
     spare = sample_computer_dict(computer_id=COMPUTER_ID, is_primary=False)
-    mock_computer_manager.move_home_then_remove = AsyncMock()
     get_row, get_manager = _removing(spare, mock_computer_manager)
     with get_row, get_manager:
         resp = await client.delete(
@@ -2476,7 +2635,9 @@ async def test_home_to_is_read_only_for_the_primary(
 
     assert resp.status_code == 200
     assert mock_computer_manager.removal_refusal.await_args.kwargs["home_leaves"] is False
-    mock_computer_manager.move_home_then_remove.assert_not_awaited()
+    mock_computer_manager.move_then_remove.assert_awaited_once_with(
+        spare, RemovalPlan(from_backup=True)
+    )
 
 
 @pytest_asyncio.fixture
@@ -2497,13 +2658,13 @@ async def pat_client():
 @pytest.mark.asyncio
 async def test_only_the_app_moves_home_off_the_primary(pat_client, mock_computer_manager):
     """Moving Home makes ``home_to`` primary, which Make primary keeps to the app."""
-    mock_computer_manager.move_home_then_remove = AsyncMock()
+    mock_computer_manager.move_then_remove = AsyncMock()
     resp = await pat_client.delete(
         f"/api/v1/computers/{COMPUTER_ID}", params={"home_to": OTHER_COMPUTER_ID}
     )
 
     assert resp.status_code == 403
-    mock_computer_manager.move_home_then_remove.assert_not_awaited()
+    mock_computer_manager.move_then_remove.assert_not_awaited()
 
 
 @pytest.mark.asyncio
