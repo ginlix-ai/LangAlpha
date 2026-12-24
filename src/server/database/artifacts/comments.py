@@ -106,6 +106,8 @@ class CommentCounts:
     #: Comments holding an agent message the owner has not read. Comments,
     #: not messages: a comment is what the owner opens, and opening it clears it.
     unread: int
+    #: All of them, resolved ones too: whether there is anything to list.
+    total: int
 
 
 # Comment ``c``'s record as ``k``, the owner's cursor on it as ``r``, and the
@@ -893,14 +895,15 @@ async def mark_artifact_read(
 
 
 async def comment_counts(artifact_id: str, *, user_id: str) -> CommentCounts:
-    """The owner's open comments on the artifact and those holding an agent
-    message they have not read, in one read."""
+    """The owner's open comments on the artifact, those holding an agent
+    message they have not read, and all of them, in one read."""
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 f"""
                 SELECT COUNT(*) FILTER (WHERE c.status = 'open')::int AS open,
-                       COUNT(*) FILTER (WHERE {_UNREAD_SQL} > 0)::int AS unread
+                       COUNT(*) FILTER (WHERE {_UNREAD_SQL} > 0)::int AS unread,
+                       COUNT(*)::int AS total
                   FROM artifact_comments c
                   LEFT JOIN artifact_comment_reads r
                     ON r.comment_id = c.comment_id AND r.user_id = c.user_id
@@ -909,7 +912,7 @@ async def comment_counts(artifact_id: str, *, user_id: str) -> CommentCounts:
                 (artifact_id, user_id),
             )
             row = await cur.fetchone()
-    return CommentCounts(**row) if row else CommentCounts(open=0, unread=0)
+    return CommentCounts(**row) if row else CommentCounts(open=0, unread=0, total=0)
 
 
 async def drive_comment_counts(
@@ -924,7 +927,8 @@ async def drive_comment_counts(
                 f"""
                 SELECT de.entry_id::text,
                        COUNT(*) FILTER (WHERE c.status = 'open')::int AS open,
-                       COUNT(*) FILTER (WHERE {_UNREAD_SQL} > 0)::int AS unread
+                       COUNT(*) FILTER (WHERE {_UNREAD_SQL} > 0)::int AS unread,
+                       COUNT(*)::int AS total
                   FROM share_links l
                   JOIN drive_entries de
                     ON de.entry_id = l.drive_entry_id
@@ -944,7 +948,7 @@ async def drive_comment_counts(
             )
             rows = await cur.fetchall()
     return {
-        r["entry_id"]: CommentCounts(open=r["open"], unread=r["unread"])
+        r["entry_id"]: CommentCounts(open=r["open"], unread=r["unread"], total=r["total"])
         for r in rows
         if r["open"] or r["unread"]
     }
