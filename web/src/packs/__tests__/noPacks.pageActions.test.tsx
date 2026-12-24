@@ -49,7 +49,7 @@ function wrap(node: ReactNode) {
 }
 
 describe('what a page or an app offers with no pack', () => {
-  it('leaves a framed page its comment tools alone', () => {
+  it('leaves a framed page its bot and comment tools alone', () => {
     let held: FileComments | null = null;
     function Harness() {
       held = useFileComments({
@@ -62,7 +62,7 @@ describe('what a page or an app offers with no pack', () => {
     const tools = (held as FileComments | null)?.tools;
     const children = isValidElement<{ children: ReactNode }>(tools) ? [tools.props.children].flat(2) : [];
     const names = children.filter(isValidElement).map((el) => (el.type as { name?: string }).name);
-    expect(names).toEqual(['CommentTools']);
+    expect(names).toEqual(['FileBotChip', 'CommentTools']);
   });
 
   it("draws an app's crumb row with no pin", () => {

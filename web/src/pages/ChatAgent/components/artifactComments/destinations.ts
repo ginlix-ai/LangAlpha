@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next';
-import type { ArtifactComment, ArtifactDestinations, ArtifactThread } from '@/types/api';
+import type { AnsweredThread, ArtifactComment, ArtifactDestinations, DestinationBot } from '@/types/api';
 import type { CommentTarget } from '../../utils/api/artifacts';
 
 /** What the owner asked for: keep the words, queue them for a thread's next send, or send them now. */
@@ -24,6 +24,25 @@ export interface DestinationChoice {
   isDefault: boolean;
   /** What the menu says beside it in place of "default": why it is the default. */
   tag?: string;
+  /** The bot whose own conversation it is, which the menu names in its place. */
+  bot?: DestinationBot;
+}
+
+/** How many bots a menu lists before the rest are left to its search. */
+const BOTS_LISTED = 3;
+
+/** The bots as a menu names them: two that share a name by their handles too. */
+function toldApart(bots: readonly DestinationBot[]): DestinationBot[] {
+  return bots.map((bot) => (bots.some((b) => b !== bot && b.name === bot.name) ? { ...bot, name: `${bot.name} @${bot.handle}` } : bot));
+}
+
+/**
+ * The bots a menu lists, so it stays one size however many there are: those
+ * whose conversations `first` names, in that order, then the server's.
+ */
+export function listedBots(bots: readonly DestinationBot[], first: readonly (string | null | undefined)[]): DestinationBot[] {
+  const named = first.flatMap((id) => bots.find((b) => b.thread_id === id) ?? []);
+  return [...new Set([...named, ...bots])].slice(0, BOTS_LISTED);
 }
 
 /**
@@ -51,7 +70,7 @@ export function targetKey(target: CommentTarget): string {
 /** A thread as the menus name it: the one beside as "This thread", else its title. */
 export function threadLabel(
   t: TFunction,
-  thread: Pick<ArtifactThread, 'thread_id' | 'title'> | { thread_id: string; title: string | null },
+  thread: Pick<AnsweredThread, 'thread_id' | 'title'>,
   besideThreadId: string | null,
 ): string {
   if (thread.thread_id === besideThreadId) return t('pageViewer:comments.thisThread');
@@ -70,8 +89,12 @@ export function threadLabel(
 export interface CommentDestinations {
   /** Where a comment goes when it names no thread: the bound thread, else what the setting picks. Null while unknown. */
   fallback: CommentTarget | null;
-  /** The "To:" menu: the default first, then the thread beside and the bound thread, each usable. Empty while unknown. */
+  /** The "To:" menu: the default first, then the bots, the thread beside and the bound thread, each usable. Empty while unknown. */
   choices: DestinationChoice[];
+  /** The bots that can take the comments, in the server's order. Empty while unknown, and for a person with none. */
+  bots: readonly DestinationBot[];
+  /** The bot the file is assigned to, or that handed off the work it came from. Null where neither: a bot's chat beside it is not one. */
+  holder: DestinationBot | null;
   /** Binding the file to the thread beside would change where its comments go. */
   canBind: boolean;
   /** A destination as the "To:" menu names it; one the menu leaves out (a comment's own thread) by its `title`. */
@@ -118,6 +141,11 @@ export function commentDestinations(
       ? { threadId: destinations.default.thread.thread_id }
       : { newThreadIn: destinations.default.workspace_id };
 
+  const bots = toldApart(destinations?.bots ?? []);
+  const botOf = (threadId: string | null | undefined) => bots.find((b) => b.thread_id === threadId);
+  const rule = destinations?.default.rule;
+  const holder = (rule === 'bound' || rule === 'bot' ? botOf(threadOf(fallback)) : undefined) ?? null;
+
   const choices: DestinationChoice[] = [];
   // A new thread in the owner's Home is a Chief of Staff chat: Home has no other kind.
   const home = destinations?.home_workspace_id ?? null;
@@ -133,10 +161,21 @@ export function commentDestinations(
       const key = targetKey(target);
       if (!choices.some((c) => c.key === key)) choices.push({ key, target, label, isDefault, ...(tag ? { tag } : {}) });
     };
-    const addThread = (thread: ArtifactThread | null | undefined, isDefault = false, tag?: string) => {
+    const addBot = (bot: DestinationBot, isDefault = false) => {
+      const key = targetKey({ threadId: bot.thread_id });
+      if (choices.some((c) => c.key === key)) return;
+      const tag = bot === holder
+        ? t('pageViewer:comments.holderTag')
+        : bot.thread_id === besideThreadId ? t('pageViewer:comments.besideTag') : undefined;
+      choices.push({ key, target: { threadId: bot.thread_id }, label: bot.name, isDefault, bot, ...(tag ? { tag } : {}) });
+    };
+    const addThread = (thread: AnsweredThread | null | undefined, isDefault = false, tag?: string) => {
       if (thread?.usable) add({ threadId: thread.thread_id }, threadLabel(t, thread, besideThreadId), isDefault, tag);
     };
-    if (destinations.default.thread) {
+    const defaultBot = botOf(threadOf(fallback));
+    if (defaultBot) {
+      addBot(defaultBot, true);
+    } else if (destinations.default.thread) {
       // The chat that last worked on a Drive file says so, since nothing else on the Drive names it.
       const worked = destinations.default.rule === 'worked' ? t('pageViewer:comments.workedTag') : undefined;
       addThread(destinations.default.thread, true, worked);
@@ -144,6 +183,7 @@ export function commentDestinations(
       const fresh = { newThreadIn: destinations.default.workspace_id };
       add(fresh, nameOf(fresh), true);
     }
+    for (const bot of bots) addBot(bot);
     addThread(destinations.beside);
     addThread(destinations.bound);
     addThread(destinations.worked, false, t('pageViewer:comments.workedTag'));
@@ -159,6 +199,7 @@ export function commentDestinations(
   // The server names the thread beside only when the owner may send there.
   const canBind = !!besideThreadId && !!destinations
     && destinations.beside?.usable === true
+    && holder?.thread_id !== besideThreadId
     && destinations.bound?.thread_id !== besideThreadId;
 
   const targetFor: CommentDestinations['targetFor'] = (comment, intent, picked = null) => {
@@ -173,5 +214,5 @@ export function commentDestinations(
     return 'threadId' in to ? { kind: 'queue', threadId: to.threadId } : null;
   };
 
-  return { fallback, choices, canBind, nameOf, targetFor };
+  return { fallback, choices, bots, holder, canBind, nameOf, targetFor };
 }

@@ -56,7 +56,7 @@ describe('a chat picked outside the menu, kept with the draft', () => {
     mocks.read = { data: destinations, isError: false, refetch: vi.fn() };
     mocks.check = check;
     return renderHookWithProviders(() =>
-      useDraftDestination('ws', { kind: 'drive', path: 'e-1' }, { to: picked, onTo: vi.fn(), searchable: true }));
+      useDraftDestination('ws', { kind: 'drive', path: 'e-1' }, { to: picked, onTo: vi.fn(), anyChat: true }));
   }
 
   it('says the check failed, with a retry that asks it again, where the server could not be asked', () => {

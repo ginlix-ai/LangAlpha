@@ -9,6 +9,7 @@
  */
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import shellParts from 'virtual:packs/shell';
+import { refreshBots } from '@/lib/artifactCache';
 import { forgetSharedWorkspaceThreads } from '@/lib/navThreadsStore';
 import { queryKeys } from '@/lib/queryKeys';
 import { isCachedSharedWorkspace } from '@/lib/sharedWorkspaceFeed';
@@ -120,7 +121,7 @@ export function forgetDeletedWorkspace(queryClient: QueryClient, wsId: string): 
   scrollMemory.forget(`threads:${wsId}:active`);
   scrollMemory.forget(`threads:${wsId}:archived`);
   removeCachedWorkspace(queryClient, wsId);
-  void queryClient.invalidateQueries({ queryKey: queryKeys.bots.all });
+  refreshBots(queryClient);
 }
 
 /** A cached list read in the custom order (the gallery's under Custom, the sidebar's). */

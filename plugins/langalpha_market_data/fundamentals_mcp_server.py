@@ -402,8 +402,8 @@ async def get_financial_ratios(
         rows lack both lists' price-based fields. date is "YYYY-MM-DD". A
         quarter row's flow-based fields cover that quarter alone; its P/E
         fields annualize the quarter's EPS (x4). fallback_from: source that
-        failed before FMP answered. An empty quarterly read adds a note. On
-        error: {error: <code>, detail, symbol}.
+        failed before FMP answered. note: no quarterly rows. On error:
+        {error: <code>, detail, symbol}.
     """
     disp = _canonical(symbol)
     if refused := limit_error(limit, symbol=disp):

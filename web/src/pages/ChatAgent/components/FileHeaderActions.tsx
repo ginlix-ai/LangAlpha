@@ -432,7 +432,8 @@ function FileHeaderActions({
  * box would send to (`useCommentDestinations`), said once the server has
  * answered for the file. Binding to the thread beside makes it the file's
  * destination from anywhere, the standalone view included, until it is
- * unbound. `path` is the document the frame shows, so after a link inside it
+ * unbound. A person with bots does that from `FileBotChip`, so theirs is
+ * Publish alone. `path` is the document the frame shows, so after a link inside it
  * the menu is about the file being commented on, not the one the tab opened.
  */
 function ArtifactMenu({ workspaceId, path, onPublish }: {
@@ -447,7 +448,7 @@ function ArtifactMenu({ workspaceId, path, onPublish }: {
   const artifactId = artifact?.artifact_id ?? null;
   const { beside } = useArtifactCommentSender();
   const besideThreadId = threadOf(beside);
-  const { choices, canBind } = useCommentDestinations(workspaceId, target);
+  const { choices, bots, canBind } = useCommentDestinations(workspaceId, target);
   const { bind, unbind } = useArtifactBinding();
 
   const goesTo = choices.find((c) => c.isDefault) ?? null;
@@ -459,6 +460,16 @@ function ArtifactMenu({ workspaceId, path, onPublish }: {
         ? t('filePanel:artifact.commentsGoNew')
         : t('filePanel:artifact.commentsGoTo', { thread: goesTo.label });
   const bound = artifact?.bound_thread_id ?? null;
+
+  // With bots, the header says whose the file is and moves it (`FileBotChip`).
+  if (bots.length > 0) {
+    const title = artifact?.shared ? t('filePanel:artifact.manage') : t('filePanel:artifact.publish');
+    return (
+      <button onClick={() => onPublish(path)} className="file-panel-icon-btn" title={title} aria-label={title}>
+        <Link2 className="h-4 w-4" />
+      </button>
+    );
+  }
 
   return (
     <DropdownMenu modal={false}>

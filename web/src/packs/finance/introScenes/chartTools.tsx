@@ -3,7 +3,6 @@ import { Trans, useTranslation } from 'react-i18next';
 import {
   Check,
   ChevronDown,
-  MessageSquare,
   MessageSquarePlus,
   Plus,
   SquareChevronRight,
@@ -646,14 +645,16 @@ export function PublishRow({ at, done }: { at: number; done: number }) {
 
 /* ── the toolbar ───────────────────────────────────────────────────────── */
 
-/** A toolbar button (`.chart-tool-btn`): `on` is a tool that is held on. */
+/** A toolbar button (`.chart-tool-btn`): `on` is a tool that is held on, `joined` the side another half of it is on. */
 export function ToolBtn({
   icon: Icon,
   on = false,
+  joined,
   children,
 }: {
-  icon: LucideIcon;
+  icon?: LucideIcon;
   on?: boolean;
+  joined?: 'start' | 'end';
   children?: ReactNode;
 }) {
   return (
@@ -661,7 +662,10 @@ export function ToolBtn({
       className={cn(
         'flex h-[11px] shrink-0 items-center justify-center gap-[2px] rounded-[2px] border',
         'text-[5px] leading-none',
-        children ? 'px-[2px]' : 'w-[11px]'
+        children ? 'px-[2px]' : 'w-[11px]',
+        joined === 'end' && 'rounded-r-none',
+        joined === 'start' && '-ml-px min-w-[9px] rounded-l-none',
+        joined && on && 'relative z-10'
       )}
       style={{
         background: on ? 'var(--color-bg-hover)' : 'var(--color-bg-surface)',
@@ -669,16 +673,17 @@ export function ToolBtn({
         color: on ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
       }}
     >
-      <Icon className="h-[6px] w-[6px] shrink-0" />
+      {Icon && <Icon className="h-[6px] w-[6px] shrink-0" />}
       {children}
     </span>
   );
 }
 
 /**
- * The chart's comment tools (`CommentTools`, its `chart` variant): Comment,
- * which holds the mode on, then the list, with how many comments are open
- * and, in the unread mark's amber, how many have an answer not yet read.
+ * The chart's comment tools (`CommentTools`, its `chart` variant), one button
+ * in two halves: Comment, which holds the mode on, then, once there are
+ * comments, how many have an answer not yet read, in the unread mark's amber,
+ * else how many are open.
  */
 export function ChartCommentTools({
   on = false,
@@ -691,22 +696,23 @@ export function ChartCommentTools({
 }) {
   const { t } = useTranslation();
   return (
-    <span className="flex gap-[2px]">
-      <ToolBtn icon={MessageSquarePlus} on={on} />
-      <ToolBtn icon={MessageSquare}>
-        {open > 0 && <span className="tabular-nums">{open}</span>}
-        {unread > 0 && (
-          <span
-            className="whitespace-nowrap rounded-full px-[2px] py-[0.5px] font-medium"
-            style={{
-              background: 'var(--color-accent-primary)',
-              color: 'var(--color-text-on-accent)',
-            }}
-          >
-            {t('pageViewer:comments.unreadBadge', { count: unread })}
-          </span>
-        )}
-      </ToolBtn>
+    <span className="flex">
+      <ToolBtn icon={MessageSquarePlus} on={on} joined={open + unread > 0 ? 'end' : undefined} />
+      {open + unread > 0 && (
+        <ToolBtn joined="start">
+          {unread > 0 ? (
+            <span
+              className="whitespace-nowrap rounded-full px-[2px] py-[0.5px] font-medium"
+              style={{
+                background: 'var(--color-accent-primary)',
+                color: 'var(--color-text-on-accent)',
+              }}
+            >
+              {t('pageViewer:comments.unreadBadge', { count: unread })}
+            </span>
+          ) : <span className="tabular-nums">{open}</span>}
+        </ToolBtn>
+      )}
     </span>
   );
 }

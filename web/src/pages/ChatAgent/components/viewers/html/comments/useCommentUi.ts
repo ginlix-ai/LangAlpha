@@ -47,6 +47,9 @@ export interface CommentUi {
   setMode: (tabId: string, on: boolean) => void;
   listTab: string | null;
   setList: (tabId: string, open: boolean) => void;
+  /** The tabs with a comment being written that waits in the list, which the toolbar keeps a way to. */
+  draftTabs: ReadonlySet<string>;
+  showDraft: (tabId: string, waits: boolean) => void;
   focus: CommentFocus | null;
   requestFocus: (ask: CommentAsk) => void;
   /** The layer showed the ask with this key. */
@@ -80,6 +83,7 @@ export interface CommentUi {
 export function useCommentUi(onAskInChat?: ((words: AskedWords) => void) | null, beside?: CommentSendStore | null): CommentUi {
   const [modeTab, setModeTab] = useState<string | null>(null);
   const [listTab, setListTab] = useState<string | null>(null);
+  const [draftTabs, setDraftTabs] = useState<ReadonlySet<string>>(() => new Set());
   const [focus, setFocus] = useState<CommentFocus | null>(null);
   const asks = useRef(0);
   // Called, not stored as state: an ask re-renders nothing. Which tabs take
@@ -95,6 +99,15 @@ export function useCommentUi(onAskInChat?: ((words: AskedWords) => void) | null,
   }, []);
   const setList = useCallback((tabId: string, open: boolean) => {
     setListTab((prev) => (open ? tabId : prev === tabId ? null : prev));
+  }, []);
+  const showDraft = useCallback((tabId: string, waits: boolean) => {
+    setDraftTabs((prev) => {
+      if (prev.has(tabId) === waits) return prev;
+      const next = new Set(prev);
+      if (waits) next.add(tabId);
+      else next.delete(tabId);
+      return next;
+    });
   }, []);
   const requestFocus = useCallback((ask: CommentAsk) => {
     asks.current += 1;
@@ -137,11 +150,11 @@ export function useCommentUi(onAskInChat?: ((words: AskedWords) => void) | null,
 
   return useMemo(
     () => ({
-      modeTab, setMode, listTab, setList, focus, requestFocus, focusHandled, takesWords, commentOnWords, registerWordsTaker, askInChat, docOf,
+      modeTab, setMode, listTab, setList, draftTabs, showDraft, focus, requestFocus, focusHandled, takesWords, commentOnWords, registerWordsTaker, askInChat, docOf,
       showDoc, sends,
     }),
     [
-      modeTab, setMode, listTab, setList, focus, requestFocus, focusHandled, takesWords, commentOnWords, registerWordsTaker, askInChat, docOf,
+      modeTab, setMode, listTab, setList, draftTabs, showDraft, focus, requestFocus, focusHandled, takesWords, commentOnWords, registerWordsTaker, askInChat, docOf,
       showDoc, sends,
     ],
   );

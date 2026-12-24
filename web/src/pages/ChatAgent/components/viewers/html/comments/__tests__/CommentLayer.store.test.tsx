@@ -75,7 +75,7 @@ afterEach(() => {
 function setup(store: CommentStore | null, target: CommentPlace) {
   let send: (message: PageToViewer) => void = () => {};
   const post = vi.fn();
-  const ui = { modeTab: 't', listTab: null, showDoc: () => () => {}, setList: vi.fn(), setMode: vi.fn(), registerWordsTaker: vi.fn(() => () => {}) };
+  const ui = { modeTab: 't', listTab: null, showDoc: () => () => {}, showDraft: vi.fn(), setList: vi.fn(), setMode: vi.fn(), registerWordsTaker: vi.fn(() => () => {}) };
   const bridge = {
     session: 's',
     path: target.path,

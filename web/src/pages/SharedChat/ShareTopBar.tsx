@@ -3,6 +3,7 @@ import React from 'react';
 import { Link } from 'react-router';
 import type { LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { LangAlphaMark } from '@/components/brand/LangAlphaMark';
 import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
 import { useShareInApp } from './shareInApp';
 
@@ -20,7 +21,10 @@ export function ShareTopBar({ name, actions }: ShareTopBarProps): React.ReactEle
     <header className="share-topbar" data-chrome="drag">
       {inApp ? <SidebarReveal titlebar /> : (
         <>
-          <Link to="/" className="share-topbar-brand title-font">{BRAND_NAME}</Link>
+          <Link to="/" className="share-topbar-brand tap-target title-font" aria-label={BRAND_NAME}>
+            <LangAlphaMark className="share-topbar-mark" />
+            <span className="share-topbar-brand-name">{BRAND_NAME}</span>
+          </Link>
           <span className="share-topbar-sep" aria-hidden="true">/</span>
         </>
       )}

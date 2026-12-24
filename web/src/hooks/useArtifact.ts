@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { partialMatchKey, useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
-import { ALL, refreshArtifactComments, refreshArtifactRecord } from '@/lib/artifactCache';
+import { ALL, putBinding, refreshArtifactComments, refreshArtifactRecord } from '@/lib/artifactCache';
 import { artifactUnread, readAll, readThrough, unreadComments, type ArtifactUnread } from '@/lib/artifactCommentReads';
 import { grantRenewal } from '@/hooks/grantRenewal';
 import { NO_PAGE_LOADS, usePageLoads } from '@/lib/pageLoads';
@@ -383,24 +383,38 @@ export function useDestinationThread(
   });
 }
 
-/** Bind and unbind. A bind makes the record if the file has none. */
+/**
+ * Bind and unbind, one at a time in the order made, so the last pick is the
+ * one that stands. A bind makes the record if the file has none; `title`
+ * names a thread the file's own answer may not (one found by a search).
+ */
 export function useArtifactBinding() {
   const qc = useQueryClient();
   const ensure = useEnsureArtifact();
-  const settle = (artifact: Artifact) => {
-    putArtifact(qc, artifact);
-    void qc.invalidateQueries({ queryKey: queryKeys.artifacts.destinationsOf(artifact.artifact_id) });
-  };
+  const scope = { id: 'artifact-binding' };
   const bind = useMutation({
-    mutationFn: async ({ workspaceId, target, threadId }: { workspaceId: string; target: ArtifactTarget; threadId: string }) => {
+    scope,
+    mutationFn: async ({ workspaceId, target, threadId }: {
+      workspaceId: string;
+      target: ArtifactTarget;
+      threadId: string;
+      title?: string | null;
+    }) => {
       const artifact = await ensure(workspaceId, target);
       return bindArtifact(artifact.artifact_id, threadId);
     },
-    onSuccess: settle,
+    onSuccess: (artifact, to) => {
+      putArtifact(qc, artifact);
+      putBinding(qc, artifact.artifact_id, to);
+    },
   });
   const unbind = useMutation({
+    scope,
     mutationFn: (artifactId: string) => unbindArtifact(artifactId),
-    onSuccess: settle,
+    onSuccess: (artifact) => {
+      putArtifact(qc, artifact);
+      putBinding(qc, artifact.artifact_id, null);
+    },
   });
   return { bind, unbind };
 }

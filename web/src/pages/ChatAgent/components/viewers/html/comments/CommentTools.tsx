@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowUp, Check, CircleAlert, MessageSquare, MessageSquarePlus } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUp, Check, CircleAlert, List, MessageSquarePlus } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
+import { buttonClass, buttonSlot } from '@/components/ui/button-class';
 import { SwapCell } from '@/components/ui/crossfade';
 import { InPlaceSwap } from '@/components/ui/inPlaceSwap';
 import { useLocale } from '@/hooks/useLocale';
@@ -50,7 +51,33 @@ interface CommentToolsProps {
   modeTitle?: string;
 }
 
-const BAR_BUTTON = 'h-[30px] gap-1.5 px-2 text-xs sm:px-2.5';
+interface Half {
+  button: string;
+  /** What the card styles draw the button by, and the mode's while on. */
+  slot?: ReturnType<typeof buttonSlot>;
+  slotOn?: ReturnType<typeof buttonSlot>;
+  modeOn: string;
+  listOn: string;
+  /** Classes of the mode's word, which folds away where room is short; left out, its icon alone. */
+  words?: string;
+}
+
+/** The two halves as the buttons beside them are drawn. */
+const HALVES: Record<NonNullable<CommentToolsProps['variant']>, Half> = {
+  crumb: { button: 'page-comment-half', modeOn: 'is-on', listOn: 'is-open', words: 'page-comment-mode-words' },
+  // The bar's other actions; on a phone the word folds away like theirs.
+  bar: {
+    button: buttonClass({ variant: 'outline', size: 'sm', className: 'h-[30px] gap-1.5 px-2 text-xs sm:px-2.5' }),
+    slot: buttonSlot('outline'),
+    slotOn: buttonSlot('default'),
+    modeOn: 'is-on',
+    listOn: 'is-open',
+    words: 'hidden sm:inline',
+  },
+  // A chart's own tool buttons, its other tools' size.
+  chart: { button: 'chart-tool-btn', modeOn: 'chart-tool-btn-active', listOn: 'chart-tool-btn-active' },
+};
+
 /** How long Send all's outcome stays in the toolbar before the queue, if any, comes back. */
 const OUTCOME_MS = 6000;
 
@@ -63,10 +90,9 @@ function Tally({ n }: { n: number }): React.ReactElement {
 
 /**
  * A count arriving or leaving opens or closes its own width, so the row it
- * sits in eases over rather than jumping. Its room before it is inside that
- * width, where a flex gap would land at once.
+ * sits in eases over rather than jumping.
  */
-function Grow({ space, className, children }: { space: string; className?: string; children: React.ReactNode }): React.ReactElement {
+function Grow({ className, children }: { className?: string; children: React.ReactNode }): React.ReactElement {
   return (
     <motion.span
       className={cn('inline-flex overflow-hidden', className)}
@@ -74,7 +100,7 @@ function Grow({ space, className, children }: { space: string; className?: strin
       animate={{ width: 'auto', opacity: 1, transition: TWEEN.fold }}
       exit={{ width: 0, opacity: 0, transition: TWEEN.exit }}
     >
-      <span className={cn('inline-flex shrink-0 items-center whitespace-nowrap', space)}>{children}</span>
+      <span className="inline-flex shrink-0 items-center whitespace-nowrap">{children}</span>
     </motion.span>
   );
 }
@@ -132,36 +158,35 @@ function CountBadge({ text, count, fold, className, title }: {
 }
 
 /**
- * What the Open list holds and how many comments have a reply the owner has
- * not read. Mounted once the comments are in, so the counts a tab opens with
- * draw settled, and only a change after that moves.
+ * What the list half holds, one thing at a time, since each number is of the
+ * same comments: how many have a reply the owner has not read, else how many
+ * are open, else the list's own icon where all are resolved. The half is
+ * mounted once the comments are in, so the count a tab opens with draws
+ * settled, and only a change after that moves.
  */
-function Counts({ open, unread, bar, failed = false }: { open: number; unread: number; bar: boolean; failed?: boolean }): React.ReactElement {
+function ListMark({ open, unread, bar, failed }: { open: number; unread: number; bar: boolean; failed: boolean }): React.ReactElement {
   const { t } = useTranslation();
-  const space = bar ? 'pl-1.5' : 'pl-1';
   return (
     <AnimatePresence initial={false}>
       {/* No count where the comments could not be read, which would read as none. */}
-      {failed && (
-        <Grow key="failed" space={space}>
+      {failed ? (
+        <Grow key="failed">
           <CircleAlert className="h-3 w-3" style={{ color: 'var(--color-icon-danger)' }} aria-hidden />
         </Grow>
-      )}
-      {!failed && open > 0 && (
-        <Grow key="open" space={space}>
-          <Tally n={open} />
-        </Grow>
-      )}
-      {!failed && unread > 0 && (
-        <Grow key="unread" space={space}>
+      ) : unread > 0 ? (
+        <Grow key="unread">
           <CountBadge
             className="page-comment-unread-badge"
             text={t('pageViewer:comments.unreadBadge', { count: unread })}
             count={unread}
-            fold={bar ? BAR_FOLD : undefined}
+            fold={bar ? BAR_FOLD : CRUMB_FOLD}
             title={t('pageViewer:comments.unreadTitle', { count: unread })}
           />
         </Grow>
+      ) : open > 0 ? (
+        <Grow key="open"><Tally n={open} /></Grow>
+      ) : (
+        <Grow key="list"><List className="h-3.5 w-3.5" aria-hidden /></Grow>
       )}
     </AnimatePresence>
   );
@@ -283,7 +308,7 @@ function SendAll({ comments, artifactId, workspaceId, doc, sends, bar, besideHol
       <span className="sr-only" role="status">{said}</span>
       <AnimatePresence initial={false}>
         {(queued.length > 0 || outcome) && (
-          <Grow key="queue" space="" className="shrink-0">
+          <Grow key="queue" className="shrink-0">
             <SwapCell swapKey={outcome ? 'outcome' : 'queue'} className="shrink-0">
               {outcome ? (
                 <span className="page-comment-queue-outcome" data-bar={bar || undefined} title={said} aria-hidden>
@@ -344,10 +369,11 @@ function SendAll({ comments, artifactId, workspaceId, doc, sends, bar, besideHol
 }
 
 /**
- * An HTML file's comment controls: the mode that turns clicks into picks
- * (dark while on, and it stays on from one comment to the next), the list,
- * with what is still open and what has a reply not yet read, and what waits
- * for a send, with Send all. They count the file the frame is on, as the
+ * A file's or a chart's comment controls: one button in two halves, and what
+ * waits for a send, with Send all. The first half is the mode that turns
+ * clicks into picks (dark while on, and it stays on from one comment to the
+ * next); the second is a count that opens the list, there once it has
+ * something to list. They count the file the frame is on, as the
  * layer over it shows: the one the tab opened, or another a link led to.
  */
 export function CommentTools(props: CommentToolsProps): React.ReactElement | null {
@@ -377,9 +403,21 @@ function Tools({
     : unread > 0
       ? t('pageViewer:comments.listLabelUnread', { label: openLabel, unread: t('pageViewer:comments.unreadTitle', { count: unread }) })
       : openLabel;
-  // Drawn once there is something to say: the counts, or that they could not be read.
-  const counts = (comments || failed) && <Counts open={open} unread={unread} bar={variant === 'bar'} failed={failed} />;
+  // Whatever the list would show keeps a way to it, counted here or not: a
+  // comment being written that waits there, or a chart's other timeframes,
+  // whose comments may all be resolved.
+  const listed = failed || listOpen || open + unread > 0 || !!comments?.length || !!record?.elsewhere
+    || ui.draftTabs.has(tabId);
+  // The list half goes with the last thing to list, often on the press that
+  // shuts an empty list. The focus it held goes to the half that stays.
+  const modeButton = useRef<HTMLButtonElement>(null);
+  const listButton = useCallback((button: HTMLButtonElement) => () => {
+    if (document.activeElement === button) modeButton.current?.focus();
+  }, []);
   // Queues are the owner's records' alone.
+  // What waits for the thread beside a chart waits in its composer, so Send
+  // all there takes only what waits elsewhere: another thread the chart is
+  // bound to, or all of it with no chat beside (a phone).
   const sendAll = !readOnly && comments && record?.artifact && (
     <SendAll
       comments={comments}
@@ -392,106 +430,43 @@ function Tools({
     />
   );
 
-  if (variant === 'chart') {
-    // A chart's own tool buttons, its other tools' size. What waits for the
-    // thread beside waits in its composer, so Send all here takes only what
-    // waits elsewhere: another thread the chart is bound to, or all of it
-    // with no chat beside (a phone).
-    return (
-      <>
+  const half = HALVES[variant];
+  return (
+    <>
+      <span className="comment-tools">
         <button
+          ref={modeButton}
           type="button"
-          onClick={() => ui.setMode(tabId, !mode)}
-          disabled={modeDisabled}
-          className={cn('chart-tool-btn', mode && 'chart-tool-btn-active')}
-          aria-pressed={mode}
-          aria-keyshortcuts="C"
-          aria-label={t('pageViewer:comments.comment')}
-          title={modeTitle ?? t('pageViewer:comments.modeTitle')}
-        >
-          <MessageSquarePlus size={14} />
-        </button>
-        <button
-          type="button"
-          onClick={() => ui.setList(tabId, !listOpen)}
-          className={cn('chart-tool-btn', listOpen && 'chart-tool-btn-active')}
-          aria-pressed={listOpen}
-          aria-label={listLabel}
-          title={listLabel}
-        >
-          <MessageSquare size={14} />
-          {counts}
-        </button>
-        {sendAll}
-      </>
-    );
-  }
-
-  if (variant === 'bar') {
-    // The bar's own buttons, as its other actions draw them; on a phone the
-    // mode's label folds away like theirs.
-    return (
-      <>
-        <Button
-          type="button"
-          variant={mode ? 'default' : 'outline'}
-          size="sm"
-          onClick={() => ui.setMode(tabId, !mode)}
-          disabled={modeDisabled}
-          // Its own edge while on, so the button keeps its size as it toggles.
-          className={cn(BAR_BUTTON, mode && 'border border-(--color-btn-primary-bg)')}
+          onClick={() => {
+            if (!modeDisabled) ui.setMode(tabId, !mode);
+          }}
+          // Not `disabled`, which could not take the focus from the other half.
+          aria-disabled={modeDisabled || undefined}
+          {...(mode ? half.slotOn : half.slot)}
+          className={cn('comment-tools-half tap-target', half.button, mode && half.modeOn)}
           aria-pressed={mode}
           aria-keyshortcuts="C"
           aria-label={t('pageViewer:comments.comment')}
           title={modeTitle ?? t('pageViewer:comments.modeTitle')}
         >
           <MessageSquarePlus className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">{t('pageViewer:comments.comment')}</span>
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => ui.setList(tabId, !listOpen)}
-          // The counts bring their own room, inside the width they open.
-          className={cn(BAR_BUTTON, 'gap-0')}
-          aria-pressed={listOpen}
-          aria-label={listLabel}
-          title={listLabel}
-        >
-          <MessageSquare className="h-3.5 w-3.5" />
-          {counts}
-        </Button>
-        {sendAll}
-      </>
-    );
-  }
-
-  return (
-    <>
-      <button
-        type="button"
-        onClick={() => ui.setMode(tabId, !mode)}
-        disabled={modeDisabled}
-        className={cn('page-comment-mode-btn press shrink-0', mode && 'is-on')}
-        aria-pressed={mode}
-        aria-keyshortcuts="C"
-        title={modeTitle ?? t('pageViewer:comments.modeTitle')}
-      >
-        <MessageSquarePlus className="h-3.5 w-3.5" />
-        <span>{t('pageViewer:comments.comment')}</span>
-      </button>
-      <button
-        type="button"
-        onClick={() => ui.setList(tabId, !listOpen)}
-        className="file-panel-icon-btn page-comment-list-btn shrink-0"
-        aria-pressed={listOpen}
-        aria-label={listLabel}
-        title={listLabel}
-      >
-        <MessageSquare className="h-3.5 w-3.5" />
-        {counts}
-      </button>
+          {half.words && <span className={half.words}>{t('pageViewer:comments.comment')}</span>}
+        </button>
+        {listed && (
+          <button
+            ref={listButton}
+            type="button"
+            onClick={() => ui.setList(tabId, !listOpen)}
+            {...half.slot}
+            className={cn('comment-tools-half comment-tools-list tap-target', half.button, listOpen && half.listOn)}
+            aria-pressed={listOpen}
+            aria-label={listLabel}
+            title={listLabel}
+          >
+            <ListMark open={open} unread={unread} bar={variant === 'bar'} failed={failed} />
+          </button>
+        )}
+      </span>
       {sendAll}
     </>
   );
