@@ -1,7 +1,8 @@
 import { registerAuthReset } from '@/lib/authResets';
-import type { PendingToolCallChunk, WidgetDraft } from '@/types/chat';
-import type { ChartKey } from '@/lib/bars/chartId';
-import type { ChartLayersCard } from '../chartLayerGrouping';
+import type { CallDraft, PendingToolCallChunk } from '@/types/chat';
+import { MESSAGE_TOOL } from '../../session/stream/toolCallChunks';
+import { isRetainedCard } from '../charts/InlineArtifactCards';
+import { packBlockKind, type LeftToReports } from './blockKinds';
 import { buildRenderBlocks, groupSegments, HIDDEN_TOOL_CALL_NAMES, textBlockKey, type NotificationRenderBlock, type RenderBlock } from './buildRenderBlocks';
 import { preparingCallsOf, samePreparing } from './pendingToolCalls';
 import { retainsNotice } from './notices';
@@ -16,7 +17,9 @@ export interface ContentInput {
   reasoningProcesses: Record<string, Record<string, unknown>>;
   toolCallProcesses: Record<string, ToolCallProcessRecord>;
   pendingToolCallChunks?: Record<string, PendingToolCallChunk>;
-  widgetDrafts?: Record<string, WidgetDraft>;
+  callDrafts?: Record<string, CallDraft>;
+  /** See `buildRenderBlocks`: the thread is a bot's own conversation. */
+  conversation?: boolean;
   isStreaming?: boolean;
   isSubagentView?: boolean;
   /** See `buildRenderBlocks`; the current time when omitted. */
@@ -24,7 +27,10 @@ export interface ContentInput {
   /** The computer's own root, read as a sandbox root by the path checks. */
   root?: string | null;
   /** See `buildRenderBlocks`. */
-  cardedCharts?: ReadonlySet<ChartKey>;
+  leftToReports?: LeftToReports;
+  /** In a bot's conversation, its prose is work whatever it posted
+   *  (`conversationVoice`). */
+  proseIsWork?: boolean;
 }
 
 type FoldRole = 'retain' | 'text' | 'process';
@@ -42,48 +48,39 @@ export interface ContentProjection {
   textsFollowed: ReadonlyMap<string, TextFollow>;
   hasRetained: boolean;
   hasProcess: boolean;
+  /** Every text is work, none a reply: the reply posted a message, or its
+   *  turn's prose is work (`ContentInput.proseIsWork`). */
+  proseIsWork: boolean;
   /** A background task is still running under a turn whose stream has ended. */
   hasPinnedLive: boolean;
   /** When the last such task stopped, once none is running. The turn was live
    *  until then, so this is what its fold measures to. */
   pinnedSettledAt: number | null;
-  /** The charts it was built leaving to a report row, so a rebuild for the
-   *  clock leaves out the same. */
-  cardedCharts?: ReadonlySet<ChartKey>;
-  /** How many of the message's leading segments it was built without (the
-   *  notices `contextHead` draws above the turn), so a rebuild for the clock
-   *  leaves out the same. */
-  skipSegments?: number;
+  /** What it was built from, its scope included, so a rebuild for the clock
+   *  (`refreshProjection`) builds from the same. A projection
+   *  `shareProjection` hands back keeps the input it was first built from,
+   *  which built the same. */
+  input: ContentInput;
 }
 
 const RETAINED_TYPES = new Set<RenderBlock['type']>([
-  'subagent_task', 'html_widget', 'user_question', 'create_workspace', 'start_question', 'ptc_agent',
-  'delete_workspace', 'stop_workspace', 'delete_thread', 'credit_pause', 'tool_approval', 'past_plan',
-  // A chart's published layers are a thing the reader works with.
-  'chart_layers',
+  'subagent_task', 'html_widget', 'user_question', 'create_workspace', 'start_question', 'delegate_to_analyst',
+  'delete_workspace', 'stop_workspace', 'delete_thread', 'credit_pause', 'tool_approval', 'past_plan', 'agent_message',
+  'conversation_message',
 ]);
 
 /** Outcomes stay; lookups fold. A collapsed turn shows the answer and what the
  *  turn produced, and an inline card the answer restates in a sentence is part
  *  of the working, not part of the result: a research turn that consulted a
  *  dozen tools would otherwise collapse to a stack of a dozen cards and the
- *  fold would buy nothing. These four are not lookups. A preview is a
- *  deliverable, the approval only records consent while the receipt owns the
- *  order outcome and the link to its ledger entry, and a sent message has
- *  already left for another app, where the turn cannot take it back. An
- *  answer to a file comment has left for the file in the same way, and its
- *  line is the chat's only way there. Which notices stay is said where each
- *  is drawn (`NOTICES`).
- *
- *  Every other entry in `INLINE_ARTIFACT_MAP` is a lookup and folds. Adding a
- *  card type here is a product decision, so `contentProjection.foldRole.test.ts`
- *  pins the split rather than letting it drift with the map. */
-const RETAINED_ARTIFACTS = new Set(['preview_url', 'order_receipt', 'message_delivery', 'artifact_comment']);
-
+ *  fold would buy nothing. Which cards and pack blocks are outcomes their
+ *  registrations say (`retained`), and which notices stay is said where each
+ *  is drawn (`NOTICES`). */
 function foldRole(block: RenderBlock): FoldRole {
   if (block.type === 'text') return 'text';
   if (RETAINED_TYPES.has(block.type)) return 'retain';
-  if (block.type === 'compact_artifact' && block.card && RETAINED_ARTIFACTS.has(block.card.type)) return 'retain';
+  if (block.type === 'pack') return packBlockKind(block.kind)?.retained ? 'retain' : 'process';
+  if (block.type === 'compact_artifact' && block.card && isRetainedCard(block.card.type)) return 'retain';
   if (block.type === 'notification' && retainsNotice(block.segment)) return 'retain';
   return 'process';
 }
@@ -95,14 +92,6 @@ function sameFields(a: object, b: object): boolean {
     if ((a as Record<string, unknown>)[key] !== (b as Record<string, unknown>)[key]) return false;
   }
   return true;
-}
-
-/** A card is rebuilt on every build, so it is compared by what it lists: an
- *  entry is the wire's own object, kept until its call's result changes. */
-function sameCard(a: ChartLayersCard, b: ChartLayersCard): boolean {
-  if (a.id !== b.id || a.key !== b.key || a.workspaceId !== b.workspaceId
-    || a.symbol !== b.symbol || a.timeframe !== b.timeframe || a.layers.length !== b.layers.length) return false;
-  return a.layers.every((layer, i) => layer === b.layers[i] || sameFields(layer, b.layers[i]));
 }
 
 function shareItems(next: ActivityItem[], prev: ActivityItem[]): ActivityItem[] {
@@ -130,18 +119,28 @@ function shareBlock(next: RenderBlock, old: RenderBlock | undefined): RenderBloc
     // object on every build.
     return next.proc === old.proc && next.toolCallId === old.toolCallId ? old : next;
   }
-  if (next.type === 'chart_layers' && old.type === 'chart_layers') {
-    // Fed by every call that published on the chart, not by one.
-    return sameCard(next.card, old.card) ? old : next;
+  if (next.type === 'pack' && old.type === 'pack') {
+    // Rebuilt on every build, and only its kind can say what it shows.
+    const kind = next.kind === old.kind ? packBlockKind(next.kind) : undefined;
+    return kind?.same(next.card, old.card) ? old : next;
   }
   return sameFields(next, old) ? old : next;
 }
 
-function sameKeys(a: ReadonlySet<ChartKey> | undefined, b: ReadonlySet<ChartKey> | undefined): boolean {
+function sameKeys(a: ReadonlySet<string> | undefined, b: ReadonlySet<string> | undefined): boolean {
   if (a === b) return true;
   const sizeA = a?.size ?? 0;
   if (sizeA !== (b?.size ?? 0)) return false;
   return sizeA === 0 || [...a!].every((key) => b!.has(key));
+}
+
+function sameLeft(a: LeftToReports | undefined, b: LeftToReports | undefined): boolean {
+  if (a === b) return true;
+  const size = a?.size ?? 0;
+  if (size !== (b?.size ?? 0)) return false;
+  if (size === 0) return true;
+  for (const [kind, keys] of a!) if (!sameKeys(keys, b!.get(kind))) return false;
+  return true;
 }
 
 /** `next` with every block and activity item that did not change taken from
@@ -164,7 +163,9 @@ function shareProjection(next: ContentProjection, prev: ContentProjection | unde
     && samePreparing(next.preparingToolCall, prev.preparingToolCall) ? prev.preparingToolCall : next.preparingToolCall;
   if (unchanged && preparingToolCall === prev.preparingToolCall && next.nextExpiry === prev.nextExpiry
     && next.hasPinnedLive === prev.hasPinnedLive && next.pinnedSettledAt === prev.pinnedSettledAt
-    && sameKeys(next.cardedCharts, prev.cardedCharts)
+    && sameLeft(next.input.leftToReports, prev.input.leftToReports)
+    // Turns every text's role with no block changing.
+    && next.proseIsWork === prev.proseIsWork
     // A hidden call after a text changes how it folds and no block with it.
     && sameFollows(next.textsFollowed, prev.textsFollowed)) return prev;
   return { ...next, blocks: unchanged ? prev.blocks : blocks, preparingToolCall };
@@ -180,7 +181,7 @@ function hasText(content: string | undefined): content is string {
 /** Cards that wait on the user. Each stays in a folded turn, and the text
  *  leading into one is what it asks about. */
 const ASKS_USER = new Set([
-  'user_question', 'tool_approval', 'create_workspace', 'start_question', 'ptc_agent',
+  'user_question', 'tool_approval', 'create_workspace', 'start_question', 'delegate_to_analyst',
   'delete_workspace', 'stop_workspace', 'delete_thread', 'credit_pause',
 ]);
 /** Calls that record the work rather than do it. An answer often ends on one,
@@ -225,13 +226,15 @@ function sameFollows(a: ReadonlyMap<string, TextFollow>, b: ReadonlyMap<string, 
 }
 
 /** Rendering and fold decisions consume this same projection, including the
- * builder's hidden tools, chart grouping, and actual text blocks. `prev`, an
+ * builder's hidden tools, pack blocks, and actual text blocks. `prev`, an
  * earlier projection of the same message, lends it every part that did not
  * change (see `shareProjection`). */
 export function projectContent(input: ContentInput, prev?: ContentProjection): ContentProjection {
   // A hidden tool is dropped here too, or it would show as preparing until
-  // it landed and vanished.
-  const preparingToolCall = preparingCallsOf(input.pendingToolCallChunks, input.toolCallProcesses, HIDDEN_TOOL_CALL_NAMES);
+  // it landed and vanished. In a bot's conversation a message being written
+  // is drawn as the message.
+  const preparingToolCall = preparingCallsOf(input.pendingToolCallChunks, input.toolCallProcesses,
+    input.conversation ? HIDDEN_IN_CONVERSATION : HIDDEN_TOOL_CALL_NAMES);
   const groups = groupSegments(input.segments);
   const { blocks, nextExpiry, pinnedLive, pinnedSettledAt } = buildRenderBlocks(groups, {
     ...input, preparing: preparingToolCall !== null,
@@ -241,11 +244,17 @@ export function projectContent(input: ContentInput, prev?: ContentProjection): C
   let textCount = 0;
   let hasRetained = false;
   let hasProcess = false;
+  // A reply that posted messages said what it had to say in them: the person
+  // reads a bot's messages, not its prose, so every text of it, the one it
+  // ends on included, is working the fold puts away. So is all of a reply
+  // whose turn's prose is work: one nobody sent, or one carrying on a turn
+  // that posted.
+  const proseIsWork = input.proseIsWork === true || blocks.some((block) => block.type === 'conversation_message');
   for (const block of blocks) {
-    const role = foldRole(block);
+    const role = proseIsWork && block.type === 'text' ? 'process' : foldRole(block);
     roles.set(block.key, role);
     if (block.type === 'text' && hasText(block.segment.content)) {
-      lastTextKey = block.key;
+      if (!proseIsWork) lastTextKey = block.key;
       textCount++;
     }
     if (role === 'retain') hasRetained = true;
@@ -253,9 +262,18 @@ export function projectContent(input: ContentInput, prev?: ContentProjection): C
   }
   return shareProjection({
     blocks, roles, nextExpiry, preparingToolCall, lastTextKey, textCount, textsFollowed: readFollows(groups, input.toolCallProcesses),
-    hasRetained, hasProcess, hasPinnedLive: pinnedLive, pinnedSettledAt, cardedCharts: input.cardedCharts,
+    hasRetained, hasProcess, proseIsWork, hasPinnedLive: pinnedLive, pinnedSettledAt, input,
   }, prev);
 }
+
+/** `projection` as of `now`: rebuilt from what it was built from once a live
+ *  row it holds is due to settle, else itself. */
+export function refreshProjection(projection: ContentProjection, now: number): ContentProjection {
+  if (projection.nextExpiry === null || projection.nextExpiry > now) return projection;
+  return projectContent({ ...projection.input, now }, projection);
+}
+
+const HIDDEN_IN_CONVERSATION: ReadonlySet<string> = new Set([...HIDDEN_TOOL_CALL_NAMES, MESSAGE_TOOL]);
 
 /** A turn's first reply split at its context head: the compaction and
  *  offload notices it opens with, ahead of any work. */
@@ -295,7 +313,11 @@ export function contextHead(projection: ContentProjection, leading: number): Con
     const kept = rest.map((block) => projection.roles.get(block.key));
     split = {
       head: blocks.slice(0, n).filter(isHeadBlock),
-      rest: { ...projection, blocks: rest, hasProcess: kept.includes('process'), hasRetained: kept.includes('retain'), skipSegments: n },
+      rest: {
+        ...projection, blocks: rest, hasProcess: kept.includes('process'), hasRetained: kept.includes('retain'),
+        // Built again for the clock, it leaves the head out as it was built.
+        input: { ...projection.input, segments: projection.input.segments.slice(n) },
+      },
     };
   }
   contextHeads.set(projection, split);
@@ -317,9 +339,11 @@ interface CacheEntry {
   tools: unknown;
   pending: unknown;
   drafts: unknown;
+  conversation: boolean;
   streaming: boolean;
   root: string | null | undefined;
-  carded: ReadonlySet<ChartKey> | undefined;
+  left: LeftToReports | undefined;
+  work: boolean;
   projection: ContentProjection;
 }
 
@@ -334,39 +358,58 @@ const latestById = new Map<string, ContentProjection>();
 const LATEST_MAX = 32;
 registerAuthReset(() => latestById.clear());
 
-/** `cardedCharts` is the list's (`planReportChartCards`), rebuilt on every
- *  frame, so a hit compares it by content. */
+/** Where a message is drawn, which decides what its projection holds. Part
+ *  of the projection cache's key, so a bubble and the list must pass the
+ *  same scope or each render rebuilds it. */
+export interface ProjectionScope {
+  /** A subagent's transcript. */
+  subagent?: boolean;
+  /** The workspace's folder, which paths are read against. */
+  root?: string | null;
+  /** A bot's conversation, which draws a message from the moment it is
+   *  written. */
+  conversation?: boolean;
+}
+
+/** `leftToReports` is the list's (`planReportBlocks`), rebuilt on every
+ *  frame, so a hit compares it by content. `proseIsWork` is the list's too
+ *  (`conversationVoice`). */
 export function projectMessageContent(
   message: MessageRecord,
-  isSubagentView = false,
-  root?: string | null,
-  cardedCharts?: ReadonlySet<ChartKey>,
+  { subagent: isSubagentView = false, root, conversation = false }: ProjectionScope = {},
+  leftToReports?: LeftToReports,
+  proseIsWork = false,
 ): ContentProjection {
   const hit = cache.get(message);
   if (hit && hit.subagent === isSubagentView
+    && hit.conversation === conversation
+    && hit.work === proseIsWork
     && hit.root === root
-    && sameKeys(hit.carded, cardedCharts)
+    && sameLeft(hit.left, leftToReports)
     && hit.segments === message.contentSegments
     && hit.reasoning === message.reasoningProcesses
     && hit.tools === message.toolCallProcesses
     && hit.pending === message.pendingToolCallChunks
-    && hit.drafts === message.widgetDrafts
+    && hit.drafts === message.callDrafts
     && hit.streaming === (message.isStreaming === true)
     && (hit.projection.nextExpiry === null || hit.projection.nextExpiry > Date.now())) return hit.projection;
   const segments = message.contentSegments as ContentSegmentRecord[] | undefined;
   const id = typeof message.id === 'string' ? `${isSubagentView ? 'subagent' : 'main'}:${message.id}` : null;
-  const prev = hit?.subagent === isSubagentView ? hit.projection : id ? latestById.get(id) : undefined;
+  const prev = hit?.subagent === isSubagentView && hit.conversation === conversation
+    ? hit.projection : id ? latestById.get(id) : undefined;
   const projection = projectContent({
     segments: segments?.length ? segments : typeof message.content === 'string'
       ? [{ type: 'text', content: message.content, order: 0 }] : [],
     reasoningProcesses: (message.reasoningProcesses ?? EMPTY_OBJ) as ContentInput['reasoningProcesses'],
     toolCallProcesses: (message.toolCallProcesses ?? EMPTY_OBJ) as ContentInput['toolCallProcesses'],
     pendingToolCallChunks: (message.pendingToolCallChunks ?? EMPTY_OBJ) as ContentInput['pendingToolCallChunks'],
-    widgetDrafts: (message.widgetDrafts ?? EMPTY_OBJ) as ContentInput['widgetDrafts'],
+    callDrafts: (message.callDrafts ?? EMPTY_OBJ) as ContentInput['callDrafts'],
+    conversation,
     isStreaming: message.isStreaming === true,
     isSubagentView,
     root,
-    cardedCharts,
+    leftToReports,
+    proseIsWork,
   }, prev);
   if (id) {
     latestById.delete(id);
@@ -379,10 +422,12 @@ export function projectMessageContent(
     reasoning: message.reasoningProcesses,
     tools: message.toolCallProcesses,
     pending: message.pendingToolCallChunks,
-    drafts: message.widgetDrafts,
+    drafts: message.callDrafts,
+    conversation,
     streaming: message.isStreaming === true,
     root,
-    carded: cardedCharts,
+    left: leftToReports,
+    work: proseIsWork,
     projection,
   });
   return projection;
@@ -407,34 +452,54 @@ export function projectMessageContent(
  * its content projection / provenanceRecords / error / stopped / isStreaming.
  * A future assistant field that renders OUTSIDE those (e.g. assistant-side
  * attachments) must be added to this guard or its bubbles will be hidden.
- * `isSubagentView`, `root` and `cardedCharts` only key the projection cache the
- * bubble itself reads, so they must be the ones the bubble passes or each
+ * The scope, `leftToReports` and `proseIsWork` only key the projection cache
+ * the bubble itself reads, so they must be the ones the bubble passes or each
  * render rebuilds it.
  */
 export function isOrphanAssistantMessage(
   message: MessageRecord,
-  isSubagentView = false,
-  root?: string | null,
-  cardedCharts?: ReadonlySet<ChartKey>,
+  scope: ProjectionScope = {},
+  leftToReports?: LeftToReports,
+  proseIsWork = false,
 ): boolean {
-  if (message.role !== 'assistant') return false;
-  if (message.isStreaming) return false;
+  return !message.error && isBareAssistantMessage(message, scope, leftToReports, proseIsWork);
+}
+
+/** Whether a projection holds nothing to draw: no text, and no block but
+ *  empty text. */
+export const isEmptyProjection = (projection: ContentProjection): boolean =>
+  projection.textCount === 0 && projection.blocks.every((block) => block.type === 'text');
+
+/**
+ * A settled assistant bubble that draws nothing but its failure, if it has
+ * one: an orphan, or a turn stopped before it did anything. Reads every field
+ * the orphan guard above holds a bubble renders through, but the error.
+ */
+export function isBareAssistantMessage(
+  message: MessageRecord,
+  scope: ProjectionScope = {},
+  leftToReports?: LeftToReports,
+  proseIsWork = false,
+): boolean {
+  if (message.role !== 'assistant' || message.isStreaming || message.stopped) return false;
   const provenance = message.provenanceRecords as Record<string, unknown> | undefined;
   if (provenance && Object.keys(provenance).length > 0) return false;
-  if (message.error || message.stopped) return false;
-  const projection = projectMessageContent(message, isSubagentView, root, cardedCharts);
-  return projection.textCount === 0 && projection.blocks.every((block) => block.type === 'text');
+  return isEmptyProjection(projectMessageContent(message, scope, leftToReports, proseIsWork));
 }
 
 /** Drop bubbles the list must not paint (see `isOrphanAssistantMessage`). */
 export function visibleProjection(
   projected: ProjectedMessage[],
-  isSubagentView = false,
-  root?: string | null,
-  cardedOf?: (message: MessageRecord) => ReadonlySet<ChartKey> | undefined,
+  scope: ProjectionScope = {},
+  leftOf?: (message: MessageRecord) => LeftToReports | undefined,
+  workOf?: (message: MessageRecord) => boolean,
 ): ProjectedMessage[] {
-  return projected.filter((p) => !isOrphanAssistantMessage(p.message, isSubagentView, root, cardedOf?.(p.message)));
+  return projected.filter((p) => !isOrphanAssistantMessage(p.message, scope, leftOf?.(p.message), workOf?.(p.message)));
 }
+
+/** Calls drawn as a card of their own rather than in the activity timeline,
+ *  which end the prose before them as an activity block does. */
+const CALL_CARDS = new Set<RenderBlock['type']>(['agent_message', 'conversation_message', 'delegate_to_analyst', 'create_workspace']);
 
 /**
  * The text block still being written, or -1. Only the last one is, and only
@@ -448,6 +513,7 @@ export function streamingTextBlockIndex(blocks: RenderBlock[]): number {
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
     if (b.type === 'text') text = i;
+    if (CALL_CARDS.has(b.type)) activity = i;
     if (b.type === 'activity') {
       if (b.items.some((item) => item._liveState === 'active' && item.type === 'tool_call')) return -1;
       activity = i;
@@ -475,7 +541,7 @@ function shownTexts(projection: ContentProjection, endsReply: boolean): Readonly
   const closing = closingTextKey(projection, endsReply);
   const shown = new Set<string>();
   for (const block of projection.blocks) {
-    if (block.type !== 'text') continue;
+    if (block.type !== 'text' || projection.roles.get(block.key) !== 'text') continue;
     const follow = projection.textsFollowed.get(block.key);
     if (follow === undefined) continue;
     if (block.key === closing || follow === 'ask') {
@@ -502,9 +568,24 @@ export function blockIsProcess(projection: ContentProjection, block: RenderBlock
 }
 
 export function blockVisible(projection: ContentProjection, block: RenderBlock, fold: FoldState, endsReply: boolean): boolean {
-  if (fold !== 'collapsed') return true;
+  if (fold !== 'collapsed' && fold !== 'quiet') return true;
   const role = projection.roles.get(block.key);
-  return role === 'retain' || (role === 'text' && shownTexts(projection, endsReply).has(block.key));
+  if (role === 'retain') return true;
+  if (role !== 'text') return false;
+  // A running turn in a bot's chat also shows a text nothing has followed
+  // yet: it may still be the answer, and it goes once work follows it.
+  return shownTexts(projection, endsReply).has(block.key)
+    || (fold === 'quiet' && projection.textsFollowed.get(block.key) === 'nothing');
+}
+
+/** Whether a block draws in a fold that can shut it. A bot's chat
+ *  (`botChat`) folds everything but what it keeps whole, by role alone, so a
+ *  text keeps its wrapper from its first word to the turn's end and after:
+ *  what shows is decided by `blockVisible`, not by where the text sits. */
+export function blockFolds(projection: ContentProjection, block: RenderBlock, fold: FoldState, endsReply: boolean, botChat: boolean): boolean {
+  if (fold === 'unfolded') return false;
+  if (botChat) return projection.roles.get(block.key) !== 'retain';
+  return blockIsProcess(projection, block, endsReply);
 }
 
 /** Where a turn-end landing puts the viewport top: the first text a collapsed

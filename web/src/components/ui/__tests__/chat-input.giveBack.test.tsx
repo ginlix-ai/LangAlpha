@@ -7,6 +7,8 @@ import { render, fireEvent, act, screen } from '@testing-library/react';
 import { createRef } from 'react';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { draftKeys, flushDrafts, scheduleDraftSave } from '@/lib/composerDrafts';
+import { LA_AGENT_COMMAND } from '@/pages/ChatAgent/utils/laGrammar.generated';
 import ChatInput, { type ChatInputHandle } from '../chat-input';
 import type { QuoteOrigin } from '../chat-input.types';
 
@@ -24,14 +26,14 @@ vi.mock('../use-toast', () => ({
   toast: vi.fn(),
 }));
 
-function renderInput() {
+function renderInput(draftKey?: string) {
   const ref = createRef<ChatInputHandle>();
   const onSend = vi.fn();
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <ChatInput ref={ref} onSend={onSend} />
+        <ChatInput ref={ref} onSend={onSend} draftKey={draftKey} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -42,6 +44,35 @@ function renderInput() {
 const ANALYST: QuoteOrigin = { kind: 'message', speaker: 'Analyst' };
 
 describe('ChatInput — giveBack', () => {
+  const current: string = LA_AGENT_COMMAND;
+  const previous = current === 'la' ? 'quillbox' : 'la';
+  const saved = {
+    kind: 'chip', source: 'side-chat', parentId: 'p', sideId: 's', label: 'Aside',
+    snippet: `Read these side chat turns for context with ${previous} threads output s --from-turn 1 --to-turn 2 --through two`,
+    after: null, throughTurn: 2, bookmark: 'two',
+  } as const;
+
+  it('updates a saved reference in both the sent text and its bookmark metadata', () => {
+    const key = draftKeys.thread('renamed-cli');
+    scheduleDraftSave(key, { text: 'Read this', mentions: [saved], commands: [], files: [] });
+    flushDrafts();
+    const { box, onSend } = renderInput(key);
+    fireEvent.keyDown(box, { key: 'Enter' });
+    const sent = onSend.mock.calls[0][0];
+    const snippet = saved.snippet.replace(`with ${previous} `, `with ${current} `);
+    expect(sent.message).toContain(snippet);
+    expect(sent.mentions).toEqual([{ ...saved, snippet }]);
+  });
+
+  it('removes a returned reference after a rename while keeping a quote of the same text', () => {
+    const { ref, box, onSend } = renderInput();
+    const quote = { ...saved, snippet: 'Quoted side chat for context only.\n' + saved.snippet };
+    act(() => ref.current!.giveBack('Read this', [], { mentions: [saved, quote] }));
+    act(() => ref.current!.removeSideReference('s'));
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(onSend.mock.calls[0][0].mentions).toEqual([quote]);
+  });
+
   it('fills an empty composer', () => {
     const { ref, box } = renderInput();
     act(() => ref.current!.giveBack('the edited question'));

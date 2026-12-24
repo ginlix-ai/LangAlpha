@@ -6,6 +6,9 @@
     "types": ["node", "dom-speech-recognition", "react-syntax-highlighter"],
     "paths": { "@/*": ["./src/*"], "@e2e/*": ["./e2e/*"] }
   },
-  "include": ["src/**/*.d.ts", "src/**/__tests__", "src/**/*.test.ts", "src/**/*.test.tsx", "src/test"],
+  "include": [
+    "src/**/*.d.ts", "src/packs/*/wire.ts", "src/**/__tests__", "src/**/*.test.ts", "src/**/*.test.tsx", "src/test",
+    "examples/packs/*/wire.ts", "examples/packs/**/__tests__", "examples/packs/**/*.test.ts", "examples/packs/**/*.test.tsx"
+  ],
   "exclude": []
 }

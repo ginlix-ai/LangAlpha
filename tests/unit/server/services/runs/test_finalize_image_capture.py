@@ -13,7 +13,7 @@ import pytest
 from langchain_core.messages import AIMessage
 from langgraph.types import Overwrite
 
-from ptc_agent.agent.middleware.image_capture import CAPTURED_IMAGES_KEY
+from harness.agent.middleware.image_capture import CAPTURED_IMAGES_KEY
 from src.server.services.runs.finalization import assemble_finalize_artifacts
 from src.server.services.runs.sse_producer import RunSSEProducer
 

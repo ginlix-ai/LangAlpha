@@ -18,10 +18,15 @@ from typing import Any
 import pytest
 from langchain_core.messages import ToolMessage
 
-from ptc_agent.agent.middleware.order_governance import RECEIPT_KEY, Settled
-from src.server.database.order_attempts import CONFIRM_TOKEN_KEY
+from src.packs.finance.order_governance import RECEIPT_KEY, Refusal, Settled
+from src.packs.finance.database.order_attempts import CONFIRM_TOKEN_KEY
 from src.server.models.orders import attempt_row_to_response, receipt_from_attempt
-from src.server.services.brokerage_orders import BrokerOrder, OrderOutcome, adapter_for
+from src.server.services.brokerage_orders import (
+    REFUSAL_PREFIX,
+    BrokerOrder,
+    OrderOutcome,
+    adapter_for,
+)
 from src.server.services.brokerage_orders.models import TERMINAL_STATUSES
 from src.server.services.egress import order_ledger as module
 from src.server.services.egress.order_ledger import OrderAttemptLedger
@@ -153,10 +158,12 @@ def _replayed(row: dict[str, Any]) -> dict:
     return receipt_from_attempt(attempt_row_to_response(row))[RECEIPT_KEY]
 
 
-async def _complete(monkeypatch, row: dict[str, Any], result: ToolMessage) -> dict:
+async def _complete(
+    monkeypatch, row: dict[str, Any], result: ToolMessage, declined: tuple[str, ...] = ()
+) -> dict:
     _fake_db(monkeypatch, row)
     ledger = OrderAttemptLedger(user_id="u1", thread_id="t1")
-    fragment = (await ledger.complete(row["attempt_id"], result)).receipt
+    fragment = (await ledger.complete(row["attempt_id"], result, declined)).receipt
     assert fragment is not None
     # The client routes an artifact to its card by ``type``, like every other.
     assert fragment["type"] == RECEIPT_KEY
@@ -258,6 +265,35 @@ async def test_a_transport_error_after_dispatch_receipts_as_unknown(monkeypatch)
 
 
 @pytest.mark.asyncio
+async def test_a_failure_after_a_declined_question_receipts_as_refused(monkeypatch):
+    """A vendor told no runs nothing; filed as unknown, the sweep could match
+    the row to an order the user placed themselves."""
+    receipt = await _complete(
+        monkeypatch,
+        _row(dispatched_at=datetime(2026, 9, 9, 12, 0, 0, tzinfo=UTC)),
+        ToolMessage(content="Error: user declined", tool_call_id="call-1", status="error"),
+        declined=("Order price is far from market, continue?",),
+    )
+
+    assert receipt["outcome"]["status"] == "refused"
+    failure = receipt["outcome"]["failure"]
+    assert failure["code"] == "vendor_question_declined"
+    assert "far from market" in failure["message"]
+
+
+@pytest.mark.asyncio
+async def test_a_placement_after_a_declined_question_is_the_vendors_word(monkeypatch):
+    receipt = await _complete(
+        monkeypatch,
+        _row(dispatched_at=datetime(2026, 9, 9, 12, 0, 0, tzinfo=UTC)),
+        ToolMessage(content=PLACED, tool_call_id="call-1"),
+        declined=("Also enable notifications?",),
+    )
+
+    assert receipt["outcome"]["status"] == "submitted"
+
+
+@pytest.mark.asyncio
 async def test_a_rejected_decision_receipts_without_a_vendor(monkeypatch):
     receipt = _replayed(
         _row(
@@ -313,6 +349,80 @@ async def test_a_refusal_receipts_with_the_policy_failure(monkeypatch):
 
     assert receipt["outcome"]["status"] == "refused"
     assert receipt["outcome"]["failure"]["kind"] == "policy"
+
+
+@pytest.mark.asyncio
+async def test_an_execution_refused_before_approval_names_the_reason_once(
+    monkeypatch,
+):
+    # The row keeps the reason as the model was told it, prefix and all; the
+    # governance layer puts its own prefix in front of whatever this returns.
+    reason = "'limit_price' is not a parameter of this tool. The order was not sent."
+    row = _fake_db(
+        monkeypatch,
+        _row(
+            status="refused",
+            failure={"kind": "policy", "message": f"{REFUSAL_PREFIX} {reason}"},
+        ),
+    )
+
+    async def consume_attempt(attempt_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(module, "consume_attempt", consume_attempt)
+    ledger = OrderAttemptLedger(user_id="u1", thread_id="t1")
+
+    refusal = await ledger.consume(row["attempt_id"])
+
+    assert isinstance(refusal, Refusal)
+    assert refusal.reason == reason
+    assert refusal.receipt is not None
+
+
+@pytest.mark.parametrize(("status", "replied"), [("rejected_by_user", True), ("submitted", False)])
+@pytest.mark.asyncio
+async def test_an_execution_of_a_rejected_order_is_refused_as_the_users_reply(
+    monkeypatch, status, replied
+):
+    row = _fake_db(monkeypatch, _row(status=status))
+
+    async def consume_attempt(attempt_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(module, "consume_attempt", consume_attempt)
+    ledger = OrderAttemptLedger(user_id="u1", thread_id="t1")
+
+    refusal = await ledger.consume(row["attempt_id"])
+
+    assert isinstance(refusal, Refusal)
+    assert refusal.user_replied is replied
+
+
+@pytest.mark.asyncio
+async def test_an_order_the_relay_cannot_sign_for_is_refused_loudly(monkeypatch, caplog):
+    # No relay secret: the approved order cannot be authorized, and the
+    # operator is told which setting stops it.
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    row = _fake_db(monkeypatch, _row(status="approved"))
+
+    async def consume_attempt(attempt_id: str) -> dict[str, Any]:
+        row["status"] = "submitting"
+        return dict(row)
+
+    monkeypatch.setattr(module, "consume_attempt", consume_attempt)
+    monkeypatch.setattr(module, "EGRESS_RELAY_SECRET", "")
+    ledger = OrderAttemptLedger(user_id="u1", thread_id="t1")
+
+    with caplog.at_level("WARNING", logger=module.__name__):
+        refusal = await ledger.consume(row["attempt_id"])
+
+    assert isinstance(refusal, Refusal)
+    [line] = [
+        r.getMessage() for r in caplog.records
+        if r.getMessage().startswith("[guard:orders.execution_token]")
+    ]
+    assert "brokerage moomoo" in line and repr(TOOL) in line
+    assert "EGRESS_RELAY_SECRET" in line
 
 
 @pytest.mark.asyncio
@@ -442,10 +552,11 @@ async def test_an_amend_is_written_against_the_attempt_that_placed_the_order(
     written: dict[str, Any] = {}
 
     async def latest_attempt_for_vendor_order(
-        user_id: str, vendor: str, vendor_order_id: str, *, account_ref: str | None
+        user_id: str, vendor: str, vendor_order_id: str, *, account_ref: str | None, follow_changes: bool
     ) -> str | None:
         # Scoped to the account the call names: an order id is unique only there.
         assert (user_id, vendor, account_ref) == ("u1", "moomoo", "1234567")
+        assert follow_changes
         return PARENT_ATTEMPT if vendor_order_id == "900101" else None
 
     async def insert_attempt(**kwargs: Any) -> dict[str, Any]:
@@ -593,16 +704,23 @@ class _ChainDb:
         return max(found, key=lambda r: r["created_at"]) if found else None
 
     async def latest_attempt_for_vendor_order(
-        self, user_id, vendor, vendor_order_id, *, account_ref
+        self, user_id, vendor, vendor_order_id, *, account_ref, follow_changes
     ) -> str | None:
         row = self._newest(
             user_id,
             vendor,
             account_ref,
             lambda r: r["vendor_order_id"] == vendor_order_id
-            and r["action"] in ("place", "stage"),
+            and (
+                r["action"] in ("place", "stage")
+                or (r["action"] == "replace" and r["order_json"]["target_ref"] != vendor_order_id)
+            ),
         )
-        return row["attempt_id"] if row else None
+        if row is None:
+            return None
+        if row["action"] == "replace":
+            return row["parent_attempt_id"] if follow_changes else None
+        return row["attempt_id"]
 
     async def latest_attempt_for_confirm_token(
         self, user_id, vendor, confirm_token, *, account_ref
@@ -636,6 +754,8 @@ async def _call(
         "vendor": vendor,
         "approval": False,
         "order": {"action": action, "mode": "live"},
+        # The binder names an order tool's declared parameters.
+        "parameters": sorted(args),
     }
     proposed = await ledger.propose(
         f"msg-{len(db.rows)}", f"call-{len(db.rows)}", tool, stamp, args
@@ -787,6 +907,31 @@ async def test_a_moomoo_confirm_naming_its_confirmation_links_to_the_placement(c
 
 
 @pytest.mark.asyncio
+async def test_a_changed_orders_new_id_links_a_cancel_and_not_a_confirm(chain):
+    """A confirm releases its parent, and the placement of a changed order has ended."""
+    db, ledger = chain
+
+    async def call(tool, action, args, order_id):
+        return await _call(
+            db, ledger, "moomoo", tool, action, {"acc_id": "1234567", **args},
+            {"s": "ok", "d": {"order_id": order_id, "order_status": "SUBMITTED"}},
+        )
+
+    place = await call(
+        "trading_order_place", "place",
+        {"qty": "1", "code": "US.AAPL", "side": "BUY", "price": "100", "order_type": "LIMIT", "time_in_force": "DAY"},
+        "11",
+    )
+    change = await call("trading_order_replace", "replace", {"order_id": "11", "price": "101"}, "12")
+    confirm = await call("trading_order_confirm", "confirm", {"order_id": "12"}, "12")
+    cancel = await call("trading_order_cancel", "cancel", {"order_id": "12"}, "12")
+
+    assert change["vendor_order_id"] == "12"
+    assert change["parent_attempt_id"] == cancel["parent_attempt_id"] == place["attempt_id"]
+    assert confirm["parent_attempt_id"] is None
+
+
+@pytest.mark.asyncio
 async def test_only_a_confirm_is_linked_by_a_confirmation_token(chain):
     """A cancel names an order; one naming a question id names nothing we placed."""
     db, ledger = chain
@@ -799,3 +944,38 @@ async def test_only_a_confirm_is_linked_by_a_confirmation_token(chain):
     )
 
     assert cancel["parent_attempt_id"] is None
+
+
+def test_unresolved_mode_survives_storage_without_changing_legacy_records():
+    from src.server.services.brokerage_orders.models import BrokerOrder
+
+    assert BrokerOrder.from_json({}).mode == "live"
+    unverified = BrokerOrder(mode=None)
+    assert BrokerOrder.from_json(unverified.to_json()).mode is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("detail", ["match", "wrong_id", "timeout"])
+async def test_immediate_fill_details_cannot_replace_the_placement(monkeypatch, detail):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from src.server.services.orders import status_read
+
+    order = BrokerOrder(vendor="demo", account_ref="account", submission_id="exact", qty=2)
+    outcome = OrderOutcome(status="filled", vendor_order_id="123")
+    enriched = OrderOutcome(
+        status="filled", vendor_order_id="other" if detail == "wrong_id" else "123",
+        filled_qty=2, avg_fill_price="12.50", price_currency="HKD",
+    )
+    adapter = Mock()
+    adapter.enrich_submission = AsyncMock(return_value=enriched)
+    if detail == "timeout":
+        adapter.enrich_submission.side_effect = TimeoutError()
+    reader = SimpleNamespace(vendor="demo", adapter=adapter, read_body=AsyncMock())
+    monkeypatch.setattr(status_read, "status_reader", AsyncMock(return_value=reader))
+    result = await OrderAttemptLedger(user_id="user")._immediate_fill(
+        {"server": "broker", "vendor": "demo", "order_json": order.to_json()}, outcome
+    )
+    assert result == (enriched if detail == "match" else outcome)
+    adapter.status_query.assert_called_once_with(order, vendor_order_id="123")

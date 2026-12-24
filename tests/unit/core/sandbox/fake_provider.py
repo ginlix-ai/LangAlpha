@@ -12,8 +12,8 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
-from ptc_agent.core.sandbox.providers import provider_class
-from ptc_agent.core.sandbox.runtime import SandboxProvider
+from harness.core.sandbox.providers import provider_class
+from harness.core.sandbox.runtime import SandboxProvider
 
 FACTS = (
     *(

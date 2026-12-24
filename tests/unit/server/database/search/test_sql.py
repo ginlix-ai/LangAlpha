@@ -6,7 +6,7 @@ from uuid import UUID
 
 import pytest
 
-from src.server.database.search.sql import BadKey, Keyset, Terms, like_pattern
+from src.server.database.search.sql import BadKey, Keyset, Terms, between, like_pattern
 
 
 class TestLikePattern:
@@ -35,9 +35,17 @@ class TestTerms:
             "AND c ILIKE %(term2)s ESCAPE '\\'"
         )
 
-    def test_the_phrase_is_the_words_as_typed_when_there_are_several(self):
-        assert Terms(["gross", "100%"]).phrase == "%gross 100\\%%"
-        assert Terms(["gross"]).phrase is None
+    def test_the_phrase_is_matched_as_typed(self):
+        terms = Terms(["gross", "100%"], "gross 100%")
+        assert terms.params["phrase"] == "%gross 100\\%%"
+        assert terms.phrase_on("c") == "c ILIKE %(phrase)s ESCAPE '\\'"
+        assert Terms(["gross"]).phrase_on("c") == "FALSE"
+
+    def test_a_phrase_opening_with_a_short_word_starts_where_the_word_does(self):
+        """Its other words are no regex of the reader's own."""
+        terms = Terms(["ai", "(a.b)*"], "ai (a.b)*")
+        assert terms.params["phrase"] == r"\mai \(a\.b\)\*"
+        assert terms.phrase_on("c") == "c ~* %(phrase)s"
 
     def test_no_terms_match_everything(self):
         assert Terms([]).on("c") == "TRUE"
@@ -80,3 +88,23 @@ class TestKeyset:
     def test_anything_else_is_refused(self, key):
         with pytest.raises(BadKey):
             self.PAGE.after(key, {})
+
+    @pytest.mark.parametrize("key", [["a\0b"], ["\ud800"], [3], [None]])
+    def test_a_text_key_the_database_could_not_compare_is_refused(self, key):
+        named = Keyset((("item", str),))
+        params: dict = {}
+        named.after(["tsk001"], params)
+        assert params == {"after0": "tsk001"}
+        with pytest.raises(BadKey):
+            named.after(key, {})
+
+
+def test_dates_are_half_open_and_either_may_be_missing():
+    since, until = TestKeyset.AT, TestKeyset.AT.replace(day=10)
+    params: dict = {}
+    assert between("c", None, None, params) == "" and params == {}
+    assert between("c", since, until, params) == (
+        " AND c >= %(since)s::timestamptz AND c < %(until)s::timestamptz"
+    )
+    assert params == {"since": since, "until": until}
+    assert between("c", None, until, {}) == " AND c < %(until)s::timestamptz"

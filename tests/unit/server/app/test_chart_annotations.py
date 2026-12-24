@@ -352,7 +352,7 @@ class _Rows:
 async def test_list_charts_groups_layer_rows_by_chart():
     from contextlib import asynccontextmanager
 
-    from src.server.database import chart_annotation as store
+    from src.packs.finance.database import chart_annotation as store
 
     layer = {"id": "a"}
     rows = [

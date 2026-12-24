@@ -79,7 +79,7 @@ describe('the needs_backup card', () => {
 
   it("opens that computer's details, where backup is turned on", () => {
     const t = ((key: string, values?: { name?: string }) =>
-      key === 'homePlacement.openComputer' ? `Open ${values?.name}` : `Backup is off on ${values?.name}.`) as Parameters<typeof needsBackupError>[0];
+      key === 'computers:homePlacement.openComputer' ? `Open ${values?.name}` : `Backup is off on ${values?.name}.`) as Parameters<typeof needsBackupError>[0];
     renderWithProviders(
       <>
         <Host />

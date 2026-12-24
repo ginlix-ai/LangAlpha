@@ -58,6 +58,9 @@ def same_message_stream(prev: dict[str, Any], incoming: dict[str, Any]) -> bool:
 
     A reasoning signal opens or closes a block and is never a piece of one.
     """
+    # Joined chunks inherit the first frame's fields. A new writer starts its own frame.
+    if "reply_model" in incoming:
+        return False
     if _REASONING_SIGNAL in (prev.get("content_type"), incoming.get("content_type")):
         return False
     return all(prev.get(k) == incoming.get(k) for k in _MESSAGE_MERGE_KEYS)

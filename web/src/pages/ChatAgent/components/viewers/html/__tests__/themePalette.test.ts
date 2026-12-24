@@ -65,8 +65,18 @@ describe('LIGHT_PALETTE', () => {
     expect(LIGHT_PALETTE.vars[name]).toBe(hex(light[name], light));
   });
 
+  it('keeps content visible under widget overlays in either theme', () => {
+    for (const theme of [root, light]) {
+      const fill = hex(theme['--color-accent-soft'], theme);
+      expect(fill).toHaveLength(9);
+      const alpha = parseInt(fill.slice(-2), 16);
+      expect(alpha).toBeGreaterThan(0);
+      expect(alpha).toBeLessThan(255);
+    }
+  });
+
   it('builds a document with no DOM to read', () => {
-    expect(buildHtmlSrcDoc('widget-inline', { html: '<p>x</p>', theme: LIGHT_PALETTE }))
+    expect(buildHtmlSrcDoc({ html: '<p>x</p>', theme: LIGHT_PALETTE }))
       .toContain('--color-text-primary: #1f1f1e;');
   });
 });

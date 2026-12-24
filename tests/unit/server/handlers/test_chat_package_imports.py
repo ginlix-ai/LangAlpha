@@ -17,10 +17,10 @@ import pytest
 class TestPackagePublicAPI:
     """Every public symbol must be importable from src.server.handlers.chat."""
 
-    def test_import_astream_ptc_workflow(self):
-        from src.server.handlers.chat import astream_ptc_workflow
+    def test_import_astream_agent_workflow(self):
+        from src.server.handlers.chat import astream_agent_workflow
 
-        assert callable(astream_ptc_workflow)
+        assert callable(astream_agent_workflow)
 
     def test_import_reconnect_to_workflow_stream(self):
         from src.server.handlers.chat import reconnect_to_workflow_stream
@@ -36,7 +36,7 @@ class TestPackagePublicAPI:
         import src.server.handlers.chat as pkg
 
         expected = {
-            "astream_ptc_workflow",
+            "astream_agent_workflow",
             "steer_subagent",
             "reconnect_to_workflow_stream",
         }
@@ -76,10 +76,10 @@ class TestSubmoduleImports:
         assert hasattr(mod, "steer_payload")
         assert hasattr(mod, "steer_subagent")
 
-    def test_import_ptc_workflow(self):
-        import src.server.handlers.chat.ptc_run as mod
+    def test_import_agent_workflow(self):
+        import src.server.handlers.chat.agent_run as mod
 
-        assert hasattr(mod, "astream_ptc_workflow")
+        assert hasattr(mod, "astream_agent_workflow")
 
     def test_import_reconnect_admission(self):
         import src.server.handlers.chat.reconnect_admission as mod
@@ -104,7 +104,7 @@ class TestNoCircularImports:
 
         try:
             mod = importlib.import_module("src.server.handlers.chat")
-            assert hasattr(mod, "astream_ptc_workflow")
+            assert hasattr(mod, "astream_agent_workflow")
         finally:
             # Restore original modules to avoid polluting other tests
             for k, v in saved.items():

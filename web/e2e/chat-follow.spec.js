@@ -10,7 +10,7 @@
  */
 import { configureSSE, releaseSSE, resetMockServer, mockAPI, test, expect } from './fixtures.js';
 import { sseEvents } from './helpers/mockResponses.js';
-import { TH, WS, chatViewOverrides, openThread, send } from './helpers/chatScenario.js';
+import { TH, WS, chatViewOverrides, openThread, replayNothing, send } from './helpers/chatScenario.js';
 import { sampleFrames, stopSampling } from './helpers/frameProbe.js';
 import { buildEvents } from './perf/streamFixture.js';
 
@@ -31,7 +31,7 @@ function historyReplay() {
   const ts = new Date(Date.now() - 600_000).toISOString();
   const out = [];
   for (let i = 0; i < 2; i++) {
-    out.push({ event: 'user_message', data: { thread_id: TH, turn_index: i, content: `Question ${i + 1} about the quarter?`, timestamp: ts, metadata: { msg_type: 'ptc', workspace_id: WS } } });
+    out.push({ event: 'user_message', data: { thread_id: TH, turn_index: i, content: `Question ${i + 1} about the quarter?`, timestamp: ts, metadata: { msg_type: 'agent', workspace_id: WS } } });
     const md = `Answer ${i + 1}. ` + 'Revenue rose on data-center demand while gross margin eased on early yields. '.repeat(14);
     out.push({ event: 'message_chunk', data: { thread_id: TH, agent: 'model:hist', id: `lc_run--hist${i}`, role: 'assistant', content: md, content_type: 'text', turn_index: i } });
     out.push({ event: 'message_chunk', data: { thread_id: TH, agent: 'model:hist', id: `lc_run--hist${i}`, role: 'assistant', content: '', content_type: 'text', finish_reason: 'stop', turn_index: i } });
@@ -117,6 +117,46 @@ test.describe('pin on send', () => {
     const after = await view(page);
     expect(Math.abs(after.top - pinned.top)).toBeLessThan(1);
     expect(after.userTop).toBeCloseTo(PIN_GAP, 0);
+  });
+
+  // The browser clamps a reader at the end to a taller view before the floor
+  // is measured for it, which leaves blank room under them for the moment:
+  // the pin is put back, and nothing has outgrown the view to offer a jump to.
+  test('keeps the pinned message through a taller window and back around a reply that fits', async ({ page }) => {
+    await page.locator('textarea').fill(QUESTION);
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await view(page)).userTop, { timeout: 3000 }).toBeCloseTo(PIN_GAP, 0);
+    await expect(streaming(page)).toBeHidden({ timeout: 15000 });
+    await page.waitForTimeout(1200);
+    const pill = page.locator('.jump-to-latest-pill');
+    for (const height of [820, 720]) {
+      await page.setViewportSize({ width: 1280, height });
+      await page.waitForTimeout(500);
+      const now = await view(page);
+      expect(Math.abs(now.userTop - PIN_GAP)).toBeLessThanOrEqual(1);
+      expect(now.fromBottom).toBeLessThanOrEqual(AT_END);
+      await expect(pill).toHaveAttribute('data-state', 'closed');
+    }
+  });
+
+  // A narrower window rewraps the history above the pinned message, which
+  // moves the pin and the floor's end with it before the view moves: the
+  // blank room that opens under the view is the floor's, not the reply
+  // outgrowing it, so the message is put back on the pin, not let go.
+  test('keeps the pinned message on its pin while the history above rewraps', async ({ page }) => {
+    await page.locator('textarea').fill(QUESTION);
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await view(page)).userTop, { timeout: 3000 }).toBeCloseTo(PIN_GAP, 0);
+    await expect(streaming(page)).toBeHidden({ timeout: 15000 });
+    await page.waitForTimeout(1200);
+    const pill = page.locator('.jump-to-latest-pill');
+    for (const width of [1100, 900, 1280]) {
+      await page.setViewportSize({ width, height: 720 });
+      await page.waitForTimeout(500);
+      const now = await view(page);
+      expect(Math.abs(now.userTop - PIN_GAP)).toBeLessThanOrEqual(1);
+      await expect(pill).toHaveAttribute('data-state', 'closed');
+    }
   });
 
   test('gives the room back as the reader scrolls up out of it, without moving them', async ({ page }) => {
@@ -504,6 +544,42 @@ test.describe('a width change short of the end', () => {
 });
 
 test.describe('subagent follow', () => {
+  test('sends an instruction and Send now to the panel task while the main draft stays put', async ({ page }) => {
+    await resetMockServer();
+    const task = `/threads/${TH}/tasks/follow-check`;
+    let instruction;
+    let sentNow;
+    await mockAPI(page, {
+      ...chatViewOverrides(),
+      [`GET ${task}/status`]: { status: 'active' },
+      [`POST ${task}/messages`]: (route) => {
+        instruction = route.request().postDataJSON();
+        return route.fulfill({ json: {} });
+      },
+      [`POST ${task}/messages/*/send-now`]: (route) => {
+        sentNow = new URL(route.request().url()).pathname;
+        return route.fulfill({ json: { sent_now: true } });
+      },
+    });
+    await replayNothing();
+    const events = subagentTurn().slice(0, 4);
+    events.push({ ...sseEvents.finishStop(), holdUntil: 'instructed' });
+    await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events, delay: 10 });
+    await send(page, 'Review the filings');
+    await expect(page.getByText('Review underway.', { exact: true })).toBeVisible();
+    await page.locator('textarea').fill('Draft for main');
+    await page.getByRole('button', { name: 'Open subagent: Review the filings' }).click();
+    const panel = page.locator('[data-panel-chat="task:follow-check"]');
+    await panel.getByRole('button', { name: 'Instruct' }).click();
+    await panel.getByRole('textbox').fill('Focus on margins');
+    await panel.getByRole('textbox').press('Enter');
+    await panel.getByTestId('send-now').click();
+    expect(instruction).toMatchObject({ content: 'Focus on margins', input_id: expect.any(String) });
+    await expect.poll(() => sentNow).toBe(`/api/v1${task}/messages/${instruction.input_id}/send-now`);
+    await expect(page.locator('textarea')).toHaveValue('Draft for main');
+    await releaseSSE('instructed');
+  });
+
   test('glides after the end of a subagent reply streaming in its own view', async ({ page }) => {
     await resetMockServer();
     await openThread(page);
@@ -567,19 +643,21 @@ test.describe('subagent follow', () => {
     await expect(page.getByText('Finding 40:', { exact: false })).toBeInViewport({ timeout: 15000 });
   });
 
-  // Each pane is its own element, so the main transcript comes back new from a
-  // subagent tab, and its place is the one saved on the way out.
-  test('puts the main transcript back where the reader left it', async ({ page }) => {
+  // Opening the panel reflows the main transcript. Closing it should return
+  // the reader to the same place, even mid-way through a long turn.
+  test('keeps the main transcript in place through a subagent panel visit', async ({ page }) => {
     await resetMockServer();
     await openThread(page);
     await page.setViewportSize({ width: 1280, height: 720 });
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [...paragraphs(30), sseEvents.finishStop()], delay: 5 });
     await send(page, 'How did the quarter go?');
     await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible({ timeout: 15000 });
-    await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: subagentTurn(), delay: 5 });
+    const events = subagentTurn().slice(0, 4);
+    events.push({ ...sseEvents.finishStop(), holdUntil: 'panel-closed' });
+    await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events, delay: 5 });
     await page.locator('textarea').fill('Review the filings');
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible({ timeout: 20000 });
+    await expect(page.getByText('Review underway.', { exact: true })).toBeVisible();
 
     // Up in the long turn, far from both ends.
     const left = await viewport(page).evaluate((vp) => {
@@ -587,12 +665,15 @@ test.describe('subagent follow', () => {
       return { top: vp.scrollTop, end: vp.scrollHeight - vp.clientHeight };
     });
     expect(left.end - left.top).toBeGreaterThan(1000);
-    await page.waitForTimeout(300);
-    await page.getByRole('complementary').getByTitle('Review the filings').click();
+    // Up in history the tray folds into the composer. Reopen it in place.
+    await page.getByRole('button', { name: "Show this thread's work" }).click();
+    await page.getByRole('button', { name: 'Working Review the filings', exact: true }).click();
     await expect(page.getByText('From main agent')).toBeVisible();
 
-    await page.getByRole('complementary').getByTitle('Lead Agent').click();
+    await page.locator('[data-panel-toggle="panel"]').click();
+    await expect(page.locator('[data-panel-chat]')).toHaveCount(0);
     await expect.poll(() => viewport(page).evaluate((vp) => vp.scrollTop)).toBeCloseTo(left.top, -1);
+    await releaseSSE('panel-closed');
   });
 
   // Each subagent tab keeps its place across a visit to another.
@@ -600,13 +681,19 @@ test.describe('subagent follow', () => {
     await resetMockServer();
     await openThread(page);
     await page.setViewportSize({ width: 1280, height: 720 });
-    await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: twoSubagentsTurn(), delay: 5 });
+    const events = twoSubagentsTurn();
+    events.at(-1).holdUntil = 'tasks-visited';
+    await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events, delay: 5 });
     await send(page, 'Review the filings and the guidance');
-    await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible({ timeout: 20000 });
+    await expect(page.getByText('Both underway.', { exact: false })).toBeVisible();
     const sidebar = page.getByRole('complementary');
+    await expect(sidebar).toBeVisible();
+    await expect(sidebar.getByText(/Lead Agent|Review the filings|Check the guidance/)).toHaveCount(0);
+    await expect(sidebar.getByRole('button', { name: /^(Expand|Collapse) agents$/ })).toHaveCount(0);
     const scrollerOf = (marker) => `[...document.querySelectorAll('main .overflow-auto')].find((el) => el.clientHeight > 0 && el.textContent.includes('${marker}'))`;
 
-    await sidebar.getByTitle('Review the filings').click();
+    await page.getByRole('button', { name: 'Open Status', exact: true }).click();
+    await page.locator('[data-status-section="working"]').getByText('Review the filings').click();
     await expect(page.getByText('Finding 40:', { exact: false })).toBeVisible();
     const left = await page.evaluate((find) => {
       const vp = new Function(`return ${find}`)();
@@ -616,9 +703,19 @@ test.describe('subagent follow', () => {
     expect(left.end - left.top).toBeGreaterThan(500);
     await page.waitForTimeout(300);
 
-    await sidebar.getByTitle('Check the guidance').click();
+    const filings = page.locator('[data-panel-chat="task:filings"]');
+    await filings.getByRole('button', { name: 'Instruct' }).click();
+    await filings.getByRole('textbox').fill('Recheck the margins');
+    await page.getByRole('button', { name: '2 subagents · 2 running', exact: true }).click();
+    await page.getByRole('button', { name: /Check the guidance.*research subagent/i }).click();
     await expect(page.getByText('Guide note 40:', { exact: false })).toBeVisible();
-    await sidebar.getByTitle('Review the filings').click();
+    await expect(page.locator('.file-panel-tabs [role="tab"]').filter({ hasText: /Review the filings|Check the guidance/ })).toHaveCount(2);
+    const guidance = page.locator('[data-panel-chat="task:guidance"]');
+    await guidance.getByRole('button', { name: 'Instruct' }).click();
+    await expect(guidance.getByRole('textbox')).toHaveValue('');
+    await page.getByRole('tab', { name: /Review the filings/ }).click();
+    await expect(filings.getByRole('textbox')).toHaveValue('Recheck the margins');
+    await releaseSSE('tasks-visited');
     await expect(page.getByText('Finding 1:', { exact: false })).toBeAttached();
     await expect.poll(() => page.evaluate((find) => new Function(`return ${find}`)().scrollTop, scrollerOf('Finding 1:'))).toBeCloseTo(left.top, -1);
   });
@@ -748,16 +845,23 @@ test.describe('a reply that outgrows the view, for a reader who stays put', () =
     await releaseSSE('outgrown');
   });
 
-  // The file panel opening, or the window narrowing, rewraps a reply that
-  // fitted into one that does not.
-  test('stays on the pinned message when a narrower window is what takes the end out of view', async ({ page }) => {
+  /** Streams a reply that fits under the pinned message, held before its
+   *  last chunk at gate `held` (and `more` after it), in a window sized to
+   *  leave it a few pixels to spare: one more wrapped line, or a slightly
+   *  shorter view, outgrows it. Returns that window's height. */
+  async function fitPinnedReply(page, held, more = []) {
+    // Tall enough that the reply fits while it streams in any font: one that
+    // outgrew the view then would be let go of by its growth, not the rewrap.
+    // At 720 the macOS fonts already outgrow it by a few pixels.
+    await page.setViewportSize({ width: 1280, height: 1100 });
     await configureSSE({
       method: 'POST',
       path: `/api/v1/threads/${TH}/messages`,
       events: [
         ...Array.from({ length: 2 }, () => sseEvents.messageChunk(`${PARA.repeat(3)}\n\n`)),
         sseEvents.messageChunk(`${PARA.repeat(2)}\n\n`),
-        { ...sseEvents.messageChunk(`${PARA}\n\n`), holdUntil: 'narrowed' },
+        { ...sseEvents.messageChunk(`${PARA}\n\n`), holdUntil: held },
+        ...more,
         sseEvents.finishStop(),
         sseEvents.creditUsage(),
       ],
@@ -778,13 +882,24 @@ test.describe('a reply that outgrows the view, for a reader who stays put', () =
       return content.closest('.overflow-auto').clientHeight - content.parentElement.getBoundingClientRect().height;
     });
     expect(spare).toBeGreaterThan(0);
-    const height = 720 - Math.floor(spare) + 12;
+    await expect(pill(page)).toHaveAttribute('data-state', 'closed');
+    const height = page.viewportSize().height - Math.floor(spare) + 12;
     await page.setViewportSize({ width: 1280, height });
     await page.waitForTimeout(500);
     // It fits: the end is where the pin put the view.
     expect((await view(page)).fromBottom).toBeLessThanOrEqual(AT_END);
     await expect(pill(page)).toHaveAttribute('data-state', 'closed');
 
+    return height;
+  }
+
+  // The file panel opening, or the window narrowing, rewraps a reply that
+  // fitted into one that does not.
+  test('stays on the pinned message when a narrower window is what takes the end out of view', async ({ page }) => {
+    const height = await fitPinnedReply(page, 'narrowed');
+    // A pixel first, which rewraps nothing: the next step must still be judged.
+    await page.setViewportSize({ width: 1279, height });
+    await page.waitForTimeout(100);
     await page.setViewportSize({ width: 790, height });
     await expect.poll(async () => (await view(page)).fromBottom).toBeGreaterThan(20);
     // Past the second the rewrap holds its row for.
@@ -794,5 +909,71 @@ test.describe('a reply that outgrows the view, for a reader who stays put', () =
     expect(narrowed.fromBottom).toBeGreaterThan(20);
     await expect(pill(page)).toHaveAttribute('data-state', 'open');
     await releaseSSE('narrowed');
+  });
+
+  // A shorter window, or a keyboard, takes the end of a reply that just fitted
+  // out of view with nothing rewrapped: let go as the narrower window is, not
+  // carried to the end and back. A corner drag resizes a pixel at a time,
+  // width and height in the same frame: each step must leave the message
+  // where it is, so the steps add up to the end leaving the view, and each
+  // step after the one that lets go must leave the reader let go.
+  test('stays on the pinned message when a shorter window is what takes the end out of view', async ({ page }) => {
+    const height = await fitPinnedReply(page, 'shortened');
+    const userTop = () => {
+      const vp = document.querySelector('main [data-transcript-content]').closest('.overflow-auto');
+      const users = vp.querySelectorAll('[data-message-role="user"]');
+      return { userTop: users[users.length - 1].getBoundingClientRect().top - vp.getBoundingClientRect().top };
+    };
+    // Every frame of the drag, so a hop that a later chunk would put back is seen.
+    await sampleFrames(page, userTop);
+    // The window leaves the reply 12px to spare, so it is let go 14px in. Just
+    // past that the height alone wavers, a pixel taller and five shorter,
+    // where the end is a few pixels away, then the corner goes on a pixel at a
+    // time. Each step is [narrower, shorter].
+    const steps = [...Array(16).fill([1, 1]), ...Array(8).fill([[0, -1], [0, 5]]).flat(), ...Array(12).fill([1, 1])];
+    let width = 1280;
+    let shorter = height;
+    for (const [dw, dh] of steps) {
+      width -= dw;
+      shorter -= dh;
+      await page.setViewportSize({ width, height: shorter });
+      // A frame or two apiece, so no two steps reach the observer as one.
+      await page.waitForTimeout(40);
+    }
+    await expect.poll(async () => (await view(page)).fromBottom).toBeGreaterThan(20);
+    await page.waitForTimeout(500);
+    const tops = (await stopSampling(page)).map((s) => s.userTop);
+    expect(Math.max(...tops.map((top) => Math.abs(top - PIN_GAP)))).toBeLessThanOrEqual(2);
+    await expect(pill(page)).toHaveAttribute('data-state', 'open');
+
+    // Back to where it fits, and shorter again: still let go, still in place.
+    await page.setViewportSize({ width: 1280, height });
+    await page.waitForTimeout(500);
+    await page.setViewportSize({ width: 1280, height: height - 60 });
+    await page.waitForTimeout(500);
+    const again = await view(page);
+    expect(Math.abs(again.userTop - PIN_GAP)).toBeLessThanOrEqual(2);
+    expect(again.fromBottom).toBeGreaterThan(20);
+    await expect(pill(page)).toHaveAttribute('data-state', 'open');
+    await releaseSSE('shortened');
+  });
+
+  // A rewrap holds the row at the top until the window stops resizing. When
+  // that hold ends with the reply fitting again, the reader is still let go:
+  // the next chunk grows below them, it does not carry them off.
+  test('stays let go when the window is put back and the reply grows again', async ({ page }) => {
+    const height = await fitPinnedReply(page, 'restored', paragraphs(4));
+    await page.setViewportSize({ width: 790, height });
+    await expect(pill(page)).toHaveAttribute('data-state', 'open');
+    await page.setViewportSize({ width: 1280, height });
+    // Past the second the rewrap holds its row for.
+    await page.waitForTimeout(1500);
+    expect((await view(page)).fromBottom).toBeLessThanOrEqual(AT_END);
+    await releaseSSE('restored');
+    // The typewriter is still writing the last of it when the turn ends.
+    await expect.poll(async () => (await view(page)).fromBottom, { timeout: 15000 }).toBeGreaterThan(200);
+    await expect(streaming(page)).toBeHidden({ timeout: 15000 });
+    expect(Math.abs((await view(page)).userTop - PIN_GAP)).toBeLessThanOrEqual(2);
+    await expect(pill(page)).toHaveAttribute('data-state', 'open');
   });
 });

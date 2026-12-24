@@ -90,7 +90,7 @@ def _burst_key(user_id: str) -> str:
 
 async def _check_burst_guard(user_id: str, max_concurrent: int) -> dict:
     """Admit by ZSET cardinality; returns the held slot_id on success."""
-    from src.server.utils.slot_guard import acquire_slot_member
+    from src.utils.cache.slot_guard import acquire_slot_member
     from src.utils.cache.redis_cache import get_cache_client
 
     cache = get_cache_client()
@@ -118,6 +118,30 @@ async def _check_burst_guard(user_id: str, max_concurrent: int) -> dict:
     return result
 
 
+async def outlast_burst_slot(user_id: str, slot_id: Optional[str], *, run_s: float) -> None:
+    """Keep a held burst slot for a run that may last ``run_s`` seconds, past
+    the workflow-timeout horizon it was admitted under (a persistent turn).
+    Fails open like the rest: a slot reaped early lets one turn too many in."""
+    if HOST_MODE == "oss" or not slot_id:
+        return
+    from src.config.settings import get_workflow_timeout
+    from src.utils.cache.redis_cache import get_cache_client
+    from src.utils.cache.slot_guard import extend_slot_member
+
+    extra = run_s - get_workflow_timeout()
+    cache = get_cache_client()
+    if extra <= 0 or not cache.enabled or not cache.client:
+        return
+    key = _burst_key(user_id)
+    try:
+        # Moved later by the extra run time, so it is reaped that much later,
+        # and the key kept as long (a later admission never shortens it).
+        await extend_slot_member(cache.client, key, slot_id, score=time.time() + extra)
+        await cache.client.expire(key, int(extra + _burst_reap_horizon()), gt=True)
+    except Exception as e:
+        logger.warning("Burst guard Redis error keeping a long run's slot: %s", e)
+
+
 async def release_burst_slot(
     user_id: str, slot_id: Optional[str] = None, *, strict: bool = False
 ) -> None:
@@ -134,7 +158,7 @@ async def release_burst_slot(
     if not slot_id:
         return
 
-    from src.server.utils.slot_guard import release_slot_member
+    from src.utils.cache.slot_guard import release_slot_member
     from src.utils.cache.redis_cache import get_cache_client
 
     cache = get_cache_client()
@@ -234,27 +258,81 @@ async def enforce_credit_limit(
     await _admitted_quota(user_id, byok=byok, surface=surface)
 
 
-async def spendable_credits(user_id: str) -> float | None:
-    """Enforce the credit limit as ``enforce_credit_limit`` does, then return
-    what the user can still spend as the platform reports it; None for no
-    limit, and in OSS mode.
+def _finite(value: object) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
 
-    A platform too old to send the figure is read as no limit rather than
-    refused: the caller's own bound on uncharged spend still holds, and failing
-    closed would stop every paid call until the platform is upgraded. A figure
-    that is not a finite number is no verdict at all, refused as the 503 the
-    gate gives an outage: NaN fails every comparison, so read as a balance it
-    would bound nothing.
+
+@dataclass(frozen=True)
+class PaidCallQuota:
+    """What the platform says a user may spend on paid calls. Raises
+    ``ValueError`` for a field out of range, so every copy, read from the
+    platform or from a cache, holds the same checked figures."""
+
+    #: What the user can still spend, None for no limit.
+    spendable: float | None
+    #: The part of the platform's figure that is the paid-call ledger's owed
+    #: calls (``metered_vendor_calls``), 0 when it counts none of them.
+    owed: float = 0.0
+    #: A rate the platform returns, which multiplies a paid call's price.
+    rate: float = 1.0
+
+    def __post_init__(self) -> None:
+        if self.spendable is not None and not _finite(self.spendable):
+            raise ValueError(f"spendable must be a finite number, not {self.spendable!r}")
+        if not (_finite(self.owed) and self.owed >= 0):
+            raise ValueError(f"owed must be a finite number of at least 0, not {self.owed!r}")
+        if not (_finite(self.rate) and self.rate > 0):
+            raise ValueError(f"rate must be a finite number above 0, not {self.rate!r}")
+
+
+def _quota_number(quota: dict, name: str, default: float, *, positive: bool) -> float:
+    """A figure the platform may leave out: ``default`` when absent or None,
+    and when not a finite number in range, said so. Out of range it is no
+    reading at all, and the default is what a platform that sent nothing
+    means."""
+    value = quota.get(name)
+    if value is None:
+        return default
+    try:
+        number = float(value) if not isinstance(value, bool) else math.nan
+    except (TypeError, ValueError, OverflowError):
+        number = math.nan
+    if not math.isfinite(number) or (number <= 0 if positive else number < 0):
+        logger.warning("auth/quota service sent %s %r; using %s", name, value, default)
+        return default
+    return number
+
+
+async def paid_call_quota(user_id: str, *, retry: bool = True) -> PaidCallQuota | None:
+    """Enforce the credit limit as ``enforce_credit_limit`` does, then return
+    what the user can still spend on paid calls as the platform reports it;
+    None when nothing was checked (OSS mode, or no platform).
+
+    A platform too old to send the spendable figure is read as no limit rather
+    than refused: the caller's own bound on uncharged spend still holds, and
+    failing closed would stop every paid call until the platform is upgraded.
+    A spendable figure that is not a finite number is no verdict at all,
+    refused as the 503 the gate gives an outage: NaN fails every comparison,
+    so read as a balance it would bound nothing. ``paid_calls_owed_credits``
+    and ``tool_rate`` default to 0 and 1, which is what a platform that
+    sends neither means. ``retry=False`` answers no verdict on the first
+    failure instead of waiting out a restart (``call_validate``).
     """
-    quota = await _admitted_quota(user_id)
+    quota = await _admitted_quota(user_id, retry=retry)
     if not quota:
         return None
+    owed = _quota_number(quota, "paid_calls_owed_credits", 0.0, positive=False)
+    rate = _quota_number(quota, "tool_rate", 1.0, positive=True)
     if "spendable_credits" not in quota:
         logger.warning("auth/quota service sent no spendable_credits; treating it as unlimited")
-        return None
+        return PaidCallQuota(None, owed, rate)
     spendable = quota["spendable_credits"]
     if spendable is None:
-        return None
+        return PaidCallQuota(None, owed, rate)
     try:
         value = float(spendable)
     except (TypeError, ValueError):
@@ -262,11 +340,11 @@ async def spendable_credits(user_id: str) -> float | None:
     if not math.isfinite(value):
         logger.warning("auth/quota service sent spendable_credits %r; refusing", spendable)
         raise platform_client.quota_service_unavailable()
-    return value
+    return PaidCallQuota(value, owed, rate)
 
 
 async def _admitted_quota(
-    user_id: str, *, byok: bool = False, surface: str | None = None
+    user_id: str, *, byok: bool = False, surface: str | None = None, retry: bool = True
 ) -> dict | None:
     """The chat quota the platform allowed, raising 429 on a denial and 503
     with no verdict; None when nothing was checked."""
@@ -275,7 +353,7 @@ async def _admitted_quota(
 
     try:
         result = await platform_client.call_validate(
-            user_id, check_quota="chat", byok=byok, surface=surface, strict=True
+            user_id, check_quota="chat", byok=byok, surface=surface, strict=True, retry=retry
         )
     except platform_client.QuotaServiceUnavailable as e:
         logger.error("Credit gate closed — quota service gave no verdict (%s)", e)
@@ -827,7 +905,7 @@ async def get_provider_allowances(
     machine its owner brings is False while the policy keeps work off one,
     or cannot be read, since the gate refuses both.
     """
-    from ptc_agent.core.sandbox.providers import BROUGHT_KINDS
+    from harness.core.sandbox.providers import BROUGHT_KINDS
     from src.server.services.policy import OWN_MACHINES
     from src.server.services.account import policy_for
 

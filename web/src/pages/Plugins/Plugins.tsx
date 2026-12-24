@@ -3,7 +3,7 @@ import { Navigate, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useScrollMemory } from '@/lib/scrollMemory';
 import { ListSkeleton } from '@/components/mcp/McpPrimitives';
-import { Brokerages } from './components/Brokerages';
+import { BrokeragesSection } from './components/BrokeragesSection';
 import { DetailPageProvider } from './components/DetailPage';
 import { McpServers } from './components/McpServers';
 import { SkillsList } from './components/SkillsList';
@@ -12,6 +12,7 @@ import { PluginSecrets } from './components/PluginSecrets';
 import { PluginsList } from './components/PluginsList';
 import { WorkspacesLoadNote } from './components/WorkspacesLoadNote';
 import { DiscoverSummary } from './components/discover/DiscoverSummary';
+import { OrgItemRoute } from './components/orgCatalog/OrgItemPage';
 import { PageHeader } from './components/shell/PageHeader';
 import { PluginsRail } from './components/shell/PluginsRail';
 import { YoursSummary } from './components/shell/YoursSummary';
@@ -32,6 +33,7 @@ import {
   parseDetail,
   VIEW_PARAM,
   withDetail,
+  type DetailRef,
   type SectionView,
 } from './utils/detailParam';
 import { SCOPE_TAB, type DiscoverScope } from './utils/marketplace';
@@ -73,7 +75,10 @@ function withoutDiscover(params: URLSearchParams, section: Section): URLSearchPa
   return next;
 }
 
-function SectionBody({ section, view }: { section: Section; view: SectionView }) {
+function SectionBody({ section, view, detail }: { section: Section; view: SectionView; detail: DetailRef | null }) {
+  // An item of the organization's catalog opens over either view of Skills,
+  // as its cards sit in Discover, or beside the skills where there is none.
+  if (section === 'skills' && detail?.kind === 'org') return <OrgItemRoute itemId={detail.name} />;
   if (view === 'discover' && hasDiscover(section)) {
     return (
       <Suspense fallback={<ListSkeleton />}>
@@ -91,7 +96,7 @@ function SectionBody({ section, view }: { section: Section; view: SectionView })
     case 'subagents':
       return <SubagentsList />;
     case 'brokerages':
-      return <Brokerages />;
+      return <BrokeragesSection />;
     case 'secrets':
       return <PluginSecrets />;
   }
@@ -121,7 +126,8 @@ function Plugins() {
   // Each section and view keeps its own place, so a short page is not opened
   // halfway down because the long one before it was.
   const pageRef = useRef<HTMLDivElement>(null);
-  useScrollMemory(pageRef, `page:plugins:${section}:${view}`);
+  const place = section === 'brokerages' ? (shown.get(VIEW_PARAM) ?? view) : view;
+  useScrollMemory(pageRef, `page:plugins:${section}:${place}`);
 
   // The one Add entry point for the whole page: name the section and the
   // intent in one navigation, and let that section's list act on the intent
@@ -191,7 +197,7 @@ function Plugins() {
                   rather than sliding: the rail already says where you went. */}
               <div key={`${section}:${view}`} className="plugins-content">
                 {SCOPED.has(section) && <WorkspacesLoadNote />}
-                <SectionBody section={section} view={view} />
+                <SectionBody section={section} view={view} detail={detailRef} />
               </div>
             </DetailPageProvider>
           </div>

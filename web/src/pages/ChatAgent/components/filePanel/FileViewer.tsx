@@ -2,6 +2,7 @@ import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader } from '@/components/ui/loader';
 import { cn } from '@/lib/utils';
+import { imageUrlOfBytes } from '@/lib/inertUrl';
 import Markdown from '../Markdown';
 import ImageLightbox from '../ImageLightbox';
 import DocumentErrorBoundary from '../viewers/DocumentErrorBoundary';
@@ -25,7 +26,7 @@ import { withCopy } from '@/i18n';
 
 const PdfViewer = React.lazy(() => import('../viewers/PdfViewer'));
 const CsvViewer = React.lazy(() => import('../viewers/CsvViewer'));
-const HtmlViewer = React.lazy(withCopy(() => import('../viewers/HtmlViewer'), ['marketView']));
+const HtmlViewer = React.lazy(withCopy(() => import('../viewers/HtmlViewer'), [...__PACK_COPY_HTML_VIEWER__]));
 const CodeEditor = React.lazy(() => import('../viewers/CodeEditor'));
 
 const ExcelViewer = React.lazy(() => import('../viewers/ExcelViewer'));
@@ -108,10 +109,11 @@ export function FileViewer(props: FileViewerProps): React.ReactElement {
 
   // An image is cached as bytes, not as a blob URL: a URL minted into the
   // query cache has no owner left to revoke it, and the leak is the whole
-  // image. Minted here instead, it dies with the view that showed it.
+  // image. Minted here instead, it dies with the view that showed it. An SVG
+  // gets a data: URL rather than a blob: of the app's origin (`lib/inertUrl`).
   const imageBuffer = body?.mime === 'image' ? body.buffer : undefined;
   const imageUrl = useMemo(
-    () => (imageBuffer ? URL.createObjectURL(new Blob([imageBuffer], { type: imageMime(path) })) : null),
+    () => (imageBuffer ? imageUrlOfBytes(imageBuffer, imageMime(path)) : null),
     [imageBuffer, path],
   );
   useEffect(() => () => { if (imageUrl) URL.revokeObjectURL(imageUrl); }, [imageUrl]);
@@ -237,7 +239,7 @@ export function FileViewer(props: FileViewerProps): React.ReactElement {
       {viewer === 'image' && imageUrl ? (
         <>
           <ImageFile src={imageUrl} alt={fileName} comments={comments} onOpen={() => setLightboxOpen(true)} />
-          <ImageLightbox src={imageUrl} alt={fileName} open={lightboxOpen} onClose={() => setLightboxOpen(false)} />
+          <ImageLightbox src={imageUrl} fileName={fileName} open={lightboxOpen} onClose={() => setLightboxOpen(false)} />
         </>
       ) : viewer === 'other' ? (
         <div className="markdown-print-content">

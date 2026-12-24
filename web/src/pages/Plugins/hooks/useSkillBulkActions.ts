@@ -34,14 +34,16 @@ export function useSkillBulkActions(
   // Same eligibility as each row's own ScopeControl: the deny-list checklist
   // exists on user-tier rows it does not lock; tier moves exist for the user's own
   // uploads and workspace rows (plugin skills stay put, a shadowing workspace
-  // row can't surface to a tier where its name is taken).
+  // row can't surface to a tier where its name is taken). An own row an
+  // organization skill shadows has no checklist: its workspace switch would
+  // reach the organization's skill of the name instead.
   const scope = useScopeBulk<SkillInfo>(selected, {
     workspaces,
     run: (targets) => surface.run(targets, { verb: 'scope', noun: 'skill' }),
     key: skillRowKey,
     name: (s) => s.name,
     denyMarkers: (s) =>
-      s.origin !== 'workspace' && !scopeLocked(s) ? (s.disabled_workspace_ids ?? []) : null,
+      s.origin !== 'workspace' && !scopeLocked(s) && !s.shadowed_by_org ? (s.disabled_workspace_ids ?? []) : null,
     // Home, which every deny checklist lists.
     homeWorkspaceId: () => homeId,
     setWorkspaceEnabled: (s, workspaceId, enabled) =>
@@ -74,6 +76,9 @@ export function useSkillBulkActions(
       // Decided on the state the pills show, not on the row's own flag.
       isOn: isEffectivelyEnabled,
       held: isPluginSuppressed,
+      // An organization skill has no switch of the account's, only its
+      // workspaces; an own row it shadows has none, as its own switch locks.
+      noSwitch: (s) => s.origin === 'org' || !!s.shadowed_by_org,
       // The row toggle's lock: a workspace row disabled at the user tier
       // cannot be flipped from this surface.
       enableLocked: (s) => s.disabled_scope === 'user',

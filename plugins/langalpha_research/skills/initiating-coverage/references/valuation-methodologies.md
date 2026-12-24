@@ -100,9 +100,9 @@ WACC = (E/V × Cost of Equity) + (D/V × Cost of Debt × (1 - Tax Rate))
 ```
 Cost of Equity = Risk-Free Rate + Beta × Equity Risk Premium
 ```
-- Risk-Free Rate: 10-year Treasury yield
+- Risk-Free Rate: `year_10_rate` from `get_treasury_rates`, as a fraction
 - Beta: Regression of stock returns vs. market (or use comparable beta)
-- Equity Risk Premium: Call `get_market_risk_premium`, cite the table that `method` names, and say the figure is undated (`as_of` is null).
+- Equity Risk Premium: Use `total_equity_risk_premium` from `get_market_risk_premium` as a fraction, cite the table that `method` names, and say the figure is undated (`as_of` is null).
 
 **Cost of Debt:**
 ```

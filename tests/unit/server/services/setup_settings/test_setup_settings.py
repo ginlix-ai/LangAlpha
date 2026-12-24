@@ -11,9 +11,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from ptc_agent.config import core
-from ptc_agent.config.core import KindsInReach, kind_availability
-from ptc_agent.config.utils import create_sandbox_config
+from harness.config import core
+from harness.config.core import KindsInReach, kind_availability
+from harness.config.utils import create_sandbox_config
 from src.server.app import deployment_setup, web_dist
 from src.server.services.setup_settings import apply, environment, step
 from src.server.services.setup_settings.catalog import key_names, key_specs
@@ -50,13 +50,16 @@ class TestAllowlist:
             for spec in json.loads(manifest.read_text())["providers"].values()
             if spec.get("env_key")
         }
-        assert key_names() == web | {"FMP_API_KEY", "DAYTONA_API_KEY", "E2B_API_KEY"}
+        assert key_names() == web | {
+            "FMP_API_KEY", "MONID_API_KEY", "DAYTONA_API_KEY", "E2B_API_KEY",
+        }
 
     def test_a_fetch_only_provider_is_not_listed_as_search(self):
         groups = {spec.provider: spec.group for spec in key_specs()}
         assert groups["tavily"] == "search"
         assert groups["firecrawl"] == "fetch"
         assert groups["fmp"] == "data"
+        assert groups["monid"] == "data"
         assert groups["e2b"] == "sandbox"
 
 
@@ -310,7 +313,7 @@ class TestRefresh:
             yield
 
     def _config(self):
-        from ptc_agent.config.core import MCPConfig, SandboxConfig
+        from harness.config.core import MCPConfig, SandboxConfig
 
         return MagicMock(
             sandbox=SandboxConfig(provider="docker"),
@@ -327,7 +330,7 @@ class TestRefresh:
             patch.object(apply, "read_deployment_settings", AsyncMock(return_value=rows)),
             patch.object(apply, "_current_config", return_value=config),
             patch(
-                "ptc_agent.config.file_utils.load_agent_config",
+                "harness.config.file_utils.load_agent_config",
                 return_value={"sandbox": {}, "search_api": "tavily"},
             ),
         ):
@@ -336,6 +339,26 @@ class TestRefresh:
         assert config.sandbox.provider == "e2b"
         assert config.sandbox.e2b.api_key == "e2b-key"
         assert config.sandbox.offered_providers == ("e2b",)
+
+    async def test_a_refused_mcp_section_keeps_the_servers_the_worker_has(self, caplog):
+        config = self._config()
+        old_mcp = config.mcp
+        with (
+            patch.object(apply, "read_deployment_settings", AsyncMock(return_value={"TAVILY_API_KEY": "t"})),
+            patch.object(apply, "_current_config", return_value=config),
+            patch(
+                "harness.config.file_utils.load_agent_config",
+                return_value={
+                    "sandbox": {},
+                    "search_api": "tavily",
+                    "mcp": {"tool_discovery_enabled": True, "relay": True},
+                },
+            ),
+            caplog.at_level("ERROR", logger=apply.logger.name),
+        ):
+            await apply.refresh()
+        assert config.mcp is old_mcp
+        assert "mcp.relay is not an MCP setting" in caplog.text
 
     async def test_a_refresh_that_failed_partway_is_finished_by_the_next(self):
         rebuild = AsyncMock(side_effect=[RuntimeError("bad config"), None])
@@ -353,7 +376,7 @@ class TestRefresh:
     async def test_boot_drops_the_config_read_before_the_saved_keys(self):
         """Reading the rows loads the config to look for platform secrets, so
         its ``${VAR}`` expansions predate the export."""
-        from ptc_agent.config import file_utils
+        from harness.config import file_utils
 
         file_utils._config_cache["stale-test-entry"] = {}
         rows = {"TAVILY_API_KEY": "t"}
@@ -369,7 +392,7 @@ class TestRefresh:
 class TestSelfHostedOnly:
     def test_the_server_mounts_it_only_when_self_hosted(self):
         from src.server.app.setup import app
-        from src.server.services import setup_settings
+        from src.server.services.setup_settings import lifecycle as setup_settings
 
         paths = {getattr(route, "path", None) for route in app.routes}
         assert setup_settings.self_hosted()
@@ -379,7 +402,7 @@ class TestSelfHostedOnly:
 
     @pytest.mark.asyncio
     async def test_a_hosted_server_reads_no_saved_settings(self):
-        from src.server.services import setup_settings
+        from src.server.services.setup_settings import lifecycle as setup_settings
 
         load = AsyncMock()
         with (
@@ -477,3 +500,66 @@ class TestWebDist:
 
         roots = {getattr(r, "path", "").strip("/").split("/", 1)[0] for r in app.routes}
         assert roots - {""} <= web_dist._BACKEND_ROOTS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name, status, error",
+    [
+        ("BOCHA_API_KEY", 403, "The key's plan has run out or does not include this"),
+        ("BOCHA_API_KEY", 401, "The key was refused"),
+        ("SERPER_API_KEY", 403, "The key was refused"),
+    ],
+)
+async def test_a_key_test_tells_an_empty_balance_from_a_refused_key(monkeypatch, name, status, error):
+    """Bocha answers an exhausted balance with 403, which other vendors use for a bad key."""
+    from functools import partial
+
+    import httpx
+
+    from src.server.services.setup_settings import key_test
+
+    real = httpx.AsyncClient
+    transport = httpx.MockTransport(lambda request: httpx.Response(status))
+    monkeypatch.setattr(key_test.httpx, "AsyncClient", partial(real, transport=transport))
+    assert await key_test.try_key(name, "sk-test") == {"ok": False, "error": error}
+
+
+class TestMonidKeyProbe:
+    """Monid's key is checked against who it belongs to: a refusal is a bad
+    key, anything 2xx a good one."""
+
+    @staticmethod
+    def _answering(status: int, seen: list):
+        import httpx
+
+        from src.server.services.setup_settings import key_test
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return httpx.Response(status, json={})
+
+        real = httpx.AsyncClient
+        return patch.object(
+            key_test.httpx,
+            "AsyncClient",
+            lambda **kw: real(transport=httpx.MockTransport(handler), **kw),
+        )
+
+    @pytest.mark.parametrize(
+        ("status", "ok"), [(200, True), (401, False), (403, False)]
+    )
+    def test_whoami_answers_for_the_key(self, status, ok):
+        from src.server.services.setup_settings import key_test
+
+        seen: list = []
+        with self._answering(status, seen):
+            result = asyncio.run(key_test.try_key("MONID_API_KEY", " mk-test "))
+
+        assert result["ok"] is ok
+        if not ok:
+            assert result["error"] == "The key was refused"
+        (request,) = seen
+        assert request.method == "GET"
+        assert str(request.url).endswith("/v1/auth/whoami")
+        assert request.headers["authorization"] == "Bearer mk-test"

@@ -8,6 +8,10 @@ on:
 
 # A new push to a PR makes its running checks moot; a push to main keeps each
 # run, so every merged commit is tested.
+# Read only unless a job asks for more.
+permissions:
+  contents: read
+
 concurrency:
   group: tests-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -36,7 +40,7 @@ jobs:
       edgar_engine: ${{ steps.filter.outputs.edgar_engine }}
       claude_code_scripts: ${{ steps.filter.outputs.claude_code_scripts }}
     steps:
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
           filters: |
@@ -57,6 +61,8 @@ jobs:
               # The web app's copy of the command table, which cli's suite
               # regenerates and diffs.
               - web/src/pages/ChatAgent/utils/laGrammar.generated.ts
+              # Which files a skill upload keeps, shared with the server's suite.
+              - tests/fixtures/skill_upload_paths.json
             market_protocol:
               - *workflow
               - libs/market-protocol/**
@@ -69,23 +75,25 @@ jobs:
               - libs/edgar-engine/**
             claude_code_scripts:
               - *workflow
-              - src/ptc_agent/agent/claude_code/**
-              - src/ptc_agent/core/claude_code_managed*
-              - src/ptc_agent/core/paths.py
+              - src/harness/agent/claude_code/**
+              - src/harness/core/claude_code_managed*
+              - src/harness/core/paths.py
               # The scripts the Mac runs come from these, _ssh_shell and
               # _ssh_bootstrap included.
-              - src/ptc_agent/core/sandbox/providers/_ssh_*.py
-              - src/ptc_agent/core/sandbox/providers/ssh.py
+              - src/harness/core/sandbox/providers/_ssh_*.py
+              - src/harness/core/sandbox/providers/ssh.py
               - src/llms/claude_code*
-              - tests/unit/ptc_agent/agent/claude_code/**
+              - tests/unit/harness/agent/claude_code/**
               - pyproject.toml
               - uv.lock
 
   backend-unit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
       # claude-code: the Claude Code runtime's tests drive its bundled CLI.
@@ -95,10 +103,52 @@ jobs:
       # No -v: under xdist it interleaves four workers' lines. -rfE lists
       # failures and errors at the end, and the JUnit file has every result.
       - run: uv run pytest tests/unit/ -n 4 --dist load -rfE --tb=short --junitxml=test-results/backend-unit.xml
-      - uses: actions/upload-artifact@v4
+      # The backend half of `make lint`. Its banned imports are the ones that
+      # load a module a second time under another name.
+      - run: uv run ruff check src/ libs/market-protocol/ libs/chartkit/ libs/edgar-engine/
+        if: ${{ !cancelled() }}
+      # What the pull request changes in the pack contract, against its base:
+      # a removed or changed line needs a version bump and upgrade notes.
+      - name: Pack contract changes
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          uv run python scripts/variant/contract.py --since "origin/${BASE_REF}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: backend-unit-results
+          path: test-results/
+
+  # The unit suite as a deployment with no pack runs it; tests about a pack
+  # skip. A job of its own, beside backend-unit: as a second pass in that job
+  # it doubled the longest job of the workflow.
+  backend-unit-no-packs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "latest"
+      - run: uv sync --group dev --extra test --extra claude-code
+      - run: sudo apt-get install -y ripgrep
+      - run: uv run pytest tests/unit/ -n 4 --dist load -rfE --tb=short --junitxml=test-results/backend-unit-nopack.xml
+        env:
+          LANGALPHA_TEST_PACKS: ""
+      # The sample pack, whose root is not one the suites search.
+      - run: uv run pytest tests/unit/packs/example -rfE --tb=short --junitxml=test-results/backend-unit-example.xml
+        if: ${{ !cancelled() }}
+        env:
+          LANGALPHA_TEST_PACK_ROOTS: examples/packs
+          LANGALPHA_TEST_PACKS: example
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: backend-unit-no-packs-results
           path: test-results/
 
   # The scripts Claude Code runs on a user's own computer, on a real Mac:
@@ -109,12 +159,14 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.claude_code_scripts != 'false' }}
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
       - run: uv sync --group dev --extra test --extra claude-code
-      - run: uv run pytest -v --tb=short -m macos_scripts tests/unit/ptc_agent/agent/claude_code
+      - run: uv run pytest -v --tb=short -m macos_scripts tests/unit/harness/agent/claude_code
 
   # libs/market-protocol installs as a package of its own, so its suite runs in
   # its own environment: inside the backend's, a dependency it forgot to
@@ -136,8 +188,10 @@ jobs:
       run:
         working-directory: libs/market-protocol
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
       - run: uv sync --locked --no-editable
@@ -169,8 +223,10 @@ jobs:
       run:
         working-directory: libs/chartkit
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
       - run: uv sync --locked --no-editable
@@ -194,8 +250,10 @@ jobs:
       run:
         working-directory: libs/edgar-engine
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
       - run: uv sync --locked --no-editable
@@ -246,8 +304,10 @@ jobs:
       REDIS_URL: redis://localhost:6379
       SANDBOX_TEST_PROVIDERS: memory
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
       # claude-code: tests/integration/claude_code drives the bundled CLI on a
@@ -258,30 +318,33 @@ jobs:
       # sandbox/providers holds the Docker and Daytona provider tests, which
       # sandbox-integration.yml owns.
       - run: uv run pytest tests/integration/ -v --tb=short -m "integration and not yahoo" --ignore=tests/integration/sandbox/providers --junitxml=test-results/backend-integration.xml
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: backend-integration-results
           path: test-results/
 
   # langalpha, the CLI: the same bundle every computer runs and npm ships, on
-  # the Node floor the package declares and on the image's Node.
+  # the Node floor the package declares, on the first Node with post-quantum
+  # TLS key exchange, and on the image's Node.
   cli:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node: [20, 24]
+        node: [20, "22.20.0", 24]
     defaults:
       run:
         working-directory: cli
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: cli/package.json
       - run: pnpm install --frozen-lockfile
@@ -302,17 +365,18 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           path: checkout
       - run: git -C checkout archive HEAD web | tar -xf -
         working-directory: .
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       # A commit, not the v6 tag: that tag still points at a release without
       # pnpm 12 support.
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           # Reads the pin from `packageManager`, so CI runs the pnpm the lockfile
           # was written by without a second copy of the version to keep in sync.
@@ -337,6 +401,22 @@ jobs:
           VITE_SUPABASE_URL: https://example.supabase.co
           VITE_SUPABASE_PUBLISHABLE_KEY: ci-placeholder-key
       - run: node scripts/check-critical-path.mjs
+      # The same app built with no pack, which must carry none of a pack's
+      # modules, namespaces or strings (scripts/check-pack-boundary.mjs).
+      - run: pnpm build:no-packs
+        if: ${{ !cancelled() }}
+        env:
+          VITE_HOST_MODE: platform
+          VITE_SUPABASE_URL: https://example.supabase.co
+          VITE_SUPABASE_PUBLISHABLE_KEY: ci-placeholder-key
+      # The sample pack alone, held to the same check: a product built from
+      # the sample carries nothing of finance.
+      - run: pnpm build:example
+        if: ${{ !cancelled() }}
+        env:
+          VITE_HOST_MODE: platform
+          VITE_SUPABASE_URL: https://example.supabase.co
+          VITE_SUPABASE_PUBLISHABLE_KEY: ci-placeholder-key
 
   # The page bridge the server splices into agent HTML is plain script typed
   # against the viewer's message protocol in web/, and tested on web's Vitest.
@@ -346,11 +426,13 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.bridge != 'false' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: web/package.json
       - run: pnpm install --frozen-lockfile
@@ -374,13 +456,15 @@ jobs:
       run:
         working-directory: desktop
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       # A commit, not the v6 tag: that tag still points at a release without
       # pnpm 12 support.
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           # Reads the pin from `packageManager`, so CI runs the pnpm the lockfile
           # was written by without a second copy of the version to keep in sync.
@@ -408,21 +492,34 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       # A commit, not the v6 tag: that tag still points at a release without
       # pnpm 12 support.
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           # Reads the pin from `packageManager`, so CI runs the pnpm the lockfile
           # was written by without a second copy of the version to keep in sync.
           package_json_file: web/package.json
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright test
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: playwright-report
           path: web/playwright-report/
+      # The app built with no pack, served on its own, against e2e/no-packs.spec.js.
+      - run: pnpm exec playwright test
+        if: ${{ !cancelled() }}
+        env:
+          E2E_PACKS: none
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report-no-packs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: playwright-report-no-packs
+          path: web/playwright-report-no-packs/

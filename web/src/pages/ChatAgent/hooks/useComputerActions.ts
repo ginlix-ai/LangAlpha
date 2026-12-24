@@ -36,6 +36,7 @@ import {
   setComputerAlwaysOn,
   setComputerFilesBackup,
   setComputerSpec,
+  archiveComputer,
   startComputer,
   stopComputer,
 } from '../utils/api';
@@ -59,7 +60,7 @@ import {
 import { isMoveShown, seedWorkspaceMove, waitForMoveEnd, watchMove, WORKSPACE_MOVE_POLL_MS } from './useWorkspaceMove';
 import { forgetDeletedWorkspace, invalidateWorkspaceMembership } from './workspaceRowActions';
 
-export type PowerAction = 'start' | 'stop';
+export type PowerAction = 'start' | 'stop' | 'archive';
 
 export interface RemoveComputerVariables {
   computerId: string;
@@ -67,7 +68,7 @@ export interface RemoveComputerVariables {
   removeKey: boolean;
   /** The workspaces on it the user was shown, deleted before it is removed. */
   workspaceIds: readonly string[];
-  /** Also delete LangAlpha's files from a machine the user brought. */
+  /** Also delete the app's files from a machine the user brought. */
   deleteFiles: boolean;
   /** Its root folder, named when the files' outcome is told. */
   folder?: string | null;
@@ -112,7 +113,7 @@ function reconnectedSsh(row: Computer, { ssh: target, fingerprint, helper }: Rec
   };
 }
 
-/** What became of LangAlpha's files on the machine; undefined when they were not asked to go. */
+/** What became of the app's files on the machine; undefined when they were not asked to go. */
 function filesRemovalNote(
   files: ComputerRemoveResponse['files'],
   folder: string | null | undefined,
@@ -268,15 +269,23 @@ function restoreComputerLists(queryClient: QueryClient, snapshot: ReturnType<typ
   for (const [key, data] of snapshot ?? []) queryClient.setQueryData(key, data);
 }
 
-export function useComputerActions() {
+/** True while `mutation` is running for the machine `computerId`: one
+ *  instance serves every machine a surface lists. */
+export function pendingFor(mutation: { isPending: boolean; variables?: { computerId: string } }, computerId: string): boolean {
+  return mutation.isPending && mutation.variables?.computerId === computerId;
+}
+
+/** Start and stop, for a surface that offers nothing else. */
+function usePowerMutation() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-
   // Start is lazy: the 202 says 'starting' and the status stream reports the rest.
-  const power = useMutation({
+  return useMutation({
     mutationFn: ({ computerId, action }: { computerId: string; action: PowerAction }) =>
-      action === 'start' ? startComputer(computerId, { lazy: true }) : stopComputer(computerId),
-    onSuccess: (res) => {
+      action === 'start' ? startComputer(computerId, { lazy: true })
+        : action === 'archive' ? archiveComputer(computerId) : stopComputer(computerId),
+    onSuccess: (res, { action }) => {
+      if (action === 'archive') toast({ title: t('computer.overview.state.archived') });
       // Reflecting the response status is what brings a transitional machine
       // into the fan-out's watch set, so the stream reports the rest.
       patchComputerStatusInCaches(queryClient, res.computer_id, res.status);
@@ -285,6 +294,28 @@ export function useComputerActions() {
       invalidateMachineStorage(queryClient, res.computer_id);
     },
   });
+}
+
+/** One machine's Start and Stop, busy only while its own call runs, with
+ *  the last call's refusal for the surface to say. */
+export function useMachinePower(computerId: string): {
+  powerBusy: boolean;
+  power: (action: PowerAction) => void;
+  error: unknown;
+} {
+  const power = usePowerMutation();
+  return {
+    powerBusy: pendingFor(power, computerId),
+    power: (action) => power.mutate({ computerId, action }),
+    // The hook outlives a change of computer, as when the workspace moves.
+    error: power.variables?.computerId === computerId ? power.error : null,
+  };
+}
+
+export function useComputerActions() {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const power = usePowerMutation();
 
   const rename = useMutation({
     mutationFn: ({ computerId, name }: { computerId: string; name: string }) => renameComputer(computerId, name),
@@ -391,7 +422,7 @@ export function useComputerActions() {
       toast({
         variant: 'destructive',
         title: t('computer.filesBackup.failed', "Couldn't change file backup"),
-        description: apiErrorReason(err) ?? undefined,
+        description: apiErrorReason(err, t) ?? undefined,
       });
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.computers.lists() }),

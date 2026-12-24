@@ -9,6 +9,7 @@ import { MemoChanges } from '../components/MemoChanges';
 import { MemoMarkDialog } from '../components/MemoMarkDialog';
 import { MemosView } from '../components/MemosView';
 import { DriveContext, type DriveContextValue } from '../driveContext';
+import { askStub, personalHere } from './spaceFixture';
 import type { DriveActions } from '../useDriveActions';
 
 vi.mock('@/pages/ChatAgent/components/viewers/CodeEditor', () => ({
@@ -43,8 +44,8 @@ const v = (seq: number, actor: DriveVersion['actor'] = person, created_at = '202
 
 function withContext(ui: React.ReactElement, over: Partial<DriveContextValue> = {}) {
   const ctx = {
-    space: 'personal', actions: { pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(), trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const,
-    ask: { rename: vi.fn(), move: vi.fn(), newFolder: vi.fn(), memo: vi.fn() },
+    here: personalHere(), actions: { pending: {} } as unknown as DriveActions, go: vi.fn(), open: vi.fn(), trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, openRoute: vi.fn(), showView: vi.fn(),
+    ask: askStub(),
     ...over,
   } as DriveContextValue;
   renderWithProviders(<DriveContext value={ctx}>{ui}</DriveContext>);
@@ -59,6 +60,18 @@ const recordOf = (rows: [number, DriveTextSource][]) => ({
 
 const text = (seq: number, body: string, over = {}) => ({ seq, sha256: sha(seq), source: 'text' as const, status: 'ok' as const, text: body, truncated: false, ...over });
 
+/**
+ * Answers in a later millisecond than it was asked in, as a server does. A
+ * query stamps each answer with `Date.now()`, and `useTextsApart` tells the
+ * source's answers apart by that stamp, so a source asked again that answers
+ * the same thing in the same millisecond as before looks like no answer at all.
+ */
+async function answerLater<T>(value: T): Promise<T> {
+  const asked = Date.now();
+  while (Date.now() === asked) await new Promise((resolve) => setTimeout(resolve, 1));
+  return value;
+}
+
 beforeEach(() => {
   vi.mocked(listVersions).mockReset();
   vi.mocked(getVersionText).mockReset();
@@ -70,7 +83,7 @@ beforeEach(() => {
 
 describe('MemoChanges', () => {
   beforeEach(() => {
-    vi.mocked(listVersions).mockResolvedValue({ versions: [v(3), v(2), v(1)], history_bytes: 0, too_large_for_history: false, clearable: 0 });
+    vi.mocked(listVersions).mockImplementation(() => answerLater({ versions: [v(3), v(2), v(1)], history_bytes: 0, too_large_for_history: false, clearable: 0 }));
     vi.mocked(getVersionText).mockImplementation(async (_s, _e, seq) => text(seq, `text ${seq}`));
   });
 
@@ -153,7 +166,7 @@ describe('MemoChanges', () => {
     let asked = 0;
     vi.mocked(listVersions).mockImplementation(async () => {
       if (++asked > 1) head = 3;
-      return { versions: [v(3), v(2), v(1)], history_bytes: 0, too_large_for_history: false, clearable: 0 };
+      return answerLater({ versions: [v(3), v(2), v(1)], history_bytes: 0, too_large_for_history: false, clearable: 0 });
     });
     withContext(<MemoChanges entry={memo} version={null} against={null} onPick={vi.fn()} />);
     expect(await screen.findByTestId('inline-diff')).toHaveTextContent('text 2 | head 3');
@@ -240,7 +253,7 @@ describe('MemoAuthors', () => {
   it('reads the text again when who wrote what comes back naming the bytes it named before', async () => {
     const versions = [v(3, agent, new Date().toISOString())];
     let head = 4;
-    vi.mocked(getAttribution).mockImplementation(async () => ({ seq: 3, sha256: sha(3), runs: [{ start: 1, count: 1, seq: 3 }], versions }));
+    vi.mocked(getAttribution).mockImplementation(() => answerLater({ seq: 3, sha256: sha(3), runs: [{ start: 1, count: 1, seq: 3 }], versions }));
     vi.mocked(getVersionText).mockImplementation(async () => {
       const answer = { ...text(3, `head ${head}\n`), sha256: sha(head) };
       head = 3;
@@ -253,7 +266,7 @@ describe('MemoAuthors', () => {
   });
 
   it('stops asking when the text keeps answering other bytes than the source names', async () => {
-    vi.mocked(getAttribution).mockResolvedValue({ seq: 3, sha256: sha(3), runs: [], versions: [] });
+    vi.mocked(getAttribution).mockImplementation(() => answerLater({ seq: 3, sha256: sha(3), runs: [], versions: [] }));
     vi.mocked(getVersionText).mockResolvedValue({ ...text(3, 'other\n'), sha256: sha(4) });
     withContext(<MemoAuthors entry={memo} onPick={vi.fn()} />);
     await waitFor(() => expect(getVersionText).toHaveBeenCalledTimes(2));

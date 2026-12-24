@@ -30,7 +30,7 @@ describe("turn", () => {
       ["metadata", { thread_id: "t1", run_id: "r1" }],
       ["retry", { message: "Temporary error occurred", thread_id: "t1", recovery: "retry", run_id: "r1" }],
     );
-    expect(await turn(ctx(api, { wait: true }), { method: "POST", path: "/x", thread: "t1" })).toBe(Exit.failed);
+    expect(await turn(ctx(api, { wait: true }), { method: "POST", path: "/x", thread: { id: "t1" } })).toBe(Exit.failed);
     const said = err.mock.calls.map(([text]) => String(text)).join("");
     expect(said).toContain("Turn failed: Temporary error occurred");
     expect(said).toContain("langalpha threads retry t1");
@@ -41,7 +41,7 @@ describe("turn", () => {
     vi.spyOn(process.stdout, "write").mockImplementation(() => true);
     const ended = (outcome: string) =>
       sseApi(["metadata", { thread_id: "t1", run_id: "r1" }], ["message_chunk", { content: "par" }], ["run_end", { outcome }]);
-    const wait = (api: Api) => turn(ctx(api, { wait: true }), { method: "POST", path: "/x", thread: "t1" });
+    const wait = (api: Api) => turn(ctx(api, { wait: true }), { method: "POST", path: "/x", thread: { id: "t1" } });
     expect(await wait(ended("error"))).toBe(Exit.failed);
     expect(await wait(ended("cancelled"))).toBe(Exit.failed);
     expect(err.mock.calls.map(([text]) => String(text)).join("")).toContain("Turn cancelled.");
@@ -58,6 +58,31 @@ describe("turn", () => {
     expect(await turn(ctx(torn, { detach: true }), { method: "POST", path: "/x" })).toBe(Exit.ok);
   });
 
+  it("names the thread in its hints by the handle the first frame announces", async () => {
+    const err = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const api = sseApi(
+      ["metadata", { thread_id: "t1", run_id: "r1", handle: "nvda-margins-4821" }],
+      ["interrupt", { thread_id: "t1", interrupt_id: "i1", action_requests: [{ type: "x", description: "Run it" }] }],
+    );
+    expect(await turn(ctx(api, { wait: true }), { method: "POST", path: "/x", thread: { id: "t1" } })).toBe(Exit.paused);
+    const said = err.mock.calls.map(([text]) => String(text)).join("");
+    expect(said).toContain("threads approve nvda-margins-4821");
+    expect(said).toContain("thread nvda-margins-4821\n");
+    expect(said).not.toContain("t1");
+  });
+
+  it("reads a new thread's handle once, waiting for its title call", async () => {
+    vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const out = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const api = sseApi(["metadata", { thread_id: "t9", run_id: "r9" }]) as unknown as { json: unknown };
+    api.json = vi.fn(async () => ({ thread_id: "t9", handle: "amd-revenue-6523" }));
+    const a = api as unknown as Api;
+    expect(await turn(ctx(a, { detach: true }), { method: "POST", path: "/x" })).toBe(Exit.ok);
+    expect(a.json).toHaveBeenCalledWith("GET", "/api/v1/threads/by-handle/t9", { query: { wait: 5 } });
+    expect(out.mock.calls.map(([text]) => String(text)).join("")).toContain("Started turn r9 on thread amd-revenue-6523.");
+  });
+
   it("strips terminal escapes from what the server says", async () => {
     const err = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     const out = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
@@ -70,6 +95,73 @@ describe("turn", () => {
     expect(all).not.toContain("\u001b");
     expect(all).toContain("hi]0;pwned there");
     expect(all).toContain("send the message again");
+  });
+});
+
+/** Runs a turn over ``frames`` and returns what it wrote to stdout. */
+async function stdoutOf(flags: Record<string, string | true>, frames: [string, object][], json = false): Promise<string> {
+  vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+  const out = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+  out.mockClear();
+  const c = { ...ctx(sseApi(...frames), flags), json };
+  expect(await turn(c, { method: "POST", path: "/x", thread: { id: "t1" } })).toBe(Exit.ok);
+  return out.mock.calls.map(([text]) => String(text)).join("");
+}
+
+const call = (id: string, args: object, agent = "model") =>
+  ["tool_calls", { agent, tool_calls: [{ name: "send_message", args, id, type: "tool_call" }] }] as [string, object];
+const result = (id: string, posted: boolean, agent = "tools") =>
+  ["tool_call_result", { agent, tool_call_id: id, content: "ok", ...(posted ? { artifact: { type: "conversation_message" } } : {}) }] as [
+    string,
+    object,
+  ];
+const prose = (content: string) => ["message_chunk", { agent: "model", content, content_type: "text" }] as [string, object];
+
+describe("a bot's reply", () => {
+  // Two posts, confirmed out of call order, among sends that are not posts:
+  // one to a chat app, one refused, one from a subagent's lane.
+  const bot: [string, object][] = [
+    ["metadata", { thread_id: "t1", run_id: "r1" }],
+    prose("Let me check."),
+    call("c1", { text: "First post." }),
+    call("c2", { text: "Second post.", target: "" }),
+    call("c3", { text: "To Slack.", target: "slack:C1" }),
+    call("c4", { text: "Refused." }),
+    call("c5", { text: "A subagent's." }, "task:abc"),
+    result("c2", true),
+    result("c1", true),
+    result("c3", true),
+    result("c4", false),
+    result("c5", true, "task:abc"),
+    prose("Posted both."),
+    ["run_end", { outcome: "completed" }],
+  ];
+
+  it("is its confirmed posts in call order, waited for", async () => {
+    expect(await stdoutOf({ wait: true }, bot)).toBe("First post.\n\nSecond post.\n");
+  });
+
+  it("streams each post once confirmed, and no prose after the first", async () => {
+    expect(await stdoutOf({}, bot)).toBe("Let me check.\n\nFirst post.\n\nSecond post.\n");
+  });
+
+  it("leaves an ordinary thread's answer as its prose, byte for byte", async () => {
+    // A send with no target outside a bot's conversation goes to the chat app
+    // the turn came from: its result carries no post artifact.
+    const ordinary: [string, object][] = [
+      ["metadata", { thread_id: "t1", run_id: "r1" }],
+      prose("Hello"),
+      ["message_chunk", { agent: "model", content: "thinking", content_type: "reasoning" }],
+      call("c1", { text: "Sent." }),
+      result("c1", false),
+      prose(" there"),
+      ["run_end", { outcome: "completed" }],
+    ];
+    expect(await stdoutOf({}, ordinary)).toBe("Hello there\n");
+    expect(await stdoutOf({ wait: true }, ordinary)).toBe("Hello there\n");
+    expect(await stdoutOf({ wait: true }, ordinary, true)).toBe(
+      `${JSON.stringify({ thread_id: "t1", status: "completed", text: "Hello there", run_id: "r1" })}\n`,
+    );
   });
 });
 

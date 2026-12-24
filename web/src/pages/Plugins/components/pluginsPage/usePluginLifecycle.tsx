@@ -82,7 +82,7 @@ export function usePluginLifecycle(
       toast({
         variant: 'destructive',
         title: t('plugins:card.toggleFailed'),
-        description: formatApiErrorDetail(err),
+        description: formatApiErrorDetail(err, t),
       });
     }
   }
@@ -147,7 +147,7 @@ export function usePluginLifecycle(
       toast({
         variant: 'destructive',
         title: t('plugins:card.exportFailed'),
-        description: formatApiErrorDetail(err),
+        description: formatApiErrorDetail(err, t),
       });
     }
     setExporting(false);
@@ -207,7 +207,7 @@ export function usePluginLifecycle(
       toast({
         variant: 'destructive',
         title: t('plugins:card.uninstallFailed'),
-        description: formatApiErrorDetail(err),
+        description: formatApiErrorDetail(err, t),
       });
     }
   }

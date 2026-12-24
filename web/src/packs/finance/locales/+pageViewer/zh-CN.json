@@ -1,0 +1,10 @@
+{
+  "comments": {
+    "modeTitleChart": "在图表上评论（C）",
+    "modeHintChart": "拖过几根 K 线，点一个位置，或点 Agent 画的图形",
+    "chartRegion": "{{from}} 至 {{to}}",
+    "chartPoint": "{{time}} 的 {{price}}",
+    "chartElement": "{{layer}}：{{name}}",
+    "modeHintChartTouch": "点一个位置，或点 Agent 画的图形"
+  }
+}

@@ -185,6 +185,8 @@ make up       # Postgres, Redis, backend and web app
 
 Open [http://localhost:5173](http://localhost:5173). The API listens on port 8000, with interactive docs at `/docs`. For a step by step walkthrough, see the [self-hosting quickstart](https://docs.langalpha.ai/get-started/self-hosting-quickstart/).
 
+**Self-host on Kubernetes.** Manifests for the backend, the web app and the optional SSH tunnel gateway, with a guide from building the images to a running turn, are in [deploy/k8s](deploy/k8s/README.md).
+
 **Read the docs.** [What is LangAlpha](https://docs.langalpha.ai/get-started/what-is-langalpha/) tours the product, and the [CLI reference](https://docs.langalpha.ai/cli/overview/) covers `langalpha` (`la` for short) for terminals and scripts.
 
 Either way, the first run asks where your agent runs, what to install and which keys to add: your model provider, and optionally market data and web search. You can change all of it later in **Settings**. `make config` remains for configuring from a terminal.
@@ -200,7 +202,7 @@ Either way, the first run asks where your agent runs, what to install and which 
 | Accounts | Sign-in with separate data per user | One local user with no sign-in, so anyone who can reach it acts as you, connected brokerages included. Keep it on your machine or a private network |
 | Models | Models included with your plan, your own keys, or Claude and ChatGPT sign-in | Your own keys, coding plans, local models, or Claude and ChatGPT sign-in |
 | Availability | Runs 24/7 on AWS in US East, so automations and price triggers fire while your computer sleeps | Runs only while your machine and its Docker stack are up |
-| Remote access | Browser, desktop app and channels from anywhere | The web app and API listen on every network interface, so your local network can reach them. Reaching it from outside means exposing it yourself, behind a VPN or an authenticating proxy |
+| Remote access | Browser, desktop app and channels from anywhere | With `make up` the web app listens on this machine only. The API listens on every network interface, since Docker sandboxes on Linux reach it through the Docker bridge, so keep port 8000 off your network: on Linux a port Docker publishes skips ufw, so close it in the `DOCKER-USER` chain or set `BACKEND_BIND` to one interface's address (on Docker Desktop, `BACKEND_BIND=127.0.0.1` keeps it local). To open the app from other machines, set `FRONTEND_BIND=0.0.0.0` and `PUBLIC_APP_URL` to the address they use (and `VITE_DEV_ALLOWED_HOSTS` in `web/.env` for a name). Without `PUBLIC_APP_URL` the API still takes the app at a private IP address or a local-network name (one with no dot, or under `.local`, `.lan`, `.internal` or `.home.arpa`), but refuses a public name, such as one behind an HTTPS reverse proxy; list any other host clients reach the API at in `SERVER_ALLOWED_HOSTS`. Reaching it from outside means exposing it yourself, behind a VPN or an authenticating proxy |
 | Operations | Upgrades, migrations, backups and sandbox capacity are handled for you | You run upgrades, database migrations and backups. Docker sandboxes share your machine's CPU, memory and disk |
 
 <details>
@@ -213,13 +215,46 @@ Either way, the first run asks where your agent runs, what to install and which 
 | `E2B_API_KEY` | Cloud sandboxes from [E2B](https://e2b.dev/), used when no Daytona key is set. Stopping pauses the sandbox and it resumes in about a second. Each resource tier builds its own template on first use, or run `make e2b-templates` to prebuild them. Set `E2B_DOMAIN` (or `E2B_API_URL` and `E2B_SANDBOX_URL`) for a self-hosted E2B, and `sandbox.e2b.max_timeout` in `agent_config.yaml` to your plan's longest run (Hobby 3600 s, the default; Pro 86400 s). Archive is Daytona only. Platform secrets need `E2B_SECRET_NAMESPACE` and a `header` on each catalog entry |
 | `sandbox.offered_providers: ["ssh"]` in `agent_config.yaml`, with `BYOK_ENCRYPTION_KEY` and `PREVIEW_PROXY_BASE_URL` | Computers on your own Linux machines and Macs. Each user authorizes one client key on a VPS, cloud VM, server or Mac (with Remote Login on) and adds it by address or with a one-line command run there; the agent works there as the login user, in a folder of its own, with a Python runtime it installs under `~/.langalpha` on the first start, downloaded from GitHub and PyPI. The server connects only to public addresses unless `sandbox.ssh.allow_private_addresses` is on, which a machine on your own network, or the one running LangAlpha, needs. By default no key this server holds is sent to the machine, so the built-in data tools that need one (FMP) answer `client_unavailable` there, and the keyless ones (Yahoo Finance) work as anywhere. On a deployment you alone use, `sandbox.ssh.trusted_host: true` sends the machines the same keys as any other computer |
 | `BYOK_ENCRYPTION_KEY` and the `claude-code` extra | Claude threads on your own Claude plan through Claude Code, on by default (`features.claude_code_runtime.enabled: false` in `config.yaml` turns it off). The backend needs the `claude-code` extra, which the Docker images leave out by default: run `uv sync --extra claude-code` on your host, or build the images with `INSTALL_CLAUDE_CODE=true` (set it in `.env` for `make up`; it adds about 400 MB to the backend image). Restart the backend, then open Settings → Model access → Connect a subscription → Claude Code and add a setup token: sign in with Claude there, or paste a token you made with `claude setup-token` on any machine. That token is a separate credential made for LangAlpha, stored encrypted for your account: the runtime never reads, refreshes or writes your own Claude Code sign-in. Until a token is saved, the Claude Code models point you to Model access |
-| `R2_*`, `S3_*` or `OSS_*`, with `storage.provider` | Object storage on Cloudflare R2, AWS S3, Alibaba OSS or MinIO. Holds workspace file snapshots, memos, attachments, skill archives, large transcripts and chat widget data, and serves downloads over signed links. Without a bucket these bytes stay in Postgres and chart image capture is off |
-| `TAVILY_API_KEY`, `SERPER_API_KEY`, `EXA_API_KEY`, `PARALLEL_API_KEY`, `BOCHA_API_KEY`, `DEEPSEEK_API_KEY` | Web search. The engine is chosen by `search_api` in `agent_config.yaml` (default `tavily`) or per user in Settings |
+| `R2_*`, `S3_*` or `OSS_*`, with `storage.provider` | Object storage on Cloudflare R2, AWS S3, Alibaba OSS or MinIO. Holds workspace file snapshots, Drive files, attachments, skill archives, large transcripts and chat widget data, and serves downloads over signed links. Without a bucket these bytes stay in Postgres and chart image capture is off |
+| `TAVILY_API_KEY`, `SERPER_API_KEY`, `EXA_API_KEY`, `PARALLEL_API_KEY`, `PERPLEXITY_API_KEY`, `BOCHA_API_KEY`, `DEEPSEEK_API_KEY` | Web search. The engine is chosen by `search_api` in `agent_config.yaml` (default `tavily`) or per user in Settings |
 | `FIRECRAWL_API_KEY` | Upgraded web fetch and site crawling. The built-in crawler needs no key |
-| `X_BEARER_TOKEN` | X post search and thread lookup. Add it as a vault secret on the Plugins page |
 | `LANGSMITH_API_KEY`, `OTEL_EXPORTER_OTLP_ENDPOINT` | Tracing and metrics |
 
 With no data keys you still get Yahoo Finance prices, fundamentals, analyst data and screening, SEC EDGAR filings, and a local Docker sandbox. Run `make help` for every command, or see [CONTRIBUTING.md](CONTRIBUTING.md#quick-start) to run the backend and web app on your host.
+
+</details>
+
+<a id="docker-sandboxes-on-a-shared-server"></a>
+<details>
+<summary><b>Docker sandboxes on a shared server</b></summary>
+
+On a server with sign-in (`HOST_MODE` other than `oss`), Docker sandboxes join the `langalpha-sandbox` bridge network, where they cannot dial one another's addresses. They can still reach the host itself, ports published on its addresses (other sandboxes' previews included), other private addresses on its network and the cloud metadata address. The server cannot close these through the Docker API and logs a warning at start; close them in the Linux host's firewall.
+
+The provider creates the network with the interface name `br-langalpha`. A network made by an older version has Docker's default name, `br-` and the first 12 characters of the ID `docker network inspect langalpha-sandbox` shows: use that name below, or remove the network once no container is attached and the provider makes it again.
+
+```bash
+IF=br-langalpha
+API_ADDR=172.17.0.1  # the address SERVER_SANDBOX_URL names, as a sandbox resolves it (docker0's for host.docker.internal)
+API=8000             # the port SERVER_SANDBOX_URL names
+DNS=10.0.0.2         # the host's upstream DNS resolver, which sandboxes query
+# Routed through the host: the metadata address, private networks, other containers.
+iptables -I DOCKER-USER 1 -i $IF -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+iptables -I DOCKER-USER 2 -i $IF -p tcp -m conntrack --ctorigdst $API_ADDR --ctorigdstport $API -j RETURN
+iptables -I DOCKER-USER 3 -i $IF -d $DNS -p udp --dport 53 -j RETURN
+iptables -I DOCKER-USER 4 -i $IF -d $DNS -p tcp --dport 53 -j RETURN
+iptables -I DOCKER-USER 5 -i $IF -d 169.254.0.0/16 -j DROP
+iptables -I DOCKER-USER 6 -i $IF -d 10.0.0.0/8 -j DROP
+iptables -I DOCKER-USER 7 -i $IF -d 172.16.0.0/12 -j DROP
+iptables -I DOCKER-USER 8 -i $IF -d 192.168.0.0/16 -j DROP
+# The host's own addresses, and ports published on them, arrive on INPUT.
+iptables -I INPUT 1 -i $IF -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+iptables -I INPUT 2 -i $IF -d $API_ADDR -p tcp --dport $API -j ACCEPT
+iptables -I INPUT 3 -i $IF -j DROP
+```
+
+The `RELATED,ESTABLISHED` rules keep the server's own connections to a sandbox (previews, the browser view) working. The `DOCKER-USER` exception matches the address a sandbox dialed, before Docker forwards a published port to a container, so it holds whether the API runs on the host, in a container or on another machine. Allow any other address and port `SERVER_SANDBOX_URL` or `LANGALPHA_DATA_SANDBOX_URL` names the same way as `$API_ADDR` and `$API`. Docker leaves `DOCKER-USER` alone when it restarts, but neither chain survives a reboot unless you save it (`netfilter-persistent save` or your distribution's equivalent).
+
+A sandbox made by an older version keeps the environment it was created with, since Docker cannot change it on an existing container: the server environment variables it holds stay in it. Remove and recreate such a sandbox to give it only what a new one gets, and rotate any key it held.
 
 </details>
 
@@ -243,7 +278,7 @@ Each folder holds an `agent.md` the agent maintains (goals, findings, an index o
 | Profile | Your portfolio, watchlist and preferences, as JSON files the agent reads and updates |
 | Automations | One JSON file per automation. The agent creates, edits or pauses one by writing its file; the server validates each save before it takes effect and reports a refused one in the tool result |
 | Workflows | Saved workflow scripts the agent can run by name, edit or add to |
-| Memos | PDFs and notes you upload, extracted and indexed so the agent can cite them. Read-only to the agent |
+| Drive | Files of your own that you and the agent both read and edit, from any workspace. A file marked as a memo keeps every version, with who changed it and why |
 | Transcripts | Every past thread, searchable, so the agent can look up what it did last week. Read-only |
 
 ### Programmatic tool calling
@@ -269,9 +304,9 @@ The sources span three kinds of data:
 - **Fundamentals and macro**: financial statements and ratios, analyst data, insider trades, earnings and economic calendars, macro series and the yield curve.
 - **Filings and text**: SEC filings and earnings call transcripts, X posts and web pages.
 
-LangAlpha's own data servers are made to be digested by code: every market-data tool returns the same envelope (`symbol`, `currency`, `timezone`, `count`, `data`, `source`), time series run oldest first, and failures come back as typed error codes, so agent code indexes the result instead of parsing prose.
+LangAlpha's four market-data servers return `count`, `data`, `units` and `source` on success, with `symbol`, `currency` and `timezone` where applicable. Time series run oldest first. Native market-data artifacts use the same [field names and units](mcp_servers/AGENT_CONTRACT.md#result-units). Rates are fractions (0.05 = 5%), and amounts and counts are absolute. Failures carry typed error codes.
 
-Providers fall back per market: the real-time feed on LangAlpha.ai for US data, FMP for fundamentals and macro, and Yahoo Finance as the free floor. Web search supports Tavily, Serper, Exa, Parallel, Bocha and DeepSeek, and web fetch uses a built-in crawler with optional delegation to Firecrawl or DeepSeek behind per-provider circuit breakers.
+Providers fall back per market: the real-time feed on LangAlpha.ai for US data, FMP for fundamentals and macro, and Yahoo Finance as the free floor. Web search supports Tavily, Serper, Exa, Parallel, Perplexity, Bocha and DeepSeek, and web fetch uses a built-in crawler with optional delegation to Firecrawl or DeepSeek behind per-provider circuit breakers.
 
 Beyond data, the agent works with these tools:
 
@@ -284,7 +319,7 @@ Beyond data, the agent works with these tools:
 | Your connections | Brokerage and remote MCP servers over OAuth or header auth, and Agent Plugins |
 | Messaging | On LangAlpha.ai, message you on a connected channel, with files attached |
 
-The **data provenance** layer records every source the agent touches, outside the model's context: market data and MCP calls, whether the model calls a tool directly or the agent's Python or Bash calls it in the sandbox, web searches and fetched pages, SEC filings, and the files, memos and memory the agent reads. Each record carries the provider, the redacted arguments, a timestamp and a fingerprint of the result, keeps the result itself up to 64 KB, and is tied to the turn and to the agent, main or subagent, that made the call. The Sources panel lists them per turn, and the API returns the same records, so an answer can be checked against what it was built on.
+The **data provenance** layer records every source the agent touches, outside the model's context: market data and MCP calls, whether the model calls a tool directly or the agent's Python or Bash calls it in the sandbox, web searches and fetched pages, SEC filings, and the files and memory the agent reads. Each record carries the provider, the redacted arguments, a timestamp and a fingerprint of the result, keeps the result itself up to 64 KB, and is tied to the turn and to the agent, main or subagent, that made the call. The Sources panel lists them per turn, and the API returns the same records, so an answer can be checked against what it was built on.
 
 ### Subagents and teams of agents
 
@@ -311,7 +346,7 @@ Every model call is assembled in layers, ordered from most stable to most volati
 </p>
 
 - **System prompt.** One template, rendered at the guidance level of the model in use.
-- **Thread baseline.** Read once when a turn starts, then frozen: the workspace, your profile, the MCP server roster, the skills manifest, `agent.md`, both memory tiers and the memo index. When one of them changes later, the agent gets a short row saying what changed and the baseline stays byte-identical. It is rebuilt after a compaction or once 20 rows pile up.
+- **Thread baseline.** Read once when a turn starts, then frozen: the workspace, your profile, the MCP server roster, the skills manifest, `agent.md` and both memory tiers. When one of them changes later, the agent gets a short row saying what changed and the baseline stays byte-identical. It is rebuilt after a compaction or once 20 rows pile up.
 - **Runtime rows.** Each turn opens with a row giving the time, the market session when it changed, and how long it has been since the last turn, sent the way each provider expects.
 - **Steering.** A message you send while an agent works, main agent or subagent, lands before its next model call.
 - **Compaction.** Old tool arguments are trimmed first, with the originals kept as files. Near the model's limit, older turns fold into a summary, the full transcript is saved, and the summary tells the agent where to read it.
@@ -346,7 +381,7 @@ Skills follow the [Agent Skills](https://agentskills.io/specification) specifica
 
 - **Skills load on demand.** The prompt carries one manifest line per skill, and the full skill loads by slash command or when the agent reads its `SKILL.md`. Tools a skill brings, such as the automation tools, stay hidden until it loads.
 - **Your skills, your commands.** Upload a skill as a zip and give it a slash command of your choosing, or have the agent install one from GitHub into a workspace.
-- **One extension block for plugins.** `mcp.json` stays closed to the format's own fields. Everything LangAlpha adds sits in `plugin.json` under `extensions["ai.langalpha"]`, the format's one extension point: a `description` and an `instruction` per server, which reach the prompt; a `tool_exposure_mode` of `summary` or `detailed`, for how much of each tool the agent sees up front; and `secrets`, naming each credential a server needs and where it binds. Strip the block and the package still installs in any Agent Plugins host. Details in [`plugins/README.md`](plugins/README.md).
+- **One extension block for plugins.** `mcp.json` stays closed to the format's own fields. Everything LangAlpha adds sits in `plugin.json` under `extensions["ai.langalpha"]`, the format's one extension point: a `description` and an `instruction` per server, which reach the prompt; a `tool_exposure_mode` of `summary`, `compact` or `detailed`, for how much of each tool the agent sees up front; and `secrets`, naming each credential a server needs and where it binds. Strip the block and the package still installs in any Agent Plugins host. Details in [`plugins/README.md`](plugins/README.md).
 - **Third-party servers run isolated.** A server whose code LangAlpha does not own launches through pinned `uvx` or `npx`, never from the app's own environment, so an SDK upgrade on one side cannot break the other.
 
 <p align="center">
@@ -362,7 +397,7 @@ Skills follow the [Agent Skills](https://agentskills.io/specification) specifica
 | Research | DCF model, comps analysis, 3-statement model, model update and check, initiating coverage, earnings preview and analysis, thesis tracker, trade pitch, company profile, competitive analysis, sector overview, impact analysis, catalyst calendar, idea generation, morning note, market watch, deck check, portfolio diagnosis, research conventions |
 | Deliverables | Excel, Word, PowerPoint, PDF, HTML report, interactive dashboard, inline widget, chart annotation, UI design |
 | Service | Onboarding, workflows, product help |
-| Alternative data | X research, web scraping |
+| Alternative data | Social sentiment and alternative data channels, web scraping |
 
 Acknowledgement: some research skills are adapted from [anthropics/financial-services-plugins](https://github.com/anthropics/financial-services-plugins).
 
@@ -390,7 +425,7 @@ An order moves real money, so it gets its own path. Order tools are pinned to di
 - **Approval per order.** Live and staged orders wait for you by default and paper orders do not. Each mode is a switch you control.
 - **Exactly one execution.** An approval mints a short-lived token bound to that attempt, that tool and a hash of those arguments. A changed argument, a replay or a second call fails at the relay.
 - **Broker credentials stay out of the sandbox.** Brokerage OAuth tokens and remote MCP credentials are attached by the relay on the host, so code the agent writes never sees them.
-- **A ledger you can read.** Every attempt, approval, rejection and fill lands on the Orders page, and a reconciler settles orders against the broker's own records.
+- **A ledger you can read.** Every order lands in the Orders tab under Plugins → Brokerages, with its approval, the changes sent to it and its fills, and a reconciler settles orders against the broker's own records.
 
 ### Security
 

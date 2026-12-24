@@ -1,70 +1,90 @@
-"""Unit tests for NewsCacheService.get_article_by_id.
+"""Unit tests for NewsCacheService's by-id lookup.
 
-Regression guard: the by-id scan previously called ``cache.keys()`` — a method
-RedisCacheClient does not define — so it always raised AttributeError, was
-swallowed, and returned None (the fast path never fired). It now uses the
-SCAN-based ``scan_keys`` helper.
+Each cached list's articles are also written one per key, so a lookup by id is
+a single GET and never walks the keyspace.
 """
 
 from __future__ import annotations
 
 import pytest
 
-from src.server.services.cache.news_cache_service import NewsCacheService
+from src.server.services.cache.news_cache_service import (
+    NewsCacheService,
+    news_article_key,
+)
 
 _GET_CACHE = "src.server.services.cache.news_cache_service.get_cache_client"
 
 
 class _StubCache:
-    """Minimal stand-in: scan_keys + get over an in-memory keyspace.
+    """In-memory stand-in for RedisCacheClient (values are decoded dicts)."""
 
-    Values are decoded dicts, matching what RedisCacheClient.get returns — it
-    JSON-decodes before handing the value back to NewsCacheService.
-    """
-
-    def __init__(self, store: dict[str, dict]):
-        self._store = store
-        self.mget_calls = 0
+    def __init__(self) -> None:
+        self.store: dict[str, dict] = {}
+        self.ttls: dict[str, int | None] = {}
+        self.gets: list[str] = []
 
     async def scan_keys(self, pattern: str) -> list[str]:
-        return list(self._store)
+        raise AssertionError("a by-id lookup must not scan the keyspace")
 
     async def get(self, key: str):
-        return self._store.get(key)
+        self.gets.append(key)
+        return self.store.get(key)
 
-    async def mget(self, keys: list[str]) -> list:
-        self.mget_calls += 1
-        return [self._store.get(k) for k in keys]
+    async def set_many(self, items) -> bool:
+        for key, value, ttl in items:
+            self.store[key] = value
+            self.ttls[key] = ttl
+        return True
 
 
 @pytest.mark.asyncio
-async def test_get_article_by_id_finds_match(monkeypatch):
+async def test_cached_list_articles_resolve_by_id_in_one_read(monkeypatch):
     article = {"id": "abc", "title": "Top story", "article_url": "https://x/a"}
-    store = {
-        "news:general:20": {"results": [{"id": "zzz"}]},
-        "news:tickertick:general:50": {"results": [article]},
-    }
-    cache = _StubCache(store)
+    cache = _StubCache()
     monkeypatch.setattr(_GET_CACHE, lambda: cache)
+    svc = NewsCacheService()
 
-    found = await NewsCacheService().get_article_by_id("abc")
+    await svc.set({"results": [{"id": "zzz"}, article]}, provider="tickertick", limit=50)
+    found = await svc.get_article_by_id("abc")
+
     assert found == article
-    # One MGET for the whole scan, not a GET per key.
-    assert cache.mget_calls == 1
+    assert cache.gets == [news_article_key("abc")]
+    assert cache.ttls[news_article_key("abc")] == cache.ttls["news:tickertick:general:50"]
+
+
+@pytest.mark.asyncio
+async def test_a_shorter_lived_list_does_not_shorten_an_articles_by_id_lifetime(monkeypatch):
+    from src.server.services.cache import news_cache_service as mod
+
+    article = {"id": "abc", "title": "Top story"}
+    cache = _StubCache()
+    monkeypatch.setattr(_GET_CACHE, lambda: cache)
+    svc = NewsCacheService()
+
+    await svc.set({"results": [article]}, limit=20)
+    await svc.set({"results": [article]}, tickers=["AAPL"], limit=20)
+
+    assert cache.ttls[news_article_key("abc")] == max(mod._GENERAL_TTL, mod._TICKER_TTL)
+    assert await svc.get_article_by_id("abc") == article
 
 
 @pytest.mark.asyncio
 async def test_get_article_by_id_miss_returns_none(monkeypatch):
-    store = {"news:general:20": {"results": [{"id": "zzz"}]}}
-    monkeypatch.setattr(_GET_CACHE, lambda: _StubCache(store))
+    cache = _StubCache()
+    monkeypatch.setattr(_GET_CACHE, lambda: cache)
+    await NewsCacheService().set({"results": [{"id": "zzz"}]}, limit=20)
 
     assert await NewsCacheService().get_article_by_id("abc") is None
 
 
 @pytest.mark.asyncio
-async def test_get_article_by_id_empty_keyspace(monkeypatch):
-    monkeypatch.setattr(_GET_CACHE, lambda: _StubCache({}))
-    assert await NewsCacheService().get_article_by_id("abc") is None
+async def test_oversized_id_is_not_looked_up(monkeypatch):
+    cache = _StubCache()
+    monkeypatch.setattr(_GET_CACHE, lambda: cache)
+
+    assert await NewsCacheService().get_article_by_id("a" * 1000) is None
+    assert cache.gets == []
 
 
 @pytest.mark.asyncio

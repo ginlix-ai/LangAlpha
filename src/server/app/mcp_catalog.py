@@ -15,6 +15,7 @@ Endpoints (user-scoped):
 - POST   /api/v1/mcp/servers/import
 - GET    /api/v1/mcp/servers/{name}
 - GET    /api/v1/mcp/servers/{name}/tools
+- POST   /api/v1/mcp/servers/{name}/refresh-tools
 - PUT    /api/v1/mcp/servers/{name}
 - PATCH  /api/v1/mcp/servers/{name}/enabled
 - PATCH  /api/v1/mcp/servers/{name}/new-workspaces
@@ -35,11 +36,12 @@ from functools import partial
 
 from fastapi import APIRouter, Body, HTTPException, Request
 
-from src.server.database.mcp_oauth import SERVABLE, get_connection
+from src.server.database.mcp_oauth import SERVABLE, ConnectionStatus, get_connection
 from src.server.database.mcp_servers import (
     MAX_CATALOG_SERVERS_PER_USER,
     create_catalog_server,
     delete_catalog_server,
+    claim_probe_kick,
     get_catalog_server,
     list_catalog_servers,
     list_scope_markers_for_user,
@@ -75,6 +77,7 @@ from src.server.services.mcp_import import (
     refuse_user_connector_import,
     run_mcp_import,
 )
+from src.server.services.mcp_oauth import TokenUnavailable
 from src.server.services.mcp_oauth.discovery import schedule_catalog_discovery
 from src.server.services.mcp_probe import probe_configured, probe_result
 from src.server.services.mcp_saves import CatalogAdd, ServerEdit, parse_server
@@ -209,20 +212,19 @@ async def get_server_tools(name: str, user_id: CurrentUserId) -> dict:
     useful for deciding whether to turn it back on, and the panel badges the
     suppression beside them. Delivery is decided in one place,
     ``list_enabled_user_servers``, and a catalog reader is not it."""
-    from src.server.services.brokerage_capabilities import (
+    from src.server.services.connector_families import (
+        approval_modes,
         group_of_tool,
         is_always_denied,
-        order_modes,
-        vendor_for_url,
+        member_for_url,
     )
     from src.server.services.mcp_config import user_row_to_server_config
     from src.server.services.mcp_discovery import ToolSnapshotIndex
-    from src.server.services.tool_binding import inputs_from_row
+    from src.server.services.tool_binding import app_tools, inputs_from_row
 
     row = await get_catalog_server(user_id, name)
     if not row:
         raise HTTPException(status_code=404, detail="MCP server not found")
-    binding_inputs = inputs_from_row(row)
     snapshot = None
     try:
         schema_rows = await get_user_tool_schemas(user_id)
@@ -234,15 +236,17 @@ async def get_server_tools(name: str, user_id: CurrentUserId) -> dict:
             "[mcp_catalog] tool-schema lookup failed for %s", user_id, exc_info=True
         )
     tools = (snapshot or {}).get("tools") or []
+    binding_inputs = inputs_from_row(row, app_tools(tools))
     # The vendor is the row's address, not its name: the name is the user's to
     # choose, and joining on it drew somebody's own row wearing a broker's
     # curation (or missed the curation of a row that had been repointed).
-    _vendor = vendor_for_url(row.get("url"))
+    _vendor = member_for_url(row.get("url"))
     return {
         "server_name": name,
-        # Which order modes this brokerage has at all, so the page can offer
-        # one approval switch per mode without keeping its own vendor table.
-        "order_modes": [m.value for m in order_modes(_vendor)],
+        # Which modes this server's governed tools act in at all, so the page
+        # can offer one approval switch per mode without keeping its own
+        # vendor table.
+        "order_modes": list(approval_modes(_vendor)),
         "tools": [
             {
                 "name": t.get("name", ""),
@@ -269,6 +273,58 @@ async def get_server_tools(name: str, user_id: CurrentUserId) -> dict:
             for t in tools
         ],
         "discovered_at": (snapshot or {}).get("discovered_at"),
+    }
+
+
+@router.post("/servers/{name}/refresh-tools")
+# A tab loaded before this covered every remote server asks here.
+@router.post("/servers/{name}/oauth/refresh-schemas", include_in_schema=False)
+@handle_api_exceptions("refresh MCP server tools", logger)
+async def refresh_server_tools(name: str, user_id: CurrentUserId) -> dict:
+    """Ask a remote server for its tool list now, rather than when its day is up.
+
+    The user asked, so unlike the daily look a failure is recorded and shown.
+    A signed-in server is asked whether or not it is switched on; one that
+    sends its own headers only while it is on, the switch being where the user
+    decides that. A command has no list here: each workspace lists its own.
+    """
+    from src.server.services.mcp_oauth.connect import resync_live_sandboxes
+    from src.server.services.mcp_oauth.discovery import (
+        discover_catalog_server,
+        refresh_user_tool_schemas,
+    )
+
+    if await get_catalog_server(user_id, name) is None:
+        raise HTTPException(status_code=404, detail="MCP server not found")
+    connection = await get_connection(user_id, name)
+    signed_in = connection is not None and connection.status is not ConnectionStatus.REVOKED
+    discover = refresh_user_tool_schemas if signed_in else discover_catalog_server
+    # Claimed like a write's own probe: one already on the wire gives way to
+    # this answer, and the daily look counts from it.
+    claimed_at = await claim_probe_kick(user_id, name)
+    try:
+        row = await discover(user_id, name, claimed_at=claimed_at)
+    except TokenUnavailable as e:
+        raise HTTPException(
+            status_code=409,
+            detail="This connector changed while its tools were being listed; try again."
+            if e.reason == "superseded"
+            else f"Connection unusable: {e.reason}",
+        )
+    if row is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Only a remote connector that is switched on can be refreshed here.",
+        )
+    error = row.get("error") or ""
+    if row["status"] == "ok" and not error:
+        await resync_live_sandboxes(user_id)
+    return {
+        "server_name": row["server_name"],
+        "status": row["status"],
+        "error": error,
+        "tool_count": len(row.get("tools") or []),
+        "discovered_at": row.get("discovered_at"),
     }
 
 
@@ -372,13 +428,14 @@ def _binding_fields(vendor: str | None, tool: str, inputs) -> dict:
     from, and what the call does to an order, so the page offers exactly the
     options the write path accepts rather than keeping its own copy of the
     policy."""
+    from src.server.contracts.tool_binding_words import carried_binding
     from src.server.services.tool_binding import order_payload, resolve_tool
 
     resolved = resolve_tool(vendor, tool, inputs)
     return {
-        "binding": resolved.binding,
+        "binding": carried_binding(resolved.binding),
         "binding_source": resolved.source,
-        "allowed": sorted(resolved.allowed),
+        "allowed": sorted(carried_binding(b) for b in resolved.allowed),
         "approval": resolved.approval,
         "order": order_payload(resolved.order),
     }
@@ -401,19 +458,24 @@ async def set_binding(
     here, inside the lock that already serializes writers, is what keeps two
     tabs editing different tools of one row from overwriting each other.
     """
+    from src.server.contracts.tool_binding_words import (
+        carried_bindings,
+        carried_preset,
+    )
     from src.server.database.egress_grants import (
         apply_binding_to_active_header_grants,
         apply_consent_to_active_grants,
         lock_user_egress_state,
     )
-    from src.server.database.order_attempts import refuse_unasked_attempts
-    from src.server.services.brokerage_capabilities import vendor_for_url
+    from src.server.services import pending_work
+    from src.server.services.connector_families import (
+        approval_scheme,
+        member_for_url,
+        refuse_unserved,
+    )
     from src.server.services.mcp_discovery import MAX_TOOLS_PER_SERVER
     from src.server.services.tool_binding import (
-        inputs_from_row,
         merge_overrides,
-        order_approval_refusal,
-        order_approval_to_store,
         strip_disallowed_overrides,
         validate_overrides,
     )
@@ -421,8 +483,12 @@ async def set_binding(
     updates: dict = {}
     delta = body.tool_binding_set is not None or body.tool_binding_unset is not None
     if "binding_preset" in body.model_fields_set:
-        updates["binding_preset"] = body.binding_preset
-    if not delta and not updates and body.order_approval is None:
+        updates["binding_preset"] = carried_preset(body.binding_preset)
+    # With no approval scheme running no call asks, so there is no switch to
+    # store and the field changes nothing.
+    scheme = approval_scheme()
+    approval = body.order_approval if scheme is not None else None
+    if not delta and not updates and approval is None:
         raise HTTPException(status_code=422, detail="nothing to change")
 
     # Only a servable connection's address says which vendor's rules apply: a
@@ -440,29 +506,30 @@ async def set_binding(
         row = await get_catalog_server(user_id, name, conn=db)
         if not row:
             raise HTTPException(status_code=404, detail="MCP server not found")
+        refuse_unserved(row.get("url"))
         stored = row.get("tool_binding") or {}
         # Merged under the same lock as the map, and for the same reason: the
         # body names the modes it changes, so a page flipping live cannot put
         # another tab's paper answer back to what this worker last read. Only
         # the modes someone set are stored, and live or staged only while they
         # ask, so the rest follow the level.
-        if body.order_approval is not None:
-            refusal = order_approval_refusal(
-                body.order_approval, inputs_from_row(row).trading
-            )
+        if scheme is not None and approval is not None:
+            refusal = scheme.refusal(approval, scheme.level_of(row))
             if refusal:
                 raise HTTPException(status_code=422, detail=refusal)
-            updates["order_approval"] = order_approval_to_store(
-                row.get("order_approval"), body.order_approval
+            updates["order_approval"] = scheme.to_store(
+                row.get("order_approval"), approval
             )
-            if turned_on := [mode for mode, asks in body.order_approval.items() if asks]:
-                await refuse_unasked_attempts(user_id, turned_on, server=name, conn=db)
+            if turned_on := [mode for mode, asks in approval.items() if asks]:
+                await pending_work.approval_turned_on(
+                    user_id, turned_on, server=name, conn=db
+                )
         # The relay dials streamable HTTP, so only an ``http`` row has an
         # address it can reach: a legacy ``sse`` row keeps its sandbox
         # discovery and never earns a grant, so no tool on it can take the
         # direct path however the request or its group is worded.
         relayable = row.get("transport") == "http"
-        vendor = vendor_for_url(
+        vendor = member_for_url(
             connection.server_url
             if connection is not None and connection.status in SERVABLE
             else row.get("url")
@@ -502,7 +569,7 @@ async def set_binding(
                 ),
             )
         if delta or healed != stored:
-            updates["tool_binding"] = healed
+            updates["tool_binding"] = carried_bindings(healed)
 
         updated = await update_catalog_server(user_id, name, updates=updates, conn=db)
         if updated is None:

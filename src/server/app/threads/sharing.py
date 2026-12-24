@@ -105,7 +105,8 @@ async def update_thread_share(
     ``public_links`` governs only a link that opens to anyone; the members
     audience is asked of the owner's account instead, and only when chosen.
     """
-    access = await shared_access.thread_access(thread_id, x_user_id)
+    # A group chat has no link: its members read it in the app.
+    access = await shared_access.turn_access(thread_id, x_user_id)
     owner_id = access.owner_id
     await refuse_link_change(access)
 

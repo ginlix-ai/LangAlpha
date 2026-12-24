@@ -28,6 +28,7 @@ describe('quote list session', () => {
     expect(listSession([row('A', 1), row('B', 1, 'post')])).toBe('post');
     expect(listSession([row('A', 1, 'pre')])).toBe('pre');
     expect(listSession([row('A', 1)])).toBeNull();
+    expect(listSession([row('A', 1), row('B', 1, 'overnight')])).toBe('overnight');
   });
 });
 
@@ -55,5 +56,31 @@ describe('quote list row', () => {
     );
     expect(r.ext).toBe('post');
     expect(r.pct).toBeNull();
+  });
+
+  it('leads with the overnight print, its move off the previous close', () => {
+    const r = quoteRow(
+      { symbol: 'ACME', price: 101, change: 1, changePercent: 1, places: 2, session: { previousClose: 100, overnightTradingChangePercent: 1, lastMinuteClose: 101 } },
+      'h1',
+      { market: 'extended-hours', overnight: true },
+      undefined,
+    );
+    expect(r.ext).toBe('overnight');
+    expect(r.price).toBeCloseTo(101);
+    expect(r.pct).toBeCloseTo(1);
+    expect(r.close).toEqual({ price: 100, pct: null });
+  });
+
+  it('measures a tick on a regular-only row off its own close, not off the tick laid over it', () => {
+    const r = quoteRow(
+      { symbol: 'ACME', price: 105, change: 5, changePercent: 5, places: 2, session: { price: 105, previousClose: 100, regularOnly: true } },
+      'h1',
+      { market: 'extended-hours', overnight: true },
+      { price: 106 },
+    );
+    expect(r.ext).toBe('overnight');
+    expect(r.price).toBeCloseTo(106);
+    expect(r.pct).toBeCloseTo(100 / 105, 6);
+    expect(r.close).toEqual({ price: 105, pct: 5 });
   });
 });

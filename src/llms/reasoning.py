@@ -34,6 +34,28 @@ DelegatedEffort = Literal["low", "medium", "high", "xhigh", "max"]
 
 DELEGATED_LEVELS: tuple[DelegatedEffort, ...] = get_args(DelegatedEffort)
 
+#: Persistent reasoning: the model keeps one turn going against a deadline
+#: instead of thinking to a fixed depth. Not a rung of the ladder above -- it
+#: replaces the effort rather than grading it -- so it is kept out of
+#: :data:`REASONING_LEVELS`, and every validator built on the ladder (Settings
+#: defaults, subagent and plugin files, bots, custom models) refuses it with no
+#: code of its own. A model offers it by declaring ``reasoning.persistent``.
+PERSISTENT = "persistent"
+
+#: Where a model's persistent mode runs, the value of ``reasoning.persistent``:
+#: ``hosted`` the provider keeps the clock and the deadline (OpenAI's Responses
+#: API, ``reasoning.experimental.persistent``); ``client`` the provider takes a
+#: plain request with effort disabled and the harness states the deadline and
+#: the time itself, as Codex does on the ChatGPT backend.
+PERSISTENT_MODES = ("hosted", "client")
+
+#: What a turn or a thread may ask for: a level of the ladder, or persistent.
+TurnEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max", "persistent"]
+
+#: How long a persistent turn may run, on both routes (OpenAI's own deadline is
+#: 24 h; Codex states 24 h and renews it, which langalpha does not).
+PERSISTENT_TURN_S = 24 * 60 * 60
+
 #: Levels that mean "do not think". Every binary surface keys off this rather
 #: than off ``low``, which is a real thinking level everywhere that grades.
 OFF_LEVELS = frozenset({"none"})
@@ -90,7 +112,7 @@ PATCH_PATHS = frozenset(
 #: The keys that say *where* a level goes, as opposed to which levels exist.
 #: Beside the allowlists they partition, because a key added to the mapper and
 #: not to this tuple is dropped by ``_checked_surface`` without a word.
-SURFACE_KEYS = ("write", "on", "off")
+SURFACE_KEYS = ("write", "on", "off", "persistent")
 
 
 class ReasoningSurfaceError(ValueError):
@@ -112,7 +134,17 @@ def validate_surface(name: str, surface: dict) -> None:
                 f"{name}: reasoning.{key} must be a {expected.__name__}, "
                 f"got {type(value).__name__}"
             )
+    persistent = surface.get("persistent")
+    if persistent is not None and persistent not in PERSISTENT_MODES:
+        raise ReasoningSurfaceError(
+            f"{name}: reasoning.persistent={persistent!r} must be one of {list(PERSISTENT_MODES)}"
+        )
     write = surface.get("write")
+    if persistent is not None and write != "parameters.reasoning.effort":
+        # Both modes rewrite the Responses ``reasoning`` object in place.
+        raise ReasoningSurfaceError(
+            f"{name}: reasoning.persistent needs write=parameters.reasoning.effort"
+        )
     if write is not None and write not in WRITE_PATHS:
         raise ReasoningSurfaceError(
             f"{name}: reasoning.write={write!r} is not a known write path"
@@ -219,6 +251,17 @@ def apply_reasoning_effort(
     Returns:
         Tuple of (parameters, extra_body) — the same objects, mutated.
     """
+    if surface and level == PERSISTENT and surface.get("persistent"):
+        reasoning = parameters.get("reasoning")
+        reasoning = dict(reasoning) if isinstance(reasoning, dict) else {}
+        if surface["persistent"] == "hosted":
+            # The API refuses an effort beside the mode.
+            reasoning.pop("effort", None)
+            reasoning["experimental"] = {"persistent": {"deadline": f"{PERSISTENT_TURN_S // 3600}h"}}
+        else:
+            reasoning["effort"] = "disabled"
+        parameters["reasoning"] = reasoning
+        return parameters, extra_body
     if not surface or level not in REASONING_LEVELS:
         return parameters, extra_body
 

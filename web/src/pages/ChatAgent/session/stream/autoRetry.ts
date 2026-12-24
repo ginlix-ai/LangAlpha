@@ -9,11 +9,12 @@
  * reply failed, with Retry on it, once it stops.
  */
 
+import type { ComposerDraft } from '@/components/ui/chat-input.types';
 import { isOnline, waitForOnline } from '@/lib/network';
 import { holdReload } from '@/lib/reloadHolds';
 import { failAssistantMessage } from './finalizeMessage';
 import { updateMessage } from '../../hooks/utils/messageHelpers';
-import type { ChartView } from '@/pages/MarketView/types/chartView';
+import { hasPackContext, type PackRequestContext } from '@/packs/wire';
 import type { CommentSend } from '@/types/api';
 import type { ChatMessage } from '@/types/chat';
 import type { SSEEvent, SetMessages } from '../types';
@@ -65,27 +66,33 @@ export interface TurnRequest {
   /** A send the server may never have seen goes again under its first key,
    * so a copy that did arrive is adopted rather than doubled. */
   requestKey?: string;
+  /** A resend still owes the original draft its acceptance receipt. */
+  onAccepted?: (turn?: number, key?: string, steered?: boolean) => void;
+  /** A definite pre-START refusal restores the draft held under its original key. */
+  sideDraftKey?: string;
+  sideIds?: string[];
+  shareDraft?: ComposerDraft;
   /** The file comments the send carries, which a resend carries again,
    * and where the person read as they sent them. */
   artifactComments?: CommentSend;
-  /** What the charts beside the composer showed at the send, which a
-   * resend or a Retry of it carries again. */
-  chartViews?: ChartView[];
+  /** What the packs added to the send (a chart's view), which a resend or a
+   * Retry of it carries again. */
+  packContext?: PackRequestContext;
 }
 
 /** What a turn carries besides what it sends and where it runs from. */
 type TurnFlags = Pick<TurnRequest, 'keepFullContext'>;
 /** What a send carries that its Retry carries again. */
-type ResentFlags = TurnFlags & Pick<TurnRequest, 'chartViews'>;
+type ResentFlags = TurnFlags & Pick<TurnRequest, 'packContext' | 'onAccepted' | 'sideIds'>;
 
 export const sendRequest = (
   message: string,
   additionalContext: Record<string, unknown>[] | null,
-  { artifactComments, chartViews, ...flags }: ResentFlags & Pick<TurnRequest, 'subagentsAllowed' | 'artifactComments'> = {},
+  { artifactComments, packContext, ...flags }: ResentFlags & Pick<TurnRequest, 'subagentsAllowed' | 'artifactComments'> = {},
 ): TurnRequest => ({
   message, additionalContext, checkpointId: null, forkFromTurn: null, retryOf: null, ...flags,
   ...(artifactComments?.ids.length ? { artifactComments } : {}),
-  ...(chartViews?.length ? { chartViews } : {}),
+  ...(hasPackContext(packContext) ? { packContext } : {}),
 });
 
 export const forkRequest = (
@@ -99,10 +106,10 @@ export const forkRequest = (
 export const retryRequest = (
   runId: string | null,
   additionalContext: Record<string, unknown>[] | null,
-  { chartViews, ...flags }: ResentFlags = {},
+  { packContext, ...flags }: ResentFlags = {},
 ): TurnRequest => ({
   message: null, additionalContext, checkpointId: null, forkFromTurn: null, retryOf: { runId }, ...flags,
-  ...(chartViews?.length ? { chartViews } : {}),
+  ...(hasPackContext(packContext) ? { packContext } : {}),
 });
 
 /** The Retry a reply gets when nothing better is known: the thread's latest
@@ -124,7 +131,9 @@ export function recoveryRequest(
   if (notice.recovery === 'resend') return request;
   return retryRequest(failedRunId, request?.additionalContext ?? null, {
     keepFullContext: request?.keepFullContext,
-    chartViews: request?.chartViews,
+    packContext: request?.packContext,
+    onAccepted: request?.onAccepted,
+    sideIds: request?.sideIds,
   });
 }
 

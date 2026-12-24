@@ -17,7 +17,7 @@ import type { Computer, ComputerReinstall } from '@/types/api';
 
 import { StartFailureNote } from './computerParts';
 import { RadioCardGroup, type RadioCardOption } from './radioCardGroup';
-import { restartRefusal, shownStartFailure, suggestedNewFolder } from './startFailure';
+import { restartRefusal, startFailureView, suggestedNewFolder } from './startFailure';
 
 type FolderChoice = ComputerReinstall['folder'];
 
@@ -43,34 +43,33 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
   const formId = useId();
   const folderId = useId();
   const hintId = useId();
-  const failure = shownStartFailure(computer);
+  const failure = startFailureView(computer)?.failure ?? null;
   const root = computer.root_dir;
-  // A folder another computer holds is the case taking it back is for; a
-  // folder that cannot be used at all is more likely left for a new one.
-  const [choice, setChoice] = useState<FolderChoice>(failure?.code === 'root_dir' ? 'new' : 'take_back');
+  // Taking the folder back keeps this computer's own. A folder that cannot be
+  // used at all is more likely left for a new one, and so is one a computer
+  // that finished its setup holds, where this one never finished its own.
+  const neverBuilt = computer.provider_ref === null;
+  const [choice, setChoice] = useState<FolderChoice>(
+    failure?.code === 'root_dir' || (failure?.owner_unfinished === false && neverBuilt) ? 'new' : 'take_back',
+  );
   const [newFolder, setNewFolder] = useState(() => suggestedNewFolder(root));
   // The body last sent, so a refusal is read against the folder it was about.
   const [sent, setSent] = useState<ComputerReinstall | null>(null);
+  // The failure a refusal proved out of date, by its time, so a later request
+  // does not bring its description back; a newer failure is shown as it is.
+  const [outdatedAt, setOutdatedAt] = useState<string | null>(null);
 
   const typed = newFolder.trim();
   // Taken back only from the computer shown holding it: one that marked the
-  // folder since is refused, for the user to see before choosing again.
-  const takeBack: ComputerReinstall = failure?.owner
-    ? { folder: 'take_back', take_over: failure.owner }
-    : { folder: 'take_back' };
+  // folder since, or finished the setup described as unfinished, is refused,
+  // for the user to see before choosing again.
+  const takeBack: ComputerReinstall = {
+    folder: 'take_back',
+    ...(failure?.owner && { take_over: failure.owner }),
+    ...(failure?.owner_unfinished && { take_over_unfinished: true }),
+  };
   const body: ComputerReinstall | null =
     choice === 'take_back' ? takeBack : typed && typed !== root ? { folder: 'new', root_dir: typed } : null;
-
-  const send = (next: ComputerReinstall) => {
-    setSent(next);
-    onSubmit(next);
-  };
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (busy || !body) return;
-    send(body);
-  };
 
   const refusal = error && !busy ? restartRefusal(error, t, 'reinstall') : null;
   // Taking the new folder is offered only while it is still the one refused.
@@ -83,30 +82,60 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
       ? { folder: 'take_back' as const, take_over: refusal.takeOver }
       : null;
 
+  // The setup described as unfinished has finished since: the refusal says
+  // what holds the folder now.
+  const outdated = Boolean(
+    failure?.owner_unfinished &&
+      ((sent?.folder === 'take_back' && refusal?.takeOver) || outdatedAt === failure.at),
+  );
+
+  const send = (next: ComputerReinstall) => {
+    if (outdated && failure) setOutdatedAt(failure.at);
+    setSent(next);
+    onSubmit(next);
+  };
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (busy || !body) return;
+    send(body);
+  };
+
   const backupOn = computer.files_backup !== false;
   // A folder that cannot be used at all is no other computer's to take back.
   const canTakeBack = failure?.code !== 'root_dir';
+  const takeBackDescription = () => {
+    if (failure?.owner_unfinished && !outdated) {
+      return t(
+        'computers:computer.reinstall.takeBackUnfinished',
+        "Keep using {{folder}}. A {{brand}} setup that didn't finish holds it now. If that setup is still running, it won't finish. The files in the folder stay.",
+        { folder: root },
+      );
+    }
+    if (failure?.owner) {
+      return t(
+        'computers:computer.reinstall.takeBackOwned',
+        'Keep using {{folder}}. Another computer works in it now, possibly one from another {{brand}} account or server. That computer stops working on this machine. The files in the folder stay.',
+        { folder: root },
+      );
+    }
+    return t(
+      'computers:computer.reinstall.takeBackDesc',
+      'Keep using {{folder}}. If another computer works in it now, that computer stops working on this machine. The files in the folder stay.',
+      { folder: root },
+    );
+  };
   const choices: RadioCardOption<FolderChoice>[] = [
     {
       value: 'take_back',
-      title: t('computer.reinstall.takeBack', 'Take the folder back'),
-      description: failure?.owner
-        ? t(
-            'computer.reinstall.takeBackOwned',
-            'Keep using {{folder}}. Another computer works in it now, possibly one from another LangAlpha account or server. That computer stops working on this machine. The files in the folder stay.',
-            { folder: root },
-          )
-        : t(
-            'computer.reinstall.takeBackDesc',
-            'Keep using {{folder}}. If another computer works in it now, that computer stops working on this machine. The files in the folder stay.',
-            { folder: root },
-          ),
+      title: t('computers:computer.reinstall.takeBack', 'Take the folder back'),
+      description: takeBackDescription(),
       disabled: busy,
     },
     {
       value: 'new',
-      title: t('computer.reinstall.newFolder', 'Use a new folder'),
-      description: t('computer.reinstall.newFolderDesc', 'Start again in another folder on this machine. The old folder is left as it is.'),
+      title: t('computers:computer.reinstall.newFolder', 'Use a new folder'),
+      description: t('computers:computer.reinstall.newFolderDesc', 'Start again in another folder on this machine. The old folder is left as it is.'),
       disabled: busy,
     },
   ];
@@ -118,7 +147,7 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
         {t('common.cancel')}
       </Button>
       <Button type="submit" form={formId} disabled={busy || !body} aria-busy={busy}>
-        {busy ? t('computer.reinstall.submitting', 'Reinstalling...') : t('computer.reinstall.submit', 'Reinstall')}
+        {busy ? t('computers:computer.reinstall.submitting', 'Reinstalling...') : t('computers:computer.reinstall.submit', 'Reinstall')}
       </Button>
     </div>
   );
@@ -126,9 +155,9 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
   return (
     <ModalShell
       labelId={titleId}
-      title={t('computer.reinstall.title', 'Reinstall {{name}}', { name: computer.name })}
+      title={t('computers:computer.reinstall.title', 'Reinstall {{name}}', { name: computer.name })}
       subtitle={t(
-        'computer.reinstall.desc',
+        'computers:computer.reinstall.desc',
         'Choose the folder this computer works in on its machine. It starts again once that is set up.',
       )}
       onClose={onClose}
@@ -139,17 +168,17 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
       footer={footer}
     >
       <form id={formId} onSubmit={submit} className="flex flex-col gap-4">
-        {failure && <StartFailureNote failure={failure} className="text-sm" />}
+        {failure && !outdated && <StartFailureNote failure={failure} computer={computer} className="text-sm" />}
         <RadioCardGroup
           options={options}
           value={choice}
           onChange={setChoice}
-          label={t('computer.reinstall.folderLabel', 'Folder')}
+          label={t('computers:computer.reinstall.folderLabel', 'Folder')}
         />
         {choice === 'new' && (
           <div className="flex flex-col gap-1">
             <label htmlFor={folderId} className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-              {t('computer.reinstall.newFolderLabel', 'New folder')}
+              {t('computers:computer.reinstall.newFolderLabel', 'New folder')}
             </label>
             <Input
               id={folderId}
@@ -164,9 +193,9 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
             />
             <span id={hintId} className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
               {backupOn
-                ? t('computer.reinstall.newFolderBackup', 'Workspace files come back from their backup.')
+                ? t('computers:computer.reinstall.newFolderBackup', 'Workspace files come back from their backup.')
                 : t(
-                    'computer.reinstall.newFolderNoBackup',
+                    'computers:computer.reinstall.newFolderNoBackup',
                     'Backup is off for this computer, so workspace files stay in {{folder}}. Copy them over yourself if you need them.',
                     { folder: root },
                   )}
@@ -183,7 +212,7 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
             {takeNew && (
               <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
                 {t(
-                  'computer.reinstall.takeNewNote',
+                  'computers:computer.reinstall.takeNewNote',
                   'Taking it stops that computer working there. The files in it stay. Or enter another folder.',
                 )}{' '}
                 <button
@@ -192,14 +221,14 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
                   style={{ color: 'var(--color-text-primary)' }}
                   onClick={() => send(takeNew)}
                 >
-                  {t('computer.reinstall.takeNew', 'Take this folder')}
+                  {t('computers:computer.reinstall.takeNew', 'Take this folder')}
                 </button>
               </p>
             )}
             {takeBackAgain && (
               <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
                 {t(
-                  'computer.reinstall.takeBackAgainNote',
+                  'computers:computer.reinstall.takeBackAgainNote',
                   'Taking it back stops that computer working there. The files in it stay.',
                 )}{' '}
                 <button
@@ -208,7 +237,7 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
                   style={{ color: 'var(--color-text-primary)' }}
                   onClick={() => send(takeBackAgain)}
                 >
-                  {t('computer.reinstall.takeBackAgain', 'Take it back from that computer')}
+                  {t('computers:computer.reinstall.takeBackAgain', 'Take it back from that computer')}
                 </button>
               </p>
             )}

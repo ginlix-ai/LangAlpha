@@ -23,7 +23,7 @@ import { AnimatePresence } from '@/lib/framer';
 import type { Computer, WorkspaceMove, WorkspaceMoveError } from '@/types/api';
 
 import { apiErrorReason, moveRefusal } from '../utils/api';
-import { PREPARING_UI, computerStatusUi, isComputerPreparing, liveComputers, takesWorkspaces } from '../utils/computerStatus';
+import { computerStatusUi, liveComputers, takesWorkspaces } from '../utils/computerStatus';
 import { useComputers } from '../hooks/useComputers';
 import { useComputerSource } from '../hooks/useComputerSource';
 import {
@@ -156,7 +156,7 @@ function MovePanel({ workspace, onClose }: { workspace: MoveWorkspaceTarget; onC
   const backupTime = backupAge(backedUpAt, locale, now);
   const cancelError = cancelRequest.error
     ? moveRefusal(cancelRequest.error)?.message
-      ?? apiErrorReason(cancelRequest.error)
+      ?? apiErrorReason(cancelRequest.error, t)
       ?? t('workspace.move.cancelFailed', "Couldn't cancel the move. Try again.")
     : null;
 
@@ -385,7 +385,7 @@ function MovePanel({ workspace, onClose }: { workspace: MoveWorkspaceTarget; onC
  * Disabled while it cannot take a workspace.
  */
 function computerOption(t: Translate, computer: Computer, source: string | null): RadioCardOption<string> {
-  const status = isComputerPreparing(computer) ? PREPARING_UI : computerStatusUi(computer.status);
+  const status = computerStatusUi(computer);
   return {
     value: computer.computer_id,
     title: computer.name,
@@ -412,7 +412,7 @@ function moveProgressLabel(t: Translate, move: WorkspaceMove): string {
 
 /** A refused or failed request, in the server's words when it gave some. */
 function requestErrorMessage(err: unknown, t: Translate): string {
-  return moveRefusal(err)?.message ?? apiErrorReason(err) ?? t('workspace.move.failed', "Couldn't move this workspace. Try again.");
+  return moveRefusal(err)?.message ?? apiErrorReason(err, t) ?? t('workspace.move.failed', "Couldn't move this workspace. Try again.");
 }
 
 /** The files a backup could not save, one per line, the way a spec change lists them. */

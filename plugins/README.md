@@ -21,6 +21,15 @@ and the skills it owns are the directories under its `skills/` -- the same
 layout an uploaded package arrives in, so nothing about reading one depends on
 whether it shipped in the image.
 
+A bundle belongs to the base unless a pack's agent part names it
+(`src/packs/<name>/agent.py`). A deployment that does not run a pack loads
+none of its bundles and none of its skills, wherever their folders sit, so no
+server, skill or Plugins page row of it appears. A pack may also keep its
+bundles in a `plugins/` folder of its own, read beside this one
+(`examples/packs/example/plugins/` is the sample's). Every bundle there is
+the pack's, and its agent part names each one. No two folders hold a bundle
+of one name.
+
 ## What goes where
 
 `mcp.json` is the portable half and it is closed: `additionalProperties: false`
@@ -40,9 +49,10 @@ instead of bending `mcp.json`:
       "<mcp.json key>": {
         "description": "one line, shown in the UI and the prompt",
         "instruction": "when and how the agent should reach for it",
-        "tool_exposure_mode": "summary | detailed",
+        "tool_exposure_mode": "summary | compact | detailed",
         "vault_blueprints": [{ "name": "...", "label": "...", "regex": "..." }],
-        "icon": "brand.example.com"
+        "icon": "brand.example.com",
+        "tool_word": "web"
       }
     },
     "secrets": [
@@ -61,13 +71,43 @@ instead of bending `mcp.json`:
 
 - **`servers`** is keyed by the `mcp.json` entry key. `description` and
   `instruction` reach the agent's prompt, so they are worth writing carefully;
-  `tool_exposure_mode` decides whether the agent sees full tool signatures
-  (`detailed`) or a summary. A server's `icon` is for one whose brand is not
+  `tool_exposure_mode` sets how much the agent sees up front. `summary` shows
+  the tool count. [`compact`](#compact-tool-discovery) lists Python signatures with
+  defaults, collection types and choices derived from the wrapper schemas.
+  A shared `x-compact-note` on all of a bundled server's input schemas
+  adds one line for the servers that share it. The four bundled market
+  servers use it for [result units](../mcp_servers/AGENT_CONTRACT.md#result-units).
+  `detailed` includes parameter types, return types and tool descriptions.
+  Full docs stay available in every mode. User and organization servers fall
+  back to counts above 25 tools or 8,000 characters per listing.
+  A server's `icon` is for one whose brand is not
   the package's, and takes the same values as the package's below. An
   uploaded plugin may declare `description`, `instruction`,
   `tool_exposure_mode` and `icon` too; `vault_blueprints` is read here only,
   because a user plugin declares its credentials through the namespace's
   `secrets[]`, which also says where each one binds.
+  `"tool_word"`, read here only, names the tool word (`web`, `code`,
+  `shell`, or one a pack's agent part defines, such as finance's
+  `market_data`) a bot's tool settings switch the server off with, beside
+  that word's own tools: a turn with the word off reaches the server neither
+  from code, a subagent nor a direct tool, and a skill whose `needs_servers`
+  names it is withheld. A word only a pack that does not run defines is
+  ignored; one nothing defines leaves the server out, logged as an error.
+  `"save_results": true`, never read from an uploaded plugin, keeps a copy of
+  every successful reply the server gives the agent's code (an error reply
+  is not kept), for a server whose calls cost money: a script that dies after
+  the call leaves the reply on disk, and the agent reads it back rather than
+  paying again. The computer's client writes
+  `{"server", "tool", "arguments", "saved_at", "result"}` as JSON to
+  `<server>/<UTC time>-<tool>-<argument hash>.json` in the calling thread's
+  folder, `.agents/tool_results/<thread>/` in the workspace (the command's
+  `LANGALPHA_TOOL_RESULTS_DIR`), keeps that server's newest 200 there, and
+  adds the file's workspace-relative path to a reply that is an object as
+  `saved_to`. In a shared workspace the app shows the copies only to the
+  people who can open that thread. A copy that cannot be written costs a line on stderr,
+  never the reply. Calls made as direct tool calls rather than from code are
+  not kept. Say where the copies are in the server's `instruction` or the
+  skill that documents the tool, so the agent looks there.
 - **`secrets`** declares each credential an uploaded plugin needs, with the
   vault blueprint fields plus `bind`: where the secret lands. A bind names
   the `mcp.json` key and exactly one of `env` (stdio servers) or `header`
@@ -77,9 +117,26 @@ instead of bending `mcp.json`:
   credentials either way; the reference is written only into the installed
   server.
 - **`skills`** describes skills the bundle carries, keyed by directory name.
+  `"needs_servers": ["search", "files"]` requires both named built-in MCP
+  servers, which may come from other bundles. Omit the field to require all
+  servers in this bundle. Use `"needs_servers": []` for instructions that
+  need none. An unavailable server or malformed list withholds the skill.
   `"needs_own_data": true` marks one whose work is the user's own data (their
   profile, portfolio, dashboard or vault), which a turn in a shared workspace
-  cannot read, so those turns are not offered it. Read from a bundle only.
+  cannot read, so those turns are not offered it. `"needs_features":
+  ["<feature>", ...]` marks one that teaches a feature some accounts lack
+  (keys from `src/config/features.py`): a computer whose owner does not have
+  every one of them, resolved as the server resolves that account's features
+  and a shared workspace's through its organization, is not given the skill,
+  and neither the turn nor the Plugins page lists it. While the owner's
+  features cannot be read, the skill stays. A `needs_features` that is not
+  such a list withholds the skill from everyone. `"needs_roles": ["<role>",
+  ...], "role_source": "<word>"` marks one only people holding at least one
+  of those roles get (an admin's how-to): the roles come from the audience
+  source a part registers under that word, the same one an MCP server's
+  audience uses. While the roles cannot be read the skill is withheld, and
+  one naming a word no part registers is withheld from everyone. A declaration for a skill
+  directory the bundle does not carry is ignored. Read from a bundle only.
 - **`icon`** names the site that owns the plugin's mark, or the `https`
   address of the image itself when no site serves it as an icon. The plugin's
   servers wear it too unless one names its own, here or in the handshake. Ours
@@ -87,11 +144,85 @@ instead of bending `mcp.json`:
   network still draws them. An uploaded plugin without one shows its
   homepage's mark, or the account's avatar when that homepage is on GitHub.
 
+## Compact tool discovery
+
+Set `tool_exposure_mode` to `compact` and publish choices in each tool's
+`inputSchema.properties`. The listing follows the schema returned by
+`tools/list` on discovery. It uses the wrapper's Python names and defaults.
+The same rules apply to bundled and connected servers.
+
+The registry adds one Python example above the listing. It takes the first
+short, validated read-only call from a visible bundled server in compact
+mode, in the agent's preferred server order. Declare `readOnlyHint` and
+supply [input examples](../mcp_servers/AGENT_CONTRACT.md#examples-for-generated-calls).
+If the output schema declares `data` as an array, the example prints its
+last three rows alongside the envelope metadata and preserves an error
+reply. Otherwise it prints up to 500 characters. Keep server
+instructions for constraints such as required date ranges. If no eligible
+call exists, the listing omits the example.
+
+- Declare `outputSchema.properties.data` to make compact discovery show the
+  result shape. Plain arrays need no hint. Objects show `→ record` or their
+  top-level `properties`, for example `→ {titles, authors}`. A two-way
+  `anyOf` can show `→ list | {titles, authors}`. Explain which input selects
+  the shape in the server instruction. These are possible keys, and a partial
+  result can omit a section. Keep record fields in the tool docs. Hints are
+  limited to eight short identifiers and 128 characters. Connected servers
+  pick them up on the next discovery.
+- Use `enum` for a closed set. Up to ten short scalar values appear in full.
+  Longer sets show the first three as examples. Put common values first.
+  Identical choices for the same argument appear once per server. If the
+  choices differ, the listing names the tools they apply to.
+- Use `examples` on an open argument. Two or more examples show up to five
+  with `e.g.`. One example stays in the generated docs. Short tokens such
+  as `1hour` and `en-US` work best. Long or complex values stay out of the
+  listing.
+- To narrow an enum based on one other argument, add `x-enum-by` to the
+  dependent property. Use the sibling's wire name and map its string values
+  to subsets of the full enum. Unlisted cases keep the full set. This
+  extension guides discovery. The server still validates the combination.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "format": {"type": "string", "enum": ["png", "svg"]},
+    "scale": {
+      "type": "integer",
+      "enum": [1, 2, 3],
+      "default": 1,
+      "x-enum-by": {"format": {"svg": [1]}}
+    }
+  },
+  "required": ["format"]
+}
+```
+
+A tool named `export_image` with this schema appears as
+
+```text
+- export_image(format, scale=1)
+  format: png|svg
+  scale: 1|2|3
+  export_image.scale when format=svg: 1
+```
+
+A bundled server can put one shared result convention in `x-compact-note`
+at the root of every input schema. The prompt groups identical notes across
+servers in all exposure modes. User and organization servers cannot supply
+these notes.
+
 ## Writing a skill
 
 A skill is prompt surface, as a tool's docstring is (`src/tools/AGENTS.md`).
 Its `description` is read on every turn, its `SKILL.md` once the skill is
 loaded, and a file under `references/` when `SKILL.md` points the agent at it.
+
+A shipped skill is also registered: a `SkillDefinition` in
+`src/harness/agent/middleware/skills/registry.py` for a base bundle, or in the
+pack's agent part for a pack's, with the frontmatter `description` copied
+verbatim. Without one the Skills and Plugins pages never list it, and the agent
+reads it among the account's own skills as user-supplied text.
 
 - **Every sentence changes what the agent does**: which skill it picks, what
   it builds, or what it does with a result. One the model would follow anyway

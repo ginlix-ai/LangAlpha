@@ -3,41 +3,28 @@
  */
 import { api } from '@/api/client';
 import { displaySpelling, venueLabelForSymbol } from '@/lib/bars/exchanges';
+import { effectivePhase, type ExtendedHoursType } from '@/lib/bars/marketSession';
 import { queryKeys } from '@/lib/queryKeys';
+import { splitSession } from '@/packs/finance/quotes/sessionSplit';
+import type { ExtendedSessionFields } from '@/types/market';
 
 export interface MarketStatusData {
   market?: string;
   afterHours?: boolean;
   earlyHours?: boolean;
+  /** The overnight session (21:00 to 04:00 New York); `market` reads `extended-hours` then. */
+  overnight?: boolean;
   [key: string]: unknown;
-}
-
-/** The extended-session fields, in either spelling: a display row's camelCase or the raw snapshot's snake_case. */
-interface ExtendedHoursRow {
-  earlyTradingChangePercent?: number | null;
-  lateTradingChangePercent?: number | null;
-  early_trading_change_percent?: number | null;
-  late_trading_change_percent?: number | null;
-  lastMinuteClose?: number | null;
-  last_minute_close?: number | null;
-  earlyTradingChange?: number | null;
-  early_trading_change?: number | null;
-  lateTradingChange?: number | null;
-  late_trading_change?: number | null;
-  regularClose?: number | null;
-  regular_close?: number | null;
-  regularTradingChange?: number | null;
-  regular_trading_change?: number | null;
-  previousClose?: number | null;
-  previous_close?: number | null;
 }
 
 /** A quote row as {@link sessionQuote} reads it: its own figures, and its extended-session fields beside them. */
 export interface SessionRow {
+  /** The listing, so a row that cannot trade overnight (an index, a foreign listing) is read as closed then. */
+  symbol?: string | null;
   price?: number | null;
   change?: number | null;
   changePercent?: number | null;
-  session?: ExtendedHoursRow | null;
+  session?: ExtendedSessionFields | null;
 }
 
 /** One row of `GET /api/v1/market-data/search/stocks`. */
@@ -70,17 +57,30 @@ export function normalizeIndexKey(symbol: string): string {
   return String(symbol ?? '').trim().replace(/^\^/, '').toUpperCase();
 }
 
+const SESSION_LABEL: Record<ExtendedHoursType, { long: string; short: string }> = {
+  pre: { long: 'Pre-Market', short: 'PM' },
+  post: { long: 'After-Hours', short: 'AH' },
+  overnight: { long: 'Overnight', short: 'ON' },
+};
+
+/** The extended session each phase of the market status is in; the regular session splits nothing. */
+const PHASE_SESSION: Record<Exclude<MarketPhase, 'unknown'>, ExtendedHoursType | null> = {
+  open: null,
+  pre: 'pre',
+  after: 'post',
+  overnight: 'overnight',
+  closed: 'post',
+};
+
 export interface SessionQuote {
   /**
-   * The row's big number and its change. In an extended session it is the
-   * last official close (market convention): today's regular close after
-   * hours with its change against the previous close, the previous close
-   * before the open with no change yet. Otherwise it is the row's own price.
+   * The row's big number and its change: in an extended session the last
+   * official close `splitSession` names, otherwise the row's own figures.
    */
   headline: { price: number | null; change: number | null; pct: number | null };
   /** The extended-hours print against its own anchor, when the venue is in one and the row carries it. */
   ext: {
-    type: 'pre' | 'post';
+    type: ExtendedHoursType;
     label: string;
     price: number;
     change: number | null;
@@ -90,10 +90,10 @@ export interface SessionQuote {
 
 /**
  * Split a quote into its official close and its extended-hours move, the one
- * rule the stock header and every watchlist or portfolio row follow, so the
- * extended move is never counted inside the headline change as well. The
- * headline defaults to the row's own figures. A live tick (`livePrice`)
- * stands in for the row's extended price.
+ * rule the stock header and every watchlist or portfolio row follow
+ * (`splitSession`), with the session read off the market status. The headline
+ * keeps the row's own figures unless the row shows an extended move. A live
+ * tick (`livePrice`) stands in for the row's extended price.
  */
 export function sessionQuote(
   marketStatus: MarketStatusData | null,
@@ -110,65 +110,16 @@ export function sessionQuote(
 ): SessionQuote {
   const asIs: SessionQuote = { headline: { price: row?.price ?? null, change: row?.change ?? null, pct: row?.changePercent ?? null }, ext: null };
   const data = row?.session ?? null;
-  const isRegularOpen = marketStatus?.market === 'open' && !marketStatus?.afterHours && !marketStatus?.earlyHours;
-  const isPreMarket = marketStatus?.earlyHours === true;
-  const earlyPct = data?.earlyTradingChangePercent ?? data?.early_trading_change_percent ?? null;
-  const latePct = data?.lateTradingChangePercent ?? data?.late_trading_change_percent ?? null;
-  // An unknown session splits nothing, and a pre-market session without an
-  // early move never falls back to the previous evening's late move.
-  const type: 'pre' | 'post' | null = isPreMarket
-    ? (earlyPct != null ? 'pre' : null)
-    : marketStatus != null && !isRegularOpen && latePct != null ? 'post' : null;
-  if (!type) return asIs;
-  const label = type === 'pre' ? (shortLabels ? 'PM' : 'Pre-Market') : (shortLabels ? 'AH' : 'After-Hours');
-  const rawPct = (type === 'pre' ? earlyPct : latePct) as number;
-
-  const rowPrev = data?.previousClose ?? data?.previous_close ?? null;
-  // Prefer the provider-exact close; the change fields are served at reduced
-  // precision (1dp), so deriving the close from them is off by cents.
-  const regularChange = data?.regularTradingChange ?? data?.regular_trading_change ?? null;
-  const regularClose = data?.regularClose ?? data?.regular_close
-    ?? (rowPrev != null && regularChange != null ? rowPrev + regularChange : null);
-  const prev = previousClose ?? rowPrev;
-  const settledClose = type === 'post' ? regularClose : prev;
-  if (settledClose == null) return asIs;
-
-  // The extended moves are declared against different closes: early
-  // (pre-market) vs the previous daily close, late (after-hours) vs today's
-  // regular close. Anchoring both on prevClose produced nonsense post prices.
-  const anchor = type === 'post' ? regularClose : rowPrev;
-
-  // Extended price precedence: the live tick, then the minute-aggregate close
-  // (the consolidated last sale — what the chart's bars show; the provider's
-  // last_trade and the change fields derived from it can track an odd-lot
-  // print that doesn't update the official last) → exact dollar change →
-  // rounded percent. When a print is used, the whole triple is re-derived
-  // from it so price/change/percent stay one coherent statement. Nothing is
-  // rounded here: a sub-dollar move rounded to the cent reads 0.00% on a +2%
-  // print.
-  const printed = livePrice ?? data?.lastMinuteClose ?? data?.last_minute_close ?? null;
-  const extDollar = type === 'post'
-    ? (data?.lateTradingChange ?? data?.late_trading_change ?? null)
-    : (data?.earlyTradingChange ?? data?.early_trading_change ?? null);
-  let extPrice: number | null;
-  let extChange: number | null;
-  let extPct = rawPct;
-  if (printed != null && anchor != null) {
-    extPrice = printed;
-    extChange = printed - anchor;
-    if (anchor) extPct = (extChange / anchor) * 100;
-  } else {
-    extChange = extDollar ?? (anchor != null ? anchor * (rawPct / 100) : null);
-    extPrice = livePrice ?? (anchor != null && extChange != null ? anchor + extChange : null);
-  }
-  if (extPrice == null) return asIs;
-
-  const settledChange = type === 'post' && prev != null ? settledClose - prev : null;
-  const settledPct = settledChange != null && prev ? (settledChange / prev) * 100 : null;
-  return {
-    headline: { price: settledClose, change: settledChange, pct: settledPct },
-    ext: { type, label, price: extPrice, change: extChange, pct: extPct },
-  };
+  // The venue's phase as this listing lives it: the night closes an index.
+  const phase = effectivePhase(marketPhase(marketStatus), row?.symbol) as MarketPhase;
+  // A status that names no market (a failed read) still splits an
+  // after-hours move the row carries, but nothing a live tick alone suggests.
+  const session = phase !== 'unknown' ? PHASE_SESSION[phase]
+    : marketStatus != null && data?.lateTradingChangePercent != null ? 'post' : null;
+  const { headline, ext } = splitSession(data, session, { livePrice, previousClose });
+  if (!headline || !ext) return asIs;
+  const label = shortLabels ? SESSION_LABEL[ext.type].short : SESSION_LABEL[ext.type].long;
+  return { headline, ext: { ...ext, label } };
 }
 
 /**
@@ -237,7 +188,7 @@ export async function searchStocks(
 
 /**
  * GET /api/v1/market-data/market-status
- * Returns { market, afterHours, earlyHours, serverTime, exchanges }
+ * Returns { market, afterHours, earlyHours, overnight, serverTime, exchanges }
  */
 export async function fetchMarketStatus({ signal }: { signal?: AbortSignal } = {}): Promise<MarketStatusData> {
   try {
@@ -264,11 +215,14 @@ export function marketStatusQuery() {
   };
 }
 
-export type MarketPhase = 'open' | 'pre' | 'after' | 'closed' | 'unknown';
+export type MarketPhase = 'open' | 'pre' | 'after' | 'overnight' | 'closed' | 'unknown';
 
 /** Which US session the market status describes. */
 export function marketPhase(status: MarketStatusData | null | undefined): MarketPhase {
   if (!status || !status.market) return 'unknown';
+  // Overnight wins over the early and after-hours flags; whether those are
+  // also set then is not settled. Every reader of the session goes through here.
+  if (status.overnight) return 'overnight';
   if (status.earlyHours) return 'pre';
   if (status.afterHours) return 'after';
   if (status.market === 'open') return 'open';
@@ -279,6 +233,7 @@ const PHASE_KEY: Record<MarketPhase, string> = {
   open: 'menubar.market.open',
   pre: 'menubar.market.pre',
   after: 'menubar.market.after',
+  overnight: 'menubar.market.overnight',
   closed: 'menubar.market.closed',
   unknown: 'menubar.market.unknown',
 };

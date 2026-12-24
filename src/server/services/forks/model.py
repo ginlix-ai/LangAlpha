@@ -24,12 +24,12 @@ from typing import Any, Literal, Mapping, Optional, Union
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from ptc_agent.agent.transcript.identity import DIGEST_VERSION, Window
+from harness.agent.transcript.identity import DIGEST_VERSION, Window
 from src.server.services.history.branch import stale_fork_detail
 
 logger = logging.getLogger(__name__)
 
-CutName = Literal["through_turn", "before_turn"]
+CutName = Literal["through_turn", "before_turn", "latest_step"]
 
 
 @dataclass(frozen=True)
@@ -49,7 +49,14 @@ class BeforeTurn:
     name: CutName = "before_turn"
 
 
-Cut = Union[ThroughTurn, BeforeTurn]
+@dataclass(frozen=True)
+class LatestStep:
+    """The latest saved step on the current branch, even during a turn."""
+
+    name: CutName = "latest_step"
+
+
+Cut = Union[ThroughTurn, BeforeTurn, LatestStep]
 CUTS: dict[str, type[ThroughTurn] | type[BeforeTurn]] = {
     "through_turn": ThroughTurn,
     "before_turn": BeforeTurn,
@@ -79,6 +86,14 @@ DURABLE = ForkKind(
 )
 
 
+SIDE_CHAT = ForkKind(
+    name="side_chat",
+    cuts=(LatestStep,),
+    copy_task_runs=False,
+    copy_scratchpad=False,
+)
+
+
 @dataclass(frozen=True)
 class ForkRequest:
     source_thread_id: str
@@ -90,6 +105,7 @@ class ForkRequest:
     title: Optional[str] = None
     #: The surface the fork is made from ("web", a channel), as a thread records it.
     platform: Optional[str] = None
+    creation_key: str | None = None
 
 
 #: The key in a fork's thread metadata that records where it came from.
@@ -118,6 +134,8 @@ class BorrowedSegment(BaseModel):
     #: The last transcript file (``turn-NNNN``) of the turns shown from it;
     #: its first is the previous segment's last plus one, or 1.
     runs_through: int
+    #: Only needed when some ledger turns never reached a checkpoint.
+    file_turns: tuple[int, ...] = ()
 
 
 class BorrowedTask(BaseModel):
@@ -146,8 +164,7 @@ class BorrowedTask(BaseModel):
 class ForkHead(BaseModel):
     """The transcript window at the cut (``transcript.identity.Window``)
     taken over every message there, the source's trimmed ones and the ones
-    its checkpoint still held: ``runs`` is the last transcript file the fork
-    borrows, and its own files number from ``runs + 1``. Empty for a fork of
+    its checkpoint still held, including any hidden prefix. Empty for a fork of
     a thread with no history."""
 
     model_config = ConfigDict(frozen=True)
@@ -199,6 +216,8 @@ class Borrowing(BaseModel):
     head: ForkHead = ForkHead()
     #: The finished tasks it carried, each with where its lane was then.
     task_lanes: tuple[BorrowedTask, ...] = ()
+    #: Inherited summaries can point outside the visible transcript.
+    context_sources: tuple[str, ...] = ()
 
     def task_lane(self, task_id: str) -> Optional[BorrowedTask]:
         return next((t for t in self.task_lanes if t.task_id == task_id), None)
@@ -223,6 +242,15 @@ class ForkLineage(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     kind: str
+    #: A regular fork can retain private side-chat messages in its checkpoint
+    #: even when it borrows no visible turns from that chat.
+    private_context: bool = False
+    #: The shared parent was deleted by someone else. Keep the private chat
+    #: in its author's thread list without changing its transcript origin.
+    detached: bool = False
+    #: The author deleted the parent. Its UUID may now name a different thread.
+    closed: bool = False
+    creation_key: str | None = None
     #: The source thread.
     thread_id: str
     cut: CutName
@@ -241,6 +269,11 @@ class ForkLineage(BaseModel):
     carried_at: Optional[datetime] = None
     #: A snapshot fork's standing on its sources; None for a copied fork.
     borrow: Optional[Borrowing] = None
+    #: What each turn the fork inherited ran, as (model, reasoning level),
+    #: read when it was made: a model that runs a mode only on a thread that
+    #: ran nothing else asks it of these, which later edits to the source
+    #: must not change. None for a fork made before it was kept.
+    inherited_runs: Optional[tuple[tuple[Optional[str], Optional[str]], ...]] = None
 
     @classmethod
     def of(cls, metadata: Optional[Mapping[str, Any]]) -> Optional[ForkLineage]:

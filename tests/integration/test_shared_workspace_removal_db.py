@@ -91,7 +91,7 @@ async def test_a_removed_members_token_and_commands_end_with_their_access(
     patched_get_db_connection, cleanup_tables, platform
 ):
     from src.server.database import computer_data_tokens
-    from src.server.services.shared_workspaces.service import end_access
+    from src.server.services.shared_workspaces.turns import end_access
 
     async with patched_get_db_connection() as conn:
         seeded = await _seed(conn)
@@ -132,3 +132,21 @@ async def test_a_token_another_member_minted_is_left_alone(
 
     platform.assert_not_awaited()
     assert (await computer_data_tokens.load(seeded["computer"])).user_id == B
+
+
+async def test_reopened_workspace_fences_old_cleanup(patched_get_db_connection, cleanup_tables, platform):
+    from src.server.database import computer_data_tokens
+    from src.server.services.shared_workspaces import turns
+
+    async with patched_get_db_connection() as conn:
+        seeded = await _seed(conn)
+        await conn.execute("UPDATE shared_workspaces SET access_revision = 2 WHERE workspace_id = %s", (seeded["ws"],))
+
+    assert await turns._stop_work(seeded["ws"], HOLDER, B, revision=1)
+    assert await computer_data_tokens.revoke(
+        seeded["computer"], member=B, workspace_revision=(seeded["ws"], 1)
+    ) is None
+    platform.assert_not_awaited()
+    assert (await computer_data_tokens.load(seeded["computer"])).generation == 3
+    async with patched_get_db_connection() as conn:
+        assert await _one(conn, "SELECT stopped_by FROM command_runs WHERE command_id = 'bg-00000000000b'") is None

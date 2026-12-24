@@ -14,7 +14,7 @@ const crypto = require('node:crypto')
 const { EventEmitter } = require('node:events')
 
 const { cleanup } = require('./helpers')
-const { createGate, sessionAllows, FRAME_CHUNK } = require('../src/browserHost/gate.js')
+const { createGate, sessionAllows, videoKbps, FRAME_CHUNK, SCREENCAST_FRAME_MS } = require('../src/browserHost/gate.js')
 
 after(cleanup)
 
@@ -46,10 +46,11 @@ function fakeHost() {
   host.inputs = []
   host.cookieCalls = []
   host.downloadBehaviors = []
-  host.add = (url = 'about:blank') => {
+  host.closedForRoom = 0
+  host.add = (url = 'about:blank', openerId = undefined) => {
     n += 1
     const id = `T${n}`
-    tabs.set(id, { id, url, title: `tab ${n}`, active: false, dbg: new FakeDebugger() })
+    tabs.set(id, { id, url, title: `tab ${n}`, active: false, openerId, dbg: new FakeDebugger() })
     host.emit('tab-created', id)
     return id
   }
@@ -57,7 +58,7 @@ function fakeHost() {
     tabs.delete(id)
     host.emit('tab-destroyed', id)
   }
-  const info = (t) => ({ id: t.id, url: t.url, title: t.title, active: t.active })
+  const info = (t) => ({ id: t.id, url: t.url, title: t.title, active: t.active, openerId: t.openerId })
   Object.assign(host, {
     version: () => ({ product: 'Chrome/140.0.0.0', userAgent: 'UA', jsVersion: '14.0' }),
     tabs: () => [...tabs.values()].map(info),
@@ -84,6 +85,7 @@ function fakeHost() {
     setChoices: async (c) => { host.choices.push(c) },
     eraseSignins: async () => {},
     agentInput: (id, busy, method) => host.inputs.push([id, busy, method]),
+    noteClosedForRoom: (count) => { host.closedForRoom += count },
     dbgOf: (id) => tabs.get(id).dbg,
   })
   return host
@@ -229,7 +231,7 @@ describe('the browser gate', () => {
 
   beforeEach(async () => {
     host = fakeHost()
-    gate = createGate({ host, token: TOKEN, log: { warn() {} } })
+    gate = createGate({ host, token: TOKEN, video: fakeVideo(), log: { warn() {} } })
     port = await gate.listen()
     url = gate.url(port)
   })
@@ -285,10 +287,65 @@ describe('the browser gate', () => {
     assert.equal((await c.send('Target.createBrowserContext')).error.message, 'Not supported')
     assert.equal((await c.send('Network.enable')).error.code, -32601)
     assert.deepEqual((await c.send('LangAlpha.status')).result,
-      { version: 1, pid: 4242, tabs: [{ targetId: a, url: 'https://a.example/', title: 'tab 1', active: false }] })
+      { version: 3, pid: 4242, tabs: [{ targetId: a, url: 'https://a.example/', title: 'tab 1', active: false }] })
     await c.send('LangAlpha.setChoices', { signins: true, revision: 7 })
     assert.deepEqual(host.choices, [{ signins: true, revision: 7 }])
     assert.deepEqual((await c.send('Storage.getCookies')).result, { cookies: [{ name: 'a', value: '1' }] })
+    await c.close()
+  })
+
+  test("the tab the engine brings to the front is the one the app shows, and a tab names its opener", async () => {
+    const a = host.add('https://a.example/')
+    const b = host.add('https://b.example/', a)
+    host.activateTab(a)
+    const c = await client(url)
+    const infos = (await c.send('Target.getTargets')).result.targetInfos
+    assert.equal(infos.find((i) => i.targetId === b).openerId, a)
+    assert.equal('openerId' in infos.find((i) => i.targetId === a), false)
+    const { result: { sessionId } } = await c.send('Target.attachToTarget', { targetId: b, flatten: true })
+    assert.deepEqual((await c.send('Page.bringToFront', {}, sessionId)).result, {})
+    assert.equal(host.tab(b).active, true)
+    // Answered by the gate: the tab's own debugger would only focus it where it is parked.
+    assert.equal(host.dbgOf(b).sent.some((m) => m.method === 'Page.bringToFront'), false)
+    await c.close()
+  })
+
+  test('acknowledges screencast frames to the tab no faster than 30 a second', async () => {
+    const id = host.add()
+    const c = await client(url)
+    const { result: { sessionId } } = await c.send('Target.attachToTarget', { targetId: id, flatten: true })
+    const dbg = host.dbgOf(id)
+    // When each reached the tab: a loaded machine can only make one later.
+    const reached = []
+    const send = dbg.sendCommand.bind(dbg)
+    dbg.sendCommand = (method, ...rest) => {
+      if (method === 'Page.screencastFrameAck') reached.push(performance.now())
+      return send(method, ...rest)
+    }
+    // The first goes straight through.
+    await c.send('Page.screencastFrameAck', { sessionId: 1 }, sessionId)
+    assert.equal(reached.length, 1)
+    // The next two are answered at once, so the engine sends their frames on,
+    // and reach the tab a frame's time apart.
+    assert.deepEqual((await c.send('Page.screencastFrameAck', { sessionId: 2 }, sessionId)).result, {})
+    assert.deepEqual((await c.send('Page.screencastFrameAck', { sessionId: 3 }, sessionId)).result, {})
+    const until = Date.now() + 2000
+    while (reached.length < 3 && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.equal(reached.length, 3)
+    // Each is due a frame after the one before it, so the third is two frames
+    // after the first however late the second ran; two milliseconds short, for
+    // the whole milliseconds a timer and its loop's clock keep.
+    assert.ok(reached[2] - reached[0] >= 2 * SCREENCAST_FRAME_MS - 2, `${reached[2] - reached[0]}ms`)
+    assert.ok(reached[1] - reached[0] >= SCREENCAST_FRAME_MS - 2, `${reached[1] - reached[0]}ms`)
+    await c.close()
+  })
+
+  test('hears how many tabs the runtime closed to make room', async () => {
+    const c = await client(url)
+    await c.send('LangAlpha.noteClosedForRoom', { count: 2 })
+    assert.equal(host.closedForRoom, 2)
+    assert.equal((await c.send('LangAlpha.noteClosedForRoom', { count: 0 })).error.code, -32602)
+    assert.equal(host.closedForRoom, 2)
     await c.close()
   })
 
@@ -336,6 +393,11 @@ describe('the browser gate', () => {
     await c.event((e) => e.method === 'Target.attachedToTarget' && e.params.sessionId === 'CHILD1')
     await c.send('Runtime.enable', {}, 'CHILD1')
     assert.deepEqual(dbg.sent.at(-1), { method: 'Runtime.enable', params: {}, sessionId: 'CHILD1' })
+    // What the gate answers for the tab's own session, a child's debugger answers for the child.
+    for (const method of ['Page.bringToFront', 'Page.screencastFrameAck', 'Page.screencastFrameAck']) {
+      await c.send(method, {}, 'CHILD1')
+      assert.deepEqual(dbg.sent.at(-1), { method, params: {}, sessionId: 'CHILD1' })
+    }
     dbg.emit('message', {}, 'Runtime.executionContextCreated', { context: {} }, 'CHILD1')
     assert.equal((await c.event((e) => e.method === 'Runtime.executionContextCreated')).sessionId, 'CHILD1')
 
@@ -563,7 +625,7 @@ async function rawSocket(port, sockets, ms = 2000) {
  * gate, which would otherwise wait out its grace for them.
  */
 async function wireGate(t, host) {
-  const gate = createGate({ host, token: TOKEN, log: { warn() {} } })
+  const gate = createGate({ host, token: TOKEN, video: fakeVideo(), log: { warn() {} } })
   const sockets = []
   t.after(async () => {
     for (const socket of sockets) socket.destroy()
@@ -609,6 +671,117 @@ describe('on the wire', () => {
     const close = got.find((f) => f.opcode === 0x8)
     assert.ok(close, 'no close frame')
     assert.equal(close.payload.readUInt16BE(0), 1002)
+  })
+})
+
+/** A video the gate serves: records each serve and stop, and a stop closes what it served, as video.js does. */
+function fakeVideo() {
+  const video = {
+    calls: [],
+    stops: 0,
+    serve(socket, opts) { video.calls.push({ socket, opts }) },
+    stop() {
+      video.stops += 1
+      for (const { socket } of video.calls) socket.close(1001)
+    },
+  }
+  return video
+}
+
+/** Waits until `check` holds, polling briefly. */
+async function eventually(check, ms = 2000) {
+  const end = Date.now() + ms
+  while (!check()) {
+    if (Date.now() > end) throw new Error('the condition never held')
+    await new Promise((r) => setTimeout(r, 5))
+  }
+}
+
+/** A WebSocket that has opened, with the close code it saw. */
+function openSocket(url) {
+  return new Promise((resolve, reject) => {
+    const sock = new WebSocket(url)
+    const seen = { closed: false, code: null }
+    sock.addEventListener('close', (e) => { seen.closed = true; seen.code = e.code })
+    sock.addEventListener('open', () => resolve({ sock, seen }))
+    sock.addEventListener('error', () => reject(new Error('connect failed')))
+  })
+}
+
+describe('the browser gate video path', () => {
+  let host
+  let video
+  let gate
+  let port
+  let base
+
+  beforeEach(async () => {
+    host = fakeHost()
+    video = fakeVideo()
+    gate = createGate({ host, token: TOKEN, video, log: { warn() {} } })
+    port = await gate.listen()
+    base = `ws://127.0.0.1:${port}/devtools/browser/${TOKEN}`
+  })
+
+  afterEach(() => gate.close())
+
+  test('a gate needs a token and a video', () => {
+    assert.throws(() => createGate({ host, video, log: { warn() {} } }), /token/)
+    assert.throws(() => createGate({ host, token: TOKEN, log: { warn() {} } }), /video/)
+  })
+
+  test('the video path is served at the token with /video, and only there', async () => {
+    assert.equal(await upgradeStatus(port, `/devtools/browser/${TOKEN}/video`), 101)
+    assert.equal(await upgradeStatus(port, `/devtools/browser/${TOKEN.slice(1)}x/video`), 403)
+    assert.equal(await upgradeStatus(port, `/devtools/browser/wrong/video`), 403)
+    assert.equal(await upgradeStatus(port, `/devtools/browser/${TOKEN}/video/`), 403)
+    assert.equal(await upgradeStatus(port, `/devtools/browser/${TOKEN}/videos`), 403)
+    assert.equal(await upgradeStatus(port, `/devtools/browser//video`), 403)
+  })
+
+  test('the video path refuses any request that carries an Origin', async () => {
+    assert.equal(await upgradeStatus(port, `/devtools/browser/${TOKEN}/video`, { Origin: 'https://example.com' }), 403)
+    assert.equal(await upgradeStatus(port, `/devtools/browser/${TOKEN}/video`, { Origin: 'null' }), 403)
+    assert.equal(await upgradeStatus(port, `/devtools/browser/${TOKEN}/video`, { Origin: '' }), 403)
+    assert.equal(video.calls.length, 0)
+  })
+
+  test('the plain DevTools path takes no query', async () => {
+    assert.equal(await upgradeStatus(port, `/devtools/browser/${TOKEN}?kbps=1000`), 403)
+    assert.equal(await upgradeStatus(port, `/devtools/browser/${TOKEN}?`), 403)
+    assert.equal(await upgradeStatus(port, `/devtools/browser/${TOKEN}`), 101)
+  })
+
+  test('a served socket reaches the video with the bitrate it asked for, kept to what an encoder takes', async () => {
+    const sockets = []
+    for (const [query, kbps] of [
+      ['', 6000], ['?kbps=2500', 2500], ['?kbps=abc', 6000], ['?kbps=0', 6000], ['?kbps=-5', 6000], ['?kbps=1.5', 6000],
+      ['?kbps=100', 500], ['?kbps=99999', 40_000], ['?other=1', 6000],
+    ]) {
+      const before = video.calls.length
+      sockets.push((await openSocket(`${base}/video${query}`)).sock)
+      await eventually(() => video.calls.length === before + 1)
+      assert.deepEqual(video.calls.at(-1).opts, { kbps }, query)
+    }
+    for (const s of sockets) s.close()
+  })
+
+  test('videoKbps clamps and falls back', () => {
+    assert.equal(videoKbps(''), 6000)
+    assert.equal(videoKbps('kbps=abc'), 6000)
+    assert.equal(videoKbps('kbps=499'), 500)
+    assert.equal(videoKbps('kbps=500'), 500)
+    assert.equal(videoKbps('kbps=40000'), 40_000)
+    assert.equal(videoKbps('kbps=40001'), 40_000)
+    assert.equal(videoKbps('kbps=7000'), 7000)
+  })
+
+  test('closing the gate stops the video', async () => {
+    const one = await openSocket(`${base}/video`)
+    await eventually(() => video.calls.length === 1)
+    await gate.close()
+    assert.equal(video.stops, 1)
+    await eventually(() => one.seen.closed)
   })
 })
 

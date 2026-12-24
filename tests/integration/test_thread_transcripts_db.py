@@ -13,13 +13,11 @@ import asyncio
 import hashlib
 import os
 import uuid
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
-from psycopg.rows import dict_row, tuple_row
 
 from src.server.database.thread_transcripts import (
     LIVE_FINGERPRINT,
@@ -297,7 +295,7 @@ async def _admit(thread) -> None:
         run_id=str(uuid.uuid4()),
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
-        metadata={"msg_type": "ptc"},
+        metadata={"msg_type": "agent"},
     )
 
 
@@ -322,7 +320,7 @@ async def test_a_copy_past_the_pointer_is_dropped_only_while_nothing_can_be_savi
 
 
 async def test_a_run_admitted_during_the_drop_keeps_the_copy_it_saves_live(
-    thread, test_db_pool, test_db_uri, monkeypatch, tuple_rows
+    thread, test_db_pool, test_db_uri, monkeypatch, transcript_rows
 ):
     """The drop waits on the stale copy's row while a run is admitted and its
     compaction saves over that row live, labelled past the pointer as a live
@@ -331,7 +329,7 @@ async def test_a_run_admitted_during_the_drop_keeps_the_copy_it_saves_live(
     import psycopg
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from ptc_agent.agent.transcript import TranscriptTarget, Window
+    from harness.agent.transcript import TranscriptTarget, Window
     from src.server.services import transcripts
 
     monkeypatch.setattr(
@@ -404,26 +402,7 @@ async def test_a_run_admitted_during_the_drop_keeps_the_copy_it_saves_live(
 # -- serving ---------------------------------------------------------------------
 
 
-@pytest.fixture
-def tuple_rows(monkeypatch, test_db_pool):
-    """The readers index rows as the app pool returns them, not as the test
-    pool's dict rows."""
-
-    @asynccontextmanager
-    async def connection():
-        async with test_db_pool.connection() as conn:
-            conn.row_factory = tuple_row
-            try:
-                yield conn
-            finally:
-                conn.row_factory = dict_row
-
-    monkeypatch.setattr(
-        "src.server.database.thread_transcripts.get_db_connection", connection
-    )
-
-
-async def test_a_directory_two_threads_share_serves_neither(thread, tuple_rows):
+async def test_a_directory_two_threads_share_serves_neither(thread, transcript_rows):
     from src.server.database.conversation import create_thread
     from src.server.database.thread_transcripts import (
         ON_COMPUTER,
@@ -536,7 +515,7 @@ class _Unreachable:
 
 @pytest.mark.parametrize("overlap", ["no-redis", "one-without-redis", "lock-expired"])
 async def test_a_task_finishing_mid_export_ends_stored_finished(
-    thread, tuple_rows, monkeypatch, redis_cache, overlap
+    thread, transcript_rows, monkeypatch, redis_cache, overlap
 ):
     """One export reads a task running; the task finishes, and the export its
     finish asks for renders it finished at the same checkpoint and saves
@@ -546,7 +525,7 @@ async def test_a_task_finishing_mid_export_ends_stored_finished(
     stored is current."""
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from ptc_agent.agent.transcript import TranscriptTarget, load_manifest
+    from harness.agent.transcript import TranscriptTarget, load_manifest
     from src.server.database.runs import subagent_runs
     from src.server.database.thread_transcripts import ThreadCheckpoint, load_stored
     from src.server.services import transcripts
@@ -633,7 +612,7 @@ async def test_a_task_a_fork_carries_is_rendered_where_its_lane_lives(thread, te
     from langgraph.checkpoint.base import empty_checkpoint
     from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.database.runs import subagent_runs
     from src.server.services.transcripts import behind_in_store
 
@@ -652,7 +631,7 @@ async def test_a_task_a_fork_carries_is_rendered_where_its_lane_lives(thread, te
             (json.dumps({"fork": {"borrow": {"task_lanes": [lane]}}}), thread.id),
         )
     saver = AsyncPostgresSaver(test_db_pool)
-    with patch.object(setup, "checkpointer", saver):
+    with patch.object(runtime, "checkpointer", saver):
         (behind,) = await behind_in_store([(thread.id, None)])
         assert "k1" not in behind.tasks and TASK not in behind.agents
 

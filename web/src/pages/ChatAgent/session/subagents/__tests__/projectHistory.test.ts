@@ -36,7 +36,6 @@ describe('projectSubagentHistory workflow-child backfill', () => {
           'task:wf1',
           {
             messages: [],
-            type: 'workflow',
             events: [
               lifecycle({ phase: 'run_started', name: 'briefs', description: 'Fan out' }),
               lifecycle({ phase: 'child_started', seq: 0, label: 'NVDA', subagent_type: 'research', child_task_id: 'ch1' }),
@@ -52,6 +51,8 @@ describe('projectSubagentHistory workflow-child backfill', () => {
     );
 
     const entries = rt.subagentHistory.get().entries;
+    // The lifecycle identifies a workflow even when launch metadata is missing.
+    expect(entries['task:wf1'].type).toBe('workflow');
     expect(entries['task:ch1']).toMatchObject({
       status: 'completed',
       description: 'NVDA',
@@ -143,6 +144,9 @@ describe('projectSubagentHistory workflow-child backfill', () => {
     expect(before.entries['task:ch1']).toBe(childBefore);
     expect(childBefore.ownerTaskId).toBeUndefined();
     expect(childBefore.status).toBe('running');
+
+    projectSubagentHistory(rt, new Map([['task:ch1', { messages: [], events: ghostEvents }]]));
+    expect(rt.subagentHistory.get().entries['task:ch1']?.ownerTaskId).toBe('task:wf1');
   });
 });
 
@@ -338,13 +342,13 @@ describe('projectSubagentHistory returned steering', () => {
     expect(transcript(entry.messages as Record<string, unknown>[])).toEqual([
       ['user', 'Pull the 10-K'],
       ['assistant', 'Revenue'],
-      ['notice', 'chat.taskSteeringReturnedNotification', 'Focus on margins', 'a1'],
+      ['notice', 'chatView:chat.taskSteeringReturnedNotification', 'Focus on margins', 'a1'],
     ]);
 
     // The same frame re-sent by the live stream on reconnect adds nothing.
     const held = rt.subagentStateRefsRef.current['task:k7Xm2p'];
     const before = held.messages;
-    returnTaskInstruction(held, { inputId: 'a1', content: 'Focus on margins' }, 'chat.taskSteeringReturnedNotification');
+    returnTaskInstruction(held, { inputId: 'a1', content: 'Focus on margins' }, 'chatView:chat.taskSteeringReturnedNotification');
     expect(held.messages).toBe(before);
   });
 
@@ -356,7 +360,7 @@ describe('projectSubagentHistory returned steering', () => {
     expect(transcript(rt.subagentHistory.get().entries['task:k7Xm2p']!.messages as Record<string, unknown>[]))
       .toEqual([
         ['user', 'Pull the 10-K'],
-        ['notice', 'chat.taskSteeringReturnedNotification', 'Skip 2019', undefined],
+        ['notice', 'chatView:chat.taskSteeringReturnedNotification', 'Skip 2019', undefined],
       ]);
   });
 
@@ -367,7 +371,7 @@ describe('projectSubagentHistory returned steering', () => {
     ]);
     const held = rt.subagentStateRefsRef.current['task:k7Xm2p'];
     const before = held.messages;
-    returnTaskInstruction(held, { content: 'Skip 2019' }, 'chat.taskSteeringReturnedNotification');
+    returnTaskInstruction(held, { content: 'Skip 2019' }, 'chatView:chat.taskSteeringReturnedNotification');
     expect(held.messages).toBe(before);
   });
 

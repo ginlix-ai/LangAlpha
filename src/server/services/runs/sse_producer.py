@@ -6,44 +6,45 @@ handles timeouts. Keepalives are emitted by the SSE consumer (stream_from_log).
 """
 
 import asyncio
-import json
 import logging
 import time
-from typing import Any, AsyncGenerator, Dict, List, Mapping, Optional, Set, Tuple, cast
+from typing import Any, AsyncGenerator, Dict, Iterator, List, Mapping, Optional, Set, cast
 
-import json_repair
-
-from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, ToolMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, RemoveMessage, ToolMessage
+from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.types import Overwrite
 
-from ptc_agent.agent.middleware.image_capture import (
+from harness.agent.middleware.image_capture import (
     collect_sandbox_paths,
     recorded_images,
 )
 
-from ptc_agent.agent.middleware.runtime_context.turn import (
+from harness.agent.middleware.runtime_context.turn import (
     TURN_DEADLINE_KEY,
     TURN_TIME_LIMIT_KEY,
 )
+from harness.agent.middleware.wakeups import QuietMark, quiet_result
 
-from src.server.utils.content_normalizer import (
+from src.llms.content_normalizer import (
     normalize_text_content,
+    tool_result_fields,
     is_thinking_status_signal,
 )
 from src.server.utils.pg_sanitize import finite_json_dumps
 from src.llms.claude_code import QUEUE_FIELDS, QUEUE_EVENT_TYPE, computer_lost, queue_record
+from src.server.contracts.conversation_messages import marks_post
 from src.server.contracts.status import classify_interrupts
 from src.server.database.provenance import MAIN_PROVENANCE_LANE
 from src.server.database.runs.lifecycle import ProducerRecord
+from src.server.services.answer_model import AnswerModel
 from src.server.services.runs.credit_usage import build_credit_usage_data
 from src.server.services.runs.reasoning_facts import ReasoningDurations
+from src.server.services.runs.tool_call_stream import StreamedToolCalls
 from src.server.services.runs.stream_errors import (
     COMPUTER_UNREACHABLE,
     error_event_data,
     unreachable_failure,
 )
-from src.tools.wakeups.models import WakeupArtifact
-from src.tools.wakeups.quiet import quiet_result
 from src.server.utils.text_phase import TextPhaseTracker
 from src.utils.concurrency import aclose_within
 from src.utils.stream_coalescing import (
@@ -59,9 +60,7 @@ from src.config.settings import (
 )
 from opentelemetry.trace import Status, StatusCode
 from src.observability.tracing import tracer as _otel_tracer
-from src.server.utils.error_sanitization import (
-    sanitize_error_text as _sanitize_error_text,
-)
+from src.utils.error_text import sanitize_error_text as _sanitize_error_text
 
 logger = logging.getLogger(__name__)
 
@@ -101,52 +100,12 @@ def resolve_token_threshold(agent_config=None) -> int:
     """
     cfg = agent_config
     if cfg is None:
-        from src.server.app import setup
+        from src.server import runtime
 
-        cfg = setup.agent_config
+        cfg = runtime.agent_config
     if cfg is None:
         return DEFAULT_TOKEN_THRESHOLD
     return cfg.compaction.token_threshold
-
-
-def _parse_tool_args(
-    raw: str,
-) -> Tuple[Optional[Dict[str, Any]], str, str]:
-    """Parse accumulated tool-call argument JSON, falling back to json_repair.
-
-    Frontier models occasionally emit nearly-valid JSON in tool-call args —
-    typically an unescaped quote or control char inside a long string value.
-    Strict ``json.loads`` rejects it and (without this fallback) the call is
-    silently dropped, triggering an empty-tool-call retry storm.
-
-    Returns ``(parsed_or_None, err_repr, err_window)``. On success the latter
-    two are empty strings. On failure they carry diagnostic context for the
-    caller's error log — the caller doesn't need to re-parse ``raw`` to build
-    a window around the failure point. Tool-call args must be a JSON object
-    per the LangChain contract; non-dict results are rejected so downstream
-    tool dispatch sees the same shape it always has.
-    """
-    try:
-        parsed = json.loads(raw)
-        if isinstance(parsed, dict):
-            return parsed, "", ""
-        return (
-            None,
-            f"non-dict top-level JSON: {type(parsed).__name__}",
-            raw[:200],
-        )
-    except json.JSONDecodeError as je:
-        err_repr = str(je)
-        start = max(0, je.pos - 80)
-        end = min(len(raw), je.pos + 80)
-        err_window = raw[start:end]
-    try:
-        repaired = json_repair.loads(raw)
-    except Exception:
-        return None, err_repr, err_window
-    if isinstance(repaired, dict):
-        return repaired, "", ""
-    return None, err_repr, err_window
 
 
 def _fallback_record(record: Dict[str, Any]) -> Dict[str, Any]:
@@ -232,6 +191,7 @@ class RunSSEProducer:
         *,
         turn_index: Optional[int] = None,
         announced: Optional[Mapping[str, Any]] = None,
+        shown_only_if_posted: bool = False,
     ):
         """Initialize the workflow stream handler.
 
@@ -253,13 +213,24 @@ class RunSSEProducer:
         ``turn_index`` is the turn admission gave the run, announced on the
         same frame: a view that missed turns added elsewhere cannot count its
         way to it, and replay already names every turn by this value.
+
+        ``shown_only_if_posted`` is a turn the server posted in a bot's
+        conversation that answers in messages (``BotTurn.shows_only_posts``),
+        which is news only if its main agent posts there or it takes in the
+        person's message (``posted_nothing``).
         """
         self.thread_id = thread_id
         self.run_id = run_id
         self.announced = dict(announced or {})
+        self.answer_model = AnswerModel()
         # How a wake turn ended quietly, for the finalize to record; reset
         # if the main agent speaks again after it.
-        self.quiet: Optional[WakeupArtifact] = None
+        self.quiet: Optional[QuietMark] = None
+        self.shown_only_if_posted = shown_only_if_posted
+        # Whether the main agent posted in the conversation, and whether it
+        # took in a message the person sent (``posted_nothing``).
+        self._posted = False
+        self._heard_person = False
         self.turn_index = turn_index
         self.token_callback = token_callback
         self.tool_tracker = tool_tracker
@@ -305,15 +276,8 @@ class RunSSEProducer:
         # The OpenAI Responses `phase` of streamed text, per agent and message.
         self._text_phase = TextPhaseTracker()
 
-        # Track function_call state for Response API (per agent)
-        # Response API sends name/call_id only in first chunk, need to persist across chunks
-        # Key: (agent_name, index), Value: {name, call_id, args_accumulated}
-        self.function_call_state: dict = {}
-
-        # Track tool_use state for Anthropic (per agent)
-        # Anthropic sends name/id in initial tool_use, then streams args via input_json_delta
-        # Key: (agent_name, index), Value: {name, id, message_id, args_accumulated}
-        self.anthropic_tool_call_state: dict = {}
+        # Tool calls being streamed, sent whole at their message's finish.
+        self.streamed_calls = StreamedToolCalls()
 
         # Event sequence numbering for reconnection support
         self.event_sequence: int = 0
@@ -452,7 +416,7 @@ class RunSSEProducer:
         # Set tool tracking ContextVar
         # This must be done BEFORE graph.astream() so nodes inherit the ContextVar
         if self.tool_tracker:
-            from src.tools.decorators import _tool_usage_context
+            from src.utils.tracking.tool_usage import _tool_usage_context
             _tool_usage_context.set(self.tool_tracker)
             logger.debug(f"[RunSSEProducer] Tool usage tracking ContextVar set for thread_id={self.thread_id}")
 
@@ -670,6 +634,8 @@ class RunSSEProducer:
 
                         # Handle steering delivery signal
                         if event_type == "steering_delivered":
+                            if not agent_from_stream:
+                                self._note_steering(event_data)
                             yield self._build_sse_event("steering_delivered", {
                                 "thread_id": self.thread_id,
                                 "count": event_data.get("count", 0),
@@ -801,9 +767,12 @@ class RunSSEProducer:
                 # arrive through it (handled above via "__interrupt__"). A
                 # main-graph node's update names the message it committed.
                 if stream_mode == "updates":
+                    if isinstance(event_data, dict):
+                        for frame in self._committed_calls(event_data):
+                            yield frame
                     if not agent_from_stream and isinstance(event_data, dict):
                         self._reasoning.node_updated(event_data)
-                        self._note_saved_images(event_data)
+                        self._note_saved_messages(event_data)
                     continue
 
                 # Process message chunks (stream_mode="messages")
@@ -856,6 +825,7 @@ class RunSSEProducer:
                     self._reasoning.saw_root_chunk(str(node), message_chunk.id)
                 if not agent_from_stream and not is_compaction_chunk:
                     self._note_quiet(message_chunk, node)
+                    self._note_post(message_chunk)
 
                 # Process the message chunk
                 async for event in self._process_message_chunk(
@@ -863,6 +833,7 @@ class RunSSEProducer:
                     agent_name,
                     message_metadata,
                     is_compaction=is_compaction_chunk,
+                    main_lane=not agent_from_stream,
                 ):
                     yield event
 
@@ -1017,9 +988,9 @@ class RunSSEProducer:
         try:
             checkpointer = getattr(graph, "checkpointer", None)
             if checkpointer is None:
-                from src.server.app import setup
+                from src.server import runtime
 
-                checkpointer = setup.checkpointer
+                checkpointer = runtime.checkpointer
             if checkpointer is None:
                 return False
 
@@ -1118,7 +1089,7 @@ class RunSSEProducer:
     def _note_quiet(self, message: BaseMessage, node: Any) -> None:
         """Keep the main agent's quiet ending, as the finalize records it.
 
-        The quiet guard ends the run on that result, so it stands only while
+        The turn-end guard ends the run on that result, so it stands only while
         nothing follows it: a model call after it (a background task's report
         re-invoking the agent) means the turn spoke after all.
         """
@@ -1127,6 +1098,37 @@ class RunSSEProducer:
                 self.quiet = found
         elif isinstance(message, (AIMessage, AIMessageChunk)) and node != "tools":
             self.quiet = None
+
+    @property
+    def posted(self) -> bool:
+        """Whether the main agent posted in its bot's conversation: news,
+        however the turn ended."""
+        return self._posted
+
+    @property
+    def posted_nothing(self) -> bool:
+        """Whether this turn shows only what it posts, its main agent posted
+        nothing and no message of the person's reached it, so the finalize
+        keeps it from announcing itself. A turn that took one in answers
+        them, as a turn they sent does."""
+        return self.shown_only_if_posted and not self._posted and not self._heard_person
+
+    def _note_steering(self, delivered: Mapping[str, Any]) -> None:
+        """Keep whether a delivery to the main agent carried the person's
+        own messages: ``count`` counts theirs alone, never a report's or
+        another agent's."""
+        try:
+            if int(delivered.get("count") or 0) > 0:
+                self._heard_person = True
+        except (TypeError, ValueError):
+            pass
+
+    def _note_post(self, message: BaseMessage) -> None:
+        """Keep whether the main agent posted in its bot's conversation
+        (``marks_post``). Called for the main graph's own messages alone, so
+        a subagent's lane, which streams under its namespace, never counts."""
+        if isinstance(message, ToolMessage) and marks_post(message.artifact):
+            self._posted = True
 
     def _extract_agent_name(self, namespace_tuple: tuple, message_metadata: dict) -> str:
         """Return the agent identifier for an event.
@@ -1152,6 +1154,7 @@ class RunSSEProducer:
         message_metadata: dict[str, Any] | None = None,
         *,
         is_compaction: bool = False,
+        main_lane: bool = True,
     ) -> AsyncGenerator[StreamFrame, None]:
         """Process a single message chunk and yield its built frames.
 
@@ -1212,131 +1215,6 @@ class RunSSEProducer:
                             yield self._build_reasoning_signal(agent_name, message_id, "start", is_compaction=is_compaction)
                             self.reasoning_active.add(agent_name)
                 return  # Don't process status signals as regular content
-
-        # Check for function_call in content (Response API tool call streaming)
-        # Response API streams tool arguments as content[type=function_call]
-        # Claude (Anthropic) streams tool arguments as content[type=input_json_delta]
-        if isinstance(message_chunk.content, list):
-            for item in message_chunk.content:
-                if isinstance(item, dict):
-                    # Response API: type=function_call
-                    if item.get('type') == 'function_call':
-                        # Handle arguments=null (Doubao) vs arguments="" (GPT-5)
-                        arguments = item.get("arguments") or ""
-                        index = item.get("index")
-
-                        # Track state: Response API sends name/call_id only in first chunk
-                        # Need to accumulate arguments across chunks for final tool_calls emission
-                        state_key = (agent_name, index)
-
-                        # Initialize state if not exists
-                        if state_key not in self.function_call_state:
-                            self.function_call_state[state_key] = {
-                                "name": None,
-                                "call_id": None,
-                                "args_accumulated": ""
-                            }
-
-                        # Update state with new info from this chunk
-                        if item.get("name"):
-                            self.function_call_state[state_key]["name"] = item.get("name")
-                            self.function_call_state[state_key]["call_id"] = item.get("call_id")
-
-                        # Accumulate arguments
-                        self.function_call_state[state_key]["args_accumulated"] += arguments
-
-                        # Retrieve current state
-                        persisted_state = self.function_call_state[state_key]
-
-                        tool_call_chunk = {
-                            "name": item.get("name") or persisted_state.get("name"),
-                            "args": arguments,
-                            "id": item.get("call_id") or persisted_state.get("call_id"),
-                            "index": index,
-                            "type": "tool_call_chunk"
-                        }
-
-                        event_stream_message = {
-                            "thread_id": self.thread_id,
-                            "agent": agent_name,
-                            "id": message_id,
-                            "role": "assistant",
-                            "tool_call_chunks": [tool_call_chunk],
-                        }
-
-                        # Log with final name (either from chunk or persisted)
-                        final_name = item.get("name") or persisted_state.get("name")
-                        logger.debug(
-                            f"[FUNCTION_CALL_EXTRACTED] agent={agent_name} name={final_name} "
-                            f"args_length={len(arguments)} persisted={bool(persisted_state)}"
-                        )
-
-                        yield self._build_sse_event("tool_call_chunks", event_stream_message)
-                        return  # Don't process function_call as regular content
-
-                    # Claude (Anthropic): type=tool_use (initial metadata)
-                    # Anthropic sends tool name/id in initial tool_use chunk, then streams args via input_json_delta
-                    elif item.get('type') == 'tool_use':
-                        index = item.get("index", 0)
-
-                        # A tool_use block always opens a new call, and block
-                        # indexes restart at 0 on every model call. An entry
-                        # already at this index is an earlier call that never
-                        # went out (a stream that died mid-arguments and was
-                        # retried here): kept, it would lend this call its
-                        # name, id and arguments. Its entries at other indexes
-                        # go at this message's finish.
-                        self.anthropic_tool_call_state[(agent_name, index)] = {
-                            "name": item.get("name"),
-                            "id": item.get("id"),
-                            "message_id": message_id,
-                            "args_accumulated": "",
-                        }
-
-                        logger.debug(
-                            f"[TOOL_USE_METADATA] agent={agent_name} name={item.get('name')} "
-                            f"id={item.get('id')} index={index}"
-                        )
-
-                        # Don't emit event for metadata capture, just store for later
-                        return  # Don't process tool_use metadata as regular content
-
-                    # Claude (Anthropic): type=input_json_delta (streaming args)
-                    elif item.get('type') == 'input_json_delta':
-                        # Handle partial_json=null (unlikely but defensive)
-                        partial_json = item.get("partial_json") or ""
-                        index = item.get("index", 0)
-
-                        # Accumulate for completion handler
-                        state = self.anthropic_tool_call_state.get((agent_name, index), {})
-                        if state:
-                            state["args_accumulated"] += partial_json
-
-                        # Named on every chunk, as the Response API route is:
-                        # the client hides and labels a preparing call by name.
-                        tool_call_chunk = {
-                            "name": state.get("name"),
-                            "args": partial_json,
-                            "id": state.get("id"),
-                            "index": index,
-                            "type": "tool_call_chunk"
-                        }
-
-                        event_stream_message = {
-                            "thread_id": self.thread_id,
-                            "agent": agent_name,
-                            "id": message_id,
-                            "role": "assistant",
-                            "tool_call_chunks": [tool_call_chunk],
-                        }
-
-                        logger.debug(
-                            f"[INPUT_JSON_DELTA_EXTRACTED] agent={agent_name} name={state.get('name')} "
-                            f"partial_json_length={len(partial_json)} accumulated={len(state.get('args_accumulated', ''))}"
-                        )
-
-                        yield self._build_sse_event("tool_call_chunks", event_stream_message)
-                        return  # Don't process input_json_delta as regular content
 
         # Resolve before normalization: the frame that announces the phase has
         # empty text and is dropped below, so the table must be filled first.
@@ -1414,6 +1292,20 @@ class RunSSEProducer:
                     yield self._build_reasoning_signal(agent_name, message_id, "start", is_compaction=is_compaction)
                     self.reasoning_active.add(agent_name)
 
+        # A streamed call's pieces, on every route. A chunk's own
+        # ``tool_calls`` is its piece parsed alone (``{}`` for the first, which
+        # carries the name), so it is never sent as the call. Read before the
+        # finish, which some providers put on a call's last piece.
+        if isinstance(message_chunk, AIMessageChunk) and message_chunk.tool_call_chunks:
+            for piece in self.streamed_calls.add(agent_name, message_id, message_chunk.tool_call_chunks):
+                yield self._build_sse_event("tool_call_chunks", {
+                    "thread_id": self.thread_id,
+                    "agent": agent_name,
+                    "id": message_id,
+                    "role": "assistant",
+                    "tool_call_chunks": [piece],
+                })
+
         # Handle finish_reason/stop_reason - emit reasoning completion if needed
         # Different providers use different field names:
         # - Anthropic: stop_reason (e.g., "end_turn", "tool_use")
@@ -1424,62 +1316,33 @@ class RunSSEProducer:
             message_chunk.response_metadata.get("finish_reason") or
             # Response API uses status="completed" instead of finish_reason
             (message_chunk.response_metadata.get("status")
-             if message_chunk.response_metadata.get("status") in ["completed", "failed"]
+             if message_chunk.response_metadata.get("status") in ["completed", "incomplete", "failed"]
              else None)
         )
 
         # Normalize finish_reason to standard values for consistent handling
         original_finish_reason = finish_reason
         if finish_reason:
-            # A finish speaks for its own message's calls. A Claude entry
-            # another message left in this lane is a call whose stream died
-            # mid-arguments before a retry or a fallback, to any provider,
-            # streamed here: kept, it would go out as a call that never runs
-            # and turn a plain answer's finish into tool_calls. Every chunk of
-            # one Claude call carries the same message id.
-            for stale_key in [
-                key
-                for key, state in self.anthropic_tool_call_state.items()
-                if key[0] == agent_name and state.get("message_id") != message_id
-            ]:
-                del self.anthropic_tool_call_state[stale_key]
-
-            # Check if we have tool call state for this agent to disambiguate "completed"
-            has_response_api_tool_state = any(
-                key[0] == agent_name and state.get("args_accumulated") and state.get("name")
-                for key, state in self.function_call_state.items()
+            # Standard values: "tool_calls", "stop", "error", or pass-through
+            # (e.g. "length").
+            finish_reason = {
+                "tool_use": "tool_calls",  # Anthropic
+                "end_turn": "stop",  # Anthropic
+                "completed": "stop",  # Response API
+                "STOP": "stop",  # Gemini
+                "failed": "error",  # Response API
+            }.get(finish_reason, finish_reason)
+            # A message that streamed a call finishes from its commit, after
+            # its calls: the client takes a tool_calls finish to mean they
+            # have all landed.
+            held = self.streamed_calls.finish(
+                agent_name, message_id,
+                failed=finish_reason == "error", finish=(chunk_event_type, finish_reason),
             )
-            has_anthropic_tool_state = any(
-                key[0] == agent_name and state.get("args_accumulated") and state.get("name")
-                for key, state in self.anthropic_tool_call_state.items()
-            )
-            has_tool_call_state = has_response_api_tool_state or has_anthropic_tool_state
-
-            # Normalize provider-specific finish reasons to standard values
-            # Standard values: "tool_calls", "stop", "error", or pass-through (e.g., "length")
-            if finish_reason == "tool_use":
-                # Anthropic tool call completion
-                finish_reason = "tool_calls"
-            elif finish_reason == "completed" and has_tool_call_state:
-                # Response API tool call completion
-                finish_reason = "tool_calls"
-            elif finish_reason == "end_turn":
-                # Anthropic normal completion
-                finish_reason = "stop"
-            elif finish_reason == "completed" and not has_tool_call_state:
-                # Response API normal completion
-                finish_reason = "stop"
-            elif finish_reason == "STOP":
-                # Gemini (normalize to lowercase)
-                finish_reason = "stop"
-            elif finish_reason == "failed":
-                # Response API failure
-                finish_reason = "error"
-            # Other values (e.g., "length", "tool_calls") pass through unchanged
 
             logger.debug(
                 f"[FINISH_SIGNAL] agent={agent_name} original={original_finish_reason} "
-                f"normalized={finish_reason} has_tool_state={has_tool_call_state} "
+                f"normalized={finish_reason} "
                 f"response_metadata={message_chunk.response_metadata}"
             )
 
@@ -1492,91 +1355,8 @@ class RunSSEProducer:
                 self.reasoning_active.discard(agent_name)
                 self._reasoning_spacers.pop(agent_name, None)
 
-            # Unified tool call completion handler for all providers
-            # After normalization, both Response API "completed" and Anthropic "tool_use"
-            # are normalized to "tool_calls"
-            if finish_reason == "tool_calls":
-                # Combine both Response API and Anthropic tool call states
-                # Response API uses: {call_id, name, args_accumulated}
-                # Anthropic uses: {id, name, args_accumulated}
-                all_tool_states = [
-                    (state_key, state, "response_api")
-                    for state_key, state in self.function_call_state.items()
-                ] + [
-                    (state_key, state, "anthropic")
-                    for state_key, state in self.anthropic_tool_call_state.items()
-                ]
-
-                for state_key, state, provider_type in all_tool_states:
-                    # Only emit for current agent
-                    if state_key[0] != agent_name:
-                        continue
-
-                    # Only emit if we have accumulated args and a name
-                    if not state.get("args_accumulated") or not state.get("name"):
-                        logger.debug(
-                            f"[TOOL_CALL_SKIP] agent={agent_name} provider={provider_type} "
-                            f"name={state.get('name')} has_args={bool(state.get('args_accumulated'))}"
-                        )
-                        continue
-
-                    raw_args = state["args_accumulated"]
-                    parsed_args, err_repr, err_window = _parse_tool_args(raw_args)
-
-                    args_parse_error = parsed_args is None
-                    if args_parse_error:
-                        logger.error(
-                            f"[TOOL_CALL_PARSE_ERROR] agent={agent_name} provider={provider_type} "
-                            f"name={state.get('name')} args_length={len(raw_args)} "
-                            f"error={err_repr} window={err_window!r}"
-                        )
-                        # The graph parses args independently and may still run this
-                        # call — dropping the event leaves the stream without a card
-                        # for a call whose tool_call_result arrives later. Emit with
-                        # empty args so the call stays addressable by id.
-                        parsed_args = {}
-
-                    try:
-                        # id field differs by provider: "call_id" for Response API, "id" for Anthropic.
-                        tool_call_id = state.get("call_id") or state.get("id")
-                        tool_calls = [{
-                            "name": state["name"],
-                            "args": parsed_args,
-                            "id": tool_call_id,
-                            "type": "tool_call"
-                        }]
-
-                        tool_calls_message = {
-                            "thread_id": self.thread_id,
-                            "agent": agent_name,
-                            "id": message_id,
-                            "role": "assistant",
-                            "tool_calls": tool_calls,
-                            "finish_reason": finish_reason,
-                        }
-                        if args_parse_error:
-                            tool_calls_message["args_parse_error"] = True
-
-                        logger.debug(
-                            f"[TOOL_CALLS_COMPLETE] agent={agent_name} provider={provider_type} "
-                            f"name={state['name']} args_length={len(raw_args)} "
-                            f"id={tool_call_id}"
-                        )
-
-                        yield self._build_sse_event("tool_calls", tool_calls_message)
-
-                        # Clear state after emitting from the appropriate state dictionary
-                        if provider_type == "response_api":
-                            self.function_call_state.pop(state_key, None)
-                        else:  # anthropic
-                            self.anthropic_tool_call_state.pop(state_key, None)
-
-                    except Exception as e:
-                        logger.error(
-                            f"[TOOL_CALL_ERROR] agent={agent_name} provider={provider_type} error={e}"
-                        )
-
-            event_stream_message["finish_reason"] = finish_reason
+            if not held:
+                event_stream_message["finish_reason"] = finish_reason
         else:
             # Log when response_metadata exists but no finish reason is found
             # This helps debug cases where completion signals might be missing
@@ -1588,25 +1368,11 @@ class RunSSEProducer:
 
         # Handle different message types
         if isinstance(message_chunk, ToolMessage):
-            # Tool Message - Return the result of the tool call
-            event_stream_message["tool_call_id"] = message_chunk.tool_call_id
-
-            # The whole status travels, not just the failing one. An explicit
-            # success is what stops a client from reading prose that merely
-            # looks like a failure.
-            tool_status = getattr(message_chunk, "status", None)
-            if tool_status:
-                event_stream_message["status"] = tool_status
-
-            # Check for artifact (native LangChain pattern for metadata)
-            # Artifact contains complete metadata (URLs, favicons, images) for frontend
-            # while message content is filtered for LLM consumption
-            if hasattr(message_chunk, 'artifact') and message_chunk.artifact:
-                event_stream_message["artifact"] = message_chunk.artifact
-                logger.debug(
-                    f"[TOOL_ARTIFACT] agent={agent_name} tool_call_id={message_chunk.tool_call_id} "
-                    f"artifact_keys={list(message_chunk.artifact.keys()) if isinstance(message_chunk.artifact, dict) else 'non-dict'}"
-                )
+            event_stream_message.update(tool_result_fields(message_chunk))
+            if main_lane and not is_compaction and marks_post(message_chunk.artifact):
+                # A successful send is visible before the tools step commits.
+                self.answer_model.observe(message_chunk)
+                event_stream_message["reply_model"] = self.answer_model.reply
 
             # Emit task artifact as a dedicated artifact SSE event
             task_artifact = message_chunk.additional_kwargs.get("task_artifact")
@@ -1627,11 +1393,9 @@ class RunSSEProducer:
 
         elif isinstance(message_chunk, (AIMessageChunk, AIMessage)):
             # AI Message - Raw message tokens (AIMessageChunk during streaming)
-            # or complete message (AIMessage when model doesn't stream).
-            #
-            # During streaming, LangGraph emits AIMessageChunk tokens followed by a
-            # final AIMessage with the full content at node completion. We track
-            # streamed message IDs to avoid re-emitting the full content as a duplicate.
+            # or complete message (AIMessage when model doesn't stream, or one
+            # a node adds). LangGraph sends no complete copy of a streamed
+            # message; the ids of streamed text still guard against one.
             is_chunk = isinstance(message_chunk, AIMessageChunk)
             is_complete_msg = not is_chunk
 
@@ -1640,7 +1404,9 @@ class RunSSEProducer:
                 # Still let finish_reason through (handled by earlier code above this block).
                 pass
 
-            elif message_chunk.tool_calls:
+            elif is_complete_msg and message_chunk.tool_calls:
+                # A model that does not stream. A streamed call goes out when
+                # its message is committed; its pieces' own tool_calls never do.
                 # Filter tool calls: remove empty names and duplicates
                 filtered_tool_calls = self._filter_tool_calls(message_chunk.tool_calls)
 
@@ -1651,11 +1417,6 @@ class RunSSEProducer:
                     # This makes behavior consistent with Response API and Anthropic
                     yield self._build_sse_event("tool_calls", event_stream_message)
                     # Note: file_operation events are now emitted via custom events from middleware
-
-            # Emit tool_call_chunks event for client consumption (if present)
-            elif is_chunk and message_chunk.tool_call_chunks:
-                event_stream_message["tool_call_chunks"] = message_chunk.tool_call_chunks
-                yield self._build_sse_event("tool_call_chunks", event_stream_message)
 
             else:
                 # AI Message - Raw message tokens
@@ -1668,7 +1429,58 @@ class RunSSEProducer:
                 if has_content:
                     if is_chunk and event_stream_message.get("content"):
                         self._streamed_content_ids.add(message_id)
+                    if (
+                        main_lane and not is_compaction
+                        and event_stream_message.get("content_type") == "text"
+                        and event_stream_message["content"].strip()
+                    ):
+                        event_stream_message.update(
+                            self.answer_model.streamed_prose(message_chunk, message_metadata or {})
+                        )
                     yield self._build_sse_event(chunk_event_type, event_stream_message)
+
+    def _committed_calls(self, update: dict) -> list[StreamFrame]:
+        """The calls of each streamed message a node commits, as the graph
+        runs them. Sent from here, not joined from the pieces: the commit is
+        the graph's own join, made whether or not the stream named its finish."""
+        frames: list[StreamFrame] = []
+        for message in _written_messages(update):
+            if not isinstance(message, AIMessage):
+                continue
+            committed = self.streamed_calls.committed(message)
+            if committed is None:
+                continue
+            lane = committed.lane
+            for rejected in message.invalid_tool_calls:
+                # Nothing answers a rejected call, and history shows none.
+                logger.warning(
+                    f"[TOOL_CALL_REJECTED] agent={lane} name={rejected.get('name')} "
+                    f"id={rejected.get('id')} args_len={len(rejected.get('args') or '')}"
+                )
+            for call in self._filter_tool_calls(message.tool_calls):
+                frames.append(self._build_sse_event("tool_calls", {
+                    "thread_id": self.thread_id,
+                    "agent": lane,
+                    "id": message.id,
+                    "role": "assistant",
+                    "tool_calls": [call],
+                    "finish_reason": "tool_calls",
+                }))
+            if committed.finish is not None:
+                event_type, reason = committed.finish
+                # Calls the graph runs end the message in them, whatever ended
+                # it (Gemini ends one with STOP, and a call cut off by the
+                # token limit still runs), so the client keeps it streaming
+                # while they run. One whose calls were all rejected ends as
+                # its provider said.
+                frames.append(self._build_sse_event(event_type, {
+                    "thread_id": self.thread_id,
+                    "agent": lane,
+                    "id": committed.message_id,
+                    "role": "assistant",
+                    "finish_reason": "tool_calls" if message.tool_calls else reason,
+                }))
+        return frames
 
     def _filter_tool_calls(self, tool_calls: list) -> list:
         """Remove tool calls with empty names or already-seen IDs."""
@@ -1724,16 +1536,16 @@ class RunSSEProducer:
                     self._reasoning.closed(message_id, data["elapsed_ms"])
         return self._build_sse_event(event_type, data)
 
-    def _note_saved_images(self, update: dict) -> None:
-        for output in update.values():
-            if not isinstance(output, dict):
-                continue
-            messages = output.get("messages")
-            if isinstance(messages, Overwrite):
-                continue  # the window trim, restating earlier turns' messages
-            if not isinstance(messages, (list, tuple)):
-                messages = [messages]
+    def _note_saved_messages(self, update: dict) -> None:
+        for messages in _message_writes(update):
+            # Claude Code repairs an unanswered tool call by rewriting the
+            # history. Its images still count, but its writers belong to prior turns.
+            restating = False
             for message in messages:
+                if isinstance(message, RemoveMessage) and message.id == REMOVE_ALL_MESSAGES:
+                    restating = True
+                if not restating:
+                    self.answer_model.observe(message)
                 if isinstance(message, AIMessage) and message.id:
                     captured = recorded_images(message)
                     self._saved_images[message.id] = {
@@ -1867,7 +1679,7 @@ class RunSSEProducer:
             return self._tool_usage_result
 
         # Try to read from ContextVar (may fail if called from different async context)
-        from src.tools.decorators import get_tool_tracker
+        from src.utils.tracking.tool_usage import get_tool_tracker
         tracker = get_tool_tracker()
         tool_usage = tracker.get_summary() if tracker else None
 
@@ -1882,3 +1694,23 @@ class RunSSEProducer:
             logger.debug(f"[RunSSEProducer] No tool usage found for thread_id={self.thread_id}")
 
         return tool_usage
+
+
+def _message_writes(update: dict) -> Iterator[list]:
+    """The messages each node of an update writes, one list per write. A node
+    that writes a channel twice (a middleware's command beside the model's
+    answer) is listed as its writes in order; the window trim's ``Overwrite``
+    restates earlier turns and is skipped."""
+    for output in update.values():
+        for write in output if isinstance(output, (list, tuple)) else (output,):
+            if not isinstance(write, dict) or "messages" not in write:
+                continue
+            messages = write["messages"]
+            if isinstance(messages, Overwrite):
+                continue
+            yield list(messages) if isinstance(messages, (list, tuple)) else [messages]
+
+
+def _written_messages(update: dict) -> Iterator[Any]:
+    for messages in _message_writes(update):
+        yield from messages

@@ -1,0 +1,50 @@
+{
+  "sidebar": {
+    "dashboard": "Dashboard",
+    "marketView": "Market View"
+  },
+  "onboarding": {
+    "gettingStarted": {
+      "tasks": {
+        "dashboard": {
+          "title": "Explore the dashboard",
+          "desc": "Watchlist, portfolio, and news on one live page."
+        },
+        "market": {
+          "title": "Check live markets",
+          "desc": "Streaming charts for any symbol."
+        },
+        "profile": {
+          "title": "Set up your investing profile",
+          "desc": "Risk, markets, style, and how the agent works with you."
+        }
+      }
+    },
+    "announce": {
+      "dashCustom": {
+        "modalTitle": "Customizable dashboard",
+        "modalBody": "Click the pencil on your dashboard to rearrange, resize, and add widgets, then attach any of them to chat."
+      }
+    }
+  },
+  "menubar": {
+    "market": {
+      "open": "Market open",
+      "pre": "Pre-market",
+      "after": "After hours",
+      "overnight": "Overnight",
+      "closed": "Market closed",
+      "unknown": "Market"
+    }
+  },
+  "appBridge": {
+    "scope": {
+      "quotes": "market prices",
+      "watchlists": "watchlists",
+      "news": "news",
+      "brief": "daily brief",
+      "earnings": "earnings calendar",
+      "portfolio": "portfolio"
+    }
+  }
+}

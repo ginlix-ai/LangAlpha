@@ -31,15 +31,6 @@ vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
 });
 vi.mock('@/hooks/useWorkspace', () => ({ useWorkspace: () => ({ data: { status: wsStatus.value, name: 'ws' } }) }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'dark' }) }));
-vi.mock('@/pages/ChatAgent/components/FilePanelMemo', () => ({
-  memoMimeForName: () => null,
-  useAddToMemo: () => vi.fn(),
-  useWorkspaceMemoIndex: () => new Map(),
-  useMemoStaleCheck: () => ({ status: null, sandboxText: null, refresh: () => {} }),
-  MemoStaleBanner: () => null,
-  MemoDiffModal: () => null,
-}));
-vi.mock('@/pages/ChatAgent/components/SandboxSettingsPanel', () => ({ SandboxSettingsContent: () => null }));
 vi.mock('@/pages/ChatAgent/components/viewers/CodeEditor', () => ({
   default: ({ value, fileName, onChange }: { value?: string; fileName: string; onChange?: (v: string) => void }) => (
     <textarea
@@ -54,6 +45,7 @@ vi.mock('@/pages/ChatAgent/components/viewers/CodeEditor', () => ({
 import * as api from '@/pages/ChatAgent/utils/api';
 import FilePanel from '@/pages/ChatAgent/components/FilePanel';
 import { WorkspaceProvider } from '@/pages/ChatAgent/contexts/WorkspaceContext';
+import type { WriteEvent } from '@/pages/ChatAgent/utils/fileRefResolver';
 import { createTranscriptStore } from '@/pages/ChatAgent/components/filePanel/transcriptStore';
 
 const resolveMock = () => api.resolveWorkspaceFile as ReturnType<typeof vi.fn>;
@@ -203,7 +195,7 @@ describe('FilePanel reference opens', () => {
     // to be present. The default test client evicts a left tab at once, which
     // would hide the cached-body case this is about.
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 5 * 60_000 } } });
-    const log = { current: [] as { id: string; path: string }[] };
+    const log = { current: [] as WriteEvent[] };
     const collectWrites = () => log.current;
     const writes = createTranscriptStore({ messages: [], collectWrites });
     const files = ['notes.md', 'report.py'];
@@ -218,7 +210,7 @@ describe('FilePanel reference opens', () => {
 
     rerender(<FilePanel workspaceId="ws" onClose={() => {}} files={files} transcript={writes.reader} target={{ kind: 'file', path: 'report.py', seq: 2 }} />);
     await screen.findByLabelText('Close report.py');
-    log.current = [{ id: 'w1', path: 'notes.md' }];
+    log.current = [{ id: 'w1', workspaceId: 'ws', path: 'notes.md' }];
     act(() => writes.publish({ messages: [], collectWrites }));
     await screen.findByTitle('Changed since you opened it');
 
@@ -240,7 +232,7 @@ describe('FilePanel reference opens', () => {
     // marks do not. A remount inside the fresh window has to read again
     // rather than adopt the old bytes and stamp the newer write as read.
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 5 * 60_000 } } });
-    const log = { current: [] as { id: string; path: string }[] };
+    const log = { current: [] as WriteEvent[] };
     const collectWrites = () => log.current;
     const writes = createTranscriptStore({ messages: [], collectWrites });
     const files = ['notes.md'];
@@ -251,7 +243,7 @@ describe('FilePanel reference opens', () => {
     await screen.findByText('My private notes body.');
     first.unmount();
 
-    log.current = [{ id: 'w1', path: 'notes.md' }];
+    log.current = [{ id: 'w1', workspaceId: 'ws', path: 'notes.md' }];
     writes.publish({ messages: [], collectWrites });
     (api.readWorkspaceFile as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
       { content: 'Rewritten notes body.', mime: 'text/markdown', truncated: false, from: { kind: 'live' } },
@@ -269,7 +261,7 @@ describe('FilePanel reference opens', () => {
     // The body query stays fresh for a minute after a read. Closing the tab
     // forgets the change marker, so the marker cannot force the re-read; the
     // close has to drop the cached bytes instead.
-    const log = { current: [] as { id: string; path: string }[] };
+    const log = { current: [] as WriteEvent[] };
     const collectWrites = () => log.current;
     const writes = createTranscriptStore({ messages: [], collectWrites });
     const first = { kind: 'file', path: 'notes.md', seq: 1 } as const;
@@ -280,7 +272,7 @@ describe('FilePanel reference opens', () => {
     // come after the body is on screen to count as a change.
     await screen.findByText('My private notes body.');
 
-    log.current = [{ id: 'w1', path: 'notes.md' }];
+    log.current = [{ id: 'w1', workspaceId: 'ws', path: 'notes.md' }];
     act(() => writes.publish({ messages: [], collectWrites }));
     await screen.findByTitle('Changed since you opened it');
     fireEvent.click(screen.getByLabelText('Close notes.md'));

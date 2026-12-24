@@ -1,7 +1,7 @@
 """What a turn takes over from the turn before it: the report-back pair of an
-interrupted summary, the automation run a resumed or retried turn sends for,
-and the automation firing of a turn a restart stopped and whether anyone was
-watching it.
+interrupted summary, the automation run and the group chat call a resumed or
+retried turn answers, and the automation firing of a turn a restart stopped
+and whether anyone was watching it.
 
 Each is a pure function of the attempts the turn may continue, read once at
 its start (``prior_attempt``). A read failure fails the turn start: a turn
@@ -14,8 +14,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
+from src.server.contracts.handoff_keys import report_back_meta, report_back_thread_of
 from src.server.contracts.status import is_restart_interrupted, restart_resume_expired
 from src.server.contracts.turn_kinds import run_unwatched
+from src.server.database.runs.hook_jobs import MENTION_RUN_META
 
 
 @dataclass(frozen=True)
@@ -50,7 +52,7 @@ def carried_pair(request, prior: PriorAttempt) -> dict:
     way, by the turn that resumes it. A summary names its own pair and takes
     none.
     """
-    if getattr(request, "report_back_ptc_thread_id", None):
+    if getattr(request, "report_back_analyst_thread_id", None):
         return {}
     prev = prior.latest
     if prev is None or not (
@@ -58,31 +60,22 @@ def carried_pair(request, prior: PriorAttempt) -> dict:
     ):
         return {}
     meta = prev.get("metadata") or {}
-    if not meta.get("report_back_ptc_thread_id"):
+    analyst_thread_id = report_back_thread_of(meta)
+    if not analyst_thread_id:
         return {}
+    # Under both spellings, as every run's metadata holds it (``report_back_meta``).
     return {
-        "report_back_ptc_thread_id": meta["report_back_ptc_thread_id"],
+        **report_back_meta(analyst_thread_id),
         "origin_dispatch_gen": meta.get("origin_dispatch_gen"),
     }
 
 
-def carried_delivery(request, prior: PriorAttempt) -> dict | None:
-    """The config naming the automation run a resumed or retried turn sends for.
-
-    A turn that sends for a run the messaging service holds (the run's own,
-    or the report-back of a hand-off from it) has the run in its config, and
-    its run row keeps the stamp (``automation_delivery.turn_metadata``), with
-    the earlier runs a report-back of several runs' hand-offs names. The
-    request that resumes it after an interrupt, or retries it after a
-    failure, is not the server's own and names no run, so the turn takes the
-    run from the attempt it continues. A message past the interrupt is a new
-    turn and sends for nothing, and a start the service didn't take named no
-    run for the turn to send for. A run a restart stopped is continued by its
-    retry or by the server's own next turn, which takes its firing over too
-    (``carried_firing``).
-    """
-    from src.server.services import automation_delivery
-
+def _continued(request, prior: PriorAttempt) -> Optional[Dict[str, Any]]:
+    """The attempt this turn continues, whose request is not the server's
+    own and names none of what that attempt carried: the failed or stopped
+    run a retry names, the interrupted turn an answer resumes, or, for the
+    server's own turn, the turn a restart stopped. None for any other turn:
+    a message past the interrupt, an edit or a regenerate is a new turn."""
     if getattr(request, "retry_of_run_id", None):
         prev = prior.retried
         continues = prev is not None and (
@@ -96,7 +89,24 @@ def carried_delivery(request, prior: PriorAttempt) -> dict | None:
         continues = is_restart_interrupted(prev)
     else:
         return None
-    if not continues:
+    return prev if continues else None
+
+
+def carried_delivery(request, prior: PriorAttempt) -> dict | None:
+    """The config naming the automation run a resumed or retried turn sends for.
+
+    A turn that sends for a run the messaging service holds (the run's own,
+    or the report-back of a hand-off from it) has the run in its config, and
+    its run row keeps the stamp (``automation_delivery.turn_metadata``), with
+    the earlier runs a report-back of several runs' hand-offs names. The
+    turn that continues it (``_continued``) takes the run from it. A start
+    the service didn't take named no run for the turn to send for. A run a
+    restart stopped takes its firing over too (``carried_firing``).
+    """
+    from src.server.services import automation_delivery
+
+    prev = _continued(request, prior)
+    if prev is None:
         return None
     meta = prev.get("metadata") or {}
     run = automation_delivery.read_stamp(meta.get(automation_delivery.DELIVERY_KEY))
@@ -104,6 +114,23 @@ def carried_delivery(request, prior: PriorAttempt) -> dict | None:
         return None
     earlier = automation_delivery.read_stamps(meta.get(automation_delivery.EARLIER_KEY))
     return automation_delivery.turn_configurable(run, earlier)
+
+
+def carried_mention(request, prior: PriorAttempt) -> dict:
+    """START metadata naming the group chat call the turn this one continues
+    (``_continued``) answers, which its fallback is then owed for, with the
+    mark of what else that turn took in. Past the hour a restart's resume
+    may come in, the server's own turn is another matter's."""
+    prev = _continued(request, prior)
+    if (
+        prev is not None
+        and getattr(request, "query_type", None) == "system"
+        and is_restart_interrupted(prev)
+        and restart_resume_expired(prev["cancel_requested_at"])
+    ):
+        return {}
+    stamp = (prev.get("metadata") or {}).get(MENTION_RUN_META) if prev else None
+    return {MENTION_RUN_META: stamp} if stamp else {}
 
 
 def carried_firing(request, prior: PriorAttempt) -> dict:
@@ -146,3 +173,25 @@ def carried_unwatched(request, prior: PriorAttempt) -> Optional[bool]:
     ):
         return None
     return run_unwatched(prev)
+
+
+#: Run metadata: when a persistent turn's clock started (epoch seconds), kept
+#: across the turns that resume it after a restart.
+PERSISTENT_SINCE_META = "persistent_since"
+
+
+def carried_persistent_since(request, prior: PriorAttempt) -> Optional[float]:
+    """When the persistent turn a restart stopped started its clock, for the
+    turn that takes it over (its retry, or the server's resume); None for any
+    other turn. A restart is the server's doing, so it must not hand the
+    work a fresh day."""
+    if getattr(request, "retry_of_run_id", None):
+        prev = prior.retried
+    elif getattr(request, "query_type", None) == "system":
+        prev = prior.latest
+    else:
+        return None
+    if not is_restart_interrupted(prev):
+        return None
+    since = (prev.get("metadata") or {}).get(PERSISTENT_SINCE_META)
+    return float(since) if isinstance(since, (int, float)) else None

@@ -8,7 +8,7 @@ import asyncio
 from datetime import datetime, timezone
 from typing import Literal
 
-from ptc_agent.core.claude_code_managed import local_managed
+from harness.core.claude_code_managed import local_managed
 from src.llms.claude_code import FEATURE, backend_available, rows_available
 from src.server.database.computer import get_computers_for_user
 from src.server.models.claude_code import (

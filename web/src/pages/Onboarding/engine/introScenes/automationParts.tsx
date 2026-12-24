@@ -61,7 +61,7 @@ export function Segmented({ options, value }: { options: string[]; value: number
           className="whitespace-nowrap px-[5px] py-[3px] text-[6.5px] font-medium leading-none"
           style={
             i === value
-              ? { background: 'var(--color-accent-soft)', color: 'var(--color-accent-primary)' }
+              ? { background: 'var(--color-graphite-soft)', color: 'var(--color-graphite)' }
               : { color: 'var(--color-text-secondary)' }
           }
         >

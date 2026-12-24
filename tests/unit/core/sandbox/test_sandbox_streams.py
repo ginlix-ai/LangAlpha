@@ -7,6 +7,7 @@ import asyncio
 import gc
 import os
 import random
+import shutil
 import signal
 import subprocess
 import time
@@ -20,13 +21,14 @@ from e2b.sandbox_async.commands.command_handle import AsyncCommandHandle
 from packaging.version import Version
 from protobuf import Oneof
 
-from ptc_agent.core.sandbox.providers import _daytona_stream, _docker_stream, _e2b_stream, _streams
-from ptc_agent.core.sandbox.providers._daytona_stream import LineHoldback, LineReplay
-from ptc_agent.core.sandbox.providers._streams import PID_MARK, PidLine, pid_marked
-from ptc_agent.core.sandbox.providers.daytona_runtime import DaytonaRuntime
-from ptc_agent.core.sandbox.providers.docker import DockerRuntime
-from ptc_agent.core.sandbox.providers.e2b_runtime import E2BRuntime
-from ptc_agent.core.sandbox.runtime import ExecResult, StreamProcess
+from harness.core.sandbox.providers import _daytona_stream, _docker_stream, _e2b_stream, _streams
+from harness.core.sandbox.providers._daytona_stream import LineHoldback, LineReplay
+from harness.core.sandbox.providers._streams import PID_MARK, PidLine, pid_marked
+from harness.core.sandbox.providers.daytona_runtime import DaytonaRuntime
+from harness.core.sandbox.providers.docker import DockerRuntime
+from harness.core.sandbox.providers.e2b_runtime import E2BRuntime
+from harness.core.sandbox.runtime import ExecResult, StreamProcess
+from tests.unit.core.sandbox.fake_daytona_toolbox import route_through_toolbox
 
 MARK = f"{PID_MARK} 4242\n"
 
@@ -71,6 +73,20 @@ async def _run_marked(command: str, pid_file: str) -> tuple[asyncio.subprocess.P
     return proc, line
 
 
+async def _until_running(sleeper: str, running: bool, within: float = 10.0) -> None:
+    """Waits until the sleeper itself runs, or until nothing whose command
+    line names it does. The bound only stops a hang: a sleeper a signal left
+    running still fails the test, a few seconds later."""
+    deadline = time.monotonic() + within
+    pattern = f"^{sleeper}$" if running else sleeper
+    while True:
+        found = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True)
+        if bool(found.stdout.strip()) == running:
+            return
+        assert time.monotonic() < deadline, (sleeper, running, found.stdout)
+        await asyncio.sleep(0.02)
+
+
 async def _reap(proc: asyncio.subprocess.Process, sleeper: str | None = None) -> None:
     """Ends what a failed test left running: the sleeper by its unique command
     line, which outlives the wrapper once it leads a group of its own."""
@@ -90,12 +106,46 @@ async def test_pid_marked_passes_stdin_streams_and_status(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_pid_marked_writes_nothing_of_its_own_on_stderr(tmp_path):
+    # A pid file already there fails the wrapper's write of it, which would
+    # say so on stderr, racing the pid line. Only the pid line and the
+    # command's own stderr arrive.
+    pid_file = tmp_path / "pid"
+    pid_file.write_text("")
+    proc = await asyncio.create_subprocess_exec(
+        "bash", "-c", pid_marked("echo err >&2; exit 3", str(pid_file)),
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    out, err = await asyncio.wait_for(proc.communicate(), 30)
+    mark, _, rest = err.partition(b"\n")
+    assert mark.startswith(f"{PID_MARK} ".encode())
+    assert (out, rest, proc.returncode) == (b"", b"err\n", 3)
+
+
+@pytest.mark.asyncio
+async def test_pid_marked_says_why_its_leader_could_not_start(tmp_path):
+    # No bash on the PATH the wrapper looks the leader up on.
+    proc = await asyncio.create_subprocess_exec(
+        shutil.which("bash"), "-c", pid_marked("echo never", str(tmp_path / "pid")),
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        env={"PATH": str(tmp_path)},
+    )
+    out, err = await asyncio.wait_for(proc.communicate(), 30)
+    first = err.split(b"\n")[0]
+    assert b"bash: command not found" in first, err
+    assert PID_MARK.encode() not in err
+    assert (out, proc.returncode) == (b"", 127)
+
+
+@pytest.mark.asyncio
 async def test_pid_marked_keeps_the_group_id_in_a_private_file_while_it_runs(tmp_path):
     pid_file = tmp_path / "pid"
     proc, line = await _run_marked("read -r _; exit 4", str(pid_file))
-    for _ in range(50):
-        if pid_file.exists() and pid_file.read_text():
-            break
+    # The wrapper writes the file beside the leader's start; the bound only
+    # stops a hang.
+    deadline = time.monotonic() + 10
+    while not (pid_file.exists() and pid_file.read_text()):
+        assert time.monotonic() < deadline
         await asyncio.sleep(0.02)
     assert pid_file.read_text() == f"{line.pid}\n"
     assert pid_file.stat().st_mode & 0o777 == 0o600
@@ -110,13 +160,13 @@ async def test_pid_marked_runs_the_command_as_a_group_a_signal_ends_whole(shape,
     sleeper = f"sleep {random.randint(700_000, 799_999)}"
     proc, line = await _run_marked(shape.format(sleeper), str(tmp_path / "pid"))
     try:
-        await asyncio.sleep(0.3)
+        assert line.pid is not None, "the first stderr line was not the pid mark"
+        # The signal goes once the command it must reach has started.
+        await _until_running(sleeper, True)
         assert os.getpgid(line.pid) == line.pid
         os.killpg(line.pid, signal.SIGTERM)
         assert await asyncio.wait_for(proc.wait(), 5) == 143
-        await asyncio.sleep(0.2)
-        left = subprocess.run(["pgrep", "-f", sleeper], capture_output=True, text=True)
-        assert left.stdout == ""
+        await _until_running(sleeper, False)
     finally:
         await _reap(proc, sleeper)
 
@@ -219,6 +269,7 @@ def _daytona(logs, *, ends_after=None):
     process.get_session_command = get_command
     process.send_session_command_input = AsyncMock()
     process.exec = AsyncMock(return_value=SimpleNamespace(result="", exit_code=0))
+    route_through_toolbox(process)
     raw = SimpleNamespace(
         id="sb", process=process, auto_stop_interval=60, refresh_activity=AsyncMock()
     )
@@ -298,7 +349,7 @@ async def test_daytona_writes_whole_lines_in_order(no_reattach_delay):
     runtime, process = _daytona([[("err", MARK), None]])
     sent: list[str] = []
 
-    async def send(session_id, command_id, text):
+    async def send(session_id, command_id, text, **_):
         await asyncio.sleep(0.01 * (len(sent) % 3))
         sent.append(text)
 
@@ -334,7 +385,9 @@ async def test_daytona_holds_input_until_the_command_has_started(no_reattach_del
     process.send_session_command_input.assert_not_awaited()
     started.set()
     await asyncio.wait_for(write, 1)
-    process.send_session_command_input.assert_awaited_once_with(stream._session_id, "cmd", "hi\n")
+    process.send_session_command_input.assert_awaited_once_with(
+        stream._session_id, "cmd", "hi\n", request_timeout=30
+    )
     process.get_session_command.return_value = SimpleNamespace(exit_code=0)
     await stream.close()
 
@@ -457,13 +510,17 @@ async def test_daytona_stops_reading_once_the_stream_failed(monkeypatch, no_reat
 
 
 @pytest.mark.asyncio
-async def test_daytona_counts_an_open_stream_as_activity():
+@pytest.mark.parametrize("keep_awake", [True, False])
+async def test_daytona_counts_an_open_stream_as_activity_unless_told_not_to(keep_awake):
     runtime, process = _daytona([[("err", MARK), None]])
     process.get_session_command = AsyncMock(return_value=SimpleNamespace(exit_code=None))
     runtime.raw.auto_stop_interval = 0.02
-    stream = await runtime.open_stream("cat")
+    stream = await runtime.open_stream("cat", keep_awake=keep_awake)
     await asyncio.sleep(0.75)
-    assert runtime.raw.refresh_activity.await_count >= 2
+    if keep_awake:
+        assert runtime.raw.refresh_activity.await_count >= 2
+    else:
+        runtime.raw.refresh_activity.assert_not_awaited()
     process.get_session_command.return_value = SimpleNamespace(exit_code=137)
     await stream.close()
 
@@ -475,7 +532,7 @@ async def test_a_cancelled_close_still_tears_down_once(no_reattach_delay):
     await stream.wait()
     gate = asyncio.Event()
 
-    async def delete(session_id):
+    async def delete(session_id, **_):
         await gate.wait()
 
     process.delete_session = AsyncMock(side_effect=delete)
@@ -844,14 +901,21 @@ async def test_e2b_stops_keeping_the_sandbox_up_once_the_process_ends(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_e2b_keeps_a_short_idle_window_renewed(monkeypatch):
+@pytest.mark.parametrize("keep_awake", [True, False])
+async def test_e2b_keeps_a_short_idle_window_renewed_unless_told_not_to(monkeypatch, keep_awake):
     runtime, _, started = _e2b(monkeypatch, None)
     runtime._window_s = 0.4
     runtime.note_activity = AsyncMock()
-    stream = await runtime.open_stream("cmd")
+    runtime._keep_alive = AsyncMock()
+    stream = await runtime.open_stream("cmd", keep_awake=keep_awake)
     started["on_stderr"](MARK)
     await asyncio.sleep(0.35)
-    assert runtime.note_activity.await_count >= 2
+    if keep_awake:
+        assert runtime.note_activity.await_count >= 2
+        runtime._keep_alive.assert_awaited()  # the attach pushed the deadline too
+    else:
+        runtime.note_activity.assert_not_awaited()
+        runtime._keep_alive.assert_not_awaited()
     await stream.close()
 
 

@@ -8,8 +8,7 @@ import { useNow } from '@/hooks/useNow';
 import { relativeTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { Automation } from '@/types/automation';
-import type { WatchedReading } from '../hooks/useWatchedReadings';
-import { distanceLabel } from '../utils/price';
+import type { TriggerReading } from '@/packs/slots/automations';
 import { scheduleLine } from '../utils/schedule';
 import { automationStatusUi, GROUP_LABEL_KEY, rowTrailing, type AutomationGroup } from '../utils/status';
 import { usePrefetchExecutions } from '../hooks/useExecutions';
@@ -25,7 +24,7 @@ const FOLD_FINISHED_OVER = 3;
 
 interface AutomationListProps {
   groups: OrderedGroup[];
-  readings: Map<string, WatchedReading>;
+  readings: ReadonlyMap<string, TriggerReading>;
   selectedId: string | null;
   onSelect: (id: string) => void;
   /** ↑/↓ step through the list, from a row or with nothing focused. */
@@ -110,7 +109,7 @@ export function AutomationList({ groups, readings, selectedId, onSelect, keyboar
       case 'state':
         return t(row.labelKey);
       case 'reading':
-        return distanceLabel(readings.get(a.automation_id)?.reading ?? null, t, locale);
+        return readings.get(a.automation_id)?.distance ?? '';
       default:
         return relativeTime(row.at, locale, now);
     }

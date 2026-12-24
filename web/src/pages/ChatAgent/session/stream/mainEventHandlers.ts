@@ -9,13 +9,13 @@ import { ownerOfToolCall } from '../toolCallOwner';
 import { deriveTaskSegment, applyTaskSegment, applyLaunchReply } from '../subagents/taskSegmentBuilder';
 import type { MessageRecord, SetMessages, ToolCallRecord, ToolCallResultRecord, HtmlWidgetData } from '../../hooks/utils/types';
 import type { ProvenanceEvent } from '@/types/sse';
-import type { AssistantMessage, ContentSegment, PendingToolCallChunk, ProvenanceRecord, SubagentTaskRecord, TurnStop, TextSegment, WidgetDraft } from '@/types/chat';
+import type { AssistantMessage, CallDraft, ContentSegment, PendingToolCallChunk, ProvenanceRecord, SubagentTaskRecord, TurnStop, TextSegment } from '@/types/chat';
 import { readPlanBilled } from '@/lib/claudeCodePlan';
 import { readCliQueue, type CliQueueFrame, type CliQueueSignal } from '@/lib/claudeCodeQueue';
 import { appendNotificationSegmentOnce } from '../../hooks/utils/messageFinalizers';
 import { provenanceEventToRecord, provenanceRecordKey } from './provenance';
 import { appendTextChunk } from './textChunks';
-import { addToolCallChunk, feedWidgetDraft, hasPreparing, landWidgetDraft, removeLandedToolCall, withoutPending, withoutStreamDrafts, withoutWidgetDraft } from './toolCallChunks';
+import { addToolCallChunk, feedCallDraft, hasPreparing, landCallDraft, removeLandedToolCall, withoutCallDraft, withoutPending, withoutStreamDrafts } from './toolCallChunks';
 import { widgetSegmentId } from './widgetIds';
 import type { StreamRefs, ToolCallChunkRecord } from '../streamRefs';
 
@@ -335,17 +335,18 @@ export function handleToolCalls({ assistantMessageId, toolCalls, finishReason: _
             (msg.pendingToolCallChunks as Record<string, PendingToolCallChunk> | undefined) ?? {}, toolCallId, firstLanding);
           // A landed ShowWidget call keeps drawing its widget, now from its
           // complete arguments, until the artifact takes its place
-          // (`handleHtmlWidget`) or the call ends without one.
-          const drafts = (msg.widgetDrafts as Record<string, WidgetDraft> | undefined) ?? {};
+          // (`handleHtmlWidget`) or the call ends without one. A landed
+          // send_message draws from its own arguments.
+          const drafts = (msg.callDrafts as Record<string, CallDraft> | undefined) ?? {};
           const drawn = !!(msg.htmlWidgetProcesses as Record<string, unknown> | undefined)?.[widgetSegmentId(toolCallId)];
-          const widgetDrafts = landWidgetDraft(drafts, pendingToolCallChunks, { ...toolCall, id: toolCallId }, drawn);
+          const callDrafts = landCallDraft(drafts, pendingToolCallChunks, { ...toolCall, id: toolCallId }, drawn);
           return {
             ...msg,
             contentSegments,
             toolCallProcesses,
             subagentTasks,
             pendingToolCallChunks,
-            ...(widgetDrafts !== drafts ? { widgetDrafts } : {}),
+            ...(callDrafts !== drafts ? { callDrafts } : {}),
           };
         })
       );
@@ -357,9 +358,9 @@ export function handleToolCalls({ assistantMessageId, toolCalls, finishReason: _
 
 /** `msg` without the widget draft of `toolCallId`, and itself when it has none. */
 function withoutDraftOf(msg: MessageRecord, toolCallId: string): MessageRecord {
-  const drafts = msg.widgetDrafts as Record<string, WidgetDraft> | undefined;
-  const next = drafts && withoutWidgetDraft(drafts, toolCallId);
-  return next === drafts ? msg : { ...msg, widgetDrafts: next };
+  const drafts = msg.callDrafts as Record<string, CallDraft> | undefined;
+  const next = drafts && withoutCallDraft(drafts, toolCallId);
+  return next === drafts ? msg : { ...msg, callDrafts: next };
 }
 
 /**
@@ -643,9 +644,9 @@ export function handleToolCallChunks({ assistantMessageId, chunks, setMessages }
         if (msg.id !== assistantMessageId) return msg;
         const pending = addToolCallChunk(
           (msg.pendingToolCallChunks as Record<string, PendingToolCallChunk> | undefined) ?? {}, chunk, seenAt);
-        const drafts = (msg.widgetDrafts as Record<string, WidgetDraft> | undefined) ?? {};
-        const widgetDrafts = feedWidgetDraft(drafts, pending, chunk);
-        return { ...msg, pendingToolCallChunks: pending, ...(widgetDrafts !== drafts ? { widgetDrafts } : {}) };
+        const drafts = (msg.callDrafts as Record<string, CallDraft> | undefined) ?? {};
+        const callDrafts = feedCallDraft(drafts, pending, chunk);
+        return { ...msg, pendingToolCallChunks: pending, ...(callDrafts !== drafts ? { callDrafts } : {}) };
       })
     );
   });

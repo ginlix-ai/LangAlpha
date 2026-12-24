@@ -5,7 +5,7 @@ explicit ``source`` key in YAML must be ignored — only the model default
 ("builtin") is allowed, so a config file can't mark a server as untrusted.
 """
 
-from ptc_agent.config.utils import create_mcp_config
+from harness.config.utils import create_mcp_config
 
 
 def _mcp_section(servers):

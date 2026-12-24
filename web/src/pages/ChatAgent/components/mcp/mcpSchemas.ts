@@ -4,7 +4,7 @@ import { en } from 'zod/locales';
 /**
  * Client-side validation for user-configured MCP servers — a mirror of the
  * backend Pydantic validators in `src/server/models/mcp_server.py` and the
- * SSRF/secret policy in `src/ptc_agent/core/mcp_sanitize.py`. Keep the two in
+ * SSRF/secret policy in `src/harness/core/mcp_sanitize.py`. Keep the two in
  * sync: the backend is authoritative (it re-validates everything), but matching
  * here gives instant feedback and avoids round-tripping obviously-bad input.
  *
@@ -88,7 +88,7 @@ export function unreserveName(name: string): string {
 // Ordered for the transport picker: http leads because a remote service is the
 // common case, and sse sits beside it as the legacy form of the same thing.
 export const TRANSPORTS = ['http', 'sse', 'stdio'] as const;
-export const EXPOSURE_MODES = ['summary', 'detailed'] as const;
+export const EXPOSURE_MODES = ['summary', 'compact', 'detailed'] as const;
 
 export const DESCRIPTION_MAX = 512;
 export const INSTRUCTION_MAX = 1024;

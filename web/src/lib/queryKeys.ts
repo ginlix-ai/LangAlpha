@@ -1,8 +1,18 @@
 import type { QueryMeta } from '@tanstack/react-query';
-import type { SearchKind } from '@/api/search';
+import type { SearchKind, SearchPreviewTarget } from '@/api/search';
 import type { DriveMemoQuery } from '@/types/drive';
 import type { ArtifactKind } from '@/types/artifacts';
 import { targetKeyPart } from '@/lib/artifactKind';
+
+/** Ends the key of a workspace page that leaves out the person's bots' work. */
+const NO_BOT_WORK = 'no-bot-work';
+
+/** Whether `key` is a workspace's first page of threads (`threads.page`),
+ *  either copy: with the person's bots' work or without it. A gallery or a
+ *  group chat list under the same prefix names its view in an object there. */
+export function isWorkspaceThreadsPage(key: readonly unknown[]): boolean {
+  return key[0] === 'threads' && key[1] === 'workspace' && typeof key[3] === 'number';
+}
 
 /**
  * Hierarchical query key factory for React Query, plus the query `meta`
@@ -47,6 +57,10 @@ export const queryKeys = {
     // Check now's mutations, each carrying its credential as variables.
     claudeCodePlanCheck: () => [...queryKeys.features.claudeCode(), 'plan-check'],
   },
+  packs: {
+    /** The packs the server runs, from the read that needs no sign-in. */
+    public: () => ['packs', 'public'],
+  },
   platform: {
     all:    ['platform'],
     models: () => [...queryKeys.platform.all, 'models'],
@@ -66,6 +80,24 @@ export const queryKeys = {
     local:     (provider: string) => [...queryKeys.providerModels.all, 'local', provider],
     /** A custom endpoint not yet saved: what it lists for this key. */
     endpoint:  (format: string, baseUrl: string, apiKey: string) => [...queryKeys.providerModels.all, 'endpoint', format, baseUrl, apiKey],
+  },
+  // The person's bots (`/api/v1/bots`). Their handed-off threads are under
+  // `threads.byBot`.
+  bots: {
+    all:  ['bots'],
+    list: () => [...queryKeys.bots.all, 'list'],
+    /** What a bot can be set to on this server (`/bots/options`). */
+    options: () => [...queryKeys.bots.all, 'options'],
+    /** A bot's saves, as a mutation key (`useUpdateBot`, `useUploadBotPhoto`). */
+    save: (botId: string) => [...queryKeys.bots.all, 'save', botId],
+  },
+  // The thread a handle resolves to (`/threads/by-handle/{handle}`), by the
+  // handle lowercased. Not under `threads`: a handle keeps naming its thread,
+  // so the prefix invalidations a rename or an archive sends would only ask
+  // again.
+  threadHandles: {
+    all: ['threadHandles'],
+    one: (handle: string) => [...queryKeys.threadHandles.all, handle],
   },
   workspaces: {
     all:    ['workspaces'],
@@ -125,6 +157,9 @@ export const queryKeys = {
     // path, not under them, so an event that reads those again never makes one.
     ensuredTarget: (wsId: string, target: { kind: ArtifactKind; path: string }) =>
       [...queryKeys.artifacts.all, 'ensured', wsId, targetKeyPart(target)],
+    // A Drive file's link, by the file's entry id.
+    allDriveLinks: ['artifacts', 'drive-link'],
+    driveLink:   (entryId: string) => [...queryKeys.artifacts.allDriveLinks, entryId],
     allDetails:  ['artifacts', 'detail'],
     detail:      (artifactId: string) => [...queryKeys.artifacts.allDetails, artifactId],
     versions:    (artifactId: string) => [...queryKeys.artifacts.all, 'versions', artifactId],
@@ -166,6 +201,10 @@ export const queryKeys = {
     shared:      (wsId: string) => [...queryKeys.shareLinks.byWorkspace(wsId), 'shared'],
     // One of the owner's links read by its code, where the workspace is not at hand.
     byCode:      (code: string) => [...queryKeys.shareLinks.all, 'code', code],
+    // Where anyone's link opens for the person, and what it is.
+    opens:       (code: string) => [...queryKeys.shareLinks.all, 'opens', code],
+    // The files others shared with the person.
+    withMe:      ['shareLinks', 'with-me'],
   },
   // What an `/s/` or `/a/` page resolves to. The visitor flag is part of the
   // question: the owner gets a different answer for the same code.
@@ -190,12 +229,21 @@ export const queryKeys = {
     lists: () => [...queryKeys.computers.all, 'list'],
     // The per-folder breakdown is a separate, expensive reading (a `du` on
     // the machine), not a projection of the row, so it keys apart from it.
-    storage: (computerId: string) => [...queryKeys.computers.all, 'storage', computerId],
+    storageAll: () => [...queryKeys.computers.all, 'storage'],
+    storage: (computerId: string) => [...queryKeys.computers.storageAll(), computerId],
     // What a new machine can run on, per user: the plan decides `allowed`.
     providers: () => [...queryKeys.computers.all, 'providers'],
     sshKey: () => [...queryKeys.computers.all, 'ssh-key'],
     // The browsers on a machine of the person's own, read from the machine.
+    runtimeHealth: (id: string) => [...queryKeys.computers.all, 'runtime-health', id],
+    workspaceStats: (id: string, workspace: string) => [...queryKeys.computers.all, 'stats', id, workspace],
+    systemDependencies: (id: string) => [...queryKeys.computers.all, 'system-dependencies', id],
+    runtimeDetails: (id: string) => [...queryKeys.computers.all, 'runtime-details', id],
+    browserInstallation: (computerId: string) => [...queryKeys.computers.all, 'browser-installation', computerId],
     signinSources: (computerId: string) => [...queryKeys.computers.all, 'signin-sources', computerId],
+    // The asks for a machine's diagnostics, a mutation key: their answers
+    // stay for the session so the details show the last one again.
+    diagnostics: (computerId: string) => [...queryKeys.computers.all, 'diagnostics', computerId],
   },
   // What a self-hosted server has been set up with; hosted servers have none.
   setup: {
@@ -217,6 +265,7 @@ export const queryKeys = {
   // says, so it is not under `computers`, whose refreshes go to the server.
   desktop: {
     all:           ['desktop'],
+    finder: (account: string | null) => [...queryKeys.desktop.all, 'finder', account],
     remoteControl: () => [...queryKeys.desktop.all, 'remote-control'],
   },
   threads: {
@@ -229,12 +278,41 @@ export const queryKeys = {
     gallery:     (wsId: string, archived: boolean) => [...queryKeys.threads.byWorkspace(wsId), { view: 'gallery', archived }],
     // The first `limit` rows, a finite list. The size is in the key because the
     // entry holds exactly that many rows, so a new size must miss the cache.
-    page:        (wsId: string, limit: number) => [...queryKeys.threads.byWorkspace(wsId), limit, 0],
+    // The sidebar's copy that leaves out the person's bots' handed-off
+    // threads is an entry of its own: its rows and total differ.
+    page:        (wsId: string, limit: number, hideBotWork = false) =>
+      hideBotWork
+        ? [...queryKeys.threads.byWorkspace(wsId), limit, 0, NO_BOT_WORK]
+        : [...queryKeys.threads.byWorkspace(wsId), limit, 0],
+    // A shared workspace's group chats, which no other list holds. Under the
+    // byWorkspace prefix, so renames, archives, deletes and the feed's
+    // invalidations reach them as they reach the workspace's other lists;
+    // `insertOptimisticThread` keeps each kind of row to its own lists.
+    groupChatsIn: (wsId: string) => [...queryKeys.threads.byWorkspace(wsId), { view: 'group-chats' }],
+    groupChats:  (wsId: string, archived: boolean) => [...queryKeys.threads.byWorkspace(wsId), { view: 'group-chats', archived }],
+    // The workspace page's paged group chats, a second entry beside the
+    // sidebar's finite first page (`groupChats`), as `gallery` sits beside
+    // `page`: the sidebar is in the first-load bundle and an infinite query
+    // there would bring TanStack's infinite observer with it. Same prefix and
+    // `view`, so `groupChatsIn` and the row patchers reach both; `paged` keeps
+    // them apart, since one key cannot hold both shapes.
+    groupChatPages: (wsId: string, archived: boolean) => [...queryKeys.threads.byWorkspace(wsId), { view: 'group-chats', archived, paged: true }],
     detail:      (threadId: string) => [...queryKeys.threads.all, 'detail', threadId],
+    // The threads a bot handed work to, newest `limit` first. Under the
+    // threads prefix, so the rows seed the lifecycle store and take the
+    // title and archive patches every other list takes.
+    byBotAll:    () => [...queryKeys.threads.all, 'bot'],
+    byBot:       (botId: string) => [...queryKeys.threads.byBotAll(), botId],
+    botPage:     (botId: string, limit: number) => [...queryKeys.threads.byBot(botId), limit],
+    // The bots' own conversations, in no thread list: the bots list carries
+    // them, and its read writes them here as a `{threads}` list (`botsQuery`).
+    botConversations: () => [...queryKeys.threads.all, 'bot-conversations'],
     // Base for every recent-list variant — invalidation targets this prefix.
     recentAll:   () => [...queryKeys.threads.all, 'recent'],
     recent:      (limit: number) => [...queryKeys.threads.recentAll(), limit],
     status:      (threadId: string) => [...queryKeys.threads.all, 'status', threadId],
+    sideDrafts:  (threadId: string) => [...queryKeys.threads.all, 'side-drafts', threadId],
+    sideChats:   (threadId: string) => [...queryKeys.threads.all, 'side-chats', threadId],
     // How many forks borrow the thread's history, read when its delete dialog opens.
     forkCount:   (threadId: string) => [...queryKeys.threads.all, 'fork-count', threadId],
     // The mutation that makes a fork, which the button, the sidebar's pending
@@ -244,11 +322,13 @@ export const queryKeys = {
     // so a rename, archive or delete rereads the results already on screen.
     searchAll:   () => [...queryKeys.threads.all, 'search'],
     // `workspaceId` / `threadId` narrow it to one workspace or one thread.
-    search:      (params: { q: string; kinds?: SearchKind | readonly SearchKind[]; limit: number; paged?: boolean; workspaceId?: string; threadId?: string }) =>
+    search:      (params: { q: string; kinds?: SearchKind | readonly SearchKind[]; limit: number; paged?: boolean; workspaceId?: string; threadId?: string; since?: string; until?: string }) =>
       [...queryKeys.threads.searchAll(), params],
-    // One turn as the palette's preview shows it; null is the newest turn.
-    searchPreview: (threadId: string, turnIndex: number | null) =>
-      [...queryKeys.threads.searchAll(), 'preview', threadId, turnIndex],
+    // Every turn of one thread that matches, for the thread's find bar.
+    find:        (threadId: string, q: string) => [...queryKeys.threads.searchAll(), 'find', threadId, q],
+    // What the palette's preview shows of a row.
+    searchPreview: (target: SearchPreviewTarget) =>
+      [...queryKeys.threads.searchAll(), 'preview', target],
     // The thread's public link: whether it is shared, its URL, what visitors
     // may open. The chat header and every share panel read this one entry.
     share:       (threadId: string) => [...queryKeys.threads.all, 'share', threadId],
@@ -258,10 +338,16 @@ export const queryKeys = {
     // The commands that outlasted their tool's wait and ran on in the
     // background. Under the prefix for the same reason as the wakeups.
     commands:    (threadId: string) => [...queryKeys.threads.all, 'commands', threadId],
+    // The live progress of every job the server follows in the thread, read
+    // while a turn or command runs. Under the prefix for the same reason.
+    progress:    (threadId: string) => [...queryKeys.threads.all, 'progress', threadId],
     // What the thread's next call sends ahead of its messages, part by part,
     // read when the context panel opens.
     context:     (threadId: string) => [...queryKeys.threads.all, 'context', threadId],
-    // Batched dispatch-liveness read for a turn's PTC cards: their threads,
+    // What the thread has used and what it cost, read by the composer's bar
+    // and reread as each turn settles.
+    usage:       (threadId: string) => [...queryKeys.threads.all, 'usage', threadId],
+    // Batched dispatch-liveness read for a turn's hand-off cards: their threads,
     // the hand-offs' own runs, and the steers of those steered into a run
     // already going. The base key targets every id-set variant for
     // invalidation; the concrete key is stable on the SORTED id sets so
@@ -273,6 +359,14 @@ export const queryKeys = {
     // starts or settles is a fresh read of how long each has been quiet.
     dispatchActivity: (ids: string[], revision: string) =>
       [...queryKeys.threads.dispatchLivenessAll(), 'activity', [...ids].sort(), revision],
+  },
+  agentMessages: {
+    // How a message an agent sent stands: delivered, the turn it landed in,
+    // and whether it closed the report-back of the work its sender was
+    // handed. Read through the dispatch liveness route by the message's id,
+    // but kept apart from its keys: what patches those reads (a thread's
+    // title, its rows) expects their shapes, not this one's.
+    status: (messageId: string) => ['agentMessages', 'status', messageId],
   },
   workspaceFiles: {
     all:  ['workspaceFiles'],
@@ -297,11 +391,6 @@ export const queryKeys = {
     workspace: (wsId: string) => [...queryKeys.memory.all, 'workspace', wsId],
     workspaceRead: (wsId: string, key: string) => [...queryKeys.memory.workspace(wsId), 'read', key],
   },
-  memo: {
-    all:  ['memo'],
-    list: () => [...queryKeys.memo.all, 'list'],
-    read: (key: string) => [...queryKeys.memo.all, 'read', key],
-  },
   mcp: {
     all:       ['mcp'],
     // The account's servers (not workspace-scoped).
@@ -314,6 +403,9 @@ export const queryKeys = {
     workspace: (wsId: string) => [...queryKeys.mcp.all, 'workspace', wsId],
     // Discovered tool snapshot for one catalog server (the detail view).
     serverTools: (name: string) => [...queryKeys.mcp.all, 'serverTools', name],
+    // A connector's own page, one entry for every result it draws. By the
+    // server as well as its name, which the user may give to another.
+    appPage: (wsId: string, name: string, connector: string, uri: string) => [...queryKeys.mcp.all, 'appPage', wsId, name, connector, uri],
     // A builtin's tools, read from the frozen process registry. Its own family
     // rather than a child of `builtins()`: schemas are fixed for the process
     // lifetime, so a toggle there has nothing to tell this.
@@ -354,6 +446,10 @@ export const queryKeys = {
   brokerages: {
     all:  ['brokerages'],
     list: () => [...queryKeys.brokerages.all, 'list'],
+    // A server without the pack that keeps the list: no vendors, under a key
+    // of its own, so neither answer stands in for the other when the server's
+    // packs are read again.
+    none: () => [...queryKeys.brokerages.all, 'none'],
   },
   // Skills are per-user and mutable; the mode variant is what the slash menu
   // reads, the manage variant is the full list including disabled rows. A
@@ -373,8 +469,10 @@ export const queryKeys = {
         allScopes ? 'all-scopes' : (workspaceId ?? 'user'),
       ],
     // One file of a skill, SKILL.md by default (the detail view).
-    content: (name: string, workspaceId: string | null = null, path = 'SKILL.md') =>
-      [...queryKeys.skills.all, 'content', name, workspaceId ?? 'user', path],
+    // `scope` is a workspace's id, `org` for the organization's copy, or null
+    // for the account's own.
+    content: (name: string, scope: string | null = null, path = 'SKILL.md') =>
+      [...queryKeys.skills.all, 'content', name, scope ?? 'user', path],
     // The server's upload caps; deployment configuration, so they hold for
     // the life of the page.
     limits: () => [...queryKeys.skills.all, 'limits'],
@@ -402,13 +500,28 @@ export const queryKeys = {
   // The user's order attempts. The list is paged by the server on a keyset
   // cursor, so a filter set is its own list rather than a client-side view of
   // one: the key carries the filters, and changing one starts a new page 1.
-  // The organization library. A publish or removal anywhere changes every
-  // list and the share dialogs' lookups, so all of them sit under `all`.
-  orgLibrary: {
-    all:       ['orgLibrary'],
-    lists:     () => [...queryKeys.orgLibrary.all, 'list'],
-    list:      (kind: string) => [...queryKeys.orgLibrary.lists(), kind],
-    published: (target: string) => [...queryKeys.orgLibrary.all, 'published', target],
+  // The organization catalog. A change to one item moves the list's
+  // waiting strip and badges too, so every read sits under `all`. A version
+  // never changes once written, so its files and a diff between two are kept
+  // per version.
+  orgCatalog: {
+    all:    ['orgCatalog'],
+    list:   () => [...queryKeys.orgCatalog.all, 'list'],
+    item:   (itemId: string) => [...queryKeys.orgCatalog.all, 'item', itemId],
+    events: (itemId: string) => [...queryKeys.orgCatalog.all, 'events', itemId],
+    diff:   (itemId: string, from: number, to: number) => [...queryKeys.orgCatalog.all, 'diff', itemId, from, to],
+  },
+  // The knowledge bases. A base is a Drive space, so its entries and their
+  // histories sit under the space's Drive prefix: its change feed and a
+  // publish read them again with the rest of it. What a source was published
+  // as is keyed by the source, which no one base holds.
+  knowledge: {
+    all:      ['knowledge'],
+    entries:  (space: string) => [...queryKeys.drive.space(space), 'knowledge', 'entries'],
+    lookup:   (space: string) => [...queryKeys.drive.space(space), 'knowledge', 'lookup'],
+    entry:    (space: string, root: string) => [...queryKeys.drive.space(space), 'knowledge', 'entry', root],
+    history:  (space: string, root: string) => [...queryKeys.drive.space(space), 'knowledge', 'history', root],
+    publishedAs: (source: string) => [...queryKeys.knowledge.all, 'published-as', source],
   },
   // The Drive. A space's change feed invalidates everything under its
   // `space` prefix at once; a body is keyed by the bytes it holds (sha256),
@@ -443,24 +556,69 @@ export const queryKeys = {
     // Open comments and unread answers per file, for the list markers. Apart
     // from the space too: a comment event names the owner's Home, not a space,
     // so it reads every space's again by `commentCountsAll`.
+    // The files of a space shared by link, which its rows mark.
+    linksAll: ['drive', 'links'],
+    links:    (space: string) => [...queryKeys.drive.linksAll, space],
     commentCountsAll: ['drive', 'comment-counts'],
     commentCounts: (space: string) => [...queryKeys.drive.commentCountsAll, space],
-    // An HTML file's text with a page bridge in its head, fixed by its bytes'
-    // hash and the bridge asked for (`comments` or `view`).
-    page:     (space: string, entryId: string, sha: string, inject: string, seq: number | null) =>
-      [...queryKeys.drive.all, 'page', space, entryId, sha, inject, seq ?? 0],
+    // Where an HTML file is framed. Apart from the space's own keys, which a
+    // change to its files reads again: its grant holds until it runs out.
+    pageGrant: (space: string, entryId: string) => [...queryKeys.drive.all, 'page-grant', space, entryId],
   },
   sharedWorkspaces: {
     all:     ['sharedWorkspaces'],
     list:    () => [...queryKeys.sharedWorkspaces.all, 'list'],
+    people: (userId: string | undefined, orgId: string | null | undefined, teamIds: string[]) =>
+      [...queryKeys.sharedWorkspaces.all, 'people', userId, orgId, teamIds],
     members: (wsId: string) => [...queryKeys.sharedWorkspaces.all, 'members', wsId],
     team:    (wsId: string) => [...queryKeys.sharedWorkspaces.all, 'team', wsId],
+    roster:  (wsId: string, teamId: string) => [...queryKeys.sharedWorkspaces.team(wsId), teamId],
+    // The bots in it (`/shared-workspaces/{id}/bots`), and under it those
+    // that can be called in one of its chats (`?thread_id=`), so reading the
+    // workspace's again reads its chats' too.
+    bots:    (wsId: string) => [...queryKeys.sharedWorkspaces.all, 'bots', wsId],
+    botsIn:  (wsId: string, threadId: string) => [...queryKeys.sharedWorkspaces.bots(wsId), 'thread', threadId],
+  },
+  // A group chat's messages (`/threads/{id}/posts`), written live by the feed's
+  // `thread_post`. Not under `threads`: a thread patch's prefix invalidations
+  // would read every message again.
+  threadPosts: {
+    all:    ['threadPosts'],
+    thread: (threadId: string) => [...queryKeys.threadPosts.all, threadId],
+    /** A message's comments: under its chat's key, so a chat read again reads them too. */
+    comments: (threadId: string, postId: string) => [...queryKeys.threadPosts.thread(threadId), 'comments', postId],
+    /** The chat's calls whose bots are still at work. */
+    calls: (threadId: string) => [...queryKeys.threadPosts.thread(threadId), 'calls'],
+    /** Every file's spot chains in a chat, for a post that lands on whichever file it names. */
+    allSpots: (threadId: string) => [...queryKeys.threadPosts.thread(threadId), 'spots'],
+    /** The spot chains on one file of a post: posts too, so a chat read again reads them. */
+    spots: (threadId: string, postId: string, fileId: string) => [...queryKeys.threadPosts.allSpots(threadId), postId, fileId],
+  },
+  // A post's file: its short-lived link, and its bytes where the link has no
+  // URL. Apart from `threadPosts`, which the feed reads again on a reconnect.
+  threadPostFiles: {
+    all:     ['threadPostFiles'],
+    link:    (threadId: string, postId: string, fileId: string, download: boolean) =>
+      [...queryKeys.threadPostFiles.all, 'link', threadId, postId, fileId, download ? 'download' : 'open'],
+    content: (threadId: string, postId: string, fileId: string) =>
+      [...queryKeys.threadPostFiles.all, 'content', threadId, postId, fileId],
+    /** The file as its viewer in the panel reads it, by how its name reads it. */
+    body:    (threadId: string, postId: string, fileId: string, mode: string) =>
+      [...queryKeys.threadPostFiles.all, 'body', threadId, postId, fileId, mode],
+    /** An HTML file's text with the page bridge in it. */
+    page:    (threadId: string, postId: string, fileId: string, inject: 'comments' | 'view') =>
+      [...queryKeys.threadPostFiles.all, 'page', threadId, postId, fileId, inject],
+    /** Where the workspace has a post's file, once saved there: by file id, whichever post's copy is read. */
+    places:  () => [...queryKeys.threadPostFiles.all, 'place'],
+    place:   (fileId: string) => [...queryKeys.threadPostFiles.places(), fileId],
   },
   orders: {
     all:    ['orders'],
     lists:  () => [...queryKeys.orders.all, 'list'],
     any:    () => [...queryKeys.orders.all, 'any'],
-    list:   (filters: Record<string, string | string[]>) => [...queryKeys.orders.lists(), filters],
+    list:   (filters: Record<string, string>) => [...queryKeys.orders.lists(), filters],
+    /** Under the lists: whatever leaves those a row short can add a filter value. */
+    facets: () => [...queryKeys.orders.lists(), 'facets'],
     detail: (attemptId: string) => [...queryKeys.orders.all, 'detail', attemptId],
   },
   // One family so a mutation invalidates the list, every run history and the
@@ -512,7 +670,7 @@ export const queryKeys = {
     marketBrief: () => [...queryKeys.insights.all, 'market-brief'],
   },
   // The user's watchlists themselves (id, name), for picking one. What is on
-  // the default list is read under `['watchlistData']` (hooks/membershipQueries).
+  // the default list is read under `['watchlistData']` (packs/finance/hooks/membershipQueries).
   watchlists: {
     all:   ['watchlists'],
     list:  () => [...queryKeys.watchlists.all, 'list'],

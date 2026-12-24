@@ -9,8 +9,8 @@ an agent rename never reached the workspace row.
 
 import pytest
 
-from ptc_agent.agent.middleware.file_operations.sse_middleware import FileOperationMiddleware
-from ptc_agent.core.paths import workspace_relative_path
+from harness.agent.middleware.file_operations.sse_middleware import FileOperationMiddleware
+from harness.core.paths import workspace_relative_path
 
 
 def _normalize(path: str, work_dir: str = "/home/workspace") -> str:

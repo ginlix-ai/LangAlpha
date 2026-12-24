@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import pytest
 
-from ptc_agent.core.sandbox import livefs_mount
-from ptc_agent.core.sandbox.drive_mount import NO_DRIVE
-from ptc_agent.core.sandbox.livefs_mount import CallContext
+from harness.core.sandbox import livefs_mount
+from harness.core.sandbox.drive_mount import NO_DRIVE
+from harness.core.sandbox.livefs_mount import CallContext
 
 CONTEXT = CallContext(workspace_id="ws-1", thread_id="th-1")
 
@@ -162,3 +162,27 @@ async def test_a_call_files_runs_settles_its_drive_saves_then_reports_in_order()
         ("after", call_id, "out\n\n1 paid call\n\n1 save failed", True, "cat .agents/drive/personal/x"),
     ]
     assert text == "out\n\n1 paid call\n\n1 save failed\n\nSaved now: x."
+
+
+def test_a_call_reads_the_turns_run_agent_and_surface_from_its_config():
+    config = {
+        "metadata": {"run_id": "run-1"},
+        "configurable": {"thread_id": "th-1", "platform": "slack"},
+    }
+
+    call = CONTEXT.for_call(config)
+
+    assert (call.run_id, call.agent, call.platform) == ("run-1", "main", "slack")
+    assert (call.workspace_id, call.thread_id) == ("ws-1", "th-1")
+
+
+def test_a_subagents_call_keeps_the_turns_surface_and_a_web_turn_has_none():
+    sub = CONTEXT.for_call(
+        {"metadata": {"run_id": "run-1", "subagent_type": "research"},
+         "configurable": {"platform": "slack"}}
+    )
+    assert (sub.agent, sub.platform) == ("research", "slack")
+
+    # One context serves every call of the turn, so a surface never carries over.
+    web = sub.for_call({"metadata": {"run_id": "run-2"}, "configurable": {}})
+    assert (web.agent, web.platform) == ("main", None)

@@ -68,8 +68,9 @@ export function deliveredEntryRow(
       ...(turnIndex !== undefined ? { turnIndex } : {}),
     });
   }
-  // A comment send's note may be empty: its comments are the message.
-  if (!entry.content && !entry.artifact_comments) return null;
+  // A comment send's note may be empty, its comments being the message; so may
+  // the words of one that is its card.
+  if (!entry.content && !entry.artifact_comments && !entry.widget_contexts?.length) return null;
   const provenance = senderProvenance({ origin: entry.origin, platform: entry.platform });
   return {
     id: rowId('user'),
@@ -86,6 +87,7 @@ export function deliveredEntryRow(
     ...(entry.user_id && !provenance ? { sender: { userId: entry.user_id, name: null } } : {}),
     ...(entry.request_key ? { requestKey: entry.request_key } : {}),
     ...(entry.artifact_comments ? { artifactComments: entry.artifact_comments } : {}),
+    ...(entry.widget_contexts?.length ? { widgetSnapshots: entry.widget_contexts } : {}),
   };
 }
 
@@ -98,7 +100,8 @@ export function deliveredEntryRow(
  * one send: the delivery claims the one still waiting, else one failed with
  * no refusal, and the others go. The claimed bubble joins the delivering
  * turn, where replay draws it. An entry with no key (an older checkpoint)
- * is matched by its text within the steered turn: it claims the oldest
+ * matches by text within the turn, except for a side-chat share whose
+ * receipt needs the exact key. It claims the oldest
  * steer still waiting with it, then the oldest failed with no refusal, since
  * the server may have taken that one and lost only the POST's answer. A
  * refused steer was never queued, so no keyless delivery is its. Returns the
@@ -109,6 +112,7 @@ function claimDeliveredSteers(
   messages: ChatMessage[],
   delivered: readonly DeliveredSteer[],
   turn: number | undefined,
+  isSharing?: (key: string) => boolean,
 ): { messages: ChatMessage[]; claimed: { prior: ChatMessage; at: number }[]; dropped: ChatMessage[]; unclaimed: DeliveredSteer[] } {
   const claimedAt: number[] = [];
   const claimedEntries = new Set<DeliveredSteer>();
@@ -152,7 +156,7 @@ function claimDeliveredSteers(
   for (const waiting of [true, false]) {
     for (let i = 0; i < next.length && texts.length > 0; i++) {
       const m = next[i] as ChatMessage & { queueError?: unknown };
-      if (m.role !== 'user' || dropped.has(i) || (turn !== undefined && m.turnIndex !== turn)) continue;
+      if (m.role !== 'user' || (m.requestKey && isSharing?.(m.requestKey)) || dropped.has(i) || (turn !== undefined && m.turnIndex !== turn)) continue;
       if (waiting ? !m.steering : (m.isHistory || !m.queueError || m.queueRefused || m.steeringDelivered)) continue;
       const at = texts.indexOf(String(m.content ?? '').trim());
       if (at === -1) continue;
@@ -214,9 +218,10 @@ export function foldSteeringDelivery(
   entries: readonly SteeringDeliveredEntry[],
   turnIndex: number | undefined,
   rowId: (kind: DeliveredRowKind) => string,
+  isSharing?: (key: string) => boolean,
 ): SteeringDelivery {
   const steers = entries.filter(isDeliveredSteer);
-  const { messages, claimed, dropped, unclaimed } = claimDeliveredSteers(prev, steers, turnIndex);
+  const { messages, claimed, dropped, unclaimed } = claimDeliveredSteers(prev, steers, turnIndex, isSharing);
   const errorOf = (m: ChatMessage) => (m as { queueError?: unknown }).queueError;
   const clearedErrors = [...claimed.map((c) => c.prior), ...dropped].map(errorOf)
     .filter((e) => e !== undefined && !messages.some((m) => errorOf(m) === e));

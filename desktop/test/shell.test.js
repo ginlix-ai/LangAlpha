@@ -7,7 +7,7 @@ const path = require('node:path')
 const { EventEmitter } = require('node:events')
 const http = require('node:http')
 const {
-  loadShell, loadEntryWith, loadPreload, cleanup, opened, setOnline, setSaveDialog, tempDir, electronStub,
+  loadShell, loadEntryWith, loadPreload, rendererBus, cleanup, opened, setOnline, setSaveDialog, tempDir, electronStub,
   windows, isAccount, navigateFrom,
 } = require('./helpers')
 
@@ -1066,6 +1066,39 @@ describe('an MCP connector whose provider allows only a loopback callback', () =
     assert.equal(await oauth.beginMcp(RETURN, windowStub([], 'https://evil.example.com/page')), null)
   })
 
+  // A document at our address served with a sandboxing CSP runs as no origin,
+  // and a file the agent wrote can be served that way: the window's URL alone
+  // would vouch for it. Asked over the bridge, as the page asks.
+  test('over the bridge, only the main frame of one of our pages is answered', async () => {
+    const { ipcHandlers, from } = require('./helpers')
+    oauth.registerIpc()
+    const begin = ipcHandlers.get('shell:mcp-oauth-begin')
+    const bind = ipcHandlers.get('shell:mcp-oauth-bind')
+    const cancel = ipcHandlers.get('shell:mcp-oauth-cancel')
+
+    const app = new electronStub.BrowserWindow()
+    const flow = await begin(from(app, PLUGINS), RETURN)
+    assert.ok(flow && flow.redirectUri, 'the app itself was refused')
+    const account = new electronStub.BrowserWindow()
+    const fromConsole = await begin(from(account, 'https://platform.example.com/integrations'), RETURN)
+    assert.ok(fromConsole, 'the console was refused')
+    oauth.cancelMcp(account, fromConsole.flowId)
+
+    const sandboxed = new electronStub.BrowserWindow()
+    const opaque = from(sandboxed, 'https://app.example.com/api/v1/files/report.html', 'null')
+    assert.equal(await begin(opaque, RETURN), null)
+    const framed = from(app, PLUGINS)
+    assert.equal(await begin({ ...framed, senderFrame: { origin: 'https://app.example.com' } }, RETURN), null, 'a frame that is not the main one')
+    // Nor can it reach a flow its own window armed while it showed the app.
+    const armedThere = await begin(from(sandboxed, PLUGINS), RETURN)
+    from(sandboxed, 'https://app.example.com/api/v1/files/report.html', 'null')
+    assert.equal(await bind(opaque, armedThere.flowId, 'its-state'), false)
+    assert.equal(await cancel(opaque, armedThere.flowId), false)
+    assert.equal(await bind(from(app, PLUGINS), flow.flowId, 'real-state'), true)
+    oauth.cancelMcp(app, flow.flowId)
+    oauth.cancelMcp(sandboxed, armedThere.flowId)
+  })
+
   // One slot, two flows. A code for one is redeemable only by the party that
   // holds the other end of that flow, so handing it to whatever happens to be
   // waiting could not work and would consume the slot on the way.
@@ -1648,6 +1681,23 @@ describe('packaging a saas build', () => {
     })
   }
 
+  // What an unsigned Windows build and an AppImage hold an update to, so never
+  // cleartext past this machine (scripts/feed-url.mjs).
+  test('a cleartext update feed is refused at package time', () => {
+    const before = fs.existsSync(written)
+    const run = spawnSync(process.execPath, [script], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        DESKTOP_EDITION: 'oss',
+        DESKTOP_UPDATE_FEED: 'http://updates.example.com/desktop',
+      },
+    })
+    assert.equal(run.status, 1)
+    assert.match(run.stderr, /must be an https:\/\/ feed/)
+    assert.equal(fs.existsSync(written), before, 'and wrote nothing')
+  })
+
   test('an origin carrying credentials is refused at package time', () => {
     const before = fs.existsSync(written)
     const run = spawnSync(process.execPath, [script], {
@@ -1906,11 +1956,12 @@ describe('the bridge says what the shell can do', () => {
     const callable = Object.keys(bridge).filter((k) => typeof bridge[k] === 'function').sort()
     assert.deepEqual(callable, [
       'beginMcpOAuth', 'bindMcpOAuth', 'cancelMcpOAuth', 'clearNotifications', 'coverBrowser', 'disableRemoteControl',
-      'enableRemoteControl', 'getBrowserPage', 'getDesktopSettings', 'getRemoteControl', 'getUpdateState', 'hideBrowser',
-      'hideMenubar', 'hideUpdates', 'installUpdate', 'notify', 'onBrowserActive', 'onBrowserHandBack', 'onBrowserPage', 'onBrowserTouched',
+      'enableRemoteControl', 'finder', 'getBrowserPage', 'getDesktopSettings', 'getRemoteControl', 'getUpdateState', 'hideBrowser',
+      'hideMenubar', 'hideUpdates', 'installUpdate', 'notify', 'onBrowserActive', 'onBrowserHandBack', 'onBrowserKey', 'onBrowserPage', 'onBrowserTouched',
       'onDesktopSettings', 'onMenuCommand',
       'onNotificationAction', 'onTrayRefresh', 'onUpdateState', 'openChromeSignin', 'openExternal', 'openInMain',
-      'savePdf', 'setAttention', 'setBrowserHeld', 'setDesktopSettings', 'setMenuCommands', 'setTheme', 'setTrayItems', 'showBrowser',
+      'savePdf', 'setAttention', 'setBrowserHeld', 'setDesktopSettings', 'setMenuCommands', 'setPacks', 'setTheme', 'setTrayItems',
+      'showBrowser',
     ])
   })
 
@@ -2353,6 +2404,17 @@ describe('the PDF channel is the same one on both sides', () => {
     assert.match(read('src/preload.js'), /ipcRenderer\.invoke\('shell:save-pdf'/)
   })
 
+  test('a web from before onBrowserKey still hands the page back with Shift+Esc', () => {
+    const bridge = loadPreload().langalphaDesktop
+    const handedBack = []
+    const stop = bridge.onBrowserHandBack(() => handedBack.push(true))
+    rendererBus.emit('shell:browser-key', {}, 'new-tab')
+    rendererBus.emit('shell:browser-key', {}, 'hand-back')
+    stop()
+    rendererBus.emit('shell:browser-key', {}, 'hand-back')
+    assert.equal(handedBack.length, 1)
+  })
+
   test('the bridge key preload exposes is the one the web app feature-detects', () => {
     assert.match(read('src/preload.js'), /^\s*savePdf: \(options\) =>/m)
     assert.match(read('../web/src/lib/desktop.ts'), /^\s*savePdf\?\(options\?: SavePdfOptions\)/m)
@@ -2596,6 +2658,11 @@ describe('the committed package is unsigned and un-notarized', () => {
   // no matter how well notarized the app inside it is.
   test('the disk image is signed', () => {
     assert.match(read('electron-builder.yml'), /^ {2}sign: true$/m, 'dmg signing is off')
+  })
+
+  test('the updater skips disk images that change when stapled', () => {
+    const dmg = read('electron-builder.yml').split(/^dmg:\r?$/m)[1].split(/^\S/m)[0]
+    assert.match(dmg, /^ {2}writeUpdateInfo: false$/m)
   })
 
   // The DMG is a separate submission from the .app, and the failure it prevents

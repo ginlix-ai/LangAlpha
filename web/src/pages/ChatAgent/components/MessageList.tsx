@@ -1,5 +1,5 @@
 import React from 'react';
-import { useIsMobile } from '@/hooks/useIsMobile';
+import { useBotChatMode } from '@/lib/transcriptDisplay';
 import { CardColumn } from './charts/TermCard';
 import { useStableArray } from '@/hooks/useStableArray';
 import { NotificationDivider } from './messageList/NotificationDivider';
@@ -7,58 +7,51 @@ import { WakeupRow } from './messageList/WakeupRow';
 import { ForkDivider } from './messageList/ForkDivider';
 import { borrowedTurnOwner } from './messageList/borrowedTurns';
 import { QuietChecksRow } from './messageList/QuietChecksRow';
+import { RunModelCatalog } from './messageList/RunModelLabel';
 import { MessageBubble } from './messageList/MessageBubble';
 import { SharedThreadContext } from './messageList/SharedThreadContext';
 import { bubbleSender, continuesSender, type BubbleSender } from '../session/sharedThread';
 import { TurnFold } from './messageList/TurnFold';
+import { isFoldedAway, messageSourceCount } from './messageList/foldedAway';
+import { planAgentMessageRuns } from './messageList/agentMessageRuns';
 import { AgentPlan } from './messageList/AgentPlan';
 import type { ShownPlan } from './messageList/requestPlans';
-import { contextHead, holdsAnswerText, projectMessageContent, visibleProjection } from './messageList/contentProjection';
+import { FoldPanel } from './messageList/FoldPanel';
+import { BotTurnCache, foldsReport, planBotRows, planTurns, planUnder, standsInQuietTurn, type TurnFoldInfo } from './messageList/botTurnWork';
+import { isTurnModel } from '../utils/runModel';
+import { useIsMobile } from '@/hooks/useIsMobile';
+import { BotTimeDivider } from './bots/BotTimeDivider';
+import { liveActivityKey, turnSteps } from './bots/botSteps';
+import { BotLiveTurnContext, NO_LIVE_REPLIES } from './bots/BotLiveTurnContext';
+import { contextHead, holdsAnswerText, isBareAssistantMessage, projectMessageContent, visibleProjection } from './messageList/contentProjection';
 import { renderNotification } from './messageList/notices';
 import type { NotificationRenderBlock } from './messageList/buildRenderBlocks';
 import { useMessageActions } from './messageList/MessageActionsContext';
-import { isReportRow, leadingContextNotices } from './messageList/messagePredicates';
-import { ReportRow, type ReportProvenance } from './messageList/ReportRow';
-import { planReportChartCards } from './chartLayerGrouping';
+import { leadingContextNotices, reportOf, reportShape, steeredAgentMessage } from './messageList/messagePredicates';
+import { ReportRow } from './messageList/ReportRow';
+import { planReportBlocks } from './messageList/blockKinds';
+import { conversationVoice, postedTurns, threadVoice } from './messageList/conversationMessage';
 import { HandoffPlacesContext, placeHandoffs, samePlaces } from './analystHandoff/reportLinks';
 import {
   computeReplyEnds, computeTurnTails, hasTurn, hiddenOpenerTurns, liveTurns, messageTimeMs, projectTurns, turnSpans, turnStartTimes, type ProjectedMessage,
 } from './messageList/turnProjection';
-import { planQuietChecks, quietEndsByTurn } from './messageList/quietChecks';
+import { planQuietChecks, planStoppedTurns, quietEndsByTurn } from './messageList/quietChecks';
 import type { QuietEnd } from '../session/wakeupEvents';
 import { CollapseClock, CollapseClockContext } from './messageList/transcriptMotion';
 import { ProseTyping, ProseTypingContext } from './messageList/proseTyping';
 import { useLiveMessages, type LiveMessages } from '../session/stream/liveMessages';
-import type { ChatMessage, WakeupArrival } from '@/types/chat';
+import type { ChatMessage, PlanStep, TurnModel, WakeupArrival } from '@/types/chat';
 import type { ForkDividerEvent } from '@/types/api';
 import { turnFilesByTurn } from '../utils/turnFiles';
 import { useCloudTurnFiles } from '../hooks/useCloudTurnFiles';
 import { useWorkspaceFolders } from '../contexts/WorkspaceContext';
-import type { FeedbackResult, FoldState, MessageRecord } from './messageList/types';
+import type { FeedbackResult, MessageRecord } from './messageList/types';
 
 const NO_QUIET_ENDS: ReadonlyMap<number, QuietEnd> = new Map();
+const NO_STOPPED_TURNS: ReadonlySet<number> = new Set();
 /** Between messages of one member's run: the action row under each already
  *  spaces them, so the list's own gap would hold them a message apart. */
 const RUN_GAP: React.CSSProperties = { marginTop: 8 };
-
-/** What the fold row for one backend turn needs to know about it. */
-interface TurnFoldInfo {
-  /** Index into the visible list of the turn's FIRST assistant bubble: the row
-   *  goes immediately above it, below the message that asked for the turn. */
-  rowPos: number;
-  startedAt: number;
-  completedAt?: number;
-  isLive: boolean;
-  /** Nothing stands for the turn once folded, so it settles to `process`. */
-  noAnswer: boolean;
-  /** A wake turn that ended quietly: its closing line stands as its answer. */
-  quietEnd: QuietEnd | null;
-  /** The turn has process or commentary to fold away. One that ran here with
-   *  none keeps the row it worked under, as a label. */
-  foldable: boolean;
-  /** The turn's opening message was sent from this view. */
-  sentHere: boolean;
-}
 
 /**
  * Which turns the list draws as running, and which its view has drawn running.
@@ -162,6 +155,22 @@ interface MessageListProps {
    *  above the fork's first own turn, or below the last row while it has
    *  none, and the turns above it are the original's. */
   forkDivider?: ForkDividerEvent | null;
+  /** What an empty chat shows in place of the prompt to type, centred where
+   *  that prompt sits: a bot's conversation introduces the bot. */
+  emptyState?: React.ReactNode;
+  /** The newest turn waits on the reader's answer (an approval or a
+   *  question), which a bot's live bubble says. */
+  waitingOnReader?: boolean;
+  /** The plan of the request being worked now (`ThreadPlans.current`), which
+   *  a bot's live bubble follows. */
+  currentSteps?: readonly PlanStep[];
+  /** Told which messages the rows count as new for the jump pill, by id: in
+   *  a bot's chat, those it draws once every turn has settled; null where
+   *  every message counts. */
+  onCountedRows?: (ids: ReadonlySet<string> | null) => void;
+  /** A turn whose folded work a jump asks to see open, as its row's press
+   *  would. A new object asks again. */
+  openWork?: { turn: number } | null;
 }
 
 interface HeldTranscript {
@@ -170,7 +179,7 @@ interface HeldTranscript {
   forkDivider?: ForkDividerEvent | null;
 }
 
-function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagentView, readOnly, allowFiles, feedbackByTurn, dispatcherContext, starting, ranHere: rememberedRanHere, plans: latestPlans, holding, holdLine, forkDivider: latestForkDivider = null }: MessageListProps): React.ReactElement | null {
+function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagentView, readOnly, allowFiles, feedbackByTurn, dispatcherContext, starting, ranHere: rememberedRanHere, plans: latestPlans, holding, holdLine, forkDivider: latestForkDivider = null, emptyState, waitingOnReader = false, currentSteps, onCountedRows, openWork = null }: MessageListProps): React.ReactElement | null {
   // A history load writes the transcript an event at a time as its response
   // arrives. Drawn as it went, a finished turn showed its work open above no
   // answer and then folded it away once the answer and its end landed. The
@@ -187,7 +196,6 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   const messages = isLoadingHistory ? held?.messages ?? latest : latest;
   const plans = isLoadingHistory && held ? held.plans : latestPlans;
   const forkDivider = isLoadingHistory && held ? held.forkDivider ?? null : latestForkDivider;
-  const isMobile = useIsMobile();
   const { onOpenFile } = useMessageActions();
   // The deck keeps the workspace's own notes file out on every surface; its
   // folders, when the host knows them, let it read a path that names the
@@ -206,24 +214,45 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
       return next;
     });
   }, []);
+  const [openedWork, setOpenedWork] = React.useState(openWork);
+  if (openWork !== openedWork) {
+    setOpenedWork(openWork);
+    if (openWork) setExpandedTurns((prev) => new Set(prev).add(openWork.turn));
+  }
 
   // ONE raw projection pass carries the turn semantics (edit/regenerate/
   // feedback all address backend turns); orphan filtering and the regenerate
   // tail then run over the VISIBLE list, so a hidden bubble never steals an
   // affordance from a painted one.
   const projected = React.useMemo(() => projectTurns(messages), [messages]);
-  // A chart a report row cards is carded there for its whole turn, so every
-  // projection of that turn's messages leaves it out, with the same set, or
-  // the projection cache would answer one reader with another's build.
-  const reportCharts = React.useMemo(() => planReportChartCards(projected), [projected]);
+  // What a report row draws for its turn (a chart's layers) is drawn there for
+  // the whole turn, so every projection of that turn's messages leaves it out,
+  // with the same set, or the projection cache would answer one reader with
+  // another's build.
+  const reportBlocks = React.useMemo(() => planReportBlocks(projected), [projected]);
   const rootDir = folders?.rootDir;
+  // A bot's chat keeps each turn's work out of the way: one live bubble while
+  // it runs, a small line under it after, and the work, its plan and its
+  // housekeeping notices one tap away. A bot's conversation draws a message
+  // from the moment it is written.
+  const { bot, conversation } = useBotChatMode();
+  // Which of its replies speak in its own words: only one to the person
+  // that posted nothing (`conversationVoice`). A turn that ended draws by what
+  // the server said of it, so only a running turn follows whether the bot
+  // answers in messages now. Any other view follows that verdict too
+  // (`threadVoice`): a turn the server stamped draws nothing anywhere.
+  const voice = React.useMemo(
+    () => (bot ? conversationVoice(projected, { sendsMessages: conversation }) : threadVoice(projected)),
+    [bot, conversation, projected],
+  );
+  const workOf = React.useCallback((message: MessageRecord) => voice.workProse.has(message), [voice]);
   const projectWhole = React.useCallback(
-    (message: MessageRecord) => projectMessageContent(message, isSubagentView, rootDir, reportCharts.omitByMessage.get(message)),
-    [isSubagentView, rootDir, reportCharts],
+    (message: MessageRecord) => projectMessageContent(message, { subagent: isSubagentView, root: rootDir, conversation }, reportBlocks.leftByMessage.get(message), workOf(message)),
+    [isSubagentView, rootDir, reportBlocks, conversation, workOf],
   );
   const visible = React.useMemo(
-    () => visibleProjection(projected, isSubagentView, rootDir, (message) => reportCharts.omitByMessage.get(message)),
-    [projected, isSubagentView, rootDir, reportCharts],
+    () => visibleProjection(projected, { subagent: isSubagentView, root: rootDir, conversation }, (message) => reportBlocks.leftByMessage.get(message), workOf),
+    [projected, isSubagentView, rootDir, reportBlocks, conversation, workOf],
   );
   // Where each turn sits in the list: its message and its replies.
   const spans = React.useMemo(() => turnSpans(visible), [visible]);
@@ -280,8 +309,8 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   // The deliverables strip reads the RAW projection: a turn's files are named
   // across its whole span, including a bubble the list never paints.
   const ownFilesByTurn = React.useMemo(
-    () => turnFilesByTurn(turned, folders),
-    [turned, folders],
+    () => turnFilesByTurn(turned, folders, voice.said),
+    [turned, folders, voice],
   );
   // A Home turn that ran on the cloud names its files where they were then.
   const filesByTurn = useCloudTurnFiles(turned, ownFilesByTurn, { enabled: !readOnly });
@@ -307,6 +336,7 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
     [turned, newestTurn, isLoading, project],
   );
 
+
   // The running turn while the thread holds it ahead of any work: a
   // compaction before its first call, or a send waiting behind one. Its
   // message has not reached the model yet, so it draws as a steer not yet
@@ -320,20 +350,53 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
 
   const [typing] = React.useState(() => new ProseTyping());
   const { running, ranHere } = useTurnPresentation(live, turned, typing, rememberedRanHere);
+
+  // The replies of each turn a bot's live bubble stands under, which the
+  // bubble lists once opened (`BotLiveTurnContext`): every turn drawn running
+  // (one whose stream has ended stays so while its last words type out), and
+  // the newest while it waits on the reader, its work so far still listed.
+  const liveReplies = React.useMemo(() => {
+    if (!bot) return NO_LIVE_REPLIES;
+    const byTurn = new Map<number, Record<string, unknown>[]>();
+    for (const { message, turnIndex } of turned) {
+      if (message.role !== 'assistant' || !(running.has(turnIndex) || (waitingOnReader && turnIndex === newestTurn))) continue;
+      const replies = byTurn.get(turnIndex);
+      if (replies) replies.push(message as Record<string, unknown>);
+      else byTurn.set(turnIndex, [message as Record<string, unknown>]);
+    }
+    return byTurn;
+  }, [bot, turned, running, waitingOnReader, newestTurn]);
+  // What the running turn is doing, named on its bubble: a string, so the
+  // turn's foot draws again only when it changes, not on every streamed frame.
+  const currentActivity = React.useMemo(() => {
+    const replies = liveReplies.get(newestTurn);
+    if (!replies || !live.has(newestTurn)) return null;
+    // A direct reply has no tool step. It can still be streaming when the
+    // typewriter is caught up or switched off.
+    const tail = replies.at(-1);
+    const writing = tail?.isStreaming && Array.isArray(tail.contentSegments) && tail.contentSegments.at(-1)?.type === 'text';
+    return liveActivityKey(turnSteps(replies, rootDir)) ?? (writing ? 'message' : null);
+  }, [live, newestTurn, liveReplies, rootDir]);
   const [collapseClock] = React.useState(() => new CollapseClock());
 
   // How each settled turn ended quietly. A subagent's transcript has no wake
   // turns, so it reads none.
-  const quietEnds = React.useMemo(
-    () => (isSubagentView ? NO_QUIET_ENDS : quietEndsByTurn(turned, live)),
-    [turned, live, isSubagentView],
-  );
+  // A turn holding a posted message never folds away, whatever it ended on.
+  const quietEnds = React.useMemo(() => {
+    if (isSubagentView) return NO_QUIET_ENDS;
+    const ends = quietEndsByTurn(turned, live);
+    const posted = postedTurns(turned, bot);
+    for (const turn of posted) ends.delete(turn);
+    return ends;
+  }, [turned, live, isSubagentView, bot]);
 
-  // Both display preferences fold finished turns; only live reasoning differs.
-  // The same pass times every settled turn, whose reply shows when it ended.
-  const { turnFolds, turnEnds } = React.useMemo(() => {
+  const mobile = useIsMobile();
+  // Both display preferences fold finished turns. The same pass collects
+  // the completion time and model shown under the last visible reply.
+  const { turnFolds, turnEnds, turnModels } = React.useMemo(() => {
     const folds = new Map<number, TurnFoldInfo>();
     const ends = new Map<number, number>();
+    const turnModels = new Map<number, TurnModel>();
 
     const startedAt = turnStartTimes(visible);
 
@@ -346,6 +409,9 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
     const endStamps = new Map<number, MessageRecord>();
     for (const { message, turnIndex } of turned) {
       if ((message.role as string) !== 'assistant') continue;
+      // The run announces its model on the first bubble. A steer can
+      // leave the footer on a different one, even hiding the first.
+      if (isTurnModel(message.turnModel)) turnModels.set(turnIndex, message.turnModel);
       if (message.completedAt !== undefined || message.completionObservedAt !== undefined) {
         endStamps.set(turnIndex, message);
       }
@@ -381,8 +447,10 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
       // so far: a row that waited for something foldable arrived above prose
       // already typing and pushed it down a line. A settled turn with nothing
       // to fold has no row, unless it ran here and the row is already there.
+      // A bot's chat draws no row and reads every turn's time from here, so
+      // its turns all keep theirs: a reload then draws the foot the run did.
       const foldable = contents.some((content) => content.hasProcess) || contents.reduce((sum, content) => sum + content.textCount, 0) >= 2;
-      if (!foldable && !isLive && !ranHere.has(turnIndex)) continue;
+      if (!foldable && !isLive && !bot && !ranHere.has(turnIndex)) continue;
       const hasFiles = !!onOpenFile && (!readOnly || allowFiles) && (filesByTurn.get(turnIndex)?.length ?? 0) > 0;
       const quietEnd = isLive ? null : quietEnds.get(turnIndex) ?? null;
       folds.set(turnIndex, {
@@ -399,10 +467,22 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
         sentHere: opener !== null && visible[opener].message.sentHere === true,
       });
     }
-    return { turnFolds: folds, turnEnds: ends };
-  }, [visible, spans, turned, turnTails, replyEnds, live, running, ranHere, project, filesByTurn, onOpenFile, readOnly, allowFiles, quietEnds]);
+    return { turnFolds: folds, turnEnds: ends, turnModels };
+  }, [visible, spans, turned, turnTails, replyEnds, live, running, ranHere, bot, project, filesByTurn, onOpenFile, readOnly, allowFiles, quietEnds]);
 
-  const items = React.useMemo(() => planQuietChecks(visible, quietEnds), [visible, quietEnds]);
+  // The settled turns a plan's limit stopped before they did anything, read
+  // as the bubble reads itself (`projectWhole`'s arguments), context notices
+  // included, so a turn that showed one keeps it.
+  const planStopped = React.useMemo(
+    () => (isSubagentView ? NO_STOPPED_TURNS : planStoppedTurns(turned, live, (message) => (
+      isBareAssistantMessage(message, { subagent: isSubagentView, root: rootDir, conversation }, reportBlocks.leftByMessage.get(message), workOf(message))
+    ))),
+    [turned, live, isSubagentView, rootDir, reportBlocks, conversation, workOf],
+  );
+  const items = React.useMemo(
+    () => planQuietChecks(visible, quietEnds, planStopped, newestTurn),
+    [visible, quietEnds, planStopped, newestTurn],
+  );
   // The item a fork's divider goes above: the first of its own turns, or past
   // the last while it has none. -1 without one.
   const dividerAt = React.useMemo(() => {
@@ -435,6 +515,59 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
     }
     return runs;
   }, [items, visible, sharedView, plans, dividerAt]);
+
+  // How each turn draws, in either kind of chat (`planTurns`). Only a bot's
+  // feet read the live plan and the wait, so a thread replans on neither.
+  const [botTurns] = React.useState(() => new BotTurnCache());
+  const liveSteps = bot ? currentSteps : undefined;
+  const waiting = bot && waitingOnReader;
+  const turnPlan = React.useMemo(() => planTurns({
+    bot, visible, spans, folds: turnFolds, expanded: expandedTurns, running, heads, plans,
+    unposted: voice.unposted, silentTurns: voice.silentTurns, newestTurn, currentSteps: liveSteps, currentActivity, waitingOnReader: waiting, onToggleWork: toggleTurn,
+  }, botTurns), [bot, visible, spans, turnFolds, expandedTurns, running, heads, plans, voice, newestTurn, liveSteps, currentActivity, waiting, toggleTurn, botTurns]);
+
+  // A bubble its folded turn leaves empty, which the rows read past.
+  const foldedAway = React.useCallback((at: number) => isFoldedAway({
+    fold: turnPlan.view(visible[at].turnIndex).fold,
+    message: visible[at].message,
+    projection: project(visible[at].message),
+    isTurnTail: turnTails[at],
+    endsReply: replyEnds[at],
+    sourceCount: messageSourceCount(visible[at].message, isSubagentView),
+    bot,
+  }), [turnPlan, visible, project, turnTails, replyEnds, isSubagentView, bot]);
+  // What the list draws: steered agent messages that came in back to back
+  // fold into one entry (`planAgentMessageRuns`).
+  const entries = React.useMemo(
+    () => planAgentMessageRuns(items, visible, { dividerAt, heads, isHidden: foldedAway }),
+    [items, visible, dividerAt, heads, foldedAway],
+  );
+  // The rows drawn, in order. A bot's chat leaves housekeeping out and, since
+  // its conversation runs for weeks, shows the time after each pause,
+  // the transcript's first row included. It also says which messages the jump
+  // pill counts as new: the rows as drawn once settled, so a running turn that
+  // posts nothing counts nothing for its live bubble either. Elsewhere every
+  // message counts, and only a turn the server stamped is left out, every row
+  // of it but those that stand in it (`standsInQuietTurn`: a user row that
+  // is no report-back, another agent's message or a mention); a quiet
+  // check's divider still counts it, as it shows none of it.
+  const retains = React.useCallback((at: number) => project(visible[at].message).hasRetained, [project, visible]);
+  // A row its folded turn empties still draws its work once that is open.
+  const draws = React.useCallback((at: number) => !foldedAway(at) || (
+    (heads.has(at) || !!planUnder(visible[at].message, plans)) && turnPlan.view(visible[at].turnIndex).open
+  ), [foldedAway, heads, visible, plans, turnPlan]);
+  const { rows, counted: countedRows } = React.useMemo(() => (bot
+    ? planBotRows(entries, items, visible, { unposted: voice.unposted, leftOut: turnPlan.leftOut, tails: turnTails, turnEnds, retains, draws })
+    : {
+      rows: entries.flatMap((entry) => {
+        const item = items[entry.item];
+        if (item.kind !== 'entry') return [{ entry, dividerAt: null }];
+        const { message, turnIndex: turn } = visible[item.index];
+        return turn !== null && turnPlan.leftOut.has(turn) && !standsInQuietTurn(message) ? [] : [{ entry, dividerAt: null }];
+      }),
+      counted: null,
+    }), [bot, entries, items, visible, voice, turnPlan, turnTails, turnEnds, retains, draws]);
+  React.useEffect(() => { onCountedRows?.(countedRows); }, [onCountedRows, countedRows]);
 
   // Empty state - show when no messages exist (hidden in subagent view). A
   // fork with nothing of its own yet and none of its source's to show still
@@ -472,9 +605,11 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
     }
     return (
       <div className="flex flex-col items-center justify-center min-h-full py-12">
-        <p className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
-          Start a conversation by typing a message below
-        </p>
+        {emptyState ?? (
+          <p className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
+            Start a conversation by typing a message below
+          </p>
+        )}
       </div>
     );
   }
@@ -486,18 +621,43 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   // otherwise replace the gap below it.
   // A fork's divider joins the rows at its place under a key of its own, so
   // its arrival leaves every row the element it was.
-  const withForkDivider = (rows: React.ReactElement[]): React.ReactElement[] => (forkDivider && dividerAt >= 0
-    ? [...rows.slice(0, dividerAt), <ForkDivider key="fork-divider" divider={forkDivider} />, ...rows.slice(dividerAt)]
-    : rows);
+  const arrange = (drawn: React.ReactElement[]): React.ReactElement[] => {
+    // `dividerAt` counts items, and a run of messages is one row for several.
+    const slot = forkDivider && dividerAt >= 0 ? rows.findIndex(({ entry }) => entry.item >= dividerAt) : null;
+    const forkAt = slot === -1 ? drawn.length : slot;
+    const out: React.ReactElement[] = [];
+    for (let at = 0; at <= drawn.length; at++) {
+      if (at === forkAt && forkDivider) out.push(<ForkDivider key="fork-divider" divider={forkDivider} />);
+      if (at === drawn.length) break;
+      const time = rows[at].dividerAt;
+      if (time !== null) out.push(<BotTimeDivider key={`time-${drawn[at].key}`} time={time} />);
+      out.push(drawn[at]);
+    }
+    return out;
+  };
+  // What a bot's chat keeps shut with a turn's work, until its foot opens it
+  // (`planTurns`): a thread draws it as it is.
+  const shut = (node: React.ReactNode, turnIndex: number | null): React.ReactNode => (
+    turnPlan.bot && node ? <FoldPanel open={turnPlan.view(turnIndex).open}>{node}</FoldPanel> : node
+  );
+  // A request's plan, under the message that asked for it (`planUnder`).
+  const drawPlan = (plan: ShownPlan, turnIndex: number | null): React.ReactNode => shut(
+    <div className="mt-4 md:mt-6">
+      <AgentPlan {...plan} heading />
+    </div>,
+    turnIndex,
+  );
   const list = (
     <ProseTypingContext value={typing}>
     <CollapseClockContext value={collapseClock}>
     {/* Measured, so the cards lay out for this column: a desktop chat panel
         beside a chart is narrower than any phone layout assumes. */}
-    <CardColumn className={`font-content ${isMobile ? 'sibling-space-y-4' : 'sibling-space-y-6'}`}>
-      {withForkDivider(items.map((item) => {
+    <CardColumn className={`font-content md:sibling-space-y-6 ${bot ? 'sibling-space-y-3' : 'sibling-space-y-4'}`}>
+      {arrange(rows.map(({ entry }) => {
+        const item = items[entry.item];
         if (item.kind === 'quiet') {
-          return <QuietChecksRow key={`quiet-checks-${item.checks[0].turnIndex}`} checks={item.checks} />;
+          const ids = item.checks.flatMap(({ turnIndex: turn }) => (spans.get(turn)?.replies ?? []).map((at) => visible[at].message.id as string));
+          return <QuietChecksRow key={`quiet-checks-${item.checks[0].turnIndex}`} checks={item.checks} messageIds={ids.join(' ')} />;
         }
         const i = item.index;
         const { message, turnIndex } = visible[i];
@@ -509,52 +669,61 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
         }
         const inHeldTurn = turnIndex !== null && turnIndex === heldTurn;
         // What sits above the turn's message: a compaction before it, settled
-        // or still running.
+        // or still running. A bot's chat draws no hold line.
         const head = heads.get(i);
         const holdAbove = inHeldTurn && spans.get(turnIndex)?.opener === i;
         const above = (
           <>
-            {head?.map((block) => <React.Fragment key={block.key}>{renderNotification(block.segment)}</React.Fragment>)}
-            {holdAbove && holdLine}
+            {shut(head?.map((block) => <React.Fragment key={block.key}>{renderNotification(block.segment)}</React.Fragment>), turnIndex)}
+            {holdAbove && !turnPlan.bot && holdLine}
           </>
         );
+        const plan = planUnder(message, plans);
         // A turn above a fork's divider is the original's, held by the
         // thread the divider names for it.
         const borrowedFrom = forkDivider && turnIndex !== null && turnIndex < forkDivider.turn_base
           ? borrowedTurnOwner(forkDivider, turnIndex) : null;
-        if (isReportRow(message)) {
+        const shape = reportShape(message);
+        const report = shape && reportOf(message);
+        if (report) {
           const prev = visible[i - 1]?.message;
+          // Steered messages that came in together: the row stands for each.
+          const members = entry.run?.flatMap((at) => {
+            const provenance = steeredAgentMessage(visible[at].message);
+            return provenance ? [{ id: visible[at].message.id as string, provenance }] : [];
+          });
+          const row = (
+            <ReportRow
+              id={message.id as string}
+              provenance={report}
+              members={members}
+              together={!head && !holdAbove && shape === 'line' && !!prev && reportShape(prev) === 'line'}
+              readOnly={readOnly}
+              dispatcherContext={dispatcherContext}
+              blocks={reportBlocks.byReport.get(message.id as string)}
+              taskThreadId={borrowedFrom}
+              steered={shape === 'line'}
+            />
+          );
           // A fragment, not a wrapper: `together` closes the list's own gap.
           return (
             <React.Fragment key={message.id as string}>
               {above}
-              <ReportRow
-                id={message.id as string}
-                provenance={message.provenance as ReportProvenance}
-                together={!head && !holdAbove && !!prev && isReportRow(prev)}
-                readOnly={readOnly}
-                dispatcherContext={dispatcherContext}
-                chartCards={reportCharts.byReport.get(message.id as string)}
-                taskThreadId={borrowedFrom}
-              />
+              {foldsReport(message) ? shut(row, turnIndex) : row}
+              {/* Another agent's message that began a turn asked for work of
+                  its own, so the plan it set is drawn under it. */}
+              {plan && drawPlan(plan, turnIndex)}
             </React.Fragment>
           );
         }
-        // A bubble only ever folds when its turn shows the row that unfolds it:
-        // a turn with no fold row (no initiating message) keeps the verbose
-        // shape rather than hiding prose behind nothing, as does a settled turn
-        // with nothing to fold.
-        const info = turnIndex === null ? undefined : turnFolds.get(turnIndex);
-        const fold: FoldState = !info
-          ? 'unfolded'
-          : info.isLive
-            ? 'live'
-            : !info.foldable
-              ? 'unfolded'
-              : turnIndex !== null && expandedTurns.has(turnIndex) ? 'expanded' : info.noAnswer ? 'process' : 'collapsed';
+        const turn = turnPlan.view(turnIndex);
+        const { info, row: foldRow } = turn;
         const bubbleProps = {
+          turnModel: turnTails[i] && turnIndex !== null ? turnModels.get(turnIndex) : undefined,
+          mobile,
           message,
           contentProjection: project(message),
+          turnSaid: turnTails[i] && turnIndex !== null ? voice.turnSaid(turnIndex) : undefined,
           turnIndex,
           isTurnTail: turnTails[i],
           endsReply: replyEnds[i],
@@ -574,17 +743,16 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
           quietEnd: turnTails[i] ? info?.quietEnd ?? null : null,
           feedback: turnIndex === null ? null : feedbackByTurn?.[turnIndex] ?? null,
           isLoading,
-          fold,
+          fold: turn.fold,
+          botTurn: turnTails[i] ? turn.botTurn : null,
           isSubagentView,
           readOnly,
           allowFiles,
-          isMobile,
           dispatcherContext,
           continuesSender: continuing.has(i),
           held: inHeldTurn,
           borrowedFrom,
         };
-        const plan = plans?.get(message.id as string);
         // Every bubble gets the wrapper from its first paint: a turn's row comes
         // with its first assistant bubble, and switching a bubble from bare to
         // wrapped at the same key would remount it.
@@ -595,23 +763,19 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
         return (
           <div key={message.id as string} style={continuing.has(i) ? RUN_GAP : undefined}>
             {above}
-            {info && turnIndex !== null && info.rowPos === i && !inHeldTurn && (
+            {foldRow && turnIndex !== null && foldRow.rowPos === i && !inHeldTurn && (
               <TurnFold
-                state={fold}
-                startedAt={info.startedAt}
-                completedAt={info.completedAt}
-                sentHere={info.sentHere}
+                state={turn.fold}
+                startedAt={foldRow.startedAt}
+                completedAt={foldRow.completedAt}
+                sentHere={foldRow.sentHere}
                 afterHold={wasHeld.has(turnIndex)}
                 turnIndex={turnIndex}
                 onToggle={toggleTurn}
               />
             )}
             <MessageBubble {...bubbleProps} />
-            {plan && (
-              <div className={isMobile ? 'mt-4' : 'mt-6'}>
-                <AgentPlan {...plan} heading />
-              </div>
-            )}
+            {plan && drawPlan(plan, turnIndex)}
           </div>
         );
       }))}
@@ -619,7 +783,13 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
     </CollapseClockContext>
     </ProseTypingContext>
   );
-  return <HandoffPlacesContext value={places}>{list}</HandoffPlacesContext>;
+  return (
+    <RunModelCatalog>
+      <HandoffPlacesContext value={places}>
+        <BotLiveTurnContext value={liveReplies}>{list}</BotLiveTurnContext>
+      </HandoffPlacesContext>
+    </RunModelCatalog>
+  );
 }
 
 /**

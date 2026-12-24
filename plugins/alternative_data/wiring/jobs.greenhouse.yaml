@@ -1,0 +1,13 @@
+provider: litescrape
+endpoint: /greenhouse/jobs
+max_cost_usd: 0.0005
+places:
+  board: query
+  q: query
+  location: query
+  page: query
+  limit: query
+  include_content: query
+records: jobs
+next: pagination.next_page
+total: total_results

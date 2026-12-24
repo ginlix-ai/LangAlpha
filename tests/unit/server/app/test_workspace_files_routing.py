@@ -22,9 +22,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.runtime import SandboxTransientError
+from harness.core.sandbox.runtime import SandboxTransientError
 from src.server.app.workspace_files.crud import list_workspace_files
 from src.server.services.shared_workspaces.access import Access
+from tests.unit.sandbox_call_fakes import FakeSandboxCalls
 
 # Every listing also carries the user's data files, read from their rows.
 # These tests pin the routing; test_workspace_files_virtual.py pins those.
@@ -395,13 +396,13 @@ def _mac_row(ws_id: str, *, tunnel: str | None = "tun-1") -> dict:
 
 
 def _tunnel_down() -> AsyncMock:
-    """The one Postgres read that finds a machine's tunnel down."""
-    return AsyncMock(return_value=True)
+    """The one Postgres read that finds a machine's tunnel down, its row gone."""
+    return AsyncMock(return_value=(True, None))
 
 
 def _away_machine_manager() -> MagicMock:
     """A workspace manager whose acquisition finds the owner's machine's tunnel down."""
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 
     manager = MagicMock()
     manager.get_instance.return_value.get_session_for_workspace = AsyncMock(
@@ -431,7 +432,7 @@ async def test_a_running_workspace_whose_machine_is_away_lists_its_backup(
     tunnel_down = _tunnel_down()
     manager = _away_machine_manager()
     with (
-        patch("src.server.services.ssh_computers.computer_tunnel_down", tunnel_down),
+        patch("src.server.services.ssh_tunnel_reach.computer_tunnel", tunnel_down),
         patch(_DATA_FILES, new=AsyncMock(return_value=[])),
         patch(
             "src.server.app.workspace_files.crud.db_get_workspace",
@@ -472,7 +473,7 @@ async def test_a_running_workspace_whose_machine_is_away_lists_its_backup(
                 await call
 
     if tunnel:
-        tunnel_down.assert_awaited_once_with("comp-mac", conn=None)
+        tunnel_down.assert_awaited_once_with("comp-mac", "tun-1")
     else:
         tunnel_down.assert_not_awaited()
     dialed = manager.get_instance.return_value.get_session_for_workspace
@@ -484,6 +485,160 @@ async def test_a_running_workspace_whose_machine_is_away_lists_its_backup(
     else:
         assert refused.value.status_code == 503
         assert refused.value.headers == {"X-Computer-Unreachable": "not_connected"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("backup_ok", [True, False], ids=["shows-backup", "edits"])
+@pytest.mark.parametrize("has_backup", [True, False], ids=["backup-kept", "no-backup"])
+@pytest.mark.parametrize(
+    ("tunnel", "recorded", "code"),
+    [
+        ("tun-1", None, "not_connected"),
+        (None, "timeout", "timeout"),
+        (None, "unreachable", "unreachable"),
+    ],
+    ids=["tunnel-down", "dialed-timed-out", "dialed-unanswered"],
+)
+async def test_a_stopped_own_machine_is_away_not_stopped(
+    backup_ok, has_backup, tunnel, recorded, code
+):
+    """Its computer reads stopped because it went away, so its backup is
+    answered only to a client that shows it read-only, marked with the code
+    a dial would get, and without one the dial's failure stands. Never with
+    a dial: the read does not start it."""
+    from fastapi import HTTPException
+
+    row = {**_mac_row("ws-away", tunnel=tunnel), "status": "stopped"}
+    computer = {
+        "computer_id": "comp-mac",
+        "kind": "ssh",
+        "status": "stopped",
+        "user_id": "user-1",
+        "start_failure": {"code": recorded, "message": "m"} if recorded else None,
+    }
+    manager = _away_machine_manager()
+    with (
+        patch(
+            "src.server.services.ssh_tunnel_reach.computer_tunnel",
+            AsyncMock(return_value=(True, None)),
+        ),
+        patch(
+            "src.server.services.own_machine_status.get_computer",
+            AsyncMock(return_value=computer),
+        ),
+        patch(_DATA_FILES, new=AsyncMock(return_value=[])),
+        patch(
+            "src.server.app.workspace_files.crud.db_get_workspace",
+            AsyncMock(return_value=row),
+        ),
+        patch(
+            "src.server.app.workspace_files._shared.owner_work_dir",
+            return_value="/Users/me/langalpha/ws",
+        ),
+        patch("src.server.services.workspace_files.WorkspaceManager", manager),
+        patch(
+            "src.server.services.workspace_files.computer_backs_up_files",
+            AsyncMock(return_value=True),
+        ),
+        patch(
+            "src.server.services.workspace_files.workspace_has_backup",
+            AsyncMock(return_value=has_backup),
+        ),
+        patch(
+            "src.server.app.workspace_files.backup_reads.FilePersistenceService.get_file_tree",
+            AsyncMock(return_value=[{"path": "notes.md"}]),
+        ),
+    ):
+        call = list_workspace_files(
+            workspace_id="ws-away",
+            x_user_id="user-1",
+            path=".",
+            include_system=False,
+            pattern="**/*",
+            wait_for_sandbox=False,
+            auto_start=False,
+            backup_ok=backup_ok,
+        )
+        if backup_ok and has_backup:
+            result = await call
+        else:
+            with pytest.raises(HTTPException) as refused:
+                await call
+
+    manager.get_instance.return_value.get_session_for_workspace.assert_not_awaited()
+    if backup_ok and has_backup:
+        assert result["files"] == ["notes.md"]
+        assert (result["source"], result["unreachable"]) == ("database", code)
+    else:
+        assert refused.value.status_code == 503
+        assert refused.value.headers == {"X-Computer-Unreachable": code}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("backup_ok", [True, False], ids=["shows-backup", "edits"])
+@pytest.mark.parametrize(
+    ("tunnel", "recorded"),
+    [
+        ("tun-1", None),
+        ("tun-1", "start_failed"),
+        ("tun-1", "folder_marked"),
+        (None, None),
+        (None, "auth_failed"),
+    ],
+    ids=["tunnel-up", "tunnel-up-failed-there", "tunnel-up-repair", "dialed-stopped", "dialed-repair"],
+)
+async def test_a_stopped_own_machine_not_judged_away_reads_as_stopped(backup_ok, tunnel, recorded):
+    """One held for a repair, stopped by a start that reached it, or stopped
+    with nothing to say it went away is answered from its backup as any
+    stopped workspace is, to every client; the read never dials or starts it."""
+    row = {**_mac_row("ws-held", tunnel=tunnel), "status": "stopped"}
+    computer = {
+        "computer_id": "comp-mac",
+        "kind": "ssh",
+        "status": "stopped",
+        "user_id": "user-1",
+        "start_failure": {"code": recorded, "message": "m"} if recorded else None,
+    }
+    manager = _away_machine_manager()
+    with (
+        patch(
+            "src.server.services.ssh_tunnel_reach.computer_tunnel",
+            AsyncMock(return_value=(False, None)),
+        ),
+        patch(
+            "src.server.services.own_machine_status.get_computer",
+            AsyncMock(return_value=computer),
+        ),
+        patch(_DATA_FILES, new=AsyncMock(return_value=[])),
+        patch(
+            "src.server.app.workspace_files.crud.db_get_workspace",
+            AsyncMock(return_value=row),
+        ),
+        patch(
+            "src.server.app.workspace_files._shared.owner_work_dir",
+            return_value="/Users/me/langalpha/ws",
+        ),
+        patch("src.server.services.workspace_files.WorkspaceManager", manager),
+        patch(
+            "src.server.app.workspace_files.backup_reads.FilePersistenceService.get_file_tree",
+            AsyncMock(return_value=[{"path": "notes.md"}]),
+        ),
+    ):
+        result = await list_workspace_files(
+            workspace_id="ws-held",
+            x_user_id="user-1",
+            path=".",
+            include_system=False,
+            pattern="**/*",
+            wait_for_sandbox=False,
+            auto_start=False,
+            backup_ok=backup_ok,
+        )
+
+    manager.get_instance.return_value.get_session_for_workspace.assert_not_awaited()
+    assert result["files"] == ["notes.md"]
+    assert result["source"] == "database"
+    assert "unreachable" not in result
 
 
 @pytest.mark.asyncio
@@ -500,7 +655,7 @@ async def test_a_client_that_has_not_said_it_shows_a_backup_gets_the_away_machin
     row = _mac_row("ws-away", tunnel=tunnel)
     backup_read = AsyncMock()
     with (
-        patch("src.server.services.ssh_computers.computer_tunnel_down", _tunnel_down()),
+        patch("src.server.services.ssh_tunnel_reach.computer_tunnel", _tunnel_down()),
         patch(
             "src.server.services.workspace_files.db_get_workspace",
             AsyncMock(return_value=row),
@@ -554,7 +709,7 @@ async def test_bytes_from_the_backup_say_by_header_that_the_machine_is_away(away
 
     row = _mac_row("ws-away") if away else _workspace("ws-away", "user-1", status="stopped")
     with (
-        patch("src.server.services.ssh_computers.computer_tunnel_down", _tunnel_down()),
+        patch("src.server.services.ssh_tunnel_reach.computer_tunnel", _tunnel_down()),
         patch(
             "src.server.app.workspace_files.crud.reached_workspace_on_computer",
             _reached(row),
@@ -598,7 +753,7 @@ async def test_a_download_link_from_the_backup_says_the_machine_is_away(link):
     from src.server.app.workspace_files.crud import workspace_file_download_url
 
     with (
-        patch("src.server.services.ssh_computers.computer_tunnel_down", _tunnel_down()),
+        patch("src.server.services.ssh_tunnel_reach.computer_tunnel", _tunnel_down()),
         patch(
             "src.server.app.workspace_files.crud.reached_workspace_on_computer",
             _reached(_mac_row("ws-away")),
@@ -637,7 +792,7 @@ async def test_a_file_the_backup_lacks_answers_as_the_away_machine_not_as_missin
 
     row = _mac_row("ws-away")
     with (
-        patch("src.server.services.ssh_computers.computer_tunnel_down", _tunnel_down()),
+        patch("src.server.services.ssh_tunnel_reach.computer_tunnel", _tunnel_down()),
         patch(
             "src.server.services.workspace_files.db_get_workspace",
             AsyncMock(return_value=row),
@@ -692,7 +847,7 @@ class _LocalShell:
         return SimpleNamespace(stdout=done.stdout, stderr=done.stderr, exit_code=done.returncode)
 
 
-class _LocalSandbox:
+class _LocalSandbox(FakeSandboxCalls):
     """The sandbox surface the read and the guarded write use, over a folder here."""
 
     sandbox_id = "sb-local"
@@ -716,7 +871,7 @@ class _LocalSandbox:
         return True
 
     async def awrite_file_text_guarded(self, filepath, content, guard):
-        from ptc_agent.core.sandbox.text_write import awrite_file_text_guarded
+        from harness.core.sandbox.text_write import awrite_file_text_guarded
 
         return await awrite_file_text_guarded(self, filepath, content, guard)
 
@@ -1004,7 +1159,7 @@ async def test_a_large_save_run_again_after_it_landed_reports_it_landed(tmp_path
     import os
     from pathlib import Path
 
-    monkeypatch.setattr("ptc_agent.core.sandbox.text_write._INLINE_TEXT_WRITE_LIMIT", 8)
+    monkeypatch.setattr("harness.core.sandbox.text_write._INLINE_TEXT_WRITE_LIMIT", 8)
     root = os.path.realpath(tmp_path)
     notes = Path(root, "notes.md")
     notes.write_text("# Notes")
@@ -1027,7 +1182,7 @@ async def test_a_large_save_that_never_reached_its_script_leaves_nothing_staged(
     import os
     from pathlib import Path
 
-    monkeypatch.setattr("ptc_agent.core.sandbox.text_write._INLINE_TEXT_WRITE_LIMIT", 8)
+    monkeypatch.setattr("harness.core.sandbox.text_write._INLINE_TEXT_WRITE_LIMIT", 8)
     root = os.path.realpath(tmp_path)
     notes = Path(root, "notes.md")
     notes.write_text("# Notes")
@@ -1047,7 +1202,7 @@ async def test_a_save_waits_for_another_saves_check_and_rename(tmp_path):
     import os
     from pathlib import Path
 
-    from ptc_agent.core.sandbox.text_write import _guard_lock
+    from harness.core.sandbox.text_write import _guard_lock
 
     root = os.path.realpath(tmp_path)
     notes = Path(root, "notes.md")
@@ -1085,7 +1240,7 @@ async def test_a_save_takes_the_lock_only_from_a_save_that_is_gone(tmp_path, mon
 
     from fastapi import HTTPException
 
-    from ptc_agent.core.sandbox import text_write
+    from harness.core.sandbox import text_write
 
     monkeypatch.setattr(text_write, "_GUARD_LOCK_TRIES", 2)
     root = os.path.realpath(tmp_path)
@@ -1141,7 +1296,7 @@ async def test_a_save_waits_out_a_lock_whose_holder_has_not_written_its_id(
 
     from fastapi import HTTPException
 
-    from ptc_agent.core.sandbox import text_write
+    from harness.core.sandbox import text_write
 
     monkeypatch.setattr(text_write, "_GUARD_LOCK_TRIES", 2)
     root = os.path.realpath(tmp_path)
@@ -1201,7 +1356,7 @@ async def test_a_save_leaves_a_dead_holders_lock_to_the_save_that_claimed_it(
 
     from fastapi import HTTPException
 
-    from ptc_agent.core.sandbox import text_write
+    from harness.core.sandbox import text_write
 
     monkeypatch.setattr(text_write, "_GUARD_LOCK_TRIES", 2)
     root = os.path.realpath(tmp_path)
@@ -1256,8 +1411,8 @@ async def test_a_payload_that_arrives_short_is_never_renamed_in(tmp_path, monkey
 
     import shlex
 
-    from ptc_agent.core.sandbox import text_write
-    from ptc_agent.core.sandbox.file_version import version_line
+    from harness.core.sandbox import text_write
+    from harness.core.sandbox.file_version import version_line
 
     root = os.path.realpath(tmp_path)
     notes = Path(root, "notes.md")
@@ -1296,7 +1451,7 @@ async def test_a_rewrite_after_a_short_landing_keeps_a_save_that_landed_between(
 
     from fastapi import HTTPException
 
-    from ptc_agent.core.sandbox import text_write
+    from harness.core.sandbox import text_write
 
     root = os.path.realpath(tmp_path)
     notes = Path(root, "notes.md")
@@ -1362,7 +1517,7 @@ async def test_a_redacted_read_names_no_version_until_its_stamp_settles():
     from pathlib import Path
     from unittest.mock import patch
 
-    from ptc_agent.core.sandbox.file_version import FileStamp
+    from harness.core.sandbox.file_version import FileStamp
     from src.server.app.workspace_files.crud import read_workspace_file
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -1403,7 +1558,7 @@ async def test_a_save_from_a_stamp_not_yet_settled_is_held_to_the_texts_hash():
 
     from fastapi import HTTPException
 
-    from ptc_agent.core.sandbox.file_version import FileStamp
+    from harness.core.sandbox.file_version import FileStamp
     from src.server.app.workspace_files.crud import (
         WriteFileRequest,
         read_workspace_file,

@@ -33,7 +33,7 @@ const WORDED = {
     'token_missing', 'token_rejected', 'check_unavailable', 'check_in_progress', 'unavailable', 'redis_unavailable',
     'computer_not_found', 'cli_unavailable', 'needs_perl', 'computer_unsupported', 'write_failed',
   ]),
-  'modelAccess.claudeCode.signIn': new Set([
+  'models:modelAccess.claudeCode.signIn': new Set([
     'unavailable', 'redis_unavailable', 'code_missing', 'invalid_callback_input', 'state_mismatch', 'no_pending_flow',
     'code_rejected', 'check_unavailable', 'check_unavailable_spent', 'token_rejected', 'unexpected_grant', 'check_in_progress',
     'computer_not_found', 'cli_unavailable', 'needs_perl', 'computer_unsupported', 'write_failed_spent',
@@ -52,7 +52,7 @@ const refusalOf = (err: unknown): Refusal => {
 };
 
 function say(t: (key: string) => string, scope: keyof typeof WORDED, r: Refusal): string {
-  if (r.code === 'policy_blocked') return t('modelAccess.claudeCode.computer.policyBlocked');
+  if (r.code === 'policy_blocked') return t('models:modelAccess.claudeCode.computer.policyBlocked');
   const worded = WORDED[scope];
   const code = !r.retryable && worded.has(`${r.code}_spent`) ? `${r.code}_spent` : r.code;
   if (worded.has(code)) return t(`${scope}.fail.${code}`);
@@ -64,7 +64,7 @@ function say(t: (key: string) => string, scope: keyof typeof WORDED, r: Refusal)
  *  for anything else, a token deleted whose turn did not stop included. */
 const sayRemoveFailed = (t: (key: string) => string, r: Refusal) => {
   if (r.code === 'computer_unreachable' && r.message) return r.message;
-  return t(r.code === 'turns_running' ? 'modelAccess.claudeCode.turnsRunning' : 'modelAccess.claudeCode.removeFailed');
+  return t(r.code === 'turns_running' ? 'models:modelAccess.claudeCode.turnsRunning' : 'models:modelAccess.claudeCode.removeFailed');
 };
 
 /** The server keeps a sign-in this long when its answer has no usable time. */
@@ -112,16 +112,21 @@ export function ClaudeCodeTokenSheet({ target = SAVED_TOKEN, onSaved, onCancel, 
         <p className="flex items-start gap-1.5 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
           <Shield aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>
-            {t(keys.separate, values)}{' '}
-            <a
-              href={CLAUDE_CODE_DOCS.setUp}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-0.5 underline underline-offset-2 hover:opacity-80"
-            >
-              {t('modelAccess.claudeCode.setup.learnMore')}
-              <ExternalLink aria-hidden="true" className="h-3 w-3" />
-            </a>
+            {t(keys.separate, values)}
+            {CLAUDE_CODE_DOCS && (
+              <>
+                {' '}
+                <a
+                  href={CLAUDE_CODE_DOCS.setUp}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-0.5 underline underline-offset-2 hover:opacity-80"
+                >
+                  {t('modelAccess.claudeCode.setup.learnMore')}
+                  <ExternalLink aria-hidden="true" className="h-3 w-3" />
+                </a>
+              </>
+            )}
           </span>
         </p>
       )}
@@ -144,7 +149,7 @@ export function ClaudeCodeTokenSheet({ target = SAVED_TOKEN, onSaved, onCancel, 
           style={{ color: 'var(--color-text-primary)' }}
         >
           <ChevronDown aria-hidden="true" className={cn('h-4 w-4 transition-transform', pasting && 'rotate-180')} />
-          {t('modelAccess.claudeCode.pasteHeading')}
+          {t('models:modelAccess.claudeCode.pasteHeading')}
         </button>
         <Disclosure open={pasting} id={pasteId}>
           <div className="pt-3">
@@ -215,7 +220,7 @@ export function TokenActions({ actions, onOpen, onRemove, menuItems }: {
               size="sm"
               // Its touch box starts at its own edge, off the action it joins.
               className={cn(ROW_BUTTON, '-ml-px w-9 rounded-l-none px-0 focus-visible:z-10 [--tap-target-x:4px]')}
-              aria-label={t('modelAccess.claudeCode.moreActions')}
+              aria-label={t('models:modelAccess.claudeCode.moreActions')}
             >
               <MoreHorizontal aria-hidden="true" className="h-4 w-4" />
             </Button>
@@ -340,11 +345,11 @@ function SignInSection({ routes, intro, onSaved, submitting, setSubmitting, wait
       <section className="flex flex-col items-start gap-3 rounded-lg p-4" style={card}>
         <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>{intro}</p>
         {failure && (
-          <p role="alert" className="text-xs" style={{ color: 'var(--color-loss)' }}>{say(t, 'modelAccess.claudeCode.signIn', failure)}</p>
+          <p role="alert" className="text-xs" style={{ color: 'var(--color-loss)' }}>{say(t, 'models:modelAccess.claudeCode.signIn', failure)}</p>
         )}
         <Button type="button" onClick={start} disabled={starting || waiting} aria-busy={starting} className="gap-1.5">
           {starting && <Loader size={14} className="text-current" />}
-          {starting ? t('modelAccess.claude.starting') : t('modelAccess.claudeCode.signIn.start')}
+          {starting ? t('models:modelAccess.claude.starting') : t('models:modelAccess.claudeCode.signIn.start')}
         </Button>
       </section>
     );
@@ -359,22 +364,22 @@ function SignInSection({ routes, intro, onSaved, submitting, setSubmitting, wait
         void submit();
       }}
     >
-      <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>{t('modelAccess.claudeCode.signIn.codeHint')}</p>
+      <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>{t('models:modelAccess.claudeCode.signIn.codeHint')}</p>
       <div className="flex flex-wrap items-center gap-3">
         <OpenProviderLink
           href={pending.authorizeUrl}
           used={pending.opened}
           onOpen={() => setPhase((p) => (p.kind === 'code' ? { ...p, opened: true } : p))}
         >
-          {t(pending.opened ? 'modelAccess.claude.openAgain' : 'modelAccess.claude.open')}
+          {t(pending.opened ? 'models:modelAccess.claude.openAgain' : 'models:modelAccess.claude.open')}
         </OpenProviderLink>
         <span className="text-xs" style={{ color: 'var(--color-text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
-          {t('modelAccess.claude.expiresIn', { time: countdown(pending.deadline - now) })}
+          {t('models:modelAccess.claude.expiresIn', { time: countdown(pending.deadline - now) })}
         </span>
       </div>
       <div className="flex flex-col gap-1.5">
         <label htmlFor={fieldId} className="text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
-          {t('modelAccess.claudeCode.signIn.fieldLabel')}
+          {t('models:modelAccess.claudeCode.signIn.fieldLabel')}
         </label>
         <div className="flex gap-2">
           <Input
@@ -386,7 +391,7 @@ function SignInSection({ routes, intro, onSaved, submitting, setSubmitting, wait
               setCode(e.target.value);
               setRefusal(null);
             }}
-            placeholder={t('modelAccess.claudeCode.signIn.fieldPlaceholder')}
+            placeholder={t('models:modelAccess.claudeCode.signIn.fieldPlaceholder')}
             aria-invalid={!!refusal || undefined}
             aria-describedby={refusal ? errorId : undefined}
             className="flex-1 font-mono text-sm"
@@ -398,11 +403,11 @@ function SignInSection({ routes, intro, onSaved, submitting, setSubmitting, wait
           />
           <Button type="submit" disabled={!value || submitting || waiting} aria-busy={submitting} className="shrink-0 gap-1.5">
             {submitting && <Loader size={14} className="text-current" />}
-            {submitting ? t('modelAccess.claudeCode.checking') : t('modelAccess.claude.submit')}
+            {submitting ? t('models:modelAccess.claudeCode.checking') : t('models:modelAccess.claude.submit')}
           </Button>
         </div>
         {refusal && (
-          <p id={errorId} role="alert" className="text-xs" style={{ color: 'var(--color-loss)' }}>{say(t, 'modelAccess.claudeCode.signIn', refusal)}</p>
+          <p id={errorId} role="alert" className="text-xs" style={{ color: 'var(--color-loss)' }}>{say(t, 'models:modelAccess.claudeCode.signIn', refusal)}</p>
         )}
       </div>
     </form>
@@ -465,19 +470,19 @@ function PastedTokenForm({ routes, onSaved, onCancel, saving, setSaving, waiting
 
   const steps = [
     <Fragment key="install">
-      {t('modelAccess.claudeCode.stepInstall')}{' '}
+      {t('models:modelAccess.claudeCode.stepInstall')}{' '}
       <a
         href={INSTALL_URL}
         target="_blank"
         rel="noopener noreferrer"
         className="inline-flex items-center gap-1 underline underline-offset-2 hover:opacity-80"
       >
-        {t('modelAccess.claudeCode.installLink')}
+        {t('models:modelAccess.claudeCode.installLink')}
         <ExternalLink aria-hidden="true" className="h-3 w-3" />
       </a>
     </Fragment>,
     <span key="run" className="flex flex-col items-start gap-1.5">
-      {t('modelAccess.claudeCode.stepRun')}
+      {t('models:modelAccess.claudeCode.stepRun')}
       <span className="flex items-center gap-2">
         <code
           className="rounded-md px-2 py-1 font-mono text-xs"
@@ -488,9 +493,9 @@ function PastedTokenForm({ routes, onSaved, onCancel, saving, setSaving, waiting
         <CopyButton text={COMMAND} />
       </span>
     </span>,
-    t('modelAccess.claudeCode.stepSignIn'),
-    t('modelAccess.claudeCode.stepCopy'),
-    t('modelAccess.claudeCode.stepPaste'),
+    t('models:modelAccess.claudeCode.stepSignIn'),
+    t('models:modelAccess.claudeCode.stepCopy'),
+    t('models:modelAccess.claudeCode.stepPaste'),
   ];
 
   return (
@@ -512,7 +517,7 @@ function PastedTokenForm({ routes, onSaved, onCancel, saving, setSaving, waiting
 
       <div className="flex flex-col gap-1.5">
         <label htmlFor={fieldId} className="text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
-          {t('modelAccess.claudeCode.fieldLabel')}
+          {t('models:modelAccess.claudeCode.fieldLabel')}
         </label>
         <Input
           id={fieldId}
@@ -522,7 +527,7 @@ function PastedTokenForm({ routes, onSaved, onCancel, saving, setSaving, waiting
             setToken(e.target.value);
             setRefusal(null);
           }}
-          placeholder={t('modelAccess.claudeCode.fieldPlaceholder')}
+          placeholder={t('models:modelAccess.claudeCode.fieldPlaceholder')}
           aria-invalid={!!refusal || undefined}
           aria-describedby={refusal ? errorId : undefined}
           className="font-mono text-sm"
@@ -547,7 +552,7 @@ function PastedTokenForm({ routes, onSaved, onCancel, saving, setSaving, waiting
         )}
         <Button type="submit" disabled={!value || saving || waiting} aria-busy={saving} className="gap-1.5">
           {saving && <Loader size={14} className="text-current" />}
-          {saving ? t('modelAccess.claudeCode.checking') : t('modelAccess.claudeCode.save')}
+          {saving ? t('models:modelAccess.claudeCode.checking') : t('models:modelAccess.claudeCode.save')}
         </Button>
       </div>
     </form>
@@ -575,7 +580,7 @@ export function RemoveClaudeCodeTokenDialog({ target = SAVED_TOKEN, stacked = fa
   // nor to a computer where Claude Code cannot run (`CLAUDE_CODE_UNRUNNABLE`).
   const relays = target.kind === 'computer' && status.runsHere && status.saved && status.state !== 'rejected'
     && !CLAUDE_CODE_UNRUNNABLE.has(computers.find((c) => c.computer_id === target.computerId)?.state ?? '');
-  const body = relays ? 'modelAccess.claudeCode.computer.removeBodySaved' : keys.removeBody;
+  const body = relays ? 'models:modelAccess.claudeCode.computer.removeBodySaved' : keys.removeBody;
 
   const confirm = async () => {
     setBusy(true);
@@ -604,7 +609,7 @@ export function RemoveClaudeCodeTokenDialog({ target = SAVED_TOKEN, stacked = fa
             {t('common.cancel')}
           </Button>
           <Button type="button" variant="destructive" onClick={confirm} disabled={busy} aria-busy={busy}>
-            {busy ? t('modelAccess.remove.removing') : t('modelAccess.claudeCode.removeConfirm')}
+            {busy ? t('models:modelAccess.remove.removing') : t('models:modelAccess.claudeCode.removeConfirm')}
           </Button>
         </div>
       }

@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
-import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { onlineManager, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { getSpaces, listVersions, makeFolder } from '@/api/drive';
 import { toast } from '@/components/ui/use-toast';
@@ -8,6 +8,7 @@ import { queryKeys } from '@/lib/queryKeys';
 import { invalidateDriveSpace, spaceRef } from '@/hooks/useDrive';
 import { dropHandle } from '@/lib/fileHandles';
 import type { DriveEntry, DriveUsage } from '@/types/drive';
+import { roomLeft, usageAfter } from './driveUsage';
 import { DriveUploadFailed } from '@/api/driveUploads';
 import { driveRefusal, uploadLimit } from './driveRefusal';
 import { drivePathKey, isWithin, joinDrivePath, nameOf, parentOf } from './drivePaths';
@@ -71,16 +72,18 @@ export function pickedFiles(list: FileList | null): PickedFile[] {
 export function refusedUpFront(sizes: number[], usage: DriveUsage | null, frees: number[] = []): Array<UploadFailure | undefined> {
   if (!usage) return sizes.map(() => undefined);
   const limit = uploadLimit(usage);
-  let bytes = usage.bytes;
+  const left = roomLeft(usage);
+  // What the files before this one take of the room left.
+  let taken = 0;
   return sizes.map((size, i) => {
     if (limit && size > limit) return { error: new DriveUploadFailed('too_large', ''), usage };
     const grows = size - (frees[i] ?? 0);
-    if (usage.max_bytes !== null && bytes + grows > usage.max_bytes) {
+    if (left !== null && taken + grows > left) {
       // Room enough for it alone: refused for the files before it, which may yet not land.
-      const behind = usage.bytes + grows <= usage.max_bytes;
-      return { error: new DriveUploadFailed('over_quota', ''), usage: { ...usage, bytes }, ...(behind && { recheck: true as const }) };
+      const behind = grows <= left;
+      return { error: new DriveUploadFailed('over_quota', ''), usage: usageAfter(usage, taken), ...(behind && { recheck: true as const }) };
     }
-    bytes += grows;
+    taken += grows;
     return undefined;
   });
 }
@@ -108,6 +111,17 @@ async function replacesUnkept(queryClient: QueryClient, space: string, path: str
   } catch {
     return 0;
   }
+}
+
+/**
+ * The space's usage read afresh, or undefined when it could not be read.
+ * Offline it is not asked for: the read would wait for the network, and
+ * whatever waits on it (a file's row in the tray) with it.
+ */
+async function usageNow(queryClient: QueryClient, space: string): Promise<DriveUsage | undefined> {
+  if (!onlineManager.isOnline()) return undefined;
+  const spaces = await queryClient.fetchQuery({ queryKey: queryKeys.drive.spaces(), queryFn: getSpaces, staleTime: 0 }).catch(() => null);
+  return spaces?.find((s) => spaceRef(s) === space)?.usage;
 }
 
 /** The page's uploads, and sending more into one space. */
@@ -141,7 +155,15 @@ export function useDriveUpload({ space, usage }: { space: string | null; usage: 
     }
     const paths = picked.map(({ relPath }) => joinDrivePath(dir, relPath));
     const unkept = await Promise.all(paths.map((path) => replacesUnkept(queryClient, space, path)));
-    const refused = refusedUpFront(picked.map((p) => p.file.size), usage, unkept);
+    const sizes = picked.map((p) => p.file.size);
+    let refused = refusedUpFront(sizes, usage, unkept);
+    // The page's usage may be behind: room freed in another space of a shared
+    // allowance reaches it only at its next read, so a full allowance is read
+    // again before a file is refused for it.
+    if (refused.some((r) => r?.error instanceof DriveUploadFailed && r.error.type === 'over_quota')) {
+      const now = await usageNow(queryClient, space);
+      if (now) refused = refusedUpFront(sizes, now, unkept);
+    }
     driveUploads.add(picked.map(({ file, handle }, i) => ({
       space,
       name: file.name,
@@ -165,8 +187,7 @@ export function useDriveUpload({ space, usage }: { space: string | null; usage: 
       driveUploads.retry(id);
       return;
     }
-    const spaces = await queryClient.fetchQuery({ queryKey: queryKeys.drive.spaces(), queryFn: getSpaces, staleTime: 0 }).catch(() => null);
-    const now = spaces?.find((s) => spaceRef(s) === item.space)?.usage;
+    const now = await usageNow(queryClient, item.space);
     // Unread, it stays as it is, for another Retry.
     if (!now) return;
     const frees = await replacesUnkept(queryClient, item.space, item.path);

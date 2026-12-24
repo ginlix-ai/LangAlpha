@@ -71,7 +71,7 @@ def _thread_row(**overrides):
         "conversation_thread_id": "t-1",
         "workspace_id": "ws-1",
         "current_status": "completed",
-        "msg_type": "ptc",
+        "msg_type": "agent",
         "thread_index": 0,
         "title": "Test Thread",
         "platform": None,
@@ -106,7 +106,8 @@ async def _patch(app, body, headers=None):
 @pytest.mark.asyncio
 async def test_stamp_success():
     app = _stamp_app()
-    row = _thread_row(platform="telegram", external_id="chat:42")
+    # The stamp's UPDATE returns the thread's current handle with the row.
+    row = _thread_row(platform="telegram", external_id="chat:42", handle="launch-plan-4821")
     with (
         as_owner(THREADS_MOD),
         patch(
@@ -118,6 +119,7 @@ async def test_stamp_success():
 
     assert resp.status_code == 200
     assert resp.json()["platform"] == "telegram"
+    assert resp.json()["handle"] == "launch-plan-4821"
     m.assert_awaited_once_with("t-1", "telegram", "chat:42")
 
 
@@ -283,6 +285,32 @@ async def test_stamp_service_with_user_keeps_ownership():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("headers", [{}, {"X-Service-Token": "svc-secret"}])
+async def test_stamp_refuses_a_caller_that_is_not_the_server(headers):
+    """A user's own credential cannot claim a chat's id: the pair is unique
+    across every user, so only a channel gateway stamps one."""
+    app = _real_app()
+    with (
+        patch(f"{AUTH_MOD}._SERVICE_TOKEN", "svc-secret"),
+        patch(f"{AUTH_MOD}.get_current_user_id", new=AsyncMock(return_value=USER)),
+        patch(f"{AUTH_MOD}.is_server_request", return_value=False),
+        as_owner(THREADS_MOD),
+        patch(
+            f"{THREADS_MOD}.update_thread_external_id", new=AsyncMock()
+        ) as m,
+    ):
+        resp = await _put(
+            app, {"platform": "slack", "external_id": "C123:t1"}, headers=headers
+        )
+
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == (
+        "Only a channel integration may stamp a thread's external id."
+    )
+    m.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_stamp_service_conflict_still_409():
     """The service path surfaces the same 409 conflict body as the user path."""
     app = _stamp_app(None)
@@ -399,6 +427,47 @@ async def test_patch_title_renames():
     assert resp.status_code == 200
     assert resp.json()["title"] == "Renamed"
     m.assert_awaited_once_with("t-1", title="Renamed")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("body", "refused"),
+    [({"title": "New"}, True), ({"archived": True}, True), ({"is_pinned": True}, False)],
+)
+async def test_a_bots_conversation_is_renamed_and_archived_only_with_its_bot(body, refused):
+    app = _title_app()
+    meta = {"user_id": USER, "workspace_id": "ws-1", "bot_id": "b-1", "bot_role": "conversation"}
+    with (
+        as_owner(THREADS_MOD),
+        patch(f"{THREADS_MOD}.get_thread_auth_meta", new=AsyncMock(return_value=meta)),
+        patch(f"{THREADS_MOD}.update_thread_fields", new=AsyncMock(return_value=_thread_row())) as update,
+        patch(f"{THREADS_MOD}.publish_thread_pinned", new=AsyncMock()),
+    ):
+        resp = await _patch(app, body)
+
+    if refused:
+        assert resp.status_code == 409
+        assert resp.json()["detail"]["type"] == "bot_conversation"
+        update.assert_not_awaited()
+    else:
+        assert resp.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_bots_conversation_is_not_deleted_on_its_own():
+    app = _title_app()
+    meta = {"user_id": USER, "workspace_id": "ws-1", "bot_id": "b-1", "bot_role": "conversation"}
+    with (
+        as_owner(THREADS_MOD),
+        patch(f"{THREADS_MOD}.get_thread_auth_meta", new=AsyncMock(return_value=meta)),
+        patch(f"{THREADS_MOD}.delete_user_thread", new=AsyncMock()) as delete,
+    ):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            resp = await c.delete("/api/v1/threads/t-1")
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["type"] == "bot_conversation"
+    delete.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -553,17 +622,17 @@ async def test_patch_onto_claude_code_has_the_model_it_leaves_write_a_brief_inst
         ),
         patch(
             f"{THREADS_MOD}.update_thread_fields",
-            new=AsyncMock(return_value=_thread_row(llm_model="claude-sonnet-5-5-code")),
+            new=AsyncMock(return_value=_thread_row(llm_model="claude-sonnet-5-6-code")),
         ),
         patch(HAND_OFF, new=AsyncMock()) as hand_off,
         patch(BRIEF, new=AsyncMock(return_value=briefed)) as brief,
         patch(RUNS_CLAUDE_CODE, new=AsyncMock(return_value=True)),
     ):
-        resp = await _patch(app, {"llm_model": "claude-sonnet-5-5-code"})
+        resp = await _patch(app, {"llm_model": "claude-sonnet-5-6-code"})
 
     assert resp.status_code == 200
     assert resp.json()["brief_handoff"] is briefed and resp.json()["summary_handoff"] is None
-    brief.assert_awaited_once_with("t-1", USER, "claude-sonnet-5-5-code")
+    brief.assert_awaited_once_with("t-1", USER, "claude-sonnet-5-6-code")
     hand_off.assert_not_awaited()
 
 
@@ -579,13 +648,13 @@ async def test_a_committed_switch_whose_routing_cannot_be_read_still_succeeds():
         ),
         patch(
             f"{THREADS_MOD}.update_thread_fields",
-            new=AsyncMock(return_value=_thread_row(llm_model="claude-sonnet-5-5-code")),
+            new=AsyncMock(return_value=_thread_row(llm_model="claude-sonnet-5-6-code")),
         ),
         patch(HAND_OFF, new=AsyncMock()) as hand_off,
         patch(BRIEF, new=AsyncMock()) as brief,
         patch(RUNS_CLAUDE_CODE, new=AsyncMock(side_effect=RuntimeError("pool closed"))),
     ):
-        resp = await _patch(app, {"llm_model": "claude-sonnet-5-5-code"})
+        resp = await _patch(app, {"llm_model": "claude-sonnet-5-6-code"})
 
     assert resp.status_code == 200
     assert resp.json()["brief_handoff"] is None and resp.json()["summary_handoff"] is None

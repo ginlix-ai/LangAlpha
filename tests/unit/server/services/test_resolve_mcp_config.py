@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.config.core import MCPConfig, MCPServerConfig
+from harness.config.core import MCPConfig, MCPServerConfig
 from src.server.database.account_disables import AccountDisables
 from src.server.services.mcp_config import (
     Origin,
@@ -24,6 +24,9 @@ from src.server.services.mcp_config import (
 )
 from src.server.services.mcp_discovery import mcp_discovery_fingerprint
 from src.server.services.plugins.bundled import ComponentOwners
+
+#: A brokerage's curated denial is finance's connector rule.
+finance = pytest.mark.pack("finance")
 
 
 def _entries(resolved, origin, state):
@@ -75,6 +78,7 @@ async def _resolve(
     bundle_owns=None,
     schemas=None,
     user_id="user-1",
+    version_read=None,
 ):
     """Run resolve_mcp_config with all six DB reads mocked.
 
@@ -94,7 +98,7 @@ async def _resolve(
     with (
         patch(
             "src.server.database.mcp_servers.get_workspace_servers_and_version",
-            new=AsyncMock(return_value=(rows, version)),
+            new=AsyncMock(return_value=(rows, version), side_effect=version_read),
         ),
         patch(
             "src.server.database.mcp_servers.list_enabled_user_servers",
@@ -369,6 +373,7 @@ class TestResolveInheritedLayer:
         by_name = {s.name: s for s in resolved.servers}
         assert by_name["acme"].oauth_connection_id == "conn-1"
 
+    @finance
     async def test_the_policy_follows_the_address_not_the_row_name(self):
         """The identity bug this whole surface turns on, at the hiding half.
 
@@ -424,6 +429,7 @@ class TestResolveInheritedLayer:
         denied = {e.name: e.denied_tools for e in resolved.entries}["moomoo"]
         assert denied is None
 
+    @finance
     async def test_a_brokerage_with_no_recorded_consent_denies_its_curation(self):
         base = _base_config(MCPServerConfig(name="alpha"))
         resolved = await _resolve(
@@ -711,3 +717,229 @@ class TestSharedWorkspaceWithholdsPerUserAccountBuiltins:
         assert [(r.kind, r.server_name) for r in refs] == [
             (GRANT_KIND_PLATFORM_MCP, "crawler")
         ]
+
+
+def _registry_listing(*servers: MCPServerConfig):
+    """A frozen built-in registry that listed one tool for each server."""
+    from harness.config.core import (
+        CoreConfig,
+        FilesystemConfig,
+        LoggingConfig,
+        SandboxConfig,
+        SecurityConfig,
+    )
+    from harness.core.mcp_registry import MCPRegistry, MCPToolInfo
+
+    registry = MCPRegistry.__new__(MCPRegistry)
+    registry.config = CoreConfig(
+        sandbox=SandboxConfig(),
+        security=SecurityConfig(),
+        mcp=MCPConfig(servers=list(servers)),
+        logging=LoggingConfig(),
+        filesystem=FilesystemConfig(),
+    )
+    registry._frozen = True
+    registry.connectors = {
+        s.name: SimpleNamespace(
+            tools=[
+                MCPToolInfo(
+                    name=f"{s.name}_tool",
+                    description="A tool.",
+                    input_schema={"type": "object", "properties": {}},
+                    server_name=s.name,
+                )
+            ]
+        )
+        for s in servers
+    }
+    return registry
+
+
+async def _composite(base, resolved, user_id: str):
+    """The registry, and the summary, a turn on ``resolved`` is given: what
+    the computer's wrappers, docs and the prompt are written from."""
+    from src.server.services.workspace_manager import WorkspaceManager
+
+    registry = _registry_listing(*base.mcp.servers)
+    session = SimpleNamespace(
+        sandbox=None,
+        refresh_builtin_registry=lambda: registry,
+        mcp_registry=registry,
+    )
+    manager = WorkspaceManager.__new__(WorkspaceManager)
+    manager.config = SimpleNamespace(mcp=SimpleNamespace(tool_exposure_mode="summary"))
+    view = await manager._install_session_composite(
+        session, resolved, workspace_id="ws-1", user_id=user_id
+    )
+    composite = view.mcp_registry
+    return composite, view.mcp_tool_summary
+
+
+@pytest.mark.asyncio
+class TestWithheldBuiltinsLeaveTheComposite:
+    """A built-in a workspace resolves without has no tool, wrapper, doc or
+    prompt line there: the composite every one of them is written from
+    leaves it out, whatever left it out of the resolved set."""
+
+    async def test_holder_withheld_builtin_absent_from_composite_tools(self):
+        base = TestSharedWorkspaceWithholdsPerUserAccountBuiltins._base()
+        with patch(
+            "src.server.database.shared_workspaces.shared_of_holder",
+            new=AsyncMock(return_value=None),
+        ):
+            resolved = await _resolve(base, [], user_id="shared-0000")
+            composite, summary = await _composite(base, resolved, "shared-0000")
+
+        assert sorted(composite.get_all_tools()) == ["market", "quotes"]
+        assert [s.name for s in composite.config.mcp.servers] == ["market", "quotes"]
+        assert sorted(composite.connectors) == ["market", "quotes"]
+        assert composite.get_tool_info("crawler", "crawler_tool") is None
+        assert "crawler" not in summary
+
+
+_ROLES_WORD = "acme_roles"
+
+
+def _pictures(**audience) -> MCPServerConfig:
+    return MCPServerConfig(
+        name="pictures",
+        transport="http",
+        url="https://pictures.example.test/mcp",
+        relay=True,
+        headers={"Authorization": "Bearer operator-key"},
+        audience={"roles": ["reader"], "role_source": _ROLES_WORD, **audience},
+    )
+
+
+def _audience_base(**audience):
+    return _base_config(MCPServerConfig(name="market"), _pictures(**audience))
+
+
+def _roles_source(held, asked=None):
+    """An audience source answering ``held`` (a mapping of user to roles, or
+    one answer for everyone), recording whom it was asked about."""
+    from src.server.pack_api.relay import AudienceSource
+
+    async def roles(user_id):
+        if asked is not None:
+            asked.append(user_id)
+        return held.get(user_id, frozenset()) if isinstance(held, dict) else held
+
+    return patch(
+        "src.server.services.egress.builtin_parts.audience_sources",
+        return_value={_ROLES_WORD: AudienceSource(roles=roles)},
+    )
+
+
+@pytest.mark.asyncio
+class TestAudienceWithholdsBuiltins:
+    """A built-in whose audience does not admit the user is left out of the
+    workspace's set, as a holder's are: no entry, no grant, no tool."""
+
+    async def test_a_holder_of_a_listed_role_gets_it_and_its_grant(self):
+        from src.server.services.egress.grant_scope import grant_refs
+
+        base = _audience_base()
+        with _roles_source({"user-1": frozenset({"reader", "other"})}):
+            resolved = await _resolve(base, [])
+            composite, _ = await _composite(base, resolved, "user-1")
+            refs = await grant_refs(resolved, user_id="user-1")
+
+        assert [s.name for s in resolved.servers] == ["market", "pictures"]
+        assert resolved.withheld_builtin_names == frozenset()
+        assert resolved._audience_unknown is False
+        assert sorted(composite.get_all_tools()) == ["market", "pictures"]
+        assert [r.server_name for r in refs] == ["pictures"]
+
+    async def test_withheld_builtin_absent_from_composite_tools(self):
+        from src.server.services.egress.grant_scope import grant_refs
+
+        base = _audience_base()
+        # The user-level rows are there, so this is the full path, not the
+        # short-circuit.
+        with _roles_source({"user-1": frozenset({"other"})}):
+            resolved = await _resolve(base, [], user_disabled={"market"})
+            composite, summary = await _composite(base, resolved, "user-1")
+            refs = await grant_refs(resolved, user_id="user-1")
+
+        assert all(e.name != "pictures" for e in resolved.entries)
+        assert resolved.withheld_builtin_names == {"pictures"}
+        assert resolved.hidden_builtin_names == {"market", "pictures"}
+        assert composite.get_all_tools() == {}
+        assert [s.name for s in composite.config.mcp.servers] == []
+        assert composite.get_tool_info("pictures", "pictures_tool") is None
+        assert "pictures" not in summary
+        assert refs == []
+
+    async def test_withheld_on_the_short_circuit_too(self):
+        base = _audience_base()
+        with _roles_source(frozenset()):
+            resolved = await _resolve(base, [])
+            composite, summary = await _composite(base, resolved, "user-1")
+
+        assert [s.name for s in resolved.servers] == ["market"]
+        assert sorted(composite.get_all_tools()) == ["market"]
+        assert sorted(composite.connectors) == ["market"]
+        assert "pictures" not in summary
+
+    async def test_listed_user_admitted_without_role(self):
+        asked: list[str] = []
+        with _roles_source(frozenset(), asked):
+            resolved = await _resolve(_audience_base(users=["user-1"]), [])
+
+        assert [s.name for s in resolved.servers] == ["market", "pictures"]
+        assert asked == []
+
+    @pytest.mark.parametrize("answer", [None, "reader", ["reader"]], ids=repr)
+    async def test_unknown_roles_withhold(self, answer):
+        with _roles_source(answer):
+            resolved = await _resolve(_audience_base(), [])
+
+        assert [s.name for s in resolved.servers] == ["market"]
+        assert resolved.withheld_builtin_names == {"pictures"}
+        # Served for now, and asked again at the next acquire.
+        assert resolved._audience_unknown is True
+
+    async def test_a_source_is_asked_once_whatever_names_it(self):
+        asked: list[str] = []
+        base = _base_config(
+            _pictures(), _pictures().model_copy(update={"name": "drawings"})
+        )
+        with _roles_source({"user-1": frozenset({"reader"})}, asked):
+            resolved = await _resolve(base, [])
+
+        assert [s.name for s in resolved.servers] == ["pictures", "drawings"]
+        assert asked == ["user-1"]
+
+    async def test_withheld_name_stays_reserved(self):
+        with _roles_source(frozenset()):
+            resolved = await _resolve(
+                _audience_base(), [], user_rows=[_user_row("pictures"), _user_row("notes")]
+            )
+
+        # The user's own server of that name is not served in its place.
+        assert [s.name for s in resolved.servers] == ["market", "notes"]
+        assert all(e.name != "pictures" for e in resolved.entries)
+
+    async def test_roles_are_read_after_the_version(self):
+        """A role written with its bump pairs, at worst, with the version
+        before it, which the next acquire resolves again; read before the
+        version, the old roles could stick under the new one."""
+        order: list[str] = []
+        from src.server.pack_api.relay import AudienceSource
+
+        async def roles(user_id):
+            order.append("roles")
+            return frozenset({"reader"})
+
+        async def version(*args, **kwargs):
+            order.append("version")
+            return [], 3
+
+        with patch(
+            "src.server.services.egress.builtin_parts.audience_sources",
+            return_value={_ROLES_WORD: AudienceSource(roles=roles)},
+        ):
+            await _resolve(_audience_base(), [], version_read=version)
+
+        assert order == ["version", "roles"]

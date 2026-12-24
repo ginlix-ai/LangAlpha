@@ -34,6 +34,9 @@ export interface RowDetail {
   between?: true;
   /** Calls running beside the one `text` names. */
   others?: number;
+  /** The call `text` names, whose job's live progress the row draws, and its lane. */
+  toolCallId?: string;
+  agent?: string;
 }
 
 export interface SubagentRowView {
@@ -129,11 +132,16 @@ function memberDetail(
       const call = telemetry?.currentToolCall;
       if (call) {
         const others = (telemetry.runningCalls ?? 1) - 1;
-        return { text: getActiveLabel(call.toolName, { args: call.args }, t, root), ...(others ? { others } : {}) };
+        return {
+          text: getActiveLabel(call.toolName, { args: call.args }, t, root),
+          ...(others ? { others } : {}),
+          ...(call.id ? { toolCallId: call.id } : {}),
+          ...(call.id && call.agent ? { agent: call.agent } : {}),
+        };
       }
       const between = telemetry?.between;
       if (!between) return { text: '' };
-      return { text: t(between === 'writing' ? 'chat.subagentRun.writing' : 'chat.subagentRun.thinking'), between: true };
+      return { text: t(between === 'writing' ? 'chatView:chat.subagentRun.writing' : 'chatView:chat.subagentRun.thinking'), between: true };
     }
     case 'done':
       return { text: resultLine(telemetry?.lastText) };
@@ -145,7 +153,7 @@ function memberDetail(
       return { text: reason && telemetry?.stopReasonType !== CREDIT_STOP_ERROR_TYPE ? clampReason(reason) : '' };
     }
     case 'refused': {
-      if (task.launchRefusal === 'subagents_off') return { text: t('chat.subagentRun.subagentsOff') };
+      if (task.launchRefusal === 'subagents_off') return { text: t('chatView:chat.subagentRun.subagentsOff') };
       // Cut from mid-sentence, so it starts lower case; here it starts a line.
       const reason = refusalReason(task.result);
       return { text: reason.charAt(0).toUpperCase() + reason.slice(1) };
@@ -188,7 +196,7 @@ export function describeMember(
     type: task.type,
     kind,
     rawStatus: task.status,
-    title: summarize(task.description || task.prompt) || t('chat.subagentCard.titleFallback'),
+    title: summarize(task.description || task.prompt) || t('chatView:chat.subagentCard.titleFallback'),
     fullTitle: task.description || task.prompt,
     detail: memberDetail(kind, task, telemetry, root, t),
     startMs,
@@ -196,7 +204,7 @@ export function describeMember(
     live,
     model,
     // A launch that never ran has nothing to open: opening it would mint a tab
-    // and a sidebar row for a subagent that does not exist. A refused
+    // for a subagent that does not exist. A refused
     // follow-up still names the task it was aimed at, which does.
     openInfo: kind === 'refused' && !task.resumeTargetId
       ? undefined
@@ -243,12 +251,12 @@ export function runElapsed(views: readonly SubagentRowView[], now: number): numb
  * a narrow header cuts the rest of its line first.
  */
 const TALLY: ReadonlyArray<{ key: string; kinds: readonly SubagentRowKind[]; wrong?: boolean }> = [
-  { key: 'chat.subagentRun.tally.working', kinds: ['starting', 'working', 'pausing'] },
-  { key: 'chat.subagentRun.tally.done', kinds: ['done'] },
-  { key: 'chat.subagentRun.tally.failed', kinds: ['failed', 'refused'], wrong: true },
-  { key: 'chat.subagentRun.tally.stopped', kinds: ['stopped'], wrong: true },
-  { key: 'chat.subagentRun.tally.updated', kinds: ['updated'] },
-  { key: 'chat.subagentRun.tally.resumed', kinds: ['resumed'] },
+  { key: 'chatView:chat.subagentRun.tally.working', kinds: ['starting', 'working', 'pausing'] },
+  { key: 'chatView:chat.subagentRun.tally.done', kinds: ['done'] },
+  { key: 'chatView:chat.subagentRun.tally.failed', kinds: ['failed', 'refused'], wrong: true },
+  { key: 'chatView:chat.subagentRun.tally.stopped', kinds: ['stopped'], wrong: true },
+  { key: 'chatView:chat.subagentRun.tally.updated', kinds: ['updated'] },
+  { key: 'chatView:chat.subagentRun.tally.resumed', kinds: ['resumed'] },
 ];
 
 /** A group header's line: the spinner while any member works, the tally, and
@@ -265,8 +273,8 @@ export function groupSummary(
   if (finished) {
     parts.push({
       text: elapsed != null
-        ? t('chat.subagentRun.finishedIn', { duration: formatTook(elapsed, t) })
-        : t('chat.subagentRun.finished'),
+        ? t('chatView:chat.subagentRun.finishedIn', { duration: formatTook(elapsed, t) })
+        : t('chatView:chat.subagentRun.finished'),
     });
   }
   for (const { key, kinds, wrong } of TALLY) {

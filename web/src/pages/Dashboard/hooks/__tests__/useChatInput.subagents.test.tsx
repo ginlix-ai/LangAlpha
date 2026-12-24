@@ -1,5 +1,5 @@
 /**
- * The dashboard's composers start their PTC thread in the chat view, so the
+ * The dashboard's composers start their thread in the chat view, so the
  * Subagents pick the composer holds rides the navigation there, and only a
  * pick: left alone, the new thread gets the user's default from the server.
  * Rendered with the real composer; only the data around it is stubbed.
@@ -64,7 +64,7 @@ function renderComposer(Composer: React.ComponentType, subagentsDefault: boolean
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   queryClient.setQueryData(queryKeys.user.preferences(), { other_preference: { subagents_default: subagentsDefault } });
   // No flags are on here.
-  queryClient.setQueryData(queryKeys.features.list(), []);
+  queryClient.setQueryData(queryKeys.features.list(), { features: [] });
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={['/dashboard']}>

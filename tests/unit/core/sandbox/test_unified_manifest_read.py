@@ -10,12 +10,12 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from ptc_agent.core.sandbox.assets import _read_unified_manifest
+from harness.core.sandbox.assets import _read_unified_manifest
 
 
 def _sandbox(manifest):
     sandbox = MagicMock()
-    sandbox._runtime_call = AsyncMock(return_value=json.dumps(manifest).encode())
+    sandbox.adownload_file_bytes = AsyncMock(return_value=json.dumps(manifest).encode())
     return sandbox
 
 

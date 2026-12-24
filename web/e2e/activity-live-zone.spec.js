@@ -198,7 +198,7 @@ test.describe('activity live zone', () => {
         { ...sseEvents.toolCallResult('g1', 'data/a.csv:1'), holdUntil: 'landed' },
         { ...sseEvents.toolCalls([{ name: 'WebFetch', args: { url: 'https://one.example.com' }, id: 'w1' }]), holdUntil: 'second' },
         sseEvents.finishToolCalls(),
-        sseEvents.toolCallResult('w1', 'Fetched'),
+        { ...sseEvents.toolCallResult('w1', 'Fetched'), holdUntil: 'second-landed' },
         sseEvents.messageChunk('The margin held.'),
         sseEvents.finishStop(),
         sseEvents.creditUsage(),
@@ -217,6 +217,7 @@ test.describe('activity live zone', () => {
       await expect(mark).toHaveCSS('opacity', '1', { timeout: 3000 });
       await releaseSSE('second');
       await expect(mark).toHaveCSS('opacity', '0');
+      await releaseSSE('second-landed');
       await expect(page.getByText('The margin held.')).toBeVisible({ timeout: 10000 });
       await expect(mark).toHaveCount(0, { timeout: 10000 });
     });
@@ -248,7 +249,12 @@ test.describe('activity live zone', () => {
       await send(page, 'Review the evidence');
       await expect(page.getByText('Review underway.', { exact: true })).toBeVisible();
       await page.getByRole('button', { name: 'Open subagent: Review the evidence', exact: true }).click();
-      const thought = page.getByRole('button', { name: 'Inspecting evidence', exact: true });
+      const panel = page.locator('[data-panel-chat="task:reasoning-check"]');
+      await expect(panel).toBeVisible();
+      await expect(page).toHaveURL(`/chat/t/${TH}`);
+      await expect(page.getByText('Review underway.', { exact: true })).toBeVisible();
+      await expect(page.locator('textarea')).toBeEditable();
+      const thought = panel.getByRole('button', { name: 'Inspecting evidence', exact: true });
       await expect(thought).toHaveAttribute('aria-expanded', String(turnDisplay === 'verbose'));
       const body = page.getByText('The subagent is comparing source documents.', { exact: true });
       if (turnDisplay === 'lean') {
@@ -259,7 +265,8 @@ test.describe('activity live zone', () => {
     });
   }
 
-  test('brings the main transcript back from a subagent tab as it left it', async ({ page }) => {
+  test('brings the main transcript back from a full-screen subagent on mobile as it left it', async ({ page }) => {
+    await page.setViewportSize({ width: 600, height: 840 });
     await openThread(page, { layout: 'rows' });
     // A first turn with nothing to fold: it keeps its row only because it ran here.
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [

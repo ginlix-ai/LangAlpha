@@ -22,13 +22,13 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
+from harness.agent.middleware.preapproval import preapproved
 from src.tools.secretary._commands import InjectedToolCallId, hitl_confirm
 from src.server.models.user import OtherPreference
 from src.tools.secretary.approvals import (
     AUTO_APPROVE_HANDOFFS,
     AUTO_APPROVE_WORKSPACE_CREATION,
     StandingApprovalMiddleware,
-    preapproved,
 )
 from src.tools.secretary.chief_of_staff import delegate_to_analyst
 from tests.unit.server.handlers.chat.redis_fakes import FakeCache
@@ -206,7 +206,7 @@ async def test_a_card_is_recorded_once_the_rest_of_its_batch_has_results(other_p
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("ids", [{"workspace_id": "ws-1"}, {"thread_id": "t-1"}])
+@pytest.mark.parametrize("ids", [{"workspace_id": "ws-1"}, {"target": "t-1"}])
 async def test_a_handoff_to_a_named_workspace_or_thread_needs_only_its_own_setting(
     other_preference, ids
 ):
@@ -328,17 +328,18 @@ async def test_a_handoff_approved_in_advance_names_its_workspace(monkeypatch):
 
 
 _WORKSPACE = "22222222-2222-2222-2222-222222222222"
-_PTC_THREAD = "11111111-1111-1111-1111-111111111111"
+_ANALYST_THREAD = "11111111-1111-1111-1111-111111111111"
 
 
 def _fill_thread_cap(cache: FakeCache) -> None:
-    from src.server.services.report_back.handoff import keys, reserve
+    from src.server.contracts import handoff_keys as keys
+    from src.server.services.report_back.handoff import reserve
 
     members = {f"p{i}" for i in range(reserve.MAX_DISPATCH_PER_THREAD)}
     cache.client.sets[keys.watch_key("home-1")] = members
     # Live origins, or the over-cap retry reaps them as orphans.
     for member in members:
-        cache.kv[keys.ptc_origin_key(member)] = {
+        cache.kv[keys.origin_key(member)] = {
             "home_thread_id": "home-1",
             "report_back": True,
         }
@@ -356,7 +357,7 @@ async def _handoff_that_fails(
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "test-internal-service-token")
     cache = cache or FakeCache()
     monkeypatch.setattr("src.utils.cache.redis_cache.get_cache_client", lambda: cache)
-    target = {"thread_id": thread_id} if thread_id else {"workspace_id": _WORKSPACE}
+    target = {"target": thread_id} if thread_id else {"workspace_id": _WORKSPACE}
     asks = (
         _NEVER_ASK if approved_in_advance else MagicMock(return_value=(True, {}))
     )
@@ -364,11 +365,8 @@ async def _handoff_that_fails(
         "src.server.database.workspace.get_workspace",
         AsyncMock(return_value={"user_id": USER_ID, "name": "Research"}),
     ), patch(
-        "src.server.database.conversation.threads_read.get_thread_owner_id",
-        AsyncMock(return_value=USER_ID),
-    ), patch(
-        "src.server.database.conversation.threads_read.get_thread_by_id",
-        AsyncMock(return_value={"workspace_id": _WORKSPACE}),
+        "src.server.database.conversation.threads_read.get_thread_auth_meta",
+        AsyncMock(return_value={"user_id": USER_ID, "workspace_id": _WORKSPACE}),
     ), patch(
         "src.server.database.runs.lifecycle.get_latest_attempt",
         AsyncMock(return_value=None),
@@ -446,7 +444,7 @@ async def test_a_continuation_approved_in_advance_that_fails_names_its_thread(
     payload = await _handoff_that_fails(
         monkeypatch,
         session=FakeSession(FakeResp(status=409)),
-        thread_id=_PTC_THREAD,
+        thread_id=_ANALYST_THREAD,
     )
 
     assert payload == {
@@ -455,7 +453,7 @@ async def test_a_continuation_approved_in_advance_that_fails_names_its_thread(
         "preapproved": True,
         "workspace_id": _WORKSPACE,
         "workspace_name": "Research",
-        "thread_id": _PTC_THREAD,
+        "thread_id": _ANALYST_THREAD,
     }
 
 
@@ -470,7 +468,7 @@ async def test_a_handoff_approved_in_advance_names_its_model_when_it_fails(
     payload = await _handoff_that_fails(
         monkeypatch,
         session=FakeSession(FakeResp(status=409)),
-        thread_id=_PTC_THREAD,
+        thread_id=_ANALYST_THREAD,
         model="gpt-6.1-terra",
     )
 
@@ -481,7 +479,7 @@ async def test_a_handoff_approved_in_advance_names_its_model_when_it_fails(
         "workspace_id": _WORKSPACE,
         "workspace_name": "Research",
         "model": "gpt-6.1-terra",
-        "thread_id": _PTC_THREAD,
+        "thread_id": _ANALYST_THREAD,
     }
 
 
@@ -519,7 +517,7 @@ def test_a_declined_hand_off_keeps_the_work_unrouted_and_the_users_reason():
     prefix."""
     from src.tools.secretary._commands import decline_handoff_command
 
-    from src.server.models.chat import _format_rejection_message
+    from harness.agent.wire import USER_REPLIED, _format_rejection_message
 
     bare = decline_handoff_command(
         {"decisions": [{"type": "reject", "message": _format_rejection_message(None)}]},
@@ -540,4 +538,8 @@ def test_a_declined_hand_off_keeps_the_work_unrouted_and_the_users_reason():
     )
     assert said.update["messages"][0].content.startswith(
         'User declined the hand-off, saying: "use my NVDA one". Unless'
+    )
+    # Either way it is the user's reply, which a step ending the turn still reads.
+    assert all(
+        c.update["messages"][0].artifact == {USER_REPLIED: True} for c in (bare, said)
     )

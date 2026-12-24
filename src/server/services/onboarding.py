@@ -9,15 +9,15 @@ Two separate completion flows:
 2. **Onboarding** (investment preferences): auto-sets onboarding_completed
    when the user submits the profile form, which always sets
    ``risk_preference.risk_level``, or, for a user who onboarded before it,
-   when any risk preference is set and they hold or watch at least one stock.
+   when any risk preference is set and they already keep something a running
+   pack keeps for them (``user_data_parts.holds_any``).
 """
 
 import logging
 
 from src.server.database import user as user_db
-from src.server.database import watchlist as watchlist_db
-from src.server.database import portfolio as portfolio_db
 from src.server.models.profile_vocabulary import RISK_LEVELS
+from src.server.services import user_data_parts
 
 logger = logging.getLogger(__name__)
 
@@ -88,9 +88,10 @@ async def maybe_complete_onboarding(user_id: str) -> bool:
     Requirements, either of:
     - ``risk_preference.risk_level`` set: the profile form was submitted,
       which is the whole of onboarding now, stocks or not.
-    - Any risk preference set and at least one stock (watchlist item OR
-      portfolio holding): the rule from before the form, kept so a user who
-      onboarded through the agent still completes the same way.
+    - Any risk preference set and something a running pack keeps for the
+      user (``user_data_parts.holds_any``): the rule from before the form,
+      kept so a user who onboarded through the agent still completes the
+      same way.
 
     Returns:
         True if onboarding was completed, False otherwise.
@@ -110,18 +111,7 @@ async def maybe_complete_onboarding(user_id: str) -> bool:
         if not _has_risk_preference(prefs):
             return False
 
-        # Check watchlist items across all watchlists
-        watchlists = await watchlist_db.get_user_watchlists(user_id)
-        total_items = 0
-        for wl in watchlists or []:
-            items = await watchlist_db.get_watchlist_items(wl["watchlist_id"], user_id)
-            total_items += len(items or [])
-        has_watchlist_stock = total_items > 0
-
-        holdings = await portfolio_db.get_user_portfolio(user_id)
-        has_portfolio_stock = len(holdings or []) > 0
-
-        if has_watchlist_stock or has_portfolio_stock:
+        if await user_data_parts.holds_any(user_id):
             await user_db.update_user(user_id=user_id, onboarding_completed=True)
             logger.info(f"[onboarding] Auto-completed onboarding for user {user_id}")
             return True

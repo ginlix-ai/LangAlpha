@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { retryAfterRefusal, userActedInFrame, watchFrameActivation } from './frameActivation';
 import { paletteCss, readThemePalette } from './frameTheme';
-import { postToWidget, readWidgetMessage, type FramePrompts, type WidgetStorageWrite } from './widgetProtocol';
-import { subscribeWidgetStorage, writeWidgetStorage, type WidgetStorageListener } from './widgetStorage';
+import { postToWidget, readWidgetMessage, type FramePrompts } from './widgetProtocol';
+import { useStorageSync } from './useStorageSync';
 
 interface UseHtmlSandboxOptions {
   iframeRef: React.RefObject<HTMLIFrameElement | null>;
@@ -63,42 +63,9 @@ export function useHtmlSandbox({
 }: UseHtmlSandboxOptions): UseHtmlSandboxResult {
   const [height, setHeight] = useState<number | null>(null);
   const [retryAt, setRetryAt] = useState<number | null>(null);
-  const sync = useRef<{ loaded: boolean; queue: WidgetStorageWrite[]; listener: WidgetStorageListener | null }>({
-    loaded: false,
-    queue: [],
-    listener: null,
-  });
+  const { keep, onLoad: onFrameLoad } = useStorageSync(iframeRef, storageId);
 
   useEffect(() => watchFrameActivation(), []);
-
-  // A layout effect, so the frame is listed before any message can arrive
-  // after the render that read its seed.
-  useLayoutEffect(() => {
-    if (!storageId) return;
-    const state = sync.current;
-    const listener: WidgetStorageListener = (write) => {
-      if (!state.loaded) state.queue.push(write);
-      else postToWidget(iframeRef.current?.contentWindow, { type: 'widget:storageSync', write });
-    };
-    state.listener = listener;
-    const off = subscribeWidgetStorage(storageId, listener);
-    return () => {
-      off();
-      state.listener = null;
-      state.queue = [];
-    };
-  }, [storageId, iframeRef]);
-
-  const onFrameLoad = useCallback(() => {
-    // The blank document a frame holds before its srcdoc is set loads too.
-    const frame = iframeRef.current;
-    if (!frame?.getAttribute('srcdoc')) return;
-    const state = sync.current;
-    state.loaded = true;
-    const queued = state.queue;
-    state.queue = [];
-    for (const write of queued) postToWidget(frame.contentWindow, { type: 'widget:storageSync', write });
-  }, [iframeRef]);
 
   const pushTheme = useCallback(() => {
     postToWidget(iframeRef.current?.contentWindow, {
@@ -144,7 +111,7 @@ export function useHtmlSandbox({
         return;
       }
       case 'widget:storage':
-        if (storageId) writeWidgetStorage(storageId, msg.write, sync.current.listener ?? undefined);
+        keep(msg.write);
         return;
       case 'widget:zoom':
         if (onZoom && acted(frame)) onZoom(msg.src, msg.alt);

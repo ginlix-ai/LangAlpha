@@ -15,11 +15,12 @@ from pathlib import Path
 
 import pytest
 
-from ptc_agent.agent.prompts import get_loader, reset_loader, workspace_path_vars
-from ptc_agent.core.paths import SandboxLayout, WorkspaceLayout
+from harness.agent.parts import installed
+from harness.agent.prompts import get_loader, reset_loader, workspace_path_vars
+from harness.core.paths import SandboxLayout, WorkspaceLayout
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-TEMPLATES_DIR = REPO_ROOT / "src" / "ptc_agent" / "agent" / "prompts" / "templates"
+TEMPLATES_DIR = REPO_ROOT / "src" / "harness" / "agent" / "prompts" / "templates"
 PLUGINS_DIR = REPO_ROOT / "plugins"
 
 # Each entry: (name, compiled pattern, why it is banned).
@@ -56,7 +57,16 @@ BANNED: tuple[tuple[str, re.Pattern[str], str], ...] = (
 
 def _corpus() -> list[Path]:
     """Every file whose text reaches the model as a path instruction."""
-    return sorted([*TEMPLATES_DIR.rglob("*.j2"), *PLUGINS_DIR.glob("*/skills/**/*.md")])
+    # The installed parts' templates render into the same prompts.
+    template_dirs = [TEMPLATES_DIR] + [
+        part.prompt_templates() for part in installed() if part.prompt_templates
+    ]
+    return sorted(
+        [
+            *(path for folder in template_dirs for path in folder.rglob("*.j2")),
+            *PLUGINS_DIR.glob("*/skills/**/*.md"),
+        ]
+    )
 
 
 def _rendered_prompts() -> dict[str, str]:
@@ -85,7 +95,6 @@ def _rendered_prompts() -> dict[str, str]:
         "guidance": "detailed",
         "max_concurrent_task_units": 3,
         "memory_enabled": True,
-        "memo_enabled": True,
         "ask_user_enabled": True,
         "crawl_enabled": True,
         "user_profile": {"name": "Demo", "timezone": "UTC", "locale": "en-US"},

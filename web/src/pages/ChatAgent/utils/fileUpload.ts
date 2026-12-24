@@ -1,5 +1,5 @@
-import type { ReadyAttachment } from '@/components/ui/chat-input.types';
-import type { WidgetContextSnapshot } from '@/pages/Dashboard/widgets/framework/contextSnapshot';
+import type { HeldFile, ReadyAttachment } from '@/components/ui/chat-input.types';
+import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 
 /** An image by its MIME type, the server's `image` tag, or its name, for a file the browser could not type. */
 export function isImageFile({ type = '', name = '' }: { type?: string; name?: string }): boolean {
@@ -59,6 +59,20 @@ export function namesStagedFiles(contexts: readonly Record<string, unknown>[] | 
 }
 
 /**
+ * Whether a send needs a turn of its own. A steer reaches the running turn as
+ * text, its cards' included, so a file or a picture sent with it would be lost.
+ * A card waits too beside anything else a steer would drop, such as a skill or
+ * subagents the user picked. Only a skill the page attaches to every send,
+ * which has an instruction, may be dropped: it goes with the next one.
+ */
+export function needsOwnTurn(contexts: readonly Record<string, unknown>[] | null | undefined): boolean {
+  const has = (test: (c: Record<string, unknown>) => boolean) => !!contexts?.some(test);
+  return has((c) => c.type === 'image' || c.type === 'pdf' || c.type === 'file')
+    || (has((c) => c.type === 'widget' && !!c.text)
+      && has((c) => c.type !== 'widget' && !(c.type === 'skills' && c.instruction)));
+}
+
+/**
  * The staged files a send carries, as the composer holds them, read back from
  * what `attachmentSendParts` made of them: its items name them in the order
  * its records hold the files.
@@ -75,6 +89,19 @@ export function stagedFilesOf(
     attachmentId,
     ...(files[i].readyAt !== undefined ? { readyAt: files[i].readyAt } : {}),
   }));
+}
+
+/**
+ * The pictures a send carried inline, as files for the composer to upload: a
+ * chart capture has no file behind it, only its data URL.
+ */
+export function inlinePicturesOf(meta: readonly AttachmentMeta[] | null | undefined): HeldFile[] {
+  return (meta ?? []).flatMap(({ name, file, dataUrl }) => {
+    const [, type, data] = (!file && dataUrl?.match(/^data:(image\/(?:\w+));base64,(.+)$/s)) || [];
+    if (!type) return [];
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    return [{ file: new File([bytes], `${name}.${type.slice('image/'.length)}`, { type }), type }];
+  });
 }
 
 /**

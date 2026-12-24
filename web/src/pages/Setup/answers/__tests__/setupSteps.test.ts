@@ -68,7 +68,6 @@ describe('nextSetupStep', () => {
 
   it('is done once the default step was finished', () => {
     expect(nextSetupStep(facts({ answers: { models: 'claude_code', runsOn: 'cloud' }, lastStep: 'default' }))).toBe('done');
-    expect(nextSetupPath('done')).toBe('/welcome');
     expect(nextSetupPath('model')).toBe('/setup/model');
   });
 });

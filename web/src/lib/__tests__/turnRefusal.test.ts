@@ -45,8 +45,8 @@ describe('readTurnRefusal', () => {
 describe('othersTurnWords', () => {
   const t = (key: string, opts?: Record<string, unknown>) => (opts ? `${key}:${String(opts.name)}` : key);
   it('names the member the refusal names, else someone', () => {
-    expect(othersTurnWords(t, 'Maya Okafor')).toBe('sharedWorkspace.othersTurn.running:Maya Okafor');
-    expect(othersTurnWords(t, null)).toBe('sharedWorkspace.othersTurn.running:sharedWorkspace.someone');
+    expect(othersTurnWords(t, 'Maya Okafor')).toBe('workspaces:sharedWorkspace.othersTurn.running:Maya Okafor');
+    expect(othersTurnWords(t, null)).toBe('workspaces:sharedWorkspace.othersTurn.running:sharedWorkspace.someone');
   });
 });
 

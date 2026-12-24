@@ -36,14 +36,14 @@ export function SelectCheckbox({
       className="shrink-0 inline-flex h-3.5 w-3.5 items-center justify-center rounded-sm p-0 transition-colors disabled:opacity-40"
       style={{
         border: on ? 'none' : '1px solid var(--color-border-muted)',
-        backgroundColor: on ? 'var(--color-accent-primary)' : 'transparent',
+        backgroundColor: on ? 'var(--color-graphite)' : 'transparent',
       }}
     >
       {state === 'all' && (
-        <Check className="h-2.5 w-2.5" style={{ color: 'var(--color-text-on-accent)' }} />
+        <Check className="h-2.5 w-2.5" style={{ color: 'var(--color-bg-page)' }} />
       )}
       {state === 'some' && (
-        <Minus className="h-2.5 w-2.5" style={{ color: 'var(--color-text-on-accent)' }} />
+        <Minus className="h-2.5 w-2.5" style={{ color: 'var(--color-bg-page)' }} />
       )}
     </button>
   );

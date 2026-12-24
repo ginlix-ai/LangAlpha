@@ -2,7 +2,7 @@
  * Regression: reconnect a cached, re-shown view to a run that started while it
  * was hidden. ChatView instances stay MOUNTED in an LRU cache (useChatViewCache)
  * with a stable key, so revisiting a thread does NOT remount or re-fire the
- * thread-load effect — a follow-up turn dispatched into an already-visited PTC
+ * thread-load effect: a follow-up turn dispatched into an already-visited analyst
  * thread kept showing the PRIOR turn until a full refresh. `reconnectIfStaleRun`
  * (called by useForeignRunCatchUp when the view is shown) closes that gap by
  * re-checking /status; on a live run it differs from what's on screen it
@@ -698,7 +698,7 @@ describe('useChatMessages — an edit open while the view follows a turn started
     const { result } = await followWithEditOpen(['question 0', 'question 1 from elsewhere']);
     expect(result.current.editDrafts.get({ turnIndex: 1, original: 'question 1' })).toBeUndefined();
     expect(result.current.returnedEdit).toBe('question 1 half typed');
-    expect(result.current.messageError).toEqual({ message: 'chat.forkStaleEdit', kind: 'notice' });
+    expect(result.current.messageError).toEqual({ message: 'chatView:chat.forkStaleEdit', kind: 'notice' });
   });
 
   it('lets go of a box left as it opened when its message is gone', async () => {

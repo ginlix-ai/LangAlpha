@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
-from ptc_agent.agent.middleware.compaction.brief import BRIEF_KEY
+from harness.agent.middleware.compaction.brief import BRIEF_KEY
 from src.llms.claude_code import MESSAGE_ID_KEY
 from src.server.handlers import handoff_brief
 # Imported before any test patches ``thread_agent.thread_route``: a first
@@ -69,3 +69,38 @@ async def test_a_brief_for_the_account_default_is_fitted_to_that_defaults_thresh
     resolve = AsyncMock(return_value=SimpleNamespace(compaction=compaction))
     assert await handoff_brief._reader_room(resolve, None) == 50_000
     resolve.assert_awaited_once_with(None)
+
+
+@pytest.mark.asyncio
+async def test_a_turns_own_brief_is_resolved_under_that_turns_identity():
+    """The turn's identity may carry the account an earlier run was started
+    for, so the writer's config is resolved under it and not one read anew."""
+    identity = SimpleNamespace(recorded_as="org-1")
+    inputs = SimpleNamespace(thread_id="t-1", identity=identity)
+    route = SimpleNamespace(owner_id=USER, workspace_id="ws-1")
+    seen = {}
+
+    def resolver(user_id, thread_id, route, *, identity, **_):
+        seen["identity"] = identity
+        return AsyncMock()
+
+    async def no_writers(thread_id, resolve, reader):
+        return
+        yield
+
+    with (
+        patch("src.server.database.conversation.get_thread_auth_meta", AsyncMock(return_value={})),
+        patch("src.server.database.runs.lifecycle.get_latest_attempt", AsyncMock(return_value=None)),
+        patch("src.server.services.account.own_access", AsyncMock(return_value=SimpleNamespace(api_keys=False))),
+        patch("src.server.services.thread_agent.thread_resolver", resolver),
+        patch.object(thread_maintenance.TurnIdentity, "of", AsyncMock()) as read_anew,
+        patch.object(handoff_brief, "_writers", no_writers),
+        patch.object(handoff_brief, "_budget", lambda: 5.0),
+    ):
+        brief = await handoff_brief.brief_for_turn(
+            {"messages": []}, None, inputs, user_id=USER, route=route, reader="sonnet-code"
+        )
+
+    assert brief is None
+    assert seen["identity"] is identity
+    read_anew.assert_not_awaited()

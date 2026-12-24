@@ -1,4 +1,5 @@
-"""Fixtures for the tests of an automation's delivery chats."""
+"""Fixtures for the tests of an automation's delivery chats, and a server
+that runs no pack (``without_finance``)."""
 
 from __future__ import annotations
 

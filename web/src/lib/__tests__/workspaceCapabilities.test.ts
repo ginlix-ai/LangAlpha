@@ -4,12 +4,12 @@ import { capabilitiesOf } from '../workspaceCapabilities';
 import type { SharedWorkspaceEntry } from '@/types/sharedWorkspaces';
 
 const entry = { workspace: { workspace_id: 'ws-1' }, shared: { role: 'member' } } as SharedWorkspaceEntry;
-const WITHHELD = { memos: false, userMemory: false, restoreOffer: false, machineSettings: false, claudeCode: false, skills: false };
+const WITHHELD = { userMemory: false, restoreOffer: false, machineSettings: false, claudeCode: false, skills: false };
 
 describe('capabilitiesOf', () => {
   it('offers a personal workspace everything, as it always had', () => {
     expect(capabilitiesOf(null)).toEqual({
-      memos: true, userMemory: true, restoreOffer: true, machineSettings: true, claudeCode: true, skills: true,
+      userMemory: true, restoreOffer: true, machineSettings: true, claudeCode: true, skills: true,
       placeholderKey: 'chat.placeholderDefault',
     });
   });

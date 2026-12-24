@@ -10,13 +10,13 @@ import { CompactSelect, EffortSelect } from './EffortSelect';
 import {
   COMPACTION_PROFILE_ORDER,
   EFFORT_LABELS,
-  GUIDANCE_LABELS,
   GUIDANCE_LEVELS,
   SPEED_LABELS,
   hasEffortOptions,
   isCodexModel,
   resolveTuning,
 } from '@/lib/modelTuning';
+import { GUIDANCE_LABELS } from './guidanceLabels';
 import type { GuidanceLevel } from '@/lib/modelTuning';
 import type { CompactionProfileCatalog, CompactionProfileName } from '@/hooks/useAllModels';
 import type { ModelMetadataEntry } from '@/hooks/useFilteredModels';

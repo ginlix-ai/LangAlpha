@@ -78,7 +78,7 @@ async def _removed_then_down(cache, *, plan_on_record=True):
 
 async def _refusals(cache) -> dict:
     """Every place a suspended account is refused, asked as it asks."""
-    from src.server.services import account_suspension
+    from src.server.services.runs import account_stop
     from src.server.services.credit_gate_port import PlatformCreditGatePort
     from src.server.services.egress.direct_tools import DirectMCPBinding
     from src.server.services.egress.policy_gate import PolicyGate
@@ -100,8 +100,8 @@ async def _refusals(cache) -> dict:
             "src.server.database.runs.lifecycle.user_has_running_work",
             AsyncMock(return_value=True),
         ),
-        patch.object(account_suspension, "stop_account_work", stop),
-        patch("src.server.services.egress.direct_tools.get_connection", AsyncMock()),
+        patch.object(account_stop, "stop_account_work", stop),
+        patch("src.server.services.egress.standing.get_connection", AsyncMock()),
     ):
         epoch = cache.store.get(EPOCH)
         out = {
@@ -114,7 +114,7 @@ async def _refusals(cache) -> dict:
             "relay": await PolicyGate("u", via="relay", caller=None).suspended(),
             "direct": await DirectMCPBinding(user_id="u").check("crm", "search"),
         }
-        await account_suspension._stop_if_suspended("u", epoch)
+        await account_stop._stop_if_suspended("u", epoch)
         out["notice_stop"] = stop.await_count == 1
     return out
 
@@ -225,7 +225,7 @@ async def test_a_restore_notice_racing_a_slow_fetch_keeps_the_hint_cleared():
         assert (await fetch).suspended  # the caller still gets its answer
     # Its write, the hint with it, was refused: the restore is newer.
     assert HINT not in cache.store
-    assert "platform_membership:v5:u" not in cache.store
+    assert "platform_membership:v6:u" not in cache.store
 
 
 async def test_a_suspending_notice_racing_a_slow_fetch_keeps_the_hint():
@@ -292,7 +292,7 @@ async def _notice(body: bytes, *, door: bool):
             "src.server.database.mcp_config_version.bump_user_workspaces_mcp_version",
             AsyncMock(),
         ),
-        patch("src.server.services.account_suspension.stop_if_suspended_soon"),
+        patch("src.server.services.runs.account_stop.stop_if_suspended_soon"),
     ):
         await users.membership_changed("u", request)
     return forget.await_args.kwargs["suspended"], request.reads
@@ -415,3 +415,12 @@ async def test_users_me_with_nothing_on_record_and_no_hint_is_still_503():
     ):
         await users.get_current_user.__wrapped__("u", refresh_tier=False)
     assert refused.value.status_code == 503
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_invite_cannot_assume_missing_notice_counters_are_zero(enabled):
+    with patch("src.utils.cache.redis_cache.get_cache_client") as get_cache:
+        get_cache.return_value.enabled = enabled
+        get_cache.return_value.client = object() if not enabled else None
+        with pytest.raises(RuntimeError, match="notice counters unavailable"):
+            await membership.membership_epochs(("u",))

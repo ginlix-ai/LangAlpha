@@ -16,7 +16,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-from src.server.database.order_attempts import insert_watch
+from src.packs.finance.database.order_attempts import insert_watch
 from src.server.services.brokerage_orders import (
     OPEN_STATUSES,
     BrokerOrder,

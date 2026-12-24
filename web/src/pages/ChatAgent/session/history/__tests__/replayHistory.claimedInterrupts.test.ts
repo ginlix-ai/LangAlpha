@@ -98,15 +98,16 @@ describe('history replay — an interrupt that replays after its answer', () => 
     expectNothingToReArm(rt);
   });
 
-  it('settles an approved proposal', async () => {
+  // Stored threads, and a server of the current release, type the hand-off `ptc_agent`.
+  it.each(['delegate_to_analyst', 'ptc_agent'])('settles an approved %s proposal', async (type) => {
     // Approve and reject both travel without a message, so presence in the
     // answer map is the whole discriminator.
     const { rt, read } = await replayTailInterrupt(
-      { type: 'ptc_agent', question: 'Build the model', workspace_id: 'ws-1', tool_call_id: 'tc-1' },
+      { type, question: 'Build the model', workspace_id: 'ws-1', tool_call_id: 'tc-1' },
       resume({ hitl_interrupt_ids: ['int-1'] }),
     );
 
-    expect(cardOn(read(), 'ptcAgentProposals')?.status).toBe('approved');
+    expect(cardOn(read(), 'analystProposals')?.status).toBe('approved');
     expectNothingToReArm(rt);
   });
 
@@ -116,7 +117,7 @@ describe('history replay — an interrupt that replays after its answer', () => 
       resume({ hitl_interrupt_ids: ['int-1'], hitl_answers: { 'int-1': null } }),
     );
 
-    expect(cardOn(read(), 'ptcAgentProposals')?.status).toBe('rejected');
+    expect(cardOn(read(), 'analystProposals')?.status).toBe('rejected');
     expectNothingToReArm(rt);
   });
 
@@ -190,7 +191,7 @@ describe('history replay — an interrupt that replays after its answer', () => 
       },
     );
 
-    expect(cardOn(read(), 'ptcAgentProposals')?.status).toBe('pending');
+    expect(cardOn(read(), 'analystProposals')?.status).toBe('pending');
     expect(rt.historyHasUnresolvedInterruptRef.current).toBe(true);
   });
 
@@ -217,7 +218,7 @@ describe('history replay — an interrupt that replays after its answer', () => 
       resume({ hitl_interrupt_ids: ['int-1', 'int-2'] }, 'not this one'),
     );
 
-    expect(cardOn(read(), 'ptcAgentProposals')?.status).toBe('pending');
+    expect(cardOn(read(), 'analystProposals')?.status).toBe('pending');
     expect(rt.historyHasUnresolvedInterruptRef.current).toBe(true);
   });
 
@@ -243,7 +244,7 @@ describe('history replay — an interrupt that replays after its answer', () => 
       ['creditPauses', { type: 'credit_pause' }],
       ['workspaceProposals', { type: 'create_workspace', workspace_name: 'Filings' }],
       ['questionProposals', { type: 'start_question', workspace_id: 'ws-1', question: 'q' }],
-      ['ptcAgentProposals', { type: 'ptc_agent', question: 'q', workspace_id: 'ws-1', tool_call_id: 'tc-1' }],
+      ['analystProposals', { type: 'delegate_to_analyst', question: 'q', workspace_id: 'ws-1', tool_call_id: 'tc-1' }],
       ['secretaryActionProposals', { type: 'delete_workspace', workspace_id: 'ws-1' }],
     ];
 

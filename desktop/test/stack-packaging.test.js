@@ -4,6 +4,7 @@
 
 const { test, describe, after } = require('node:test')
 const assert = require('node:assert/strict')
+const { createHash } = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
 
@@ -25,6 +26,20 @@ describe('packaging the backend', () => {
       'file:///x/y',
     ].join('\n')
     assert.equal(localRequirementsRemoved(text), 'aiohttp==3.0 \\\n    --hash=sha256:abc')
+  })
+
+  test('a web .env is blanked for the build, but for where pack source is found', async () => {
+    const { blankedWebEnv } = await load()
+    const text = ['VITE_SENTRY_DSN=https://x', 'export VITE_PACKS=finance', 'VITE_PACK_ROOTS=src/packs,examples/packs', 'OTHER=1'].join('\n')
+    // VITE_PACKS empty would be a build with no pack; the bundle sets it from the staged server.
+    assert.deepEqual(blankedWebEnv(text), { VITE_SENTRY_DSN: '', VITE_PACKS: '' })
+  })
+
+  test('a pack root inside the checkout is carried, and one outside it is refused', async () => {
+    const { carriedRoots } = await load()
+    assert.deepEqual(carriedRoots([]), [])
+    assert.deepEqual(carriedRoots(['examples/packs']), ['examples/packs'])
+    assert.throws(() => carriedRoots(['examples/packs', '/opt/packs', '../shared']), /names \/opt\/packs, \.\.\/shared, outside this checkout/)
   })
 
   test('each library beside Postgres ships a pinned license text that THIRD-PARTY.md names', async () => {
@@ -172,6 +187,78 @@ describe('packaging the backend', () => {
     fs.mkdirSync(path.join(packed, 'app'), { recursive: true })
     fs.writeFileSync(path.join(packed, 'app', 'stray.txt'), 'x\n')
     assert.throws(() => verifyPackedTrees([packed], tree, { platform: 'linux', arch: 'x64' }), /app\/server\.py is missing/)
+  })
+
+  test('the migrations digest covers each pack\'s chain, and a tree with none keeps its base chain\'s', async () => {
+    const { migrationsDigest } = await load()
+    const app = tempRoot()
+    const write = (rel, text) => {
+      fs.mkdirSync(path.dirname(path.join(app, rel)), { recursive: true })
+      fs.writeFileSync(path.join(app, rel), text)
+    }
+    write('migrations/versions/001_first.py', 'revision = "001"')
+    write('migrations/versions/002_second.py', 'revision = "002"')
+    write('migrations/versions/README', 'not a revision')
+    write('src/packs/__init__.py', '')
+    write('src/packs/finance/pack.py', '')
+    // A tree with no pack chain has its base chain's digest, so an install sees no upgrade.
+    const baseOnly = createHash('sha256')
+    for (const name of ['001_first.py', '002_second.py']) {
+      baseOnly.update(name)
+      baseOnly.update(fs.readFileSync(path.join(app, 'migrations', 'versions', name)))
+    }
+    assert.equal(migrationsDigest(app), baseOnly.digest('hex'))
+
+    const before = migrationsDigest(app)
+    write('src/packs/finance/migrations/versions/0001_baseline.py', 'revision = "0001"')
+    const withPack = migrationsDigest(app)
+    assert.notEqual(withPack, before, 'a pack\'s new chain is an upgrade')
+    write('src/packs/finance/migrations/versions/0002_next.py', 'revision = "0002"')
+    assert.notEqual(migrationsDigest(app), withPack, 'a pack\'s new revision alone is an upgrade')
+    const twoRevisions = migrationsDigest(app)
+    write('src/packs/finance/migrations/versions/0002_next.py', 'revision = "0002"  # changed')
+    assert.notEqual(migrationsDigest(app), twoRevisions, 'an edited pack revision is an upgrade')
+
+    // The same revisions under another pack's name are another pack's chain.
+    const renamed = tempRoot()
+    fs.cpSync(app, renamed, { recursive: true })
+    fs.renameSync(path.join(renamed, 'src', 'packs', 'finance'), path.join(renamed, 'src', 'packs', 'other'))
+    assert.notEqual(migrationsDigest(renamed), migrationsDigest(app))
+  })
+
+  test('the migrations digest covers a pack chain under any root, and nothing without a pack.py', async () => {
+    const { migrationsDigest } = await load()
+    const tree = () => {
+      const app = tempRoot()
+      const write = (rel, text) => {
+        fs.mkdirSync(path.dirname(path.join(app, rel)), { recursive: true })
+        fs.writeFileSync(path.join(app, rel), text)
+      }
+      write('migrations/versions/001_first.py', 'revision = "001"')
+      return { app, write }
+    }
+    const { app, write } = tree()
+    const before = migrationsDigest(app)
+    write('examples/packs/demo/pack.py', '')
+    write('examples/packs/demo/migrations/versions/0001_x.py', 'revision = "0001"')
+    assert.notEqual(migrationsDigest(app), before, 'a chain under another root is an upgrade')
+
+    const { app: loose, write: writeLoose } = tree()
+    const looseBefore = migrationsDigest(loose)
+    writeLoose('vendor/thing/migrations/versions/0001_x.py', 'revision = "0001"')
+    writeLoose('node_modules/p/pack.py', '')
+    writeLoose('node_modules/p/migrations/versions/0001_x.py', 'revision = "0001"')
+    assert.equal(migrationsDigest(loose), looseBefore, 'a folder with no pack.py beside it is no pack chain')
+
+    const first = tree()
+    const second = tree()
+    for (const [t, order] of [[first, ['a', 'b']], [second, ['b', 'a']]]) {
+      for (const name of order) {
+        t.write(`examples/packs/${name}/pack.py`, '')
+        t.write(`examples/packs/${name}/migrations/versions/0001_${name}.py`, `revision = "${name}"`)
+      }
+    }
+    assert.equal(migrationsDigest(first.app), migrationsDigest(second.app), 'creation order is no part of the digest')
   })
 
   test('the output folder is never the source, nor a folder a bundle did not fill', async () => {

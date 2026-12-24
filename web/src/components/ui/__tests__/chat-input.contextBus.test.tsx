@@ -4,8 +4,9 @@ import { createRef } from 'react';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ChatInput, { type ChatInputHandle } from '../chat-input';
+import type { ComposerSend } from '../chat-input.types';
 import { ChatInputRegistry, ContextBus } from '@/lib/contextBus';
-import type { WidgetContextSnapshot } from '@/pages/Dashboard/widgets/framework/contextSnapshot';
+import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 
 // Mock the API helpers chat-input fetches at mount — they hit network in real
 // usage and we don't need them for deck behavior.
@@ -44,12 +45,12 @@ const SNAP_B: WidgetContextSnapshot = {
   data: {},
 };
 
-function renderInput(onSend = vi.fn(), refOpts?: { ref?: React.Ref<ChatInputHandle> }) {
+function renderInput(onSend = vi.fn(), refOpts?: { ref?: React.Ref<ChatInputHandle>; onSideChat?: (take: () => ComposerSend | null) => void }) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <ChatInput ref={refOpts?.ref} onSend={onSend} />
+        <ChatInput {...refOpts} onSend={onSend} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -67,6 +68,21 @@ describe('ChatInput — widget context deck', () => {
 
   it('does not render the deck when no snapshots are attached', () => {
     renderInput();
+    expect(screen.queryByTestId('widget-context-deck')).toBeNull();
+  });
+
+  it('keeps snapshots for bare /btw and takes them for an explicit side question', () => {
+    const sent = vi.fn();
+    renderInput(undefined, { onSideChat: (take) => sent(take()) });
+    act(() => ContextBus.attach(SNAP_A));
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: '/btw ' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(sent.mock.calls[0][0].modelOptions.widgetSnapshots).toBeUndefined();
+    expect(screen.getByTestId('widget-context-deck')).toHaveTextContent(SNAP_A.label);
+    fireEvent.change(input, { target: { value: '/btw Explain this chart' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(sent.mock.calls[1][0].modelOptions.widgetSnapshots).toEqual([SNAP_A]);
     expect(screen.queryByTestId('widget-context-deck')).toBeNull();
   });
 
@@ -90,8 +106,38 @@ describe('ChatInput — widget context deck', () => {
       ref.current?.addWidgetSnapshot(SNAP_A);
     });
     expect(screen.getByTestId('widget-context-deck').textContent).toContain('NVDA · 1d Chart');
-    // No attach event was published — the ref method is local-only.
+    act(() => {
+      ref.current?.addWidgetSnapshot({ ...SNAP_A, label: 'Newer' });
+    });
+    expect(screen.getByTestId('widget-context-deck').textContent).not.toContain('Newer');
+    act(() => {
+      ref.current?.addWidgetSnapshot({ ...SNAP_A, label: 'Newer' }, { replace: true });
+    });
+    expect(screen.getByTestId('widget-context-deck').textContent).toContain('Newer');
+    // Put in and taken out with no render between, as a page that says what
+    // was picked and sends a message at once.
+    act(() => {
+      ref.current?.addWidgetSnapshot({ ...SNAP_A, label: 'Newest' }, { replace: true });
+      expect(ref.current?.takeWidgetSnapshot(SNAP_A.widget_id)?.label).toBe('Newest');
+      expect(ref.current?.takeWidgetSnapshot(SNAP_A.widget_id)).toBeNull();
+    });
+    expect(screen.queryByTestId('widget-context-deck')).toBeNull();
+    // No event was published — the ref methods are local-only.
     expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('takes back the cards of a message that never went, beside newer ones', () => {
+    const ref = createRef<ChatInputHandle>();
+    renderInput(undefined, { ref });
+    act(() => {
+      ref.current?.addWidgetSnapshot({ ...SNAP_A, label: 'Newer' });
+      ref.current?.giveBack('Compare them', [], { widgetSnapshots: [SNAP_A, { ...SNAP_B, label: 'Older' }, SNAP_B] });
+    });
+    const deck = screen.getByTestId('widget-context-deck').textContent;
+    expect(deck).toContain('2 in context');
+    expect(deck).not.toContain('Older');
+    expect(deck).toContain('Newer');
+    expect(deck).not.toContain(SNAP_A.label);
   });
 
   it('removing a card publishes detach so other inputs drop it', () => {
@@ -199,6 +245,25 @@ describe('ChatInput — widget context deck', () => {
 
     rerender(<></>);
     unmount();
+  });
+
+  it("a send leaves the card of another chat's own page in its box", () => {
+    const [one, two] = [createRef<ChatInputHandle>(), createRef<ChatInputHandle>()];
+    const onSend = vi.fn();
+    renderInput(onSend, { ref: one });
+    renderInput(vi.fn(), { ref: two });
+    const page = (id: string) => ({ ...SNAP_A, widget_type: 'chat.mcp_app', widget_id: id });
+    act(() => {
+      one.current?.addWidgetSnapshot(page('p1'));
+      two.current?.addWidgetSnapshot(page('p2'));
+      ContextBus.attach(SNAP_B);
+      one.current?.setValue('hi');
+    });
+    act(() => void one.current?.send());
+    expect(onSend.mock.calls[0][0].widgetSnapshots.map((c: WidgetContextSnapshot) => c.widget_id)).toEqual(['p1', 'b']);
+    expect(one.current?.takeWidgetSnapshot('p1')).toBeNull();
+    expect(two.current?.takeWidgetSnapshot('b')).toBeNull();
+    expect(two.current?.takeWidgetSnapshot('p2')).not.toBeNull();
   });
 
   it('clear button publishes ContextBus.clear', () => {

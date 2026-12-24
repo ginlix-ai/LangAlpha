@@ -12,7 +12,7 @@ import asyncio
 import logging
 from typing import Any
 
-from ptc_agent.core.paths import WorkspaceLayout
+from harness.core.paths import WorkspaceLayout
 from src.server.database.blob_keys import blob_key
 from src.server.database.workspace_file import get_file_locator
 from src.server.services.persistence.blobs import _persist_blobs

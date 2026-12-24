@@ -25,7 +25,7 @@ class OAuthRefusal(HTTPException):
     start over. Provider text never reaches the client, only its code.
 
     The code rides beside ``detail`` rather than in it because pages loaded
-    before it existed render ``detail`` as text; ``setup.py`` writes the body.
+    before it existed render ``detail`` as text; ``app/errors.py`` writes the body.
     """
 
     def __init__(self, status_code: int, code: str, message: str, **extra):

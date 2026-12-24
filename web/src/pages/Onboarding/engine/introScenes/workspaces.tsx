@@ -1,4 +1,4 @@
-import type { IntroVisualId } from '../../registry';
+import type { BaseIntroVisualId } from '../../registry';
 import { during, useSceneTime } from './clock';
 import { CLOSE, Camera, REST, type Shot, VIEW, shot, wide } from './camera';
 import { Appear, CenteredDialog, Scrim, pointerScript, pressAt } from './kit';
@@ -144,4 +144,4 @@ function CreateWorkspace() {
 export const workspaceScenes = {
   workspaceGrid: { Scene: WorkspaceGrid, length: GRID.length, anchor: 'center' },
   createWorkspace: { Scene: CreateWorkspace, length: NEW_WS.length, anchor: 'center' },
-} satisfies Partial<Record<IntroVisualId, IntroScene>>;
+} satisfies Partial<Record<BaseIntroVisualId, IntroScene>>;

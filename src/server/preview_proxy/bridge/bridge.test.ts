@@ -1364,6 +1364,7 @@ describe('the page bridge carries its view to the next file', () => {
 
   it.each([
     ['the owner\'s file grant', 'https://app.example.com/api/v1/wsfiles/g/tok/reports/index.html?inject=comments', 'comments'],
+    ['a Drive page\'s grant', 'https://app.example.com/api/v1/drive-pages/tok/reports/index.html?inject=view&drive_version=4', 'view'],
     ['a shared thread\'s serve route', 'https://app.example.com/api/v1/public/shared/tok/files/serve/reports/index.html?inject=view', 'view'],
   ])('under %s', (_where, url, mode) => {
     const follow = linked(url);
@@ -1424,6 +1425,39 @@ function served(url: string, body = '', prepare?: (win: PageWindow) => void) {
     of: (type: string) => sent.filter((message) => message.type === type),
   };
 }
+
+describe('a page in the Drive', () => {
+  const at = (grant: string) => `https://api.example.com/api/v1/drive-pages/${grant}/Q3/page.html?inject=comments&drive_version=2`;
+
+  it('says which file it is, and hands a link to another over to the viewer', () => {
+    const page = served(at('g1'), '<a id="next" href="data%20b.csv">b</a><a id="up" href="../Other.html#s2">o</a>');
+    page.speak();
+    expect(page.of('page:ready')[0]).toMatchObject({ path: 'Q3/page.html' });
+    for (const id of ['next', 'up']) page.w.document.getElementById(id)!.click();
+    expect(page.of('page:open-file')).toMatchObject([
+      { path: 'Q3/data b.csv', fragment: '' },
+      { path: 'Other.html', fragment: 's2' },
+    ]);
+  });
+
+  it('keeps to the version shown on a link to itself, and to that file alone', () => {
+    const page = served(at('g1'), '<a id="self" href="page.html#s2">s</a><a id="mode" href="page.html?inject=comments#s2">m</a><a id="next" href="other.html?q=1">o</a>');
+    const follow = (id: string) => {
+      const link = page.w.document.getElementById(id) as HTMLAnchorElement;
+      link.click();
+      return link.href;
+    };
+    for (const id of ['self', 'mode']) expect(follow(id)).toBe(`${at('g1')}#s2`);
+    expect(new URL(follow('next')).searchParams.has('drive_version')).toBe(false);
+  });
+
+  it('moves to a renewed grant where it stands', () => {
+    const page = served(at('g1'));
+    page.speak();
+    page.from(page.viewer, { type: 'page:address', src: at('g2') });
+    expect(page.w.location.pathname).toBe('/api/v1/drive-pages/g2/Q3/page.html');
+  });
+});
 
 describe('the page bridge carries the view on a form to its own files', () => {
   const send = (page: ReturnType<typeof served>, id: string) => {
@@ -1581,6 +1615,19 @@ describe('the page bridge reports what the page loads', () => {
     expect(page.of('page:loads').pop()?.paths).toEqual([
       '/assets/dark.json', 'data/a.csv', '/assets/a b.json', '/fonts/x.woff2',
     ]);
+  }, 15_000);
+
+  it('ignores Cloudflare metrics from the page and its frames, preserving similarly named files', async () => {
+    const page = served(`${GRANTED}reports/index.html?inject=view`);
+    page.speak();
+    page.loaded(
+      'https://api.example.com/cdn-cgi/rum?x=1',
+      'https://api.example.com/cdn-cgi/rum.js',
+      `${GRANTED}cdn-cgi/rum`,
+    );
+    page.from({ parent: page.w }, { type: 'page:frame-loads', urls: ['https://api.example.com/cdn-cgi/rum/'] });
+    await vi.waitFor(() => expect(page.of('page:settled')).toHaveLength(1), { timeout: 10_000 });
+    expect(page.of('page:loads').pop()?.paths).toEqual(['/cdn-cgi/rum.js', 'cdn-cgi/rum']);
   }, 15_000);
 
   it('leaves out what the routes that serve files answer, another grant\'s included', async () => {

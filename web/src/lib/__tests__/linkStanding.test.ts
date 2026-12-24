@@ -28,25 +28,30 @@ describe('linkStanding for a thread', () => {
     });
   });
 
+  it("counts a file's link to one team as a members' link", () => {
+    const team = linkStanding({ ...base, surface: 'file', publicLinks: false, linkOn: true, audience: 'team', audiences: ['organization'] });
+    expect(team).toMatchObject({ state: 'open', membersOnly: true, picker: { value: 'team' }, note: null });
+  });
+
   it('turns the members link on under a rule against public links, and says so', () => {
     const s = thread({ publicLinks: false, audiences: ['public', 'organization'] });
     expect(s).toMatchObject({ state: 'open', turnsOnToMembers: true, picker: null });
-    expect(s.note).toEqual({ kind: 'rule', key: 'organization.share.membersInstead', values: { who: 'Northfield' } });
+    expect(s.note).toEqual({ kind: 'rule', key: 'org:organization.share.membersInstead', values: { who: 'Northfield' } });
   });
 
   it("blocks turning one on where the rule leaves nothing to share, and pauses one shared before", () => {
     const blocked = thread({ publicLinks: false });
     expect(blocked.state).toBe('blocked');
-    expect(blocked.note).toEqual({ kind: 'rule', key: 'organization.share.cantShare', values: { who: 'Northfield' } });
+    expect(blocked.note).toEqual({ kind: 'rule', key: 'org:organization.share.cantShare', values: { who: 'Northfield' } });
     const paused = thread({ publicLinks: false, linkOn: true, audiences: ['public', 'organization'] });
     expect(paused).toMatchObject({ state: 'paused', picker: { value: 'public', publicAllowed: false } });
-    expect(paused.note).toEqual({ kind: 'rule', key: 'organization.share.pausedBody', values: { whoMid: 'Northfield' } });
+    expect(paused.note).toEqual({ kind: 'rule', key: 'org:organization.share.pausedBody', values: { whoMid: 'Northfield' } });
   });
 
   it("in a shared workspace turns the members' link on, then shows its audience with anyone held back", () => {
     const off = thread({ shareOut: open, audiences: ['organization', 'public'] });
     expect(off).toMatchObject({ state: 'open', turnsOnToMembers: true, picker: null });
-    expect(off.note).toEqual({ kind: 'rule', key: 'sharedWorkspace.share.membersOnly' });
+    expect(off.note).toEqual({ kind: 'rule', key: 'workspaces:sharedWorkspace.share.membersOnly' });
     const on = thread({ shareOut: open, linkOn: true, audience: 'organization', audiences: ['organization'] });
     expect(on).toMatchObject({ state: 'open', membersOnly: true, picker: { value: 'organization', publicAllowed: false }, note: null });
   });
@@ -72,20 +77,20 @@ describe('linkStanding for a file', () => {
     const audiences = ['public', 'organization'] as const;
     const blocked = file({ publicLinks: false, audiences });
     expect(blocked).toMatchObject({ state: 'blocked', picker: { value: 'public', publicAllowed: false } });
-    expect(blocked.note).toEqual({ kind: 'rule', key: 'organization.share.publishMembersInstead', values: { whoMid: 'Northfield' } });
+    expect(blocked.note).toEqual({ kind: 'rule', key: 'org:organization.share.publishMembersInstead', values: { whoMid: 'Northfield' } });
     expect(file({ publicLinks: false, audiences, audience: 'organization' })).toMatchObject({ state: 'open', membersOnly: true, note: null });
   });
 
   it('pauses a public page published before the rule, and blocks publishing one with nothing to offer', () => {
     expect(file({ publicLinks: false, linkOn: true }).state).toBe('paused');
-    expect(file({ publicLinks: false }).note).toEqual({ kind: 'rule', key: 'organization.share.publishOff', values: { whoMid: 'Northfield' } });
+    expect(file({ publicLinks: false }).note).toEqual({ kind: 'rule', key: 'org:organization.share.publishOff', values: { whoMid: 'Northfield' } });
   });
 
   it("in a shared workspace publishes to members, with no picker, saying so", () => {
     for (const linkOn of [false, true]) {
       const s = file({ shareOut: open, linkOn, audiences: ['organization', 'public'] });
       expect(s).toMatchObject({ state: 'open', membersOnly: true, picker: null });
-      expect(s.note).toEqual({ kind: 'rule', key: 'sharedWorkspace.share.membersOnly' });
+      expect(s.note).toEqual({ kind: 'rule', key: 'workspaces:sharedWorkspace.share.membersOnly' });
     }
   });
 

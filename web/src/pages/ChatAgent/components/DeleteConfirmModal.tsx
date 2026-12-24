@@ -26,7 +26,7 @@ interface DeleteConfirmModalProps {
   error?: string | null;
   /** A line under the warning saying what else the delete changes. */
   note?: string | null;
-  itemType?: 'workspace' | 'thread';
+  itemType?: 'workspace' | 'thread' | 'groupChat';
   /** Set for a workspace on the user's own machine, where its files stay unless `deleteFiles`. */
   ownMachine?: OwnMachineFolder | null;
   deleteFiles?: boolean;
@@ -53,8 +53,8 @@ function DeleteConfirmModal({
   onDeleteFilesChange,
 }: DeleteConfirmModalProps) {
   const { t } = useTranslation();
-  const itemLabel = itemType === 'thread' ? 'thread' : 'workspace';
-  const itemLabelCapitalized = itemType === 'thread' ? 'Thread' : 'Workspace';
+  const itemLabel = itemType === 'thread' ? 'thread' : itemType === 'groupChat' ? 'group chat' : 'workspace';
+  const itemLabelCapitalized = itemType === 'thread' ? 'Thread' : itemType === 'groupChat' ? 'group chat' : 'Workspace';
   const kept = itemType === 'workspace' ? ownMachine : null;
 
   return (
@@ -153,11 +153,7 @@ function DeleteConfirmModal({
             type="button"
             onClick={onConfirm}
             disabled={isDeleting}
-            className="px-4 py-2 rounded-md text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            style={{
-              backgroundColor: isDeleting ? 'var(--color-loss-soft)' : 'var(--color-loss)',
-              color: 'var(--color-text-on-accent)',
-            }}
+            className="px-4 py-2 rounded-md text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed bg-(--color-btn-danger) text-white"
           >
             {isDeleting ? 'Deleting...' : 'Delete'}
           </button>

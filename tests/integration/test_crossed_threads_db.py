@@ -38,15 +38,15 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from psycopg.rows import dict_row, tuple_row
 
-from ptc_agent.agent.main_state import MainAgentState
-from ptc_agent.agent.middleware.compaction.compact import Summarizer
-from ptc_agent.agent.middleware.compaction.middleware import CompactionMiddleware
-from ptc_agent.agent.middleware.compaction.notes import notes_window_carry
-from ptc_agent.agent.middleware.compaction.types import OffloadSettings
-from ptc_agent.agent.middleware.compaction.window import window_cut
-from ptc_agent.agent.middleware.subagent_switch import subagents_window_carry
-from ptc_agent.agent.transcript import Window
-from ptc_agent.core.sandbox.livefs_mount import TranscriptReach
+from harness.agent.main_state import MainAgentState
+from harness.agent.middleware.compaction.compact import Summarizer
+from harness.agent.middleware.compaction.middleware import CompactionMiddleware
+from harness.agent.middleware.compaction.notes import notes_window_carry
+from harness.agent.middleware.compaction.types import OffloadSettings
+from harness.agent.middleware.compaction.window import window_cut
+from harness.agent.middleware.subagent_switch import subagents_window_carry
+from harness.agent.transcript import Window
+from harness.core.sandbox.livefs_mount import TranscriptReach
 from scripts.ops import thin_message_snapshots as thinning
 from scripts.ops._delta_loads import Mode
 from tests.unit.middleware.compaction import window_harness as h
@@ -203,7 +203,7 @@ async def _newest(saver, thread_id: str) -> str:
 
 async def _project(thread_id: str) -> None:
     """Every turn's slice, as ``backfill_turn_slices`` stores them."""
-    from src.server.services.history.replay import load_thread_inputs, project_turns
+    from src.server.services.history.replay.pages import load_thread_inputs, project_turns
 
     rows, tip = await load_thread_inputs(thread_id)
     await project_turns(rows, tip, last_n_turns=10**6)
@@ -330,7 +330,7 @@ def _keys(messages) -> list[str]:
 async def saver(test_db_pool, patched_get_db_connection, monkeypatch):
     """The test pool as the server's checkpointer. The transcript store reads
     rows as tuples, as the app pool returns them, not as the test pool's dicts."""
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.services.history.reader import CheckpointHistoryReader
 
     @asynccontextmanager
@@ -344,7 +344,7 @@ async def saver(test_db_pool, patched_get_db_connection, monkeypatch):
 
     monkeypatch.setattr("src.server.database.thread_transcripts.get_db_connection", tuple_rows)
     saver = AsyncPostgresSaver(test_db_pool)
-    monkeypatch.setattr(setup, "checkpointer", saver)
+    monkeypatch.setattr(runtime, "checkpointer", saver)
     CheckpointHistoryReader.reset_instance()
     yield saver
     CheckpointHistoryReader.reset_instance()

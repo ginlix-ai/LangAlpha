@@ -12,7 +12,7 @@
  * error these introduce. All functions return a NEW array and never mutate.
  */
 import type { ChartBar } from './marketProtocol';
-import { chartSecToDateStr, dateStrInTz } from '@/lib/utils';
+import { isRebuilt, type SeriesBasis } from './seriesBasis';
 
 /**
  * The subset of a snapshot quote row {@link applyQuoteToDailyBar} reads. Kept
@@ -74,7 +74,7 @@ export function foldMinuteBar(
       high: minuteBar.high > 0 ? Math.max(lastBar.high, minuteBar.high) : lastBar.high,
       low: minuteBar.low > 0 ? Math.min(lastBar.low, minuteBar.low) : lastBar.low,
       close: minuteBar.close,
-      volume: (lastBar.volume || 0) + (minuteBar.volume || 0),
+      volume: lastBar.volume == null || minuteBar.volume == null ? null : lastBar.volume + minuteBar.volume,
     };
     return [...bars.slice(0, -1), updated];
   }
@@ -88,9 +88,52 @@ export function foldMinuteBar(
     high: minuteBar.high > 0 ? minuteBar.high : minuteBar.close,
     low: minuteBar.low > 0 ? minuteBar.low : minuteBar.close,
     close: minuteBar.close,
-    volume: minuteBar.volume || 0,
+    volume: minuteBar.volume ?? null,
   };
   return [...bars, newBar];
+}
+
+interface IntradaySeed {
+  bars: ChartBar[];
+  basis: SeriesBasis;
+  headChangedAt: number;
+}
+
+export interface LiveProjection {
+  seed: IntradaySeed;
+  bars: ChartBar[];
+  tick: number;
+}
+
+// A REST correction replaces its own bucket. Keep every later bucket opened
+// by the socket, even if a successful poll returned only older corrections.
+export function projectIntraday(seed: IntradaySeed, previous: LiveProjection | undefined,
+  tick: { timestamp: number; receivedAt?: number; barData: ChartBar } | undefined,
+  intervalSec: number): LiveProjection | undefined {
+  if (!seed.bars.length) return;
+  const prev = previous && !isRebuilt(previous.seed.basis, seed.basis) ? previous : undefined;
+  let bars = seed.bars;
+  if (prev) {
+    if (prev.seed.bars === bars && prev.seed.headChangedAt === seed.headChangedAt) {
+      bars = prev.bars;
+    } else {
+      const head = bars.at(-1)!.time;
+      let first = prev.bars.length;
+      while (first && prev.bars[first - 1].time > head) first--;
+      // An older correction can change the seed without covering its head.
+      if (seed.headChangedAt === prev.seed.headChangedAt && prev.bars[first - 1]?.time === head) {
+        bars = [...bars.slice(0, -1), ...prev.bars.slice(first - 1)];
+      } else if (first < prev.bars.length) {
+        bars = [...bars, ...prev.bars.slice(first)];
+      }
+    }
+  }
+  // Only reapply a tick on a replaced bucket if it arrived during the fetch.
+  if (tick && (tick.receivedAt ?? tick.timestamp) > seed.headChangedAt &&
+      (bars === seed.bars || !prev || tick.timestamp > prev.tick)) {
+    bars = foldMinuteBar(bars, { ...tick.barData, time: Math.floor(tick.timestamp / 1000) }, intervalSec);
+  }
+  if (bars !== seed.bars) return { seed, bars, tick: Math.max(prev?.tick ?? 0, tick?.timestamp ?? 0) };
 }
 
 /**
@@ -106,32 +149,6 @@ export function foldMinuteBar(
  * quote-unavailable row, never a real trade.
  * Returns a new array; never mutates `bars`.
  */
-/**
- * True when the head bar of a daily series is a SETTLED prior-session candle
- * (pre-market, weekends, holidays) rather than the current venue day's live
- * bar. Chart times encode venue wall clock as fake UTC, so the head bar's date
- * decodes via a UTC read and compares against "today" on the venue clock.
- * False for an empty/missing series.
- */
-export function isSettledDailyHead(
-  bars: readonly { time: number }[] | null | undefined,
-  tz: string,
-  now: Date = new Date(),
-): boolean {
-  const head = bars?.[bars.length - 1];
-  if (!head) return false;
-  return isSettledDailyHeadTime(head.time, tz, now);
-}
-
-/** Head-bar-time core of {@link isSettledDailyHead} for callers that hold a bare time. */
-export function isSettledDailyHeadTime(
-  headTimeSec: number,
-  tz: string,
-  now: Date = new Date(),
-): boolean {
-  return chartSecToDateStr(headTimeSec) !== dateStrInTz(now, tz);
-}
-
 export function applyQuoteToDailyBar(
   bars: ChartBar[],
   quote: QuoteLike | null | undefined,

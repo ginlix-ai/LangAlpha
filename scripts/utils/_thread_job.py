@@ -23,18 +23,25 @@ T = TypeVar("T")
 
 @contextlib.asynccontextmanager
 async def app_infra(*, redis: bool, agent_config: bool) -> AsyncIterator[None]:
-    """The app's pool and checkpointer, plus Redis and the agent config when
-    the job needs them, closed on the way out however it ends: an open
-    pool's workers outlive ``main()``, and ``asyncio.run()`` can wait on
-    them at exit forever. Each close is registered before its open, so a
+    """The app's pool and checkpointer and the server's agent runtime, plus
+    Redis and the agent config when the job needs them, closed on the way
+    out however it ends: an open pool's workers outlive ``main()``, and
+    ``asyncio.run()`` can wait on them at exit forever. Each close is registered before its open, so a
     failed open still closes what came up before it."""
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.database import pool as db_pool
     from src.server.utils.checkpointer import (
         close_checkpointer_pool,
         get_checkpointer,
         open_checkpointer_pool,
     )
+
+    # The server takes its TLS roots from certifi, since a host Python's own
+    # store can be empty; a job that calls out does the same.
+    import certifi
+
+    os.environ["SSL_CERT_FILE"] = certifi.where()
+    os.environ["REQUESTS_CA_BUNDLE"] = certifi.where()
 
     async with contextlib.AsyncExitStack() as stack:
         pool = db_pool.get_or_create_pool()
@@ -55,11 +62,18 @@ async def app_infra(*, redis: bool, agent_config: bool) -> AsyncIterator[None]:
         )
         stack.push_async_callback(close_checkpointer_pool, checkpointer)
         await open_checkpointer_pool(checkpointer)
-        setup.checkpointer = checkpointer
-        if agent_config:
-            from ptc_agent.config import ConfigContext, load_from_files
+        runtime.checkpointer = checkpointer
+        # Every job runs as the server would: its agents get the server's
+        # parts, and what it writes to the store takes the server's lock.
+        # Installed before the config loads, since the parts decide which
+        # subagents it may enable.
+        from src.server.agent_runtime import install_agent_runtime
 
-            setup.agent_config = await load_from_files(context=ConfigContext.SDK)
+        install_agent_runtime()
+        if agent_config:
+            from harness.config import ConfigContext, load_from_files
+
+            runtime.agent_config = await load_from_files(context=ConfigContext.SDK)
         yield
 
 
@@ -121,7 +135,7 @@ async def for_each_thread(
     """Run ``fn`` on each item, ``concurrency`` at a time with ``pause``
     seconds after each. An async source is drawn from only as workers free
     up, so a job can recheck each page of candidates as it comes up."""
-    from src.server.services.history.replay import CheckpointReplayUnavailable
+    from src.server.services.history.replay.pages import CheckpointReplayUnavailable
 
     source = _aiter(items)
     draw = asyncio.Lock()

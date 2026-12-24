@@ -9,6 +9,7 @@ import type { useTranslation } from 'react-i18next';
 import { isPlatformMode } from '@/config/hostMode';
 import type { Computer, ComputerProviderOption, WorkspaceQuota } from '@/types/api';
 
+import { underRemoteControl } from '../utils/underRemoteControl';
 import type { RadioCardOption } from './radioCardGroup';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -22,13 +23,18 @@ interface ProviderUi {
   ownMachine?: true;
   /** We log in with a key its `authorized_keys` holds. */
   loginKey?: true;
+  /** The server writes its status from the connection, so the app never
+   *  starts or stops it and words its status as connected or not. */
+  connects?: true;
 }
 
 const PROVIDER_UI: Partial<Record<string, ProviderUi>> = {
   daytona: { label: 'Daytona', descKey: 'computer.provider.daytonaDesc' },
   e2b: { label: 'E2B', descKey: 'computer.provider.e2bDesc' },
   docker: { label: 'Docker', descKey: 'computer.provider.dockerDesc' },
-  ssh: { labelKey: 'computer.provider.sshLabel', descKey: 'computer.provider.sshDesc', ownMachine: true, loginKey: true },
+  ssh: {
+    labelKey: 'computer.provider.sshLabel', descKey: 'computer.provider.sshDesc', ownMachine: true, loginKey: true, connects: true,
+  },
   local: { labelKey: 'computer.provider.localLabel', descKey: 'computer.provider.localDesc', ownMachine: true },
 };
 
@@ -49,6 +55,11 @@ export function providerManagesSpec(kind: string): boolean {
  */
 export function providerIsOwnMachine(kind: string): boolean {
   return !!providerUi(kind)?.ownMachine;
+}
+
+/** Whether a computer of this kind has a connection for a status; `statusIsConnection` reads it. */
+export function providerConnects(kind: string): boolean {
+  return !!providerUi(kind)?.connects;
 }
 
 /** What New computer adds: a machine reached over SSH only where one is on offer. */
@@ -97,7 +108,7 @@ export function computerSourceLabel(
   thisMac: boolean,
 ): string {
   if (thisMac) return t('computer.remoteControl.thisMacBadge', 'This Mac');
-  if (computer.ssh?.helper) return t('computer.remoteControl.provider', 'Remote control');
+  if (underRemoteControl(computer.ssh)) return t('computer.remoteControl.provider', 'Remote control');
   return providerLabel(computer.kind, t);
 }
 
@@ -215,7 +226,7 @@ export function thisMacOption(t: Translate, state: ThisMacCard, gate: ProviderGa
     title: t('computer.remoteControl.cardTitle', 'This Mac'),
     description: state === 'needsApp'
       ? t('computer.remoteControl.needsApp', 'Needs the desktop app')
-      : t('computer.remoteControl.cardDesc', 'Works even with LangAlpha closed'),
+      : t('computer.remoteControl.cardDesc', 'Works even with {{brand}} closed'),
     note: state === 'added'
       ? t('computer.remoteControl.alreadyAdded', 'Already added')
       : state === 'offered' ? t('computer.ssh.previewLabel', 'Preview') : null,

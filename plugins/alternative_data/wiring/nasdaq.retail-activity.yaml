@@ -1,0 +1,5 @@
+provider: nasdaq
+endpoint: /get_retail_trading_activity
+max_cost_usd: 0.025
+records: data.data.table.rows
+from: {symbol: ticker.0, name: ticker.1, date: /data.data.date}

@@ -3,10 +3,12 @@ import { useTranslation } from 'react-i18next';
 import { subscriptionKey } from '@/api/oauth';
 import { CheckNowFor } from '@/components/modelAccess/PlanCheck';
 import { NoticeAction, NoticeBody, type ComposerNotice, type ComposerNotices } from '@/components/ui/chat-input.notices';
-import { useAllModels } from '@/hooks/useAllModels';
+import { getModelDisplayName } from '@/components/ui/chat-input.helpers';
+import { useAllModels, type UseAllModelsResult } from '@/hooks/useAllModels';
 import { hidePlanNearing, useNearingHidden, usePlanClock, usePlanOut } from '@/hooks/useClaudeCodePlan';
 import { useClaudeCodeSteps } from '@/hooks/useClaudeCodeSteps';
-import { useModelName, usePaidByLabel } from '@/hooks/useModelName';
+import { usePayerLabel } from '@/hooks/usePayerLabel';
+import { useProviderCatalog } from '@/hooks/useProviderCatalog';
 import { useTurnClaudeCode } from '@/hooks/useWorkspaceClaudeCode';
 import { isClaudeCodeModel } from '@/lib/claudeCode';
 import {
@@ -19,7 +21,25 @@ import type { FallbackSuggestion } from '../../session/types';
 import {
   DefaultModelOfferNotice, HeldDefaultNotice, LapsedSignInNotice, SubagentsOfferNotice,
 } from './modelNotices';
-import { useComposerModelLabel } from './useComposerModelLabel';
+
+type NoticeCatalog = Pick<UseAllModelsResult, 'metadata' | 'payers' | 'isLoading' | 'unread'>;
+
+export function useNoticeLabels({ metadata, payers, isLoading, unread }: NoticeCatalog) {
+  const payerLabel = usePayerLabel();
+  const { entryFor } = useProviderCatalog();
+  return useMemo(() => ({
+    name: (id: string) => getModelDisplayName(id, metadata),
+    provider: (id: string) => {
+      const provider = metadata[id]?.provider;
+      return provider && (entryFor(provider)?.display_name ?? provider);
+    },
+    // A past reply may predate a change of plan, key or sign-in. Only the
+    // current picker's payer tells us who would pay for the next send.
+    payer: (id: string) => !isLoading && !unread && payers[id] ? payerLabel(payers[id]) : undefined,
+  }), [metadata, payers, isLoading, unread, payerLabel, entryFor]);
+}
+
+type Labels = ReturnType<typeof useNoticeLabels>;
 
 type ThreadModel = Pick<
   ReturnType<typeof useThreadModel>,
@@ -70,11 +90,13 @@ export function useComposerNotices({
   chiefOfStaff = false,
 }: UseComposerNoticesOptions): ComposerNotices {
   const { model } = threadModel;
-  const lapsed = useLapsedNotice(threadModel.lapsed);
-  const plan = usePlanNotice(model, chiefOfStaff, workspaceId);
-  const held = useHeldDefaultNotice(threadModel.heldDefault);
-  const fallback = useFallbackNotice(threadId, model, chat, threadModel.pickModel);
-  const offer = useDefaultOfferNotice(threadId, threadModel);
+  const catalog = useAllModels();
+  const labels = useNoticeLabels(catalog);
+  const lapsed = useLapsedNotice(threadModel.lapsed, labels.name);
+  const plan = usePlanNotice(model, chiefOfStaff, workspaceId, catalog.metadata);
+  const held = useHeldDefaultNotice(threadModel.heldDefault, labels.name);
+  const fallback = useFallbackNotice({ threadId, model, chat, pickModel: threadModel.pickModel, labels });
+  const offer = useDefaultOfferNotice(threadId, threadModel, labels);
   const modelNotice = lapsed ?? plan ?? held ?? fallback ?? offer;
   const subagentsNotice = useSubagentsOfferNotice(threadId, subagents);
 
@@ -84,13 +106,12 @@ export function useComposerNotices({
   );
 }
 
-function useLapsedNotice(lapsed: ThreadModel['lapsed']): ComposerNotice | null {
+function useLapsedNotice(lapsed: ThreadModel['lapsed'], label: Labels['name']): ComposerNotice | null {
   const { t } = useTranslation();
-  const label = useComposerModelLabel();
   const reason = lapsed?.reason ?? null;
   const text = lapsed
-    ? t(reason === 'missing' ? 'chat.threadModel.notConnected' : 'chat.threadModel.lapsed', {
-      account: t(`modelAccess.${subscriptionKey(lapsed.provider)}.name`),
+    ? t(reason === 'missing' ? 'chatView:chat.threadModel.notConnected' : 'chatView:chat.threadModel.lapsed', {
+      account: t(`models:modelAccess.${subscriptionKey(lapsed.provider)}.name`),
       model: label(lapsed.model),
     })
     : null;
@@ -114,9 +135,9 @@ function useLapsedNotice(lapsed: ThreadModel['lapsed']): ComposerNotice | null {
    meter keeps the share in view. */
 function usePlanNotice(
   model: string | null, chiefOfStaff: boolean, workspaceId: string | null | undefined,
+  metadata: NoticeCatalog['metadata'],
 ): ComposerNotice | null {
   const { t } = useTranslation();
-  const { metadata } = useAllModels();
   const clock = usePlanClock();
   const { plan, meter } = useTurnClaudeCode(chiefOfStaff, workspaceId);
   const { planOut } = usePlanOut();
@@ -124,7 +145,7 @@ function usePlanNotice(
   const hidden = useNearingHidden();
   const near = claudeCode ? planNearing(plan, claudeCode, clock.now, hidden) : null;
   const text = claudeCode ? composerPlanLine(t, plan, planOut, claudeCode, clock, hidden) : null;
-  const hideLabel = t('claudeCodePlan.hideNearing');
+  const hideLabel = t('models:claudeCodePlan.hideNearing');
   // The notice is memoized over what it says, never over the plan's objects.
   const nearWindow = near?.window ?? null;
   const nearReset = near?.resetsAt ?? null;
@@ -156,14 +177,13 @@ function usePlanNotice(
   }, [text, claudeCode, held, checkKind, checkComputer, checkAfter, nearWindow, nearReset, hideLabel]);
 }
 
-function useHeldDefaultNotice(heldDefault: ThreadModel['heldDefault']): ComposerNotice | null {
+function useHeldDefaultNotice(heldDefault: ThreadModel['heldDefault'], label: Labels['name']): ComposerNotice | null {
   const { t } = useTranslation();
-  const label = useComposerModelLabel();
   const steps = useClaudeCodeSteps();
   // Only a Default the cloud steps would let run is one to set up here; held
   // for another reason (an own computer offline), the composer's model says it.
   const text = heldDefault && steps.status === 'pending'
-    ? t('modelAccess.claudeCode.steps.composerHeld', { model: label(heldDefault.model), fallback: label(heldDefault.fallback) })
+    ? t('models:modelAccess.claudeCode.steps.composerHeld', { model: label(heldDefault.model), fallback: label(heldDefault.fallback) })
     : null;
   const heldModel = heldDefault?.model ?? null;
   return useMemo<ComposerNotice | null>(
@@ -175,64 +195,79 @@ function useHeldDefaultNotice(heldDefault: ThreadModel['heldDefault']): Composer
 /* The model the user sent with had trouble and a fallback answered the last
    turn: the offer to keep the working one for this thread. Switching is a
    pick, so it shuts the picker when made from there. */
-function useFallbackNotice(
-  threadId: string | null | undefined,
-  model: string | null,
-  chat: ChatFallback | null,
-  pickModel: ThreadModel['pickModel'],
-): ComposerNotice | null {
+export function useFallbackNotice({ threadId, model, chat, pickModel, labels }: {
+  threadId: UseComposerNoticesOptions['threadId'];
+  model: string | null;
+  chat: ChatFallback | null;
+  pickModel: ThreadModel['pickModel'];
+  labels: Labels;
+}): ComposerNotice | null {
   const { t } = useTranslation();
-  const name = useModelName();
-  const paidBy = usePaidByLabel();
-  const suggestion = chat?.fallbackSuggestion ?? null;
-  // Said only while the composer still names the troubled model: it is about
-  // a send on that model, and a pick of any other one (the working one or a
-  // third) has answered it.
-  const fallback = suggestion && !chat?.isLoading && suggestion.fromModel === model ? suggestion : null;
-  const text = fallback ? t('chat.modelTroubleSuggestion', { from: name(fallback.fromModel), to: name(fallback.toModel) }) : null;
-  // A switch can move the thread onto another payer, so the button says who
-  // pays: two models can share a name, one on a plan and one on credits.
-  const payer = fallback ? paidBy(fallback.paidBy, fallback.toModel, fallback.provider) : undefined;
-  const action = !fallback
-    ? null
-    : payer
-      ? t('chat.switchToModelPaid', { model: name(fallback.toModel), payer })
-      : t('chat.switchToModel', { model: name(fallback.toModel) });
-  const from = fallback?.fromModel ?? null;
-  const to = fallback?.toModel ?? null;
+  const suggestion = chat?.fallbackSuggestion;
+  const from = suggestion?.fromModel;
+  const to = suggestion?.toModel;
+  const ready = !chat?.isLoading && from === model;
   const clear = chat?.clearFallbackSuggestion;
   return useMemo<ComposerNotice | null>(() => {
-    if (!text || !action || !from || !to) return null;
+    if (!ready || !from || !to) return null;
     const onSwitch = () => {
       void pickModel(to).then((saved) => {
         if (saved) clear?.();
       });
     };
+    // The provider distinguishes past routes without attributing the
+    // reply to a key the user may only have added since.
+    const label = distinctLabel(labels.name, labels.provider, from, to);
+    const answer = t('chatView:chat.modelFallbackAnswer', { to: label(to) });
+    const payer = labels.payer(to);
     return {
       key: `fallback:${threadId}:${from}:${to}`,
       tone: 'warning',
-      text,
-      content: <NoticeBody><NoticeAction onClick={onSwitch} closes>{action}</NoticeAction></NoticeBody>,
+      fitContent: true,
+      title: t('chatView:chat.modelTroubleTitle', { from: label(from) }),
+      text: payer ? `${answer}\n${t('chatView:chat.switchModelPayer', { payer })}` : answer,
+      content: (
+        <NoticeBody>
+          <NoticeAction onClick={onSwitch} closes>{t('chatView:chat.switchModel')}</NoticeAction>
+        </NoticeBody>
+      ),
     };
-  }, [text, action, from, to, threadId, pickModel, clear]);
+  }, [t, ready, from, to, labels, threadId, pickModel, clear]);
 }
 
-function useDefaultOfferNotice(
-  threadId: string | null | undefined,
+// Only qualify a name when the two routes would otherwise read alike.
+function distinctLabel(
+  name: Labels['name'], qualifier: (id: string) => string | undefined, first: string, second: string,
+): Labels['name'] {
+  if (name(first) !== name(second)) return name;
+  const a = qualifier(first);
+  const b = qualifier(second);
+  if (!a || !b || a === b) return (id) => `${name(id)} · ${id}`;
+  return (id) => `${name(id)} · ${qualifier(id)}`;
+}
+
+export function useDefaultOfferNotice(
+  threadId: UseComposerNoticesOptions['threadId'],
   { offer, dismissOffer, expireOffer }: Pick<ThreadModel, 'offer' | 'dismissOffer' | 'expireOffer'>,
+  labels: Labels,
 ): ComposerNotice | null {
   const { t } = useTranslation();
-  const label = useComposerModelLabel();
-  const text = offer ? t('chat.threadModel.offer', { model: label(offer.model), defaultModel: label(offer.defaultModel) }) : null;
-  const offerModel = offer?.model ?? null;
-  return useMemo<ComposerNotice | null>(() => (text && offerModel ? {
-    key: `offer:${threadId}:${offerModel}`,
-    tone: 'offer',
-    text,
-    content: <DefaultModelOfferNotice model={offerModel} />,
-    onDismiss: dismissOffer,
-    onExpire: expireOffer,
-  } : null), [text, offerModel, threadId, dismissOffer, expireOffer]);
+  const model = offer?.model;
+  const previous = offer?.defaultModel;
+  return useMemo<ComposerNotice | null>(() => {
+    if (!model || !previous) return null;
+    const label = distinctLabel(labels.name, labels.payer, model, previous);
+    return {
+      key: `offer:${threadId}:${model}`,
+      tone: 'offer',
+      title: t('chatView:chat.threadModel.offer', { model: label(model) }),
+      text: t('chatView:chat.threadModel.currentDefault', { defaultModel: label(previous) }),
+      // Drop a pending scope question when either side of the change moves.
+      content: <DefaultModelOfferNotice key={JSON.stringify([threadId, model, previous])} model={model} label={label} />,
+      onDismiss: dismissOffer,
+      onExpire: expireOffer,
+    };
+  }, [t, labels, model, previous, threadId, dismissOffer, expireOffer]);
 }
 
 function useSubagentsOfferNotice(
@@ -240,7 +275,7 @@ function useSubagentsOfferNotice(
   { offer, closeOffer, expireOffer }: ThreadSubagents,
 ): ComposerNotice | null {
   const { t } = useTranslation();
-  const text = offer === null ? null : t(offer ? 'chat.threadSubagents.offerOn' : 'chat.threadSubagents.offerOff');
+  const text = offer === null ? null : t(offer ? 'chatView:chat.threadSubagents.offerOn' : 'chatView:chat.threadSubagents.offerOff');
   return useMemo<ComposerNotice | null>(() => (offer === null || !text ? null : {
     // Keyed by the value, so an offer for the other side opens anew.
     key: `subagents:${threadId}:${offer}`,

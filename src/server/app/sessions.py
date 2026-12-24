@@ -16,7 +16,7 @@ router = APIRouter(prefix="/api/v1/sessions", tags=["Sessions"])
 @router.get("")
 async def get_sessions(x_user_id: CurrentUserId):
     """
-    Get information about the caller's active PTC sessions on this worker.
+    Get information about the caller's active sessions on this worker.
 
     A workspace id is the credential for the public file route, so the
     listing is scoped to machines the caller owns.

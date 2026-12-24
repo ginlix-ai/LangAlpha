@@ -6,22 +6,19 @@
  * where the reader finishes reading, and collapses to a single card carrying
  * the count, so a turn that wrote six files still ends on one object.
  */
-import React, { useContext, useLayoutEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, Download, Link2, PanelRight } from 'lucide-react';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+import { ChevronDown, PanelRight } from 'lucide-react';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { deckHeight, deckSlot, useDeckCollapse, type DeckGeometry } from '@/components/ui/cardDeck';
-import { fileExtension, fileKind, fileKindIcon } from '../../utils/filePaths';
+import { useBotChatMode } from '@/lib/transcriptDisplay';
+import { BotFileAttachment } from '../bots/BotFileAttachment';
+import { describeFile, fileChange, useTurnFilesEntrance } from '../bots/turnFileFacts';
+import { TurnFileMenuItems } from '../bots/TurnFileMenuItems';
+import { fileKindIcon } from '../../utils/filePaths';
 import type { OpenFileHandler } from '../../utils/fileLocation';
-import { cardDownloadKey, downloadLabel, useDownloadState } from '../../utils/downloadNotice';
 import type { TurnFile } from '../../utils/turnFiles';
-import { useMessageActions } from './MessageActionsContext';
-import { CollapseClockContext, playEntrance, turnEndDelays } from './transcriptMotion';
+import { playEntrance } from './transcriptMotion';
 import './TurnFileCards.css';
 
 /** Taller cards than the sources deck, since each carries a name and a meta line. */
@@ -34,14 +31,11 @@ const GEOMETRY: DeckGeometry = {
   minPeekScale: 0.9,
 };
 
-/** The deck drops into place from this far above, in px. */
-const ENTER_RISE_PX = -6;
-
 /** What a fan or a fold puts on the cards: a peek card's content, and the
  *  front card's count or its door. The front card's own name stays put. */
 const FACES = '.turn-file-card:not(:first-child) > *, .turn-file-count, .turn-file-actions';
 
-interface TurnFileCardsProps {
+export interface TurnFileCardsProps {
   files: TurnFile[];
   /** The reader watched this turn run, so the deck arrives in its ending
    *  rather than being drawn there (see turnEndDelays). */
@@ -57,38 +51,24 @@ interface TurnFileCardsProps {
   onReveal?: () => void;
 }
 
-/** Its own component so each card can read whether its save is running. */
-function CardDownloadItem({ file, onDownloadFile }: {
-  file: { path: string; workspaceId?: string };
-  onDownloadFile: (path: string, workspaceId?: string) => void;
-}): React.ReactElement {
-  const { t } = useTranslation();
-  const { downloadKeyFor } = useMessageActions();
-  const key = downloadKeyFor
-    ? downloadKeyFor(file.path, file.workspaceId)
-    : cardDownloadKey(file.workspaceId, file.path);
-  const state = useDownloadState(key);
-  return (
-    <DropdownMenuItem onSelect={() => onDownloadFile(file.path, file.workspaceId)} disabled={state !== 'idle'}>
-      <Download className="h-3.5 w-3.5" />
-      {downloadLabel(state, t('chat.turnFiles.download'), t)}
-    </DropdownMenuItem>
-  );
+/**
+ * The deck under a regular thread's answer; in a bot's chat, the files
+ * attached under its last message instead (`BotFileAttachment`), since a deck
+ * as wide as the column runs past the bubble it belongs to.
+ */
+export function TurnFileCards(props: TurnFileCardsProps): React.ReactElement | null {
+  const { bot } = useBotChatMode();
+  return bot ? <BotFileAttachment {...props} /> : <TurnFileDeck {...props} />;
 }
 
-export function TurnFileCards({ files, entering = false, onOpenFile, onDownloadFile, onReveal }: TurnFileCardsProps): React.ReactElement | null {
+function TurnFileDeck({ files, entering = false, onOpenFile, onDownloadFile, onReveal }: TurnFileCardsProps): React.ReactElement | null {
   const { t } = useTranslation();
   const [fanned, setFanned] = useState(false);
-  // Fixed at mount: only a deck arriving plays the entrance.
-  const [enter] = useState(entering);
-  const clock = useContext(CollapseClockContext);
   // A card's menu portals outside the deck, so an open menu suspends the
   // outside-click and Escape collapse: otherwise choosing Download would fold
   // the deck shut under the pointer, and Escape would close both at once.
   const [menuOpen, setMenuOpen] = useState(false);
   // The host's Publish dialog suspends the collapse as an open menu does.
-  // Absent where nobody can publish (a shared chat).
-  const { onPublishFile } = useMessageActions();
   const [publishOpen, setPublishOpen] = useState(false);
   const n = files.length;
   const rootRef = useDeckCollapse({ open: fanned, onCollapse: () => setFanned(false), suspend: menuOpen || publishOpen });
@@ -96,9 +76,7 @@ export function TurnFileCards({ files, entering = false, onOpenFile, onDownloadF
   // The entrance rides the container, not the cards: a card's own transform
   // is what the fan animates, and an animation on that property outranks the
   // transition for as long as it is running.
-  useLayoutEffect(() => (
-    enter && rootRef.current ? playEntrance(rootRef.current, ENTER_RISE_PX, turnEndDelays(clock).deck) : undefined
-  ), [enter, clock, rootRef]);
+  useTurnFilesEntrance(rootRef, entering);
 
   // A card's face arrives with the card, so what a fan or a fold puts on the
   // cards fades in over the slide instead of appearing on the first frame.
@@ -132,14 +110,8 @@ export function TurnFileCards({ files, entering = false, onOpenFile, onDownloadF
       {files.map((file, i) => {
         const { style, interactive } = deckSlot(i, n, fanned, GEOMETRY);
         const summarizing = !fanned && i === 0 && n > 1;
-        const name = file.path.split('/').pop() || file.path;
-        const kind = fileKind(file.path);
+        const { name, kind, ext, meta: kindLine } = describeFile(file, t, fileChange(file));
         const Icon = kind ? fileKindIcon(kind) : null;
-        const ext = fileExtension(file.path);
-        const stat = file.stats ? `+${file.stats.added} -${file.stats.removed}` : '';
-        const kindLine = [kind ? t(`chat.turnFiles.kind.${kind}`) : '', ext.toUpperCase(), stat]
-          .filter(Boolean)
-          .join(' · ');
         const open = () => onOpenFile(file.path, file.workspaceId, file.location);
 
         return (
@@ -168,8 +140,8 @@ export function TurnFileCards({ files, entering = false, onOpenFile, onDownloadF
                   type="button"
                   className="turn-file-hit"
                   aria-label={summarizing
-                    ? t('chat.turnFiles.expand', { count: n, name })
-                    : t('chat.turnFiles.openTitle', { path: file.path })}
+                    ? t('chatView:chat.turnFiles.expand', { count: n, name })
+                    : t('chatView:chat.turnFiles.openTitle', { path: file.path })}
                   title={summarizing ? undefined : file.path}
                   onClick={() => (summarizing ? fan() : open())}
                 >
@@ -185,41 +157,20 @@ export function TurnFileCards({ files, entering = false, onOpenFile, onDownloadF
                   <span className="turn-file-actions">
                     <span className="turn-file-open" aria-hidden="true">
                       <PanelRight className="h-3.5 w-3.5" />
-                      {t('chat.turnFiles.open')}
+                      {t('chatView:chat.turnFiles.open')}
                     </span>
                     <DropdownMenu modal={false} onOpenChange={setMenuOpen}>
                       <DropdownMenuTrigger asChild>
                         <button
                           type="button"
                           className="turn-file-more"
-                          aria-label={t('chat.turnFiles.moreActions')}
+                          aria-label={t('chatView:chat.turnFiles.moreActions')}
                         >
                           <ChevronDown className="h-3.5 w-3.5" />
                         </button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" sideOffset={4}>
-                        <DropdownMenuItem onSelect={open}>
-                          <PanelRight className="h-3.5 w-3.5" />
-                          {t('chat.turnFiles.open')}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => onOpenFile(file.path, file.workspaceId, file.location, { pin: true })}>
-                          <PanelRight className="h-3.5 w-3.5" />
-                          {t('filePanel:openInNewTab')}
-                        </DropdownMenuItem>
-                        {onDownloadFile && (
-                          <CardDownloadItem file={file} onDownloadFile={onDownloadFile} />
-                        )}
-                        {onPublishFile && (
-                          <DropdownMenuItem
-                            onSelect={() => {
-                              setPublishOpen(true);
-                              void onPublishFile(file.path, file.workspaceId).finally(() => setPublishOpen(false));
-                            }}
-                          >
-                            <Link2 className="h-3.5 w-3.5" />
-                            {t('artifact.publishEllipsis')}
-                          </DropdownMenuItem>
-                        )}
+                        <TurnFileMenuItems file={file} onOpenFile={onOpenFile} onDownloadFile={onDownloadFile} onPublishing={setPublishOpen} />
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </span>

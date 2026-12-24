@@ -5,6 +5,7 @@ import { useInRouterContext } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import remarkCjkFriendly from 'remark-cjk-friendly';
 import remarkMath from 'remark-math';
+import { remarkLooseDollars } from '../utils/remarkLooseDollars';
 import rehypeRaw from 'rehype-raw';
 import rehypeKatex from 'rehype-katex';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
@@ -20,23 +21,35 @@ import WorkspaceImage from './WorkspaceImage';
 import { isFilePath, isImagePath, normalizeFilePath, parseFolderHref, parseWsPath } from '../utils/filePaths';
 import { useWorkspaceFolders } from '../contexts/WorkspaceContext';
 import { useLinkActions } from '../contexts/LinkActionsContext';
+import { threadHandleOfRoute, threadIdOfRoute } from '../utils/threadLinks';
+import { ThreadHandleLinkChip, ThreadLinkChip } from './ThreadLinkChip';
 import { isWebAddress, WebLinkMenu } from './WebLinkMenu';
 import { DriveLinkMenu } from './DriveLinkMenu';
 import { classifyAgentPath, onOtherComputer, parseAgentHref, parseAgentPath } from '../utils/agentPaths';
-import { drivePathHref, driveRouteLocation } from '../utils/agentArtifactRouting';
+import { driveHref } from '@/lib/driveLinks';
+import { driveDestination, driveRouteLocation } from '../utils/agentArtifactRouting';
 import { prepareMarkdownSource } from '../utils/markdownSource';
 import { splitFileLocation, type OpenFileHandler } from '../utils/fileLocation';
 import { splitMarkdownBlocks, scanStreamingBlock } from '../utils/markdownBlocks';
 import { repairStreamingTail } from '../utils/streamingTail';
 import { blockFreshKeys, rehypeFreshText, useRevealFade } from '../utils/revealFade';
 import CitationBubble from './CitationBubble';
+import { ThreadHandleLink } from './markdown/ThreadHandleLink';
+import { DraftToken } from './markdown/DraftToken';
+import { DRAFT_TOKEN_TAG } from './markdown/draftTokenContext';
+import { THREAD_HANDLE_TAG } from '../utils/threadHandles';
 import { FootnoteLink, isFootnoteLink } from './markdown/FootnoteLink';
 import MermaidDiagram from './markdown/MermaidDiagram';
 import TableScroller from './markdown/TableScroller';
-import { InPlaceSwap } from '@/components/ui/crossfade';
+import { InPlaceSwap } from '@/components/ui/inPlaceSwap';
 
-// Sanitize schema: extends GitHub-style defaults to allow KaTeX output,
-// cite-bubble custom element, and MathML/SVG for accessibility.
+// Sanitize schema: GitHub-style defaults plus the cite-bubble custom element,
+// <mark>, and the element a sent message marks its /skill and @file tokens
+// with (messageList/sentMessage.ts), whose tint draws nothing outside its own
+// text. Raw HTML in a reply or a file keeps no `style` or `class`, so it
+// cannot lay itself over the app (a fixed, full-window box styled as one of
+// its pages). Math is rendered after the sanitizer
+// (REHYPE_PLUGINS), so KaTeX's own spans, styles and SVG never need to pass it.
 const sanitizeSchema = {
   ...defaultSchema,
   tagNames: [
@@ -44,32 +57,17 @@ const sanitizeSchema = {
     // Custom citation element
     'cite-bubble',
     'mark',
-    // MathML (KaTeX accessibility tree inside .katex-mathml)
-    'math', 'annotation', 'semantics',
-    'mi', 'mn', 'mo', 'mrow', 'mfrac', 'msqrt', 'mroot', 'mstyle',
-    'msub', 'msup', 'msubsup', 'munder', 'mover', 'munderover',
-    'mtable', 'mtr', 'mtd', 'mtext', 'mspace', 'mpadded', 'mphantom',
-    // SVG (KaTeX stretchy symbols: radicals, braces, arrows)
-    'svg', 'path', 'line',
+    DRAFT_TOKEN_TAG,
   ],
   attributes: {
     ...defaultSchema.attributes,
     'cite-bubble': ['label', 'href'],
-    span: [
-      ...(defaultSchema.attributes?.span ?? []),
-      'className', 'style', 'ariaHidden',
-    ],
-    div: [
-      ...(defaultSchema.attributes?.div ?? []),
-      'className', 'style',
-    ],
-    math: ['xmlns', 'display'],
-    annotation: ['encoding'],
-    svg: ['xmlns', 'width', 'height', 'viewBox', 'preserveAspectRatio', 'style'],
-    path: ['d'],
-    line: ['x1', 'x2', 'y1', 'y2'],
   },
 };
+
+// KaTeX's ceiling on any size a formula sets (\rule, \kern, \hspace), in em,
+// so a formula cannot draw a box over the page around it.
+const KATEX_MAX_SIZE_EM = 20;
 
 interface CodeBlockProps {
   language: string | null;
@@ -309,7 +307,7 @@ const del = ({ node: _node, ...props }: MarkdownComponentProps) => (
 function TaskCheckbox({ checked }: { checked?: boolean }): React.ReactElement {
   const { t } = useTranslation();
   return (
-    <input type="checkbox" checked={!!checked} disabled aria-label={t(checked ? 'chat.taskDone' : 'chat.taskOpen')}
+    <input type="checkbox" checked={!!checked} disabled aria-label={t(checked ? 'chatView:chat.taskDone' : 'chatView:chat.taskOpen')}
       style={{ marginRight: '6px', accentColor: 'var(--color-accent-primary)', opacity: 1 }} />
   );
 }
@@ -380,13 +378,32 @@ const chatBlockquote = ({ node: _node, ...props }: MarkdownComponentProps) => (
 // A page of this app opens in place, through the router and past the host's
 // leave guard; anything else opens in a new tab so the conversation survives
 // the detour, unless the chat around it takes the click (an app or file link
-// it opens as a panel tab). A modified click is always the new tab. Where the
-// chat has a computer's browser, a web link's right-click menu offers it too,
-// and a Drive link's menu offers the Drive page the plain click goes past.
+// it opens as a panel tab). A thread's link is a chip (`ThreadLinkChip`). A
+// modified click is always the new tab. Where the chat has a computer's
+// browser, a web link's right-click menu offers it too, and a Drive link's
+// menu offers the Drive page the plain click goes past.
 function MarkdownLink({ href, ...props }: MarkdownComponentProps) {
   const route = useInRouterContext() ? appRoutePath(href) : null;
-  const { openShareLink, openAppRoute, openInBrowser, drive } = useLinkActions();
+  const { openShareLink, openAppRoute, openInBrowser, drive, threads } = useLinkActions();
   if (isFootnoteLink(props)) return <FootnoteLink href={href} {...props} />;
+  // A thread of the user's reads as one, a chip rather than an address.
+  const threadId = threadIdOfRoute(route);
+  if (threadId !== null && route !== null) {
+    return (
+      <ThreadLinkChip threadId={threadId} route={route} pasted={textOf(props.children).trim() === href} plain={!threads}>
+        {props.children}
+      </ThreadLinkChip>
+    );
+  }
+  // Agents link a thread they know by its handle as `/chat/t/<handle>`.
+  const handle = threadHandleOfRoute(route);
+  if (handle !== null && route !== null) {
+    return (
+      <ThreadHandleLinkChip handle={handle} route={route} pasted={textOf(props.children).trim() === href} plain={!threads}>
+        {props.children}
+      </ThreadHandleLinkChip>
+    );
+  }
   if (route !== null) {
     const driveRoute = driveRouteLocation(route) !== null;
     // The link's own styling stays with the link: text here reads as text.
@@ -551,6 +568,10 @@ const CHAT_COMPONENTS = {
   blockquote: chatBlockquote, a: chatA, hr: chatHr,
   table: chatTable, thead: chatThead, tbody: chatTbody, tr: chatTr, th: chatTh, td: chatTd,
   'cite-bubble': CitationBubble,
+  // Marked only in an agent's words (`rehypeThreadHandles`, via TextMessageContent's `linkHandles`).
+  [THREAD_HANDLE_TAG]: ThreadHandleLink,
+  // A sent message's tinted tokens, which a host may draw as more.
+  [DRAFT_TOKEN_TAG]: DraftToken,
 };
 
 const PANEL_COMPONENTS = {
@@ -615,11 +636,14 @@ export { CodeBlock };
 type MarkdownVariant = 'chat' | 'panel' | 'compact';
 
 const REMARK_PLUGINS: React.ComponentProps<typeof ReactMarkdown>['remarkPlugins'] = [
-  [remarkGfm, { singleTilde: false }], remarkCjkFriendly, remarkMath,
+  [remarkGfm, { singleTilde: false }], remarkCjkFriendly, remarkMath, remarkLooseDollars,
 ];
 export type RehypePlugins = NonNullable<React.ComponentProps<typeof ReactMarkdown>['rehypePlugins']>;
+// Math after the sanitizer: remark-math's `code.language-math` passes the
+// default schema, and KaTeX's output (no `trust`, sizes capped) is the only
+// markup here that carries styles.
 const REHYPE_PLUGINS: RehypePlugins = [
-  [rehypeKatex, { strict: false }], rehypeRaw, [rehypeSanitize, sanitizeSchema],
+  rehypeRaw, [rehypeSanitize, sanitizeSchema], [rehypeKatex, { strict: false, maxSize: KATEX_MAX_SIZE_EM }],
 ];
 
 // The rehype passes, then those that run after the sanitizer: the caller's
@@ -836,9 +860,9 @@ function Markdown({ content, variant = 'panel', className = '', style, onOpenFil
           if (!other && !wsRef && onOtherComputer(parseAgentHref(path, folders?.rootDir), folders)) return <span {...props}>{children}</span>;
           // A Drive file opens beside the chat; a modified click opens it on
           // the Drive page in a new tab, as any other page of the app does.
-          const drive = classifyAgentPath(opened, folders?.rootDir);
-          if (drive.kind === 'drive' && !driveOn) return <span {...props}>{children}</span>;
-          const pageHref = drivePages && drive.kind === 'drive' ? drivePathHref(drive) : undefined;
+          const drive = driveDestination(classifyAgentPath(opened, folders?.rootDir));
+          if (drive && !driveOn) return <span {...props}>{children}</span>;
+          const pageHref = drivePages && drive ? driveHref(drive) : undefined;
           const link = (
             <a
               className="underline hover:opacity-80 transition-opacity cursor-pointer"

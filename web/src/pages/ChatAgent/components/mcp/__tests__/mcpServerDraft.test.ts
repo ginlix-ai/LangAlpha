@@ -14,6 +14,7 @@ import {
   envChanged,
   headersChanged,
   initialDraft,
+  initialForm,
   probeTarget,
   transportPinned,
   type Draft,
@@ -286,6 +287,17 @@ describe('mcpServerDraft: what gets checked and what gets sent', () => {
     expect(probeTarget(type('npx -y thing'))).toBeNull();
     // An address the URL policy already refuses is not worth a round trip.
     expect(probeTarget(type('https://169.254.169.254/'))).toBeNull();
+  });
+
+  it('preserves compact exposure when importing and saving a server', () => {
+    const form = initialForm(null, {
+      name: 'srv',
+      transport: 'http',
+      url: 'https://mcp.example.com/mcp',
+      tool_exposure_mode: 'compact',
+    });
+    expect(form.meta.exposure).toBe('compact');
+    expect(draftPayload(form.draft, { ...form.meta, name: 'srv' })?.tool_exposure_mode).toBe('compact');
   });
 
   it('hydrates an edited server from its stored maps', () => {

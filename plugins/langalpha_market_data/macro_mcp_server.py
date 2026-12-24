@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Macro MCP Server.
 
-Raw FMP macro data — economic indicators, treasury rates, risk premium, and
-event calendars — via MCP. Payloads stay vendor-native inside `data`; the
-envelope around them is the standard market-data contract (AGENT_CONTRACT.md).
+FMP indicators, rates and calendars use the shared market-data contract.
+The server converts rates to fractions and scaled observations to absolute
+amounts. The units map identifies the scale of each field.
 
 Tools:
 - get_economic_indicator: Time series for GDP, CPI, unemployment, etc.
@@ -21,17 +21,21 @@ Tools:
 from __future__ import annotations
 
 try:
-    from _bootstrap import MCPServer  # script launch: mcp_servers/ is sys.path[0]
+    import _bootstrap  # noqa: F401 - put the repository root on sys.path
 except ModuleNotFoundError:  # imported as a package module (tests)
-    from mcp_servers._bootstrap import MCPServer
+    from mcp_servers import _bootstrap  # noqa: F401
 
-from typing import Optional
+from typing import Annotated, Optional
 
+from pydantic import Field
 
 from data_client.fmp import get_fmp_client, fmp_lifespan
 from mcp_servers._dates import calendar_days, rates_days, upcoming_days
-from mcp_servers._envelope import error_from_exception, make_error, make_response
+from mcp_servers._envelope import chronological, error_from_exception, limit_error, make_error, make_response
+from mcp_servers._market import NormalizedMarketServer
+from mcp_servers._inputs import READ_ONLY
 from mcp_servers._schemas import (
+    BOOL,
     NULLABLE_STR,
     OBJECT,
     RECORDS,
@@ -40,12 +44,12 @@ from mcp_servers._schemas import (
     TRUNCATED,
     TRUNCATED_LATEST,
     described,
-    envelope_schema,
+    market_envelope_schema,
     output_model,
 )
 
 
-mcp = MCPServer("MacroMCP", lifespan=fmp_lifespan)
+mcp = NormalizedMarketServer("MacroMCP", lifespan=fmp_lifespan)
 
 _SOURCE = "fmp"
 _CLIENT_UNAVAILABLE = "FMP client is unavailable"
@@ -112,11 +116,17 @@ _SERIES = {
     },
 }
 
+# Resolve familiar names locally and leave other provider series available.
+def _indicator_key(name: str) -> str:
+    return name.lower().replace("_", "").replace("-", "").replace(" ", "")
+
+
+_KNOWN_INDICATORS = {_indicator_key(name): name for name in (*_SERIES, *_FMP_INDICATOR_NAMES)}
 _PERIOD_MONTHS = {"monthly": 1, "quarterly": 3}
 
 
 def _missing_periods(rows: list, months: int) -> list[str]:
-    """First days of the periods absent between a series' observations, newest first."""
+    """First days of the periods absent between a series' observations, oldest first."""
     indices = set()
     for row in rows:
         try:
@@ -129,17 +139,19 @@ def _missing_periods(rows: list, months: int) -> list[str]:
         for earlier, later in zip(ordered, ordered[1:])
         for index in range(earlier + months, later, months)
     ]
-    return [f"{index // 12}-{index % 12 + 1:02d}-01" for index in reversed(missing)]
+    return [f"{index // 12}-{index % 12 + 1:02d}-01" for index in missing]
 
 
 _OUT_GET_ECONOMIC_INDICATOR = output_model(
     "GetEconomicIndicatorOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS,
         echo={
             "data_type": STR,
             "indicator": described(STR, "Echoed indicator name."),
-            "truncated": TRUNCATED,
+            "limit_reached": described(BOOL, "Returned the requested count. Older data may exist."),
+            "truncated": described(BOOL, "The 64-window cap stopped the search before limit."),
+            "next_to_date": described(STR, "Inclusive end for the next older range."),
             "series": described(
                 OBJECT,
                 "What the series is: description, country, unit, frequency, adjustment. "
@@ -155,99 +167,113 @@ _OUT_GET_ECONOMIC_INDICATOR = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_economic_indicator(
-    name: str,
+    indicator: Annotated[str, Field(examples=[
+        "GDP", "CPI", "unemploymentRate", "federalFundsRate", "inflationRate"
+    ])],
     limit: int = 50,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
 ) -> _OUT_GET_ECONOMIC_INDICATOR:
-    """Fetch a US economic indicator series: GDP, CPI, unemployment, Fed funds.
-
-    Reads about 16 years at most.
+    """US economic indicator levels. Without start_date, four empty years end the search.
 
     Args:
-        name: "GDP", "CPI", "unemploymentRate", "federalFundsRate", "inflationRate"
+        indicator: "GDP", "CPI", "unemploymentRate", "federalFundsRate", "inflationRate"
             (10Y breakeven, not CPI), "retailSales", "consumerSentiment",
             "nonFarmPayrolls".
-        limit: Observation count (default 50).
+        limit: Positive count (default 50).
+        start_date: Inclusive YYYY-MM-DD period start.
+        end_date: Inclusive YYYY-MM-DD (default today).
 
     Returns:
-        dict: {count, data, source, data_type, indicator, series?, missing_periods?,
-        truncated?}. data is {date, value} levels, newest-first; date is the period
-        start; CPI is an index (YoY %: 100 * (value / same month a year ago - 1),
-        matched by date). series: country, unit, frequency, adjustment;
-        missing_periods: absent months or quarters. truncated: true if a size
-        cap cut the oldest rows. On error: {error: <code>, detail, indicator}.
+        dict: {count, data, units, source, data_type, indicator, series?, missing_periods?,
+        truncated?}. Rows {date, value} start with the oldest period.
+        Rates are fractions, USD and persons absolute. CPI is an index.
+        YoY % = 100 * (value / same month a year ago - 1). missing_periods lists gaps. If limit_reached, increase limit for older rows.
+        If truncated, repeat with end_date=next_to_date. On error: {error: <code>, detail, indicator}.
     """
+    indicator = _KNOWN_INDICATORS.get(_indicator_key(indicator), indicator.strip())
+    if not indicator:
+        return make_error("invalid_argument", "Pass an indicator such as GDP or CPI.")
+    if refused := limit_error(limit, indicator=indicator):
+        return refused
     try:
         client = await get_fmp_client()
     except Exception:  # noqa: BLE001
-        return make_error("client_unavailable", _CLIENT_UNAVAILABLE, indicator=name)
+        return make_error("client_unavailable", _CLIENT_UNAVAILABLE, indicator=indicator)
 
     try:
-        fmp_name = _FMP_INDICATOR_NAMES.get(name, name)
-        data = await client.get_economic_indicators(fmp_name, limit=limit)
+        fmp_name = _FMP_INDICATOR_NAMES.get(indicator, indicator)
+        bounds = {}
+        if start_date or end_date:
+            lo, hi = rates_days(start_date, end_date)
+            bounds = {"from_date": lo, "to_date": hi}
+        data = await client.get_economic_indicators(fmp_name, limit=limit, **bounds)
+        if not isinstance(data, list):
+            return make_error("upstream_error", _UPSTREAM_FAILED, indicator=indicator)
+
         extra: dict = {}
+        if len(data) == limit:
+            extra["limit_reached"] = True
+        if next_day := getattr(data, "next_to_date", None):
+            extra["next_to_date"] = next_day
         series = _SERIES.get(fmp_name)
         if series:
             extra["series"] = {"country": "US", **series}
             months = _PERIOD_MONTHS.get(series["frequency"])
-            missing = _missing_periods(data, months) if months and isinstance(data, list) else []
-            if missing:
+            if months and (missing := _missing_periods(data, months)):
                 extra["missing_periods"] = missing
 
-        if not isinstance(data or [], list):
-            # FMP answers some refusals with a 200 and an error object, not rows.
-            return make_error("upstream_error", _UPSTREAM_FAILED, indicator=name)
-
         return make_response(
-            data or [],
+            chronological(data),
             source=_SOURCE,
             data_type="economic_indicator",
             truncated=getattr(data, "truncated", False),
-            indicator=name,
+            indicator=indicator,
             **extra,
         )
 
     except Exception as e:  # noqa: BLE001
-        return error_from_exception(e, _UPSTREAM_FAILED, indicator=name)
+        return error_from_exception(e, _UPSTREAM_FAILED, indicator=indicator)
 
 
 _OUT_GET_ECONOMIC_CALENDAR = output_model(
     "GetEconomicCalendarOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS,
         frame=("timezone",),
         echo={
             "data_type": STR,
-            "from_date": NULLABLE_STR,
-            "to_date": NULLABLE_STR,
+            "start_date": NULLABLE_STR, "from_date": NULLABLE_STR,
+            "end_date": NULLABLE_STR, "to_date": NULLABLE_STR,
             "truncated": TRUNCATED_LATEST,
         },
     ),
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_economic_calendar(
-    from_date: Optional[str] = None,
-    to_date: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
 ) -> _OUT_GET_ECONOMIC_CALENDAR:
     """Fetch economic events, such as Fed meetings, jobs reports, and CPI releases.
 
     Reads about two years at most.
 
     Args:
-        from_date: "YYYY-MM-DD" (default: yesterday UTC, or 7 days before an
-            earlier to_date).
-        to_date: "YYYY-MM-DD" (default: 7 days after from_date).
+        start_date: "YYYY-MM-DD" (default: yesterday UTC, or 7 days before an
+            earlier end_date).
+        end_date: "YYYY-MM-DD" (default: 7 days after start_date).
 
     Returns:
-        dict: {count, data, source, data_type, timezone, from_date, to_date,
+        dict: {count, data, units, source, data_type, timezone, start_date, end_date,
         truncated?}. data is a list of events, oldest first: date, country, event,
-        currency, previous, estimate, actual, change, changePercentage, impact,
-        unit. actual is null before release; change and changePercentage (null
-        before release) compare actual with previous, not estimate. date is UTC
-        "YYYY-MM-DD HH:MM:SS". truncated: true if a size cap cut the latest dates.
+        currency, previous, estimate, actual, change, change_fraction, impact,
+        unit. Use each row’s unit for levels and change. change_fraction is relative
+        to previous. actual and both changes are null before release. UTC date
+        "YYYY-MM-DDTHH:MM:SS". truncated: true if a size cap cut the latest dates.
         On error: {error: <code>, detail}.
     """
     try:
@@ -256,14 +282,14 @@ async def get_economic_calendar(
         return make_error("client_unavailable", _CLIENT_UNAVAILABLE)
 
     try:
-        lo, hi = upcoming_days(from_date, to_date)
+        lo, hi = upcoming_days(start_date, end_date)
         data = await client.get_economic_calendar(from_date=lo, to_date=hi)
         truncated = getattr(data, "truncated", False)
         # An unreleased event has no change to measure; FMP sends 0.
         if isinstance(data, list):
             data = [
-                {**event, "changePercentage": None}
-                if event.get("actual") is None and event.get("changePercentage") is not None
+                {**event, "change": None, "changePercentage": None}
+                if event.get("actual") is None and (event.get("change") is not None or event.get("changePercentage") is not None)
                 else event
                 for event in data
             ]
@@ -273,11 +299,13 @@ async def get_economic_calendar(
             return make_error("upstream_error", _UPSTREAM_FAILED)
 
         return make_response(
-            data or [],
+            chronological(data or []),
             source=_SOURCE,
             data_type="economic_calendar",
             truncated=truncated,
             timezone="UTC",
+            start_date=lo,
+            end_date=hi,
             from_date=lo,
             to_date=hi,
         )
@@ -288,38 +316,40 @@ async def get_economic_calendar(
 
 _OUT_GET_TREASURY_RATES = output_model(
     "GetTreasuryRatesOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS,
         echo={
             "data_type": STR,
-            "from_date": NULLABLE_STR,
-            "to_date": NULLABLE_STR,
+            "start_date": NULLABLE_STR, "from_date": NULLABLE_STR,
+            "end_date": NULLABLE_STR, "to_date": NULLABLE_STR,
             "truncated": TRUNCATED,
+            "timed_out": described(BOOL, "The time budget ended the read after complete windows."),
+            "next_to_date": described(STR, "Inclusive end for the next older range."),
         },
     ),
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_treasury_rates(
-    from_date: Optional[str] = None,
-    to_date: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
 ) -> _OUT_GET_TREASURY_RATES:
-    """Fetch US Treasury rates across the yield curve (1M to 30Y): the risk-free
-    rate for DCF/WACC (typically 10Y), the curve shape, or rate trends.
-
-    Reads about two years at most.
+    """US Treasury yields for a risk-free rate or yield curve.
+    Up to 128 windows of 90 days, four at a time. One request per uncached
+    window, up to nine attempts including transient errors and 429 retries.
 
     Args:
-        from_date: Start date "YYYY-MM-DD" (default: recent data).
-        to_date: End date "YYYY-MM-DD" (default: today).
+        start_date: Start date "YYYY-MM-DD" (default: recent data).
+        end_date: End date "YYYY-MM-DD" (default: today).
 
     Returns:
-        dict: {count, data, source, data_type, from_date, to_date, truncated?}.
-        data: list of daily {date, month1, month2, month3, month6, year1, year2,
-        year3, year5, year7, year10, year20, year30}, newest first; rates in
-        percent (4.5 = 4.5%); date "YYYY-MM-DD". truncated: true if a size cap
-        cut the oldest rows. On error: {error: <code>, detail}.
+        dict: {count, data, units, source, data_type, start_date, end_date, truncated?}.
+        Daily rows, oldest first. date is "YYYY-MM-DD". Rates are fractions
+        (year_10_rate=0.045 means 4.5%). Fields are month_{1,2,3,6}_rate
+        and year_{1,2,3,5,7,10,20,30}_rate. truncated means the newest
+        11,520 days fit. timed_out means the 100s budget kept fewer windows.
+        For either, keep start_date and repeat with end_date=next_to_date. On error: {error: <code>, detail}.
     """
     try:
         client = await get_fmp_client()
@@ -327,22 +357,32 @@ async def get_treasury_rates(
         return make_error("client_unavailable", _CLIENT_UNAVAILABLE)
 
     try:
-        lo, hi = rates_days(from_date, to_date)
+        lo, hi = rates_days(start_date, end_date)
         data = await client.get_treasury_rates(from_date=lo, to_date=hi)
 
         if not isinstance(data or [], list):
             # FMP answers some refusals with a 200 and an error object, not rows.
             return make_error("upstream_error", _UPSTREAM_FAILED)
 
+        extra = {}
+        if next_day := getattr(data, "next_to_date", None):
+            extra["next_to_date"] = next_day
+        if getattr(data, "timed_out", False):
+            extra["timed_out"] = True
         return make_response(
-            data or [],
+            chronological(data or []),
             source=_SOURCE,
             data_type="treasury_rates",
             truncated=getattr(data, "truncated", False),
+            start_date=lo,
+            end_date=hi,
             from_date=lo,
             to_date=hi,
+            **extra,
         )
 
+    except TimeoutError:
+        return make_error("upstream_error", "Treasury request timed out. Retry a shorter range.")
     except Exception as e:  # noqa: BLE001
         return error_from_exception(e, _UPSTREAM_FAILED)
 
@@ -353,7 +393,7 @@ _RISK_PREMIUM_METHOD = (
 
 _OUT_GET_MARKET_RISK_PREMIUM = output_model(
     "GetMarketRiskPremiumOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS,
         echo={
             "data_type": STR,
@@ -364,16 +404,16 @@ _OUT_GET_MARKET_RISK_PREMIUM = output_model(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_market_risk_premium() -> _OUT_GET_MARKET_RISK_PREMIUM:
     """Fetch market risk premium by country for CAPM/WACC — get the equity risk
     premium for a DCF cost of equity, or compare premiums across markets.
 
     Returns:
-        dict: {count, data, source, data_type, method, as_of}. data is a list of
+        dict: {count, data, units, source, data_type, method, as_of}. data is a list of
         country records; count is the record total. Fields: country, continent,
-        countryRiskPremium, totalEquityRiskPremium. Premiums are percent (5.5 =
-        5.5%). as_of is null: cite method (the source table) and report the figure
+        country_risk_premium, total_equity_risk_premium. Premiums are fractions
+        (0.055 = 5.5%). as_of is null: cite method (the source table) and report the figure
         as undated. On error: {error: <code>, detail}.
     """
     try:
@@ -398,17 +438,17 @@ async def get_market_risk_premium() -> _OUT_GET_MARKET_RISK_PREMIUM:
 
 _OUT_GET_EARNINGS_CALENDAR = output_model(
     "GetEarningsCalendarOut",
-    envelope_schema(
+    market_envelope_schema(
         RECORDS,
-        echo={"data_type": STR, "from_date": STR, "to_date": STR, "truncated": TRUNCATED_LATEST},
+        echo={"data_type": STR, "start_date": STR, "end_date": STR, "from_date": STR, "to_date": STR, "truncated": TRUNCATED_LATEST},
     ),
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def get_earnings_calendar(
-    from_date: str,
-    to_date: str,
+    start_date: Annotated[str, Field(examples=["2025-10-27"])],
+    end_date: Annotated[str, Field(examples=["2025-10-31"])],
 ) -> _OUT_GET_EARNINGS_CALENDAR:
     """Fetch the earnings calendar for all companies reporting in a date range —
     build a catalyst calendar.
@@ -417,13 +457,13 @@ async def get_earnings_calendar(
     get_earnings_calendar ranks US listings by it.
 
     Args:
-        from_date: "YYYY-MM-DD".
-        to_date: "YYYY-MM-DD".
+        start_date: "YYYY-MM-DD".
+        end_date: "YYYY-MM-DD".
 
     Returns:
-        dict: {count, data, source, data_type, from_date, to_date, truncated?}. data
+        dict: {count, data, units, source, data_type, start_date, end_date, truncated?}. data
         is a list of reporter records, oldest first. Fields: symbol, date,
-        epsActual, epsEstimated, revenueActual, revenueEstimated, lastUpdated.
+        eps_actual, eps_estimated, revenue_actual, revenue_estimated, last_updated.
         Amounts are in each listing's own currency, not converted (a suffixed
         symbol such as 7203.T is non-US): compare only within one currency. date
         is "YYYY-MM-DD". truncated: true if a size cap cut the latest dates. On
@@ -435,7 +475,7 @@ async def get_earnings_calendar(
         return make_error("client_unavailable", _CLIENT_UNAVAILABLE)
 
     try:
-        lo, hi = calendar_days(from_date, to_date)
+        lo, hi = calendar_days(start_date, end_date)
         data = await client.get_earnings_calendar_by_date(from_date=lo, to_date=hi)
 
         if not isinstance(data or [], list):
@@ -443,12 +483,14 @@ async def get_earnings_calendar(
             return make_error("upstream_error", _UPSTREAM_FAILED)
 
         return make_response(
-            data or [],
+            chronological(data or []),
             source=_SOURCE,
             data_type="earnings_calendar",
             truncated=getattr(data, "truncated", False),
-            from_date=from_date,
-            to_date=to_date,
+            start_date=start_date,
+            end_date=end_date,
+            from_date=start_date,
+            to_date=end_date,
         )
 
     except Exception as e:  # noqa: BLE001

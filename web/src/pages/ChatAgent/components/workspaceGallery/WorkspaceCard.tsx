@@ -1,9 +1,9 @@
 import type { KeyboardEvent } from 'react';
-import { MoreHorizontal, Pin } from 'lucide-react';
+import { Pin } from 'lucide-react';
 
 import { useTranslation } from 'react-i18next';
 
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { CardMenu } from './CardMenu';
 import { SkeletonBar } from '@/components/ui/skeleton';
 import { useWorkspaceText } from '@/hooks/useWorkspaceLabel';
 import { useIsMobile } from '@/hooks/useIsMobile';
@@ -17,46 +17,6 @@ import { CARD_BODY, CARD_FILL, CARD_SURFACE } from './cardSurface';
 import { MachineSummary } from './MachineSummary';
 import type { WorkspaceRecord } from './types';
 import './WorkspaceCard.css';
-
-interface CardMenuProps {
-  workspace: WorkspaceRecord;
-  onTogglePin: (workspace: WorkspaceRecord) => void;
-  onRename: (workspace: WorkspaceRecord) => void;
-  onDuplicate: (workspace: WorkspaceRecord) => void;
-  onMove?: (workspace: WorkspaceRecord) => void;
-  onDelete: (workspace: WorkspaceRecord) => void;
-}
-
-/** Card menu dropdown (Pin / Rename / Duplicate / Move / Delete). */
-function CardMenu({ workspace, onTogglePin, onRename, onDuplicate, onMove, onDelete }: CardMenuProps) {
-  const { t } = useTranslation();
-  return (
-    <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild>
-        <button
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => e.stopPropagation()}
-          className="h-7 w-7 rounded-md transition-colors flex items-center justify-center hover:bg-(--color-border-muted) pointer-coarse:h-8 pointer-coarse:w-8"
-          style={{ color: 'var(--color-text-tertiary)' }}
-          aria-label={t('workspace.options')}
-          data-testid="workspace-card-menu"
-        >
-          <MoreHorizontal className="h-4 w-4" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" sideOffset={4}>
-        <WorkspaceMenuItems
-          workspace={workspace}
-          onTogglePin={onTogglePin}
-          onRename={onRename}
-          onDuplicate={onDuplicate}
-          onMove={onMove}
-          onDelete={onDelete}
-        />
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
 
 interface WorkspaceCardProps {
   workspace: WorkspaceRecord;
@@ -115,6 +75,7 @@ export function WorkspaceCard({
   prefetchThreads,
   drag = RESTING,
 }: WorkspaceCardProps) {
+  const { t } = useTranslation();
   const locale = useLocale();
   const isMobile = useIsMobile();
   const text = useWorkspaceText()(workspace);
@@ -122,17 +83,6 @@ export function WorkspaceCard({
   // is picked: `updated_at` alone moves on a rename, pin or reorder. An
   // unreadable timestamp reads as no timestamp, not as "now".
   const when = relativeTime(workspace.last_activity_at ?? workspace.updated_at, locale, now);
-
-  const menu = (
-    <CardMenu
-      workspace={workspace}
-      onTogglePin={onTogglePin}
-      onRename={onRenameStart}
-      onDuplicate={onDuplicate}
-      onMove={onMove}
-      onDelete={onDelete}
-    />
-  );
 
   const open = () => onSelect(workspace.workspace_id, text.name, workspace.status);
   const { handle, state, dragging } = drag;
@@ -193,7 +143,7 @@ export function WorkspaceCard({
         >
           {/* Where the menu always shows (a touch screen), the row leaves it its
               corner and the time sits clear of it. */}
-          <div className="pf-card-head flex items-start gap-2 min-w-0 pointer-coarse:pr-9">
+          <div className="pf-card-head flex items-start gap-2 min-w-0 pointer-coarse:pr-9 max-md:pr-9">
             {workspace.is_pinned && (
               <Pin className="mt-1 h-3.5 w-3.5 shrink-0 rotate-45" style={{ color: 'var(--color-text-tertiary)' }} />
             )}
@@ -205,7 +155,7 @@ export function WorkspaceCard({
               // Under a mouse the menu takes this corner on hover, so the time
               // steps aside rather than sitting under it.
               <span
-                className={`pf-card-meta shrink-0 pt-0.5 text-xs whitespace-nowrap transition-opacity duration-quick${state === 'resting' ? ' pointer-fine:group-hover:opacity-0 pointer-fine:group-focus-within:opacity-0' : ''}`}
+                className={`pf-card-meta shrink-0 pt-0.5 text-xs whitespace-nowrap transition-opacity duration-quick${state === 'resting' ? ' md:pointer-fine:group-hover:opacity-0 md:pointer-fine:group-focus-within:opacity-0' : ''}`}
                 style={{ color: 'var(--color-text-tertiary)' }}
               >
                 {when}
@@ -229,9 +179,16 @@ export function WorkspaceCard({
             the workspace, and a press on the button into a drag. Under a mouse
             it shows on hover; on a touch screen it stays, at the far right. */}
         {state === 'resting' && (
-          <div className="absolute top-2.5 right-3 z-10 transition-opacity opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:top-2 pointer-coarse:right-2 pointer-coarse:opacity-100">
-            {menu}
-          </div>
+          <CardMenu label={t('workspace.options')}>
+            <WorkspaceMenuItems
+              workspace={workspace}
+              onTogglePin={onTogglePin}
+              onRename={onRenameStart}
+              onDuplicate={onDuplicate}
+              onMove={onMove}
+              onDelete={onDelete}
+            />
+          </CardMenu>
         )}
       </div>
     </div>

@@ -19,17 +19,17 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, NamedTuple, Protocol
 
-from ptc_agent.agent.backends import (
+from harness.agent.backends import (
     InvalidStoreKeyError,
     ReadOnlyStoreError,
     StoreBackend,
     StoreContentTooLargeError,
     WorkflowsBackend,
 )
-from ptc_agent.agent.backends.db_json_folder import DbJsonFolderRoute
-from ptc_agent.agent.backends.db_json_route import DbJsonRoute, UserDataValidationError
-from ptc_agent.agent.backends.langgraph_store import StoreListingIncomplete
-from ptc_agent.core.sandbox.livefs_runtime.protocol import INLINE_MAX_BYTES, Refusal
+from src.server.agent_files.db_json_folder import DbJsonFolderRoute
+from src.server.agent_files.db_json_route import DbJsonRoute, UserDataValidationError
+from harness.agent.backends.langgraph_store import StoreListingIncomplete
+from harness.core.sandbox.livefs_runtime.protocol import INLINE_MAX_BYTES, Refusal
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +105,8 @@ class Saved(NamedTuple):
     #: The save deleted the file, as an automation's does with ``"status":
     #: "deleted"``, so there is no version or content to hold.
     removed: bool = False
+    #: A row's rendered bytes can change without changing its edit version.
+    content_hash: str | None = None
 
 
 class Removed(NamedTuple):
@@ -181,6 +183,8 @@ def _refusing(path: str) -> Iterator[None]:
             raise LivefsError(Refusal.UNAVAILABLE, exc.hint, path) from exc
         if exc.error_type == "exists":
             raise LivefsError(Refusal.EXISTS, exc.message, path) from exc
+        if exc.error_type == "forbidden":
+            raise LivefsError(Refusal.READ_ONLY, exc.message, path) from exc
         if exc.error_type == "deleted":
             raise LivefsError(
                 Refusal.NOT_FOUND,
@@ -315,7 +319,11 @@ class _RowsRoute:
         if final is None:
             # The sender drops the file, as after an unlink.
             return Saved("", 0, path, stored.report, False, removed=True)
-        return Saved(stored.version, len(final.encode()), path, stored.report, final == content)
+        rendered = final.encode()
+        return Saved(
+            stored.version, len(rendered), path, stored.report, final == content,
+            content_hash=hashlib.sha256(rendered).hexdigest(),
+        )
 
     async def delete(self, path: str, version: str | None = None) -> Removed | None:
         with _refusing(path):

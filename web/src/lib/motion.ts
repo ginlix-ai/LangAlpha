@@ -78,6 +78,13 @@ export const PRESS_SCALE = 0.97;
 /** Turn and activity disclosures, and every chevron turning (ζ ≈ 0.93). */
 export const SPRING_FOLD = { type: 'spring' as const, stiffness: 260, damping: 30 };
 
+/** A small surface the reader opened growing to show more, and shrinking
+ *  back: the bot's live bubble. Softer than the fold, so it eases into place
+ *  rather than braking hard, and a spring both ways, so a close decelerates
+ *  too (ζ ≈ 0.88 out, 0.94 back). */
+export const SPRING_GROW = { type: 'spring' as const, stiffness: 170, damping: 23 };
+export const SPRING_SHRINK = { type: 'spring' as const, stiffness: 190, damping: 26 };
+
 /** Live-zone rows entering, damped to just under critical (ζ ≈ 0.99) so a row
  *  never overshoots its height and swings back. */
 export const SPRING_SNAPPY = { type: 'spring' as const, stiffness: 200, damping: 28 };

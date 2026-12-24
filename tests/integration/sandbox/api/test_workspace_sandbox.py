@@ -1,7 +1,7 @@
 """Integration tests for workspace sandbox API endpoints.
 
 Tests the sandbox stats and package install endpoints wired to a real
-PTCSandbox (MemoryProvider). Database and auth are mocked via the
+Sandbox (MemoryProvider). Database and auth are mocked via the
 ``sandbox_client`` fixture from conftest.
 """
 

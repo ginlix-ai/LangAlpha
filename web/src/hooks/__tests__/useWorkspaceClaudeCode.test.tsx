@@ -42,7 +42,7 @@ function run(
   (getClaudeCodeCustody as Mock).mockReset().mockImplementation(custody);
   (getClaudeCodeComputers as Mock).mockReset().mockImplementation(list);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } });
-  queryClient.setQueryData(queryKeys.features.list(), [{ key: 'claude_code_runtime', enabled: true }]);
+  queryClient.setQueryData(queryKeys.features.list(), { features: [{ key: 'claude_code_runtime', enabled: true }] });
   if (computerId) queryClient.setQueryData(queryKeys.workspaces.detail('ws-1'), desk(computerId));
   return renderHookWithProviders(() => useWorkspaceClaudeCode('ws-1'), { queryClient });
 }
@@ -261,7 +261,7 @@ describe('useWorkspaceClaudeCode', () => {
       (getClaudeCodeStatus as Mock).mockResolvedValue(SIGNED_IN);
       (getClaudeCodeComputers as Mock).mockReset().mockResolvedValue({ computers: [RELAYING] });
       const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } });
-      queryClient.setQueryData(queryKeys.features.list(), [{ key: 'claude_code_runtime', enabled: true }]);
+      queryClient.setQueryData(queryKeys.features.list(), { features: [{ key: 'claude_code_runtime', enabled: true }] });
       queryClient.setQueryData(queryKeys.workspaces.detail('ws-1'), desk('cmp-mac'));
       const { result } = renderHookWithProviders(() => useWorkspaceClaudeCode('ws-1'), { queryClient });
       await waitFor(() => expect(result.current).toEqual({ state: 'signed_in', computerId: 'cmp-mac', known: true, meter: savedMeter('Studio Mac') }));
@@ -393,7 +393,7 @@ describe('useChiefOfStaffClaudeCode', () => {
     (getClaudeCodeComputers as Mock).mockReset().mockImplementation(list);
     (getClaudeCodeSetup as Mock).mockReset().mockResolvedValue({ state: 'connected', on: true, computers: [], saved_token_runs: true, cloud: true, chief_of_staff: cos });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } });
-    queryClient.setQueryData(queryKeys.features.list(), [{ key: 'claude_code_runtime', enabled: true }]);
+    queryClient.setQueryData(queryKeys.features.list(), { features: [{ key: 'claude_code_runtime', enabled: true }] });
     return renderHookWithProviders(() => useChiefOfStaffClaudeCode(true), { queryClient });
   }
 

@@ -14,6 +14,11 @@ from src.data_client.yfinance.data_source import (
 from src.data_client.yfinance.yahoo import yahoo_symbol
 
 
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    monkeypatch.setattr("src.data_client.yfinance.data_source.yahoo_quotes", lambda symbols: {})
+
+
 def _history_kwargs(**call_kwargs) -> dict:
     """Run _fetch_history with a stubbed Ticker; return the kwargs it passed."""
     ticker = MagicMock()
@@ -72,9 +77,9 @@ async def test_get_snapshots_returns_bare_index_symbol():
     must echo back the bare requested symbol ("GSPC") so the provider chain
     matches it instead of dropping it as unrequested. Regression for #287.
     """
-    def fake_fetch(sym: str) -> dict:
+    def fake_fetch(sym: str, ref) -> dict:
         # Mirrors the real fetch: echoes whatever symbol it was queried with.
-        return {"symbol": sym, "price": 5000.0}
+        return {"symbol": sym, "price": 5000.0, "currency": "USD"}
 
     with patch(
         "src.data_client.yfinance.data_source._fetch_single_snapshot",
@@ -90,7 +95,7 @@ async def test_get_snapshots_returns_bare_index_symbol():
 @pytest.mark.asyncio
 async def test_get_snapshots_preserves_order_and_drops_failures():
     """Symbol restoration stays aligned when a fetch returns None."""
-    def fake_fetch(sym: str) -> dict | None:
+    def fake_fetch(sym: str, ref) -> dict | None:
         return None if sym == "^IXIC" else {"symbol": sym, "price": 1.0}
 
     with patch(
@@ -108,7 +113,7 @@ async def test_get_snapshots_preserves_order_and_drops_failures():
 async def test_get_snapshots_skips_only_the_symbol_yahoo_cannot_be_asked_for():
     """An unspellable symbol is a miss, not a failure of the batch; a batch of
     nothing else is refused with the reason."""
-    def fake_fetch(sym: str) -> dict:
+    def fake_fetch(sym: str, ref) -> dict:
         return {"symbol": sym, "price": 1.0}
 
     with patch(
@@ -120,13 +125,14 @@ async def test_get_snapshots_skips_only_the_symbol_yahoo_cannot_be_asked_for():
             await YFinanceDataSource().get_snapshots(["EUR/USD"])
 
     assert [r["symbol"] for r in result] == ["AAPL", "MSFT"]
-    assert [c.args[0] for c in fetch.call_args_list] == ["AAPL", "MSFT"]
+    # Workers can start in either order. Only the returned rows are ordered.
+    assert sorted(c.args[0] for c in fetch.call_args_list) == ["AAPL", "MSFT"]
 
 
 @pytest.mark.asyncio
 async def test_get_snapshots_stocks_pass_symbol_through_unchanged():
     """Stocks aren't caret-prefixed; the symbol is returned as requested."""
-    def fake_fetch(sym: str) -> dict:
+    def fake_fetch(sym: str, ref) -> dict:
         return {"symbol": sym, "price": 190.0}
 
     with patch(
@@ -149,6 +155,16 @@ async def test_get_snapshots_stocks_pass_symbol_through_unchanged():
 )
 def test_yahoo_spells_pairs_its_own_way(symbol, yahoo):
     assert yahoo_symbol(symbol) == yahoo
+
+
+@pytest.mark.parametrize(
+    ("symbol", "is_index"),
+    [("^HSTECH", False), ("^HSTECH", True), ("HSTECH", True), ("hstech", True)],
+)
+def test_the_hang_seng_tech_index_is_asked_for_by_its_yahoo_suffix(symbol, is_index):
+    assert yahoo_symbol(symbol, is_index=is_index) == "HSTECH.HK"
+    # Its siblings keep their caret.
+    assert yahoo_symbol("HSI", is_index=True) == "^HSI"
 
 
 def test_a_daily_bar_keeps_yahoos_date_in_the_instruments_zone():

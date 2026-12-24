@@ -1,7 +1,7 @@
 /**
  * A start that failed, as the Computers dialog keeps it: the card and the
- * details say why next to Stopped, with the fix the server named beside
- * Start, and the two fixes an SSH computer has: Reinstall (take its folder
+ * details say why next to Disconnected, with the fix the server named, and
+ * the two fixes an SSH computer has: Reinstall (take its folder
  * back, or move to a new one) and Reconnect (pair its machine again).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -104,16 +104,18 @@ beforeEach(() => {
 });
 
 describe('a failed start on the card', () => {
-  it('reads Stopped with why, and leads with Reinstall beside Start', async () => {
+  // A machine the user brings is never started from here: its status is its
+  // connection, so it offers the fix alone.
+  it('reads Disconnected with why, and offers Reinstall but no Start', async () => {
     listWith(box({ start_failure: MARKED }));
     open();
     const card = await boxCard();
-    expect(within(card).getByText('Stopped')).toBeInTheDocument();
+    expect(within(card).getByText('Disconnected')).toBeInTheDocument();
     expect(within(card).queryByText('Error')).not.toBeInTheDocument();
     const note = within(card).getByTestId('computer-start-failure');
-    expect(note).toHaveTextContent(`Couldn't start. ${MARKED.message}`);
+    expect(note).toHaveTextContent(`Couldn't connect. ${MARKED.message}`);
     expect(within(card).getByRole('button', { name: 'Reinstall…' })).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: 'Start' })).toBeEnabled();
+    expect(within(card).queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
     expect(within(card).queryByRole('button', { name: 'Reconnect…' })).not.toBeInTheDocument();
   });
 
@@ -123,17 +125,29 @@ describe('a failed start on the card', () => {
     const card = await boxCard();
     expect(within(card).getByTestId('computer-start-failure')).toHaveTextContent(NOT_CONNECTED.message);
     expect(within(card).getByRole('button', { name: 'Reconnect…' })).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: 'Start' })).toBeEnabled();
+    expect(within(card).queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
   });
 
-  it('offers only Start where trying again is the fix', async () => {
+  // A failed try at a machine that comes back by itself says nothing its
+  // connection line, in its details, does not.
+  it('shows no failure where trying again is the fix, which a next use does', async () => {
     listWith(box({ start_failure: { ...NOT_CONNECTED, code: 'timeout', message: 'The connection timed out.', remedy: 'retry' } }));
     open();
     const card = await boxCard();
-    expect(within(card).getByTestId('computer-start-failure')).toHaveTextContent('The connection timed out.');
+    expect(within(card).queryByTestId('computer-start-failure')).not.toBeInTheDocument();
+    expect(within(card).queryByTestId('computer-connection')).not.toBeInTheDocument();
     expect(within(card).queryByRole('button', { name: 'Reinstall…' })).not.toBeInTheDocument();
     expect(within(card).queryByRole('button', { name: 'Reconnect…' })).not.toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: 'Start' })).toBeEnabled();
+    expect(within(card).queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
+  });
+
+  it('says how the machine connects in its details, not on its card', async () => {
+    listWith(box({ start_failure: { ...NOT_CONNECTED, code: 'timeout', message: 'The connection timed out.', remedy: 'retry' } }));
+    const user = userEvent.setup();
+    open();
+    await openDetails(user, 'build box');
+    expect(await screen.findByTestId('computer-connection')).toHaveAttribute('data-state', 'stopped');
+    expect(screen.queryByTestId('computer-start-failure')).not.toBeInTheDocument();
   });
 
   it('says why a computer in error failed, but offers no repair the routes would refuse', async () => {
@@ -145,12 +159,15 @@ describe('a failed start on the card', () => {
     expect(within(card).queryByRole('button', { name: 'Reconnect…' })).not.toBeInTheDocument();
   });
 
-  it('drops the failure while a new start is under way', async () => {
+  // Dropped as the attempt began and put back if it failed, the line would
+  // move everything under it twice.
+  it('keeps the failure and its fix, held, while a new connection is tried', async () => {
     listWith(box({ status: 'starting', provider_ref: 'box', start_failure: MARKED }));
     open();
     const card = await boxCard();
-    expect(within(card).queryByTestId('computer-start-failure')).not.toBeInTheDocument();
-    expect(within(card).queryByRole('button', { name: 'Reinstall…' })).not.toBeInTheDocument();
+    expect(within(card).getByText('Connecting')).toBeInTheDocument();
+    expect(within(card).getByTestId('computer-start-failure')).toHaveTextContent(MARKED.message);
+    expect(within(card).getByRole('button', { name: 'Reinstall…' })).toBeDisabled();
   });
 
   it('says it in full in the details too, with the same fix', async () => {
@@ -160,7 +177,7 @@ describe('a failed start on the card', () => {
     await openDetails(user, 'build box');
     expect(await screen.findByTestId('computer-start-failure')).toHaveTextContent(MARKED.message);
     expect(screen.getByRole('button', { name: 'Reinstall…' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
   });
 });
 
@@ -189,8 +206,23 @@ describe('Reinstall', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Reinstall build box' })).not.toBeInTheDocument());
     // The 202 arms the status stream, and the failure it fixed is gone.
     const card = await boxCard();
-    expect(within(card).getByText('Starting')).toBeInTheDocument();
+    expect(within(card).getByText('Connecting')).toBeInTheDocument();
     expect(within(card).queryByTestId('computer-start-failure')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { built: false, unfinished: true, choice: 'Take the folder back' },
+    { built: false, unfinished: false, choice: 'Use a new folder' },
+    { built: false, unfinished: null, choice: 'Take the folder back' },
+    { built: true, unfinished: false, choice: 'Take the folder back' },
+  ])('starts on "$choice" (built: $built, holder unfinished: $unfinished)', async ({ built, unfinished, choice }) => {
+    listWith(box({ provider_ref: built ? 'box' : null, start_failure: { ...MARKED, owner_unfinished: unfinished } }));
+    const user = userEvent.setup();
+    open();
+    const dialog = await openReinstall(user);
+    expect(within(dialog).getByRole('radio', { name: choice })).toBeChecked();
+    const says = expect(dialog);
+    (unfinished ? says : says.not).toHaveTextContent("A LangAlpha setup that didn't finish holds it now.");
   });
 
   it('moves to a new folder beside the old one, saying the files come back from backup', async () => {
@@ -273,6 +305,47 @@ describe('Reinstall', () => {
     expect(mockReinstall).toHaveBeenLastCalledWith(ID, { folder: 'take_back', take_over: 'feed0001' });
   });
 
+  it('takes over a setup shown as unfinished only while it is, then asks as for a working computer', async () => {
+    listWith(box({ start_failure: { ...MARKED, owner_unfinished: true, message: `${ROOT} is held by a setup that didn't finish.` } }));
+    mockReinstall
+      .mockRejectedValueOnce(refusal(409, { code: 'folder_marked', message: 'marked', owner: MARKED.owner }))
+      .mockResolvedValueOnce({ computer_id: ID, status: 'starting' });
+    const user = userEvent.setup();
+    open();
+    const dialog = await openReinstall(user);
+    await user.click(within(dialog).getByRole('button', { name: 'Reinstall' }));
+    expect(mockReinstall).toHaveBeenLastCalledWith(ID, {
+      folder: 'take_back',
+      take_over: MARKED.owner,
+      take_over_unfinished: true,
+    });
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(dialog).not.toHaveTextContent("didn't finish");
+    await user.click(within(dialog).getByRole('radio', { name: 'Use a new folder' }));
+    expect(dialog).not.toHaveTextContent("didn't finish");
+    await user.click(within(dialog).getByRole('radio', { name: 'Take the folder back' }));
+    await user.click(within(alert).getByRole('button', { name: 'Take it back from that computer' }));
+    expect(mockReinstall).toHaveBeenLastCalledWith(ID, { folder: 'take_back', take_over: MARKED.owner });
+  });
+
+  it('keeps the finished setup described as finished after another request is refused', async () => {
+    listWith(box({ start_failure: { ...MARKED, owner_unfinished: true, message: `${ROOT} is held by a setup that didn't finish.` } }));
+    mockReinstall
+      .mockRejectedValueOnce(refusal(409, { code: 'folder_marked', message: 'marked', owner: MARKED.owner }))
+      .mockRejectedValueOnce(refusal(422, { code: 'root_dir', message: 'That folder holds files.' }));
+    const user = userEvent.setup();
+    open();
+    const dialog = await openReinstall(user);
+    await user.click(within(dialog).getByRole('button', { name: 'Reinstall' }));
+    await within(dialog).findByRole('alert');
+    await user.click(within(dialog).getByRole('radio', { name: 'Use a new folder' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Reinstall' }));
+
+    await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent('That folder holds files.'));
+    expect(dialog).not.toHaveTextContent("didn't finish");
+  });
+
   it('offers only a new folder when the folder cannot be used at all', async () => {
     listWith(
       box({ start_failure: { ...MARKED, code: 'root_dir', owner: null, message: `${ROOT} holds files.` } }),
@@ -336,6 +409,8 @@ describe('Reconnect over SSH', () => {
     expect(within(dialog).queryByRole('button', { name: 'Use a different machine' })).not.toBeInTheDocument();
     expect(within(dialog).queryByRole('checkbox', { name: 'Back up workspace files' })).not.toBeInTheDocument();
     expect(within(dialog).queryByTestId('ssh-preview-notice')).not.toBeInTheDocument();
+    // The script's tunnel runs as its own service already.
+    expect(dialog).not.toHaveTextContent('systemctl');
   });
 
   it('warns before moving the computer to a machine that holds nothing of it', async () => {
@@ -402,7 +477,7 @@ describe('Reconnect over SSH', () => {
     });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Reconnect build box' })).not.toBeInTheDocument());
     const card = await boxCard();
-    expect(within(card).getByText('Starting')).toBeInTheDocument();
+    expect(within(card).getByText('Connecting')).toBeInTheDocument();
     expect(within(card).queryByTestId('computer-start-failure')).not.toBeInTheDocument();
   });
 
@@ -441,13 +516,138 @@ describe('Reconnect over SSH', () => {
   });
 });
 
+// The pairing command sets up the script's own tunnel, which needs an SSH
+// server a helper's machine has none of: its helper pairs with the URL.
+describe('Reconnect of a Linux helper', () => {
+  const WAITING: SshPairingStatus = {
+    status: 'waiting', expires_at: '2026-10-25T17:00:00Z', machine: null, target: null, probe: null, error: null,
+  };
+
+  it("shows the helper's own commands with the minted URL, and nothing to set up by hand", async () => {
+    listWith(box({
+      start_failure: NOT_CONNECTED,
+      ssh: { host: 'box', port: 22, username: 'dev', fingerprint: OLD_KEY, tunnel: true, tunnel_connected: false, helper: true, os: 'Linux' },
+    }));
+    mockMint.mockResolvedValue({
+      token: 'tok-re', linux_helper_pairing_code: 'abcd1234', script_url: 'https://api.example.com/s', command: 'curl https://api.example.com/s | sh',
+      expires_at: '2026-10-25T17:00:00Z', local_only: false,
+    });
+    mockPairing.mockResolvedValue(WAITING);
+    const user = userEvent.setup();
+    open();
+    const card = await boxCard();
+    await user.click(within(card).getByRole('button', { name: 'Reconnect…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Reconnect build box' });
+    const existing = await within(dialog).findByRole('button', { name: 'Existing helper' });
+    expect(dialog.innerHTML).not.toContain('https://api.example.com/s');
+    await user.click(existing);
+    const steps = await within(dialog).findByTestId('reconnect-helper');
+    // A request left in the helper's folder, as the Mac app leaves one: every
+    // helper takes it while it runs, and no process's arguments hold the token.
+    await within(steps).findByText(
+      "(cd <folder> && printf 'url=%s\\nid=reconnect\\n' 'https://api.example.com/s' > pairing.new && mv pairing.new pairing)",
+    );
+    expect(mockMint).toHaveBeenCalledWith({ computerId: ID });
+    expect(steps).toHaveTextContent('as dev');
+    expect(within(steps).getByText('systemctl --user start langalpha-helper')).toBeInTheDocument();
+    expect(steps).not.toHaveTextContent('systemctl --user stop');
+    // <folder> is the helper's own --dir, not the computer's folder.
+    expect(within(steps).getByTestId('reconnect-helper-note')).toHaveTextContent(
+      "<folder> is the folder after --dir in the helper's service (its ExecStart line), not the one workspaces stay in.",
+    );
+    expect(dialog).not.toHaveTextContent('curl');
+    expect(within(dialog).queryByRole('button', { name: 'Set it up by hand instead' })).not.toBeInTheDocument();
+  });
+
+  it.each(['failed', 'unsupported'])('retries a %s package pairing for the same computer', async (reason) => {
+    listWith(box({
+      start_failure: NOT_CONNECTED,
+      ssh: { host: 'box', port: 22, username: 'dev', fingerprint: OLD_KEY, tunnel: true, tunnel_connected: false, helper: true, os: 'Linux' },
+    }));
+    const link = { script_url: 'https://api.example.com/s', command: 'private', expires_at: WAITING.expires_at };
+    mockMint.mockResolvedValueOnce({ ...link, token: 'old', linux_helper_pairing_code: 'abcd1234' })
+      .mockResolvedValueOnce({ ...link, token: 'new', linux_helper_pairing_code: '1234abcd' });
+    mockPairing.mockResolvedValueOnce(reason === 'unsupported' ? {
+      ...WAITING, status: 'ready', target: { host: 'box', port: 22, username: 'dev', tunnel_id: 'tun-9' },
+      probe: { helper: true, supported: false, problems: ['Missing bash'] },
+    } : { ...WAITING, status: 'failed', error: { code: 'script_failed', message: 'Connection failed' } })
+      .mockResolvedValue(WAITING);
+    const user = userEvent.setup();
+    open();
+    await user.click(within(await boxCard()).getByRole('button', { name: 'Reconnect…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Reconnect build box' });
+    await user.click(await within(dialog).findByRole('button', { name: 'Linux / WSL helper' }));
+    if (reason === 'unsupported') expect(await within(dialog).findByText('Missing bash')).toBeVisible();
+    await user.click(await within(dialog).findByRole('button', { name: 'Get a new link and code' }));
+    expect(await within(dialog).findByText('1234abcd')).toBeVisible();
+    expect(mockMint).toHaveBeenLastCalledWith({ computerId: ID });
+    expect(mockPairing).toHaveBeenLastCalledWith('new');
+  });
+
+  it('leaves nothing to run on the machine once the helper has paired', async () => {
+    listWith(box({
+      start_failure: NOT_CONNECTED,
+      ssh: { host: 'box', port: 22, username: 'dev', fingerprint: OLD_KEY, tunnel: true, tunnel_connected: false, helper: true, os: 'Linux' },
+    }));
+    mockMint.mockResolvedValue({
+      token: 'tok-re', script_url: 'https://api.example.com/s', command: 'curl https://api.example.com/s | sh',
+      expires_at: '2026-10-25T17:00:00Z', local_only: false,
+    });
+    mockPairing.mockResolvedValue({
+      status: 'ready', expires_at: '2026-10-25T17:00:00Z', error: null,
+      target: { host: 'box', port: 22, username: 'dev', tunnel_id: 'tun-9' },
+      probe: {
+        host_key: 'ssh-ed25519 AAAAnew', fingerprint: 'SHA256:newHostKey', os: 'Linux', arch: 'x86_64', distro: 'Ubuntu 24.04',
+        home: '/home/dev', shell: '/bin/bash', is_root: false, has_sudo: true, disk_free_bytes: null, supported: true,
+        problems: [], suggested_root_dir: ROOT, hostname: 'box', helper: true,
+      },
+      machine: { username: 'dev', hostname: 'box', os: 'Linux', addresses: [] },
+    });
+    const user = userEvent.setup();
+    open();
+    const card = await boxCard();
+    await user.click(within(card).getByRole('button', { name: 'Reconnect…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Reconnect build box' });
+    await within(dialog).findByTestId('ssh-ready');
+    // The running helper paired itself: there is no service to start again.
+    expect(dialog).not.toHaveTextContent('systemctl');
+    expect(within(dialog).queryByTestId('reconnect-helper')).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Reconnect' })).toBeInTheDocument();
+  });
+
+  it('says a pairing could not be had and asks again, with no form by hand', async () => {
+    listWith(box({
+      start_failure: NOT_CONNECTED,
+      ssh: { host: 'box', port: 22, username: 'dev', fingerprint: OLD_KEY, tunnel: true, tunnel_connected: false, helper: true, os: 'Linux' },
+    }));
+    mockMint.mockRejectedValueOnce(new Error('boom'));
+    mockMint.mockResolvedValue({
+      token: 'tok-re', script_url: 'https://api.example.com/s', command: 'curl https://api.example.com/s | sh',
+      expires_at: '2026-10-25T17:00:00Z', local_only: false,
+    });
+    mockPairing.mockResolvedValue(WAITING);
+    const user = userEvent.setup();
+    open();
+    const card = await boxCard();
+    await user.click(within(card).getByRole('button', { name: 'Reconnect…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Reconnect build box' });
+    const unavailable = await within(dialog).findByTestId('reconnect-helper-unavailable');
+    expect(within(unavailable).getByRole('alert')).toHaveTextContent('Could not get a pairing for this machine.');
+    expect(within(dialog).queryByTestId('ssh-manual')).not.toBeInTheDocument();
+
+    await user.click(within(unavailable).getByRole('button', { name: 'Try again' }));
+    await within(dialog).findByTestId('reconnect-helper');
+    expect(mockMint).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('Reconnect of a Mac from a browser', () => {
   it('says to reconnect it from the app on that Mac', async () => {
     listWith(box({
       name: 'alex-mac',
       root_dir: '/Users/alex/langalpha',
       start_failure: { ...NOT_CONNECTED, code: 'not_connected', message: 'alex-mac is not connected.' },
-      ssh: { host: 'alex-mac', port: 22, username: 'alex', fingerprint: OLD_KEY, tunnel: true, tunnel_connected: false, helper: true },
+      ssh: { host: 'alex-mac', port: 22, username: 'alex', fingerprint: OLD_KEY, tunnel: true, tunnel_connected: false, helper: true, os: 'Darwin' },
     }));
     const user = userEvent.setup();
     open();

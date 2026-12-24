@@ -94,9 +94,9 @@ def decorated(row: dict, conn: dict | None, **extra) -> CatalogServer:
     """
     if conn is None:
         return catalog_row_to_response(row, **extra)
-    from src.server.services.brokerage_capabilities import (
+    from src.server.services.connector_families import (
         effective_capabilities,
-        vendor_for_url,
+        member_for_url,
     )
 
     status = ConnectionStatus(conn["status"])
@@ -107,7 +107,7 @@ def decorated(row: dict, conn: dict | None, **extra) -> CatalogServer:
         # In force rather than as stored, since every badge reads this: a group
         # whose requirement was not granted is refused, so it is not drawn.
         granted_capabilities=(
-            list(effective_capabilities(vendor_for_url(conn.get("server_url")), stored))
+            list(effective_capabilities(member_for_url(conn.get("server_url")), stored))
             if status in SERVABLE and stored is not None
             else None
         ),

@@ -12,8 +12,13 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, NotRequired, Optional, TypedDict
 
 from src.config import env
-from src.server.contracts.status import is_restart_interrupted, to_public
-from src.server.services.report_back.handoff.keys import ORIGIN_THREAD_META
+from src.server.contracts.status import (
+    POSTED_NOTHING_META,
+    is_restart_interrupted,
+    to_public,
+)
+from src.server.contracts.handoff_keys import ORIGIN_THREAD_META, report_back_thread_of
+from src.server.contracts.turn_kinds import RUN_ORIGIN_META, UNWATCHED_RUN_META
 
 
 @dataclass
@@ -30,7 +35,10 @@ class HookJob:
 
 # Payload contracts between the decision table below and the executors in
 # services.hook_outbox. Rows round-trip through JSONB, so these are the
-# documented shape, not a runtime guarantee.
+# documented shape, not a runtime guarantee. The analyst's thread is written
+# under both spellings, since the build before this one reads only
+# ``ptc_thread_id`` (``EARLIER_ANALYST_THREAD_FIELD``); rows from before this
+# release hold only that one.
 
 
 class BurstReleasePayload(TypedDict):
@@ -39,6 +47,7 @@ class BurstReleasePayload(TypedDict):
 
 
 class ReportBackPayload(TypedDict):
+    analyst_thread_id: str
     ptc_thread_id: str
     dispatch_gen: Optional[str]
     # completed, error or cancelled. Absent on rows enqueued before the field
@@ -47,10 +56,12 @@ class ReportBackPayload(TypedDict):
 
 
 class NeedsInputWakePayload(TypedDict):
+    analyst_thread_id: str
     ptc_thread_id: str
 
 
 class WatchClearPayload(TypedDict):
+    analyst_thread_id: str
     ptc_thread_id: str
     user_id: Optional[str]
     error_wake: bool
@@ -74,6 +85,50 @@ class IdleCompactPayload(TypedDict):
     run_id: str
     user_id: str
     workspace_id: Optional[str]
+
+
+#: A completed turn's job predicting the person's next message
+#: (``services.prompt_suggestion``).
+PROMPT_SUGGESTION_HOOK = "prompt_suggestion"
+
+
+class PromptSuggestionPayload(TypedDict):
+    thread_id: str
+    run_id: str
+    #: The person the turn ran for, the one its suggestion is shown to.
+    user_id: str
+    #: ``PROMPT_SUGGESTION_META``.
+    context: str
+    #: ``REPLY_PAYER_META``.
+    reply_payer: Optional[str]
+
+
+#: Run metadata key naming the bot whose conversation a run is on.
+BOT_RUN_META = "bot_id"
+
+#: A completed turn that answers a group chat's call, which posts the turn's
+#: final text there unless the bot answered the call
+#: (``services.thread_posts.fallback``).
+MENTION_FALLBACK_HOOK = "mention_fallback"
+
+#: Run metadata key START stamps on a turn that answers a call:
+#: ``{"post_id"}``, the call, with ``mixed`` once the turn took in anything
+#: owed an answer elsewhere (``report_holds``), whose words its text may carry.
+MENTION_RUN_META = "mention"
+#: The mark, as a SET of a run's row that holds the stamp.
+MIXED_CALL_SET_SQL = (
+    f"metadata = jsonb_set(metadata, '{{{MENTION_RUN_META},mixed}}', 'true'::jsonb)"
+)
+
+
+class MentionFallbackPayload(TypedDict):
+    run_id: str
+    thread_id: str
+    user_id: str
+    #: The call the turn answers.
+    post_id: str
+    #: The turn took in words owed an answer elsewhere too.
+    mixed: bool
 
 
 #: Work a graceful restart stopped on a thread, for the next process to resume
@@ -181,6 +236,17 @@ SETTLE_NEWS_GRACE_SECONDS = 8.0
 #: Run metadata key for where an attempt ran ({"platform", ...}), stamped at
 #: START by ``request_prep.surface_stamp``.
 SURFACE_META = "surface"
+#: The surfaces the web app draws; any other surface a turn ran on is a chat
+#: app, which answers the user itself.
+APP_SURFACES = frozenset({"web", "market_view"})
+
+
+def ran_in_app(meta: Mapping[str, Any]) -> bool:
+    """Whether the run was sent from the web app, a plain turn of which
+    records no surface."""
+    surface = meta.get(SURFACE_META)
+    platform = (surface.get("platform") if isinstance(surface, dict) else None) or ""
+    return platform.partition(":")[0] in ("", *APP_SURFACES)
 
 #: Run metadata key naming the organization of the shared workspace a run is
 #: in, stamped at START; absent on every other run.
@@ -193,6 +259,15 @@ WAKEUP_QUIET_META = "wakeup_quiet"
 #: ``idle_compaction`` feature on; stamped by the finalize.
 IDLE_COMPACTION_META = "idle_compaction"
 
+#: Run metadata key for what the completed turn's suggestion is predicted from
+#: (``prompt_suggestion.context.Context``); absent for a user with the feature
+#: off; stamped by the finalize.
+PROMPT_SUGGESTION_META = "prompt_suggestion"
+
+#: Run metadata key for who paid for the turn's model (``Payer``), which
+#: decides whether work beside its reply is charged; stamped by the finalize.
+REPLY_PAYER_META = "reply_payer"
+
 
 def is_unchanged_quiet(meta: Mapping[str, Any]) -> bool:
     """Whether the run was a wakeup's check that ended quietly and set or
@@ -202,13 +277,20 @@ def is_unchanged_quiet(meta: Mapping[str, Any]) -> bool:
     return isinstance(quiet, dict) and quiet.get("changed") is False
 
 
+def is_news_to_nobody(meta: Mapping[str, Any]) -> bool:
+    """Whether a completed run leaves the thread as seen as it was and owes
+    no notice: a quiet check that changed nothing, or a turn the server
+    posted in a bot's conversation that posted nothing (``POSTED_NOTHING_META``)."""
+    return is_unchanged_quiet(meta) or meta.get(POSTED_NOTHING_META) is True
+
+
 def build_finalize_jobs(
     *,
     run_id: str,
     thread_id: str,
     user_id: Optional[str] = None,
     burst_slot_id: Optional[str] = None,
-    report_back_ptc_thread_id: Optional[str] = None,
+    report_back_analyst_thread_id: Optional[str] = None,
     dispatcher_thread_id: Optional[str] = None,
     origin_dispatch_gen: Optional[str] = None,
     workspace_id: Optional[str] = None,
@@ -221,7 +303,10 @@ def build_finalize_jobs(
     push_enabled: bool = False,
     restart_interrupted: bool = False,
     idle_compaction: bool = False,
+    prompt_suggestion: Optional[str] = None,
+    reply_payer: Optional[str] = None,
     shared_org_id: Optional[str] = None,
+    mention: Optional[Mapping[str, Any]] = None,
 ) -> Callable[[str], List[HookJob]]:
     """The one decision table mapping a run's final status to its hook jobs.
 
@@ -329,6 +414,46 @@ def build_finalize_jobs(
                 )
             )
 
+        if user_id and final_status == "completed" and not superseded and prompt_suggestion:
+            jobs.append(
+                HookJob(
+                    hook_type=PROMPT_SUGGESTION_HOOK,
+                    idempotency_key=f"{run_id}:{PROMPT_SUGGESTION_HOOK}",
+                    payload=PromptSuggestionPayload(
+                        thread_id=thread_id,
+                        run_id=run_id,
+                        user_id=user_id,
+                        context=prompt_suggestion,
+                        reply_payer=reply_payer,
+                    ),
+                )
+            )
+
+        if (
+            user_id
+            and final_status == "completed"
+            and not superseded
+            and isinstance(mention, Mapping)
+            and mention.get("post_id")
+        ):
+            # A turn that never answered its call posts its final text as
+            # the answer, or hands the call on when that text is mixed: read
+            # off the committed checkpoint, so after the commit. A stop or a
+            # failure owes the chat nothing.
+            jobs.append(
+                HookJob(
+                    hook_type=MENTION_FALLBACK_HOOK,
+                    idempotency_key=f"{run_id}:{MENTION_FALLBACK_HOOK}",
+                    payload=MentionFallbackPayload(
+                        run_id=run_id,
+                        thread_id=thread_id,
+                        user_id=user_id,
+                        post_id=str(mention["post_id"]),
+                        mixed=mention.get("mixed") is True,
+                    ),
+                )
+            )
+
         if automation_execution_id and automation_id and not superseded:
             # The firing that ran this turn ends as the run did. A run a
             # concurrent one superseded at admission was never its turn: the
@@ -357,7 +482,7 @@ def build_finalize_jobs(
                 )
             )
 
-        if report_back_ptc_thread_id:
+        if report_back_analyst_thread_id:
             # A report-back summary run is the delivery itself, never a run
             # that owes one: once it ends it only releases its pair, and a
             # failed or stopped one wakes the watcher so the card reconciles.
@@ -370,7 +495,8 @@ def build_finalize_jobs(
                         hook_type="watch_clear",
                         idempotency_key=f"{run_id}:watch_clear",
                         payload=WatchClearPayload(
-                            ptc_thread_id=report_back_ptc_thread_id,
+                            analyst_thread_id=report_back_analyst_thread_id,
+                            ptc_thread_id=report_back_analyst_thread_id,
                             user_id=user_id,
                             error_wake=final_status != "completed",
                             dispatch_gen=origin_dispatch_gen,
@@ -383,7 +509,9 @@ def build_finalize_jobs(
                 HookJob(
                     hook_type="needs_input_wake",
                     idempotency_key=f"{run_id}:needs_input_wake",
-                    payload=NeedsInputWakePayload(ptc_thread_id=thread_id),
+                    payload=NeedsInputWakePayload(
+                        analyst_thread_id=thread_id, ptc_thread_id=thread_id
+                    ),
                     ordering_key=okey,
                 )
             )
@@ -396,6 +524,7 @@ def build_finalize_jobs(
                     hook_type="report_back",
                     idempotency_key=f"{run_id}:report_back",
                     payload=ReportBackPayload(
+                        analyst_thread_id=thread_id,
                         ptc_thread_id=thread_id,
                         dispatch_gen=origin_dispatch_gen,
                         final_status=final_status,
@@ -412,6 +541,19 @@ def build_finalize_jobs(
         return jobs
 
     return _jobs
+
+
+def _suggestion_context(meta: Mapping[str, Any]) -> Optional[str]:
+    """What the run's suggestion is predicted from, or None where nobody is
+    there to be offered one: only the person's own turn, watched as it ran,
+    or a report-back that answers one. A chat app has no composer to offer
+    it in, and a bot's conversation none of its thread's own."""
+    if meta.get(UNWATCHED_RUN_META) or meta.get(BOT_RUN_META) or not ran_in_app(meta):
+        return None
+    if meta.get(RUN_ORIGIN_META) not in ("turn", "report"):
+        return None
+    context = meta.get(PROMPT_SUGGESTION_META)
+    return context if isinstance(context, str) else None
 
 
 def build_finalize_jobs_from_run_row(
@@ -431,7 +573,7 @@ def build_finalize_jobs_from_run_row(
         thread_id=str(run["conversation_thread_id"]),
         user_id=meta.get("user_id"),
         burst_slot_id=meta.get("burst_slot_id"),
-        report_back_ptc_thread_id=meta.get("report_back_ptc_thread_id"),
+        report_back_analyst_thread_id=report_back_thread_of(meta),
         dispatcher_thread_id=meta.get(ORIGIN_THREAD_META),
         origin_dispatch_gen=meta.get("origin_dispatch_gen"),
         workspace_id=meta.get("workspace_id"),
@@ -446,7 +588,10 @@ def build_finalize_jobs_from_run_row(
         push_enabled=env.APNS_ENABLED,
         restart_interrupted=not as_ordinary_stop and is_restart_interrupted(run),
         idle_compaction=meta.get(IDLE_COMPACTION_META) is True,
+        prompt_suggestion=_suggestion_context(meta),
+        reply_payer=meta.get(REPLY_PAYER_META),
         shared_org_id=meta.get(SHARED_ORG_META),
+        mention=meta.get(MENTION_RUN_META),
     )
 
 

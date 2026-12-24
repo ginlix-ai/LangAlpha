@@ -500,6 +500,7 @@
   letter-spacing: 0.08em;
   padding-inline: 0.5rem;
 }
+:root:not([data-card-style]) [data-variant='underline'] > [data-slot='tab'] { padding-inline: 0; }
 [data-slot='tab']::before { content: var(--term-open); margin-right: 0.5ch; opacity: 0; }
 [data-slot='tab']::after { content: var(--term-close); margin-left: 0.5ch; opacity: 0; }
 [data-slot='tab'][data-active]::before,
@@ -602,7 +603,7 @@
   background-color: var(--color-bg-page);
   border-color: var(--color-shell-edge);
 }
-:root:not([data-card-style]) [data-slot='dialog']:not(.rounded-t-3xl) {
+:root:not([data-card-style]) [data-slot='dialog']:not(.rounded-t-3xl, .drawer-in) {
   border-radius: 6px;
 }
 :root:not([data-card-style]) [data-slot='dialog'],

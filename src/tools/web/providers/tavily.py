@@ -1,37 +1,34 @@
-"""Tavily provider: web search (official SDK), fetch (/extract, batch ≤ 20),
-and deep research (/research, async poll).
+"""Tavily provider: web search (/search), fetch (/extract, batch ≤ 20) and
+deep research (/research, async poll).
 
-Search goes through AsyncTavilyClient; fetch returns raw page markdown only —
-no objective support, so extraction happens through the llm policy. All read
-TAVILY_API_KEY.
+API docs: https://docs.tavily.com — auth via ``Authorization: Bearer``
+(TAVILY_API_KEY). Search bills per request by depth: ultra-fast, fast and
+basic one credit, advanced two. Fetch returns raw page markdown only (no
+objective support, so extraction happens through the llm policy).
 """
 
-import asyncio
 import logging
 import os
 import time
-from typing import Any, Dict, List, Literal, Optional, Tuple, Union
+from typing import Any, Dict, Tuple
 
 import httpx
-from tavily import AsyncTavilyClient
 
-from src.tools.turn_tool import turn_tool
-from src.tools.utils.validation_utils import validate_date_format, validate_image_url
 from src.tools.web.providers._shared import (
-    SNIPPET_MAX,
     assemble_results,
     clip_error,
     empty_content_error,
     error_from_httpx,
     error_response,
     is_empty_markdown,
-    lazy,
+    iso_date,
     missing_key_error,
     poll_until_terminal,
+    provider_key,
     report_or_empty,
     request_json,
-    search_failed,
-    search_refusal,
+    result_list,
+    search_json,
 )
 from src.tools.web.types import (
     FetchRequest,
@@ -40,6 +37,9 @@ from src.tools.web.types import (
     ResearchCitation,
     ResearchRequest,
     ResearchResult,
+    SearchRequest,
+    SearchResponse,
+    SearchResult,
     WebError,
     WebErrorType,
     WebToolError,
@@ -49,209 +49,6 @@ logger = logging.getLogger(__name__)
 
 _BASE_URL = "https://api.tavily.com"
 _TIMEOUT = 60.0
-
-
-def _filter_artifact_for_frontend(raw_results: Dict) -> Dict:
-    """Remove duplicated content fields from artifact.
-
-    The artifact is sent to frontend alongside cleaned_results.
-    Since cleaned_results already contains content/raw_content/score,
-    we remove these fields from the artifact to avoid duplication —
-    keeping a truncated ``snippet`` so result cards match the other
-    providers' artifact contract (title/url/favicon/snippet).
-
-    Args:
-        raw_results: Complete API response from Tavily
-
-    Returns:
-        Filtered artifact with content fields removed from results array
-    """
-    filtered = raw_results.copy()
-    filtered["type"] = "web_search"
-    filtered["search_engine"] = "tavily"
-
-    if "results" in filtered:
-        filtered["results"] = [
-            {
-                **{
-                    k: v
-                    for k, v in result.items()
-                    if k not in ("content", "raw_content", "score")
-                },
-                "snippet": (result.get("content") or "")[:SNIPPET_MAX],
-            }
-            for result in filtered["results"]
-        ]
-
-    return filtered
-
-
-class TavilySearchWrapper:
-    """Tavily search API wrapper using official AsyncTavilyClient SDK."""
-
-    def __init__(
-        self,
-        api_key: Optional[str] = None,
-        country: Optional[str] = None,
-    ):
-        self._api_key = api_key or os.environ.get("TAVILY_API_KEY", "")
-        if not self._api_key:
-            raise ValueError("TAVILY_API_KEY not provided or found in environment")
-        self._client = AsyncTavilyClient(api_key=self._api_key)
-        self._country = country
-
-    async def raw_results(
-        self,
-        query: str,
-        max_results: Optional[int] = 5,
-        search_depth: Optional[str] = "advanced",
-        include_domains: Optional[List[str]] = None,
-        exclude_domains: Optional[List[str]] = None,
-        include_answer: Optional[bool] = False,
-        include_raw_content: Optional[bool] = False,
-        include_images: Optional[bool] = False,
-        include_image_descriptions: Optional[bool] = False,
-        include_favicon: Optional[bool] = False,
-        time_range: Optional[str] = None,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
-        topic: Optional[str] = None,
-        country: Optional[str] = None,
-    ) -> Dict:
-        """Get results from the Tavily Search API"""
-        # Determine country: method param > instance config
-        effective_country = country or self._country
-
-        # Build search kwargs
-        kwargs = {
-            "query": query,
-            "max_results": max_results,
-            "search_depth": search_depth,
-            "include_domains": include_domains or [],
-            "exclude_domains": exclude_domains or [],
-            "include_answer": include_answer,
-            "include_raw_content": include_raw_content,
-            "include_images": include_images,
-            "include_image_descriptions": include_image_descriptions,
-        }
-
-        # Optional parameters
-        if include_favicon:
-            kwargs["include_favicon"] = include_favicon
-        if time_range:
-            kwargs["time_range"] = time_range
-        if start_date:
-            kwargs["start_date"] = start_date
-        if end_date:
-            kwargs["end_date"] = end_date
-        if topic:
-            kwargs["topic"] = topic
-
-        # Country only valid for topic="general" (or no topic)
-        if effective_country:
-            if topic is None or topic == "general":
-                kwargs["country"] = effective_country
-            else:
-                logger.warning(
-                    f"country='{effective_country}' ignored: only valid for topic='general', "
-                    f"but topic='{topic}' was specified"
-                )
-
-        return await self._client.search(**kwargs)
-
-    async def clean_results_with_images(
-        self, raw_results: Dict[str, List[Dict]]
-    ) -> List[Dict]:
-        """Clean results from Tavily Search API with async image validation.
-
-        Uses lenient validation (HEAD request) to filter out inaccessible images
-        for frontend display. This is different from strict validation used for
-        OpenAI Vision API.
-
-        Args:
-            raw_results: Raw results from Tavily API
-
-        Returns:
-            List of cleaned results with only accessible images
-        """
-        results = raw_results.get("results") or []
-        clean_results = []
-
-        # Process page results (no validation needed). Tolerate missing fields:
-        # one malformed row must not discard the whole (already billed) search.
-        for result in results:
-            clean_result = {
-                "type": "page",
-                "title": result.get("title") or "",
-                "url": result.get("url") or "",
-                "content": result.get("content") or "",
-                "score": result.get("score") or 0.0,
-            }
-            if raw_content := result.get("raw_content"):
-                clean_result["raw_content"] = raw_content
-            clean_results.append(clean_result)
-
-        # Process images with concurrent lenient validation
-        images = raw_results.get("images", [])
-        if not images:
-            return clean_results
-
-        logger.debug(f"Validating {len(images)} image(s) from Tavily (lenient mode for frontend)")
-
-        async def validate_single_image(image) -> Optional[Dict]:
-            """Helper to validate a single image and return cleaned result.
-
-            Handles both string URLs and dict format for robustness:
-            - String format: When include_image_descriptions=False (URL only)
-            - Dict format: When include_image_descriptions=True (URL + description)
-            """
-            # Handle both string URLs and dict format
-            if isinstance(image, str):
-                url = image
-                description = ""
-            elif isinstance(image, dict):
-                url = image.get("url", "")
-                description = image.get("description", "")
-            else:
-                logger.warning(f"Unexpected image format: {type(image).__name__}, skipping")
-                return None
-
-            if not url:
-                return None
-
-            # Use lenient validation (HEAD request) with longer timeout for frontend display
-            validated_url = await validate_image_url(url, timeout=10, strict=False)
-
-            if validated_url:
-                return {
-                    "type": "image",
-                    "image_url": validated_url,  # Use validated URL (possibly upgraded to HTTPS)
-                    "image_description": description,
-                }
-            else:
-                logger.debug(f"Skipping inaccessible image URL: {url}")
-                return None
-
-        # Run all validations concurrently
-        validation_results = await asyncio.gather(
-            *[validate_single_image(img) for img in images],
-            return_exceptions=True
-        )
-
-        # Filter out None values and exceptions
-        valid_images = []
-        for result in validation_results:
-            if result and not isinstance(result, Exception):
-                valid_images.append(result)
-            elif isinstance(result, Exception):
-                logger.error(f"Image validation error: {result}")
-
-        # Add validated images to results
-        clean_results.extend(valid_images)
-
-        logger.debug(f"Image validation: {len(valid_images)}/{len(images)} images accessible")
-
-        return clean_results
 
 
 class TavilyFetchAdapter:
@@ -406,143 +203,141 @@ class TavilyResearchAdapter:
         )
 
 
-def build_web_search_tool(
-    max_results: int = 10,
-    default_time_range: Optional[str] = None,
-    verbose: bool = True,
-    search_depth: str = "basic",
-    include_domains: Optional[List[str]] = None,
-    exclude_domains: Optional[List[str]] = None,
-    include_answer: bool = False,
-    include_favicon: bool = True,
-    country: Optional[str] = None,
-):
-    """Build a per-request Tavily web_search tool.
+# --- search -------------------------------------------------------------------
 
-    Each call returns a fresh tool whose settings live in closure scope, so
-    concurrent requests with different settings (e.g. per-user search depth)
-    can't race. The API wrapper is created lazily inside the tool call so a
-    missing TAVILY_API_KEY surfaces as a per-call error, not a build crash.
+# The API's cap.
+_MAX_RESULTS = 20
 
-    Args:
-        max_results: Maximum number of search results to return.
-        default_time_range: Default time range filter (d/w/m/y or day/week/month/year).
-            Used as fallback if LLM doesn't specify time_range in query.
-        verbose: Control verbosity of search results.
-            True (default): Include images (raw_content always disabled).
-            False: Text-only results without images (lightweight for planning).
-        search_depth: Tavily search depth - "ultra-fast", "fast", "basic"
-            (default), or "advanced".
-        include_domains: List of domains to include in search.
-        exclude_domains: List of domains to exclude from search.
-        include_answer: Whether to include Tavily's answer in results.
-        include_favicon: Whether to include favicon URLs in artifact.
-        country: Country for localized results (lowercase, e.g., "united states").
-            Only valid for topic="general". Examples: "china", "japan", "germany".
-    """
-    include_domains = include_domains or []
-    exclude_domains = exclude_domains or []
-    _get_api_wrapper = lazy(lambda: TavilySearchWrapper(country=country))
+# Extract chunks per page, for about 1k chars a result (ten near 10k in a
+# live probe). Basic and fast chunks run ~500 chars and keep the default
+# three; advanced's run ~800, so two. Ultra-fast returns one summary a page
+# and takes no chunk count.
+_CHUNKS_PER_SOURCE = {"basic": 3, "fast": 3, "advanced": 2}
 
-    @turn_tool(response_format="content_and_artifact")
-    async def web_search(
-        query: str,
-        time_range: Optional[Literal["day", "week", "month", "year", "d", "w", "m", "y"]] = None,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
-        topic: Optional[Literal["general", "news", "finance"]] = "general",
-    ) -> Tuple[Union[List[Dict[str, Any]], str], Dict[str, Any]]:
-        """Search the web for current information, news, and facts.
+# The depths that take ``country``; fast and ultra-fast refuse it with a 400.
+_COUNTRY_DEPTHS = frozenset({"basic", "advanced"})
 
-        Use when you need to:
-        - Find recent news or current events
-        - Look up facts, statistics, or real-time data
-        - Research topics beyond your knowledge cutoff
-        - Verify or update information
+# Tavily windows are a day or longer: the search service asks for the last
+# day instead of the last hour.
+_TIME_RANGE = {"d": "day", "w": "week", "m": "month", "y": "year"}
 
-        Args:
-            query: Search query to look up
-            time_range: Filter by recency - 'day'/'d' (24h), 'week'/'w' (7d),
-                'month'/'m' (30d), 'year'/'y' (365d).
-                Ignored if start_date or end_date is provided.
-            start_date: Start date for results (YYYY-MM-DD format).
-                Takes priority over time_range.
-            end_date: End date for results (YYYY-MM-DD format).
-                Takes priority over time_range.
-            topic: Search topic - 'general' (default), 'news', or 'finance'
+# ISO 3166-1 alpha-2 -> the country names the API accepts (its documented
+# enum; a code outside it is refused with a 400, so it is reported ignored).
+_COUNTRY_NAMES = {
+    "AF": "afghanistan", "AL": "albania", "DZ": "algeria", "AD": "andorra",
+    "AO": "angola", "AR": "argentina", "AM": "armenia", "AU": "australia",
+    "AT": "austria", "AZ": "azerbaijan", "BS": "bahamas", "BH": "bahrain",
+    "BD": "bangladesh", "BB": "barbados", "BY": "belarus", "BE": "belgium",
+    "BZ": "belize", "BJ": "benin", "BT": "bhutan", "BO": "bolivia",
+    "BA": "bosnia and herzegovina", "BW": "botswana", "BR": "brazil",
+    "BN": "brunei", "BG": "bulgaria", "BF": "burkina faso", "BI": "burundi",
+    "KH": "cambodia", "CM": "cameroon", "CA": "canada", "CV": "cape verde",
+    "CF": "central african republic", "TD": "chad", "CL": "chile", "CN": "china",
+    "CO": "colombia", "KM": "comoros", "CG": "congo", "CR": "costa rica",
+    "HR": "croatia", "CU": "cuba", "CY": "cyprus", "CZ": "czech republic",
+    "DK": "denmark", "DJ": "djibouti", "DO": "dominican republic", "EC": "ecuador",
+    "EG": "egypt", "SV": "el salvador", "GQ": "equatorial guinea", "ER": "eritrea",
+    "EE": "estonia", "ET": "ethiopia", "FJ": "fiji", "FI": "finland", "FR": "france",
+    "GA": "gabon", "GM": "gambia", "GE": "georgia", "DE": "germany", "GH": "ghana",
+    "GR": "greece", "GT": "guatemala", "GN": "guinea", "HT": "haiti", "HN": "honduras",
+    "HU": "hungary", "IS": "iceland", "IN": "india", "ID": "indonesia", "IR": "iran",
+    "IQ": "iraq", "IE": "ireland", "IL": "israel", "IT": "italy", "JM": "jamaica",
+    "JP": "japan", "JO": "jordan", "KZ": "kazakhstan", "KE": "kenya", "KW": "kuwait",
+    "KG": "kyrgyzstan", "LV": "latvia", "LB": "lebanon", "LS": "lesotho",
+    "LR": "liberia", "LY": "libya", "LI": "liechtenstein", "LT": "lithuania",
+    "LU": "luxembourg", "MG": "madagascar", "MW": "malawi", "MY": "malaysia",
+    "MV": "maldives", "ML": "mali", "MT": "malta", "MR": "mauritania",
+    "MU": "mauritius", "MX": "mexico", "MD": "moldova", "MC": "monaco",
+    "MN": "mongolia", "ME": "montenegro", "MA": "morocco", "MZ": "mozambique",
+    "MM": "myanmar", "NA": "namibia", "NP": "nepal", "NL": "netherlands",
+    "NZ": "new zealand", "NI": "nicaragua", "NE": "niger", "NG": "nigeria",
+    "KP": "north korea", "MK": "north macedonia", "NO": "norway", "OM": "oman",
+    "PK": "pakistan", "PA": "panama", "PG": "papua new guinea", "PY": "paraguay",
+    "PE": "peru", "PH": "philippines", "PL": "poland", "PT": "portugal",
+    "QA": "qatar", "RO": "romania", "RU": "russia", "RW": "rwanda",
+    "SA": "saudi arabia", "SN": "senegal", "RS": "serbia", "SG": "singapore",
+    "SK": "slovakia", "SI": "slovenia", "SO": "somalia", "ZA": "south africa",
+    "KR": "south korea", "SS": "south sudan", "ES": "spain", "LK": "sri lanka",
+    "SD": "sudan", "SE": "sweden", "CH": "switzerland", "SY": "syria",
+    "TW": "taiwan", "TJ": "tajikistan", "TZ": "tanzania", "TH": "thailand",
+    "TG": "togo", "TT": "trinidad and tobago", "TN": "tunisia", "TR": "turkey",
+    "TM": "turkmenistan", "UG": "uganda", "UA": "ukraine",
+    "AE": "united arab emirates", "GB": "united kingdom", "US": "united states",
+    "UY": "uruguay", "UZ": "uzbekistan", "VE": "venezuela", "VN": "vietnam",
+    "YE": "yemen", "ZM": "zambia", "ZW": "zimbabwe",
+}
 
-        Returns:
-            Ranked results as titles, snippets and URLs — not full page text.
-        """
-        try:
-            validate_date_format(start_date)
-            validate_date_format(end_date)
-        except ValueError as e:
-            # A malformed date is the agent's mistake, not a failed search.
-            return search_refusal(e, query)
 
-        try:
-            # Prioritization logic: dates > LLM time_range > default_time_range
-            effective_time_range = None
-            effective_start_date = None
-            effective_end_date = None
+class TavilySearchAdapter:
+    name = "tavily"
+    supports = frozenset({
+        "topic", "time_range", "start_date", "end_date",
+        "include_domains", "exclude_domains", "country", "language",
+    })
+    finest_window = "d"
+    date_zone = None
 
-            if start_date or end_date:
-                # Use dates if provided (highest priority)
-                effective_start_date = start_date
-                effective_end_date = end_date
-                logger.debug(
-                    f"Using date range: start_date={start_date}, end_date={end_date} "
-                    f"(ignoring time_range={time_range}, default={default_time_range})"
-                )
+    async def search(self, req: SearchRequest, native_params: Dict[str, Any]) -> SearchResponse:
+        depth = native_params.get("search_depth", "basic")
+        ignored = []
+        payload: Dict[str, Any] = {
+            "query": req.query,
+            "search_depth": depth,
+            "topic": req.topic,
+            "max_results": min(req.max_results, _MAX_RESULTS),
+            # Off by default on general search, so the agent never saw a date.
+            "include_published_date": True,
+            "include_favicon": True,
+        }
+        if depth in _CHUNKS_PER_SOURCE:
+            payload["chunks_per_source"] = _CHUNKS_PER_SOURCE[depth]
+        # The service has already cleared time_range when a date is set.
+        if req.time_range:
+            payload["time_range"] = _TIME_RANGE[req.time_range]
+        if req.start_date:
+            payload["start_date"] = req.start_date
+        if req.end_date:
+            payload["end_date"] = req.end_date
+        if req.time_range or req.start_date or req.end_date:
+            # Undated pages pass a date window by default; drop them.
+            payload["filter_by_published_date"] = True
+        if req.include_domains:
+            payload["include_domains"] = list(req.include_domains)
+        if req.exclude_domains:
+            payload["exclude_domains"] = list(req.exclude_domains)
+        if req.country:
+            name = _COUNTRY_NAMES.get(req.country)
+            # Country boosts general search only, at the slower depths.
+            if name and req.topic == "general" and depth in _COUNTRY_DEPTHS:
+                payload["country"] = name
             else:
-                # Use LLM-provided time_range, or fall back to default
-                effective_time_range = time_range or default_time_range
-                logger.debug(
-                    f"Using time_range: {effective_time_range} "
-                    f"(LLM: {time_range}, default: {default_time_range})"
-                )
+                ignored.append("country")
+        if req.language:
+            payload["language"] = req.language
+            payload["filter_by_language"] = True
 
-            # Verbosity control: determine what to include based on verbose
-            # Always disable raw_content to reduce response size
-            include_raw_content = False
-            if verbose:
-                include_images = True
-                include_image_descriptions = True
-                logger.debug("Verbose mode: including images (raw_content disabled)")
-            else:
-                include_images = False
-                include_image_descriptions = False
-                logger.debug("Lightweight mode: text-only results")
-
-            api = _get_api_wrapper()
-            raw_results = await api.raw_results(
-                query,
-                max_results,
-                search_depth,
-                include_domains,
-                exclude_domains,
-                include_answer,
-                include_raw_content,
-                include_images,
-                include_image_descriptions,
-                include_favicon=include_favicon,
-                time_range=effective_time_range,
-                start_date=effective_start_date,
-                end_date=effective_end_date,
-                topic=topic,
+        data = await search_json(
+            "POST", f"{_BASE_URL}/search", provider="Tavily", timeout=_TIMEOUT,
+            json_body=payload,
+            headers={"Authorization": f"Bearer {provider_key(self.name)}"},
+        )
+        results = tuple(
+            SearchResult(
+                title=item.get("title") or "",
+                url=item.get("url") or "",
+                content=item.get("content") or "",
+                published_date=iso_date(item.get("published_date")),
+                favicon=item.get("favicon"),
             )
+            for item in result_list(data, "results", provider="Tavily")
+        )
+        return SearchResponse(
+            results=results,
+            provider=self.name,
+            search_type=depth,
+            ignored=tuple(ignored),
+            ui={"request_id": data.get("request_id")},
+        )
 
-            cleaned_results = await api.clean_results_with_images(raw_results)
-            logger.debug(f"Tavily search completed: {len(cleaned_results)} results")
 
-            # Filter artifact to remove duplicated content fields
-            filtered_artifact = _filter_artifact_for_frontend(raw_results)
-
-            return cleaned_results, filtered_artifact
-
-        except Exception as e:  # broad: the Tavily SDK raises its own hierarchy
-            logger.error(f"Tavily search failed: {e}", exc_info=True)
-            return search_failed(e, query)
-
-    return web_search
+search_adapter = TavilySearchAdapter()

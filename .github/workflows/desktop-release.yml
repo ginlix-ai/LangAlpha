@@ -99,7 +99,7 @@ jobs:
     steps:
       # For desktop/scripts/make-release-index.mjs, which names the platform of
       # each installer for the notes. At the commit the binaries were built from.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -125,7 +125,7 @@ jobs:
             *) echo "::error::$SHA is not at or past the nightly at $nightly ($status). Release from a commit that includes it."; exit 1 ;;
           esac
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
 
@@ -247,6 +247,12 @@ jobs:
             echo "::error::no installers matched; refusing to publish an empty release"
             exit 1
           fi
+          # Their SHA-256s, attached beside them as SHA256SUMS, for
+          # `sha256sum -c --ignore-missing SHA256SUMS` after a download.
+          while IFS= read -r asset; do
+            (cd "$(dirname "$asset")" && sha256sum -- "$(basename "$asset")")
+          done < assets.txt > SHA256SUMS
+          echo SHA256SUMS >> assets.txt
           while IFS= read -r asset; do
             echo "uploading $(basename "$asset")"
             gh release upload "$tag" "$asset" --clobber --repo "$REPO"
@@ -262,7 +268,7 @@ jobs:
 
       # A Python of its own: the runner's moves with the image, and a pinned
       # PyYAML stops having a wheel for it the day it does.
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: vars.DESKTOP_UPDATE_FEED != ''
         with:
           python-version: '3.13'

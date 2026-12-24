@@ -1,4 +1,4 @@
-import type { QueryClient } from '@tanstack/react-query';
+import { hashKey, type QueryClient } from '@tanstack/react-query';
 import { toast } from '@/components/ui/use-toast';
 import { authSessionCheck, registerAuthReset } from '@/lib/authResets';
 import { isThreadRemoved, markThreadArchived } from '@/lib/deletedThreads';
@@ -9,6 +9,7 @@ import { getThread, updateThread, updateThreadTitle } from '../utils/api';
 import { denialMessage } from '../utils/denialMessage';
 import { getNavPrefs } from '../utils/navPrefs';
 import { workspaceThreadsQuery } from '../utils/threadQueries';
+import { navHidesBotWork } from '../utils/navBotThreads';
 import { releaseThreadOrderFreeze } from './navOrderFreeze';
 
 type Translate = Parameters<typeof denialMessage>[1];
@@ -34,6 +35,18 @@ function mapSearchTurns(data: unknown, threadId: string, mapRows: (rows: Row[]) 
 }
 
 /**
+ * Read the sidebar's first page of a workspace's threads again. Fetched
+ * outright: the tree's observers are cache-only, so the query reads as
+ * disabled, and an invalidate or refetchQueries would pass it by.
+ */
+function refetchSidebarPage(queryClient: QueryClient, workspaceId: string) {
+  return queryClient.fetchQuery({
+    ...workspaceThreadsQuery(workspaceId, getNavPrefs().threadPageSize, navHidesBotWork(queryClient)),
+    staleTime: 0,
+  });
+}
+
+/**
  * Patch one thread's row in every cached list holding it (the sidebar's
  * pages, the gallery's, the recent threads, the palette's search answers and
  * the conversation matches in them, and the nav tree's "Show more" store), save it with PATCH /threads/{id}, and put
@@ -49,9 +62,9 @@ async function patchThreadRow(
   mapRows: (rows: Row[]) => Row[],
   skipKey?: (key: readonly unknown[]) => boolean,
 ): Promise<boolean> {
-  // The matches first: the rows' patch below then snapshots an answer it
-  // shares with them as the matches left it, so putting back both in the
-  // reverse order leaves the answer as it was.
+  // The matches first; the rows' patch below then goes over the answer they
+  // share, and the two make one snapshot, each entry's value from before
+  // either patch, so one rollback puts the answer back as it was.
   const previousTurns: Array<[readonly unknown[], unknown]> = [];
   for (const [key, data] of queryClient.getQueriesData({ queryKey: queryKeys.threads.searchAll() })) {
     const next = mapSearchTurns(data, threadId, mapRows);
@@ -65,11 +78,25 @@ async function patchThreadRow(
     (rows) => (rows.some((row) => row.thread_id === threadId) ? mapRows(rows) : rows),
     { skipKey },
   );
+  const rowsPatched = new Map(previous.cache.map((entry) => [hashKey(entry[0]), entry]));
+  for (const [key, data] of previousTurns) {
+    const entry = rowsPatched.get(hashKey(key));
+    if (entry) entry[1] = data;
+    else previous.cache.push([key, data, queryClient.getQueryData(key)]);
+  }
   try {
     await updateThread(threadId, updates);
   } catch (e) {
-    rollbackThreadRows(queryClient, previous);
-    for (const [key, data] of previousTurns) queryClient.setQueryData(key, data);
+    // A list changed since the patch keeps that change and may still carry
+    // this one, so the server's copy settles it.
+    if (rollbackThreadRows(queryClient, previous)) {
+      refreshThreadLists(queryClient, workspaceId);
+      // The bots' conversations are rows under `threads` the bots read
+      // writes (useBots), and no thread list read reaches them.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bots.list() });
+      void refetchSidebarPage(queryClient, workspaceId).catch((err: unknown) =>
+        console.warn('[threadRowMutations] Refetch after a refused change failed:', err));
+    }
     console.warn('[threadRowMutations] Failed to update thread:', e);
     return false;
   }
@@ -84,8 +111,7 @@ async function patchThreadRow(
  * then is the nav tree's frozen order released (the same rule as a workspace's
  * pin): any render while the cache is merely stale would re-freeze the old
  * order, and an unpinned row would keep its pinned-era place for the session.
- * The page-0 entry is fetched explicitly, since the tree's cache-only
- * observers make that query "disabled" and refetchQueries skips it.
+ * The page-0 entry is fetched outright (refetchSidebarPage).
  */
 export async function pinThreadRow(queryClient: QueryClient, workspaceId: string, threadId: string, pinned: boolean): Promise<boolean> {
   const updates = { is_pinned: pinned };
@@ -94,7 +120,7 @@ export async function pinThreadRow(queryClient: QueryClient, workspaceId: string
   );
   if (!ok) return false;
   try {
-    await queryClient.fetchQuery({ ...workspaceThreadsQuery(workspaceId, getNavPrefs().threadPageSize), staleTime: 0 });
+    await refetchSidebarPage(queryClient, workspaceId);
   } catch (e) {
     // Released anyway: re-snapshotting from the patched cache beats a stuck order.
     console.warn('[threadRowMutations] Post-pin refetch failed:', e);

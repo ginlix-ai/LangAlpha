@@ -85,6 +85,11 @@ def compaction_profile_for(entry: dict[str, Any] | None) -> str | None:
     return None
 
 
+#: ``digest``: the last messages and answers, on the Background model.
+#: ``thread``: the whole conversation, on the model it runs on.
+SUGGESTION_CONTEXTS: tuple[str, ...] = ("digest", "thread")
+
+
 @dataclass(frozen=True)
 class Tuning:
     """The settings a user may set per account or per model.
@@ -104,6 +109,10 @@ class Tuning:
     #: its next turn start from ``cold_compact_tokens``. None leaves it on.
     #: The account's alone (``ACCOUNT_FIELDS``).
     cold_compaction: bool | None = None
+    #: What a suggested next message is predicted from
+    #: (``SUGGESTION_CONTEXTS``). None goes by who pays for the turn. The
+    #: account's alone.
+    suggestion_context: str | None = None
 
 
 #: Every setting :class:`Tuning` holds. Derived from it so the field list and
@@ -113,7 +122,7 @@ TUNING_FIELDS: tuple[str, ...] = tuple(f.name for f in fields(Tuning))
 #: Settings the account holds for every model: no per-model profile may set
 #: them, and one a profile stored anyway is not read, so the account's switch
 #: is the whole answer.
-ACCOUNT_FIELDS: frozenset[str] = frozenset({"cold_compaction"})
+ACCOUNT_FIELDS: frozenset[str] = frozenset({"cold_compaction", "suggestion_context"})
 
 #: Settings a per-model profile may override.
 PROFILE_FIELDS: tuple[str, ...] = tuple(f for f in TUNING_FIELDS if f not in ACCOUNT_FIELDS)
@@ -150,6 +159,7 @@ def validate_tuning(
     for field, valid in (
         ("prompt_guidance", GUIDANCE_LEVELS),
         ("compaction_profile", COMPACTION_PROFILE_NAMES),
+        ("suggestion_context", SUGGESTION_CONTEXTS),
     ):
         value = values.get(field)
         if value is not None and value not in valid:

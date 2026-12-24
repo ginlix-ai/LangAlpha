@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from ptc_agent.core.paths import SandboxLayout
+from harness.core.paths import SandboxLayout
 from src.server.services.persistence import backup
 from src.server.services.persistence.transfer import ScanEntry, ScanResult
 from tests.unit.server.services._no_db import NoDbConn

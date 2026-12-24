@@ -45,8 +45,8 @@ function refused412() {
 const MARK: DriveMemoMark = { marked: true, status: 'draft', tickers: [], final_seq: null, final_at: null };
 
 function setup({ atHeadDocument = true, memo = false }: { atHeadDocument?: boolean; memo?: boolean } = {}) {
-  const page = { path: 'notes/q3.md', entry: { ...entryAt(SHA.base), memo: memo ? MARK : null }, head: headAt(SHA.base, 'base') };
-  const view = renderHookWithProviders(() => useDriveEditor('space-1', page.path, page.entry, page.head, atHeadDocument));
+  const page = { space: 'space-1', path: 'notes/q3.md', entry: { ...entryAt(SHA.base), memo: memo ? MARK : null }, head: headAt(SHA.base, 'base') };
+  const view = renderHookWithProviders(() => useDriveEditor(page.space, page.path, page.entry, page.head, atHeadDocument));
   let value = '';
   const model = {
     getValue: () => value,
@@ -82,7 +82,14 @@ function setup({ atHeadDocument = true, memo = false }: { atHeadDocument?: boole
     page.head = headAt(SHA.theirs, 'theirs');
     view.rerender();
   };
-  return { ...view, start, type, moveHead, openFile, unmark, swapIn };
+  /** Another space's file at the same path comes into view, as Back and Forward bring it. */
+  const openSpace = (space: string, id: string) => {
+    page.space = space;
+    page.entry = { ...entryAt(SHA.theirs), id };
+    page.head = headAt(SHA.theirs, 'theirs');
+    view.rerender();
+  };
+  return { ...view, start, type, moveHead, openFile, unmark, swapIn, openSpace };
 }
 
 beforeEach(() => {
@@ -104,6 +111,22 @@ describe('useDriveEditor: another file at the path', () => {
     expect(result.current.canSave).toBe(false);
     expect(result.current.theirs).toBeNull();
     expect(result.current.behind).toBe(false);
+  });
+});
+
+describe("useDriveEditor: another space's file at the same path", () => {
+  it('is not being edited, and the draft waits for the file it was written for', () => {
+    const { result, start, type, openSpace } = setup();
+    start();
+    type('mine');
+    openSpace('space-2', 'e9');
+
+    expect(result.current.session).toBeNull();
+    expect(draftOf('e1')).toMatchObject({ draft: 'mine' });
+    expect(draftOf('e9')).toBeUndefined();
+
+    openSpace('space-1', 'e1');
+    expect(result.current.session).toMatchObject({ entryId: 'e1', draft: 'mine' });
   });
 });
 

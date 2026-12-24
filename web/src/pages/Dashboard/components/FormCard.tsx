@@ -1,5 +1,6 @@
 import type React from 'react';
 import { TermCard } from '@/pages/ChatAgent/components/charts/TermCard';
+import { TermLogo } from '@/packs/finance/chat/TermMarks';
 import { TermPanelContext } from '@/pages/ChatAgent/components/charts/termContext';
 import { cn } from '@/lib/utils';
 import './dashForms.css';
@@ -28,7 +29,7 @@ export function FormCard({
 }): React.ReactElement {
   return (
     <TermPanelContext value={true}>
-      <TermCard title={title} symbol={symbol} sub={sub} meta={meta}>
+      <TermCard title={title} logo={<TermLogo symbol={symbol} />} sub={sub} meta={meta}>
         <div className={cn('dash-form-body', className)}>{children}</div>
       </TermCard>
     </TermPanelContext>

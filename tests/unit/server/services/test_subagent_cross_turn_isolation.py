@@ -21,7 +21,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent.registry import (
     BackgroundTask,
     BackgroundTaskRegistry,
 )
@@ -275,13 +275,9 @@ class TestRegistryEvictionAfterDrain:
         bg_store = MagicMock()
         bg_store.get_registry = AsyncMock(return_value=registry)
 
-        # Stub the cache to a disabled-style object so deletes no-op.
         with patch(
             f"{REGISTRY_STORE_MOD}.BackgroundRegistryStore.get_instance",
             return_value=bg_store,
-        ), patch(
-            "src.server.services.runs.subagent_collection.get_cache_client",
-            side_effect=Exception("no cache"),
         ), patch(
             "src.server.services.runs.subagent_collection.get_sse_drain_timeout",
             return_value=0.1,
@@ -317,16 +313,11 @@ class TestRegistryEvictionAfterDrain:
 
         bg_store = MagicMock()
         bg_store.get_registry = AsyncMock(return_value=registry)
-        cache = MagicMock()
-        cache.delete = AsyncMock()
 
         try:
             with patch(
                 f"{REGISTRY_STORE_MOD}.BackgroundRegistryStore.get_instance",
                 return_value=bg_store,
-            ), patch(
-                "src.server.services.runs.subagent_collection.get_cache_client",
-                return_value=cache,
             ), patch(
                 "src.server.services.runs.subagent_collection.get_sse_drain_timeout",
                 return_value=0.1,
@@ -337,7 +328,6 @@ class TestRegistryEvictionAfterDrain:
 
             assert task.asyncio_task is new_writer  # handles untouched
             assert task.per_call_records == [{"model": "m"}]  # usage kept
-            cache.delete.assert_not_awaited()  # round-2 keys not nuked
             assert registry._tasks.get("tc-a") is task  # not evicted
         finally:
             new_writer.cancel()

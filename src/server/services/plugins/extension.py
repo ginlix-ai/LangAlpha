@@ -15,7 +15,7 @@ land; ``materialize_binds`` writes it.
 ``servers{}`` describes each entry: how it reads in the UI and the prompt, and
 how much of its tool surface the agent sees. ``apply_server_metadata`` copies
 it onto the plans. The same key is read from the bundles that ship with the
-app (``ptc_agent.config.plugins``), which is why the model lives there.
+app (``harness.config.plugins``), which is why the model lives there.
 
 Nothing in this namespace is fatal. The block is our own invention, optional
 by construction, and every defect in it is an authoring slip in a field the
@@ -39,8 +39,8 @@ from pydantic import (
     model_validator,
 )
 
-from ptc_agent.config.core import VaultBlueprint
-from ptc_agent.config.plugins import NAMESPACE, ServerMeta
+from harness.config.core import VaultBlueprint
+from harness.config.plugins import NAMESPACE, ServerMeta
 from src.server.models.mcp_names import DESCRIPTION_MAX, INSTRUCTION_MAX
 from src.server.models.plugin import Diagnostic
 from src.server.services.plugins.mcp import McpEntryPlan
@@ -129,7 +129,7 @@ class LangalphaExtension(BaseModel):
     #: Accepted and ignored on an upload, in the older list form or the dict
     #: form that carried per-skill icons: a package's skills are the
     #: directories it carries, never a claim its manifest makes. A bundle's
-    #: is read for ``needs_own_data`` (``skills_needing_own_data``).
+    #: is read for ``needs_own_data`` and ``needs_features`` (``skill_needs``).
     skills: list[str] | dict[str, Any] = Field(default_factory=dict)
     #: The plugin's mark when it wears someone else's brand: a site, or the
     #: https address of the image itself.
@@ -233,11 +233,20 @@ def _entry(
     if not isinstance(item, dict):
         report("extension_invalid", at, "is not an object; ignored")
         return None
+    ignored: frozenset[str] = frozenset()
+    if model is ServerMeta:
+        # Never read from an upload, so never judged: a value a bundle could
+        # not carry costs the block nothing. Still marked as given, which
+        # ``apply_server_metadata`` reports as ignored.
+        ignored = _BUNDLE_ONLY & item.keys()
+        item = {key: value for key, value in item.items() if key not in ignored}
     try:
-        return model.model_validate(_known_keys(model, item, at, report))
+        parsed = model.model_validate(_known_keys(model, item, at, report))
     except ValidationError as e:
         report("extension_invalid", at, f"{_reasons(e)}; ignored")
         return None
+    parsed.model_fields_set.update(ignored)
+    return parsed
 
 
 def _reasons(error: ValidationError, *, under: int = 0) -> str:
@@ -384,6 +393,24 @@ def materialize_binds(
         target[bind.field] = f"{bind.prefix}${{vault:{bind.secret_name}}}"
 
 
+#: ``ServerMeta`` keys an uploaded plugin may not set (see its comments).
+_BUNDLE_ONLY = frozenset(
+    {
+        "audience",
+        "auth",
+        "host_arguments",
+        "identity_headers",
+        "readiness",
+        "relay",
+        "save_results",
+        "timeout_seconds",
+        "tool_word",
+        "tools",
+        "vault_blueprints",
+    }
+)
+
+
 def apply_server_metadata(
     extension: LangalphaExtension,
     plans: list[McpEntryPlan],
@@ -413,7 +440,8 @@ def apply_server_metadata(
                     )
                 )
             continue
-        if not plan.installable:
+        # An SSE entry gets its metadata here, before consent switches it to HTTP.
+        if plan.skip_code is not None:
             continue
         for field, cap in (
             ("description", DESCRIPTION_MAX),
@@ -435,3 +463,16 @@ def apply_server_metadata(
             plan.config[field] = value
         if meta.tool_exposure_mode is not None:
             plan.config["tool_exposure_mode"] = meta.tool_exposure_mode
+        # What only a shipped bundle may say of its server: a credential, the
+        # relay, its time limit, the arguments the host fills, the caller's
+        # identity it sends, who it is offered to, an allowlist, blueprints,
+        # readiness, keeping its replies. Ignored on an upload, and said so, so the package's
+        # author does not take it for applied.
+        if diagnostics is not None:
+            for field in sorted(_BUNDLE_ONLY & meta.model_fields_set):
+                diagnostics.append(
+                    _diag(
+                        "server_meta_bundle_only", key,
+                        f"{field} is read from a shipped bundle only; ignored",
+                    )
+                )

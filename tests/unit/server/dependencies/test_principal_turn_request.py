@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from src.server.database import order_attempts
+from src.packs.finance.database import order_attempts
 from src.server.database.home_workspace import get_home_workspace_id
 from src.server.dependencies.principal import (
     _CLI_CALL,
@@ -126,6 +126,7 @@ async def test_an_order_mixed_into_an_otherwise_plain_answer_is_still_an_order(w
     assert refusal.detail["type"] == "order_decision_forbidden"
 
 
+@pytest.mark.pack("finance")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("principal", NOT_A_COMPUTER)
 async def test_no_token_answers_a_thread_whose_order_waits(world, principal):

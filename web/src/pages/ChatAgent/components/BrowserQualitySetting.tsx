@@ -18,7 +18,7 @@ export function BrowserQualitySetting({ computer }: { computer: Computer }) {
   return (
     <section className="computer-details-group">
       <h3 id={labelId} className="computer-details-title">
-        {t('computer.browserQuality.label', 'Live view quality')}
+        {t('computers:computer.browserQuality.label', 'Live view quality')}
       </h3>
       <SegmentedControl<QualityChoice>
         value={value}
@@ -34,19 +34,19 @@ export function BrowserQualitySetting({ computer }: { computer: Computer }) {
       />
       <p className="mt-1.5 text-[12px]" style={{ color: 'var(--color-text-secondary)' }}>
         {value === 'auto' && autoIs
-          ? t('computer.browserQuality.autoIs', 'Auto uses {{quality}} on this computer.', { quality: label(autoIs) }) + ' '
+          ? t('computers:computer.browserQuality.autoIs', 'Auto uses {{quality}} on this computer.', { quality: label(autoIs) }) + ' '
           : ''}
         {value === 'retina' && !retinaHeld
-          ? t('computer.browserQuality.retinaCost', 'Retina takes about a whole CPU while someone watches.') + ' '
+          ? t('computers:computer.browserQuality.retinaCost', 'Retina takes about a whole CPU while someone watches.') + ' '
           : ''}
         {/* The computer itself falls back to Sharp below two CPUs. */}
         {retinaHeld
           ? (value === 'retina'
-              ? t('computer.browserQuality.retinaFallback', 'Retina needs 2 or more CPUs, so this computer uses Sharp.')
-              : t('computer.browserQuality.retinaHeld', 'Retina needs 2 or more CPUs.')) + ' '
+              ? t('computers:computer.browserQuality.retinaFallback', 'Retina needs 2 or more CPUs, so this computer uses Sharp.')
+              : t('computers:computer.browserQuality.retinaHeld', 'Retina needs 2 or more CPUs.')) + ' '
           : ''}
         {t(
-          'computer.browserQuality.hint',
+          'computers:computer.browserQuality.hint',
           'Sharper is clearer and uses more bandwidth. It applies the next time the browser opens.',
         )}
       </p>

@@ -62,11 +62,16 @@ function ComputerCard({ computer, place, thisMac, showProvider, actions, onOpenD
       <div className="computer-card-body" {...rail.content}>
         <span className="computer-card-name truncate">{computer.name}</span>
         <ComputerFacts computer={computer} showProvider={showProvider} />
-        <ComputerNotes computer={computer} thisMac={thisMac} />
+        {/* One note, at the same height in every state: a note coming or going
+            would resize the card, and the dialog with it, under the pointer.
+            How a machine of the user's own is connected is said in its details. */}
+        <div className="computer-card-notes">
+          <ComputerNotes computer={computer} thisMac={thisMac} variant="card" />
+        </div>
 
         <ComputerSpecRows computer={computer}>
           <div>
-            <dt>{t('computer.card.disk', 'Disk')}</dt>
+            <dt>{t('computers:computer.card.disk', 'Disk')}</dt>
             <dd>
               <DiskUsageText disk={disk} />
             </dd>
@@ -82,7 +87,7 @@ function ComputerCard({ computer, place, thisMac, showProvider, actions, onOpenD
           <StartFailureAction computer={computer} actions={actions} />
           <PowerButton computer={computer} actions={actions} />
           <Button variant="ghost" size="sm" className="ml-auto gap-0.5" onClick={onOpenDetails} data-computer-details>
-            {t('computer.card.details', 'Details')}
+            {t('computers:computer.card.details', 'Details')}
             <ChevronRight className="h-3.5 w-3.5" />
           </Button>
         </div>

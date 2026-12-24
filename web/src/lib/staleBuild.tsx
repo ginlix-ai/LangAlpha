@@ -248,9 +248,13 @@ export function reportStaleBuild(reason: string, options?: { silent?: boolean })
  * switch already unmounts the page being left, and a turn keeps running on the
  * server and resumes on load, so loading the next page fresh costs the user
  * nothing the switch did not. The toast stays the way out for someone who never
- * switches. `idle` reports work only the caller sees (React Query's mutations).
+ * switches. `idle` reports work only the caller sees (React Query's mutations);
+ * `wanted` is asked on every poll and ends the wait once it says no.
  */
-export function reloadIfStale(idle: () => boolean = () => true): void {
+export function reloadIfStale(
+  idle: () => boolean = () => true,
+  wanted: () => boolean = () => true,
+): void {
   // Only on the server's word. A chunk that failed to load also reads as a
   // stale build, and so does one a flaky network dropped on a current build;
   // that case keeps its toast rather than reloading into an offline page.
@@ -261,18 +265,13 @@ export function reloadIfStale(idle: () => boolean = () => true): void {
   // pick there is not saved anywhere yet. And not past a short wait: a request
   // that slow is a transfer, which the next switch can try again after.
   const deadline = Date.now() + SETTLE_MS;
-  let touched = false;
-  const touch = () => {
-    touched = true;
-  };
-  const inputs = ['pointerdown', 'keydown'] as const;
-  for (const name of inputs) window.addEventListener(name, touch, true);
+  const input = watchInput();
   const stop = () => {
     settling = false;
-    for (const name of inputs) window.removeEventListener(name, touch, true);
+    input.stop();
   };
   const settle = () => {
-    if (touched || reloadHeld() || !navigator.onLine) return stop();
+    if (input.touched() || reloadHeld() || !navigator.onLine || !wanted()) return stop();
     if (requestsInFlight(authGeneration()) || !idle()) {
       if (Date.now() < deadline) setTimeout(settle, SETTLE_POLL_MS);
       else stop();
@@ -293,6 +292,80 @@ export function reloadIfStale(idle: () => boolean = () => true): void {
     window.location.reload();
   };
   settle();
+}
+
+/**
+ * Take the new build when a view the user opened could not load its code: a
+ * pane or the whole app a boundary replaced with the blocked card. The view
+ * never mounted, and the boundary already unmounted what it replaced (chat's
+ * open threads with it), so a reload costs nothing the failure has not, and
+ * the card's only control is the same reload. A dead chunk alone is not enough,
+ * since a flaky network fails a current build's chunk the same way: the server
+ * is asked first, past the throttle since this is one user action, and only an
+ * answer naming another build reloads, under the section switch's holds and its
+ * once-per-build guard, so a reload that lands on the same old shell leaves the
+ * card rather than looping.
+ *
+ * Not once the user has moved on while the server was asked, nor over a dialog
+ * open beside the card (a pane can be taken down by a view no click opened, a
+ * card a streamed turn mounted), nor on an answer slower than a moment: the
+ * card stays, and its button is the same reload. `blocked` says the card is
+ * still up; `idle` is the caller's own pending work, as for a section switch.
+ * Both holds are asked again on every poll while a request settles, since the
+ * card can go and a dialog open with no input from the user.
+ */
+export function reloadBlockedView({
+  blocked,
+  idle = () => true,
+}: {
+  blocked: () => boolean;
+  idle?: () => boolean;
+}): void {
+  const asked = Date.now();
+  const input = watchInput();
+  const wanted = () => blocked() && !dialogOpen();
+  lastChecked = 0;
+  void checkForNewBuild().then(() => {
+    input.stop();
+    const late = Date.now() - asked > BLOCKED_CHECK_MS;
+    if (late || input.touched() || !wanted()) return;
+    reloadIfStale(idle, wanted);
+  });
+}
+
+/** How long a blocked view waits on the server's answer before leaving the
+ *  reload to the card's button. */
+const BLOCKED_CHECK_MS = 5_000;
+
+/** Whether the user pressed a key or a pointer since the watch began: a
+ *  reload after that would land over what they started. */
+function watchInput(): { touched: () => boolean; stop: () => void } {
+  let touched = false;
+  const touch = () => {
+    touched = true;
+  };
+  const inputs = ['pointerdown', 'keydown'] as const;
+  for (const name of inputs) window.addEventListener(name, touch, true);
+  return {
+    touched: () => touched,
+    stop: () => {
+      for (const name of inputs) window.removeEventListener(name, touch, true);
+    },
+  };
+}
+
+/** A dialog on screen. One mounted but not shown (a quote composer kept with
+ *  `display: none` while its panel is inactive) holds nothing the user sees. */
+function dialogOpen(): boolean {
+  return Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]')).some(shown);
+}
+
+function shown(el: Element): boolean {
+  if (getComputedStyle(el).visibility === 'hidden') return false;
+  for (let at: Element | null = el; at; at = at.parentElement) {
+    if (getComputedStyle(at).display === 'none') return false;
+  }
+  return true;
 }
 
 /**

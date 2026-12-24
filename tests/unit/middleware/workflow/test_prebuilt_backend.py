@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ptc_agent.agent.backends import (
+from harness.agent.backends import (
     PREBUILT_READ_ONLY_ERROR,
     ReadOnlyStoreError,
     StoreBackend,

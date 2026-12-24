@@ -15,7 +15,8 @@ import { useOpenConsolePage } from '@/components/AccountPortal/PortalHost';
 import { planPageUrl } from '@/lib/planTrip';
 import { userSessionStorage } from '@/lib/userStorage';
 import { cn } from '@/lib/utils';
-import { TierRadioGroup, tierLabel } from '@/pages/ChatAgent/components/tierUi';
+import { TierRadioGroup } from '@/pages/ChatAgent/components/tierRadioGroup';
+import { tierLabel } from '@/pages/ChatAgent/components/tierUi';
 import { useTierPick } from '@/pages/ChatAgent/components/tierPick';
 import { specErrorFiles, specErrorFrom, type SpecError } from '@/pages/ChatAgent/components/specErrors';
 import { effectiveTier, specChangeLabel } from '@/pages/ChatAgent/components/specChangeUi';
@@ -26,7 +27,7 @@ import { useComputerProviders } from '@/pages/ChatAgent/hooks/useComputers';
 import { readPlanAfterChange, useTierQuota } from '@/pages/ChatAgent/hooks/useTierQuota';
 import type { Computer, ComputerSpecChange, ResourceTier } from '@/types/api';
 
-const K = 'modelAccess.claudeCode.steps';
+const K = 'models:modelAccess.claudeCode.steps';
 /** The plan the user left for the plan page on, kept for the tab so the way
  *  back can tell a plan change from a plan the user already had. */
 const PLAN_BEFORE_KEY = 'claudeCode:planBeforeTrip';
@@ -133,7 +134,7 @@ function MediumForm({ computer, wanted, rereadPlan }: { computer: Computer; want
         currentTier={currentTier}
       />
       <p role="note" className="rounded-md px-3 py-2 text-xs leading-relaxed" style={{ background: 'var(--color-warning-soft)', color: 'var(--color-text-primary)' }}>
-        {t('computer.spec.gitNotKept')} {t(`${K}.medium.pushFirst`)}
+        {t('computers:computer.spec.gitNotKept')} {t(`${K}.medium.pushFirst`)}
       </p>
       {error && !spec.isPending && (
         <div role="alert" className="text-xs" style={{ color: 'var(--color-loss)' }}>
@@ -153,7 +154,7 @@ function MediumForm({ computer, wanted, rereadPlan }: { computer: Computer; want
         aria-busy={spec.isPending}
         onClick={submit}
       >
-        {spec.isPending ? t('computer.spec.applying') : t(`${K}.medium.apply`, { size: tierLabel(t, tier) })}
+        {spec.isPending ? t('computers:computer.spec.applying') : t(`${K}.medium.apply`, { size: tierLabel(t, tier) })}
       </Button>
     </div>
   );
@@ -186,7 +187,7 @@ function MediumProgress({ change }: { change: ComputerSpecChange }) {
 
 /**
  * Signing in to Claude, in this sheet: the token's own ways in, under the box
- * the user ticks to let LangAlpha store it, as /setup asks (`askConsent`).
+ * the user ticks to let the app store it, as /setup asks (`askConsent`).
  * Claude Code is turned on first where it is off, since the server takes no
  * token while it is.
  */
@@ -201,7 +202,7 @@ function TokenStep({ n }: { n: number }) {
         {turnOn.failed || off ? (
           <p className="flex flex-wrap items-center gap-2 text-sm" role="alert" style={{ color: 'var(--color-text-secondary)' }}>
             {t(`${K}.token.turnOnFailed`)}
-            <Button type="button" size="sm" variant="outline" className="tap-target" onClick={turnOn.retry}>{t('modelAccess.tryAgain')}</Button>
+            <Button type="button" size="sm" variant="outline" className="tap-target" onClick={turnOn.retry}>{t('models:modelAccess.tryAgain')}</Button>
           </p>
         ) : turnOn.pending || !setup ? (
           <StatusLabel status="working" />
@@ -320,7 +321,7 @@ export function ClaudeCodeSteps({ steps, onOwnComputer }: {
             state={medium.state === 'active' ? 'active' : 'locked'}
             title={t(`${K}.medium.title`, { home: homeName, size: target })}
             detail={medium.state === 'active' && home
-              ? `${t(home.status === 'running' ? 'computer.spec.descRunning' : 'computer.spec.descStopped')} ${t('computer.spec.notKept')}`
+              ? `${t(home.status === 'running' ? 'computers:computer.spec.descRunning' : 'computers:computer.spec.descStopped')} ${t('computers:computer.spec.notKept')}`
               : medium.change ? specChangeLabel(t, medium.change) : t(`${K}.medium.locked`)}
           >
             {medium.state === 'active' && home && <MediumForm computer={home} wanted={steps.size} rereadPlan={!!plan} />}

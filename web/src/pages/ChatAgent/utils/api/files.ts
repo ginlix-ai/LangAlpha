@@ -5,6 +5,7 @@ import { api } from '@/api/client';
 import { isPlatformMode } from '@/config/hostMode';
 import type { RangedFile } from '@/lib/rangedFile';
 import { openRangedRead } from '@/lib/rangedRead';
+import { clickDownload, downloadBlob, imageUrl } from '@/lib/inertUrl';
 import { withDownloadNotice, workspaceDownloadKey, type DownloadProgressReport } from '../downloadNotice';
 import type { FileRefResolution } from '../../components/filePanel/types';
 import type { BackupResponse, BackupStatusResponse } from '@/types/api';
@@ -77,24 +78,25 @@ export async function readWorkspaceFile(workspaceId: string, filePath: string): 
 }
 
 /**
- * Download a file from workspace sandbox (returns blob URL)
+ * A workspace image as a URL an `<img>` shows it through, never one that runs
+ * the file as a page on the app's origin (`lib/inertUrl`).
  * @param {string} workspaceId
  * @param {string} filePath
- * @returns {Promise<string>} Blob URL for the file
+ * @returns {Promise<string>} An object URL, or a data: URL for an SVG
  */
 export async function downloadWorkspaceFile(
   workspaceId: string,
   filePath: string,
   onProgress?: DownloadProgressReport,
 ) {
-  return (await downloadWorkspaceBlob(workspaceId, filePath, onProgress)).href;
+  return imageUrl((await downloadWorkspaceBlob(workspaceId, filePath, onProgress)).blob);
 }
 
 async function downloadWorkspaceBlob(
   workspaceId: string,
   filePath: string,
   onProgress?: DownloadProgressReport,
-): Promise<{ href: string; from: ReadFrom }> {
+): Promise<{ blob: Blob; from: ReadFrom }> {
   const response = await api.get(`/api/v1/workspaces/${workspaceId}/files/download`, {
     params: { path: filePath, ...BACKUP_OK },
     responseType: 'blob',
@@ -102,7 +104,7 @@ async function downloadWorkspaceBlob(
       ? (event) => { if (event.total) onProgress(event.loaded / event.total); }
       : undefined,
   });
-  return { href: URL.createObjectURL(response.data as Blob), from: readFromHeaders(response.headers) };
+  return { blob: response.data as Blob, from: readFromHeaders(response.headers) };
 }
 
 /**
@@ -163,20 +165,11 @@ async function saveWorkspaceFile(
   // comes from is read off this answer; a blob says by its own header.
   const direct = data?.url ?? (isPlatformMode ? null : directDownloadUrl(workspaceId, filePath));
   const blob = direct ? null : await downloadWorkspaceBlob(workspaceId, filePath, report);
-  const href = direct ?? blob!.href;
   const from = blob?.from ?? readFromBody(data);
   // Signed out while this was being prepared: the file is the last account's.
-  if (!current()) {
-    if (!direct) URL.revokeObjectURL(href);
-    return LIVE;
-  }
-  const a = document.createElement('a');
-  a.href = href;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  if (!direct) URL.revokeObjectURL(href);
+  if (!current()) return LIVE;
+  if (direct) clickDownload(direct, fileName);
+  else downloadBlob(blob!.blob, fileName);
   return from;
 }
 

@@ -4,7 +4,7 @@ import { Zap } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { NoticePopover, type ComposerNotice } from './chat-input.notices';
-import { getModelDisplayName } from './chat-input.helpers';
+import { getModelDisplayName, noticeLabel } from './chat-input.helpers';
 import { ModelPicker, type ModelListProps } from './chat-input.modelPicker';
 import type { ModelTuning } from './chat-input.modelTuning';
 import { EFFORT_LABELS, effortLabelFor, isCodexModel, tuningMenuLevels } from '@/lib/modelTuning';
@@ -31,8 +31,8 @@ function TuningReadout({ level, fast }: { level: ReactNode; fast: boolean }) {
   return (
     <>
       {level && <span className="flex-none font-normal text-(--color-text-tertiary)">{level}</span>}
-      {fast && <Zap aria-hidden className="h-3 w-3 flex-none" style={{ color: 'var(--color-accent-light)' }} />}
-      {fast && <span className="sr-only">{t('chat.modelSelector.speedFast')}</span>}
+      {fast && <Zap aria-hidden className="h-3 w-3 flex-none" style={{ color: 'var(--color-graphite)' }} />}
+      {fast && <span className="sr-only">{t('chatView:chat.modelSelector.speedFast')}</span>}
     </>
   );
 }
@@ -55,7 +55,7 @@ function ModelTriggerBody({ selectedModel, metadata, floor = false, nameHidden =
     <>
       <MarkedModelName
         provider={provider}
-        name={getModelDisplayName(selectedModel, metadata) || t('chat.modelSelector.fallbackName')}
+        name={getModelDisplayName(selectedModel, metadata) || t('chatView:chat.modelSelector.fallbackName')}
         nameClassName={logoOnly ? 'sr-only' : cn('min-w-0 truncate', floor || nameHidden ? NAME_FLOOR : 'max-w-[120px]')}
         short
       />
@@ -189,16 +189,31 @@ export function ChatInputModelMenu({
   const warning = notice?.tone === 'warning' ? notice : null;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const toSettings = () => navigate('/settings?tab=model');
-  // A refusal's "Choose a model" opens the picker of the composer on screen.
-  useEffect(() => onModelPickerRequest(() => {
-    if (!disabled && triggerRef.current?.offsetParent) setOpen(true);
+  // A refusal's "Choose a model" opens the picker of the composer on screen,
+  // and a request's follow-up runs when that picker closes on a pick.
+  const followUp = useRef<{ then: () => void; picked: boolean } | null>(null);
+  useEffect(() => onModelPickerRequest((then) => {
+    if (disabled || !triggerRef.current?.offsetParent) return;
+    followUp.current = then ? { then, picked: false } : null;
+    setOpen(true);
   }), [disabled]);
+  const changeOpen = (next: boolean) => {
+    setOpen(next);
+    if (next) return;
+    const ended = followUp.current;
+    followUp.current = null;
+    if (ended?.picked) ended.then();
+  };
+  const pick = (model: string) => {
+    if (followUp.current) followUp.current.picked = true;
+    onSelectModel(model);
+  };
 
   if (groups.length === 0 && !selectedModel) {
     if (disabled) return null;
     return (
       <Pill onPress={toSettings}>
-        <span style={{ color: 'var(--color-text-secondary)' }}>{t('chat.modelSelector.setUpModel')}</span>
+        <span style={{ color: 'var(--color-text-secondary)' }}>{t('chatView:chat.modelSelector.setUpModel')}</span>
       </Pill>
     );
   }
@@ -209,10 +224,10 @@ export function ChatInputModelMenu({
         buttonRef={triggerRef}
         open={open}
         popup="dialog"
-        onPress={() => setOpen((v) => !v)}
-        title={t('chat.modelSelector.select')}
+        onPress={() => changeOpen(!open)}
+        title={t('chatView:chat.modelSelector.select')}
         disabled={disabled}
-        warning={warning?.text}
+        warning={warning ? noticeLabel(warning) : undefined}
       >
         <ModelTriggerBody
           selectedModel={selectedModel}
@@ -231,12 +246,12 @@ export function ChatInputModelMenu({
         notice={warning}
         triggerRef={triggerRef}
         isOpen={open}
-        onOpenChange={setOpen}
+        onOpenChange={changeOpen}
         direction={dropdownDirection}
         container={container}
         draftRef={draftRef}
         {...list}
-        onPick={onSelectModel}
+        onPick={pick}
         onManage={toSettings}
         tuning={tuning}
         disabled={disabled}

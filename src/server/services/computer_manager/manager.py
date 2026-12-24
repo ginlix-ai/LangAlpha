@@ -8,7 +8,7 @@ import asyncio
 import logging
 from typing import Any, Dict, Optional, Tuple
 
-from ptc_agent.config import AgentConfig
+from harness.config import AgentConfig
 
 from src.server.services.workspace_entitlements import WorkspaceEntitlementsMixin
 

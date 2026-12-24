@@ -1,0 +1,6 @@
+provider: scrapecreators
+endpoint: /truthsocial/post
+max_cost_usd: 0.004
+places: {url: query}
+single: true
+drop: [quote.account, quote.mentions, in_reply_to.account, in_reply_to.mentions, reblog.account, reblog.mentions]

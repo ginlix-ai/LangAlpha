@@ -24,10 +24,11 @@ ALLOWED_VIOLATIONS: dict[tuple[str, str], int] = {
     ("src/server/services/automation_executor.py", "src.server.handlers.chat"): 1,
 }
 
-# Transitional legacy aliases (old import path kept as a shim after a move).
-# alias module -> removal milestone. Empty until a phase actually ships an
-# alias; the guard below forbids NEW imports of any listed path.
-LEGACY_ALIASED_PATHS: dict[str, str] = {}
+# Old import paths kept as a shim after a move: alias module -> when it goes.
+# The guard below forbids new imports of any listed path.
+LEGACY_ALIASED_PATHS: dict[str, str] = {
+    "ptc_agent": "the release after the one that renamed it harness",
+}
 
 # The Postgres checkpoint saver may only be touched by these modules: the
 # app-level pooled factory, the read-side helpers, and the two fenced writers
@@ -105,7 +106,7 @@ def test_agent_and_tools_do_not_import_handlers():
     handler is a request tier, and the rules they share live below it."""
     offenders = [
         (str(py_file.relative_to(REPO_ROOT)), mod)
-        for root in (SRC / "ptc_agent", SRC / "tools")
+        for root in (SRC / "harness", SRC / "tools")
         for py_file in sorted(root.rglob("*.py"))
         for mod in _resolved_imports(py_file)
         if mod == HANDLERS_PREFIX or mod.startswith(HANDLERS_PREFIX + ".")

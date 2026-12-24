@@ -194,7 +194,7 @@ def _wrote(mock_cursor) -> bool:
 
 def _same_as_latest(monkeypatch, *files: artifacts.VersionFile) -> None:
     monkeypatch.setattr(
-        versions, "_hashes", AsyncMock(return_value={f.path: f.sha256 for f in files})
+        versions, "_held", AsyncMock(return_value={f.path: artifacts.HeldFile(f.sha256) for f in files})
     )
 
 
@@ -204,6 +204,7 @@ async def _publish(read: artifacts.ReadBasis, files, **over):
             "user_id": _U,
             "artifact_id": _A,
             "read": read,
+            "shown": artifacts.Shown(read.revision, None, None),
             "files": files,
             "title": None,
             "label": None,
@@ -451,7 +452,7 @@ async def test_stopping_keeping_only_stops_keeping(mock_cursor):
     with pytest.raises(artifacts.ArtifactNotFound):
         await artifacts.stop_keeping(user_id=_U, artifact_id=_A)
 
-    assert "SET kept_at = NULL FROM" in _sql(mock_cursor)[0]
+    assert "SET kept_at = NULL WHERE" in _sql(mock_cursor)[0]
 
 
 @pytest.mark.asyncio
@@ -502,7 +503,7 @@ async def test_a_visitor_is_served_only_the_shared_version(mock_cursor):
 async def test_a_release_reads_for_a_run_after_the_comment_locks(
     mock_cursor, monkeypatch
 ):
-    from src.server.database.runs import lifecycle, outbox
+    from src.server.database.runs import lifecycle, steers
 
     order: list[str] = []
     mock_cursor.fetchall.return_value = [("c1", _A)]
@@ -512,7 +513,7 @@ async def test_a_release_reads_for_a_run_after_the_comment_locks(
         return True
 
     monkeypatch.setattr(lifecycle, "request_key_has_run", has_run)
-    monkeypatch.setattr(outbox, "steer_key_taken", AsyncMock(return_value=False))
+    monkeypatch.setattr(steers, "steer_key_taken", AsyncMock(return_value=False))
 
     assert await artifacts.release_claim(user_id=_U, request_key="k") == []
 
@@ -524,11 +525,11 @@ async def test_a_release_reads_for_a_run_after_the_comment_locks(
 
 @pytest.mark.asyncio
 async def test_a_release_with_no_run_or_steer_gives_back(mock_cursor, monkeypatch):
-    from src.server.database.runs import lifecycle, outbox
+    from src.server.database.runs import lifecycle, steers
 
     mock_cursor.fetchall.return_value = [("c1", _A)]
     monkeypatch.setattr(lifecycle, "request_key_has_run", AsyncMock(return_value=False))
-    monkeypatch.setattr(outbox, "steer_key_taken", AsyncMock(return_value=False))
+    monkeypatch.setattr(steers, "steer_key_taken", AsyncMock(return_value=False))
 
     assert await artifacts.release_claim(user_id=_U, request_key="k") == [(_A, "c1")]
     assert any("UPDATE artifact_comment_messages" in s for s in _sql(mock_cursor))

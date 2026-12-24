@@ -11,11 +11,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from ptc_agent.config.core import SSHConfig
-from ptc_agent.core.sandbox.providers._ssh_pool import pool
-from ptc_agent.core.sandbox.providers._ssh_transport import Link
-from ptc_agent.core.sandbox.providers.ssh import removal_link, ssh_target
-from ptc_agent.core.sandbox.providers.ssh_runtime import SSHRuntime
+from harness.config.core import SSHConfig
+from harness.core.sandbox.providers._ssh_pool import pool
+from harness.core.sandbox.providers._ssh_transport import Link
+from harness.core.sandbox.providers.ssh import removal_link, ssh_target
+from harness.core.sandbox.providers.ssh_runtime import SSHRuntime
 
 _HOST_KEY = (
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"

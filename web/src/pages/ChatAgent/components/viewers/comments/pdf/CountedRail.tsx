@@ -1,11 +1,11 @@
 import { useMemo, type ComponentProps } from 'react';
-import { useArtifactComments, useOwnedArtifact } from '@/hooks/useArtifact';
-import { targetFor } from '@/lib/artifactTarget';
 import { useWorkspaceFolders } from '../../../../contexts/WorkspaceContext';
 import PdfRail from '../../pdf/PdfRail';
 import { inFilter } from '../../../artifactComments/commentModel';
 import type { ArtifactCommentAnchor } from '@/types/artifacts';
 import type { ViewerCommentsTarget } from '../ViewerComments';
+import { useCommentStore } from '../../html/comments/artifactCommentStore';
+import { placeFor, type CommentStore } from '../../html/comments/commentStore';
 
 const NO_COUNTS: ReadonlyMap<number, number> = new Map();
 
@@ -19,12 +19,11 @@ function pagesOf(anchor: ArtifactCommentAnchor): Set<number> {
 /**
  * How many comments each page has that the list's Open shows (an unread
  * answer that resolved one included), by its 1-based number. The same
- * queries the comment layer reads, so the counts move with its pins.
+ * store the comment layer reads, so the counts move with its pins.
  */
-function usePageCommentCounts({ workspaceId, kind, path }: ViewerCommentsTarget): ReadonlyMap<number, number> {
+function usePageCommentCounts(store: CommentStore, { workspaceId, kind, path }: ViewerCommentsTarget): ReadonlyMap<number, number> {
   const root = useWorkspaceFolders()?.rootDir;
-  const { record } = useOwnedArtifact(workspaceId, targetFor(kind, path, root));
-  const { data } = useArtifactComments(record?.artifact_id ?? null);
+  const { comments: data } = store.useComments({ workspaceId, path: placeFor(kind, path, root).path, ensure: true, others: null });
   return useMemo(() => {
     if (!data?.length) return NO_COUNTS;
     const counts = new Map<number, number>();
@@ -36,7 +35,14 @@ function usePageCommentCounts({ workspaceId, kind, path }: ViewerCommentsTarget)
   }, [data]);
 }
 
+type RailProps = Omit<ComponentProps<typeof PdfRail>, 'comments'> & { target: ViewerCommentsTarget };
+
 /** The page strip of a PDF the owner comments on, each page with its count of open comments. */
-export function CountedRail({ target, ...rail }: Omit<ComponentProps<typeof PdfRail>, 'comments'> & { target: ViewerCommentsTarget }) {
-  return <PdfRail {...rail} comments={usePageCommentCounts(target)} />;
+export function CountedRail({ target, ...rail }: RailProps) {
+  const store = useCommentStore(target.kind);
+  return store ? <Counted store={store} target={target} {...rail} /> : <PdfRail {...rail} />;
+}
+
+function Counted({ store, target, ...rail }: RailProps & { store: CommentStore }) {
+  return <PdfRail {...rail} comments={usePageCommentCounts(store, target)} />;
 }

@@ -6,6 +6,7 @@ import { useWorkspaceId, useWorkspaceDownloadFile, useWorkspaceFolders, useWorks
 import { downloadWorkspaceFile } from '../utils/api';
 import { onOtherComputer, parseAgentHref } from '../utils/agentPaths';
 import { normalizeFilePath, parseFolderHref, parseWsPath } from '../utils/filePaths';
+import { cn } from '@/lib/utils';
 import ImageLightbox from './ImageLightbox';
 import { useCapturedImageUrl } from '../contexts/CapturedImagesContext';
 
@@ -61,30 +62,42 @@ function isExternalUrl(src: string): boolean {
   return /^(https?:\/\/|data:|blob:)/i.test(src);
 }
 
-type LoadState = 'loading' | 'loaded' | 'error';
+// Replayed markdown can already contain the storage URL. Only our
+// response-images keys carry a known filename after the content hash.
+function capturedFileName(url: string): string | undefined {
+  if (!/^https?:\/\//i.test(url)) return undefined;
+  const match = url.split(/[?#]/, 1)[0].match(/\/response-images\/(?:[^/]+\/)?[a-f0-9]{16}\/([^/]+)$/);
+  return match ? parseAgentHref(match[1]).path.split('/').pop() : undefined;
+}
 
 interface WorkspaceImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
   src?: string;
   alt?: string;
+  /** Shown until the image can be, and kept where it never can: a small copy
+   *  the caller already holds. */
+  standIn?: string;
+  /** Opens the lightbox from a button, so from the keyboard too. For an image
+   *  drawn alone: one in prose may sit in a link, whose click a button inside
+   *  it would take. */
+  zoomButton?: boolean;
 }
 
 function ImageLoadFailed({ name }: { name: string | undefined }) {
   const { t } = useTranslation();
   return (
     <span className="text-xs my-2 inline-block" style={{ color: 'var(--color-text-tertiary)' }}>
-      {t('chat.imageLoadFailed', { name })}
+      {t('chatView:chat.imageLoadFailed', { name })}
     </span>
   );
 }
 
-function WorkspaceImage({ src: written, alt, ...props }: WorkspaceImageProps) {
+function WorkspaceImage({ src: written, alt, standIn, zoomButton = false, ...props }: WorkspaceImageProps) {
+  const { t } = useTranslation();
   const folders = useWorkspaceFolders();
   // The copy the reply showed, once its run says where it was captured; until
   // then the path, which reads the file as it is now.
   const src = useCapturedImageUrl(written, folders) ?? written;
   const [lightboxOpen, setLightboxOpen] = useState(false);
-  // Safari draws a broken image as a small question mark and drops its alt text.
-  const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
   const contextWorkspaceId = useWorkspaceId();
   const downloadFileFn = useWorkspaceDownloadFile();
   const imageScope = useWorkspaceImageScope();
@@ -116,7 +129,9 @@ function WorkspaceImage({ src: written, alt, ...props }: WorkspaceImageProps) {
   // decode is part of it and happens exactly once, so a name an LLM emitted
   // encoded (`.../%E5%9B%BE%E8%A1%A8.png`) reaches the API as raw Unicode;
   // callers hand over the raw destination for that reason.
-  const normalizedPath = canFetch ? other?.path ?? normalizeFilePath(src!, folders) : '';
+  const normalizedPath = written && !isExternalUrl(written)
+    ? other?.path ?? normalizeFilePath(written, folders) : '';
+  const fileName = normalizedPath ? normalizedPath.split('/').pop() : written && capturedFileName(written);
   const cacheKey = canFetch ? `${imageScope || workspaceId || 'shared'}:${normalizedPath}` : '';
 
   const readCached = () => (cacheKey ? blobCache.get(cacheKey) ?? null : null);
@@ -126,6 +141,7 @@ function WorkspaceImage({ src: written, alt, ...props }: WorkspaceImageProps) {
   // clears it, and so does another path.
   const [failed, setFailed] = useState<{ key: string; url: string | null } | null>(null);
 
+  const hasStandIn = !!standIn;
   useEffect(() => {
     if (!canFetch) return;
     let cancelled = false;
@@ -135,41 +151,26 @@ function WorkspaceImage({ src: written, alt, ...props }: WorkspaceImageProps) {
         : downloadWorkspaceFile(workspaceId!, normalizedPath);
       return fetcher as Promise<string>;
     })
-      // A copy already on screen stays when the new read fails.
-      .catch(() => { if (!cancelled && !blobCache.has(cacheKey)) setFailed({ key: cacheKey, url: null }); });
+      // A copy already on screen stays when the new read fails, unless the
+      // caller holds one: that copy may be older than what the caller shows.
+      .catch(() => {
+        const kept = blobCache.get(cacheKey) ?? null;
+        if (!cancelled && (!kept || hasStandIn)) setFailed({ key: cacheKey, url: kept });
+      });
     return () => { cancelled = true; };
-  }, [canFetch, cacheKey, workspaceId, normalizedPath, effectiveDownloadFn]);
+  }, [canFetch, cacheKey, workspaceId, normalizedPath, effectiveDownloadFn, hasStandIn]);
 
-  const state: LoadState = failed?.key === cacheKey && failed.url === blobUrl
-    ? 'error'
-    : blobUrl ? 'loaded' : 'loading';
+  if (!src) return null;
+  if (elsewhere && !standIn) return <span>{alt || src.split('/').pop()}</span>;
 
-  if (elsewhere) return <span>{alt || src!.split('/').pop()}</span>;
-
-  // Pass through: no context, no src, or external URL
-  if (!canFetch) {
-    // Don't render an empty src — browsers re-fetch the page
-    if (!src) return null;
-    if (src === brokenSrc) {
-      return <ImageLoadFailed name={alt || src.split('/').pop()} />;
-    }
-    return (
-      <>
-        <img
-          className="rounded-lg my-2 cursor-pointer"
-          style={{ maxWidth: '100%', height: 'auto' }}
-          src={src}
-          alt={alt}
-          onClick={() => src && setLightboxOpen(true)}
-          onError={() => setBrokenSrc(src)}
-          {...props}
-        />
-        {src && <ImageLightbox src={src} alt={alt} open={lightboxOpen} onClose={() => setLightboxOpen(false)} />}
-      </>
-    );
+  // A path nothing here can fetch is no address the browser can load.
+  const ownUrl = canFetch ? blobUrl : isExternalUrl(src) || !standIn ? src : null;
+  const ownFailed = failed?.key === cacheKey && failed.url === ownUrl;
+  const imageUrl = ownFailed ? standIn : ownUrl ?? standIn;
+  if (ownFailed && !imageUrl) {
+    return <ImageLoadFailed name={fileName || alt || src.split('/').pop()} />;
   }
-
-  if (state === 'loading') {
+  if (!imageUrl) {
     return (
       <span
         className="rounded-lg my-2 animate-pulse"
@@ -184,24 +185,35 @@ function WorkspaceImage({ src: written, alt, ...props }: WorkspaceImageProps) {
     );
   }
 
-  if (state === 'error') {
-    return <ImageLoadFailed name={normalizedPath.split('/').pop()} />;
-  }
+  const image = (
+    <img
+      className={cn('rounded-lg cursor-pointer', !zoomButton && 'my-2')}
+      style={{ maxWidth: '100%', height: 'auto' }}
+      src={imageUrl}
+      alt={alt}
+      onClick={zoomButton ? undefined : () => setLightboxOpen(true)}
+      // The copy stays cached for the other images of the file, each of
+      // which fails on its own; the next mount reads the file again.
+      // A stand-in that fails is not the image's failure: recording it would
+      // clear that one and bring the broken image back.
+      onError={() => { if (imageUrl === ownUrl) setFailed({ key: cacheKey, url: imageUrl }); }}
+      {...props}
+    />
+  );
 
   return (
     <>
-      <img
-        className="rounded-lg my-2 cursor-pointer"
-        style={{ maxWidth: '100%', height: 'auto' }}
-        src={blobUrl!}
-        alt={alt}
-        onClick={() => setLightboxOpen(true)}
-        // The copy stays cached for the other images of the file, each of
-        // which fails on its own; the next mount reads the file again.
-        onError={() => setFailed({ key: cacheKey, url: blobUrl })}
-        {...props}
-      />
-      <ImageLightbox src={blobUrl!} alt={alt} open={lightboxOpen} onClose={() => setLightboxOpen(false)} />
+      {zoomButton ? (
+        <button
+          type="button"
+          onClick={() => setLightboxOpen(true)}
+          aria-label={t('chatView:chat.composer.attachment.preview', { name: fileName || alt })}
+          className="my-2 block max-w-full rounded-lg outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {image}
+        </button>
+      ) : image}
+      <ImageLightbox src={imageUrl} alt={alt} fileName={fileName} open={lightboxOpen} onClose={() => setLightboxOpen(false)} />
     </>
   );
 }

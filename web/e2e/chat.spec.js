@@ -782,13 +782,14 @@ test.describe('Chat View -- SSE Streaming', () => {
     await page.locator('textarea').fill('Run analysis');
     await page.locator('button[aria-label="Send message"]').click();
 
-    // Warm-up indicator should appear
-    await expect(page.getByText('Starting workspace...')).toBeVisible({ timeout: 10000 });
+    // Warm-up indicator should appear, on the computer's button under the composer
+    const starting = page.getByText('Starting workspace', { exact: true });
+    await expect(starting).toBeVisible({ timeout: 10000 });
     await releaseSSE('workspace-started');
 
     // Eventually the response arrives and the indicator goes away
     await expect(page.getByText('Workspace is ready. Here is your answer.')).toBeVisible({ timeout: 15000 });
-    await expect(page.getByText('Starting workspace...')).toHaveCount(0);
+    await expect(starting).toHaveCount(0);
   });
 
   test('reconnect resumes in-progress stream', async ({ page }) => {

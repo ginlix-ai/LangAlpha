@@ -8,12 +8,21 @@
  * Every key is optional on the wire: rows written before a key existed, and a
  * share's replay, which drops `report_source`, must keep today's rendering.
  */
-import type { ReportSource, ThreadOrigin } from '@/types/api';
-import type { ChatMessage, MessageProvenance, UserMessage } from '@/types/chat';
+import reportParts from 'virtual:packs/commandReports';
+import { mergeFields } from '@/packs/merge';
+import type { PackCommandReportProvenance } from '@/packs/wire';
+import type { CommandReportSource, ReportSource, ThreadOrigin } from '@/types/api';
+import type { AgentMessageBot, ChatMessage, MessageProvenance, UserMessage } from '@/types/chat';
+import { readMessageBot } from '../components/agentMessages/messageBot';
 import { messagingAppDomain } from '../components/messaging/messageDelivery';
+import { readMentionSource } from '../components/threadPosts/botMentionWire';
 
 /** Every instruction the main agent writes to a subagent carries the same label. */
 export const MAIN_AGENT_PROVENANCE: MessageProvenance = Object.freeze({ kind: 'main_agent' });
+
+/** The sending bot's field, only where there is one, so a message from
+ *  anyone else keeps the shape it always had. */
+const withSenderBot = (bot: AgentMessageBot | null): { senderBot?: AgentMessageBot } => (bot ? { senderBot: bot } : {});
 
 /** The keys a query row's metadata names its sender by. */
 export interface SenderMetadata {
@@ -23,9 +32,16 @@ export interface SenderMetadata {
   platform?: string;
 }
 
+/** What a command report's row keeps for the packs, after base's own fields. */
+function packReportFields(source: CommandReportSource): PackCommandReportProvenance {
+  return mergeFields('command report fields', reportParts.map(({ pack, part }) => [pack, part.fields(source)] as const));
+}
+
 /**
  * A report-back's row, named by what it reports on. Null without a source
  * (a share's replay, an older row), which keeps the row hidden as it always was.
+ * Another agent's message and an automation's stop notice arrive the same
+ * way and are drawn as rows too.
  */
 export function reportRowProvenance(source?: ReportSource): MessageProvenance | null {
   switch (source?.kind) {
@@ -61,8 +77,24 @@ export function reportRowProvenance(source?: ReportSource): MessageProvenance | 
         status: source.status,
         failureReason: source.failure_reason ?? null,
         toolCallId: source.tool_call_id ?? null,
-        ...(source.chart_layers?.length ? { chartLayers: source.chart_layers } : {}),
+        ...packReportFields(source),
       };
+    case 'agent_message':
+      return {
+        kind: 'agent_message',
+        threadId: source.thread_id,
+        workspaceId: source.workspace_id ?? null,
+        workspaceName: source.workspace_name ?? null,
+        senderKind: source.sender_kind,
+        senderName: source.sender_name ?? null,
+        messageId: source.message_id,
+        text: source.text ?? null,
+        ...withSenderBot(readMessageBot(source.sender_bot)),
+      };
+    case 'automation_stopped':
+      return { kind: 'automation_stopped', automationId: source.automation_id, name: source.name };
+    case 'mention':
+      return readMentionSource(source);
     default:
       return null;
   }
@@ -110,6 +142,7 @@ export function withLiveReportRow(
     id: `report-${runId}`,
     timestamp: new Date(),
     runId,
+    replayRunId: runId,
     ...(turnIndex !== undefined ? { turnIndex } : {}),
   });
   if (!row) return messages;
@@ -121,7 +154,7 @@ export function withLiveReportRow(
 
 /** What each place a report is drawn sets on its row beside the caption. */
 type ReportRowFields = Pick<UserMessage, 'id' | 'timestamp'>
-  & Partial<Pick<UserMessage, 'turnIndex' | 'runId' | 'isHistory' | 'steeringDelivered' | 'sender'>>;
+  & Partial<Pick<UserMessage, 'turnIndex' | 'runId' | 'replayRunId' | 'isHistory' | 'steeringDelivered' | 'sender'>>;
 
 /**
  * A report's row: the caption alone, whether the report opened its own turn

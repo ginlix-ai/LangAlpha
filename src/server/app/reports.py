@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from src.server.models.report import ReportCreate
-from src.observability.langsmith_feedback import flag_report
+from src.server.telemetry.langsmith_feedback import flag_report
 from src.server.services.reports import (
     PlatformResult,
     ScrubUnavailable,

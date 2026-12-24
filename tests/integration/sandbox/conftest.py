@@ -9,6 +9,8 @@ Available providers:
     daytona  -- real Daytona sandbox (requires DAYTONA_API_KEY)
     e2b      -- real E2B sandbox (requires E2B_API_KEY)
     docker   -- Docker containers (requires Docker daemon + langalpha-sandbox image)
+    local    -- a computer on this machine, in a temporary home (needs bash, not Windows).
+                Runtime contract tests only, as ssh.
     ssh      -- a Linux machine over SSH (requires SSH_TEST_HOST, SSH_TEST_USER and
                 SSH_TEST_KEY_FILE; SSH_TEST_PORT and SSH_TEST_HOST_KEY optional).
                 SSH_TEST_TUNNEL reaches it through a tunnel gateway instead, with
@@ -16,7 +18,7 @@ Available providers:
                 SSH_TEST_GATEWAY_KEY_FILE (the dialer's private key); SSH_TEST_HOST
                 is then only the machine's name and SSH_TEST_PORT its sshd's port.
                 ssh_target/Dockerfile builds one. Runtime contract tests only:
-                sandbox.provider cannot select ssh, so PTCSandbox tests skip it.
+                sandbox.provider cannot select ssh, so Sandbox tests skip it.
 
 Usage:
     # Default: in-memory (fast, no infra)
@@ -39,12 +41,14 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
+import uuid
 from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     CoreConfig,
     DaytonaConfig,
     DockerConfig,
@@ -55,7 +59,7 @@ from ptc_agent.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from ptc_agent.core.sandbox.runtime import SandboxProvider, SandboxRuntime
+from harness.core.sandbox.runtime import SandboxProvider, SandboxRuntime
 from tests.integration.conftest import requested_sandbox_providers
 
 from .memory_provider import MemoryProvider, MemoryRuntime
@@ -83,6 +87,8 @@ def _can_run_provider(name: str) -> bool:
         return shutil.which("docker") is not None
     if name == "ssh":
         return bool(os.environ.get("SSH_TEST_HOST"))
+    if name == "local":
+        return sys.platform != "win32" and shutil.which("bash") is not None
     return False
 
 
@@ -217,7 +223,7 @@ async def _make_provider(
         base_url = os.environ.get(
             "DAYTONA_BASE_URL", "https://app.daytona.io/api"
         )
-        from ptc_agent.core.sandbox.providers.daytona import DaytonaProvider
+        from harness.core.sandbox.providers.daytona import DaytonaProvider
 
         provider = DaytonaProvider(
             DaytonaConfig(
@@ -232,14 +238,14 @@ async def _make_provider(
         api_key = os.environ.get("E2B_API_KEY", "")
         if not api_key:
             pytest.skip("E2B_API_KEY not set")
-        from ptc_agent.core.sandbox.providers.e2b import E2BProvider
+        from harness.core.sandbox.providers.e2b import E2BProvider
 
         working_dir = os.environ.get("E2B_SANDBOX_WORK_DIR", "/home/workspace")
         provider = E2BProvider(E2BConfig(api_key=api_key), working_dir=working_dir)
         yield provider
         await provider.close()
     elif name == "docker":
-        from ptc_agent.core.sandbox.providers.docker import DockerProvider
+        from harness.core.sandbox.providers.docker import DockerProvider
 
         working_dir = os.environ.get("DOCKER_SANDBOX_WORK_DIR", "/home/workspace")
         provider = DockerProvider(
@@ -254,8 +260,43 @@ async def _make_provider(
         await provider.close()
     elif name == "ssh":
         yield await _make_ssh_provider()
+    elif name == "local":
+        async for provider in _make_local_provider(sandbox_base_dir or "/tmp/sandbox-test"):
+            yield provider
     else:
         yield MemoryProvider(base_dir=sandbox_base_dir or "/tmp/sandbox-test")
+
+
+async def _make_local_provider(base_dir: str):
+    """A local provider whose computer lives under a temporary home, laid out
+    without the install, which is minutes of network the contract does not need."""
+    from harness.config.core import LocalConfig
+    from harness.core.sandbox.providers.local import LocalProvider
+
+    class Laid(LocalProvider):
+        def _runtime(self, sandbox_id: str):
+            # A folder of its own per computer, as the server gives each: a
+            # root another computer holds is refused.
+            runtime = super()._runtime(sandbox_id)
+            runtime._working_dir = os.path.join(self._working_dir, sandbox_id)
+            return runtime
+
+        async def create(self, *, env_vars=None, **kwargs):
+            runtime = self._runtime(uuid.uuid4().hex)
+            await runtime._ensure_root(None)
+            await runtime._ensure_layout(None)
+            await runtime._write_env(None, dict(env_vars or {}))
+            await runtime._mark_running(None)
+            return runtime
+
+    env = {
+        "HOST_MODE": "oss",
+        "LANGALPHA_LOCAL_COMPUTER": "1",
+        "LANGALPHA_OWNER_SECRET": "test",
+        "HOME": os.path.realpath(base_dir),
+    }
+    with patch.dict(os.environ, env):
+        yield Laid(LocalConfig(), working_dir=os.path.join(env["HOME"], "root"))
 
 
 async def _make_ssh_provider():
@@ -264,8 +305,8 @@ async def _make_ssh_provider():
     Without SSH_TEST_HOST_KEY the machine's key is read on first contact and
     pinned for the run, as adding a computer does.
     """
-    from ptc_agent.config.core import SSHConfig
-    from ptc_agent.core.sandbox.providers import ssh
+    from harness.config.core import SSHConfig
+    from harness.core.sandbox.providers import ssh
 
     key_file = os.environ.get("SSH_TEST_KEY_FILE", "")
     if not key_file:
@@ -424,8 +465,8 @@ def _build_core_config(provider_name: str, base_dir: str) -> CoreConfig:
             e2b_config=E2BConfig(api_key=api_key),
         )
 
-    elif provider_name == "ssh":
-        pytest.skip("sandbox.provider cannot select ssh; runtime contract tests only")
+    elif provider_name in ("ssh", "local"):
+        pytest.skip(f"sandbox.provider cannot select {provider_name}; runtime contract tests only")
 
     # memory provider -- use temp dir as working directory
     return _make_core_config(
@@ -460,7 +501,7 @@ def _patch_create_provider(memory_provider, provider_name):
         return
 
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=memory_provider,
     ):
         yield memory_provider
@@ -474,7 +515,7 @@ def _class_patch_create_provider(class_memory_provider, provider_name):
         return
 
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=class_memory_provider,
     ):
         yield class_memory_provider

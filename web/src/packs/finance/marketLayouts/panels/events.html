@@ -1,0 +1,153 @@
+<style>
+  .row { display:grid; align-items:center; gap:8px; padding:0 8px; text-align:right }
+  .row > :first-child { text-align:left }
+  .row .timestamp { white-space:pre-line; line-height:1.2 }
+  .study .row { grid-template-columns:1.3fr repeat(4,1fr) }
+  .study button span:nth-child(n+3) { padding:4px; border-radius:3px }
+  .study .gain, .study .loss { background:color-mix(in srgb,currentColor var(--heat),transparent) }
+  .moves .row { grid-template-columns:1fr 2.5fr 1fr 1fr }
+  .drawdowns .row { grid-template-columns:1fr 1fr 1.8fr 1fr 1fr }
+  #events { flex:1; display:grid; grid-auto-rows:minmax(36px,1fr); overflow:auto }
+  #events button { box-shadow:inset 0 1px var(--edge); font-variant-numeric:tabular-nums }
+  #events button:hover, #events button[aria-pressed=true] { background:var(--active) }
+  #events button[aria-pressed=true] { outline:1px solid var(--blue); outline-offset:-1px }
+  #events button:focus-visible { outline-offset:-2px }
+  .gain { color:var(--color-up) }
+  .loss { color:var(--color-down) }
+  .magnitude { display:flex; align-items:center; gap:8px; font-weight:600 }
+  .magnitude i { flex:1; height:9px; position:relative }
+  .magnitude i::before { content:''; position:absolute; top:0; bottom:0; background:currentColor; width:var(--bar); right:0 }
+  .moves .magnitude i { background:linear-gradient(to right,transparent calc(50% - 1px),var(--edge) 0 50%,transparent 0) }
+  .moves .loss i::before { right:50% }
+  .moves .gain i::before { left:50% }
+  .magnitude b { width:6ch; font-weight:inherit }
+  .empty { flex:1; display:grid; place-items:center }
+  [hidden] { display:none !important }
+  @media(pointer:coarse) { #events { grid-auto-rows:minmax(44px,1fr) } }
+  @media(max-width:580px) {
+    .row { font-size:11px; gap:4px; padding-inline:3px }
+    .study .row { grid-template-columns:1.4fr repeat(4,1fr); gap:1px; font-size:10px }
+    .study button span:nth-child(n+3) { padding:4px 1px }
+    .moves .row, .drawdowns .row { grid-template-columns:1.2fr 1fr 1fr 1.2fr }
+    .drawdowns .row > :first-child { align-self:end }
+    .drawdowns .row > :nth-child(2) { grid-area:2 / 1; text-align:left; align-self:start; color:var(--muted) }
+    .drawdowns .row > :nth-child(n+3) { grid-row:1 / 3 }
+    .drawdowns .row { row-gap:0 }
+    .drawdowns #events:has(.intraday) { grid-auto-rows:minmax(60px,1fr) }
+    .magnitude i { display:none }
+    .magnitude { justify-content:end }
+    .legend { font-size:10px }
+  }
+</style>
+<header><h2></h2><span class="legend"></span></header>
+<div class="row legend"></div>
+<div id="events"></div>
+<div class="empty" hidden></div>
+<script>
+  const moves = context.panel === 'big-moves';
+  const opening = context.panel === 'opening-range', squeeze = context.panel === 'squeezes';
+  document.body.className = opening || squeeze ? 'study' : moves ? 'moves' : 'drawdowns';
+  init(opening ? labels.openingHint : squeeze ? labels.squeezesHint : moves ? labels.movesHint : labels.drawdownsHint);
+  document.querySelector('header span.legend').textContent = opening ? labels.openingKey : squeeze ? labels.squeezeKey : moves ? labels.recentSessions : labels.since;
+  const columns = opening ? ['date','high','low','rvol','sessionMove'] : squeeze ? ['release','length','five','ten','twenty'] : moves ? ['date','move','volume','following'] : ['peak','trough','depth','decline','recovery'];
+  const table = document.getElementById('events');
+  const empty = document.querySelector('.empty');
+  function cell(row, text, cls) {
+    const el = document.createElement('span');
+    el.textContent = text;
+    if (cls) el.className = cls;
+    row.append(el);
+    return el;
+  }
+  function timestamp(row, i) {
+    const stamp = date(i);
+    cell(row, stamp.replace('T', '\n'), stamp.includes('T') ? 'timestamp intraday' : 'timestamp');
+  }
+  for (const key of columns) cell(document.querySelector('.row.legend'), labels[key]);
+  let selected;
+  function highlight(range) {
+    selected = range;
+    for (const button of table.children) button.setAttribute('aria-pressed', String(button.dataset.range === selected));
+  }
+  const tone = n => n > 0 ? 'gain' : n < 0 ? 'loss' : '';
+  const duration = n => n + ' ' + (n === 1 ? labels.session : labels.sessions);
+  function result(row, value) {
+    const amount = cell(row, value == null ? '—' : pct(value), tone(value));
+    amount.style.setProperty('--heat', Math.min(22, 4 + Math.abs(value) * 1.5) + '%');
+  }
+  let rendered;
+  function render(items) {
+    const key = JSON.stringify(items);
+    if (key === rendered) return;
+    rendered = key;
+    const rowVersion = version;
+    empty.textContent = !last ? labels.short : opening ? labels.noOpen : squeeze ? labels.noRelease : moves ? labels.noMoves : labels.noDrawdown;
+    empty.hidden = !!items.length;
+    table.hidden = !items.length;
+    const max = opening || squeeze ? 0 : Math.max(...items.map(item => Math.abs(item.value)));
+    const buttons = items.map(({start,end,value,relativeVolume,following,trough,recovered,highLabel,lowLabel,returns,length,complete,priorSessions}, index) => {
+      const button = document.createElement('button');
+      button.className = 'row';
+      button.dataset.choice = index + 1;
+      button.dataset.focus = date(squeeze ? end : start);
+      button.dataset.range = start + '/' + end;
+      if (opening) {
+        cell(button, date(start).slice(0,10) + (complete ? '' : '*'));
+        cell(button, highLabel);
+        cell(button, lowLabel);
+        cell(button, relativeVolume == null ? '—' : relativeVolume.toFixed(2) + '×');
+        result(button, value);
+      } else if (squeeze) {
+        timestamp(button, end);
+        cell(button, length);
+        for (const change of returns) result(button, change);
+      } else {
+        timestamp(button, start);
+        if (!moves) timestamp(button, trough);
+        const magnitude = cell(button, '', 'magnitude ' + tone(value));
+        const bar = document.createElement('i');
+        bar.style.setProperty('--bar', (moves ? 50 : 100) * Math.abs(value) / max + '%');
+        magnitude.append(bar);
+        const amount = document.createElement('b');
+        amount.textContent = pct(value);
+        magnitude.append(amount);
+        if (moves) {
+          cell(button, relativeVolume == null ? '—' : relativeVolume.toFixed(2) + '×');
+          cell(button, following == null ? '—' : pct(following), tone(following));
+        } else {
+          cell(button, duration(trough - start));
+          cell(button, recovered ? duration(end - trough) : labels.ongoing, recovered ? '' : 'loss');
+        }
+      }
+      button.title = columns.map((key,i) => labels[key] + ' ' + button.children[i].textContent).join(' · ')
+        + (!moves && recovered ? ' (' + date(end) + ')' : '')
+        + (opening ? ' · ' + labels.rvol + ' (' + duration(priorSessions) + ')' + (complete ? '' : ' · ' + labels.partial) : '');
+      button.setAttribute('aria-label', button.title);
+      button.onclick = () => {
+        if (rowVersion !== version) return;
+        highlight(button.dataset.range);
+        select(start, end);
+      };
+      return button;
+    });
+    replaceChoices(table, buttons);
+    highlight(selected);
+  }
+  render(context.events ?? []);
+  window.addEventListener('message', ({source,data}) => {
+    if (source !== parent) return;
+    if (data?.type === 'market:history' && data.version > version) {
+      version = data.version;
+      rows.length = 0;
+      for (const stamp of data.dates) rows.push([stamp]);
+      last = rows.length - 1;
+      if (moves || !opening && !squeeze) document.querySelector('header span.legend').textContent = data.legend;
+      rendered = undefined;
+    }
+    if (data?.type === 'market:head' && data.events && data.bar.date === date(last)) {
+      render(data.events);
+    }
+    if (data?.type === 'market:reset') highlight(null);
+    if (data?.type === 'market:restore') highlight(data.start + '/' + data.end);
+  });
+</script>

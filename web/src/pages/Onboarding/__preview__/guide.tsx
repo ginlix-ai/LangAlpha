@@ -36,7 +36,7 @@ export function GuidePreview({ done }: { done: number }) {
             <SquarePen className="sidebar-panel-item-icon" />
             <span>{t('sidebar.newChat')}</span>
           </button>
-          {NAV_ITEMS.filter((item) => item.key !== '/chat' && !item.requires).map((item) => (
+          {NAV_ITEMS.filter((item) => item.key !== '/chat' && !item.requires && !item.gate).map((item) => (
             <button key={item.key} type="button" className="sidebar-panel-item">
               <item.icon className="sidebar-panel-item-icon" />
               <span>{t(item.labelKey)}</span>

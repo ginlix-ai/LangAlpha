@@ -5,7 +5,9 @@
 // Gap left above a bubble the transcript is pinned to.
 export const ANCHOR_OFFSET_PX = 16;
 
-export type AnchorPart = 'reply';
+/** A place within a bubble: its reply's start, or one of a bot's messages in
+ *  it, by its block key (`data-said`). */
+export type AnchorPart = 'reply' | { said: string };
 
 /** The ScrollArea wrapper is outer (overflow-hidden) > inner (overflow-auto); the inner div is the element that actually scrolls. */
 export function resolveScrollViewport(root: HTMLElement | null): HTMLElement | null {
@@ -31,6 +33,20 @@ export function findMessageElement(viewport: HTMLElement, id: string): HTMLEleme
   for (const el of viewport.querySelectorAll<HTMLElement>('[data-message-id]')) {
     if (el.dataset.messageId === id) return el;
   }
+  // A message folded into a run of messages is found as its run's row.
+  for (const el of viewport.querySelectorAll<HTMLElement>('[data-message-ids]')) {
+    if (el.dataset.messageIds?.split(' ').includes(id)) return el;
+  }
+  return null;
+}
+
+/** The element `part` names within bubble element `msg`, or null when it is
+ *  not drawn there. */
+export function partElement(msg: HTMLElement, part: AnchorPart): HTMLElement | null {
+  if (part === 'reply') return msg.querySelector<HTMLElement>('[data-reply-start]');
+  for (const el of msg.querySelectorAll<HTMLElement>('[data-said]')) {
+    if (el.dataset.said === part.said) return el;
+  }
   return null;
 }
 
@@ -41,8 +57,8 @@ export function anchorTop(c: HTMLElement, id: string, part?: AnchorPart, delta?:
   if (!msg) return null;
   // The reply part is the bubble's last prose block, so a turn that opened with
   // commentary and tool rows lands on the answer; a bubble without prose is
-  // its own start.
-  const el = (part === 'reply' && msg.querySelector<HTMLElement>('[data-reply-start]')) || msg;
+  // its own start. A message part lands on that message.
+  const el = (part && partElement(msg, part)) || msg;
   const gap = delta == null ? ANCHOR_OFFSET_PX : -delta;
   return Math.max(0, c.scrollTop + el.getBoundingClientRect().top - c.getBoundingClientRect().top - gap);
 }
@@ -77,4 +93,16 @@ export function revealTop(c: HTMLElement, id: string): number | null {
   const needed = Math.max(0, rect.bottom + REVEAL_GAP_PX - (view.top + c.clientHeight - composerHeight(c)));
   const headroom = Math.max(0, rect.top - view.top);
   return c.scrollTop + Math.min(needed, headroom);
+}
+
+/** scrollTop that shows the words at `range`, in the turn bubble `id` starts:
+ *  the turn's start under the viewport top while the words fit in view with
+ *  it, else the words a third of the way down. Null once the bubble is gone. */
+export function spotTop(c: HTMLElement, id: string, range: Range): number | null {
+  const start = anchorTop(c, id);
+  if (start === null) return null;
+  const rect = range.getBoundingClientRect();
+  const at = c.scrollTop + rect.top - c.getBoundingClientRect().top;
+  const height = c.clientHeight - composerHeight(c);
+  return at >= start && at + rect.height + REVEAL_GAP_PX <= start + height ? start : Math.max(0, at - height / 3);
 }

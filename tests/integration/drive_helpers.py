@@ -8,8 +8,8 @@ import asyncio
 
 import pytest_asyncio
 
-from src.server.database.drive import memos, reads, writes
-from src.server.database.drive.records import Actor, Limits
+from src.server.database.drive import memos, reads, spaces, writes
+from src.server.database.drive.records import COUNTED_SQL, Actor, Limits
 from src.server.database.drive.writes import ContentRef
 
 MIB = 1024 * 1024
@@ -19,12 +19,13 @@ LIMITS = Limits(
     max_trash_bytes=None,
     max_file_bytes=1 << 40,
     max_request_bytes=50 * MIB,
+    allowance_bytes=None,
 )
 
 
 @pytest_asyncio.fixture(loop_scope="session")
 async def space(seed_user):
-    return await reads.personal_space(seed_user["user_id"])
+    return await spaces.personal_space(seed_user["user_id"])
 
 
 def person_of(space, sitting: str | None = None) -> Actor:
@@ -49,6 +50,23 @@ async def mark(space, path: str, **change) -> bool:
         entry = await tx.live(path)
         change = memos.checked({"memo": True} | change)
         return await memos.set_mark(tx, entry, person_of(space), change, note=None) is not None
+
+
+async def mark_from_link(space, path: str) -> None:
+    """Mark the entry at ``path``, and what is under it, as a copy saved from
+    someone's link leaves it."""
+    async with writes.locked(space.space_id, LIMITS) as tx:
+        await tx.mark_from_link(await tx.found(path))
+
+
+async def marked_from_link(space) -> set[str]:
+    """The paths of the space's live entries that came from someone's link."""
+    rows = await reads.fetch(
+        "SELECT path FROM drive_entries"
+        " WHERE space_id = %(space)s AND deleted_at IS NULL AND from_link IS NOT NULL",
+        {"space": space.space_id},
+    )
+    return {r["path"] for r in rows}
 
 
 async def make_due(db_conn, path: str, space) -> None:
@@ -76,7 +94,7 @@ async def counts_of(db_conn, space_id: str) -> tuple[dict, dict]:
         )
         kept = dict(await cur.fetchone())
         await cur.execute(
-            """
+            f"""
             SELECT
               (SELECT COALESCE(sum(byte_len), 0) FROM drive_contents WHERE space_id = %(s)s) AS held_bytes,
               (SELECT COALESCE(sum(byte_len), 0) FROM drive_contents
@@ -88,21 +106,21 @@ async def counts_of(db_conn, space_id: str) -> tuple[dict, dict]:
                   AND NOT EXISTS (SELECT 1 FROM drive_versions v
                                    JOIN drive_entries e ON e.entry_id = v.entry_id
                                   WHERE v.space_id = c.space_id AND v.sha256 = c.sha256
-                                    AND e.deleted_at IS NULL)) AS gone_bytes,
+                                    AND {COUNTED_SQL})) AS gone_bytes,
               (SELECT count(*) FROM drive_entries WHERE space_id = %(s)s) AS entry_count
             """,
             {"s": space_id},
         )
         counted = dict(await cur.fetchone())
         await cur.execute(
-            """
+            f"""
             SELECT count(*) AS wrong FROM drive_contents c
              WHERE c.space_id = %(s)s AND (
                c.live_refs <> (SELECT count(*) FROM drive_versions v JOIN drive_entries e
-                                 ON e.entry_id = v.entry_id AND e.deleted_at IS NULL
+                                 ON e.entry_id = v.entry_id AND {COUNTED_SQL}
                                 WHERE v.space_id = c.space_id AND v.sha256 = c.sha256)
                OR c.gone_refs <> (SELECT count(*) FROM drive_versions v JOIN drive_entries e
-                                    ON e.entry_id = v.entry_id AND e.deleted_at IS NOT NULL
+                                    ON e.entry_id = v.entry_id AND NOT {COUNTED_SQL}
                                    WHERE v.space_id = c.space_id AND v.sha256 = c.sha256))
             """,
             {"s": space_id},

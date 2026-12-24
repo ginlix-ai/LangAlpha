@@ -2,18 +2,19 @@
 
 import type {
   Attachment,
+  HandoffThreadSettings,
   ToolCallData,
   ToolCallResultData,
-  OrderProposal,
   ProvenanceEnvelopeKey,
   ProvenanceEvent,
 } from './sse';
 import type { PageLinkSpec, StructuredError } from '@/utils/rateLimitError';
 import type { PlanBilled } from '@/api/model';
 import type { CliWait } from '@/lib/claudeCodeQueue';
-import type { DispatchingAgent, ReportOutcome } from './api';
+import type { AgentMessageSenderKind, DispatchingAgent, ReportOutcome } from './api';
 import type { CommandFailureReason, CommandTool } from './commands';
-import type { PublishedLayer } from '@/pages/MarketView/types/chartLayer';
+import type { ThreadPostFile } from './bots';
+import type { PackApprovalFields, PackCommandReportProvenance } from '@/packs/wire';
 
 // --- Content Segments (discriminated union) ---
 
@@ -112,7 +113,7 @@ export interface HandOffNotice {
 }
 
 /** Which expander toggle label a notification's detail takes. */
-export type NotificationDetailKind = 'summary' | 'brief' | 'error';
+export type NotificationDetailKind = 'summary' | 'brief' | 'error' | 'message';
 
 /**
  * What a notification draws beyond a plain labelled divider, one kind each.
@@ -167,8 +168,8 @@ export interface StartQuestionSegment {
   order: number;
 }
 
-export interface PTCAgentSegment {
-  type: 'ptc_agent';
+export interface AnalystSegment {
+  type: 'delegate_to_analyst';
   proposalId: string;
   order: number;
 }
@@ -213,7 +214,7 @@ export type ContentSegment =
   | UserQuestionSegment
   | CreateWorkspaceSegment
   | StartQuestionSegment
-  | PTCAgentSegment
+  | AnalystSegment
   | DeleteWorkspaceSegment
   | StopWorkspaceSegment
   | DeleteThreadSegment
@@ -347,15 +348,21 @@ export interface PendingToolCallChunk {
   firstSeenAt: number;
 }
 
+/** The top-level string arguments a streaming call's draft reads: a
+ *  ShowWidget call's `html` and `title`, a send_message call's `text` and
+ *  `target`. */
+export type StreamedArg = 'html' | 'title' | 'text' | 'target';
+
 /**
- * Where the scanner in `session/stream/widgetArgs.ts` stands in a ShowWidget
- * call's arguments, and the `html` and `title` it has decoded so far.
+ * Where the scanner in `session/stream/callArgs.ts` stands in a call's
+ * arguments, and the strings it has decoded so far.
  */
-export interface WidgetArgsStream {
+export interface CallArgsScan {
   /** Nesting depth: 1 inside the arguments object. */
   depth: number;
-  /** Inside a string, and which: a top-level key, a value kept, or one skipped. */
-  string: 'key' | 'html' | 'title' | 'skip' | null;
+  /** Inside a string, and which: a top-level key, the value of a kept
+   *  argument (`key` names it), or one skipped. */
+  string: 'key' | 'value' | 'skip' | null;
   /** An escape begun and not finished: `''` right after the backslash, else
    *  the characters after it (`u12`). Null outside one. */
   escape: string | null;
@@ -365,9 +372,8 @@ export interface WidgetArgsStream {
   key: string;
   /** A top-level `:` was read and its value has not started. */
   expectValue: boolean;
-  /** Null until the `html` string opens. */
-  html: string | null;
-  title: string | null;
+  /** Each kept argument decoded so far, present once its string opens. */
+  values: Partial<Record<StreamedArg, string>>;
 }
 
 /**
@@ -383,7 +389,43 @@ export interface WidgetDraft {
   /** The arguments' length so far, for the line shown before anything draws. */
   argsLength: number;
   /** The scanner, while the arguments are still being written. */
-  scan?: WidgetArgsStream;
+  scan?: CallArgsScan;
+}
+
+/**
+ * A main-agent send_message call's text while its arguments stream, so a
+ * bot's conversation can draw the message as it is written. Gone once the
+ * call lands: the message then draws from the call's own arguments.
+ */
+export interface MessageDraft {
+  tool: 'send_message';
+  /** The text so far; null before the `text` argument opens. */
+  text: string | null;
+  /** Set once a `target` argument opens: the message goes to a chat app,
+   *  not into this conversation. */
+  target: string | null;
+  scan: CallArgsScan;
+}
+
+/** A call drawn from its arguments as they stream, by its tool. */
+export type CallDraft = ({ tool: 'ShowWidget' } & WidgetDraft) | MessageDraft;
+
+/** An earlier message of a bot's conversation that one the bot posted
+ *  quotes, as its `conversation_message` artifact names it. */
+export interface ConversationQuote {
+  /** The message's number in the conversation; never shown to people. A
+   *  bot's message is found by it, as its own artifact's `number`. */
+  number: number;
+  author: 'user' | 'bot';
+  /** Its words, cut to 1000 characters; may hold markdown. */
+  text: string;
+  /** The turn the message is in, which a jump pages in when it is not
+   *  loaded; for a person's message with no `request_key`, the turn it
+   *  opened. */
+  turn_index: number | null;
+  /** A person's message sent while a turn ran: its request key, as replay
+   *  sends it. Null otherwise. */
+  request_key: string | null;
 }
 
 // --- HITL Interrupt State Records ---
@@ -395,7 +437,11 @@ export interface ToolApprovalPosition {
   count: number;
 }
 
-export interface ToolApprovalState {
+/**
+ * A stopped call's card. What a pack adds to it (an order the call would
+ * place) is its `PackApprovalFields`, carried from the action request.
+ */
+export interface ToolApprovalState extends PackApprovalFields {
   status: 'pending' | 'approved' | 'rejected';
   /** The full `mcp__<server>__<tool>` name the interrupt named. */
   toolName: string;
@@ -420,9 +466,6 @@ export interface ToolApprovalState {
    * cannot hand one order the verdict the user gave another.
    */
   attemptId?: string;
-  /** The order this call would place, for the summary the card draws above the
-   *  raw arguments. Null, or absent, for a call that places none. */
-  order?: OrderProposal | null;
   /** The reason typed on Reject, if any. */
   reason?: string | null;
 }
@@ -465,18 +508,29 @@ export interface RunModel {
   effort?: string;
 }
 
+/** The main turn reports its model without a provider. */
+export type TurnModel = Pick<RunModel, 'id' | 'effort'>;
+
 /** A `delegate_to_analyst` hand-off, as the approval request carried it or,
  *  made without asking, as its result did (`utils/preapprovedCards.ts`). */
-export interface PTCAgentProposalState {
+export interface AnalystProposalState {
   proposalId?: string;
   status: 'pending' | 'approved' | 'rejected';
   workspace_id?: string;
   workspace_name?: string;
   thread_id?: string;
+  /** The thread's handle as the dispatch's result gave it; absent on older
+   *  hand-offs and where the deployment has handles off. */
+  handle?: string;
+  /** `handle` is a placeholder (`thread-NNNN`) the thread's title replaces. */
+  handle_placeholder?: boolean;
   question: string;
   interruptId?: string;
   /** The call that made the hand-off, which names it in the transcript. */
   tool_call_id?: string;
+  /** A continuation's settings when proposed. Null means an older card
+   *  without a snapshot. Only the result supplies thread_id for tracking. */
+  destination?: HandoffThreadSettings | null;
   report_back?: boolean;
   /** The model the hand-off names for its turn; absent when it runs the
    *  thread's own or the user's default. */
@@ -532,6 +586,16 @@ export interface CreditPauseState {
 
 // --- Chat Messages ---
 
+/** A bot as an agent message names it (`AgentMessageBotWire`, as read by
+ *  `readMessageBot`): the one it went to, or the one whose conversation sent
+ *  it, as it was when the message went. */
+export interface AgentMessageBot {
+  botId: string;
+  name: string;
+  /** Without the `@`; empty when the server did not say. */
+  handle: string;
+}
+
 /**
  * Where a message came from when nobody typed it in this view, named by the
  * label above it. The user's own messages carry none. Unrelated to a reply's
@@ -569,14 +633,30 @@ export type MessageProvenance =
   /** A background command of the agent's that ended. `toolCallId` is the
    *  call it started from, whose tool card the report opens; null for a
    *  command whose call had no id. */
-  | {
+  | ({
       kind: 'command_report'; tool: CommandTool; description: string | null; status: 'completed' | 'failed' | 'stopped';
       failureReason: CommandFailureReason | null;
       toolCallId: string | null;
-      /** The chart layers it published in the background, drawn under its
-       *  line as the cards an inline call's are. Absent when none. */
-      chartLayers?: PublishedLayer[];
-    };
+    } & PackCommandReportProvenance)
+  /** A message another thread's agent sent this one. Unlike the reports it is
+   *  drawn with its text, which is the point of it; a share drops the text. */
+  | {
+      kind: 'agent_message'; threadId: string; workspaceId: string | null; workspaceName: string | null;
+      senderKind: AgentMessageSenderKind; senderName: string | null; messageId: string; text: string | null;
+      /** The bot whose conversation sent it; absent for any other sender and on older messages. */
+      senderBot?: AgentMessageBot;
+    }
+  /** A member's call to this bot in a shared workspace's thread, drawn
+   *  with what they wrote under where it came from. */
+  | {
+      kind: 'mention'; threadId: string; threadHandle: string | null; threadTitle: string | null;
+      workspaceId: string | null; workspaceName: string | null; postId: string | null;
+      senderName: string | null; text: string | null;
+      /** The post's files; absent or empty for none. */
+      files?: ThreadPostFile[];
+    }
+  /** An automation saved from this thread that the server switched off. */
+  | { kind: 'automation_stopped'; automationId: string; name: string };
 
 /** One OHLCV bar a chart pick gave the agent. Times are ISO8601. */
 export interface PreviewBar {
@@ -624,13 +704,15 @@ export type UserMessage = {
    *  projectTurns). A paged transcript starts mid-thread, so position alone
    *  cannot name the turn. */
   turnIndex?: number;
+  /** Run identified by replay or a stream attach, used only to verify turn links. */
+  replayRunId?: string;
   attachments?: Attachment[];
   /**
    * Widget context snapshots attached to this message. Rendered as inline
    * chip cards below the user bubble (like attachments) and forwarded to the
    * backend via `additional_context`.
    */
-  widgetSnapshots?: import('@/pages/Dashboard/widgets/framework/contextSnapshot').WidgetContextSnapshot[];
+  widgetSnapshots?: import('@/lib/chatContext/contextSnapshot').SentCard[];
   /**
    * Regions and price levels a message picked on a chart carried, read back
    * from its turn's query metadata and drawn as read-only cards below the
@@ -701,6 +783,8 @@ export type AssistantMessage = {
   isHistory?: boolean;
   /** The backend turn this bubble belongs to (see UserMessage.turnIndex). */
   turnIndex?: number;
+  /** Run identified by replay or a stream attach, used only to verify turn links. */
+  replayRunId?: string;
   /** The bubble a reconnect's bubble continues: where the same run's stream
    *  was writing when it dropped (`session/stream/continuedBubbles.ts`). */
   continues?: string;
@@ -715,14 +799,15 @@ export type AssistantMessage = {
   planSnapshots?: PlanSnapshot[];
   subagentTasks?: Record<string, SubagentTaskRecord>;
   pendingToolCallChunks?: Record<string, PendingToolCallChunk>;
-  /** ShowWidget calls whose widget is still drawn from their arguments, by
-   *  tool call id (`widgetDraftKey`, until a call streamed with no id has one). */
-  widgetDrafts?: Record<string, WidgetDraft>;
+  /** Calls drawn from their arguments: ShowWidget calls whose widget has not
+   *  landed, and send_message calls still being written. By tool call id
+   *  (`callDraftKey`, until a call streamed with no id has one). */
+  callDrafts?: Record<string, CallDraft>;
   // HITL interrupt state
   userQuestions?: Record<string, UserQuestionState>;
   workspaceProposals?: Record<string, WorkspaceProposalState>;
   questionProposals?: Record<string, QuestionProposalState>;
-  ptcAgentProposals?: Record<string, PTCAgentProposalState>;
+  analystProposals?: Record<string, AnalystProposalState>;
   secretaryActionProposals?: Record<string, SecretaryActionProposalState>;
   creditPauses?: Record<string, CreditPauseState>;
   toolApprovals?: Record<string, ToolApprovalState>;
@@ -754,6 +839,16 @@ export type AssistantMessage = {
    *  flags its own copy too, and a turn with it offers no Regenerate
    *  (`hiddenOpenerTurns`). */
   hiddenOpener?: boolean;
+  /** The reply to the person's answer to a pause (an approval, a question):
+   *  a turn of its own on the server, with no message, that carries on the
+   *  turn before it (`conversationVoice`). */
+  resumesPause?: boolean;
+  /** The server's verdict that a bot's chat draws nothing of the settled
+   *  turn, said either way, from its replay or its run's `run_end`
+   *  (`conversationVoice`). */
+  postedNothing?: boolean;
+  /** The run's resolved model, independent of later composer changes. */
+  turnModel?: TurnModel;
   /** Server settlement instant supplied by historical replay. */
   completedAt?: number;
   /** Local observation of completion, stop, or failure. Not set on transport
@@ -774,6 +869,11 @@ export type NotificationMessage = {
   /** Optional longer text (e.g. a compaction summary) surfaced via the
    *  notification's expand toggle. */
   detail?: string;
+  /** Picks the expander toggle label, 'summary' by default. */
+  detailKind?: NotificationDetailKind;
+  /** A catalog key drawn in place of `content`, translated when shown so a
+   *  replayed row follows a language switch. */
+  labelKey?: string;
   /** Set on a wakeup's row, a price alert's included, which is drawn from
    *  this instead of `content`: a notification rides the turn it sits in, as
    *  the wakeup does. */

@@ -21,32 +21,20 @@ re-enable toggles.
 import asyncio
 import logging
 import re
-from collections.abc import Collection, Mapping
-from dataclasses import dataclass
 from typing import Literal, Optional
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, Response, UploadFile
 
-from ptc_agent.agent.middleware.skills import (
-    SKILL_REGISTRY,
+from harness.agent.middleware.skills import (
     build_effective_skill_registry,
-    list_skills,
     resolve_skill_dir,
 )
-from ptc_agent.agent.middleware.skills.discovery import validate_skill_name
-from src.server.database.account_disables import list_account_disables
 from src.server.database.computer import get_computer_for_workspace
 from src.server.database.home_workspace import get_home_stand_in_id, is_home_id
 from src.server.database.user_skills import (
     delete_user_skill,
     get_user_skill,
-    list_all_user_skills,
-    list_enabled_user_skills,
-    list_skill_disables_for_user,
-    list_user_skills,
-    list_workspace_skill_disables,
     move_user_skill,
-    set_user_skill_command,
     set_user_skill_enabled,
     set_workspace_skill_disable,
 )
@@ -67,11 +55,12 @@ from src.server.services.features import (
     set_builtin_skill_disabled,
 )
 from src.server.services.user_skills import (
+    computer_withheld_skills,
     configured_skill_dirs,
     drop_archive_if_unused,
     fetch_skill_archive,
     reserved_skill_names,
-    valid_command,
+    skill_audience,
 )
 from src.server.services.user_skills.browse import (
     DiskFolder,
@@ -79,11 +68,24 @@ from src.server.services.user_skills.browse import (
     ZipFolder,
     skill_content_response,
 )
-from src.server.services.user_skills.commands import (
-    effective_trigger,
-    ensure_free_of_platform,
-    set_platform_alias,
+from src.server.services.user_skills.commands import free_overrides
+from src.server.services.user_skills.command_edits import (
+    apply_user_command_edit,
+    apply_workspace_command_edit,
 )
+from src.server.services.user_skills.listing import (
+    assemble_all_scopes,
+    assemble_skills,
+    builtin_info,
+    builtin_skill,
+    bundle_state,
+    catalog_info,
+    offered_platform_skills,
+    own_row_info,
+    platform_info,
+    user_row_info,
+)
+from src.server.services.user_skills.validate import name_refusal
 from src.server.services.user_skills.store import (
     refused,
     store_skill_archive,
@@ -97,6 +99,7 @@ from src.server.services.user_skills.limits import (
     MAX_SKILL_UNCOMPRESSED_BYTES,
 )
 from src.server.dependencies.principal import WorkspaceWriteUserId, computer_call
+from src.server.services.org_catalog.delivery import catalog_delivery
 from src.server.services.workspace_files import sandbox_if_running
 from src.server.services.workspace_manager import WorkspaceManager
 from src.server.utils.api import (
@@ -133,239 +136,8 @@ def _validated_patch_fields(body: SkillEnabledInput) -> set[str]:
     return fields
 
 
-def _user_row_to_info(
-    row: dict, *, editable: bool = True, deletable: bool = True
-) -> SkillInfo:
-    """``editable``/``deletable`` mean "through the surface returning this row"
-    — a user-tier skill listed in a workspace view is managed elsewhere, and a
-    plugin's skill goes with its plugin."""
-    return SkillInfo(
-        name=row["name"],
-        description=row["description"],
-        tool_count=0,
-        tools=[],
-        command=effective_trigger(row),
-        origin="workspace" if row.get("workspace_id") else "user",
-        enabled=bool(row["enabled"]),
-        editable=editable,
-        deletable=deletable and not row["plugin_id"],
-        confirmed=bool(row["confirmed"]),
-        # Indexed, not .get(): every read joins these and every writer
-        # subselects them, so an absent key means a new writer skipped the
-        # projection. A .get() default would answer "no plugin" to that and
-        # quietly drop the badge and the suppressed state instead of failing.
-        plugin_id=row["plugin_id"],
-        plugin_name=row["plugin_name"],
-        plugin_enabled=(
-            bool(row["plugin_enabled"])
-            if row["plugin_enabled"] is not None
-            else None
-        ),
-        size_bytes=int(row.get("archive_bytes") or 0),
-        updated_at=row.get("updated_at"),
-        workspace_id=row.get("workspace_id"),
-    )
-
-
-@dataclass(frozen=True)
-class _BundleState:
-    """Which bundle ships each platform skill, and whether it is switched on.
-
-    Read once per listing rather than per row: both halves are one directory
-    read and one query, and every platform skill asks the same question. A
-    skill no bundle claims answers ``(None, None)`` — the same "no provenance"
-    a hand-uploaded row carries.
-    """
-
-    owners: Mapping[str, str]
-    disabled: Collection[str]
-
-    def of(self, name: str) -> tuple[str | None, bool | None]:
-        owner = self.owners.get(name)
-        if owner is None:
-            return None, None
-        return owner, owner not in self.disabled
-
-
-async def _bundle_state(user_id: str) -> _BundleState:
-    from src.server.services.plugins.bundled import component_owners
-
-    return _BundleState(
-        owners=component_owners().skills,
-        disabled=(await list_account_disables(user_id)).bundles,
-    )
-
-
-def _platform_info(
-    entry: dict,
-    *,
-    enabled: bool = True,
-    command_override: str | None = None,
-    bundles: _BundleState | None = None,
-) -> SkillInfo:
-    info = SkillInfo(**entry, enabled=enabled)
-    if command_override:
-        info.command = command_override
-    if bundles is not None:
-        info.plugin_name, info.plugin_enabled = bundles.of(info.name)
-    return info
-
-
-def _builtin_info(
-    skill,
-    *,
-    enabled: bool,
-    overrides: dict[str, str],
-    disabled_scope: Literal["user", "workspace"] | None = None,
-) -> SkillInfo:
-    """Response for a registry-backed (platform) skill, alias applied."""
-    return SkillInfo(
-        name=skill.name,
-        description=skill.description,
-        tool_count=len(skill.listed_tool_names()),
-        tools=skill.listed_tool_names(),
-        command=overrides.get(skill.name) or skill.command,
-        enabled=enabled,
-        disabled_scope=disabled_scope,
-    )
-
-
 async def _require_owned_workspace(workspace_id: str, user_id: str) -> None:
     require_workspace_owner(await db_get_workspace(workspace_id), user_id=user_id)
-
-
-async def _assemble_skills(
-    user_id: str,
-    include_disabled: bool,
-    workspace_id: str | None,
-) -> dict:
-    """The merged listing for one scope: platform + user tier, plus — inside a
-    workspace — that workspace's rows shadowing same-named user skills and its
-    disables of inherited ones."""
-    platform = list_skills()
-    disabled_builtins = await get_disabled_builtin_skills(user_id)
-    overrides = await get_skill_command_overrides(user_id)
-    bundles = await _bundle_state(user_id)
-    ws_disabled: set[str] = (
-        await list_workspace_skill_disables(workspace_id) if workspace_id else set()
-    )
-
-    skills: list[SkillInfo] = []
-    for entry in platform:
-        user_dis = entry["name"] in disabled_builtins
-        ws_dis = entry["name"] in ws_disabled
-        override = overrides.get(entry["name"])
-        if not (user_dis or ws_dis):
-            info = _platform_info(entry, command_override=override, bundles=bundles)
-            # The enabled-only response is the slash-command menu, and
-            # materialize already subtracts a switched-off bundle's skills from
-            # what the agent loads, so advertising one here offers a command
-            # that cannot run. The management view keeps the row: the skill's
-            # own switch really is on, and ``plugin_enabled`` is what says why
-            # it is not in effect.
-            if include_disabled or info.plugin_enabled is not False:
-                skills.append(info)
-        elif include_disabled:
-            info = _platform_info(
-                entry, enabled=False, command_override=override, bundles=bundles
-            )
-            # disabled_scope is a workspace-view annotation only: it tells
-            # that surface which disables it cannot undo. The user view can
-            # undo its own disables, so it stays unset there.
-            if workspace_id is not None:
-                info.disabled_scope = "user" if user_dis else "workspace"
-            skills.append(info)
-
-    user_rows = (
-        await list_user_skills(user_id)
-        if include_disabled
-        else await list_enabled_user_skills(user_id)
-    )
-    ws_rows: list[dict] = []
-    # Shadowing is by name regardless of enabled state (same rule as the
-    # delivery bundle), so ws_names comes from the unfiltered rows and the
-    # enabled filter only decides what this listing emits.
-    ws_names: set[str] = set()
-    if workspace_id:
-        ws_rows = await list_user_skills(user_id, workspace_id=workspace_id)
-        ws_names = {r["name"] for r in ws_rows}
-        if not include_disabled:
-            ws_rows = [r for r in ws_rows if r["enabled"]]
-    user_names = {r["name"] for r in user_rows}
-
-    for r in user_rows:
-        if workspace_id is None:
-            skills.append(_user_row_to_info(r))
-            continue
-        if r["name"] in ws_names:
-            # Shadowed — the workspace row below represents this name.
-            continue
-        row_disabled = not r["enabled"]
-        ws_dis = r["name"] in ws_disabled
-        if (row_disabled or ws_dis) and not include_disabled:
-            continue
-        info = _user_row_to_info(r, editable=False, deletable=False)
-        if row_disabled:
-            # A user-level disable is not workspace-reversible (mirrors the
-            # MCP builtin-disable asymmetry) — surfaced so the UI can say why.
-            info.disabled_scope = "user"
-        elif ws_dis:
-            info.enabled = False
-            info.disabled_scope = "workspace"
-        skills.append(info)
-
-    for r in ws_rows:
-        info = _user_row_to_info(r)
-        info.shadows_inherited = r["name"] in user_names
-        skills.append(info)
-
-    return {"skills": skills}
-
-
-async def _assemble_all_scopes(user_id: str, include_disabled: bool) -> dict:
-    """Every scope at once — the Plugins page's scope-management inventory.
-
-    No shadowing or workspace-disable filtering here: each row appears exactly
-    once, tagged with its scope (``workspace_id``) and, for all-workspaces
-    entries, the deny-list of workspaces that switched it off.
-    """
-    disabled_builtins = await get_disabled_builtin_skills(user_id)
-    overrides = await get_skill_command_overrides(user_id)
-    bundles = await _bundle_state(user_id)
-    disables_by_name: dict[str, list[str]] = {}
-    for d in await list_skill_disables_for_user(user_id):
-        disables_by_name.setdefault(d["name"], []).append(d["workspace_id"])
-
-    skills: list[SkillInfo] = []
-    for entry in list_skills():
-        user_dis = entry["name"] in disabled_builtins
-        if user_dis and not include_disabled:
-            continue
-        info = _platform_info(
-            entry,
-            enabled=not user_dis,
-            command_override=overrides.get(entry["name"]),
-            bundles=bundles,
-        )
-        info.disabled_workspace_ids = sorted(
-            disables_by_name.get(entry["name"], [])
-        )
-        skills.append(info)
-
-    rows = await list_all_user_skills(user_id)
-    user_names = {r["name"] for r in rows if not r.get("workspace_id")}
-    for r in rows:
-        if not r["enabled"] and not include_disabled:
-            continue
-        info = _user_row_to_info(r)
-        if r.get("workspace_id"):
-            info.shadows_inherited = r["name"] in user_names
-        else:
-            info.disabled_workspace_ids = sorted(
-                disables_by_name.get(r["name"], [])
-            )
-        skills.append(info)
-    return {"skills": skills}
 
 
 @router.get("", response_model=SkillsResponse)
@@ -399,7 +171,7 @@ async def get_skills(
                 status_code=400,
                 detail="all_scopes and workspace_id are mutually exclusive",
             )
-        return await _assemble_all_scopes(user_id, include_disabled)
+        return await assemble_all_scopes(user_id, include_disabled)
     if workspace_id is not None:
         if user_id is None:
             raise HTTPException(status_code=401, detail="Authentication required")
@@ -407,8 +179,8 @@ async def get_skills(
     if user_id is None:
         # No attribution here: the bundle a skill came from is only meaningful
         # next to the switch that turns it off, and this view has no account.
-        return {"skills": [_platform_info(s) for s in list_skills()]}
-    return await _assemble_skills(user_id, include_disabled, workspace_id)
+        return {"skills": [platform_info(s) for s in await offered_platform_skills(None)]}
+    return await assemble_skills(user_id, include_disabled, workspace_id)
 
 
 @router.get("/limits", response_model=SkillLimitsResponse)
@@ -439,10 +211,7 @@ async def get_skill_limits() -> SkillLimitsResponse:
 async def _upload_skill_archive(
     user_id: str, file: UploadFile, *, workspace_id: str | None = None
 ) -> SkillInfo:
-    """Shared upload pipeline for both scopes.
-
-    Mirrors the memo upload's phase ordering (:func:`store_skill_archive`).
-    """
+    """Shared upload pipeline for both scopes."""
     try:
         raw = await read_capped(file, MAX_SKILL_ARCHIVE_BYTES)
     except HTTPException as e:
@@ -455,9 +224,17 @@ async def _upload_skill_archive(
             size=file.size,
             max=MAX_SKILL_ARCHIVE_BYTES,
         ) from e
-    return _user_row_to_info(
-        await store_skill_archive(user_id, raw, workspace_id=workspace_id)
+    names = await _catalog_names(user_id)
+    return own_row_info(
+        await store_skill_archive(user_id, raw, workspace_id=workspace_id), names
     )
+
+
+async def _catalog_names(user_id: str) -> frozenset[str]:
+    """The organization's skill names that mark a row of the user's own as
+    shadowed in the answer. Read ahead of a write, so a failed read cannot
+    answer 500 for a change that committed."""
+    return (await catalog_delivery(user_id)).names
 
 
 @router.post("", response_model=SkillInfo, status_code=201)
@@ -469,90 +246,6 @@ async def upload_skill(
     """Upload a user-tier skill zip (SKILL.md at the root or in a single
     top-level dir); visible in every workspace."""
     return await _upload_skill_archive(user_id, file)
-
-
-def _normalize_command_input(raw: str | None) -> str | None:
-    """A user-typed trigger: leading slash tolerated, empty clears the alias
-    (falls back to the skill name), anything else must pass the charset."""
-    if raw is None:
-        return None
-    command = raw.strip().lstrip("/").strip()
-    if not command:
-        return None
-    if not valid_command(command):
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "Commands are lowercase letters, digits and hyphens, "
-                "64 characters max"
-            ),
-        )
-    return command
-
-
-async def _apply_platform_command_edit(
-    user_id: str, skill, command: str | None
-) -> SkillInfo:
-    """Rename a builtin's trigger; collision policy lives in
-    :func:`set_platform_alias`."""
-    try:
-        overrides = await set_platform_alias(
-            user_id, skill.name, skill.command, command
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=409, detail=str(e))
-    disabled = await get_disabled_builtin_skills(user_id)
-    return _builtin_info(
-        skill, enabled=skill.name not in disabled, overrides=overrides
-    )
-
-
-async def _apply_user_command_edit(
-    user_id: str, name: str, raw: str | None
-) -> SkillInfo:
-    command = _normalize_command_input(raw)
-    if command == name:
-        command = None
-
-    # A registry name is definitively the platform tier: user skill names can
-    # never equal builtin names (reserved at upload).
-    skill = SKILL_REGISTRY.get(name)
-    if skill is not None:
-        return await _apply_platform_command_edit(user_id, skill, command)
-
-    try:
-        if command is not None:
-            await ensure_free_of_platform(user_id, command)
-        row = await set_user_skill_command(user_id, name, command)
-    except ValueError as e:
-        raise HTTPException(status_code=409, detail=str(e))
-    if row is None:
-        raise HTTPException(status_code=404, detail="Skill not found")
-    return _user_row_to_info(row)
-
-
-async def _apply_workspace_command_edit(
-    user_id: str, workspace_id: str, name: str, raw: str | None
-) -> SkillInfo:
-    command = _normalize_command_input(raw)
-    if command == name:
-        command = None
-    try:
-        if command is not None:
-            await ensure_free_of_platform(user_id, command)
-        row = await set_user_skill_command(
-            user_id, name, command, workspace_id=workspace_id
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=409, detail=str(e))
-    if row is not None:
-        return _user_row_to_info(row)
-    if name in SKILL_REGISTRY or await get_user_skill(user_id, name) is not None:
-        raise HTTPException(
-            status_code=409,
-            detail="This skill is inherited; rename its command in Plugins",
-        )
-    raise HTTPException(status_code=404, detail="Skill not found")
 
 
 @router.patch("/{name}", response_model=SkillInfo)
@@ -571,22 +264,26 @@ async def patch_skill(
     _validate_name_param(name)
     fields = _validated_patch_fields(body)
 
+    # One read ahead of either write, so a failed read cannot answer 500 for
+    # a change that committed.
+    catalog = await catalog_delivery(user_id)
     info: SkillInfo | None = None
     if "command" in fields:
-        info = await _apply_user_command_edit(user_id, name, body.command)
+        info = await apply_user_command_edit(user_id, name, body.command, catalog)
     if "enabled" not in fields:
         return info
 
     row = await set_user_skill_enabled(user_id, name, body.enabled)
     if row is not None:
-        return _user_row_to_info(row)
+        return own_row_info(row, catalog.names)
 
-    skill = SKILL_REGISTRY.get(name)
+    skill = builtin_skill(name)
     if skill is None:
         raise HTTPException(status_code=404, detail="Skill not found")
     disabled = await set_builtin_skill_disabled(user_id, name, disabled=not body.enabled)
-    overrides = await get_skill_command_overrides(user_id)
-    return _builtin_info(skill, enabled=name not in disabled, overrides=overrides)
+    # A rename an organization's skill holds gives way, as in the listings.
+    overrides = free_overrides(await get_skill_command_overrides(user_id), catalog.names)
+    return builtin_info(skill, enabled=name not in disabled, overrides=overrides)
 
 
 @router.post("/{name}/move", response_model=SkillInfo)
@@ -610,6 +307,7 @@ async def move_skill(name: str, body: SkillMoveInput, user_id: CurrentUserId):
     for ws in (body.from_workspace_id, body.to_workspace_id):
         if ws is not None:
             await _require_owned_workspace(ws, user_id)
+    names = await _catalog_names(user_id)
     try:
         row = await move_user_skill(
             user_id,
@@ -624,7 +322,7 @@ async def move_skill(name: str, body: SkillMoveInput, user_id: CurrentUserId):
     for ws in (body.from_workspace_id, body.to_workspace_id):
         if ws is not None:
             WorkspaceManager.schedule_skill_reconcile(ws, user_id, source="ws_move")
-    return _user_row_to_info(row)
+    return own_row_info(row, names)
 
 
 async def _refuse_plugin_owned(user_id: str, name: str) -> None:
@@ -673,15 +371,32 @@ async def get_skill_content(
         max_length=512,
         description="A file in the skill's folder, as listed in ``files``.",
     ),
+    origin: Optional[Literal["org"]] = Query(
+        None,
+        description="``org`` reads the organization's skill of that name that "
+        "reaches the caller, not their own.",
+    ),
 ):
     """One file of a skill, SKILL.md by default, with the list of every file
     in its folder."""
     _validate_name_param(name)
-    folder = await _skill_folder(user_id, name, workspace_id)
+    if origin == "org":
+        folder = await _catalog_folder(user_id, name)
+    else:
+        folder = await _skill_folder(user_id, name, workspace_id)
     response = await asyncio.to_thread(skill_content_response, folder, name, path)
     if response is None:
         raise HTTPException(status_code=404, detail="File not found")
     return response
+
+
+async def _catalog_folder(user_id: str, name: str) -> SkillFolder:
+    """The organization's skill of that name, the version the caller's agent
+    gets."""
+    row = (await catalog_delivery(user_id)).get(name)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Skill not found")
+    return ZipFolder(await fetch_skill_archive(user_id, row), name)
 
 
 async def _skill_folder(
@@ -712,8 +427,10 @@ async def _skill_folder(
     # account tier only, matching the row branch above: this reads a skill's
     # source for management, and a workspace deny-list scopes where a skill
     # runs, not whether its owner may look at it.
+    # One withheld from the reader answers as a name that is no skill.
     registry = build_effective_skill_registry(
-        disabled_skills=await get_disabled_builtin_skills(user_id)
+        disabled_skills=await get_disabled_builtin_skills(user_id),
+        withheld=computer_withheld_skills(await skill_audience(user_id)),
     )
     skill = registry.get(name)
     # The configured drop-in root, not the field default: an operator who
@@ -790,8 +507,7 @@ async def save_workspace_skill_folder(
     """
     if workspace_id is None:
         workspace_id = await _workspace_a_command_ran_in(request, user_id)
-    ok, err = validate_skill_name(name, name)
-    if not ok:
+    if (err := name_refusal(name)) is not None:
         raise HTTPException(status_code=422, detail=f"Not a skill name: {err}")
     await _require_owned_workspace(workspace_id, user_id)
     # A save reads the folder off the computer, and is not a reason to start
@@ -862,12 +578,26 @@ async def patch_workspace_skill(
     await _require_owned_workspace(workspace_id, user_id)
     fields = _validated_patch_fields(body)
 
+    # One read ahead of either write, as in ``patch_skill``.
+    catalog = await catalog_delivery(user_id)
     info: SkillInfo | None = None
     if "command" in fields:
-        info = await _apply_workspace_command_edit(
-            user_id, workspace_id, name, body.command
+        info = await apply_workspace_command_edit(
+            user_id, workspace_id, name, body.command, catalog
         )
     if "enabled" not in fields:
+        return info
+
+    # An organization's skill takes its name from any row of the user's own,
+    # so the switch is the workspace's disable of the name.
+    catalog_row = catalog.get(name)
+    if catalog_row is not None:
+        await set_workspace_skill_disable(workspace_id, name, not body.enabled)
+        _schedule_disable_reconcile(workspace_id, user_id)
+        info = catalog_info(catalog_row)
+        if not body.enabled:
+            info.enabled = False
+            info.disabled_scope = "workspace"
         return info
 
     row = await set_user_skill_enabled(
@@ -882,7 +612,9 @@ async def patch_workspace_skill(
         WorkspaceManager.schedule_skill_reconcile(
             workspace_id, user_id, source="ws_toggle"
         )
-        return _user_row_to_info(row)
+        # No catalog skill takes this name (that answered above), but one may
+        # hold the row's alias, which then gives way as in the listings.
+        return user_row_info(row, held=catalog.names)
 
     user_row = await get_user_skill(user_id, name)
     if user_row is not None:
@@ -890,7 +622,9 @@ async def patch_workspace_skill(
             raise HTTPException(status_code=409, detail=_USER_LEVEL_DISABLED)
         await set_workspace_skill_disable(workspace_id, name, not body.enabled)
         _schedule_disable_reconcile(workspace_id, user_id)
-        info = _user_row_to_info(user_row, editable=False, deletable=False)
+        info = user_row_info(
+            user_row, editable=False, deletable=False, held=catalog.names
+        )
         if not user_row["enabled"]:
             info.disabled_scope = "user"
         elif not body.enabled:
@@ -898,7 +632,7 @@ async def patch_workspace_skill(
             info.disabled_scope = "workspace"
         return info
 
-    skill = SKILL_REGISTRY.get(name)
+    skill = builtin_skill(name)
     if skill is None:
         raise HTTPException(status_code=404, detail="Skill not found")
     user_disabled = name in await get_disabled_builtin_skills(user_id)
@@ -910,13 +644,13 @@ async def patch_workspace_skill(
     # gone, which is the one outcome worse than refusing: the same asymmetry a
     # user-level disable already has, so it answers the same way.
     if body.enabled:
-        _, bundle_on = (await _bundle_state(user_id)).of(name)
+        _, bundle_on = (await bundle_state(user_id)).of(name)
         if bundle_on is False:
             raise HTTPException(status_code=409, detail=_BUNDLE_DISABLED)
     await set_workspace_skill_disable(workspace_id, name, not body.enabled)
     _schedule_disable_reconcile(workspace_id, user_id)
-    overrides = await get_skill_command_overrides(user_id)
-    return _builtin_info(
+    overrides = free_overrides(await get_skill_command_overrides(user_id), catalog.names)
+    return builtin_info(
         skill,
         enabled=body.enabled,
         overrides=overrides,

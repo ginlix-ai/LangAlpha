@@ -1,4 +1,4 @@
-// The sandbox layout is emitted from src/ptc_agent/core/paths.py: see
+// The sandbox layout is emitted from src/harness/core/paths.py: see
 // agentPaths.generated.ts. Re-exported here so callers keep one import.
 import {
   AGENT_MD_FILE,
@@ -7,8 +7,6 @@ import {
   CASEFOLD_EXCEPTIONS,
   DRIVE_DIR,
   DRIVE_PERSONAL,
-  MEMO_INDEX_FILENAME,
-  MEMO_USER_DIR,
   MEMORY_INDEX_FILENAME,
   MEMORY_USER_DIR,
   MEMORY_WORKSPACE_DIR,
@@ -24,14 +22,16 @@ export {
   AGENT_MD_FILE,
   DRIVE_DIR,
   DRIVE_PERSONAL,
-  MEMO_INDEX_FILENAME,
-  MEMO_USER_DIR,
   MEMORY_INDEX_FILENAME,
   MEMORY_USER_DIR,
   MEMORY_WORKSPACE_DIR,
   SKILLS_DIR,
   USER_DATA_FILES,
 };
+
+/** A chat from before the Drive read the user's memos here; its tool rows and links still name it. */
+const MEMO_USER_DIR = '.agents/user/memo';
+const MEMO_INDEX_FILENAME = 'memo.md';
 
 type UserDataFileName = (typeof USER_DATA_FILES)[keyof typeof USER_DATA_FILES][number];
 type WithoutJson<F> = F extends `${infer Name}.json` ? Name : never;
@@ -159,6 +159,8 @@ export interface FolderWorkspace {
   workspaceId: string;
   dirName: string;
   previousDirNames?: readonly string[] | null;
+  /** Its computer's id, then its name, folded as `calledOn` folds a call's; left out for a sibling. */
+  computer?: readonly string[];
 }
 
 /**
@@ -184,6 +186,8 @@ export interface ComputerFolders {
    * the agent spells that one out in an absolute path like any other.
    */
   rootDir?: string | null;
+  /** The computer's id, then its name, folded, once the list of them is read (`namesOwnComputer`). */
+  computer?: readonly string[];
   /**
    * The roots the workspace's folder may have sat under before a move, slash-led
    * and sorted, stock ones and its own left out: the user's other computers'
@@ -213,6 +217,7 @@ export interface ComputerFolders {
 /** The fields of a computer that place its workspaces' folders. */
 export interface ComputerRootRow {
   computer_id: string;
+  name?: string | null;
   root_dir?: string | null;
 }
 
@@ -250,6 +255,7 @@ export function computerFolders(
   if (!viewed) return null;
   const computerId = viewed.computer_id;
   const rootOf = new Map((computers ?? []).map((c) => [c.computer_id, c.root_dir]));
+  const namesOf = new Map((computers ?? []).map((c) => [c.computer_id, [c.computer_id, c.name].map(foldComputerName).filter(Boolean)]));
   const siblings: FolderWorkspace[] = [];
   const elsewhere = new Map<string, FolderWorkspace[]>();
   const rowRoots: (string | null | undefined)[] = [];
@@ -270,8 +276,9 @@ export function computerFolders(
     if (key === null) continue;
     rowRoots.push(row.root_dir);
     const group = elsewhere.get(key);
-    if (group) group.push(folders);
-    else elsewhere.set(key, [folders]);
+    const there = { ...folders, computer: namesOf.get(row.computer_id) ?? [foldComputerName(row.computer_id)] };
+    if (group) group.push(there);
+    else elsewhere.set(key, [there]);
   }
   // A stock root reads the same as none, so it is left out rather than giving
   // every cache keyed on the root a second entry for the same paths. The
@@ -290,6 +297,7 @@ export function computerFolders(
     .map(([key, workspaces]) => ({ root: key, workspaces }));
   return {
     ...(own ? { rootDir: root } : {}),
+    ...(computerId && namesOf.has(computerId) ? { computer: namesOf.get(computerId) } : {}),
     ...(otherRoots.length ? { otherRoots } : {}),
     ...(leftRoots.length ? { leftRoots } : {}),
     dirName: viewed.dir_name,
@@ -373,6 +381,42 @@ export function folderWorkspacePath(
   return otherComputerPath(parts, folders.otherComputers);
 }
 
+/**
+ * A file in another workspace as this view's agent opens it: through the
+ * sibling's folder on this computer, or at its whole path on another. One
+ * whose folder is not known, or that would read back as another workspace's
+ * file (two computers can each hold a folder of one name), goes by its
+ * workspace's id instead.
+ *
+ * A slash no computer's root claims is the workspace's own folder, as its
+ * panel reads it: left as it is, the agent would read it from its own.
+ */
+export function otherWorkspacePath(
+  workspaceId: string,
+  path: string,
+  folders: ComputerFolders | null | undefined,
+): string {
+  if (path.startsWith('/') && [folders?.rootDir, ...(folders?.otherRoots ?? [])].some((root) => parseAgentPath(path, root).root)) return path;
+  const inside = path.replace(/^\/+/, '');
+  const named = folderSpelling(workspaceId, folders);
+  if (named && folderWorkspacePath(parseAgentPath(`${named}/${inside}`, folders?.rootDir), folders)?.workspaceId === workspaceId) {
+    return `${named}/${inside}`;
+  }
+  return `${WSREF_PREFIX}${workspaceId}/${inside}`;
+}
+
+/** Another workspace's folder from this one: a climb to a sibling's, a whole path to one on another computer. */
+function folderSpelling(workspaceId: string, folders: ComputerFolders | null | undefined): string | null {
+  const held = (w: FolderWorkspace) => w.workspaceId === workspaceId;
+  const sibling = folders?.siblings.find(held);
+  if (sibling) return `../${sibling.dirName}`;
+  for (const { root, workspaces } of folders?.otherComputers ?? []) {
+    const there = workspaces.find(held);
+    if (there) return `${root || `/${SANDBOX_ROOT_PREFIXES[0].slice(0, -1)}`}/${there.dirName}`;
+  }
+  return null;
+}
+
 function heldBefore(names: readonly string[] | null | undefined, key: string): boolean {
   return (names ?? []).some((name) => !!name && foldFolderName(name) === key);
 }
@@ -428,10 +472,14 @@ function wholePath(parts: AgentPathParts): string {
  * The workspace on another computer an absolute path names through its
  * folder, under each root it starts under (`underRoot`). The stock roots read
  * as one, whatever the spelling, so their group takes a path read under one,
- * after every root of its own.
+ * after every root of its own. `computer`, where the call named one
+ * (`calledOn`), leaves only the workspaces on it, and there a relative path
+ * starts at the computer's root.
  */
-function otherComputerPath(parts: AgentPathParts, groups: readonly RootFolders[]): FolderPath | null {
-  const at = new Map(groups.map(({ root, workspaces }) => [root, workspaces]));
+export function otherComputerPath(parts: AgentPathParts, groups: readonly RootFolders[], computer?: string): FolderPath | null {
+  const there = (workspaces: readonly FolderWorkspace[]) => (computer ? workspaces.filter((w) => w.computer && answersTo(w.computer, computer)) : workspaces);
+  if (computer && !parts.absolute) return folderPath(parts.path, groups.flatMap(({ workspaces }) => there(workspaces)));
+  const at = new Map(groups.map(({ root, workspaces }) => [root, there(workspaces)]));
   const read = (rest: string, root: string) => folderPath(rest, at.get(root) ?? []);
   const stock = !parts.path.startsWith('/') && !ownRoot(parts.root);
   return underRoot(wholePath(parts), [...at.keys()].filter(Boolean), read) ?? (stock ? read(parts.path, '') : null);
@@ -475,8 +523,31 @@ export function ranElsewhere(args: Record<string, unknown> | null | undefined): 
  * one file only on one computer.
  */
 export function calledOn(args: Record<string, unknown> | null | undefined): string {
-  const computer = args?.computer;
-  return typeof computer === 'string' ? computer.trim().split(/\s+/).join(' ').toLowerCase() : '';
+  return foldComputerName(args?.computer);
+}
+
+/** The least of a computer's id that names it. */
+const MIN_ID_PREFIX = 8;
+
+/**
+ * Whether a computer is the one a call names (`called`, from `calledOn`), read
+ * as the server's `pick_computer` reads it: its name as typed, unquoted, or
+ * escaped the way a prompt prints it, or enough of its id.
+ */
+function answersTo([id, ...names]: readonly string[], called: string): boolean {
+  const bare = called.replace(/^["'`]+|["'`]+$/g, '').trim();
+  if (bare === id || (bare.length >= MIN_ID_PREFIX && id.startsWith(bare))) return true;
+  return [called, bare].some((spelling) => names.includes(spelling)
+    || names.includes(spelling.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')));
+}
+
+/** Whether a call that names a computer names the view's own, which the server runs as a call that names none. */
+export function namesOwnComputer(called: string, folders: ComputerFolders | null | undefined): boolean {
+  return !!folders?.computer && answersTo(folders.computer, called);
+}
+
+function foldComputerName(name: unknown): string {
+  return typeof name === 'string' ? name.trim().split(/\s+/).join(' ').toLowerCase() : '';
 }
 
 // The sandbox roots the agent sometimes emits, bare or `file:///`-wrapped (see
@@ -675,7 +746,7 @@ export interface MemoryPathInfo {
 
 export interface MemoPathInfo {
   kind: 'memo';
-  /** Slug from the memo entry (opaque to the frontend; matches MemoEntry.key with ===). */
+  /** The memo's file name in that folder, or `memo.md`, the list the agent read. */
   key: string;
   isIndex: boolean;
   rawPath: string;
@@ -687,6 +758,7 @@ export interface SkillPathInfo {
   kind: 'skill';
   /** Directory segment after `.agents/skills/`. */
   name: string;
+  isEntry: boolean;
   rawPath: string;
   /** Workspace id extracted from a `__wsref__/<wsid>/...` cross-workspace ref. */
   crossWorkspaceId?: string;
@@ -767,7 +839,7 @@ const WORKSPACE_MEMORY_DIRS = [MEMORY_WORKSPACE_DIR, LEGACY_MEMORY_WORKSPACE_DIR
  *
  * `__wsref__/<wsid>/<rest>` is unwrapped: the inner `<rest>` is re-classified
  * and the extracted `<wsid>` is attached as `crossWorkspaceId` so callers can
- * propagate the workspace context to MemoryPanel/MemoPanel/FilePanel.
+ * propagate the workspace context to MemoryPanel/FilePanel.
  */
 export function classifyAgentPath(rawPath: string, root?: string | null): AgentPathInfo {
   if (!rawPath) return { kind: 'file', rawPath };
@@ -814,8 +886,6 @@ export function classifyAgentPath(rawPath: string, root?: string | null): AgentP
   }
   if (norm.startsWith(`${MEMO_USER_DIR}/`)) {
     const key = norm.slice(MEMO_USER_DIR.length + 1);
-    // Empty-string memo key remains the documented LIST-view sentinel
-    // (`computeAgentArtifactRouting` maps it to `targetMemoKey: ''`).
     return {
       kind: 'memo',
       key,
@@ -833,7 +903,7 @@ export function classifyAgentPath(rawPath: string, root?: string | null): AgentP
   if (norm.startsWith(`${SKILLS_DIR}/`)) {
     const tail = norm.slice(SKILLS_DIR.length + 1);
     const name = tail.split('/')[0] || '';
-    return { kind: 'skill', name, rawPath, crossWorkspaceId };
+    return { kind: 'skill', name, isEntry: tail === `${name}/SKILL.md`, rawPath, crossWorkspaceId };
   }
   // The Drive is linked into every workspace folder and the computer root
   // alike, so a `__wsref__` qualifier names nothing: the file is the user's.

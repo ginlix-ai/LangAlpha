@@ -6,7 +6,7 @@ from __future__ import annotations
 from src.server.database.artifacts import ClaimedComment
 from src.server.services.artifacts.comments import (
     FilePlace,
-    _render_anchor,
+    render_anchor,
     render_message,
     shown_send,
     stamp_send,
@@ -14,7 +14,7 @@ from src.server.services.artifacts.comments import (
 
 
 def _anchor(anchor: dict) -> list[str]:
-    return _render_anchor(anchor, None, set())
+    return render_anchor(anchor, None, set())
 
 
 def _text(note: str, claimed: list, **kwargs) -> str:

@@ -209,7 +209,7 @@ export function applyHistoryToolResult({ event, assistantMessageId, pairState, p
     );
   }
 
-  // Resolve pending create_workspace, start_question, ptc_agent, or secretary action interrupt from tool_call_result
+  // Resolve pending create_workspace, start_question, hand-off or secretary action interrupt from tool_call_result
   settleProposalFromResult(pending, event.tool_call_id as string | undefined, event, setMessages);
 }
 

@@ -1,38 +1,43 @@
 import { useSharedBubble } from './SharedThreadContext';
-import React, { useContext, useState, useEffect, useLayoutEffect, useRef, useMemo, memo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, memo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Building2, Check, Copy, FileSearch, GitBranch, Info, Pencil, RefreshCw, RotateCcw, StopCircle, ThumbsDown, ThumbsUp, WifiOff } from 'lucide-react';
-import { useAccount } from '@/hooks/useAccount';
+import { Check, Copy, GitBranch, Info, Pencil, RefreshCw, RotateCcw, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { ThumbDownDialog } from '../ThumbDownSentDialog';
 import { copyText } from '@/lib/clipboard';
 import { AnimatePresence } from '@/lib/framer';
 import { focusIsLost, lastInputWasPointer } from '@/lib/inputModality';
 import { useMotionSafe } from '@/lib/reducedMotion';
-import { useTranscriptDisplay } from '@/lib/transcriptDisplay';
+import { useBotChatMode, useTranscriptDisplay } from '@/lib/transcriptDisplay';
+import { BotTurnFoot } from '../bots/BotTurnFoot';
+import type { BotTurnInfo } from '../bots/botTurn';
 import { CitationMetadataProvider } from '../CitationMetadataContext';
-import TextMessageContent, { TurnErrorCard } from '../TextMessageContent';
+import TextMessageContent, { TurnErrorCard, failureKeepsCard } from '../TextMessageContent';
+import { BotReplyBubble } from '../bots/BotReplyBubble';
 import { ReportFailure } from '@/components/ui/error-banner';
-import { isReportable } from '@/lib/upstreamFailure';
+import { isReportable, planStopOf } from '@/lib/upstreamFailure';
+import { ThreadTurnTail } from './ThreadTurnTail';
+import { useTouchReveal } from './useTouchReveal';
 import { SentMessageBody } from './SentMessageBody';
 import type { StructuredError } from '@/utils/rateLimitError';
-import { countDedupedSources, type CreditPauseState, type MessageProvenance, type UserMessage, type PendingToolCallChunk, type ProvenanceRecord, type PTCAgentProposalState, type SubagentTaskRecord, type ToolApprovalState, type TurnStop, type WidgetDraft } from '@/types/chat';
+import type { CreditPauseState, TurnModel, MessageProvenance, UserMessage, AnalystProposalState, SubagentTaskRecord, ToolApprovalState, TurnStop } from '@/types/chat';
 import { TextShimmer } from '@/components/ui/text-shimmer';
-import { AttachmentCard, InlineSelectionCards, InlineWidgetDeck } from './attachments';
+import { AttachmentCard, InlineWidgetDeck } from './attachments';
+import { PackUserDecks } from './packUserDecks';
 import type { AttachmentData, WidgetChipShape } from './attachments';
 import { MessageContentSegments } from './MessageContentSegments';
-import { OverflowCollapse } from './OverflowCollapse';
+import { OverflowCollapse, USER_MESSAGE_COLLAPSE_PX } from './OverflowCollapse';
 import { useMessageActions } from './MessageActionsContext';
-import { useWorkspaceFolders } from '../../contexts/WorkspaceContext';
 import { useStableHandler } from '@/hooks/useStableHandler';
 import { useEditDraft, useEditDraftStore } from '../../hooks/utils/editDrafts';
 import { isSteeringUserMessage, sendNowTarget } from './messagePredicates';
-import { SenderPicture, UserBubble } from './UserBubble';
+import { UserBubble } from './UserBubble';
 import { SendNowAction } from './SendNowAction';
 import { cn } from '@/lib/utils';
 import { HomeTurnBadge } from './HomeTurnBadge';
 import type { HomeFallback } from '@/types/sse';
+import { RunModelLabel } from './RunModelLabel';
 import { MessageTime } from './MessageTime';
-import { assistantText, userMessageText } from './messageText';
+import { replyText, userMessageText } from './messageText';
 import { EditMessageField } from './EditMessageField';
 import { sentMessageForCopy, sentMessageWords } from './sentMessage';
 import { TurnFileCards } from './TurnFileCards';
@@ -42,12 +47,13 @@ import type { ArtifactCommentsShown } from '@/types/api';
 import { Loader } from '@/components/ui/loader';
 import { useForkButtonState } from '../../hooks/forkMutation';
 import { CommentSendBody } from '../artifactComments/CommentSendBody';
-import { InPlaceSwap } from '@/components/ui/crossfade';
-import { CollapseClockContext, isFreshSend, playEntrance, turnEndDelays } from './transcriptMotion';
+import { InPlaceSwap } from '@/components/ui/inPlaceSwap';
+import { isFreshSend, playEntrance } from './transcriptMotion';
 import { useMessageTyping, useProseReport } from './proseTyping';
 import { TurnLiveMark } from './TurnLiveMark';
 import type { TurnFile } from '../../utils/turnFiles';
-import { holdsAnswerText, projectMessageContent, showsRunningStep, type ContentProjection } from './contentProjection';
+import { isFoldedAway, messageSourceCount } from './foldedAway';
+import { isEmptyProjection, showsRunningStep, type ContentProjection } from './contentProjection';
 import { isImeComposing } from '@/lib/ime';
 import { onScreenKeyboardUp } from '@/lib/visualViewport';
 import { EMPTY_OBJ } from './types';
@@ -57,41 +63,11 @@ import type { HtmlWidgetData } from '../../hooks/utils/types';
 
 // --- MessageBubble ---
 
-/** The stopped chip closing a stopped turn, in quiet ink, not red: the
- *  user's own stop, their account's suspension, or a computer that stopped
- *  answering, none of them a fault of the turn. */
-function StopChip({ stop }: { stop: TurnStop }): React.ReactElement {
-  const { t } = useTranslation();
-  const { orgT } = useAccount();
-  const [Icon, label] = stop === 'suspension'
-    ? [Building2, orgT('organization.suspended.turnStopped')]
-    : stop === 'computer_lost'
-      ? [WifiOff, t('chat.computerLostChip')]
-      : [StopCircle, t('chat.stoppedChip')];
-  return (
-    <div
-      className="inline-flex items-center gap-1.5 self-start mt-1 text-xs"
-      style={{ color: 'var(--color-text-tertiary)' }}
-    >
-      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      <span>{label}</span>
-    </div>
-  );
-}
-
-/** Collapsed bound for long user messages (~10 lines of chat text). */
-const USER_MESSAGE_COLLAPSE_PX = 240;
-
 /** How long Copy shows its check before it turns back. */
 const COPIED_MS = 1500;
 
 /** How far a message just sent rises into place, in px. */
 const SEND_RISE_PX = 8;
-
-/** What a bubble opening on a tool call hands its segments while the call
- *  streams: it has no segment until the call lands, and its projection
- *  already carries the call as a preparing activity block. */
-const NO_SEGMENTS: ContentSegmentRecord[] = [];
 
 /** The footer's icon buttons: hover changes the fill, a press presses in. */
 const ACTION_BUTTON = 'press p-1 min-h-7 min-w-7 inline-flex items-center justify-center rounded hover:bg-(--color-bg-elevated) disabled:opacity-50 disabled:pointer-events-none';
@@ -106,7 +82,7 @@ function ForkActionButton({ turnIndex }: { turnIndex: number }): React.ReactElem
   const { t } = useTranslation();
   const { onForkFromTurn, reportThreadId } = useMessageActions();
   const { forking, held } = useForkButtonState(reportThreadId, turnIndex);
-  const label = forking ? t('chat.actions.forking') : t('chat.actions.forkFromHere');
+  const label = forking ? t('chatView:chat.actions.forking') : t('chatView:chat.actions.forkFromHere');
   return (
     <button onClick={() => onForkFromTurn?.(turnIndex)} disabled={held} aria-busy={forking} className={ACTION_BUTTON} title={label} aria-label={label}>
       {forking ? <Loader size={12} style={QUIET_INK} /> : <GitBranch className={ICON} style={QUIET_INK} />}
@@ -118,12 +94,17 @@ function ForkActionButton({ turnIndex }: { turnIndex: number }): React.ReactElem
  *  prose that reports its typing as a segment's would. */
 function SegmentlessText({ messageId, ...props }: { messageId?: string } & Omit<React.ComponentProps<typeof TextMessageContent>, 'onRevealed'>): React.ReactElement | null {
   const report = useProseReport(messageId, 'content');
-  return <TextMessageContent {...props} onRevealed={report} />;
+  return <TextMessageContent {...props} linkHandles onRevealed={report} />;
 }
 
 interface MessageBubbleProps {
   message: MessageRecord;
-  contentProjection?: ContentProjection;
+  /** What the bubble draws, as the list projected it
+   *  (`projectMessageContent`). */
+  contentProjection: ContentProjection;
+  /** What the turn said in a bot's conversation (`ConversationVoice.turnSaid`),
+   *  on its tail: Copy there copies it, whichever reply posted it. */
+  turnSaid?: string;
   /** Backend turn this bubble belongs to (a steering continuation folds back
    *  into the turn it continues). Feedback is addressed by turn, not bubble.
    *  Null for a send the server refused or never got, which has no turn. */
@@ -149,6 +130,8 @@ interface MessageBubbleProps {
   turnFiles?: TurnFile[];
   /** When the turn ended, on its tail once it has; the time its reply shows. */
   completedAt?: number;
+  turnModel?: TurnModel;
+  mobile?: boolean;
   /** The line closing a wake turn that ended quietly, given to its tail
    *  once the turn has settled. */
   quietEnd?: QuietEnd | null;
@@ -158,10 +141,12 @@ interface MessageBubbleProps {
   /** How much of the turn this bubble draws (see `FoldState`). Every bubble of
    *  a turn gets the same value; `unfolded` is the transcript as it always was. */
   fold?: FoldState;
+  /** What a bot's chat knows of the turn, on the turn's last bubble, which
+   *  draws its foot (`planTurns`); null on every other bubble. */
+  botTurn?: BotTurnInfo | null;
   isSubagentView?: boolean;
   readOnly?: boolean;
   allowFiles?: boolean;
-  isMobile?: boolean;
   dispatcherContext?: { threadId: string; workspaceId: string } | null;
   /** Another member's message right after another of theirs, in a shared
    *  workspace's thread: drawn without their name and picture
@@ -182,11 +167,13 @@ interface MessageBubbleProps {
  * MessageActionsContext (one identity-stable object per host), so a streamed
  * chunk never re-renders settled bubbles through a handler identity.
  */
-export const MessageBubble = memo(function MessageBubble({ message, contentProjection, turnIndex, isTurnTail, endsReply = isTurnTail, canRegenerate = true, isLatestReply = true, isTurnLive, turnFiles, completedAt, quietEnd, feedback, isLoading, fold = 'unfolded', isSubagentView, readOnly, allowFiles, isMobile, dispatcherContext, continuesSender, held = false, borrowedFrom = null }: MessageBubbleProps): React.ReactElement | null {
-  const { onOpenFile, onDownloadFile, onRevealFiles, onOpenSources, onEditMessage, onFocusComposer, editDrafts, onRegenerate, onRetry, onForkFromTurn, onThumbUp, onThumbDown, onThumbDownFollowUp, onSendNow, reportThreadId, feedbackLoading } = useMessageActions();
+export const MessageBubble = memo(function MessageBubble({ message, contentProjection: projection, turnSaid, turnIndex, isTurnTail, endsReply = isTurnTail, canRegenerate = true, isLatestReply = true, isTurnLive, turnFiles, completedAt, turnModel, mobile, quietEnd, feedback, isLoading, fold = 'unfolded', botTurn = null, isSubagentView, readOnly, allowFiles, dispatcherContext, continuesSender, held = false, borrowedFrom = null }: MessageBubbleProps): React.ReactElement | null {
+  const { onOpenFile, onDownloadFile, onRevealFiles, onOpenSources, onEditMessage, onFocusComposer, editDrafts, onRegenerate, onRetry, onRetryOnPickedModel, onForkFromTurn, onThumbUp, onThumbDown, onThumbDownFollowUp, onSendNow, reportThreadId, feedbackLoading } = useMessageActions();
   const { t } = useTranslation();
-  const root = useWorkspaceFolders()?.rootDir;
-  const projection = contentProjection ?? projectMessageContent(message, isSubagentView, root);
+  const { streamingMode, toolCallLayout } = useTranscriptDisplay();
+  // A bot's chat: its work stays shut, one live bubble while it runs, a small
+  // line after, and the actions on hover or a long press.
+  const { bot } = useBotChatMode();
   const isUser = (message.role as string) === 'user';
   const isAssistant = (message.role as string) === 'assistant';
   const isPendingDelivery = isUser && (held || (message.isPending as boolean) || (message.steering as boolean) || (message.queued as boolean));
@@ -194,14 +181,11 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   const hasAttachments = isUser && attachments && attachments.length > 0;
   const widgetSnapshots = message.widgetSnapshots as WidgetChipShape[] | undefined;
   const hasWidgetSnapshots = isUser && widgetSnapshots && widgetSnapshots.length > 0;
-  const chartSelections = message.chartSelections as UserMessage['chartSelections'];
-  const hasChartSelections = isUser && chartSelections && chartSelections.length > 0;
   const provenance = isUser ? (message.provenance as MessageProvenance | undefined) : undefined;
   const shared = useSharedBubble(message as UserMessage, turnIndex);
   // Another member's message in a shared workspace's thread, drawn at the
   // start under their name, as a group chat draws everyone but the reader.
-  const theirSender = isUser && shared.sender && !shared.sender.mine ? shared.sender : undefined;
-  const theirs = !!theirSender;
+  const theirs = isUser && !!shared.sender && !shared.sender.mine;
   // Only the reader's own words keep the end; the agent's and another
   // member's keep the start.
   const atEnd = isUser && !theirs;
@@ -282,7 +266,6 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // Only a reply's prose holds its turn running while it types, so only a
   // reply reports its typing.
   const replyId = isAssistant ? message.id as string : undefined;
-  const { streamingMode, toolCallLayout } = useTranscriptDisplay();
   // A step's row pulses and shimmers, which a reader who asked for less
   // motion has stilled; the status line's glyph keeps turning for them.
   const stepMoves = useMotionSafe() || toolCallLayout === 'status';
@@ -290,44 +273,23 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // (the deck, the Sources pill) arrives in order rather than being there.
   const [sawLive, setSawLive] = useState(!!turnLive);
   if (!sawLive && turnLive) setSawLive(true);
-  // The Sources pill is there, faded, while the turn runs, and arrives in its
-  // ending once the work above has folded (see turnEndDelays). Played from
-  // the settle itself: a regenerate takes it away through its transition, and
-  // a bubble drawn settled is simply there.
-  const pillRef = useRef<HTMLDivElement>(null);
-  const pillWasLive = useRef(!!turnLive);
-  const collapseClock = useContext(CollapseClockContext);
-  useLayoutEffect(() => {
-    const settled = pillWasLive.current && !turnLive;
-    pillWasLive.current = !!turnLive;
-    return settled && pillRef.current ? playEntrance(pillRef.current, 0, turnEndDelays(collapseClock).sources) : undefined;
-  }, [turnLive, collapseClock]);
 
   // Provenance count for the Sources pill, deduped by (source_type,
   // identifier): the same URL fetched twice in one turn counts once. It counts
   // distinct sources (every result URL), so it intentionally runs ahead of the
   // panel's visible row count: the panel groups a whole web search into one
   // deck, but the pill still reports how many pages were actually read.
-  const sourceCount = useMemo(() => {
-    if (!isAssistant || isSubagentView) return 0;
-    return countDedupedSources(message.provenanceRecords as Record<string, ProvenanceRecord> | undefined);
-  }, [message.provenanceRecords, isAssistant, isSubagentView]);
+  const { provenanceRecords, role } = message;
+  const sourceCount = useMemo(
+    () => messageSourceCount({ role, provenanceRecords }, isSubagentView),
+    [role, provenanceRecords, isSubagentView],
+  );
 
-  // A folded turn keeps out only its answer: a mid-turn bubble's activity is
-  // behind the fold row, and so is its prose unless some of it reads as an
-  // answer (`holdsAnswerText`). Once that is taken away a bubble can have
-  // nothing left to draw, and an assistant
-  // bubble with nothing in it is an avatar beside a blank column — the same
-  // thing `isOrphanAssistantMessage` keeps off screen. The bubble stays in
-  // state either way: turn indices are counted positionally over it.
-  const foldedAway = fold === 'collapsed'
-    && isAssistant
-    && !isTurnTail
-    && !holdsAnswerText(projection, endsReply)
-    && !(message.error as boolean)
-    && !message.stopped
-    && sourceCount === 0
-    && !projection.hasRetained;
+  // A bubble its folded turn leaves empty would be an avatar beside a blank
+  // column, the same thing `isOrphanAssistantMessage` keeps off screen. The
+  // bubble stays in state either way: turn indices are counted positionally
+  // over it.
+  const foldedAway = isFoldedAway({ fold, message, projection, isTurnTail, endsReply, sourceCount, bot });
   // The footer row reads the message only through these, so a streaming
   // bubble can reuse its row across chunks: the message is a new object on
   // every chunk, and a row that read it would rebuild its buttons, icons and
@@ -336,7 +298,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   const hasError = !!message.error;
   const unloaded = !!message.unloaded;
   const failure = hasError ? message.structuredError as StructuredError | undefined : undefined;
-  const hasBody = !(projection.textCount === 0 && projection.blocks.every((block) => block.type === 'text'));
+  const hasBody = !isEmptyProjection(projection);
   const isSteering = isSteeringUserMessage(message);
   // A send of file comments draws them under its note.
   const artifactComments = isUser ? message.artifactComments as ArtifactCommentsShown | undefined : undefined;
@@ -353,9 +315,17 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // the rest also wait out the session's running turn (`ownActions`).
   const ownTurn = turnSettled && !borrowedFrom;
   const ownActions = ownTurn && !isLoading;
+  // Retry reruns the thread's latest attempt. A rule's refusal gets the same
+  // answer however often it is sent, so it has none.
+  const canRetry = ownActions && isAssistant && hasError && !unloaded && !!onRetry && isLatestReply && !failure?.ruleStop && shared.canRewrite;
+  const planStop = !!failure && !!planStopOf(failure);
+  // What a plan's stop offers, on its card: retry now, or on a model picked first.
+  const planActions = canRetry && planStop && onRetry
+    ? { retry: onRetry, otherModel: onRetryOnPickedModel }
+    : undefined;
   // The footer buttons this bubble draws. The row shows, takes the focus and
   // shows its time only when one is drawn.
-  const visible = {
+  const offered = {
     // Steering bubbles get no edit pencil: they're injected mid-turn and have
     // no turn checkpoint of their own, so an edit fork would target the NEXT
     // turn and leave the original steering text in the agent's context. Nor
@@ -374,21 +344,26 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
     // full response. A turn that opened hidden has none: that checkpoint
     // lacks the words its context carried.
     regenerate: ownActions && isAssistant && (!hasError || unloaded) && !!onRegenerate && !!isTurnTail && canRegenerate && shared.canRewrite,
-    // A rule's refusal gets the same answer however often it is sent.
-    retry: ownActions && isAssistant && hasError && !unloaded && !!onRetry && isLatestReply && !failure?.ruleStop && shared.canRewrite,
+    // A plan's stop offers it on its card, beside another model.
+    retry: canRetry && !planStop,
     // The conversation through this reply, copied into a new chat. On the
     // turn's last bubble, as regenerate is, since it copies the whole turn.
     // It changes nothing here, so a running turn holds back only its own
     // reply, and the thread's turns need not be the viewer's to rewrite.
-    fork: ownTurn && isAssistant && !!isTurnTail && !!onForkFromTurn && turnIndex !== null && (!hasError || hasBody) && !unloaded,
+    // A bot has one conversation, so its chat offers none.
+    fork: !bot && ownTurn && isAssistant && !!isTurnTail && !!onForkFromTurn && turnIndex !== null && (!hasError || hasBody) && !unloaded,
   };
-  const rowShown = Object.values(visible).some(Boolean);
+  // A touch reveals a bot's turn: a tap its line, a long press its actions.
+  const { revealed, handlers: touchHandlers } = useTouchReveal(bot);
   // A message shows when it was sent and a reply when its turn ended. A
   // steering bubble shows none: replayed, its time is not history time.
   // It sits on the row's inner side, so the buttons keep their place at the
   // edge whatever its length: before a user's buttons, after a reply's.
-  const shownAt = isUser ? (isSteering ? undefined : message.timestamp) : completedAt;
-  const shownTime = <MessageTime value={shownAt} />;
+  const shownAt = isUser ? (isSteering || message.timestampEstimated ? undefined : message.timestamp) : completedAt;
+  // A bot's centered divider already gives the day. On the narrowest
+  // screens keep copy and retry ahead of ratings so the model still fits.
+  const shownTime = <MessageTime value={shownAt} clockOnly={bot && mobile} />;
+  const ratingButton = cn(ACTION_BUTTON, turnModel && 'max-[360px]:hidden');
   const handleStartEdit = useStableHandler(() => {
     draftStore.markFocus(draftKey);
     draftStore.put({ ...draftKey, text: originalText });
@@ -440,7 +415,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
     // A quiet turn's closing line stands as its answer, so it is copied too.
     const text = isUser
       ? sentMessageForCopy(userMessageText(message))
-      : [assistantText(message), quietEnd?.status].filter(Boolean).join('\n\n');
+      : [turnSaid ?? replyText(message), quietEnd?.status].filter(Boolean).join('\n\n');
     // Confirm only after the write lands (it can reject when the document
     // loses focus); rapid re-copies reset the shared timer instead of
     // stacking timers that would cut the newer indicator short.
@@ -496,15 +471,27 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // Always mounted (reserves space), visibility toggled: aria-hidden + inert
   // keep the buttons out of the a11y tree and tab order while opacity-0 is
   // hiding them, so screen readers don't announce "Copy, Thumbs up, ..." for
-  // every streaming message.
-  const actionsRow = canShowActions && !isEditing ? (
+  // every streaming message. `visible` is what is offered, less what a bot's
+  // foot carries on its own line (`botTurnEnd`).
+  const actionsRow = (visible: typeof offered): React.ReactNode => {
+    if (!canShowActions || isEditing) return null;
+    const rowShown = Object.values(visible).some(Boolean);
+    return (
   <div
     aria-hidden={!rowShown}
     inert={!rowShown || undefined}
     className={cn(
       'flex flex-wrap gap-1 min-h-7 transition-opacity',
+      isAssistant && mobile && turnModel && 'min-w-0 flex-nowrap gap-0',
+      // On a phone, leave no blank action row between the question and
+      // the bot's reply. Long press and keyboard focus still reveal it.
+      bot && mobile && isUser && revealed !== 'actions' && 'sr-only focus-within:not-sr-only group-hover:not-sr-only',
       rowShown
-        ? (isMobile ? '' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100')
+        ? (bot
+          // A bot's chat shows them on hover or focus, and on touch after a
+          // long press, never as a row standing under every message.
+          ? (revealed === 'actions' ? '' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100')
+          : 'md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100')
         : 'opacity-0 pointer-events-none',
       atEnd ? 'justify-end' : 'justify-start',
       // The top margin belongs to the user placement only: under a bubble the
@@ -519,7 +506,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
         ref={editButtonRef}
         onClick={handleStartEdit}
         className={ACTION_BUTTON}
-        title={t('chat.actions.editMessage')}
+        title={t('chatView:chat.actions.editMessage')}
       >
         <Pencil className={ICON} style={QUIET_INK} />
       </button>
@@ -530,7 +517,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
     <button
       onClick={handleCopy}
       className={ACTION_BUTTON}
-      title={copied ? t('chat.actions.copied') : t('chat.actions.copyMessage')}
+      title={copied ? t('chatView:chat.actions.copied') : t('chatView:chat.actions.copyMessage')}
     >
       {/* The check is ink, not a gain: copying is done, not good news. */}
       <InPlaceSwap
@@ -544,8 +531,8 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
     {visible.thumbUp && (
       <button
         onClick={handleThumbUpClick}
-        className={ACTION_BUTTON}
-        title={feedbackRating === 'thumbs_up' ? t('chat.actions.removeRating') : t('chat.actions.goodResponse')}
+        className={ratingButton}
+        title={feedbackRating === 'thumbs_up' ? t('chatView:chat.actions.removeRating') : t('chatView:chat.actions.goodResponse')}
       >
         <InPlaceSwap
           swapped={feedbackRating === 'thumbs_up'}
@@ -558,8 +545,8 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
     {visible.thumbDown && (
       <button
         onClick={() => setShowThumbDownModal(true)}
-        className={ACTION_BUTTON}
-        title={feedbackRating === 'thumbs_down' ? t('chat.actions.feedbackSubmitted') : t('chat.actions.reportIssue')}
+        className={ratingButton}
+        title={feedbackRating === 'thumbs_down' ? t('chatView:chat.actions.feedbackSubmitted') : t('chatView:chat.actions.reportIssue')}
       >
         <InPlaceSwap
           swapped={feedbackRating === 'thumbs_down'}
@@ -573,7 +560,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
       <button
         onClick={() => onRegenerate?.(messageId)}
         className={ACTION_BUTTON}
-        title={t('chat.actions.regenerate')}
+        title={t('chatView:chat.actions.regenerate')}
       >
         <RefreshCw className={ICON} style={QUIET_INK} />
       </button>
@@ -582,7 +569,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
       <button
         onClick={onRetry}
         className={ACTION_BUTTON}
-        title={t('chat.actions.retry')}
+        title={t('chatView:chat.actions.retry')}
       >
         <RotateCcw className={ICON} style={QUIET_INK} />
       </button>
@@ -591,9 +578,24 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
       <ForkActionButton turnIndex={turnIndex!} />
     )}
     {!atEnd && shownTime}
+    {isAssistant && turnModel && (
+      <span className="inline-flex min-w-0 items-center gap-1 self-center pl-1 text-xs text-(--color-text-tertiary)">
+        <RunModelLabel model={turnModel} compact={!!mobile} />
+      </span>
+    )}
   </div>
-  ) : null;
+    );
+  };
 
+  // A reply with no segments, in a bot's chat in a bubble of its own.
+  const segmentless = (
+    <SegmentlessText
+      messageId={replyId}
+      content={message.content as string}
+      isStreaming={message.isStreaming as boolean}
+      onOpenFile={onOpenFile}
+    />
+  );
   // The message's own words: a pending send's shimmer, else its segments or
   // its text.
   const words = isPendingDelivery ? (
@@ -616,21 +618,16 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
       <CitationMetadataProvider toolCallProcesses={(message.toolCallProcesses as Record<string, Record<string, unknown>>) || EMPTY_OBJ}>
       <MessageContentSegments
         contentProjection={projection}
-        segments={(message.contentSegments as ContentSegmentRecord[] | undefined)?.length ? message.contentSegments as ContentSegmentRecord[] : NO_SEGMENTS}
-        reasoningProcesses={(message.reasoningProcesses as Record<string, Record<string, unknown>>) || EMPTY_OBJ}
         toolCallProcesses={(message.toolCallProcesses as Record<string, ToolCallProcessRecord>) || EMPTY_OBJ}
         subagentTasks={(message.subagentTasks as Record<string, SubagentTaskRecord>) || EMPTY_OBJ}
         userQuestions={(message.userQuestions as Record<string, Record<string, unknown>>) || EMPTY_OBJ}
         workspaceProposals={(message.workspaceProposals as Record<string, Record<string, unknown>>) || EMPTY_OBJ}
         questionProposals={(message.questionProposals as Record<string, Record<string, unknown>>) || EMPTY_OBJ}
-        pendingToolCallChunks={(message.pendingToolCallChunks as Record<string, PendingToolCallChunk> | undefined) ?? EMPTY_OBJ}
-        widgetDrafts={(message.widgetDrafts as Record<string, WidgetDraft> | undefined) ?? EMPTY_OBJ}
         isStreaming={message.isStreaming as boolean}
         fold={fold}
         isTurnTail={isTurnTail}
         endsReply={endsReply}
-        isSubagentView={isSubagentView}
-        ptcAgentProposals={(message.ptcAgentProposals as Record<string, PTCAgentProposalState>) || EMPTY_OBJ}
+        analystProposals={(message.analystProposals as Record<string, AnalystProposalState>) || EMPTY_OBJ}
         secretaryActionProposals={(message.secretaryActionProposals as Record<string, Record<string, unknown>>) || EMPTY_OBJ}
         creditPauses={(message.creditPauses as Record<string, CreditPauseState>) || EMPTY_OBJ}
         toolApprovals={(message.toolApprovals as Record<string, ToolApprovalState>) || EMPTY_OBJ}
@@ -645,12 +642,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
     ) : (
       // Fallback for messages without segments (backward compatibility) - main chat shows text only
       ((message.contentType as string) === 'text' || !(message.contentType as string)) && (
-        <SegmentlessText
-          messageId={replyId}
-          content={message.content as string}
-          isStreaming={message.isStreaming as boolean}
-          onOpenFile={onOpenFile}
-        />
+        bot && (message.content as string)?.trim() ? <BotReplyBubble>{segmentless}</BotReplyBubble> : segmentless
       )
     )}
     </>
@@ -676,9 +668,9 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
 
       {/* The failure, once, after what the turn produced, which still reads as
           its reply. A turn that produced nothing has the card for its reply. */}
-      {failure && (
+      {failure && (!bot || failureKeepsCard(failure) || !!botTurn?.workOpen) && (
         <div className={hasBody ? 'mt-3' : undefined}>
-          <TurnErrorCard err={failure} />
+          <TurnErrorCard err={failure} planActions={planActions} />
           {reportThreadId && isReportable(failure) && (
             <div className="mt-1.5 flex">
               <ReportFailure error={failure} threadId={reportThreadId} unloaded={unloaded} />
@@ -689,7 +681,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
 
       {/* Streaming indicator, for the whole turn (see `showIndicator`). */}
       <AnimatePresence initial={false}>
-        {showIndicator && (
+        {showIndicator && !bot && (
           <TurnLiveMark
             key="streaming-indicator"
             busy={(typing && streamingMode !== 'paragraph') || (stepMoves && showsRunningStep(projection))}
@@ -704,14 +696,12 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
     <div
       data-message-id={message.id as string}
       data-message-role={isUser ? 'user' : 'assistant'}
-      className={cn('group flex items-start', atEnd ? 'justify-end' : 'justify-start', theirs && 'gap-2')}
+      className={cn('group flex items-start', atEnd ? 'justify-end' : 'justify-start')}
       data-sender={theirs ? 'theirs' : undefined}
     >
 
-      {theirSender && <SenderPicture sender={theirSender} continues={continuesSender} />}
-
       {/* Message content column -- bubble + standalone attachment cards */}
-      <div ref={columnRef} className={isUser ? cn('flex flex-col gap-2', isEditing && isMobile ? 'w-full' : 'max-w-[80%]', atEnd ? 'items-end' : 'min-w-0 items-start') : 'w-full min-w-0'}>
+      <div ref={columnRef} {...touchHandlers} className={isUser ? cn('flex flex-col gap-2', isEditing ? 'max-md:w-full md:max-w-[80%]' : 'max-w-[80%]', atEnd ? 'items-end' : 'min-w-0 items-start') : 'w-full min-w-0'}>
 
         {/* ===== EDIT MODE (user messages) ===== */}
         {isEditing && isUser ? (
@@ -745,14 +735,14 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
             </div>
 
             {/* Info text + Cancel/Save row */}
-            <div className={`flex gap-3 ${isMobile ? 'flex-col' : 'items-center'}`}>
+            <div className="flex flex-col gap-3 md:flex-row md:items-center">
               <div className="flex items-start gap-1.5 flex-1 min-w-0">
                 <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" style={{ color: 'var(--color-text-tertiary)' }} />
                 <span className="text-xs leading-snug" style={{ color: 'var(--color-text-tertiary)' }}>
-                  {t('chat.editReplacesLater')}
+                  {t('chatView:chat.editReplacesLater')}
                 </span>
               </div>
-              <div className={`flex gap-2 shrink-0 ${isMobile ? 'justify-end' : ''}`}>
+              <div className="flex gap-2 shrink-0 max-md:justify-end">
                 <button
                   onClick={closeEdit}
                   className="press px-4 py-1.5 rounded-full text-sm font-medium"
@@ -782,7 +772,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
         {/* ===== NORMAL MODE ===== */}
         {isUser ? (
           <>
-            <UserBubble provenance={provenance} sender={shared.sender} continues={continuesSender} steered={!!message.steeringDelivered} readOnly={readOnly} isMobile={isMobile}>
+            <UserBubble provenance={provenance} sender={shared.sender} continues={continuesSender} steered={!!message.steeringDelivered} readOnly={readOnly}>
               {bubbleContent}
             </UserBubble>
             {homeFallback && <HomeTurnBadge fallback={homeFallback} />}
@@ -790,7 +780,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
           </>
         ) : (
           <div
-            className={`rounded-lg rounded-tl-none pl-0 pr-0 ${showTurnFiles ? 'pb-0' : isMobile ? 'pb-2' : 'pb-3'}`}
+            className={`rounded-lg rounded-tl-none pl-0 pr-0 ${showTurnFiles || (bot && isTurnTail) ? 'pb-0' : 'pb-2 md:pb-3'}`}
             style={{
               backgroundColor: 'transparent',
               border: 'none',
@@ -817,58 +807,39 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
           />
         )}
 
-        {/* The turn was stopped: by its user (live or replayed), by its
-            account's suspension, or by its computer going offline. */}
-        {isAssistant && message.stopped && <StopChip stop={message.stopped as TurnStop} />}
-
-        {/* The assistant's meta row: what the turn drew on, and what you can do
-            with it, on one line closing the turn.
-
-            It comes last because the actions are hover-gated but always
-            mounted, and a row that reserves space it does not fill is a hole
-            wherever it sits mid-turn: between the reply and the deck it read as
-            40px of nothing until the pointer arrived. At the end of the turn
-            the same reserved space is just the gap before the next message.
-
-            The Sources pill is always visible, while the actions beside it stay
-            hover-gated, so the two keep their own opacity. The pill is mounted
-            from the first source onward and only faded in once the turn has
-            finished: a count that climbs mid-stream reads as activity, but
-            unmounting it until then would hop the whole transcript by a line
-            the moment the turn ends. While faded it is inert, so the invisible
-            button takes neither a click nor a tab stop. Clicking it opens the
-            Sources tab in the right panel. */}
-        {isAssistant && ((sourceCount > 0 && !isSubagentView) || actionsRow) && (
-          <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${showTurnFiles ? 'mt-3' : 'mt-1'}`}>
-            {sourceCount > 0 && !isSubagentView && (
-            <div
-              ref={pillRef}
-              style={{
-                opacity: turnLive ? 0 : 1,
-                // Only leaving is a transition; arriving is the entrance above,
-                // whose first frame holds it out through the delay.
-                transition: turnLive ? 'opacity var(--motion-exit) var(--ease-out)' : 'none',
-              }}
-              inert={turnLive}
-            >
-              <button
-                type="button"
-                onClick={() => onOpenSources?.(message.id as string)}
-                className="press inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium"
-                style={{
-                  backgroundColor: 'var(--color-bg-elevated)',
-                  color: 'var(--color-text-secondary)',
-                }}
-                title={t('chat.sources.title')}
-              >
-                <FileSearch className="h-3.5 w-3.5" />
-                {t('chat.sources.pill', { count: sourceCount })}
-              </button>
-            </div>
-            )}
-            {actionsRow}
-          </div>
-        )}
+        {/* The turn's foot: a bot's, on its last bubble, from its live
+            bubble to the line it leaves (BotTurnFoot), or a thread's stop
+            chip, Sources pill and actions under each reply (ThreadTurnTail). */}
+        {isAssistant && (botTurn ? (
+          <BotTurnFoot
+            turn={botTurn}
+            turnIndex={turnIndex}
+            // Held ahead of its work (a compaction first), the turn is still
+            // live: a bot's chat draws no hold line, so its foot says so.
+            running={!!turnLive}
+            ended={!turnLive}
+            completedAt={completedAt}
+            busy={typing}
+            failure={failure}
+            stopped={message.stopped as TurnStop | undefined}
+            offered={offered}
+            onRetry={onRetry}
+            onRegenerate={onRegenerate ? () => onRegenerate(messageId) : undefined}
+            sources={sourceCount}
+            onOpenSources={onOpenSources ? () => onOpenSources(messageId) : undefined}
+            revealed={revealed !== 'none'}
+            actions={actionsRow}
+          />
+        ) : !bot && (
+          <ThreadTurnTail
+            stopped={message.stopped as TurnStop | undefined}
+            sources={isSubagentView ? 0 : sourceCount}
+            turnLive={!!turnLive}
+            belowFiles={showTurnFiles}
+            actions={actionsRow(offered)}
+            onOpenSources={() => onOpenSources?.(messageId)}
+          />
+        ))}
 
         {/* Attachment preview cards -- standalone below the bubble */}
         {hasAttachments && (
@@ -886,15 +857,13 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
           <InlineWidgetDeck snapshots={widgetSnapshots!} />
         )}
 
-        {/* Chart selection cards -- the regions / price levels the user picked
-            on the chart and attached to this send. Read-only summary. */}
-        {hasChartSelections && (
-          <InlineSelectionCards selections={chartSelections!} />
-        )}
+        {/* What a pack draws of what this send carried for it (the regions
+            and price levels picked on a chart). Read-only. */}
+        {isUser && <PackUserDecks message={message as UserMessage} />}
         </>
         )}
 
-        {isUser && actionsRow}
+        {isUser && actionsRow(offered)}
 
         {/* ThumbDown feedback modal */}
         {showThumbDownModal && (

@@ -40,15 +40,16 @@ from typing import (
     Sequence,
 )
 
-from ptc_agent.core.sandbox import jobs
-from ptc_agent.core.sandbox.providers import is_machine_kind
-from ptc_agent.core.sandbox.runtime import RuntimeState, SandboxGoneError, SandboxRuntime
+from src.server.services.commands.computer_jobs import jobs
+from harness.core.sandbox.providers import is_machine_kind
+from harness.core.sandbox.runtime import RuntimeState, SandboxGoneError, SandboxRuntime
 
 from src.server.database.runs import command_runs as cr_db
 from src.server.database.runs.command_runs import Outcome
 from src.server.models.command import StopMark
 from src.server.models.computer import ComputerStatus
 from src.server.services.commands.settle import AFTER_TURN_LIMIT, GONE, decide, settle
+from src.server.services.job_progress import forget_jobs
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +122,7 @@ async def computer_jobs_runtime(
     Raises ``ComputerBetweenStates`` for a computer between states, and
     ``ComputerAway`` for one whose machine's tunnel is down: their jobs may
     still run, so a stop must not take them as ended."""
-    from src.server.services.ssh_computers import computer_unreachable
+    from src.server.services.ssh_tunnel_reach import computer_unreachable
     from src.server.services.workspace_manager import WorkspaceManager
 
     reach = computer_reach(computer)
@@ -372,7 +373,7 @@ async def delete_thread_ending_commands(
 
     The delete takes the command rows with it, so inside the fence only
     their job refs are read, on the fence's session; ``before_delete`` runs
-    there first, on that session. The jobs are ended once the delete has
+    in the row deletion transaction. The jobs are ended once the delete has
     committed, in the background, one exec per computer: remote I/O inside
     the fence would hold its pinned connection for as long as a computer
     takes. A job that end misses has no row, and the reconcile at its
@@ -382,8 +383,6 @@ async def delete_thread_ending_commands(
     from src.server.services.thread_mutation import ThreadMutationRunner
 
     async with ThreadMutationRunner.get_instance().exclusive(thread_id, "delete") as mutation:
-        if before_delete is not None:
-            await before_delete(mutation.conn)
         try:
             rows = await cr_db.list_running(thread_id=thread_id, conn=mutation.conn)
         except Exception:
@@ -393,14 +392,16 @@ async def delete_thread_ending_commands(
                 exc_info=True,
             )
             rows = []
-        await _delete_thread_and_checkpoints(thread_id, mutation.conn)
+        await _delete_thread_and_checkpoints(thread_id, mutation.conn, before_delete)
     if rows:
         task = asyncio.ensure_future(_end_deleted(rows, thread_id))
         _ending.add(task)
         task.add_done_callback(_ending.discard)
 
 
-async def _delete_thread_and_checkpoints(thread_id: str, conn: Any) -> None:
+async def _delete_thread_and_checkpoints(
+    thread_id: str, conn: Any, before_delete: Optional[Callable[[Any], Awaitable[Any]]] = None
+) -> None:
     """Delete the thread's row and every checkpoint under its id (the main
     agent's and its task lanes'). Checkpoints left behind would be read again
     by any row made later under the id, deleted conversation and all. Its
@@ -417,15 +418,23 @@ async def _delete_thread_and_checkpoints(thread_id: str, conn: Any) -> None:
         delete_thread,
         forget_thread_exists,
     )
+    from src.server.database.pool import get_db_connection
     from src.server.services import writer_guard
     from src.server.utils.checkpoint_helpers import get_checkpointer
 
-    if conn is not None and writer_guard.guard_enabled():
-        async with conn.transaction():
-            await delete_thread(thread_id, conn=conn)
-            await thread_fork.delete_checkpoints(conn, thread_id)
+    together = conn is not None and writer_guard.guard_enabled()
+    if before_delete is not None or together:
+        # A separate checkpoint store leaves the fence without a connection.
+        # Still hold the eligibility check's row lock until the delete commits.
+        async with get_db_connection(conn) as db, db.transaction():
+            if before_delete is not None:
+                await before_delete(db)
+            await delete_thread(thread_id, conn=db)
+            if together:
+                await thread_fork.delete_checkpoints(db, thread_id)
     else:
         await delete_thread(thread_id, conn=conn)
+    if not together:
         try:
             # Only a Postgres saver keeps checkpoints anywhere to remove.
             saver_pool = getattr(get_checkpointer(), "conn", None)
@@ -441,6 +450,7 @@ async def _delete_thread_and_checkpoints(thread_id: str, conn: Any) -> None:
 
 
 async def _end_deleted(rows: Sequence[Mapping[str, Any]], thread_id: str) -> None:
+    await forget_jobs(rows)
     by_computer: Dict[str, List[jobs.JobRef]] = defaultdict(list)
     for row in rows:
         by_computer[str(row["computer_id"])].append(jobs.JobRef.from_dict(row["job_ref"]))

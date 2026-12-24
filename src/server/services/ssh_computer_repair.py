@@ -15,19 +15,22 @@ import posixpath
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
-from ptc_agent.config.core import SSHConfig
-from ptc_agent.core.sandbox.providers import ssh as ssh_provider
-from ptc_agent.core.sandbox.providers._ssh_bootstrap import STATE_DIR
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
+from harness.config.core import SSHConfig
+from harness.core.sandbox.providers import ssh as ssh_provider
+from harness.core.sandbox.providers._ssh_bootstrap import STATE_DIR
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
+from src.config.product import get_product
 from src.server.database.computer import get_computers_for_user
 from src.server.database.ssh_tunnels import get_user_tunnel, renew_tunnel
+from src.config.ssh_release import profiles_available, runtime_release
 from src.server.models.computer import (
     CLAIMABLE_FOR_START,
+    ComputerStatus,
     ROOT_DIR_MAX,
     ComputerSSHPinnedTarget,
     normal_root_dir,
 )
-from src.server.services.computer_errors import ComputerRepairRefused
+from src.server.contracts.computer_errors import ComputerRepairRefused
 from src.server.services.persistence.transfer import DEFERRED_MARKER, SYNC_MARKER_NAME
 from src.server.services.spec_change import SPEC_CHANGE_IN_PROGRESS, spec_change_from_row
 from src.server.services.ssh_computers import (
@@ -40,6 +43,7 @@ from src.server.services.ssh_computers import (
     computer_sharing_folder,
     is_public_key,
     load_client_key,
+    machine_id,
     probe,
     provider_config_for,
 )
@@ -87,12 +91,6 @@ async def _own_key(computer: Dict[str, Any]) -> str:
     return await load_client_key(config.get("key_owner") or str(computer["user_id"]))
 
 
-def _own_ref(computer: Dict[str, Any]) -> Optional[str]:
-    """The computer's id on its machine, which its own mark names."""
-    ref = computer.get("provider_ref")
-    return str(ref) if ref else None
-
-
 async def _refuse_own_computer(computer: Dict[str, Any], owner: str) -> None:
     """A mark naming another of the owner's live computers is that computer's
     folder: removing it is how the folder frees, never a take-back."""
@@ -137,7 +135,7 @@ async def _probe_folder(
             **target,
             root_dir=root_dir,
             reclaim=await _removed_ssh_computers(str(computer["user_id"])),
-            taking_over=_own_ref(computer),
+            taking_over=machine_id(computer),
             known_as=known_as,
         )
     except SSHFolderMarked as e:
@@ -181,7 +179,7 @@ async def folder_owner(computer: Dict[str, Any], *, settings: SSHConfig) -> Opti
             **_target(computer),
             root_dir=computer.get("root_dir") or None,
             reclaim=await _removed_ssh_computers(str(computer["user_id"])),
-            taking_over=_own_ref(computer),
+            taking_over=machine_id(computer),
         )
     except SSHFolderMarked as e:
         await _refuse_own_computer(computer, e.owner)
@@ -199,6 +197,7 @@ async def take_back_folder(
     *,
     settings: SSHConfig,
     forget_restores: bool = False,
+    unfinished_only: bool = False,
 ) -> None:
     """Stop *owner* and clear it from the computer's folder as its removal
     would have, then mark the folder as this computer's. Logs in as the
@@ -214,10 +213,11 @@ async def take_back_folder(
 
     Raises:
         ComputerRepairRefused: ``folder_marked``, another computer marked the
-            folder since it was checked.
+            folder since it was checked, or with *unfinished_only*, *owner*
+            finished its setup there.
         SSHConnectError: As :func:`ssh_provider.take_over_root` raises it.
     """
-    if owner == _own_ref(computer):
+    if owner == machine_id(computer):
         return
     target = _target(computer)
     try:
@@ -233,8 +233,9 @@ async def take_back_folder(
                 connect_timeout=settings.connect_timeout,
                 allow_private_addresses=settings.allow_private_addresses,
                 tunnel=target["tunnel_id"],
-                claim_as=_own_ref(computer),
+                claim_as=machine_id(computer),
                 forget=(SYNC_MARKER_NAME, DEFERRED_MARKER) if forget_restores else (),
+                unfinished_only=unfinished_only,
             )
     except TimeoutError:
         raise SSHConnectError(
@@ -301,7 +302,7 @@ async def check_new_root(
         # Every computer's own folder is in there, and its removal deletes it.
         raise ComputerRepairRefused(
             "root_dir",
-            f"{root} is inside or around {state}, where LangAlpha keeps each "
+            f"{root} is inside or around {state}, where {get_product().name} keeps each "
             "computer's own files. Choose a folder outside it.",
             status=422,
         )
@@ -436,7 +437,7 @@ async def plan_reconnect(
             computer["root_dir"],
             settings=settings,
             take_over=take_over,
-            known_as=_own_ref(computer),
+            known_as=machine_id(computer),
         )
     except SSHConnectError as e:
         if e.code != "root_dir":
@@ -445,7 +446,7 @@ async def plan_reconnect(
         # again without it.
         if machine.tunnel_id is None:
             await spend_dials(user_id, 1, settings=settings)
-        found = await probe(key, settings=settings, **target, known_as=_own_ref(computer))
+        found = await probe(key, settings=settings, **target, known_as=machine_id(computer))
     if owner is not None and machine.tunnel_id is None:
         # The take-over's probe dialed again, and its clearing will.
         await spend_dials(user_id, 2, settings=settings)
@@ -465,6 +466,22 @@ async def plan_reconnect(
             "was on. Move the computer there to go on; workspace files come "
             "back from their backup.",
         )
+    linux = (found.os or config.get("os")) == "Linux"
+    profile = config.get("runtime_profile", "full") if linux else "full"
+    reuse = bool(
+        same and linux and machine.username == config.get("username")
+        and config.get("reuse_dependencies")
+    )
+    if (profile == "minimal" or reuse) and not profiles_available("Linux", found.arch):
+        raise SSHConnectError(
+            "unsupported",
+            "This machine cannot use the selected Python environment. "
+            "Choose Full without reuse on the stopped computer or reconnect to a machine with a matching release.",
+        )
+    options = tuple(config.get("runtime_options", ())) if profile == "minimal" else ()
+    release = runtime_release(found.arch) if options else None
+    if options and not (release and release.options):
+        raise SSHConnectError("unsupported", "This machine cannot install the selected Python packages.")
     return ReconnectPlan(
         provider_config=provider_config_for(
             config.get("key_owner") or user_id,
@@ -475,6 +492,9 @@ async def plan_reconnect(
             tunnel_id=machine.tunnel_id,
             helper=found.helper,
             os=found.os or config.get("os") or "",
+            runtime_profile=profile,
+            runtime_options=options,
+            reuse_dependencies=reuse,
         ),
         tunnel_id=machine.tunnel_id,
         take_over=owner,
@@ -482,9 +502,12 @@ async def plan_reconnect(
     )
 
 
-async def renew_reconnect_tunnel(user_id: str, tunnel_id: Optional[str]) -> None:
-    """Renew the tunnel a reconnect names, before the row names it, so the
-    sweep cannot take it off the machine meanwhile.
+async def renew_reconnect_tunnel(
+    user_id: str, tunnel_id: Optional[str], *, computer_id: str
+) -> None:
+    """Renew the tunnel a reconnect of ``computer_id`` names, before the row
+    names it, so the sweep cannot take it off the machine meanwhile. Renewed
+    for that computer, so its removal later still releases the tunnel.
 
     Raises:
         SSHConnectError: ``not_connected``, the tunnel is gone or being
@@ -492,7 +515,7 @@ async def renew_reconnect_tunnel(user_id: str, tunnel_id: Optional[str]) -> None
     """
     if tunnel_id is None:
         return
-    renewed = await renew_tunnel(user_id, tunnel_id)
+    renewed = await renew_tunnel(user_id, tunnel_id, paired_for=computer_id)
     if renewed is not True:
         raise SSHConnectError(
             "not_connected",
@@ -513,20 +536,39 @@ def require_ssh(computer: Dict[str, Any]) -> None:
         )
 
 
+# A machine of the user's own has no stop to ask for: its status follows its
+# connection. So a repair takes it up as well, running or errored, and the
+# manager stops it under the computer's decision lock before changing it.
+_UP_FOR_REPAIR = (ComputerStatus.RUNNING, ComputerStatus.ERROR)
+
+#: Why a repair of a machine that is up waits: the stop it needs first is
+#: refused while work runs there.
+WORK_RUNNING = "This computer has work running. Try again once it ends."
+
+
+class RepairWaitingForWork(ComputerRepairRefused):
+    """The same repair can proceed after the last turn ends."""
+
+    def __init__(self) -> None:
+        super().__init__("busy", WORK_RUNNING)
+
+
 def check_repairable(computer: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """Refuse a repair of a computer that is not an ssh one, not down, or mid
-    spec change. ValueError when it is gone, which the routes answer 404."""
+    """Refuse a repair of a computer that is not an ssh one, mid start or
+    stop, being retired, or mid spec change. ValueError when it is gone,
+    which the routes answer 404."""
     if computer is None or computer.get("status") == "deleted":
         raise ValueError("Computer not found")
     require_ssh(computer)
     running = spec_change_from_row(computer)
     if running is not None and running.state == "in_progress":
         raise ComputerRepairRefused("spec_in_progress", SPEC_CHANGE_IN_PROGRESS)
-    if (
-        computer.get("status") not in CLAIMABLE_FOR_START
-        or (computer.get("config") or {}).get("retire_when_empty")
-    ):
+    if (computer.get("config") or {}).get("retire_when_empty"):
+        raise ComputerRepairRefused("not_stopped", "This computer is being removed.")
+    status = computer.get("status")
+    if status not in CLAIMABLE_FOR_START and status not in _UP_FOR_REPAIR:
         raise ComputerRepairRefused(
-            "not_stopped", "Stop the computer before you repair it."
+            "not_stopped",
+            "This computer is starting or stopping. Try again in a moment.",
         )
     return computer

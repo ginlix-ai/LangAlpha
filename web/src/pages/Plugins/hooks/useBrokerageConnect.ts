@@ -69,7 +69,7 @@ export function useBrokerageConnect({
         toast({
           variant: 'destructive',
           title: t('plugins:brokerages.toggleFailed'),
-          description: formatApiErrorDetail(err),
+          description: formatApiErrorDetail(err, t),
         });
       }
       return false;

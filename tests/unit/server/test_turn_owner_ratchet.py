@@ -60,7 +60,7 @@ _WATCHED = (
     "get_thread_auth_meta",
     "_thread_agent",
     "resolve_llm_config",
-    "build_ptc_graph_with_session",
+    "build_agent_graph_with_session",
 )
 
 
@@ -142,7 +142,7 @@ def test_a_server_agent_build_takes_both_accounts_from_its_inputs():
     arguments from them (``**inputs.build_kwargs()``) names both."""
     found = [
         (rel, function)
-        for rel, function, call in _calls(SRC / "server", "build_ptc_graph_with_session")
+        for rel, function, call in _calls(SRC / "server", "build_agent_graph_with_session")
         if None not in _keywords(call) and "owner_id" not in _keywords(call)
     ]
     assert found == []

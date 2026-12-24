@@ -2,6 +2,7 @@ import React, { Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import type { editor } from 'monaco-editor';
+import type { DrivePage } from '@/hooks/useDriveComments';
 import { queryKeys } from '@/lib/queryKeys';
 import { FileViewer } from '@/pages/ChatAgent/components/filePanel/FileViewer';
 import type { FileBody as Body } from '@/pages/ChatAgent/components/filePanel/fileBody';
@@ -11,7 +12,7 @@ import type { ViewerCommentsTarget } from '@/pages/ChatAgent/components/viewers/
 import type { OpenFileHandler } from '@/pages/ChatAgent/utils/fileLocation';
 import type { DriveEntry } from '@/types/drive';
 import { useDriveContext } from '../driveContext';
-import { DriveHtml, type DrivePage } from './DriveHtml';
+import { DriveHtml } from './DriveHtml';
 import { DriveLoading } from './DriveLoading';
 import { ExtractedText, type TextSource } from './ExtractedText';
 import { PaneProblem } from './PaneProblem';
@@ -38,13 +39,13 @@ export type BodyView =
   | {
     kind: 'html';
     name: string;
-    content: string;
+    /** Its text, which its source shows; null while it is read. */
+    content: string | null;
     source: boolean;
-    /** The file and version the page is drawn from, with its bridge; null where its hash is not known. */
-    page: DrivePage | null;
+    page: DrivePage;
     /** The owner's comments on it, where its current content takes them. */
     comments: ViewerCommentsTarget | null;
-    /** The page is framed with no bridge, or has one again: no comment layer is drawn while it has none. */
+    /** The page is framed with no bridge, or has one again: no comment layer is drawn without. */
     onDocumentFailed?: (failed: boolean) => void;
   }
   | {
@@ -102,7 +103,7 @@ export function FileBody({ view, imageLoader, onOpenLink }: {
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { space, actions } = useDriveContext();
+  const { here: { ref: space }, actions } = useDriveContext();
 
   switch (view.kind) {
     case 'editor':
@@ -118,7 +119,7 @@ export function FileBody({ view, imageLoader, onOpenLink }: {
         />
       );
     case 'html':
-      return <DriveHtml content={view.content} name={view.name} source={view.source} page={view.page} comments={view.comments} onUnbridged={view.onDocumentFailed} />;
+      return <DriveHtml content={view.content} name={view.name} source={view.source} page={view.page} comments={view.comments} onDocumentFailed={view.onDocumentFailed} />;
     case 'loading':
       return <DriveLoading />;
     case 'extract':

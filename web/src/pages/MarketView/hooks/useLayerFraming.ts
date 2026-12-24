@@ -23,7 +23,7 @@ import {
   type ShowLayersRequest,
 } from '../stores/layerViewStore';
 import type { StoredChartLayer } from '../types/chartLayer';
-import type { ChartView } from '../types/chartView';
+import type { SingleChartView } from '../types/chartView';
 import type { ChartKey } from '@/lib/bars/chartId';
 import type { TimeGrid } from '../utils/chartLayer/timeGrid';
 import { chartLayersKey } from '../utils/chartLayerCache';
@@ -49,7 +49,7 @@ export interface UseLayerFramingArgs {
   interval: string;
   theme: 'light' | 'dark';
   defaultView: DefaultBarsView | undefined;
-  /** Off on the Advanced chart, which has no view to report. */
+  /** Off on the TradingView chart, which has no view to report. */
   enabled: boolean;
   /** Bars are still loading: a frame request waits for them and the view they open on. */
   loading: boolean;
@@ -61,7 +61,7 @@ export interface LayerFraming {
   /** Show a time window; false until bars are there or when a time is unreadable. */
   showTimeRange: (from: string, to: string) => boolean;
   /** The window on screen as a chart view, or null (disabled, no bars, no size). */
-  getView: () => ChartView | null;
+  getView: () => SingleChartView | null;
 }
 
 /** The chart's width for framing: the box it sits in, else what the chart was given. */
@@ -125,7 +125,7 @@ export function useLayerFraming({
     return true;
   };
 
-  const getView = (): ChartView | null => {
+  const getView = (): SingleChartView | null => {
     if (!enabled) return null;
     const chart = chartRef.current;
     const el = containerRef.current;

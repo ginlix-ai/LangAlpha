@@ -17,7 +17,7 @@ afterEach(async () => {
 
 function search(query: string, flags: string[] = []) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  client.setQueryData(queryKeys.features.list(), flags.map((key) => ({ key, enabled: true })));
+  client.setQueryData(queryKeys.features.list(), { features: flags.map((key) => ({ key, enabled: true })) });
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>

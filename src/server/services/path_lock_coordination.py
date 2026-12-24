@@ -22,7 +22,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from ptc_agent.core.sandbox import path_locks
+from harness.core.sandbox import path_locks
 
 logger = logging.getLogger(__name__)
 
@@ -34,9 +34,6 @@ WAIT_TIMEOUT_S = 30.0
 POLL_INTERVAL_S = 0.05
 STOP_HEARTBEAT_TTL_S = 20
 STOP_HEARTBEAT_REFRESH_S = 5
-# A provider stop is bounded at 120 seconds. When Redis cannot answer, wait
-# beyond that bound before treating the durable stopping row as abandoned.
-STOP_HEARTBEAT_UNAVAILABLE_RECOVERY_S = 180
 
 _RENEW_STOP_HEARTBEAT = """
 if redis.call('get', KEYS[1]) == ARGV[1] then
@@ -77,8 +74,30 @@ async def computer_stop_heartbeat_present(
 
 @asynccontextmanager
 async def computer_stop_heartbeat(
-    computer_id: str, *, cache: Any = None
-) -> AsyncIterator[None]:
+    computer_id: str,
+    *,
+    max_hold_s: float,
+    exclusive: bool = False,
+    cache: Any = None,
+) -> AsyncIterator[bool | None]:
+    """Tell other workers this stop is alive, for at most ``max_hold_s``.
+
+    Its presence is what keeps them from reconciling the 'stopping' row, so a
+    stop wedged on a call that ignores its cancel would hold the row for as
+    long as it hangs, hours if need be. Past ``max_hold_s`` it is no longer
+    renewed and lapses, and recovery takes the row as it would a dead
+    stopper's. The key is this stop's from its claim: whoever wins the row's
+    running -> stopping CAS owns the teardown, so it takes the key over from
+    any earlier stop still renewing, and that one, finding another token there,
+    stops renewing it.
+
+    ``exclusive`` is for a caller with no claim of its own to stand on (the
+    stuck-stop correction): it takes the key only if nobody holds it. Yields
+    True when this caller holds the heartbeat, False when an exclusive caller
+    found another holder (whose key it never renews or deletes), and None when
+    Redis could not answer. A stop whose first write Redis could not answer
+    keeps trying to take the key while it runs, so a correction that reads
+    Redis once it is back finds the stop's heartbeat, not an empty key."""
     if cache is None:
         from src.utils.cache.redis_cache import get_cache_client
 
@@ -87,16 +106,18 @@ async def computer_stop_heartbeat(
     key = computer_stop_heartbeat_key(computer_id)
     token = uuid.uuid4().hex
     acquired = False
+    unanswered = False
+    held: bool | None = None
     refresh_task: asyncio.Task | None = None
     try:
-        acquired = bool(await cache.client.set(key, token, ex=STOP_HEARTBEAT_TTL_S))
-        if not acquired:
-            logger.warning(
-                "Computer %s stop heartbeat is already held; relying on the "
-                "Postgres stop fence",
-                computer_id,
+        acquired = bool(
+            await cache.client.set(
+                key, token, ex=STOP_HEARTBEAT_TTL_S, **({"nx": True} if exclusive else {})
             )
+        )
+        held = acquired
     except Exception:
+        unanswered = True
         logger.warning(
             "Could not create stop heartbeat for computer %s; relying on the "
             "Postgres stop fence",
@@ -104,9 +125,42 @@ async def computer_stop_heartbeat(
             exc_info=True,
         )
 
+    loop = asyncio.get_running_loop()
+    give_up_at = loop.time() + max_hold_s
+
     async def refresh() -> None:
+        nonlocal acquired
         while True:
             await asyncio.sleep(STOP_HEARTBEAT_REFRESH_S)
+            if loop.time() >= give_up_at:
+                logger.warning(
+                    "Computer %s stop outlived its %.0fs bound; letting its "
+                    "heartbeat lapse so the stuck-stop recovery can take the row",
+                    computer_id,
+                    max_hold_s,
+                )
+                return
+            if not acquired:
+                # Only a key nobody holds: by now a correction may have taken
+                # it, and stealing that would leave two at work on the row.
+                try:
+                    acquired = bool(
+                        await cache.client.set(
+                            key, token, ex=STOP_HEARTBEAT_TTL_S, nx=True
+                        )
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    continue
+                if not acquired:
+                    logger.warning(
+                        "Computer %s's stop heartbeat was taken while Redis "
+                        "could not answer it",
+                        computer_id,
+                    )
+                    return
+                continue
             try:
                 renewed = await cache.client.eval(
                     _RENEW_STOP_HEARTBEAT,
@@ -130,10 +184,12 @@ async def computer_stop_heartbeat(
                     exc_info=True,
                 )
 
-    if acquired:
+    # A correction (exclusive) that Redis could not answer stands back on the
+    # claim's age instead, so only a stop keeps trying.
+    if acquired or (unanswered and not exclusive):
         refresh_task = asyncio.create_task(refresh())
     try:
-        yield
+        yield held
     finally:
         if refresh_task is not None:
             refresh_task.cancel()

@@ -102,7 +102,7 @@ async function secondRow() {
 
 /** The second machine's Remove, in its details. */
 async function secondRemove(user: User = userEvent.setup()) {
-  await openDetails(user, 'Second machine');
+  await openDetails(user, 'Second machine', 'Manage computer');
   return screen.getByRole('button', { name: 'Remove' });
 }
 
@@ -201,9 +201,23 @@ describe('ComputersDialog', () => {
     // The first frame usually goes out before anyone listens, so no stage is step one.
     expect(row).toHaveTextContent('Preparing · Creating the sandbox (1 of 3)');
     expect(row).toHaveTextContent("You can create workspaces on it once it's ready.");
-    expect(within(row).getByRole('button', { name: /start/i })).toBeDisabled();
+    // Nothing to start or stop while it is being built.
+    expect(within(row).queryByRole('button', { name: /^(start|stop)$/i })).not.toBeInTheDocument();
     // An ordinary restart keeps its own word.
     expect(screen.queryByText('Starting')).not.toBeInTheDocument();
+  });
+
+  it('offers no Start on a status this build does not know, which may be a running machine', async () => {
+    mockGetComputers.mockResolvedValue({
+      ...LIVE_LIST,
+      computers: LIVE_LIST.computers.map((computer) =>
+        computer.computer_id === SECOND_ID ? { ...computer, status: 'resizing' } : computer),
+    });
+    open();
+
+    const row = (await screen.findAllByTestId('computer-card'))[1];
+    expect(row).toHaveTextContent('Updating');
+    expect(within(row).queryByRole('button', { name: /^(start|stop)$/i })).not.toBeInTheDocument();
   });
 
   it('moves the step on as the stream names it, and never back', async () => {
@@ -253,7 +267,7 @@ describe('ComputersDialog', () => {
     });
     open();
 
-    await openDetails(userEvent.setup(), 'Alpha Research');
+    await openDetails(userEvent.setup(), 'Alpha Research', 'System details');
     const toggle = await screen.findByRole('switch', { name: 'Always-on' });
     if (disabled) expect(toggle).toBeDisabled();
     else expect(toggle).toBeEnabled();
@@ -508,8 +522,9 @@ describe('ComputersDialog: removing a computer', () => {
   it('offers Remove on every computer but the primary', async () => {
     const user = userEvent.setup();
     open();
-    await openDetails(user, 'Alpha Research');
+    await openDetails(user, 'Alpha Research', 'Manage computer');
     expect(screen.queryByRole('button', { name: 'Remove' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Alpha Research' }));
     await backToRail(user);
     const remove = await secondRemove(user);
     expect(remove).toBeEnabled();
@@ -518,7 +533,7 @@ describe('ComputersDialog: removing a computer', () => {
 
   it('offers Make primary on a hosted computer', async () => {
     open();
-    await openDetails(userEvent.setup(), 'Second machine');
+    await openDetails(userEvent.setup(), 'Second machine', 'Manage computer');
     expect(screen.getByRole('button', { name: 'Make primary' })).toBeInTheDocument();
   });
 
@@ -527,7 +542,7 @@ describe('ComputersDialog: removing a computer', () => {
       withSecond({ kind: 'ssh', ssh: { host: 'box.example.com', port: 22, username: 'dev', fingerprint: 'SHA256:x' } }),
     );
     open();
-    await openDetails(userEvent.setup(), 'Second machine');
+    await openDetails(userEvent.setup(), 'Second machine', 'Manage computer');
     expect(screen.getByRole('button', { name: 'Make primary' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument();
   });
@@ -889,7 +904,7 @@ describe('ComputersDialog: removing a computer', () => {
     expect(alert).not.toHaveTextContent('Computer cannot be removed right now');
     expect(within(confirm).getByRole('button', { name: 'Remove computer' })).toBeEnabled();
     // Still in its details, under the confirm: nothing sent the view back to the rail.
-    expect(screen.getByRole('button', { name: 'Computers', hidden: true })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Second machine', hidden: true })).toBeInTheDocument();
     expect(mockToast).not.toHaveBeenCalled();
   });
 
@@ -950,10 +965,11 @@ describe('ComputersDialog: one panel at a time', () => {
     mockSetAlwaysOn.mockResolvedValue({ ...first, is_always_on: false });
     open();
 
-    await openDetails(user, 'Second machine');
+    await openDetails(user, 'Second machine', 'System details');
     expect(screen.queryByRole('switch', { name: 'Always-on' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Second machine' }));
     await backToRail(user);
-    await openDetails(user, 'Alpha Research');
+    await openDetails(user, 'Alpha Research', 'System details');
     const toggle = screen.getByRole('switch', { name: 'Always-on' });
     expect(toggle).toBeChecked();
 
@@ -978,10 +994,11 @@ describe('ComputersDialog: file backup', () => {
     });
     open();
 
-    await openDetails(user, 'Alpha Research');
+    await openDetails(user, 'Alpha Research', 'Storage');
     expect(screen.queryByRole('switch', { name: 'Back up files' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Alpha Research' }));
     await backToRail(user);
-    await openDetails(user, 'Second machine');
+    await openDetails(user, 'Second machine', 'Storage');
     const toggle = screen.getByRole('switch', { name: 'Back up files' });
     expect(toggle).toBeChecked();
 
@@ -1010,7 +1027,7 @@ describe('ComputersDialog: file backup', () => {
     mockSetFilesBackup.mockRejectedValue(refusal);
     open();
 
-    await openDetails(user, 'Second machine');
+    await openDetails(user, 'Second machine', 'Storage');
     const toggle = screen.getByRole('switch', { name: 'Back up files' });
     expect(toggle).not.toBeChecked();
 

@@ -1,10 +1,6 @@
 import React, { useRef } from 'react';
-import { Sparkline } from '@/components/charts/Sparkline';
-import { TickerLogo } from '@/components/TickerLogo';
-import { MoveMark } from '@/components/ui/move-mark';
 import { useNarrowContainer } from '@/hooks/useNarrowContainer';
 import { cn } from '@/lib/utils';
-import { percentMove } from '@/lib/priceMove';
 import { CardNarrowContext, useCardNarrow, useTermPanel } from './termContext';
 import './termCard.css';
 import './termCardStyles.css';
@@ -33,7 +29,7 @@ export function CardColumn({ className, children }: { className?: string; childr
  */
 export function TermCard({
   title,
-  symbol,
+  logo,
   sub,
   meta,
   metaTitle,
@@ -44,8 +40,8 @@ export function TermCard({
   testid,
 }: {
   title: React.ReactNode;
-  /** The one instrument the card is about, whose logo leads the title. */
-  symbol?: string | null;
+  /** Leads the title: the mark of the one thing the card is about. */
+  logo?: React.ReactNode;
   /** Beside the title, in its cut: the exchange, the filing kind. */
   sub?: React.ReactNode;
   /** At the far end of the edge: the date range, the freshness, a count. A
@@ -83,7 +79,7 @@ export function TermCard({
       }
     : undefined;
   const titleParts = (
-    <BracketTitle symbol={symbol}>
+    <BracketTitle logo={logo}>
       <span className="term-card-title-text">{title}</span>
     </BracketTitle>
   );
@@ -111,17 +107,17 @@ export function TermCard({
   );
 }
 
-/** A frame's title in brackets, `[AAPL]`, led by the instrument's logo when it is about one. */
+/** A frame's title in brackets, `[AAPL]`, led by the mark of what it is about when it has one. */
 export function BracketTitle({
-  symbol,
+  logo,
   children,
 }: {
-  symbol?: string | null;
+  logo?: React.ReactNode;
   children: React.ReactNode;
 }): React.ReactElement {
   return (
     <>
-      {symbol && <TickerLogo symbol={symbol} className="term-title-logo" />}
+      {logo}
       <span className="term-bracket term-bracket-open" aria-hidden="true">[</span>
       {children}
       <span className="term-bracket term-bracket-close" aria-hidden="true">]</span>
@@ -164,35 +160,6 @@ export function TermStatus({
   testid?: string;
 }): React.ReactElement {
   return <span className="term-status" data-tone={tone} data-testid={testid}>{children}</span>;
-}
-
-/**
- * A move with its direction drawn: ▲ 1.70%, ▼ 0.24%, · 0.00%. The figure is
- * unsigned beside an arrow, since the arrow already says which way.
- * `children` replaces the default percent text, for a move in money.
- */
-export function TermChange({
-  value,
-  children,
-}: {
-  /** Decides the direction; for a percent, also the text. */
-  value: number | null | undefined;
-  children?: React.ReactNode;
-}): React.ReactElement | null {
-  if (value == null || !Number.isFinite(value)) return null;
-  const { dir, sign, size } = percentMove(value);
-  return (
-    <span className="term-chg" data-dir={dir}>
-      {dir === 'flat' ? (
-        <span aria-hidden="true">·</span>
-      ) : (
-        <MoveMark dir={dir} />
-      )}
-      {/* The arrow is a picture; the sign is what a screen reader and a copy hear. */}
-      {sign && <span className="sr-only">{sign}</span>}
-      <span>{children ?? size}</span>
-    </span>
-  );
 }
 
 /** Labels and values in columns, joined by a dotted leader. */
@@ -299,49 +266,6 @@ export function TermBars({
           </React.Fragment>
         );
       })}
-    </div>
-  );
-}
-
-/**
- * A price line, its high and low read off a right axis, with the dates under
- * it. Drawn in one SVG stretched to the width; the stroke keeps its weight.
- */
-export function TermPriceLine({
-  values,
-  color,
-  height,
-  axis,
-  dates,
-}: {
-  values: readonly number[];
-  color: string;
-  height: number;
-  /** The high and the low, as printed. */
-  axis: readonly [high: string, low: string];
-  /** First, middle and last date labels. */
-  dates?: readonly string[];
-}): React.ReactElement | null {
-  if (values.length < 2) return null;
-  const W = 600;
-  const pad = 2;
-  return (
-    <div className="term-plot">
-      <Sparkline className="term-plot-svg" values={values} color={color} width={W} height={height} style={{ height }}>
-        <line className="term-plot-grid" x1={0} x2={W} y1={pad} y2={pad} vectorEffect="non-scaling-stroke" />
-        <line className="term-plot-grid" x1={0} x2={W} y1={height - pad} y2={height - pad} vectorEffect="non-scaling-stroke" />
-      </Sparkline>
-      <div className="term-plot-axis" style={{ height }}>
-        <span>{axis[0]}</span>
-        <span>{axis[1]}</span>
-      </div>
-      {dates && dates.length > 0 && (
-        <div className="term-plot-dates">
-          {dates.map((d, i) => (
-            <span key={i}>{d}</span>
-          ))}
-        </div>
-      )}
     </div>
   );
 }

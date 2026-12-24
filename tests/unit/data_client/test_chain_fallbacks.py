@@ -12,7 +12,7 @@ from src.data_client.financial_data_provider import (
     RoutedFinancialSource,
     RoutedMarketIntelSource,
 )
-from src.data_client.ginlix_data.cn_financial import GinlixDataCnFinancialSource, GinlixDataCnIntelSource
+from src.data_client.langalpha_data.cn_financial import LangAlphaDataCnFinancialSource, LangAlphaDataCnIntelSource
 from src.data_client.market_data_provider import MarketDataProvider, ProviderEntry
 
 _BAR = {"time": 1, "open": 1, "high": 1, "low": 1, "close": 1, "volume": 1}
@@ -142,7 +142,7 @@ async def test_a_cn_option_chain_outage_is_not_read_as_no_contracts():
 
     routed = RoutedMarketIntelSource(
         default=_UsIntel(),
-        by_market={"cn": MarketRoute(GinlixDataCnIntelSource(_Client()), name="tushare")},
+        by_market={"cn": MarketRoute(LangAlphaDataCnIntelSource(_Client()), name="tushare")},
         default_name="langalpha-data",
     )
     with recording() as taken, pytest.raises(SourceFailed, match=r"^tushare request failed \(ConnectError\)$"):
@@ -163,7 +163,7 @@ async def test_a_cn_option_bars_outage_is_not_read_as_no_bars():
     routed = RoutedMarketIntelSource(
         default=_UsIntel(),
         by_market={"cn": MarketRoute(
-            GinlixDataCnIntelSource(_Client()), claims_option=lambda t: True, name="tushare",
+            LangAlphaDataCnIntelSource(_Client()), claims_option=lambda t: True, name="tushare",
         )},
         default_name="langalpha-data",
     )
@@ -185,7 +185,7 @@ async def test_a_cn_screen_the_default_answers_after_an_outage_is_recorded():
     routed = RoutedFinancialSource(
         default=_Fmp(),
         by_market={"cn": MarketRoute(
-            GinlixDataCnFinancialSource(_Client()), screens=lambda f: True, name="tushare",
+            LangAlphaDataCnFinancialSource(_Client()), screens=lambda f: True, name="tushare",
         )},
         default_name="fmp",
     )

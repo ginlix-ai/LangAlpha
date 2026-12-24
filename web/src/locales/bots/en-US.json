@@ -1,0 +1,581 @@
+{
+  "chat": {
+    "pat": "Pat {{name}}",
+    "recall": "Bring {{name}} back to the header",
+    "placeholder": "Message {{name}}",
+    "placeholderLoading": "Type a follow-up to steer {{name}}...",
+    "emptyHint": "Say hello, or ask {{name}} for something.",
+    "emptyLearns": "Just start. {{name}} works out what it's for from your first few messages.",
+    "wroteDescription": "{{name}} wrote down what it's for",
+    "review": "Review"
+  },
+  "create": {
+    "title": "New bot",
+    "description": "Say what the bot should do, then pick its name.",
+    "whatLabel": "What should it do for you?",
+    "whatPlaceholder": "Every morning, tell me what changed in the projects I follow, and why.",
+    "whatHint": "A few sentences is plenty. You can change it later.",
+    "suggesting": "Thinking of names…",
+    "continue": "Continue",
+    "editDescription": "Edit",
+    "pickName": "Pick a name",
+    "newNames": "New names",
+    "nameOptions": "Choose a style or add a note",
+    "styleLabel": "Style",
+    "styles": {
+      "person": "Person",
+      "role": "Role",
+      "playful": "Playful",
+      "mythic": "Mythic"
+    },
+    "noteLabel": "What you want in a name",
+    "notePlaceholder": "Anything else? Like Greek gods",
+    "noteSend": "Suggest names",
+    "newNamesFailed": "Couldn't get new names. Try again.",
+    "newNamesRanOut": "You've seen every name on this list. Try a style or a note.",
+    "handleTaken": "@{{handle}} is taken. Try another.",
+    "startsIntro": "It starts out like this. You can change it later in its settings.",
+    "startsHandsTo": "Hands deep work to a thread in {{workspace}}",
+    "startsHandsToAny": "Hands deep work to a thread in one of your workspaces",
+    "startsReplies": "Answers in short messages",
+    "submit": "Create bot",
+    "creating": "Creating…",
+    "failed": "Couldn't create the bot. Try again.",
+    "optionsFailed": "Couldn't load what this bot can be set to. Try again.",
+    "learnChoice": "Not sure yet. Let it work this out as you talk.",
+    "learnNote": "After your first few messages it writes down what it's for and keeps that up to date. You can read or change it in its settings.",
+    "learnsSummary": "No description yet. It writes one after your first few messages.",
+    "writeOne": "Write one",
+    "optionsIntro": "You can change these later in its settings.",
+    "customize": "Customize",
+    "startsInChat": "Does deep work right in its chat",
+    "startsInChatTo": "Does deep work right in its chat; what it hands off goes to {{workspace}}",
+    "startsAuto": "Decides each time whether to hand deep work to a thread",
+    "startsAutoTo": "Decides each time whether to hand deep work to a thread in {{workspace}}",
+    "startsOneAnswer": "Answers once, when it's done",
+    "whereLabel": "Where it works",
+    "whereAll": "All workspaces",
+    "shortNote": "Where it works can't be changed later. Work it hands off runs on your default model.",
+    "shortNoteInWorkspace": "Where it works can't be changed later.",
+    "whereAllHint": "Works across all your workspaces and hands work to the one that fits.",
+    "presetsLabel": "Start from",
+    "presets": {
+      "general": {
+        "label": "General assistant",
+        "starter": "Keep my week in order: triage my inbox, draft replies and plan trips. Keep answers short, and ask before sending anything."
+      },
+      "writer": {
+        "label": "Writing partner",
+        "starter": "Help me write and edit: first drafts, rewrites and honest feedback, in my own voice."
+      },
+      "researcher": {
+        "label": "Researcher",
+        "starter": "Research questions in depth: find good sources, read them, and write up what they say with links."
+      }
+    },
+    "lookLabel": "Look",
+    "changeLook": "Change look",
+    "lookFor": "{{name}}'s look",
+    "doneLook": "Done",
+    "startsProfile": "Built from the {{profile}} profile",
+    "startsTone": "Replies in a {{tone}} tone",
+    "startsTools": "Uses only {{tools}}",
+    "startsNoTools": "Uses no tools beyond its files",
+    "profileLabel": "Profile",
+    "toneLabel": "Tone"
+  },
+  "fields": {
+    "name": "Name",
+    "namePlaceholder": "Give it a name",
+    "handle": "Handle",
+    "handleRule": "2 to 24 characters: lowercase letters, numbers and hyphens, starting with a letter or number.",
+    "description": "What it does"
+  },
+  "model": {
+    "label": "Model",
+    "default": "Your default",
+    "settingsDesc": "For its own conversation, the same setting as the model in its chat. Work it hands off runs on your default.",
+    "settingsDescInWorkspace": "For its own conversation, the same setting as the model in its chat."
+  },
+  "reach": {
+    "all": "All workspaces",
+    "allHandsTo": "All workspaces · hands work to {{workspace}}",
+    "inWorkspace": "Works in {{workspace}}"
+  },
+  "settings": {
+    "open": "Bot settings",
+    "backToChat": "Back to {{name}}",
+    "about": "About",
+    "handleDesc": "How you mention it.",
+    "descriptionDesc": "What it does for you. It works from this.",
+    "where": "Where it works",
+    "reach": "Reach",
+    "reachDesc": "Set when it was created, and can't be changed.",
+    "reachAll": "All your workspaces",
+    "reachWorkspace": "One workspace",
+    "handsTo": "Hands work to",
+    "handsToDesc": "Where it starts a thread for deep work.",
+    "handsToAny": "Whichever fits",
+    "handsToCurrent": "Its current workspace",
+    "experiments": "Experiments",
+    "experimentsDesc": "Still being worked out, so these may change.",
+    "workStyle": {
+      "label": "Work style",
+      "desc": "What it does with a request that takes real work.",
+      "handOff": "Hand off deep work",
+      "handOffDesc": "Answers quick questions itself and starts a thread for anything bigger.",
+      "inChat": "Work in its chat",
+      "inChatDesc": "Does the work right here in the conversation.",
+      "auto": "Let it decide",
+      "autoDesc": "Chooses for each request."
+    },
+    "replyStyle": {
+      "label": "Replies",
+      "desc": "How it talks to you in its chat.",
+      "messages": "Send messages as it works",
+      "messagesDesc": "Says what it is on, then sends the result, each as its own message.",
+      "oneAnswer": "One answer",
+      "oneAnswerDesc": "Works quietly and replies once at the end."
+    },
+    "delete": "Delete bot",
+    "deleteDesc": "Removes the bot and its conversation.",
+    "deleteTitle": "Delete {{name}}?",
+    "deleteMessage": "Its conversation goes away. Threads it handed work to stay in their workspaces.",
+    "deleteFailed": "Couldn't delete the bot. Try again.",
+    "saveFailed": "Couldn't save that. The earlier value is back.",
+    "notFound": "This bot no longer exists.",
+    "loadFailed": "Couldn't load this bot.",
+    "reachIn": "In {{workspace}}",
+    "runs": "How it runs",
+    "descriptionKept": "{{name}} keeps this up to date from your conversation.",
+    "descriptionEmpty": "Nothing yet. {{name}} will write this after your first few messages.",
+    "descriptionTakeOver": "Saving makes this yours. {{name}} stops changing it.",
+    "keepsLabel": "Let {{name}} keep this up to date",
+    "keepsDesc": "It rewrites this from your conversation as it learns what you need.",
+    "valueBack": "The earlier value is back.",
+    "seats": {
+      "label": "Shared workspaces",
+      "desc": "Where you can call this bot with @ in a group chat. Others there see its answers.",
+      "remove": "Remove from {{workspace}}",
+      "inChats_one": "In {{count}} group chat",
+      "inChats_other": "In {{count}} group chats",
+      "add": "Add to a shared workspace",
+      "noneToAdd": "No shared workspaces yet",
+      "noneAllow": "No shared workspace lets members bring bots yet",
+      "failed": "Couldn't change where this bot is. Try again."
+    },
+    "look": "Look",
+    "photoFailed": "Couldn't change the photo. Try again.",
+    "photoType": "Use a JPEG, PNG, GIF or WebP image.",
+    "photoTooLarge": "The photo can be at most {{size}} MB.",
+    "brief": "Brief",
+    "briefDesc": "What it is built from and how it sounds.",
+    "profile": {
+      "label": "Profile",
+      "desc": "The prompt, tools and skills it is built from.",
+      "rebuildNote": "A change rebuilds its conversation's prompt once, on its next turn."
+    },
+    "tone": {
+      "label": "Tone",
+      "desc": "How its replies read.",
+      "default": "Default",
+      "defaultDesc": "No set tone. It follows its description.",
+      "brief": "Brief",
+      "briefDesc": "Short replies that lead with the answer.",
+      "warm": "Warm",
+      "warmDesc": "Friendly and personal, like a colleague who knows you.",
+      "formal": "Formal",
+      "formalDesc": "Measured and complete, with no casual phrasing."
+    },
+    "tools": "Tools",
+    "toolsDesc": "What it can use. Off means it can't, and neither can the subagents it starts. Work it hands to a workspace runs with that workspace's tools."
+  },
+  "deliverables": {
+    "files": {
+      "updated": "updated",
+      "more_one": "{{count}} more file",
+      "more_other": "{{count}} more files",
+      "fewer": "Show fewer",
+      "actions": "More actions for {{name}}"
+    },
+    "widget": {
+      "untitled": "Widget",
+      "expand": "Expand",
+      "expandLabel": "Expand {{title}}"
+    },
+    "thread": {
+      "starting": "starting",
+      "working": "working",
+      "needsAnswer": "needs your answer",
+      "done": "done",
+      "doneIn": "done in {{duration}}",
+      "couldntFinish": "couldn't finish",
+      "stopped": "stopped",
+      "stoppedAfter": "stopped after {{duration}}",
+      "couldntStart": "couldn't start"
+    },
+    "handOff": {
+      "title": "Hand off to a thread <ws>in {{name}}</ws>",
+      "titleAny": "Hand off to a thread",
+      "moreAnswers": "More ways to answer"
+    }
+  },
+  "live": {
+    "working": "Working",
+    "waiting": "Waiting for your OK",
+    "planToggle": "Plan, step {{current}} of {{total}}: {{step}}",
+    "activity": {
+      "think": "Thinking",
+      "search": "Searching the web",
+      "fetch": "Reading a page",
+      "fetchSite": "Reading {{site}}",
+      "files": "Looking through files",
+      "read": "Reading a file",
+      "edit": "Updating a file",
+      "code": "Running code",
+      "compose": "Writing code",
+      "memory": "Checking memory",
+      "remember": "Saving to memory",
+      "skill": "Reading a skill",
+      "wait": "Waiting for results",
+      "message": "Writing a message",
+      "generic": "Working"
+    },
+    "steps": {
+      "thinking": "Thinking",
+      "thought": "Thought",
+      "thoughtFor": "Thought for {{seconds}}s",
+      "results_one": "{{count}} result",
+      "results_other": "{{count}} results",
+      "seconds": "{{seconds}}s",
+      "earlier_one": "{{count}} earlier step",
+      "earlier_other": "{{count}} earlier steps",
+      "now": "Now",
+      "openInPanel": "Open in panel",
+      "more_one": "{{count}} more",
+      "more_other": "{{count}} more",
+      "toggle": "{{label}}, show steps",
+      "none": "Nothing yet",
+      "failed": "Failed",
+      "search": {
+        "running": "Searching the web",
+        "done": "Searched the web",
+        "failed": "Couldn't search the web"
+      },
+      "fetch": {
+        "running": "Reading",
+        "done": "Read",
+        "failed": "Couldn't read"
+      },
+      "files": {
+        "running": "Looking through files",
+        "done": "Looked through files",
+        "failed": "Couldn't look through files"
+      },
+      "read": {
+        "running": "Reading",
+        "done": "Read",
+        "failed": "Couldn't read"
+      },
+      "edit": {
+        "running": "Updating",
+        "done": "Updated",
+        "failed": "Couldn't update"
+      },
+      "code": {
+        "running": "Running code",
+        "done": "Ran code",
+        "failed": "Code failed"
+      },
+      "compose": {
+        "running": "Writing code",
+        "done": "Wrote code",
+        "failed": "Couldn't write code"
+      },
+      "memory": {
+        "running": "Checking memory",
+        "done": "Checked memory",
+        "failed": "Couldn't check memory"
+      },
+      "remember": {
+        "running": "Saving to memory",
+        "done": "Saved to memory",
+        "failed": "Couldn't save to memory"
+      },
+      "skill": {
+        "running": "Reading a skill",
+        "done": "Read a skill",
+        "failed": "Couldn't read a skill"
+      },
+      "wait": {
+        "running": "Waiting for results",
+        "done": "Got results",
+        "failed": "Couldn't get results"
+      }
+    }
+  },
+  "turn": {
+    "steps_one": "{{count}} step",
+    "steps_other": "{{count}} steps",
+    "sources_one": "{{count}} source",
+    "sources_other": "{{count}} sources",
+    "seeWork": "See the work",
+    "hideWork": "Hide the work",
+    "retry": "Retry",
+    "yesterday": "Yesterday"
+  },
+  "postFiles": {
+    "open": "Open {{name}}",
+    "openFailed": "Couldn't open {{name}}. Try again.",
+    "namesMore": "{{names}} and {{extra}} more",
+    "save": "Save to workspace",
+    "download": "Download",
+    "saved": "Saved to {{path}}",
+    "openAction": "Open",
+    "openSaved": "Open {{name}} in the workspace",
+    "placed": "In the workspace",
+    "openPlaced": "Open {{path}} in the workspace",
+    "saveTitle": "Save to the workspace now. Files sent here are saved by themselves once it is running.",
+    "saveFailed": "Couldn't save {{name}} to the workspace.",
+    "onMessage": "On {{name}}'s message",
+    "onYourMessage": "On your message",
+    "onSomeoneMessage": "On a message",
+    "onComment": "On {{name}}'s comment",
+    "onYourComment": "On your comment",
+    "onSomeoneComment": "On a comment",
+    "onAt": "{{on}}, {{time}}",
+    "openMessage": "Open the message and its comments"
+  },
+  "threadPost": {
+    "sentTo": "Sent to {{name}}",
+    "sentToThread": "Sent to {{workspace}}, {{thread}}",
+    "aBot": "A bot",
+    "failed": "Couldn't send to {{name}}. Your message is back in the box.",
+    "aThread": "a group chat",
+    "mentionFrom": "From {{workspace}}, {{thread}}",
+    "mentionFromThread": "From {{thread}}",
+    "postedTo": "Posted to {{thread}}",
+    "ownersBot": "{{owner}}'s bot",
+    "yourBot": "Your bot",
+    "sentToOwned": "Sent to {{owner}}'s {{name}}",
+    "noAnswer": "{{name}} didn't answer",
+    "noAnswerOwned": "{{owner}}'s {{name}} didn't answer",
+    "waitingFor": "Waiting for {{owner}}",
+    "chipOwner": "{{owner}}'s",
+    "card": {
+      "onlyOwner": "Only {{owner}} can call it",
+      "inThisChat": "In this group chat",
+      "inWorkspace": "In every group chat",
+      "notHere": "No longer in this group chat",
+      "deleted": "This bot was deleted",
+      "openChat": "Open its chat"
+    }
+  },
+  "groupChat": {
+    "sectionTitle": "Group chats",
+    "archivedTitle": "Archived group chats",
+    "new": "New group chat",
+    "none": "No group chats yet.",
+    "untitled": "Untitled group chat",
+    "you": "You",
+    "lastPost": "{{name}}: {{text}}",
+    "noMessages": "No messages yet",
+    "botCount_one": "{{count}} bot",
+    "botCount_other": "{{count}} bots",
+    "rename": "Rename group chat",
+    "delete": "Delete group chat",
+    "menu": "Group chat options",
+    "everyone": "Everyone in {{workspace}} can read it and write in it.",
+    "name": "Name",
+    "namePlaceholder": "Launch week",
+    "yourBots": "Your bots",
+    "optional": "(optional)",
+    "addBot": "Add one of your bots",
+    "addBotLabel": "Add one of your bots to the group chat",
+    "removeBot": "Remove {{name}}",
+    "allPicked": "All your bots are picked.",
+    "alreadyHere_one": "{{names}} is in every group chat in this workspace, so it will be in this one too.",
+    "alreadyHere_other": "{{names}} are in every group chat in this workspace, so they will be in this one too.",
+    "botOf": "{{name}} ({{owner}})",
+    "moreBots_one": "{{count}} more",
+    "moreBots_other": "{{count}} more",
+    "create": "Create",
+    "creating": "Creating...",
+    "createFailed": "Couldn't make the group chat. Try again.",
+    "botsNotAdded_one": "Couldn't add {{names}} to the group chat.",
+    "botsNotAdded_other": "Couldn't add {{names}} to the group chat.",
+    "botsNotAddedHint": "The chat is made. Add them from its Bots panel.",
+    "placeholder": "Message the group",
+    "placeholderBots": "Message the group, @ to call a bot",
+    "messageLabel": "Message to the group",
+    "messagesLabel": "Messages in {{name}}",
+    "empty": "No messages yet. Say something to the group.",
+    "emptyBots": "No messages yet. Say something to the group, or @ one of your bots to ask it.",
+    "loadFailed": "Couldn't load this group chat.",
+    "loadingOlder": "Loading older messages",
+    "olderFailed": "Couldn't load older messages. Try again",
+    "sendFailed": "Couldn't send your message. It's back in the box.",
+    "lastComment": "{{name}} commented: {{text}}",
+    "quoteBot": "{{name}}, {{owner}}'s bot",
+    "quoteGone": "A deleted message",
+    "quoteGoTo": "Go to the message quoted from {{name}}",
+    "quoting": "Quoting {{name}}",
+    "quoteRemove": "Remove quote",
+    "commentLabel": "Comment on the message",
+    "commentPlaceholder": "Comment",
+    "commentPlaceholderBots": "Comment, @ to call a bot",
+    "answerPlaceholder": "Reply to {{name}}",
+    "goesTo": "Goes to {{name}}",
+    "goesToNobody": "Not sent to {{name}}",
+    "sendToBot": "Send to {{name}}",
+    "commentOnly": "Comment only",
+    "actions": {
+      "label": "Message actions",
+      "selected": "Selected words",
+      "quote": "Quote",
+      "comment": "Comment"
+    },
+    "comments": {
+      "label": "Comments on the message",
+      "count_one": "{{count}} comment",
+      "count_other": "{{count}} comments",
+      "none": "No comments yet",
+      "last": "Last {{time}}",
+      "new_one": "{{count}} new comment",
+      "new_other": "{{count}} new comments",
+      "loadFailed": "Couldn't load the comments.",
+      "loadingOlder": "Loading older comments",
+      "olderFailed": "Couldn't load older comments. Try again",
+      "unavailable": "This message's comments open from its group chat."
+    },
+    "spot": {
+      "on": "on {{file}}: {{words}}",
+      "commentedOn": "commented on",
+      "youCommentedOn": "You commented on",
+      "open": "Open {{file}} at: {{words}}",
+      "onFile": "on {{file}}"
+    }
+  },
+  "profiles": {
+    "general": {
+      "label": "General",
+      "desc": "Works on anything: the web, code and files, with no specialist tools or wording."
+    },
+    "all": {
+      "label": "Everything",
+      "desc": "Every area this deployment runs: all of its tools, skills and wording."
+    }
+  },
+  "tools": {
+    "words": {
+      "web": {
+        "label": "Web search and fetch",
+        "desc": "Searches the web and reads pages."
+      },
+      "code": {
+        "label": "Code and files",
+        "desc": "Runs Python on its computer."
+      },
+      "shell": {
+        "label": "Shell",
+        "desc": "Runs commands on its computer."
+      }
+    },
+    "switches": {
+      "connectors": {
+        "label": "Connectors",
+        "desc": "Your connected apps and data servers."
+      }
+    }
+  },
+  "studio": {
+    "state": "State",
+    "states": {
+      "idle": "Idle",
+      "thinking": "Thinking",
+      "working": "Working",
+      "waiting": "Waiting",
+      "done": "Done",
+      "listening": "Listening",
+      "speaking": "Speaking",
+      "sleeping": "Sleeping",
+      "blocked": "Blocked"
+    },
+    "stateHints": {
+      "idle": "Breathes, blinks and glances around now and then, on a rhythm that never visibly repeats.",
+      "thinking": "Eyes up and a slow sway: it is reading or deciding before it acts.",
+      "working": "Bobs with narrowed eyes while an orb circles it: tools are running.",
+      "waiting": "Tilts and looks up at you, with a hop now and then: it needs your answer.",
+      "done": "A happy hop, then it settles, as the reply lands.",
+      "listening": "Looks down toward the message box while you type.",
+      "speaking": "A small bounce in time with its voice.",
+      "sleeping": "Eyes shut, slow breath, a drifting z: its computer is stopped. Your next message wakes it.",
+      "blocked": "Flat eyes and a slump: something failed and it can't carry on alone."
+    },
+    "shuffle": "Shuffle",
+    "describe": "Describe it",
+    "describePlaceholder": "a calm blue bean with glasses",
+    "apply": "Apply",
+    "describeNoMatch": "No parts matched. Try a color, a shape or an accessory, like blue, bean or glasses.",
+    "describeSame": "The look already matches.",
+    "body": "Body",
+    "color": "Color",
+    "eyes": "Eyes",
+    "accessory": "Accessory",
+    "face": "Face",
+    "faceOn": "Face",
+    "faceOff": "No face",
+    "kit": "Kit",
+    "kits": {
+      "standard": "Standard",
+      "panda": "Panda"
+    },
+    "shapes": {
+      "pebble": "Pebble",
+      "bean": "Bean",
+      "drop": "Drop",
+      "capsule": "Capsule",
+      "block": "Block",
+      "cloud": "Cloud",
+      "gem": "Gem",
+      "tri": "Triangle"
+    },
+    "hues": {
+      "teal": "Teal",
+      "blue": "Blue",
+      "violet": "Violet",
+      "rose": "Rose",
+      "clay": "Clay",
+      "ochre": "Ochre",
+      "moss": "Moss",
+      "graphite": "Graphite",
+      "snow": "Snow",
+      "ink": "Ink"
+    },
+    "eyeKinds": {
+      "dots": "Dots",
+      "strokes": "Strokes",
+      "ovals": "Ovals",
+      "calm": "Calm"
+    },
+    "accessories": {
+      "none": "None",
+      "glasses": "Glasses",
+      "headphones": "Headphones",
+      "antenna": "Antenna",
+      "sprout": "Sprout",
+      "beanie": "Beanie",
+      "santa": "Santa hat",
+      "cap": "Cap",
+      "bowtie": "Bow tie",
+      "spark": "Spark",
+      "bamboo": "Bamboo"
+    },
+    "photo": "Photo",
+    "uploadPhoto": "Upload a photo",
+    "changePhoto": "Change photo",
+    "useCharacter": "Use a character instead",
+    "photoHint": "The photo shows wherever the bot appears. Use a character to build one from parts again.",
+    "uploading": "Uploading…"
+  }
+}

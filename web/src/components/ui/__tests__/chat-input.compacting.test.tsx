@@ -61,7 +61,7 @@ function renderInput(
 // import @/i18n), so react-i18next's t() returns the bare key. Match either
 // the key or the resolved English string so the test stays correct under
 // both setups.
-const stopLabel = (content: string) => content === 'chat.stop' || content === 'Stop';
+const stopLabel = (content: string) => content === 'chatView:chat.stop' || content === 'Stop';
 
 describe('ChatInput — compaction Stop button', () => {
   beforeEach(() => {

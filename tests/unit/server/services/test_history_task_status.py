@@ -59,7 +59,7 @@ class TestLegacyStatusFallback:
                 new=AsyncMock(return_value=live),
             ),
             patch(
-                "ptc_agent.agent.middleware.background_subagent.redis_stream"
+                "harness.agent.middleware.background_subagent.redis_stream"
                 ".read_task_meta",
                 new=AsyncMock(side_effect=lambda t, tid: metas.get(tid)),
             ),

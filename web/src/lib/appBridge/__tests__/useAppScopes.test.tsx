@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/components/ui/use-toast', () => ({ toast: (t: { title?: unknown }) => mocks.toasts.push(t) }));
-vi.mock('@/pages/Dashboard/utils/api', () => ({
+vi.mock('@/api/user', () => ({
   getPreferences: () => Promise.resolve(structuredClone(mocks.server)),
   updatePreferences: (patch: { other_preference: Record<string, unknown> }) => {
     if (mocks.failNextUpdate) {

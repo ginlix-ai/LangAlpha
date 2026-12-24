@@ -32,10 +32,10 @@ vi.mock('@/hooks/useMcpServers', () => ({
   useImportWorkspaceMcpServers: () => ({ mutateAsync: mutateAsync.import, isPending: false }),
   // Reached through useMcpOauthActions and the brokerage lookup; inert here.
   useDisconnectMcpOauth: () => ({ mutateAsync: vi.fn(), isPending: false }),
-  useRefreshMcpOauthSchemas: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useRefreshMcpServerTools: () => ({ mutateAsync: vi.fn(), isPending: false }),
   // Never answered here, so every connect has to ask the registry itself.
   useBrokerages: () => ({ data: undefined }),
-  brokeragesQuery: { queryKey: ['brokerages', 'list'], queryFn: () => registry() },
+  fetchBrokerages: () => registry(),
   // Pass-through (no fake timers in this suite): the anti-flicker is unit-tested
   // separately in useMcpServers.test; here `synced` should reflect the raw value.
   useDelayedFalse: (v: boolean) => v,

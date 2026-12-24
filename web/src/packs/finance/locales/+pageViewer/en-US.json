@@ -1,0 +1,10 @@
+{
+  "comments": {
+    "modeTitleChart": "Comment on the chart (C)",
+    "modeHintChart": "Drag across bars, click a point, or click a shape the agent drew",
+    "chartRegion": "{{from}} to {{to}}",
+    "chartPoint": "{{price}} on {{time}}",
+    "chartElement": "{{layer}}: {{name}}",
+    "modeHintChartTouch": "Tap a point, or a shape the agent drew"
+  }
+}

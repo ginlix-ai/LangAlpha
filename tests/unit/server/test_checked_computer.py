@@ -50,7 +50,7 @@ def _say(**fields) -> ChatRequest:
 
 def test_a_client_cannot_name_the_computer_it_was_checked_on():
     raw = SimpleNamespace(headers={})
-    with patch.object(messaging, "_is_service_request", return_value=False):
+    with patch.object(messaging, "is_server_request", return_value=False):
         cleared = messaging._client_body(_say(checked_computer_id=CHECKED), raw)
 
     assert cleared.checked_computer_id is None

@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router';
 import { Sparkles, ArrowUp } from 'lucide-react';
 import { ChatInputRegistry, ContextBus } from '@/lib/contextBus';
 import { scrollMotion } from '@/lib/reducedMotion';
-import type { WidgetContextSnapshot } from '@/pages/Dashboard/widgets/framework/contextSnapshot';
+import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import './ContextOverflowPill.css';
 
 /**

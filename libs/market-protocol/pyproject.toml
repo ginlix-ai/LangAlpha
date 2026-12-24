@@ -7,7 +7,10 @@ license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
-    "pydantic>=2",
+    # Field(exclude_if=...) leaves the optional fields added since the first
+    # wire version off the wire while null from 2.12; earlier 2.x accept the
+    # option and write the null.
+    "pydantic>=2.12",
     "pyyaml>=6.0.0",
     # Calendar semantics are part of the contract, so a new major is adopted
     # deliberately rather than picked up by a consumer's resolver.

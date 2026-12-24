@@ -4,17 +4,19 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from itertools import takewhile
 from typing import Any
 
-from psycopg.rows import dict_row
+from psycopg.rows import dict_row, tuple_row
 
-from src.server.database.drive.keys import path_key
+from src.server.database.drive.keys import at_or_below, path_key, split_path
 from src.server.database.drive.policy import CLEARED, HISTORY_SQL
 from src.server.database.drive.records import (
     COUNTS_SQL,
     ENTRY_COLUMNS,
     ENTRY_FROM,
     EXPIRED_SQL,
+    LIVE_SQL,
     TOMBSTONE_HOURS,
     VERSION_COLUMNS,
     Changes,
@@ -22,7 +24,6 @@ from src.server.database.drive.records import (
     DriveError,
     Entry,
     HistoryRule,
-    Space,
     TrashItem,
     Version,
     a_file,
@@ -31,9 +32,6 @@ from src.server.database.drive.records import (
 )
 from src.server.database.pool import get_db_connection
 from src.server.utils.pg_sanitize import normalize_uuid
-
-_SPACE_COLUMNS = "space_id::text AS space_id, kind, user_id, created_at"
-
 
 async def fetch(sql: str, params: dict[str, Any], conn=None) -> list[dict[str, Any]]:
     """The rows ``sql`` reads, as dicts, on ``conn`` or a pooled connection."""
@@ -52,38 +50,6 @@ async def snapshot() -> AsyncIterator[Any]:
             yield conn
 
 
-async def personal_space(user_id: str) -> Space:
-    """The user's personal space, made on first use."""
-    found = await fetch(
-        f"SELECT {_SPACE_COLUMNS} FROM drive_spaces"
-        " WHERE kind = 'personal' AND user_id = %(user_id)s",
-        {"user_id": user_id},
-    )
-    if not found:
-        found = await fetch(
-            "INSERT INTO drive_spaces (kind, user_id) VALUES ('personal', %(user_id)s)"
-            " ON CONFLICT (user_id) WHERE kind = 'personal' DO NOTHING"
-            f" RETURNING {_SPACE_COLUMNS}",
-            {"user_id": user_id},
-        )
-    if not found:
-        # Another request made it between the two statements.
-        found = await fetch(
-            f"SELECT {_SPACE_COLUMNS} FROM drive_spaces"
-            " WHERE kind = 'personal' AND user_id = %(user_id)s",
-            {"user_id": user_id},
-        )
-    return Space(**found[0])
-
-
-async def get_space(space_id: str) -> Space | None:
-    found = await fetch(
-        f"SELECT {_SPACE_COLUMNS} FROM drive_spaces WHERE space_id = %(id)s",
-        {"id": space_id},
-    )
-    return Space(**found[0]) if found else None
-
-
 async def live_entry(
     space_id: str, *, path: str | None = None, entry_id: str | None = None, conn=None
 ) -> Entry | None:
@@ -98,6 +64,15 @@ async def live_entry(
         conn,
     )
     return entry_from_row(found[0]) if found else None
+
+
+async def live_paths(space_id: str, entry_ids: list[str]) -> dict[str, str]:
+    rows = await fetch(
+        "SELECT entry_id, path FROM drive_entries WHERE space_id = %(space)s"
+        " AND deleted_at IS NULL AND entry_id = ANY(%(ids)s::uuid[])",
+        {"space": space_id, "ids": entry_ids},
+    )
+    return {str(row["entry_id"]): row["path"] for row in rows}
 
 
 async def entry_by_id(space_id: str, entry_id: str, conn=None) -> Entry | None:
@@ -120,12 +95,41 @@ async def live_file(space_id: str, entry_id: str, conn=None) -> Entry:
     return a_file(found)
 
 
-async def children(space_id: str, parent: str) -> list[Entry]:
+async def live_files_at(space_id: str, keys: list[str]) -> list[Entry]:
+    """The live files whose paths' keys (``path_key``) are among ``keys``."""
+    if not keys:
+        return []
+    rows = await fetch(
+        f"SELECT {ENTRY_COLUMNS} FROM {ENTRY_FROM}"
+        " WHERE e.space_id = %(space)s AND e.deleted_at IS NULL"
+        " AND e.kind = 'file' AND e.path_key = ANY(%(keys)s::text[])",
+        {"space": space_id, "keys": keys},
+    )
+    return [entry_from_row(r) for r in rows]
+
+
+async def writers_of(entry_ids: list[str]) -> set[str]:
+    """Everyone who saved the files: their versions' savers, and those of the
+    versions they dropped or of the file they were copied from. ``not_found``
+    when one was purged, since who saved it went with it."""
+    rows = await fetch(
+        "SELECT e.entry_id::text AS id, e.past_savers || ARRAY("
+        "SELECT v.actor_user_id::text FROM drive_versions v WHERE v.entry_id = e.entry_id"
+        ") AS savers FROM drive_entries e WHERE e.entry_id = ANY(%(ids)s::uuid[])",
+        {"ids": entry_ids},
+    )
+    if {r["id"] for r in rows} != set(entry_ids):
+        raise DriveError("not_found", "A file was deleted for good")
+    return {saver for r in rows for saver in r["savers"]}
+
+
+async def children(space_id: str, parent: str, *, conn=None) -> list[Entry]:
     rows = await fetch(
         f"SELECT {ENTRY_COLUMNS} FROM {ENTRY_FROM}"
         " WHERE e.space_id = %(space)s AND e.deleted_at IS NULL AND e.parent = %(parent)s"
         " ORDER BY e.kind DESC, lower(e.name)",
         {"space": space_id, "parent": parent},
+        conn,
     )
     return [entry_from_row(r) for r in rows]
 
@@ -148,6 +152,42 @@ async def subtree(space_id: str, under: str) -> list[Entry]:
         {"space": space_id, "under_key": path_key(under)},
     )
     return [entry_from_row(r) for r in rows]
+
+
+async def page_reads(space_id: str, page_id: str, file_id: str) -> bool:
+    """Whether a live page's view reads the file: any in its space, unless the
+    page came in a copy saved from someone's link. Then it reads at and below
+    the top of that copy, the page itself or the highest folder above it with
+    every step between of the same copy. A copy saved inside another is one
+    of its own."""
+    # One committed tree, so a move never parts the page from the folders
+    # above it, nor puts another file where one of the copy's was.
+    async with snapshot() as conn:
+        found = await fetch(
+            "SELECT entry_id::text AS id, path, from_link FROM drive_entries"
+            " WHERE space_id = %(space)s AND entry_id = ANY(%(ids)s::uuid[])"
+            " AND deleted_at IS NULL",
+            {"space": space_id, "ids": [page_id, file_id]},
+            conn,
+        )
+        live = {r["id"]: r for r in found}
+        if page_id not in live or file_id not in live:
+            return False
+        page = live[page_id]
+        if page["from_link"] is None:
+            return True
+        steps = [path_key(page["path"])]
+        while "/" in steps[-1]:
+            steps.append(split_path(steps[-1])[0])
+        marked = await fetch(
+            "SELECT path_key FROM drive_entries WHERE space_id = %(space)s"
+            " AND deleted_at IS NULL AND from_link = %(copy)s AND path_key = ANY(%(steps)s)",
+            {"space": space_id, "steps": steps, "copy": page["from_link"]},
+            conn,
+        )
+    keys = {r["path_key"] for r in marked}
+    top = list(takewhile(keys.__contains__, steps))[-1]
+    return at_or_below(live[file_id]["path"], top)
 
 
 async def versions(
@@ -223,7 +263,7 @@ async def content_of(space_id: str, entry_id: str, seq: int) -> Content | None:
 async def held_bytes(space_id: str, sha256: str, offset: int, length: int) -> bytes:
     """A slice of bytes the database holds, read without the rest of the row."""
     async with get_db_connection() as conn:
-        async with conn.cursor() as cur:
+        async with conn.cursor(row_factory=tuple_row) as cur:
             await cur.execute(
                 "SELECT substring(content FROM %s FOR %s) FROM drive_contents"
                 " WHERE space_id = %s AND sha256 = %s AND content IS NOT NULL",
@@ -235,12 +275,25 @@ async def held_bytes(space_id: str, sha256: str, offset: int, length: int) -> by
     return bytes(row[0])
 
 
-async def content_by_sha(space_id: str, sha256: str) -> Content | None:
-    """Content the space holds under ``sha256``, whichever version has it."""
+async def content_by_sha(
+    space_id: str, sha256: str, *, live_only: bool = False
+) -> Content | None:
+    """Content the space holds under ``sha256``, whichever version has it.
+    ``live_only``: only while a version of a live entry references it, so
+    bytes only the trash, a withdrawn file or a released copy holds are
+    not found (a knowledge base's reader, who may not see what was taken
+    down)."""
+    live = (
+        " AND EXISTS (SELECT 1 FROM drive_versions v"
+        " JOIN drive_entries e ON e.entry_id = v.entry_id AND e.deleted_at IS NULL"
+        " WHERE v.space_id = c.space_id AND v.sha256 = c.sha256)"
+        if live_only
+        else ""
+    )
     found = await fetch(
         "SELECT c.space_id::text AS space_id, c.sha256, c.byte_len AS size, c.is_text,"
         " 'application/octet-stream' AS content_type, c.blob_user_id FROM drive_contents c"
-        " WHERE c.space_id = %(space)s AND c.sha256 = %(sha)s",
+        " WHERE c.space_id = %(space)s AND c.sha256 = %(sha)s" + live,
         {"space": space_id, "sha": sha256},
     )
     return Content(**found[0]) if found else None
@@ -348,6 +401,30 @@ async def usage(space_id: str) -> tuple[int, int, int]:
     return int(rows[0]["live"]), int(rows[0]["trash"]), int(rows[0]["entries"])
 
 
+async def usages_and_cursors(space_ids: list[str]) -> dict[str, tuple[int, int, int, int]]:
+    """``usage`` and ``cursor`` of each of ``space_ids`` by id, in one
+    statement, so a listing reads every space it shows on one connection.
+    A space no row names is left out."""
+    if not space_ids:
+        return {}
+    rows = await fetch(
+        f"""
+        SELECT space_id::text AS space_id,
+               {LIVE_SQL} AS live,
+               gone_bytes AS trash,
+               entry_count AS entries,
+               change_seq
+          FROM drive_spaces
+         WHERE space_id = ANY(%(spaces)s::uuid[])
+        """,
+        {"spaces": space_ids},
+    )
+    return {
+        r["space_id"]: (int(r["live"]), int(r["trash"]), int(r["entries"]), r["change_seq"])
+        for r in rows
+    }
+
+
 async def cursor(space_id: str) -> int:
     """The space's last change number, for ``changes`` to start after."""
     found = await fetch(
@@ -393,24 +470,33 @@ async def changes(space_id: str, since: int, limit: int | None = None) -> Change
     return Changes(entries=[entry_from_row(r) for r in rows], cursor=cursor, resync=False)
 
 
+#: The space kinds this build maintains; the sweep passes over any other.
+_KNOWN_KIND = "s.kind IN ('personal', 'org', 'team', 'kb_org', 'kb_team')"
+
+
 async def spaces_to_maintain(trash_days: int, grace_seconds: int, limit: int) -> list[str]:
     """Spaces the sweep has work in: trash or tombstones past their days,
     released copies past their grace, or undo copies whose time is up
     (``ix_drive_entries_undo``), at most ``limit`` of each. Of the last,
     those whose copy has been due longest: a pass ends a batch of each
     space's windows, so with more spaces due than a pass takes, one left
-    out is first in a later pass."""
+    out is first in a later pass. A space of a kind this build does not know
+    is left alone, and is passed over before each limit, so it never takes a
+    known space's place in a pass."""
     rows = await fetch(
         f"""
         (SELECT DISTINCT e.space_id::text AS space_id FROM drive_entries e
-          WHERE {EXPIRED_SQL} LIMIT %(limit)s)
+           JOIN drive_spaces s ON s.space_id = e.space_id
+          WHERE {_KNOWN_KIND} AND {EXPIRED_SQL} LIMIT %(limit)s)
         UNION
-        (SELECT DISTINCT space_id::text FROM drive_contents
-          WHERE released_at < now() - make_interval(secs => %(grace)s) LIMIT %(limit)s)
+        (SELECT DISTINCT c.space_id::text FROM drive_contents c
+           JOIN drive_spaces s ON s.space_id = c.space_id
+          WHERE {_KNOWN_KIND} AND c.released_at < now() - make_interval(secs => %(grace)s) LIMIT %(limit)s)
         UNION
-        (SELECT space_id::text FROM drive_entries
-          WHERE undo_until <= now() AND deleted_at IS NULL
-          GROUP BY space_id ORDER BY min(undo_until) LIMIT %(limit)s)
+        (SELECT e.space_id::text FROM drive_entries e
+           JOIN drive_spaces s ON s.space_id = e.space_id
+          WHERE {_KNOWN_KIND} AND e.undo_until <= now() AND e.deleted_at IS NULL
+          GROUP BY e.space_id ORDER BY min(e.undo_until) LIMIT %(limit)s)
         """,
         {"days": trash_days, "hours": TOMBSTONE_HOURS, "grace": grace_seconds, "limit": limit},
     )

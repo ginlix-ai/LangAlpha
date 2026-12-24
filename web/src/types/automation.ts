@@ -1,27 +1,14 @@
 /** Automation types: the wire shapes of `/api/v1/automations*` (src/server/models/automation.py). */
 
+import type { PackAutomationTriggers } from '@/packs/wire';
+
 export interface DeliveryConfig {
   methods: string[];
 }
 
-export interface PriceCondition {
-  type: 'price_above' | 'price_below' | 'pct_change_above' | 'pct_change_below';
-  value: number;
-  reference?: 'previous_close' | 'day_open';
-}
-
-export interface PriceTriggerConfig {
-  symbol: string;
-  market?: 'stock' | 'index';
-  conditions: PriceCondition[];
-  retrigger: {
-    mode: 'one_shot' | 'recurring';
-    cooldown_seconds?: number;
-  };
-}
-
-/** `executing` is a price automation mid-run; cron and once automations stay
- *  `active` while they run, and only their execution row says `running`. */
+/** `executing` is an automation a pack's trigger fired, mid-run; cron and
+ *  once automations stay `active` while they run, and only their execution
+ *  row says `running`. */
 export type AutomationStatus = 'active' | 'paused' | 'completed' | 'disabled' | 'executing';
 
 /** `waiting` is a firing held until the turn running in its thread ends, or
@@ -50,7 +37,16 @@ export type FailureReason = 'usage_limit' | 'claude_plan' | 'plan_limit' | 'prov
 /** Why the server switched an automation off. Cleared by a resume. */
 export type DisableReason = 'provider_auth' | 'max_failures';
 
-export type TriggerType = 'cron' | 'once' | 'price';
+/** The trigger types the server has with no pack. */
+export type BaseTriggerType = 'cron' | 'once';
+
+/** A base type, a pack's, or one this build has no word for (a newer
+ *  server's, or a pack's the build does not carry). */
+export type TriggerType = BaseTriggerType | keyof PackAutomationTriggers | (string & {});
+
+/** What a pack's trigger keeps in `trigger_config`; a type nothing in the
+ *  build claims keeps a record nobody here reads. */
+export type TriggerConfig = PackAutomationTriggers[keyof PackAutomationTriggers] | Readonly<Record<string, unknown>>;
 
 /** How a run's result reached a chat: the agent sent it, its final answer
  *  was posted for it, or a notice said the run didn't finish. */
@@ -134,7 +130,7 @@ export interface Automation {
   trigger_type: TriggerType;
   cron_expression: string | null;
   timezone: string;
-  trigger_config: PriceTriggerConfig | null;
+  trigger_config: TriggerConfig | null;
 
   next_run_at: string | null;
   last_run_at: string | null;
@@ -168,7 +164,7 @@ export interface AutomationPayload {
   trigger_type: TriggerType;
   cron_expression?: string;
   timezone: string;
-  trigger_config?: PriceTriggerConfig;
+  trigger_config?: TriggerConfig;
   next_run_at?: string;
   instruction: string;
   /** Home's id for the Chief of Staff, else the workspace's. */

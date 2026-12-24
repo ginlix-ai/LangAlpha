@@ -13,12 +13,12 @@ import pytest
 
 from langchain_core.messages import HumanMessage
 
-from ptc_agent.agent.middleware import wakeups as mw
-from ptc_agent.agent.middleware.runtime_context.durable import (
+from harness.agent.middleware import wakeups as mw
+from harness.agent.middleware.runtime_context.durable import (
     build_update_message,
     runtime_update_from_message,
 )
-from ptc_agent.agent.middleware.runtime_context.turn import WAKEUP_CANCELLED_ROW_KIND
+from harness.agent.middleware.runtime_context.turn import WAKEUP_CANCELLED_ROW_KIND
 from src.server.services.wakeups import cancel_notice
 from src.server.services.wakeups.cancel_notice import ThreadCancelNotices
 from tests.unit.server.services.wakeups.rows import (

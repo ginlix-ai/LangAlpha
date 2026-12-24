@@ -57,10 +57,10 @@ export function TokenUsageRing({ tokenUsage, threadId, summary = null }: TokenUs
   const usedPercent = percent(threshold > 0 ? total / threshold : 0, locale);
   // An offload can leave a summary still due, which is the news then.
   const label = compacted
-    ? t(due ? 'chat.contextPanel.triggerDueUncounted' : 'chat.contextPanel.triggerCompacted')
+    ? t(due ? 'chatView:chat.contextPanel.triggerDueUncounted' : 'chatView:chat.contextPanel.triggerCompacted')
     : tokenUsage
-    ? t(due ? 'chat.contextPanel.triggerDue' : 'chat.contextPanel.trigger', { percent: usedPercent })
-    : t(due ? 'chat.contextPanel.triggerDueUncounted' : 'chat.contextPanel.title');
+    ? t(due ? 'chatView:chat.contextPanel.triggerDue' : 'chatView:chat.contextPanel.trigger', { percent: usedPercent })
+    : t(due ? 'chatView:chat.contextPanel.triggerDueUncounted' : 'chatView:chat.contextPanel.title');
 
   return (
     <Popover>
@@ -113,7 +113,7 @@ export function TokenUsageRing({ tokenUsage, threadId, summary = null }: TokenUs
         side="top"
         align="start"
         sideOffset={8}
-        aria-label={t('chat.contextPanel.title')}
+        aria-label={t('chatView:chat.contextPanel.title')}
         // Focus lands on the panel rather than its first control: the summary's
         // Skip would otherwise open with its tooltip already over the panel.
         onOpenAutoFocus={(e) => {

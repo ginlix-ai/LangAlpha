@@ -79,7 +79,7 @@ function ProviderTile({ g, configured, onPick }: { g: ProviderGroup; configured:
           )}
         </span>
         <span className="line-clamp-2 text-sm leading-snug" style={{ color: 'var(--color-text-primary)' }}>{g.name}</span>
-        {connected && <span className="sr-only">{t('modelAccess.status.connected')}</span>}
+        {connected && <span className="sr-only">{t('models:modelAccess.status.connected')}</span>}
       </button>
     </li>
   );
@@ -153,34 +153,34 @@ export function KeyProviderList({
         <Input
           value={filter.query}
           onChange={(e) => onFilterChange({ ...filter, query: e.target.value })}
-          placeholder={t('modelAccess.keyPicker.search')}
-          aria-label={t('modelAccess.keyPicker.search')}
+          placeholder={t('models:modelAccess.keyPicker.search')}
+          aria-label={t('models:modelAccess.keyPicker.search')}
           className="pl-9 text-sm"
           autoFocus
         />
       </div>
       <div className="shrink-0">
         <Segmented<CategoryFilter>
-          label={t('modelAccess.keyPicker.kind')}
+          label={t('models:modelAccess.keyPicker.kind')}
           value={filter.category}
           onChange={(category) => onFilterChange({ ...filter, category })}
           options={[
-            { value: 'all', label: t('modelAccess.keyPicker.all') },
-            ...CATEGORIES.map((c) => ({ value: c, label: t(`modelAccess.keyPicker.category.${c}`) })),
+            { value: 'all', label: t('models:modelAccess.keyPicker.all') },
+            ...CATEGORIES.map((c) => ({ value: c, label: t(`models:modelAccess.keyPicker.category.${c}`) })),
           ]}
         />
       </div>
 
       <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
         {shown.length === 0 ? (
-          <QuietNote>{t('modelAccess.keyPicker.empty')}</QuietNote>
+          <QuietNote>{t('models:modelAccess.keyPicker.empty')}</QuietNote>
         ) : (
           <div className="flex flex-col gap-2">
             {sections.map((section) => (
               <section key={section.category ?? 'other'} className="flex flex-col gap-1">
                 {filter.category === 'all' && (
                   <h4 className="px-3 text-xs font-medium" style={{ color: 'var(--color-text-tertiary)' }}>
-                    {t(`modelAccess.keyPicker.category.${section.category ?? 'other'}`)}
+                    {t(`models:modelAccess.keyPicker.category.${section.category ?? 'other'}`)}
                   </h4>
                 )}
                 {/* Columns, so every provider is in view at once. */}
@@ -230,7 +230,7 @@ export function RegionChoice({
         }}
         options={group.options.map((o) => ({ value: o.provider, label: regionName(t, o.region) }))}
       />
-      <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('modelAccess.keyPicker.regionHint')}</p>
+      <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('models:modelAccess.keyPicker.regionHint')}</p>
     </div>
   );
 }

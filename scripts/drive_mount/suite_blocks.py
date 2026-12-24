@@ -1,5 +1,5 @@
 """The block cache's guarantees, against the fake server and blob store
-(``harness.py --suites blocks``, which starts the blob store beside it):
+(``run.py --suites blocks``, which starts the blob store beside it):
 
 - a 5 GB file read end to end through a store on a 3 GiB disk with a budget
   near 500 MB: right bytes, the disk never filled, the budget never passed;

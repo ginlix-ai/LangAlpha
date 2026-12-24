@@ -11,12 +11,13 @@ import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { MessageBubble } from '../MessageBubble';
+import { ProjectedBubble } from './projected';
 import { MessageActionsProvider } from '../MessageActionsContext';
 import { TranscriptDisplayContext } from '@/lib/transcriptDisplay';
 import { ProseTyping, ProseTypingContext } from '../proseTyping';
 import type { MessageRecord } from '../types';
 
+vi.mock('@/hooks/useFeatures', () => ({ useFeatureEnabled: () => false }));
 vi.mock('@/hooks/useUser', () => ({ useUser: () => ({ user: null }) }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'light' }) }));
 vi.mock('../../Markdown', () => ({
@@ -60,7 +61,7 @@ function bubble({ isStreaming, isTurnLive, isTurnTail = true, text = '', running
     <TranscriptDisplayContext.Provider value={{ turnDisplay: 'lean', streamingMode: 'token' }}>
       <ProseTypingContext value={typing}>
         <MessageActionsProvider actions={{}}>
-          <MessageBubble message={message} turnIndex={0} isTurnTail={isTurnTail} isTurnLive={isTurnLive} />
+          <ProjectedBubble message={message} turnIndex={0} isTurnTail={isTurnTail} isTurnLive={isTurnLive} />
         </MessageActionsProvider>
       </ProseTypingContext>
     </TranscriptDisplayContext.Provider>

@@ -13,8 +13,8 @@ from PIL import Image
 from src.server.handlers.chat import image_intake
 from src.server.handlers.chat.image_intake import MAX_IMAGE_URLS, inline_image_urls
 from src.server.models.chat import ChatMessage, ChatRequest, ContentItem
-from src.tools.web.inhouse import guard
-from src.tools.web.inhouse.guard import BlockedAddressError
+from src.utils import guarded_fetch
+from src.utils.guarded_fetch import BlockedAddressError
 
 
 def _png(shade: int = 10) -> bytes:
@@ -36,7 +36,7 @@ def _serving(monkeypatch, respond):
         fetched.append(str(request.url))
         return respond(request)
 
-    monkeypatch.setattr(guard, "GuardedAsyncTransport", lambda: httpx.MockTransport(handler))
+    monkeypatch.setattr(guarded_fetch, "GuardedAsyncTransport", lambda: httpx.MockTransport(handler))
     return fetched
 
 
@@ -177,7 +177,7 @@ class TestInlineImageUrls:
         async def fetch(url, _cap):
             started.append(url)
             if url.endswith("bad.png"):
-                raise guard.UnexpectedStatus(404)
+                raise guarded_fetch.UnexpectedStatus(404)
             try:
                 await asyncio.sleep(60)
             except asyncio.CancelledError:

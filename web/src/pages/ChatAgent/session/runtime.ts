@@ -116,6 +116,7 @@ export interface HistoryRuntime {
   historyPendingTaskToolCallIdsRef: Ref<string[]>;
   // stable containers, ref-current reads — shared with other lanes
   currentMessageRef: Ref<string | null>;
+  currentRunIdRef: Ref<string | null>;
   /** The thread's newest run as this view has seen it: the replay names it,
    *  and every run the view latches afterwards is newer. A fork sends it. */
   latestRunIdRef: Ref<string | null>;
@@ -179,7 +180,7 @@ export interface StreamRuntime {
   latestRunIdRef: Ref<string | null>;
   latestRunEpochRef: Ref<number>;
   steeringAtOrderRef: Ref<number | null>;
-  pendingPTCBackfillRef: Ref<Map<string, string>>;
+  pendingAnalystBackfillRef: Ref<Map<string, string>>;
   // stable containers, ref-current reads — shared with other lanes
   threadIdRef: Ref<string>;
   lastEventIdRef: Ref<number | string | null>;

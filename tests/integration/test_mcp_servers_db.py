@@ -339,6 +339,80 @@ class TestSchemaCache:
         # The stale hash-old / hash-mid rows are physically gone, not just shadowed.
         assert await _schema_raw_count(wid, "acme") == 1
 
+    async def test_a_list_taken_again_replaces_only_the_one_it_followed(
+        self, seed_workspace, patched_get_db_connection
+    ):
+        """Whatever moved the stored list while the server was being asked
+        knows more than the answer does: a rotated secret purges it, and an
+        edit or a newer list replaces it."""
+        from src.server.database.mcp_tool_schemas import (
+            delete_tool_schemas,
+            get_tool_schemas,
+            upsert_tool_schemas,
+        )
+
+        wid = seed_workspace["workspace_id"]
+        tools = [{"name": "a"}]
+        first = await upsert_tool_schemas(wid, "acme", "h", status="ok", tools=tools)
+        before = await _version(wid)
+
+        same = await upsert_tool_schemas(
+            wid, "acme", "h", status="ok", tools=tools, replaces=first
+        )
+        assert same["discovered_at"] > first["discovered_at"]
+        assert "version_bumped" not in same
+        assert await _version(wid) == before
+
+        late = {"status": "ok", "tools": [{"name": "stale"}], "replaces": first}
+        assert await upsert_tool_schemas(wid, "acme", "h", **late) is None
+
+        failed = await upsert_tool_schemas(
+            wid, "acme", "h", status="error", error="down",
+            last_probe={"probed_at": "2026-01-01T00:00:00+00:00"}, replaces=same,
+        )
+        assert (failed["status"], failed["tools"]) == ("ok", tools)
+        assert failed["discovered_at"] == same["discovered_at"]
+        assert failed["last_probe"]["probed_at"]
+        assert await _version(wid) == before
+
+        moved = await upsert_tool_schemas(
+            wid, "acme", "h", status="ok", tools=[{"name": "b"}], replaces=same
+        )
+        assert moved["last_probe"] == {}
+        assert moved["version_bumped"]
+        assert await _version(wid) == before + 1
+
+        await delete_tool_schemas(wid, "acme")
+        late["replaces"] = moved
+        assert await upsert_tool_schemas(wid, "acme", "h", **late) is None
+        await upsert_tool_schemas(wid, "acme", "edited", status="ok", tools=tools)
+        assert await upsert_tool_schemas(wid, "acme", "h", **late) is None
+        assert [r["config_hash"] for r in await get_tool_schemas(wid)] == ["edited"]
+
+    async def test_a_users_list_taken_again_yields_to_a_newer_one(
+        self, seed_user, patched_get_db_connection
+    ):
+        from src.server.database.mcp_tool_schemas import (
+            get_user_tool_schemas,
+            upsert_user_tool_schemas,
+        )
+
+        uid = seed_user["user_id"]
+
+        async def land(name, **kwargs):
+            return await upsert_user_tool_schemas(
+                uid, "acme", "h", last_probe={"verdict": "ok"}, status="ok",
+                tools=[{"name": name}], schema_digest=name, **kwargs,
+            )
+
+        first = (await land("account_a")).row["discovered_at"]
+        await land("account_b")
+        late = await land("account_a", replaces=first)
+
+        assert late.superseded and late.row is None
+        [row] = await get_user_tool_schemas(uid)
+        assert row["tools"] == [{"name": "account_b"}]
+
     async def test_delete_server_purges_schema_rows(self, seed_workspace, patched_get_db_connection):
         """Deleting a workspace row removes its discovery snapshots too."""
         from src.server.database.mcp_servers import (

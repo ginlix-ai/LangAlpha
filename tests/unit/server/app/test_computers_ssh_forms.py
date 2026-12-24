@@ -12,7 +12,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
-from ptc_agent.config.core import SSHConfig
+from harness.config.core import SSHConfig
 from src.server.app import computers_ssh
 from src.server.services.ssh_dial_budget import SSHDialBudgetExceeded
 from tests.conftest import create_test_app

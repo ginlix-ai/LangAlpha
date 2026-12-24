@@ -1,3 +1,5 @@
+@reference '../../../styles/tokens.css';
+
 .file-panel {
     display: flex;
     flex-direction: column;
@@ -40,16 +42,132 @@
     opacity: 0.3;
     cursor: not-allowed;
   }
-  
+
+  /* The browser's tabs, in a row under its toolbar while a page is open:
+     narrower as more open, as a browser's own strip, then scrolling. */
+  .browser-tab-strip {
+    display: flex;
+    gap: 2px;
+    padding: 0 0.5rem 0.25rem 0.75rem;
+    overflow-x: auto;
+    @apply scrollbar-none;
+    flex-shrink: 0;
+  }
+  .browser-tab {
+    display: flex;
+    align-items: center;
+    flex: 1 1 0;
+    min-width: 88px;
+    max-width: 200px;
+    height: 26px;
+    border-radius: var(--cs-radius-control, 4px);
+    color: var(--color-text-tertiary);
+    transition: background-color var(--motion-quick) var(--ease-out), color var(--motion-quick) var(--ease-out),
+      opacity var(--motion-quick) var(--ease-out);
+  }
+  .browser-tab:hover {
+    color: var(--color-text-secondary);
+    background-color: var(--color-border-muted);
+  }
+  .browser-tab[data-active] {
+    color: var(--color-text-primary);
+    background-color: var(--color-shell-fill, var(--color-bg-hover));
+    box-shadow: inset 0 0 0 1px var(--color-shell-edge, var(--color-border-muted));
+  }
+  .browser-tab[data-closing] {
+    opacity: 0.45;
+  }
+  .browser-tab-main {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    padding: 0 0.25rem 0 0.5rem;
+    font-size: 12px;
+    color: inherit;
+    background: none;
+    border: none;
+    cursor: pointer;
+  }
+  .browser-tab-main:disabled {
+    cursor: default;
+  }
+  .browser-tab-close {
+    display: flex;
+    flex-shrink: 0;
+    margin-right: 0.25rem;
+    padding: 0.125rem;
+    border-radius: 3px;
+    color: inherit;
+    background: none;
+    border: none;
+    cursor: pointer;
+    opacity: 0;
+  }
+  /* Always there on the tab shown and under a finger, on the others once pointed at. */
+  .browser-tab[data-active] .browser-tab-close,
+  .browser-tab:hover .browser-tab-close,
+  .browser-tab-close:focus-visible {
+    opacity: 1;
+  }
+  @media (pointer: coarse) {
+    /* A finger's height for the tab; the close box keeps to the tab's right
+       end, over as little of the tab's own as it can. */
+    .browser-tab {
+      height: 40px;
+    }
+    .browser-tab-main {
+      --tap-target-h: 40px;
+    }
+    .browser-tab-close {
+      opacity: 1;
+      --tap-target-w: 32px;
+      --tap-target-h: 40px;
+      --tap-target-x: 4px;
+    }
+  }
+  .browser-tab-close:hover {
+    color: var(--color-text-primary);
+    background-color: var(--color-border-muted);
+  }
+  /* The row's last word: a blank tab, the start page's. */
+  .browser-tab-new {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    align-self: center;
+    width: 22px;
+    height: 22px;
+    border-radius: var(--cs-radius-control, 4px);
+    color: var(--color-text-tertiary);
+    background: none;
+    border: none;
+    cursor: pointer;
+  }
+  .browser-tab-new:hover:not(:disabled) {
+    color: var(--color-text-primary);
+    background-color: var(--color-border-muted);
+  }
+  .browser-tab-new:disabled {
+    cursor: default;
+  }
+  @media (pointer: coarse) {
+    /* Kept off the last tab's close box, 6px to its left. */
+    .browser-tab-new {
+      --tap-target-w: 40px;
+      --tap-target-h: 40px;
+      --tap-target-x: 3px;
+    }
+  }
+
   .file-panel-content {
     position: absolute;
     inset: 0;
     overflow-y: auto;
   }
-  .file-panel-content::-webkit-scrollbar-thumb {
-    background-color: var(--color-border-muted);
-  }
-  
   /* ====== Resizable Split Layout ====== */
   .chat-split-container {
     display: flex;
@@ -96,12 +214,12 @@
   /* ====== Upload Progress ====== */
   .file-panel-upload-progress {
     height: 3px;
-    background-color: var(--color-border-muted);
+    background-color: var(--color-border-default);
     flex-shrink: 0;
   }
   .file-panel-upload-progress-bar {
     height: 100%;
-    background-color: var(--color-accent-primary);
+    background-color: var(--color-progress-fill);
     transition: width var(--motion-fold) var(--ease-out);
   }
 
@@ -142,7 +260,7 @@
   /* ====== Indeterminate Progress Bar (delete) ====== */
   .file-panel-progress-indeterminate {
     height: 3px;
-    background-color: var(--color-border-muted);
+    background-color: var(--color-border-default);
     flex-shrink: 0;
     overflow: hidden;
   }
@@ -151,7 +269,7 @@
     display: block;
     height: 100%;
     width: 40%;
-    background-color: var(--color-accent-primary);
+    background-color: var(--color-progress-fill);
     /* motion-exempt: the sweep's loop period, and a loop breathes on ease-in-out rather than the one-shot collapse curve */
     animation: indeterminate-slide 1.2s ease-in-out infinite;
   }
@@ -228,8 +346,8 @@
 
   /* ====== Active Icon Button (toggled on) ====== */
   .file-panel-icon-btn-active {
-    color: var(--color-accent-primary) !important;
-    background-color: var(--color-accent-soft) !important;
+    color: var(--color-graphite) !important;
+    background-color: var(--color-graphite-soft) !important;
   }
   /* The open card styles draw a toggled icon (the tree, select mode) as an
      open box rather than a wash, under the pointer too. */
@@ -242,8 +360,8 @@
     background-color: var(--color-shell-fill, var(--color-border-muted));
   }
   .file-panel-icon-btn[data-state=open] {
-    color: var(--color-accent-primary) !important;
-    background-color: var(--color-accent-soft) !important;
+    color: var(--color-graphite) !important;
+    background-color: var(--color-graphite-soft) !important;
   }
 
   /* ====== Edit Hint Banner ====== */
@@ -258,71 +376,6 @@
     background-color: var(--color-bg-elevated);
     border-bottom: 1px solid var(--color-border-default);
     flex-shrink: 0;
-  }
-
-  /* ====== Memo banner (file in memo store, with stale/fresh verdict) ====== */
-  .file-panel-memo-banner {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 12px;
-    font-size: 0.75rem;
-    line-height: 1.4;
-    color: var(--color-text-secondary);
-    background-color: var(--color-bg-card);
-    border-bottom: 1px solid var(--color-border-muted);
-    flex-shrink: 0;
-  }
-  .file-panel-memo-banner-fresh {
-    color: var(--color-profit-muted);
-    background-color: var(--color-profit-soft);
-    border-bottom-color: var(--color-profit-border);
-  }
-  .file-panel-memo-banner-stale {
-    color: var(--color-status-modified);
-    background-color: var(--color-status-modified-glow);
-    border-bottom-color: var(--color-status-modified-border);
-  }
-  .file-panel-memo-banner-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
-  }
-  .file-panel-memo-banner-action {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    background: transparent;
-    border: 1px solid currentColor;
-    border-radius: 4px;
-    padding: 2px 8px;
-    font-size: 0.6875rem;
-    font-weight: 500;
-    color: inherit;
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: opacity var(--motion-quick) var(--ease-out);
-    white-space: nowrap;
-  }
-  .file-panel-memo-banner-action:hover:not(:disabled) {
-    opacity: 0.8;
-  }
-  .file-panel-memo-banner-action:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-  /* Primary CTA renders only in the "stale" tone — scope explicit colors so
-     the fill is the amber accent and the label stays readable. */
-  .file-panel-memo-banner-stale .file-panel-memo-banner-action-primary {
-    background-color: var(--color-status-modified);
-    /* Ink, not white — the fill is 0.7-alpha amber, and white composites to
-       ~3.1:1 against it in both themes (fails AA); ink reads at ~5.3+. */
-    color: var(--color-text-on-accent);
-    border-color: var(--color-status-modified);
-  }
-  .file-panel-memo-banner-stale .file-panel-memo-banner-action-primary:hover:not(:disabled) {
-    opacity: 0.85;
   }
 
   /* ====== Selection Tooltip ("Add to context") ====== */
@@ -537,16 +590,6 @@
     min-width: 0;
     min-height: 0;
   }
-  .file-panel-settings {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    flex: 1;
-    min-height: 0;
-    overflow: hidden;
-    padding: 8px 12px 12px;
-  }
-
   /* ====== Mobile responsive ====== */
   @media (max-width: 767px) {
     .chat-split-left { min-width: 0; }
@@ -565,12 +608,12 @@
    stays flat amber on the target; arrival fades it in once from a stronger mix. */
 .file-focus-line {
   display: block;
-  background-color: var(--color-accent-soft);
+  background-color: var(--color-graphite-soft);
 }
 .file-focus-block {
   border-radius: 4px;
-  background-color: var(--color-accent-soft);
-  box-shadow: 0 0 0 4px var(--color-accent-soft);
+  background-color: var(--color-graphite-soft);
+  box-shadow: 0 0 0 4px var(--color-graphite-soft);
 }
 .file-focus-enter {
   animation: file-focus-in var(--motion-enter) var(--ease-out);
@@ -579,17 +622,17 @@
   animation-name: file-focus-in-block;
 }
 @keyframes file-focus-in {
-  from { background-color: color-mix(in srgb, var(--color-accent-primary) 34%, transparent); }
-  to { background-color: var(--color-accent-soft); }
+  from { background-color: color-mix(in srgb, var(--color-graphite) 24%, transparent); }
+  to { background-color: var(--color-graphite-soft); }
 }
 @keyframes file-focus-in-block {
   from {
-    background-color: color-mix(in srgb, var(--color-accent-primary) 34%, transparent);
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent-primary) 34%, transparent);
+    background-color: color-mix(in srgb, var(--color-graphite) 24%, transparent);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-graphite) 24%, transparent);
   }
   to {
-    background-color: var(--color-accent-soft);
-    box-shadow: 0 0 0 4px var(--color-accent-soft);
+    background-color: var(--color-graphite-soft);
+    box-shadow: 0 0 0 4px var(--color-graphite-soft);
   }
 }
 @media (prefers-reduced-motion: reduce) {

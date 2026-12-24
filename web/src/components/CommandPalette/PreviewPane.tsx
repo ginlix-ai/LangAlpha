@@ -1,29 +1,23 @@
 import { Suspense, lazy, useCallback, useMemo, useState, type ComponentType } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Sparkline } from '@/components/charts/Sparkline';
-import { useLocale } from '@/hooks/useLocale';
-import { useNow } from '@/hooks/useNow';
-import { TickerLabel } from '@/components/TickerLogo';
-import { timezoneForSymbol } from '@/lib/bars/exchanges';
-import { sessionLineQuery } from '@/lib/bars/sessionQuery';
-import { clockTime, formatCalendarMonthDay } from '@/lib/format';
+import { answererName } from '@/lib/bots';
 import { flattenInline } from '@/lib/plainLine';
-import { quoteKey, useQuotes } from '@/lib/quotes';
-import { dateStrInTz } from '@/lib/utils';
-import { matchSpans } from '@/lib/textMatch';
-import { Highlighted, QuoteFigures } from './PaletteRow';
+import { writerName } from '@/lib/sharedThreads';
+import { matchSpans, searchedTerms } from '@/lib/textMatch';
+import { packKind } from './packKinds';
+import { Highlighted } from './PaletteRow';
 import { useShown, type TurnBodyProps } from './turnBody';
 import { useSearchPreview } from './useServerSearch';
+import { threadWhere } from './rows';
 import { useNames } from './useVerbs';
-import type { PreviewTarget } from './types';
+import type { PackPreviewTarget, PreviewTarget } from './types';
 import { withCopy } from '@/i18n';
 
 // The Markdown renderer (with its parser and highlighter) is the pane's to
 // load, the first time it shows a turn, so the palette opens without it.
 // Until it arrives the turn shows as plain text, and stays so if it cannot.
 const MarkdownBody = lazy<ComponentType<TurnBodyProps>>(() => withCopy(() => import('./PreviewMarkdown'), [
-  'filePanel',
+  'chatView', 'filePanel',
 ])().catch(() => ({ default: PlainBody })));
 
 interface PaneProps {
@@ -41,13 +35,19 @@ interface PaneProps {
 export function PreviewPane({ target, words }: PaneProps) {
   return (
     <aside className="command-palette-pane" aria-hidden>
-      {target?.kind === 'ticker' ? (
-        <TickerPreview symbol={target.symbol} />
+      {target?.kind === 'pack' ? (
+        <PackPreview target={target} />
       ) : target ? (
         <ConversationPreview target={target} words={words} />
       ) : null}
     </aside>
   );
+}
+
+/** A row of a pack's kind, previewed as its kind draws it; nothing for a kind this build lacks. */
+function PackPreview({ target }: { target: PackPreviewTarget }) {
+  const Preview = packKind(target.of)?.Preview;
+  return Preview ? <Preview target={target} /> : null;
 }
 
 /** A turn's text as the pane reads it: one paragraph per line, with Markdown's marks taken off. */
@@ -73,23 +73,26 @@ function PlainBody(props: TurnBodyProps) {
   );
 }
 
-function ConversationPreview({ target, words }: { target: Exclude<PreviewTarget, { kind: 'ticker' }>; words: readonly string[] }) {
+function ConversationPreview({ target, words }: { target: Exclude<PreviewTarget, PackPreviewTarget>; words: readonly string[] }) {
   const { t } = useTranslation();
   const names = useNames();
   // State, not a ref: on the commit that mounts the scroller the bodies'
   // layout effects run before its ref is set, and the render setting it
   // starts hands them a showMatch that reaches it.
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
-  const { preview, loading, failure } = useSearchPreview(target);
+  const { preview, loading, failure } = useSearchPreview(target, words);
   const side = target.kind === 'turn' ? target.side : null;
 
   // The words that matched are what the reader came for: each body brings
   // the first of them on the side that matched into view as it draws.
   // Keyed on the words' text, as the bodies key their scroll: a render of
-  // the palette that keeps them asks for no new scroll. (Search words hold
-  // no spaces.)
-  const wordsKey = words.join(' ');
-  const matchWords = useMemo(() => (wordsKey ? wordsKey.split(' ') : []), [wordsKey]);
+  // the palette that keeps them asks for no new scroll. Said together as
+  // typed on the side that matched, the words are one term, as the chat marks
+  // them; not over a line's end, which may be a paragraph's, where the
+  // renderer marks no phrase.
+  const said = preview && (side === 'user' ? preview.user_text : side === 'agent' ? preview.answer_text : `${preview.user_text}\n${preview.answer_text}`);
+  const wordsKey = said != null ? searchedTerms(said.replaceAll('\n', '\0'), words).join('\n') : '';
+  const matchWords = useMemo(() => (wordsKey ? wordsKey.split('\n') : []), [wordsKey]);
   const showMatch = useCallback(() => {
     if (scroller) scrollToMatch(scroller, side ?? 'user', matchWords);
   }, [scroller, side, matchWords]);
@@ -97,7 +100,7 @@ function ConversationPreview({ target, words }: { target: Exclude<PreviewTarget,
   if (failure) {
     return (
       <p className="command-palette-pane-note">
-        {failure === 'missing' ? t('palette.preview.missing') : failure === 'busy' ? t('palette.busy') : t('palette.preview.failed')}
+        {failure === 'missing' ? t('commandPalette:palette.preview.missing') : failure === 'busy' ? t('commandPalette:palette.busy') : t('commandPalette:palette.preview.failed')}
       </p>
     );
   }
@@ -110,24 +113,26 @@ function ConversationPreview({ target, words }: { target: Exclude<PreviewTarget,
       </div>
     );
   }
-  const agent = names.isHome(preview.workspace_id) ? t('agents.chiefOfStaff') : t('agents.analyst');
+  // A bot's conversation lives in Home, but its replies are the bot's (as `turnRow` says).
+  const agent = target.kind === 'turn' && target.taskId ? t('commandPalette:palette.subagent') : answererName(target.conversationOf && names.botName?.(target.conversationOf), names.isHome(preview.workspace_id), t);
+  const place = threadWhere(target.conversationOf, preview.workspace_id, preview.workspace_name, { ...names, t });
   const sides = [
-    { side: 'user', kicker: t('palette.you'), text: preview.user_text },
-    { side: 'agent', kicker: agent, text: preview.answer_text },
+    { side: 'user', kicker: writerName(preview.author, t), text: preview.user_text },
+    { side: 'agent', kicker: preview.source === 'post' ? writerName(preview.author, t) : agent, text: preview.answer_text },
   ].filter(({ text }) => text.trim() !== '');
   return (
     <div ref={setScroller} className="command-palette-pane-scroll">
       <div className="command-palette-pane-head">
-        <div className="command-palette-pane-title">{preview.title || t('palette.untitledThread')}</div>
+        <div className="command-palette-pane-title">{preview.title || t('commandPalette:palette.untitledThread')}</div>
         <div className="command-palette-pane-meta">
-          {[names.workspaceName(preview.workspace_id, preview.workspace_name), names.when(preview.turn_at)].filter(Boolean).join(' · ')}
+          {[place, names.when(preview.turn_at)].filter(Boolean).join(' · ')}
         </div>
       </div>
       {sides.map(({ side: which, kicker, text }) => (
         <section key={which} data-side={which} className="command-palette-pane-turn">
           <div className="command-palette-pane-kicker">{kicker}</div>
-          <Suspense fallback={<PlainBody text={text} words={words} onShown={showMatch} />}>
-            <MarkdownBody text={text} words={words} onShown={showMatch} />
+          <Suspense fallback={<PlainBody text={text} words={matchWords} onShown={showMatch} />}>
+            <MarkdownBody text={text} words={matchWords} onShown={showMatch} />
           </Suspense>
         </section>
       ))}
@@ -156,62 +161,4 @@ function scrollToMatch(scroller: HTMLElement, side: 'user' | 'agent', words: rea
   const match = (matched && firstMatch(matched, words)) ?? firstMatch(scroller, words);
   const top = match ? match.getBoundingClientRect().top - scroller.getBoundingClientRect().top - scroller.clientTop + scroller.scrollTop : 0;
   scroller.scrollTop = Math.max(0, top - scroller.clientHeight / 3);
-}
-
-function TickerPreview({ symbol }: { symbol: string }) {
-  const { quotes } = useQuotes([symbol], { refetchInterval: false });
-  const quote = quotes[quoteKey(symbol)];
-  return (
-    <div className="command-palette-pane-scroll">
-      <div className="command-palette-pane-ticker">
-        <TickerLabel symbol={symbol} className="command-palette-pane-symbol" />
-        {quote?.name && <span className="command-palette-pane-meta">{quote.name}</span>}
-      </div>
-      <QuoteFigures
-        symbol={symbol}
-        quote={quote}
-        full
-        className="command-palette-pane-price"
-        fallback={
-          <div className="command-palette-pane-loading">
-            <span />
-          </div>
-        }
-      />
-      <SessionSparkline symbol={symbol} previousClose={quote?.previous_close ?? null} />
-    </div>
-  );
-}
-
-/** A time of day in the reader's clock that prints as `minutes` past midnight: a venue's hours in its own wall clock. */
-const minuteOfDay = (minutes: number) => new Date(2000, 0, 1, 0, minutes);
-
-/**
- * The latest session's prices across its hours, against the close before it:
- * today's while the venue trades or once it has closed for the day, the last
- * session's (captioned with its date) on a day it does not open. Nothing, and
- * no room kept, until there is a line to draw.
- */
-function SessionSparkline({ symbol, previousClose }: { symbol: string; previousClose: number | null }) {
-  const { t } = useTranslation();
-  const locale = useLocale();
-  const now = useNow();
-  const { data: line } = useQuery(sessionLineQuery(symbol));
-  if (!line) return null;
-  // The bars' own previous session is the close this line moved from; the
-  // quote's stands in when the bars do not reach back to it.
-  const baseline = line.previousClose ?? previousClose;
-  const last = line.values[line.values.length - 1];
-  const color = last >= (baseline ?? line.values[0]) ? 'var(--color-profit)' : 'var(--color-loss)';
-  const today = line.date === dateStrInTz(now, timezoneForSymbol(symbol));
-  return (
-    <figure className="command-palette-pane-spark">
-      <Sparkline values={line.values} at={line.at} baseline={baseline} color={color} height={46} />
-      <figcaption>
-        <span>{clockTime(minuteOfDay(line.opens), locale)}</span>
-        <span>{today ? t('palette.preview.today') : formatCalendarMonthDay(line.date, locale)}</span>
-        <span>{clockTime(minuteOfDay(line.closes), locale)}</span>
-      </figcaption>
-    </figure>
-  );
 }

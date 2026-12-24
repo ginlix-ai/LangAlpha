@@ -1,0 +1,20 @@
+# NOT FOR PRODUCTION. One Postgres and one Redis inside the cluster, for trying
+# the kit out on a cluster with no database of its own. No backups, no
+# replication, no tuning, no upgrade path: Postgres keeps its data on one
+# PersistentVolumeClaim, and Redis keeps nothing across a restart, which costs
+# in-flight stream buffers and coordination state, not data.
+#
+# For a real deployment use a managed or separately run Postgres (18, as the
+# development stack runs) and Redis 7, and set DB_* and REDIS_URL in the
+# Secret langalpha-env to point at them.
+#
+# With this component, langalpha-env holds DB_HOST=postgres,
+# DB_USER, DB_PASSWORD, DB_NAME, REDIS_PASSWORD, and
+# REDIS_URL=redis://:<REDIS_PASSWORD>@redis:6379/0 (README.md, "Trying it on
+# one machine").
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - postgres.yaml
+  - redis.yaml

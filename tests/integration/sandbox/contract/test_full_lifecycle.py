@@ -6,7 +6,7 @@ import shlex
 
 import pytest
 
-from ptc_agent.core.sandbox.runtime import RuntimeState
+from harness.core.sandbox.runtime import RuntimeState
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 

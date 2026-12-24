@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
 import pytest
+from harness.agent.wire import TurnOrigin
 from langchain_anthropic.chat_models import ChatAnthropic
 from langchain.agents.middleware.types import ModelRequest, ModelResponse
 from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
@@ -34,7 +35,7 @@ from langchain_core.messages import HumanMessage
 
 from langchain_core.tools import tool
 
-from ptc_agent.agent.middleware.runtime_context import (
+from harness.agent.middleware.runtime_context import (
     ENVELOPE_CLOSE,
     ENVELOPE_OPEN,
     BaselineContextMiddleware,
@@ -48,7 +49,7 @@ SKILLS_MANIFEST = "## Available Skills\n\n- **pdf**: read and write PDFs"
 
 def _baseline_state(agent_md: str = "# My Workspace\nResearch notes") -> dict:
     """A frozen baseline as ``before_agent`` would have written it."""
-    from ptc_agent.agent.middleware.runtime_context.changes import sha256_text
+    from harness.agent.middleware.runtime_context.changes import sha256_text
 
     return {
         "runtime_baseline": {
@@ -97,6 +98,8 @@ def _tail_middleware() -> RowCarrierMiddleware:
 
 async def _turn_rows(**kwargs) -> list:
     """The turn's anchor row, exactly as the turn middleware writes it."""
+    if isinstance(kwargs.get("origin"), str):
+        kwargs["origin"] = TurnOrigin(kwargs["origin"])
     written = await TurnContextMiddleware(
         now=NOW, timezone="US/Eastern", **kwargs
     ).abefore_agent({})

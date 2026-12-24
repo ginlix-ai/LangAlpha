@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { computeAgentArtifactRouting, type ArtifactDestination, type PanelDestination } from '../../utils/agentArtifactRouting';
+import { computeAgentArtifactRouting, type PanelDestination } from '../../utils/agentArtifactRouting';
 import type { ComputerFolders } from '../../utils/agentPaths';
 import { isValidUuid } from '../../utils/uuid';
 import { isOneShotKind, stampTarget, type PanelTarget, type UnsequencedTarget } from '../filePanel/types';
@@ -23,10 +23,10 @@ export function nextPanelOverride(named: string | null, ownWorkspaceId: string):
  */
 export function usePanelAsks() {
   // Single source of truth for what the file panel is pointed at. Exactly one
-  // target is ever set (file/preview/chart/tool/sources/memory/memo/status);
-  // the panel opens or focuses the tab that owns `.kind`. Each self-clears once
-  // consumed (the handled callbacks): on arrival for most kinds, once the entry
-  // is selected for memory and memo.
+  // target is ever set (file/preview/chart/drive/tool/sources/memory/status/
+  // browser); the panel opens or focuses the tab that owns `.kind`. Each
+  // self-clears once consumed (the handled callbacks): on arrival for most
+  // kinds, once the entry is selected for memory.
   const [panelTarget, setPanelTarget] = useState<PanelTarget | null>(null);
   // Counts every ask, so the same folder, port or symbol asked for twice
   // arrives twice. See `PanelTarget`.
@@ -37,7 +37,7 @@ export function usePanelAsks() {
   // The asks so far, so an open that waits on a fetch can drop itself when a
   // newer ask landed first.
   const askCount = useCallback(() => targetSeqRef.current, []);
-  // Stable handlers: these land in useEffect deps in MemoryPanel/MemoPanel/
+  // Stable handlers: these land in useEffect deps in MemoryPanel and
   // FilePanel. Inline arrows would create a new identity on every host
   // render, re-triggering those effects on every streaming chunk (the
   // `targetKey == null` guard makes them no-ops, but the wakeup is wasted).
@@ -47,7 +47,6 @@ export function usePanelAsks() {
   // by kind alone would drop that newer ask unread.
   const handleTargetHandled = useCallback((seq?: number) => setPanelTarget((pt) => (isOneShotKind(pt?.kind) && pt?.seq === seq ? null : pt)), []);
   const handleTargetMemoryHandled = useCallback((seq?: number) => setPanelTarget((pt) => (pt?.kind === 'memory' && pt.seq === seq ? null : pt)), []);
-  const handleTargetMemoHandled = useCallback((seq?: number) => setPanelTarget((pt) => (pt?.kind === 'memo' && pt.seq === seq ? null : pt)), []);
 
   // The file panel holds its drafts in memory, and closing the panel unmounts
   // it. The exits the host owns go through the panel's own leave guard, the
@@ -69,7 +68,6 @@ export function usePanelAsks() {
     askCount,
     handleTargetHandled,
     handleTargetMemoryHandled,
-    handleTargetMemoHandled,
     handleFilesLeaveGuardChange,
     leaveFiles,
   };
@@ -82,7 +80,7 @@ interface PanelClick {
   comment?: string;
 }
 
-export type PanelOpen = (dest: ArtifactDestination, click?: PanelClick) => void;
+type PanelOpen = (target: UnsequencedTarget | (() => UnsequencedTarget | null), namedWorkspace?: string | null) => void;
 
 function clicked(target: PanelDestination, { location, pin, comment }: PanelClick): UnsequencedTarget {
   if (target.kind === 'drive') return { ...target, pin: !!pin };
@@ -110,21 +108,18 @@ export function usePanelOpen({ workspaceId, override, setOverride, land, leave }
   /** The panel's leave guard (usePanelAsks). */
   leave: RouteLeaveGuard;
 }): PanelOpen {
-  return useCallback((dest, click = {}) => {
-    if (dest.workspaceId && !isValidUuid(dest.workspaceId)) {
-      console.warn('[FilePanel] ignoring artifact ref with invalid workspace id', dest.workspaceId);
-      return;
-    }
-    const target = clicked(dest.target, click);
+  return useCallback((target, namedWorkspace = null) => {
     // Another workspace's strip replaces this one's, drafts included. Only a
     // change in the workspace the panel shows does that; clearing an unset
     // override keeps the strip.
     const shown = (id: string | null) => id || workspaceId;
-    const nextOverride = nextPanelOverride(dest.workspaceId, workspaceId);
+    const nextOverride = nextPanelOverride(namedWorkspace, workspaceId);
     const switching = shown(nextOverride) !== shown(override);
     const go = () => {
+      const destination = typeof target === 'function' ? target() : target;
+      if (!destination) return;
       if (nextOverride !== override) setOverride(nextOverride);
-      land(target);
+      land(destination);
     };
     if (switching) leave(go); else go();
   }, [land, setOverride, leave, workspaceId, override]);
@@ -138,6 +133,11 @@ export function usePanelOpen({ workspaceId, override, setOverride, land, leave }
  */
 export function usePanelLinkOpen(open: PanelOpen, folders: ComputerFolders | null): OpenFileHandler {
   return useCallback<OpenFileHandler>((rawPath, targetWorkspaceId, location, opts) => {
-    open(computeAgentArtifactRouting(rawPath, targetWorkspaceId, folders), { location, pin: opts?.pin, comment: opts?.comment });
+    const { target, workspaceId } = computeAgentArtifactRouting(rawPath, targetWorkspaceId, folders);
+    if (workspaceId && !isValidUuid(workspaceId)) {
+      console.warn('[FilePanel] ignoring artifact ref with invalid workspace id', workspaceId);
+      return;
+    }
+    open(clicked(target, { location, pin: opts?.pin, comment: opts?.comment }), workspaceId);
   }, [open, folders]);
 }

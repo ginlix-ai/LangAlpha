@@ -19,10 +19,10 @@ from typing import Any
 import httpx
 from fastapi import HTTPException
 
-from ptc_agent.core.paths import WorkspaceLayout
-from ptc_agent.core.sandbox.execution import app_command
-from ptc_agent.core.sandbox.preview_probe import app_opens, head_preview
-from ptc_agent.core.sandbox.runtime import PreviewInfo, PreviewPortInUse
+from harness.core.paths import WorkspaceLayout
+from harness.core.sandbox.execution import app_command
+from harness.core.sandbox.preview_probe import app_opens, head_preview
+from harness.core.sandbox.runtime import PreviewInfo, PreviewPortInUse
 from src.server.database.workspace import get_preview_command
 from src.server.services.preview_capabilities import (
     PreviewProxyNotConfigured,

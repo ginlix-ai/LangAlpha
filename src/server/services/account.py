@@ -16,14 +16,20 @@ from types import MappingProxyType
 
 from fastapi import HTTPException
 
-from ptc_agent.core.sandbox.providers import BROUGHT_KINDS
+from harness.core.sandbox.providers import BROUGHT_KINDS
 from src.config.features import is_feature_enabled_system
 from src.config.models import OrgLibraryPolicy, PolicyLayer, SharedWorkspacesPolicy
 from src.server.database import mcp_config_version
 from src.server.database import api_keys, oauth_tokens
 from src.server.database import shared_workspaces as shared_db
+from src.server.database.drive import spaces as drive_spaces
+from src.server.database.drive.records import is_space_owner
 from src.server.database.shared_workspaces import is_holder
-from src.server.services import account_suspension, membership, platform_client
+from src.server.services import (
+    connector_families,
+    membership,
+    platform_client,
+)
 from src.server.services.account_contract import (
     NO_ORG,
     Account,
@@ -41,7 +47,7 @@ from src.server.services.policy import (
     merge,
     policy_denied,
 )
-from src.server.services.refusals import Refusal
+from src.server.contracts.refusals import Refusal
 
 logger = logging.getLogger(__name__)
 
@@ -173,6 +179,9 @@ async def read_standing(
     if is_holder(user_id):
         holder = await _holder_account(user_id)
         return Standing(holder, holder)
+    if is_space_owner(user_id):
+        owner = await _space_account(user_id)
+        return Standing(owner, owner)
     if not membership.teams_door_open():
         return Standing(NO_ORG, NO_ORG)
     answer = await membership.read_membership(
@@ -209,11 +218,16 @@ async def member_of(user_id: str) -> Org | None:
     return (await read_standing(user_id)).member_org
 
 
-async def active_in(user_id: str, org_id: str) -> bool | None:
+async def active_in(user_id: str, org_id: str, *, recheck: bool = False) -> bool | None:
     """Whether ``user_id`` is an active member of ``org_id``; None when their
-    account cannot be read, which each caller answers its own way."""
+    account cannot be read, which each caller answers its own way.
+    ``recheck`` takes only the auth service's answer now, past the cached
+    entry (``read_standing``), for a grant about to be acted on."""
     try:
-        org = await member_of(user_id)
+        if recheck:
+            org = (await read_standing(user_id, recheck=True, answered_only=True)).member_org
+        else:
+            org = await member_of(user_id)
     except AccountUnknown:
         return None
     return org is not None and org.id == org_id and not org.suspended
@@ -245,6 +259,20 @@ async def _holder_account(holder_id: str) -> Account:
     )
 
 
+async def _space_account(owner_id: str) -> Account:
+    """The account a team's or organization's Drive answers as, for the links
+    of the files in it: in the space's organization, never suspended, and
+    under a shared workspace holder's closed policy, so what several people
+    keep there never opens to anyone on one member's say."""
+    space = await drive_spaces.space_of_owner(owner_id)
+    org_id = space.org_id if space is not None else None
+    return Account(
+        org=Org(id=org_id, name="") if org_id else None,
+        features=MappingProxyType({"teams": True}),
+        policy=HOLDER_POLICY,
+    )
+
+
 async def admit(user_id: str) -> None:
     """The gate every request that names a user passes, refusing a suspended
     account before the route reads anything it holds.
@@ -257,33 +285,37 @@ async def admit(user_id: str) -> None:
     (await read_standing(user_id, unknown_on_cache_error=True)).refuse_if_suspended()
 
 
-async def on_membership_changed(user_id: str, suspended: bool | None) -> None:
-    """Act on the auth service's notice that the user's plan, organization or
-    teams changed: their next read asks again, an account the change
-    suspended, or left unable to use a shared workspace (out of its
-    organization, or of the team that let them in), has what it runs there
-    stopped in the background, and their open feeds read their reach again.
-    ``suspended`` is the account's suspension after the change, None when the
-    notice said nothing about it."""
+@dataclass(frozen=True)
+class MembershipChange:
+    """What a membership notice leaves for its caller to stop, read when the
+    notice is taken: ``epoch`` is the membership it moved to, and the flags
+    say whether a suspension's stop and a shared workspace's lost-access
+    stop apply in this deployment."""
+
+    epoch: int | None
+    stop_if_suspended: bool
+    check_shared: bool
+
+
+async def on_membership_changed(user_id: str, suspended: bool | None) -> MembershipChange:
+    """Take the auth service's notice that the user's plan, organization or
+    teams changed: their next read asks again, and the stops it may call for
+    (an account the change suspended, or left unable to use a shared
+    workspace) are returned for the caller to start. ``suspended`` is the
+    account's suspension after the change, None when the notice said nothing
+    about it."""
     epoch = await membership.forget_membership(user_id, suspended=suspended)
     if is_feature_enabled_system("teams"):
         # What the organization allows decides which servers a computer's
         # tools are built from, and a warm computer rebuilds them only when
         # the version moves.
         await mcp_config_version.bump_user_workspaces_mcp_version(user_id)
-    if membership.teams_door_open():
-        account_suspension.stop_if_suspended_soon(user_id, epoch)
-        if is_feature_enabled_system("shared_workspaces"):
-            # Late: shared workspaces are built on accounts and import this module.
-            from src.server.services.shared_workspaces.feed import publish_reach_changed
-            from src.server.services.shared_workspaces.turns import (
-                stop_shared_work_if_gone_soon,
-            )
-
-            stop_shared_work_if_gone_soon(user_id)
-            # A team change moves no workspace's row, so no workspace event
-            # tells their open feeds; this one does.
-            await publish_reach_changed(user_id)
+    door = membership.teams_door_open()
+    return MembershipChange(
+        epoch=epoch,
+        stop_if_suspended=door,
+        check_shared=door and is_feature_enabled_system("shared_workspaces"),
+    )
 
 
 async def policy_for(user_id: str) -> Policy | None:
@@ -393,7 +425,9 @@ async def refuse_user_connector(
     brokerage. Asked where a server is added or turned on, never where one
     is turned off, edited or deleted, so leaving one is always possible.
     Nothing is read for a brokerage, or with no policy configured and the
-    ``teams`` flag off.
+    ``teams`` flag off. A host whose pack does not run here is refused
+    first, whatever the policy.
     """
+    connector_families.refuse_unserved(url)
     if governed_by_user_connectors(url):
         (policy or await require_policy(user_id)).require(USER_CONNECTORS, what)

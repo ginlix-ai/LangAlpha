@@ -1,0 +1,6 @@
+provider: tikhub
+endpoint: /api/v1/zhihu/web/fetch_answer_detail
+max_cost_usd: 0.0025
+places: {answer_id: query}
+single: true
+from: {question_id: question.id, question_title: question.title}

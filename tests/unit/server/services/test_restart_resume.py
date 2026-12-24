@@ -290,6 +290,31 @@ async def test_a_retry_resume_posts_the_retry_route(tasks):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("own_check", [False, True], ids=["verdict", "own_check"])
+async def test_only_a_pipelines_own_check_is_asked_again_after_an_unanswered_post(own_check):
+    """A pipeline's own ``still_due`` asks whether the report may be delivered
+    at all (a call the bot answered, or a chat it left), which a POST with no
+    answer does not settle; the verdict a ``recheck`` pipeline asks is not
+    asked again then, since only the retry's dedup can tell."""
+    owed = restart.OwedResume(user_id="u-1", workspace_id="ws-1", interrupted=True)
+    fields = {**restart.RESTART_PIPELINE.__dict__, "verdict": AsyncMock(return_value=owed)}
+    if own_check:
+        fields["still_due"] = AsyncMock(return_value=True)
+    else:
+        fields["recheck"] = True
+    post = AsyncMock(return_value=("deleted", None))
+    with (
+        patch(_LATEST, AsyncMock(return_value=None)),
+        patch.object(notify_turn, "park_while_thread_busy", AsyncMock(return_value=False)),
+        patch.object(notify_turn, "post_notification_turn", post),
+    ):
+        await notify_turn.run_report_back(_job(), notify_turn.ReportPipeline(**fields))
+    kwargs = post.await_args.kwargs
+    assert kwargs["still_due"] is not None
+    assert kwargs["recheck_unanswered"] is own_check
+
+
+@pytest.mark.asyncio
 async def test_a_resume_acks_once_its_turn_is_admitted():
     """Held through the resumed turn, the resumes of a restart that stopped
     many threads would queue past their TTL."""
@@ -334,8 +359,8 @@ async def test_a_declined_resume_settles_the_stopped_run(settled, refire):
         patch("src.server.database.runs.restart_resume.settle_declined", settle),
         patch("src.server.services.automation_settlement.settle_unresumed", unresumed),
         patch(
-            "src.server.services.hook_outbox.HookOutboxDrainer.get_instance",
-            return_value=drainer,
+            "src.server.ports.outbox.nudge",
+            new=drainer.nudge,
         ),
     ):
         await restart.execute_restart_resume(_job())
@@ -461,7 +486,7 @@ async def test_a_resume_asks_again_by_the_clock_instead_of_parking():
             patch(_LATEST, AsyncMock(return_value=None)),
             patch.object(notify_turn, "park_while_thread_busy", park),
             patch.object(notify_turn, "post_notification_turn", AsyncMock(return_value=post_outcome)),
-            patch("src.server.database.runs.outbox.wait_for_room", waits),
+            patch("src.server.database.runs.outbox_alerts.wait_for_room", waits),
         ):
             assert await notify_turn.run_report_back(_job(), pipeline) is None
         park.assert_not_awaited()

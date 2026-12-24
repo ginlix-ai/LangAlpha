@@ -26,7 +26,7 @@ vi.mock('mermaid', () => ({
 describe('MermaidDiagram', () => {
   it('draws a picture nothing in it can be reached through', async () => {
     render(<MermaidDiagram code="good" theme="dark" fallback={<pre>source</pre>} />);
-    const picture = await screen.findByRole('img', { name: 'chat.diagram' });
+    const picture = await screen.findByRole('img', { name: 'chatView:chat.diagram' });
     const drawn = picture.firstElementChild!;
     expect(drawn.hasAttribute('inert')).toBe(true);
     expect(drawn.querySelector('button')?.closest('[inert]')).toBe(drawn);
@@ -34,7 +34,7 @@ describe('MermaidDiagram', () => {
 
   it('takes out what a label could leave on window, and media', async () => {
     render(<MermaidDiagram code="good" theme="dark" fallback={null} />);
-    const picture = await screen.findByRole('img', { name: 'chat.diagram' });
+    const picture = await screen.findByRole('img', { name: 'chatView:chat.diagram' });
     expect(picture.querySelector('foreignObject [id], foreignObject [name]')).toBeNull();
     expect(picture.querySelector('video, audio')).toBeNull();
     expect(picture.querySelector('svg')?.id).toBe('diagram');
@@ -43,7 +43,7 @@ describe('MermaidDiagram', () => {
   it('draws in the theme it is handed, since an export is on paper whatever the app shows', async () => {
     const mermaid = (await import('mermaid')).default;
     render(<MermaidDiagram code="good" theme="light" fallback={null} />);
-    await screen.findByRole('img', { name: 'chat.diagram' });
+    await screen.findByRole('img', { name: 'chatView:chat.diagram' });
     expect(vi.mocked(mermaid.initialize).mock.lastCall?.[0].theme).toBe('neutral');
   });
 

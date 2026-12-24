@@ -308,12 +308,13 @@ function createSupervisor({
   /**
    * Before migrations that are new to this data, or to a database this app does
    * not manage: an older release opened on data a newer one migrated stops here,
-   * with nothing changed, rather than partway through `alembic upgrade`.
+   * with nothing changed, rather than partway through the upgrade. A pack's
+   * chain counts as much as the base's.
    */
   async function refuseNewerData({ snapshotTaken, signal }) {
     const log = logFor('migrate')
     log.note('checking the database was not migrated by a newer version')
-    const handle = await runTask({ name: 'migrate-check', command: layout.python, args: ['-c', plan.REVISION_CHECK], log, graceSeconds: 5 }, signal)
+    const handle = await runTask({ name: 'migrate-check', command: layout.python, args: plan.REVISION_CHECK_ARGS, log, graceSeconds: 5 }, signal)
     if (handle.code === 0 && !handle.error) return
     // The copy is of data nothing has changed, and a launch would restore it.
     if (snapshotTaken) folder.dropSnapshot()
@@ -328,8 +329,8 @@ function createSupervisor({
   async function migrate({ snapshotTaken, firstRun, signal }) {
     if (!firstRun && (snapshotTaken || externalDbUrl)) await refuseNewerData({ snapshotTaken, signal })
     const log = logFor('migrate')
-    log.note('alembic upgrade head')
-    const handle = await runTask({ name: 'migrate', command: layout.python, args: ['-m', 'alembic', 'upgrade', 'head'], log, graceSeconds: 10 }, signal)
+    log.note('upgrading the base and every pack to their heads')
+    const handle = await runTask({ name: 'migrate', command: layout.python, args: plan.MIGRATE_ARGS, log, graceSeconds: 10 }, signal)
 
     if (handle.code === 0 && !handle.error) {
       if (!externalDbUrl) {

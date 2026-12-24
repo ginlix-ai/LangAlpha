@@ -1,5 +1,5 @@
 """
-Tests for ptc_agent.config.loaders — load_from_dict() and load_from_files().
+Tests for harness.config.loaders — load_from_dict() and load_from_files().
 
 Covers:
 - load_from_dict() with full config dict
@@ -16,7 +16,8 @@ from unittest.mock import patch
 
 import pytest
 
-from ptc_agent.config.loaders import generate_config_template, load_from_dict
+from harness.config.agent import DEFAULT_USER_SKILLS_DIR
+from harness.config.loaders import generate_config_template, load_from_dict
 
 
 # ---------------------------------------------------------------------------
@@ -172,7 +173,7 @@ class TestLoadFromDictOptionalSections:
     def test_no_skills_section(self):
         config = load_from_dict(_full_config_dict())
         assert config.skills.enabled is True
-        assert config.skills.user_skills_dir == "~/.ptc-agent/skills"
+        assert config.skills.user_skills_dir == DEFAULT_USER_SKILLS_DIR
 
     def test_custom_skills_section(self):
         data = _full_config_dict(skills={
@@ -216,6 +217,54 @@ class TestLoadFromDictSubagents:
         data = _full_config_dict(subagents={
             "enabled": ["nonexistent-agent"],
         })
+        with pytest.raises(ValueError, match="not defined"):
+            load_from_dict(data)
+
+    def test_a_subagent_only_a_pack_not_running_defines_is_left_out(self, caplog):
+        """One config serves a deployment with or without the pack."""
+        from harness.agent import parts
+        from src.packs.finance.agent import AGENT as FINANCE
+        from src.server.agent_runtime.part import RUNTIME
+
+        before = parts.installed(), parts.absent()
+        parts.install((RUNTIME,), absent=(FINANCE,))
+        try:
+            data = _full_config_dict(subagents={
+                "enabled": ["general-purpose", "data-prep"],
+            })
+            with caplog.at_level("WARNING", logger="harness.config.loaders"):
+                config = load_from_dict(data)
+        finally:
+            parts.install(before[0], absent=before[1])
+        assert config.subagents.enabled == ["general-purpose"]
+        assert [
+            r.levelname for r in caplog.records if "data-prep" in r.getMessage()
+        ] == ["WARNING"]
+
+    def test_a_definition_of_an_absent_packs_subagent_defines_nothing(self, deploy, caplog):
+        """A definition patches the pack's subagent, so with the pack off the
+        name is still left out of the enabled list, not taken as the operator's own."""
+        data = _full_config_dict(subagents={
+            "enabled": ["general-purpose", "data-prep"],
+            "definitions": {"data-prep": {"model": "m-deploy"}},
+        })
+
+        deploy()
+        with caplog.at_level("WARNING", logger="harness.config.loaders"):
+            config = load_from_dict(data)
+        assert config.subagents.enabled == ["general-purpose"]
+        assert [
+            r.levelname for r in caplog.records if "data-prep" in r.getMessage()
+        ] == ["WARNING"]
+
+        deploy("finance")
+        config = load_from_dict(data)
+        assert config.subagents.enabled == ["general-purpose", "data-prep"]
+        assert config.subagents.definitions["data-prep"].model == "m-deploy"
+
+    def test_a_name_nothing_defines_still_raises_with_no_pack(self, deploy):
+        deploy()
+        data = _full_config_dict(subagents={"enabled": ["nonexistent-agent"]})
         with pytest.raises(ValueError, match="not defined"):
             load_from_dict(data)
 
@@ -353,7 +402,7 @@ class TestLoadFromDictSecurity:
         """load_from_dict uses create_default_security_config(), not SecurityConfig()."""
         config = load_from_dict(_full_config_dict())
         # create_default_security_config uses DEFAULT_ALLOWED_IMPORTS
-        from ptc_agent.config.core import DEFAULT_ALLOWED_IMPORTS
+        from harness.config.core import DEFAULT_ALLOWED_IMPORTS
         assert config.security.allowed_imports == DEFAULT_ALLOWED_IMPORTS
 
 
@@ -421,10 +470,10 @@ class TestLoadFromFiles:
     @pytest.mark.asyncio
     async def test_raises_when_not_found(self):
         """Should raise FileNotFoundError with searched paths when config not found."""
-        from ptc_agent.config.loaders import load_from_files
+        from harness.config.loaders import load_from_files
 
         with patch(
-            "ptc_agent.config.loaders.find_config_file",
+            "harness.config.loaders.find_config_file",
             return_value=None,
         ):
             with pytest.raises(FileNotFoundError, match="agent_config.yaml not found"):
@@ -434,7 +483,7 @@ class TestLoadFromFiles:
     async def test_loads_from_explicit_path(self, tmp_path):
         """Should load config from explicit file path."""
         import yaml
-        from ptc_agent.config.loaders import load_from_files
+        from harness.config.loaders import load_from_files
 
         config_data = _full_config_dict()
         config_file = tmp_path / "agent_config.yaml"
@@ -447,12 +496,12 @@ class TestLoadFromFiles:
     @pytest.mark.asyncio
     async def test_auto_generate(self, tmp_path):
         """auto_generate=True should create template when config not found."""
-        from ptc_agent.config.loaders import load_from_files
+        from harness.config.loaders import load_from_files
 
         with (
-            patch("ptc_agent.config.loaders.find_config_file", return_value=None),
+            patch("harness.config.loaders.find_config_file", return_value=None),
             patch(
-                "ptc_agent.config.loaders.get_default_config_dir",
+                "harness.config.loaders.get_default_config_dir",
                 return_value=tmp_path,
             ),
         ):

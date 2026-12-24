@@ -157,9 +157,34 @@ function rawDatabase(raw) {
 }
 
 /**
- * A `postgres://` override as the backend's DB_* variables. Its `sslmode` is
- * kept, so a server that must be reached over TLS is, and with none named the
- * connection asks for TLS where the server offers it, as libpq does. Any other
+ * The value of `sslrootcert` as the text carries it, percent-decoded once and
+ * with `+` kept, as libpq reads it. Blank is none.
+ */
+function rawSslRootCert(raw) {
+  // The query runs from the first `?`; a later one is part of a value.
+  const beforeHash = raw.split('#')[0]
+  const query = beforeHash.includes('?') ? beforeHash.slice(beforeHash.indexOf('?') + 1) : ''
+  for (const pair of query.split('&')) {
+    const eq = pair.indexOf('=')
+    const key = eq < 0 ? pair : pair.slice(0, eq)
+    try {
+      // The name is decoded too, since `%73slrootcert` is the same parameter to libpq.
+      if (decodeURIComponent(key) !== 'sslrootcert') continue
+      return decodeURIComponent(eq < 0 ? '' : pair.slice(eq + 1)).trim()
+    } catch {
+      throw new Error('LANGALPHA_DESKTOP_PG_URL sets an sslrootcert that cannot be read')
+    }
+  }
+  return ''
+}
+
+/**
+ * A `postgres://` override as the backend's DB_* variables. Its `sslmode` and
+ * `sslrootcert` are kept, so a server that must be reached over TLS is, and with
+ * none named the connection asks for TLS where the server offers it, as libpq
+ * does. `sslrootcert` is an absolute path to a CA bundle, or `system` for the
+ * operating system's store, which takes `verify-full`; with it set and no
+ * `sslmode` the mode is `verify-full`, as the backend reads it. Any other
  * parameter is refused, since the backend takes only DB_* variables and would
  * otherwise connect without it.
  */
@@ -186,25 +211,35 @@ function parseDbUrl(given) {
   // Named twice, libpq takes the last and this would read the first.
   const repeated = keys.find((key, i) => keys.indexOf(key) !== i)
   if (repeated) throw new Error(`LANGALPHA_DESKTOP_PG_URL sets ${repeated} more than once`)
-  const unsupported = keys.filter((key) => key !== 'sslmode')
+  const unsupported = keys.filter((key) => key !== 'sslmode' && key !== 'sslrootcert')
   if (unsupported.length > 0) {
-    throw new Error(`LANGALPHA_DESKTOP_PG_URL sets ${unsupported.join(', ')}, which the app cannot pass on; only sslmode is supported`)
+    throw new Error(`LANGALPHA_DESKTOP_PG_URL sets ${unsupported.join(', ')}, which the app cannot pass on; only sslmode and sslrootcert are supported`)
+  }
+  const sslrootcert = rawSslRootCert(raw)
+  // A relative path would be read from whatever folder the backend starts in.
+  if (sslrootcert && sslrootcert !== 'system' && !/^(\/|[A-Za-z]:[\\/]|\\\\)/.test(sslrootcert)) {
+    throw new Error('LANGALPHA_DESKTOP_PG_URL sets an sslrootcert that is neither an absolute path nor "system"')
+  }
+  const givenMode = url.searchParams.get('sslmode') || ''
+  if (sslrootcert === 'system' && givenMode && givenMode.toLowerCase() !== 'verify-full') {
+    throw new Error(`LANGALPHA_DESKTOP_PG_URL sets sslrootcert=system with sslmode=${givenMode}; it takes verify-full, which is also the default with it`)
   }
   // With no database named, Postgres connects to the one named after the user.
   const name = rawDatabase(raw) || decodeURIComponent(url.username)
   // The server and its migrations put the name into connection URLs as it is,
   // where `?` ends it and `%` starts an escape, so they would reach another
-  // database than the one the revision check reads.
+  // database than the one named.
   if (/[?%]/.test(name)) throw new Error(`LANGALPHA_DESKTOP_PG_URL names the database "${name}"; a name with ? or % is not supported`)
   return {
-    // An IPv6 address keeps its brackets: the server builds connection URLs from
-    // DB_HOST, and the revision check, which passes it alone, takes them off.
+    // An IPv6 address keeps its brackets: the server and its migrations build
+    // connection URLs from DB_HOST, where an address needs them.
     host,
     port: Number(url.port) || 5432,
     user: decodeURIComponent(url.username),
     password: decodeURIComponent(url.password),
     name,
-    sslmode: url.searchParams.get('sslmode') || 'prefer',
+    sslmode: givenMode || (sslrootcert ? 'verify-full' : 'prefer'),
+    ...(sslrootcert ? { sslrootcert } : {}),
   }
 }
 
@@ -240,6 +275,7 @@ function backendEnv({ layout, from, db, redisUrl, byokKey, relaySecret, ownerSec
     DB_NAME: db.name,
     // The bundled Postgres listens on loopback only, with no certificate.
     DB_SSLMODE: db.sslmode || 'disable',
+    ...(db.sslrootcert ? { DB_SSLROOTCERT: db.sslrootcert } : {}),
     REDIS_URL: redisUrl,
     BYOK_ENCRYPTION_KEY: byokKey,
     // Without it the relay is off, and with it the connectors the user signs in to.
@@ -321,31 +357,16 @@ function majorMismatchMessage(found, bundled) {
   return `Your data folder was created by PostgreSQL ${found}. ${direction} Nothing was changed. Install the app version you had before to keep using this data.`
 }
 
-/**
- * Exits 3, naming them, when the database stands at a revision this tree's
- * migrations do not have. That is data a newer release migrated, and `alembic
- * upgrade` would only fail on it partway with "Can't locate revision".
- */
-const REVISION_CHECK = `
-import os, sys
-import psycopg
-from alembic.config import Config
-from alembic.script import ScriptDirectory
+/** Every chain to its head: the base's, then each pack's on disk. */
+const MIGRATE_ARGS = ['-m', 'src.packs.migrate', 'upgrade']
 
-known = {r.revision for r in ScriptDirectory.from_config(Config("alembic.ini")).walk_revisions()}
-with psycopg.connect(
-    host=os.environ["DB_HOST"].strip("[]"), port=os.environ["DB_PORT"], user=os.environ["DB_USER"],
-    password=os.environ["DB_PASSWORD"], dbname=os.environ["DB_NAME"],
-    sslmode=os.environ.get("DB_SSLMODE", "disable"),
-) as conn:
-    if conn.execute("select to_regclass('alembic_version')").fetchone()[0] is None:
-        sys.exit(0)
-    found = [row[0] for row in conn.execute("select version_num from alembic_version")]
-unknown = [rev for rev in found if rev not in known]
-if unknown:
-    print(" ".join(unknown))
-    sys.exit(3)
-`
+/**
+ * Exits 3, printing each one, when the base's chain or a pack's stands at a
+ * revision this tree does not have. That is data a newer release migrated, and
+ * an upgrade would only fail on it partway with "Can't locate revision". It
+ * reads only, and a database with no version table has none to name.
+ */
+const REVISION_CHECK_ARGS = ['-m', 'src.packs.migrate', 'unknown']
 const UNKNOWN_REVISION_EXIT = 3
 
 const NEWER_DATA_MESSAGE = 'Your data was last opened by a newer version of LangAlpha, which updated it in ways this version does not know. Install that version or a later one to keep using it.'
@@ -413,6 +434,6 @@ module.exports = {
   PG_USER, PG_DB, USUAL_PATH, SERVER_STOP_GRACE_SECONDS,
   layoutOf, dataPathsOf, stepsFor, initdbArgs, postgresArgs, valkeyConf, serverArgs,
   baseEnv, backendEnv, parseDbUrl, parsePidFile, classifyLock, dataDirState, majorMismatchMessage,
-  REVISION_CHECK, UNKNOWN_REVISION_EXIT, NEWER_DATA_MESSAGE, dataNoteText, dataAfterFailedMigration,
+  MIGRATE_ARGS, REVISION_CHECK_ARGS, UNKNOWN_REVISION_EXIT, NEWER_DATA_MESSAGE, dataNoteText, dataAfterFailedMigration,
   looksLikeBindFailure, healthAnswered, nextRestart, dotenvsAbove,
 }

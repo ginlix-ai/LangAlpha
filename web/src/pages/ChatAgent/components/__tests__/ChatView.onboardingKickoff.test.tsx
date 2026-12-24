@@ -69,11 +69,11 @@ import { WORKSPACE_ID, assistant, chatInput, chatState, resetChatState, userMsg 
 import ChatView from '../ChatView';
 import type { ReadyAttachment } from '@/components/ui/chat-input.types';
 import { queryKeys } from '@/lib/queryKeys';
-import { BRIEF_PREAMBLE, kickoffSend, type OnboardingKickoff } from '@/pages/Onboarding/welcome/kickoff';
-import { screenshotAttachment } from '@/pages/Onboarding/welcome/screenshots';
+import { BRIEF_PREAMBLE, kickoffSend, type OnboardingKickoff } from '@/packs/finance/welcome/kickoff';
+import { screenshotAttachment } from '@/packs/finance/welcome/screenshots';
 
 const EMPTY_CHAT = 'Start a conversation by typing a message below';
-const TITLE = 'onboarding.kickoff.threadTitle';
+const TITLE = 'welcome:onboarding.kickoff.threadTitle';
 
 /** A kickoff with nothing but what a test sets. */
 const kickoff = (over: Partial<OnboardingKickoff> = {}): OnboardingKickoff => ({
@@ -166,7 +166,7 @@ describe("ChatView: the welcome flow's opening turn", () => {
     const { message, context, meta, options } = await sent();
     expect(message).toBe('');
     expect(meta).toBeNull();
-    expect(options).toMatchObject({ hiddenOpener: true, threadTitle: 'onboarding.kickoff.threadTitle' });
+    expect(options).toMatchObject({ hiddenOpener: true, threadTitle: 'welcome:onboarding.kickoff.threadTitle' });
     expect(instruction(context)).toContain('Action: propose.');
     // The flow's language, not the chat's.
     expect(instruction(context)).toContain('Language: zh-CN.');
@@ -347,7 +347,7 @@ describe("ChatView: the welcome flow's opening turn, as it went out before", () 
         reasoningEffort: undefined,
         subagentsAllowed: true,
         hiddenOpener: true,
-        threadTitle: 'onboarding.kickoff.threadTitle',
+        threadTitle: 'welcome:onboarding.kickoff.threadTitle',
       },
     ]);
   });
@@ -365,7 +365,7 @@ describe("ChatView: the welcome flow's opening turn, as it went out before", () 
         },
       ],
       null,
-      { subagentsAllowed: true, hiddenOpener: true, threadTitle: 'onboarding.kickoff.threadTitle' },
+      { subagentsAllowed: true, hiddenOpener: true, threadTitle: 'welcome:onboarding.kickoff.threadTitle' },
     ]);
   });
 });

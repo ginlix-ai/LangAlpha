@@ -17,9 +17,11 @@ vi.mock('@/components/ui/use-toast', () => ({ toast: vi.fn() }));
 
 vi.mock('../../utils/api', () => import('./computersDialogApi').then((m) => m.computersApi()));
 
+import { queryKeys } from '@/lib/queryKeys';
+import { recordRuntimeProgress } from '../../hooks/computerPreparation';
 import { toast } from '@/components/ui/use-toast';
-import { getComputerProviders, getComputers, getComputerStorage, renameComputer } from '../../utils/api';
-import { DAYTONA_ONLY, LIVE_LIST, PRIMARY_ID, SECOND_ID, openDetails, openDialog as open } from './computersDialogHarness';
+import { archiveComputer, getRuntimeDetails, previewRuntime, upgradeComputerRuntime, checkComputerRuntime, repairComputerRuntime, getComputerProviders, getComputers, getComputerStorage, renameComputer, setComputerRuntime } from '../../utils/api';
+import { DAYTONA_ONLY, LIVE_LIST, PRIMARY_ID, SECOND_ID, withSecond, openDetails, openDialog as open } from './computersDialogHarness';
 
 const mockGetComputers = getComputers as Mock;
 const mockProviders = getComputerProviders as Mock;
@@ -29,6 +31,7 @@ const mockToast = toast as unknown as Mock;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(getRuntimeDetails).mockReset();
   mockGetComputers.mockResolvedValue(LIVE_LIST);
   mockProviders.mockResolvedValue({ providers: DAYTONA_ONLY });
   mockStorage.mockResolvedValue({ live: true, disk: null, workspaces: [], other_bytes: 0 });
@@ -54,8 +57,10 @@ describe('ComputersDialog: details', () => {
       expect(within(card).queryByRole('button', { name })).not.toBeInTheDocument();
     }
 
-    await openDetails(user, 'Alpha Research');
+    await openDetails(user, 'Alpha Research', 'Manage computer');
     expect(screen.getByRole('button', { name: 'Rename computer' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Alpha Research' }));
+    await user.click(screen.getByRole('button', { name: /^System details/ }));
     expect(screen.getByRole('button', { name: 'Change spec' })).toBeInTheDocument();
     // The rail gave way: no cards are left to press.
     await waitFor(() => expect(screen.queryByTestId('computer-card')).not.toBeInTheDocument());
@@ -82,7 +87,7 @@ describe('ComputersDialog: details', () => {
     const user = userEvent.setup();
     mockRename.mockRejectedValue(nameTaken());
     open();
-    await openDetails(user, 'Alpha Research');
+    await openDetails(user, 'Alpha Research', 'Manage computer');
 
     await user.click(screen.getByRole('button', { name: 'Rename computer' }));
     const field = screen.getByRole('textbox', { name: 'Computer name' });
@@ -110,7 +115,7 @@ describe('ComputersDialog: details', () => {
     let refuse: (err: unknown) => void = () => {};
     mockRename.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
     open();
-    await openDetails(user, 'Alpha Research');
+    await openDetails(user, 'Alpha Research', 'Manage computer');
 
     await user.click(screen.getByRole('button', { name: 'Rename computer' }));
     await user.clear(screen.getByRole('textbox', { name: 'Computer name' }));
@@ -134,7 +139,7 @@ describe('ComputersDialog: details', () => {
     let refuse: (err: unknown) => void = () => {};
     mockRename.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
     open();
-    const back = await openDetails(user, 'Alpha Research');
+    const back = await openDetails(user, 'Alpha Research', 'Manage computer');
     await user.click(screen.getByRole('button', { name: 'Rename computer' }));
     const field = screen.getByRole('textbox', { name: 'Computer name' });
     await user.clear(field);
@@ -166,7 +171,7 @@ describe('ComputersDialog: details', () => {
     await waitFor(() => expect(within(second).getByRole('button', { name: 'Details' })).toHaveFocus());
   });
 
-  it('reads storage by workspace once the details open, and not before', async () => {
+  it('reads storage by workspace once Storage opens, and not before', async () => {
     const user = userEvent.setup();
     mockStorage.mockResolvedValue(STORAGE);
     open();
@@ -174,6 +179,8 @@ describe('ComputersDialog: details', () => {
     expect(mockStorage).not.toHaveBeenCalled();
 
     await openDetails(user, 'Alpha Research');
+    expect(mockStorage).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: /^Storage/ }));
     await waitFor(() => expect(mockStorage).toHaveBeenCalledWith(PRIMARY_ID));
     // No toggle to ask for it.
     expect(screen.queryByRole('button', { name: 'By workspace' })).not.toBeInTheDocument();
@@ -187,11 +194,148 @@ describe('ComputersDialog: details', () => {
     ]);
   });
 
+  it('shows runtime progress on a starting SSH computer', async () => {
+    mockGetComputers.mockResolvedValue(withSecond({
+      kind: 'ssh', status: 'starting', name: 'Ubuntu WSL',
+      ssh: { host: 'devbox', port: 22, username: 'me', runtime_profile: 'minimal', reuse_dependencies: true },
+    }));
+    recordRuntimeProgress(SECOND_ID, { phase: 'downloading', downloaded: 12011520, total: 21742244, reused: 50 });
+    const view = open({ view: 'details', computerId: SECOND_ID });
+    await waitFor(() => expect(screen.getByText('Reused 50 packages')).toBeVisible());
+    expect(screen.getByRole('progressbar')).toHaveAttribute('max', '21742244');
+    view.unmount();
+    recordRuntimeProgress(SECOND_ID);
+  });
+
+  it.each(['daytona', 'docker', 'e2b'])('only offers archive on a stopped Daytona disk (%s)', async (kind) => {
+    const user = userEvent.setup();
+    mockGetComputers.mockResolvedValue(withSecond({ kind, status: 'stopped', provider_ref: 'disk' }));
+    open({ view: 'details', computerId: SECOND_ID });
+    await user.click(await screen.findByRole('button', { name: 'Manage computer' }));
+    if (kind !== 'daytona') {
+      expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull();
+      return;
+    }
+    vi.mocked(archiveComputer).mockResolvedValueOnce({ computer_id: SECOND_ID, status: 'stopped', message: 'Archived' });
+    await user.click(await screen.findByRole('button', { name: 'Archive' }));
+    expect(archiveComputer).toHaveBeenCalledWith(SECOND_ID);
+  });
+
+  it('shows a pending upgrade in a fresh dialog while the computer is still running', async () => {
+    mockGetComputers.mockResolvedValue(withSecond({
+      kind: 'ssh', status: 'running',
+      ssh: { host: 'devbox', port: 22, username: 'me', runtime_profile: 'minimal', reuse_dependencies: true, runtime_upgrade: 'waiting' },
+    }));
+    open({ view: 'details', computerId: SECOND_ID });
+    await waitFor(() => expect(screen.getByText(/Waiting for work to finish/)).toBeVisible());
+    expect(screen.queryByRole('button', { name: 'Check installation' })).toBeNull();
+  });
+
+  it('keeps a healthy check across the report and treats the browser as optional', async () => {
+    const user = userEvent.setup();
+    mockGetComputers.mockResolvedValue(withSecond({
+      kind: 'ssh', status: 'running',
+      ssh: { host: 'devbox', port: 22, username: 'me', runtime_profile: 'minimal', reuse_dependencies: true },
+    }));
+    vi.mocked(checkComputerRuntime).mockResolvedValue({
+      python: true, packages: true, files: true, tools: true, browser: false,
+    });
+    open({ view: 'details', computerId: SECOND_ID });
+    await user.click(await screen.findByRole('button', { name: 'Check installation' }));
+    expect(await screen.findByText('Installation healthy')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'View results' }));
+    expect(screen.getByText('Not installed')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Repair installation' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(repairComputerRuntime).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Second machine' }));
+    expect(screen.getByRole('button', { name: 'View results' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: /^Python environment/ }));
+    await user.click(screen.getByRole('button', { name: 'View results' }));
+    await user.click(screen.getByRole('button', { name: 'Python environment' }));
+    expect(screen.getByRole('button', { name: 'View results' })).toHaveFocus();
+    expect(checkComputerRuntime).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows real install paths and confirms only the previewed additions', async () => {
+    const user = userEvent.setup();
+    mockGetComputers.mockResolvedValue(withSecond({
+      kind: 'ssh', status: 'running',
+      ssh: { host: 'devbox', port: 22, username: 'me', runtime_profile: 'minimal',
+        runtime_options: ['documents'], reuse_dependencies: true },
+    }));
+    vi.mocked(getRuntimeDetails).mockResolvedValue({
+      version: '3.12.3', executable: '/venv/bin/python', binary: '/usr/bin/python3.12',
+      managed: false, system_available: true, chrome: null,
+      installed: { 'openpyxl': '3.1', 'typing-extensions': '4.0' },
+      options: { documents: ['openpyxl'], images: ['numpy', 'Pillow'], analysis: ['numpy', 'typing_extensions'], markets: ['yfinance'] },
+      receipt: { downloaded: 100, saved: 200, packages: [
+        { name: 'openpyxl', version: '3.1', source: '/cache/openpyxl.whl', rejected: null },
+      ] },
+    });
+    vi.mocked(previewRuntime).mockResolvedValue({ estimated: true, reused: 1, system_python: true, download_bytes: 2100 });
+    let reject!: (error: Error) => void;
+    vi.mocked(upgradeComputerRuntime).mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+    const { queryClient } = open({ view: 'details', computerId: SECOND_ID });
+    await user.click(await screen.findByRole('button', { name: /^Python environment/ }));
+    await user.click(await screen.findByText('Paths and package sources'));
+    expect(screen.getByText('/usr/bin/python3.12')).toBeVisible();
+    expect(screen.getByText('/cache/openpyxl.whl')).toBeInTheDocument();
+    const disclosure = screen.getByRole('button', { name: /Data analysis and charts.*1 missing/ });
+    await user.click(disclosure);
+    expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('numpy')).toBeVisible();
+    expect(screen.getByText('typing_extensions')).toBeVisible();
+    expect(screen.getByText('4.0')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Review installation' })).toBeDisabled();
+    await user.click(disclosure);
+    expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('typing_extensions')).not.toBeInTheDocument();
+    await user.click(screen.getByText('Image processing'));
+    await user.click(screen.getByText('Data analysis and charts'));
+    expect(screen.getByText(/2 packages to add · 1 duplicate/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Review installation' }));
+    const options = ['documents', 'images', 'analysis'];
+    expect(previewRuntime).toHaveBeenCalledWith(SECOND_ID, options);
+    expect(upgradeComputerRuntime).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole('button', { name: 'Install and restart' }));
+    expect(upgradeComputerRuntime).toHaveBeenCalledWith(SECOND_ID, options);
+    reject(new Error('busy'));
+    expect(await screen.findByText(/Couldn’t start the upgrade/)).toBeVisible();
+    expect(screen.getByText(/2 packages to add · 1 duplicate/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Install and restart' })).toBeEnabled();
+    vi.mocked(upgradeComputerRuntime).mockResolvedValueOnce({ computer_id: SECOND_ID, status: 'running' });
+    mockGetComputers.mockRejectedValueOnce(new Error('offline'));
+    await user.click(screen.getByRole('button', { name: 'Install and restart' }));
+    await waitFor(() => expect(queryClient.getQueryState(queryKeys.computers.lists())?.status).toBe('error'));
+    expect(screen.getByText('Preparing packages…')).toBeVisible();
+  });
+
+  it.each(['running', 'stopped'])('allows runtime changes only while stopped (%s)', async (status) => {
+    const user = userEvent.setup();
+    mockGetComputers.mockResolvedValue(withSecond({
+      kind: 'ssh', status,
+      ssh: { host: 'devbox', port: 22, username: 'me', runtime_profile: 'minimal', reuse_dependencies: true },
+    }));
+    open({ view: 'details', computerId: SECOND_ID });
+    await user.click(await screen.findByRole('button', { name: /^Python environment/ }));
+    if (status === 'running') {
+      expect(screen.queryByRole('button', { name: 'Full' })).not.toBeInTheDocument();
+      await waitFor(() => expect(screen.getByText('Minimal')).toBeVisible());
+      expect(await screen.findByRole('button', { name: 'Upgrade to Full and restart' })).toBeEnabled();
+    } else {
+      await user.click(screen.getByRole('button', { name: 'Full' }));
+      await waitFor(() => expect(setComputerRuntime).toHaveBeenCalledWith(SECOND_ID, {
+        runtime_profile: 'full', reuse_dependencies: true,
+      }));
+    }
+  });
+
   it('says to start a stopped machine to see its storage by workspace', async () => {
     const user = userEvent.setup();
     mockStorage.mockResolvedValue({ live: false, disk: null, workspaces: [], other_bytes: 0 });
     open();
-    await openDetails(user, 'Second machine');
+    await openDetails(user, 'Second machine', 'Storage');
     expect(await screen.findByText('Start the computer to see what each workspace uses.')).toBeInTheDocument();
     expect(screen.queryByRole('list', { name: 'By workspace' })).not.toBeInTheDocument();
   });
@@ -201,9 +345,13 @@ describe('ComputersDialog: details', () => {
     open({ view: 'details', computerId: SECOND_ID });
 
     expect(await screen.findByRole('button', { name: 'Computers' })).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /^Storage/ }));
     expect(await screen.findByRole('list', { name: 'By workspace' })).toBeInTheDocument();
     expect(mockStorage).toHaveBeenCalledWith(SECOND_ID);
     expect(mockStorage).not.toHaveBeenCalledWith(PRIMARY_ID);
+    await user.click(screen.getByRole('button', { name: 'Second machine' }));
+    await user.click(screen.getByRole('button', { name: 'Manage computer' }));
     expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument();
     expect(screen.queryByTestId('computer-card')).not.toBeInTheDocument();
   });

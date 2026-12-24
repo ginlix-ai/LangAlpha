@@ -3,6 +3,7 @@
  * anything. Dependency-free (re-exported from `./api`) so a stop path can judge
  * its own outcome even where tests mock `../utils/api`.
  */
+import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 
 /**
  * Why a cancel stopped nothing — absent exactly when one was dispatched.
@@ -29,6 +30,8 @@ export interface HeldSteer {
   timestamp?: number;
   /** A send carrying file comments: `content` is its note, this its comments. */
   artifact_comments?: unknown;
+  /** The cards sent with it. */
+  widget_contexts?: WidgetContextSnapshot[];
   /** In a shared workspace's thread, the member who queued it
    *  (`{user_id, name}`, as replay names a turn's sender). */
   sender?: unknown;

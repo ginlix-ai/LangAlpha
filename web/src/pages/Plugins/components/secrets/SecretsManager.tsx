@@ -1,6 +1,6 @@
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Info, Plus, X } from 'lucide-react';
+import { FileUp, Info, Plus, X } from 'lucide-react';
 import { HeaderButton, ListEmpty } from '@/components/mcp/McpPrimitives';
 import { Disclosure } from '@/components/ui/Disclosure';
 import { savedSecretName } from '@/lib/secretNames';
@@ -8,6 +8,7 @@ import type { UserVaultBlueprint, UserVaultSecret } from '@/pages/ChatAgent/util
 import { markJustAdded, useJustAdded } from '../../hooks/useJustAdded';
 import { SurfaceSection } from '../surface/Surface';
 import { BlueprintCards } from './BlueprintCards';
+import { ImportEnvDialog } from './ImportEnvDialog';
 import { KeyFilter, KeyFilterEmpty } from './KeyFilter';
 import { SecretAddForm } from './SecretEditor';
 import type { SecretDraft } from './secretDraft';
@@ -63,6 +64,8 @@ export function SecretsManager({
   );
   const isJustAdded = useJustAdded();
   const addFormId = useId();
+  // Mounted only while open, so the text it holds goes as it closes.
+  const [importing, setImporting] = useState(false);
   const capLineId = useId();
 
   const open = (next: SecretsMode) => dispatch({ type: 'open', mode: next });
@@ -162,23 +165,29 @@ export function SecretsManager({
         title={t('plugins:secrets.title')}
         note={<span className="surface-count">{`${secrets.length} / ${maxSecrets}`}</span>}
         action={
-          // The button is the form's toggle, so it says which way it points:
-          // a primary Add while the form is closed, a quiet Cancel while it is
-          // open. A primary button that re-opens what is already open reads as
-          // the action having failed. At the cap it stays where it is, held,
-          // with the reason on the line under the header rather than a hover
-          // tooltip a touch screen never shows.
-          <HeaderButton
-            variant={adding ? 'secondary' : 'primary'}
-            icon={adding ? X : Plus}
-            aria-expanded={adding}
-            aria-controls={addFormId}
-            disabled={atCap && !adding}
-            aria-describedby={atCap ? capLineId : undefined}
-            onClick={() => open(adding ? IDLE : addMode({}))}
-          >
-            {adding ? t('common.cancel') : t('vault:addSecret')}
-          </HeaderButton>
+          <div className="flex items-center gap-1.5">
+            {/* At the cap an import can still replace saved values, so it stays offered. */}
+            <HeaderButton icon={FileUp} onClick={() => setImporting(true)}>
+              {t('vault:import.button')}
+            </HeaderButton>
+            {/* The button is the form's toggle, so it says which way it points:
+                a primary Add while the form is closed, a quiet Cancel while it
+                is open. A primary button that re-opens what is already open
+                reads as the action having failed. At the cap it stays where it
+                is, held, with the reason on the line under the header rather
+                than a hover tooltip a touch screen never shows. */}
+            <HeaderButton
+              variant={adding ? 'secondary' : 'primary'}
+              icon={adding ? X : Plus}
+              aria-expanded={adding}
+              aria-controls={addFormId}
+              disabled={atCap && !adding}
+              aria-describedby={atCap ? capLineId : undefined}
+              onClick={() => open(adding ? IDLE : addMode({}))}
+            >
+              {adding ? t('common.cancel') : t('vault:addSecret')}
+            </HeaderButton>
+          </div>
         }
       >
         {atCap && (
@@ -256,6 +265,16 @@ export function SecretsManager({
           </div>
         )}
       </SurfaceSection>
+
+      {importing && (
+        <ImportEnvDialog
+          // A value the import wrote may be revealed above; the row would keep showing the old one.
+          onImported={(result) => {
+            for (const name of [...result.created, ...result.replaced]) reveal.invalidate(name);
+          }}
+          onClose={() => setImporting(false)}
+        />
+      )}
     </>
   );
 }

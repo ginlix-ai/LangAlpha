@@ -121,20 +121,20 @@ class TestYfFundamentalsLive:
     def test_get_income_statement_quarterly(self):
         from plugins.yfinance.yf_fundamentals_mcp_server import get_income_statement
 
-        result = get_income_statement(_SYMBOL, quarterly=True)
+        result = get_income_statement(_SYMBOL, period="quarter")
         assert "error" not in result, result.get("error")
         assert result["symbol"] == _SYMBOL
         assert result["source"] == "yfinance"
         data = result["data"]
         assert len(data) > 0
-        # Should have common financial metrics (Yahoo-native metric names).
-        keys = set(data.keys())
-        assert keys & {"Total Revenue", "Net Income", "Gross Profit"}
+        assert data[-1]["revenue"] > 0 and "net_income" in data[-1]
+        assert result["units"]["revenue"] == "currency"
+        assert [row["date"] for row in data] == sorted(row["date"] for row in data)
 
     def test_get_income_statement_annual(self):
         from plugins.yfinance.yf_fundamentals_mcp_server import get_income_statement
 
-        result = get_income_statement(_SYMBOL, quarterly=False)
+        result = get_income_statement(_SYMBOL, period="annual")
         assert "error" not in result, result.get("error")
         assert len(result["data"]) > 0
 
@@ -161,9 +161,9 @@ class TestYfFundamentalsLive:
         assert "error" not in result, result.get("error")
         assert result["count"] == 1
         info = result["data"]
-        assert info.get("shortName") or info.get("longName")
+        assert info.get("short_name") or info.get("long_name")
         assert info.get("sector")
-        assert info.get("marketCap", 0) > 0
+        assert info.get("market_cap", 0) > 0
 
     def test_get_earnings_dates(self):
         from plugins.yfinance.yf_fundamentals_mcp_server import get_earnings_dates
@@ -174,7 +174,7 @@ class TestYfFundamentalsLive:
         record = result["data"][0]
         # Check expected columns exist (lowercased/cleaned).
         keys = set(record.keys())
-        assert "eps_estimate" in keys or "reported_eps" in keys
+        assert "eps_estimated" in keys or "eps_actual" in keys
 
     def test_get_earnings_data_fixed(self):
         """Verify the earnings tool works with the earnings_history API."""
@@ -186,7 +186,7 @@ class TestYfFundamentalsLive:
         record = result["data"][0]
         # Should have EPS estimate/actual from earnings_history.
         keys = set(record.keys())
-        assert "epsestimate" in keys or "epsactual" in keys
+        assert "eps_estimated" in keys or "eps_actual" in keys
 
     def test_compare_financials(self):
         from plugins.yfinance.yf_fundamentals_mcp_server import compare_financials
@@ -195,6 +195,7 @@ class TestYfFundamentalsLive:
         assert result["statement_type"] == "income"
         assert _SYMBOL in result["data"]
         assert "MSFT" in result["data"]
+        assert "revenue" in result["data"]["MSFT"][-1]
 
     def test_compare_valuations(self):
         from plugins.yfinance.yf_fundamentals_mcp_server import compare_valuations
@@ -234,7 +235,7 @@ class TestYfAnalysisLive:
         """Verify the news tool works with yfinance's xhr/ncp API."""
         from plugins.yfinance.yf_analysis_mcp_server import get_news
 
-        result = get_news(_SYMBOL, count=5)
+        result = get_news(_SYMBOL, limit=5)
         assert "error" not in result, result.get("error")
         assert result["count"] > 0
         # Verify we get actual article data (not all-None fields).
@@ -245,7 +246,7 @@ class TestYfAnalysisLive:
     def test_get_news_tab_press_releases(self):
         from plugins.yfinance.yf_analysis_mcp_server import get_news
 
-        result = get_news(_SYMBOL, count=5, tab="press releases")
+        result = get_news(_SYMBOL, limit=5, tab="press releases")
         # May be empty for some tickers (a success envelope with empty data);
         # if it does error, it must be a well-formed error envelope.
         assert "error" not in result or "detail" in result
@@ -302,7 +303,7 @@ class TestYfAnalysisLive:
         assert result["count"] > 0
         rec = result["data"][0]
         assert "firm" in rec
-        assert "tograde" in rec
+        assert "to_grade" in rec
 
     def test_get_earnings_history(self):
         from plugins.yfinance.yf_analysis_mcp_server import get_earnings_history
@@ -387,7 +388,7 @@ class TestYfMarketLive:
         filters = [
             {"operator": "gt", "operands": ["percentchange", 1]},
         ]
-        result = screen_stocks(filters=filters, count=10)
+        result = screen_stocks(filters=filters, limit=10)
         assert "error" not in result, result.get("error")
         assert "data" in result
 

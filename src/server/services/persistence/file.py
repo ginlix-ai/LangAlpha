@@ -68,7 +68,7 @@ class FilePersistenceService:
     """One name for the modules above, bound rather than re-typed.
 
     Every entry point that touches the sandbox takes a ``WorkspaceLayout``
-    naming the project folder to mirror; see ``services.workspace_layout`` for
+    naming the project folder to mirror; see ``ports.workspace_layout`` for
     how a caller resolves one.
     """
 

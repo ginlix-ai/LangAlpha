@@ -18,11 +18,12 @@ from src.server.database.runs.outbox import (
 from src.server.services.report_back.handoff import core
 from src.server.services.report_back import subagent as task_report_back
 from src.server.services.report_back.handoff.pointer import ClearOutcome
+from src.server.ports import outbox as outbox_port
 from src.server.services import hook_outbox
 from src.server.services.hook_outbox import HookOutboxDrainer
 
 EXECUTOR_MOD = "src.server.services.report_back.handoff.executor"
-RESERVE_MOD = "src.server.services.report_back.handoff.reserve"
+PHANTOMS_MOD = "src.server.services.report_back.handoff.phantoms"
 POINTER_MOD = "src.server.services.report_back.handoff.pointer"
 WAKE_MOD = "src.server.services.report_back.handoff.wake"
 
@@ -34,6 +35,16 @@ def _registered_executors():
     Registration is idempotent for the same function, so autouse is safe."""
     core.register_outbox_executors()
     task_report_back.register_outbox_executors()
+
+
+@pytest.fixture(autouse=True)
+def _clears_cover_their_own_generation():
+    """A clear's run took no newer watch in (``executor.covering_gen``)."""
+    with patch(
+        "src.server.database.runs.lifecycle.run_has_dispatch_gen",
+        AsyncMock(return_value=False),
+    ):
+        yield
 
 
 # ---------------------------------------------------------------------------
@@ -93,11 +104,12 @@ _RELEASES_ITS_PAIR = {
 
 
 class TestBuildFinalizeJobs:
-    def test_completed_ptc_gets_burst_release_and_report_back(self):
+    def test_a_completed_analyst_run_gets_burst_release_and_report_back(self):
         jobs = _jobs("completed")
         assert _types(jobs) == ["burst_release", "report_back", "user_feed"]
         rb = next(j for j in jobs if j.hook_type == "report_back")
         assert rb.payload == {
+            "analyst_thread_id": "ptc-1",
             "ptc_thread_id": "ptc-1",
             "dispatch_gen": None,
             "final_status": "completed",
@@ -108,7 +120,7 @@ class TestBuildFinalizeJobs:
 
     def test_origin_dispatcher_thread_keys_the_whole_lifecycle_chain(self):
         """One ordering rule: every report-back-lifecycle job keys on the
-        WATCHING Chief of Staff thread, so N dispatched PTCs reporting into one
+        WATCHING Chief of Staff thread, so N dispatched analysts reporting into one
         such thread serialize strictly across competing drainers."""
         for status, hook in [
             ("completed", "report_back"),
@@ -120,15 +132,15 @@ class TestBuildFinalizeJobs:
             job = next(j for j in jobs if j.hook_type == hook)
             assert job.ordering_key == "cos-9", (status, hook)
 
-    def test_interrupted_ptc_gets_needs_input_wake(self):
+    def test_an_interrupted_analyst_run_gets_needs_input_wake(self):
         jobs = _jobs("interrupted")
         assert _types(jobs) == ["burst_release", "needs_input_wake", "user_feed"]
         wake = next(j for j in jobs if j.hook_type == "needs_input_wake")
-        assert wake.payload == {"ptc_thread_id": "ptc-1"}
+        assert wake.payload == {"analyst_thread_id": "ptc-1", "ptc_thread_id": "ptc-1"}
         assert wake.ordering_key == "ptc-1"
 
     @pytest.mark.parametrize("status", ["error", "cancelled"])
-    def test_a_stopped_or_failed_ptc_run_reports_back_how_it_ended(self, status):
+    def test_a_stopped_or_failed_analyst_run_reports_back_how_it_ended(self, status):
         """The watching thread promised the user a report; a stop or a
         failure is delivered like a result, and the summary's own completion
         releases the pair, so nothing tears it down here."""
@@ -136,6 +148,7 @@ class TestBuildFinalizeJobs:
         assert _types(jobs) == ["burst_release", "report_back", "user_feed"]
         rb = next(j for j in jobs if j.hook_type == "report_back")
         assert rb.payload == {
+            "analyst_thread_id": "ptc-1",
             "ptc_thread_id": "ptc-1",
             "dispatch_gen": "gen-3",
             "final_status": status,
@@ -154,14 +167,14 @@ class TestBuildFinalizeJobs:
                 },
             ),
             (
-                {"thread_id": "home-1", "report_back_ptc_thread_id": "ptc-9"},
+                {"thread_id": "home-1", "report_back_analyst_thread_id": "ptc-9"},
                 _RELEASES_ITS_PAIR,
             ),
         ],
-        ids=["dispatched_ptc", "summary_on_home"],
+        ids=["dispatched_analyst", "summary_on_home"],
     )
     def test_the_runs_role_decides_what_it_owes(self, role, owed):
-        """A dispatched PTC run reports however it ends and wakes its watcher
+        """A dispatched analyst's run reports however it ends and wakes its watcher
         when it asks the user something. A summary run is the report-back
         itself, so it only releases its pair once over: if it owed another
         report, a failing summary would report on itself."""
@@ -177,11 +190,12 @@ class TestBuildFinalizeJobs:
         jobs = _jobs(
             status,
             thread_id="home-1",
-            report_back_ptc_thread_id="ptc-9",
+            report_back_analyst_thread_id="ptc-9",
             origin_dispatch_gen="gen-3",
         )
         (wc,) = [j for j in jobs if j.hook_type == "watch_clear"]
         assert wc.payload == {
+            "analyst_thread_id": "ptc-9",
             "ptc_thread_id": "ptc-9",
             "user_id": "u-1",
             "error_wake": status != "completed",
@@ -245,7 +259,7 @@ class TestBuildFinalizeJobs:
                 "conversation_response_id": "run-7",
                 "conversation_thread_id": "ptc-7",
                 "metadata": {
-                    "msg_type": "ptc",
+                    "msg_type": "agent",
                     "user_id": "u-7",
                     "burst_slot_id": "slot-7",
                     "origin_home_thread_id": "cos-7",
@@ -255,10 +269,31 @@ class TestBuildFinalizeJobs:
         jobs = factory("error")
         assert _types(jobs) == ["burst_release", "report_back", "user_feed"]
         rb = next(j for j in jobs if j.hook_type == "report_back")
-        assert rb.payload["ptc_thread_id"] == "ptc-7"
+        assert rb.payload["analyst_thread_id"] == rb.payload["ptc_thread_id"] == "ptc-7"
         assert rb.payload["final_status"] == "error"
         # START-stamped origin routes the chain to the watching Chief of Staff thread.
         assert rb.ordering_key == "cos-7"
+
+    @pytest.mark.parametrize(
+        "stamped",
+        [
+            {"report_back_analyst_thread_id": "ptc-9"},
+            {"report_back_ptc_thread_id": "ptc-9"},
+        ],
+        ids=["this_build", "earlier_build"],
+    )
+    def test_a_summary_run_releases_its_pair_under_either_metadata_name(self, stamped):
+        """A run started by the build before this one names its analyst only
+        under the earlier key, and either build may finalize either's run."""
+        factory = build_finalize_jobs_from_run_row(
+            {
+                "conversation_response_id": "run-8",
+                "conversation_thread_id": "home-1",
+                "metadata": {"msg_type": "agent", "user_id": "u-1", **stamped},
+            }
+        )
+        (wc,) = [j for j in factory("completed") if j.hook_type == "watch_clear"]
+        assert wc.payload["analyst_thread_id"] == wc.payload["ptc_thread_id"] == "ptc-9"
 
     def test_an_automation_turn_settles_its_firing_on_every_terminal(self):
         """The firing ends as its run did, whichever worker finalized it. A
@@ -268,7 +303,7 @@ class TestBuildFinalizeJobs:
             "conversation_response_id": "run-7",
             "conversation_thread_id": "home-7",
             "metadata": {
-                "msg_type": "ptc",
+                "msg_type": "agent",
                 "user_id": "u-7",
                 "workspace_id": "ws-7",
                 "automation_execution_id": "exec-7",
@@ -300,14 +335,14 @@ class TestBuildFinalizeJobs:
 def _cache_with_origin(origin, marker=None):
     """Fake cache keyed like the executor reads it: the ptc-1 origin blob and
     (optionally) the ptc-1 admission marker; everything else reads None."""
-    from src.server.services.report_back.handoff.keys import ptc_origin_key
+    from src.server.contracts.handoff_keys import origin_key
 
     cache = MagicMock()
     cache.enabled = True
     cache.client = MagicMock()
     cache.client.publish = AsyncMock()
     values = {
-        ptc_origin_key("ptc-1"): origin,
+        origin_key("ptc-1"): origin,
         "workflow:status:ptc-1": marker,
     }
     cache.get_strict = AsyncMock(side_effect=lambda key: values.get(key))
@@ -327,9 +362,16 @@ def _guard(owned: bool = True):
 
 class TestExecWatchClear:
     @pytest.mark.asyncio
-    async def test_clears_via_origin_and_wakes_on_error(self):
-        from src.server.services.report_back.handoff.keys import (
-            ptc_origin_key,
+    @pytest.mark.parametrize(
+        "named",
+        [{"analyst_thread_id": "ptc-1"}, {"ptc_thread_id": "ptc-1"}],
+        ids=["this_build", "earlier_build"],
+    )
+    async def test_clears_via_origin_and_wakes_on_error(self, named):
+        """A row the build before this one enqueued names the analyst only
+        under the earlier key."""
+        from src.server.contracts.handoff_keys import (
+            origin_key,
             thread_wake_key,
         )
 
@@ -344,12 +386,12 @@ class TestExecWatchClear:
             await core._exec_watch_clear(
                 _job(
                     hook_type="watch_clear",
-                    payload={"ptc_thread_id": "ptc-1", "user_id": "u-1", "error_wake": True},
+                    payload={**named, "user_id": "u-1", "error_wake": True},
                     ordering_key="cos-1",
                 )
             )
 
-        cache.get_strict.assert_awaited_once_with(ptc_origin_key("ptc-1"))
+        cache.get_strict.assert_awaited_once_with(origin_key("ptc-1"))
         mock_clear.assert_awaited_once_with(
             cache, "ptc-1", "cos-1", user_id="u-1", expected_gen=None,
             refuse_if_pointer=False,
@@ -379,7 +421,7 @@ class TestExecWatchClear:
             await core._exec_watch_clear(
                 _job(
                     hook_type="watch_clear",
-                    payload={"ptc_thread_id": "ptc-1", "user_id": "u-1", "error_wake": True},
+                    payload={**_analyst("ptc-1"), "user_id": "u-1", "error_wake": True},
                     ordering_key="ptc-1",
                 )
             )
@@ -387,7 +429,7 @@ class TestExecWatchClear:
             "job-1",
             attempts=1,
             ordering_key="cos-1",
-            max_attempts=hook_outbox.MAX_ATTEMPTS,
+            max_attempts=outbox_port.MAX_ATTEMPTS,
         )
         mock_clear.assert_not_called()
         cache.client.publish.assert_not_awaited()
@@ -413,7 +455,7 @@ class TestExecWatchClear:
                 _job(
                     hook_type="watch_clear",
                     payload={
-                        "ptc_thread_id": "ptc-1",
+                        **_analyst("ptc-1"),
                         "user_id": "u-1",
                         "error_wake": True,
                         "dispatch_gen": "g-1",
@@ -445,7 +487,7 @@ class TestExecWatchClear:
             await core._exec_watch_clear(
                 _job(
                     hook_type="watch_clear",
-                    payload={"ptc_thread_id": "ptc-1", "user_id": "u-1", "error_wake": True},
+                    payload={**_analyst("ptc-1"), "user_id": "u-1", "error_wake": True},
                     ordering_key="ptc-1",
                 )
             )
@@ -471,14 +513,14 @@ class TestExecWatchClear:
             f"{POINTER_MOD}.clear_handoff_report_back",
             mock_clear,
         ), patch(
-            f"{RESERVE_MOD}.resolve_orphaned_watch",
+            f"{PHANTOMS_MOD}.resolve_orphaned_watch",
             mock_resolve,
         ):
             await core._exec_watch_clear(
                 _job(
                     hook_type="watch_clear",
                     payload={
-                        "ptc_thread_id": "ptc-1",
+                        **_analyst("ptc-1"),
                         "user_id": "u-1",
                         "error_wake": True,
                         "dispatch_gen": "g-OLD",
@@ -502,7 +544,7 @@ class TestExecWatchClear:
         failure signal — the pair's client-facing state is durably resolved
         (and the phantom receipted) BEFORE the wake goes out, even though
         the teardown stays fenced."""
-        from src.server.services.report_back.handoff.keys import thread_wake_key
+        from src.server.contracts.handoff_keys import thread_wake_key
 
         cache = _cache_with_origin(
             {"home_thread_id": "cos-1", "user_id": "u-1", "dispatch_gen": "g-PHANTOM"},
@@ -515,14 +557,14 @@ class TestExecWatchClear:
             f"{POINTER_MOD}.clear_handoff_report_back",
             mock_clear,
         ), patch(
-            f"{RESERVE_MOD}.resolve_orphaned_watch",
+            f"{PHANTOMS_MOD}.resolve_orphaned_watch",
             mock_resolve,
         ):
             await core._exec_watch_clear(
                 _job(
                     hook_type="watch_clear",
                     payload={
-                        "ptc_thread_id": "ptc-1",
+                        **_analyst("ptc-1"),
                         "user_id": "u-1",
                         "error_wake": True,
                         "dispatch_gen": "g-OLD",
@@ -558,14 +600,14 @@ class TestExecWatchClear:
             f"{POINTER_MOD}.clear_handoff_report_back",
             mock_clear,
         ), patch(
-            f"{RESERVE_MOD}.resolve_orphaned_watch",
+            f"{PHANTOMS_MOD}.resolve_orphaned_watch",
             mock_resolve,
         ):
             await core._exec_watch_clear(
                 _job(
                     hook_type="watch_clear",
                     payload={
-                        "ptc_thread_id": "ptc-1",
+                        **_analyst("ptc-1"),
                         "user_id": "u-1",
                         "error_wake": True,
                         "dispatch_gen": "g-OLD",
@@ -591,7 +633,7 @@ class TestExecWatchClear:
             f"{POINTER_MOD}.clear_handoff_report_back",
             mock_clear,
         ), patch(
-            f"{RESERVE_MOD}.resolve_orphaned_watch",
+            f"{PHANTOMS_MOD}.resolve_orphaned_watch",
             mock_resolve,
         ):
             with pytest.raises(ConnectionError):
@@ -599,7 +641,7 @@ class TestExecWatchClear:
                     _job(
                         hook_type="watch_clear",
                         payload={
-                            "ptc_thread_id": "ptc-1",
+                            **_analyst("ptc-1"),
                             "user_id": "u-1",
                             "error_wake": True,
                             "dispatch_gen": "g-OLD",
@@ -625,7 +667,7 @@ class TestExecWatchClear:
             await core._exec_watch_clear(
                 _job(
                     hook_type="watch_clear",
-                    payload={"ptc_thread_id": "ptc-1", "user_id": "u-1", "error_wake": False},
+                    payload={**_analyst("ptc-1"), "user_id": "u-1", "error_wake": False},
                     ordering_key="cos-1",
                 )
             )
@@ -649,14 +691,14 @@ class TestExecWatchClear:
             f"{POINTER_MOD}.clear_handoff_report_back",
             mock_clear,
         ), patch(
-            f"{RESERVE_MOD}.resolve_orphaned_watch",
+            f"{PHANTOMS_MOD}.resolve_orphaned_watch",
             mock_resolve,
         ):
             await core._exec_watch_clear(
                 _job(
                     hook_type="watch_clear",
                     payload={
-                        "ptc_thread_id": "ptc-1",
+                        **_analyst("ptc-1"),
                         "user_id": "u-1",
                         "error_wake": False,
                         "dispatch_gen": "g-OLD",
@@ -686,14 +728,14 @@ class TestExecWatchClear:
             f"{POINTER_MOD}.clear_handoff_report_back",
             mock_clear,
         ), patch(
-            f"{RESERVE_MOD}.resolve_orphaned_watch",
+            f"{PHANTOMS_MOD}.resolve_orphaned_watch",
             mock_resolve,
         ):
             await core._exec_watch_clear(
                 _job(
                     hook_type="watch_clear",
                     payload={
-                        "ptc_thread_id": "ptc-1",
+                        **_analyst("ptc-1"),
                         "user_id": "u-1",
                         "error_wake": False,
                         "dispatch_gen": "g-OLD",
@@ -724,7 +766,7 @@ class TestExecWatchClear:
             await core._exec_watch_clear(
                 _job(
                     hook_type="watch_clear",
-                    payload={"ptc_thread_id": "cos-1", "user_id": "u-1", "error_wake": True},
+                    payload={**_analyst("cos-1"), "user_id": "u-1", "error_wake": True},
                 )
             )
         mock_clear.assert_not_called()
@@ -746,7 +788,7 @@ class TestExecWatchClear:
                 await core._exec_watch_clear(
                     _job(
                         hook_type="watch_clear",
-                        payload={"ptc_thread_id": "ptc-1", "error_wake": True},
+                        payload={**_analyst("ptc-1"), "error_wake": True},
                         ordering_key="cos-1",
                     )
                 )
@@ -765,14 +807,14 @@ class TestExecWatchClear:
                 await core._exec_watch_clear(
                     _job(
                         hook_type="watch_clear",
-                        payload={"ptc_thread_id": "ptc-1", "error_wake": True},
+                        payload={**_analyst("ptc-1"), "error_wake": True},
                     )
                 )
             with pytest.raises(ConnectionError):
                 await core._exec_needs_input_wake(
                     _job(
                         hook_type="needs_input_wake",
-                        payload={"ptc_thread_id": "ptc-1"},
+                        payload={**_analyst("ptc-1")},
                     )
                 )
 
@@ -796,10 +838,10 @@ class TestExecWatchClear:
             outbox_db, "nack_outbox_job", AsyncMock(return_value="pending")
         ) as nack:
             await drainer._execute(
-                _job(hook_type="watch_clear", payload={"ptc_thread_id": "ptc-1"})
+                _job(hook_type="watch_clear", payload={**_analyst("ptc-1")})
             )
             await drainer._execute(
-                _job(hook_type="needs_input_wake", payload={"ptc_thread_id": "ptc-1"})
+                _job(hook_type="needs_input_wake", payload={**_analyst("ptc-1")})
             )
         assert nack.await_count == 2
         ack.assert_not_awaited()
@@ -818,14 +860,19 @@ class TestExecReportBack:
             f"{EXECUTOR_MOD}.execute_report_back",
             AsyncMock(),
         ) as exec_rb:
-            job = _job(hook_type="report_back", payload={"ptc_thread_id": "ptc-1"})
+            job = _job(hook_type="report_back", payload={**_analyst("ptc-1")})
             await core._exec_handoff_report_back(job)
         exec_rb.assert_awaited_once_with(job)
 
 
 # ---------------------------------------------------------------------------
-# Drainer execute: ack on success, nack on failure, unknown type nacked
+# Drainer execute: ack on success, nack on failure, unknown type handed back
 # ---------------------------------------------------------------------------
+
+
+def _analyst(thread_id):
+    """The analyst's thread as this build's enqueue writes it, under both names."""
+    return {"analyst_thread_id": thread_id, "ptc_thread_id": thread_id}
 
 
 def _job(hook_type="burst_release", payload=None, ordering_key=None):
@@ -846,7 +893,7 @@ class TestDrainerExecute:
 
         drainer = HookOutboxDrainer()
         with patch.dict(
-            hook_outbox._EXECUTORS, {"burst_release": AsyncMock()}
+            outbox_port._EXECUTORS, {"burst_release": AsyncMock()}
         ), patch.object(outbox_db, "ack_outbox_job", AsyncMock()) as ack, patch.object(
             outbox_db, "nack_outbox_job", AsyncMock()
         ) as nack:
@@ -861,28 +908,117 @@ class TestDrainerExecute:
 
         drainer = HookOutboxDrainer()
         with patch.dict(
-            hook_outbox._EXECUTORS,
+            outbox_port._EXECUTORS,
             {"burst_release": AsyncMock(side_effect=RuntimeError("boom"))},
         ), patch.object(outbox_db, "ack_outbox_job", AsyncMock()) as ack, patch.object(
             outbox_db, "nack_outbox_job", AsyncMock(return_value="pending")
         ) as nack:
             await drainer._execute(_job())
         nack.assert_awaited_once_with(
-            "job-1", attempts=1, max_attempts=hook_outbox.MAX_ATTEMPTS
+            "job-1", attempts=1, max_attempts=outbox_port.MAX_ATTEMPTS
         )
         ack.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_unknown_hook_type_nacks_toward_dead(self):
+    async def test_an_unknown_hook_type_is_left_for_a_live_build_that_runs_it(self):
+        """A newer build sharing the table wrote it: handed back, never nacked."""
         from src.server.database.runs import outbox as outbox_db
 
         drainer = HookOutboxDrainer()
-        with patch.object(outbox_db, "ack_outbox_job", AsyncMock()) as ack, patch.object(
+        with patch.object(
+            outbox_db, "hand_back_unknown_type", AsyncMock(return_value=True)
+        ) as hand_back, patch.object(outbox_db, "ack_outbox_job", AsyncMock()) as ack, patch.object(
+            outbox_db, "nack_outbox_job", AsyncMock()
+        ) as nack:
+            await drainer._execute(_job(hook_type="not_a_hook"))
+        hand_back.assert_awaited_once_with(
+            "job-1",
+            attempts=1,
+            retry_seconds=hook_outbox.UNKNOWN_TYPE_RETRY_SECONDS,
+            live_seconds=hook_outbox.EXECUTOR_PRESENCE_LIVE,
+        )
+        nack.assert_not_awaited()
+        ack.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "hand_back",
+        [AsyncMock(return_value=False), AsyncMock(side_effect=RuntimeError("db down"))],
+        ids=["no-live-build-runs-it", "hand-back-failed"],
+    )
+    async def test_an_unknown_hook_type_no_live_build_runs_is_nacked_toward_dead(
+        self, hand_back
+    ):
+        from src.server.database.runs import outbox as outbox_db
+
+        drainer = HookOutboxDrainer()
+        with patch.object(outbox_db, "hand_back_unknown_type", hand_back), patch.object(
+            outbox_db, "ack_outbox_job", AsyncMock()
+        ) as ack, patch.object(
             outbox_db, "nack_outbox_job", AsyncMock(return_value="dead")
         ) as nack:
             await drainer._execute(_job(hook_type="not_a_hook"))
-        nack.assert_awaited_once()
+        nack.assert_awaited_once_with(
+            "job-1", attempts=1, max_attempts=outbox_port.MAX_ATTEMPTS
+        )
         ack.assert_not_awaited()
+        assert drainer._set_aside == {}
+
+    @pytest.mark.asyncio
+    async def test_a_type_handed_back_is_not_claimed_again_for_a_while(self):
+        """A backlog of a newer build's jobs is that build's to take, not this
+        one's to hand back over and over."""
+        from src.server.database.runs import outbox as outbox_db
+
+        drainer = HookOutboxDrainer()
+        with patch.object(
+            outbox_db, "hand_back_unknown_type", AsyncMock(return_value=True)
+        ):
+            await drainer._execute(_job(hook_type="not_a_hook"))
+
+        async def one_pass():
+            claim = AsyncMock(return_value=[])
+
+            async def stop():
+                drainer._stopping.set()
+
+            with patch.object(drainer, "_run_due_sweeps", AsyncMock()), patch.object(
+                outbox_db, "claim_outbox_jobs", claim
+            ), patch.object(drainer, "_wait_for_nudge", stop):
+                drainer._stopping.clear()
+                await drainer._loop()
+            return claim.await_args.kwargs["excluded_hook_types"]
+
+        assert await one_pass() == ["not_a_hook"]
+        drainer._set_aside["not_a_hook"] = 0.0  # its while is over
+        assert await one_pass() is None
+
+    @pytest.mark.asyncio
+    async def test_a_dead_letter_counts_the_attempts_spent_not_the_claims(self):
+        from src.server.database.runs import outbox as outbox_db
+
+        drainer = HookOutboxDrainer()
+        job = {**_job(hook_type="not_a_hook", payload={"waited": 7}), "attempts": 12}
+        with patch.object(
+            outbox_db, "hand_back_unknown_type", AsyncMock(return_value=False)
+        ), patch.object(
+            outbox_db, "nack_outbox_job", AsyncMock(return_value="dead")
+        ), patch.object(hook_outbox.logger, "error") as error:
+            await drainer._execute(job)
+        assert "dead after 5 attempts" in error.call_args.args[0]
+
+    @pytest.mark.asyncio
+    async def test_the_first_pass_records_the_types_this_drainer_runs(self):
+        """Before it claims anything, so an older build sees it live."""
+        from src.server.database.runs import outbox as outbox_db
+
+        drainer = HookOutboxDrainer()
+        assert drainer._sweeps[0].name == "executor presence"
+        with patch.dict(
+            outbox_port._EXECUTORS, {"burst_release": AsyncMock()}, clear=True
+        ), patch.object(outbox_db, "record_executor_presence", AsyncMock()) as record:
+            assert list(await drainer._sweeps[0].run()) == []
+        record.assert_awaited_once_with(["burst_release"])
 
     @pytest.mark.asyncio
     async def test_a_steer_out_of_attempts_is_settled_not_dead_lettered(self):
@@ -894,9 +1030,9 @@ class TestDrainerExecute:
         job = _job(hook_type="steer", payload={"target": "task", "sender": "user"})
         closed, exhausted = AsyncMock(), AsyncMock()
         with patch.dict(
-            hook_outbox._EXECUTORS, {"steer": AsyncMock(side_effect=RuntimeError("boom"))}
-        ), patch.dict(hook_outbox._CLOSE_FOLLOWUPS, {"steer": closed}), patch.dict(
-            hook_outbox._EXHAUST_FOLLOWUPS, {"steer": exhausted}
+            outbox_port._EXECUTORS, {"steer": AsyncMock(side_effect=RuntimeError("boom"))}
+        ), patch.dict(outbox_port._CLOSE_FOLLOWUPS, {"steer": closed}), patch.dict(
+            outbox_port._EXHAUST_FOLLOWUPS, {"steer": exhausted}
         ), patch.object(
             outbox_db, "nack_outbox_job", AsyncMock(return_value="exhausted")
         ), patch.object(hook_outbox.logger, "error") as error:
@@ -912,9 +1048,9 @@ class TestDrainerExecute:
         from src.server.database.runs import outbox as outbox_db
 
         drainer = HookOutboxDrainer()
-        job = {**_job(hook_type="market_target"), "attempts": hook_outbox.MAX_ATTEMPTS}
+        job = {**_job(hook_type="market_target"), "attempts": outbox_port.MAX_ATTEMPTS}
         with patch.dict(
-            hook_outbox._EXECUTORS,
+            outbox_port._EXECUTORS,
             {"market_target": AsyncMock(side_effect=RuntimeError("boom"))},
         ), patch.object(
             outbox_db, "nack_outbox_job", AsyncMock(return_value="exhausted")
@@ -929,7 +1065,7 @@ class TestDrainerExecute:
         from src.server.services.report_back import steer_executor
 
         steer_executor.register_outbox_executors()
-        assert hook_outbox._EXHAUST_FOLLOWUPS["steer"] is steer_executor._on_exhausted
+        assert outbox_port._EXHAUST_FOLLOWUPS["steer"] is steer_executor._on_exhausted
 
     # Dead-letter compensation is inserted ATOMICALLY inside
     # nack_outbox_job / park_exhausted_jobs (data-modifying CTE) — there is
@@ -944,12 +1080,24 @@ class TestDrainerExecute:
 # ---------------------------------------------------------------------------
 
 
+def test_a_nudge_reaches_this_processs_drainer(monkeypatch):
+    """Every domain nudges through the port, so the drainer binds its wake
+    there when it is made; a nudge with no drainer in the process wakes
+    nothing and raises nothing."""
+    monkeypatch.setattr(outbox_port, "_wake", None)
+    outbox_port.nudge()  # no drainer made: nothing to wake, nothing raised
+    drainer = HookOutboxDrainer()
+    assert not drainer._nudge.is_set()
+    outbox_port.nudge()
+    assert drainer._nudge.is_set()
+
+
 class TestExecutorRegistry:
     def test_same_function_is_idempotent(self):
         core.register_outbox_executors()
         core.register_outbox_executors()
         assert (
-            hook_outbox._EXECUTORS["watch_clear"]
+            outbox_port._EXECUTORS["watch_clear"]
             is core._exec_watch_clear
         )
 
@@ -958,7 +1106,7 @@ class TestExecutorRegistry:
             pass
 
         with pytest.raises(ValueError, match="report_back"):
-            hook_outbox.register_hook_executor("report_back", rogue)
+            outbox_port.register_hook_executor("report_back", rogue)
 
     @pytest.mark.asyncio
     async def test_ack_followup_runs_after_successful_ack(self):
@@ -970,7 +1118,7 @@ class TestExecutorRegistry:
         job = _job(hook_type="task_report_back", payload={"thread_id": "t-1"})
         wake_cache = MagicMock()
         with patch.dict(
-            hook_outbox._EXECUTORS, {"task_report_back": AsyncMock()}
+            outbox_port._EXECUTORS, {"task_report_back": AsyncMock()}
         ), patch.object(
             outbox_db, "ack_outbox_job", AsyncMock()
         ) as ack, patch(
@@ -990,13 +1138,13 @@ class TestExecutorRegistry:
         drainer = HookOutboxDrainer()
         job = _job(hook_type="task_report_back", payload={"thread_id": "t-1"})
         with patch.dict(
-            hook_outbox._EXECUTORS, {"task_report_back": AsyncMock()}
+            outbox_port._EXECUTORS, {"task_report_back": AsyncMock()}
         ), patch.object(
             outbox_db, "ack_outbox_job", AsyncMock()
         ) as ack, patch.object(
             outbox_db, "nack_outbox_job", AsyncMock()
         ) as nack, patch.dict(
-            hook_outbox._CLOSE_FOLLOWUPS,
+            outbox_port._CLOSE_FOLLOWUPS,
             {"task_report_back": AsyncMock(side_effect=RuntimeError("boom"))},
         ):
             await drainer._execute(job)
@@ -1014,12 +1162,12 @@ class TestExecutorRegistry:
         job = _job(hook_type="task_report_back", payload={"thread_id": "t-1"})
         followup = AsyncMock()
         with patch.dict(
-            hook_outbox._EXECUTORS,
+            outbox_port._EXECUTORS,
             {"task_report_back": AsyncMock(side_effect=RuntimeError("boom"))},
         ), patch.object(
             outbox_db, "nack_outbox_job", AsyncMock(return_value=nacked_to)
         ), patch.dict(
-            hook_outbox._CLOSE_FOLLOWUPS, {"task_report_back": followup}
+            outbox_port._CLOSE_FOLLOWUPS, {"task_report_back": followup}
         ):
             await drainer._execute(job)
         assert followup.await_count == (1 if followed_up else 0)
@@ -1034,6 +1182,7 @@ class TestDrainerQuotas:
         import asyncio
 
         from src.server.database.runs import outbox as outbox_db
+        from src.server.database.runs import outbox_alerts as outbox_alerts_db
 
         due = [_job(hook_type="market_target") for _ in range(12)]
         due += [_job(hook_type="steer") for _ in range(4)]
@@ -1059,9 +1208,9 @@ class TestDrainerQuotas:
         ), patch.object(
             outbox_db, "revive_dead_cleanup_jobs", AsyncMock(return_value=[])
         ), patch.object(
-            outbox_db, "revive_dead_alerts", AsyncMock(return_value=[])
+            outbox_alerts_db, "revive_dead_alerts", AsyncMock(return_value=[])
         ), patch.object(
-            outbox_db, "close_unowed_waiting_alerts", AsyncMock(return_value=[])
+            outbox_alerts_db, "close_unowed_waiting_alerts", AsyncMock(return_value=[])
         ), patch.object(
             outbox_db, "purge_terminal_jobs", AsyncMock(return_value=0)
         ), patch.object(
@@ -1085,22 +1234,38 @@ class TestAlertSweeps:
 
     @staticmethod
     def _sweeps(**overrides):
+        from src.server.database.runs import notification_parking as parking_db
         from src.server.database.runs import outbox as outbox_db
+        from src.server.database.runs import outbox_alerts as outbox_alerts_db
 
+        homes = {
+            "revive_dead_alerts": outbox_alerts_db,
+            "close_unowed_waiting_alerts": outbox_alerts_db,
+            "release_for_reachable_computers": parking_db,
+            "close_for_lost_computers": parking_db,
+            "close_stale_parked_reports": parking_db,
+            "release_reports_behind_idle_cards": parking_db,
+        }
         mocks = {
+            "record_executor_presence": AsyncMock(return_value=None),
             "park_exhausted_jobs": AsyncMock(return_value=[]),
             "revive_dead_cleanup_jobs": AsyncMock(return_value=[]),
             "revive_dead_alerts": AsyncMock(return_value=[]),
             "close_unowed_waiting_alerts": AsyncMock(return_value=[]),
             "release_for_reachable_computers": AsyncMock(return_value=[]),
             "close_for_lost_computers": AsyncMock(return_value=[]),
+            "close_stale_parked_reports": AsyncMock(return_value=[]),
+            "release_reports_behind_idle_cards": AsyncMock(return_value=[]),
             "purge_terminal_jobs": AsyncMock(return_value=0),
             "claim_outbox_jobs": AsyncMock(return_value=[]),
             **overrides,
         }
         purge_sources = AsyncMock(return_value=0)
         return mocks, [
-            *(patch.object(outbox_db, name, m) for name, m in mocks.items()),
+            *(
+                patch.object(homes.get(name, outbox_db), name, m)
+                for name, m in mocks.items()
+            ),
             patch("src.server.database.relayed_sources.purge_expired", purge_sources),
         ]
 
@@ -1183,6 +1348,29 @@ class TestAlertSweeps:
         mocks["close_for_lost_computers"].assert_awaited_once()
 
     @pytest.mark.asyncio
+    async def test_a_report_parked_for_a_turn_that_never_ends_is_closed(self):
+        """A report parked behind a credit pause nobody tops up would head its
+        thread's chain for good: the sweep closes it once a minute, and its
+        type's close followup runs as for a dead one."""
+        import contextlib
+
+        drainer = HookOutboxDrainer()
+        closed = {"hook_outbox_id": "t-1", "hook_type": "task_report_back"}
+        followup = AsyncMock()
+        mocks, patches = self._sweeps(
+            close_stale_parked_reports=AsyncMock(return_value=[closed]),
+        )
+        with contextlib.ExitStack() as stack:
+            for p in patches:
+                stack.enter_context(p)
+            stack.enter_context(
+                patch.dict(hook_outbox._CLOSE_FOLLOWUPS, {"task_report_back": followup})
+            )
+            await self._passes(drainer, 3)
+        mocks["close_stale_parked_reports"].assert_awaited_once()
+        followup.assert_awaited_once_with(closed)
+
+    @pytest.mark.asyncio
     async def test_the_close_runs_on_a_shorter_clock_than_the_revive(self):
         """A dead alert must stay dead ten minutes before it qualifies, so
         the revive runs every ten minutes; the close keeps its minute."""
@@ -1238,7 +1426,7 @@ class TestAlertSweeps:
             "hook_outbox_id": "a-1",
             "hook_type": "market_target",
             "status": "pending",
-            "attempts": hook_outbox.MAX_ATTEMPTS,
+            "attempts": outbox_port.MAX_ATTEMPTS,
             "payload": {"exhausted": True},
         }
         _, patches = self._sweeps(park_exhausted_jobs=AsyncMock(return_value=[held]))

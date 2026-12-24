@@ -22,13 +22,13 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-# Both roots: ``ptc_agent`` is imported bare, and the package it pulls in
+# Both roots: ``harness`` is imported bare, and the package it pulls in
 # reaches ``src.*`` from the repo root.
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from ptc_agent.core.sandbox.browser_runtime import protocol  # noqa: E402
-from ptc_agent.core.sandbox.toolset_runtime import units  # noqa: E402
+from harness.core.sandbox.browser_runtime import protocol  # noqa: E402
+from harness.core.sandbox.toolset_runtime import units  # noqa: E402
 
 TABLE = Path(units.__file__).with_name("units.json")
 POLICY_UNIT = "chrome-policy"

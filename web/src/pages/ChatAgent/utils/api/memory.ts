@@ -55,5 +55,3 @@ export async function readWorkspaceMemory(
   );
   return data;
 }
-
-// --- Memo (user-managed document store) -----------------------------------

@@ -51,7 +51,8 @@ from src.server.services.mcp_oauth.lifecycle import (
     ensure_fresh_access_token,
 )
 from src.server.services.writer_guard import advisory_key
-from src.server.utils.egress_guard import EgressBlockedError, PinnedTarget
+from src.utils.egress_guard import EgressBlockedError, PinnedTarget
+from tests.unit.packs.deployment import runs
 
 CONNECTION_ID = "11111111-2222-3333-4444-555555555555"
 USER_ID = "user-lifecycle-1"
@@ -59,6 +60,8 @@ SERVER_NAME = "demo notes"
 SERVER_URL = "https://mcp.demo.test/mcp"
 ISSUER = "https://auth.demo.test"
 LOCK_KEY = advisory_key("mcp_oauth_refresh", CONNECTION_ID)
+#: The orders a disconnect refuses are finance's.
+finance = pytest.mark.pack("finance")
 
 
 def _row(
@@ -381,7 +384,8 @@ class TestHotPath:
         token = await ensure_fresh_access_token(CONNECTION_ID)
 
         assert token == AccessToken(
-            access_token="access-old", token_type="Bearer", generation=3
+            access_token="access-old", token_type="Bearer", generation=3,
+            server_url=SERVER_URL,
         )
         # The whole point of the margin: one read, and the lock manager is
         # never consulted.
@@ -629,7 +633,8 @@ class TestWinner:
 
         # generation 4: the CAS committed exactly one bump over the row we read.
         assert token == AccessToken(
-            access_token="access-new", token_type="Bearer", generation=4
+            access_token="access-new", token_type="Bearer", generation=4,
+            server_url=SERVER_URL,
         )
         [call] = token_endpoint.calls
         assert call["method"] == "POST"
@@ -638,6 +643,9 @@ class TestWinner:
             "grant_type": "refresh_token",
             "refresh_token": "refresh-old",
             "client_id": "client-abc123",
+            # With no resource metadata the connect named the server itself,
+            # and the refresh names what the connect did.
+            "resource": SERVER_URL,
         }
         [commit] = store.commits
         assert commit["expected_generation"] == 3
@@ -659,7 +667,7 @@ class TestWinner:
             refused.append(args)
 
         monkeypatch.setattr(
-            "src.server.database.order_attempts.refuse_attempts_on_connection_change",
+            "src.packs.finance.database.order_attempts.refuse_attempts_on_connection_change",
             _refuse,
         )
         store.row = _row(expires_in=120, generation=3)
@@ -1621,9 +1629,10 @@ class TestHopBlockTagging:
     async def test_a_bounded_body_round_trips_with_wire_framing_stripped(
         self, monkeypatch
     ):
-        # The rebuilt response carries decoded content, so the wire-framing
-        # fields (content-encoding et al.) must not survive to confuse a
-        # reader into decoding twice.
+        # The rebuilt response carries the content as read, so the
+        # wire-framing fields (content-encoding et al.) must not survive to
+        # describe a framing it no longer has. A compressed answer never gets
+        # this far: the hop refuses it.
         async def _pinned(url, **kwargs):
             return self.PINNED
 
@@ -1634,7 +1643,7 @@ class TestHopBlockTagging:
                 _FakeUpstream(
                     headers={
                         "content-type": "application/json",
-                        "content-encoding": "gzip",
+                        "content-encoding": "identity",
                         "content-length": "9999",
                     },
                     chunks=[b'{"ok":', b" true}"],
@@ -1808,8 +1817,9 @@ class _StatusCursor:
         self._log.append(" ".join(sql.split()))
         # The guard parameter is unpacked as optional so that dropping it (and
         # its WHERE clause) reads here as "no guard" — a resurrected row — not
-        # as an unpacking error.
-        new_status, connection_id, *guard = params
+        # as an unpacking error. Between the status and the connection sit the
+        # four flags that say whether a revoke drops the credentials.
+        new_status, (connection_id, *guard) = params[0], params[5:]
         state = self._state
         blocked = bool(guard) and state["status"] == "revoked" and guard[0] != "revoked"
         if connection_id == state["connection_id"] and not blocked:
@@ -2296,12 +2306,15 @@ def disconnect_db(monkeypatch) -> FakeDisconnectDb:
     monkeypatch.setattr(
         "src.server.database.pool.get_db_connection", fake.connection
     )
+    # The locked read of the bundle to revoke at the vendor; None revokes
+    # nothing there, which these tests are not about.
+    monkeypatch.setattr(lifecycle, "settled_bundle", AsyncMock(return_value=None))
     monkeypatch.setattr(lifecycle, "mark_status", fake.write("mark_status"))
     monkeypatch.setattr(
         lifecycle, "revoke_grants_for_connection", fake.write("revoke_grants")
     )
     monkeypatch.setattr(
-        "src.server.database.order_attempts.refuse_attempts_on_connection_change",
+        "src.packs.finance.database.order_attempts.refuse_attempts_on_connection_change",
         fake.write("refuse_open_orders"),
     )
     monkeypatch.setattr(
@@ -2351,6 +2364,26 @@ class TestDisconnectAtomicity:
 
         # Same connection, transaction open, for each — the purge carries the
         # fan-out bump, so nothing is left to commit on its own afterwards.
+        # With finance, its refusal of the open orders rides it too.
+        orders = [("refuse_open_orders", True, 1)] if runs("finance") else []
+        assert disconnect_db.trace == [
+            ("mark_status", True, 1),
+            ("revoke_grants", True, 1),
+            *orders,
+            ("purge_both_tiers", True, 1),
+        ]
+
+    @finance
+    async def test_the_open_orders_are_refused_in_that_transaction(
+        self, disconnect_db, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "src.server.database.mcp_oauth.get_connection",
+            _connected(_project(_row(), Secrets.NONE)),
+        )
+
+        assert await lifecycle.disconnect_server(USER_ID, SERVER_NAME) is True
+
         assert disconnect_db.trace == [
             ("mark_status", True, 1),
             ("revoke_grants", True, 1),

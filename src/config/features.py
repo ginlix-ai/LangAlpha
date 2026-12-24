@@ -18,12 +18,13 @@ Three definition layers, resolved in order (with an organization tier between
 the last two, when the auth service places the user in one; see
 ``effective_flags``):
 
-1. **Catalog** (this module): every feature the codebase knows about, with its
-   hard defaults and the frontend-facing copy (label, description and what
-   Experiments shows a user deciding), in English; a web locale translates
-   them under ``settings.featureCatalog.<key>`` (``web/src/locales``) and
-   falls back to this copy. A feature must be
-   declared here to exist anywhere else.
+1. **Catalog** (this module, with what each installed agent part declares
+   placed in by ``AgentPart.features``): every feature the codebase knows
+   about, with its hard defaults and the frontend-facing copy (label,
+   description and what Experiments shows a user deciding), in English; a
+   web locale translates them under ``settings.featureCatalog.<key>``
+   (``web/src/locales``) and falls back to this copy. A feature must be
+   declared here or by a pack to exist anywhere else.
 2. **Deployment posture** (``config.yaml`` ``features:`` section): per-deploy
    override of ``enabled`` / ``gate`` / ``min_tier``; unset fields inherit
    the catalog.
@@ -35,12 +36,20 @@ Server code resolves per-user via ``src.server.services.features``; this
 module stays user-agnostic so the agent library can consult defaults.
 """
 
-from dataclasses import dataclass
+from __future__ import annotations
+
+import functools
+from dataclasses import dataclass, replace
 from enum import StrEnum
-from typing import Literal, Mapping, NamedTuple
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Literal, Mapping, NamedTuple
 
 from src.config import settings
+from src.config.product import get_product
 from src.config.settings import get_infrastructure_config
+
+if TYPE_CHECKING:
+    from harness.agent.parts import AgentPart
 
 
 class FeatureGate(StrEnum):
@@ -109,7 +118,24 @@ class FeatureSpec:
     requires: tuple[str, ...] = ()
 
 
-FEATURES: dict[str, FeatureSpec] = {
+@dataclass(frozen=True)
+class PlacedFeature:
+    """A pack's feature and its place in the catalog.
+
+    ``after`` names the feature this one follows: the catalog's own, or one
+    this or an earlier pack placed; None places it first. It goes after its
+    anchor and after everything already placed on that anchor or on a
+    feature placed on it, so what one pack places stays together.
+    """
+
+    spec: FeatureSpec
+    after: str | None
+
+
+# The catalog's own features. Read through ``feature_catalog``, which places
+# the loaded packs' among them and fills ``{product}`` in each description
+# with the product's name.
+_OWN: dict[str, FeatureSpec] = {
     "agent_plan": FeatureSpec(
         key="agent_plan",
         label="Show the agent's plan",
@@ -133,33 +159,47 @@ FEATURES: dict[str, FeatureSpec] = {
             ),
         ),
     ),
-    "market_watch": FeatureSpec(
-        key="market_watch",
-        label="Market watch",
+    # Turning Bots off hides the routes but keeps the person's bots and threads.
+    "bots": FeatureSpec(
+        key="bots",
+        label="Bots",
         description=(
-            "Adds a Market watch toggle to chat: keep a list of symbols for a "
-            "thread, and their live quotes stream into the conversation while "
-            "you work."
+            "Make bots: colleagues you describe in a few words and give a "
+            "name, each with one conversation that keeps going. A bot hands "
+            "longer work to threads, which show under it in the sidebar."
         ),
         enabled=True,
-        gate=FeatureGate.OPT_IN,
+        gate=FeatureGate.OPT_OUT,
         category=FeatureCategory.CHAT,
+        preview=True,
         guide=FeatureGuide(
             on_if=(
-                "you trade intraday and want the agent working from the current "
-                "price, not one it looked up earlier."
+                "you come back to the same kind of work often, like a morning "
+                "brief or keeping up with a few projects, and want one place to "
+                "ask for it."
             ),
-            off_if=(
-                "your research runs on filings and fundamentals, where live quotes "
-                "only add noise."
-            ),
-            cost="Slower, costlier turns while a watch list is on",
+            off_if="you would rather start each piece of work in a thread of its own.",
+            cost="Each message to a bot is a turn, as in any chat",
             good_to_know=(
-                "Each quote update is added to what the model reads. That can pull "
-                "the agent off its main task, and the model re-reads more of the "
-                "thread on every turn, which is where the time and cost go."
+                "Work a bot hands off runs as ordinary threads in your "
+                "workspaces, and stays there if you delete the bot."
             ),
         ),
+    ),
+    # On for everyone; a deployment turns it off in config.yaml. It gates
+    # issuing handles alone: off, the title call is as it was, and neither a
+    # new thread nor a hand-off draws one. Handles already given are still
+    # shown and resolved, so one given out keeps working
+    # (``services/thread_handles``).
+    "thread_handles": FeatureSpec(
+        key="thread_handles",
+        label="Thread handles",
+        description=(
+            "Gives each thread a handle, like launch-plan-4821, that you "
+            "and the agent can use wherever a thread's id is asked for."
+        ),
+        enabled=True,
+        gate=FeatureGate.NONE,
     ),
     # The image and the wrapper are on every cloud computer either way: off, the
     # agent is not offered the skill and no one is shown the browser, which keeps
@@ -174,7 +214,7 @@ FEATURES: dict[str, FeatureSpec] = {
             "yourself."
         ),
         enabled=True,
-        gate=FeatureGate.OPT_IN,
+        gate=FeatureGate.OPT_OUT,
         category=FeatureCategory.TOOLS,
         preview=True,
         guide=FeatureGuide(
@@ -222,6 +262,24 @@ FEATURES: dict[str, FeatureSpec] = {
             ),
         ),
     ),
+    # Older workers ignore opt-outs and their Reset can erase them. Keep
+    # Finder disabled with gate: grant during the transition (deploy/k8s/README.md).
+    "finder_sync": FeatureSpec(
+        key="finder_sync",
+        label="Finder sync",
+        description="Allow a paired Mac to download and edit files in Finder.",
+        enabled=True,
+        gate=FeatureGate.OPT_OUT,
+        category=FeatureCategory.TOOLS,
+        guide=FeatureGuide(
+            on_if="you want to work with files in Finder on your Mac.",
+            off_if="you only work with files in the app.",
+            good_to_know="You still need to approve sync on your Mac.",
+            caution="Turning this off stops syncing. macOS may keep downloaded copies.",
+        ),
+    ),
+    # On for everyone, with no switch of the person's own: their memos live in
+    # it. A deployment turns it off for all in ``config.yaml``.
     "drive": FeatureSpec(
         key="drive",
         label="Drive",
@@ -233,21 +291,7 @@ FEATURES: dict[str, FeatureSpec] = {
             "wait in the trash for up to 14 days."
         ),
         enabled=True,
-        gate=FeatureGate.OPT_IN,
-        category=FeatureCategory.TOOLS,
-        preview=True,
-        guide=FeatureGuide(
-            on_if=(
-                "you keep notes, reference files or templates you want the agent "
-                "to use across all your workspaces."
-            ),
-            off_if="your files belong to one workspace each.",
-            good_to_know=(
-                "The agent may change these files at any time. Each change shows "
-                "who made it. Only a memo keeps its earlier versions to compare "
-                "and restore; any other file keeps one copy, from before its last save."
-            ),
-        ),
+        gate=FeatureGate.NONE,
     ),
     "wakeups": FeatureSpec(
         key="wakeups",
@@ -279,34 +323,6 @@ FEATURES: dict[str, FeatureSpec] = {
             caution="Turning this off cancels every pending wakeup.",
         ),
     ),
-    "order_wakeups": FeatureSpec(
-        key="order_wakeups",
-        label="Order wakeups",
-        description=(
-            "When the agent places an order that does not fill at once, it sets "
-            "a wakeup that brings it back to the thread when the order fills, "
-            "partly fills or ends unfilled."
-        ),
-        enabled=True,
-        gate=FeatureGate.OPT_OUT,
-        category=FeatureCategory.AUTONOMY,
-        guide=FeatureGuide(
-            on_if=(
-                "you let the agent place orders and want it to follow through, "
-                "like setting the exit once the entry fills."
-            ),
-            off_if=(
-                "you watch your orders yourself and would rather not pay for a "
-                "turn on each fill."
-            ),
-            cost="Each fill can start a turn",
-            good_to_know=(
-                "Turned off, the agent hears how an order ends only if it sets a "
-                "wakeup itself or you ask."
-            ),
-        ),
-        requires=("wakeups",),
-    ),
     "scratchpad": FeatureSpec(
         key="scratchpad",
         label="Scratchpad and working notes",
@@ -331,6 +347,32 @@ FEATURES: dict[str, FeatureSpec] = {
             good_to_know=(
                 "Archiving a thread deletes its scratchpad and notes, so keep "
                 "anything you want to last in the workspace's own files."
+            ),
+        ),
+    ),
+    # A completed turn's next message, predicted for the composer
+    # (``services.prompt_suggestion``). What it is predicted from is the
+    # account's ``Tuning.suggestion_context``.
+    "prompt_suggestions": FeatureSpec(
+        key="prompt_suggestions",
+        label="Suggested next message",
+        description=(
+            "After each reply, the empty message box shows a message you might "
+            "send next. Press Tab to use it (on a phone, tap its arrow), or just "
+            "type your own."
+        ),
+        enabled=True,
+        gate=FeatureGate.OPT_OUT,
+        category=FeatureCategory.CHAT,
+        guide=FeatureGuide(
+            on_if="you often continue a conversation with a follow-up.",
+            off_if="you find the suggestions distracting or want no extra model calls.",
+            cost="One short model call per reply",
+            good_to_know=(
+                "Nothing is sent until you send it. On your own API key or "
+                "subscription the whole conversation is read, right after a reply "
+                "while that is cheap, and the call is on your account. Choose what "
+                "is read in Settings under Models."
             ),
         ),
     ),
@@ -420,17 +462,6 @@ FEATURES: dict[str, FeatureSpec] = {
             ),
         ),
     ),
-    "a_share_pack": FeatureSpec(
-        key="a_share_pack",
-        label="A-share market pack",
-        description=(
-            "Switches the dashboard news widget to the Chinese-language CN "
-            "market feed (Chinese locales only)."
-        ),
-        enabled=True,
-        gate=FeatureGate.OPT_IN,
-        category=FeatureCategory.DASHBOARD,
-    ),
     # On for everyone. The models are listed only where the backend can run
     # them (``src.llms.claude_code.rows_available``: the ``claude-code`` extra
     # and the at-rest key), and a user's turns run on one once they connect a
@@ -441,7 +472,7 @@ FEATURES: dict[str, FeatureSpec] = {
         label="Claude Code mode",
         description=(
             "Runs your Claude threads through Claude Code on your own Claude "
-            "plan. It signs in with a setup token made for LangAlpha. Claude "
+            "plan. It signs in with a setup token made for {product}. Claude "
             "Code runs on your own computers, and where this "
             "server offers it, also on cloud computers, with your setup token. "
             "Choose where it runs in Settings under Model access."
@@ -460,7 +491,7 @@ FEATURES: dict[str, FeatureSpec] = {
         label="Claude sign-in (legacy)",
         description=(
             "Uses a Claude Pro or Max plan through a sign-in to your Claude "
-            "account, with LangAlpha calling Claude directly. Claude Code mode "
+            "account, with {product} calling Claude directly. Claude Code mode "
             "replaces it."
         ),
         enabled=True,
@@ -494,12 +525,14 @@ FEATURES: dict[str, FeatureSpec] = {
     ),
     # Off in every deployment until one turns it on, and then on only for a
     # member whose organization grants it through its ``features`` block.
+    # The organization's skills follow it alone; the knowledge base, kept in
+    # the Drive, needs the Drive on as well (``knows_kb``).
     "org_library": FeatureSpec(
         key="org_library",
-        label="Organization library",
+        label="Knowledge base",
         description=(
-            "Lets members publish threads, files and skills to a library "
-            "every member of the organization can open."
+            "Lets members publish files, memos and threads to their organization's "
+            "and their teams' knowledge bases, which every member can read."
         ),
         enabled=False,
         gate=FeatureGate.GRANT,
@@ -534,6 +567,23 @@ FEATURES: dict[str, FeatureSpec] = {
         gate=FeatureGate.GRANT,
         requires=("shared_workspaces",),
     ),
+    # Off in every deployment until one turns it on; then on for whoever has
+    # both bots and shared workspaces on, with nothing to choose or grant of
+    # its own. Off, every route seating a bot or reading or posting in a group
+    # chat answers 404, a workspace's list of them is empty, and making one is
+    # refused as for a person without bots (403 ``bots_off``); the seats,
+    # chats and posts made stay until it is on again.
+    "bots_in_shared_workspaces": FeatureSpec(
+        key="bots_in_shared_workspaces",
+        label="Bots in shared workspaces",
+        description=(
+            "Seat your bots in a shared workspace and call one into a thread "
+            "with @, where it answers under its own name."
+        ),
+        enabled=False,
+        gate=FeatureGate.NONE,
+        requires=("bots", "shared_workspaces"),
+    ),
 }
 
 
@@ -552,7 +602,61 @@ def _check_requires(catalog: Mapping[str, FeatureSpec]) -> None:
         seen.add(key)
 
 
-_check_requires(FEATURES)
+class _Catalogs(NamedTuple):
+    running: Mapping[str, FeatureSpec]
+    #: What the absent parts would add: their keys read off, not unknown.
+    absent: Mapping[str, FeatureSpec]
+
+
+@functools.lru_cache(maxsize=8)
+def _catalogs(installed: tuple[AgentPart, ...], absent: tuple[AgentPart, ...]) -> _Catalogs:
+    # Keyed on the parts, as the skill registry is: a process that installs
+    # once builds it once, and a test that swaps them reads its own.
+    from harness.agent.parts import merge_by_part, place_by_anchor
+
+    def declared(parts: tuple[AgentPart, ...]) -> list[tuple[str, tuple[PlacedFeature, ...]]]:
+        return [(p.name, tuple(p.features())) for p in parts if p.features is not None]
+
+    running, away = declared(installed), declared(absent)
+    # Installed and absent alike, so installing a part never decides who
+    # owns a key.
+    merge_by_part(
+        "feature",
+        ((name, {f.spec.key: f for f in placed}) for name, placed in (*running, *away)),
+        taken=dict.fromkeys(_OWN, "the catalog"),
+    )
+    product = get_product().name
+    own = {
+        key: replace(spec, description=spec.description.format(product=product))
+        if "{product}" in spec.description
+        else spec
+        for key, spec in _OWN.items()
+    }
+    specs = {**own, **{f.spec.key: f.spec for _, placed in running for f in placed}}
+    order = place_by_anchor(
+        "feature",
+        list(_OWN),
+        ((name, f.spec.key, f.after) for name, placed in running for f in placed),
+    )
+    catalog = {key: specs[key] for key in order}
+    _check_requires(catalog)
+    absent_specs = {f.spec.key: f.spec for _, placed in away for f in placed}
+    return _Catalogs(MappingProxyType(catalog), MappingProxyType(absent_specs))
+
+
+def _built() -> _Catalogs:
+    # Lazy: the agent package reads this module while it loads.
+    from harness.agent.parts import absent, installed
+
+    return _catalogs(installed(), absent())
+
+
+def feature_catalog() -> Mapping[str, FeatureSpec]:
+    """Every feature this deployment has, in catalog order: the order
+    Experiments lists them in and ``requires`` is checked against. The
+    installed agent parts' flags are placed among the catalog's own; a
+    process that installs none has the catalog's own alone."""
+    return _built().running
 
 
 class SystemFlag(NamedTuple):
@@ -562,14 +666,21 @@ class SystemFlag(NamedTuple):
 
 
 def get_feature_specs() -> dict[str, FeatureSpec]:
-    return dict(FEATURES)
+    return dict(feature_catalog())
 
 
 def system_flag(key: str) -> SystemFlag:
     """Deployment-level state of a feature: catalog defaults overlaid with the
     config.yaml ``features:`` entry (unset fields inherit the catalog). A
-    feature whose parent is switched off is switched off with it."""
-    spec = FEATURES[key]
+    feature whose parent is switched off is switched off with it.
+
+    A feature of an absent part is off, whatever ``config.yaml`` says, so
+    code that asks for it needs no pack check; a key nothing installed or
+    absent declares raises ``KeyError``."""
+    spec = feature_catalog().get(key)
+    if spec is None:
+        absent = _built().absent[key]
+        return SystemFlag(enabled=False, gate=absent.gate, min_tier=absent.min_tier)
     override = get_infrastructure_config().features.get(key)
     enabled = spec.enabled
     gate = spec.gate
@@ -598,7 +709,9 @@ def is_feature_enabled_system(key: str) -> bool:
 def has_plan_gated_features() -> bool:
     """Whether any cataloged feature currently resolves to a plan gate —
     lets callers skip the platform tier fetch entirely when none does."""
-    return any(system_flag(key).gate is FeatureGate.PLAN for key in FEATURES)
+    return any(
+        system_flag(key).gate is FeatureGate.PLAN for key in feature_catalog()
+    )
 
 
 def org_value(org_features: Mapping[str, object] | None, key: str) -> bool | None:
@@ -616,7 +729,8 @@ def effective_flags(
     account_unknown: bool = False,
     forced: Mapping[str, bool] | None = None,
 ) -> dict[str, bool]:
-    """Resolve every cataloged feature for one user.
+    """Resolve every cataloged feature for one user; one of an absent part
+    is left out, and any override of it ignored.
 
     ``user_overrides`` is the raw ``feature_overrides`` mapping from the
     user's preferences; non-bool values and overrides on non-opt gates are
@@ -636,10 +750,11 @@ def effective_flags(
     with it, so a forced parent still carries its children.
     """
     if platform_mode is None:
-        platform_mode = settings.HOST_MODE == "platform"
+        platform_mode = settings.multi_user()
 
+    catalog = feature_catalog()
     resolved: dict[str, bool] = {}
-    for key in FEATURES:
+    for key in catalog:
         flag = system_flag(key)
         if not flag.enabled or account_unknown:
             resolved[key] = False
@@ -667,7 +782,7 @@ def effective_flags(
     for key, value in (forced or {}).items():
         if key in resolved:
             resolved[key] = value
-    for key, spec in FEATURES.items():
+    for key, spec in catalog.items():
         resolved[key] = resolved[key] and all(resolved[p] for p in spec.requires)
     return resolved
 
@@ -676,3 +791,15 @@ def default_feature_enabled(key: str) -> bool:
     """No-user-context effective default (opt_in and platform plan gates
     resolve False). Fallback for entry points that skip per-user resolution."""
     return effective_flags(None).get(key, False)
+
+
+#: What the knowledge base needs on: its flag, which the organization's
+#: skills share, and the Drive, whose spaces its knowledge bases are.
+KB_FEATURES = ("org_library", "drive")
+
+
+def knows_kb(flags: Mapping[str, bool] | None) -> bool:
+    """Whether a resolved feature map has the knowledge base on: the one
+    check the agent's prompt, the Drive's reach and the knowledge routes
+    share (the ``knowledge-base`` skill declares the same features)."""
+    return bool(flags) and all(flags.get(key, False) for key in KB_FEATURES)

@@ -115,7 +115,7 @@ async def test_an_active_turn_reaches_the_client_as_a_coded_409():
     from fastapi import HTTPException
 
     from src.server.app.computers import _computer_action_errors
-    from src.server.services.computer_errors import MachineBusyError
+    from src.server.contracts.computer_errors import MachineBusyError
 
     with pytest.raises(HTTPException) as busy:
         async with _computer_action_errors("set spec for", "c1"):

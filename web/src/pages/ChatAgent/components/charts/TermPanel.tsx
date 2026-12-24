@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowUpRight, Check, Copy } from 'lucide-react';
 import { copyText } from '@/lib/clipboard';
+import { webHref } from '@/lib/webHref';
 import { BracketTitle, TermCard } from './TermCard';
 import { TermPanelContext, useTermPanel } from './termContext';
 import './termPanel.css';
@@ -23,13 +24,13 @@ export function TermPanel({ children }: { children: React.ReactNode }): React.Re
 /** The panel's first line: `[AMD] ADVANCED MICRO DEVICES ....... [CLOSED]`. */
 export function TermPanelHead({
   title,
-  symbol,
+  logo,
   sub,
   aside,
 }: {
   title: React.ReactNode;
-  /** The one instrument the panel is about, whose logo leads the title. */
-  symbol?: string | null;
+  /** Leads the title: the mark of the one thing the panel is about. */
+  logo?: React.ReactNode;
   sub?: React.ReactNode;
   /** At the line's far end: tags and links. */
   aside?: React.ReactNode;
@@ -37,7 +38,7 @@ export function TermPanelHead({
   return (
     <header className="term-panel-head">
       <span className="term-panel-title">
-        <BracketTitle symbol={symbol}>{title}</BracketTitle>
+        <BracketTitle logo={logo}>{title}</BracketTitle>
       </span>
       {sub != null && sub !== '' && <span className="term-panel-sub">{sub}</span>}
       {aside && <span className="term-panel-aside">{aside}</span>}
@@ -61,9 +62,14 @@ export function TermLink({
       <ArrowUpRight className="term-link-mark" aria-hidden="true" />
     </>
   );
-  return href ? (
-    <a className="term-link" href={href} target="_blank" rel="noopener noreferrer">{body}</a>
-  ) : (
+  // A link the result supplied opens only as a web page; any other scheme shows as text.
+  if (href) {
+    const web = webHref(href);
+    return web
+      ? <a className="term-link" href={web} target="_blank" rel="noopener noreferrer">{body}</a>
+      : <span className="term-link">{body}</span>;
+  }
+  return (
     <button type="button" className="term-link" onClick={onClick}>{body}</button>
   );
 }

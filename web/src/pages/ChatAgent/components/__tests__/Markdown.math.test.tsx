@@ -1,7 +1,8 @@
 /**
- * Math has to survive the whole pipeline: remark-math finds it, rehype-katex
- * renders it, and rehype-sanitize runs last, so a KaTeX markup change the
- * schema does not allow strips the output without any error.
+ * Math has to survive the whole pipeline: remark-math finds it, its
+ * `code.language-math` passes rehype-sanitize, and rehype-katex renders it
+ * after, so a remark-math markup change the schema does not allow leaves the
+ * formula as code without any error.
  */
 import { describe, it, expect, vi } from 'vitest';
 import React from 'react';
@@ -87,6 +88,56 @@ describe('Markdown math', () => {
     const tex = [...host.querySelectorAll('annotation[encoding="application/x-tex"]')].map((a) => a.textContent);
     expect(tex).toEqual(['\\sigma^2']);
     expect(host.textContent).toContain('85 $/bbl vs 80 $/bbl, in millions ($)');
+  });
+
+  // Inside math a backslash escapes nothing, so remark-math would close the
+  // first dollar on the escaped price and KaTeX would paint the run red.
+  it('keeps a dollar as text when the next one is a price', () => {
+    const host = render('可按关键词或 $股票代码搜索帖子（支持 from:、lang:），单页 20 条约 $0.0004，成本很低。Then $x$ holds, and \\$5 costs $y$.');
+
+    const tex = [...host.querySelectorAll('annotation[encoding="application/x-tex"]')].map((a) => a.textContent);
+    expect(tex).toEqual(['x', 'y']);
+    expect(host.querySelector('.katex-error')).toBeNull();
+    expect(host.textContent).toContain('可按关键词或 $股票代码搜索帖子（支持 from:、lang:），单页 20 条约 $0.0004，成本很低。');
+    expect(host.textContent).toContain('and $5 costs');
+  });
+
+  // Each list item and table cell pairs its own dollars, so a lone one in
+  // the first never reaches the formula in the next.
+  it('leaves a formula in the next list item or cell alone', () => {
+    const host = render('- Price in $\n- Formula $x$ costs $5\n\n| Unit | Rule |\n| --- | --- |\n| $ | $y$ for \\$2 |');
+
+    const tex = [...host.querySelectorAll('annotation[encoding="application/x-tex"]')].map((a) => a.textContent);
+    expect(tex).toEqual(['x', 'y']);
+    expect(host.querySelector('.katex-error')).toBeNull();
+    expect(host.textContent).toContain('costs $5');
+    expect(host.textContent).toContain('for $2');
+  });
+
+  it('keeps a formula that ends in a TeX line break', () => {
+    const host = render('Rows $a \\\\$ end.');
+
+    const tex = [...host.querySelectorAll('annotation[encoding="application/x-tex"]')].map((a) => a.textContent);
+    expect(tex).toEqual(['a \\\\']);
+  });
+
+  // A percent in the prose before the price is prose too, not the start of a
+  // TeX comment that would hide the backslash.
+  it('keeps a dollar as text when a percent sits before the price', () => {
+    const host = render('按 $股票代码搜索，今日涨 5%，单页约 \\$0.0004。');
+
+    expect(host.querySelector('annotation[encoding="application/x-tex"]')).toBeNull();
+    expect(host.querySelector('.katex-error')).toBeNull();
+    expect(host.textContent).toContain('按 $股票代码搜索，今日涨 5%，单页约 $0.0004。');
+  });
+
+  // `\\` is an escaped backslash, so the dollar after it is a bare price.
+  it('escapes a price after an escaped backslash', () => {
+    const host = render('Cost \\\\$5; variable $x$.');
+
+    const tex = [...host.querySelectorAll('annotation[encoding="application/x-tex"]')].map((a) => a.textContent);
+    expect(tex).toEqual(['x']);
+    expect(host.textContent).toContain('$5; variable');
   });
 
   it('reads capitals a dollar closes as math', () => {

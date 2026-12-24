@@ -132,6 +132,46 @@ describe('reportRowProvenance', () => {
     // A share's replay drops the source; older rows never had one.
     expect(reportRowProvenance(undefined)).toBeNull();
   });
+
+  it("carries another agent's message with its sender and its text", () => {
+    expect(reportRowProvenance({
+      kind: 'agent_message', thread_id: 't-sender', workspace_id: 'ws-1', workspace_name: 'Semis',
+      sender_kind: 'automation', sender_name: 'NVDA guidance watch', message_id: 'm-1', text: 'Guidance cut.',
+    })).toEqual({
+      kind: 'agent_message', threadId: 't-sender', workspaceId: 'ws-1', workspaceName: 'Semis',
+      senderKind: 'automation', senderName: 'NVDA guidance watch', messageId: 'm-1', text: 'Guidance cut.',
+    });
+  });
+
+  it("names a Home sender with no workspace, and a share's message without its text", () => {
+    expect(reportRowProvenance({
+      kind: 'agent_message', thread_id: 't-home', sender_kind: 'home', message_id: 'm-2',
+    })).toEqual({
+      kind: 'agent_message', threadId: 't-home', workspaceId: null, workspaceName: null,
+      senderKind: 'home', senderName: null, messageId: 'm-2', text: null,
+    });
+  });
+
+  it("carries the bot whose conversation sent a message, and nothing for any other sender", () => {
+    const row = reportRowProvenance({
+      kind: 'agent_message', thread_id: 't-rio', sender_kind: 'home', message_id: 'm-3',
+      sender_bot: { bot_id: 'b-rio', name: 'Rio', handle: 'rio' },
+    });
+    expect(row).toMatchObject({ kind: 'agent_message', senderBot: { botId: 'b-rio', name: 'Rio', handle: 'rio' } });
+    const plain = reportRowProvenance({ kind: 'agent_message', thread_id: 't-home', sender_kind: 'home', message_id: 'm-4', sender_bot: null });
+    expect(plain).not.toHaveProperty('senderBot');
+  });
+
+  it('names an automation that stopped by its id and name', () => {
+    expect(reportRowProvenance({
+      kind: 'automation_stopped', automation_id: 'a-1', name: 'TSLA watch', reason: 'max_failures', failures: 3,
+      file_name: 'tsla-watch.json',
+    })).toEqual({ kind: 'automation_stopped', automationId: 'a-1', name: 'TSLA watch' });
+  });
+
+  it('keeps a kind of report this build does not know hidden', () => {
+    expect(reportRowProvenance({ kind: 'future_kind' } as unknown as ReportSource)).toBeNull();
+  });
 });
 
 describe('withLiveReportRow', () => {
@@ -273,7 +313,7 @@ describe('handleHistorySteeringDelivered provenance', () => {
         ],
       },
       pairIndex: 4,
-      assistantMessagesByPair: new Map(),
+      assistantMessagesByPair: new Map([[4, 'history-assistant-4']]),
       pairStateByPair: new Map(),
       refs: { newMessagesStartIndexRef: { current: 0 } },
       setMessages: (updater) => {
@@ -294,7 +334,7 @@ describe('handleHistorySteeringDelivered report entries', () => {
     handleHistorySteeringDelivered({
       event: { event: 'steering_delivered', messages: messagesIn },
       pairIndex: 4,
-      assistantMessagesByPair: new Map(),
+      assistantMessagesByPair: new Map([[4, 'history-assistant-4']]),
       pairStateByPair: new Map(),
       refs: { newMessagesStartIndexRef: { current: 0 } },
       setMessages: (updater) => {

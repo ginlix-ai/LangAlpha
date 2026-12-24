@@ -125,6 +125,24 @@ async def test_create_automation(client):
     assert body["trigger_type"] == "cron"
 
 
+@pytest.mark.asyncio
+async def test_a_caller_cannot_state_the_conversation_an_automation_was_saved_from(client):
+    """Only the save that made an automation names the conversation it came
+    from, which its runs may message: a create or an update over REST keeps
+    the rest of its metadata and drops that key."""
+    saved = {"saved_from_thread_id": "11111111-1111-1111-1111-111111111111", "tag": "kept"}
+    with (
+        patch(f"{HANDLER}.create_automation", new_callable=AsyncMock, return_value=_automation()) as create,
+        patch(f"{HANDLER}.update_automation", new_callable=AsyncMock, return_value=_automation()) as update,
+    ):
+        created = await client.post("/api/v1/automations", json={**_CRON, "metadata": saved})
+        updated = await client.patch(f"/api/v1/automations/{AUTO_ID}", json={"metadata": saved})
+
+    assert created.status_code == 201 and updated.status_code == 200
+    assert create.await_args.kwargs["data"].metadata == {"tag": "kept"}
+    assert update.await_args.kwargs["fields"]["metadata"] == {"tag": "kept"}
+
+
 _CRON = {
     "name": "Daily Briefing",
     "trigger_type": "cron",
@@ -290,7 +308,11 @@ async def test_list_automations_with_filters(client):
 
     assert resp.status_code == 200
     mock_list.assert_awaited_once_with(
-        "test-user-123", status="active", limit=10, offset=5
+        "test-user-123",
+        status="active",
+        saved_from_thread_id=None,
+        limit=10,
+        offset=5,
     )
 
 

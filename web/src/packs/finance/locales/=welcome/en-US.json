@@ -1,0 +1,13 @@
+{
+  "onboarding": {
+    "welcome": {
+      "agent": {
+        "proactivity": {
+          "when_needed": {
+            "desc": "Only when something needs your attention, like a big move in a holding."
+          }
+        }
+      }
+    }
+  }
+}

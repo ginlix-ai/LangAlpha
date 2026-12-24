@@ -3,23 +3,43 @@ import type { ComponentType } from 'react';
 type Icon = ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
 
 /**
- * A kind of result the palette can show alone, asked for by a prefix typed
- * first (`$` tickers, `/` files, `#` thread titles, `"` what was said, `@`
+ * A kind of result every build's palette can show alone, asked for by a
+ * prefix typed first (`/` files, `#` thread titles, `"` what was said, `@`
  * workspaces, `>` the app's own commands) or opened from its group.
  */
-export type Kind = 'tickers' | 'files' | 'threads' | 'turns' | 'workspaces' | 'actions';
+export type BaseKind = 'files' | 'threads' | 'turns' | 'workspaces' | 'actions';
 
-/** A workspace or a thread the search keeps to (Tab on its row). */
+/** A base kind, or one a pack adds through `virtual:packs/paletteKinds` and `virtual:packs/palette`. */
+export type Kind = BaseKind | (string & {});
+
+/** A workspace or a thread the search keeps to (Tab on its row). A thread
+ *  that is a bot's conversation names that bot in `conversationOf`, as every
+ *  thread target does (`conversationOf` in rows). */
 export type Place =
   | { kind: 'workspace'; workspaceId: string; name: string }
-  | { kind: 'thread'; threadId: string; workspaceId: string; title: string };
+  | { kind: 'thread'; threadId: string; workspaceId: string; title: string; conversationOf?: string };
+
+/** One kind alone, by its prefix or opened from its group (a drill-in). */
+export interface KindLens {
+  kind: Kind;
+  via: 'prefix' | 'drill';
+}
 
 /**
- * What a view shows alone, and how it was asked for: one kind, by its prefix
- * or opened from its group (a drill-in), or one ticker and the threads and
- * conversations that name it.
+ * One term of a pack's kind (a ticker's symbol) and the threads and
+ * conversations that name it, opened from that kind's row.
  */
-export type Lens = { kind: Kind; via: 'prefix' | 'drill' } | { kind: 'ticker'; symbol: string; via: 'drill' };
+export interface TermLens {
+  term: string;
+  /** The kind whose row it was opened from, which draws the view's head row and names it. */
+  of: Kind;
+  via: 'drill';
+}
+
+/** What a view shows alone, and how it was asked for. */
+export type Lens = KindLens | TermLens;
+
+export const isTermLens = (lens: Lens | null | undefined): lens is TermLens => !!lens && 'term' in lens;
 
 /** One view of the palette: everything or one lens, everywhere or within a place. */
 export interface ViewSpec {
@@ -37,8 +57,8 @@ export type PaletteAction = {
   | {
       effect: 'run';
       run: () => void;
-      /** Starts a thread where new work goes, so it waits for that place to be known. */
-      startsThread?: boolean;
+      /** What it goes by is still being read (where new work goes, what a link is), so it waits for that. */
+      pending?: boolean;
     }
   | { effect: 'open'; view: Lens }
   | {
@@ -62,10 +82,20 @@ export interface PaletteItem {
   title: string;
   /** More text the row is found by but never shows: aliases, a description, a section. */
   keywords?: string;
+  /**
+   * A code the row is also found by, whole or by its start (a thread's
+   * handle, `nvda-margins-4821`). A row found by it alone shows it as its lead.
+   */
+  code?: string;
   /** Spans of `title` the query matched, bolded. */
   spans?: [number, number][];
-  /** A ticker's symbol, set in the data face before the title. */
-  symbol?: string;
+  /** Set in the data face before the title (a ticker's symbol). */
+  lead?: string;
+  /**
+   * A row of a pack's kind: which kind, which draws its mark and its
+   * reading, and the pack's own name for what the row shows.
+   */
+  of?: { kind: Kind; key: string };
   /** Muted text after the title: where it lives, when, what it is. */
   meta?: string;
   /** Amber glyph: only the row that hands work to the agent. */
@@ -91,9 +121,15 @@ export interface PaletteGroup {
 }
 
 export type PreviewTarget =
-  /** The turn a conversation match is in. */
-  | { kind: 'turn'; threadId: string; turnIndex: number; side: 'user' | 'agent' }
+  /** The turn a conversation match is in, or the subagent's report or group chat message it is. */
+  | { kind: 'turn'; threadId: string; turnIndex: number; side: 'user' | 'agent'; messageId?: string; taskId?: string; postId?: string; conversationOf?: string }
   /** A thread's latest exchange. */
-  | { kind: 'thread'; threadId: string }
-  /** A ticker's price and change. */
-  | { kind: 'ticker'; symbol: string };
+  | { kind: 'thread'; threadId: string; conversationOf?: string }
+  /** What a row of a pack's kind shows, drawn by that kind. */
+  | PackPreviewTarget;
+
+export interface PackPreviewTarget {
+  kind: 'pack';
+  of: Kind;
+  key: string;
+}

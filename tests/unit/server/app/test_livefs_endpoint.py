@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from dataclasses import replace
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -23,16 +24,17 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from langgraph.store.memory import InMemoryStore
 
-from ptc_agent.agent.backends import db_json_route
-from ptc_agent.agent.backends.automations import AutomationsBackend
-from ptc_agent.agent.backends.db_json_route import Plan
-from ptc_agent.agent.backends.langgraph_store import MAX_CONTENT_BYTES
-from ptc_agent.core.sandbox.livefs_mount import CallContext
-from ptc_agent.core.sandbox.livefs_runtime.protocol import MAX_FILE_BYTES
+from src.server.agent_files import db_json_route
+from src.server.agent_files.automations import AutomationsBackend
+from src.server.agent_files.db_json_route import Plan
+from harness.agent.backends.langgraph_store import MAX_CONTENT_BYTES
+from harness.core.sandbox.livefs_mount import CallContext
+from harness.core.sandbox.livefs_runtime.protocol import MAX_FILE_BYTES
 from src.config import logging_config
 from src.observability.private_query import drop_span_query
 from src.server.app import livefs as livefs_app
-from src.server.app import setup as setup_mod
+from src.server import runtime
+from src.server.app import middleware as middleware_mod
 from src.server.database import user as user_db
 from src.server.database.home_workspace import get_home_workspace_id
 from src.server.services.automations.file import AutomationFile, Document, FilePlan
@@ -78,6 +80,7 @@ class _Tokens:
 
 
 class _NoCache:
+    configured = False
     enabled = False
     client = None
 
@@ -96,7 +99,7 @@ def reported(monkeypatch) -> list[tuple[str | None, dict]]:
 
 @pytest_asyncio.fixture
 async def client(monkeypatch, reported):
-    monkeypatch.setattr(setup_mod, "store", InMemoryStore(), raising=False)
+    monkeypatch.setattr(runtime, "store", InMemoryStore(), raising=False)
     monkeypatch.setattr(tokens, "db", _Tokens())
     monkeypatch.setattr(cache, "get_cache_client", lambda: _NoCache())
     # Each command filed that it runs for no conversation.
@@ -115,7 +118,7 @@ async def through_gzip(client):
     """The endpoint behind the app's GZip, asked as a CDN in front of it asks:
     for gzip, whatever its own client asked. Shares ``client``'s store."""
     app = create_test_app(livefs_app.router)
-    app.add_middleware(setup_mod._SelectiveGZip, minimum_size=1000)
+    app.add_middleware(middleware_mod._SelectiveGZip, minimum_size=1000)
     async with AsyncClient(
         transport=ASGITransport(app=app),
         base_url="http://test",
@@ -261,12 +264,15 @@ async def test_a_read_leaves_gzip_and_any_cdn_its_body_and_strong_etag(client, t
         ("/api/v1/workspaces/w/files/download", True),
         ("/api/v1/drive/personal/content", True),
         ("/api/v1/drive/personal/entries", False),
+        ("/api/v1/drive-pages/token/Q3/data.csv", True),
+        # Finance's logo route asks for it, where finance runs.
+        pytest.param("/api/v1/market-data/logos/AAPL", True, marks=pytest.mark.pack("finance")),
         ("/api/v1/livefsx/read", False),
         ("/api/v1/threads", False),
     ],
 )
 def test_gzip_leaves_the_file_mount_and_downloads_alone(path, exempt):
-    assert setup_mod._gzip_exempt(path) is exempt
+    assert middleware_mod._gzip_exempt(path) is exempt
 
 
 # -- what a request's URL leaves in logs and spans ------------------------------------
@@ -403,17 +409,10 @@ async def test_a_write_without_a_precondition_is_refused_and_saves_nothing(clien
 # -- refusals ----------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
-async def test_a_memo_write_is_refused_as_read_only(client):
-    resp = await _put(client, "user/memo/brief.md", b"x", **{"If-None-Match": "*"})
-
-    assert _refusal(resp) == (403, "read_only")
-
-
 @pytest.mark.parametrize(
     ("path", "body"),
     [
-        ("user/memory/../memo/brief.md", b"x"),
+        ("user/memory/../profile/notes.md", b"x"),
         (NOTES, b"\xff\xfe not utf-8"),
         ("user/profile/notes.txt", b"{}"),
         ("user/memory/a\x00b.md", b"x"),
@@ -725,7 +724,8 @@ async def test_a_save_runs_for_the_workspace_thread_and_clock_its_command_filed(
     await _save_automations(client)
 
     filed.assert_awaited_once_with(COMPUTER, CALL)
-    assert parse.await_args.args[:2] == (USER, context)
+    # The computer is the token's, whatever the command filed.
+    assert parse.await_args.args[:2] == (USER, replace(context, computer_id=COMPUTER))
 
 
 @pytest.mark.asyncio
@@ -744,7 +744,8 @@ async def test_a_save_and_its_report_run_for_one_read_of_what_its_command_filed(
     await _save_automations(client)
 
     filed.assert_awaited_once_with(COMPUTER, CALL)
-    assert parse.await_args.args[:2] == (USER, context)
+    # The computer is the token's, whatever the command filed.
+    assert parse.await_args.args[:2] == (USER, replace(context, computer_id=COMPUTER))
     late_key = redis.eval.await_args.args[4]
     assert late_key == f"{cache.tag(COMPUTER)}:late:{THREAD}"
 
@@ -759,7 +760,7 @@ async def test_a_save_no_command_filed_runs_and_reports_as_no_calls(
 
     await _save_automations(client)
 
-    assert parse.await_args.args[:2] == (USER, CallContext())
+    assert parse.await_args.args[:2] == (USER, CallContext(computer_id=COMPUTER))
     assert [call for call, _ in reported] == [None]
 
 
@@ -781,6 +782,7 @@ async def test_the_endpoint_never_looks_up_the_user(client, parse, monkeypatch):
 
 
 class _DownRedis:
+    configured = True
     enabled = True
 
     def __init__(self) -> None:

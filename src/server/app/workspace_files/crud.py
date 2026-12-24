@@ -20,27 +20,30 @@ from pydantic import BaseModel, Field
 from src.server.services.shared_workspaces.access import workspace_access
 from src.server.database.shared_workspaces import is_holder
 from src.server.utils.api import CurrentUserId
+from src.server.contracts.backup_failure import BackupFailure
+from src.server.services.persistence.backup import backup_failure_code
+from src.server.services.persistence.runtime_call import TransferRuntimeError
 from src.server.services.persistence.transfer import held_bytes_budget, scan_cap_bytes
-from ptc_agent.agent.backends.db_json_route import DbJsonRoute
-from ptc_agent.core.sandbox.file_version import FileStamp
-from ptc_agent.core.sandbox.text_write import WriteGuard, WritePreconditionFailed
-from ptc_agent.core.sandbox.runtime import STREAM_CHUNK_BYTES
-from ptc_agent.core.paths import logged_path
+from src.server.agent_files.db_json_route import DbJsonRoute
+from harness.core.sandbox.file_version import FileStamp
+from harness.core.sandbox.text_write import WriteGuard, WritePreconditionFailed
+from harness.core.sandbox.runtime import STREAM_CHUNK_BYTES
+from harness.core.paths import logged_path
 from src.server.utils.uploads import read_capped
 from src.utils.storage import is_storage_enabled
+from src.utils.error_text import single_line
 from src.server.utils.error_sanitization import (
     COMPUTER_UNREACHABLE_HEADER,
     sandbox_failure_http,
-    single_line,
 )
-from src.server.utils.http_headers import content_disposition
+from src.server.utils.http_headers import INERT_FILE_HEADERS, content_disposition
 from fastapi.responses import Response, StreamingResponse
 
 from src.server.database.home_workspace import is_unbound
 from src.server.database.computer import get_computer
 from src.server.database.workspace import get_workspace as db_get_workspace
 from src.server.services.workspace_manager import WorkspaceManager
-from src.server.services.artifacts.snapshot import keep_updated_after_change
+from src.server.services.artifacts.following import keep_updated_after_change
 from src.server.services.persistence.file import FilePersistenceService
 from src.server.services.persistence.download_link import (
     live_download_link,
@@ -85,6 +88,7 @@ from src.server.services.workspace_files import (
     FromBackup,
     contained_target,
     files_from,
+    listing_marks,
     not_running_for_upload,
     reached_workspace_on_computer,
     owner_layout,
@@ -234,12 +238,13 @@ async def list_workspace_files(
             # This allows CLI autocomplete to populate later without blocking startup
             if not wait_for_sandbox and not sandbox.is_ready():
                 return {"files": [], "sandbox_ready": False}
-            files = await _live_listing(sandbox, paths.at(held), path, pattern, include_system)
+            files, cut = await _live_listing(sandbox, paths.at(held), path, pattern, include_system)
         return {
             "workspace_id": workspace_id,
             "path": path,
             "files": files,
             "sandbox_ready": True,
+            **listing_marks(cut),
         }
 
     async def backup(source: FromBackup) -> dict[str, Any]:
@@ -267,7 +272,7 @@ async def list_workspace_files(
 
 async def _live_listing(
     sandbox: Any, paths: RoutePaths, path: str, pattern: str, include_system: bool
-) -> list[str]:
+) -> tuple[list[str], bool]:
     work_dir, previous_dirs = paths.work_dir, paths.previous_dirs
     requested_dir = contained_listing_path(path, work_dir, previous_dirs)
     if requested_dir is None:
@@ -287,14 +292,12 @@ async def _live_listing(
     if glob_root is None:
         raise HTTPException(status_code=404, detail="Not found")
     await paths.resolved(sandbox, glob_root, detail="Not found")
-    absolute_paths: list[str] = await sandbox.aglob_files(
-        pattern, path=glob_root, allow_denied=allow_denied
-    )
+    listing = await sandbox.aglob_files(pattern, path=glob_root, allow_denied=allow_denied)
 
     allow_hidden = _requested_hidden_ok(path, work_dir, previous_dirs)
 
     files: list[str] = []
-    for absolute_path in absolute_paths:
+    for absolute_path in listing.paths:
         if not is_within(work_dir, absolute_path):
             continue
         client_path = to_client_path(sandbox, absolute_path, work_dir)
@@ -318,7 +321,8 @@ async def _live_listing(
         files.append(client_path)
 
     files = await paths.visible(files)
-    return await _with_virtual_files(files, paths.asked(path), paths.workspace["user_id"])
+    user_id = paths.workspace["user_id"]
+    return await _with_virtual_files(files, paths.asked(path), user_id), listing.cut
 
 
 async def _with_virtual_files(
@@ -421,15 +425,14 @@ async def resolve_workspace_file(
             glob_root = await contained_sandbox_path(sandbox, live_dir, work_dir=live_dir)
             if glob_root is None:
                 raise HTTPException(status_code=404, detail="Not found")
-            absolute_paths: list[str] = await sandbox.aglob_files(
-                name_glob(name), path=glob_root
-            )
+            listing = await sandbox.aglob_files(name_glob(name), path=glob_root)
         paths = [
             to_client_path(sandbox, p, live_dir)
-            for p in absolute_paths
+            for p in listing.paths
             if is_within(live_dir, p)
         ]
-        return await resolved(refolded or candidates, paths, writes, {"source": "sandbox"})
+        source = {"source": "sandbox", **listing_marks(listing.cut)}
+        return await resolved(refolded or candidates, paths, writes, source)
 
     async def backup(source: FromBackup) -> dict[str, Any]:
         paths = await backup_paths_named(workspace_id, name)
@@ -1028,6 +1031,7 @@ async def _download_live(
                     if read.version
                     else (if_none_match or ""),
                     "Cache-Control": "private, no-cache",
+                    **INERT_FILE_HEADERS,
                 },
             )
 
@@ -1113,6 +1117,7 @@ async def _stream_large_file(
                 ),
                 "Content-Length": str(too_large.size),
                 "Cache-Control": "private, no-cache",
+                **INERT_FILE_HEADERS,
             },
         )
 
@@ -1251,6 +1256,15 @@ _RESTORE_OFFER_STANDS = (
 )
 
 
+_BACKUP_FAILED: dict[BackupFailure, str] = {
+    "result_too_large": (
+        "The backup could not finish: this folder has too many files to list in one pass."
+    ),
+    "unreachable": "The backup could not finish: the computer did not answer.",
+    "failed": "The backup could not finish. Try again in a moment.",
+}
+
+
 @router.post("/{workspace_id}/files/backup")
 async def backup_workspace_files(
     workspace_id: str,
@@ -1287,6 +1301,12 @@ async def backup_workspace_files(
                 f"Sandbox unreachable syncing {workspace_id}: {single_line(str(e))}"
             )
             raise sandbox_failure_http(e) from None
+        except TransferRuntimeError as e:
+            # The machine answered but the transfer runtime failed; the pass
+            # already recorded the failure on the workspace, under this code.
+            code = backup_failure_code(e)
+            logger.warning(f"Backup of {workspace_id} failed ({code}): {single_line(str(e))}")
+            raise HTTPException(status_code=502, detail=_BACKUP_FAILED[code]) from None
     if result.held:
         # The pass found the folder gone and offered its restore instead.
         raise HTTPException(status_code=409, detail=_RESTORE_OFFER_STANDS)

@@ -1,0 +1,40 @@
+<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; worker-src blob:; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<script>
+// Only this trusted shell sees the parent. Authored code runs in a disposable
+// worker under the opaque frame's network policy.
+const root = document.documentElement;
+const { program, bars, symbol, dark } = /*CONTEXT*/;
+const source = `
+  self.onmessage = ({data: {bars, symbol, dark}}) => {
+    const commands = [];
+    function add(...args) {
+      if (commands.length >= 6000) throw Error('At most 6000 drawing commands per pane.');
+      commands.push(args);
+    }
+    const paint = (i, color) => add('paint', i, color);
+    const line = (i, y, j, z, color, width=1.5) => add('line', i, y, j, z, color, width);
+    const zone = (i, y, j, z, color) => add('zone', i, y, j, z, color);
+    const mark = (i, y, color, text='') => add('mark', i, y, color, text);
+    function draw() {
+      ${program}
+    }
+    try { draw(); postMessage({commands}); }
+    catch (e) { postMessage({error:String(e).slice(0,200)}); }
+  };
+`;
+const url = URL.createObjectURL(new Blob([source], {type:'text/javascript'}));
+const worker = new Worker(url);
+const timer = setTimeout(() => finish({error:'Drawing timed out.'}), 2000);
+function finish(result) {
+  clearTimeout(timer);
+  worker.terminate();
+  URL.revokeObjectURL(url);
+  if (result?.error) root.dataset.error = String(result.error).slice(0,200);
+  root.dataset.ready = 'true';
+  parent.postMessage({type:'market:drawing', result}, '*');
+}
+worker.onerror = e => { e.preventDefault(); finish({error:e.message || 'Invalid drawing program.'}); };
+worker.onmessage = e => finish(e.data);
+worker.postMessage({bars, symbol, dark});
+</script>

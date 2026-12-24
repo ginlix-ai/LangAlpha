@@ -10,6 +10,8 @@ import { QueryClient } from '@tanstack/react-query';
 import { renderHookWithProviders } from '@/test/utils';
 import { queryKeys } from '@/lib/queryKeys';
 import type { CommandRun } from '@/types/commands';
+import { runAuthResets } from '@/lib/authResets';
+import { __keptBesideJobsForTests, applyLiveProgress, getJobProgress, resetJobProgress } from '@/lib/jobProgress/store';
 
 vi.mock('../../utils/api', () => ({ fetchCommands: vi.fn(), stopCommand: vi.fn() }));
 
@@ -45,6 +47,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  resetJobProgress();
 });
 
 describe('useThreadCommands', () => {
@@ -53,6 +56,28 @@ describe('useThreadCommands', () => {
     const { result } = renderHookWithProviders(() => useThreadCommands(THREAD));
     await waitFor(() => expect(result.current).toEqual([RUNNING, ENDED]));
     expect(mockFetch).toHaveBeenCalledWith(THREAD);
+  });
+
+  it('tells the job progress store of the commands that ended', async () => {
+    applyLiveProgress({ commandId: 'bg-ended000000' }, [{ kind: 'progress', id: '', done: 1 }], 1);
+    mockFetch.mockResolvedValue(answer([
+      RUNNING,
+      command({ command_id: 'bg-ended000000', status: 'completed', exit_code: 0, ended_at: '2030-01-01T10:41:00Z' }),
+    ]));
+    renderHookWithProviders(() => useThreadCommands(THREAD));
+    await waitFor(() => expect(getJobProgress('bg-ended000000')?.ended).toBe(true));
+  });
+
+  it('tells the store nothing of a listing that lands after a sign-out or an account switch', async () => {
+    let land: (value: unknown) => void = () => {};
+    mockFetch.mockReturnValue(new Promise((resolve) => { land = resolve; }));
+    renderHookWithProviders(() => useThreadCommands(THREAD));
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));
+    runAuthResets();
+    await act(async () => {
+      land(answer([RUNNING, ENDED]));
+    });
+    expect(__keptBesideJobsForTests()).toMatchObject({ pastCalls: 0, settled: 0 });
   });
 
   it('reads nothing for a chat with no thread yet, or one kept behind another', async () => {
@@ -90,15 +115,36 @@ describe('useThreadCommands', () => {
 });
 
 describe('useStopCommand', () => {
-  it("shows the stopped row the answer carries, without another read", async () => {
+  it("shows the stopped row the answer carries, without another read, and ends its job", async () => {
     const client = keepingClient();
     client.setQueryData(queryKeys.threads.commands(THREAD), answer([RUNNING]));
     const stopped = command({ status: 'stopped', ended_at: '2030-01-01T10:20:00Z' });
+    applyLiveProgress({ commandId: 'bg-3f9a1c2e7d10' }, [{ kind: 'progress', id: '', done: 1 }], 1);
     mockStop.mockResolvedValue({ stopped: true, command: stopped });
     const { result } = renderHookWithProviders(() => useStopCommand(THREAD), { queryClient: client });
     await act(async () => { await result.current.mutateAsync('bg-3f9a1c2e7d10'); });
     expect(mockStop).toHaveBeenCalledWith(THREAD, 'bg-3f9a1c2e7d10');
     expect(client.getQueryData(queryKeys.threads.commands(THREAD))).toEqual(answer([stopped]));
+    expect(getJobProgress('bg-3f9a1c2e7d10')?.ended).toBe(true);
+  });
+
+  it('drops a stop answer that lands after a sign-out or an account switch', async () => {
+    const client = keepingClient();
+    client.setQueryData(queryKeys.threads.commands(THREAD), answer([RUNNING]));
+    let land: (value: unknown) => void = () => {};
+    mockStop.mockReturnValue(new Promise((resolve) => { land = resolve; }));
+    const { result } = renderHookWithProviders(() => useStopCommand(THREAD), { queryClient: client });
+    let stopping: Promise<unknown> = Promise.resolve();
+    act(() => { stopping = result.current.mutateAsync('bg-3f9a1c2e7d10'); });
+    await waitFor(() => expect(mockStop).toHaveBeenCalledTimes(1));
+    runAuthResets();
+    client.clear();
+    await act(async () => {
+      land({ stopped: true, command: command({ status: 'stopped', ended_at: '2030-01-01T10:20:00Z' }) });
+      await stopping;
+    });
+    expect(__keptBesideJobsForTests()).toMatchObject({ settled: 0 });
+    expect(client.getQueryState(queryKeys.threads.commands(THREAD))).toBeUndefined();
   });
 
   it('reads the listing again when the answer carries no row', async () => {

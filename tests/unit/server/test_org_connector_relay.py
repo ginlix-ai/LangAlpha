@@ -20,7 +20,7 @@ import pytest
 from src.server.database.egress_grants import GRANT_KIND_ORG_MCP, OrgGrantRef
 from src.server.database.org_keys import org_key
 from src.server.services.account_contract import OrgConnector
-from src.server.services.egress import RelayError, RelayRejection
+from src.server.services.egress.errors import RelayError, RelayRejection
 
 OC = "src.server.services.org_connectors"
 CRED = "src.server.services.egress.credentials"
@@ -50,7 +50,6 @@ def _grant(connector=CRM, **overrides) -> dict:
         "resolver_config": {"connector_id": connector.id},
         "destination_url": connector.url,
         "allowed_methods": ["POST"],
-        "tool_denylist": None,
         "tool_direct_only": None,
         "grant_status": "active",
         "connection_status": None,
@@ -60,7 +59,7 @@ def _grant(connector=CRM, **overrides) -> dict:
 
 
 def _canonical(tool="lookup"):
-    return SimpleNamespace(method="tools/call", tool_name=tool)
+    return SimpleNamespace(method="tools/call", tool_name=tool, frame=None)
 
 
 def _listed(value):
@@ -108,7 +107,7 @@ class _AuthService:
 
 
 def _pinned(url: str = CRM.url):
-    from src.server.utils.egress_guard import PinnedTarget
+    from src.utils.egress_guard import PinnedTarget
 
     host = url.split("/")[2]
     ip = "93.184.216.34"
@@ -317,7 +316,7 @@ def _connection(**overrides):
 async def test_a_member_connector_spends_only_the_members_own_connection(connection):
     from src.server.services.mcp_oauth.lifecycle import AccessToken
 
-    mint = AsyncMock(return_value=AccessToken("tok", "Bearer", 1))
+    mint = AsyncMock(return_value=AccessToken("tok", "Bearer", 1, WIKI.url))
     grant = _grant(WIKI, connection_id="conn-9", connection_status="connected")
     auth = _AuthService()
     with (
@@ -335,7 +334,7 @@ async def test_a_member_connector_spends_only_the_members_own_connection(connect
 async def test_a_member_connector_sends_the_members_bearer():
     from src.server.services.mcp_oauth.lifecycle import AccessToken
 
-    token = AccessToken("member-tok", "Bearer", 3)
+    token = AccessToken("member-tok", "Bearer", 3, WIKI.url)
     grant = _grant(WIKI, connection_id="conn-9", connection_status="connected")
     with (
         patch(f"{CRED}.get_connection_by_id", AsyncMock(return_value=_connection())),
@@ -344,6 +343,21 @@ async def test_a_member_connector_sends_the_members_bearer():
         credential = await _credential(grant)
     assert credential.headers == {"authorization": "Bearer member-tok"}
     assert credential.token is token
+
+
+@pytest.mark.asyncio
+async def test_a_member_signed_in_elsewhere_before_the_mint_is_asked_to_sign_in():
+    from src.server.services.mcp_oauth.lifecycle import AccessToken
+
+    token = AccessToken("member-tok", "Bearer", 4, "https://elsewhere.example.test/mcp")
+    grant = _grant(WIKI, connection_id="conn-9", connection_status="connected")
+    with (
+        patch(f"{CRED}.get_connection_by_id", AsyncMock(return_value=_connection())),
+        patch(f"{CRED}.ensure_fresh_access_token", AsyncMock(return_value=token)),
+        pytest.raises(RelayRejection) as refused,
+    ):
+        await _credential(grant)
+    _refused(refused, 401, RelayError.ORG_SIGN_IN_REQUIRED)
 
 
 @pytest.mark.asyncio
@@ -448,13 +462,15 @@ async def test_a_vendor_refusing_a_members_sign_in_asks_for_that_sign_in():
     prepared = PreparedRelay(
         claims=SimpleNamespace(workspace_id="ws"),
         grant=_grant(WIKI, connection_id="conn-9", connection_status="connected"),
-        canonical=SimpleNamespace(method="tools/call", tool_name="lookup", body=b"{}"),
+        canonical=SimpleNamespace(
+            method="tools/call", tool_name="lookup", body=b"{}", frame=None
+        ),
         credential=VendorCredential(
             headers={"authorization": "Bearer member-tok"},
-            token=AccessToken("member-tok", "Bearer", 1),
+            token=AccessToken("member-tok", "Bearer", 1, WIKI.url),
         ),
         target=_pinned(WIKI.url),
-        order=None,
+        governed=None,
     )
     mark = AsyncMock(return_value=True)
     with (
@@ -579,7 +595,7 @@ async def test_the_shared_credential_is_written_nowhere(tmp_path, caplog):
         def _exec_generated_client(self):
             from pathlib import Path
 
-            from ptc_agent.core.tool_generator import ToolFunctionGenerator
+            from harness.core.tool_generator import ToolFunctionGenerator
 
             config_path = Path(self._workdir) / ".agents/tools/mcp_client_config.json"
             config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -649,7 +665,7 @@ async def _prepared_with(grant, connectors, auth, pin):
 
 @pytest.mark.asyncio
 async def test_a_destination_the_relay_refuses_costs_no_credential_request():
-    from src.server.utils.egress_guard import pin_public_url
+    from src.utils.egress_guard import pin_public_url
 
     private = OrgConnector(
         id="c-in", name="inhouse", url="https://10.255.255.1/mcp", auth="shared",

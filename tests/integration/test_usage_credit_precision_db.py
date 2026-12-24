@@ -25,7 +25,7 @@ async def test_a_usage_row_keeps_a_five_figure_credit_total(test_db_pool, cleanu
                 "user_id": "user-1",
                 "conversation_thread_id": str(uuid.uuid4()),
                 "workspace_id": str(uuid.uuid4()),
-                "msg_type": "ptc",
+                "msg_type": "agent",
                 "status": "completed",
                 "token_usage": {},
                 "infrastructure_usage": None,

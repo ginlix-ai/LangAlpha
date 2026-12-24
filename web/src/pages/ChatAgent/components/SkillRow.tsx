@@ -26,6 +26,8 @@ import type { SkillInfo } from '../utils/api';
  * stays: no header names which plugin. `disabled_scope: 'user'` marks a
  * disable this tab cannot undo (the toggle locks), and `shadows_inherited`
  * marks a workspace row overriding a same-named skill of the account.
+ * `shadowed_by_org` marks one of the user's own an organization skill
+ * replaces: its toggle would reach that skill instead, so it locks too.
  */
 export function SkillRow({
   skill,
@@ -43,6 +45,7 @@ export function SkillRow({
 }) {
   const { t } = useTranslation();
   const lockedByUserTier = skill.disabled_scope === 'user';
+  const shadowed = !!skill.shadowed_by_org;
   return (
     <ServerRowShell
       testid={`skill-row-${skill.name}`}
@@ -63,6 +66,7 @@ export function SkillRow({
             {lockedByUserTier && (
               <TagBadge soft>{t('plugins:skills.userDisabledBadge')}</TagBadge>
             )}
+            {shadowed && <TagBadge soft>{t('plugins:skillsPage.shadowedByOrgShort')}</TagBadge>}
             <PluginSuppressedBadge row={skill} />
           </ServerNameLine>
           {skill.description && (
@@ -80,7 +84,7 @@ export function SkillRow({
           <EnabledToggle
             enabled={skill.enabled}
             name={skill.name}
-            disabled={toggling || lockedByUserTier}
+            disabled={toggling || lockedByUserTier || shadowed}
             onToggle={() => onToggle(!skill.enabled)}
           />
           {skill.deletable && onDelete && (

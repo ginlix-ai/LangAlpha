@@ -10,13 +10,11 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from src.server.database.conversation.threads_write import (
-    delete_unused_thread,
-    thread_exists_key,
-)
+from src.server.database.conversation.thread_existence import thread_exists_key
+from src.server.database.conversation.threads_write import delete_unused_thread
 
 _HAS_RUN = "src.server.database.runs.lifecycle.request_key_has_run"
-_STEER_TAKEN = "src.server.database.runs.outbox.steer_key_taken"
+_STEER_TAKEN = "src.server.database.runs.steers.steer_key_taken"
 
 
 @pytest.fixture
@@ -57,6 +55,9 @@ async def test_the_lock_comes_before_the_checks(mock_db_connection, mock_cursor)
     assert "DELETE FROM conversation_threads" in delete
     assert "NOT EXISTS" in delete and "conversation_queries" in delete
     assert "conversation_responses" in delete
+    # A group chat has no turns, so "no turn ever started" never makes it one
+    # to delete here.
+    assert "NOT t.group_chat" in delete
 
 
 @pytest.mark.asyncio

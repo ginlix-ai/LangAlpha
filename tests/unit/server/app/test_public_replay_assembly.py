@@ -10,7 +10,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
-from src.server.services.history.replay import ReplayPage
+from src.server.services.history.replay.pages import ReplayPage
 from src.server.services.history.replay.lines import line_of
 from tests.conftest import create_test_app
 from tests.unit.server.services.history.replay_builders import replay_rows
@@ -22,7 +22,7 @@ _THREAD_ID = "44444444-4444-4444-8444-444444444444"
 
 _THREAD_BY_TOKEN = "src.server.app.share_access.get_thread_by_share_token"
 _REPLAY_DATA = "src.server.app.public.get_replay_thread_data"
-_READ_PAGE = "src.server.services.history.replay.read_replay_page"
+_READ_PAGE = "src.server.services.history.replay.pages.read_replay_page"
 _TASK_DETAILS = "src.server.services.history.task_status.resolve_task_details"
 # A failed turn's stub re-reads its row for the frame its stream sent.
 _ROW_FACTS = "src.server.database.conversation.replay_rows.get_replay_responses"
@@ -228,7 +228,7 @@ async def test_a_projected_failure_reaches_a_share_without_its_text(client):
 async def test_a_stub_failure_reaches_a_share_without_its_text(client):
     """The same for a turn replayed as its stub: the error its row records
     closes it for the owner, and a viewer gets the question alone."""
-    from src.server.services.history.replay import stub_page
+    from src.server.services.history.replay.pages import stub_page
 
     row = {"conversation_thread_id": _THREAD_ID, "latest_checkpoint_id": None}
     with patch(_ROW_FACTS, new=AsyncMock(return_value={})):

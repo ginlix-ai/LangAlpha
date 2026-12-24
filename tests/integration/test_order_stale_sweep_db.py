@@ -72,7 +72,7 @@ async def _attempt(
 async def test_a_row_asked_about_within_the_poll_interval_is_not_taken(
     population, user_id, db_conn
 ):
-    from src.server.database.order_reconciliation import list_stale_attempts
+    from src.packs.finance.database.order_reconciliation import list_stale_attempts
 
     shape = _POPULATIONS[population]
     recent = await _attempt(
@@ -116,3 +116,130 @@ async def test_a_row_asked_about_within_the_poll_interval_is_not_taken(
         (timedelta(seconds=POLL_INTERVAL * 2), recent),
     )
     assert await _take() == {recent}
+
+
+@pytest.mark.parametrize("status,order_id", [("filled", "001"), ("rejected_by_vendor", None)])
+async def test_submission_followed_to_terminal_answer(user_id, db_conn, status, order_id):
+    """A submitted order can be tracked before it has a broker order id."""
+    from src.packs.finance.database.order_reconciliation import list_stale_attempts
+    from src.server.services.brokerage_orders.base import SubmissionStatus
+    from src.server.services.brokerage_orders.models import AttemptStatus, BrokerOrder, OrderOutcome
+    from src.server.services.orders.reconcile import OrderReconciler, PassReport
+    from src.server.services.orders.status_read import Listing
+    from psycopg.types.json import Jsonb
+
+    attempt = await _attempt(
+        db_conn, user_id, status="submitted", vendor_order_id=None, swept_ago=None,
+    )
+    await _attempt(db_conn, user_id, status="submitted", vendor_order_id=None, swept_ago=None)
+    order = BrokerOrder(vendor="demo", account_ref="a", submission_id="signal-1")
+    await db_conn.execute(
+        """UPDATE order_attempts SET account_ref = 'a', vendor = 'demo',
+            action = 'place', order_json = %s WHERE attempt_id = %s""",
+        (Jsonb(order.to_json()), attempt),
+    )
+    rows = await list_stale_attempts(
+        submitting_grace_seconds=120, open_after_seconds=60, resweep_after_seconds=60, limit=500,
+    )
+    [selected] = [row for row in rows if row["user_id"] == user_id]
+    assert selected["attempt_id"] == attempt
+    submission = SubmissionStatus(
+        "a", "signal-1", OrderOutcome(status=AttemptStatus(status), vendor_order_id=order_id)
+    )
+    await OrderReconciler()._record(
+        selected, BrokerOrder.from_json(selected["order_json"]),
+        Listing([], complete=False, submission=submission),
+        {}, [], None, None, PassReport(),
+    )
+    cur = await db_conn.execute(
+        "SELECT status, vendor_order_id, completed_at FROM order_attempts WHERE attempt_id = %s",
+        (attempt,),
+    )
+    final = await cur.fetchone()
+    assert final["status"] == status and final["vendor_order_id"] == order_id
+    assert final["completed_at"] is not None
+
+
+@pytest.mark.parametrize(
+    "execution,approval_mode,refused_by",
+    [
+        ("paper", "live", "live"),
+        ("live", "paper", "paper"),
+        ("paper", None, "paper"),
+        ("live", None, "live"),
+    ],
+)
+async def test_revocation_uses_the_approval_mode_recorded_at_proposal(
+    user_id, db_conn, monkeypatch, execution, approval_mode, refused_by
+):
+    from unittest.mock import AsyncMock, Mock
+
+    from src.packs.finance.database.order_attempts import get_attempt, refuse_unasked_attempts
+    from src.server.services.brokerage_capabilities import OrderMode
+    from src.server.services.brokerage_orders.models import BrokerOrder
+    from src.server.services.egress.order_ledger import OrderAttemptLedger
+    from src.server.services.tool_binding import OrderPolicy, order_payload
+
+    ledger = OrderAttemptLedger(user_id=user_id)
+    parsed = BrokerOrder(vendor="demo", account_ref="a", action="cancel", mode=execution)
+    monkeypatch.setattr(ledger, "_parse_request", Mock(return_value=parsed))
+    monkeypatch.setattr(ledger, "_verified_account", AsyncMock(return_value=(OrderMode(execution), "Example")))
+    policy = OrderPolicy(
+        action=None if approval_mode else "cancel", mode=approval_mode or execution, approval=False,
+    )
+    stamp = {
+        "server": "broker",
+        "vendor": "demo",
+        "order": order_payload(policy),
+        "approval": policy.approval,
+        "parameters": ["account", "action"],
+    }
+    proposal = await ledger.propose(
+        "turn", "call", "trade", stamp, {"account": "a", "action": "cancel"}
+    )
+    row = await get_attempt(proposal.attempt_id)
+    assert row["status"] == "approved"
+    assert row["mode"] == execution
+    if approval_mode is None:
+        assert "approval_mode" not in row["order_json"]
+    else:
+        assert row["order_json"]["approval_mode"] == approval_mode
+
+    other = "paper" if refused_by == "live" else "live"
+    assert not await refuse_unasked_attempts(user_id, [other], conn=db_conn)
+    assert await refuse_unasked_attempts(user_id, [refused_by], conn=db_conn) == [proposal.attempt_id]
+
+
+async def test_larger_submission_fill_cannot_inherit_a_partial_average(user_id, db_conn):
+    from decimal import Decimal
+
+    from src.packs.finance.database.order_attempts import get_attempt
+    from src.packs.finance.database.order_reconciliation import Observation, record_observation
+    from src.server.services.brokerage_orders.models import AttemptStatus
+
+    attempt = await _attempt(db_conn, user_id, swept_ago=None, **_POPULATIONS["open"])
+    await db_conn.execute(
+        """UPDATE order_attempts SET action = 'place',
+           order_json = '{"submission_id": "exact", "qty": "10"}'
+           WHERE attempt_id = %s""",
+        (attempt,),
+    )
+    await record_observation(
+        attempt, AttemptStatus.WORKING,
+        Observation(
+            status=AttemptStatus.PARTIALLY_FILLED, filled_qty=Decimal(3),
+            avg_fill_price=Decimal("27.50"), price_currency="USD",
+            fees={"amount": "1.50", "currency": "HKD"},
+        ),
+    )
+    partial = await get_attempt(attempt)
+    assert partial["order_json"]["currency"] == "USD"
+    assert partial["fees"]["currency"] == "HKD" and partial["avg_fill_price"]
+    await record_observation(
+        attempt, AttemptStatus.PARTIALLY_FILLED,
+        Observation(status=AttemptStatus.FILLED, filled_qty=Decimal(10)),
+    )
+    final = await get_attempt(attempt)
+    assert str(final["filled_qty"]) == "10"
+    assert final["avg_fill_price"] is None and final["fees"] is None
+    assert final["order_json"]["submission_id"] == "exact"

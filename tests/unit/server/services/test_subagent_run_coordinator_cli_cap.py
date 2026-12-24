@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ptc_agent.agent.middleware.background_subagent.registry import TaskRunRejected
+from harness.agent.middleware.background_subagent.registry import TaskRunRejected
 from src.server.database.runs import subagent_runs as sr_db
 from src.server.services.subagent_run_coordinator import SubagentRunCoordinator
 
@@ -107,13 +107,13 @@ async def test_a_claude_code_run_the_plan_holds_is_refused_in_its_own_words_and_
 
     with pytest.raises(TaskRunRejected) as refused:
         await SubagentRunCoordinator("t-1").start_task_run(
-            task_id="k1", cause="init", claude_code=True, stored_token=True, claude_code_model="claude-sonnet-5-5"
+            task_id="k1", cause="init", claude_code=True, stored_token=True, claude_code_model="claude-sonnet-5-6"
         )
 
     assert (refused.value.reason, refused.value.whole, refused.value.busy) == (
         "Not started: the Claude plan's limit is used up.", True, False,
     )
-    refusal.assert_awaited_once_with(MEDIUM, "claude-sonnet-5-5", True)
+    refusal.assert_awaited_once_with(MEDIUM, "claude-sonnet-5-6", True)
     start.assert_not_awaited()
 
 
@@ -135,7 +135,7 @@ async def test_a_replayed_task_call_whose_run_started_is_told_so_rather_than_ref
             parent_run_id="p-1",
             launch_tool_call_id="call-1",
             claude_code=True,
-            claude_code_model="claude-sonnet-5-5",
+            claude_code_model="claude-sonnet-5-6",
         )
 
     assert "already spawned run r-1" in refused.value.reason
@@ -156,7 +156,7 @@ async def test_a_run_the_plan_does_not_hold_is_admitted_on_the_ledger(monkeypatc
 
     with pytest.raises(RuntimeError):
         await SubagentRunCoordinator("t-1").start_task_run(
-            task_id="k1", cause="init", claude_code=claude_code, claude_code_model="claude-sonnet-5-5"
+            task_id="k1", cause="init", claude_code=claude_code, claude_code_model="claude-sonnet-5-6"
         )
 
     assert refusal.await_count == int(asked)

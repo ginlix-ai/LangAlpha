@@ -19,7 +19,7 @@ from typing import Any, Dict, Mapping, Optional
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
-from ptc_agent.core.sandbox.providers import RECREATABLE_KINDS
+from harness.core.sandbox.providers import RECREATABLE_KINDS
 from src.server.database.home_away import OWED_SQL, left_on_stand_in, left_sql
 from src.server.database.home_workspace import (
     HOME_STAND_IN_KEY,

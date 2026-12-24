@@ -8,20 +8,24 @@ chats its agent didn't reach the result it ended on sending, else the answer.
 
 import html
 import re
+from collections.abc import Collection
 from typing import Any, NamedTuple, Optional
 
 from langchain_core.messages import AIMessage
 
-from ptc_agent.agent.middleware.image_capture import (
+from src.config.cli import CLI_CALLS_KEY, RECORDED_CLI_NAMES
+from harness.agent.middleware.image_capture import (
     recorded_images,
     resolve_image_paths,
 )
-from ptc_agent.agent.tools.plan import PLAN_TOOL_NAME
+from harness.agent.tools.plan import PLAN_TOOL_NAME
 
 # Markup is stripped from this raw head, so it leaves room for links and
 # tables to collapse and still fill the excerpt, and a long answer never
 # reaches the patterns whole.
-_EXCERPT_RAW_CHARS = 800
+#: The most of an answer ``plain_excerpt`` reads; a caller reading the answer
+#: from the database can cut it one past this and lose nothing.
+EXCERPT_RAW_CHARS = 800
 _EXCERPT_CHARS = 320
 
 # Line-anchored rules match within a line, [ \t] rather than \s, so a rule
@@ -56,10 +60,10 @@ def plain_excerpt(answer: str) -> str:
     Fenced code is dropped rather than flattened: a card reads the prose, and
     a code body collapsed onto one line is noise.
     """
-    truncated = len(answer) > _EXCERPT_RAW_CHARS
+    truncated = len(answer) > EXCERPT_RAW_CHARS
     # Unescaped first, so an escaped tag is stripped like a literal one
     # rather than turning into markup after the stripping.
-    text = html.unescape(answer[:_EXCERPT_RAW_CHARS])
+    text = html.unescape(answer[:EXCERPT_RAW_CHARS])
     for pattern, repl in _MD_RULES:
         text = pattern.sub(repl, text)
     text = text.strip()
@@ -74,7 +78,8 @@ def plain_excerpt(answer: str) -> str:
 
 class RunAnswer(NamedTuple):
     """What a completed run said: ``text``, the last text its agent wrote,
-    and ``sent``, the text of the ``send_message`` it ended on."""
+    or in a bot's conversation the messages it posted there, and ``sent``,
+    the text of the ``send_message`` it ended on."""
 
     text: Optional[str] = None
     sent: Optional[str] = None
@@ -82,26 +87,54 @@ class RunAnswer(NamedTuple):
 
 # What a run may call after sending its result: looking up where to send,
 # and sending again. Any other call after a send makes that send an update
-# along the way.
+# along the way. The lookup is `la message targets`; runs from before it
+# hold the list_message_targets tool it replaced.
 _MESSAGING_TOOLS = frozenset({"send_message", "list_message_targets"})
+# One command on one line: a newline between words would start another.
+# Under any of the program's names, with its errors read too or not.
+_TARGETS_LOOKUP = re.compile(
+    r"([a-z][a-z0-9-]*)[ \t]+message[ \t]+targets(?:[ \t]+--json)?(?:[ \t]+2>&1)?"
+)
+
+
+def _looks_up_targets(call: dict[str, Any], recorded: str | None = None) -> bool:
+    """Whether the call is the Bash tool running `la message targets` and
+    nothing else."""
+    args = call.get("args")
+    command = args.get("command") if isinstance(args, dict) else None
+    if call.get("name") != "Bash" or not isinstance(command, str):
+        return False
+    match = _TARGETS_LOOKUP.fullmatch(command.strip())
+    return match is not None and (match[1] in RECORDED_CLI_NAMES or match[1] == recorded)
 
 # Calls that are no work of the run's: the plan's close-out marks steps after
 # the answer, and a plan update anywhere only says where the work stands.
 _NOT_WORK = frozenset({PLAN_TOOL_NAME})
 
 
-def _result_sent(messages: list[Any]) -> Optional[str]:
-    """The text of the send a run ended on: its last ``send_message`` call
-    with text, whether it went out or not, since a chat it didn't reach is
-    owed the result the agent wrote for it. A call that sent only files is
-    passed over. None when the run did other work after its last send: that
-    send was an update along the way, and the answer is the result."""
+def _result_sent(
+    messages: list[Any], posted: Optional[Collection[Any]] = None
+) -> Optional[tuple[Any, str]]:
+    """The call id and text of the send a run ended on: its last
+    ``send_message`` call with text, whether it went out or not, since a
+    chat it didn't reach is owed the result the agent wrote for it. A call
+    that sent only files is passed over. None when the run did other work
+    after its last send: that send was an update along the way, and the
+    answer is the result. The id tells a post here from a send elsewhere
+    with the same words.
+
+    ``posted`` holds the calls that posted in a bot's conversation, given for
+    a run that posted there: a call with no target was then a post here, the
+    result only if it posted. One the tool refused reached no one, so it is
+    passed over too."""
     for message in reversed(messages):
         if not isinstance(message, AIMessage):
             continue
+        programs = message.response_metadata.get(CLI_CALLS_KEY)
         for call in reversed(message.tool_calls or []):
             name = call.get("name")
-            if name in _NOT_WORK:
+            recorded = programs.get(call.get("id")) if isinstance(programs, dict) else None
+            if name in _NOT_WORK or _looks_up_targets(call, recorded):
                 continue
             if name not in _MESSAGING_TOOLS:
                 return None
@@ -109,14 +142,21 @@ def _result_sent(messages: list[Any]) -> Optional[str]:
                 continue
             args = call.get("args")
             text = args.get("text") if isinstance(args, dict) else None
-            if isinstance(text, str) and text.strip():
-                return text
+            if not (isinstance(text, str) and text.strip()):
+                continue
+            target = args.get("target")
+            here = not (isinstance(target, str) and target.strip())
+            if posted is not None and here and call.get("id") not in posted:
+                continue
+            return call.get("id"), text
     return None
 
 
 async def read_run_answer(thread_id: str, run_id: str) -> RunAnswer:
     """What the run said: the last text its agent wrote, and the text of the
-    send it ended on. Both are None when it has none.
+    send it ended on. Both are None when it has none. A run in a bot's
+    conversation that posted messages there said those, a blank line apart,
+    as the chat shows its reply; its own text is closing prose the chat hides.
 
     A run that sends its result writes something else last, such as a line
     saying where it sent it, so the send is the result a chat it didn't
@@ -130,20 +170,33 @@ async def read_run_answer(thread_id: str, run_id: str) -> RunAnswer:
     answer only heads a list or is what the chats its agent didn't reach are
     handed.
     """
-    from src.server.services.history.projector import split_content_blocks
+    from src.server.services.history.committed import posted_in, reply_text
     from src.server.services.history.reader import CheckpointHistoryReader
+    from src.server.utils.assistant_content import visible_ai_content
 
     turn = await CheckpointHistoryReader.get_instance().aget_run_turn(thread_id, run_id)
     if turn is None:
         return RunAnswer()
+    if posted := posted_in(turn.messages):
+        posted_ids = dict(posted)
+        sent = _result_sent(turn.messages, posted_ids)
+        # A run that ended on a post here gave its reply as all its posts:
+        # the chats are owed the whole of it, not its last message.
+        if sent is not None and sent[0] in posted_ids:
+            sent = None
+        return RunAnswer(
+            text=reply_text([text for _, text in posted], ""),
+            sent=sent[1] if sent else None,
+        )
+    sent = _result_sent(turn.messages)
     text = None
     for message in reversed(turn.messages):
         if not isinstance(message, AIMessage):
             continue
-        written, _, _ = split_content_blocks(message.content)
+        written, _, _ = visible_ai_content(message)
         if written and written.strip():
             # The chats it goes to have no sandbox: the images show as their
             # captures.
             text = resolve_image_paths(written, recorded_images(message))
             break
-    return RunAnswer(text=text, sent=_result_sent(turn.messages))
+    return RunAnswer(text=text, sent=sent[1] if sent else None)

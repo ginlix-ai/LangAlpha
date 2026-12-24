@@ -146,7 +146,8 @@ describe('history replay: market targets', () => {
     expect(messages.map((m) => m.id)).toEqual([
       'history-user-0', 'history-assistant-0', 'history-market-alert-wake-1', 'history-assistant-1',
     ]);
-    const { isHistory, timestamp: _replayedAt, ...replayed } = messages[2];
+    const { isHistory, timestamp: _replayedAt, timestampEstimated, ...replayed } = messages[2];
+    expect(timestampEstimated).toBe(true);
     const { timestamp: _drawnAt, ...drawn } = liveRow as unknown as Row;
     expect(isHistory).toBe(true);
     expect(replayed).toEqual(drawn);

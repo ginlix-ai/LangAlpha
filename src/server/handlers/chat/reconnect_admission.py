@@ -21,7 +21,7 @@ logger = logging.getLogger("src.server.handlers.chat_handler")
 
 
 # ---------------------------------------------------------------------------
-# Reconnect to a running or completed PTC workflow
+# Reconnect to a running or completed agent workflow
 # ---------------------------------------------------------------------------
 
 

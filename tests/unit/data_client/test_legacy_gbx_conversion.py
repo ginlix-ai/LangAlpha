@@ -21,6 +21,7 @@ from src.data_client.fmp.financial_source import FMPFinancialSource
 from src.data_client.normalize import minor_unit_places, scale_quote_prices
 from src.data_client.yfinance.data_source import YFinanceDataSource, _normalize_bar
 from src.data_client.yfinance.data_source import normalize_series as yf_normalize_series
+from src.data_client.yfinance.financial_source import _get_analyst_price_targets as yf_targets
 from src.data_client.yfinance.financial_source import _get_key_metrics as yf_key_metrics
 from src.data_client.yfinance.financial_source import _get_profile as yf_profile
 from src.data_client.yfinance.financial_source import _get_realtime_quote as yf_realtime_quote
@@ -190,13 +191,15 @@ async def test_yfinance_intraday_us_untouched():
 
 
 @pytest.mark.asyncio
-async def test_yfinance_snapshot_lse_scaled_percent_and_volume_invariant():
+@pytest.mark.parametrize("currency", [None, "GBp", "GBX"])
+async def test_yfinance_snapshot_lse_scaled_percent_and_volume_invariant(currency):
     with patch(
         "src.data_client.yfinance.data_source._fetch_single_snapshot",
-        side_effect=lambda sym: _yf_snapshot(sym),
+        side_effect=lambda sym, ref: _yf_snapshot(sym, currency=currency),
     ):
         snaps = await YFinanceDataSource().get_snapshots([LSE])
     s = snaps[0]
+    assert s.get("currency") == ("GBP" if currency else None)
     assert s["symbol"] == LSE
     assert s["price"] == pytest.approx(0.985)
     assert s["change"] == pytest.approx(0.015)
@@ -209,9 +212,9 @@ async def test_yfinance_snapshot_lse_scaled_percent_and_volume_invariant():
 
 @pytest.mark.asyncio
 async def test_yfinance_snapshot_us_untouched():
-    with patch(
+    with patch("src.data_client.yfinance.data_source.yahoo_quotes", return_value={}), patch("src.data_client.yfinance.data_source.yahoo_quotes", return_value={}), patch(
         "src.data_client.yfinance.data_source._fetch_single_snapshot",
-        side_effect=lambda sym: _yf_snapshot(
+        side_effect=lambda sym, ref: _yf_snapshot(
             sym, price=190.0, previous_close=188.0, high=191.0, low=188.5,
         ),
     ):
@@ -287,11 +290,64 @@ def _lse_fast_info_ticker(info: dict):
     return ticker
 
 
+@pytest.mark.parametrize("symbol, currency, divisor", [
+    (LSE, "GBp", 100), (LSE, "GBX", 100), (LSE, "GBP", 1), ("CSPX.L", "USD", 1),
+    (US, "USD", 1), ("SOL.JO", "ZAc", 100), ("SOL.JO", "zac", 100), ("TEVA.TA", "ILA", 100),
+])
+def test_yfinance_native_targets_use_quote_currency_and_analyst_mean(symbol, currency, divisor):
+    ticker = MagicMock(
+        info={"currency": currency, "financialCurrency": "EUR"},
+        analyst_price_targets={"current": 120, "mean": 127, "median": 130, "high": 160, "low": 100},
+    )
+    with patch("src.data_client.yfinance.financial_source.yahoo_ticker", return_value=ticker):
+        row = yf_targets(symbol)[0]
+    assert row["targetConsensus"] == row["targetMean"] == 127 / divisor
+    assert row["targetMedian"] == 130 / divisor
+    assert row["targetHigh"] == 160 / divisor and row["targetLow"] == 100 / divisor
+
+
+def test_yfinance_native_targets_try_chart_currency_before_venue_default():
+    ticker = MagicMock(info={}, fast_info={"currency": "USD"}, analyst_price_targets={"mean": 50})
+    with patch("src.data_client.yfinance.financial_source.yahoo_ticker", return_value=ticker):
+        assert yf_targets("CSPX.L")[0]["targetConsensus"] == 50
+        ticker.fast_info = {}
+        assert yf_targets(LSE)[0]["targetConsensus"] == 0.5
+
+
+@pytest.mark.asyncio
+async def test_yfinance_london_dollar_prices_agree_across_native_reads():
+    symbol = "CSPX.L"
+    ticker = _lse_quote_ticker({"regularMarketPrice": 117.2, "currency": "USD", "exchange": "LSE"})
+    ticker.history_metadata["currency"] = "USD"
+    ticker.fast_info = {"shares": 1000, "lastPrice": 117.2}
+    with patch("src.data_client.yfinance.yahoo.yf.Ticker", return_value=ticker):
+        profile = yf_profile(symbol)[0]
+        quote = yf_realtime_quote(symbol)[0]
+        metrics = yf_key_metrics(symbol)[0]
+        snapshot = (await YFinanceDataSource().get_snapshots([symbol]))[0]
+        bar = (await YFinanceDataSource().get_daily(symbol))[0]
+    assert profile["currency"] == snapshot["currency"] == bar["currency"] == "USD"
+    assert profile["price"] == quote["price"] == snapshot["price"] == bar["close"] == 117.2
+    assert profile["marketCap"] == quote["marketCap"] == metrics["marketCap"] == 117200
+    assert quote["dayHigh"] == snapshot["high"] == bar["high"] == 118
+    assert quote["volume"] == snapshot["volume"] == bar["volume"] == 1000
+
+
+def test_yfinance_profile_prefers_info_price_and_labels_pounds():
+    ticker = _lse_fast_info_ticker({"regularMarketPrice": 125, "currency": "GBp", "marketCap": 1250})
+    with patch("src.data_client.yfinance.financial_source.yahoo_ticker", return_value=ticker):
+        row = yf_profile(LSE)[0]
+    assert (row["price"], row["currency"], row["marketCap"]) == (1.25, "GBP", 1250)
+
+
 def test_yfinance_profile_lse_price_scaled_to_major_units():
     ticker = _lse_fast_info_ticker({"longName": "Vodafone Group Plc", "marketCap": 1172})
+    ticker.fast_info["exchange"] = "LSE"
     with patch("src.data_client.yfinance.financial_source.yahoo_ticker", return_value=ticker):
         row = yf_profile(LSE)[0]
     assert row["price"] == pytest.approx(1.172)
+    assert row["currency"] == "GBP"
+    assert row["exchange"] == row["exchangeShortName"] == "LSE"
     assert row["marketCap"] == 1172
 
 

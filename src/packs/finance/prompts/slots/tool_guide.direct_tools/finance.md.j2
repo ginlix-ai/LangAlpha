@@ -1,0 +1,25 @@
+{% if finance_enabled %}
+
+## Financial Tools (Direct)
+{% if code_enabled | default(true) %}
+
+Call these tools directly. A Python function with the same name can return different data. Direct `get_options_chain` includes snapshot pricing.
+{% endif %}
+{% if guidance | default("detailed") == "detailed" %}
+
+Call these directly for quick data retrieval. No complex post-processing — just get the data and present it:
+
+| Tool | Use for |
+|------|---------|
+| get_quote | Current price right now — real-time, cheap, call freely (re-check before quoting prices in answers) |
+| get_company_overview | Company profile, fundamentals, analyst data — comprehensive first-read (for just the current price use get_quote) |
+| get_daily_prices | Historical OHLCV price data (12 regions) |
+| get_market_overview | Single-day market snapshot: index closes + US sector performance; date arg for historical days (region="us"/"cn"/"hk"/"jp"/"uk"/"eu"/"global") |
+| get_options_chain | Options contracts for one underlying, with snapshot pricing |
+| screen_stocks | Filter stocks by market cap, price, sector, and similar criteria |
+| get_sec_filing | SEC filings (10-K, 10-Q, 20-F, 40-F, 8-K), earnings calls, financials |
+{% if market_watch_enabled %}
+| watch_market | Start/stop a live price watch for intraday-sensitive tasks (`action="watch"`/`"unwatch"`; prices then arrive automatically as `<market-watch>` feed updates — not a callable tool) |
+{% endif %}
+{% endif %}
+{% endif %}

@@ -101,8 +101,8 @@ export function PageIntroModal({
             <span
               data-slot="badge"
               data-bracket="word"
-              className="w-fit rounded-full bg-[color-mix(in_srgb,var(--color-accent-primary)_12%,transparent)] px-2.5 py-0.5 text-xs font-medium"
-              style={{ color: 'var(--color-accent-primary)' }}
+              className="w-fit rounded-full bg-(--color-graphite-soft) px-2.5 py-0.5 text-xs font-medium"
+              style={{ color: 'var(--color-graphite)' }}
             >
               {t('onboarding.badge', 'Quick tour')}
             </span>
@@ -142,7 +142,7 @@ export function PageIntroModal({
                     style={{
                       background:
                         i === stepIdx
-                          ? 'var(--color-accent-primary)'
+                          ? 'var(--color-graphite)'
                           : 'var(--color-border-default)',
                     }}
                   />

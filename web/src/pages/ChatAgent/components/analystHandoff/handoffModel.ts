@@ -7,18 +7,18 @@
  */
 import { formatRunLength, runLengthMs, type TFn } from '@/lib/elapsed';
 import { flattenInline, flattenMarkdown } from '@/lib/plainLine';
-import type { PTCAgentProposalState, RunModel } from '@/types/chat';
+import type { AnalystProposalState, RunModel } from '@/types/chat';
 import type {
   DispatchPin,
   DispatchReadStatus,
   DispatchStatusView,
   DispatchWatch,
-} from '../../hooks/usePTCDispatchStatus';
+} from '../../hooks/useAnalystDispatchStatus';
 import type { RunGlyphKind, RunGroupPart } from '../messageList/runCard';
 import type { HandoffPlace } from './reportLinks';
 
 /** A `delegate_to_analyst` hand-off, as its proposal or its result carries it. */
-export type ProposalData = PTCAgentProposalState;
+export type ProposalData = AnalystProposalState;
 
 /**
  * Where a handed-off run stands, as the slip and a group's row show it. Run
@@ -64,27 +64,27 @@ interface PhaseLook {
  * surface: the spinner going away is the done state.
  */
 export const HANDOFF_PHASES: Readonly<Record<HandoffPhase, PhaseLook>> = {
-  starting: { labelKey: 'chat.ptcCard.statusStarting', glyph: 'pending', lead: 'live', tally: 'chat.ptcCard.summaryWorking' },
-  working: { labelKey: 'chat.ptcCard.statusWorking', glyph: 'live', lead: 'live', clock: true, tally: 'chat.ptcCard.summaryWorking' },
+  starting: { labelKey: 'chatView:chat.analystCard.statusStarting', glyph: 'pending', lead: 'live', tally: 'chatView:chat.analystCard.summaryWorking' },
+  working: { labelKey: 'chatView:chat.analystCard.statusWorking', glyph: 'live', lead: 'live', clock: true, tally: 'chatView:chat.analystCard.summaryWorking' },
   needs_input: {
-    labelKey: 'chat.ptcCard.needsAnswer', glyph: 'ring', lead: 'ring', action: 'answer', tally: 'chat.ptcCard.summaryNeedsAnswer',
+    labelKey: 'chatView:chat.analystCard.needsAnswer', glyph: 'ring', lead: 'ring', action: 'answer', tally: 'chatView:chat.analystCard.summaryNeedsAnswer',
   },
   // The same words whether or not its report is in: the report's own line
   // says it reported back, and the row's link goes down to it.
   finished: {
-    labelKey: 'chat.ptcCard.finished', afterKey: 'chat.ptcCard.finishedAfter', glyph: null, tally: 'chat.ptcCard.summaryFinished',
-    reportKey: 'chat.provenance.reportedBack',
+    labelKey: 'chatView:chat.analystCard.finished', afterKey: 'chatView:chat.analystCard.finishedAfter', glyph: null, tally: 'chatView:chat.analystCard.summaryFinished',
+    reportKey: 'chatView:chat.provenance.reportedBack',
   },
   failed: {
-    labelKey: 'chat.ptcCard.couldntFinish', glyph: 'alert', danger: true, tally: 'chat.ptcCard.summaryCouldntFinish', keep: true,
-    reportKey: 'chat.provenance.couldntFinish',
+    labelKey: 'chatView:chat.analystCard.couldntFinish', glyph: 'alert', danger: true, tally: 'chatView:chat.analystCard.summaryCouldntFinish', keep: true,
+    reportKey: 'chatView:chat.provenance.couldntFinish',
   },
   stopped: {
-    labelKey: 'chat.ptcCard.stopped', afterKey: 'chat.ptcCard.stoppedAfter', glyph: 'stop', tally: 'chat.ptcCard.summaryStopped', keep: true,
-    reportKey: 'chat.provenance.stopped',
+    labelKey: 'chatView:chat.analystCard.stopped', afterKey: 'chatView:chat.analystCard.stoppedAfter', glyph: 'stop', tally: 'chatView:chat.analystCard.summaryStopped', keep: true,
+    reportKey: 'chatView:chat.provenance.stopped',
   },
   not_started: {
-    labelKey: 'chat.ptcCard.couldntStart', glyph: 'alert', danger: true, tally: 'chat.ptcCard.summaryCouldntStart', keep: true,
+    labelKey: 'chatView:chat.analystCard.couldntStart', glyph: 'alert', danger: true, tally: 'chatView:chat.analystCard.summaryCouldntStart', keep: true,
   },
 };
 
@@ -117,9 +117,22 @@ export function columnGlyph(phase: HandoffPhase): RunGlyphKind {
   return HANDOFF_PHASES[phase].glyph ?? 'done';
 }
 
+/** The keys a surface words a phase with: its label, and where it says how
+ *  long the run took, the same words with a `{{duration}}`. */
+export interface PhaseWordKeys {
+  labelKey: string;
+  afterKey?: string;
+}
+
 /** A phase's words, with how long the run took where they say it. */
-export function phaseWords(phase: HandoffPhase, startedAt: number | undefined, finishedAt: number | undefined, t: TFn): string {
-  const look = HANDOFF_PHASES[phase];
+export function phaseWords(
+  phase: HandoffPhase,
+  startedAt: number | undefined,
+  finishedAt: number | undefined,
+  t: TFn,
+  words: Readonly<Record<HandoffPhase, PhaseWordKeys>> = HANDOFF_PHASES,
+): string {
+  const look = words[phase];
   const durationMs = runLengthMs(startedAt, finishedAt);
   return look.afterKey && durationMs !== undefined
     ? t(look.afterKey, { duration: formatRunLength(durationMs, t) })
@@ -197,6 +210,12 @@ export interface HandoffState {
 export interface HandoffView extends HandoffState {
   /** The hand-off's key in its run of hand-offs. */
   id: string;
+  /** The thread it went to, once known; a bot's row shows its handle. */
+  threadId?: string;
+  /** The thread's handle as the hand-off's result gave it. */
+  handle?: string;
+  /** `handle` is a placeholder the thread's title replaces. */
+  handlePlaceholder?: boolean;
   /** Opens the analyst's thread. Absent while no thread is known. */
   onOpen?: () => void;
   /** Goes down to this run's report, or opens the thread when the report

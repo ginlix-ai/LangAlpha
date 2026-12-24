@@ -55,8 +55,8 @@ function useResumePicker(onResume: (id: number, given?: { file: File; handle?: F
  */
 export function UploadTray({ items, usage, onCancel, onRetry, onResume, onDiscard, onDismiss }: {
   items: UploadItem[];
-  /** The space now, for a refusal that came without the room it was judged against. */
-  usage: DriveUsage | null;
+  /** A space's usage as last read, for a refusal that came without the room it was judged against: the upload's own space, which may not be the one in view. */
+  usage: (space: string) => DriveUsage | null;
   onCancel: (id: number) => void;
   onRetry: (id: number) => void;
   onResume: (id: number, given?: { file: File; handle?: FileSystemFileHandle | null }) => Promise<ResumeResult>;
@@ -146,7 +146,7 @@ export function UploadTray({ items, usage, onCancel, onRetry, onResume, onDiscar
                         subject: item.name,
                         failed: t('drive:upload.failed'),
                         locale,
-                        usage: item.failure.usage ?? usage,
+                        usage: item.failure.usage ?? usage(item.space),
                         size: item.total,
                       }))}
                   </span>

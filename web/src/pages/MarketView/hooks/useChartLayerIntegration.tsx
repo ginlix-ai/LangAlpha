@@ -47,7 +47,7 @@ export interface ChartLayerDrawingArgs {
   chartKey: ChartKey | null;
   interval: string;
   theme: string;
-  /** Off on the Advanced chart: nothing is drawn and no view is reported. */
+  /** Off on the TradingView chart: nothing is drawn and no view is reported. */
   enabled: boolean;
   /** What the chart plots itself; keep its identity stable. */
   builtins: BuiltinIndicators;

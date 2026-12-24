@@ -10,9 +10,9 @@ from datetime import datetime, timedelta, timezone
 from collections.abc import Mapping
 from typing import Any, Dict, Optional
 
-from ptc_agent.core.sandbox.providers._ssh_transport import Link, Machine
-from ptc_agent.core.sandbox.providers._tiers import container_sizing, resolve_tier
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.sandbox.providers._ssh_transport import Link, Machine
+from harness.core.sandbox.providers._tiers import container_sizing, resolve_tier
+from harness.core.sandbox.runtime import (
     HostUnavailablePolicy,
     SandboxGoneError,
     SandboxHostLostError,
@@ -155,7 +155,7 @@ class ProviderMixin:
         """Use the persisted backend so one process can serve multiple providers.
 
         Unbound workspaces fall back to the deployment configuration."""
-        from ptc_agent.core.sandbox.providers import build_provider, create_provider
+        from harness.core.sandbox.providers import build_provider, create_provider
 
         core_config = self.config.to_core_config()
         if binding is None:
@@ -212,7 +212,7 @@ class ProviderMixin:
         )
         root = binding.root_dir
         if root and root != core_config.filesystem.working_directory:
-            from ptc_agent.config.core import FilesystemConfig
+            from harness.config.core import FilesystemConfig
 
             core_config.filesystem = FilesystemConfig(
                 **{
@@ -245,7 +245,7 @@ class ProviderMixin:
         Raises:
             SandboxTransientError: The machine could not be reached.
         """
-        from ptc_agent.core.sandbox.providers.ssh import SSHProvider
+        from harness.core.sandbox.providers.ssh import SSHProvider
 
         binding = self._binding_from_computer("", computer)
         if binding.kind != "ssh" or not binding.provider_ref:
@@ -315,7 +315,7 @@ class ProviderMixin:
         """Whether a reading of this computer's disk would describe the computer.
 
         A local computer without a storage quota reports the host's disk."""
-        from ptc_agent.core.sandbox.providers import provider_class
+        from harness.core.sandbox.providers import provider_class
 
         kind = computer["kind"]
         try:
@@ -486,7 +486,7 @@ class ProviderMixin:
 
         This synchronous method cannot await close, so a provider per failed teardown
         would leak clients. Cache per backend because exception shapes differ."""
-        from ptc_agent.core.sandbox.runtime import SandboxFailureKind
+        from harness.core.sandbox.runtime import SandboxFailureKind
 
         if isinstance(exc, SandboxGoneError):
             return True

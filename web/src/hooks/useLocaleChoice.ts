@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { authSessionCheck } from '@/lib/authResets';
 import { getLocaleCookie, isSupported, setLocaleCookie, switchLocale, type Locale } from '@/lib/locale';
 import { queryKeys } from '@/lib/queryKeys';
-import { updateCurrentUser } from '@/pages/Dashboard/utils/api';
+import { updateCurrentUser } from '@/api/user';
 import { useUser } from './useUser';
 
 /**

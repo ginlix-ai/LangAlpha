@@ -12,8 +12,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ptc_agent.agent.middleware.background_subagent.registry import BackgroundTask
-from ptc_agent.agent.middleware.background_subagent.run_executor import (
+from harness.agent.middleware.background_subagent.registry import BackgroundTask
+from harness.agent.middleware.background_subagent.run_executor import (
     _emit_returned_steering,
 )
 

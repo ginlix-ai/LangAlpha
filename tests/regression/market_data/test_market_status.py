@@ -7,7 +7,7 @@ from .conftest import API, US_STOCK
 
 pytestmark = pytest.mark.regression
 
-STATUS_KEYS = {"market", "afterHours", "earlyHours", "serverTime", "exchanges", "providers"}
+STATUS_KEYS = {"market", "afterHours", "earlyHours", "overnight", "serverTime", "exchanges", "providers"}
 
 
 def test_market_status_shape(http):
@@ -18,6 +18,8 @@ def test_market_status_shape(http):
     assert payload["market"] in ("open", "closed", "extended-hours")
     assert isinstance(payload["afterHours"], bool)
     assert isinstance(payload["earlyHours"], bool)
+    # The US status reads it off the calendar on every response.
+    assert isinstance(payload["overnight"], bool)
     assert isinstance(payload["exchanges"], dict)
     assert isinstance(payload["providers"], list) and payload["providers"]
 
@@ -33,7 +35,7 @@ def test_status_alias_matches_market_status(http):
 def test_provider_chain_order(http):
     # FLIPPED (Phase 1): per-capability routing slots yfinance ahead of FMP
     # for non-US intraday; the deduped chain order is now
-    # ginlix-data → yfinance → fmp. Daily/snapshot routing unchanged
+    # LangAlpha Data → yfinance → fmp. Daily/snapshot routing unchanged
     # (capability overrides — see config.yaml market_data.providers).
     payload = http.get("/market-status").json()
     assert payload["providers"] == ["langalpha-data", "yfinance", "fmp"]

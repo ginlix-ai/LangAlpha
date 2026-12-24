@@ -3,7 +3,9 @@
 The file routes and the replay routes both start here, and neither of them
 decides any of it for itself. A file or app link resolves here too
 (``resolve_link``): a shared file opens its published versions to anyone,
-never the workspace's folder.
+never the workspace's folder. A shared Drive file's does the same, and takes
+whoever reaches the file to it in their Drive while it is not shared; a
+shared workspace's file does so for the people in the workspace.
 """
 
 from __future__ import annotations
@@ -15,10 +17,12 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from src.server.app.drive_http import http_error
 from src.server.app.workspace_files._shared import work_dir_for
 from src.server.database.conversation import get_thread_by_share_token
+from src.server.database.drive.records import DriveError
 from src.server.database.share_codes import is_share_code
-from src.server.database.share_links import ShareLink, get_link
+from src.server.database.share_links import KIND_DRIVE, KIND_FILE, ShareLink, get_link
 from src.server.database.workspace import get_workspace as db_get_workspace
 from src.server.services.member_grants import (
     MemberGrantError,
@@ -26,7 +30,8 @@ from src.server.services.member_grants import (
     is_thread_grant,
     verify_thread_grant,
 )
-from src.server.services.account import serves_public_links
+from src.server.services.account import AccountUnknown, serves_public_links
+from src.server.services.artifacts import drive_links
 from src.server.services.share_audience import (
     LINK_NOT_FOUND,
     ORGANIZATION,
@@ -36,10 +41,11 @@ from src.server.services.share_audience import (
     thread_audience,
 )
 from src.server.services.served_paths import ShareScope, shared_path_visible
+from src.server.services.shared_workspaces.access import verdict, workspace_access
 from src.server.services.workspace_file_containment import contained_relative_path
 from src.server.services.workspace_files import previous_dir_names_of
-from src.server.services.workspace_layout import WorkspaceLayoutUnavailable
-from src.server.utils.error_sanitization import single_line
+from src.server.ports.workspace_layout import WorkspaceLayoutUnavailable
+from src.utils.error_text import single_line
 
 logger = logging.getLogger(__name__)
 
@@ -188,15 +194,40 @@ async def resolve_shared_files(
 
 
 @dataclass(frozen=True)
+class DriveAt:
+    """A file as its viewer opens it in their Drive: the space's folder and
+    name (None for their own) and the path in it."""
+
+    folder: str
+    path: str
+    name: str | None
+
+
+@dataclass(frozen=True)
+class WorkspaceAt:
+    """A shared workspace's file as the people in the workspace open it."""
+
+    id: str
+    path: str
+    name: str | None
+
+
+@dataclass(frozen=True)
 class LinkAccess:
-    """A link this viewer may open, with the workspace it opens."""
+    """A link this viewer may open."""
 
     link: ShareLink
-    workspace: dict[str, Any]
+    #: The viewer reads the live file rather than its shared version: the
+    #: workspace's owner, or for a file that is not shared to them whoever
+    #: reaches it (``place``).
     owner: bool
     #: Not the owner: a member of the owner's organization, on a link that
     #: opens to members only.
     member: bool = False
+    #: Where a viewer who reaches the file themselves has it, whichever of the
+    #: two they read here. None for one who does not, and for the owner of a
+    #: workspace of their own, who reads it at the link.
+    place: DriveAt | WorkspaceAt | None = None
 
 
 async def _link_workspace(workspace_id: str) -> dict[str, Any]:
@@ -224,11 +255,13 @@ async def resolve_link(token: str, *, user_id: str | None = None) -> LinkAccess 
 
     None when the token is not a link at all, so the caller falls through to
     the thread rules. A private link, which an app link always is, opens for
-    the workspace's owner alone; everyone else gets ``LINK_NOT_FOUND``, as
+    the workspace's owner alone, and a shared workspace's file for the people
+    in it, who are taken to it there; everyone else gets ``LINK_NOT_FOUND``, as
     they do for a shared one while its owner may not keep public links. A
     members-only link opens for a member of the owner's organization, asks a
     signed-out visitor to sign in (401 ``members_only``) and is not found by
     anyone else. Ownership is judged on the workspace row, never on the link.
+    A Drive file's link is ``_resolve_drive_link``'s.
     """
     if not is_share_code(token):
         return None
@@ -238,19 +271,85 @@ async def resolve_link(token: str, *, user_id: str | None = None) -> LinkAccess 
     if user_id is None and not link.shared:
         # No viewer whose ownership could open it, so no workspace read.
         raise HTTPException(status_code=404, detail=LINK_NOT_FOUND)
+    if link.kind == KIND_DRIVE:
+        return await _resolve_drive_link(link, user_id)
+    if link.workspace_id is None:
+        raise HTTPException(status_code=404, detail=LINK_NOT_FOUND)
     workspace = await _link_workspace(link.workspace_id)
     owner_id = workspace.get("user_id")
-    owner = user_id is not None and owner_id == user_id
-    if owner:
-        return LinkAccess(link, workspace, owner)
+    if user_id is not None and owner_id == user_id:
+        return LinkAccess(link, owner=True)
+    place = unknown = None
+    if user_id is not None and link.kind == KIND_FILE:
+        inside = await verdict(workspace_access(workspace, user_id))
+        if inside == "member":
+            place = WorkspaceAt(link.workspace_id, link.path or "", workspace.get("name"))
+        elif inside == "unknown":
+            unknown = AccountUnknown()
+    return await _opened(link, owner_id, user_id, place, unknown)
+
+
+async def _opened(
+    link: ShareLink,
+    owner_id: str | None,
+    user_id: str | None,
+    place: DriveAt | WorkspaceAt | None,
+    unknown: HTTPException | None,
+) -> LinkAccess:
+    """What a link is to anyone but the owner of the workspace its file is in.
+    While it is shared with them they see the published version, the people
+    who have the file (``place``) included, so all of them talk about one
+    page. Whoever has it and is not admitted (it is not shared, or to a team
+    they are not in) is taken to the file. ``unknown``, where it could not be
+    told whether they have it, is raised in place of a refusal that may be
+    wrong."""
+    try:
+        member = await _admitted(link, owner_id, user_id)
+    except HTTPException as e:
+        if e.status_code != 404:
+            raise
+        if unknown is not None:
+            raise unknown from e
+        if place is None:
+            raise
+        return LinkAccess(link, owner=True, place=place)
+    return LinkAccess(link, owner=False, member=member, place=place)
+
+
+async def _admitted(link: ShareLink, owner_id: str | None, user_id: str | None) -> bool:
+    """Whether a visitor opens a shared link as a member (its audience is the
+    organization, or one team of it) rather than as anyone; refused with the
+    answer they get when it does not open for them."""
     if not link.shared:
         raise HTTPException(status_code=404, detail=LINK_NOT_FOUND)
-    if link_audience(link.artifact.audience if link.artifact else None) == ORGANIZATION:
+    artifact = link.artifact
+    member = link_audience(artifact.audience if artifact else None) == ORGANIZATION
+    if member:
         if user_id is None:
             raise members_only()
-        if not can_hold(user_id) or not await admits_member(user_id, owner_id):
-            raise HTTPException(status_code=404, detail=LINK_NOT_FOUND)
-        return LinkAccess(link, workspace, owner, member=True)
-    if not await serves_public_links(owner_id):
+        team_id = artifact.audience_team_id if artifact else None
+        opens = can_hold(user_id) and await admits_member(user_id, owner_id, team_id)
+    else:
+        opens = await serves_public_links(owner_id)
+    if not opens or (
+        link.kind == KIND_DRIVE and not await drive_links.drive_on(owner_id, user_id)
+    ):
         raise HTTPException(status_code=404, detail=LINK_NOT_FOUND)
-    return LinkAccess(link, workspace, owner)
+    return member
+
+
+async def _resolve_drive_link(link: ShareLink, user_id: str | None) -> LinkAccess:
+    """A Drive file's link, which has no owner but the space it is in
+    (``_opened``). Not found with the file in the trash (``owner_id`` None) or
+    the Drive off."""
+    if link.owner_id is None:
+        raise HTTPException(status_code=404, detail=LINK_NOT_FOUND)
+    place = unknown = None
+    if user_id is not None and link.artifact is not None:
+        try:
+            space = await drive_links.space_of(link.artifact, user_id)
+        except DriveError as e:
+            unknown = http_error(e)
+        else:
+            place = DriveAt(space.folder, link.artifact.path, space.name) if space else None
+    return await _opened(link, link.owner_id, user_id, place, unknown)

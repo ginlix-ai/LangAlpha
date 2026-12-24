@@ -11,11 +11,13 @@ import json
 import re
 from typing import Any, Literal
 
-from ptc_agent.agent.middleware.direct_mcp import METADATA_KEY
-from ptc_agent.agent.middleware.order_governance import RECEIPT_KEY
-from src.server.contracts.turn_kinds import NOTIFICATION_QUERY_TYPES
+import src.packs as packs
+from src.config.cli import cli_program
+from harness.agent.middleware.direct_mcp import METADATA_KEY
+from harness.agent.middleware.wakeups import TOOL_NAME as WAKEUP_TOOL_NAME
+from src.server.contracts.turn_kinds import is_notification_type
+from src.tools.agent_messages.tool import TOOL_NAME as MESSAGE_TOOL_NAME
 from src.tools.secretary._commands import HANDOFF_TOOL_NAME
-from src.tools.wakeups.quiet import TOOL_NAME as WAKEUP_TOOL_NAME
 from src.utils.nested import without_keys
 
 # Five things a turn carries name the owner's brokerage account: the provenance
@@ -38,7 +40,12 @@ from src.utils.nested import without_keys
 # they ran on it and how to raise that; no share renders it.
 _DROPPED_EVENTS = frozenset({"provenance", "tool_call_chunks", "interrupt", "error", "claude_code_queue"})
 _ERROR_TEXT_EVENTS = frozenset({"workflow_lifecycle", "model_fallback"})
-_PRIVATE_ARTIFACT_KEYS = (RECEIPT_KEY, "provenance")
+# The packs name their own private keys (``ServerPart.private_artifact_keys``),
+# the order receipt among them.
+# A file the agent inspected is not necessarily part of the shared answer, and
+# the call kept for a connector's own page (``app``) is for the owner's alone.
+_PRIVATE_ARTIFACT_KEYS = frozenset({"provenance", "read_thumbnail", "app"})
+_ORDER_ANSWER_KEYS = frozenset({"structured_content"})
 # The owner's own turn, and the resume that answers an approval names every
 # order it decided by the attempt's ledger id. A viewer cannot answer one and
 # must not read which of the owner's orders were approved. A report-back's
@@ -74,7 +81,16 @@ _EARLIER_SECRETARY_TOOL_NAMES = frozenset(
 # Chief of Staff manages the same rows through it now. No tool can be named
 # this, so the kind never meets a real call's name.
 _LA_RUN = "\x00la"
-_SECRETARY_TOOL_NAMES = _EARLIER_SECRETARY_TOOL_NAMES | {HANDOFF_TOOL_NAME, _LA_RUN}
+# A message to another of the owner's conversations names that thread and is
+# written for its agent, not the thread's readers: it goes as a hand-off does,
+# and its answer's slip keeps no id, title or workspace name of the other
+# thread, nor the bot whose conversation it is.
+_MESSAGE_SLIP_PRIVATE_KEYS = frozenset({"thread_id", "title", "workspace_name", "bot"})
+_SECRETARY_TOOL_NAMES = _EARLIER_SECRETARY_TOOL_NAMES | {
+    HANDOFF_TOOL_NAME,
+    MESSAGE_TOOL_NAME,
+    _LA_RUN,
+}
 # The retired user data tools answered with raw rows until they dropped the
 # owner's user_id, and threads stored before then still spell it out in the
 # answer text, as a repr or JSON pair no key strip reaches. The tools are gone
@@ -95,35 +111,11 @@ _ANSWER_RULES: dict[str, Literal["blank", "scrub_user_id"]] = {
     **dict.fromkeys(_USER_DATA_TOOL_NAMES, "scrub_user_id"),
     WAKEUP_TOOL_NAME: "blank",
 }
-# A command or code run that calls `la` answers with the rows the retired
-# account tools did, and its own text names the same ids. The match is loose
-# on purpose: the word `la` or `langalpha`, bare, escaped past an alias
-# (`\la`) or ending a path, wherever a shell or a string literal could start a
-# program, and ending at a redirection (`la</dev/null`) or at an escaped quote,
-# as in arguments the stream could not parse (`[\"la\", ...]`). A command that
-# only mentions the word loses its text on a share; a real call left out would
-# publish another thread's output.
-_COMMAND_ARG = {"Bash": "command", "ExecuteCode": "code"}
-_RUNS_LA = re.compile(
-    r"""(?:^|[\s;&|(`$"'=])(?:[^\s;&|()`$"'=]*/)?\\?(?:la|langalpha)(?=$|[\s;&|()`"'<>\\])"""
-)
 
 
-def _runs_la(name: Any, args: Any) -> bool:
-    """Whether a Bash or ExecuteCode call may run the `la` CLI.
-
-    Arguments the stream could not parse arrive as text, which still says
-    what ran.
-    """
-    arg = _COMMAND_ARG.get(name) if isinstance(name, str) else None
-    if arg is None:
-        return False
-    text = args.get(arg) if isinstance(args, dict) else args
-    return isinstance(text, str) and _RUNS_LA.search(text) is not None
-
-
-def _is_order_result(data: dict[str, Any]) -> bool:
-    """Whether a tool result answers an order call.
+def _is_order_result(data: dict[str, Any], pack_keys: frozenset[str]) -> bool:
+    """Whether a tool result answers an order call, or carries a key a pack
+    keeps private, which a share treats the same way.
 
     The stamp marks the call, not the receipt: a ledger write that failed
     leaves no receipt and the same answer.
@@ -134,10 +126,10 @@ def _is_order_result(data: dict[str, Any]) -> bool:
     stamp = artifact.get(METADATA_KEY)
     return (
         isinstance(stamp, dict) and isinstance(stamp.get("order"), dict)
-    ) or RECEIPT_KEY in artifact
+    ) or any(key in artifact for key in pack_keys)
 
 
-def _order_call_ids(events: list[dict[str, Any]]) -> set[str]:
+def _order_call_ids(events: list[dict[str, Any]], pack_keys: frozenset[str]) -> set[str]:
     """The id of every order call in a thread, read before any event is sent.
 
     A call is streamed before anything names it an order, and an approval ends
@@ -148,7 +140,7 @@ def _order_call_ids(events: list[dict[str, Any]]) -> set[str]:
         data = item.get("data")
         if not isinstance(data, dict):
             continue
-        if item.get("event") == "tool_call_result" and _is_order_result(data):
+        if item.get("event") == "tool_call_result" and _is_order_result(data, pack_keys):
             found.append(data.get("tool_call_id"))
         elif item.get("event") == "interrupt" and isinstance(
             data.get("action_requests"), list
@@ -161,7 +153,9 @@ def _order_call_ids(events: list[dict[str, Any]]) -> set[str]:
     return {str(i) for i in found if i}
 
 
-def _cleared_call_ids(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
+def _cleared_call_ids(
+    events: list[dict[str, Any]], pack_keys: frozenset[str]
+) -> set[tuple[str, str]]:
     """Every call, as message id and call id, whose answer shows it was not an order.
 
     Only a direct tool's answer carries the binder's stamp, so it is the one
@@ -187,7 +181,7 @@ def _cleared_call_ids(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
         if item.get("event") != "tool_call_result":
             continue
         artifact = data.get("artifact")
-        if not isinstance(artifact, dict) or RECEIPT_KEY in artifact:
+        if not isinstance(artifact, dict) or any(key in artifact for key in pack_keys):
             continue
         stamp = artifact.get(METADATA_KEY)
         call_id = data.get("tool_call_id")
@@ -257,8 +251,11 @@ class ShareRedaction:
     """
 
     def __init__(self, events: list[dict[str, Any]]) -> None:
-        self._order_calls = _order_call_ids(events)
-        self._cleared_calls = _cleared_call_ids(events)
+        # Read once per replay rather than per event.
+        self._pack_keys = packs.private_artifact_keys()
+        self._private_keys = _PRIVATE_ARTIFACT_KEYS | self._pack_keys
+        self._order_calls = _order_call_ids(events, self._pack_keys)
+        self._cleared_calls = _cleared_call_ids(events, self._pack_keys)
         # The latest kind each call id was made as, None once a result has
         # answered it. A result names only its call id, which a provider may
         # repeat later, so this follows the stream rather than reading the
@@ -289,7 +286,7 @@ class ShareRedaction:
                     metadata["wakeup"], _WAKEUP_ORDER_KEYS
                 )
         content = (
-            "" if q.get("type") in NOTIFICATION_QUERY_TYPES else q.get("content")
+            "" if is_notification_type(q.get("type")) else q.get("content")
         )
         return content, metadata
 
@@ -342,7 +339,8 @@ class ShareRedaction:
         for call in calls:
             if isinstance(call, dict):
                 name = call.get("name")
-                kind = _LA_RUN if _runs_la(name, call.get("args")) else name
+                recorded = call.get("cli_call") is True
+                kind = _LA_RUN if recorded or cli_program(name, call.get("args")) else name
                 if call.get("id"):
                     self._call_names[str(call["id"])] = (
                         kind if isinstance(kind, str) else ""
@@ -351,6 +349,7 @@ class ShareRedaction:
                     call, data.get("id")
                 ):
                     call = {**call, "args": {}}
+                    call.pop("cli_call", None)
                 elif kind == WAKEUP_TOOL_NAME:
                     call = {**call, "args": _wakeup_args(call.get("args"))}
             shown.append(call)
@@ -377,15 +376,18 @@ class ShareRedaction:
         """The one place that decides what a tool's answer shows."""
         artifact = data.get("artifact")
         if isinstance(artifact, dict):
-            if _is_order_result(data):
+            if _is_order_result(data, self._pack_keys):
                 # The vendor's own answer to an order names the account and
                 # the fill.
                 data["content"] = ""
-            if any(key in artifact for key in _PRIVATE_ARTIFACT_KEYS):
+                # Both are that answer again, the page's with the arguments.
+                artifact = without_keys(artifact, _ORDER_ANSWER_KEYS)
+                data["artifact"] = artifact
+            if any(key in artifact for key in self._private_keys):
                 data["artifact"] = {
                     k: v
                     for k, v in artifact.items()
-                    if k not in _PRIVATE_ARTIFACT_KEYS
+                    if k not in self._private_keys
                 }
         # An answer with no call waiting on its id comes from a tool no one can
         # name, so it shows nothing: a second answer with no call named in
@@ -400,6 +402,8 @@ class ShareRedaction:
         # An answer no call can be named for may be a wakeup's too.
         if call_name in (None, WAKEUP_TOOL_NAME) and isinstance(data.get("artifact"), dict):
             data["artifact"] = without_keys(data["artifact"], _WAKEUP_ORDER_KEYS)
+        if call_name in (None, MESSAGE_TOOL_NAME) and isinstance(data.get("artifact"), dict):
+            data["artifact"] = without_keys(data["artifact"], _MESSAGE_SLIP_PRIVATE_KEYS)
         content = data.get("content")
         if rule == "blank":
             data["content"] = ""

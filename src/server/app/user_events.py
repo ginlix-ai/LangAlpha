@@ -16,7 +16,11 @@ thread's lifecycle for the user. Frame contract (thread-lifecycle v6 §2.2):
   approve is written or changes; the snapshot's ``pending_approvals`` lists
   the ids still waiting; and ``vendor_terms`` (``vendors``) when a vendor's
   Terms of Service start or stop waiting on the user, with the snapshot's
-  ``pending_vendor_terms`` listing the vendors still waiting.
+  ``pending_vendor_terms`` listing the vendors still waiting; and
+  ``vault_changed``, with the snapshot's ``vault_generation`` (a string that
+  moves with every vault write, or null) moving when one was missed; and
+  ``computer_health`` when a machine's helper reported why it cannot connect,
+  or its crash count grew.
 
 Redis is transport only: a runtime pub/sub failure abandons the subscription
 and degrades to the 30s DB cadence with ≥30s-paced resubscribe attempts —
@@ -45,15 +49,15 @@ from fastapi.responses import StreamingResponse
 from src.server.database.conversation import get_thread_lifecycle_rows
 from src.server.database.conversation.viewer_threads import shared_lifecycle_rows
 from src.server.database.runs.running_work import count_running
-from src.server.services import cli_approvals, vendor_terms
+from src.server.services import cli_approvals, vault_generation, vendor_terms
 from src.server.services.shared_workspaces.feed import REACH_EVENT, SharedFeed
-from src.server.services.thread_lifecycle import project_lifecycle
-from src.server.services.thread_lifecycle_feed import (
+from src.server.contracts.thread_lifecycle import project_lifecycle
+from src.server.ports.thread_lifecycle_feed import (
     LIFECYCLE_EVENT,
     subscribe_to_user_events,
     user_events_channel,
 )
-from src.server.services.workspace_status_pubsub import subscribe_to_channels
+from src.server.ports.workspace_status_pubsub import subscribe_to_channels
 from src.server.utils.api import CurrentUserId
 
 logger = logging.getLogger(__name__)
@@ -75,7 +79,7 @@ _PING = ": ping\n\n"
 async def _read_snapshot(user_id: str, shared: SharedFeed | None = None) -> dict:
     if shared is not None and shared.workspace_ids:
         rows, as_of_seq = await shared_lifecycle_rows(
-            user_id, shared.workspace_ids, unseen_cap=_UNSEEN_CAP
+            user_id, shared.workspace_ids, team_ids=shared.reach.team_ids, unseen_cap=_UNSEEN_CAP
         )
     else:
         rows, as_of_seq = await get_thread_lifecycle_rows(
@@ -119,7 +123,16 @@ async def _read_snapshot(user_id: str, shared: SharedFeed | None = None) -> dict
         # The vendors whose terms the user is asked to accept, the backstop
         # for a dropped `vendor_terms` event.
         "pending_vendor_terms": await _pending_vendor_terms(user_id),
+        # Where the user's vault stands: the backstop for a `vault_changed`
+        # event published while this stream had no subscription.
+        "vault_generation": await _vault_generation(user_id),
     }
+
+
+async def _vault_generation(user_id: str) -> str | None:
+    """One indexed read of the vault's rows; None when it fails."""
+    value = await vault_generation.read(user_id)
+    return None if value is vault_generation.UNKNOWN else str(value)
 
 
 async def _pending_approvals(user_id: str) -> list[str]:

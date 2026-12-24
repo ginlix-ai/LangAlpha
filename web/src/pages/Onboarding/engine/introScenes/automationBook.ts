@@ -8,17 +8,11 @@ import {
   parseSchedule,
   scheduleDays,
 } from '@/pages/Automations/utils/cron';
-import {
-  distanceLabel,
-  formatPriceTrigger,
-  formatRetriggerMode,
-  meterReading,
-} from '@/pages/Automations/utils/price';
 import { formatDateTimeShort, formatUpcoming } from '@/pages/Automations/utils/time';
-import type { PriceTriggerConfig } from '@/types/automation';
 
 /* The account the automations scenes show, and the lines they print about
-   it from the Automations page's own formatters: a weekday 8:00 brief and a
+   it, from the Automations page's own formatters where base has them and in
+   the price trigger's own words where a pack does: a weekday 8:00 brief and a
    Friday review; a price alert on NVDA, which last traded at 182.42 (+1.61%
    on a 179.53 close, as the dashboard scenes quote it); an alert at $180
    that fired this morning; and a one-time AVGO earnings preview that ran
@@ -34,11 +28,6 @@ const MARKET_ZONE = 'America/New_York';
 export const NVDA = { price: 182.42, previous_close: 179.53 };
 /** The level the price alert fires at. */
 export const ALERT_LEVEL = 190;
-const ALERT: PriceTriggerConfig = {
-  symbol: 'NVDA',
-  conditions: [{ type: 'price_above', value: ALERT_LEVEL }],
-  retrigger: { mode: 'one_shot' },
-};
 /** The schedule chip's strip on a form not set to a schedule: the
     builder's own starting days. */
 export const DEFAULT_DAYS = scheduleDays(parseSchedule(DEFAULT_CRON));
@@ -70,7 +59,7 @@ export const PREVIEW = {
 export function useBook(now = NOW) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const reading = meterReading(ALERT, NVDA);
+  const alertLine = t('automation:price.above', { symbol: 'NVDA', price: `$${ALERT_LEVEL.toFixed(2)}` });
   const briefLine = cronToHuman(BRIEF_CRON, t, locale);
   const zone = formatTimezoneName(MARKET_ZONE, locale);
   const nextBrief = on(new Date(now).getDate() + 1, 8, 0);
@@ -97,10 +86,10 @@ export function useBook(now = NOW) {
       [nextReview, t('automation:templateWeeklyReview')],
     ] as [Date, string][],
     zone,
-    alertLine: formatPriceTrigger(ALERT, t),
+    alertLine,
     alertSentence: t('automation:sentenceWatching', {
-      condition: formatPriceTrigger(ALERT, t),
-      retrigger: formatRetriggerMode(ALERT, t),
+      condition: alertLine,
+      retrigger: t('automation:retriggerOneShot'),
     }),
     /** The page header's census line; the watching part waits for a saved alert. */
     census: (watching = true) =>
@@ -108,7 +97,8 @@ export function useBook(now = NOW) {
         t('automation:censusScheduled', { count: 2 }),
         ...(watching ? [t('automation:censusWatching', { count: 1 })] : []),
       ].join(' · '),
-    away: distanceLabel(reading, t, locale),
+    /** How far the price is below the level, as a share of the price. */
+    away: t('automation:awayPct', { value: fixed2(((ALERT_LEVEL - NVDA.price) / NVDA.price) * 100, locale) }),
     price: fixed2(NVDA.price, locale),
     move: signedFixed2(((NVDA.price - NVDA.previous_close) / NVDA.previous_close) * 100, locale),
     time: (hour: number, minute: number) => clockTime(on(21, hour, minute), locale),

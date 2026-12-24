@@ -6,10 +6,10 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import type { Computer } from '@/types/api';
+import type { Computer, Workspace } from '@/types/api';
 
 import {
-  awayMachineOf, awayRetryMessage, backupCode, backupShownText, unreachableCode, unreachableTurnCopy,
+  awayMachineOf, awayRetryMessage, backupCode, backupShownText, failingBackup, unreachableCode, unreachableTurnCopy,
 } from '../computerAway';
 
 // Only the named keys print the name, as the catalogs do.
@@ -27,7 +27,7 @@ const ssh = (over: Record<string, unknown>) => ({
   host: 'h', port: 22, username: 'u', fingerprint: null, tunnel: true, tunnel_connected: false, helper: false, ...over,
 }) as Computer['ssh'];
 
-const remoteMac = awayMachineOf({ kind: 'ssh', name: 'work-mac', ssh: ssh({ helper: true }) });
+const remoteMac = awayMachineOf({ kind: 'ssh', name: 'work-mac', ssh: ssh({ helper: true, os: 'Darwin' }) });
 const sshMac = awayMachineOf({ kind: 'ssh', name: 'work-mac', ssh: ssh({ os: 'Darwin' }) });
 const linux = awayMachineOf({ kind: 'ssh', name: 'lab-box', ssh: ssh({ os: 'Linux' }) });
 
@@ -71,14 +71,38 @@ describe('computerAway', () => {
 
   it('tells a turn how to bring its machine back', () => {
     expect(unreachableTurnCopy(t, 'not_connected', remoteMac)).toEqual({
-      title: 'chat.computerUnreachable.titleMac', detail: 'chat.computerUnreachable.remoteControl',
+      title: 'chatView:chat.computerUnreachable.titleMac', detail: 'chatView:chat.computerUnreachable.remoteControl',
     });
-    expect(unreachableTurnCopy(t, 'timeout', sshMac).detail).toBe('chat.computerUnreachable.checkMac');
+    expect(unreachableTurnCopy(t, 'timeout', sshMac).detail).toBe('chatView:chat.computerUnreachable.checkMac');
     expect(unreachableTurnCopy(t, 'unreachable', linux)).toEqual({
-      title: 'chat.computerUnreachable.titleNamed:lab-box', detail: 'chat.computerUnreachable.checkNamed:lab-box',
+      title: 'chatView:chat.computerUnreachable.titleNamed:lab-box', detail: 'chatView:chat.computerUnreachable.checkNamed:lab-box',
     });
     expect(unreachableTurnCopy(t, 'gateway_unreachable', remoteMac)).toEqual({
-      title: 'chat.computerUnreachable.titleService', detail: 'chat.computerUnreachable.checkService',
+      title: 'chatView:chat.computerUnreachable.titleService', detail: 'chatView:chat.computerUnreachable.checkService',
     });
+  });
+});
+
+describe('backupShownText', () => {
+  it('names the day the backup is of when it is known', () => {
+    expect(backupShownText(t, 'timeout', awayMachineOf({ kind: 'ssh', name: 'ml-server', ssh: ssh({}) }), 'Nov 29'))
+      .toBe('filePanel:away.backupNamedFrom');
+  });
+});
+
+describe('failingBackup', () => {
+  const FAILED = '2026-11-29T10:00:00Z';
+
+  it('reads the failure the server reports', () => {
+    expect(failingBackup({ files_backup_failing: { since: FAILED, reason: 'result_too_large' } }))
+      .toEqual({ since: FAILED, reason: 'result_too_large' });
+    expect(failingBackup({ files_backup_failing: null })).toBeNull();
+    expect(failingBackup({})).toBeNull();
+    expect(failingBackup(null)).toBeNull();
+  });
+
+  it('reads a reason this build does not know as failed', () => {
+    const failing = { since: FAILED, reason: 'disk_full' } as unknown as NonNullable<Workspace['files_backup_failing']>;
+    expect(failingBackup({ files_backup_failing: failing })?.reason).toBe('failed');
   });
 });

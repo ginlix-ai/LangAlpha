@@ -8,7 +8,7 @@
 import type { CompactionProfileName, NativeCompactionKind } from '@/hooks/useAllModels';
 
 export { EFFORT_LABELS, EFFORT_ORDER, effortLabelFor } from './effortLabels';
-import { EFFORT_LABELS, EFFORT_ORDER } from './effortLabels';
+import { EFFORT_LABELS, EFFORT_ORDER, PERSISTENT } from './effortLabels';
 
 /** The levels the composer's model picker lists: those it has a word for. */
 export function tuningMenuLevels(efforts: readonly string[]): string[] {
@@ -22,8 +22,11 @@ export function isCodexModel(meta: { sdk?: string } | null | undefined): boolean
 
 /** Whether the composer's model picker has anything to tune on a model: a
  *  level to pick, or a Codex model's speed. */
-export function modelHasTuning(meta: { reasoning_efforts?: string[]; sdk?: string } | null | undefined): boolean {
-  return tuningMenuLevels(meta?.reasoning_efforts ?? []).length > 0 || isCodexModel(meta);
+export function modelHasTuning(
+  meta: { reasoning_efforts?: string[]; sdk?: string } | null | undefined,
+  canSetSpeed = true,
+): boolean {
+  return tuningMenuLevels(meta?.reasoning_efforts ?? []).length > 0 || (canSetSpeed && isCodexModel(meta));
 }
 
 /**
@@ -34,6 +37,37 @@ export function modelHasTuning(meta: { reasoning_efforts?: string[]; sdk?: strin
  * the composer pill and the settings matrix name the inherited level, and a
  * label that disagrees with what the server runs is worse than none.
  */
+/** Whether a model offers persistent reasoning to whoever pays for it here:
+ *  it must declare it, and credits never pay for it (the server runs the
+ *  Settings level there instead). */
+export function offersPersistent(
+  meta: { reasoning_persistent?: string } | undefined,
+  payer: string | undefined,
+): boolean {
+  return !!meta?.reasoning_persistent && payer !== 'credits';
+}
+
+/** What each reply on screen ran, oldest first, for ``persistentClosed``. */
+export function turnModelsOf<T>(
+  messages: ReadonlyArray<{ role: string; turnModel?: T | null }>,
+): T[] {
+  return messages.flatMap((message) => (
+    message.role === 'assistant' && message.turnModel ? [message.turnModel] : []
+  ));
+}
+
+/** Whether ``model``'s API refuses persistent reasoning on a thread whose
+ *  turns ran as ``turns`` did: a hosted model runs it only while every turn
+ *  on the thread ran that model persistent. */
+export function persistentClosed(
+  model: string,
+  meta: { reasoning_persistent?: string } | undefined,
+  turns: readonly { id: string; effort?: string }[],
+): boolean {
+  return meta?.reasoning_persistent === 'hosted'
+    && turns.some((turn) => turn.id !== model || turn.effort !== PERSISTENT);
+}
+
 export function resolveEffort(requested: string, offered: readonly string[]): string | null {
   if (offered.length === 0) return null;
   if (offered.includes(requested)) return requested;
@@ -70,18 +104,6 @@ export const GUIDANCE_LEVELS = ['lean', 'detailed'] as const;
 
 export type GuidanceLevel = (typeof GUIDANCE_LEVELS)[number];
 
-/**
- * Wire values stay `lean`/`detailed`; the UI says Concise/Thorough.
- *
- * The setting shapes how much scaffolding the system prompt carries, and
- * "detailed" on a control next to the composer reads as a promise about reply
- * length — which it is not.
- */
-export const GUIDANCE_LABELS: Record<GuidanceLevel, string> = {
-  lean: 'settings:modelTuning.guidanceLean',
-  detailed: 'settings:modelTuning.guidanceDetailed',
-};
-
 export function isGuidanceLevel(value: unknown): value is GuidanceLevel {
   return value === 'lean' || value === 'detailed';
 }
@@ -100,17 +122,24 @@ export interface ModelProfile {
   native_compaction?: boolean | null;
 }
 
+/** `digest` reads the last messages on the Background model, `thread` the whole
+ *  conversation on its own. */
+export type SuggestionContext = 'digest' | 'thread';
+
 /** The account's settings: a profile's, and those it holds for every model
  *  (`ACCOUNT_FIELDS` on the Python side), which no profile sets. */
 export interface AccountTuning extends ModelProfile {
   /** Summarize a long thread before the first send after a break. Absent or
    *  null is on. */
   cold_compaction?: boolean | null;
+  /** What a suggested next message is predicted from. Absent or null goes by
+   *  who pays for the turn. */
+  suggestion_context?: SuggestionContext | null;
 }
 
 export type TuningField = keyof AccountTuning;
 
-const ACCOUNT_FIELDS: ReadonlySet<TuningField> = new Set(['cold_compaction']);
+const ACCOUNT_FIELDS: ReadonlySet<TuningField> = new Set(['cold_compaction', 'suggestion_context']);
 
 /** Same order as `TUNING_FIELDS` on the Python side. */
 export const TUNING_FIELDS: readonly TuningField[] = [
@@ -120,6 +149,7 @@ export const TUNING_FIELDS: readonly TuningField[] = [
   'fast_mode',
   'native_compaction',
   'cold_compaction',
+  'suggestion_context',
 ];
 
 /** What the server runs when neither the account nor the model declares a
@@ -130,8 +160,8 @@ export const DEFAULT_GUIDANCE: GuidanceLevel = 'detailed';
 /** Speed reads the same words in the composer menu and the settings matrix, so
  *  the two resolve one vocabulary rather than each naming the keys by hand. */
 export const SPEED_LABELS: Record<'standard' | 'fast', string> = {
-  standard: 'chat.modelSelector.speedStandard',
-  fast: 'chat.modelSelector.speedFast',
+  standard: 'chatView:chat.modelSelector.speedStandard',
+  fast: 'chatView:chat.modelSelector.speedFast',
 };
 
 /** What a field falls back to when the profile is silent. Never null for the

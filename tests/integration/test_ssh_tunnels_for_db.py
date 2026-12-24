@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.server.services.ssh_computers import tunnels_for
+from src.server.services.ssh_computer_info import tunnels_for
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 

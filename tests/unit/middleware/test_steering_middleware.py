@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
-from ptc_agent.agent.middleware.steering import (
+from harness.agent.middleware.steering import (
     SteeredReport,
     SteeringMiddleware,
     steers_ahead_message,
@@ -126,7 +126,7 @@ async def test_senders_are_labelled_in_the_order_sent_and_only_the_users_are_cou
 async def test_each_injection_is_a_message_of_its_own():
     """The reducer replaces a message whose id it holds, so a shared id would
     overwrite an earlier steer where it stands."""
-    from ptc_agent.agent.state import messages_delta_reducer
+    from harness.agent.state import messages_delta_reducer
 
     injected = []
     for _ in range(2):
@@ -384,7 +384,7 @@ async def test_taking_holds_and_only_the_model_call_confirms():
     """The injecting step is checkpointed before the model call starts, so a
     row confirmed there can no longer be lost with the turn; confirming at
     take time could."""
-    from ptc_agent.agent.state import messages_delta_reducer
+    from harness.agent.state import messages_delta_reducer
 
     ahead = steers_ahead_message([_steer("s-early", "sent before")], "run-A")
     state = {"messages": [ahead, HumanMessage("question", id="in-1")]}
@@ -430,7 +430,7 @@ async def test_a_resume_the_middleware_called_does_not_end_the_confirm_walk():
 def test_checkpointed_holds_reads_every_steering_message_of_its_owner():
     """At a run's ending: every stamp the run's checkpoint carries, a run's or
     a task run's, not only those since its last model response."""
-    from ptc_agent.agent.middleware.steering import checkpointed_holds
+    from harness.agent.middleware.steering import checkpointed_holds
 
     messages = [
         HumanMessage(
@@ -469,7 +469,7 @@ def test_checkpointed_holds_reads_every_steering_message_of_its_owner():
 def _resume_request():
     from types import SimpleNamespace
 
-    from ptc_agent.agent.middleware.steering import TaskResume, _resume_call
+    from harness.agent.middleware.steering import TaskResume, _resume_call
 
     call = _resume_call(
         [
@@ -514,7 +514,7 @@ def _resumed(task_run_id: str = "tr-2"):
 
 @pytest.mark.asyncio
 async def test_a_resume_hands_its_rows_to_the_resumed_run_and_confirms_nothing():
-    from ptc_agent.agent.middleware.background_subagent.context import (
+    from harness.agent.middleware.background_subagent.context import (
         current_steer_resume,
         hand_off_steer_resume,
         steer_resume_held,
@@ -549,7 +549,7 @@ async def test_a_resume_hands_its_rows_to_the_resumed_run_and_confirms_nothing()
 async def test_a_hand_off_that_moved_nothing_refuses_and_gives_the_rows_back():
     from langchain_core.messages import ToolMessage
 
-    from ptc_agent.agent.middleware.background_subagent.context import (
+    from harness.agent.middleware.background_subagent.context import (
         hand_off_steer_resume,
         steer_resume_held,
     )
@@ -591,7 +591,7 @@ async def test_a_resume_with_no_run_to_hand_to_confirms_as_before():
 def test_sender_runs_keep_the_order_sent():
     """The task's steers render through the same runs: a user's correction
     after the main agent's follow-up stays after it."""
-    from ptc_agent.agent.transcript.steer_text import SteerSender, sender_runs
+    from harness.agent.transcript.steer_text import SteerSender, sender_runs
 
     user, agent = SteerSender("user"), SteerSender("agent")
     sent = [(user, "stop"), (user, "wait"), (agent, "continue"), (user, "no")]
@@ -605,7 +605,7 @@ def test_sender_runs_keep_the_order_sent():
 def test_a_resumed_task_reads_who_sent_each_message():
     """A task resumed for messages its last run never read takes them in the
     blocks a running task reads them in; replay keeps the words as sent."""
-    from ptc_agent.agent.middleware.steering import TaskResume, _resume_call
+    from harness.agent.middleware.steering import TaskResume, _resume_call
 
     call = _resume_call(
         [
@@ -626,3 +626,79 @@ def test_a_resumed_task_reads_who_sent_each_message():
     assert "The parent agent sent a new message while you were working:\nskip Q3" in prompt
     held = call.additional_kwargs["steer_resumes"][call.tool_calls[0]["id"]]
     assert held["delivered"]["content"] == "narrow it\nskip Q3"
+
+
+def test_a_steers_id_opens_its_words_for_the_model_and_the_record_keeps_their_own():
+    """In a bot's own chat a steer carries the id it may be quoted by
+    (``services/bots/own_chat.py``): the model reads it ahead of the words,
+    while ``steering_delivered``, which every later reader takes the words
+    back from, holds only what the user wrote."""
+    from harness.agent.transcript.steer_text import sent_steers
+
+    ahead = steers_ahead_message(
+        [_steer("s-1", "also check Samsung", ref="ada-bots-1234#5"), _steer("s-2", "and Intel")],
+        "run-A",
+    )
+
+    assert ahead.content == (
+        "The user sent new messages while you were working:\n"
+        "1. [ada-bots-1234#5] also check Samsung\n2. and Intel"
+        "\n\nAddress the messages above as you continue this turn."
+    )
+    delivered = ahead.additional_kwargs["steering_delivered"]["messages"]
+    assert [m["content"] for m in delivered] == ["also check Samsung", "and Intel"]
+    assert [s.text for s in sent_steers(ahead)] == ["also check Samsung", "and Intel"]
+
+
+def test_a_steer_with_no_id_reads_as_its_words():
+    assert _steer("s-1", "hi").read_as == "hi"
+    assert _steer("s-1", "hi", ref="#2").read_as == "[#2] hi"
+
+
+def _with_card(content: str) -> SteeredReport:
+    """A steer sent with a card, from the request to the run that takes it."""
+    from src.server.handlers.chat.steering import steer_payload
+    from src.server.models.additional_context import WidgetContext
+    from src.server.services.report_back.steer import _steer_offer
+    from src.server.utils.widget_context import serialize_widget_contexts_for_metadata
+
+    card = WidgetContext(
+        widget_type="chat.mcp_app", widget_id="w1", label="Draw", text="<widget-context>picked 2024</widget-context>",
+        data={"year": 2024},
+    )
+    payload = steer_payload(content, "u-1", widget_contexts=serialize_widget_contexts_for_metadata([card]))
+    return _steer_offer({"hook_outbox_id": "s1", "payload": payload})
+
+
+@pytest.mark.parametrize("words", ["Which year?", ""])
+def test_a_steers_card_is_read_after_its_words_and_shown_beside_them(words):
+    """The words stay the sender's own for whoever shows or searches them,
+    and every later reader of the message still gets the card."""
+    from harness.agent.claude_code.mid_turn import mid_turn_messages
+    from harness.agent.transcript.steer_text import sent_steers, written
+
+    message = steers_ahead_message([_with_card(words), _steer("s2", "Go on.")], "run-A")
+
+    block = "<system-reminder>\n<widget-context>picked 2024</widget-context>\n</system-reminder>"
+    read = f"{words}\n\n{block}" if words else block
+    assert f"1. {read}\n2. Go on." in message.content
+    entry, plain = message.additional_kwargs["steering_delivered"]["messages"]
+    assert entry["content"] == words
+    (card,) = entry["widget_contexts"]
+    # The state keeps what a reader draws, not the card's raw data.
+    assert card["label"] == "Draw" and "data" not in card
+    assert "widget_contexts" not in plain
+    assert [s.read_as for s in sent_steers(message)] == [read, "Go on."]
+    assert mid_turn_messages(message) == [read, "Go on."]
+    assert [w.text for w in written(message)] == [t for t in (words, "Go on.") if t]
+
+
+def test_a_card_stays_with_its_steer_behind_a_report():
+    from harness.agent.middleware.steering import _steering_message
+    from harness.agent.transcript.steer_text import sent_steers
+
+    message, _ = _steering_message([_with_card("Which year?"), _R1], "run-A", 0.0)
+
+    (sent,) = sent_steers(message)
+    assert sent.text == "Which year?"
+    assert "picked 2024" in sent.attached

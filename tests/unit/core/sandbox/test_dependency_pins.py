@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from ptc_agent.core.sandbox._defaults import (
+from harness.core.sandbox._defaults import (
     DEFAULT_DEPENDENCIES,
     SANDBOX_PLAYWRIGHT_VERSION,
 )
@@ -24,12 +24,12 @@ from ptc_agent.core.sandbox._defaults import (
 _ROOT = Path(__file__).resolve().parents[4]
 _DOCKERFILE = _ROOT / "Dockerfile.sandbox"
 _UV_LOCK = _ROOT / "uv.lock"
-_MCP_SETUP = _ROOT / "src" / "ptc_agent" / "core" / "sandbox" / "mcp_setup.py"
+_MCP_SETUP = _ROOT / "src" / "harness" / "core" / "sandbox" / "mcp_setup.py"
 _IMAGE_RECIPE = (
-    _ROOT / "src" / "ptc_agent" / "core" / "sandbox" / "providers" / "_image_recipe.py"
+    _ROOT / "src" / "harness" / "core" / "sandbox" / "providers" / "_image_recipe.py"
 )
 _SSH_BOOTSTRAP = (
-    _ROOT / "src" / "ptc_agent" / "core" / "sandbox" / "providers" / "_ssh_bootstrap.py"
+    _ROOT / "src" / "harness" / "core" / "sandbox" / "providers" / "_ssh_bootstrap.py"
 )
 
 _ARG_RE = re.compile(r"^ARG\s+(\w+)=(\S+)", re.MULTILINE)
@@ -141,8 +141,8 @@ async def test_every_install_command_quotes_the_list():
     floor never reaches the installer."""
     from unittest.mock import AsyncMock, MagicMock
 
-    from ptc_agent.core.sandbox import mcp_setup
-    from ptc_agent.core.sandbox.providers._image_recipe import Run, image_recipe
+    from harness.core.sandbox import mcp_setup
+    from harness.core.sandbox.providers._image_recipe import Run, image_recipe
 
     assert any(">" in d for d in DEFAULT_DEPENDENCIES)
     recipe = next(
@@ -152,10 +152,72 @@ async def test_every_install_command_quotes_the_list():
         for command in step.commands
         if "uv pip install --system" in command
     )
-    assert _install_args(recipe) == list(DEFAULT_DEPENDENCIES)
+    assert _install_args(recipe) == DEFAULT_DEPENDENCIES
 
     sandbox = MagicMock()
-    sandbox._runtime_call = AsyncMock(return_value=MagicMock(exit_code=0, stdout=""))
+    sandbox._exec_call = AsyncMock(return_value=MagicMock(exit_code=0, stdout=""))
     await mcp_setup._install_dependencies(sandbox)
-    no_snapshot = sandbox._runtime_call.await_args_list[0].args[1]
+    no_snapshot = sandbox._exec_call.await_args_list[0].args[0]
     assert _install_args(no_snapshot) == list(DEFAULT_DEPENDENCIES)
+
+
+# Debian's architecture names, as the recipe keys its sums, against the
+# suffix Dockerfile.sandbox's ARGs carry, and uv's release file names.
+_ARCHES = {"amd64": ("AMD64", "x86_64"), "arm64": ("ARM64", "aarch64")}
+
+
+def _download_version(text: str, url_part: str) -> str:
+    """The one version a release download in ``Dockerfile.sandbox`` names: in
+    the release tag and the file name alike, so a half-done bump fails here."""
+    found = set(re.findall(re.escape(url_part) + r"v(\d+(?:\.\d+)+)/[\w-]*?v?(\d+(?:\.\d+)+)", text))
+    versions = {v for pair in found for v in pair}
+    assert len(versions) == 1, f"{url_part}: {sorted(versions) or 'no version found'}"
+    return versions.pop()
+
+
+def _image_pins() -> list[tuple[str, str, str]]:
+    """(name, Dockerfile.sandbox's value, the recipe's value) for every pin."""
+    from harness.core.sandbox import _defaults
+    from harness.core.sandbox.providers import _image_recipe as recipe
+    from harness.core.sandbox.providers import _ssh_bootstrap
+
+    args = {name: value.strip("\"'") for name, value in _dockerfile_args().items()}
+    text = " ".join(_logical_lines(_DOCKERFILE.read_text()))
+    base = re.search(r"^FROM\s+(\S+)", _DOCKERFILE.read_text(), re.MULTILINE).group(1)
+    pins = [
+        # The recipe names no digest; while it does not, the tag must agree.
+        ("base image", base if "@" in recipe.BASE_IMAGE else base.split("@")[0], recipe.BASE_IMAGE),
+        ("UV_VERSION", args["UV_VERSION"], _ssh_bootstrap.UV_VERSION),
+        ("NODE_VERSION", args["NODE_VERSION"], _defaults.SANDBOX_NODE_VERSION),
+        ("gh version", _download_version(text, "cli/cli/releases/download/"), recipe._GH_VERSION),
+        (
+            "polymarket version",
+            _download_version(text, "polymarket-cli/releases/download/"),
+            recipe._POLYMARKET_VERSION,
+        ),
+        ("DOCKER_GPG_SHA256", args["DOCKER_GPG_SHA256"], recipe._DOCKER_GPG_SHA256),
+    ]
+    for arch, (suffix, rust) in _ARCHES.items():
+        pins += [
+            (f"UV_SHA256_{suffix}", args[f"UV_SHA256_{suffix}"], recipe._UV_SHA256[f"{rust}-unknown-linux-musl"]),
+            (f"NODE_SHA256_{suffix}", args[f"NODE_SHA256_{suffix}"], recipe._NODE_SHA256[arch]),
+            (f"GH_SHA256_{suffix}", args[f"GH_SHA256_{suffix}"], recipe._GH_SHA256[arch]),
+            (f"POLYMARKET_SHA256_{suffix}", args[f"POLYMARKET_SHA256_{suffix}"], recipe._POLYMARKET_SHA256[arch]),
+        ]
+    return pins
+
+
+def test_dockerfile_and_recipe_pin_the_same_downloads():
+    """Dockerfile.sandbox builds the Docker image and _image_recipe.py the
+    Daytona and E2B ones from the same release files, each spelled out twice;
+    a version or checksum bumped in one alone gives the providers different
+    tools, or fails one build only."""
+    differ = [f"{name}: {docker!r} != {ours!r}" for name, docker, ours in _image_pins() if docker != ours]
+    assert not differ, "Dockerfile.sandbox and _image_recipe.py disagree:\n" + "\n".join(differ)
+
+
+def test_every_dockerfile_checksum_has_a_counterpart():
+    """A sum added to Dockerfile.sandbox alone would be compared with nothing."""
+    compared = {name for name, _, _ in _image_pins()}
+    checksums = {name for name in _dockerfile_args() if "SHA256" in name}
+    assert checksums <= compared, sorted(checksums - compared)

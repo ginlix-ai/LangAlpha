@@ -38,16 +38,20 @@ export function useSharedThreadView(
     if (!entry || !user) return undefined;
     const avatars: Record<string, string | null> = {};
     const names: Record<string, string | null> = {};
+    const emails: Record<string, string | null> = {};
     for (const m of members?.members ?? []) {
       avatars[m.user_id] = m.avatar_url;
       names[m.user_id] = m.name;
+      emails[m.user_id] = m.email;
     }
     if (avatars[user.user_id] === undefined) avatars[user.user_id] = user.avatar_url ?? null;
     if (names[user.user_id] === undefined) names[user.user_id] = user.name ?? null;
+    if (emails[user.user_id] === undefined) emails[user.user_id] = user.email ?? null;
     return {
       me: { userId: user.user_id, name: user.name ?? null },
       avatars,
       names,
+      emails,
       lastOthersTurn,
       ownTurns: new Set(ownKey ? ownKey.split(',').map(Number) : []),
     };

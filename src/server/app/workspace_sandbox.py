@@ -42,16 +42,16 @@ from src.server.services.workspace_files import (
     reached_workspace_on_computer,
     sandbox_if_running,
 )
-from src.server.services.workspace_layout import WorkspaceLayoutUnavailable
+from src.server.ports.workspace_layout import WorkspaceLayoutUnavailable
 from src.server.utils.error_sanitization import sandbox_failure_http
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.models.computer_cause import StartCause
 from src.server.services.workspace_manager import WorkspaceManager
-from ptc_agent.core.paths import DEFAULT_SANDBOX_ROOT, WorkspaceLayout
-from ptc_agent.core.sandbox import PTCSandbox
-from ptc_agent.core.sandbox.execution import app_command
-from ptc_agent.core.sandbox.preview_probe import app_opens, head_preview
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.paths import DEFAULT_SANDBOX_ROOT, WorkspaceLayout
+from harness.core.sandbox import Sandbox
+from harness.core.sandbox.execution import app_command
+from harness.core.sandbox.preview_probe import app_opens, head_preview
+from harness.core.sandbox.runtime import (
     PreviewPortInUse,
     RuntimeState,
     SandboxTransientError,
@@ -353,9 +353,13 @@ async def get_sandbox_stats(
     workspace, _ = await reached_workspace_on_computer(workspace_id, x_user_id)
 
     if workspace.get("status") == "running":
-        return await _get_full_sandbox_stats(workspace_id, x_user_id, workspace)
+        stats = await _get_full_sandbox_stats(workspace_id, x_user_id, workspace)
     else:
-        return await _get_offline_sandbox_stats(workspace_id, workspace)
+        stats = await _get_offline_sandbox_stats(workspace_id, workspace)
+    if workspace.get("user_id") != x_user_id:
+        # The provider ref belongs to the machine's owner, not to its members.
+        stats.sandbox_id = None
+    return stats
 
 
 async def _get_offline_sandbox_stats(
@@ -512,7 +516,7 @@ async def _get_full_sandbox_stats(
         _get_skills(),
     )
 
-    default_packages = list(PTCSandbox.DEFAULT_DEPENDENCIES)
+    default_packages = list(Sandbox.DEFAULT_DEPENDENCIES)
 
     return SandboxStatsResponse(
         workspace_id=workspace_id,

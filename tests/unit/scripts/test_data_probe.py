@@ -32,7 +32,7 @@ from scripts.data_probe.probe import (
 )
 from scripts.data_probe.report import render_table
 from scripts.data_probe.store import credential_fingerprint, merge_rulesets, save_ruleset
-from market_protocol import Tier, classify_lag
+from market_protocol import PriceTreatment, Tier, classify_lag
 from market_protocol.routing.ruleset import (
     Cell,
     CellKey,
@@ -607,6 +607,44 @@ def test_bar_probes_record_the_price_treatment_of_what_came_back():
     assert probed.price_treatment == "dividend_adjusted"
 
 
+def test_a_series_that_states_its_lineage_is_judged_by_it_not_by_the_chain_name():
+    # A transport's chain name declares nothing about the series it carries:
+    # its treatment, and its tier where no lag was measured, are what it states.
+    from src.data_client.base import FetchResult
+    from src.data_client.normalize import StatedLineage
+
+    stated = FetchResult(bars=bars("14:59"), lineage=StatedLineage(
+        PriceTreatment.RAW, Tier.EOD, None, "acme",
+    ))
+    probed = asyncio.run(probe_provider(
+        "langalpha-data-bars", _FakeSource(rows=stated), KEY, ["600519.SS"], clock=lambda: NOW,
+    ))
+    assert (probed.price_treatment, probed.tier) == ("raw", "eod")
+
+
+@pytest.mark.parametrize("first, second", [(Tier.REALTIME, Tier.EOD), (Tier.EOD, Tier.REALTIME)])
+def test_a_basket_stating_several_tiers_is_judged_by_the_least_fresh(first, second):
+    # One transport can carry several publishers' series: with no lag
+    # measured (the session is closed), the source is as fresh as the
+    # stalest series it answered with, whichever canary came first.
+    from src.data_client.base import FetchResult
+    from src.data_client.normalize import StatedLineage
+
+    answers = {
+        "600519.SS": FetchResult(bars=bars("14:59"), lineage=StatedLineage(None, first, None, "acme")),
+        "000858.SZ": FetchResult(bars=bars("14:59"), lineage=StatedLineage(None, second, None, "other")),
+    }
+
+    class _ByCanary(_FakeSource):
+        async def get_intraday(self, symbol, interval, **kwargs):
+            return answers[symbol]
+
+    probed = asyncio.run(probe_provider(
+        "langalpha-data-bars", _ByCanary(), KEY, list(answers), clock=lambda: NOW,
+    ))
+    assert (probed.lag_s, probed.tier) == (None, "eod")
+
+
 def test_lag_is_measured_when_the_fetch_returns_not_when_the_basket_began():
     # The fetch takes until 10:05:20 (a backoff, a slow page) and its newest
     # bar is 10:02: three minutes behind, not "ahead of" a 10:00 start.
@@ -894,6 +932,51 @@ def test_a_cell_is_probed_only_with_providers_configured_for_its_market(monkeypa
     scopes = cli.configured_markets()
     assert set(cli.sources_for_market(sources, scopes, "us")) == {"fmp", "unlisted"}
     assert set(cli.sources_for_market(sources, scopes, "cn")) == set(sources)
+
+
+def _scoped_registry(monkeypatch, entries):
+    """A registry of one plain and one market-scoped source, both available."""
+    from src.data_client import registry
+
+    built: dict[str, object] = {}
+
+    async def plain():
+        return "plain"
+
+    async def scoped(markets):
+        built["markets"] = markets
+        return f"scoped:{','.join(sorted(markets))}"
+
+    monkeypatch.setattr(registry, "_SOURCE_REGISTRY", {"plain": (lambda: True, plain)})
+    monkeypatch.setattr(
+        registry, "_MARKET_SCOPED_SOURCE_REGISTRY", {"scoped": (lambda: True, scoped)},
+    )
+    monkeypatch.setattr("src.config.settings.get_market_data_providers", lambda: entries)
+    return built
+
+
+def test_a_market_scoped_source_is_probed_for_the_markets_its_entries_name(monkeypatch):
+    # Unmeasured, a configured entry follows every measured one in a routed
+    # cell, so a deployment placing it first would have it demoted.
+    _scoped_registry(monkeypatch, [
+        {"name": "scoped", "markets": ["jp"], "daily_markets": ["hk", "jp"]},
+        {"name": "plain", "markets": ["all"]},
+    ])
+    assert asyncio.run(cli.build_sources()) == {"plain": "plain", "scoped": "scoped:hk,jp"}
+    assert asyncio.run(cli.build_sources(["scoped"])) == {"scoped": "scoped:hk,jp"}
+
+
+def test_a_market_scoped_source_no_entry_names_is_probed_everywhere(monkeypatch):
+    # Like any provider config does not list, so a run can measure it before
+    # a deployment places it.
+    _scoped_registry(monkeypatch, [{"name": "plain", "markets": ["all"]}])
+    assert asyncio.run(cli.build_sources(["scoped"])) == {"scoped": "scoped:all"}
+
+
+def test_an_unknown_provider_names_the_market_scoped_ones_as_known(monkeypatch):
+    _scoped_registry(monkeypatch, [])
+    with pytest.raises(SystemExit, match="known: plain, scoped"):
+        asyncio.run(cli.build_sources(["nope"]))
 
 
 def test_plain_table_is_aligned_when_rich_is_unavailable():

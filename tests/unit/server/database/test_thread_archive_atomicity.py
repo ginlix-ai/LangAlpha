@@ -13,7 +13,7 @@ import pytest
 
 from src.server.contracts.status import RAW_TERMINAL_SNAPSHOT_STATUSES
 from src.server.database.conversation.threads_write import update_thread_fields
-from src.server.services.thread_lifecycle import project_lifecycle
+from src.server.contracts.thread_lifecycle import project_lifecycle
 
 
 def _updated_row(**over):
@@ -21,7 +21,7 @@ def _updated_row(**over):
         "conversation_thread_id": "t-1",
         "workspace_id": "ws-1",
         "current_status": "completed",
-        "msg_type": "ptc",
+        "msg_type": "agent",
         "thread_index": 0,
         "title": "hi",
         "platform": "web",

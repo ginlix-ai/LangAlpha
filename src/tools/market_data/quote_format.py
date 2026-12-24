@@ -2,16 +2,18 @@
 
 Prices render in each instrument's listing currency (HK$, £, ¥, …) with
 thousands grouping, so a USD price keeps its ``$``. Per-line venue phase
-(pre/post/lunch/closed) is surfaced from the exchange calendar. Every protocol
+(overnight/pre/post/lunch/closed) is surfaced from the exchange calendar. Every protocol
 lookup is wrapped so a bad symbol degrades to US/``$`` formatting — the
 formatter must never raise (it sits in tool-output paths and the market-watch
 middleware).
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, NamedTuple, Optional
 
 from src.data_client.freshness import Freshness, FreshnessLabel, is_live, measure_quote
+from src.data_client.instrument_clock import clock_for_ref
+from src.packs.finance.quote_session import pre_market_move, pre_open_base
 from market_protocol import AssetClass, InstrumentRef, MarketPhase, display_spelling
 from market_protocol.freshness import QUOTE_LIVE_S
 
@@ -22,12 +24,14 @@ from .display import (
     resolve_ref,
     venue_local_time,
     venue_phase,
+    with_price_currency,
     zone_label,
 )
 from .utils import finite_or_none, get_market_session
-from src.utils.market_hours import ET
+from src.packs.finance.market_hours import ET
 
 _SESSION_LABELS = {
+    "OVERNIGHT": "overnight",
     "PRE_MARKET": "pre-market",
     "REGULAR_HOURS": "market open",
     "AFTER_HOURS": "after-hours",
@@ -82,6 +86,16 @@ def current_price(snap: dict[str, Any]) -> Optional[float]:
     return None
 
 
+def current_figures(
+    snap: dict[str, Any], at: Optional[datetime] = None,
+) -> tuple[Optional[float], Optional[float], Optional[float]]:
+    """The displayed price, change and percent, all for the same session."""
+    early = pre_market_move(snap, at)
+    if early:
+        return early.price, early.change, early.percent
+    return current_price(snap), finite_or_none(snap.get("change")), finite_or_none(snap.get("change_percent"))
+
+
 class _Row(NamedTuple):
     """One snapshot row read once: its listing and how current it is.
 
@@ -132,7 +146,7 @@ def _ref_of(
             asset_class = AssetClass(declared)
         except ValueError:
             pass
-    return resolve_ref(snap.get("symbol"), asset_class)
+    return with_price_currency(resolve_ref(snap.get("symbol"), asset_class), snap.get("currency"))
 
 
 def _row(
@@ -211,6 +225,60 @@ def print_time(snap: dict[str, Any]) -> Optional[datetime]:
         return datetime.fromtimestamp(as_of / 1000, tz=timezone.utc)
     except Exception:
         return None
+
+
+# How long after the bell the closing auction's print can report.
+CLOSING_CROSS_REPORT = timedelta(seconds=10)
+
+
+def print_phase(
+    ref: Optional[InstrumentRef], at: datetime, *, cross: bool = True
+) -> Optional[MarketPhase]:
+    """The phase a print at *at* belongs to; None on any failure.
+
+    A print in the seconds after the close is the closing auction's, which
+    crosses at the close and reports a moment later; *cross* False is a
+    caller that knows the print is not the auction's.
+    """
+    phase = venue_phase(ref, at)
+    if (
+        cross
+        and phase is MarketPhase.POST
+        and venue_phase(ref, at - CLOSING_CROSS_REPORT) is MarketPhase.REGULAR
+    ):
+        return MarketPhase.REGULAR
+    return phase
+
+
+def _session_day(ref: Optional[InstrumentRef], at: Optional[datetime]) -> Optional[str]:
+    """The day *at* (default now) belongs to among the listing's sessions
+    (``InstrumentClock.session_date_of``); None on any failure."""
+    if ref is None:
+        return None
+    try:
+        moment = at or datetime.now(timezone.utc)
+        return clock_for_ref(ref).session_date_of(int(moment.timestamp() * 1000))
+    except Exception:
+        return None
+
+
+def holds_last_print(
+    snap: dict[str, Any], ref: Optional[InstrumentRef], at: Optional[datetime] = None
+) -> bool:
+    """Whether a row on an overnight venue has no print in tonight's session.
+
+    Many listings trade nothing overnight. Such a row holds its last print: not
+    a moving price, and not stale for lacking a newer one.
+    """
+    now = at or datetime.now(timezone.utc)
+    if venue_phase(ref, now) is not MarketPhase.OVERNIGHT:
+        return False
+    printed = print_time(snap)
+    return (
+        printed is None
+        or venue_phase(ref, printed) is not MarketPhase.OVERNIGHT
+        or _session_day(ref, printed) != _session_day(ref, now)
+    )
 
 
 def price_clock(
@@ -304,7 +372,7 @@ def stamp_provider_quote(
 def _venue_suffix(row: _Row, at: Optional[datetime] = None) -> str:
     """Per-line suffix: phase, freshness, and/or venue-local clock; '' on failure.
 
-    A non-regular phase (pre/post/lunch/closed/halted) is surfaced so an
+    A non-regular phase (overnight/pre/post/lunch/closed/halted) is surfaced so an
     off-hours quote doesn't read as a live regular-session price, and a quote
     the provider does not serve in realtime says so on its own line. Non-US
     listings additionally carry their market-local clock — at the print time
@@ -339,24 +407,32 @@ def _fmt_volume(vol: int) -> str:
     return str(vol)
 
 
+def _rolled_before_open(row: _Row, at: Optional[datetime]) -> bool:
+    """Whether the row has rolled to the trade date in progress
+    (:func:`pre_open_base`), so its change is measured from the close that
+    just ended whenever its price printed."""
+    base = pre_open_base(row.snap, venue_phase(row.ref, at))
+    return base is not None and base.rolled
+
+
 def _line(row: _Row, prev_price: Optional[float], at: Optional[datetime]) -> str:
     snap = row.snap
     parts = [_symbol_label(snap)]
-    price = current_price(snap)
+    price, _, pct = current_figures(snap, at)
     if price is not None:
         parts.append(price_text(price, row.ref))
     # A coin's vendors close its day at 00:00 UTC and report its volume as
     # money in the quote currency, not as a count of coins.
     coin = row.ref is not None and row.ref.asset_class is AssetClass.CRYPTO
-    pct = finite_or_none(snap.get("change_percent"))
     if pct is not None:
-        # A print from an earlier venue day carries that session's move.
-        printed = venue_local_time(row.ref, print_time(snap) or at)
-        today = venue_local_time(row.ref, at)
+        # A print from an earlier venue day carries that session's move,
+        # unless the row has rolled and measures it from that session's close.
+        printed = _session_day(row.ref, print_time(snap) or at)
+        today = _session_day(row.ref, at)
         if coin:
             day = "since 00:00 UTC"
-        elif printed and today and printed.date() != today.date():
-            day = f"on {printed:%Y-%m-%d}"
+        elif printed and today and printed != today and not _rolled_before_open(row, at):
+            day = f"on {printed}"
         else:
             day = "today"
         parts.append(f"{'+' if pct >= 0 else ''}{pct:.2f}% {day}")
@@ -431,8 +507,8 @@ def _venue_is_live(ref: Optional[InstrumentRef], session_name: str,
 def _stamp_entry(row: _Row, at: Optional[datetime] = None) -> str:
     """'NVDA $233.45 (+2.31%) @ 2026-07-01 10:30:00 CST' for one stamped row."""
     snap = row.snap
-    text = f"{_symbol_label(snap)} {price_text(current_price(snap), row.ref)}"
-    pct = finite_or_none(snap.get("change_percent"))
+    price, _, pct = current_figures(snap, at)
+    text = f"{_symbol_label(snap)} {price_text(price, row.ref)}"
     if pct is not None:
         text += f" ({'+' if pct >= 0 else ''}{pct:.2f}%)"
     clock = price_clock(*row, at)
@@ -459,13 +535,16 @@ def build_live_stamp(
     is a US listing. A row whose venue the calendar has closed (a US holiday
     inside the session gate's hours) is no quote of an open venue.
     *asset_class* is the endpoint the rows came from, for a row that does not
-    name its own.
+    name its own. An overnight row with no print tonight holds its last one,
+    as a closed venue's does, so it is not a quote of an open venue either.
     """
     session_name, now_et = get_market_session(at)
     rows = [_row(s, at, asset_class) for s in snaps if current_price(s) is not None]
     open_now = [
         r for r in rows
-        if _venue_is_live(r.ref, session_name, at) and not r.freshness.closed
+        if _venue_is_live(r.ref, session_name, at)
+        and not r.freshness.closed
+        and not holds_last_print(r.snap, r.ref, at)
     ]
     if not open_now:
         return None

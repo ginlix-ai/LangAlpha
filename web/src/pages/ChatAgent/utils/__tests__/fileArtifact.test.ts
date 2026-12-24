@@ -11,7 +11,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { classifyAgentPath } from '../agentPaths';
-import { fileArtifactPath } from '../fileArtifact';
+import { fileArtifactPath, writtenFilePath } from '../fileArtifact';
+
+it('retains the absolute root of a write without stripping a relative folder of the same name', () => {
+  const folders = { rootDir: '/data', dirName: 'acme', siblings: [] };
+  expect(writtenFilePath({ file_path: 'data/results/x', sandbox_path: '/data/results/x' }, folders)).toBe('results/x');
+  expect(writtenFilePath({ file_path: 'results/x', sandbox_path: '/data/acme/results/x' }, folders)).toBe('results/x');
+  expect(writtenFilePath({ file_path: 'data/results/x' }, folders)).toBe('data/results/x');
+});
 
 describe('fileArtifactPath', () => {
   it('prefers the relative spelling, which the classifier reads as memory', () => {

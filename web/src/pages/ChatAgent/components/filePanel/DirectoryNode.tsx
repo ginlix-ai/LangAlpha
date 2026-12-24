@@ -1,6 +1,5 @@
 import React from 'react';
-import { CheckSquare, ChevronDown, ChevronRight, Folder, ScrollText, Square } from 'lucide-react';
-import type { MemoEntry } from '../../utils/api';
+import { CheckSquare, ChevronDown, ChevronRight, Folder, Square } from 'lucide-react';
 import type { ContextPayload } from '@/components/ui/chat-input.types';
 import type { ContextMenuData, TreeNode } from './types';
 import { fileGlyph } from './fileMeta';
@@ -57,8 +56,6 @@ interface DirectoryNodeProps {
   readOnly: boolean;
   backedUpSet: Set<string>;
   modifiedSet: Set<string>;
-  memoedMap: Map<string, MemoEntry>;
-  memoedTitle: string;
   /** Files with a tab open, tinted so the tree says where the reader is. */
   openPaths: Set<string>;
   activePath: string | null;
@@ -72,7 +69,7 @@ export function DirectoryNode({
   node, depth, showHeader,
   expandedDirs, toggleDir,
   selectMode, selectedPaths, toggleDirSelect,
-  onFileClick, onFileDoubleClick, readOnly, backedUpSet, modifiedSet, memoedMap, memoedTitle,
+  onFileClick, onFileDoubleClick, readOnly, backedUpSet, modifiedSet,
   openPaths, activePath,
   onAddContext, setContextMenu, activeContextPath,
 }: DirectoryNodeProps): React.ReactElement {
@@ -136,8 +133,6 @@ export function DirectoryNode({
               readOnly={readOnly}
               backedUpSet={backedUpSet}
               modifiedSet={modifiedSet}
-              memoedMap={memoedMap}
-              memoedTitle={memoedTitle}
               openPaths={openPaths}
               activePath={activePath}
               onAddContext={onAddContext}
@@ -188,22 +183,12 @@ export function DirectoryNode({
                   <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
                 )}
                 <span className="text-xs truncate" style={{ color: 'var(--color-text-primary)' }}>{name}</span>
-                {!selectMode && (memoedMap.has(filePath) || (!readOnly && (backedUpSet.has(filePath) || modifiedSet.has(filePath)))) && (
+                {!selectMode && !readOnly && (backedUpSet.has(filePath) || modifiedSet.has(filePath)) && (
                   <span className="file-panel-row-status">
-                    {memoedMap.has(filePath) && (
-                      <span className="file-panel-memo-badge" title={memoedTitle}>
-                        <ScrollText
-                          className="h-3.5 w-3.5"
-                          style={{ color: 'var(--color-text-tertiary)', opacity: 0.85 }}
-                        />
-                      </span>
-                    )}
-                    {!readOnly && (backedUpSet.has(filePath) || modifiedSet.has(filePath)) && (
-                      <span
-                        className={`file-panel-backup-dot ${backedUpSet.has(filePath) ? 'backed-up' : 'modified'}`}
-                        title={backedUpSet.has(filePath) ? 'Backed up' : 'Modified since last backup'}
-                      />
-                    )}
+                    <span
+                      className={`file-panel-backup-dot ${backedUpSet.has(filePath) ? 'backed-up' : 'modified'}`}
+                      title={backedUpSet.has(filePath) ? 'Backed up' : 'Modified since last backup'}
+                    />
                   </span>
                 )}
               </div>

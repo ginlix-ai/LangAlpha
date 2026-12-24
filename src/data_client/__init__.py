@@ -9,7 +9,7 @@ Design goals:
 
 MCP convention:
 - The price data MCP server should be named `price_data`.
-  When running inside a PTC sandbox, this will be available as `tools.price_data`.
+  When running inside the sandbox, this will be available as `tools.price_data`.
 """
 
 from .base import (  # noqa: F401 — re-export

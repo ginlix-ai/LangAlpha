@@ -17,6 +17,7 @@ from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
+from src.server.contracts.automation_keys import SAVED_FROM_THREAD_KEY
 from src.server.database.pool import get_db_connection
 from src.server.utils.db import UpdateQueryBuilder
 
@@ -255,14 +256,32 @@ async def get_automation(
             return dict(result) if result else None
 
 
+async def get_automation_metadata(automation_id: str, user_id: str) -> Dict[str, Any]:
+    """The automation's ``metadata``, or an empty dict when it has none or
+    is not the user's."""
+    async with get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                SELECT metadata FROM automations
+                WHERE automation_id = %s AND user_id = %s
+                """,
+                (automation_id, user_id),
+            )
+            row = await cur.fetchone()
+            return row[0] if row and isinstance(row[0], dict) else {}
+
+
 async def list_automations(
     user_id: str,
     *,
     status: Optional[str] = None,
+    saved_from_thread_id: Optional[str] = None,
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[List[Dict[str, Any]], int]:
-    """List automations for a user with optional status filter.
+    """List automations for a user with optional status filter, or only
+    those saved from one thread (``metadata.saved_from_thread_id``).
 
     Returns:
         Tuple of (list of automation dicts, total count).
@@ -273,6 +292,10 @@ async def list_automations(
     if status:
         where_parts.append("status = %s")
         params.append(status)
+
+    if saved_from_thread_id:
+        where_parts.append("metadata->>%s = %s")
+        params.extend([SAVED_FROM_THREAD_KEY, saved_from_thread_id])
 
     where_clause = " AND ".join(where_parts)
 

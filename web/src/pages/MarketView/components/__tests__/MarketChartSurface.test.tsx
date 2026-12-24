@@ -18,7 +18,7 @@ const ws = vi.hoisted(() => ({
   prices: new Map<string, unknown>(),
   connectionStatus: 'connected',
   dataLevel: 'realtime',
-  ginlixDataEnabled: true,
+  langalphaDataEnabled: true,
   subscribe: vi.fn(),
   unsubscribe: vi.fn(),
 }));
@@ -93,7 +93,7 @@ beforeEach(() => {
   ws.prices = new Map();
   ws.connectionStatus = 'connected';
   ws.dataLevel = 'realtime';
-  ws.ginlixDataEnabled = true;
+  ws.langalphaDataEnabled = true;
   sd.stockInfo = { name: 'Apple Inc.' };
   sd.realTimePrice = null;
   sd.snapshotData = { symbol: 'AAPL' };

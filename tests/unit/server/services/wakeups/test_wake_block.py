@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from ptc_agent.agent.middleware.steering import SteeredReport, SteeringMiddleware
+from harness.agent.middleware.steering import SteeredReport, SteeringMiddleware
 from src.server.services.report_back.steer import SteeredReportInbox
 from src.server.services.wakeups.inline import inline_block
 from src.tools.wakeups.wording import render_wake_block

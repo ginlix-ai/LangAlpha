@@ -1,51 +1,41 @@
-import React, { useState, useRef, useEffect, useCallback, useImperativeHandle, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useId, useImperativeHandle, useMemo } from 'react';
+import { flushSync } from 'react-dom';
 import { Plus, ChartCandlestick } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { TokenUsageRing } from './token-usage-ring';
 import type { TokenUsage } from '@/pages/ChatAgent/session/tokenUsage';
+import { useModelPickerOptions } from '@/hooks/useModelPickerOptions';
 import { usePreferences } from '@/hooks/usePreferences';
-import { useTurnModels } from '@/hooks/useTurnModels';
 import { useEffectiveTuning, useModelProfileWriter } from '@/hooks/useModelProfile';
 import { useFeatureEnabled } from '@/hooks/useFeatures';
 import { useWorkspaceCapabilities } from '@/hooks/useSharedWorkspaces';
 import { homeWorkspaceQuery } from '@/hooks/useHomeWorkspace';
-import { useAllModels } from '@/hooks/useAllModels';
-import { useProviderCatalog } from '@/hooks/useProviderCatalog';
-import { useLapsedSignIn } from '@/hooks/useLapsedSignIn';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useLatestRef } from '@/hooks/useLatestRef';
-import { onKeyboardFit, onScreenKeyboardUp, roomAboveKeyboard } from '@/lib/visualViewport';
-import { useFavoriteModels } from '@/hooks/useFavoriteModels';
+import { onScreenKeyboardUp } from '@/lib/visualViewport';
 import { useSeededModel } from '@/hooks/useSeededModel';
 import { ChatInputRegistry, ContextBus } from '@/lib/contextBus';
 import { AnimatePresence } from '@/lib/framer';
 import { isImeComposing } from '@/lib/ime';
 import { focusWithoutRing } from '@/lib/inputModality';
 import { cn } from '@/lib/utils';
-import type { WidgetContextSnapshot } from '@/pages/Dashboard/widgets/framework/contextSnapshot';
+import { isChatCard, type WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import './chat-input.css';
-import type { ComposerDraft, ComposerScope, ComposerSend, ContextPayload, ModelOptions, ReadyAttachment, SlashCommand, ThreadTuning, Workspace } from './chat-input.types';
-import { isLargePaste, getModelDisplayName } from './chat-input.helpers';
-import { isCodexModel, resolveEffort } from '@/lib/modelTuning';
+import type { TurnModel } from '@/types/chat';
+import type { ComposerDraft, ComposerScope, ComposerSend, ContextPayload, HeldFile, ModelOptions, SlashCommand, ThreadTuning, Workspace } from './chat-input.types';
+import { isLargePaste, getModelDisplayName, sideChatPrompt, withGivenBack } from './chat-input.helpers';
+import { isCodexModel, offersPersistent, persistentClosed, resolveEffort } from '@/lib/modelTuning';
+import { PERSISTENT } from '@/lib/effortLabels';
 import { ChatInputWidgetDeck, MentionAutocompleteList, SlashCommandList } from './chat-input.parts';
 import {
   ComposerAttachments, ComposerChips, DraftTokenLayer, DropOverlay, FilesHoldHint, SendStopButton, ToolbarOverflowMenu, VoiceButton, VoiceOverlay,
 } from './chat-input.composerParts';
+import { ComposerSuggestion, suggestionKeyAction } from './chat-input.suggestion';
 import { ChatInputModelMenu, ModelTriggerMeasure } from './chat-input.modelMenu';
 import type { ModelTuning } from './chat-input.modelTuning';
 import { NoticePopover, type ComposerNotices } from './chat-input.notices';
-import type { ModelRowStatus } from './chat-input.modelPicker';
-import { claudeCodeHold, isClaudeCodeModel } from '@/lib/claudeCode';
-import { useStepsHold } from '@/hooks/useClaudeCodeSteps';
-import { followErrorLink } from '@/lib/desktop';
-import { useOpenConsolePage } from '@/components/AccountPortal/PortalHost';
-import { useMediumHold } from '@/pages/ChatAgent/hooks/useMediumAction';
-import { usePlanReader } from '@/hooks/useClaudeCodePlan';
-import { creditsRefused, pickerPlanHold, planOutOf } from '@/lib/claudeCodePlan';
 import { deriveRecentModels } from './chat-input.models';
-import { modelGroups } from '@/lib/modelGroups';
 import { useToolbarItems } from './chat-input.toolbar';
 import {
   useToolbarFold, CONTAINER_BORDER, CONTAINER_PX, GROUP_GAP, ICON_BUTTON_W, TOOLBAR_GAP,
@@ -56,42 +46,30 @@ import { useSlashCommands } from './chat-input.useSlashCommands';
 import { speechSupported, useVoiceInput } from './chat-input.useVoiceInput';
 import { useFileAttachments } from './chat-input.useFileAttachments';
 import { useComposerDraft } from './chat-input.useDraft';
+import { useTextareaFit } from './chat-input.useTextareaFit';
 import { useDeviceTuningLift } from './chat-input.useDeviceTuningLift';
 import { readSubagentsDefault } from '@/lib/subagentsDefault';
 import { readGivenBack, spellOutQuotes } from './chat-input.quoteTokens';
-import { formatContextBlock } from './chat-input.wire';
-import { useAccount } from '@/hooks/useAccount';
-import { modelRefusedBy, modelRuleRowKey } from '@/lib/accountRules';
-
-/** Autosize cap for the composer textarea; past this the box scrolls. */
-const MAX_TEXTAREA_HEIGHT = 200;
-
-/** What the textarea keeps, two lines of the phone's text, however little room the keyboard leaves. */
-const MIN_TEXTAREA_HEIGHT_OVER_KEYBOARD = 52;
+import { formatContextBlock, restoreSideReference, sideChatReferencePrefix } from './chat-input.wire';
 
 /** A thread that follows Settings for both. */
 const FOLLOWS_SETTINGS = { reasoningEffort: null, fastMode: null } as const;
 
-/** The box with `text` put back: into it when empty, else after what is
- *  typed, a blank line between, and never twice. */
-function withGivenBack(typed: string, text: string): string {
-  const kept = typed.trimEnd();
-  if (!kept) return text;
-  if (kept === text || kept.endsWith(`\n\n${text}`)) return typed;
-  return `${kept}\n\n${text}`;
-}
-
 export interface ChatInputHandle {
   getModelOptions: () => ModelOptions;
   addContext: (ctx: ContextPayload) => void;
+  removeSideReference: (sideId: string) => void;
   /**
    * Imperatively add a widget context snapshot to the deck. Local-only —
    * this does NOT publish to ContextBus. Use this when re-seeding the deck
    * from `location.state` after a navigate (e.g. dashboard → chat handoff).
    * Use `ContextBus.attach` when the user clicks "+" on a widget so every
-   * mounted chat input sees it.
+   * mounted chat input sees it. A card already here for the same id stays
+   * as it is, unless `replace` puts this newer one in its place.
    */
-  addWidgetSnapshot: (snapshot: WidgetContextSnapshot) => void;
+  addWidgetSnapshot: (snapshot: WidgetContextSnapshot, options?: { replace?: boolean }) => void;
+  /** Takes a card out of the deck and returns it, for a message the box does not send itself. */
+  takeWidgetSnapshot: (widgetId: string) => WidgetContextSnapshot | null;
   /** Replaces the text: pills it no longer names drop, and `commands` are picked beside it. */
   setValue: (text: string, commands?: SlashCommand[]) => void;
   /**
@@ -103,8 +81,8 @@ export interface ChatInputHandle {
    */
   giveBack: (
     text: string,
-    files?: ReadyAttachment[],
-    rest?: Partial<Pick<ComposerDraft, 'mentions' | 'commands'>> & { focus?: boolean },
+    files?: HeldFile[],
+    rest?: Partial<Pick<ComposerDraft, 'mentions' | 'commands' | 'widgetSnapshots'>> & { focus?: boolean },
   ) => void;
   /** Sends what is written, as Enter does. Returns whether it went: false
    *  when there was nothing to send, or files hold it (`holdsSend`). */
@@ -133,6 +111,10 @@ export interface ChatInputProps {
   isCompacting?: boolean;
   onStop?: () => void;
   placeholder?: string;
+  /** A predicted next message, offered in the empty box in the placeholder's
+   *  place: Tab or Right Arrow writes it there, Escape calls the dismissal. */
+  suggestion?: string | null;
+  onDismissSuggestion?: () => void;
   files?: string[];
   /** Where the send goes. With `onScopeChange` the toolbar offers the scope
    *  picker. */
@@ -149,8 +131,8 @@ export interface ChatInputProps {
    * which also receives each flip through `onToggleSubagents`. Null while the
    * host has not read its thread's value, which hides the toggle rather than
    * claim one. A composer with no thread behind it leaves both unset: it then
-   * holds the pick itself, shown over the user's default, and a PTC send
-   * carries it in its options.
+   * holds the pick itself, shown over the user's default, and the send that
+   * starts its thread carries it in its options.
    */
   subagentsAllowed?: boolean | null;
   onToggleSubagents?: ((next: boolean) => void) | null;
@@ -175,6 +157,8 @@ export interface ChatInputProps {
   /** The thread the context panel breaks down; absent for a chat with no
    *  thread yet. */
   threadId?: string | null;
+  /** Ask the panel to accept the draft. Taking it commits the send. */
+  onSideChat?: (take: () => ComposerSend | null) => void;
   onAction?: ((cmd: SlashCommand) => void) | null;
   /**
    * The model the pill shows and a send names, owned by the host's thread
@@ -200,6 +184,8 @@ export interface ChatInputProps {
   onPickReasoningEffort?: ((effort: string | null) => void) | null;
   onPickFastMode?: ((fast: boolean | null) => void) | null;
   threadModels?: string[];
+  /** The model and level each turn on screen ran, where the server named it. */
+  threadTurnModels?: TurnModel[];
   dropdownDirection?: 'up' | 'down';
   minRows?: number;
   /**
@@ -246,6 +232,8 @@ function settleAfterSend(field: HTMLTextAreaElement | null): void {
   if (onScreenKeyboardUp()) field.blur();
 }
 
+const NO_TURN_MODELS: TurnModel[] = [];
+
 function ChatInput({
   onSend,
   disabled = false,
@@ -254,6 +242,8 @@ function ChatInput({
   isCompacting = false,
   onStop,
   placeholder,
+  suggestion = null,
+  onDismissSuggestion,
   files: workspaceFiles = [],
   // Scope picker
   scope,
@@ -281,6 +271,7 @@ function ChatInput({
   tokenUsagePending = false,
   threadId,
   // Action commands (e.g. /compact) — dispatched on send, not on selection
+  onSideChat,
   onAction = null,
   // Model selector
   model: hostModel,
@@ -292,6 +283,7 @@ function ChatInput({
   onPickFastMode = null,
   // All models used in this thread (listed under the favorites)
   threadModels: threadModelsProp = [],
+  threadTurnModels = NO_TURN_MODELS,
   // Dropdown direction: 'up' (default, for bottom-positioned inputs) or 'down' (for mid-page inputs like ThreadGallery)
   dropdownDirection = 'up',
   // Minimum visible rows for the textarea (default 1 = compact; pass 2 for roomier non-ChatView callsites)
@@ -304,15 +296,9 @@ function ChatInput({
   ref,
 }: ChatInputProps & { ref?: React.Ref<ChatInputHandle> }) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const openConsole = useOpenConsolePage();
   const isMobile = useIsMobile();
   const { preferences, isLoaded: preferencesRead } = usePreferences();
   const marketWatchEnabled = useFeatureEnabled('market_watch');
-  const {
-    models: visibleModels, validModelNames, metadata: modelMetadata, payers, isLoading: modelsLoading, taskCostBaseline,
-  } = useAllModels();
-  const lapsedSignIn = useLapsedSignIn();
   const otherPref = (preferences as Record<string, Record<string, unknown>> | null)?.other_preference;
   const [message, setMessage] = useState('');
   // Where the message is going: Home for the Chief of Staff, else the
@@ -344,8 +330,13 @@ function ChatInput({
   // starts on the deployment's over a Claude Code one the server does not
   // run there (see useTurnDefaultModel).
   const chiefOfStaff = inHome || scope === 'all';
-  const turn = useTurnModels(chiefOfStaff, selectedWorkspaceId);
-  const [ownModel, setOwnModel] = useSeededModel(turn.defaultModel);
+  const { list, defaultModel, isLoading: modelsLoading, validModelNames } = useModelPickerOptions({
+    surface: chiefOfStaff ? 'home' : 'workspace',
+    workspaceId: selectedWorkspaceId,
+    claudeCodeAllowed: capabilities.claudeCode,
+  });
+  const { metadata: modelMetadata, payers: modelPayers } = list;
+  const [ownModel, setOwnModel] = useSeededModel(defaultModel);
   const pillModel = hostModel === undefined ? ownModel : hostModel;
   const sentModel = hostSendModel === undefined ? pillModel : hostSendModel;
 
@@ -388,7 +379,11 @@ function ChatInput({
     ? null
     : tuning.reasoningEffort === null
       ? settingsEffort
-      : resolveEffort(tuning.reasoningEffort, reasoningEfforts);
+      // Persistent sits beside the ladder, so it shows only where the model
+      // offers it; elsewhere the pill shows the Settings level the server runs.
+      : tuning.reasoningEffort === PERSISTENT
+        ? (pillModel && offersPersistent(modelMetadata[pillModel], modelPayers[pillModel]) ? PERSISTENT : settingsEffort)
+        : resolveEffort(tuning.reasoningEffort, reasoningEfforts);
   const resolvedFastMode = tuning.fastMode === undefined ? null : tuning.fastMode ?? settingsFast;
   // A composer with no thread behind it hands its picks to the thread its
   // send starts, which keeps them as its own.
@@ -428,7 +423,14 @@ function ChatInput({
   // (when re-seeding from location.state after a navigate). Each input
   // mirrors the same global ContextBus state so two visible inputs always
   // show the same deck.
-  const [widgetSnapshots, setWidgetSnapshots] = useState<WidgetContextSnapshot[]>([]);
+  const [widgetSnapshots, showWidgetSnapshots] = useState<WidgetContextSnapshot[]>([]);
+  // Beside the state, for a card put in and taken out before a render: a
+  // connector's page says what the user picked and sends a message at once.
+  const deckRef = useRef<WidgetContextSnapshot[]>([]);
+  const setWidgetSnapshots = useCallback((next: (prev: WidgetContextSnapshot[]) => WidgetContextSnapshot[]) => {
+    deckRef.current = next(deckRef.current);
+    showWidgetSnapshots(deckRef.current);
+  }, []);
   const [deckFanned, setDeckFanned] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -456,7 +458,7 @@ function ChatInput({
   useEffect(() => {
     targetWorkspaceRef.current = slashWorkspaceId ?? null;
   }, [slashWorkspaceId]);
-  const slash = useSlashCommands({ textareaRef, message, setMessage, workspaceId: slashWorkspaceId, skillsAllowed: capabilities.skills });
+  const slash = useSlashCommands({ textareaRef, message, setMessage, sideChatAvailable: !!onSideChat, workspaceId: slashWorkspaceId, skillsAllowed: capabilities.skills });
   const {
     mentionedFiles, setMentionedFiles, pruneRemoved: pruneMentions, detectTrigger: detectMention,
     close: closeMentions, reset: resetMentions, handleKeyDown: mentionKeyDown, open: mentionsOpen, addMention, removeMention,
@@ -484,7 +486,7 @@ function ChatInput({
   // numbering its quotes after those already there.
   const fillDraft = useCallback((draft: Pick<ComposerDraft, 'text' | 'mentions' | 'commands'>) => {
     setMessage(draft.text);
-    setMentionedFiles(draft.mentions);
+    setMentionedFiles(draft.mentions.map(restoreSideReference));
     resetSlash();
     restoreSlash(draft.commands);
   }, [setMentionedFiles, resetSlash, restoreSlash]);
@@ -520,6 +522,11 @@ function ChatInput({
         ...ownOverrides,
       };
     },
+    removeSideReference(sideId) {
+      // A quoted exchange remains usable after its source is deleted.
+      setMentionedFiles((held) => held.filter((m) => !(m.kind === 'chip' && m.source === 'side-chat'
+        && m.sideId === sideId && m.snippet.startsWith(sideChatReferencePrefix(sideId)))));
+    },
     addContext(ctx) {
       // Dictation rewrites the draft from what it held when it started.
       if (ctx.kind !== 'chip') abandonListening();
@@ -549,11 +556,18 @@ function ChatInput({
       // Focus the textarea
       setTimeout(() => focusWithoutRing(textareaRef.current), 0);
     },
-    addWidgetSnapshot(snapshot) {
+    addWidgetSnapshot(snapshot, { replace = false } = {}) {
       setWidgetSnapshots((prev) => {
-        if (prev.some((s) => s.widget_id === snapshot.widget_id)) return prev;
+        if (prev.some((s) => s.widget_id === snapshot.widget_id)) {
+          return replace ? prev.map((s) => (s.widget_id === snapshot.widget_id ? snapshot : s)) : prev;
+        }
         return [...prev, snapshot];
       });
+    },
+    takeWidgetSnapshot(widgetId) {
+      const card = deckRef.current.find((s) => s.widget_id === widgetId) ?? null;
+      if (card) setWidgetSnapshots((prev) => prev.filter((s) => s !== card));
+      return card;
     },
     setValue(text, commands = []) {
       // Dictation rewrites the draft from what it held when it started.
@@ -567,14 +581,17 @@ function ChatInput({
       // click) carries on that action, so it draws no keyboard ring.
       setTimeout(() => focusWithoutRing(textareaRef.current), 0);
     },
-    giveBack(text, files = [], { mentions = [], commands = [], focus = true } = {}) {
+    giveBack(text, files = [], { mentions = [], commands = [], widgetSnapshots: cards = [], focus = true } = {}) {
       // Through a ref, for what else comes back in the same commit to number against.
-      const back = readGivenBack(text, mentions, givenBackBesideRef.current);
+      const back = readGivenBack(text, mentions.map(restoreSideReference), givenBackBesideRef.current);
       givenBackBesideRef.current = [...givenBackBesideRef.current, ...back.mentions];
       if (back.text) setMessage((prev) => withGivenBack(prev, back.text));
       restoreFiles(files);
       if (back.mentions.length > 0) setMentionedFiles((prev) => [...prev, ...back.mentions]);
       restoreSlash(commands);
+      // One card a widget, the newest: one put here since stays.
+      const latest = [...new Map(cards.map((c) => [c.widget_id, c])).values()];
+      setWidgetSnapshots((prev) => [...prev, ...latest.filter((c) => !prev.some((s) => s.widget_id === c.widget_id))]);
       // Handed back by the app, not reached by a key: no keyboard ring.
       if (focus) setTimeout(() => focusWithoutRing(textareaRef.current), 0);
     },
@@ -587,7 +604,7 @@ function ChatInput({
     focus() {
       textareaRef.current?.focus();
     },
-  }), [sentModel, sentEffort, resolvedFastMode, effectiveMarketWatch, draftSubagents, ownOverrides, mentionedFiles, setMentionedFiles, addMention, addQuote, restoreFiles, holdsStale, restoreSlash, pruneDraft, handleFiles, abandonListening]);
+  }), [setWidgetSnapshots, sentModel, sentEffort, resolvedFastMode, effectiveMarketWatch, draftSubagents, ownOverrides, mentionedFiles, setMentionedFiles, addMention, addQuote, restoreFiles, holdsStale, restoreSlash, pruneDraft, handleFiles, abandonListening]);
 
   // Subscribe to ContextBus so this input mirrors the global widget-context
   // deck. Multiple chat inputs can be visible simultaneously (hero card +
@@ -604,11 +621,15 @@ function ChatInput({
       } else if (event.type === 'detach') {
         setWidgetSnapshots((prev) => prev.filter((s) => s.widget_id !== event.widgetId));
       } else if (event.type === 'clear') {
-        setWidgetSnapshots([]);
+        setWidgetSnapshots((prev) => prev.filter(isChatCard));
       }
     });
     return off;
   }, []);
+  const clearDeck = useCallback(() => {
+    setWidgetSnapshots(() => []);
+    ContextBus.clear();
+  }, [setWidgetSnapshots]);
 
   // Register this chat input's root element so the global ContextOverflowPill
   // can probe visibility via IntersectionObserver and only show when zero
@@ -650,95 +671,7 @@ function ChatInput({
     else onPickFastMode?.(next);
   }, [settingsFast, tuning.fastMode, hostTuning, onPickFastMode]);
 
-  const tokenLayerRef = useRef<HTMLDivElement>(null);
-  const sizeTokenLayer = useCallback(() => {
-    if (!textareaRef.current || !tokenLayerRef.current) return;
-    tokenLayerRef.current.style.width = `${textareaRef.current.clientWidth}px`;
-    tokenLayerRef.current.style.height = `${textareaRef.current.clientHeight}px`;
-    tokenLayerRef.current.scrollTop = textareaRef.current.scrollTop;
-  }, []);
-
-  // Auto-resize textarea; past the cap the box scrolls (overflow-y-auto). A
-  // chip beside it changes its width, and so where the text wraps, and the
-  // layer has to wrap with it, a scrollbar taken out of the width included.
-  const fitTextarea = useCallback(() => {
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto';
-      // Rounded up: `scrollHeight` rounds a fractional line height down as often as
-      // not, and what fits exactly then comes up short and shows a scrollbar.
-      textareaRef.current.style.height = Math.min(textareaRef.current.scrollHeight + 1, MAX_TEXTAREA_HEIGHT) + 'px';
-      sizeTokenLayer();
-    }
-  }, [sizeTokenLayer]);
-  useEffect(fitTextarea, [fitTextarea, message, chips.length, draftTokens.length]);
-  // A narrower window wraps the text too. Fitted a frame on, since the fit itself
-  // resizes what is being observed.
-  useEffect(() => {
-    const textarea = textareaRef.current;
-    if (!textarea) return;
-    let width = textarea.clientWidth;
-    let frame = 0;
-    const observer = new ResizeObserver(() => {
-      if (textarea.clientWidth === width) return;
-      width = textarea.clientWidth;
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(fitTextarea);
-    });
-    observer.observe(textarea);
-    return () => {
-      observer.disconnect();
-      cancelAnimationFrame(frame);
-    };
-  }, [fitTextarea]);
-
-  // A composer in a scrolling route grows downward, so with a keyboard up the
-  // text gives up what would push the send row under it. A limit apart from the
-  // height above, measured from the box as it stands: nothing collapses, so the
-  // text keeps its scroll, and a composer hidden with its cached thread keeps its size.
-  const fitToKeyboard = useCallback(() => {
-    const textarea = textareaRef.current;
-    const box = chatContainerRef.current;
-    if (!textarea || !box) return;
-    const active = document.activeElement;
-    // Its picker is anchored to the box as it stands.
-    if (active?.closest('[data-composer-panel]')) return;
-    const room = active === textarea ? roomAboveKeyboard(box) : null;
-    if (room === null) {
-      textarea.style.maxHeight = '';
-      sizeTokenLayer();
-      return;
-    }
-    const shownBefore = textarea.clientHeight;
-    // Not `offsetHeight`: rounded, the limit never settles and the observer below
-    // refits it every frame.
-    textarea.style.maxHeight = Math.max(textarea.getBoundingClientRect().height + room, MIN_TEXTAREA_HEIGHT_OVER_KEYBOARD) + 'px';
-    // The box gives up its foot, and a caret at the end of the text is there.
-    if (textarea.clientHeight < shownBefore && textarea.selectionEnd === textarea.value.length) {
-      textarea.scrollTop = textarea.scrollHeight;
-    }
-    sizeTokenLayer();
-    if ((roomAboveKeyboard(box) ?? 0) < 0) box.scrollIntoView({ block: 'nearest' });
-  }, [sizeTokenLayer]);
-
-  useEffect(fitToKeyboard, [message, fitToKeyboard]);
-  useEffect(() => {
-    if (!chatContainer) return;
-    // Whatever else sizes the box: a pill, an attachment leaving, a deck folding,
-    // with or without motion. A frame later, since changing the box inside its
-    // own callback is a ResizeObserver loop error.
-    let frame = 0;
-    const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(fitToKeyboard);
-    });
-    observer.observe(chatContainer);
-    const stopListening = onKeyboardFit(fitToKeyboard);
-    return () => {
-      observer.disconnect();
-      cancelAnimationFrame(frame);
-      stopListening();
-    };
-  }, [chatContainer, fitToKeyboard]);
+  const { tokenLayerRef } = useTextareaFit({ textareaRef, chatContainerRef, chatContainer, message, chipCount: chips.length, tokenCount: draftTokens.length });
 
   // Large text pastes condense into a pill (snippet-mention mechanics) instead
   // of flooding the draft. File pastes keep priority — handlePaste prevents
@@ -774,17 +707,101 @@ function ChatInput({
   }, [closeMentions, closeSlash]);
 
   // --- Send ---
+  const aside = onSideChat ? sideChatPrompt(message) : null;
+  const startsSideChat = aside !== null;
   const hasContent = message.trim() || attachedFiles.length > 0 || !!chartImage || chips.length > 0 || widgetSnapshots.length > 0 || hasExternalContext;
   // A file still uploading has nothing to send yet, and a failed one is never
   // dropped unseen: either holds the send until it is ready or removed, and
   // says so. A draft's files still on their way back hold it too, for the
   // moment that takes.
   const uploadsHold = uploadingCount > 0 || failedCount > 0;
-  const filesHold = uploadsHold || restoringFiles;
+  const filesHold = aside !== '' && (uploadsHold || restoringFiles);
+  const canSend = !!hasContent && !disabled && !filesHold && (!sendHeld || startsSideChat);
+
+  // Only over a box with nothing in it at all, and only where a send would
+  // start the turn the suggestion is for.
+  const suggestionId = useId();
+  const offered = suggestion && message === '' && !hasContent && slashCommands.length === 0 && !restoringFiles
+    && !disabled && !sendHeld && !isLoading && !isCompacting && !isListening ? suggestion : null;
+  const acceptSuggestion = useCallback(() => {
+    const field = textareaRef.current;
+    if (!offered || !field) return;
+    flushSync(() => setMessage(offered));
+    focusWithoutRing(field);
+    field.setSelectionRange(offered.length, offered.length);
+  }, [offered]);
+
+  const takeSend = useCallback((): ComposerSend | null => {
+    if (!textareaRef.current || !canSend) return null;
+    // A bare /btw opens an empty composer. Keep chips, files and widget
+    // snapshots visible in the parent until a question actually takes them.
+    const bareSideChat = aside === '';
+    const readyAttachments = bareSideChat ? [] : takeFiles();
+    // A file too old to name uploads again, and the send waits for it as for
+    // any upload; the hold shows before the render that counts it.
+    if (!readyAttachments) {
+      holdsRef.current = true;
+      return null;
+    }
+    // Quotes go where they sit among the typed words. Chips' blocks trail.
+    let finalMessage = spellOutQuotes(aside ?? message, quotes);
+    if (!bareSideChat && chips.length > 0) {
+      const blocks = chips.map((f) => formatContextBlock(f, t));
+      finalMessage = finalMessage.trimEnd() + '\n' + blocks.join('\n');
+    }
+    if (!bareSideChat) dropDraft();
+    const cards = !bareSideChat && widgetSnapshots.length ? widgetSnapshots : undefined;
+    const send: ComposerSend = {
+      text: message,
+      files: readyAttachments,
+      mentions: bareSideChat ? [] : heldMentions,
+      commands: slashCommands,
+      widgetSnapshots: cards,
+      message: finalMessage,
+      modelOptions: {
+        model: sentModel,
+        reasoningEffort: sentEffort,
+        fastMode: resolvedFastMode,
+        marketWatch: effectiveMarketWatch,
+        subagentsAllowed: draftSubagents,
+        ...ownOverrides,
+        widgetSnapshots: cards,
+      },
+    };
+    setMessage('');
+    if (!bareSideChat) resetMentions();
+    resetSlash();
+    // Clear widget deck on send. Other mounted chat inputs hear the same
+    // clear via ContextBus and drop the dashboard's cards too.
+    if (!bareSideChat && widgetSnapshots.length > 0) {
+      clearDeck();
+    }
+    setDeckFanned(false);
+    settleAfterSend(textareaRef.current);
+    return send;
+  }, [canSend, aside, message, effectiveMarketWatch, draftSubagents, takeFiles,
+    heldMentions, quotes, chips, resetMentions, slashCommands, resetSlash,
+    sentModel, sentEffort, resolvedFastMode, ownOverrides, widgetSnapshots, dropDraft, t]);
+  const draft = useMemo(() => ({ threadId, message, mentionedFiles, attachedFiles, widgetSnapshots, slashCommands }),
+    [threadId, message, mentionedFiles, attachedFiles, widgetSnapshots, slashCommands]);
+  const latestSend = useLatestRef({ takeSend, draft });
 
   /** Whether it sent. */
   const handleSend = useCallback((): boolean => {
-    if (!hasContent || disabled || sendHeld || filesHold) return false;
+    if (!canSend) return false;
+
+    if (startsSideChat && onSideChat) {
+      // A leave dialog may outlive this draft. Never consume a replacement.
+      let taken = false;
+      onSideChat(() => {
+        const current = latestSend.current;
+        if (taken || current.draft !== draft) return null;
+        const send = current.takeSend();
+        taken = !!send;
+        return send;
+      });
+      return taken;
+    }
 
     // System action commands (/compact, /offload) are standalone: they run on
     // send rather than starting a chat turn. If any are present, fire them and
@@ -799,67 +816,23 @@ function ChatInput({
       discardFiles();
       resetMentions();
       if (widgetSnapshots.length > 0) {
-        ContextBus.clear();
+        clearDeck();
       }
       setDeckFanned(false);
       settleAfterSend(textareaRef.current);
       return true;
     }
 
-    const readyAttachments = takeFiles();
-    // A file too old to name uploads again, and the send waits for it as for
-    // any upload; the hold shows before the render that counts it.
-    if (!readyAttachments) {
-      holdsRef.current = true;
-      return false;
-    }
-    // Quotes go where they sit among the typed words. Chips' blocks trail.
-    let finalMessage = spellOutQuotes(message, quotes);
-    if (chips.length > 0) {
-      const blocks = chips.map((f) => formatContextBlock(f, t));
-      finalMessage = finalMessage.trimEnd() + '\n' + blocks.join('\n');
-    }
-    dropDraft();
-    onSend({
-      text: message,
-      files: readyAttachments,
-      mentions: heldMentions,
-      commands: slashCommands,
-      message: finalMessage,
-      modelOptions: {
-        model: sentModel,
-        reasoningEffort: sentEffort,
-        fastMode: resolvedFastMode,
-        marketWatch: effectiveMarketWatch,
-        subagentsAllowed: draftSubagents,
-        ...ownOverrides,
-        widgetSnapshots: widgetSnapshots.length ? widgetSnapshots : undefined,
-      },
-    });
-    setMessage('');
-    resetMentions();
-    resetSlash();
-    // Clear widget deck on send. Other mounted chat inputs hear the same
-    // clear via ContextBus so the deck empties everywhere — single source
-    // of truth.
-    if (widgetSnapshots.length > 0) {
-      ContextBus.clear();
-    }
-    setDeckFanned(false);
-    settleAfterSend(textareaRef.current);
+    const send = takeSend();
+    if (!send) return false;
+    onSend(send);
     return true;
-  }, [hasContent, disabled, sendHeld, filesHold, message, effectiveMarketWatch, draftSubagents, discardFiles, takeFiles, onSend, onAction,
-    heldMentions, quotes, chips, resetMentions, slashCommands, resetSlash,
-    sentModel, sentEffort, resolvedFastMode, ownOverrides, widgetSnapshots, dropDraft, t]);
+  }, [canSend, startsSideChat, onSideChat, latestSend, draft, takeSend,
+    slashCommands, onAction, resetSlash, discardFiles, resetMentions, widgetSnapshots, onSend]);
   useEffect(() => {
     holdsRef.current = filesHold;
-    sendRef.current = () => {
-      // Held by its files, the draft is still there to send, and the hint
-      // beside Send says what it waits on; nothing went.
-      if (!hasContent || disabled || sendHeld || filesHold) return false;
-      return handleSend();
-    };
-  }, [hasContent, disabled, sendHeld, filesHold, handleSend]);
+    sendRef.current = handleSend;
+  }, [filesHold, handleSend]);
 
   // --- Keyboard & Language Detection ---
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -876,6 +849,14 @@ function ChatInput({
     if (slashKeyDown(e)) return;
     if (mentionKeyDown(e)) return;
     if (tokenKeyDown(e)) return;
+
+    const suggestionAction = offered ? suggestionKeyAction(e) : null;
+    if (suggestionAction) {
+      e.preventDefault();
+      if (suggestionAction === 'accept') acceptSuggestion();
+      else onDismissSuggestion?.();
+      return;
+    }
 
     if (e.key === 'Enter' && !mentionsOpen) {
       // Cmd/Ctrl+Enter inserts a newline at the cursor (browsers suppress this by default)
@@ -898,7 +879,7 @@ function ChatInput({
         handleSend();
       }
     }
-  }, [slashKeyDown, mentionKeyDown, tokenKeyDown, mentionsOpen, handleSend, isListening, stopListening, message]);
+  }, [slashKeyDown, mentionKeyDown, tokenKeyDown, offered, acceptSuggestion, onDismissSuggestion, mentionsOpen, handleSend, isListening, stopListening, message]);
 
   /* --- Progressive toolbar folding ---
    *
@@ -921,13 +902,21 @@ function ChatInput({
   });
   // The model pill names the level and the picker sets it; the level is the
   // first of the pill to go when the toolbar is short of room.
+  // The API runs a thread in persistent mode only while every turn on it did,
+  // so once one ran any other way the row stays, greyed, saying why. The
+  // server holds the same rule over the whole thread, not only what is loaded.
+  const persistentBlocked = pillModel && persistentClosed(pillModel, modelMetadata[pillModel], threadTurnModels)
+    ? t('chatView:chat.modelSelector.persistentNewThread')
+    : undefined;
+  const persistent = useMemo(() => ({ blocked: persistentBlocked }), [persistentBlocked]);
   const modelTuning = useMemo<ModelTuning>(() => ({
     reasoningEffort: resolvedEffort,
     defaultEffort: settingsEffort,
     onReasoningEffortChange: handleReasoningEffortChange,
     fastMode: resolvedFastMode,
     onFastModeChange: handleFastModeChange,
-  }), [resolvedEffort, settingsEffort, handleReasoningEffortChange, resolvedFastMode, handleFastModeChange]);
+    persistent,
+  }), [resolvedEffort, settingsEffort, handleReasoningEffortChange, resolvedFastMode, handleFastModeChange, persistent]);
 
   // A compaction just landed counts too: the ring stays, empty, until the
   // next call reports the window it left.
@@ -968,76 +957,8 @@ function ChatInput({
   const [overflowOpen, setOverflowOpen] = useState(false);
   if (overflowOpen && foldedItems.length === 0) setOverflowOpen(false);
 
-  const favorites = useFavoriteModels();
-  const account = useAccount();
-  const { entryFor } = useProviderCatalog();
-  // A Claude Code model runs a turn while the token where the turn's
-  // workspace (Home's for the Chief of Staff) runs it works or could not be
-  // checked, as admission lets it;
-  // otherwise its row says why, and where the user can fix it: that
-  // computer's token, or the saved one. One whose Claude plan is used up for
-  // it waits for the reset, unless usage credits carry it, told by the
-  // picker's own minute clock (`now`), so the composer does not turn with the
-  // minute.
-  const { claudeCode } = turn;
-  // A computer too small for Claude Code holds its models back with what gets
-  // it to Medium, which picking one of them does.
-  const mediumHold = useMediumHold(claudeCode.state === 'needs_bigger_computer' ? claudeCode.smallComputerId : null);
-  // For a user with no computer of their own, a hold the cloud steps clear
-  // says the step to take and opens the steps instead.
-  const stepsHold = useStepsHold(claudeCode, chiefOfStaff, selectedWorkspaceId, capabilities.claudeCode);
-  const planReader = usePlanReader();
-  const modelGroupList = useMemo(() => modelGroups({
-    models: turn.models,
-    payers,
-    brandOf: (group) => {
-      const entry = entryFor(group);
-      if (!entry?.group || entry.group === group) return undefined;
-      return {
-        id: entry.group,
-        label: visibleModels[entry.group]?.display_name ?? entry.group_display_name ?? entry.display_name,
-      };
-    },
-  }), [turn.models, visibleModels, payers, entryFor]);
   const recentModels = deriveRecentModels({ selectedModel: pillModel, threadModels: threadModelsProp, validModelNames })
-    .filter((m) => !favorites.models.includes(m));
-  const modelRowStatus = (m: string, now: number): ModelRowStatus => {
-    // A favorite or a thread's model a rule keeps a turn off stays listed and
-    // says which rule; nothing the user does here frees it.
-    const refusedBy = modelRefusedBy(account.policy, modelMetadata, m);
-    if (refusedBy) {
-      const who = account.setterName(refusedBy);
-      return { unavailable: t(modelRuleRowKey(refusedBy, modelMetadata[m]), { who: who.start, whoMid: who.mid }) };
-    }
-    if (isClaudeCodeModel(modelMetadata[m])) {
-      if (!capabilities.claudeCode) return { unavailable: t('sharedWorkspace.unavailable') };
-      if (stepsHold) return stepsHold;
-      if (mediumHold) return mediumHold;
-      const hold = claudeCodeHold(claudeCode.state, turn.workspaceId, {
-        home: chiefOfStaff, cliComputerName: claudeCode.cliComputerName,
-      });
-      if (hold) {
-        const { link } = hold;
-        return {
-          unavailable: t(hold.messageKey, hold.messageValues),
-          fix: link ? () => followErrorLink(link, navigate, openConsole) : undefined,
-        };
-      }
-      const planOut = planOutOf(preferences?.other_preference);
-      const planHold = pickerPlanHold(t, claudeCode.plan, planOut, m, { ...planReader, now });
-      const credential = claudeCode.meter?.credential;
-      if (planHold && credential && creditsRefused(claudeCode.plan, planOut, m, now)) {
-        return { unavailable: planHold, check: { credential, checkAfter: claudeCode.meter?.checkAfter ?? null } };
-      }
-      if (planHold) return { unavailable: planHold };
-    }
-    const signIn = lapsedSignIn(m)?.reason;
-    return {
-      tag: signIn === 'expired' ? t('modelAccess.status.needsReauth')
-        : signIn === 'missing' ? t('modelAccess.status.notConnected')
-        : undefined,
-    };
-  };
+    .filter((m) => !list.favorites.includes(m));
 
   return (
     <div
@@ -1090,7 +1011,7 @@ function ChatInput({
                 ContextBus.detach(widgetId);
               }}
               onClear={() => {
-                ContextBus.clear();
+                clearDeck();
                 setDeckFanned(false);
               }}
             />
@@ -1150,6 +1071,14 @@ function ChatInput({
               onWheel={(e) => { if (textareaRef.current) textareaRef.current.scrollTop += e.deltaY; }}
               className={`font-content ${isMobile ? 'text-base' : 'text-sm'} leading-relaxed transition-opacity ${isListening ? 'opacity-20' : 'opacity-100'}`}
             />
+            {offered && (
+              <ComposerSuggestion
+                id={suggestionId}
+                text={offered}
+                onAccept={acceptSuggestion}
+                className={cn('font-content', isMobile ? 'text-base' : 'text-sm', 'leading-relaxed')}
+              />
+            )}
             <textarea
               ref={textareaRef}
               value={message}
@@ -1167,8 +1096,9 @@ function ChatInput({
               }}
               // Named apart from the placeholder, which says what state the
               // thread is in and is empty while listening.
-              aria-label={t("chat.composer.messageLabel")}
-              placeholder={isListening || chips.length > 0 ? "" : (placeholder ?? t(capabilities.placeholderKey))}
+              aria-label={t("chatView:chat.composer.messageLabel")}
+              aria-describedby={offered ? suggestionId : undefined}
+              placeholder={isListening || offered || chips.length > 0 ? "" : (placeholder ?? t(capabilities.placeholderKey))}
               className={`relative font-content w-full bg-transparent border-0 text-(--color-text-primary) ${isMobile ? 'text-base' : 'text-sm'} placeholder:text-(--color-text-tertiary) resize-none overflow-y-auto leading-relaxed block transition-opacity ${isListening ? 'opacity-20' : 'opacity-100'}`}
               rows={minRows}
               disabled={disabled}
@@ -1189,7 +1119,7 @@ function ChatInput({
                 disabled={disabled}
                 className="press inline-flex flex-none items-center justify-center h-8 w-8 rounded-lg text-(--color-icon-muted) hover:text-(--color-text-muted) hover:bg-foreground/5"
                 type="button"
-                aria-label={t('chat.composer.attachFile')}
+                aria-label={t('chatView:chat.composer.attachFile')}
               >
                 <Plus className="w-4 h-4" />
               </button>
@@ -1205,8 +1135,8 @@ function ChatInput({
                   onClick={(e) => { e.stopPropagation(); onCaptureChart(); }}
                   className="press inline-flex flex-none items-center justify-center h-8 w-8 rounded-lg text-(--color-icon-muted) hover:text-(--color-text-muted) hover:bg-foreground/5"
                   type="button"
-                  title={t('chat.composer.attachChart')}
-                  aria-label={t('chat.composer.captureChart')}
+                  title={t('chatView:chat.composer.attachChart')}
+                  aria-label={t('chatView:chat.composer.captureChart')}
                 >
                   <ChartCandlestick className="w-4 h-4" />
                 </button>
@@ -1264,15 +1194,9 @@ function ChatInput({
             <div className="flex flex-row items-center min-w-0 gap-1">
               <ChatInputModelMenu
                 selectedModel={pillModel}
-                metadata={modelMetadata}
-                payers={payers}
-                groups={modelGroupList}
-                favorites={favorites.models}
+                {...list}
                 recent={recentModels}
-                onToggleFavorite={(m, on) => (on ? favorites.add(m) : favorites.remove(m))}
                 onSelectModel={handlePickModel}
-                rowStatus={modelRowStatus}
-                planMeter={claudeCode.meter}
                 dropdownDirection={dropdownDirection}
                 container={chatContainer}
                 draftRef={textareaRef}
@@ -1281,7 +1205,6 @@ function ChatInput({
                 levelHidden={fold.levelHidden}
                 notice={notices?.model ?? null}
                 tuning={modelTuning}
-                taskCostBaseline={taskCostBaseline}
               />
               {/* Voice input, when enabled in settings. */}
               {micReserved && (
@@ -1293,10 +1216,10 @@ function ChatInput({
                 />
               )}
               {/* Also beside Stop: Enter steering a running turn waits on the files too. */}
-              {uploadsHold && <FilesHoldHint uploading={uploadingCount} failed={failedCount} />}
+              {filesHold && uploadsHold && <FilesHoldHint uploading={uploadingCount} failed={failedCount} />}
               <SendStopButton
-                running={isLoading || isCompacting}
-                canSend={!!hasContent && !disabled && !sendHeld && !filesHold}
+                running={(isLoading || isCompacting) && !(startsSideChat && canSend)}
+                canSend={canSend}
                 onSend={handleSend}
                 onStop={onStop}
               />

@@ -6,11 +6,14 @@
  * (`components/messageList/pendingToolCalls.ts`). Type imports only, so the
  * stream handlers can use it without the render module graph.
  */
-import type { PendingToolCallChunk, WidgetDraft } from '@/types/chat';
-import { EMPTY_WIDGET_ARGS, feedWidgetArgs } from './widgetArgs';
+import type { CallDraft, PendingToolCallChunk } from '@/types/chat';
+import { EMPTY_CALL_ARGS, feedCallArgs } from './callArgs';
 
 /** The tool whose arguments are read as they stream, to draw its widget. */
 export const WIDGET_TOOL = 'ShowWidget';
+
+/** The tool whose text is read as it streams, to draw a bot's message. */
+export const MESSAGE_TOOL = 'send_message';
 
 type PendingCalls = Record<string, PendingToolCallChunk>;
 
@@ -42,7 +45,7 @@ export function addToolCallChunk(pending: PendingCalls, chunk: ToolCallChunkInpu
   };
 }
 
-type Drafts = Record<string, WidgetDraft>;
+type Drafts = Record<string, CallDraft>;
 
 /** Stands in for the id of a call whose producer has not sent one yet. */
 const UNNAMED = 'chunk:';
@@ -52,7 +55,7 @@ const UNNAMED = 'chunk:';
  * arrives its index and start, so a producer that names the call late loses
  * none of what was drawn.
  */
-export function widgetDraftKey(call: PendingToolCallChunk, index: string): string {
+export function callDraftKey(call: PendingToolCallChunk, index: string): string {
   return call.toolCallId ?? `${UNNAMED}${index}@${call.firstSeenAt}`;
 }
 
@@ -65,7 +68,7 @@ function pruneDrafts(drafts: Drafts, pending: PendingCalls): Drafts {
   let next: Drafts | null = null;
   for (const [key, draft] of Object.entries(drafts)) {
     if (!draft.scan) continue;
-    if (Object.entries(pending).some(([index, call]) => widgetDraftKey(call, index) === key)) continue;
+    if (Object.entries(pending).some(([index, call]) => callDraftKey(call, index) === key)) continue;
     next ??= { ...drafts };
     delete next[key];
   }
@@ -74,34 +77,41 @@ function pruneDrafts(drafts: Drafts, pending: PendingCalls): Drafts {
 
 /**
  * `drafts` with `chunk`, already folded into `pending`, read into its call's
- * draft when the call is a ShowWidget: only the main agent draws widgets, and
- * no other call's arguments are kept, since they can run to megabytes. A call
- * named only after its first chunk has lost its start, so it gets no draft.
+ * draft when the call is one drawn as it is written: a ShowWidget (its
+ * widget) or a send_message (its text, which a send caps at a size the
+ * stream can carry). Only the main agent keeps drafts, and no other call's
+ * arguments are kept, since they can run to megabytes. Whether a message is
+ * one the conversation draws is the transcript's to say. A call named only
+ * after its first chunk has lost its start, so it gets no draft.
  */
-export function feedWidgetDraft(drafts: Drafts, pending: PendingCalls, chunk: ToolCallChunkInput): Drafts {
+export function feedCallDraft(drafts: Drafts, pending: PendingCalls, chunk: ToolCallChunkInput): Drafts {
   const index = `${chunk.index ?? 0}`;
   const call = pending[index];
   if (!call) return drafts;
   const current = call.chunkCount === 1 ? pruneDrafts(drafts, pending) : drafts;
-  if (call.toolName !== WIDGET_TOOL) return current;
-  const key = widgetDraftKey(call, index);
+  if (call.toolName !== WIDGET_TOOL && call.toolName !== MESSAGE_TOOL) return current;
+  const key = callDraftKey(call, index);
   const unnamed = `${UNNAMED}${index}@${call.firstSeenAt}`;
   const prior = current[key] ?? current[unnamed];
   if (prior ? !prior.scan : call.chunkCount > 1) return current;
-  const scan = feedWidgetArgs(prior?.scan ?? EMPTY_WIDGET_ARGS, chunk.args ?? '');
+  const scan = feedCallArgs(prior?.scan ?? EMPTY_CALL_ARGS, chunk.args ?? '');
+  const { html, title, text, target } = scan.values;
   const next = { ...current };
   delete next[unnamed];
-  next[key] = { html: scan.html, title: scan.title, argsLength: call.argsLength, scan };
+  next[key] = call.toolName === WIDGET_TOOL
+    ? { tool: WIDGET_TOOL, html: html ?? null, title: title ?? null, argsLength: call.argsLength, scan }
+    : { tool: MESSAGE_TOOL, text: text ?? null, target: target ?? null, scan };
   return next;
 }
 
 /**
  * `drafts` once `call` has landed and `pending` dropped what that landing
- * took. A ShowWidget call is drawn from its complete arguments while the tool
- * runs, unless its widget is already `drawn`; one whose arguments carry no
- * markup draws nothing.
+ * took. A send_message call's draft goes, since the message draws from the
+ * call itself now. A ShowWidget call is drawn from its complete arguments
+ * while the tool runs, unless its widget is already `drawn`; one whose
+ * arguments carry no markup draws nothing.
  */
-export function landWidgetDraft(
+export function landCallDraft(
   drafts: Drafts,
   pending: PendingCalls,
   call: { id: string; name?: string; args?: unknown },
@@ -112,14 +122,14 @@ export function landWidgetDraft(
   const args = call.args as Record<string, unknown> | undefined;
   const html = typeof args?.html === 'string' && !drawn ? args.html : null;
   const prior = next[call.id];
-  if (html === null) return prior ? withoutWidgetDraft(next, call.id) : next;
+  if (html === null) return prior ? withoutCallDraft(next, call.id) : next;
   const title = typeof args?.title === 'string' ? args.title : null;
-  if (prior && !prior.scan && prior.html === html && prior.title === title) return next;
-  return { ...next, [call.id]: { html, title, argsLength: html.length } };
+  if (prior?.tool === WIDGET_TOOL && !prior.scan && prior.html === html && prior.title === title) return next;
+  return { ...next, [call.id]: { tool: WIDGET_TOOL, html, title, argsLength: html.length } };
 }
 
 /** `drafts` without the draft of `toolCallId`, and itself when it has none. */
-export function withoutWidgetDraft(drafts: Drafts, toolCallId: string): Drafts {
+export function withoutCallDraft(drafts: Drafts, toolCallId: string): Drafts {
   if (!drafts[toolCallId]) return drafts;
   const { [toolCallId]: _dropped, ...rest } = drafts;
   return rest;
@@ -157,8 +167,8 @@ export function removeLandedToolCall(pending: PendingCalls, toolCallId: string, 
  */
 export function withoutStreamDrafts<T extends object>(message: T): T {
   const cleared = withoutPending(message);
-  const drafts = (cleared as { widgetDrafts?: object }).widgetDrafts;
-  return drafts && Object.keys(drafts).length > 0 ? { ...cleared, widgetDrafts: {} } : cleared;
+  const drafts = (cleared as { callDrafts?: object }).callDrafts;
+  return drafts && Object.keys(drafts).length > 0 ? { ...cleared, callDrafts: {} } : cleared;
 }
 
 /** Whether `message` has a call still preparing. */
@@ -179,7 +189,7 @@ export function hasPreparing(message: { pendingToolCallChunks?: unknown }): bool
  */
 export function withoutPending<T extends object>(message: T): T {
   if (!('pendingToolCallChunks' in message) || !hasPreparing(message)) return message;
-  const drafts = (message as { widgetDrafts?: Drafts }).widgetDrafts;
+  const drafts = (message as { callDrafts?: Drafts }).callDrafts;
   const kept = drafts && pruneDrafts(drafts, {});
-  return { ...message, pendingToolCallChunks: {}, ...(kept !== drafts ? { widgetDrafts: kept } : {}) };
+  return { ...message, pendingToolCallChunks: {}, ...(kept !== drafts ? { callDrafts: kept } : {}) };
 }

@@ -15,7 +15,8 @@ import pytest
 from fastapi import HTTPException
 
 from src.server.database.conversation import thread_reach
-from src.server.services import thread_lifecycle_feed as feed_mod
+from src.server.ports import thread_lifecycle_feed as feed_mod
+from src.server.services import thread_feed
 from src.server.services.shared_workspaces import feed, thread_visibility
 from src.server.services.shared_workspaces.feed import Reach, SharedFeed
 
@@ -35,6 +36,17 @@ async def test_the_rule_is_theirs_shared_or_started_by_them():
 # --- sharing and making private -------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def taken_down(monkeypatch):
+    """A flip to private owes its takedown on the outbox in its own
+    transaction (the privacy integration test); the route wakes the drainer."""
+    from unittest.mock import Mock
+
+    woken = Mock()
+    monkeypatch.setattr(thread_visibility, "nudge", woken)
+    return woken
+
+
 def _access(shared: bool = True):
     return SimpleNamespace(
         is_shared=shared,
@@ -45,7 +57,7 @@ def _access(shared: bool = True):
 
 async def _set(outcome: str, *, shared_ws: bool = True, to: bool = False):
     publish = AsyncMock()
-    with patch.object(thread_visibility, "thread_access", AsyncMock(return_value=_access(shared_ws))), \
+    with patch.object(thread_visibility, "turn_access", AsyncMock(return_value=_access(shared_ws))), \
          patch.object(thread_reach, "set_shared", AsyncMock(return_value=(outcome, None, None))), \
          patch.object(thread_visibility, "publish_user_event", publish):
         try:
@@ -82,7 +94,7 @@ async def test_only_a_shared_workspaces_thread_can_be_shared():
 async def test_a_thread_the_caller_does_not_reach_is_refused_before_anything_is_read():
     flip = AsyncMock()
     with patch.object(
-        thread_visibility, "thread_access",
+        thread_visibility, "turn_access",
         AsyncMock(side_effect=HTTPException(status_code=404, detail="Thread not found")),
     ), patch.object(thread_reach, "set_shared", flip):
         with pytest.raises(HTTPException) as e:
@@ -148,6 +160,9 @@ class _LockedRow:
                     return {"others": False}
                 return {"created_by": MAYA, "shared_at": None, "shared_by": None, "others_sent": False}
 
+            async def fetchall(self):
+                return []  # No entry of it published, so no takedown owed.
+
         return _Conn()
 
 
@@ -166,7 +181,7 @@ async def test_making_private_turns_the_link_off_in_the_flip(link_on):
 async def test_a_link_turned_off_is_recorded_and_answered():
     record = patch.object(thread_visibility.activity, "record")
     link_off = {"allow_files": True, "audience": "organization"}
-    with patch.object(thread_visibility, "thread_access", AsyncMock(return_value=_access())), \
+    with patch.object(thread_visibility, "turn_access", AsyncMock(return_value=_access())), \
          patch.object(thread_reach, "set_shared", AsyncMock(return_value=("done", None, link_off))), \
          patch.object(thread_visibility, "publish_user_event", AsyncMock()), record as recorded:
         assert await thread_visibility.set_shared(T, MAYA, False) is True
@@ -455,7 +470,7 @@ async def test_an_unreadable_starter_drops_the_event(channel):
 async def test_a_deleted_private_thread_is_told_to_its_starter_alone(opened, channel):
     starter = AsyncMock()
     with patch.object(thread_reach, "private_to", starter):
-        await feed_mod.publish_thread_deleted(
+        await thread_feed.publish_thread_deleted(
             user_id=MAYA, thread_id=T, workspace_id=W, shared_org=ORG, private_to=MAYA
         )
     starter.assert_not_called()
@@ -473,9 +488,10 @@ async def test_a_bound_thread_out_of_reach_is_left_out_of_the_artifact():
 
     artifact = SimpleNamespace(
         artifact_id="a", code="c", workspace_id=W, path="x.md", name="x.md", shared=False,
+        space_id=None, audience_team_id=None,
         shared_at=None, keep_updated=False, kept=False, latest_seq=0, shared_seq=0,
         bound_thread_id=T, created_at="2026-11-16T00:00:00Z", legacy_refused=None, audience=None,
-        kind="file",
+        kind="file", revision=0,
     )
     counts = SimpleNamespace(open=0, unread=0)
     with patch.object(records.artifacts_db, "comment_counts", AsyncMock(return_value=counts)), \
@@ -487,3 +503,12 @@ async def test_a_bound_thread_out_of_reach_is_left_out_of_the_artifact():
         # The record's owner reading their own: nothing asked.
         assert (await records._response(artifact, "alice", "alice")).bound_thread_id == T
         hidden.assert_not_called()
+
+
+@pytest.mark.parametrize(("outcome", "to", "takes_down"), [
+    ("done", False, True), ("unchanged", False, False), ("done", True, False),
+    ("unchanged", True, False), ("others_sent", False, False),
+])
+async def test_a_flip_to_private_wakes_the_takedown_it_owes(outcome, to, takes_down, taken_down):
+    await _set(outcome, to=to)
+    assert taken_down.call_count == int(takes_down)

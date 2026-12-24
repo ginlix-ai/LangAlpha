@@ -17,7 +17,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
-from ptc_agent.config.core import MCPServerConfig
+from harness.config.core import MCPServerConfig
 from src.server.app.mcp_servers import _derive_status
 from src.server.database.account_disables import AccountDisables
 from src.server.database.mcp_servers import MAX_CATALOG_SERVERS_PER_USER
@@ -32,6 +32,8 @@ from src.server.services.mcp_validation import CheckFailure, SignInNeeded
 from tests.unit.server.mcp_builders import checks_pass, passing, resolved_mcp
 
 NOW = datetime.now(timezone.utc)
+#: A brokerage row, written by its connect flow, is finance's.
+finance = pytest.mark.pack("finance")
 USER = "test-user-123"
 
 
@@ -267,7 +269,7 @@ async def test_list_effective_servers_masks_and_decorates(client):
     ]
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.resolve_mcp_config", new=AsyncMock(return_value=resolved)),
         # The user's vault is the one namespace the sandbox resolves refs in.
         patch("src.server.app.mcp_servers.get_user_secret_names", new=AsyncMock(return_value={"API_KEY"})),
@@ -304,6 +306,51 @@ async def test_list_effective_servers_masks_and_decorates(client):
 
 
 @pytest.mark.asyncio
+async def test_list_shows_no_address_of_a_relayed_builtin(client):
+    """The relay alone dials it, and its address may be on the deployment's
+    own network."""
+    ws = _ws()
+    relayed = MCPServerConfig(
+        name="warehouse", transport="http", url="http://10.0.0.5:9091/mcp",
+        headers={"Authorization": "Bearer ${WAREHOUSE_TOKEN}"}, relay=True,
+    )
+    resolved = resolved_mcp(builtins=[relayed], inherited=[])
+    with (
+        patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
+        patch("src.server.runtime.agent_config", _agent_config([relayed])),
+        patch("src.server.app.mcp_servers.resolve_mcp_config", new=AsyncMock(return_value=resolved)),
+        patch("src.server.app.mcp_servers.get_tool_schemas", new=AsyncMock(return_value=[])),
+    ):
+        resp = await client.get(f"/api/v1/workspaces/{ws['workspace_id']}/mcp/servers")
+
+    assert resp.status_code == 200
+    (server,) = resp.json()["servers"]
+    assert server["url"] is None and server["headers"] == {}
+    assert "10.0.0.5" not in resp.text and "WAREHOUSE_TOKEN" not in resp.text
+
+
+@pytest.mark.asyncio
+async def test_list_keeps_the_address_of_a_builtin_not_relayed(client):
+    """One on a credential kind alone did not opt in, and reads as before."""
+    ws = _ws()
+    keyed = MCPServerConfig(
+        name="crawl", transport="http", url="https://mcp.vendor.example/mcp",
+        auth="firecrawl_account",
+    )
+    resolved = resolved_mcp(builtins=[keyed], inherited=[])
+    with (
+        patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
+        patch("src.server.runtime.agent_config", _agent_config([keyed])),
+        patch("src.server.app.mcp_servers.resolve_mcp_config", new=AsyncMock(return_value=resolved)),
+        patch("src.server.app.mcp_servers.get_tool_schemas", new=AsyncMock(return_value=[])),
+    ):
+        resp = await client.get(f"/api/v1/workspaces/{ws['workspace_id']}/mcp/servers")
+
+    (server,) = resp.json()["servers"]
+    assert server["url"] == "https://mcp.vendor.example/mcp"
+
+
+@pytest.mark.asyncio
 async def test_list_surfaces_applied_config_version(client):
     """The running session's applied version flows into the response so the UI
     can show a version-accurate "synced/applying" state instead of a timer."""
@@ -314,7 +361,7 @@ async def test_list_surfaces_applied_config_version(client):
     wm.get_applied_mcp_config_version.return_value = 2  # behind the saved version
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.resolve_mcp_config", new=AsyncMock(return_value=resolved)),
         patch("src.server.app.mcp_servers.get_tool_schemas", new=AsyncMock(return_value=[])),
         patch("src.server.app.mcp_servers.WorkspaceManager.get_instance", return_value=wm),
@@ -369,7 +416,7 @@ async def test_list_surfaces_sandbox_warming(client):
     resolved = resolved_mcp(builtins=[_builtin()], version=1)
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.resolve_mcp_config", new=AsyncMock(return_value=resolved)),
         patch("src.server.app.mcp_servers.get_tool_schemas", new=AsyncMock(return_value=[])),
     ):
@@ -401,7 +448,7 @@ async def test_list_reuses_cached_schema_across_unrelated_mutation(client):
     }]
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.resolve_mcp_config", new=AsyncMock(return_value=resolved)),
         patch("src.server.app.mcp_servers.get_tool_schemas", new=AsyncMock(return_value=schema_rows)),
     ):
@@ -430,7 +477,7 @@ async def test_list_reverifies_when_server_own_config_changed(client):
     }]
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.resolve_mcp_config", new=AsyncMock(return_value=resolved)),
         patch("src.server.app.mcp_servers.get_tool_schemas", new=AsyncMock(return_value=schema_rows)),
     ):
@@ -452,7 +499,7 @@ async def test_list_keeps_disabled_builtin_visible(client):
     )
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.resolve_mcp_config", new=AsyncMock(return_value=resolved)),
         patch("src.server.app.mcp_servers.get_tool_schemas", new=AsyncMock(return_value=[])),
     ):
@@ -482,7 +529,7 @@ async def test_list_keeps_a_server_switched_off_here_visible(client):
     )
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.resolve_mcp_config", new=AsyncMock(return_value=resolved)),
         patch("src.server.app.mcp_servers.get_tool_schemas", new=AsyncMock(return_value=[])),
     ):
@@ -505,7 +552,7 @@ async def test_list_needs_secret_surfaces_missing(client):
     resolved = resolved_mcp(inherited=[user_srv])
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.resolve_mcp_config", new=AsyncMock(return_value=resolved)),
         patch("src.server.app.mcp_servers.get_tool_schemas", new=AsyncMock(return_value=[])),
     ):
@@ -533,7 +580,7 @@ async def test_list_needs_secret_counts_args_refs(client):
     resolved = resolved_mcp(inherited=[srv])
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.resolve_mcp_config", new=AsyncMock(return_value=resolved)),
         patch("src.server.app.mcp_servers.get_tool_schemas", new=AsyncMock(return_value=[])),
     ):
@@ -553,31 +600,44 @@ async def test_list_surfaces_oauth_status_on_inherited_rows(client):
     revoked one is not in that set: the resolver drops it, so the row reaches
     this list as a plain header row. A row no connection claims never carries
     it."""
+    by_name = await _listed_with_a_lapsed_connection(client, "signed_in")
+    assert by_name["signed_in"]["origin"] == "user"
+    assert by_name["signed_in"]["oauth_status"] == "needs_reauth"
+    assert by_name["signed_in"]["status"] == "pending"
+    assert by_name["plain_remote"]["oauth_status"] is None
+    assert by_name["plain_remote"]["editable"] is True
+
+
+@finance
+@pytest.mark.asyncio
+async def test_a_brokerage_row_is_not_editable_in_the_workspace(client):
+    """A brokerage's row is written by its connect flow on Plugins, so the
+    workspace offers no edit for it."""
+    by_name = await _listed_with_a_lapsed_connection(client, "robinhood")
+    assert by_name["robinhood"]["oauth_status"] == "needs_reauth"
+    assert by_name["robinhood"]["editable"] is False
+    assert by_name["plain_remote"]["editable"] is True
+
+
+async def _listed_with_a_lapsed_connection(client, name: str) -> dict:
+    """The workspace list over ``name``, whose connection needs a repair,
+    beside a plain row no connection claims."""
     ws = _ws()
     base = _agent_config([])
-    connected = _user_server(name="robinhood")
+    connected = _user_server(name=name)
     plain = _user_server(name="plain_remote")
     resolved = resolved_mcp(
         inherited=[connected, plain],
-        oauth_status={"robinhood": "needs_reauth"},
+        oauth_status={name: "needs_reauth"},
     )
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.resolve_mcp_config", new=AsyncMock(return_value=resolved)),
         patch("src.server.app.mcp_servers.get_tool_schemas", new=AsyncMock(return_value=[])),
     ):
         resp = await client.get(f"/api/v1/workspaces/{ws['workspace_id']}/mcp/servers")
-
-    by_name = {s["name"]: s for s in resp.json()["servers"]}
-    assert by_name["robinhood"]["origin"] == "user"
-    assert by_name["robinhood"]["oauth_status"] == "needs_reauth"
-    assert by_name["robinhood"]["status"] == "pending"
-    assert by_name["plain_remote"]["oauth_status"] is None
-    # A brokerage's row is written by its connect flow on Plugins, so the
-    # workspace offers no edit for it.
-    assert by_name["robinhood"]["editable"] is False
-    assert by_name["plain_remote"]["editable"] is True
+    return {s["name"]: s for s in resp.json()["servers"]}
 
 
 @pytest.mark.asyncio
@@ -603,7 +663,7 @@ async def test_list_inherited_prefers_user_cache_over_workspace_cache(client):
     ]
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.resolve_mcp_config", new=AsyncMock(return_value=resolved)),
         patch("src.server.app.mcp_servers.get_tool_schemas", new=AsyncMock(return_value=ws_rows)),
         patch("src.server.app.mcp_servers.get_user_tool_schemas", new=AsyncMock(return_value=user_rows)),
@@ -627,7 +687,7 @@ async def test_add_server_409_on_builtin_collision(client):
     create = AsyncMock()
     with (
         patch("src.server.services.mcp_saves.get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.services.mcp_saves.create_workspace_catalog_server", new=create),
     ):
         resp = await client.post(
@@ -647,7 +707,7 @@ async def test_add_server_409_on_a_shipped_brokerage_name(client):
     create = AsyncMock()
     with (
         patch("src.server.services.mcp_saves.get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", _agent_config([])),
+        patch("src.server.runtime.agent_config", _agent_config([])),
         patch("src.server.services.mcp_saves.create_workspace_catalog_server", new=create),
     ):
         resp = await client.post(
@@ -666,7 +726,7 @@ async def test_add_server_422_on_a_name_the_sandbox_reserves(client, name):
     create = AsyncMock()
     with (
         patch("src.server.services.mcp_saves.get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", _agent_config([])),
+        patch("src.server.runtime.agent_config", _agent_config([])),
         patch("src.server.services.mcp_saves.create_workspace_catalog_server", new=create),
     ):
         resp = await client.post(
@@ -686,7 +746,7 @@ async def test_add_server_409_when_the_account_has_the_name(client):
     create = AsyncMock()
     with (
         patch("src.server.services.mcp_saves.get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", _agent_config([])),
+        patch("src.server.runtime.agent_config", _agent_config([])),
         patch(
             "src.server.services.mcp_catalog.list_catalog_servers",
             new=AsyncMock(return_value=[_catalog_row(name="dupe_server")]),
@@ -715,7 +775,7 @@ async def test_add_server_409_when_a_concurrent_create_wins_the_name(client):
     )
     with (
         patch("src.server.services.mcp_saves.get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", _agent_config([])),
+        patch("src.server.runtime.agent_config", _agent_config([])),
         patch("src.server.services.mcp_saves.create_workspace_catalog_server", new=create),
     ):
         resp = await client.post(
@@ -733,7 +793,7 @@ async def test_add_server_409_when_over_cap(client):
     base = _agent_config([])
     with (
         patch("src.server.services.mcp_saves.get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch(
             "src.server.services.mcp_saves.create_workspace_catalog_server",
             new=AsyncMock(side_effect=ValueError("Maximum of 50 MCP catalog servers per user reached")),
@@ -767,7 +827,7 @@ async def test_add_server_writes_nothing_when_the_server_fails_its_check(
     body = {"name": "new_server", "transport": "http", "url": "https://api.example.com/mcp"}
     with (
         patch("src.server.services.mcp_saves.get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", _agent_config([])),
+        patch("src.server.runtime.agent_config", _agent_config([])),
         patch("src.server.services.mcp_saves.create_workspace_catalog_server", new=create),
         patch("src.server.services.mcp_saves.schedule_proactive_apply") as sched,
     ):
@@ -795,7 +855,7 @@ async def test_add_server_installs_on_the_account_switched_on_only_here(client, 
     create = AsyncMock(return_value=_catalog_row(name="new_server"))
     with (
         patch("src.server.services.mcp_saves.get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.services.mcp_saves.create_workspace_catalog_server", new=create),
     ):
         resp = await client.post(
@@ -819,7 +879,7 @@ async def test_mutation_schedules_proactive_apply(client):
     base = _agent_config([])
     with (
         patch("src.server.services.mcp_saves.get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch(
             "src.server.services.mcp_saves.create_workspace_catalog_server",
             new=AsyncMock(return_value=_catalog_row(name="new_server")),
@@ -888,7 +948,7 @@ async def test_add_server_rejects_empty_command(client):
     base = _agent_config([])
     with (
         patch("src.server.services.mcp_saves.get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
     ):
         resp = await client.post(
             f"/api/v1/workspaces/{ws['workspace_id']}/mcp/servers",
@@ -920,7 +980,7 @@ async def test_import_creates_and_extracts_secret(client, catalog_kick):
     after = AsyncMock()
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.get_workspace_servers_and_version", new=AsyncMock(return_value=([], 8))),
         patch("src.server.services.mcp_import.create_user_secret", new=create_secret),
         patch("src.server.app.mcp_servers.create_workspace_catalog_server", new=insert),
@@ -984,7 +1044,7 @@ async def test_import_checks_each_entry_on_this_workspaces_computer(client, chec
     insert = AsyncMock(side_effect=_created_row)
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", _agent_config([])),
+        patch("src.server.runtime.agent_config", _agent_config([])),
         patch("src.server.app.mcp_servers.get_workspace_servers_and_version", new=AsyncMock(return_value=([], 8))),
         patch("src.server.services.mcp_import.create_user_secret", new=AsyncMock()),
         patch("src.server.app.mcp_servers.create_workspace_catalog_server", new=insert),
@@ -1019,7 +1079,7 @@ async def test_import_extracts_secret_in_args(client):
     create_secret = AsyncMock()
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.get_workspace_servers_and_version", new=AsyncMock(return_value=([], 8))),
         patch("src.server.services.mcp_import.create_user_secret", new=create_secret),
         patch("src.server.app.mcp_servers.create_workspace_catalog_server", new=insert),
@@ -1060,7 +1120,7 @@ async def test_import_dedupes_identical_token_across_servers(client):
     token = "SHARED-OPAQUE-TOKEN-ABCDEFGHIJ"
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.get_workspace_servers_and_version", new=AsyncMock(return_value=([], 9))),
         patch("src.server.services.mcp_import.create_user_secret", new=create_secret),
         patch("src.server.app.mcp_servers.create_workspace_catalog_server", new=insert),
@@ -1102,7 +1162,7 @@ async def test_import_cap_mid_server_lands_nothing(client):
     after = AsyncMock()
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.get_workspace_servers_and_version", new=AsyncMock(return_value=([], 9))),
         patch("src.server.services.mcp_import.create_user_secret", new=create_secret),
         patch("src.server.app.mcp_servers.create_workspace_catalog_server", new=insert),
@@ -1145,7 +1205,7 @@ async def test_import_raced_name_keeps_no_extracted_secrets(client):
     after = AsyncMock()
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.get_workspace_servers_and_version", new=AsyncMock(return_value=([], 9))),
         patch("src.server.services.mcp_import.create_user_secret", new=create_secret),
         patch(
@@ -1182,7 +1242,7 @@ async def test_import_skips_builtin_and_existing(client):
     base = _agent_config([_builtin("builtin_search")])
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.get_workspace_servers_and_version", new=AsyncMock(return_value=([], 9))),
         patch(
             "src.server.app.mcp_servers.list_catalog_servers",
@@ -1217,7 +1277,7 @@ async def test_import_counts_against_the_account_cap(client):
     full = [_catalog_row(name=f"srv_{i}") for i in range(MAX_CATALOG_SERVERS_PER_USER)]
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", _agent_config([])),
+        patch("src.server.runtime.agent_config", _agent_config([])),
         patch("src.server.app.mcp_servers.get_workspace_servers_and_version", new=AsyncMock(return_value=([], 9))),
         patch("src.server.app.mcp_servers.list_catalog_servers", new=AsyncMock(return_value=full)),
         patch("src.server.app.mcp_servers.create_workspace_catalog_server", new=AsyncMock()) as ins,
@@ -1240,7 +1300,7 @@ async def test_import_reports_invalid_server_without_aborting(client):
     insert = AsyncMock(side_effect=_created_row)
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.get_workspace_servers_and_version", new=AsyncMock(return_value=([], 9))),
         patch("src.server.services.mcp_import.create_user_secret", new=AsyncMock()),
         patch("src.server.app.mcp_servers.create_workspace_catalog_server", new=insert),
@@ -1269,7 +1329,7 @@ async def test_import_empty_payload_422(client):
     base = _agent_config([])
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
     ):
         resp = await client.post(
             f"/api/v1/workspaces/{ws['workspace_id']}/mcp/servers/import",
@@ -1290,7 +1350,7 @@ async def test_edit_builtin_409(client):
     apply = AsyncMock()
     with (
         patch("src.server.services.mcp_saves.get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.services.mcp_saves.apply_catalog_edit", new=apply),
     ):
         resp = await client.put(
@@ -1301,6 +1361,7 @@ async def test_edit_builtin_409(client):
     apply.assert_not_awaited()
 
 
+@finance
 @pytest.mark.asyncio
 async def test_edit_brokerage_409(client):
     """A brokerage's row is written by its connect flow on Plugins, which owns
@@ -1309,7 +1370,7 @@ async def test_edit_brokerage_409(client):
     apply = AsyncMock()
     with (
         patch("src.server.services.mcp_saves.get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", _agent_config([])),
+        patch("src.server.runtime.agent_config", _agent_config([])),
         patch("src.server.services.mcp_saves.apply_catalog_edit", new=apply),
     ):
         resp = await client.put(
@@ -1327,7 +1388,7 @@ async def test_edit_404_for_a_name_this_workspace_does_not_resolve(client):
     apply = AsyncMock()
     with (
         patch("src.server.services.mcp_saves.get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", _agent_config([])),
+        patch("src.server.runtime.agent_config", _agent_config([])),
         patch("src.server.database.mcp_servers.list_workspace_servers", new=AsyncMock(return_value=[])),
         patch("src.server.services.mcp_saves.apply_catalog_edit", new=apply),
     ):
@@ -1358,7 +1419,7 @@ async def test_edit_lands_on_the_account_row(client, workspace_rows, enabled):
     apply = AsyncMock(return_value=CatalogEdit(row=_catalog_row(), detached_from_plugin=None))
     with (
         patch("src.server.services.mcp_saves.get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", _agent_config([])),
+        patch("src.server.runtime.agent_config", _agent_config([])),
         patch(
             "src.server.database.mcp_servers.list_workspace_servers",
             new=AsyncMock(return_value=workspace_rows),
@@ -1392,7 +1453,7 @@ async def test_edit_writes_nothing_when_the_edit_fails_its_check(client, checks)
     update = AsyncMock()
     with (
         patch("src.server.services.mcp_saves.get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", _agent_config([])),
+        patch("src.server.runtime.agent_config", _agent_config([])),
         patch("src.server.database.mcp_servers.list_workspace_servers", new=AsyncMock(return_value=[])),
         patch(
             "src.server.database.mcp_servers.get_catalog_server",
@@ -1424,7 +1485,7 @@ async def test_edit_warns_when_it_detaches_a_plugin_row(client):
     )
     with (
         patch("src.server.services.mcp_saves.get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", _agent_config([])),
+        patch("src.server.runtime.agent_config", _agent_config([])),
         patch("src.server.database.mcp_servers.list_workspace_servers", new=AsyncMock(return_value=[])),
         patch(
             "src.server.database.mcp_servers.get_catalog_server",
@@ -1450,7 +1511,7 @@ async def test_edit_keeps_a_name_the_sandbox_reserves(client):
     apply = AsyncMock(return_value=CatalogEdit(row=row, detached_from_plugin=None))
     with (
         patch("src.server.services.mcp_saves.get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", _agent_config([])),
+        patch("src.server.runtime.agent_config", _agent_config([])),
         patch("src.server.database.mcp_servers.list_workspace_servers", new=AsyncMock(return_value=[])),
         patch("src.server.database.mcp_servers.get_catalog_server", new=AsyncMock(return_value=row)),
         patch("src.server.services.mcp_saves.apply_catalog_edit", new=apply),
@@ -1475,7 +1536,7 @@ async def test_patch_disable_builtin_upserts_marker(client):
     base = _agent_config([_builtin("builtin_search")])
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.upsert_workspace_server", new=AsyncMock(return_value={})) as up,
         patch("src.server.app.mcp_servers.delete_workspace_server", new=AsyncMock(return_value=True)) as dele,
         patch(
@@ -1501,7 +1562,7 @@ async def test_patch_enable_builtin_deletes_marker(client):
     base = _agent_config([_builtin("builtin_search")])
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch(
             "src.server.app.mcp_servers.account_disabled_builtins",
             new=AsyncMock(return_value=frozenset()),
@@ -1529,7 +1590,7 @@ async def test_patch_enable_builtin_conflicts_when_disabled_for_user(client):
     base = _agent_config([_builtin("builtin_search")])
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch(
             "src.server.app.mcp_servers.account_disabled_builtins",
             new=AsyncMock(return_value=frozenset({"builtin_search"})),
@@ -1559,7 +1620,7 @@ async def test_patch_enable_builtin_conflicts_when_its_bundle_is_off(client):
     owners = ComponentOwners(servers={"builtin_search": "some-bundle"}, skills={})
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch(
             "src.server.database.account_disables.list_account_disables",
             new=AsyncMock(
@@ -1608,7 +1669,7 @@ async def test_patch_enable_user_server_only_where_the_account_runs_it(
     ws = _ws()
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", _agent_config([])),
+        patch("src.server.runtime.agent_config", _agent_config([])),
         patch(
             "src.server.database.mcp_servers.list_workspace_servers",
             new=AsyncMock(return_value=workspace_rows),
@@ -1656,7 +1717,7 @@ async def test_patch_enable_refuses_a_server_that_lacks_its_sign_in(
     untombstone = AsyncMock(return_value="enabled")
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", _agent_config([])),
+        patch("src.server.runtime.agent_config", _agent_config([])),
         patch(
             "src.server.database.mcp_servers.list_workspace_servers",
             new=AsyncMock(return_value=workspace_rows),
@@ -1688,7 +1749,7 @@ async def test_patch_enable_reports_the_account_switch_before_a_sign_in(client, 
     off = _catalog_row(enabled=False)
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", _agent_config([])),
+        patch("src.server.runtime.agent_config", _agent_config([])),
         patch(
             "src.server.database.mcp_servers.list_workspace_servers",
             new=AsyncMock(return_value=[_TOMBSTONE]),
@@ -1716,7 +1777,7 @@ async def test_patch_disable_never_asks_for_a_sign_in(client, checks):
     checks.sign_in.return_value = SignInNeeded(server="remote_server", url="https://api.example.com/mcp")
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", _agent_config([])),
+        patch("src.server.runtime.agent_config", _agent_config([])),
         patch("src.server.database.mcp_servers.list_workspace_servers", new=AsyncMock(return_value=[])),
         patch(
             "src.server.database.mcp_servers.get_catalog_server",
@@ -1748,7 +1809,7 @@ async def test_a_saved_switch_off_answers_success_while_the_account_is_unknown(
     record = MagicMock()
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", _agent_config([])),
+        patch("src.server.runtime.agent_config", _agent_config([])),
         patch(
             "src.server.database.mcp_servers.list_workspace_servers",
             new=AsyncMock(return_value=[_TOMBSTONE] if enabled else []),
@@ -1790,7 +1851,7 @@ async def test_patch_disable_user_server_names_the_server_it_read(client, tombst
     ws = _ws()
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", _agent_config([])),
+        patch("src.server.runtime.agent_config", _agent_config([])),
         patch("src.server.database.mcp_servers.list_workspace_servers", new=AsyncMock(return_value=[])),
         patch(
             "src.server.database.mcp_servers.get_catalog_server",
@@ -1819,7 +1880,7 @@ async def test_patch_404_when_absent(client):
     base = _agent_config([])
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.database.mcp_servers.list_workspace_servers", new=AsyncMock(return_value=[])),
     ):
         resp = await client.patch(
@@ -1840,7 +1901,7 @@ async def test_discover_builtin_409(client):
     base = _agent_config([_builtin("builtin_search")])
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
     ):
         resp = await client.post(
             f"/api/v1/workspaces/{ws['workspace_id']}/mcp/servers/builtin_search/discover"
@@ -1862,7 +1923,7 @@ async def test_discover_debounce_returns_cached(client):
     discover = AsyncMock()
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.resolve_mcp_config", new=AsyncMock(return_value=resolved)),
         patch("src.server.app.mcp_servers.get_tool_schemas", new=AsyncMock(return_value=[fresh])),
         patch("src.server.services.mcp_discovery.discover_and_cache", new=discover),
@@ -1894,7 +1955,7 @@ async def test_discover_runs_when_stale_and_stopped_yields_pending(client):
     discover = AsyncMock(return_value=[pending_row])
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.resolve_mcp_config", new=AsyncMock(return_value=resolved)),
         patch("src.server.app.mcp_servers.get_tool_schemas", new=AsyncMock(return_value=[stale])),
         patch("src.server.services.mcp_discovery.discover_and_cache", new=discover),
@@ -1916,7 +1977,7 @@ async def test_discover_unknown_server_404(client):
     resolved = resolved_mcp()
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.resolve_mcp_config", new=AsyncMock(return_value=resolved)),
     ):
         resp = await client.post(
@@ -1936,7 +1997,7 @@ async def test_non_owner_403(client):
     base = _agent_config([])
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.resolve_mcp_config", new=AsyncMock()),
     ):
         resp = await client.get(f"/api/v1/workspaces/{ws['workspace_id']}/mcp/servers")
@@ -1965,7 +2026,7 @@ async def test_a_toggle_on_home_before_its_first_turn_syncs_grants_without_a_war
     base = _agent_config([_builtin("builtin_search")])
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
-        patch("src.server.app.setup.agent_config", base),
+        patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.upsert_workspace_server", new=AsyncMock(return_value={})),
         patch("src.server.app.mcp_servers._sync_sandbox_grants_now", new=AsyncMock()) as synced,
         patch("src.server.app.mcp_servers.schedule_proactive_apply") as warm,

@@ -34,11 +34,12 @@ from typing import Dict, Any, Optional
 from uuid import uuid4
 from datetime import datetime, timezone
 
-from src.utils.tracking.infrastructure_costs import (
+from src.server.services.infrastructure_costs import (
     calculate_infrastructure_credits,
     format_infrastructure_usage
 )
 from src.config.env import USD_TO_CREDITS_RATE
+from src.server.contracts.msg_types import AGENT_MSG_TYPE
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +82,10 @@ class UsagePersistenceService:
         self._token_usage: Optional[Dict[str, Any]] = None
         self._tool_usage: Dict[str, int] = {}
         self._infrastructure_credits: Decimal = Decimal("0.0")
+        # Set when the caller priced its tool usage itself (a paid call's
+        # credits carry the rate it was admitted at); the counts then only
+        # describe the row.
+        self._infrastructure_credits_priced: Optional[Decimal] = None
         self._token_credits: Decimal = Decimal("0.0")
         self._has_platform_calls: bool = False
         # Whether _has_platform_calls was actually computed. _token_usage cannot
@@ -212,6 +217,12 @@ class UsagePersistenceService:
         for tool_name, count in tool_usage.items():
             self.record_tool_usage(tool_name, count)
 
+    def price_tool_usage(self, credits: Decimal) -> None:
+        """Bill the recorded tool usage at ``credits``, as the caller priced
+        it, in place of the price list; the counts then only describe the
+        row."""
+        self._infrastructure_credits_priced = Decimal(str(credits))
+
     def _calculate_infrastructure_credits(self) -> Decimal:
         """
         Calculate infrastructure credits from recorded tool usage.
@@ -219,6 +230,8 @@ class UsagePersistenceService:
         Returns:
             Total infrastructure credits as Decimal
         """
+        if self._infrastructure_credits_priced is not None:
+            return self._infrastructure_credits_priced
         if not self._tool_usage:
             return Decimal("0.0")
 
@@ -246,12 +259,13 @@ class UsagePersistenceService:
         self,
         response_id: str,
         timestamp: Optional[datetime] = None,
-        msg_type: str = "ptc",
+        msg_type: str = AGENT_MSG_TYPE,
         deepthinking: bool = False,
         status: str = "completed",
         conn: Optional[Any] = None,
         is_byok: bool = False,
         settle_task_run_id: Optional[str] = None,
+        charged: bool = True,
     ) -> bool:
         """
         Persist usage data to conversation_usage table.
@@ -270,7 +284,7 @@ class UsagePersistenceService:
         Args:
             response_id: Response identifier
             timestamp: Optional timestamp (defaults to now)
-            msg_type: The producer, never a status: 'ptc' for a turn's row,
+            msg_type: The producer, never a status: 'agent' for a turn's row,
                 'task' for a subagent's
             deepthinking: Whether deepthinking was enabled
             status: Workflow completion status (completed, error, cancelled, interrupted)
@@ -281,6 +295,7 @@ class UsagePersistenceService:
                 rolls back together, so the run can never read settled with its
                 spend missing from billing, nor billed while still counting as
                 in-flight.
+            charged: False records what was spent and charges none of it.
 
         Returns:
             True if successful, False otherwise
@@ -295,6 +310,9 @@ class UsagePersistenceService:
         try:
             # Calculate infrastructure credits
             self._infrastructure_credits = self._calculate_infrastructure_credits()
+
+            if not charged:
+                self._token_credits = self._infrastructure_credits = Decimal("0.0")
 
             # Calculate total credits
             total_credits = self._token_credits + self._infrastructure_credits
@@ -328,6 +346,7 @@ class UsagePersistenceService:
                 "infrastructure_credits": float(self._infrastructure_credits),
                 "total_credits": float(total_credits),
                 "is_byok": effective_is_byok,
+                "credit_exempt": not charged,
                 "created_at": timestamp
             }
 
@@ -433,6 +452,7 @@ class UsagePersistenceService:
         self._token_usage = None
         self._tool_usage.clear()
         self._infrastructure_credits = Decimal("0.0")
+        self._infrastructure_credits_priced = None
         self._token_credits = Decimal("0.0")
         self._has_platform_calls = False
         self._has_per_call_data = False
@@ -458,11 +478,22 @@ async def persist_between_turns(
     status: str = "completed",
     is_byok: bool = False,
     conn: Optional[Any] = None,
+    infrastructure_credits: Optional[Decimal] = None,
+    charged: bool = True,
+    traced: bool = True,
 ) -> bool:
     """Write a usage row for work on a thread outside any turn, marked
     ``between_turns`` with ``verb`` so the platform's rollup leaves it out of
     message counts, and on a response id of its own so a replay never takes
     it for a turn's.
+
+    ``infrastructure_credits``, when given, is the row's tool credits as the
+    caller priced them, in place of ``tool_usage`` times today's price list,
+    which then only describes the row: a paid call is billed at the credits
+    its ledger row stores, rate included.
+
+    ``traced`` False marks the row's calls as sent with tracing off, so a
+    reader that looks each call up in the traces leaves them out.
 
     With ``conn`` a failed write raises instead of returning False: the row
     is the charge for whatever the caller's transaction takes, so the two
@@ -474,9 +505,13 @@ async def persist_between_turns(
     if records is not None:
         await usage.track_llm_usage(records)
     usage.record_tool_usage_batch(tool_usage or {})
-    usage._token_usage = {**(usage._token_usage or {}), "between_turns": verb}
+    if infrastructure_credits is not None:
+        usage.price_tool_usage(infrastructure_credits)
+    usage._token_usage = {
+        **(usage._token_usage or {}), "between_turns": verb, **({} if traced else {"untraced": True}),
+    }
     written = await usage.persist_usage(
-        response_id=str(uuid4()), status=status, conn=conn, is_byok=is_byok
+        response_id=str(uuid4()), status=status, conn=conn, is_byok=is_byok, charged=charged
     )
     if conn is not None and not written:
         raise RuntimeError(f"no {verb} usage row written for thread {thread_id}")

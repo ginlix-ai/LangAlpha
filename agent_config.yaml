@@ -7,8 +7,8 @@
 
 llm:
   # Model name from src/llms/manifest/models.json
-  name: "claude-opus-5-5"
-  background: "claude-sonnet-5-5"
+  name: "claude-opus-5-6"
+  background: "claude-sonnet-5-6"
   compaction: "" # blank → the model the turn runs
   fetch: ""         # blank → the background model
   fallback:
@@ -31,6 +31,9 @@ sandbox:
   # the default. Each needs its credentials, and a computer keeps its provider.
   # "ssh" is offered only this way: it lets users add their own Linux or macOS machine.
   # offered_providers: ["e2b", "ssh"]
+  # progress_exec_budget: 20 # held reads a second each server worker may spend on running jobs' live progress where it is not streamed; past it every reader's tick stretches to fit
+  # progress_followers_max: 64 # computers one server worker follows live progress on at once
+  # Each provider section below takes progress_stream (default true: stream live progress where the provider can) and progress_tick_s (default 1, at least 1: seconds between held reads where it is not streamed)
 
   # Daytona cloud sandbox configuration
   daytona:
@@ -75,7 +78,7 @@ sandbox:
   # takes those credentials off the machine; the folder stays the owner's.
   ssh:
     auto_stop_interval: 7200 # seconds idle before each server worker drops its connection to the machine (2 h); the server never stops the computer for being idle, only its owner does
-    allow_private_addresses: false # true lets users add machines at private, loopback or link-local addresses
+    allow_private_addresses: false # true lets users add machines at private or loopback addresses; link-local and cloud metadata addresses are never dialed
     # true sends SSH machines what any computer gets from this server: the
     # built-in data servers' keys (FMP_API_KEY and the rest) and the GitHub
     # bot token. Each machine's owner can read them, so turn it on only where
@@ -91,11 +94,15 @@ sandbox:
     # these and from the machine itself (its tunnel), and every start brings
     # the line up to date. Empty admits any address. List a new address
     # beside the old one until the machines have started once from it.
+    # Dropbear cannot hold a key to addresses: a new Dropbear machine is
+    # refused, and one added before keeps logging in from anywhere, which its
+    # computer tells its owner.
     login_from: []
     connect_timeout: 10 # seconds
     keepalive_interval: 15 # seconds between keepalives on the pooled connection
     keepalive_count_max: 3 # unanswered keepalives before the connection is dropped
     bootstrap_timeout: 1800 # seconds the first start may spend installing the runtime
+    helper_prepare_browsing: false # allow Linux helper 0.5+ to prepare the Browsing group before restart
     max_computers_per_user: 20 # SSH computers one user may have; 0 for no limit
 
   # Platform-secret catalog: Daytona and E2B providers (ignored under
@@ -107,9 +114,12 @@ sandbox:
   # (not code); an entry is the opt-in and works in OSS mode too. Uncomment the
   # FMP example to enable. Boot then fail-closes unless the provider's
   # namespace (DAYTONA_SECRET_NAMESPACE or E2B_SECRET_NAMESPACE) and the source
-  # env var are set. With HOST_MODE=platform the catalog may be empty: a
-  # built-in server env var named like a credential (*_API_KEY, *_SECRET,
-  # *_TOKEN, ...) with no entry is withheld from sandboxes, never plaintext.
+  # env var are set. With any HOST_MODE other than oss the catalog may be
+  # empty: built-in server env is then sent to a sandbox only under an
+  # allow-listed name (SANDBOX_ENV_ALLOWED in platform_secrets.py, a service
+  # URL such as LANGALPHA_DATA_URL) or through a catalog entry, and every
+  # other var is withheld, never sent as plaintext. Under oss, with no
+  # catalog entry, built-in server env stays plaintext.
   # platform_secrets:
   #   - source_env_var: "FMP_API_KEY"        # read from the host .env
   #     sandbox_env_var: "FMP_API_KEY"       # placeholder-bearing var in the sandbox
@@ -125,6 +135,11 @@ sandbox:
     memory_limit: "4g"
     cpu_count: 2.0
     network_mode: "bridge" # "bridge" (default) or "none" for full isolation
+    # Where preview ports are published. Loopback keeps them off the network;
+    # a server in a container on Linux also gets them on the Docker bridge
+    # gateway it reaches the host by, on its own. Set 0.0.0.0 only with a
+    # preview_base_url other machines open.
+    # publish_address: "127.0.0.1"
     dev_mode: false # true = bind-mount host dir (fast local dev, files shared instantly)
     # host_work_dir: "/tmp/langalpha-sandbox-work"  # Required when dev_mode is true
     # volumes:  # Extra mounts in "host:container[:ro]" format
@@ -177,6 +192,25 @@ mcp:
     #   env:
     #     TAVILY_API_KEY: "${TAVILY_API_KEY}"
 
+    # A remote server that runs beside the backend can be reached by the
+    # backend at a private address while computers use the public one.
+    # backend_url is what the backend dials to list its tools, sending the
+    # server's headers; computers dial url. Both take ${VAR}. It may not be
+    # empty or carry credentials, which go in headers. Not with relay: true
+    # or an auth credential kind, whose url only the backend dials.
+    # - name: "research"
+    #   transport: "http"
+    #   url: "https://mcp.example.com/research/"
+    #   backend_url: "http://127.0.0.1:8005/research/"
+
+  # Networks where the egress relay may dial a built-in that sets relay: true,
+  # over http as well as https. Loopback is where the Monid adapter
+  # (python -m src.server.monid_adapter) listens beside the backend; only a
+  # server declared by a bundle or here can name relay, so users cannot reach
+  # these addresses through it.
+  private_networks:
+    - "127.0.0.1/32"
+
   # Tool discovery settings
   tool_discovery_enabled: true
   lazy_load: true # Load tools on-demand
@@ -210,7 +244,7 @@ storage:
 logging:
   # Logging configuration
   level: "INFO" # DEBUG, INFO, WARNING, ERROR, CRITICAL
-  file: "logs/ptc.log"
+  file: "logs/agent.log"
 
 agent:
   background_auto_wait: false
@@ -286,12 +320,20 @@ compaction:
     lead_seconds: 900
     start_computer: true
 
+# The next message suggested after a reply (on unless the user turns it off).
+# Each user picks what it is predicted from (Settings > Model); unset, a turn on
+# the deployment's credential reads a digest on the Background model, and one on
+# the user's own reads the whole thread from its warm prompt cache.
+prompt_suggestions:
+  digest_exchanges: 4 # newest messages and final answers the digest holds
+  digest_tokens: 4000 # about how long it may get
+
 # =============================================================================
 # TOOL CONFIGURATION
 # =============================================================================
 
 # Search API Configuration
-# Options: tavily, bocha, serper, exa, parallel, deepseek
+# Options: tavily, bocha, serper, exa, parallel, perplexity, deepseek
 search_api: tavily
 
 # Crawler Configuration

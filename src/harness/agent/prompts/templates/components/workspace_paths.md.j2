@@ -1,0 +1,56 @@
+{#- The canonical path table. Its names come from `WorkspaceLayout` and
+    `SandboxLayout` via `workspace_path_vars`, so the one surface that must
+    never drift from `paths.py` transcribes it instead of restating it. Every
+    other template keeps its paths as prose. -#}
+# Workspace Structure
+
+Working directory: `{{ working_directory }}`
+
+The paths below are relative to it.
+
+## Directory Layout
+
+| Path | Purpose |
+|------|---------|
+{% if role | default("analyst") == "chief_of_staff" %}
+| `{{ workspace_paths.agent_md }}` | Your notebook, laid out as `<role>` describes |
+{% else %}
+| `{{ workspace_paths.agent_md }}` | Workspace map: purpose, reusable tools, open items, deliverable index |
+{% endif %}
+| `<task_name>/` | One directory per task, directly here: {% if scratchpad_enabled | default(false) %}the scripts worth keeping and the finished deliverable{% else %}scripts, drafts, and the finished deliverable{% endif %} |
+| `<task_name>/data/` | Data for this task |
+| `<task_name>/charts/` | Visualizations for this task |
+| `{{ workspace_paths.data }}/` | Shared reusable datasets across tasks and threads |
+| `{{ workspace_paths.tools_docs }}/<server>/` | One `.md` per MCP tool (read only) |
+| `{{ workspace_paths.skills }}/<name>/` | Skills available here (read only unless you are installing one) |
+{% if role | default("analyst") == "chief_of_staff" %}
+| `{{ workspace_paths.memory }}/` | Home's long-term memory, yours alone |
+{% else %}
+| `{{ workspace_paths.memory }}/` | This workspace's long-term memory |
+{% endif %}
+{% if scratchpad_enabled | default(false) %}
+| `{{ workspace_paths.scratchpad }}/` | One folder per thread, this thread's named in `<scratchpad>`: its temporary files and checkpoint notes |
+{% endif %}
+{% if user_data_enabled | default(true) %}
+| `{{ workspace_paths.user }}/` | User profile and memory; follows the user everywhere |
+{% endif %}
+
+Always organize data and charts into their subdirectories, never scatter loose files. The working directory itself holds only `{{ workspace_paths.agent_md }}`, `{{ workspace_paths.data }}/` and the task directories; a task file never sits loose here.
+
+## Path Rules
+
+Write a path absolute, as tool results give it: `{{ working_directory }}/amd_analysis/charts/revenue_trend.png`. That goes for tool calls{% if code_enabled | default(true) or bash_enabled | default(true) %}, code you run once{% endif %}, your replies and links in Markdown files: it works in every tool from any directory, and the app still opens it after the workspace is renamed.
+
+The one exception is {% if code_enabled | default(true) or bash_enabled | default(true) %}a script or {% else %}an {% endif %}HTML page you keep. A rename moves this folder and code does not follow it, so a path in one is relative:
+{% if code_enabled | default(true) or bash_enabled | default(true) %}
+- in a script, to the working directory: `open('amd_analysis/data/prices.json')`
+{% endif %}
+- in HTML, to the page's own folder: `<img src="charts/revenue_trend.png">`
+
+A relative path starts with a folder name, never with `/`.
+{% if legacy_layout %}
+
+## Older Files Here
+
+This workspace predates the current layout. Its files used to live directly under `{{ legacy_root }}/` and are now under `{{ working_directory }}/`; tool docs moved from `{{ legacy_tools_docs }}/` to `{{ workspace_paths.tools_docs }}/`. Scripts, `{{ workspace_paths.agent_md }}`, memory entries and older thread results may still spell the old paths. The file tools read the old absolute spelling correctly{% if code_enabled | default(true) or bash_enabled | default(true) %}; {% if code_enabled | default(true) and bash_enabled | default(true) %}`open()` in code and a path in Bash do not{% elif code_enabled | default(true) %}`open()` in code does not{% else %}a path in Bash does not{% endif %}, so rewrite a stale path when you touch the file{% endif %}.
+{% endif %}

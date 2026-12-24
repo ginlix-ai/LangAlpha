@@ -11,7 +11,7 @@ import type { HtmlWidgetData } from '../../../hooks/utils/types';
 import { projectContent } from '../../../components/messageList/contentProjection';
 import type { HtmlWidgetRenderBlock } from '../../../components/messageList/buildRenderBlocks';
 import type { ContentSegmentRecord, ToolCallProcessRecord } from '../../../components/messageList/types';
-import type { PendingToolCallChunk, WidgetDraft } from '@/types/chat';
+import type { CallDraft, PendingToolCallChunk } from '@/types/chat';
 import { handleHtmlWidget, handleTextContent, handleToolCallChunks, handleToolCallResult, handleToolCalls } from '../mainEventHandlers';
 import { finalizeAssistantMessage } from '../finalizeMessage';
 import { handleSubagentToolCallChunks } from '../../subagents/liveEventHandlers';
@@ -59,7 +59,7 @@ function widgets(msg: MessageRecord) {
     reasoningProcesses: {},
     toolCallProcesses: (msg.toolCallProcesses ?? {}) as Record<string, ToolCallProcessRecord>,
     pendingToolCallChunks: msg.pendingToolCallChunks as Record<string, PendingToolCallChunk> | undefined,
-    widgetDrafts: msg.widgetDrafts as Record<string, WidgetDraft> | undefined,
+    callDrafts: msg.callDrafts as Record<string, CallDraft> | undefined,
     isStreaming: msg.isStreaming === true,
   }).blocks.filter((b): b is HtmlWidgetRenderBlock => b.type === 'html_widget');
 }
@@ -84,14 +84,14 @@ describe('a ShowWidget call drawn as it streams', () => {
     s.finish('tool_calls');
     const [landed] = widgets(s.bubble());
     expect(landed.key).toBe('widget-call-w');
-    expect(landed.preview).toEqual({ html: HTML, title: 'Revenue', argsLength: HTML.length });
+    expect(landed.preview).toEqual({ tool: 'ShowWidget', html: HTML, title: 'Revenue', argsLength: HTML.length });
 
     // The artifact takes the block over: same key, no preview.
     s.artifact('call-w');
     const [final] = widgets(s.bubble());
     expect(final.key).toBe('widget-call-w');
     expect(final.preview).toBeUndefined();
-    expect(s.bubble().widgetDrafts).toEqual({});
+    expect(s.bubble().callDrafts).toEqual({});
 
     // Its result changes nothing.
     s.result('call-w', 'Rendered 720x300.');
@@ -101,7 +101,7 @@ describe('a ShowWidget call drawn as it streams', () => {
   it('keeps no arguments for any other tool', () => {
     const s = stream();
     s.chunk('{"command": "ls -la"}', { id: 'call-b', name: 'Bash' });
-    expect(s.bubble().widgetDrafts ?? {}).toEqual({});
+    expect(s.bubble().callDrafts ?? {}).toEqual({});
     expect(widgets(s.bubble())).toEqual([]);
   });
 
@@ -151,14 +151,14 @@ describe('a ShowWidget call drawn as it streams', () => {
     const [named] = widgets(s.bubble());
     expect(named.key).toBe('widget-call-w');
     expect(named.preview!.html).toBe(HTML);
-    expect(Object.keys(s.bubble().widgetDrafts as object)).toEqual(['call-w']);
+    expect(Object.keys(s.bubble().callDrafts as object)).toEqual(['call-w']);
   });
 
   it('hands a call that never gets an id its landing, matched by order', () => {
     const s = stream();
     s.chunk(ARGS, { name: 'ShowWidget' });
     s.land('call-w');
-    expect(Object.keys(s.bubble().widgetDrafts as object)).toEqual(['call-w']);
+    expect(Object.keys(s.bubble().callDrafts as object)).toEqual(['call-w']);
     expect(widgets(s.bubble())).toEqual([expect.objectContaining({ key: 'widget-call-w' })]);
   });
 
@@ -167,7 +167,7 @@ describe('a ShowWidget call drawn as it streams', () => {
     s.chunk(ARGS.slice(0, 40), { id: 'call-w', name: 'ShowWidget' });
     s.finish('tool_calls');
     expect(widgets(s.bubble())).toEqual([]);
-    expect(s.bubble().widgetDrafts).toEqual({});
+    expect(s.bubble().callDrafts).toEqual({});
   });
 
   it('draws nothing for a subagent writing one', () => {
@@ -178,6 +178,6 @@ describe('a ShowWidget call drawn as it streams', () => {
       refs, updateSubagentCard: (_id: string, patch: Record<string, unknown>) => { messages = (patch.messages as MessageRecord[]) ?? messages; },
     } as unknown as Parameters<typeof handleSubagentToolCallChunks>[0]);
     expect(messages).toHaveLength(1);
-    for (const msg of messages) expect(msg.widgetDrafts).toBeUndefined();
+    for (const msg of messages) expect(msg.callDrafts).toBeUndefined();
   });
 });

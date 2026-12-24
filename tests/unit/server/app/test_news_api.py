@@ -31,6 +31,18 @@ ARTICLE = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _fresh_refusals(monkeypatch):
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+
+
+def _guard_lines(caplog, guard: str) -> list[str]:
+    return [
+        r.getMessage() for r in caplog.records
+        if r.getMessage().startswith(f"[guard:{guard}]")
+    ]
+
+
 @pytest_asyncio.fixture
 async def client():
     from src.server.app.news import router
@@ -407,3 +419,215 @@ async def test_article_by_id_fallback_swallows_and_404s(client):
         resp = await client.get("/api/v1/news/missing")
 
     assert resp.status_code == 404
+
+
+def _passthrough_source():
+    source = AsyncMock()
+    source.get_news = AsyncMock(
+        return_value={"results": [ARTICLE], "count": 1, "next_cursor": None}
+    )
+    cache = AsyncMock()
+    cache.get = AsyncMock(return_value=None)
+    cache.set = AsyncMock()
+    cache.acquire_lock = AsyncMock(return_value=None)
+    return source, cache
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "tickers=" + ",".join(f"T{i}" for i in range(51)),
+        "order=sideways",
+        "sort=relevance",
+        "published_after=yesterday",
+        "published_before=2025-13-01",
+        "published_after=9999-12-31T23:59:59-01:00",
+        "published_before=0001-01-01T00:00:00%2B01:00",
+        "cursor=abc%0Adef",
+        "cursor=" + "a" * 600,
+    ],
+)
+async def test_invalid_parameters_never_reach_a_provider(client, query):
+    source, cache = _passthrough_source()
+    with (
+        patch("src.server.app.news._cache", cache),
+        patch("src.data_client.get_news_source", AsyncMock(return_value=source)),
+        patch("src.data_client.get_news_data_provider", AsyncMock(return_value=source)),
+    ):
+        resp = await client.get(f"/api/v1/news?{query}")
+
+    assert resp.status_code == 422
+    source.get_news.assert_not_awaited()
+
+
+async def test_a_list_past_the_ticker_cap_is_logged_with_the_route(client, caplog):
+    source, cache = _passthrough_source()
+    with (
+        patch("src.server.app.news._cache", cache),
+        patch("src.data_client.get_news_data_provider", AsyncMock(return_value=source)),
+    ):
+        resp = await client.get("/api/v1/news?tickers=" + ",".join(f"T{i}" for i in range(51)))
+
+    assert resp.status_code == 422
+    (line,) = _guard_lines(caplog, "news.ticker_cap")
+    assert "/api/v1/news" in line and "51" in line
+
+
+async def test_tickers_are_deduplicated_and_capped_list_accepted(client):
+    source, cache = _passthrough_source()
+    tickers = ",".join(f"T{i}" for i in range(50)) + ",t0,%20T1%20"
+    with (
+        patch("src.server.app.news._cache", cache),
+        patch("src.data_client.get_news_data_provider", AsyncMock(return_value=source)),
+    ):
+        resp = await client.get(f"/api/v1/news?tickers={tickers}")
+
+    assert resp.status_code == 200
+    sent = source.get_news.await_args.kwargs["tickers"]
+    assert sent == [f"T{i}" for i in range(50)]
+
+
+async def test_symbol_forms_are_accepted(client):
+    source, cache = _passthrough_source()
+    with (
+        patch("src.server.app.news._cache", cache),
+        patch("src.data_client.get_news_data_provider", AsyncMock(return_value=source)),
+    ):
+        resp = await client.get("/api/v1/news?tickers=%5EGSPC,brk-b,0700.HK,ES%3DF")
+
+    assert resp.status_code == 200
+    assert source.get_news.await_args.kwargs["tickers"] == ["^GSPC", "BRK-B", "0700.HK", "ES=F"]
+
+
+async def test_dates_are_normalised_before_the_provider_sees_them(client):
+    source, cache = _passthrough_source()
+    with (
+        patch("src.server.app.news._cache", cache),
+        patch("src.data_client.get_news_data_provider", AsyncMock(return_value=source)),
+    ):
+        resp = await client.get(
+            "/api/v1/news?published_after=2025-01-01T09:30:00%2B02:00"
+            "&published_before=2025-02-01&order=asc&sort=published_utc"
+        )
+
+    assert resp.status_code == 200
+    kwargs = source.get_news.await_args.kwargs
+    assert kwargs["published_after"] == "2025-01-01T07:30:00Z"
+    assert kwargs["published_before"] == "2025-02-01"
+    assert kwargs["order"] == "asc"
+    assert kwargs["sort"] == "published_utc"
+
+
+@pytest.mark.parametrize(
+    ("sent", "forwarded"),
+    [
+        # A zone-less boundary stays zone-less, so each provider reads it as
+        # it did before (the China feed reads one as local time).
+        ("2025-01-01T09:30:00", "2025-01-01T09:30:00"),
+        ("2025-01-01 09:30:00", "2025-01-01T09:30:00"),
+        ("2025-01-01T09:30:00.250", "2025-01-01T09:30:00.250000"),
+        # A zoned one is an instant: UTC, and its fraction is kept.
+        ("2025-01-01T00:00:00.900Z", "2025-01-01T00:00:00.900000Z"),
+        ("2025-01-01T09:30:00.5%2B02:00", "2025-01-01T07:30:00.500000Z"),
+        ("2025-01-01T09:30:00Z", "2025-01-01T09:30:00Z"),
+        # A lowercase separator is still a time, not a date.
+        ("2025-01-01t09:30:00%2B02:00", "2025-01-01T07:30:00Z"),
+        ("2025-01-01t09:30:00", "2025-01-01T09:30:00"),
+    ],
+)
+async def test_a_date_time_keeps_its_zone_reading_and_its_fraction(client, sent, forwarded):
+    source, cache = _passthrough_source()
+    with (
+        patch("src.server.app.news._cache", cache),
+        patch("src.data_client.get_news_data_provider", AsyncMock(return_value=source)),
+    ):
+        resp = await client.get(f"/api/v1/news?published_after={sent}&published_before={sent}")
+
+    assert resp.status_code == 200
+    kwargs = source.get_news.await_args.kwargs
+    assert kwargs["published_after"] == forwarded
+    assert kwargs["published_before"] == forwarded
+
+
+async def test_uncached_requests_are_throttled_per_user(client, caplog):
+    source, cache = _passthrough_source()
+    with (
+        patch("src.server.app.news._cache", cache),
+        patch("src.data_client.get_news_data_provider", AsyncMock(return_value=source)),
+        patch("src.server.app.news.throttle", AsyncMock(return_value=False)) as limit,
+    ):
+        resp = await client.get("/api/v1/news?cursor=abc")
+
+    assert resp.status_code == 429
+    assert limit.await_args.args[0].startswith("news_uncached:")
+    source.get_news.assert_not_awaited()
+    (line,) = _guard_lines(caplog, "news.uncached_rate")
+    assert "/api/v1/news" in line and "cursor" not in line
+
+
+async def test_cached_reads_are_not_throttled(client):
+    cache = AsyncMock()
+    cache.get = AsyncMock(return_value={"results": [ARTICLE], "next_cursor": None})
+    with (
+        patch("src.server.app.news._cache", cache),
+        patch("src.data_client.get_news_data_provider", AsyncMock()),
+        patch("src.server.app.news.throttle", AsyncMock(return_value=False)),
+    ):
+        resp = await client.get("/api/v1/news?limit=5")
+
+    assert resp.status_code == 200
+
+
+async def test_unavailable_provider_error_names_only_the_provider(client):
+    source, cache = _passthrough_source()
+    with (
+        patch("src.server.app.news._cache", cache),
+        patch(
+            "src.data_client.get_news_source",
+            AsyncMock(side_effect=ValueError("config at /etc/secret is missing")),
+        ),
+    ):
+        resp = await client.get("/api/v1/news?provider=tickertick")
+
+    assert resp.status_code == 400
+    assert "/etc/secret" not in resp.text
+
+
+@pytest.mark.parametrize(
+    ("query", "served"),
+    [
+        ("tickers=AAPL,BTC%2FUSD,msft", ["AAPL", "MSFT"]),
+        ("tickers=AAPL,a%20b,*", ["AAPL"]),
+        ("tickers=O:AAPL251219C00150000,0700.HK,%5EGSPC", ["0700.HK", "^GSPC"]),
+    ],
+)
+async def test_a_symbol_no_feed_covers_is_left_out_and_the_rest_served(client, query, served, caplog):
+    source, cache = _passthrough_source()
+    with (
+        patch("src.server.app.news._cache", cache),
+        patch("src.data_client.get_news_source", AsyncMock(return_value=source)),
+        patch("src.data_client.get_news_data_provider", AsyncMock(return_value=source)),
+    ):
+        resp = await client.get(f"/api/v1/news?{query}")
+
+    assert resp.status_code == 200
+    assert source.get_news.await_args.kwargs["tickers"] == served
+    assert cache.set.await_args.kwargs["tickers"] == served
+    # One line for the request, however many symbols it left out.
+    assert len(_guard_lines(caplog, "news.ticker_filter")) == 1
+
+
+@pytest.mark.parametrize("query", ["tickers=BTC%2FUSD", "tickers=*,a%20b", "tickers=" + "A" * 30])
+async def test_a_list_of_only_uncovered_symbols_is_an_empty_feed_not_the_general_one(client, query):
+    source, cache = _passthrough_source()
+    with (
+        patch("src.server.app.news._cache", cache),
+        patch("src.data_client.get_news_source", AsyncMock(return_value=source)),
+        patch("src.data_client.get_news_data_provider", AsyncMock(return_value=source)),
+    ):
+        resp = await client.get(f"/api/v1/news?{query}")
+
+    assert resp.status_code == 200
+    assert resp.json() == {"results": [], "count": 0, "next_cursor": None}
+    source.get_news.assert_not_awaited()
+    cache.get.assert_not_awaited()

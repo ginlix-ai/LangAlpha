@@ -11,13 +11,21 @@ Endpoints:
 - PUT    /api/v1/mcp/vault/secrets/{name}
 - GET    /api/v1/mcp/vault/secrets/{name}/reveal
 - DELETE /api/v1/mcp/vault/secrets/{name}
+- POST   /api/v1/mcp/vault/import
+
+A person's surface: only a signed-in session reaches it. ``CurrentUserId``
+already refuses every token (personal, an outside app's, a computer's), and
+the server's own service token too: no service reads or writes a user's
+secrets through these routes. The
+secrets reach each computer by injection (``computer_manager``'s
+``push_user_vault``), not here.
 """
 
 from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from src.server.services import activity
 from src.server.services.activity import Action
@@ -25,39 +33,51 @@ from src.server.database.user_vault_secrets import (
     MAX_SECRETS_PER_USER,
     SecretExists,
     SecretLimitReached,
+    VaultRefusal,
     create_user_secret,
-    delete_user_secret,
+    get_user_secret_names,
     get_user_secrets,
     reveal_user_secret,
     update_user_secret,
 )
-from src.server.models.vault import CreateSecretRequest, UpdateSecretRequest
+from src.server.app.errors import SECRET_BODY
+from src.server.models.vault import AppEnvImport, CreateSecretRequest, UpdateSecretRequest
+from src.server.services import vault_import, vault_writes
 from src.server.services.vault_invalidation import after_secret_change
-from src.server.utils.api import CurrentUserId, handle_api_exceptions
+from src.server.utils.api import (
+    CurrentUserId,
+    handle_api_exceptions,
+    refuse_service_token,
+)
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v1/mcp", tags=["User Vault Secrets"])
+router = APIRouter(
+    prefix="/api/v1/mcp",
+    tags=["User Vault Secrets"],
+    dependencies=[Depends(refuse_service_token)],
+)
 
 
-def _collect_config_blueprints() -> dict[str, dict]:
-    """Vault blueprints declared by the enabled builtin MCP servers, by name.
+def _collect_config_blueprints(withheld: frozenset[str]) -> dict[str, dict]:
+    """Vault blueprints declared by the enabled builtin MCP servers, by name,
+    less those of ``withheld`` servers, which the reader goes without (no
+    default, so no caller lists them without asking).
 
     First-declaration wins on metadata; duplicate blueprint names across
     servers are treated as aliases: the second server's description/docs_url/
     regex are discarded, but its name is appended to `sources` so the UI can
     show which integrations share the credential.
     """
-    # Lazy import to avoid circular dependency between `setup` module and router
-    # registration. `setup.agent_config` is populated in `lifespan()` at startup.
-    from src.server.app import setup
+    # `runtime.agent_config` is populated in `lifespan()` at startup.
+    from src.server import runtime
 
     collected: dict[str, dict] = {}
-    if setup.agent_config is None:
+    if runtime.agent_config is None:
         # Startup race: request landed before lifespan completed.
         return collected
-    for server in setup.agent_config.mcp.servers:
-        if not server.enabled:
+    for server in runtime.agent_config.mcp.servers:
+        if not server.enabled or server.name in withheld:
             continue
         for bp in server.vault_blueprints:
             entry = collected.get(bp.name)
@@ -90,20 +110,21 @@ async def list_secrets(user_id: CurrentUserId):
 async def list_blueprints(user_id: CurrentUserId):
     """The 'recommended but not yet set' credential list.
 
-    Config blueprints (builtin MCP servers) plus every enabled plugin's
-    declared ``ai.langalpha`` secrets, minus what the vault already holds.
-    First declaration wins on metadata; later declarers just extend
-    ``sources``.
+    Config blueprints (builtin MCP servers, less those the user goes
+    without, ``mcp_audience``) plus every enabled plugin's declared
+    ``ai.langalpha`` secrets, minus what the vault already holds. First
+    declaration wins on metadata; later declarers just extend ``sources``.
     """
     from src.server.database.plugins import list_plugins
     from src.server.database.user_vault_secrets import get_user_secret_names
+    from src.server.services.mcp_audience import withheld_for
     from src.server.services.plugins.extension import NAMESPACE, parse_extension
     from src.server.services.plugins.manifest import manifest_extension
 
     existing_names = await get_user_secret_names(user_id)
     remaining_slots = max(0, MAX_SECRETS_PER_USER - len(existing_names))
 
-    collected = _collect_config_blueprints()
+    collected = _collect_config_blueprints((await withheld_for(user_id)).names)
     for plugin in await list_plugins(user_id):
         if not plugin["enabled"]:
             continue
@@ -132,7 +153,7 @@ async def list_blueprints(user_id: CurrentUserId):
     return {"blueprints": blueprints, "remaining_slots": remaining_slots}
 
 
-@router.post("/vault/secrets", status_code=201)
+@router.post("/vault/secrets", status_code=201, openapi_extra=SECRET_BODY)
 @handle_api_exceptions("create user vault secret", logger)
 async def create_secret(body: CreateSecretRequest, user_id: CurrentUserId):
     try:
@@ -143,14 +164,7 @@ async def create_secret(body: CreateSecretRequest, user_id: CurrentUserId):
             detail={"code": "secret_exists", "message": str(e), "name": body.name},
         ) from e
     except SecretLimitReached as e:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "secret_limit",
-                "message": str(e),
-                "max": MAX_SECRETS_PER_USER,
-            },
-        ) from e
+        raise _refused(e) from e
 
     await after_secret_change(user_id, body.name)
     activity.record(
@@ -160,7 +174,7 @@ async def create_secret(body: CreateSecretRequest, user_id: CurrentUserId):
     return {"name": body.name}
 
 
-@router.put("/vault/secrets/{name}")
+@router.put("/vault/secrets/{name}", openapi_extra=SECRET_BODY)
 @handle_api_exceptions("update user vault secret", logger)
 async def update_secret(name: str, body: UpdateSecretRequest, user_id: CurrentUserId):
     found = await update_user_secret(
@@ -190,13 +204,32 @@ async def reveal_secret(name: str, user_id: CurrentUserId):
 @router.delete("/vault/secrets/{name}")
 @handle_api_exceptions("delete user vault secret", logger)
 async def delete_secret(name: str, user_id: CurrentUserId):
-    found = await delete_user_secret(user_id, name)
-    if not found:
+    if not await vault_writes.delete(user_id, name):
         raise HTTPException(status_code=404, detail="Secret not found")
-
-    await after_secret_change(user_id, name)
-    activity.record(
-        user_id, Action.SECRET_DELETED, resource=("vault_secret", name),
-        detail={"name": name},
-    )
     return {"ok": True}
+
+
+@router.post("/vault/import", openapi_extra=SECRET_BODY)
+@handle_api_exceptions("import user vault secrets", logger)
+async def import_secrets(body: AppEnvImport, user_id: CurrentUserId):
+    """A .env file's variables saved as secrets; ``dry_run`` answers with
+    what would be saved, which names replace a saved value, and the room left,
+    so the user can pick fewer when the vault can't take them all. ``replacing``
+    holds the import to the replacements that preview showed (``secret_taken``)."""
+    try:
+        plan = vault_import.plan_import(body)
+        if body.dry_run:
+            held = await get_user_secret_names(user_id)
+            return {
+                "secrets": vault_import.preview(held, plan),
+                "skipped": plan.skipped,
+                "remaining_slots": max(0, MAX_SECRETS_PER_USER - len(held)),
+            }
+        saved = await vault_writes.save(user_id, plan.secrets, may_replace=body.replacing)
+    except VaultRefusal as e:
+        raise _refused(e) from e
+    return {**saved, "skipped": plan.skipped}
+
+
+def _refused(e: VaultRefusal) -> HTTPException:
+    return HTTPException(status_code=e.status, detail={"code": e.kind, **e.detail()})

@@ -31,7 +31,7 @@ function PastPlanCard({ description, outcome }: PastPlanCardProps): React.ReactE
   return (
     <SettledStep
       verdict={VERDICT[outcome]}
-      label={t(`chat.pastPlan.${outcome}`)}
+      label={t(`chatView:chat.pastPlan.${outcome}`)}
       defaultOpen
       testId="past-plan"
     >

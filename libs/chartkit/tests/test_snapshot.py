@@ -96,6 +96,14 @@ def test_bars_route_answers_from_the_market_data_tool_for_the_window_the_chart_a
     assert job.bars.mode == "tool" and job.bars.source == "langalpha-data"
 
 
+def test_layout_snapshot_keeps_each_listings_price_precision():
+    job = dataclasses.replace(_job(), layout={"name": "Compare"})
+    for symbol, places in [("VOD.L", 4), ("510300.SH", 3), ("NVDA", 2)]:
+        job.sources[symbol] = ChartBars(symbol, "1day", "UTC", [], tool=lambda **kw: _tool_answer(["2026-10-30"]))
+        status, body = api(job, f"/api/v1/market-data/daily/stocks/{symbol}", {}, [])
+        assert status == 200 and body["display_decimals"] == places
+
+
 def test_a_failed_tool_falls_back_to_the_dataframe_and_a_later_miss_loads_nothing():
     job = _job()
     status, body = api(job, "/api/v1/market-data/daily/stocks/NVDA", {"to": ["2026-03-10"]}, [])
@@ -279,3 +287,43 @@ def test_a_driver_started_for_a_failed_chromium_launch_is_stopped(monkeypatch):
     with pytest.raises(SnapshotUnavailable, match="Chromium did not start"):
         _renderer._launch(None)
     assert stopped == [True]
+
+
+def test_layout_snapshot_separates_one_tickers_intervals_and_profile_detail(monkeypatch):
+    from dataclasses import replace
+
+    job = replace(_job(), layout={"panes": [{}, {"timeframe": "1hour"}, {"timeframe": "15min"}]})
+    monkeypatch.setattr(ChartBars, "answer", lambda bars, *_: [])
+    path = "/api/v1/market-data/intraday/stocks/NVDA"
+    assert api(job, path.replace("intraday", "daily"), {}, [])[0] == 200
+    for interval in ("1hour", "15min", "1min", "5min", "1hour"):
+        assert api(job, path, {"interval": [interval]}, [])[0] == 200
+    assert {s.tf for s in job.sources.values()} == {"1day", "1hour", "15min", "1min", "5min"}
+    assert api(job, path, {"interval": ["30min"]}, [])[0] == 404
+
+
+def test_layout_snapshot_uses_the_requested_symbol_for_each_pane(monkeypatch):
+    from dataclasses import replace
+
+    job = replace(_job(), layout={"panes": []})
+    monkeypatch.setattr(ChartBars, "answer", lambda bars, *_: [])
+    for ticker in ["NVDA", "SMH", "NVDA"]:
+        status, body = api(job, f"/api/v1/market-data/daily/stocks/{ticker}", {}, [])
+        assert status == 200 and body["symbol"] == ticker
+    assert set(job.sources) == {"NVDA", "SMH"}
+
+
+@pytest.mark.parametrize("tf, fine", [("1day", "5min"), ("4hour", "5min"), ("15min", "1min")])
+def test_layout_profile_detail_does_not_replace_main_bars(monkeypatch, tf, fine):
+    from dataclasses import replace
+
+    job = replace(_job(tf=tf), layout={"panes": [{"study": "price", "candle": "volume-profile"}]})
+    monkeypatch.setattr(ChartBars, "answer", lambda bars, *_: [])
+    path = "/api/v1/market-data/intraday/stocks/NVDA"
+    primary = path.replace("intraday", "daily") if tf == "1day" else path
+    assert api(job, primary, {"interval": [tf]}, [])[0] == 200
+    status, body = api(job, path, {"interval": [fine]}, [])
+    assert status == 200 and body["interval"] == fine
+    assert job.sources["NVDA"].tf == tf
+    assert job.sources[f"NVDA/{fine}"].tf == fine
+    assert api(job, path, {"interval": ["1hour"]}, [])[0] == 404

@@ -66,7 +66,7 @@ vi.mock('@/hooks/useMcpServers', () => ({
   useToggleMcpCatalogServer: () => ({ mutateAsync: mutateAsync.toggle, isPending: false }),
   useImportMcpCatalogServers: () => ({ mutateAsync: mutateAsync.import, isPending: false }),
   useDisconnectMcpOauth: () => ({ mutateAsync: mutateAsync.disconnect, isPending: false }),
-  useRefreshMcpOauthSchemas: () => ({ mutateAsync: mutateAsync.refresh, isPending: false }),
+  useRefreshMcpServerTools: () => ({ mutateAsync: mutateAsync.refresh, isPending: false }),
   // The nested BuiltinMcpSection renders nothing while its list is empty —
   // these tests exercise the user-tier list only.
   useBuiltinMcpServers: () => ({
@@ -888,6 +888,25 @@ describe('McpServers — disconnect', () => {
 // ---------------------------------------------------------------------------
 
 describe('McpServers — refresh tool schemas', () => {
+  it.each<[string, Partial<CatalogServer>, boolean]>([
+    ['signed in', { oauth_status: 'connected' }, true],
+    ['signed in, switched off', { oauth_status: 'connected', enabled: false }, true],
+    ['signed out', { oauth_status: 'needs_reauth' }, false],
+    ['open', { probe: { verdict: 'ok' } }, true],
+    ['with a key', { probe: { verdict: 'ok_authed' } }, true],
+    ['with a refused key', { probe: { verdict: 'credential_rejected' } }, true],
+    ['with a key, switched off', { probe: { verdict: 'ok_authed' }, enabled: false }, false],
+    ['waiting for a sign-in', { probe: { verdict: 'oauth' } }, false],
+    ['a command', { transport: 'stdio', command: 'npx', url: null }, false],
+  ] as [string, Partial<CatalogServer>, boolean][])(
+    'offers it to a server the account can reach: %s',
+    (_name, over, offered) => {
+      catalogData = makeCatalog([makeOauthServer({ enabled: true, ...over })]);
+      renderList();
+      expect(!!screen.queryByText('Refresh tools')).toBe(offered);
+    },
+  );
+
   it('reports the new tool count on success', async () => {
     catalogData = makeCatalog([makeOauthServer({ oauth_status: 'connected' })]);
     mutateAsync.refresh.mockResolvedValue({

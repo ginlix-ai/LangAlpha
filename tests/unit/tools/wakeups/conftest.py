@@ -13,6 +13,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.server.database.wakeups.cancel import CancelOutcome
+from src.server.pack_api import wakeup_setting
+from src.server.services.wakeups import price_reading
 from src.tools.wakeups import tool as tool_mod
 
 # Tue 2026-10-20 09:57 EDT, which is 21:57 for a user in Asia/Shanghai.
@@ -107,17 +109,26 @@ class FakeWakeups:
         return out
 
 
-@pytest.fixture
-def db(monkeypatch):
+def fake_wakeup_table(monkeypatch) -> FakeWakeups:
+    """Put a ``FakeWakeups`` where the tool arms and where every reader of
+    the pending ones looks: the tool's database module, and the pack API,
+    which binds ``list_pending`` when it imports."""
     fake = FakeWakeups()
     monkeypatch.setattr(tool_mod.arm_db, "arm_wakeups", fake.arm)
     monkeypatch.setattr(tool_mod.read_db, "list_pending", fake.list_pending)
+    monkeypatch.setattr(wakeup_setting, "list_pending", fake.list_pending)
+    return fake
+
+
+@pytest.fixture
+def db(monkeypatch):
+    fake = fake_wakeup_table(monkeypatch)
     monkeypatch.setattr(tool_mod.cancel_db, "cancel_wakeups", fake.cancel)
     monkeypatch.setattr(tool_mod, "wakeups_changed", AsyncMock())
     monkeypatch.setattr(tool_mod, "_flag_on", AsyncMock(return_value=True))
     monkeypatch.setattr(tool_mod, "datetime", _Frozen)
     # No market feed: a level needs no price, and a listing of levels reads none.
-    monkeypatch.setattr(tool_mod.price_reading, "snapshots", AsyncMock(return_value={}))
+    monkeypatch.setattr(price_reading, "snapshots", AsyncMock(return_value={}))
     return fake
 
 

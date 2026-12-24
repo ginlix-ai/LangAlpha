@@ -190,7 +190,7 @@ function UserQuestionCard({ questionData, onAnswer, onSkip }: UserQuestionCardPr
     <SettledStep
       verdict={isAnswered ? 'approved' : 'rejected'}
       icon={isSkipped ? <SkipForward className="h-4 w-4 shrink-0" style={{ color: 'var(--color-icon-muted)' }} /> : undefined}
-      label={isAnswered ? t('chat.userQuestion.answered', { answer: answer || t('chat.userQuestion.noAnswer') }) : t('chat.userQuestion.skipped')}
+      label={isAnswered ? t('chatView:chat.userQuestion.answered', { answer: answer || t('chatView:chat.userQuestion.noAnswer') }) : t('chatView:chat.userQuestion.skipped')}
       testId="user-question-settled"
     >
       {/* Question */}
@@ -218,7 +218,7 @@ function UserQuestionCard({ questionData, onAnswer, onSkip }: UserQuestionCardPr
       {/* Show custom answer if it didn't match any option */}
       {isCustomAnswer && (
         <div className="flex items-center gap-2 pt-1 px-3">
-          <span className="text-xs" style={{ color: 'var(--color-icon-muted)' }}>{t('chat.userQuestion.custom')}</span>
+          <span className="text-xs" style={{ color: 'var(--color-icon-muted)' }}>{t('chatView:chat.userQuestion.custom')}</span>
           <span className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>{answer}</span>
         </div>
       )}
@@ -257,7 +257,7 @@ function UserQuestionCard({ questionData, onAnswer, onSkip }: UserQuestionCardPr
     <ResolveSwap resolved={isResolved} settled={settled}>
       {/* Question text */}
       <div className="flex items-start gap-2 pb-2">
-        <HelpCircle className="h-4 w-4 shrink-0 mt-1" style={{ color: 'var(--color-accent-light)' }} />
+        <HelpCircle className="h-4 w-4 shrink-0 mt-1" style={{ color: 'var(--color-graphite)' }} />
         <div className="text-[0.9375rem] font-medium min-w-0" style={{ color: 'var(--color-text-primary)' }}>
           <Markdown variant="compact" content={question} />
         </div>
@@ -307,7 +307,7 @@ function UserQuestionCard({ questionData, onAnswer, onSkip }: UserQuestionCardPr
           }}
         >
           <Check className="h-3.5 w-3.5 stroke-[2.5]" />
-          {t('chat.userQuestion.submitCount', { n: selected.size })}
+          {t('chatView:chat.userQuestion.submitCount', { n: selected.size })}
         </button>
       </Disclosure>
 
@@ -315,12 +315,12 @@ function UserQuestionCard({ questionData, onAnswer, onSkip }: UserQuestionCardPr
       <div className="pt-1 pb-1 flex gap-2 items-center">
         <input
           type="text"
-          placeholder={t('chat.userQuestion.customPlaceholder')}
+          placeholder={t('chatView:chat.userQuestion.customPlaceholder')}
           value={otherText}
           onChange={(e: React.ChangeEvent<HTMLInputElement>) => setOtherText(e.target.value)}
           onKeyDown={handleOtherKeyDown}
           disabled={inert}
-          className="flex-1 text-sm px-3 py-2 rounded-md transition-colors focus:border-(--color-accent-overlay)"
+          className="flex-1 text-sm px-3 py-2 rounded-md transition-colors focus:border-(--color-graphite)"
           style={{
             backgroundColor: 'var(--color-border-muted)',
             border: '1px solid var(--color-border-muted)',
@@ -359,22 +359,10 @@ function UserQuestionCard({ questionData, onAnswer, onSkip }: UserQuestionCardPr
       {!inert && <div className="pt-1">
         <button
           onClick={() => onSkip?.()}
-          className="press flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-md"
-          style={{
-            backgroundColor: 'transparent',
-            color: 'var(--color-icon-muted)',
-          }}
-          onMouseEnter={(e: React.MouseEvent<HTMLButtonElement>) => {
-            e.currentTarget.style.backgroundColor = 'var(--color-border-muted)';
-            e.currentTarget.style.color = 'var(--color-text-tertiary)';
-          }}
-          onMouseLeave={(e: React.MouseEvent<HTMLButtonElement>) => {
-            e.currentTarget.style.backgroundColor = 'transparent';
-            e.currentTarget.style.color = 'var(--color-icon-muted)';
-          }}
+          className="press flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-md hover:bg-(--color-border-muted) text-(--color-icon-muted) hover:text-(--color-text-tertiary)"
         >
           <SkipForward className="h-3.5 w-3.5" />
-          {t('chat.skip')}
+          {t('chatView:chat.skip')}
         </button>
       </div>}
     </ResolveSwap>

@@ -20,7 +20,7 @@ class TestImageRoute:
     @pytest.mark.parametrize(
         ("model", "route"),
         [
-            ("claude-sonnet-5-5", "anthropic"),
+            ("claude-sonnet-5-6", "anthropic"),
             ("claude-haiku-5-5-oauth", "anthropic"),
             ("deepseek-flash", "deepseek"),
             ("glm-5.3-flash", "z-ai"),
@@ -41,13 +41,13 @@ class TestImageRoute:
     def test_the_provider_called_outranks_the_manifest_models_own(self):
         """A platform route replaces the manifest provider when the caller
         brings no key, and the stamp records the replacement."""
-        metadata = {"manifest_model": "claude-sonnet-5-5", "pricing_provider": "deepseek"}
+        metadata = {"manifest_model": "claude-sonnet-5-6", "pricing_provider": "deepseek"}
         assert image_route(metadata) == "deepseek"
 
     def test_a_known_vendors_endpoint_outranks_the_provider_slot(self):
         """A BYOK base URL can point the Anthropic slot at another vendor."""
         metadata = {
-            "manifest_model": "claude-sonnet-5-5",
+            "manifest_model": "claude-sonnet-5-6",
             "pricing_provider": "anthropic",
             "provider_route": "anthropic@https://api.z.ai/api/anthropic",
         }
@@ -55,7 +55,7 @@ class TestImageRoute:
 
     def test_an_unknown_endpoint_falls_back_to_the_provider(self):
         metadata = {
-            "manifest_model": "claude-sonnet-5-5",
+            "manifest_model": "claude-sonnet-5-6",
             "pricing_provider": "anthropic",
             "provider_route": "anthropic@https://proxy.example.com/v1",
         }

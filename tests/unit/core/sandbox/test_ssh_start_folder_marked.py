@@ -11,9 +11,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ptc_agent.core.sandbox.providers._ssh_transport import ScriptResult
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
-from ptc_agent.core.sandbox.providers.ssh_runtime import SSHRuntime
+from harness.core.sandbox.providers._ssh_transport import ScriptResult
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
+from harness.core.sandbox.providers.ssh_runtime import SSHRuntime
 
 OWNER = "3cd2aabcfce04ecf83f69a2e2952866c"
 

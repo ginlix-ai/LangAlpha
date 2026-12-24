@@ -98,7 +98,7 @@ export function usePinPageAsDashboard(
       const record = await ensure(workspaceId, targetFor('file', key));
       artifactId = record.artifact_id;
       keepCopy(artifactId);
-      const kept = await setKept(qc, artifactId, true, pageLoadsOf(record.workspace_id, record.path));
+      const kept = await setKept(qc, artifactId, true, pageLoadsOf(workspaceId, record.path));
       // Named as the page names itself; the file's name is often `index`.
       const latest = (await listArtifactVersions(kept.artifact_id).catch(() => []))[0];
       const title = latest?.title || kept.name.replace(/\.html?$/i, '');
@@ -117,7 +117,7 @@ export function usePinPageAsDashboard(
     } catch (err) {
       // The release this pin called off (a page removed moments ago) still has to happen.
       if (artifactId) releaseCopy(qc, artifactId);
-      toast({ variant: 'destructive', title: t('customDashboard:keepFailed'), description: apiErrorReason(err) ?? undefined });
+      toast({ variant: 'destructive', title: t('customDashboard:keepFailed'), description: apiErrorReason(err, t) ?? undefined });
     } finally {
       setPending(false);
     }

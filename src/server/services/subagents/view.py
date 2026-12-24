@@ -20,8 +20,8 @@ import logging
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from ptc_agent.agent.subagents.definition import SubagentDefinition
-from ptc_agent.agent.subagents.merge import (
+from harness.agent.subagents.definition import SubagentDefinition
+from harness.agent.subagents.merge import (
     BaseSubagent,
     apply_override,
     merge_subagents,
@@ -43,7 +43,7 @@ BODY_GUIDANCE = "detailed"
 
 def agent_file(name: str) -> str | None:
     """The subagent's file under the user's folder; None for a name no file can carry."""
-    from ptc_agent.core.paths import SandboxLayout
+    from harness.core.paths import SandboxLayout
 
     if name in RESERVED_NAMES or not NAME_RE.fullmatch(name):
         return None
@@ -58,8 +58,8 @@ def render_base_body(defn: SubagentDefinition) -> str:
     here as in a turn rather than leaving the file and any copy without a
     body, and the body changes only when the template or the definition does.
     """
-    from ptc_agent.agent.prompts import get_loader
-    from ptc_agent.agent.subagents.compiler import subagent_template_vars
+    from harness.agent.prompts import get_loader
+    from harness.agent.subagents.compiler import subagent_template_vars
 
     if defn.custom_prompt is not None:
         return defn.custom_prompt.strip()

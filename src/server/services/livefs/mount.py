@@ -35,11 +35,11 @@ from typing import Any
 
 from langchain_core.messages import AnyMessage
 
-from ptc_agent.agent.transcript import TranscriptTarget, Window
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.sandbox import livefs_mount
-from ptc_agent.core.sandbox.livefs_mount import CallContext, MountOutcome
-from ptc_agent.core.sandbox.livefs_runtime.protocol import GENERATIONS, MOUNT, MountError
+from harness.agent.transcript import TranscriptTarget, Window
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox import livefs_mount
+from harness.core.sandbox.livefs_mount import CallContext, MountOutcome
+from harness.core.sandbox.livefs_runtime.protocol import GENERATIONS, MOUNT, MountError
 from src.server.database import livefs_links as links_db
 from src.server.database import livefs_tokens as db
 from src.server.database.livefs_tokens import Served, TokenRow
@@ -430,7 +430,7 @@ async def link(sandbox: Any, *, computer_id: str, user_id: str | None) -> LinkSt
     served goes down, so code is refused at those paths rather than writing
     files there that the store never sees and a later link sets aside.
     """
-    from src.server.app import setup
+    from src.server import runtime
 
     computer_id = str(computer_id)
     if not _usable(sandbox, user_id):
@@ -446,7 +446,7 @@ async def link(sandbox: Any, *, computer_id: str, user_id: str | None) -> LinkSt
             if folders is None:
                 return LinkState(error=MountError.BUSY, reason="folders are moving")
             identity = tokens.LivefsIdentity(computer_id, user_id, sandbox.layout.root)
-            links = await LivefsTree(identity, setup.store).links()
+            links = await LivefsTree(identity, runtime.store).links()
             outcome = await livefs_mount.link(
                 sandbox, [link for group in links.values() for link in group]
             )

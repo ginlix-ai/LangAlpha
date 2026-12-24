@@ -38,7 +38,7 @@ function RenameWorkspaceDialog({ target, onClose, onSubmit, busy }: RenameWorksp
       <DialogContent style={{ backgroundColor: 'var(--color-shell-float, var(--color-bg-page))', borderColor: 'var(--color-shell-edge, var(--color-border-muted))' }}>
         <DialogHeader>
           <DialogTitle>{t('workspace.rename')}</DialogTitle>
-          <DialogDescription>{t('workspace.renameDescription')}</DialogDescription>
+          <DialogDescription>{t('workspaces:workspace.renameDescription')}</DialogDescription>
         </DialogHeader>
         <Input
           value={draft}

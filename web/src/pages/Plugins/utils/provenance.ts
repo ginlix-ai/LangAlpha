@@ -53,10 +53,41 @@ export function isEffectivelyEnabled(row: PluginProvenancedRow): boolean {
   return !!row.enabled && !isPluginSuppressed(row);
 }
 
-/** The workspace a skill row belongs to: its own for a workspace's skill,
- *  null for the account's and the platform's. */
-export function skillScopeId(skill: SkillInfo): string | null {
+/**
+ * Which copy of a skill a row is: the organization's (`'org'`), one
+ * workspace's (its id), or the account's (null, a plugin's and the platform's
+ * included). Names are unique within a scope, so scope and name are a row's
+ * identity: an organization skill and the user's own by the same name are two
+ * rows, both with no workspace.
+ */
+export type SkillScope = 'org' | (string & {}) | null;
+
+export function skillScope(skill: Pick<SkillInfo, 'origin' | 'workspace_id'>): SkillScope {
+  if (skill.origin === 'org') return 'org';
   return skill.origin === 'workspace' ? (skill.workspace_id ?? null) : null;
+}
+
+/** The workspace a scope names, if any. */
+export const scopeWorkspaceId = (scope: SkillScope): string | null => (scope === 'org' ? null : scope);
+
+// A link's `dws` spells the account's own out: one with no scope names the
+// skill the agent gets by that name, the organization's when it has one.
+const ACCOUNT_PARAM = 'account';
+
+/** A skill's scope as its link's `dws`. */
+export const skillScopeParam = (scope: SkillScope): string => scope ?? ACCOUNT_PARAM;
+
+/** The row a skill link names: the one in its scope, or with none, the
+ *  organization's copy if there is one, else the account's. */
+export function resolveSkillLink(
+  skills: readonly SkillInfo[],
+  name: string,
+  param: string | null,
+): SkillInfo | null {
+  const named = skills.filter((s) => s.name === name);
+  const inScope = (scope: SkillScope) => named.find((s) => skillScope(s) === scope) ?? null;
+  if (param === null) return inScope('org') ?? inScope(null);
+  return inScope(param === ACCOUNT_PARAM ? null : param);
 }
 
 /** One plugin's skills, under the plugin they came with. */
@@ -74,6 +105,8 @@ export interface SkillSections {
   own: SkillInfo[];
   /** Added by the user to one workspace. */
   workspace: SkillInfo[];
+  /** Delivered from the organization's catalog: read-only, switched per workspace. */
+  org: SkillInfo[];
   /** Installed plugins before the ones that ship with the app, the biggest
    *  first within each, as the rail lists packages. */
   plugins: PluginSkillGroup[];
@@ -95,11 +128,13 @@ export function skillSections(
 ): SkillSections {
   const own: SkillInfo[] = [];
   const workspace: SkillInfo[] = [];
+  const org: SkillInfo[] = [];
   const builtIn: SkillInfo[] = [];
   const byPlugin = new Map<string, SkillInfo[]>();
   for (const skill of skills) {
     const owner = skill.plugin_name;
-    if (skill.origin === 'workspace') workspace.push(skill);
+    if (skill.origin === 'org') org.push(skill);
+    else if (skill.origin === 'workspace') workspace.push(skill);
     else if (owner) byPlugin.set(owner, [...(byPlugin.get(owner) ?? []), skill]);
     else if (skill.origin === 'user') own.push(skill);
     else builtIn.push(skill);
@@ -124,6 +159,7 @@ export function skillSections(
     workspace: workspace.sort(
       (a, b) => byName(a, b) || (a.workspace_id ?? '').localeCompare(b.workspace_id ?? ''),
     ),
+    org: org.sort(byName),
     plugins: groups,
     builtIn: builtIn.sort(byName),
   };

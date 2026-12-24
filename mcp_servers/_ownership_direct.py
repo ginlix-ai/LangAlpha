@@ -98,7 +98,9 @@ class DirectReader:
             ranked = await fmp_ownership.holders(client, _vendor_symbol(instrument_key), period)
         except Exception as exc:  # noqa: BLE001
             failed = error_from_exception(exc, _FMP_FAILED)
-            raise SourceError(failed["error"], failed["detail"]) from None
+            raise SourceError(
+                failed["error"], failed["detail"], retry_after_seconds=failed.get("retry_after_seconds")
+            ) from None
         rows, next_offset = page(ranked, offset, limit)
         return {"rows": rows, "period": period, "total": len(ranked), "offset": offset, "next_offset": next_offset,
                 "build": None, "publisher": "fmp"}

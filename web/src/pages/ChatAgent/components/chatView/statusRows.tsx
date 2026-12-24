@@ -12,8 +12,8 @@ import { RunModelPart } from '../messageList/RunModelPart';
 import { DispatchStatusBadge, DispatchStatusWords } from '../dispatchStatusUi';
 import { ElapsedClock, RunPart } from '../messageList/runCard';
 import { SubagentGlyph } from '../mcp/subagentGlyph';
-import type { PTCDispatchStatus } from '../../hooks/usePTCDispatchStatus';
-import { isTerminalStatus, sidebarAgentRowLabel, type SubagentTerminalStatus } from '../../session/subagents/subagentStatus';
+import type { AnalystDispatchStatus } from '../../hooks/useAnalystDispatchStatus';
+import { isTerminalStatus, subagentLabel, type SubagentTerminalStatus } from '../../session/subagents/subagentStatus';
 import type { RosterTask } from './delegatedWork';
 import type { RosterAnalyst } from './useAnalystRoster';
 
@@ -32,7 +32,7 @@ export function RowClose({ children }: { children: ReactElement }): ReactElement
 }
 
 /** A settled task in the Analysts' glyphs, so the two lists read alike. */
-const SETTLED_TASK_LOOK: Record<SubagentTerminalStatus, PTCDispatchStatus> = {
+const SETTLED_TASK_LOOK: Record<SubagentTerminalStatus, AnalystDispatchStatus> = {
   completed: 'completed',
   error: 'failed',
   cancelled: 'stopped',
@@ -44,7 +44,7 @@ const SETTLED_TASK_LOOK: Record<SubagentTerminalStatus, PTCDispatchStatus> = {
  * task without a final status has none.
  */
 // eslint-disable-next-line react-refresh/only-export-components
-export function taskDispatchStatus(row: RosterTask): PTCDispatchStatus | null {
+export function taskDispatchStatus(row: RosterTask): AnalystDispatchStatus | null {
   if (row.running) return 'running';
   return isTerminalStatus(row.status) ? SETTLED_TASK_LOOK[row.status] : null;
 }
@@ -58,7 +58,7 @@ interface WorkRowProps {
   kind: string;
   /** The model it runs on, between its kind and its status. */
   model?: RunModel;
-  status: PTCDispatchStatus | null;
+  status: AnalystDispatchStatus | null;
   /** When the work started, for the status's clock; without it, no clock. */
   startedAt?: number;
   clock?: boolean;
@@ -107,14 +107,14 @@ function WorkRow({ icon, title, tooltip, kind, model, status, startedAt, clock, 
  *  and commands it shares the Working and Done lists with. */
 export function TaskRow({ row, onOpen }: { row: RosterTask; onOpen: (agentId: string) => void }) {
   const { t } = useTranslation();
-  const label = sidebarAgentRowLabel(row);
+  const label = subagentLabel(row);
   return (
     <WorkRow
       icon={<SubagentGlyph type={row.type} className="h-3 w-3" />}
       title={label}
       // The agent's id only tells two tasks with the same description apart.
       tooltip={label !== row.name ? `${label} · ${row.name}` : label}
-      kind={row.type ? t('chat.status.subagentOfType', { type: row.type }) : t('chat.status.subagent')}
+      kind={row.type ? t('chatView:chat.status.subagentOfType', { type: row.type }) : t('chatView:chat.status.subagent')}
       model={row.model}
       status={taskDispatchStatus(row)}
       clock={false}
@@ -129,7 +129,7 @@ export function AnalystRow({ thread, onOpen }: { thread: RosterAnalyst; onOpen: 
     <WorkRow
       icon={<Folder className="h-3 w-3" />}
       title={thread.title || t('nav.untitledThread')}
-      kind={thread.workspaceName ? t('chat.status.analystIn', { workspace: thread.workspaceName }) : t('chat.status.analyst')}
+      kind={thread.workspaceName ? t('chatView:chat.status.analystIn', { workspace: thread.workspaceName }) : t('chatView:chat.status.analyst')}
       status={thread.status}
       startedAt={thread.startedAt}
       clock={thread.startedAt != null}

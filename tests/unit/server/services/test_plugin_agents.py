@@ -10,8 +10,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.agent.roles import ALL_ROLES
-from ptc_agent.agent.subagents.merge import plugin_definition
+from harness.agent.roles import ALL_ROLES
+from harness.agent.subagents.merge import plugin_definition
 from src.server.services.plugins import ValidatedPackage, validate_package
 from src.server.services.plugins.agents import (
     AGENT_FILE_MAX_BYTES,
@@ -118,8 +118,13 @@ class TestClaudeCodeImport:
                 "Read, Edit, MultiEdit, Grep, LS, NotebookEdit", [], set(), id="file-tools-only",
             ),
             pytest.param(
-                ["market_data", "Bash"], ["market_data", "code", "shell"], set(),
+                ["web", "Bash"], ["web", "code", "shell"], set(),
                 id="our-words-and-theirs",
+            ),
+            # A pack's word is ours only where the pack runs.
+            pytest.param(
+                ["market_data", "Bash"], ["market_data", "code", "shell"], set(),
+                id="a-packs-word-and-theirs", marks=pytest.mark.pack("finance"),
             ),
             pytest.param(
                 ["Bash", "BashOutput", "KillShell"], ["code", "shell"], set(),

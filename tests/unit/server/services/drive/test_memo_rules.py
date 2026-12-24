@@ -55,26 +55,35 @@ def _change(ended=None, touched=NOW, thread="t-1", versions=2) -> MemoChange:
 @pytest.mark.parametrize("via", ["tool", "cli", "api"])
 def test_the_agent_is_refused_a_memo_change_outside_a_check_out(via):
     with pytest.raises(DriveError) as refused:
-        under(_entry(), _actor(via=via), None, None, False)
+        under(_entry(), _actor(via=via), None, None, False, folder="personal")
     assert refused.value.code == "checkout_required"
     assert refused.value.details == {"path": "memos/thesis.md", "last_change": None}
     # An ended change is quoted back.
     with pytest.raises(DriveError) as refused:
-        under(_entry(), _actor(via=via), None, _change(ended=NOW), False)
+        under(_entry(), _actor(via=via), None, _change(ended=NOW), False, folder="personal")
     assert refused.value.details["last_change"] == {
         "change_id": "c-1", "reason": "Add the risks", "date": NOW.isoformat(), "versions": 2,
         "checked_in": True,
     }
 
 
+def test_the_refusal_a_save_meets_names_the_space_it_was_made_in():
+    with pytest.raises(DriveError) as refused:
+        under(_entry(), _actor(via="cli"), None, None, False, folder="team-alpha")
+    assert "la drive checkout memos/thesis.md '<what you are changing and why>' --space team-alpha" in (
+        refused.value.message
+    )
+
+
 def test_where_a_save_goes():
     open_change = _change()
+    at = {"folder": "personal"}
     # A note sent with the save starts a change of its own.
-    assert under(_entry(), _actor(), "Fix the date", open_change, True) == Start("Fix the date")
+    assert under(_entry(), _actor(), "Fix the date", open_change, True, **at) == Start("Fix the date")
     # Else the open change, whose reason is the version's note.
-    assert under(_entry(), _actor(), None, open_change, True) == Join("c-1", "Add the risks")
+    assert under(_entry(), _actor(), None, open_change, True, **at) == Join("c-1", "Add the risks")
     # Through the mount with none open: kept, with no reason.
-    assert under(_entry(), _actor(via="mount"), None, open_change, False) == Unreasoned()
+    assert under(_entry(), _actor(via="mount"), None, open_change, False, **at) == Unreasoned()
 
 
 def test_only_the_agents_change_to_a_memo_owes_a_check_out():
@@ -138,7 +147,7 @@ def test_a_save_folds_only_in_the_same_sitting_and_the_same_change():
 
 def test_the_refusal_wording():
     shown = ".agents/drive/personal/memos/q3 thesis.md"
-    assert checkout_refusal(shown, "memos/q3 thesis.md", None) == (
+    assert checkout_refusal(shown, "memos/q3 thesis.md", None, folder="personal") == (
         ".agents/drive/personal/memos/q3 thesis.md was not saved: it is a memo, which you check "
         "out before changing. Run la drive checkout 'memos/q3 thesis.md' '<what you are changing "
         "and why>', then make this call again."
@@ -146,28 +155,58 @@ def test_the_refusal_wording():
     # Late on Nov 26 in New York is Nov 27 in UTC: the date is the call's.
     last = {"reason": "Add the risks", "date": "2026-11-27T02:00:00+00:00", "versions": 0,
             "checked_in": False}
-    assert checkout_refusal("m.md", "m.md", last, "America/New_York") == (
+    assert checkout_refusal("m.md", "m.md", last, "America/New_York", folder="personal") == (
         'm.md was not saved: it is a memo and your check-out of Nov 26, "Add the risks", '
         "ended after the conversation was quiet for an hour, with no change made. To carry on with "
         "that change: la drive checkout m.md --continue. For a different change: la drive "
         "checkout m.md '<what you are changing and why>'. Then make this call again."
     )
     assert "Nov 27, \"Add the risks\", ended after the conversation was quiet for an hour. To" in (
-        checkout_refusal("m.md", "m.md", last | {"versions": 1}, "Not/AZone")
+        checkout_refusal("m.md", "m.md", last | {"versions": 1}, "Not/AZone", folder="personal")
     )
-    assert checkout_refusal("m.md", "m.md", last | {"versions": 2, "checked_in": True}) == (
+    done = last | {"versions": 2, "checked_in": True}
+    assert checkout_refusal("m.md", "m.md", done, folder="personal") == (
         'm.md was not saved: it is a memo and you checked in your change of Nov 27, "Add the '
         'risks". To carry on with that change: la drive checkout m.md --continue. For a different '
         "change: la drive checkout m.md '<what you are changing and why>'. Then make this call "
         "again."
     )
     assert 'Nov 27, "Add the risks", with no change made. To carry on' in (
-        checkout_refusal("m.md", "m.md", last | {"checked_in": True})
+        checkout_refusal("m.md", "m.md", last | {"checked_in": True}, folder="personal")
+    )
+
+
+def test_the_refusal_in_a_shared_space_runs_its_commands_there():
+    last = {"reason": "Add the risks", "date": "2026-11-27T02:00:00+00:00", "versions": 0,
+            "checked_in": False}
+    assert checkout_refusal("m.md", "memos/m.md", None, folder="org") == (
+        "m.md was not saved: it is a memo, which you check out before changing. Run la drive "
+        "checkout memos/m.md '<what you are changing and why>' --space org, then make this call "
+        "again."
+    )
+    assert checkout_refusal("m.md", "m.md", last, folder="team-alpha") == (
+        'm.md was not saved: it is a memo and your check-out of Nov 27, "Add the risks", '
+        "ended after the conversation was quiet for an hour, with no change made. To carry on with "
+        "that change: la drive checkout m.md --continue --space team-alpha. For a different "
+        "change: la drive checkout m.md '<what you are changing and why>' --space team-alpha. "
+        "Then make this call again."
+    )
+    assert checkout_refusal("m.md", "m.md", last | {"checked_in": True}, folder="team-alpha") == (
+        'm.md was not saved: it is a memo and you checked in your change of Nov 27, "Add the '
+        'risks", with no change made. To carry on with that change: la drive checkout m.md '
+        "--continue --space team-alpha. For a different change: la drive checkout m.md '<what "
+        "you are changing and why>' --space team-alpha. Then make this call again."
+    )
+    assert checkout_refusal("m.md", "memos/m.md", None, folder="team-alpha", bash=False) == (
+        "m.md was not saved: it is a memo, which is checked out with a Bash command before it is "
+        "changed, and you have no Bash. Report this to the agent that gave you the task: once it "
+        "runs la drive checkout memos/m.md '<what is being changed and why>' --space team-alpha, "
+        "this edit goes through; until then a retry is refused."
     )
 
 
 def test_an_agent_without_bash_is_told_to_hand_the_check_out_back():
-    assert checkout_refusal("m.md", "memos/m.md", None, bash=False) == (
+    assert checkout_refusal("m.md", "memos/m.md", None, folder="personal", bash=False) == (
         "m.md was not saved: it is a memo, which is checked out with a Bash command before it is "
         "changed, and you have no Bash. Report this to the agent that gave you the task: once it "
         "runs la drive checkout memos/m.md '<what is being changed and why>', this edit goes "
@@ -251,23 +290,30 @@ def test_a_file_that_is_not_a_live_memo_answers_not_memo(old, change):
 def test_a_mount_save_with_no_check_out_reports_the_draft_line():
     mount = _actor(via="mount")
     shown = "/home/workspace/.agents/drive/personal/memos/thesis.md"
-    line = unchecked(_entry(head=mount), shown, mount, None)
+    line = unchecked(_entry(head=mount), shown, mount, None, folder="personal")
     assert line == (
         f"{shown} was saved. It is a memo and this save has no reason yet: "
         "la drive checkout memos/thesis.md '<what changed and why>' gives it one."
     )
-    assert unchecked(_entry(head=mount), shown, mount, _change(ended=NOW)) == (
+    assert unchecked(_entry(head=mount), shown, mount, _change(ended=NOW), folder="personal") == (
         line[:-1] + ', or la drive checkout memos/thesis.md --continue if it is part of "Add the risks".'
     )
-    assert unchecked(_entry(head=mount, head_note="why"), "x", mount, None) is None
-    assert unchecked(_entry(head=mount, change="c-1"), "x", mount, None) is None
-    assert unchecked(_entry(head=mount, memo=None), "x", mount, None) is None
+    # In a shared space each command runs there.
+    team = ".agents/drive/team-alpha/memos/thesis.md"
+    assert unchecked(_entry(head=mount), team, mount, _change(ended=NOW), folder="team-alpha") == (
+        f"{team} was saved. It is a memo and this save has no reason yet: la drive checkout "
+        "memos/thesis.md '<what changed and why>' --space team-alpha gives it one, or la drive "
+        'checkout memos/thesis.md --continue --space team-alpha if it is part of "Add the risks".'
+    )
+    assert unchecked(_entry(head=mount, head_note="why"), "x", mount, None, folder="personal") is None
+    assert unchecked(_entry(head=mount, change="c-1"), "x", mount, None, folder="personal") is None
+    assert unchecked(_entry(head=mount, memo=None), "x", mount, None, folder="personal") is None
     unmarked = dataclasses.replace(MARKED, marked=False)
-    assert unchecked(_entry(head=mount, memo=unmarked), "x", mount, None) is None
+    assert unchecked(_entry(head=mount, memo=unmarked), "x", mount, None, folder="personal") is None
     # Only through the mount, and only where the command was shown a path.
     cli = _actor(via="cli")
-    assert unchecked(_entry(head=cli), "x", cli, None) is None
-    assert unchecked(_entry(head=mount), None, mount, None) is None
+    assert unchecked(_entry(head=cli), "x", cli, None, folder="personal") is None
+    assert unchecked(_entry(head=mount), None, mount, None, folder="personal") is None
 
 
 @pytest.mark.parametrize(
@@ -281,7 +327,7 @@ def test_a_mount_save_with_no_check_out_reports_the_draft_line():
 def test_a_command_that_changed_nothing_is_not_asked_to_explain_anothers_version(head):
     """`sed -i` that matches nothing saves the same bytes: the head is still
     whoever made it, and this command has nothing to give a reason for."""
-    assert unchecked(_entry(head=head), "x", _actor(via="mount"), None) is None
+    assert unchecked(_entry(head=head), "x", _actor(via="mount"), None, folder="personal") is None
 
 
 def test_a_same_bytes_save_over_the_version_marked_is_not_asked_for_a_check_out():
@@ -289,26 +335,35 @@ def test_a_same_bytes_save_over_the_version_marked_is_not_asked_for_a_check_out(
     never takes a version at or below the mark, so it cannot give it a reason."""
     mount = _actor(via="mount")
     at_mark = dataclasses.replace(MARKED, kept_through_seq=3)
-    assert unchecked(_entry(head=mount, memo=at_mark), "x", mount, None) is None
+    assert unchecked(_entry(head=mount, memo=at_mark), "x", mount, None, folder="personal") is None
     after = dataclasses.replace(MARKED, kept_through_seq=2)
-    assert unchecked(_entry(head=mount, memo=after), "x", mount, None) is not None
+    assert unchecked(_entry(head=mount, memo=after), "x", mount, None, folder="personal") is not None
 
 
 def test_an_agent_asking_to_say_why_afterwards_is_pointed_at_the_check_out():
     from src.server.services.drive.memo import explain_refused
 
-    assert explain_refused("memos/q3 thesis.md") == (
+    assert explain_refused("memos/q3 thesis.md", folder="personal") == (
         "A version's reason comes from your check-out: "
         "la drive checkout 'memos/q3 thesis.md' '<what you are changing and why>'"
+    )
+    assert explain_refused("memos/q3 thesis.md", folder="org") == (
+        "A version's reason comes from your check-out: "
+        "la drive checkout 'memos/q3 thesis.md' '<what you are changing and why>' --space org"
     )
 
 
 def test_a_check_out_command_with_no_change_to_act_on_says_what_to_run():
     from src.server.database.drive.policy import nothing_to_check_in, nothing_to_continue
 
-    assert nothing_to_continue("memos/q3 thesis.md") == (
+    assert nothing_to_continue("memos/q3 thesis.md", folder="personal") == (
         "This conversation has no earlier change to memos/q3 thesis.md to carry on with. "
         "Start one: la drive checkout 'memos/q3 thesis.md' '<what you are changing and why>'"
+    )
+    assert nothing_to_continue("memos/q3 thesis.md", folder="team-alpha") == (
+        "This conversation has no earlier change to memos/q3 thesis.md to carry on with. "
+        "Start one: la drive checkout 'memos/q3 thesis.md' '<what you are changing and why>' "
+        "--space team-alpha"
     )
     assert nothing_to_check_in("m.md") == "This conversation has no change to m.md to check in."
 
@@ -327,7 +382,7 @@ async def test_a_line_that_cannot_be_read_never_fails_the_save_it_speaks_of(monk
     mount = _actor(via="mount")
     # A head just written, so the line is due and the lookup is reached.
     saved = dataclasses.replace(_entry(head=mount), modified_at=datetime.now(UTC))
-    assert await memo.unchecked(saved, "/w/.agents/drive/personal/a.md", mount) is None
+    assert await memo.unchecked(saved, "/w/.agents/drive/personal/a.md", mount, folder="personal") is None
     assert asked == [saved.entry_id]
 
 
@@ -341,7 +396,7 @@ async def test_titles_that_cannot_be_read_never_fail_the_answer(monkeypatch):
 
     monkeypatch.setattr(routes.shared_access, "thread_titles", down)
     by = ModifiedByOut(kind="agent", user_id="u", agent="main", via="cli", thread_id="t-1")
-    await routes._titled("u", [by, None])
+    await routes._named("u", [by, None], titled=True)
     assert by.thread_title is None
 
 
@@ -373,13 +428,13 @@ async def test_a_head_the_chat_went_quiet_after_gets_no_check_out_line(monkeypat
 
     fresh = dataclasses.replace(_entry(head=mount), modified_at=now)
     spans = []
-    assert await memo.unchecked(fresh, "x", mount) is not None
+    assert await memo.unchecked(fresh, "x", mount, folder="personal") is not None
     assert reads == []  # a head just made is never read for
 
     old = dataclasses.replace(_entry(head=mount), modified_at=now - timedelta(hours=3))
-    assert await memo.unchecked(old, "x", mount) is None
+    assert await memo.unchecked(old, "x", mount, folder="personal") is None
     spans = [(now - timedelta(hours=3), None)]  # one turn running since
-    assert await memo.unchecked(old, "x", mount) is not None
+    assert await memo.unchecked(old, "x", mount, folder="personal") is not None
     assert reads == ["t-1", "t-1"]
 
 

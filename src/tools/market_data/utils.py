@@ -5,47 +5,36 @@ Provides helper functions for formatting, market session detection, and FMP clie
 """
 
 from typing import Optional, Tuple
-from datetime import datetime, time
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 import math
-import pytz
 import logging
+
+from market_protocol.calendars import get_calendar
+from market_protocol.enums import MarketPhase
 
 logger = logging.getLogger(__name__)
 
-# US session boundaries in Eastern Time. The runtime-context market clock reads
-# these too, so the tool output and the agent's runtime context cannot disagree.
-US_PRE_MARKET_OPEN = time(4, 0)    # 4:00 AM ET
-US_MARKET_OPEN = time(9, 30)       # 9:30 AM ET
-US_MARKET_CLOSE = time(16, 0)      # 4:00 PM ET
-US_AFTER_HOURS_CLOSE = time(20, 0)  # 8:00 PM ET
+# The session names tool text and the runtime-context market clock share, over
+# the protocol's phases; any other phase (a holiday, the dark hour) is CLOSED.
+SESSION_NAMES = {
+    MarketPhase.OVERNIGHT: "OVERNIGHT",
+    MarketPhase.PRE: "PRE_MARKET",
+    MarketPhase.REGULAR: "REGULAR_HOURS",
+    MarketPhase.POST: "AFTER_HOURS",
+}
+
+_US_EASTERN = ZoneInfo("America/New_York")
 
 
 def get_market_session(now: Optional[datetime] = None) -> Tuple[str, datetime]:
+    """The US session at ``now`` (default: the current moment), off the XNYS calendar.
+
+    Returns ``(session_name, et_time)``: one of ``SESSION_NAMES`` or ``"CLOSED"``,
+    and ``now`` in Eastern Time.
     """
-    Determine the US market session at ``now`` (default: the current moment) in Eastern Time.
-
-    Returns:
-        Tuple of (session_name, et_time)
-        session_name: "PRE_MARKET", "REGULAR_HOURS", "AFTER_HOURS", or "CLOSED"
-    """
-    et_tz = pytz.timezone("US/Eastern")
-    now_et = datetime.now(et_tz) if now is None else now.astimezone(et_tz)
-
-    # Check if it's a weekday (Monday=0, Sunday=6)
-    if now_et.weekday() >= 5:  # Saturday or Sunday
-        return "CLOSED", now_et
-
-    # Get current time
-    current_time = now_et.time()
-
-    if US_MARKET_OPEN <= current_time < US_MARKET_CLOSE:
-        return "REGULAR_HOURS", now_et
-    elif US_MARKET_CLOSE <= current_time < US_AFTER_HOURS_CLOSE:
-        return "AFTER_HOURS", now_et
-    elif US_PRE_MARKET_OPEN <= current_time < US_MARKET_OPEN:
-        return "PRE_MARKET", now_et
-    else:
-        return "CLOSED", now_et
+    now_et = (now or datetime.now(timezone.utc)).astimezone(_US_EASTERN)
+    return SESSION_NAMES.get(get_calendar("XNYS").phase_at(now_et), "CLOSED"), now_et
 
 
 def finite_or_none(value) -> Optional[float]:

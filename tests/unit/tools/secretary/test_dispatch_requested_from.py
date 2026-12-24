@@ -15,7 +15,8 @@ import pytest
 
 from src.server.services import automation_delivery
 from src.server.services.automation_delivery import Delivery, Target
-from src.server.services.report_back.handoff import keys, requested_from
+from src.server.contracts import handoff_keys as keys
+from src.server.services.report_back.handoff import requested_from
 from src.tools.secretary.chief_of_staff import delegate_to_analyst
 from tests.unit.server.handlers.chat.redis_fakes import FakeCache
 
@@ -64,7 +65,7 @@ async def _dispatch(configurable: dict) -> dict:
 
 def _origin(cache, payload: dict) -> dict:
     assert payload["success"] is True
-    return cache.kv[keys.ptc_origin_key(payload["thread_id"])]
+    return cache.kv[keys.origin_key(payload["thread_id"])]
 
 
 @pytest.mark.asyncio

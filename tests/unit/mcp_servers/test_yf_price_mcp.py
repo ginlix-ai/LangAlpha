@@ -167,7 +167,7 @@ class TestGetStockHistory:
         import pytz
 
         tz = pytz.timezone("America/New_York")
-        dates = pd.date_range("2024-01-15 09:30", periods=3, freq="5min", tz=tz)
+        dates = pd.date_range("2024-01-15T09:30", periods=3, freq="5min", tz=tz)
         df = pd.DataFrame(
             {
                 "Open": [150.0, 150.5, 151.0],
@@ -186,9 +186,9 @@ class TestGetStockHistory:
         )
         bar_dates = [r["date"] for r in result["data"]]
         assert bar_dates == [
-            "2024-01-15 09:30:00",
-            "2024-01-15 09:35:00",
-            "2024-01-15 09:40:00",
+            "2024-01-15T09:30:00",
+            "2024-01-15T09:35:00",
+            "2024-01-15T09:40:00",
         ]
 
     @patch("plugins.yfinance.yf_price_mcp_server.yf.Ticker")
@@ -542,12 +542,12 @@ class TestMinorUnitConversion:
         assert result["data"][0]["close"] == 151.0  # untouched, 2 decimals
 
     @patch("plugins.yfinance.yf_price_mcp_server.yf.Ticker")
-    def test_fast_info_currency_fallback(self, mock_ticker_cls, mock_history_df):
-        """When history_metadata is absent, fast_info.currency drives conversion."""
+    def test_info_currency_fallback(self, mock_ticker_cls, mock_history_df):
+        """When history_metadata is absent, info.currency drives conversion."""
         stock = mock_ticker_cls.return_value
         stock.history.return_value = mock_history_df
         stock.history_metadata = None  # not a dict → fall back
-        stock.fast_info = {"currency": "GBX"}  # case/alias variant
+        stock.info = {"currency": "GBX"}  # case/alias variant
 
         result = get_stock_history("AAPL")
 
@@ -677,7 +677,7 @@ class TestUnknownSymbol:
         stock = Mock()
         stock.history.return_value = empty_df
         stock.history_metadata = {}
-        type(stock).fast_info = property(
+        type(stock).info = property(
             lambda self: (_ for _ in ()).throw(KeyError("currency"))
         )
         mock_ticker_cls.return_value = stock
@@ -692,3 +692,61 @@ class TestUnknownSymbol:
         multi = get_multiple_stocks_dividends(["ZZZZQQ"])
         assert multi["errors"][0]["error"] == "not_found"
         assert multi["data"] == {}
+
+
+@patch("plugins.yfinance.yf_price_mcp_server.yf.Ticker")
+def test_max_history_fits_wire_and_names_unreturned_tickers(ticker, mock_history_df):
+    from plugins.yfinance import yf_price_mcp_server as server
+    from .conftest import sandbox_tools
+
+    tools = sandbox_tools(server.mcp)
+    ticker.return_value.history.return_value = mock_history_df
+    bars = [{"date": "2024-01-01", "close": 123.456, "volume": 100000}] * 40000
+    symbols = ["AAPL", "MSFT", "AMZN", "IBM"]
+    with patch("plugins.yfinance.yf_price_mcp_server._serialize_history", return_value=bars):
+        reply = tools.get_multiple_stocks_history(symbols, period="max")
+    assert reply["truncated"] and reply["data"] and reply["remaining_tickers"]
+    assert list(reply["data"]) + reply["remaining_tickers"] == symbols
+    assert reply["count"] == len(bars) * len(reply["data"])
+    assert ticker.call_count == len(reply["data"]) + 1
+
+
+@patch("plugins.yfinance.yf_price_mcp_server.yf.Ticker")
+def test_single_oversized_series_keeps_newest_and_can_page(ticker, mock_history_df, monkeypatch):
+    from plugins.yfinance import yf_price_mcp_server as server
+
+    from .conftest import sandbox_tools
+
+    tools = sandbox_tools(server.mcp)
+    ticker.return_value.history.return_value = mock_history_df
+    whole = tools.get_stock_history("AAPL")
+    assert whole["count"] == 5
+    ticker.reset_mock()
+    monkeypatch.setattr(server, "_HISTORY_BYTES", 800)
+    reply = tools.get_multiple_stocks_history(["AAPL", "IBM"], start="2024-01-01", end="2024-01-06")
+    ticker.return_value.history.assert_called_once_with(
+        start="2024-01-01", end="2024-01-06", interval="1d"
+    )
+    assert reply["truncated"] and reply["remaining_tickers"] == ["IBM"]
+    assert reply["partial_symbol"] == "AAPL"
+    assert 0 < reply["count"] < 5 and "start" in reply["hint"]
+    suffix = reply["data"]["AAPL"]["data"]
+    assert reply["earliest_returned"] == suffix[0]["date"]
+    assert suffix == whole["data"][-len(suffix):]
+    ticker.return_value.history.return_value = mock_history_df.iloc[:-len(suffix)]
+    older = tools.get_multiple_stocks_history(["AAPL"], start_date="2024-01-01", end_date=reply["earliest_returned"])
+    assert older["data"]["AAPL"]["data"] + suffix == whole["data"]
+    assert tools.get_multiple_stocks_history(["AAPL"], start="2024-01-01")["error"] == "invalid_argument"
+
+
+@patch("plugins.yfinance.yf_price_mcp_server.yf.Ticker")
+def test_just_over_budget_omits_only_the_oldest_bar(ticker, mock_history_df, monkeypatch):
+    import json
+    from plugins.yfinance import yf_price_mcp_server as server
+
+    ticker.return_value.history.return_value = mock_history_df
+    whole = get_multiple_stocks_history(["AAPL"])["data"]
+    monkeypatch.setattr(server, "_HISTORY_BYTES", len(json.dumps(whole)) - 1)
+    cut = get_multiple_stocks_history(["AAPL"])
+    assert cut["data"]["AAPL"]["data"] == whole["AAPL"]["data"][1:]
+    assert cut["remaining_tickers"] == [] and cut["partial_symbol"] == "AAPL"

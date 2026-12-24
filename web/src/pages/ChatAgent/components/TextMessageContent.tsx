@@ -1,23 +1,26 @@
 import React, { useLayoutEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import Markdown from './Markdown';
+import type { TFunction } from 'i18next';
+import Markdown, { type RehypePlugins } from './Markdown';
+import { useFeatureEnabled } from '@/hooks/useFeatures';
+import { useLinkActions } from '../contexts/LinkActionsContext';
+import { hasThreadHandleToken, rehypeThreadHandles } from '../utils/threadHandles';
 import { useModelName } from '@/hooks/useModelName';
-import { usePlanClock } from '@/hooks/useClaudeCodePlan';
 import { useAnimatedText } from '@/components/ui/animated-text';
 import { visibleParagraphPrefix } from '@/lib/paragraphGate';
 import { useTranscriptDisplay } from '@/lib/transcriptDisplay';
 import { parseErrorMessage, type ParsedError } from '../utils/parseErrorMessage';
 import type { OpenFileHandler } from '../utils/fileLocation';
 import { errorLinkKey, type StructuredError } from '@/utils/rateLimitError';
-import { ErrorLink, NoticeLine } from '@/components/ui/error-banner';
+import { ErrorLink, NoticeLine, PlanStopRow, type PlanStopActions } from '@/components/ui/error-banner';
 import { RuleStopRow } from '@/components/organization/RuleStopRow';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { useWorkspaceId } from '../contexts/WorkspaceContext';
 import { useComputer } from '../hooks/useComputers';
 import { awayMachineOf, unreachableTurnCopy } from '../utils/computerAway';
 import {
-  planStopCopy, planStopOf, UPSTREAM_HINT_I18N_KEY, upstreamFailureCopy, type PlanStop,
+  planStopOf, UPSTREAM_HINT_I18N_KEY, upstreamFailureCopy,
 } from '@/lib/upstreamFailure';
 
 interface TextMessageContentProps {
@@ -29,7 +32,17 @@ interface TextMessageContentProps {
    *  Called from a layout effect, so a reader deciding in a layout effect of
    *  its own (a turn settling, see `ProseTyping`) has this commit's answer. */
   onRevealed?: (done: boolean) => void;
+  /** Set where these are the agent's own words: a handle in them may open
+   *  its thread. The person's own words never set it. */
+  linkHandles?: boolean;
+  /** False draws what has arrived as it arrives, still streaming but with no
+   *  typewriter: for words the caller reveals its own way. */
+  animate?: boolean;
 }
+
+// The pass an agent's settled words take when they hold a handle-shaped
+// token. Hoisted: Markdown memoizes every block on it.
+const THREAD_HANDLES: RehypePlugins = [rehypeThreadHandles];
 
 /**
  * TextMessageContent Component
@@ -39,7 +52,7 @@ interface TextMessageContentProps {
  * A failed turn's text renders here as text too: its failure is not part of
  * the content, and the bubble shows it once as a `TurnErrorCard`.
  */
-function TextMessageContent({ content, isStreaming, onOpenFile, onRevealed }: TextMessageContentProps): React.ReactElement | null {
+function TextMessageContent({ content, isStreaming, onOpenFile, onRevealed, linkHandles, animate = true }: TextMessageContentProps): React.ReactElement | null {
   const { streamingMode } = useTranscriptDisplay();
   // Paragraph mode holds the sentence being written, so the typewriter has
   // nothing left to animate: a paragraph lands whole or not at all.
@@ -56,13 +69,14 @@ function TextMessageContent({ content, isStreaming, onOpenFile, onRevealed }: Te
   const visibleLen = Math.max(target.length, isStreaming ? Math.min(shownLen, text.length) : 0);
   if (visibleLen !== shownLen) setShownLen(visibleLen);
   const visible = text.slice(0, visibleLen);
-  const displayText = useAnimatedText(visible, { enabled: isStreaming && !gated });
+  const displayText = useAnimatedText(visible, { enabled: isStreaming && !gated && animate });
   // Measured against everything that has ARRIVED, not against what the gate
   // chose to release. What follows this block waits on this flag, so comparing
   // against the released prefix called a held-back paragraph "shown" and let an
   // activity block overtake the prose it belongs under.
   const revealed = !content || displayText === text;
   useLayoutEffect(() => { onRevealed?.(revealed); }, [onRevealed, revealed]);
+  const streaming = isStreaming || displayText !== text;
 
   if (!content) {
     return null;
@@ -74,10 +88,32 @@ function TextMessageContent({ content, isStreaming, onOpenFile, onRevealed }: Te
     return null;
   }
 
-  return (
-    // The typewriter still writes after the stream ends, until it catches up.
-    <Markdown variant="chat" content={displayText} className={revealed && !isStreaming ? 'message-quotable text-base' : 'text-base'} onOpenFile={onOpenFile} streaming={isStreaming || displayText !== text} />
-  );
+  // The typewriter still writes after the stream ends, until it catches up.
+  const className = revealed && !isStreaming ? 'message-quotable text-base' : 'text-base';
+  return linkHandles
+    ? <AgentWords text={text} content={displayText} className={className} onOpenFile={onOpenFile} streaming={streaming} />
+    : <Markdown variant="chat" content={displayText} className={className} onOpenFile={onOpenFile} streaming={streaming} />;
+}
+
+/**
+ * An agent's words, where a thread's handle opens the thread once the text
+ * has settled (a handle still typing may grow): where the deployment has
+ * handles on and the page may open threads (not a share), and only for text
+ * a raw scan finds a handle-shaped token in. The pass walks the tree already
+ * parsed, never parsing again. A component of its own, so words that never
+ * link (the person's) read no feature.
+ */
+function AgentWords({ text, content, className, onOpenFile, streaming }: {
+  text: string;
+  content: string;
+  className: string;
+  onOpenFile?: OpenFileHandler;
+  streaming: boolean;
+}): React.ReactElement {
+  const handlesOn = useFeatureEnabled('thread_handles');
+  const { threads: canOpenThreads } = useLinkActions();
+  const handleLinks = handlesOn && canOpenThreads && !streaming && hasThreadHandleToken(text) ? THREAD_HANDLES : undefined;
+  return <Markdown variant="chat" content={content} className={className} onOpenFile={onOpenFile} streaming={streaming} rehypeAfter={handleLinks} />;
 }
 
 /**
@@ -89,26 +125,35 @@ function TextMessageContent({ content, isStreaming, onOpenFile, onRevealed }: Te
  * subscription's, has a headline of its own, over the sentence that says
  * until when.
  */
-function TurnErrorCard({ err }: { err: StructuredError }): React.ReactElement {
+function TurnErrorCard({ err, planActions }: { err: StructuredError; planActions?: PlanStopActions }): React.ReactElement {
   const { t } = useTranslation();
   const stop = planStopOf(err);
-  if (stop) return <PlanStopCard stop={stop} />;
+  if (stop) return <PlanStopRow stop={stop} actions={planActions} />;
   if (err.kind === 'notice') return <NoticeLine message={err.message} className="py-1.5" />;
   if (err.ruleStop) return <RuleStopRow stop={err.ruleStop} message={err.message} />;
   if (err.kind === 'upstream') return <StructuredErrorDisplay err={err} />;
   if (err.kind === 'computer_unreachable') return <ComputerUnreachableCard err={err} />;
   if (err.kind === 'internal') {
-    return <ErrorDisplay parsed={{ title: t('chat.errorInternalHeadline'), detail: err.message || null, model: null, statusCode: null }} />;
+    return <ErrorDisplay parsed={{ title: t('chatView:chat.errorInternalHeadline'), detail: err.message || null, model: null, statusCode: null }} />;
   }
   return <ErrorDisplay parsed={parseErrorMessage(err.message)} />;
 }
 
-/** A plan's limit, worded in the reader's zone. A leaf of its own, so the
- *  plan clock's per-minute tick redraws only this. */
-function PlanStopCard({ stop }: { stop: PlanStop }): React.ReactElement {
-  const { t } = useTranslation();
-  const { title, text } = planStopCopy(t, stop, usePlanClock());
-  return <ErrorDisplay parsed={{ title, detail: text, model: null, statusCode: null }} />;
+/** A failure's headline alone, read as its card reads it (`TurnErrorCard`),
+ *  for the one line a bot's chat keeps of it; the card with the rest is
+ *  under the turn's work. */
+function turnFailureHeadline(err: StructuredError, t: TFunction, modelName: (model: string) => string): string {
+  return err.kind === 'notice' || err.ruleStop ? err.message
+    : err.kind === 'upstream' ? upstreamFailureCopy(err, t, modelName).headline
+      : err.kind === 'internal' ? t('chatView:chat.errorInternalHeadline')
+        : parseErrorMessage(err.message).title;
+}
+
+/** Failures a bot's chat keeps as their card rather than a line: a plan's
+ *  limit, which offers a choice, and a computer that did not answer, which
+ *  says what to do. */
+function failureKeepsCard(err: StructuredError): boolean {
+  return !!planStopOf(err) || err.kind === 'computer_unreachable';
 }
 
 /** A turn a machine did not answer, worded for the computer the failure
@@ -249,7 +294,7 @@ function StructuredErrorDisplay({ err }: StructuredErrorDisplayProps): React.Rea
         )}
         {alsoTried.length > 0 && (
           <div className="mt-1 text-xs" style={{ color: 'var(--color-text-quaternary)' }}>
-            {t('chat.errorAttemptedModels')}{' '}
+            {t('chatView:chat.errorAttemptedModels')}{' '}
             {alsoTried.map((m, i) => (
               <React.Fragment key={m.model}>
                 {i > 0 && ', '}
@@ -271,4 +316,4 @@ function StructuredErrorDisplay({ err }: StructuredErrorDisplayProps): React.Rea
 // later must be referentially stable or memoization becomes a no-op.
 export default React.memo(TextMessageContent);
 // eslint-disable-next-line react-refresh/only-export-components
-export { parseErrorMessage, ErrorDisplay, StructuredErrorDisplay, TurnErrorCard };
+export { parseErrorMessage, ErrorDisplay, StructuredErrorDisplay, TurnErrorCard, turnFailureHeadline, failureKeepsCard };

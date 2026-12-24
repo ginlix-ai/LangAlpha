@@ -1,0 +1,16 @@
+# The app's host, its certificate, and a controller reachable from your
+# private network alone. JSON patch over the host-less rule the ingress
+# component writes. The settings your controller needs for streams and
+# uploads go in annotations here (README.md, "Routing").
+- op: add
+  path: /spec/ingressClassName
+  value: private
+- op: add
+  path: /spec/rules/0/host
+  value: langalpha.example.com
+- op: add
+  path: /spec/tls
+  value:
+    - hosts:
+        - langalpha.example.com
+      secretName: langalpha-tls

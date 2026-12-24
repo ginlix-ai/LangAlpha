@@ -113,12 +113,12 @@ function useClaudeCodeStep(flow: Flow): ClaudeCodeStepState {
   if (custodyLoading) return { kind: 'loading' };
   if (custodyUnread) return { kind: 'failed', retry };
   if (!custody) return isPlatformMode ? { kind: 'refused', helper: BLOCKED } : { kind: 'open', askConsent: false };
-  if (custody.refusal === 'needs_own_computer') return { kind: 'refused', helper: 'modelAccess.claudeCode.hosted.paused' };
+  if (custody.refusal === 'needs_own_computer') return { kind: 'refused', helper: 'models:modelAccess.claudeCode.hosted.paused' };
   if (custody.mode !== 'stored' && !custody.offered.includes('stored')) return { kind: 'refused', helper: BLOCKED };
   return { kind: 'open', askConsent: true };
 }
 
-const BLOCKED = 'modelAccess.claudeCode.hosted.blocked';
+const BLOCKED = 'models:modelAccess.claudeCode.hosted.blocked';
 
 /** The answers lead where no token can be added: the step says why and leads
  *  back to the questions. */
@@ -182,12 +182,12 @@ function ClaudeCodeTokenStep({ flow, askConsent }: { flow: Flow; askConsent: boo
       <StepKicker>Claude Code</StepKicker>
       <WizardStepHeader titleId={headingId} title={t('setup:answers.model.tokenTitle')} helper={lead} />
       {hasToken ? (
-        <Group title={t('modelAccess.claudeCode.savedTag')}>
+        <Group title={t('models:modelAccess.claudeCode.savedTag')}>
           <AccessRow
             testId="setup-token-saved"
             icon={<KeyRound />}
             name={t(S + '.savedName')}
-            detail={target.kind === 'computer' ? t('modelAccess.claudeCode.computer.separate', { name: target.name }) : cloudDetail}
+            detail={target.kind === 'computer' ? t('models:modelAccess.claudeCode.computer.separate', { name: target.name }) : cloudDetail}
             wrapDetail
             status="connected"
             action={<RowButton onClick={() => setReplacing(true)}>{t('setup:answers.model.replaceToken')}</RowButton>}
@@ -283,7 +283,7 @@ function SubscriptionStep({ flow }: { flow: Flow }) {
         claudeSignIn={false}
         signIns={allows(policy, RULE.ownSubscriptions)}
         onPickSignIn={(provider) => goOn({
-          method: 'oauth', list: 'oauth', provider, displayName: t(`modelAccess.${subscriptionKey(provider)}.name`), modelsFrom: provider,
+          method: 'oauth', list: 'oauth', provider, displayName: t(`models:modelAccess.${subscriptionKey(provider)}.name`), modelsFrom: provider,
         })}
         onPickPlan={pickKeyGroup('oauth')}
       />

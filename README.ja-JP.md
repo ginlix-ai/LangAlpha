@@ -210,10 +210,9 @@ make up       # Postgres, Redis, backend and web app
 | --- | --- |
 | `FMP_API_KEY` | ファンダメンタルズ、財務諸表、マクロ、アナリストデータ（[無料枠あり](https://site.financialmodelingprep.com/)） |
 | `DAYTONA_API_KEY` | [Daytona](https://www.daytona.io/) のクラウド sandbox。設定しない場合、sandbox はローカルの Docker で動く |
-| `R2_*`、`S3_*` または `OSS_*` と `storage.provider` | Cloudflare R2、AWS S3、Alibaba OSS、MinIO のオブジェクトストレージ。workspace のファイルスナップショット、memo、添付ファイル、skill のアーカイブ、大きなトランスクリプト、チャットウィジェットのデータを保持し、署名付きリンクでダウンロードを提供する。バケットがない場合、これらのデータは Postgres に保存され、チャート画像のキャプチャは無効になる |
-| `TAVILY_API_KEY`、`SERPER_API_KEY`、`EXA_API_KEY`、`PARALLEL_API_KEY`、`BOCHA_API_KEY`、`DEEPSEEK_API_KEY` | Web 検索。使うエンジンは `agent_config.yaml` の `search_api`（デフォルトは `tavily`）か、ユーザーごとに Settings で選ぶ |
+| `R2_*`、`S3_*` または `OSS_*` と `storage.provider` | Cloudflare R2、AWS S3、Alibaba OSS、MinIO のオブジェクトストレージ。workspace のファイルスナップショット、Drive のファイル、添付ファイル、skill のアーカイブ、大きなトランスクリプト、チャットウィジェットのデータを保持し、署名付きリンクでダウンロードを提供する。バケットがない場合、これらのデータは Postgres に保存され、チャート画像のキャプチャは無効になる |
+| `TAVILY_API_KEY`、`SERPER_API_KEY`、`EXA_API_KEY`、`PARALLEL_API_KEY`、`PERPLEXITY_API_KEY`、`BOCHA_API_KEY`、`DEEPSEEK_API_KEY` | Web 検索。使うエンジンは `agent_config.yaml` の `search_api`（デフォルトは `tavily`）か、ユーザーごとに Settings で選ぶ |
 | `FIRECRAWL_API_KEY` | 強化された Web 取得とサイトのクロール。組み込みのクローラーは key 不要 |
-| `X_BEARER_TOKEN` | X の投稿検索とスレッドの参照。Plugins ページで vault secret として追加する |
 | `LANGSMITH_API_KEY`、`OTEL_EXPORTER_OTLP_ENDPOINT` | トレースとメトリクス |
 
 データ用の key がなくても、Yahoo Finance の株価、ファンダメンタルズ、アナリストデータ、スクリーニング、SEC EDGAR の開示資料、ローカルの Docker sandbox が使えます。すべてのコマンドは `make help` で確認できます。backend と Web アプリをホスト上で直接動かす方法は [CONTRIBUTING.md](CONTRIBUTING.md#quick-start) を参照してください。
@@ -240,7 +239,7 @@ make up       # Postgres, Redis, backend and web app
 | Profile | ポートフォリオ、ウォッチリスト、好みの設定。agent が読み書きする JSON ファイルとして保持する |
 | Automations | automation 1 つにつき 1 つの JSON ファイル。agent はファイルを書くことで automation を作成、編集、一時停止する。サーバーは保存のたびに内容を検証してから反映し、拒否した保存は tool result で報告する |
 | Workflows | 保存済みの workflow スクリプト。agent は名前で実行したり、編集や追加をしたりできる |
-| Memos | アップロードした PDF やノート。テキストを抽出してインデックス化し、agent が引用できるようにする。agent からは読み取り専用 |
+| Drive | あなた自身のファイル。どの workspace からでも、あなたと agent の両方が読み書きできる。memo としてマークしたファイルは、誰がなぜ変更したかとともに、すべてのバージョンを保持する |
 | Transcripts | 過去のすべての thread。検索できるので、agent は先週自分が何をしたかを調べられる。読み取り専用 |
 
 ### Programmatic Tool Calling
@@ -266,9 +265,9 @@ LangAlpha は 2026 年 1 月の最初のリリース以来、programmatic tool c
 - **ファンダメンタルズとマクロ**：財務諸表と財務比率、アナリストデータ、インサイダー取引、決算カレンダーと経済カレンダー、マクロ系列、イールドカーブ。
 - **開示資料とテキスト**：SEC 開示資料と決算説明会のトランスクリプト、X の投稿、Web ページ。
 
-LangAlpha 独自のデータ server は、コードで扱いやすいように作られています。市場データツールはすべて同じエンベロープ（`symbol`、`currency`、`timezone`、`count`、`data`、`source`）を返し、時系列は古い順に並び、失敗は型付きのエラーコードとして返ります。そのため agent のコードは、文章を解析するのではなく、結果をそのままインデックスで参照できます。
+LangAlpha の 4 つの市場データ server は成功時に `count`、`data`、`units`、`source` を返し、必要に応じて `symbol`、`currency`、`timezone` を含めます。時系列は古い順です。ネイティブの市場データツールも構造化された結果に同じ[フィールド名と単位](mcp_servers/AGENT_CONTRACT.md#result-units)を使います。金利やリターンは小数（0.05 = 5%）、金額と数量は実数で表します。失敗時は種類別のエラーコードを返します。
 
-provider は市場ごとにフォールバックします。米国データには LangAlpha.ai のリアルタイムフィード、ファンダメンタルズとマクロには FMP、無料のフォールバック先として Yahoo Finance を使います。Web 検索は Tavily、Serper、Exa、Parallel、Bocha、DeepSeek に対応します。Web 取得は組み込みのクローラーを使い、オプションで Firecrawl か DeepSeek に委譲でき、provider ごとのサーキットブレーカーで保護されています。
+provider は市場ごとにフォールバックします。米国データには LangAlpha.ai のリアルタイムフィード、ファンダメンタルズとマクロには FMP、無料のフォールバック先として Yahoo Finance を使います。Web 検索は Tavily、Serper、Exa、Parallel、Perplexity、Bocha、DeepSeek に対応します。Web 取得は組み込みのクローラーを使い、オプションで Firecrawl か DeepSeek に委譲でき、provider ごとのサーキットブレーカーで保護されています。
 
 データ以外に、agent は次のツールを使います。
 
@@ -281,7 +280,7 @@ provider は市場ごとにフォールバックします。米国データに�
 | あなたの接続 | OAuth またはヘッダー認証による証券口座とリモート MCP server、Agent Plugins |
 | メッセージ | LangAlpha.ai では、接続済みのチャネルで、ファイルを添付してあなたにメッセージを送る |
 
-**データ来歴**レイヤーは、agent が触れたすべてのソースを、モデルの context の外で記録します。対象は、市場データと MCP の呼び出し（モデルがツールを直接呼んだ場合も、sandbox 内で agent の Python や Bash が呼んだ場合も含む）、Web 検索と取得したページ、SEC 開示資料、そして agent が読んだファイル、memo、memory です。各レコードには provider、マスク済みの引数、タイムスタンプ、結果のフィンガープリントが含まれ、結果そのものも 64 KB まで保存され、呼び出しを行った turn と agent（main agent か subagent か）に紐づけられます。Sources パネルは turn ごとにこれらを一覧表示し、API も同じレコードを返すので、回答をその根拠と突き合わせて確かめられます。
+**データ来歴**レイヤーは、agent が触れたすべてのソースを、モデルの context の外で記録します。対象は、市場データと MCP の呼び出し（モデルがツールを直接呼んだ場合も、sandbox 内で agent の Python や Bash が呼んだ場合も含む）、Web 検索と取得したページ、SEC 開示資料、そして agent が読んだファイルと memory です。各レコードには provider、マスク済みの引数、タイムスタンプ、結果のフィンガープリントが含まれ、結果そのものも 64 KB まで保存され、呼び出しを行った turn と agent（main agent か subagent か）に紐づけられます。Sources パネルは turn ごとにこれらを一覧表示し、API も同じレコードを返すので、回答をその根拠と突き合わせて確かめられます。
 
 ### Subagent と Agent チーム
 
@@ -308,7 +307,7 @@ main agent は、それぞれ独自の context window を持つ **subagent** に
 </p>
 
 - **System prompt。** 1 つのテンプレートを、使用中のモデルの guidance レベルに合わせてレンダリングします。
-- **Thread baseline。** turn の開始時に 1 回だけ読み込み、その後は固定します。内容は workspace、あなたのプロフィール、MCP server の一覧、skill のマニフェスト、`agent.md`、2 階層の memory、memo のインデックスです。後でいずれかが変わると、agent には何が変わったかを伝える短い行が届き、baseline はバイト単位で同一のまま保たれます。baseline は compaction の後か、行が 20 件たまった時点で再構築されます。
+- **Thread baseline。** turn の開始時に 1 回だけ読み込み、その後は固定します。内容は workspace、あなたのプロフィール、MCP server の一覧、skill のマニフェスト、`agent.md`、2 階層の memory です。後でいずれかが変わると、agent には何が変わったかを伝える短い行が届き、baseline はバイト単位で同一のまま保たれます。baseline は compaction の後か、行が 20 件たまった時点で再構築されます。
 - **Runtime 行。** 各 turn は、時刻、市場セッション（変わった場合）、前回の turn からの経過時間を伝える行で始まり、それぞれの provider が想定する形で送られます。
 - **Steering。** agent の作業中に送ったメッセージは、main agent でも subagent でも、次のモデル呼び出しの前に届きます。
 - **Compaction。** まず古いツールの引数を切り詰め、元のデータはファイルとして残します。モデルの上限に近づくと、古い turn は要約にまとめられ、完全なトランスクリプトが保存され、要約にはその読み先が書かれます。
@@ -343,7 +342,7 @@ skill は [Agent Skills](https://agentskills.io/specification) 仕様に、plugi
 
 - **skill は必要なときに読み込まれます。** prompt に載るのは skill ごとに 1 行のマニフェストだけで、skill 全体は slash command か、agent が `SKILL.md` を読んだときに読み込まれます。automation ツールのように skill が持ち込むツールは、その skill が読み込まれるまで隠れたままです。
 - **自分の skill を、自分のコマンドで。** skill を zip でアップロードして好きな slash command を割り当てたり、agent に GitHub から workspace へインストールさせたりできます。
-- **plugin の拡張は 1 つのブロックに。** `mcp.json` は形式自体のフィールドしか受け付けません。LangAlpha が追加するものはすべて、形式で唯一の拡張ポイントである `plugin.json` の `extensions["ai.langalpha"]` の下に置かれます。prompt に届く server ごとの `description` と `instruction`、agent が各ツールを最初にどこまで見るかを決める `tool_exposure_mode`（`summary` または `detailed`）、そして server が必要とする各 credential とそのバインド先を示す `secrets` です。このブロックを取り除いても、パッケージはどの Agent Plugins ホストにもインストールできます。詳細は [`plugins/README.md`](plugins/README.md) を参照してください。
+- **plugin の拡張は 1 つのブロックに。** `mcp.json` は形式自体のフィールドしか受け付けません。LangAlpha が追加するものはすべて、形式で唯一の拡張ポイントである `plugin.json` の `extensions["ai.langalpha"]` の下に置かれます。prompt に届く server ごとの `description` と `instruction`、agent が各ツールを最初にどこまで見るかを決める `tool_exposure_mode`（`summary`、`compact` または `detailed`）、そして server が必要とする各 credential とそのバインド先を示す `secrets` です。このブロックを取り除いても、パッケージはどの Agent Plugins ホストにもインストールできます。詳細は [`plugins/README.md`](plugins/README.md) を参照してください。
 - **サードパーティの server は隔離して動きます。** LangAlpha が所有していないコードの server は、アプリ自身の環境からではなく、`uvx` か `npx` でバージョンを固定して起動します。そのため、どちらか一方で SDK をアップグレードしても、もう一方が壊れることはありません。
 
 <p align="center">
@@ -359,7 +358,7 @@ skill は [Agent Skills](https://agentskills.io/specification) 仕様に、plugi
 | Research | DCF モデル、類似企業比較、財務 3 表モデル、モデルの更新とチェック、初回カバレッジ、決算プレビューと決算分析、投資仮説トラッカー、トレードピッチ、企業プロファイル、競合分析、セクター概況、影響分析、カタリストカレンダー、アイデア創出、モーニングノート、マーケットウォッチ、プレゼン資料チェック、ポートフォリオ診断、リサーチ規約 |
 | Deliverables | Excel、Word、PowerPoint、PDF、HTML レポート、インタラクティブダッシュボード、インラインウィジェット、チャート注釈、UI デザイン |
 | Service | オンボーディング、workflow、プロダクトヘルプ |
-| Alternative data | X リサーチ、Web スクレイピング |
+| Alternative data | ソーシャルセンチメントとオルタナティブデータのチャネル、Web スクレイピング |
 
 謝辞：一部のリサーチ skill は [anthropics/financial-services-plugins](https://github.com/anthropics/financial-services-plugins) を元にしています。
 

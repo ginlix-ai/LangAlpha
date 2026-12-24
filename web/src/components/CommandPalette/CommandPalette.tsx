@@ -1,10 +1,12 @@
-import { useEffect, useId, useMemo, useRef, type KeyboardEvent } from 'react';
+import { Suspense, useEffect, useId, useMemo, useRef, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { isImeComposing } from '@/lib/ime';
 import { focusIsLost, focusWithoutRing, lastInputWasPointer } from '@/lib/inputModality';
 import { cn } from '@/lib/utils';
+import { SaveSharedCopy } from '@/pages/Drive/LazySaveSharedCopy';
 import { PaletteField } from './PaletteField';
 import { PaletteFooter } from './PaletteFooter';
 import { PaletteRow } from './PaletteRow';
@@ -17,7 +19,7 @@ import type { PaletteAction, PaletteItem } from './types';
 import type { Verbs } from './rows';
 import { useLocalSources } from './useLocalSources';
 import { usePaletteView, type PaletteDispatch, type Wait } from './usePaletteView';
-import { useArchiveThread, useVerbs } from './useVerbs';
+import { useArchiveThread, useSaveShared, useVerbs } from './useVerbs';
 import { useViewResult } from './useViewResult';
 import './CommandPalette.css';
 
@@ -35,9 +37,10 @@ interface CommandPaletteProps {
 
 /**
  * The ⌘K command palette: one field that finds threads, what was said in
- * them, files, tickers, workspaces, skills, pages, settings and actions, and
- * hands what was typed to the agent. A prefix typed first narrows it to one
- * kind (`$ / # " @ >`), and Tab on a workspace or thread to that place.
+ * them, files, workspaces, skills, pages, settings, actions and each pack's
+ * kinds (a ticker), and hands what was typed to the agent. A prefix typed
+ * first narrows it to one kind (`/ # " @ >`, and a pack's own), and Tab on a
+ * workspace or thread to that place.
  * Pinned near the top so it grows downward without the field moving.
  */
 export default function CommandPalette({ open, onClose, typed, returnFocus }: CommandPaletteProps) {
@@ -46,6 +49,8 @@ export default function CommandPalette({ open, onClose, typed, returnFocus }: Co
   // none of, so it hands it back itself, to where its host saw it last.
   const returnRef = useRef<HTMLElement | null>(null);
   const { archiveThread, dialog: archiveConfirm } = useArchiveThread();
+  const { saving, saveShared, close: closeSaving } = useSaveShared();
+  const navigate = useNavigate();
 
   return (
     <>
@@ -76,11 +81,16 @@ export default function CommandPalette({ open, onClose, typed, returnFocus }: Co
             if (isImeComposing(e) || (e.target as Element | null)?.closest?.('.command-palette-field')) e.preventDefault();
           }}
         >
-          <DialogTitle className="sr-only">{t('palette.title')}</DialogTitle>
-          <PaletteBody open={open} onClose={onClose} typed={typed} archiveThread={archiveThread} />
+          <DialogTitle className="sr-only">{t('commandPalette:palette.title')}</DialogTitle>
+          <PaletteBody open={open} onClose={onClose} typed={typed} archiveThread={archiveThread} saveShared={saveShared} />
         </DialogContent>
       </Dialog>
       {archiveConfirm}
+      {saving && (
+        <Suspense fallback={null}>
+          <SaveSharedCopy {...saving} onClose={closeSaving} onOpen={(route) => void navigate(route)} />
+        </Suspense>
+      )}
     </>
   );
 }
@@ -102,24 +112,22 @@ function performAction(action: PaletteAction, dispatch: PaletteDispatch, close: 
   action.run();
 }
 
-interface BodyProps {
+interface BodyProps extends Pick<Verbs, 'archiveThread' | 'saveShared'> {
   open: boolean;
   onClose: () => void;
   typed: string;
-  archiveThread: Verbs['archiveThread'];
 }
 
 /** Mounted with the dialog's content, so every open starts from an empty field. */
-function PaletteBody({ open, onClose, typed, archiveThread }: BodyProps) {
+function PaletteBody({ open, onClose, typed, archiveThread, saveShared }: BodyProps) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const listId = useId();
   const listRef = useRef<HTMLDivElement>(null);
   const { frames, top, drilled, actionsOf: actionsOfId, actionIndex, edit, waiting, waitedOut, dispatch } = usePaletteView(open, typed);
   const { spec, query, chosenId, lead } = top;
-  const verbs = useVerbs(archiveThread);
+  const verbs = useVerbs({ archiveThread, saveShared });
   const view = useViewResult(spec, query, verbs, useLocalSources(verbs));
-  const placePending = verbs.newWork.pending;
 
   const flat = useMemo(() => view.groups.flatMap((group) => group.items), [view.groups]);
   const chosenAt = chosenId ? flat.findIndex((item) => item.id === chosenId) : -1;
@@ -150,17 +158,18 @@ function PaletteBody({ open, onClose, typed, archiveThread }: BodyProps) {
     return (wait.id ? flat.find((item) => item.id === wait.id) : flat[0])?.actions[0];
   };
   const perform = (action: PaletteAction) => performAction(action, dispatch, onClose);
-  // Enter on the first row waits for rows that may still arrive above it (the
-  // chart a typed ticker most likely means, a thread it names), then an action
-  // that starts a thread waits out the place's lookup. Then it runs on this
-  // render's rows, unless the palette closed meanwhile (it stays mounted for
-  // its exit). Every action that runs closes the palette, so a wait fires at
-  // most once an open. A wait on a server that may only add rows above Ask
-  // lasts SERVER_LEAD_WAIT_MS at most, then takes the row that leads.
+  // Enter on the first row waits for rows that may still arrive above it
+  // (what a pack's kind says the words most likely name, a thread they
+  // name), then an action waits out what it goes by (`pending`: where new
+  // work goes, what a pasted link is). Then it runs on this render's rows,
+  // unless the palette closed meanwhile (it stays mounted for its exit).
+  // Every action that runs closes the palette, so a wait fires at most once
+  // an open. A wait on a server that may only add rows above Ask lasts
+  // SERVER_LEAD_WAIT_MS at most, then takes the row that leads.
   const mustWait = (wait: Wait) => {
     const action = target(wait);
     const rowsComing = view.rowsPending || (view.serverMayLead && !(waitedOut && wait === waiting));
-    return (wait.kind === 'row' && !wait.id && rowsComing) || (placePending && action?.effect === 'run' && !!action.startsThread);
+    return (wait.kind === 'row' && !wait.id && rowsComing) || (action?.effect === 'run' && !!action.pending);
   };
   const runWhenReady = (wait: Wait) => {
     const action = target(wait);
@@ -299,7 +308,7 @@ function PaletteBody({ open, onClose, typed, archiveThread }: BodyProps) {
     : undefined;
   // An edit names only what it does: the field holds its value, not a search.
   const chips = editing ? [editing.label] : scopeChips(scopeOf(frames), t);
-  const rowName = actionsOf ? (actionsOf.symbol ?? actionsOf.title) : null;
+  const rowName = actionsOf ? (actionsOf.lead ?? actionsOf.title) : null;
   const trailing = editing ? null : (rowName ?? (drilled && spec.lens ? lensLabel(spec.lens, t) : null));
   const paneTarget = (actionsOf ?? active)?.preview ?? view.preview?.fallback;
 
@@ -310,13 +319,13 @@ function PaletteBody({ open, onClose, typed, archiveThread }: BodyProps) {
         onText={(text) => dispatch(editing ? { type: 'editText', text } : { type: 'type', text })}
         onKeyDown={onKeyDown}
         placeholder={editing ? editing.placeholder : placeholder(spec, t)}
-        label={editing ? t('palette.editLabel', { action: editing.label, name: editing.value }) : fieldLabel(chips, t)}
+        label={editing ? t('commandPalette:palette.editLabel', { action: editing.label, name: editing.value }) : fieldLabel(chips, t)}
         selected={!!editing}
         maxLength={editing?.maxLength}
         chips={chips}
         onLeave={() => dispatch(editing ? { type: 'endEdit' } : { type: 'leave' })}
         trailing={trailing}
-        busy={view.rowsPending || view.serverMayLead || view.pending || (!!waiting && placePending)}
+        busy={view.rowsPending || view.serverMayLead || view.pending || (!!waiting && !ready)}
         combobox={{
           'aria-describedby': describedId,
           'aria-controls': listId,
@@ -329,7 +338,7 @@ function PaletteBody({ open, onClose, typed, archiveThread }: BodyProps) {
           ref={listRef}
           id={listId}
           role="listbox"
-          aria-label={actionsOf ? t('palette.actionsFor', { name: rowName }) : (trailing ?? chips.at(-1) ?? t('palette.title'))}
+          aria-label={actionsOf ? t('commandPalette:palette.actionsFor', { name: rowName }) : (trailing ?? chips.at(-1) ?? t('commandPalette:palette.title'))}
           className="command-palette-list"
           onScroll={onScroll}
         >
@@ -378,7 +387,7 @@ function PaletteBody({ open, onClose, typed, archiveThread }: BodyProps) {
       <PaletteFooter
         describedId={describedId}
         keys={{
-          enter: editing ? (editing.text.trim() ? t('common.save') : undefined) : actionsOf ? t('palette.do.run') : active?.actions[0].label,
+          enter: editing ? (editing.text.trim() ? t('common.save') : undefined) : actionsOf ? t('commandPalette:palette.do.run') : active?.actions[0].label,
           move: !editing,
           actions: !actionsOf && !!active && active.actions.length > 1,
           ask: !!view.ask && !actionsOf,

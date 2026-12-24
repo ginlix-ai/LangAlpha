@@ -4,13 +4,15 @@ Used by file viewer and download endpoints to prevent API key leakage
 when agents write secrets to files in the sandbox.
 
 Resolution logic mirrors LeakDetectionMiddleware.__init__ in
-src/ptc_agent/agent/middleware/tool/leak_detection.py.
+src/harness/agent/middleware/tool/leak_detection.py.
 """
 
 import os
 import re
 
 import structlog
+
+from src.utils.error_text import CAPABILITY_PATH_RE
 
 logger = structlog.get_logger(__name__)
 
@@ -118,10 +120,8 @@ def get_redactor() -> SecretRedactor:
 
 # Paths that are their own credential, as web/src/lib/sentry.ts names them: a
 # public share, a file or artifact grant, a share-link code, a helper's
-# pairing, and a share page (`/s/`, `/a/` at the root of a path).
-_CAPABILITY_PATH_RE = re.compile(
-    r"(/(?:api/v1/public/shared|wsfiles/g|artifacts/g|share-links|pairings)/)[^/?#\s\"'()<>]+"
-)
+# pairing, and a share page (`/s/`, `/a/` at the root of a path). The first
+# pattern is shared with the request logs (``utils.error_text``).
 _SHARE_PAGE_RE = re.compile(r"(^|[\s\"'(=])((?:https?://[^/\s\"']+)?/[sa]/)[^/?#\s\"'()<>]+")
 
 
@@ -129,7 +129,7 @@ def redact_capability_paths(text: str) -> str:
     """The credential segment of a capability URL out of text the service wrote
     itself (an error's message), which a credential scrub does not recognize."""
     text = _SHARE_PAGE_RE.sub(r"\1\2[redacted]", text)
-    return _CAPABILITY_PATH_RE.sub(r"\1[redacted]", text)
+    return CAPABILITY_PATH_RE.sub(r"\1[redacted]", text)
 
 
 def scrub_outbound_text(text: str, vault_secrets: dict[str, str] | None = None) -> str:
@@ -137,7 +137,7 @@ def scrub_outbound_text(text: str, vault_secrets: dict[str, str] | None = None) 
     of text that leaves for a third party (Sentry, LangSmith, the team's
     Slack). ``vault_secrets`` adds the values of the user the text is about
     (``get_vault_secrets_for_redaction``), which no pattern recognizes."""
-    from src.server.utils.error_sanitization import sanitize_error_text
+    from src.utils.error_text import sanitize_error_text
 
     return get_redactor().redact(sanitize_error_text(text), vault_secrets=vault_secrets)
 
@@ -180,7 +180,7 @@ async def _connector_secret_literals(user_id: str) -> dict[str, str]:
     ``looks_like_secret`` keeps ordinary config (``application/json``,
     ``LOG_LEVEL=ERROR``) from being redacted out of served files.
     """
-    from ptc_agent.core.mcp_sanitize import (
+    from harness.core.mcp_sanitize import (
         VAULT_REF_RE,
         iter_arg_credentials,
         looks_like_secret,

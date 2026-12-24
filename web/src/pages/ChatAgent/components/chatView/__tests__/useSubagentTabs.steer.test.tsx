@@ -70,6 +70,7 @@ function harness() {
         activeAgentId,
         setActiveAgentId,
         cards: cardState.cards,
+        historyEntries: {},
         updateSubagentCard: cardState.updateSubagentCard,
         // How useChatMessages binds it: to the transcripts the stream writes.
         sendSubagentInstruction: (tid: string, agentId: string, content: string) =>
@@ -331,7 +332,7 @@ describe('useSubagentTabs — steering a streaming subagent', () => {
 
     expect(messages()).toEqual([
       { role: 'assistant', content: 'Revenue' },
-      { role: 'assistant', notice: 'chat.taskSteeringReturnedNotification' },
+      { role: 'assistant', notice: 'chatView:chat.taskSteeringReturnedNotification' },
     ]);
   });
 
@@ -348,7 +349,7 @@ describe('useSubagentTabs — steering a streaming subagent', () => {
     expect(messages()).toEqual([
       { role: 'assistant', content: 'Revenue' },
       { role: 'user', content: 'Skip 2019', isPending: true },
-      { role: 'assistant', notice: 'chat.taskSteeringReturnedNotification' },
+      { role: 'assistant', notice: 'chatView:chat.taskSteeringReturnedNotification' },
     ]);
     expect(ids()[1]).toBe(second);
   });
@@ -367,7 +368,7 @@ describe('useSubagentTabs — steering a streaming subagent', () => {
 
     expect(messages()).toEqual([
       { role: 'assistant', content: 'Revenue' },
-      { role: 'assistant', notice: 'chat.taskSteeringReturnedNotification' },
+      { role: 'assistant', notice: 'chatView:chat.taskSteeringReturnedNotification' },
     ]);
     expect(sendSubagentMessage).toHaveBeenCalledWith('thread-1', 'k7Xm2p', 'Focus on margins', inputIds()[0]);
   });
@@ -383,7 +384,7 @@ describe('useSubagentTabs — steering a streaming subagent', () => {
 
     expect(messages()).toEqual([
       { role: 'assistant', content: 'Revenue' },
-      { role: 'assistant', notice: 'chat.taskSteeringNotSentNotification' },
+      { role: 'assistant', notice: 'chatView:chat.taskSteeringNotSentNotification' },
     ]);
   });
 
@@ -406,7 +407,7 @@ describe('useSubagentTabs — steering a streaming subagent', () => {
 
     expect(messages()).toEqual([
       { role: 'assistant', content: 'Revenue' },
-      { role: 'assistant', notice: 'chat.taskSteeringReturnedNotification' },
+      { role: 'assistant', notice: 'chatView:chat.taskSteeringReturnedNotification' },
     ]);
   });
 
@@ -425,7 +426,7 @@ describe('useSubagentTabs — steering a streaming subagent', () => {
 
     expect(messages()).toEqual([
       { role: 'assistant', content: 'Revenue' },
-      { role: 'assistant', notice: 'chat.taskSteeringReturnedNotification' },
+      { role: 'assistant', notice: 'chatView:chat.taskSteeringReturnedNotification' },
     ]);
   });
 

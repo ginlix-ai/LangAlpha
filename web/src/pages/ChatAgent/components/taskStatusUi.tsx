@@ -50,17 +50,17 @@ export const STATUS_UI: Record<TaskCardStatusKind, TaskCardStatusUi> = {
     live: true,
   },
   completed: {
-    labelKey: 'chat.taskCard.statusCompleted',
+    labelKey: 'chatView:chat.taskCard.statusCompleted',
     color: 'var(--color-success)',
     Icon: Check,
   },
   cancelled: {
-    labelKey: 'chat.taskCard.statusStopped',
+    labelKey: 'chatView:chat.taskCard.statusStopped',
     color: 'var(--color-text-tertiary)',
     Icon: StopCircle,
   },
   error: {
-    labelKey: 'chat.taskCard.statusFailed',
+    labelKey: 'chatView:chat.taskCard.statusFailed',
     color: 'var(--color-icon-danger)',
     Icon: AlertCircle,
   },
@@ -238,18 +238,18 @@ interface SubagentRowUi {
 }
 
 export const SUBAGENT_ROW_UI: Record<SubagentRowKind, SubagentRowUi> = {
-  starting: { labelKey: 'chat.subagentRun.starting', glyph: 'pending', live: true, danger: false },
+  starting: { labelKey: 'chatView:chat.subagentRun.starting', glyph: 'pending', live: true, danger: false },
   working: { labelKey: 'chat.taskCard.statusRunning', glyph: 'live', live: true, danger: false },
   // A running task under an unanswered credit pause: still live, but its own
   // gate stops it at the next model boundary, so it promises a stop rather
   // than more work.
-  pausing: { labelKey: 'chat.taskCard.statusPausing', glyph: 'live', live: true, danger: false },
+  pausing: { labelKey: 'chatView:chat.taskCard.statusPausing', glyph: 'live', live: true, danger: false },
   // "Finished", as the group's header says it once all are.
-  done: { labelKey: 'chat.subagentRun.finished', live: false, danger: false },
-  failed: { labelKey: 'chat.taskCard.statusFailed', glyph: 'alert', live: false, danger: true },
-  stopped: { labelKey: 'chat.taskCard.statusStopped', glyph: 'stop', live: false, danger: false },
-  refused: { labelKey: 'chat.subagentRun.couldntStart', glyph: 'alert', live: false, danger: true },
-  updated: { labelKey: 'chat.taskCard.statusUpdated', glyph: RefreshCw, live: false, danger: false },
-  resumed: { labelKey: 'chat.taskCard.statusResumed', glyph: RotateCw, live: false, danger: false },
+  done: { labelKey: 'chatView:chat.subagentRun.finished', live: false, danger: false },
+  failed: { labelKey: 'chatView:chat.taskCard.statusFailed', glyph: 'alert', live: false, danger: true },
+  stopped: { labelKey: 'chatView:chat.taskCard.statusStopped', glyph: 'stop', live: false, danger: false },
+  refused: { labelKey: 'chatView:chat.subagentRun.couldntStart', glyph: 'alert', live: false, danger: true },
+  updated: { labelKey: 'chatView:chat.taskCard.statusUpdated', glyph: RefreshCw, live: false, danger: false },
+  resumed: { labelKey: 'chatView:chat.taskCard.statusResumed', glyph: RotateCw, live: false, danger: false },
   unknown: { labelKey: null, live: false, danger: false },
 };

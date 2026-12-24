@@ -21,7 +21,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
-from ptc_agent.config.agent import CredentialSource
+from harness.config.agent import CredentialSource
 from tests.conftest import create_test_app, pin_chat_limit
 
 THREADS_MOD = "src.server.app.threads.messaging"
@@ -94,13 +94,13 @@ _GATE_CASES: list[tuple[CredentialSource, bool, bool]] = [
 @contextmanager
 def _gated_route(stub_config, enforce_mock):
     """The message route with everything past the credit gate stubbed out."""
-    from src.server.app import setup as setup_module
+    from src.server import runtime
 
     wm_singleton = MagicMock()
     wm_singleton.has_ready_session.return_value = True
 
     with (
-        patch.object(setup_module, "agent_config", MagicMock()),
+        patch.object(runtime, "agent_config", MagicMock()),
         patch(
             "src.server.services.llm.config.resolve_llm_config",
             new=AsyncMock(return_value=stub_config),
@@ -129,7 +129,7 @@ def _gated_route(stub_config, enforce_mock):
             return_value=wm_singleton,
         ),
         patch(
-            "src.server.handlers.chat.astream_ptc_workflow",
+            "src.server.handlers.chat.astream_agent_workflow",
             return_value=_empty_async_gen(),
         ),
         patch(

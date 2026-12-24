@@ -1,7 +1,8 @@
 /**
  * Pair an SSH computer's machine again after a start that could not reach it
  * or log in: the same one-line command a new machine runs, minted for this
- * computer, or on a Mac the desktop app answers for, remote control again.
+ * computer, its URL handed to the helper's own `pair` on a Linux machine the
+ * helper serves, or on a Mac the desktop app answers for, remote control again.
  * The computer keeps its name, folder and workspaces; only how it is reached
  * changes, and it starts once the server accepts the new connection.
  *
@@ -26,7 +27,7 @@ import { SshSetup } from './sshSetup';
 import { useSshSetup } from './sshSetupState';
 import { THIS_MAC_OPTION } from './providerUi';
 import { formatSshAddress, sshReconnectTarget } from './sshTarget';
-import { reconnectWay, restartRefusal, sameReconnectTarget, shownStartFailure } from './startFailure';
+import { reconnectWay, restartRefusal, sameReconnectTarget, startFailureView } from './startFailure';
 
 interface ReconnectDialogProps {
   computer: Computer;
@@ -52,16 +53,18 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
   const way = reconnectWay(computer, thisMacIs, canRemoteControl());
   // A tunnel's host is only its name, which no one can dial by hand.
   const address = computer.ssh && !computer.ssh.tunnel ? formatSshAddress(computer.ssh) : '';
-  const ssh = useSshSetup(way === 'ssh', { computerId, address });
+  // A Linux helper pairs with the same minted pairing as the SSH command.
+  const pairs = way === 'ssh' || way === 'helper';
+  const ssh = useSshSetup(pairs, { computerId, address });
   const mac = useRemoteControlSetup(way === 'thisMac', { computerId });
   const { data: rcStatus } = useRemoteControl({ enabled: way === 'thisMac', poll: false });
-  const failure = shownStartFailure(computer);
+  const failure = startFailureView(computer)?.failure ?? null;
   // Off, a move restores nothing unasked (only an offer of the last backup).
   const backupOn = computer.files_backup !== false;
   // The take-back a refusal offered, sent with the target it was refused for.
   const [sent, setSent] = useState<ComputerReconnectTarget | null>(null);
 
-  const ready = way === 'ssh' ? ssh.ready : way === 'thisMac' ? mac.ready : null;
+  const ready = pairs ? ssh.ready : way === 'thisMac' ? mac.ready : null;
   const target = sshReconnectTarget(ready);
 
   const send = (next: ComputerReconnectTarget) => {
@@ -79,7 +82,7 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
   // user has read that its files are not there.
   const moveTo = refusal?.moveTo && refusedHere && sent ? { ...sent, move: true } : null;
 
-  const usable = way === 'ssh' || way === 'thisMac';
+  const usable = pairs || way === 'thisMac';
   const footer = (
     <div className="flex items-center justify-end gap-2">
       <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
@@ -90,28 +93,33 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
       ) : moveTo ? (
         <Button type="button" onClick={() => send(moveTo)} disabled={busy} aria-busy={busy}>
           {way === 'thisMac'
-            ? t('computer.reconnect.moveToMac', 'Move to this Mac')
-            : t('computer.reconnect.moveToMachine', 'Move to this machine')}
+            ? t('computers:computer.reconnect.moveToMac', 'Move to this Mac')
+            : t('computers:computer.reconnect.moveToMachine', 'Move to this machine')}
         </Button>
       ) : usable ? (
         <Button type="button" onClick={() => target && send(target)} disabled={busy || !target} aria-busy={busy}>
-          {busy ? t('computer.reconnect.submitting', 'Reconnecting...') : t('computer.reconnect.submit', 'Reconnect')}
+          {busy ? t('computers:computer.reconnect.submitting', 'Reconnecting...') : t('computers:computer.reconnect.submit', 'Reconnect')}
         </Button>
       ) : null}
     </div>
   );
 
-  const reconnecting = { username: computer.ssh?.username ?? '', folder: computer.root_dir, moving: !!moveTo };
+  const reconnecting = {
+    username: computer.ssh?.username ?? '',
+    folder: computer.root_dir,
+    moving: !!moveTo,
+    helper: way === 'helper',
+  };
 
   return (
     <ModalShell
       labelId={titleId}
-      title={t('computer.reconnect.title', 'Reconnect {{name}}', { name: computer.name })}
+      title={t('computers:computer.reconnect.title', 'Reconnect {{name}}', { name: computer.name })}
       subtitle={
         moveTo
-          ? t('computer.reconnect.moveDesc', 'Move this computer to the machine below. It starts there once you confirm.')
+          ? t('computers:computer.reconnect.moveDesc', 'Move this computer to the machine below. It starts there once you confirm.')
           : t(
-              'computer.reconnect.desc',
+              'computers:computer.reconnect.desc',
               'Connect this computer to its machine again. Its folder and workspaces stay as they are.',
             )
       }
@@ -123,8 +131,8 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
       footer={footer}
     >
       <div className="flex flex-col gap-4">
-        {failure && <StartFailureNote failure={failure} className="text-sm" />}
-        {way === 'ssh' && <SshSetup state={ssh} busy={busy} reconnecting={reconnecting} />}
+        {failure && <StartFailureNote failure={failure} computer={computer} className="text-sm" />}
+        {pairs && <SshSetup state={ssh} busy={busy} reconnecting={reconnecting} />}
         {way === 'thisMac' && (
           <RemoteControlSetup
             state={mac}
@@ -137,8 +145,8 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
         {way === 'elsewhere' && (
           <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }} data-testid="reconnect-elsewhere">
             {t(
-              'computer.reconnect.onThatMac',
-              '{{name}} is connected by the LangAlpha app on its Mac. Open LangAlpha on that Mac and choose Reconnect there.',
+              'computers:computer.reconnect.onThatMac',
+              '{{name}} is connected by the {{brand}} app on its Mac. Open {{brand}} on that Mac and choose Reconnect there.',
               { name: computer.name },
             )}
           </p>
@@ -146,8 +154,8 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
         {way === 'otherMac' && (
           <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }} data-testid="reconnect-other-mac">
             {t(
-              'computer.reconnect.otherMac',
-              'This Mac is already {{other}}. To reconnect {{name}}, open LangAlpha on the Mac it runs on and choose Reconnect there.',
+              'computers:computer.reconnect.otherMac',
+              'This Mac is already {{other}}. To reconnect {{name}}, open {{brand}} on the Mac it runs on and choose Reconnect there.',
               { other: thisMacIs, name: computer.name },
             )}
           </p>
@@ -164,23 +172,23 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
                 : backupOn
                   ? way === 'thisMac'
                     ? t(
-                        'computer.reconnect.notThisMac',
+                        'computers:computer.reconnect.notThisMac',
                         "This Mac isn't the one {{name}} was on: its folder and files aren't here. Workspace files come back from their backup; anything never backed up stays on the old Mac.",
                         { name: computer.name },
                       )
                     : t(
-                        'computer.reconnect.notThisMachine',
+                        'computers:computer.reconnect.notThisMachine',
                         "This isn't the machine {{name}} was on: its folder and files aren't here. Workspace files come back from their backup; anything never backed up stays on the old machine.",
                         { name: computer.name },
                       )
                   : way === 'thisMac'
                     ? t(
-                        'computer.reconnect.notThisMacNoBackup',
+                        'computers:computer.reconnect.notThisMacNoBackup',
                         "This Mac isn't the one {{name}} was on: its folder and files aren't here. Backup is off for this computer, so workspace files stay on the old Mac; a workspace backed up before then offers to restore that backup.",
                         { name: computer.name },
                       )
                     : t(
-                        'computer.reconnect.notThisMachineNoBackup',
+                        'computers:computer.reconnect.notThisMachineNoBackup',
                         "This isn't the machine {{name}} was on: its folder and files aren't here. Backup is off for this computer, so workspace files stay on the old machine; a workspace backed up before then offers to restore that backup.",
                         { name: computer.name },
                       )}
@@ -189,12 +197,12 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
               <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
                 {way === 'thisMac'
                   ? t(
-                      'computer.reconnect.keepBothMacNote',
+                      'computers:computer.reconnect.keepBothMacNote',
                       'To keep both, add this Mac as a computer of its own, and reconnect {{name}} from the Mac it was on.',
                       { name: computer.name },
                     )
                   : t(
-                      'computer.reconnect.keepBothNote',
+                      'computers:computer.reconnect.keepBothNote',
                       'To keep both, add this machine as a computer of its own, and reconnect {{name}} to the machine it was on.',
                       { name: computer.name },
                     )}{' '}
@@ -205,15 +213,15 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
                   onClick={() => onAddInstead(way === 'thisMac' ? THIS_MAC_OPTION : 'ssh')}
                 >
                   {way === 'thisMac'
-                    ? t('computer.reconnect.addThisMac', 'Add this Mac as a new computer')
-                    : t('computer.reconnect.addThisMachine', 'Add this machine as a new computer')}
+                    ? t('computers:computer.reconnect.addThisMac', 'Add this Mac as a new computer')
+                    : t('computers:computer.reconnect.addThisMachine', 'Add this machine as a new computer')}
                 </button>
               </p>
             )}
             {takeBack && (
               <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
                 {t(
-                  'computer.reconnect.takeBackNote',
+                  'computers:computer.reconnect.takeBackNote',
                   '{{folder}} is this computer\'s folder. Taking it back stops the other computer working there. The files in it stay.',
                   { folder: computer.root_dir },
                 )}{' '}
@@ -223,7 +231,7 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
                   style={{ color: 'var(--color-text-primary)' }}
                   onClick={() => send(takeBack)}
                 >
-                  {t('computer.reinstall.takeBack', 'Take the folder back')}
+                  {t('computers:computer.reinstall.takeBack', 'Take the folder back')}
                 </button>
               </p>
             )}

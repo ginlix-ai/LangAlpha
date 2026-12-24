@@ -1,0 +1,12 @@
+.automation-meter {
+  margin-top: 10px;
+}
+
+.automation-meter-scale {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 0.6875rem;
+  color: var(--color-text-tertiary);
+}

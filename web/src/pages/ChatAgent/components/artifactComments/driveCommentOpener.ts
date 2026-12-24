@@ -42,9 +42,9 @@ export async function driveCommentOpen(
 }
 
 const PROBLEM_KEY = {
-  trash: 'chat.artifactComments.driveInTrash',
-  gone: 'chat.artifactComments.driveGone',
-  failed: 'chat.artifactComments.driveOpenFailed',
+  trash: 'chatView:chat.artifactComments.driveInTrash',
+  gone: 'chatView:chat.artifactComments.driveGone',
+  failed: 'chatView:chat.artifactComments.driveOpenFailed',
 } as const;
 
 /** Clicks on a Drive comment so far, on any opener: each row of a chat holds its own. */

@@ -75,7 +75,7 @@ function ThumbDownSentDialog({ feedback, humanReview = true, onClose, onFollowUp
       setProblem(refusalMessage(t, outcome));
       return;
     }
-    toast({ description: review ? t('report.followUp.reviewSent') : t('report.followUp.added') });
+    toast({ description: review ? t('chatView:report.followUp.reviewSent') : t('chatView:report.followUp.added') });
     onClose();
   };
 
@@ -88,7 +88,7 @@ function ThumbDownSentDialog({ feedback, humanReview = true, onClose, onFollowUp
       setProblem(refusalMessage(t, outcome));
       return;
     }
-    toast({ description: t('report.followUp.withdrawn') });
+    toast({ description: t('chatView:report.followUp.withdrawn') });
     onWithdrawn();
   };
 
@@ -110,14 +110,14 @@ function ThumbDownSentDialog({ feedback, humanReview = true, onClose, onFollowUp
       >
         <DialogHeader>
           <DialogTitle className="text-base" style={{ color: 'var(--color-text-primary)' }}>
-            {confirming ? t('report.followUp.withdrawTitle') : t('report.followUp.title')}
+            {confirming ? t('chatView:report.followUp.withdrawTitle') : t('chatView:report.followUp.title')}
           </DialogTitle>
           <DialogDescription className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
             {confirming
-              ? t('report.followUp.withdrawBody')
+              ? t('chatView:report.followUp.withdrawBody')
               : reported
-                ? t('report.followUp.sentAt', { time: when(feedback.reported_at) })
-                : t('report.followUp.notSent')}
+                ? t('chatView:report.followUp.sentAt', { time: when(feedback.reported_at) })
+                : t('chatView:report.followUp.notSent')}
           </DialogDescription>
         </DialogHeader>
 
@@ -131,7 +131,7 @@ function ThumbDownSentDialog({ feedback, humanReview = true, onClose, onFollowUp
                     className="px-3 py-1 rounded-full text-xs"
                     style={{ color: 'var(--color-text-primary)', border: '1px solid var(--color-border-default)', backgroundColor: 'var(--color-bg-surface)' }}
                   >
-                    {CATEGORY_KEY.has(c) ? t(`report.thumbs.categories.${CATEGORY_KEY.get(c)}`) : c}
+                    {CATEGORY_KEY.has(c) ? t(`chatView:report.thumbs.categories.${CATEGORY_KEY.get(c)}`) : c}
                   </span>
                 ))}
               </div>
@@ -142,7 +142,7 @@ function ThumbDownSentDialog({ feedback, humanReview = true, onClose, onFollowUp
             {followUps.map((f, i) => (
               <div key={`${f.at}-${i}`} className="text-sm wrap-break-word">
                 <span className="text-xs mr-1.5" style={{ color: 'var(--color-text-tertiary)' }}>
-                  {t('report.followUp.addedAt', { time: when(f.at) })}
+                  {t('chatView:report.followUp.addedAt', { time: when(f.at) })}
                 </span>
                 <span style={{ color: 'var(--color-text-primary)' }}>{f.note}</span>
               </div>
@@ -150,7 +150,7 @@ function ThumbDownSentDialog({ feedback, humanReview = true, onClose, onFollowUp
 
             <label className="flex flex-col gap-2 mt-1">
               <span className="text-sm font-medium" style={{ color: 'var(--color-text-secondary)' }}>
-                {t('report.followUp.addLabel')}
+                {t('chatView:report.followUp.addLabel')}
               </span>
               <textarea
                 value={note}
@@ -161,7 +161,7 @@ function ThumbDownSentDialog({ feedback, humanReview = true, onClose, onFollowUp
                 maxLength={4000}
                 rows={3}
                 disabled={busy}
-                placeholder={t('report.followUp.addPlaceholder')}
+                placeholder={t('chatView:report.followUp.addPlaceholder')}
                 className="w-full rounded-md px-3 py-2 text-sm resize-none"
                 style={{
                   backgroundColor: 'var(--color-bg-input)',
@@ -174,7 +174,7 @@ function ThumbDownSentDialog({ feedback, humanReview = true, onClose, onFollowUp
             {reviewRequested ? (
               <p className="flex items-start gap-1.5 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
                 <Info className="h-3.5 w-3.5 shrink-0 mt-px" aria-hidden="true" />
-                {t('report.followUp.reviewRequested')}
+                {t('chatView:report.followUp.reviewRequested')}
               </p>
             ) : humanReview && (
               <label
@@ -193,12 +193,12 @@ function ThumbDownSentDialog({ feedback, humanReview = true, onClose, onFollowUp
                     className="h-4 w-4 shrink-0"
                   />
                   <span className="text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
-                    {t('report.thumbs.reviewTitle')}
+                    {t('chatView:report.thumbs.reviewTitle')}
                   </span>
                 </span>
                 <span className="text-xs flex items-start gap-1" style={{ color: 'var(--color-text-tertiary)' }}>
                   <Info className="h-3 w-3 shrink-0 mt-0.5" aria-hidden="true" />
-                  {t('report.thumbs.reviewBody')}
+                  {t('chatView:report.thumbs.reviewBody')}
                 </span>
               </label>
             )}
@@ -214,10 +214,10 @@ function ThumbDownSentDialog({ feedback, humanReview = true, onClose, onFollowUp
             <>
               <span className="flex-1" />
               <Button variant="ghost" onClick={() => { setPhase('view'); setProblem(null); }} disabled={busy}>
-                {t('report.followUp.keep')}
+                {t('chatView:report.followUp.keep')}
               </Button>
               <Button variant="destructive" onClick={() => void withdraw()} disabled={busy}>
-                {t('report.followUp.withdrawConfirm')}
+                {t('chatView:report.followUp.withdrawConfirm')}
               </Button>
             </>
           ) : (
@@ -229,13 +229,13 @@ function ThumbDownSentDialog({ feedback, humanReview = true, onClose, onFollowUp
                 className="text-xs underline underline-offset-2 mr-auto disabled:opacity-50"
                 style={{ color: 'var(--color-text-secondary)' }}
               >
-                {t('report.followUp.withdraw')}
+                {t('chatView:report.followUp.withdraw')}
               </button>
               <Button variant="ghost" onClick={close} disabled={busy}>
                 {t('common.close')}
               </Button>
               <Button onClick={() => void send()} disabled={!canSend}>
-                {phase === 'sending' ? t('report.sending') : reported ? t('report.followUp.send') : t('report.followUp.sendAgain')}
+                {phase === 'sending' ? t('report.sending') : reported ? t('chatView:report.followUp.send') : t('chatView:report.followUp.sendAgain')}
               </Button>
             </>
           )}

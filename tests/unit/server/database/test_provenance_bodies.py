@@ -1,7 +1,7 @@
 """Content-addressed result-body store (``provenance_bodies``).
 
 Mirrors the mock-connection approach of ``test_provenance_insert.py`` /
-``test_market_insight_db.py``: ``store_result_body`` / ``sweep_orphan_bodies``
+``test_market_insight_db.py``: ``store_result_bodies`` / ``sweep_orphan_bodies``
 open their OWN pooled connection via ``get_db_connection``, so we patch that at
 the module's import path rather than passing a conn in. The object-storage layer
 (``upload_bytes`` / ``get_bytes`` / ``delete_object`` / ``is_storage_enabled``)
@@ -32,12 +32,15 @@ from src.server.database.provenance_bodies import (
     fetch_full_body,
     fetch_result_bodies,
     store_result_bodies,
-    store_result_body,
     sweep_orphan_bodies,
 )
 
 MOD = "src.server.database.provenance_bodies"
 SHA = "a" * 64
+
+
+async def _store_one(sha256, body, true_byte_len, content_type=None):
+    await store_result_bodies([(sha256, body, true_byte_len, content_type)])
 
 
 @pytest.fixture
@@ -104,7 +107,7 @@ class TestStoreResultBodyInline:
             patch(f"{MOD}.is_storage_enabled", return_value=True),
             patch(f"{MOD}._storage_upload_bytes") as upload,
         ):
-            await store_result_body(SHA, body, true_byte_len=len(body.encode()))
+            await _store_one(SHA, body, true_byte_len=len(body.encode()))
 
         # Inline body is the body verbatim; no spill, no upload.
         assert _insert_field(mock_cursor, "body_inline") == body
@@ -121,7 +124,7 @@ class TestStoreResultBodyInline:
             patch(f"{MOD}.is_storage_enabled", return_value=True),
             patch(f"{MOD}._storage_upload_bytes") as upload,
         ):
-            await store_result_body(SHA, body, true_byte_len=len(body.encode()))
+            await _store_one(SHA, body, true_byte_len=len(body.encode()))
         assert _insert_field(mock_cursor, "body_inline") == body
         assert _insert_field(mock_cursor, "object_key") is None
         upload.assert_not_called()
@@ -133,7 +136,7 @@ class TestStoreResultBodyInline:
             patch(f"{MOD}.is_storage_enabled", return_value=True),
             patch(f"{MOD}._storage_upload_bytes"),
         ):
-            await store_result_body(
+            await _store_one(
                 SHA, body, true_byte_len=2, content_type="application/json"
             )
         assert _insert_field(mock_cursor, "content_type") == "application/json"
@@ -151,7 +154,7 @@ class TestStoreResultBodySpill:
             patch(f"{MOD}.is_storage_enabled", return_value=True),
             patch(f"{MOD}._storage_upload_bytes", return_value=True) as upload,
         ):
-            await store_result_body(
+            await _store_one(
                 SHA, full, true_byte_len=len(full_bytes), content_type="text/plain"
             )
 
@@ -178,7 +181,7 @@ class TestStoreResultBodySpill:
             patch(f"{MOD}.is_storage_enabled", return_value=True),
             patch(f"{MOD}._storage_upload_bytes", return_value=True),
         ):
-            await store_result_body(SHA, body, true_byte_len=len(body.encode()))
+            await _store_one(SHA, body, true_byte_len=len(body.encode()))
         inline = _insert_field(mock_cursor, "body_inline")
         # No replacement chars / partial bytes — clean decode under the cap.
         assert len(inline.encode()) <= RESULT_BODY_MAX_BYTES
@@ -197,7 +200,7 @@ class TestStoreResultBodySpill:
             patch(f"{MOD}.is_storage_enabled", return_value=True),
             patch(f"{MOD}._storage_upload_bytes", return_value=True) as upload,
         ):
-            await store_result_body(
+            await _store_one(
                 "../evil", full, true_byte_len=len(full.encode())
             )
         upload.assert_not_called()
@@ -213,7 +216,7 @@ class TestStoreResultBodySpill:
             patch(f"{MOD}.is_storage_enabled", return_value=True),
             patch(f"{MOD}._storage_upload_bytes", return_value=False),
         ):
-            await store_result_body(SHA, full, true_byte_len=len(full.encode()))
+            await _store_one(SHA, full, true_byte_len=len(full.encode()))
         assert _insert_field(mock_cursor, "object_key") is None
         # byte_len still reflects the true length (truncation still inferable).
         assert _insert_field(mock_cursor, "byte_len") == len(full.encode())
@@ -230,7 +233,7 @@ class TestStoreResultBodyNoBucket:
             patch(f"{MOD}.is_storage_enabled", return_value=False),
             patch(f"{MOD}._storage_upload_bytes") as upload,
         ):
-            await store_result_body(SHA, full, true_byte_len=len(full.encode()))
+            await _store_one(SHA, full, true_byte_len=len(full.encode()))
         upload.assert_not_called()
         assert _insert_field(mock_cursor, "object_key") is None
         inline = _insert_field(mock_cursor, "body_inline")
@@ -247,7 +250,7 @@ class TestStoreResultBodyConflict:
         # Bodies are immutable + content-addressed, so a dedup hit must be a pure
         # no-op: ON CONFLICT DO NOTHING (no row rewrite, no last_seen bump, no WAL).
         with patch(f"{MOD}.is_storage_enabled", return_value=False):
-            await store_result_body(SHA, "body", true_byte_len=4)
+            await _store_one(SHA, "body", true_byte_len=4)
         sql = next(
             c.args[0]
             for c in mock_cursor.execute.call_args_list
@@ -270,7 +273,7 @@ class TestStoreResultBodyConflict:
         from src.server.database.provenance_bodies import _REUSE_TOUCH_AFTER_DAYS
 
         with patch(f"{MOD}.is_storage_enabled", return_value=False):
-            await store_result_body(SHA, "body", true_byte_len=4)
+            await _store_one(SHA, "body", true_byte_len=4)
         calls = mock_cursor.execute.call_args_list
         update_idx = next(
             i for i, c in enumerate(calls)
@@ -295,8 +298,8 @@ class TestStoreResultBodyConflict:
         # exactly one row (the DB enforces single-row; we assert the same key +
         # same body are written, so a re-store can't change the stored body).
         with patch(f"{MOD}.is_storage_enabled", return_value=False):
-            await store_result_body(SHA, "body-A", true_byte_len=6)
-            await store_result_body(SHA, "body-A", true_byte_len=6)
+            await _store_one(SHA, "body-A", true_byte_len=6)
+            await _store_one(SHA, "body-A", true_byte_len=6)
         inserts = [
             c
             for c in mock_cursor.execute.call_args_list
@@ -373,12 +376,12 @@ class TestStoreResultBodiesBatch:
 class TestStoreResultBodyBestEffort:
     @pytest.mark.asyncio
     async def test_empty_sha_is_noop(self, patched_db, mock_cursor):
-        await store_result_body("", "body", true_byte_len=4)
+        await _store_one("", "body", true_byte_len=4)
         mock_cursor.execute.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_empty_body_is_noop(self, patched_db, mock_cursor):
-        await store_result_body(SHA, "", true_byte_len=0)
+        await _store_one(SHA, "", true_byte_len=0)
         mock_cursor.execute.assert_not_called()
 
     @pytest.mark.asyncio
@@ -393,7 +396,7 @@ class TestStoreResultBodyBestEffort:
             patch(f"{MOD}.get_db_connection", new=_boom),
             patch(f"{MOD}.is_storage_enabled", return_value=False),
         ):
-            await store_result_body(SHA, "body", true_byte_len=4)  # no raise
+            await _store_one(SHA, "body", true_byte_len=4)  # no raise
 
     @pytest.mark.asyncio
     async def test_raising_storage_layer_does_not_propagate(
@@ -407,7 +410,7 @@ class TestStoreResultBodyBestEffort:
                 side_effect=RuntimeError("s3 down"),
             ),
         ):
-            await store_result_body(SHA, full, true_byte_len=len(full.encode()))
+            await _store_one(SHA, full, true_byte_len=len(full.encode()))
         # Upload raised before the INSERT, so no row is written, but no raise.
         assert not any(
             "INSERT INTO provenance_result_bodies" in c.args[0]
@@ -731,7 +734,7 @@ class TestBodyCapStaysInSyncWithAgentSide:
         # keep the server side out of the agent import graph; both copies MUST
         # hold the same value — the inline/spill boundary IS the in-sandbox
         # transport cap. Pin the invariant so editing one can't silently desync.
-        from ptc_agent.agent.provenance.types import (
+        from harness.agent.provenance.types import (
             RESULT_BODY_MAX_BYTES as AGENT_MAX_BYTES,
         )
 

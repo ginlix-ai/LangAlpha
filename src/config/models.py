@@ -155,19 +155,6 @@ class RedisTTLConfig(BaseModel):
         default=300, description="TTL for workflow cancel flag (5 minutes)"
     )
     market_watch: int = Field(default=21600, description="Market watch list TTL in seconds")
-    memo_metadata_inflight: int = Field(
-        default=300,
-        description=(
-            "TTL for the cross-worker visibility key marking a memo metadata "
-            "task as in flight (5 minutes)"
-        ),
-    )
-    memo_metadata_cancel: int = Field(
-        default=60,
-        description=(
-            "TTL for the cooperative cross-worker memo metadata cancel flag (1 minute)"
-        ),
-    )
 
 
 class RedisSWRConfig(BaseModel):
@@ -320,15 +307,15 @@ class McpDescriptionsConfig(BaseModel):
 class ThreadSearchConfig(BaseModel):
     """The sweep that keeps conversation search's index whole.
 
-    A turn is indexed as it settles, in the process that ran it; each pass
-    finds the recently settled turns that trigger missed (a worker lost, a
-    deploy) and retries the answers whose read failed, and the deployment
-    walks every thread, the backfill for turns that settled before search
-    existed, then again each day. One worker sweeps at a time. Each batch
-    takes ``batch_threads`` threads; the walk goes in slices of a few
-    seconds' work, each resting at least as long as it took and never less
-    than ``pause_seconds``, so a backfill never holds the database or the
-    checkpoint reader for long. Off, turns are still indexed as they settle.
+    A turn is indexed as it settles, in the process that ran it, and so is a
+    background task's report; each pass finds the recently settled ones that
+    trigger missed (a worker lost, a deploy) and retries those whose read
+    failed, and the deployment walks every thread, the backfill for what
+    settled before search existed, then again each day. One worker sweeps at a
+    time. Each batch takes ``batch_threads`` threads; the walk goes in slices
+    of a few seconds' work, each resting at least as long as it took and never
+    less than ``pause_seconds``, so a backfill never holds the database or the
+    checkpoint reader for long. Off, both are still indexed as they settle.
     """
 
     enabled: bool = Field(default=True)
@@ -485,7 +472,7 @@ class WorkflowOrchestrationConfig(BaseModel):
 
     enabled: bool = Field(
         default=True,
-        description="Expose the RunWorkflow tool to the PTC main agent",
+        description="Expose the RunWorkflow tool to the main agent",
     )
     memory_limit_mb: int = Field(
         default=128,
@@ -678,6 +665,16 @@ class DriveConfig(BaseModel):
             "allowance takes that instead"
         ),
     )
+    max_organization_bytes: int = Field(
+        default=50 * 1024 * 1024 * 1024,
+        ge=0,
+        description=(
+            "Bytes the live files of an organization's spaces (its own and "
+            "its teams') may keep between them with object storage, their old "
+            "versions included; the trash is not counted. Without object "
+            "storage each of those spaces takes max_space_bytes_in_database"
+        ),
+    )
     max_space_bytes_in_database: int = Field(
         default=512 * 1024 * 1024,
         ge=0,
@@ -810,7 +807,11 @@ class InfrastructureConfig(BaseModel):
 
     # CORS Settings
     allowed_origins: List[str] = Field(
-        default_factory=lambda: ["*"], description="Allowed CORS origins"
+        default_factory=list,
+        description=(
+            "Allowed CORS origins; empty is the app's own (SERVER_BASE_URL, "
+            "PUBLIC_APP_URL), and '*' any page's, never with credentials"
+        ),
     )
 
     # Background Execution

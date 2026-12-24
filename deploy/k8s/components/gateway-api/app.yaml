@@ -1,0 +1,23 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: langalpha
+  labels:
+    app.kubernetes.io/component: router
+spec:
+  parentRefs:
+    # A Gateway reachable from your private network alone. An overlay names its own.
+    - name: langalpha-private
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: web
+          port: 8080
+      # A turn's stream can stay open for hours. 0s turns the route's request
+      # timeout off; an implementation that refuses it takes a long value
+      # instead, and the app reconnects from its cursor when one is cut.
+      timeouts:
+        request: 0s

@@ -78,8 +78,8 @@ def test_yfinance_hk_epochs_pass_through(yf_hk_1h):
     assert [r.ts_event for r in series.records] == sorted(r["ts_utc_ms"] for r in yf_hk_1h["data"])
 
 
-def test_ginlix_data_normalizes_to_series():
-    """ginlix-data bars are epoch-ms already; normalize_series wraps them with
+def test_langalpha_data_normalizes_to_series():
+    """LangAlpha Data bars are epoch-ms already; normalize_series wraps them with
     a declared header (publisher, treatment, tier) and ascending records."""
     normalize = series_normalizer("langalpha-data")
     ref = to_canonical("AAPL")

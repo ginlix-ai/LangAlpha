@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from ptc_agent.core.sandbox.providers import (
+from harness.core.sandbox.providers import (
     METERED_KINDS,
     ALLOCATION_KINDS,
     MACHINE_KINDS,
@@ -30,7 +30,7 @@ from src.server.services.computer_usage.transitions import metered_kinds, metric
 metered_kinds(), metric_kinds()
 loaded = sorted(
     m for m in sys.modules
-    if m.startswith("ptc_agent.core.sandbox.providers.")
+    if m.startswith("harness.core.sandbox.providers.")
     and m.rpartition(".")[2] in ("daytona", "docker", "e2b", "local", "ssh")
 )
 print("LOADED=" + ",".join(loaded))
@@ -77,7 +77,7 @@ def test_the_ledgers_kinds_load_no_provider_module():
 def test_a_deployment_builds_computers_only_on_a_kind_it_can_rebuild(kinds, builds):
     from types import SimpleNamespace
 
-    from ptc_agent.core.sandbox.providers import builds_computers
+    from harness.core.sandbox.providers import builds_computers
 
     sandbox = SimpleNamespace(creatable_providers=lambda: kinds)
     assert builds_computers(sandbox) is builds

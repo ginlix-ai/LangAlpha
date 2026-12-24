@@ -41,27 +41,22 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 
-from ptc_agent.config.core import MCPServerConfig
+from harness.config.core import MCPServerConfig
 from src.server.database.mcp_oauth import SERVABLE, ConnectionStatus
 from src.server.database.org_keys import org_key
-from src.server.database.shared_workspaces import is_holder
 from src.server.services.account_contract import OrgConnector
-from src.server.services.shared_workspaces.holder import withheld_from_holder
+from src.server.services.mcp_audience import Withheld, withheld_builtins
 from src.server.services.tool_binding import (
     BindingPlan,
+    app_tools,
     inputs_from_row,
     resolve_plan,
-)
-from src.server.services.brokerage_capabilities import (
-    denied_tools,
-    group_keys_for,
-    vendor_for_url,
 )
 from src.server.services.mcp_descriptions.prompt_text import (
     effective_description,
     profiles_by_server,
 )
-from src.server.services import org_connectors, platform_client
+from src.server.services import connector_families, org_connectors, platform_client
 
 if TYPE_CHECKING:
     from src.server.models.mcp_server import OrgConnectorEntry
@@ -69,7 +64,7 @@ if TYPE_CHECKING:
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
-def _canonical_server_url(url: str | None) -> str:
+def canonical_server_url(url: str | None) -> str:
     """Normalize an MCP endpoint for consent comparison.
 
     Case-folds scheme/host, drops the default port, and trims a trailing path
@@ -100,7 +95,7 @@ def _canonical_server_url(url: str | None) -> str:
 
 def same_consented_url(a: str | None, b: str | None) -> bool:
     """Whether two URLs address the same consented endpoint (see canonicalizer)."""
-    return _canonical_server_url(a) == _canonical_server_url(b)
+    return canonical_server_url(a) == canonical_server_url(b)
 
 # Same hard-coded logger name request_prep uses — existing log routing keys off it.
 logger = logging.getLogger("src.server.handlers.chat_handler")
@@ -108,7 +103,7 @@ logger = logging.getLogger("src.server.handlers.chat_handler")
 
 # Vault-reference resolution (``${vault:NAME}``) happens in-sandbox in Phase 2,
 # not here — this module is the merge/convert chokepoint only. The canonical
-# pattern lives in ``ptc_agent.core.mcp_sanitize.VAULT_REF_RE`` (Lane A); the
+# pattern lives in ``harness.core.mcp_sanitize.VAULT_REF_RE`` (Lane A); the
 # Phase 2 secret-resolution codegen should import it from there.
 
 
@@ -124,7 +119,9 @@ class State(StrEnum):
     """How a server participates in one workspace's effective set.
 
     Only ``ACTIVE`` servers run. The other two are carried so the API can
-    render a re-enable affordance.
+    render a re-enable affordance, except a user server at a host whose pack
+    does not run here: carried only so its owner can delete it, since turning
+    it on is refused, and ``DISABLED`` unless this workspace tombstoned it.
     """
 
     ACTIVE = "active"
@@ -211,6 +208,14 @@ class ResolvedMCP:
     #: The organization's connectors this set was resolved from, for the
     #: host-side discovery an acquire kicks for those not yet discovered.
     org_connectors: tuple[OrgConnector, ...] = ()
+    #: Built-ins this user goes without (``mcp_audience``): left out of
+    #: ``entries`` rather than listed as off, since no switch of theirs could
+    #: turn one on. Their names stay reserved.
+    withheld_builtin_names: frozenset[str] = frozenset()
+    #: Whether an audience source gave no answer, so a built-in the user is
+    #: admitted to may be withheld: a set to serve this turn and not to keep.
+    #: Read by the computer's view alone, so no pack's contract.
+    _audience_unknown: bool = False
 
     def _names(self, origin: Origin, state: State) -> frozenset[str]:
         return frozenset(
@@ -225,6 +230,13 @@ class ResolvedMCP:
     @cached_property
     def disabled_builtin_names(self) -> frozenset[str]:
         return self._names(Origin.BUILTIN, State.DISABLED)
+
+    @cached_property
+    def hidden_builtin_names(self) -> frozenset[str]:
+        """Built-ins the workspace has none of: switched off, or withheld.
+        The built-in registry carries every one, so whatever is built on it
+        for the workspace leaves these out."""
+        return self.disabled_builtin_names | self.withheld_builtin_names
 
     @cached_property
     def binding_plans_by_name(self) -> dict[str, BindingPlan]:
@@ -282,34 +294,59 @@ def builtin_names(*, enabled_only: bool = False) -> set[str]:
     the set. A user server may take none of them, a disabled one included;
     an organization connector only stays off the ones a workspace resolves
     (``enabled_only``), as the resolver reserves for it."""
-    from src.server.app import setup
+    from src.server import runtime
 
-    if setup.agent_config is None:
+    if runtime.agent_config is None:
         return set()
     return {
-        s.name for s in setup.agent_config.mcp.servers
+        s.name for s in runtime.agent_config.mcp.servers
         if not enabled_only or getattr(s, "enabled", True)
     }
 
 
 async def account_disabled_builtins(user_id: str) -> frozenset[str]:
-    """Built-in names this account has switched off, by either route.
-
-    Two different writes produce the same subtraction: a per-server disable,
-    and a disable of the bundle that ships the server. Both outrank every
-    workspace, so every surface that asks "is this off for the whole account"
-    has to mean both — asked once here rather than assembled per call site,
-    which is how the workspace re-enable came to report success for a name it
-    could not turn back on.
-    """
+    """Servers switched off directly or through a bundle."""
     from src.server.database.account_disables import list_account_disables
-    from src.server.services.plugins.bundled import enforcement_owners
+    from src.server.services.plugins.bundled import disabled_components
 
-    disables = await list_account_disables(user_id)
-    if not disables.bundles:
-        return disables.servers
-    owned, _ = enforcement_owners().owned_by(disables.bundles)
-    return disables.servers | owned
+    return disabled_components(await list_account_disables(user_id)).servers
+
+
+@dataclass(frozen=True)
+class BuiltinAccess:
+    """One account snapshot. Keep disabled rows for settings and omit audience refusals."""
+
+    enabled: tuple[MCPServerConfig, ...]
+    disabled: frozenset[str]
+    withheld: Withheld
+
+    @cached_property
+    def offered(self) -> tuple[MCPServerConfig, ...]:
+        return tuple(s for s in self.enabled if s.name not in self.withheld.names)
+
+    @cached_property
+    def available(self) -> frozenset[str]:
+        return frozenset(s.name for s in self.offered if s.name not in self.disabled)
+
+
+async def builtin_access(
+    servers: Sequence[MCPServerConfig],
+    user_id: str | None,
+    *,
+    disabled: frozenset[str] | None = None,
+) -> BuiltinAccess:
+    """Resolve the built-ins before workspace switches or worker-local discovery."""
+    enabled = tuple(s for s in servers if getattr(s, "enabled", True))
+    if not user_id:
+        withheld = Withheld(frozenset(s.name for s in enabled if s.audience is not None))
+        disabled = frozenset()
+    elif disabled is None:
+        disabled, withheld = await asyncio.gather(
+            account_disabled_builtins(user_id), withheld_builtins(enabled, user_id)
+        )
+    else:
+        withheld = await withheld_builtins(enabled, user_id)
+    return BuiltinAccess(enabled, disabled, withheld)
 
 
 def reserved_catalog_names() -> set[str]:
@@ -320,9 +357,7 @@ def reserved_catalog_names() -> set[str]:
     the feature was built against: every create and import door mints a
     catalog row, and a name is only reserved if all of them agree it is.
     """
-    from src.server.services.brokerages import brokerage_names
-
-    return builtin_names() | brokerage_names()
+    return builtin_names() | connector_families.reserved_names()
 
 
 def user_row_to_server_config(
@@ -425,17 +460,6 @@ async def resolve_mcp_config(
     from src.server.models.mcp_server import probe_ok, snapshot_probe
     from src.server.services.mcp_sources import user_tier_rows
 
-    # Built-ins from the global config, enabled only, in declaration order.
-    builtin_servers = [
-        s for s in base_config.mcp.servers
-        if getattr(s, "enabled", True)
-    ]
-    builtin_name_set = {s.name for s in builtin_servers}
-    if is_holder(user_id):
-        # Not a disable a member could undo: the holder's computer never
-        # carries them, so they are left out rather than listed as off.
-        builtin_servers = [s for s in builtin_servers if not withheld_from_holder(s)]
-
     # Version is read BEFORE the rows (READ COMMITTED, not a snapshot) so a
     # concurrent mutation can only skew toward (older version, newer rows) —
     # the live version then exceeds what we cache and the next acquire
@@ -455,14 +479,21 @@ async def resolve_mcp_config(
     # when the policy that gates it is unknown: an outage must not resolve a
     # set the policy narrows as if it did not.
     # The organization's list reads nothing unless the deployment serves it.
-    user_rows, connections, user_disabled_builtins, connectors = await asyncio.gather(
+    # Who the user is decides some built-ins too (``mcp_audience``): read
+    # after the version like the rows, so a role written with its bump can
+    # only pair with an older version, which the next acquire re-resolves.
+    user_rows, connections, access, connectors = await asyncio.gather(
         user_tier_rows(user_id),
         list_connections(user_id),
-        account_disabled_builtins(user_id),
+        builtin_access(base_config.mcp.servers, user_id),
         org_connectors.org_connectors_for(user_id),
     )
     if user_rows is None or connectors is None:
         raise platform_client.quota_service_unavailable()
+    builtin_servers = access.offered
+    withheld = access.withheld
+    user_disabled_builtins = access.disabled
+    builtin_name_set = {s.name for s in access.enabled}
 
     # Short-circuit: nothing user-level and no workspace rows ⇒ the effective
     # set IS the built-in list (same objects, no copies).
@@ -473,6 +504,8 @@ async def resolve_mcp_config(
                 for s in builtin_servers
             ),
             version=version,
+            withheld_builtin_names=withheld.names,
+            _audience_unknown=withheld.unknown,
         )
 
     # A revoked connection is history, not a claim on the row: it neither binds
@@ -497,13 +530,10 @@ async def resolve_mcp_config(
     # (``grant_scope._probe_ok``). Honouring it earlier would take the tool out
     # of the sandbox with nothing to replace it, so an unprobed row clamps to
     # the sandbox exactly like a stdio one and the override goes live the
-    # moment a verdict lands. Read only where some row could be in that
-    # position: an OAuth row is decided by its connection instead.
+    # moment a verdict lands. The list also says which tools have a page of
+    # their own, signed in or not, so any row the relay can dial reads it.
     snapshots = None
-    if any(
-        row.get("transport") == "http" and row["name"] not in connection_by_server
-        for row in user_rows
-    ):
+    if any(row.get("transport") == "http" for row in user_rows):
         from src.server.database.mcp_tool_schemas import get_user_tool_schemas
         from src.server.services.mcp_discovery import ToolSnapshotIndex
 
@@ -535,6 +565,7 @@ async def resolve_mcp_config(
 
     inherited_servers: list[MCPServerConfig] = []
     tombstoned_inherited: list[MCPServerConfig] = []
+    unserved_servers: list[tuple[MCPServerConfig, State]] = []
     user_row_by_name = {row["name"]: row for row in user_rows}
     profiles = await profiles_by_server(user_id, user_rows, connection_by_server)
     for row in user_rows:
@@ -594,13 +625,24 @@ async def resolve_mcp_config(
                 name, user_id, exc_info=True,
             )
             continue
-        if name in tombstoned_user_names:
+        if connector_families.unserved(cfg.url) is not None:
+            # Nothing here keeps the rules its host's pack has for it, so it
+            # runs nowhere; still listed, so its owner can delete it. A
+            # tombstone still says the workspace switched it off.
+            unserved_servers.append(
+                (
+                    cfg,
+                    State.TOMBSTONED if name in tombstoned_user_names else State.DISABLED,
+                )
+            )
+        elif name in tombstoned_user_names:
             tombstoned_inherited.append(cfg)
         else:
             inherited_servers.append(cfg)
 
     inherited_servers.sort(key=lambda s: s.name)
     tombstoned_inherited.sort(key=lambda s: s.name)
+    unserved_servers.sort(key=lambda s: s[0].name)
 
     plugin_name_by_server = {
         row["name"]: row["plugin_name"]
@@ -633,16 +675,18 @@ async def resolve_mcp_config(
         """
         connection = connection_by_server.get(cfg.name)
         if connection is None:
-            return denied_tools(vendor_for_url(cfg.url), ())
-        vendor = vendor_for_url(connection.get("server_url"))
+            return connector_families.denied_tools(
+                connector_families.member_for_url(cfg.url), ()
+            )
+        vendor = connector_families.member_for_url(connection.get("server_url"))
         capabilities = connection.get("granted_capabilities")
-        if capabilities is None and group_keys_for(vendor):
+        if capabilities is None and connector_families.group_keys_for(vendor):
             logger.warning(
                 "[MCP] user %s connection %r has no recorded capability "
                 "consent; refusing every curated tool until it is reconnected",
                 user_id, cfg.name,
             )
-        return denied_tools(vendor, capabilities or ())
+        return connector_families.denied_tools(vendor, capabilities or ())
 
     def _binding_plan(cfg: MCPServerConfig) -> tuple[BindingPlan, bool]:
         """Which path each granted tool takes, and whether a probe still gates
@@ -659,19 +703,21 @@ async def resolve_mcp_config(
         the headers work.
         """
         connection = connection_by_server.get(cfg.name)
-        inputs = inputs_from_row(user_row_by_name.get(cfg.name))
+        snapshot = snapshots.snapshot(cfg) if snapshots is not None else None
+        inputs = inputs_from_row(
+            user_row_by_name.get(cfg.name), app_tools((snapshot or {}).get("tools"))
+        )
         if connection is not None:
             return resolve_plan(
-                vendor_for_url(connection.get("server_url")),
+                connector_families.member_for_url(connection.get("server_url")),
                 connection.get("granted_capabilities") or (),
                 inputs,
             ), False
         # Planning off ``()`` is deliberate: a row that never went through a
         # consent screen is denied a curated vendor's whole curation, while
         # its uncurated tools still take the path the row asked for.
-        vendor = vendor_for_url(cfg.url)
+        vendor = connector_families.member_for_url(cfg.url)
         plan = resolve_plan(vendor, (), inputs)
-        snapshot = snapshots.snapshot(cfg) if snapshots is not None else None
         if not inputs.relayable or probe_ok(snapshot):
             return plan, False
         return (
@@ -694,12 +740,12 @@ async def resolve_mcp_config(
 
     # Entry order IS the API's row order: the running set first (built-ins,
     # then inherited), then the carried-but-not-running rows.
+    active_builtins = access.available - disabled_builtins
     entries: list[ResolvedServer] = [
         *(
             ResolvedServer(config=s, origin=Origin.BUILTIN, state=State.ACTIVE)
             for s in builtin_servers
-            if s.name not in disabled_builtins
-            and s.name not in user_disabled_builtins
+            if s.name in active_builtins
         ),
         *(e for e in org_entries if e.state is State.ACTIVE),
         *(_user_entry(s, State.ACTIVE) for s in inherited_servers),
@@ -715,16 +761,29 @@ async def resolve_mcp_config(
                 ),
             )
             for s in builtin_servers
-            if s.name in disabled_builtins or s.name in user_disabled_builtins
+            if s.name not in active_builtins
         ),
         *(e for e in org_entries if e.state is not State.ACTIVE),
         *(_user_entry(s, State.TOMBSTONED) for s in tombstoned_inherited),
+        # No plan and no consent filter: nothing of it is bound either way.
+        *(
+            ResolvedServer(
+                config=s,
+                origin=Origin.USER,
+                state=state,
+                oauth_status=oauth_status_by_name.get(s.name),
+                plugin_name=plugin_name_by_server.get(s.name),
+            )
+            for s, state in unserved_servers
+        ),
     ]
     return ResolvedMCP(
         entries=tuple(entries),
         version=version,
         org_digest=org_connectors.org_digest(connectors),
         org_connectors=tuple(connectors),
+        withheld_builtin_names=withheld.names,
+        _audience_unknown=withheld.unknown,
     )
 
 

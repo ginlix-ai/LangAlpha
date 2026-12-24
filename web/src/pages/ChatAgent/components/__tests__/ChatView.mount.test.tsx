@@ -67,7 +67,7 @@ describe('ChatView mounting harness', () => {
   it('floats the reconnecting chip over the composer, outside the transcript', () => {
     chatState.isReconnecting = true;
     mountChatView(ChatView);
-    const chip = screen.getByText('chat.reconnecting');
+    const chip = screen.getByText('chatView:chat.reconnecting');
     // In the transcript, a reconnect that catches up would take the line out
     // from under a reader at the end and drop the reply by its height.
     expect(chip.closest('[data-transcript-status]')).toBeNull();
@@ -77,7 +77,7 @@ describe('ChatView mounting harness', () => {
     chatState.modelStatus = { kind: 'retrying', model: 'm1', attempt: 0, maxRetries: 2 };
     chatState.isLoading = true;
     mountChatView(ChatView);
-    expect(screen.getByText('chat.modelRetrying')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.modelRetrying')).toBeInTheDocument();
   });
 
   it('renders the error banner for a string error when idle', () => {

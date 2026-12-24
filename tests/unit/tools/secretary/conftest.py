@@ -15,9 +15,11 @@ import pytest
 def _no_committed_texts():
     """No test reaches the stored slices or the checkpoints: no turn has a
     committed text to read unless a test patches one in."""
+    from src.server.services.history.committed import CommittedTexts
+
     with patch(
-        "src.server.services.history.committed.committed_texts",
-        AsyncMock(return_value={}),
+        "src.server.services.history.committed.read_committed_texts",
+        AsyncMock(return_value=CommittedTexts({}, frozenset())),
     ):
         yield
 

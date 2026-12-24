@@ -70,7 +70,7 @@ describe('WorkflowRunCard refused launch', () => {
     expect(screen.getByTestId('workflow-failure-detail')).toHaveTextContent(
       "Unknown workflow 'no-such-workflow-xyz'",
     );
-    expect(screen.getByText('chat.taskCard.statusFailed')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.taskCard.statusFailed')).toBeInTheDocument();
   });
 
   it('leaves a launch that did start to its run for the account of why', () => {
@@ -112,7 +112,7 @@ describe('WorkflowRunCard refused launch', () => {
     });
 
     expect(screen.queryByTestId('workflow-failure-detail')).toBeNull();
-    expect(screen.getByText('chat.taskCard.statusFailed')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.taskCard.statusFailed')).toBeInTheDocument();
   });
 
   it('does not fall back to the launch reply when a failed run carries no error', () => {

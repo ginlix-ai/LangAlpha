@@ -22,6 +22,7 @@ import {
 import {
   applyFeedEvent,
   getEffectiveObservation,
+  getThreadAttention,
   resetThreadLifecycle,
 } from '../store';
 import { isThreadRemoved } from '@/lib/deletedThreads';
@@ -611,6 +612,22 @@ describe('threadLifecycleFeed — thread_tuning', () => {
     expect(invalidate).not.toHaveBeenCalledWith({ queryKey: queryKeys.threads.detail('t3') });
   });
 
+  it('rereads an analyst thread when a hand-off changed only its model', async () => {
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    const key = queryKeys.threads.detail('t1');
+    const tuning = { reasoning_effort: 'low', fast_mode: null };
+    queryClient.setQueryData(key, { thread_id: 't1', llm_model: 'old', ...tuning });
+    invalidate.mockClear();
+    conns[0].emit({
+      event: 'thread_lifecycle', type: 'thread_tuning', thread_id: 't1',
+      llm_model: 'new', ...tuning,
+    });
+    await flush(400);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: key });
+  });
+
   it("only marks the row stale while this tab's own pick on it is saving", async () => {
     const getThread = vi.fn().mockResolvedValue({ thread_id: 't1', reasoning_effort: 'low' });
     const key = queryKeys.threads.detail('t1');
@@ -970,6 +987,77 @@ describe('threadLifecycleFeed: agent requests waiting on the user', () => {
     await flush(400);
     expect(queryClient.getQueryState(pendingKey)?.isInvalidated).toBe(false);
   });
+
+  // A computer's `la vault delete` changes the vault with no request of the
+  // app's own, so only the event refreshes an open Secrets list.
+  it('a vault_changed event reads the secrets and MCP status again', async () => {
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    queryClient.setQueryData(queryKeys.userVault.secrets(), { secrets: [] });
+    queryClient.setQueryData(queryKeys.mcp.all, []);
+
+    conns[0].emit({ event: 'thread_lifecycle', type: 'vault_changed' });
+    await flush();
+
+    expect(queryClient.getQueryState(queryKeys.userVault.secrets())?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(queryKeys.mcp.all)?.isInvalidated).toBe(true);
+  });
+
+  // The feed has no replay, so a vault_changed sent while detached is lost.
+  it("a connection's first snapshot reads the secrets again, and a later one leaves them", async () => {
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    queryClient.setQueryData(queryKeys.userVault.secrets(), { secrets: [] });
+    queryClient.setQueryData(queryKeys.mcp.all, []);
+
+    conns[0].emit(frame(1));
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.userVault.secrets())?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(queryKeys.mcp.all)?.isInvalidated).toBe(true);
+
+    queryClient.setQueryData(queryKeys.userVault.secrets(), { secrets: [] });
+    queryClient.setQueryData(queryKeys.mcp.all, []);
+    conns[0].emit(frame(2));
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.userVault.secrets())?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(queryKeys.mcp.all)?.isInvalidated).toBe(false);
+
+    // The server closes at its duration cap; the next connection resyncs again.
+    await flush(31_000);
+    conns[0].close();
+    await flush();
+    liveConns()[0].emit(frame(3));
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.userVault.secrets())?.isInvalidated).toBe(true);
+  });
+
+  // The server can lose its Redis subscription while the stream stays open,
+  // so a vault_changed sent in that gap shows only as a moved generation.
+  it('a snapshot whose vault generation moved reads the secrets again, and one that did not leaves them', async () => {
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    const frame = (seq: number, vault: string | null) => ({
+      event: 'snapshot', as_of_seq: seq, oldest_included_unseen_seq: 0, live: [], unseen: [], vault_generation: vault,
+    });
+    const fresh = () => queryClient.setQueryData(queryKeys.userVault.secrets(), { secrets: [] });
+    const stale = () => queryClient.getQueryState(queryKeys.userVault.secrets())?.isInvalidated;
+
+    conns[0].emit(frame(1, '4'));
+    await flush(400);
+
+    fresh();
+    conns[0].emit(frame(2, '4'));
+    await flush(400);
+    expect(stale()).toBe(false);
+
+    conns[0].emit(frame(3, null));
+    await flush(400);
+    expect(stale()).toBe(false);
+
+    conns[0].emit(frame(4, '5'));
+    await flush(400);
+    expect(stale()).toBe(true);
+  });
 });
 
 describe('threadLifecycleFeed: vendor terms waiting on the user', () => {
@@ -1031,5 +1119,205 @@ describe('threadLifecycleFeed: vendor terms waiting on the user', () => {
     conns[0].emit(frame(2));
     await flush(400);
     expect(queryClient.getQueryState(pendingKey)?.isInvalidated).toBe(false);
+  });
+});
+
+describe('threadLifecycleFeed: computer status', () => {
+  const listKey = queryKeys.computers.lists();
+  const machine = (status: string) => ({
+    computers: [{ computer_id: 'c-ml', kind: 'ssh', name: 'ml-server', status }],
+    total: 1,
+  });
+  const statusOf = () =>
+    queryClient.getQueryData<{ computers: { status: string }[] }>(listKey)?.computers[0].status;
+
+  it('writes a computer_status event into the cached list and reads the list again', async () => {
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    queryClient.setQueryData(listKey, machine('running'));
+
+    const stoppedAt = '2026-12-08T09:30:00Z';
+    conns[0].emit({
+      event: 'thread_lifecycle', type: 'computer_status', computer_id: 'c-ml', status: 'stopped', stopped_at: stoppedAt,
+    });
+    await flush();
+
+    expect(statusOf()).toBe('stopped');
+    // The server's time, so "Disconnected since" names this stop and not the one before.
+    expect(queryClient.getQueryData<{ computers: { stopped_at?: string | null }[] }>(listKey)?.computers[0].stopped_at)
+      .toBe(stoppedAt);
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+  });
+
+  it('ignores an event that names no computer or status', async () => {
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    queryClient.setQueryData(listKey, machine('running'));
+
+    conns[0].emit({ event: 'thread_lifecycle', type: 'computer_status', status: 'stopped' });
+    conns[0].emit({ event: 'thread_lifecycle', type: 'computer_status', computer_id: 'c-ml' });
+    await flush();
+
+    expect(statusOf()).toBe('running');
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(false);
+  });
+
+  it("reads the computers again on a connection's first snapshot, a missed event having no replay", async () => {
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    queryClient.setQueryData(listKey, machine('running'));
+
+    const filesKey = queryKeys.workspaceFiles.byWs('ws-1');
+    queryClient.setQueryData(filesKey, { files: [] });
+
+    conns[0].emit({ event: 'snapshot', as_of_seq: 1, oldest_included_unseen_seq: 0, live: [], unseen: [] });
+    await flush(400);
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+    // A panel left on a backup while the feed was down reads its files again.
+    expect(queryClient.getQueryState(filesKey)?.isInvalidated).toBe(true);
+
+    queryClient.setQueryData(listKey, machine('running'));
+    conns[0].emit({ event: 'snapshot', as_of_seq: 2, oldest_included_unseen_seq: 0, live: [], unseen: [] });
+    await flush(400);
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(false);
+  });
+});
+
+describe("threadLifecycleFeed — a bot's conversation", () => {
+  const conversation = {
+    thread_id: 't-bot', workspace_id: 'ws-home', title: 'Ada', bot_role: 'conversation', handle: 'ada-9976',
+    run_status: 'completed', latest_run_seq: 3, latest_run_id: 'r3', last_seen_run_seq: 2,
+  };
+  const key = queryKeys.threads.botConversations();
+  const bots = () => ({ threads: [conversation] });
+
+  it('reads the bots list again when a snapshot no longer has a run it holds live', async () => {
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    // Consume the connection's first-snapshot resync so the periodic path runs.
+    conns[0].emit({ event: 'snapshot', as_of_seq: 1, oldest_included_unseen_seq: 0, live: [], unseen: [] });
+    await flush(400);
+    queryClient.setQueryData(queryKeys.bots.list(), []);
+    queryClient.setQueryData(key, { threads: [{ ...conversation, run_status: 'running' }] });
+
+    // Still live in the snapshot: nothing to read.
+    conns[0].emit({
+      event: 'snapshot', as_of_seq: 2, oldest_included_unseen_seq: 0, unseen: [],
+      live: [{ thread_id: 't-bot', workspace_id: 'ws-home', run_id: 'r3', run_seq: 3, status: 'running', last_seen_run_seq: 2 }],
+    });
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(false);
+
+    // Waiting on the person there, the change unheard: the list reads again.
+    conns[0].emit({
+      event: 'snapshot', as_of_seq: 3, oldest_included_unseen_seq: 0, unseen: [],
+      live: [{ thread_id: 't-bot', workspace_id: 'ws-home', run_id: 'r3', run_seq: 3, status: 'interrupted', last_seen_run_seq: 2 }],
+    });
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(true);
+
+    // Gone from it, its settle unheard: the list reads again.
+    queryClient.setQueryData(queryKeys.bots.list(), []);
+    conns[0].emit({ event: 'snapshot', as_of_seq: 4, oldest_included_unseen_seq: 0, live: [], unseen: [] });
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(true);
+
+    // So does one the list holds waiting on the person, once the snapshot has it no longer.
+    queryClient.setQueryData(queryKeys.bots.list(), []);
+    queryClient.setQueryData(key, { threads: [{ ...conversation, run_status: 'interrupted' }] });
+    conns[0].emit({ event: 'snapshot', as_of_seq: 5, oldest_included_unseen_seq: 0, live: [], unseen: [] });
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(true);
+  });
+
+  it('reads the bots list again when a snapshot has a newer run than the list', async () => {
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    conns[0].emit({ event: 'snapshot', as_of_seq: 1, oldest_included_unseen_seq: 0, live: [], unseen: [] });
+    await flush(400);
+    queryClient.setQueryData(queryKeys.bots.list(), []);
+    queryClient.setQueryData(key, bots());
+    const unseen = (runSeq: number) => [
+      { thread_id: 't-bot', workspace_id: 'ws-home', run_id: `r${runSeq}`, run_seq: runSeq, status: 'completed', last_seen_run_seq: 2 },
+    ];
+
+    // The run the list already has: nothing to read.
+    conns[0].emit({ event: 'snapshot', as_of_seq: 2, oldest_included_unseen_seq: 0, live: [], unseen: unseen(3) });
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(false);
+
+    // A run that started and ended unheard: the list reads again.
+    conns[0].emit({ event: 'snapshot', as_of_seq: 3, oldest_included_unseen_seq: 0, live: [], unseen: unseen(4) });
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(true);
+  });
+
+  it("seeds its run state from the bots' conversations", async () => {
+    queryClient.setQueryData(key, bots());
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    expect(getThreadAttention().unseen.has('t-bot')).toBe(true);
+  });
+
+  it('seeds a bots list read after the feed started', async () => {
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    queryClient.setQueryData(key, bots());
+    expect(getThreadAttention().unseen.has('t-bot')).toBe(true);
+  });
+
+  it.each([false, true])('refreshes a new bot when a list read overlaps settlement (cached: %s)', async (cached) => {
+    if (cached) queryClient.setQueryData(key, { threads: [{ thread_id: 'older-bot' }] });
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    let finish!: () => void;
+    const first = queryClient.fetchQuery({
+      queryKey: queryKeys.bots.list(),
+      queryFn: async () => {
+        await new Promise<void>((resolve) => { finish = resolve; });
+        queryClient.setQueryData(key, bots());
+        return [];
+      },
+    });
+    conns[0].emit({
+      event: 'thread_lifecycle', type: 'run_settled', thread_id: 't-bot', workspace_id: 'ws-home',
+      run_id: 'r4', run_seq: 4, status: 'completed',
+    });
+    await flush(400);
+    finish();
+    await first;
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(true);
+  });
+
+  it('refreshes the bot list that supplies the conversation metadata after a turn', async () => {
+    queryClient.setQueryData(key, bots());
+    queryClient.setQueryData(queryKeys.bots.list(), []);
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    conns[0].emit({
+      event: 'thread_lifecycle', type: 'run_settled', thread_id: 't-bot', workspace_id: 'ws-home',
+      run_id: 'r4', run_seq: 4, status: 'completed',
+    });
+    await flush(400);
+    expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(true);
+  });
+
+  it('keeps it live from the feed, and writes a new handle onto its row there', async () => {
+    queryClient.setQueryData(key, bots());
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    conns[0].emit({ event: 'thread_lifecycle', type: 'run_started', thread_id: 't-bot', workspace_id: 'ws-home', run_id: 'r4', run_seq: 4, status: 'running' });
+    await flush();
+    expect(getThreadAttention().running.has('t-bot')).toBe(true);
+    conns[0].emit({ event: 'thread_lifecycle', type: 'run_settled', thread_id: 't-bot', workspace_id: 'ws-home', run_id: 'r4', run_seq: 4, status: 'completed' });
+    await flush();
+    expect(getThreadAttention().running.has('t-bot')).toBe(false);
+    expect(getThreadAttention().unseen.has('t-bot')).toBe(true);
+
+    conns[0].emit({ event: 'thread_lifecycle', type: 'thread_title', thread_id: 't-bot', workspace_id: 'ws-home', title: 'Ada', handle: 'ada-ops-2210' });
+    await flush();
+    const list = queryClient.getQueryData(key) as { threads: Array<{ handle: string }> };
+    expect(list.threads[0].handle).toBe('ada-ops-2210');
   });
 });

@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import HTTPException
 
+from harness.core.sandbox.search_found import GlobListing
 from src.server.app.workspace_files import _shared, crud
 from src.server.database.conversation import thread_reach
 from src.server.services import workspace_files
@@ -61,7 +62,7 @@ def desk(monkeypatch):
     sandbox = MagicMock()
     sandbox.is_ready.return_value = True
     sandbox.validate_path.return_value = True
-    sandbox.aglob_files = AsyncMock(return_value=[f"{ROOT}/{p}" for p in STORED])
+    sandbox.aglob_files = AsyncMock(return_value=GlobListing([f"{ROOT}/{p}" for p in STORED]))
 
     def _set(owner: str, status: str = "running"):
         workspace = {
@@ -205,6 +206,34 @@ async def test_a_personal_workspace_lists_every_folder_and_asks_nothing(desk, st
 
     assert await _list(MAYA) == STORED
     assert desk.asked == []
+
+
+async def test_a_listing_the_sandbox_cut_is_marked_truncated(desk):
+    desk.set(MAYA)
+    desk.sandbox.aglob_files.return_value = GlobListing(
+        [f"{ROOT}/{p}" for p in STORED], cut=True
+    )
+
+    result = await crud.list_workspace_files(
+        workspace_id=WORKSPACE_ID, x_user_id=MAYA, path=".", include_system=True,
+        pattern="**/*", wait_for_sandbox=False, auto_start=False,
+    )
+
+    assert result["truncated"] is True
+    assert result["files"] == STORED
+
+
+async def test_a_whole_listing_carries_no_truncated_mark(desk):
+    desk.set(MAYA)
+
+    result = await crud.list_workspace_files(
+        workspace_id=WORKSPACE_ID, x_user_id=MAYA, path=".", include_system=True,
+        pattern="**/*", wait_for_sandbox=False, auto_start=False,
+    )
+
+    assert result == {
+        "workspace_id": WORKSPACE_ID, "path": ".", "files": STORED, "sandbox_ready": True,
+    }
 
 
 async def test_the_prefix_read_is_scoped_to_the_workspace_and_needs_every_namesake():

@@ -6,8 +6,8 @@ import { SwapCell } from '@/components/ui/crossfade';
 import { Briefcase } from 'lucide-react';
 import { useDashboardContext } from '../framework/DashboardDataContext';
 import { registerWidget } from '../framework/WidgetRegistry';
-import { useWidgetContextExport } from '../framework/contextSnapshot';
-import { wrapWidgetContext } from '../framework/snapshotSerializers';
+import { useWidgetContextExport } from '@/lib/chatContext/contextSnapshot';
+import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import { PortfolioConfigSchema } from '../framework/configSchemas';
 import { RowAttachButton } from '../../components/RowAttachButton';
 import type { WidgetRenderProps } from '../types';
@@ -15,7 +15,7 @@ import { WidgetCardMeta } from '../framework/widgetCardSlots';
 import {
   HoldingsAddButton,
   HoldingsSkeleton,
-  useHoldingsSkeletonRows,
+  useHoldingsSkeleton,
   PortfolioNavSummary,
   PortfolioRowItem,
   PortfolioTable,
@@ -33,7 +33,7 @@ type PortfolioConfig = { valuesHidden?: boolean };
 function PortfolioWidget({ instance, updateConfig }: WidgetRenderProps<PortfolioConfig>) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const { portfolio, portfolioHandlers, dashboard } = useDashboardContext();
+  const { portfolio, portfolioHandlers, marketStatus } = useDashboardContext();
 
   useWidgetContextExport(instance.id, {
     full: () => {
@@ -82,8 +82,7 @@ function PortfolioWidget({ instance, updateConfig }: WidgetRenderProps<Portfolio
     updateConfig({ valuesHidden: next });
   };
 
-  const showSkeleton = portfolio.loading && portfolio.rows.length === 0;
-  const skeletonRows = useHoldingsSkeletonRows('portfolio', portfolio.loaded ? portfolio.rows.length : null);
+  const { showSkeleton, skeletonRows, fitProps } = useHoldingsSkeleton('portfolio', portfolio);
   const hasRealHoldings = portfolio.hasRealHoldings;
 
   return (
@@ -95,7 +94,7 @@ function PortfolioWidget({ instance, updateConfig }: WidgetRenderProps<Portfolio
         {/* The skeleton crossfades to the rows in place. Rows present when the
             list first renders just are; only one added later enters. */}
         <SwapCell as="div" className="items-start" swapKey={showSkeleton ? 'loading' : 'ready'}>
-          <div>
+          <div {...fitProps}>
             {hasRealHoldings && (
               <PortfolioNavSummary
                 rows={portfolio.rows}
@@ -112,7 +111,7 @@ function PortfolioWidget({ instance, updateConfig }: WidgetRenderProps<Portfolio
                     <PortfolioRowItem
                       key={row.user_portfolio_id ?? row.symbol}
                       item={row}
-                      marketStatus={dashboard.marketStatus}
+                      marketStatus={marketStatus}
                       valuesHidden={valuesHidden}
                       onEdit={portfolioHandlers.onEdit}
                       onDelete={portfolioHandlers.onDelete}
@@ -149,6 +148,7 @@ registerWidget<PortfolioConfig>({
   minSize: { w: 3, h: 10 },
   maxSize: { w: 12, h: 30 },
   fitToContent: true,
+  rememberHeight: true,
 });
 
 export default PortfolioWidget;

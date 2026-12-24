@@ -1,6 +1,5 @@
-"""Storing a skill archive as one of the user's skills: the pipeline an
-upload and an install from the organization library share, so an install
-meets every rule an upload does (validation, caps, triggers)."""
+"""Storing a skill archive as one of the user's skills: validation, caps
+and triggers, then the archive and its row."""
 
 from __future__ import annotations
 
@@ -51,11 +50,8 @@ async def store_skill_archive(
     raw: bytes,
     *,
     workspace_id: str | None = None,
-    org_library_item_id: str | None = None,
 ) -> dict:
-    """Validate an archive's bytes and store them as the user's skill row,
-    for an upload and for an install from the organization library, which
-    comes in with the item it copies.
+    """Validate an archive's bytes and store them as the user's skill row.
 
     Re-uploading an existing name replaces it in place (within its scope).
     The slow object PUT happens before the DB write; on DB failure the
@@ -130,7 +126,6 @@ async def store_skill_archive(
             file_count=validated.file_count,
             workspace_id=workspace_id,
             command=command_seed,
-            org_library_item_id=org_library_item_id,
         )
     except (SkillTriggerTaken, SkillCapReached) as e:
         await drop_archive_if_unused(user_id, archive_key)

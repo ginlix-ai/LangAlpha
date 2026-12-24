@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from ptc_agent.core.sandbox.providers._image_recipe import (
+from harness.core.sandbox.providers._image_recipe import (
     Copy,
     ImageName,
     Recipe,

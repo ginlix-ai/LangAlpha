@@ -1,10 +1,10 @@
-"""Tests for ptc_agent.agent.middleware.skills.lock module."""
+"""Tests for harness.agent.middleware.skills.lock module."""
 
 import json
 
 
-from ptc_agent.agent.middleware.skills.discovery import SkillMetadata
-from ptc_agent.agent.middleware.skills.lock import (
+from harness.agent.middleware.skills.discovery import SkillMetadata
+from harness.agent.middleware.skills.lock import (
     LOCK_FILE_VERSION,
     MANAGED_SOURCE_TYPE,
     build_lock_entry,

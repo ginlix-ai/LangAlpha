@@ -177,7 +177,7 @@ async def test_a_comment_send_reruns_with_its_record():
     from src.server.services.runs.pending_input import unstarted_regenerate_request
 
     shown = {"note": "", "reading": "file", "comments": [], "guidance": ["pictures"]}
-    query = {"content": "<file-comments>…</file-comments>", "type": "user", "metadata": {"artifact_comments": shown}}
+    query = {"content": "<file-comments>…</file-comments>", "type": "initial", "metadata": {"artifact_comments": shown}}
     with patch(GET_QUERY, new=AsyncMock(return_value=query)):
         rerun = await input_rerun_request(
             "t-1", _failed_run(), PendingInput(None), workspace_id="ws-1", body=None
@@ -479,13 +479,14 @@ async def test_retry_route_reruns_a_pending_input_and_replays_otherwise(
             "t-1",
             Principal("u-1", "session"),
             AsyncMock(return_value=auth),
-            RetryRequest(workspace_id="ws-1", run_id="run-1", keep_full_context=True),
+            RetryRequest(workspace_id="ws-1", run_id="run-1", keep_full_context=True, require_side_chat=True),
         )
 
     request = send.await_args.args[0]
     assert send.await_args.kwargs == {"retry_of_run_id": "run-1"}
     assert request.subagents_enabled == ["research"]
     assert request.keep_full_context is True
+    assert request.require_side_chat is True
     if pending and not pending.get("replay"):
         # A new thread's first send has no checkpoint to look up at all.
         checkpoint.assert_not_awaited()
@@ -495,6 +496,61 @@ async def test_retry_route_reruns_a_pending_input_and_replays_otherwise(
         checkpoint.assert_awaited_once_with("t-1", replays_from)
         assert request.messages == []
         assert request.checkpoint_id == "cp-tip"
+
+
+_AUTOMATION_ORIGIN = {"type": "automation", "id": "a-1", "name": "Nightly"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pending", [{"checkpoint_id": None}, None], ids=["rerun", "replay"])
+@pytest.mark.parametrize(
+    "stored, origin",
+    [
+        (_AUTOMATION_ORIGIN, _AUTOMATION_ORIGIN),
+        ({"type": "agent", "agent": "cli", "id": "t-0"}, {"type": "agent", "agent": "cli", "id": "t-0"}),
+        (None, None),
+        ({"type": "nobody-knows"}, None),
+    ],
+    ids=["automation", "agent", "person", "unreadable"],
+)
+async def test_a_retry_runs_as_whoever_sent_the_turn(pending, stored, origin):
+    """An automation's or another agent's turn retried keeps its origin, so it
+    keeps its reach and does not read as the user writing; a person's stays
+    theirs. A replay of the checkpoint brings no new words, so it never reads
+    as the user writing, whatever turn it replays."""
+    from src.server.app.threads import messaging
+    from src.server.dependencies.principal import Principal
+    from src.server.services import agent_messages
+
+    metadata = {"pending_input": pending} if pending else {}
+    failed = {**_failed_run(**metadata), "status": "error"}
+    query = {"content": "run the nightly", "metadata": {"origin": stored} if stored else {}}
+    send = AsyncMock(return_value="stream")
+    auth = SimpleNamespace(user_id="u-1", burst_slot_id=None)
+
+    with as_owner("src.server.app.threads.messaging"), \
+         patch.object(messaging, "_assert_stream_transport_ready", new=AsyncMock()), \
+         patch.object(messaging, "_handle_send_message", new=send), \
+         patch(
+             "src.server.database.runs.lifecycle.get_latest_attempt",
+             new=AsyncMock(return_value=failed),
+         ), \
+         patch(
+             "src.server.handlers.checkpoint_handler.get_retry_checkpoint",
+             new=AsyncMock(return_value="cp-tip"),
+         ), \
+         patch(GET_QUERY, new=AsyncMock(return_value=query)):
+        await messaging.retry_thread(
+            "t-1",
+            Principal("u-1", "session"),
+            AsyncMock(return_value=auth),
+            RetryRequest(workspace_id="ws-1", run_id="run-1"),
+        )
+
+    request = send.await_args.args[0]
+    shown = request.origin.model_dump(exclude_none=True) if request.origin else None
+    assert shown == origin
+    assert agent_messages.written_by_user(request) is (origin is None and pending is not None)
 
 
 @pytest.mark.asyncio
@@ -543,6 +599,47 @@ async def test_retry_route_on_a_cancelled_run(metadata, runs_again):
     assert send.await_count == (1 if runs_again else 0)
 
 
+RETRY_KEY = "00000000-0000-4000-8000-000000000001"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "first_copy, run_id",
+    [("in_progress", "run-1"), ("in_progress", None), ("completed", None)],
+    ids=["named-run", "running", "settled"],
+)
+async def test_a_retried_retry_whose_first_copy_started_after_the_probe_is_its_duplicate(
+    first_copy, run_id
+):
+    """The copy that started is now the latest attempt, so the retransmit's
+    validation refuses it as stale, running or not retryable. Its key names
+    that copy, so it is answered as the copy instead."""
+    from src.server.app.threads import messaging
+    from src.server.dependencies.principal import Principal
+
+    duplicate = HTTPException(status_code=409, detail={"code": "duplicate_request"})
+    probe = AsyncMock(side_effect=[None, duplicate])
+    copy = {"conversation_response_id": "run-2", "status": first_copy, "metadata": {}}
+    auth = SimpleNamespace(user_id="u-1", burst_slot_id=None)
+
+    with as_owner("src.server.app.threads.messaging"), \
+         patch.object(messaging, "_assert_stream_transport_ready", new=AsyncMock()), \
+         patch.object(messaging, "_reject_duplicate_request", new=probe), \
+         patch(
+             "src.server.database.runs.lifecycle.get_latest_attempt",
+             new=AsyncMock(return_value=copy),
+         ), pytest.raises(HTTPException) as refused:
+        await messaging.retry_thread(
+            "t-1",
+            Principal("u-1", "session"),
+            AsyncMock(return_value=auth),
+            RetryRequest(workspace_id="ws-1", run_id=run_id, request_key=RETRY_KEY),
+        )
+
+    assert refused.value.detail["code"] == "duplicate_request"
+    assert probe.await_count == 2
+
+
 @pytest.mark.parametrize(
     "status, metadata, chains",
     [
@@ -565,8 +662,6 @@ async def test_a_retry_chains_only_onto_a_run_it_may_rerun(status, metadata, cha
     }
     request = SimpleNamespace(retry_of_run_id="run-1", fork_from_turn=None)
     with patch(
-        "src.server.database.runs.lifecycle.get_run", new=AsyncMock(return_value=prev)
-    ), patch(
         "src.server.database.runs.lifecycle.get_latest_attempt",
         new=AsyncMock(return_value=prev),
     ):
@@ -601,7 +696,7 @@ async def test_a_retried_report_back_reaches_its_run_as_one(monkeypatch):
     workflow = MagicMock(return_value=_empty_async_gen())
     with (
         _stub_downstream(owner_id=CALLER),
-        patch("src.server.handlers.chat.astream_ptc_workflow", workflow),
+        patch("src.server.handlers.chat.astream_agent_workflow", workflow),
         as_owner("src.server.app.threads.messaging"),
         patch(
             "src.server.database.runs.lifecycle.get_latest_attempt",

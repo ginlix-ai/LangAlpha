@@ -1,0 +1,24 @@
+{
+  "name": "Market regime",
+  "arrangement": "grid",
+  "sessions": 126,
+  "panes": [
+    {
+      "study": "price",
+      "symbol": "$symbol"
+    },
+    {
+      "study": "price",
+      "symbol": "SPY"
+    },
+    {
+      "study": "drawdown",
+      "symbol": "$symbol"
+    },
+    {
+      "study": "volatility",
+      "symbol": "SPY",
+      "period": 21
+    }
+  ]
+}

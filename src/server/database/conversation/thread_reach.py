@@ -21,6 +21,7 @@ from typing import Any, Literal, Optional
 from psycopg.rows import dict_row
 
 from src.server.database import pool
+from src.server.database.conversation import _sql
 from src.server.utils.pg_sanitize import normalize_uuid
 
 def personal_workspace_sql(workspace_id: str) -> str:
@@ -166,6 +167,44 @@ async def private_to(thread_id: str, *, conn=None) -> Optional[str]:
     return row[0] if row else None
 
 
+async def shared_since(thread_ids: Iterable[str]) -> dict[str, Optional[datetime]]:
+    """When each thread was shared with its workspace, by its id as given;
+    None while private and for no such thread."""
+    spelled = {t: normalize_uuid(t) for t in thread_ids}
+    ids = sorted({n for n in spelled.values() if n is not None})
+    found: dict[str, Optional[datetime]] = {}
+    if ids:
+        async with pool.get_db_connection() as conn:
+            async with conn.cursor(row_factory=dict_row) as cur:
+                await cur.execute(
+                    "SELECT conversation_thread_id::text AS id, workspace_shared_at"
+                    " FROM conversation_threads WHERE conversation_thread_id = ANY(%s::uuid[])",
+                    (ids,),
+                )
+                found = {r["id"]: r["workspace_shared_at"] for r in await cur.fetchall()}
+    return {t: found.get(n) for t, n in spelled.items()}
+
+
+async def thread_audience(thread_id: str, *, conn=None) -> tuple[bool, Optional[str]]:
+    """Whether the thread is there, and ``private_to``'s answer for it. For
+    an event that must go to nobody once its thread is gone, where
+    ``private_to``'s None would pass it to everyone in the workspace."""
+    thread_id = normalize_uuid(thread_id)
+    if thread_id is None:
+        return False, None
+    async with pool.get_db_connection(conn) as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "SELECT created_by, workspace_shared_at FROM conversation_threads"
+                " WHERE conversation_thread_id = %s",
+                (thread_id,),
+            )
+            row = await cur.fetchone()
+    if row is None:
+        return False, None
+    return True, (row[0] if row[1] is None else None)
+
+
 @dataclass(frozen=True)
 class Visibility:
     created_by: Optional[str]
@@ -216,8 +255,9 @@ async def set_shared(thread_id: str, user_id: str, shared: bool) -> SetResult:
                 await cur.execute(
                     "SELECT created_by, workspace_shared_at, is_shared, share_permissions"
                     " FROM conversation_threads"
-                    " WHERE conversation_thread_id = %s FOR UPDATE",
-                    (thread_id,),
+                    " WHERE conversation_thread_id = %s"
+                    f" AND (NOT %s OR {_sql.shareable_thread('conversation_threads')}) FOR UPDATE",
+                    (thread_id, shared),
                 )
                 row = await cur.fetchone()
                 if row is None:
@@ -243,6 +283,14 @@ async def set_shared(thread_id: str, user_id: str, shared: bool) -> SetResult:
                     )
                     if not shared and row["is_shared"]:
                         link_off = _permissions(row["share_permissions"])
+                    if not shared:
+                        # Nothing it fed stays published: owed with the flip,
+                        # under this row's lock (``owe_takedown_of_thread``).
+                        from src.server.database.drive.publications import (
+                            owe_takedown_of_thread,
+                        )
+
+                        await owe_takedown_of_thread(conn, thread_id, by=user_id)
                 return outcome, await _visibility(cur, thread_id), link_off
 
 

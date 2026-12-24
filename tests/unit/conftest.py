@@ -12,6 +12,12 @@ from pathlib import Path
 import pytest
 import pytest_socket
 
+# uvloop binds ``socket.socket`` once, when it is imported. Imported first by
+# a test with sockets blocked, it keeps the blocking class for the life of the
+# worker and refuses a listener to every later test that is allowed one.
+with contextlib.suppress(ImportError):  # Windows has no uvloop
+    import uvloop  # noqa: F401
+
 
 @pytest.fixture(autouse=True)
 def _no_real_sockets(request):
@@ -69,7 +75,7 @@ def _no_user_subagents(monkeypatch):
     """Stub each user's subagent rows, and their plugins' subagents, to none
     for unit tests.
 
-    ``resolve_llm_config`` reads them from Postgres on every PTC turn, and
+    ``resolve_llm_config`` reads them from Postgres on every agent turn, and
     unit tests have no pool. A user with no rows is also the case whose turn
     must match a build that never read any.
     """
@@ -96,7 +102,7 @@ def _no_host_claude_code_managed(monkeypatch, tmp_path_factory):
     tests stand up, the backend's own included, would read as policy-blocked.
     Tests *about* the check set these paths themselves.
     """
-    from ptc_agent.core import claude_code_managed
+    from harness.core import claude_code_managed
 
     empty = tmp_path_factory.getbasetemp() / "no-claude-code-managed"
     for name in ("CLAUDE_CODE_MANAGED_DIR_LINUX", "CLAUDE_CODE_MANAGED_DIR_MAC", "MAC_MANAGED_PREFERENCES_DIR"):
@@ -138,7 +144,7 @@ def shipped_skill_md():
     directory. Joining that suffix onto the repo root reads as correct and is
     not, so the lookup asks the bundles instead.
     """
-    from ptc_agent.config.plugins import bundled_skill_dirs
+    from harness.config.plugins import bundled_skill_dirs
 
     def find(name: str) -> Path:
         for root in bundled_skill_dirs():

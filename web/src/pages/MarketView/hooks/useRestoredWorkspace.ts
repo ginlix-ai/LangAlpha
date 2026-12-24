@@ -69,7 +69,7 @@ export function useRestoredWorkspace({
   // Reconcile the restored selection against the list, once per mount. If the
   // selected workspace is gone (deleted between visits), drop back to a clean
   // default state (the Chief of Staff + new chat) instead of silently picking a
-  // different PTC workspace the user didn't ask for. Resolve both decisions
+  // different workspace the user didn't ask for. Resolve both decisions
   // before calling either setter so neither updater runs a side effect on the
   // other piece of state.
   //
@@ -104,7 +104,7 @@ export function useRestoredWorkspace({
   // direct check) must not overrule it.
   //
   // A failed load releases the restored id without judging it: its requests
-  // may 403, but a list outage must not leave PTC mode unusable. A failed
+  // may 403, but a list outage must not leave the workspace scope unusable. A failed
   // check does the same.
   const reconciledRef = useRef(false);
   const checkedRef = useRef(false);

@@ -1,37 +1,24 @@
-"""Thread CRUD: list, get, update, delete, external-id stamp, market watch."""
+"""Thread CRUD: list, get, update, delete, external-id stamp."""
 
 import asyncio
-from datetime import datetime, timezone
-from typing import Literal, Optional
+from typing import Optional
 from uuid import UUID
 
-
-from fastapi import HTTPException, Query, Request
+from fastapi import Body, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
-from src.server.database.market_targets import cancel_targets, list_thread_targets
-from src.server.services.features import user_feature_enabled
-from src.server.models.automation import MarketType
-from src.server.services.market_targets.changes import targets_changed
-from src.server.services.market_targets.listing import watch_spelling
-from src.server.services.wakeups import cancel as wakeups_cancel
-from src.server.services.commands.control import (
-    delete_thread_ending_commands,
-    request_running_stops,
-)
+from src.server.contracts.group_chat import is_group_chat, refuse_turn
 from src.server.services.llm.thread_model import require_selectable_model
-from src.server.services.thread_lifecycle import project_lifecycle
-from src.server.services.thread_lifecycle_feed import (
-    publish_thread_archived,
-    publish_thread_deleted,
+from src.server.services.thread_archive import thread_archived
+from src.server.services.thread_feed import (
     publish_thread_pinned,
     publish_thread_subagents,
     publish_thread_tuning,
     publish_thread_title,
     publish_thread_unarchived,
 )
-from src.server.services.workspace_manager import prune_thread_dirs_soon
+from src.server.services.thread_delete import delete_user_thread, thread_deleted
 from src.server.dependencies import cli_approval
 from src.server.dependencies.principal import (
     ReadPrincipal,
@@ -49,8 +36,10 @@ from src.server.utils.api import (
     CurrentUserId,
     StampThreadAuth,
 )
-from src.utils.market_watch import get_watchlist
+from src.server.models.bot import conversation_bot_id
+from src.server.models.transcript import NoNewTurns, NotShared, Quote, Reference, TranscriptOutput
 from src.server.models.conversation import (
+    ThreadByHandleResponse,
     WorkspaceThreadListItem,
     WorkspaceThreadsListResponse,
     ThreadUpdateRequest,
@@ -71,6 +60,7 @@ from src.server.database.conversation import (
 )
 from src.server.database.conversation.shared_thread_reads import (
     set_member_pin,
+    stamp_member_post_seen,
     stamp_member_seen,
 )
 from src.server.database.conversation.viewer_threads import (
@@ -81,18 +71,29 @@ from src.server.database.conversation.viewer_threads import (
 from src.server.services.shared_workspaces.viewer import name_thread_senders
 
 from ._deps import logger, router
+from .items import thread_list_item
 from src.server.services.shared_workspaces.feed import reach_of
 from src.server.database.conversation import thread_reach, threads_read
 from src.server.database.conversation.senders import thread_creator
 
 
-def _lifecycle_fields(row: dict) -> dict:
-    """Derive the lifecycle enrichment from a list row carrying the
-    latest-attempt LATERAL columns; {} when the row wasn't enriched (detail,
-    rename, external-id sites — the model fields are optional)."""
-    if "latest_run_seq" not in row:
-        return {}
-    return dict(project_lifecycle(row))
+def _refuse_bot_conversation(meta: Optional[dict]) -> None:
+    """Refuse a rename, an archive or a delete of a bot's own conversation:
+    its title is its bot's name and it lives as long as the bot, whose own
+    writes are ``database.bots``'. ``meta`` is the route's
+    ``get_thread_auth_meta`` read; a thread never becomes a bot's
+    conversation after it is made, so the check cannot go stale."""
+    if conversation_bot_id(meta) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "type": "bot_conversation",
+                "message": (
+                    "This conversation belongs to a bot and is renamed, archived or deleted "
+                    "with it: the user does that in the bot's settings in the app."
+                ),
+            },
+        )
 
 
 # =============================================================================
@@ -121,14 +122,28 @@ async def list_threads(
         description="List archived threads instead of active ones. Requires "
         "workspace_id — the archived view is per-workspace only.",
     ),
+    bot_work: bool = Query(
+        True,
+        description="False leaves out the threads the caller's own bots "
+        "handed work to. Applies only with workspace_id.",
+    ),
+    group_chats: bool = Query(
+        False,
+        description="List only the group chats of the shared workspace "
+        "workspace_id names, newest activity first. Every other list leaves "
+        "them out. Sorting and platform_prefix do not apply.",
+    ),
 ):
     """
     List threads with optional workspace + platform-prefix filter.
 
     When workspace_id is provided, returns threads for that workspace.
-    Otherwise returns all threads for the authenticated user.
+    Otherwise returns all threads for the authenticated user. Group chats
+    are listed only with ``group_chats``.
     """
     x_user_id = principal.user_id
+    if group_chats:
+        return await _list_group_chats(x_user_id, workspace_id, limit, offset, archived)
     shared_list = False
     shared_ids: list[str] = []
     page = dict(
@@ -150,13 +165,16 @@ async def list_threads(
             workspace = await db_get_workspace(workspace_id)
             access = await workspace_access(workspace, x_user_id)
             shared_list = access.is_shared
+            hide = None if bot_work else x_user_id
             if shared_list:
                 threads, total = await workspace_threads_for_member(
-                    workspace_id, x_user_id, archived=archived, **page
+                    workspace_id, x_user_id, team_ids=access.team_ids, archived=archived,
+                    hide_bot_work_of=hide, **page
                 )
             else:
                 threads, total = await get_workspace_threads(
-                    workspace_id=workspace_id, archived=archived, **page
+                    workspace_id=workspace_id, archived=archived,
+                    hide_bot_work_of=hide, **page
                 )
         else:
             # The recent threads across workspaces include the shared ones
@@ -166,36 +184,11 @@ async def list_threads(
                 reach = await reach_of(x_user_id)
                 shared_ids = sorted(reach.workspace_ids) if reach else []
             if shared_ids:
-                threads, total = await threads_with_shared(x_user_id, shared_ids, **page)
+                threads, total = await threads_with_shared(x_user_id, shared_ids, team_ids=reach.team_ids, **page)
             else:
                 threads, total = await get_threads_for_user(user_id=x_user_id, **page)
 
-        thread_items = [
-            WorkspaceThreadListItem(
-                thread_id=str(thread["conversation_thread_id"]),
-                workspace_id=str(thread["workspace_id"]),
-                thread_index=thread["thread_index"],
-                current_status=thread["current_status"],
-                msg_type=thread.get("msg_type"),
-                title=thread.get("title"),
-                first_query_content=thread.get("first_query_content"),
-                platform=thread.get("platform"),
-                metadata=thread.get("metadata") or {},
-                is_shared=bool(thread.get("is_shared", False)),
-                is_pinned=bool(thread.get("is_pinned", False)),
-                archived_at=thread.get("archived_at"),
-                llm_model=thread.get("llm_model"),
-                latest_run_model=thread.get("latest_run_model") or None,
-                subagents_allowed=thread["subagents_allowed"],
-                reasoning_effort=thread.get("reasoning_effort"),
-                fast_mode=thread.get("fast_mode"),
-                turn_count=thread.get("turn_count"),
-                created_at=thread["created_at"],
-                updated_at=thread["updated_at"],
-                **_lifecycle_fields(thread),
-            )
-            for thread in threads
-        ]
+        thread_items = [thread_list_item(t) for t in threads]
         if shared_list:
             await name_thread_senders(thread_items, x_user_id)
         elif shared_ids:
@@ -215,10 +208,57 @@ async def list_threads(
         raise
     except Exception as e:
         logger.exception(f"Error listing threads: {e}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to list threads: {str(e)}",
-        )
+        raise HTTPException(status_code=500, detail="Failed to list threads")
+
+
+async def _list_group_chats(
+    user_id: str, workspace_id: Optional[str], limit: int, offset: int, archived: bool
+) -> WorkspaceThreadsListResponse:
+    from src.server.services.thread_posts.group_chats import list_group_chats
+
+    if not workspace_id:
+        raise HTTPException(status_code=400, detail="group_chats=true requires workspace_id")
+    rows, total, bots = await list_group_chats(
+        user_id, workspace_id, limit=limit, offset=offset, archived=archived
+    )
+    items = [thread_list_item(r) for r in rows]
+    for item in items:
+        item.bot_count = bots.get(item.thread_id, 0)
+    if items:
+        await name_thread_senders(items, user_id)
+    return WorkspaceThreadsListResponse(threads=items, total=total, limit=limit, offset=offset)
+
+
+@router.get("/by-handle/{handle}", response_model=ThreadByHandleResponse)
+async def get_thread_by_handle(
+    handle: str,
+    principal: ReadPrincipal,
+    wait: float = Query(
+        0.0,
+        ge=0.0,
+        description="Seconds, at most 5, to wait for a new thread's title call "
+        "to give it a handle; past them it gets a placeholder.",
+    ),
+):
+    """The thread a handle names, current or a superseded placeholder,
+    in any case; an id names itself. Only a thread the caller may read:
+    any other answers 404, as a handle that names nothing does. A
+    computer's token reaches no shared workspace, as by the thread's id."""
+    from src.server.services.thread_handles import HANDLE_WAIT_S, handle_now, resolve
+
+    found = await resolve(principal.user_id, handle, shared=principal.computer_id is None)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Thread not found")
+    current = found.handle
+    if current is None and wait > 0:
+        # A new thread: the hand-off's wait and rule.
+        current = await handle_now(found.thread_id, wait=min(wait, HANDLE_WAIT_S))
+    return ThreadByHandleResponse(
+        thread_id=found.thread_id,
+        workspace_id=found.workspace_id,
+        handle=current,
+        title=found.title,
+    )
 
 
 @router.get("/{thread_id}")
@@ -226,12 +266,12 @@ async def get_thread(thread_id: str, x_user_id: ReadUserId):
     """Get thread metadata. Used by frontend to resolve workspaceId from threadId."""
     access = await thread_access(thread_id, x_user_id)
     if access.is_shared:
-        thread = await get_thread_for_viewer(thread_id, x_user_id)
+        thread = await get_thread_for_viewer(thread_id, x_user_id, team_ids=access.team_ids)
     else:
         thread = await get_thread_by_id(thread_id)
     if not thread:
         raise HTTPException(status_code=404, detail="Thread not found")
-    item = _thread_list_item(thread)
+    item = thread_list_item(thread)
     if access.is_shared:
         await name_thread_senders([item], x_user_id)
     return item
@@ -317,12 +357,72 @@ async def get_thread_output(
     return ThreadOutputResponse(thread_id=thread_id, **output._asdict())
 
 
+@router.get("/{thread_id}/transcript", response_model=TranscriptOutput)
+async def get_thread_transcript(
+    thread_id: str,
+    x_user_id: ReadUserId,
+    from_turn: int | None = Query(None, ge=1),
+    to_turn: int | None = Query(None, ge=1),
+    list_turns: bool = False,
+    through: str | None = None,
+):
+    """Saved transcript turns, numbered as in turn-NNNN.jsonl."""
+    from src.server.services.transcript_output import read_transcript
+
+    if from_turn and to_turn and from_turn > to_turn:
+        raise HTTPException(422, "from_turn must not exceed to_turn")
+    return await read_transcript(
+        thread_id, x_user_id, first=from_turn, last=to_turn,
+        list_turns=list_turns, through=through,
+    )
+
+
+@router.post("/{thread_id}/missing-shares")
+async def missing_thread_shares(
+    thread_id: UUID,
+    x_user_id: CurrentUserId,
+    share_keys: list[UUID] = Body(embed=True, min_length=1, max_length=100),
+) -> list[str]:
+    """Reconcile lost steering responses without reading the side transcript."""
+    from src.server.database.runs.steers import missing_shares
+
+    await thread_access(str(thread_id), x_user_id)
+    return await missing_shares(str(thread_id), [str(key) for key in share_keys], x_user_id)
+
+
+@router.post("/{thread_id}/side-chats/{side_id}/context", response_model=NoNewTurns | NotShared | Reference | Quote)
+async def side_chat_context(
+    thread_id: str,
+    side_id: str,
+    x_user_id: CurrentUserId,
+    after: str | None = None,
+    share_keys: list[UUID] = Body(default=[], embed=True),
+):
+    """Prepare a draft attachment. Reading it never marks it as sent."""
+    from src.server.services.transcript_output import side_chat_attachment
+
+    return await side_chat_attachment(
+        thread_id, side_id, x_user_id, after, [str(key) for key in share_keys]
+    )
+
+
 class ThreadSeenRequest(BaseModel):
-    run_id: str = Field(
-        ...,
+    run_id: Optional[str] = Field(
+        None,
         description="The run id the client actually observed (from the list "
         "row's latest_run_id or a feed event) — the causal token.",
     )
+    post_id: Optional[str] = Field(
+        None,
+        description="In a group chat, which has no runs: the newest post the "
+        "reader was shown (its list row's latest_run_id names it too).",
+    )
+
+    @model_validator(mode="after")
+    def _one_token(self) -> "ThreadSeenRequest":
+        if not (self.run_id or self.post_id):
+            raise ValueError("run_id or post_id is required")
+        return self
 
 
 class ThreadSeenResponse(BaseModel):
@@ -343,9 +443,18 @@ async def mark_thread_seen(
     list rows. In a shared workspace each member has a cursor of their own,
     so one member reading a thread leaves it unread for the others.
     """
-    access = await thread_access(thread_id, x_user_id)
-    if access.is_shared:
-        result = await stamp_member_seen(thread_id, x_user_id, request.run_id)
+    meta = await get_thread_auth_meta(thread_id)
+    access = await thread_access(thread_id, x_user_id, meta=meta)
+    if is_group_chat(meta):
+        # A list row names its newest post as ``latest_run_id``, which a
+        # client that stamps from the row sends as ``run_id``.
+        result = await stamp_member_post_seen(
+            thread_id, x_user_id, request.post_id or request.run_id
+        )
+    elif not request.run_id:
+        result = None
+    elif access.is_shared:
+        result = await stamp_member_seen(thread_id, x_user_id, request.run_id, team_ids=access.team_ids)
     else:
         result = await stamp_thread_seen(thread_id, request.run_id)
     if result is None:
@@ -353,101 +462,11 @@ async def mark_thread_seen(
             status_code=409,
             detail={
                 "code": "seen_not_applicable",
-                "message": "The observed run is missing, belongs to another "
+                "message": "The observed run or post is missing, belongs to another "
                 "thread, or is still live.",
             },
         )
     return ThreadSeenResponse(**result)
-
-
-class MarketWatchTarget(BaseModel):
-    target_id: str
-    symbol: str
-    kind: Literal["above", "below", "pct_up", "pct_down"]
-    value: float
-    # The agent's vocabulary, not storage's: "now" is stored as "armed".
-    pct_from: Optional[Literal["previous_close", "now"]] = None
-    armed_price: Optional[float] = None
-    status: Literal["armed", "fired", "expired", "cancelled"]
-    expires_at: datetime
-    fired_at: Optional[datetime] = None
-    fired_price: Optional[float] = None
-    created_at: datetime
-
-
-class MarketWatchResponse(BaseModel):
-    thread_id: str
-    symbols: list[str]
-    targets: list[MarketWatchTarget] = Field(default_factory=list)
-
-
-class MarketWatchTargetCancelResponse(BaseModel):
-    cancelled: bool
-
-
-def _target_out(row: dict, now: datetime) -> MarketWatchTarget:
-    pct_from = row.get("pct_from")
-    status = row["status"]
-    if status == "armed" and row["expires_at"] <= now:
-        # Lapsed but not yet swept: the price monitor no longer checks it, so
-        # showing it armed would offer a cancel for a target already over.
-        status = "expired"
-    return MarketWatchTarget(
-        target_id=str(row["target_id"]),
-        # The watch list's spelling, so a target sits beside its symbol:
-        # an index stored as SPX is watched as ^GSPC.
-        symbol=watch_spelling(row["symbol"], MarketType(row.get("market") or "stock")),
-        kind=row["kind"],
-        value=row["value"],
-        pct_from="now" if pct_from == "armed" else pct_from,
-        armed_price=row.get("armed_price"),
-        status=status,
-        expires_at=row["expires_at"],
-        fired_at=row.get("fired_at"),
-        fired_price=row.get("fired_price"),
-        created_at=row["created_at"],
-    )
-
-
-@router.get("/{thread_id}/market-watch", response_model=MarketWatchResponse)
-async def get_market_watch(thread_id: str, x_user_id: ReadUserId):
-    """Current market-watch symbols and price targets for a thread: its
-    owner's, or a shared workspace's, which every member watches."""
-    await thread_access(thread_id, x_user_id)
-    if not await user_feature_enabled(x_user_id, "market_watch"):
-        return MarketWatchResponse(thread_id=thread_id, symbols=[])
-    symbols = await get_watchlist(thread_id)
-    try:
-        now = datetime.now(timezone.utc)
-        targets = [_target_out(r, now) for r in await list_thread_targets(thread_id)]
-    except Exception:
-        # The chip and the panel poll this; losing the targets for one read
-        # must not take the watch list down with them.
-        logger.warning(
-            "[MarketWatch] listing targets failed thread_id=%s", thread_id, exc_info=True
-        )
-        targets = []
-    return MarketWatchResponse(thread_id=thread_id, symbols=symbols, targets=targets)
-
-
-@router.delete(
-    "/{thread_id}/market-watch/targets/{target_id}",
-    response_model=MarketWatchTargetCancelResponse,
-)
-async def cancel_market_watch_target(
-    thread_id: str, target_id: UUID, x_user_id: CurrentUserId
-):
-    """Cancel one armed target; ``cancelled`` is False when it was not armed.
-
-    Not gated on the feature: turning market watch off must never leave an
-    owner unable to stop a target armed before. Any member of a shared
-    workspace may cancel one, as any member may stop a turn there.
-    """
-    await thread_access(thread_id, x_user_id)
-    rows = await cancel_targets(thread_id, target_id=str(target_id))
-    if rows:
-        await targets_changed(thread_id)
-    return MarketWatchTargetCancelResponse(cancelled=bool(rows))
 
 
 @router.delete("/{thread_id}", response_model=ThreadDeleteResponse)
@@ -459,7 +478,6 @@ async def delete_thread_endpoint(
 
     Permanently deletes the thread and all associated data due to CASCADE constraints.
     """
-    from src.server.database.order_attempts import refuse_attempts_on_thread_delete
     from src.server.services.thread_mutation import (
         MutationConflict,
         MutationUnavailable,
@@ -467,17 +485,16 @@ async def delete_thread_endpoint(
 
     x_user_id = principal.user_id
     try:
-        access = await thread_access(thread_id, x_user_id)
+        meta = await get_thread_auth_meta(thread_id)
+        access = await thread_access(thread_id, x_user_id, meta=meta)
         if access.is_shared and not access.may_manage:
             # Its starter or a manager deletes a shared thread.
             if await thread_creator(thread_id) != x_user_id:
                 await thread_access(thread_id, x_user_id, manage=True)
+        _refuse_bot_conversation(meta)
         # Read the row pre-delete: the thread_deleted feed event needs the
         # workspace_id and the row is gone afterwards.
-        try:
-            thread_row = await get_thread_by_id(thread_id)
-        except Exception:
-            thread_row = None
+        thread_row = await get_thread_by_id(thread_id)
         await cli_approval.thread_delete(request, principal, thread_id, thread_row)
         # A private thread's delete is told to its starter alone, named
         # while the row is there to say who.
@@ -488,37 +505,15 @@ async def delete_thread_endpoint(
         # on the locked session so fence and effect die together, and the
         # thread's commands are ended once it has committed.
         try:
-            await delete_thread_ending_commands(
-                thread_id,
-                # Before the delete and on its session: nothing is left that
-                # could answer or spend an order still waiting in this thread,
-                # and a refusal outliving a failed delete fails closed.
-                before_delete=lambda conn: refuse_attempts_on_thread_delete(
-                    thread_id, conn=conn
-                ),
+            await delete_user_thread(
+                thread_id, x_user_id, str(meta["workspace_id"]), shared=access.is_shared,
             )
         except MutationConflict as e:
             raise HTTPException(status_code=409, detail=e.detail)
         except MutationUnavailable as e:
             raise HTTPException(status_code=503, detail=str(e))
 
-        # Invalidate existence cache + the thread's market-watch list, so a
-        # recreated thread id can't inherit the old symbols within the TTL.
-        from src.server.database.conversation import thread_exists_key
-        from src.utils.cache.redis_cache import get_cache_client
-        from src.utils.market_watch import watch_key
-
-        cache = get_cache_client()
-        if cache.enabled and cache.client:
-            try:
-                await cache.client.delete(thread_exists_key(thread_id), watch_key(thread_id))
-            except Exception:
-                pass
-
-        if thread_row:
-            prune_thread_dirs_soon(str(thread_row["workspace_id"]))
-
-        await publish_thread_deleted(
+        await thread_deleted(
             user_id=x_user_id,
             thread_id=thread_id,
             workspace_id=(
@@ -539,32 +534,7 @@ async def delete_thread_endpoint(
         raise
     except Exception as e:
         logger.exception(f"Error deleting thread {thread_id}: {e}")
-        raise HTTPException(
-            status_code=500, detail=f"Failed to delete thread: {str(e)}"
-        )
-
-
-def _thread_list_item(row: dict) -> WorkspaceThreadListItem:
-    """Build the list-item response from a detail/updated thread row."""
-    return WorkspaceThreadListItem(
-        thread_id=str(row["conversation_thread_id"]),
-        workspace_id=str(row["workspace_id"]),
-        thread_index=row["thread_index"],
-        current_status=row["current_status"],
-        msg_type=row.get("msg_type"),
-        title=row.get("title"),
-        platform=row.get("platform"),
-        metadata=row.get("metadata") or {},
-        is_shared=bool(row.get("is_shared", False)),
-        is_pinned=bool(row.get("is_pinned", False)),
-        archived_at=row.get("archived_at"),
-        llm_model=row.get("llm_model"),
-        subagents_allowed=row["subagents_allowed"],
-        reasoning_effort=row.get("reasoning_effort"),
-        fast_mode=row.get("fast_mode"),
-        created_at=row["created_at"],
-        updated_at=row["updated_at"],
-    )
+        raise HTTPException(status_code=500, detail="Failed to delete thread")
 
 
 @router.patch("/{thread_id}", response_model=WorkspaceThreadListItem)
@@ -578,8 +548,12 @@ async def update_thread_endpoint(
     (``model_fields_set``) — a pin toggle can't clear the title.
     """
     try:
-        access = await thread_access(thread_id, x_user_id)
+        meta = await get_thread_auth_meta(thread_id)
+        access = await thread_access(thread_id, x_user_id, meta=meta)
         provided = request.model_fields_set
+        if provided - {"title", "is_pinned", "archived"}:
+            # The model and tuning are its agent's, which a group chat has not.
+            refuse_turn(meta)
         if access.is_shared and provided - {"title", "is_pinned", "archived"}:
             # A shared thread's model and tuning would be set for every
             # member's next turn; each member names those on their own send.
@@ -614,7 +588,7 @@ async def update_thread_endpoint(
             if request.llm_model is not None:
                 await require_selectable_model(x_user_id, request.llm_model)
             updates["llm_model"] = request.llm_model
-            switched_from = (await get_thread_auth_meta(thread_id) or {}).get("llm_model")
+            switched_from = (meta or {}).get("llm_model")
         if "subagents_allowed" in provided:
             # null, or the side the owner's default is on, returns the thread
             # to following the default (decided in the UPDATE). Read by the
@@ -632,11 +606,13 @@ async def update_thread_endpoint(
             raise HTTPException(
                 status_code=400, detail="No updatable fields provided"
             )
+        if "title" in updates or "archived" in updates:
+            _refuse_bot_conversation(meta)
         if member_pin is not None:
-            await set_member_pin(thread_id, x_user_id, member_pin)
+            await set_member_pin(thread_id, x_user_id, member_pin, team_ids=access.team_ids)
         updated_thread = await update_thread_fields(thread_id, **updates) if updates else None
         if access.is_shared and (updated_thread or not updates):
-            updated_thread = await get_thread_for_viewer(thread_id, x_user_id)
+            updated_thread = await get_thread_for_viewer(thread_id, x_user_id, team_ids=access.team_ids)
         if not updated_thread:
             raise HTTPException(
                 status_code=404, detail=f"Thread not found: {thread_id}"
@@ -674,28 +650,21 @@ async def update_thread_endpoint(
                 fast_mode=updated_thread["fast_mode"],
             )
         if "archived" in updates:
-            # Post-commit only: the archive statement already stamped the
-            # latest terminal attempt seen, so the row's absence from the
-            # next snapshot is honest rather than truncation.
-            publish = (
-                publish_thread_archived
-                if updates["archived"]
-                else publish_thread_unarchived
-            )
-            await publish(
-                user_id=x_user_id,
-                thread_id=thread_id,
-                workspace_id=str(updated_thread["workspace_id"]),
-                shared_org=access.org_id,
-            )
             if updates["archived"]:
-                # Archiving ends the thread's scratchpad.
-                prune_thread_dirs_soon(str(updated_thread["workspace_id"]))
-                await wakeups_cancel.cancel_on_archive(thread_id)
-                # No turn starts here again, so a command's report would
-                # only be dropped; its computer need not stay up for it.
-                await request_running_stops(thread_id=thread_id, by="archive")
-        item = _thread_list_item(updated_thread)
+                await thread_archived(
+                    user_id=x_user_id,
+                    thread_id=thread_id,
+                    workspace_id=str(updated_thread["workspace_id"]),
+                    shared_org=access.org_id,
+                )
+            else:
+                await publish_thread_unarchived(
+                    user_id=x_user_id,
+                    thread_id=thread_id,
+                    workspace_id=str(updated_thread["workspace_id"]),
+                    shared_org=access.org_id,
+                )
+        item = thread_list_item(updated_thread)
         if "llm_model" in updates and updates["llm_model"] != switched_from:
             from src.server.handlers.handoff_brief import brief_on_switch
             from src.server.handlers.thread_maintenance import hand_off_on_switch
@@ -724,9 +693,7 @@ async def update_thread_endpoint(
         raise
     except Exception as e:
         logger.exception(f"Error updating thread {thread_id}: {e}")
-        raise HTTPException(
-            status_code=500, detail=f"Failed to update thread: {str(e)}"
-        )
+        raise HTTPException(status_code=500, detail="Failed to update thread")
 
 
 @router.put("/{thread_id}/external-id", response_model=WorkspaceThreadListItem)
@@ -735,15 +702,21 @@ async def stamp_thread_external_id_endpoint(
 ):
     """Stamp a channel identity (``platform`` + ``external_id``) onto a thread.
 
-    A user-scoped caller must own the thread. A privileged service caller (valid
-    ``X-Service-Token`` with no ``X-User-Id``) skips the ownership check and
-    stamps by thread_id alone — used by the one-time external-id backfill, which
-    cannot know each thread's owner. A ``(platform, external_id)`` already held by
-    another thread maps to a 409 carrying the shared conflict payload.
+    Only a channel gateway stamps one (the server's own requests, as for
+    ``ChatRequest.external_thread_id``): the pair is unique across every
+    user, so only a channel gateway stamps it. A
+    caller acting as a user (``X-User-Id``) must own the thread. A privileged
+    service caller (valid ``X-Service-Token`` with no ``X-User-Id``) skips the
+    ownership check and stamps by thread_id alone — used by the one-time
+    external-id backfill, which cannot know each thread's owner. A
+    ``(platform, external_id)`` already held by another thread maps to a 409
+    carrying the shared conflict payload.
     """
     try:
         if user_id is not None:
             await auth_api.require_thread_owner(thread_id, user_id)
+        # A channel's thread is one its agent answers.
+        refuse_turn(await get_thread_auth_meta(thread_id))
         try:
             updated_thread = await update_thread_external_id(
                 thread_id, request.platform, request.external_id
@@ -757,12 +730,11 @@ async def stamp_thread_external_id_endpoint(
             raise HTTPException(
                 status_code=404, detail=f"Thread not found: {thread_id}"
             )
-        return _thread_list_item(updated_thread)
+        item = thread_list_item(updated_thread)
+        return item
 
     except HTTPException:
         raise
     except Exception as e:
         logger.exception(f"Error stamping thread {thread_id}: {e}")
-        raise HTTPException(
-            status_code=500, detail=f"Failed to stamp thread: {str(e)}"
-        )
+        raise HTTPException(status_code=500, detail="Failed to stamp thread")

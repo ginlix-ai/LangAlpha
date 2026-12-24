@@ -182,7 +182,7 @@ describe('ClaudeCodeAnnouncement', () => {
     expect(switchLink).toHaveAttribute('href', '/settings?tab=model&connect=claude-code-cloud');
     expect(switchLink).toHaveAttribute('href', CLAUDE_CODE_CHOICE_URL);
     const learn = screen.getByRole('link', { name: /Learn more/ });
-    expect(learn).toHaveAttribute('href', CLAUDE_CODE_DOCS.fromClaudeSignIn);
+    expect(learn).toHaveAttribute('href', CLAUDE_CODE_DOCS!.fromClaudeSignIn);
     expect(learn).toHaveAttribute('target', '_blank');
   });
 });

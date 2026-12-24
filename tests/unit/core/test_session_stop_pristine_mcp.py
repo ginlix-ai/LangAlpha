@@ -3,7 +3,7 @@
 The WorkspaceManager mutates ``session.config.mcp.servers`` to the resolved
 composite (built-ins + per-workspace servers). stop() clears the registries +
 summary + version but, before this fix, left the mutated server list in place —
-so a restart re-entered PTCSandbox with the stale resolution until Phase 2
+so a restart re-entered Sandbox with the stale resolution until Phase 2
 re-resolved. Session snapshots the pristine list at __init__ and restores it on
 stop().
 """
@@ -12,8 +12,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from ptc_agent.config.core import MCPServerConfig
-from ptc_agent.core.session import Session, SessionManager
+from harness.config.core import MCPServerConfig
+from harness.core.session import Session, SessionManager
 
 
 def _server(name):

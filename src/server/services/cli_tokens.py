@@ -10,6 +10,11 @@ for every computer of the user's and Home, under the rules every computer's
 token shares (``src.server.dependencies.principal``), among them the user's
 OK in the app before it starts work on another computer.
 
+A shared computer acts as its workspace holder. Only Drive routes accept
+that credential. Files require a current grant. As on the mount, enabled
+Knowledge Bases are read-only and follow the workspace's organization and
+invited teams independently of those grants.
+
 Same lifecycle as the market-data token: written on acquire, start and
 reconnect, and by the sweep (``cli_token_sweep``) for a computer left
 running, whenever the sandbox holds none with ``REFRESH_BELOW`` left;
@@ -23,7 +28,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.server.auth import computer_token_core as core
@@ -101,7 +106,12 @@ async def authenticate(token: str) -> CliIdentity:
         digest,
         lambda: db.load_token(computer_id),
         lambda row: row["user_id"],
+        # Membership edits revoke a running holder in Postgres. A worker
+        # can still have a warm mirror if the editor died just after commit.
+        recheck_cached=is_holder,
     )
+    if is_holder(admitted.who):
+        return CliIdentity(computer_id, admitted.who, ("drive:read", "drive:write"))
     return CliIdentity(computer_id, admitted.who)
 
 
@@ -132,8 +142,7 @@ async def keep(
     raises: a computer without the CLI's token still runs every turn."""
     from src.server.services.egress.reachability import effective_relay_base_url
 
-
-    if not user_id or not sandbox_id or not provider or is_holder(user_id):
+    if not user_id or not sandbox_id or not provider:
         return False
     computer_id = str(computer_id)
     try:
@@ -157,13 +166,24 @@ async def keep(
             return False
         if not await write(payload(minted, computer_id, base_url)):
             return False
-        await db.mark_held(computer_id, sandbox_id, minted.expires_at)
-        return True
+        # A removal may have expired it while the sandbox write was in flight.
+        return await db.mark_held(computer_id, sandbox_id, minted.expires_at)
     except Exception as e:
         logger.warning(
             "CLI token not kept for computer %s (%s)", computer_id, type(e).__name__
         )
         return False
+
+
+async def rotate_shared(computer_id: Any, through: datetime) -> None:
+    """Invalidate copied credentials and leave the running computer due for renewal."""
+    computer_id = str(computer_id)
+    try:
+        await core.revoke(KIND, computer_id, lambda: db.expire_shared(computer_id, through))
+    except core.RevocationPending:
+        # Holders also check Postgres on every admission. The row has
+        # expired, and core is already retrying the mirror drop.
+        pass
 
 
 async def revoke(computer_id: Any) -> None:

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
 import { renderHookWithProviders } from '../../../../test/utils';
-import { useDashboardData } from '../useDashboardData';
+import { useDashboardMarketStatus, useMarketIndices, useDashboardNews } from '../useDashboardData';
 import { waitFor } from '@testing-library/react';
 
 // Partial mock: real pure helpers (INDEX_SYMBOLS, normalizeIndexSymbol,
@@ -59,14 +59,17 @@ describe('useDashboardData', () => {
   });
 
   it('returns marketStatus from the fetched data', async () => {
-    const { result } = renderHookWithProviders(() => useDashboardData());
+    const { result } = renderHookWithProviders(useDashboardMarketStatus);
 
-    await waitFor(() => expect(result.current.marketStatus).not.toBeNull());
-    expect(result.current.marketStatus!.market).toBe('open');
+    await waitFor(() => expect(result.current).not.toBeNull());
+    expect(result.current!.market).toBe('open');
+    expect(mockGetIndex).not.toHaveBeenCalled();
+    expect(mockGetSnapshotIndexes).not.toHaveBeenCalled();
+    expect(mockGetNews).not.toHaveBeenCalled();
   });
 
   it('returns indices data', async () => {
-    const { result } = renderHookWithProviders(() => useDashboardData());
+    const { result } = renderHookWithProviders(() => useMarketIndices(null));
 
     await waitFor(() => expect(result.current.indices).toBeDefined());
     // Indices should eventually resolve (either from query or placeholderData)
@@ -76,10 +79,10 @@ describe('useDashboardData', () => {
   it('returns newsItems as an empty array when no news', async () => {
     mockGetNews.mockResolvedValue({ results: [] });
 
-    const { result } = renderHookWithProviders(() => useDashboardData());
+    const { result } = renderHookWithProviders(useDashboardNews);
 
-    await waitFor(() => expect(result.current.newsLoading).toBe(false));
-    expect(result.current.newsItems).toEqual([]);
+    await waitFor(() => expect(result.current.market.loading).toBe(false));
+    expect(result.current.market.items).toEqual([]);
   });
 
   it('transforms news results into formatted items', async () => {
@@ -98,10 +101,10 @@ describe('useDashboardData', () => {
       count: 1,
     });
 
-    const { result } = renderHookWithProviders(() => useDashboardData());
+    const { result } = renderHookWithProviders(useDashboardNews);
 
-    await waitFor(() => expect(result.current.newsItems.length).toBe(1));
-    const item = result.current.newsItems[0];
+    await waitFor(() => expect(result.current.market.items.length).toBe(1));
+    const item = result.current.market.items[0];
     expect(item.id).toBe('n-1');
     expect(item.title).toBe('Markets rally');
     expect(item.source).toBe('Reuters');
@@ -124,17 +127,17 @@ describe('useDashboardData', () => {
       return { results: [row('n-2'), row('n-3')], count: 2, next_cursor: null };
     });
 
-    const { result } = renderHookWithProviders(() => useDashboardData());
+    const { result } = renderHookWithProviders(useDashboardNews);
 
-    await waitFor(() => expect(result.current.newsItems.length).toBe(2));
-    expect(result.current.newsHasNextPage).toBe(true);
+    await waitFor(() => expect(result.current.market.items.length).toBe(2));
+    expect(result.current.market.hasNextPage).toBe(true);
 
-    result.current.newsFetchNextPage();
+    result.current.market.fetchNextPage();
 
     // Page 2's duplicate n-2 (feed rotation) is dropped; n-3 appends.
-    await waitFor(() => expect(result.current.newsItems.length).toBe(3));
-    expect(result.current.newsItems.map((i) => i.id)).toEqual(['n-1', 'n-2', 'n-3']);
-    expect(result.current.newsHasNextPage).toBe(false);
+    await waitFor(() => expect(result.current.market.items.length).toBe(3));
+    expect(result.current.market.items.map((i) => i.id)).toEqual(['n-1', 'n-2', 'n-3']);
+    expect(result.current.market.hasNextPage).toBe(false);
     expect(mockGetNews).toHaveBeenCalledWith(
       expect.objectContaining({ limit: 50, cursor: 'n-2' }),
     );
@@ -143,17 +146,9 @@ describe('useDashboardData', () => {
   it('market feed offers no next page when the feed serves no cursor', async () => {
     mockGetNews.mockResolvedValue({ results: [], count: 0, next_cursor: null });
 
-    const { result } = renderHookWithProviders(() => useDashboardData());
+    const { result } = renderHookWithProviders(useDashboardNews);
 
-    await waitFor(() => expect(result.current.newsLoading).toBe(false));
-    expect(result.current.newsHasNextPage).toBe(false);
-  });
-
-  it('provides a marketStatusRef for backward compatibility', async () => {
-    const { result } = renderHookWithProviders(() => useDashboardData());
-
-    await waitFor(() => expect(result.current.marketStatus).not.toBeNull());
-    expect(result.current.marketStatusRef).toBeDefined();
-    expect(result.current.marketStatusRef.current).toEqual(result.current.marketStatus);
+    await waitFor(() => expect(result.current.market.loading).toBe(false));
+    expect(result.current.market.hasNextPage).toBe(false);
   });
 });

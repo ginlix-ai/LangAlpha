@@ -1,8 +1,8 @@
 """
 Request and response models for Chat API endpoint.
 
-This module defines Pydantic models for the /api/v1/threads/messages endpoints
-that use the ptc-agent library for code execution in Daytona sandboxes.
+This module defines Pydantic models for the /api/v1/threads/messages endpoints,
+whose turns the agent runs on the user's computers.
 """
 
 import copy
@@ -10,19 +10,28 @@ from typing import Annotated, Any, Callable, Dict, List, Literal, Mapping, Optio
 
 from pydantic import (
     AfterValidator,
+    AliasChoices,
     BaseModel,
     Field,
     field_validator,
     model_validator,
 )
 
+from harness.agent.wire import (
+    CommandReportKind,
+    Device,
+    GuidancePart,
+    _format_rejection_message,
+)
+from src.server.contracts.handoff_keys import EARLIER_REPORT_BACK_META, REPORT_BACK_META
 from src.server.models.additional_context import AdditionalContext
 from src.server.models.chart_view import ChartViews
 from src.server.models.chart_layer import PublishedLayer
 from src.server.models.command import FailureReason
+from src.server.models.thread_post import ThreadPostFile
 from src.server.utils.pg_sanitize import uuid_text
 
-from src.llms.reasoning import ReasoningLevel
+from src.llms.reasoning import ReasoningLevel, TurnEffort
 
 # The key is stored in a UUID column.
 RequestKey = Annotated[str, AfterValidator(uuid_text)]
@@ -31,10 +40,6 @@ ArtifactCommentId = Annotated[str, AfterValidator(uuid_text)]
 
 # Comments one chat send may carry.
 MAX_ARTIFACT_COMMENTS_PER_SEND = 50
-
-#: The layout the web app was in when the user sent a turn: ``phone`` below a
-#: 768 px viewport width, ``desktop`` at or above.
-Device = Literal["phone", "desktop"]
 
 
 class ShownComment(BaseModel):
@@ -60,11 +65,6 @@ class ShownComment(BaseModel):
     #: on without opening the file, which a shared chat cannot.
     label: Optional[str] = None
     quote: Optional[str] = None
-
-
-#: What the agent's guidance for a send of comments says beyond how to answer
-#: any, which ``ptc_agent/agent/middleware/comment_guidance.py`` words.
-GuidancePart = Literal["computer", "pictures", "chart"]
 
 
 class ShownSend(BaseModel):
@@ -119,6 +119,14 @@ class HITLOverrides(BaseModel):
         default=None,
         description="A hand-off's report-back, as the approval card's switch left it",
     )
+    model: Optional[str] = Field(
+        default=None,
+        description="Analyst model chosen on approval. An empty string restores the thread or account default.",
+    )
+    effort: ReasoningLevel | Literal[""] | None = Field(
+        default=None,
+        description="Effort chosen for the analyst's thread. An empty string keeps the thread or account setting.",
+    )
 
 
 class HITLDecision(BaseModel):
@@ -155,33 +163,6 @@ class HITLResponse(BaseModel):
         default=None,
         description="Verdict per order attempt id, for an order_approval interrupt",
     )
-
-
-REJECTED_WITH_FEEDBACK = "User rejected this action with the following feedback: "
-REJECTED_WITHOUT_FEEDBACK = "User rejected this action. No specific feedback was provided."
-
-
-def _format_rejection_message(user_feedback: Optional[str]) -> str:
-    """The tool message the agent reads after a rejection.
-
-    Worded for any interrupted action, not only a plan: the same resume path
-    now carries a declined order, and telling the model its "plan" was
-    rejected when it asked to place an order sends it off rewriting a plan it
-    never had.
-    """
-    if user_feedback and user_feedback.strip():
-        return REJECTED_WITH_FEEDBACK + user_feedback.strip()
-    return REJECTED_WITHOUT_FEEDBACK
-
-
-def rejection_feedback(message: Optional[str]) -> str:
-    """What the user wrote when rejecting, from a message the resume path
-    reworded, for a tool that words its own result: quoting the reworded
-    message back puts the no-feedback sentence in the user's mouth."""
-    message = (message or "").strip()
-    if message == REJECTED_WITHOUT_FEEDBACK:
-        return ""
-    return message.removeprefix(REJECTED_WITH_FEEDBACK).strip()
 
 
 def serialize_hitl_response_map(
@@ -421,7 +402,7 @@ class CommandReport(BaseModel):
     the chart-layer card an inline call's result gets.
     """
 
-    kind: Literal["command_report"]
+    kind: CommandReportKind
     command_id: str
     tool: Literal["Bash", "ExecuteCode"]
     description: Optional[str] = None
@@ -431,13 +412,99 @@ class CommandReport(BaseModel):
     chart_layers: Optional[List[PublishedLayer]] = None
 
 
+class MessageBot(BaseModel):
+    """One of the user's bots, as a message names it: the bot whose
+    conversation sent it, or received it."""
+
+    bot_id: str
+    name: str
+    handle: str
+
+
+class AgentMessageReport(BaseModel):
+    """Another agent's message to this thread (``message_agent``).
+
+    ``thread_id`` is the sending thread, and ``workspace_id`` and
+    ``workspace_name`` its workspace (None for Home). ``sender_kind`` says
+    who sent it: an automation's run (``sender_name`` its name), a
+    workspace's analyst, or the Chief of Staff in Home. ``sender_bot`` is
+    the bot whose conversation sent it, None for any other thread.
+    ``text`` is the message as sent, which the row shows; a share drops it
+    with the rest.
+    """
+
+    kind: Literal["agent_message"]
+    thread_id: str
+    workspace_id: Optional[str] = None
+    workspace_name: Optional[str] = None
+    sender_kind: Literal["automation", "workspace", "home"]
+    sender_name: Optional[str] = None
+    sender_bot: Optional[MessageBot] = None
+    message_id: str
+    text: str
+
+
+class AutomationStoppedReport(BaseModel):
+    """An automation saved from this thread that was switched off: after
+    ``failures`` failed runs in a row (``max_failures``), or at once when the
+    user's own model key was rejected (``provider_auth``). ``file_name`` is
+    its file under the user's automations folder."""
+
+    kind: Literal["automation_stopped"]
+    automation_id: str
+    name: str
+    reason: Literal["max_failures", "provider_auth"]
+    failures: Optional[int] = None
+    file_name: str
+
+
+class MentionReport(BaseModel):
+    """A member's post in a shared workspace's thread that called this bot,
+    delivered to the bot's own conversation. ``thread_id`` is that thread,
+    ``thread_handle`` the address the bot answers it by, ``post_id`` the
+    post, ``sender_name`` the member who wrote it, and ``text`` what they
+    wrote, which the row shows. ``number`` is the post's in its chat. A call
+    from the comments on a message names that message (``parent_post_id``,
+    ``parent_number``); a call on a place in a file names the message that
+    opened it (``spot_post_id``, ``spot_number``), the call itself or the
+    one it comments on. ``files``
+    are the post's, as a post lists them, for the row to show; the turn
+    reads them from the post itself, never from here. ``place_files`` are
+    the files the call carries that its turn copies onto the bot's
+    computer, as the verdict found them; the turn finds them again from
+    the post and copies only those it still carries."""
+
+    kind: Literal["mention"]
+    thread_id: str
+    thread_handle: Optional[str] = None
+    thread_title: Optional[str] = None
+    workspace_id: str
+    workspace_name: Optional[str] = None
+    post_id: str
+    number: int
+    sender_name: Optional[str] = None
+    text: str
+    parent_post_id: Optional[str] = None
+    parent_number: Optional[int] = None
+    files: List[ThreadPostFile] = Field(default_factory=list)
+    spot_post_id: Optional[str] = None
+    spot_number: Optional[int] = None
+    place_files: List[ThreadPostFile] = Field(default_factory=list)
+
+
 # What a report-back turn announces, kept on its query row for display only.
 # The turn's own message is model-facing and hidden from the user, so history
 # shows a labelled row built from this instead. Only the server's own
 # report-back requests keep it: any other request has it dropped once parsed,
 # so a malformed one is still refused there.
 ReportSource = Annotated[
-    AnalystReport | TaskReport | CommandReport, Field(discriminator="kind")
+    AnalystReport
+    | TaskReport
+    | CommandReport
+    | AgentMessageReport
+    | AutomationStoppedReport
+    | MentionReport,
+    Field(discriminator="kind"),
 ]
 
 
@@ -462,6 +529,9 @@ class ChatRequest(BaseModel):
     subagents_enabled: Optional[List[str]] = Field(
         default=None,
         description="List of subagent names to enable (default: from config)",
+    )
+    require_side_chat: bool = Field(
+        default=False, description="Send only to an existing side chat. Never create a thread."
     )
     steer_only: bool = Field(
         default=False,
@@ -567,7 +637,7 @@ class ChatRequest(BaseModel):
         default=None,
         description=(
             "Model name from models.json or the user's own models (e.g., "
-            "'minimax-m4', 'claude-sonnet-5-5'). Omitted, the turn runs the "
+            "'minimax-m4', 'claude-sonnet-5-6'). Omitted, the turn runs the "
             "thread's llm_model, else the account default, else the deployment "
             "default. A named model is stored on the thread once the turn is "
             "admitted, so later turns keep it."
@@ -589,11 +659,12 @@ class ChatRequest(BaseModel):
     # not declare is clamped in LLM.__init__, which is the only layer that can
     # see the model's enum. Narrowing here instead turns an unsupported level
     # into a 422 the caller cannot act on.
-    reasoning_effort: Optional[ReasoningLevel] = Field(
+    reasoning_effort: Optional[TurnEffort] = Field(
         default=None,
-        description="Reasoning effort for this turn only. Omitted, the turn "
-        "runs the thread's own (PATCH /threads/{id}), else the user's "
-        "Settings. Never stored on the thread.",
+        description="Reasoning effort for this turn, or `persistent` on a model "
+        "that offers it (a model without it runs at its default). An analyst "
+        "hand-off also saves an explicit effort on the destination thread. Omit "
+        "to use the thread's effort or the user's Settings.",
     )
 
     fast_mode: Optional[bool] = Field(
@@ -617,23 +688,33 @@ class ChatRequest(BaseModel):
         description="Override query_type for this request. Internal use only.",
     )
 
-    # Internal: PTC thread id whose report-back this run consumes. When a
-    # report-back run (dispatched after PTC completion) finishes, its
-    # completion hook clears the durable watch-set entry for this PTC thread.
-    report_back_ptc_thread_id: Optional[str] = Field(
+    # Internal: the run whose question or approval a report-back's turn sets
+    # aside before it runs, once the card has waited unanswered
+    # (``agent_change.set_aside_card``).
+    set_aside_card_of: Optional[str] = Field(
         default=None,
-        description="PTC thread id this report-back run consumes. "
+        description="Run whose waiting card this turn sets aside. Internal use only.",
+    )
+
+    # Internal: the analyst thread whose report-back this run consumes. When
+    # a report-back run (dispatched once the analyst's run ends) finishes, its
+    # completion hook clears the durable watch-set entry for that thread. A
+    # worker of the build before this one posts it under the earlier name.
+    report_back_analyst_thread_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices(REPORT_BACK_META, EARLIER_REPORT_BACK_META),
+        description="Analyst thread id this report-back run consumes. "
         "Internal use only.",
     )
 
-    # Internal: the thread watching this dispatched PTC run, in Home. Stamped
+    # Internal: the thread watching this dispatched analyst run, in Home. Stamped
     # into the run's START metadata so finalize can build report-back hook
     # ordering keys (all completions reporting into one Chief of Staff thread
     # serialize) without I/O. An ordering hint only — executors re-resolve
     # the authoritative origin from Redis at execution time.
     origin_home_thread_id: Optional[str] = Field(
         default=None,
-        description="Thread watching this dispatched PTC run. "
+        description="Thread watching this dispatched analyst run. "
         "Internal use only.",
     )
 

@@ -1,3 +1,5 @@
+@reference '../../styles/tokens.css';
+
 /* The menu bar panel. A window of its own, so it owns its viewport: nothing of
    the app shell is mounted here. A raised surface, like the menus it sits
    among, dense, and never wider than the window. */
@@ -26,11 +28,7 @@ html:has(.mb-root) {
    overlay one, only drew a track along a panel that mostly had nothing to
    scroll. */
 html:has(.mb-root) {
-  scrollbar-width: none;
-}
-
-html:has(.mb-root)::-webkit-scrollbar {
-  display: none;
+  @apply scrollbar-none;
 }
 
 html:has(.mb-root) body,
@@ -228,6 +226,10 @@ html:has(.mb-root) body {
 .mb-status-dot[data-phase='pre'],
 .mb-status-dot[data-phase='after'] {
   background: var(--color-warning);
+}
+
+.mb-status-dot[data-phase='overnight'] {
+  background: var(--color-ext-overnight);
 }
 
 .mb-status-label {

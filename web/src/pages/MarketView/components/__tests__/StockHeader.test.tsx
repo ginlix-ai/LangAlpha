@@ -29,12 +29,13 @@ interface HeaderProps {
   wsDataLevel?: DataLevel;
   onSwitchSymbol?: (symbol: string, hit?: unknown) => void;
   chartFreshness?: Freshness | null;
+  barFeeds?: React.ComponentProps<typeof StockHeader>['barFeeds'];
   onOpenWatchlist?: () => void;
 }
 
 // The header prints a model the host derives; the tests build it from the
 // same inputs the host would, so each case still reads as raw quote data.
-function Header({ inputs = {}, wsDataLevel, onSwitchSymbol, chartFreshness, onOpenWatchlist }: HeaderProps): React.ReactElement {
+function Header({ inputs = {}, wsDataLevel, onSwitchSymbol, chartFreshness, barFeeds, onOpenWatchlist }: HeaderProps): React.ReactElement {
   const merged = { ...baseInputs, ...inputs };
   return (
     <StockHeader
@@ -46,6 +47,7 @@ function Header({ inputs = {}, wsDataLevel, onSwitchSymbol, chartFreshness, onOp
       wsDataLevel={wsDataLevel}
       onSwitchSymbol={onSwitchSymbol}
       chartFreshness={chartFreshness}
+      barFeeds={barFeeds}
       onOpenWatchlist={onOpenWatchlist}
     />
   );
@@ -129,19 +131,52 @@ describe('StockHeader measured freshness', () => {
     expect(screen.queryByText(/1440/)).not.toBeInTheDocument();
   });
 
-  it('a measured stale quote never reads Realtime', () => {
+  it.each([
+    [4000, 'Delayed 67 min'],
+    [7200, 'Stale'],
+  ] as const)('shows a measured lag of %i seconds as %s', (lag_s, label) => {
     render(
       <Header
         inputs={{
           marketPhase: 'open',
           snapshot: {
             symbol: 'AMD', price: 120, source: 'fmp', tier: 'realtime',
-            freshness: measured({ label: 'stale', lag_s: 4000, source: 'fmp' }),
+            freshness: measured({ label: 'stale', lag_s, source: 'fmp' }),
           },
         }}
       />,
     );
+    expect(screen.getByText(label)).toBeInTheDocument();
+  });
+
+  it('reports known chart states when the quote has no measurement or tier', () => {
+    const inputs = { marketPhase: 'open' };
+    const feed = { symbol: 'AMD', interval: '5m', failed: false };
+    const live = { ...feed, freshness: measured({}) };
+    const stale = { ...feed, freshness: measured({ label: 'stale', lag_s: 9200, interval: '5min' }) };
+    const { container, rerender } = render(<Header inputs={inputs} barFeeds={[{ ...feed, failed: true }]} />);
+    expect(screen.getByText('Refresh failed')).toBeInTheDocument();
+    expect(container.querySelector('.data-source-dot--warning')).toBeInTheDocument();
+    rerender(<Header inputs={inputs} barFeeds={[live, { ...feed, interval: '1D' }]} />);
+    expect(screen.getByText('Chart live')).toBeInTheDocument();
+    expect(container.querySelector('.data-source-dot--realtime')).toBeInTheDocument();
+    rerender(<Header inputs={inputs} chartFreshness={stale.freshness} />);
     expect(screen.getByText('Stale')).toBeInTheDocument();
+    expect(container.querySelector('.data-source-dot--warning')).toBeInTheDocument();
+    rerender(<Header inputs={inputs} barFeeds={[live, { ...stale, symbol: 'SPY' }]} />);
+    expect(screen.getByText('Mixed')).toBeInTheDocument();
+    expect(container.querySelector('.data-source-dot--warning')).toBeInTheDocument();
+  });
+
+  it('shows Mixed only when freshness differs, including across providers', () => {
+    const inputs = { snapshot: { symbol: 'AMD', source: 'fmp', price: 120, freshness: measured({}) } };
+    const { rerender } = render(<Header inputs={inputs} chartFreshness={measured({ source: 'yfinance' })} />);
+    expect(screen.queryByText('Mixed')).not.toBeInTheDocument();
+    rerender(<Header inputs={inputs} chartFreshness={measured({ label: 'stale', source: 'yfinance', interval: '5min', lag_s: 3600 })} />);
+    expect(screen.getByText('Mixed')).toBeInTheDocument();
+    expect(screen.getByText('Chart: Yahoo Finance · delayed 60 min')).toBeInTheDocument();
+    rerender(<Header inputs={inputs} chartFreshness={measured({ label: 'stale', source: 'yfinance', closed: true, lag_s: 3600 })} />);
+    expect(screen.getByText('Chart: Yahoo Finance · Stale')).toBeInTheDocument();
   });
 
   it('an unmeasured row keeps the declared tier', () => {
@@ -335,6 +370,20 @@ describe('StockHeader price section (market convention)', () => {
     expect(ext?.textContent).toContain('(+2.00%)');
   });
 
+  it('overnight headlines the previous close with the overnight move on its own line, under a moon', () => {
+    const onStatus = { market: 'extended-hours', overnight: true, providers: [] } as Record<string, unknown>;
+    const onSnap: SnapshotData = { symbol: 'AMD', price: 101, previous_close: 100, overnight_trading_change_percent: 1.0, source: 'x' };
+    const { container } = render(
+      <Header inputs={{ marketStatus: onStatus, marketPhase: 'overnight', snapshot: onSnap, realTimePrice: { ...quoteRow, price: 101 } }} />,
+    );
+    expect(headlineFigure(container)).toBe('100.00');
+    const ext = container.querySelector('.stock-extended-hours');
+    expect(ext?.textContent).toContain('101.00');
+    expect(ext?.textContent).toContain('(+1.00%)');
+    expect(ext?.querySelector('.lucide-moon')).not.toBeNull();
+    expect((ext as HTMLElement).style.color).toBe('var(--color-ext-overnight)');
+  });
+
   it('regular session renders the row price and change pair unchanged', () => {
     const openStatus = { market: 'open', afterHours: false, earlyHours: false, providers: [] } as Record<string, unknown>;
     render(
@@ -378,6 +427,14 @@ describe('StockHeader market status badge', () => {
     expect(screen.getByText('HK Pre-market')).toBeInTheDocument();
     rerender(<Header inputs={{ symbol: '0700.HK', marketPhase: null }} />);
     expect(screen.getByText('HK Delayed')).toBeInTheDocument();
+  });
+
+  it('names the overnight session, never Live or Delayed', () => {
+    const { rerender } = render(<Header inputs={{ marketPhase: 'overnight' }} />);
+    expect(screen.getByText('Overnight')).toBeInTheDocument();
+    rerender(<Header inputs={{ wsStatus: 'connected', wsHasData: true, marketPhase: 'overnight' }} wsDataLevel="second" />);
+    expect(screen.getByText('Overnight')).toBeInTheDocument();
+    expect(screen.queryByText('Live')).not.toBeInTheDocument();
   });
 
   it('names an extended session over a live feed and keeps the pulsing dot', () => {
@@ -438,10 +495,10 @@ describe('StockHeader volume cell', () => {
     expect(cellValue('Avg Vol (3M)')).toEqual(['2.50M']);
   });
 
-  it('says it is the 3-month average when that is what it falls back to', () => {
+  it('shows the average once and marks a missing session volume as unavailable', () => {
     render(<Header inputs={{ quoteData: { avgVolume: 2_500_000 } }} />);
-    expect(screen.queryByText('Volume')).not.toBeInTheDocument();
-    expect(cellValue('Avg Vol (3M)')).toEqual(['2.50M', '2.50M']);
+    expect(cellValue('Volume')).toEqual(['—']);
+    expect(cellValue('Avg Vol (3M)')).toEqual(['2.50M']);
   });
 
   it('colours Change % by the percent it prints, even with no absolute change', () => {

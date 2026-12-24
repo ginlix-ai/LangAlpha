@@ -2,12 +2,14 @@ import { createWriteStream, existsSync, mkdtempSync, readdirSync, rmSync, statSy
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { pipeline } from "node:stream/promises";
+import { CLI_NAME } from "../name.js";
 import type { Flag } from "../args.js";
 import { CliError, Exit, usage } from "../errors.js";
 import { print, printable, table } from "../output.js";
-import type { Command, Row } from "./command.js";
-import { base, by, driveCommand, type Entry, type Memo, NOTE, noteOf, sh, SPACE, stat, type Version, versionNote, when } from "./driveApi.js";
-import { bytesOf, findSpace, getFile, maxUpload, putFile } from "./driveTransfer.js";
+import type { Parsed } from "../grammar.js";
+import { command, type Command, type Ctx, type Row } from "./command.js";
+import { base, by, destination, driveCommand, reword, type Entry, findSpace, type Memo, NOTE, noteOf, roomLeft, sh, SPACE, type Space, spaceFlag, spaceFlagFor, spacesOf, stat, threadOf, TO_SPACE, type Version, versionNote, when } from "./driveApi.js";
+import { bytesOf, getFile, localName, maxUpload, putFile, refusalText } from "./driveTransfer.js";
 
 interface TrashItem {
   trash_id: string;
@@ -19,6 +21,14 @@ interface TrashItem {
 /** The most trash items one answer lists (the route's own ceiling). */
 const TRASH_LIST_MAX = 1000;
 
+/** The usage line's first sentence: the organization's pool when the space shares one, else the space alone. */
+function allowanceLine(u: Space["usage"]): string {
+  if (u.pool_bytes != null && u.max_bytes != null) {
+    return `This space holds ${bytesOf(u.bytes)}. All of the organization's spaces together use ${bytesOf(u.pool_bytes)} of its ${bytesOf(u.max_bytes)}.`;
+  }
+  return u.max_bytes == null ? `${bytesOf(u.bytes)} used.` : `${bytesOf(u.bytes)} of ${bytesOf(u.max_bytes)} used.`;
+}
+
 const REV: Flag = { type: "int", value: "N", help: "an older version of the file, its number from `drive history`" };
 
 const entryRow = (e: Entry, name: "name" | "path") => ({
@@ -29,6 +39,43 @@ const entryRow = (e: Entry, name: "name" | "path") => ({
   by: by(e.modified_by),
   memo: e.memo?.marked ? (e.memo.status ?? "memo") : "",
 });
+
+/** A move's or copy's refusal in the words of the existing ones where they fit; the server's own otherwise.
+ *  With no room in another space, it names that space: removing files from the source's frees nothing there,
+ *  and what a member removes from a shared one is the user's to say. */
+const spaceRefusal = (e: unknown, there?: { toFolder: string }) =>
+  reword(e, (r) => {
+    if (r !== "over_quota" && r !== "too_many_entries") return undefined;
+    if (!there || there.toFolder === "personal") return refusalText(r);
+    return r === "over_quota"
+      ? `${there.toFolder} has no room for it, and may share its storage with the organization's other spaces. Tell the user; room comes back when files there are deleted.`
+      : `${there.toFolder} holds as many files and folders as it may, counting its trash. Tell the user.`;
+  });
+
+/** How `mv` and `cp` read `<to>`: ending in `/`, or a space's folder alone (empty once its mount path is
+ *  read), it is the folder to put the entry in under the name it has. It runs before the operands bind,
+ *  where an empty `<to>` would be refused as missing. */
+function intoFolder(parsed: Parsed): Parsed {
+  const [from, to, ...rest] = parsed.operands;
+  if (from === undefined || to === undefined || (to !== "" && !to.endsWith("/"))) return parsed;
+  return { ...parsed, operands: [from, to + from.replace(/\/+$/, "").split("/").pop(), ...rest] };
+}
+
+/** `mv` or `cp`: ``route`` asked to put `<from>` at `<to>`, in another space when `--to-space` or `<to>` names one. */
+async function moveOrCopy(ctx: Ctx<"space" | "to-space", "from" | "to">, route: "move" | "copy") {
+  const there = await destination(ctx);
+  const from = ctx.args.op("from");
+  // A move to another space has a route of its own: a server without it refuses, where `move` would ignore `to_space` and rename in place.
+  const path = there && route === "move" ? "move-between" : route;
+  const entry = await ctx.api
+    .json<Entry & { trash_id?: string | null }>("POST", `${base(ctx)}/${path}`, {
+      body: { from, to: ctx.args.op("to"), ...(there && { to_space: there.to }) },
+    })
+    .catch((e) => {
+      throw spaceRefusal(e, there);
+    });
+  return { there, from, entry };
+}
 
 function fileOnly(e: Entry, verb: string): void {
   if (e.kind === "folder") throw new CliError(`${e.path} is a folder; ${verb} takes a file`, Exit.usage);
@@ -91,11 +138,11 @@ export const drive: Command[] = [
         known = versions.find((v) => v.seq === rev)?.is_text;
       }
       if (known === false) {
-        throw new CliError(`${entry.path} is a binary file; download it with: la drive get ${sh(entry.path)}`);
+        throw new CliError(`${entry.path} is a binary file; download it with: ${CLI_NAME} drive get ${sh(entry.path)}${spaceFlag(ctx)}`);
       }
       const bytes = await ctx.api.bytes("GET", `${base(ctx)}/content`, { query: { path, seq: rev } });
       if (!(rev !== undefined && known === true) && bytes.includes(0)) {
-        throw new CliError(`${entry.path} is a binary file; download it with: la drive get ${sh(entry.path)}`);
+        throw new CliError(`${entry.path} is a binary file; download it with: ${CLI_NAME} drive get ${sh(entry.path)}${spaceFlag(ctx)}`);
       }
       // An escape sequence in a file anyone with Drive access can write must
       // not reach a terminal; a pipe gets the bytes as they are.
@@ -110,7 +157,7 @@ export const drive: Command[] = [
     flags: {
       output: { type: "string", short: "o", value: "FILE", help: "where to write it (default: the file's name, in this directory)" },
       rev: REV,
-      force: { type: "bool", help: "overwrite the local file if it exists" },
+      force: { type: "bool", help: "overwrite the local file if it exists (a link there is replaced, not followed)" },
       space: SPACE,
     },
     async run(ctx) {
@@ -122,7 +169,7 @@ export const drive: Command[] = [
         base: base(ctx),
         path,
         rev: ctx.args.int("rev"),
-        out: ctx.args.str("output") ?? basename(entry.path),
+        out: ctx.args.str("output") ?? localName(basename(entry.path)),
         force: ctx.args.has("force"),
         quiet: ctx.json,
       });
@@ -196,14 +243,30 @@ export const drive: Command[] = [
   }),
   driveCommand({
     words: ["drive", "mv"],
-    summary: "rename or move a Drive file, or a folder with everything in it",
+    summary: "rename or move a Drive file, or a folder with everything in it, in a space or to another",
     operands: ["from", "to"],
-    flags: { space: SPACE },
+    flags: { space: SPACE, "to-space": TO_SPACE },
+    prepare: intoFolder,
     async run(ctx) {
-      const entry = await ctx.api.json<Entry>("POST", `${base(ctx)}/move`, {
-        body: { from: ctx.args.op("from"), to: ctx.args.op("to") },
+      const { there, from, entry } = await moveOrCopy(ctx, "move");
+      print(ctx.json, entry, () => {
+        if (!there) return `Moved ${from} to ${entry.path}.`;
+        const restore = entry.trash_id
+          ? ` The original, with its earlier versions, is in the trash of ${there.fromFolder}; restore it with \`${CLI_NAME} drive trash restore ${entry.trash_id}${spaceFlagFor(there.fromFolder)}\`.`
+          : "";
+        return `Moved ${from} to ${entry.path} in ${there.toFolder}.${restore}`;
       });
-      print(ctx.json, entry, () => `Moved ${ctx.args.op("from")} to ${entry.path}.`);
+    },
+  }),
+  driveCommand({
+    words: ["drive", "cp"],
+    summary: "copy a Drive file, or a folder with everything in it, to a path in a space or another; never over a file",
+    operands: ["from", "to"],
+    flags: { space: SPACE, "to-space": TO_SPACE },
+    prepare: intoFolder,
+    async run(ctx) {
+      const { there, from, entry } = await moveOrCopy(ctx, "copy");
+      print(ctx.json, entry, () => `Copied ${from} to ${entry.path}${there ? ` in ${there.toFolder}` : ""}.`);
     },
   }),
   driveCommand({
@@ -214,7 +277,7 @@ export const drive: Command[] = [
     async run(ctx) {
       const path = ctx.args.op("path");
       const { trash_id } = await ctx.api.json<{ trash_id: string }>("POST", `${base(ctx)}/trash`, { body: { path } });
-      print(ctx.json, { trash_id }, () => `Moved ${path} to the trash. Undo: la drive trash restore ${trash_id}`);
+      print(ctx.json, { trash_id }, () => `Moved ${path} to the trash. Undo: ${CLI_NAME} drive trash restore ${trash_id}${spaceFlag(ctx)}`);
     },
   }),
   driveCommand({
@@ -262,7 +325,7 @@ export const drive: Command[] = [
         version: v.seq,
         when: when(v.created_at),
         who: by(v.actor),
-        thread: v.actor.thread_id,
+        thread: threadOf(v.actor),
         size: bytesOf(v.size),
         goes: i === 0 ? "current" : v.expires_at ? when(v.expires_at) : "kept",
         note: versionNote(v),
@@ -272,9 +335,9 @@ export const drive: Command[] = [
         if (listing.too_large_for_history) {
           lines.push(`${path} is too large to keep earlier versions: saving over it replaces it.`);
         } else if (memo) {
-          lines.push(`Who changed what and why: la drive record ${sh(path)}`);
+          lines.push(`Who changed what and why: ${CLI_NAME} drive record ${sh(path)}${spaceFlag(ctx)}`);
         } else {
-          lines.push(`${path} keeps one earlier copy, for 7 days after a save. To keep every version, mark it as a memo: la drive memo mark ${sh(path)}`);
+          lines.push(`${path} keeps one earlier copy, for 7 days after a save. To keep every version, mark it as a memo: ${CLI_NAME} drive memo mark ${sh(path)}${spaceFlag(ctx)}`);
         }
         return lines.join("\n");
       });
@@ -289,12 +352,28 @@ export const drive: Command[] = [
       const u = space.usage;
       print(ctx.json, space, () =>
         [
-          u.max_bytes == null ? `${bytesOf(u.bytes)} used.` : `${bytesOf(u.bytes)} of ${bytesOf(u.max_bytes)} used.`,
+          allowanceLine(u),
           `${u.entries} of ${u.max_entries} files and folders, the trash's included.`,
           `The trash holds ${bytesOf(u.trash_bytes ?? 0)}, which does not count toward the space; ` +
             `it keeps items ${space.trash_days} days, and the oldest go early if it grows past the space.`,
         ].join("\n"),
       );
+    },
+  }),
+  command({
+    words: ["drive", "spaces"],
+    summary: "list the Drive spaces you reach, knowledge bases (read-only) included; pass a folder to --space (files sit under .agents/drive/<folder>/)",
+    async run(ctx) {
+      const spaces = await spacesOf(ctx.api);
+      const rows = spaces.map((s) => ({
+        folder: s.folder,
+        name: s.name,
+        kind: s.kind,
+        access: s.read_only ? (s.purpose === "knowledge" ? "read-only (knowledge base)" : "read-only") : "",
+        used: bytesOf(s.usage.bytes),
+        left: bytesOf(roomLeft(s.usage)),
+      }));
+      print(ctx.json, spaces, () => table(rows, spaces.some((s) => s.read_only) ? ["folder", "name", "kind", "access", "used", "left"] : ["folder", "name", "kind", "used", "left"]));
     },
   }),
   driveCommand({

@@ -1,16 +1,17 @@
-import { planChartLayerCards, type ChartLayersCard } from '../chartLayerGrouping';
 import { INLINE_ARTIFACT_MAP, INLINE_ARTIFACT_TOOLS, isInlineArtifactReady } from '../charts/InlineArtifactCards';
 import { isPillArtifactType } from '../charts/pillArtifacts';
 import { normalizeSubagentText } from './normalizeSubagentText';
+import { MESSAGE_AGENT_TOOL } from '../agentMessages/messageCall';
 import { isUserDataReadmePath } from '../../utils/agentPaths';
 import { MIN_LIVE_EXPOSURE_MS } from './liveZoneTiming';
 import { inChunkOrder } from '../../session/stream/textChunks';
 import { preapprovedCardOf, type PreapprovedCard } from '../../utils/preapprovedCards';
 import { isPlanTool, readPastPlan, type PastPlanOutcome } from './pastPlan';
 import { readArtifactCommentReply, type ArtifactCommentReply } from '../artifactComments/artifactCommentReply';
-import type { PTCAgentProposalState, WidgetDraft } from '@/types/chat';
+import type { AnalystProposalState, CallDraft, ConversationQuote, WidgetDraft } from '@/types/chat';
+import { conversationMessageKey, readPosts } from './conversationMessage';
 import { placeWidgets, widgetSegmentBlock } from './widgetBlocks';
-import type { ChartKey } from '@/lib/bars/chartId';
+import { planPackBlocks, type LeftToReports } from './blockKinds';
 import type { ContentSegmentRecord, ToolCallProcessRecord } from './types';
 import type { ActivityItem, ToolActivityItem, LiveState, ToolCallData, ToolCallResultData } from './activityTypes';
 
@@ -68,14 +69,14 @@ function cardOf(artifact: Record<string, unknown>): ArtifactCard | null {
   return { type, kind: isPillArtifactType(type) ? 'pill' : 'call' };
 }
 /**
- * A chart's layers card, beside the first call of the message that published
- * on the chart. Every publish on it feeds the card, so it is its own block
- * rather than one call's artifact.
+ * A block of a kind a pack adds (a chart's published layers), beside the call
+ * its run starts after. `card` is the kind's own and only it reads it.
  */
-export interface ChartLayersRenderBlock {
-  type: 'chart_layers';
+export interface PackRenderBlock {
+  type: 'pack';
+  kind: string;
   key: string;
-  card: ChartLayersCard;
+  card: object;
 }
 export interface SubagentTaskRenderBlock {
   type: 'subagent_task';
@@ -100,14 +101,37 @@ export interface StartQuestionRenderBlock {
   key: string;
   segment: ContentSegmentRecord;
 }
-export interface PTCAgentRenderBlock {
-  type: 'ptc_agent';
+export interface AnalystRenderBlock {
+  type: 'delegate_to_analyst';
   key: string;
   segment: ContentSegmentRecord;
   /** Set for a hand-off made without asking; otherwise the card is the
    *  proposal under `segment.proposalId`. */
-  proposal?: PTCAgentProposalState;
+  proposal?: AnalystProposalState;
 }
+/** A `message_agent` call, drawn as the slip of the message it sent. */
+export interface AgentMessageRenderBlock {
+  type: 'agent_message';
+  key: string;
+  toolCallId: string;
+  proc: ToolCallProcessRecord;
+}
+/** One of a bot's messages in its own conversation: a send the reply posted,
+ *  or in a bot's conversation one still on its way (`ReplyPost`). Keyed by
+ *  the call, so a send being written hands over in place. */
+export interface ConversationMessageRenderBlock {
+  type: 'conversation_message';
+  key: string;
+  text: string;
+  /** The text is still arriving. */
+  writing: boolean;
+  /** The send reached this view as it happened: still being written, or landed
+   *  with no result yet. A confirmed send is history, reload or replay. */
+  live: boolean;
+  /** What it quotes, once the server has answered the call. */
+  quote: ConversationQuote | null;
+}
+
 export interface SecretaryActionRenderBlock {
   type: 'delete_workspace' | 'stop_workspace' | 'delete_thread';
   key: string;
@@ -151,12 +175,14 @@ export type RenderBlock =
   | ActivityRenderBlock
   | TextRenderBlock
   | CompactArtifactRenderBlock
-  | ChartLayersRenderBlock
+  | PackRenderBlock
   | SubagentTaskRenderBlock
   | UserQuestionRenderBlock
   | CreateWorkspaceRenderBlock
   | StartQuestionRenderBlock
-  | PTCAgentRenderBlock
+  | AnalystRenderBlock
+  | AgentMessageRenderBlock
+  | ConversationMessageRenderBlock
   | SecretaryActionRenderBlock
   | CreditPauseRenderBlock
   | ToolApprovalRenderBlock
@@ -197,7 +223,7 @@ export function groupSegments(segments: ContentSegmentRecord[]): ContentSegmentR
     return groups;
 }
 
-function toolActivity(
+export function toolActivity(
   proc: ToolCallProcessRecord,
   id: string,
   state: LiveState,
@@ -231,8 +257,9 @@ export function buildRenderBlocks(
     preparing,
     now = Date.now(),
     root,
-    cardedCharts,
-    widgetDrafts,
+    leftToReports,
+    callDrafts,
+    conversation = false,
   }: {
     reasoningProcesses: Record<string, Record<string, unknown>>;
     toolCallProcesses: Record<string, ToolCallProcessRecord>;
@@ -248,18 +275,27 @@ export function buildRenderBlocks(
     now?: number;
     /** The computer's own root, so a README read under it is still hidden. */
     root?: string | null;
-    /** Charts whose card this turn draws under its report row: the message
-     *  draws none for them (see `planReportChartCards`). */
-    cardedCharts?: ReadonlySet<ChartKey>;
-    /** ShowWidget calls whose widget is drawn from their arguments (`placeWidgets`). */
-    widgetDrafts?: Record<string, WidgetDraft>;
+    /** What this turn's report rows draw in the message's place, by block
+     *  kind: the message draws none of it (`planReportBlocks`). */
+    leftToReports?: LeftToReports;
+    /** Calls drawn from their arguments (`feedCallDraft`): ShowWidget calls'
+     *  widgets (`placeWidgets`) and send_message calls still being written. */
+    callDrafts?: Record<string, CallDraft>;
+    /** The thread is a bot's own conversation, where an untargeted
+     *  send_message is a message from its first argument on. */
+    conversation?: boolean;
   },
 ): { blocks: RenderBlock[]; nextExpiry: number | null; pinnedLive: boolean; pinnedSettledAt: number | null } {
     // A hidden secretary call the user approved in advance has no proposal
     // segment, so it draws its card where the call sits, as does a workspace
     // `la` created, which leaves its Bash row for that card.
     const preapproved = new Map<string, PreapprovedCard>();
-    const widgets = placeWidgets(groupedSegments, toolCallProcesses, widgetDrafts);
+    // What the reply posted, by call. A bot's conversation draws a send from
+    // its first argument on; anywhere else only once the server posted it.
+    const sends = readPosts(groupedSegments, toolCallProcesses, callDrafts).sends
+      .filter((send) => send.state === 'confirmed' || (conversation && (send.state === 'provisional' || !isSubagentView)));
+    const sendByCall = new Map(sends.map((send) => [send.key, send]));
+    const widgets = placeWidgets(groupedSegments, toolCallProcesses, callDrafts);
     const filtered = groupedSegments.filter((s) => {
         if (s.type === 'text' || s.type === 'reasoning') return true;
         if (s.type === 'notification') return true;
@@ -267,7 +303,7 @@ export function buildRenderBlocks(
         if (s.type === 'user_question') return true;
         if (s.type === 'create_workspace') return true;
         if (s.type === 'start_question') return true;
-        if (s.type === 'ptc_agent') return true;
+        if (s.type === 'delegate_to_analyst') return true;
         if (s.type === 'delete_workspace') return true;
         if (s.type === 'stop_workspace') return true;
         if (s.type === 'delete_thread') return true;
@@ -289,10 +325,9 @@ export function buildRenderBlocks(
         return false;
       });
 
-      // Layers are published from inside ExecuteCode and Bash, whose rows stay
-      // in the timeline. The card for each chart is pinned right after the first
-      // call that published on it, and lists everything published there since.
-      const layerCardPlan = planChartLayerCards(filtered, toolCallProcesses, cardedCharts);
+      // A pack's blocks are made by calls whose rows stay in the timeline, each
+      // run drawn right after the call its kind pins it to.
+      const packPlans = planPackBlocks(filtered, toolCallProcesses, leftToReports);
 
       const blocks: RenderBlock[] = [];
       let pendingItems: ActivityItem[] = [];
@@ -323,12 +358,15 @@ export function buildRenderBlocks(
         }
       };
 
-      // The layer cards that sit beside this call's row, if it is where a chart's card starts.
-      const pushLayerCards = (toolCallId: string) => {
-        const cards = layerCardPlan.get(toolCallId);
-        if (!cards) return;
-        flushActivity();
-        for (const card of cards) blocks.push({ type: 'chart_layers', key: `chart-layers-${card.id}`, card });
+      // The pack blocks that sit beside this call's row, if a run starts after it.
+      const pushPackBlocks = (toolCallId: string) => {
+        if (!packPlans) return;
+        for (const { kind, entry, byCall } of packPlans) {
+          const cards = byCall.get(toolCallId);
+          if (!cards) continue;
+          flushActivity();
+          for (const card of cards) blocks.push({ type: 'pack', kind, key: entry.key(card), card });
+        }
       };
 
       for (const seg of filtered) {
@@ -384,9 +422,22 @@ export function buildRenderBlocks(
           const card = preapproved.get(seg.toolCallId!);
           if (card) {
             flushActivity();
-            blocks.push(card.type === 'ptc_agent'
-              ? { type: 'ptc_agent', key: `ptc-agent-${seg.toolCallId}`, segment: seg, proposal: card.proposal }
+            blocks.push(card.type === 'delegate_to_analyst'
+              ? { type: 'delegate_to_analyst', key: `analyst-${seg.toolCallId}`, segment: seg, proposal: card.proposal }
               : { type: 'create_workspace', key: `workspace-${seg.toolCallId}`, segment: seg, proposal: card.proposal });
+            continue;
+          }
+
+          const send = sendByCall.get(seg.toolCallId!);
+          if (send) {
+            flushActivity();
+            blocks.push({ type: 'conversation_message', key: conversationMessageKey(send.key), text: send.text, writing: false, live: send.state !== 'confirmed', quote: send.quote ?? null });
+            continue;
+          }
+
+          if (proc.toolName === MESSAGE_AGENT_TOOL) {
+            flushActivity();
+            blocks.push({ type: 'agent_message', key: `message-${seg.toolCallId}`, toolCallId: seg.toolCallId!, proc });
             continue;
           }
 
@@ -451,9 +502,9 @@ export function buildRenderBlocks(
           } else {
             pendingItems.push(toolActivity(proc, seg.toolCallId!, 'completed', root));
           }
-          // A call still running has published nothing yet. One that has a
-          // card of its own still has its layers drawn after it.
-          if (!running) pushLayerCards(seg.toolCallId!);
+          // A call still running has made nothing yet. One that has a card of
+          // its own still has a pack's blocks drawn after it.
+          if (!running) pushPackBlocks(seg.toolCallId!);
         } else if (seg.type === 'subagent_task') {
           flushActivity();
           blocks.push({ type: 'subagent_task', key: `subagent-${seg.subagentId}`, segment: seg });
@@ -466,9 +517,9 @@ export function buildRenderBlocks(
         } else if (seg.type === 'start_question') {
           flushActivity();
           blocks.push({ type: 'start_question', key: `start-question-${seg.proposalId}`, segment: seg });
-        } else if (seg.type === 'ptc_agent') {
+        } else if (seg.type === 'delegate_to_analyst') {
           flushActivity();
-          blocks.push({ type: 'ptc_agent', key: `ptc-agent-${seg.proposalId}`, segment: seg });
+          blocks.push({ type: 'delegate_to_analyst', key: `analyst-${seg.proposalId}`, segment: seg });
         } else if (seg.type === 'delete_workspace' || seg.type === 'stop_workspace' || seg.type === 'delete_thread') {
           flushActivity();
           blocks.push({ type: seg.type, key: `secretary-${seg.type}-${seg.proposalId}`, segment: seg });
@@ -492,6 +543,10 @@ export function buildRenderBlocks(
       // Flush trailing activity items
       flushActivity();
       blocks.push(...widgets.trailing);
+      // A message still being written draws where its call will land.
+      for (const send of sends) {
+        if (send.state === 'writing') blocks.push({ type: 'conversation_message', key: conversationMessageKey(send.key), text: send.text, writing: true, live: true, quote: null });
+      }
       if (preparing && blocks[blocks.length - 1]?.type !== 'activity') {
         blocks.push({ type: 'activity', key: `activity-${activityCounter++}`, items: [] });
       }

@@ -10,22 +10,30 @@ const { WebSocketServer } = require('ws')
 // Electron's own DevTools port would list every webContents in the app, the
 // app's windows and their signed-in session among them, so it is never opened.
 //
-// `host` is the tabs (host.js): no Electron is touched here, so the whole
-// protocol surface is testable against a fake.
+// `host` is the tabs (host.js), and `video` the shown tab as H.264 (video.js),
+// served at the token's path with `/video` added: no Electron is touched here,
+// so the whole protocol surface is testable against fakes.
 //
 //   pid, version() -> { product, userAgent, jsVersion }
-//   tabs() -> [{ id, url, title, active }], tab(id) -> one or null
+//   tabs() -> [{ id, url, title, active, openerId }], tab(id) -> one or null
 //   createTab({ url, background }) -> Promise<id>
 //   closeTab(id), activateTab(id) -> bool; viewSize(id) -> { width, height }
 //   debuggerOf(id) -> a webContents.debugger
 //   getCookies() -> Promise<CDP cookies>, setCookies(cdp), clearCookies()
 //   setDownloadBehavior({ behavior, downloadPath })
 //   setChoices({ signins, revision }), eraseSignins() -> Promise
+//   noteClosedForRoom(count): the runtime closed that many tabs to make room
 //   agentInput(id, busy, method): the agent is dispatching that Input command to that tab
 //   events 'tab-created', 'tab-changed', 'tab-destroyed' (id),
 //   'download' (a Browser.download* method, its params)
+//
+//   video.serve(socket, { kbps }): sends the shown tab on `socket` until it
+//   closes, closing the socket served before it; video.stop() closes the one served
 
 const PATH_PREFIX = '/devtools/browser/'
+const VIDEO_SUFFIX = '/video'
+// What the runtime may ask the video's bitrate to be, in kbps.
+const VIDEO_KBPS = Object.freeze({ min: 500, max: 40_000, fallback: 6000 })
 
 // A screenshot of a large retina page is tens of megabytes of base64, and a
 // client may send one back (an upload, a large script). Past this the peer is
@@ -37,6 +45,15 @@ const MAX_MESSAGE = 256 * 1024 * 1024
 const FRAME_CHUNK = 1024 * 1024
 
 const CLOSE_GRACE_MS = 1000
+
+// Chromium captures and encodes a tab's next screencast frame once an earlier
+// one is acknowledged, and the engine acknowledges each at once, so the app
+// would encode every frame the page paints, up to 60 a second, for a stream no
+// viewer of a tab the app hosts takes past 30 (the person on this Mac sees the
+// page natively). The gate spaces the acknowledgements a frame's time apart.
+// This caps the rate a viewer's `maxFps` (the web's `STREAM_FPS`) asks the
+// engine for.
+const SCREENCAST_FRAME_MS = 1000 / 30
 
 class CdpError extends Error {
   constructor(code, message) {
@@ -117,8 +134,16 @@ function refuse(socket) {
   socket.destroy()
 }
 
-function createGate({ host, token, log = console }) {
+/** The bitrate a video upgrade's query asks for, kept to what an encoder takes. */
+function videoKbps(query) {
+  const asked = Number(new URLSearchParams(query).get('kbps'))
+  if (!Number.isInteger(asked) || asked <= 0) return VIDEO_KBPS.fallback
+  return Math.min(VIDEO_KBPS.max, Math.max(VIDEO_KBPS.min, asked))
+}
+
+function createGate({ host, token, video, log = console }) {
   if (!token) throw new Error('the gate needs a token')
+  if (!video) throw new Error('the gate needs a video')
 
   // One per WebSocket: { socket, discover, autoAttach, send(text) }.
   const conns = new Set()
@@ -144,6 +169,9 @@ function createGate({ host, token, log = console }) {
       attached: Boolean(conn) && onTab(conn, tab.id),
       canAccessOpener: false,
     }
+    // As Chrome names it: Back on a tab a link opened shows its opener, and
+    // making room never closes the opener of the tab shown.
+    if (tab.openerId) info.openerId = tab.openerId
     if (tab.browserContextId) info.browserContextId = tab.browserContextId
     return info
   }
@@ -171,7 +199,8 @@ function createGate({ host, token, log = console }) {
         throw new CdpError(-32000, `Could not attach to the tab: ${err.message}`)
       }
     }
-    const tab = { id, dbg, sessions: new Set(), children: new Set() }
+    // `ackedAt`: when the last screencast acknowledgement reaches the debugger.
+    const tab = { id, dbg, sessions: new Set(), children: new Set(), ackedAt: -Infinity }
     tab.onMessage = (_event, method, params, childId) => deliverEvent(tab, method, params, childId)
     tab.onDetach = () => dropTab(id)
     dbg.on('message', tab.onMessage)
@@ -358,9 +387,19 @@ function createGate({ host, token, log = console }) {
       case 'LangAlpha.eraseSignins':
         await host.eraseSignins()
         return {}
+      // The runtime closed tabs shown least lately past its limit, which the
+      // person's view of the tabs says, as the stream says it to its viewers.
+      case 'LangAlpha.noteClosedForRoom':
+        if (!Number.isInteger(p.count) || p.count < 1) throw new CdpError(-32602, 'Invalid parameters: count must be a positive integer')
+        host.noteClosedForRoom(p.count)
+        return {}
+      // Version 2 shows the tab Page.bringToFront names and counts the tabs
+      // closed to make room, so the runtime may follow the tab it shows.
+      // Version 3 serves that tab as video; a Mac without a hardware encoder
+      // answers `unavailable` on the video socket.
       case 'LangAlpha.status':
         return {
-          version: 1,
+          version: 3,
           pid: host.pid,
           tabs: host.tabs().map(({ id, url, title, active }) => ({ targetId: id, url, title, active })),
         }
@@ -370,6 +409,35 @@ function createGate({ host, token, log = console }) {
   }
 
   // --- session-level methods, routed to the tab's debugger
+
+  /**
+   * Commands of a tab's own session (not a child's) that the gate answers its
+   * own way once `sessionAllows` has let them through. A child's go to the
+   * debugger.
+   */
+  const TOP_LEVEL = {
+    // The engine switches tabs this way, and the tab Chrome brings to the front
+    // is the one the app shows; the tab's own debugger would only focus it
+    // where it is parked, out of sight.
+    'Page.bringToFront': (tab) => {
+      host.activateTab(tab.id)
+      return {}
+    },
+    // Each acknowledgement lets Chromium capture one more frame, so spacing
+    // them spaces the frames. On the monotonic clock, which a wall clock set
+    // back cannot hold the stream on.
+    'Page.screencastFrameAck': (tab, method, params) => {
+      const now = performance.now()
+      const at = Math.max(now, tab.ackedAt + SCREENCAST_FRAME_MS)
+      tab.ackedAt = at
+      if (at === now) return toDebugger(tab, method, params)
+      // Answered now, so the engine sends the frame on without waiting.
+      setTimeout(() => {
+        if (attached.get(tab.id) === tab) tab.dbg.sendCommand(method, params || {}).catch(() => {})
+      }, at - now)
+      return {}
+    },
+  }
 
   async function sessionCommand(conn, sessionId, method, params) {
     let tab
@@ -387,6 +455,11 @@ function createGate({ host, token, log = console }) {
     if (ANSWERED_FOR_TABS.has(method)) return answerForTabs(conn, method, params || {})
     const isChild = (id) => tab.children.has(id)
     if (!sessionAllows(method, params, { ownTargetId: tab.id, isChild })) throw notAllowed(method)
+    const answer = !childId && Object.hasOwn(TOP_LEVEL, method) ? TOP_LEVEL[method] : toDebugger
+    return answer(tab, method, params, childId)
+  }
+
+  async function toDebugger(tab, method, params, childId) {
     const input = method.startsWith('Input.')
     if (input) host.agentInput?.(tab.id, true, method)
     try {
@@ -494,7 +567,19 @@ function createGate({ host, token, log = console }) {
     // is not one of ours: the engine and the runtime dial the loopback address.
     if (!ownHost(req.headers.host)) return refuse(socket)
     const url = String(req.url || '')
-    if (!url.startsWith(PATH_PREFIX) || !sameToken(url.slice(PATH_PREFIX.length), token)) return refuse(socket)
+    if (!url.startsWith(PATH_PREFIX)) return refuse(socket)
+    const rest = url.slice(PATH_PREFIX.length)
+    const asks = rest.indexOf('?')
+    const path = asks < 0 ? rest : rest.slice(0, asks)
+    const query = asks < 0 ? null : rest.slice(asks + 1)
+    if (path.endsWith(VIDEO_SUFFIX) && sameToken(path.slice(0, -VIDEO_SUFFIX.length), token)) {
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        ws.on('error', () => {})
+        video.serve(ws, { kbps: videoKbps(query || '') })
+      })
+      return undefined
+    }
+    if (query !== null || !sameToken(path, token)) return refuse(socket)
     wss.handleUpgrade(req, socket, head, connect)
     return undefined
   }
@@ -523,13 +608,17 @@ function createGate({ host, token, log = console }) {
     host.removeListener('tab-destroyed', onTabDestroyed)
     host.removeListener('download', onDownload)
     for (const conn of [...conns]) conn.socket.close(1001)
+    video.stop()
     for (const tab of [...attached.values()]) release(tab)
     if (!server) return Promise.resolve()
     const s = server
     server = null
     return new Promise((resolve) => {
-      // A peer that never answers the close is not left holding the port open.
-      const grace = setTimeout(() => { for (const conn of conns) conn.socket.terminate() }, CLOSE_GRACE_MS)
+      // A peer that never answers the close is not left holding the port open:
+      // the server's clients are every socket it upgraded, the video's too.
+      const grace = setTimeout(() => {
+        for (const socket of wss.clients) socket.terminate()
+      }, CLOSE_GRACE_MS)
       grace.unref()
       s.close(() => {
         clearTimeout(grace)
@@ -541,4 +630,6 @@ function createGate({ host, token, log = console }) {
   return { listen, close, url: (port) => `ws://127.0.0.1:${port}${PATH_PREFIX}${token}` }
 }
 
-module.exports = { createGate, sessionAllows, CdpError, PATH_PREFIX, MAX_MESSAGE, FRAME_CHUNK }
+module.exports = {
+  createGate, sessionAllows, videoKbps, CdpError, PATH_PREFIX, VIDEO_SUFFIX, MAX_MESSAGE, FRAME_CHUNK, SCREENCAST_FRAME_MS,
+}

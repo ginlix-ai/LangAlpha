@@ -25,7 +25,7 @@ from uuid import UUID, uuid5
 from pydantic import BaseModel, Field
 
 from src.config.settings import PLATFORM_SERVICE_URL, HOST_MODE
-from src.observability.langsmith_feedback import trace_url
+from src.server.telemetry.langsmith_feedback import trace_url
 from src.server.utils.secret_redactor import redact_capability_paths
 from src.server.models.report import (
     PlatformStatus,
@@ -142,7 +142,7 @@ async def build_report(report: ReportCreate, *, user_id: str) -> PlatformReport:
     has checked that the user owns ``report.thread_id``. A failed turn's
     report links its run's trace and Sentry issues. Raises
     ``ScrubUnavailable`` when the user's vault cannot be read."""
-    from src.observability.sentry import sentry_issues_url
+    from src.server.telemetry.sentry import sentry_issues_url
 
     vault = await user_vault(user_id)
 

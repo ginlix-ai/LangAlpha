@@ -15,10 +15,11 @@ export type MeasuredId = TrayChipId | 'status';
 
 /**
  * What the tray hands to the Status button once even the tight forms do not
- * fit, least urgent first. The plan, the subagents and the Analysts never go:
- * they are what runs now, or what waits on the reader.
+ * fit, least urgent first: the links lead, being only a way to other threads.
+ * The plan, the subagents and the Analysts never go: they are what runs now,
+ * or what waits on the reader.
  */
-export const MOVE_ORDER: readonly TrayChipId[] = ['reportBack', 'wakeups', 'watch', 'commands'];
+export const MOVE_ORDER: readonly TrayChipId[] = ['linked', 'reportBack', 'wakeups', 'watch', 'commands'];
 
 export interface TrayLayout {
   density: TrayDensity;

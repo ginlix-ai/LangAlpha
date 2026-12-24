@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useArtifactComments, useArtifactStatus, useCommentRecord, useMarkArtifactCommentsRead } from '@/hooks/useArtifact';
+import { useArtifactStatus, useMarkArtifactCommentsRead } from '@/hooks/useArtifact';
 import { unreadComments } from '@/lib/artifactCommentReads';
-import { targetFor } from '@/lib/artifactTarget';
 import { storageUser } from '@/lib/userStorage';
 import { AnimatePresence } from '@/lib/framer';
 import { useStableHandler } from '@/hooks/useStableHandler';
-import type { ArtifactComment, ArtifactCommentAnchor, ArtifactTarget } from '@/types/api';
+import type { ArtifactComment, ArtifactCommentAnchor } from '@/types/api';
+import type { Draft } from './boxReducer';
 import type { Pictured } from '../../comments/region/regionPictures';
 import { basename } from '../../../../utils/fileRefResolver';
 import { useWorkspaceFolders } from '../../../../contexts/WorkspaceContext';
@@ -18,6 +18,8 @@ import { CommentCard, type CardPlace } from './CommentCard';
 import { CommentComposer, type ComposerMode } from './CommentComposer';
 import { CommentDestination } from './CommentDestination';
 import { CommentLayerContext } from './commentLayerContext';
+import { useCommentStore } from './artifactCommentStore';
+import { placeFor, type CommentPlace, type CommentStore, type OwnerMoves } from './commentStore';
 import { useCommentSurface } from './commentSurface';
 import { CommentList, DraftCard } from './CommentList';
 import { CommentPins } from './CommentPin';
@@ -28,7 +30,6 @@ import { PickOverlays } from './PickOverlays';
 import { DRAFT_ID, placePins } from './pinPlaces';
 import { spotOutlines } from './spotOutlines';
 import type { CommentIntent } from '../../../artifactComments/destinations';
-import { useOtherTimeframes } from '../../../artifactComments/useOtherTimeframes';
 import { useBoxPlacement } from './useBoxPlacement';
 import { dropSentDraft } from './commentDrafts';
 import { openingBox, useKeptDraft } from './useKeptDraft';
@@ -36,7 +37,6 @@ import type { CommentUi } from './useCommentUi';
 import { useContentSize } from './useContentSize';
 import { useHeldModifier } from './useHeldModifier';
 import { useBoxMachine } from './useBoxMachine';
-import { useLayerSending } from './useLayerSending';
 import { useEachKeptWhileFading } from './useKeptWhileFading';
 import { useListView } from './useListView';
 import { useModeKeys } from './useModeKeys';
@@ -70,10 +70,11 @@ export interface CommentLayerProps {
   /**
    * What the frame was opened on, as the tab holds it: a workspace file,
    * which a link inside it can move the frame from (`bridge.path`), or a
-   * chart or a Drive file, which stays the record opened. How its comments
-   * read is the surface's (`CommentSurface`).
+   * chart, a Drive file or a group chat's file, which stays what was opened.
+   * How its comments read is the surface's (`CommentSurface`); where they
+   * are kept, its store's (`CommentStore`).
    */
-  target: ArtifactTarget;
+  target: CommentPlace;
   bridge: PageBridge;
   view: FrameView;
   /** The tab is the one in front of an active panel: keys and asks are its. */
@@ -133,11 +134,19 @@ export interface CommentLayerProps {
  *
  * The document only reports (`usePageReports`), and a comment is only ever
  * written from the owner's own action here. What is open over the page and
- * in the list moves through `boxReducer`.
+ * in the list moves through `boxReducer`. Where the comments are read from
+ * and written to is the surface's store (`CommentStore`): the owner's records
+ * unless it provides another.
  */
-export default function CommentLayer({
-  tabId, workspaceId, target, bridge, view, active, ui, modeHint, touchHint, insets, pickWords, holdsWords, beforeSave, fileSha, keepSpotClear = true, openOther,
-}: CommentLayerProps): React.ReactElement {
+export default function CommentLayer(props: CommentLayerProps): React.ReactElement | null {
+  const store = useCommentStore(props.target.kind);
+  // A store's hooks are the layer's: another store is another layer.
+  return store && <Layer key={store.key} store={store} {...props} />;
+}
+
+function Layer({
+  store, tabId, workspaceId, target, bridge, view, active, ui, modeHint, touchHint, insets, pickWords, holdsWords, beforeSave, fileSha, keepSpotClear = true, openOther,
+}: CommentLayerProps & { store: CommentStore }): React.ReactElement {
   const { t } = useTranslation();
   const { readOnly, shows } = useCommentSurface();
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
@@ -149,8 +158,8 @@ export default function CommentLayer({
   // a chart is the record it was opened on, whatever its page says, since a
   // page's script can send a hello of its own naming another record.
   const rootDir = useWorkspaceFolders()?.rootDir;
-  const opened = targetFor(target.kind, target.path, rootDir).path;
-  const held = targetFor(target.kind, (target.kind === 'file' ? bridge.path : null) ?? target.path, rootDir);
+  const opened = placeFor(target.kind, target.path, rootDir).path;
+  const held = placeFor(target.kind, (target.kind === 'file' ? bridge.path : null) ?? target.path, rootDir);
   const docPath = held.path;
   const { showDoc } = ui;
   useEffect(() => showDoc(tabId, opened, docPath), [showDoc, tabId, opened, docPath]);
@@ -159,20 +168,25 @@ export default function CommentLayer({
   const mode = setMode !== null && ui.modeTab === tabId;
   // A chart is looked at far more often than commented on: its record is
   // made once comment mode is on, and only read until then.
-  const record = useCommentRecord(workspaceId, held, { ensure: held.kind === 'file' || mode });
-  const { artifact, loaded } = record;
-  const artifactId = artifact?.artifact_id ?? null;
-  const commentsQuery = useArtifactComments(artifactId);
-  const recorded = commentsQuery.data ?? EMPTY;
+  const listOpen = ui.listTab === tabId;
+  const stored = store.useComments({
+    workspaceId,
+    path: docPath,
+    ensure: held.kind === 'file' || mode,
+    others: openOther ? { listed: listOpen } : null,
+  });
+  const { loaded, record } = stored;
+  const elsewhere = record?.elsewhere ?? null;
+  const artifactId = record?.artifact?.artifact_id ?? null;
+  const recorded = stored.comments ?? EMPTY;
   const comments = useMemo(() => (shows ? recorded.filter(shows) : recorded), [recorded, shows]);
   const byId = useMemo(() => new Map(comments.map((c) => [c.comment_id, c])), [comments]);
 
-  const listOpen = ui.listTab === tabId;
-  const elsewhere = useOtherTimeframes(workspaceId, held, { enabled: !!openOther, listed: listOpen });
   // A comment the chat or the list asked to show on what the frame holds.
-  const askedHere = ui.focus?.kind === held.kind && targetFor(ui.focus.kind, ui.focus.path, rootDir).path === docPath;
+  const askedHere = ui.focus?.kind === held.kind && placeFor(ui.focus.kind, ui.focus.path, rootDir).path === docPath;
   const doc = `${bridge.session}:${view.key}`;
-  const place = { workspaceId, kind: held.kind, path: docPath };
+  // A store that files its drafts apart keeps them under its own name.
+  const place = { workspaceId, kind: store.drafts ? `${store.drafts}:${held.kind}` : held.kind, path: docPath };
   // Words picked in comment mode stay selected in a page that cannot mark
   // them, until their draft goes.
   const { box, dispatch, dispatchBox } = useBoxMachine(() => openingBox({ doc, listOpen, mode }, place, readOnly), {
@@ -189,12 +203,11 @@ export default function CommentLayer({
   useKeptDraft({ ...place, box, draft, dispatchBox, askedHere });
   // The live file's hash, stored with a new comment. Read only once one is
   // being written: each read copies the file's whole list off the computer.
-  const { data: status } = useArtifactStatus(artifact, { enabled: record.hashable && !!draft });
-  const draftTarget = useMemo(() => (draft ? { kind: held.kind, path: draft.path } : held), [draft, held]);
-  const sending = useLayerSending({
+  const { data: status } = useArtifactStatus(record?.artifact, { enabled: !!record?.hashable && !!draft });
+  const sending = store.useSending({
     workspaceId,
-    doc: held,
-    draft: draftTarget,
+    path: docPath,
+    draftPath: draft?.path ?? docPath,
     ui,
     to: box.to,
     onTo: (target) => dispatch({ type: 'to', target }),
@@ -323,13 +336,13 @@ export default function CommentLayer({
     dispatch,
   });
 
-  const saveDraft = async (intent: CommentIntent) => {
-    const route = sending.draftRoute(intent);
+  /** Saves the comment being written with `make`, which writes it where its box said. */
+  const saveDraft = async (make: (draft: Draft, to: Pictured) => Promise<ArtifactComment>) => {
     const serial = inHand(box)?.serial;
-    if (!draft || !route || serial === undefined) return;
+    if (!draft || serial === undefined) return;
     // Where the draft is kept, as it is now: the layer may move to another
     // workspace, or the account change, before the save comes back.
-    const sent = { user: storageUser(), workspaceId, kind: held.kind, path: draft.path, anchor: draft.anchor, text: box.text };
+    const sent = { user: storageUser(), workspaceId, kind: place.kind, path: draft.path, anchor: draft.anchor, text: box.text };
     saving.current = true;
     let comment;
     try {
@@ -338,15 +351,7 @@ export default function CommentLayer({
       // document (a chart switched to another symbol) is saved without them.
       const to = !beforeSave || !draftHere ? { anchor: from } : prepared.current?.from === from ? prepared.current.to : await beforeSave(from);
       prepared.current = { from, to };
-      comment = await sending.layer.actions.create({
-        target: { kind: held.kind, path: draft.path },
-        anchor: to.anchor,
-        pictures: to.pictures,
-        body: box.text.trim(),
-        route,
-        fileSha: draft.path === docPath ? (fileSha ?? status?.live_sha256 ?? null) : null,
-        title: draft.title,
-      });
+      comment = await make(draft, to);
     } finally {
       saving.current = false;
     }
@@ -363,14 +368,27 @@ export default function CommentLayer({
       reports.clearSelection();
     }
   };
+  const saveTo = ({ draftRoute, layer, kind }: OwnerMoves) => async (intent: CommentIntent) => {
+    const route = draftRoute(intent);
+    if (!route) return;
+    await saveDraft((on, to) => layer.actions.create({
+      target: { kind, path: on.path },
+      anchor: to.anchor,
+      pictures: to.pictures,
+      body: box.text.trim(),
+      route,
+      fileSha: on.path === docPath ? (fileSha ?? status?.live_sha256 ?? null) : null,
+      title: on.title,
+    }));
+  };
 
   const shownComment = shownId ? (byId.get(shownId) ?? null) : null;
   useReadWhileOpen(artifactId, shownId, shownComment, active);
-  const pulse = useReplyPulse(comments, loaded && !commentsQuery.isFetching, shownId);
+  const pulse = useReplyPulse(comments, loaded && !stored.fetching, shownId);
   const markRead = useMarkArtifactCommentsRead();
   // A chart's badge counts its ticker's other timeframes too, so marking
   // everything read covers theirs.
-  const unreadIds = [...(artifactId && unreadComments(comments) > 0 ? [artifactId] : []), ...elsewhere.unreadIds];
+  const unreadIds = [...(artifactId && unreadComments(comments) > 0 ? [artifactId] : []), ...(elsewhere?.unreadIds ?? [])];
 
   const onPin = (comment: ArtifactComment) => {
     // A press outside a draft with words in it asks before it lets them go.
@@ -454,7 +472,7 @@ export default function CommentLayer({
     const writing = {
       forAgent: box.forAgent,
       onForAgentChange: (on: boolean) => dispatch({ type: 'forAgent', on }),
-      destination: <CommentDestination {...sending.destination} />,
+      destination: sending.moves && <CommentDestination {...sending.moves.destination} />,
       confirmDiscard: box.confirmDiscard,
       onKeepWriting: () => dispatch({ type: 'keepWriting' }),
       onDiscard: () => dispatch({ type: 'endDraft', keepHover: false }),
@@ -479,21 +497,17 @@ export default function CommentLayer({
           ...writing,
         }
       : { kind: 'list', ...writing };
-    return (
-      <CommentComposer
-        value={box.text}
-        onChange={(text) => dispatch({ type: 'write', text })}
-        placeholder={t('pageViewer:comments.placeholder')}
-        canQueue={sending.draftRoute('queue') !== null}
-        canSend={sending.draftRoute('send') !== null}
-        onSubmit={saveDraft}
-        mode={as}
-      />
-    );
+    const field = { value: box.text, onChange: (text: string) => dispatch({ type: 'write', text }), placeholder: t('pageViewer:comments.placeholder'), mode: as };
+    if (sending.calls) {
+      const { Composer, create } = sending.calls;
+      return <Composer {...field} replyTo={null} onSubmit={(call) => saveDraft((on, to) => create({ path: on.path, anchor: to.anchor }, call))} />;
+    }
+    const { draftRoute } = sending.moves;
+    return <CommentComposer {...field} canQueue={draftRoute('queue') !== null} canSend={draftRoute('send') !== null} onSubmit={saveTo(sending.moves)} />;
   };
 
   return (
-    <CommentLayerContext value={sending.layer}>
+    <CommentLayerContext value={sending.calls ? { calls: sending.calls } : sending.moves.layer}>
       <div
         ref={setRoot}
         className="page-comments"
@@ -567,10 +581,10 @@ export default function CommentLayer({
                 </DraftCard>
               )}
               onToggle={onRow}
-              failed={record.failed || elsewhere.failed
-                ? { onRetry: () => { record.retry(); elsewhere.retry(); } }
+              failed={stored.failed || elsewhere?.failed
+                ? { onRetry: () => { stored.retry(); elsewhere?.retry(); } }
                 : null}
-              elsewhere={openOther && elsewhere.here
+              elsewhere={openOther && elsewhere?.here
                 ? { here: elsewhere.here, comments: elsewhere.comments, onOpen: (o) => openOther(o.path, o.comment.comment_id) }
                 : null}
               onMarkAllRead={unreadIds.length > 0 ? () => markRead.mutate(unreadIds) : null}

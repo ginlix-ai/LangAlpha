@@ -10,7 +10,7 @@ import { ownContextPatch, readOwnContext } from '@/lib/ownContext';
 import { readSubagentsDefault, subagentsDefaultPatch } from '@/lib/subagentsDefault';
 import { searchDepthPatch } from '@/lib/searchPreferences';
 import { OUTPUT_FORMATS, readOutputFormats } from '@/lib/outputFormat';
-import { PROACTIVITY, RESEARCH_DEPTHS, isOneOf } from '@/pages/Onboarding/welcome/profile';
+import { PROACTIVITY, RESEARCH_DEPTHS, isOneOf } from '@/lib/agentPreference';
 import { useSearchPreference } from '@/hooks/useSearchPreference';
 import { SearchProviderSelect } from '../components/SearchProviderSelect';
 import { SettingRow, SettingsCardBody, SettingsGroup, ToggleRow } from '../components/SettingsLayout';
@@ -92,7 +92,7 @@ export function AgentPanel() {
         <SettingRow
           {...copy(SETTINGS.researchDepth)}
           description={researchDepth
-            ? t(`onboarding.welcome.agent.depth.${researchDepth}.desc`)
+            ? t(`welcome:onboarding.welcome.agent.depth.${researchDepth}.desc`)
             : t(SETTINGS.researchDepth.descKey)}
           htmlFor="research-depth-select"
           wide
@@ -104,14 +104,14 @@ export function AgentPanel() {
           >
             <option value="">{t('settings:agentDecides')}</option>
             {RESEARCH_DEPTHS.map((depth) => (
-              <option key={depth} value={depth}>{t(`onboarding.welcome.agent.depth.${depth}.title`)}</option>
+              <option key={depth} value={depth}>{t(`welcome:onboarding.welcome.agent.depth.${depth}.title`)}</option>
             ))}
           </Select>
         </SettingRow>
         <SettingRow
           {...copy(SETTINGS.reachingOut)}
           description={proactivity
-            ? t(`onboarding.welcome.agent.proactivity.${proactivity}.desc`)
+            ? t(`welcome:onboarding.welcome.agent.proactivity.${proactivity}.desc`)
             : t(SETTINGS.reachingOut.descKey)}
           htmlFor="reaching-out-select"
           wide
@@ -123,7 +123,7 @@ export function AgentPanel() {
           >
             <option value="">{t('settings:agentDecides')}</option>
             {PROACTIVITY.map((level) => (
-              <option key={level} value={level}>{t(`onboarding.welcome.agent.proactivity.${level}.title`)}</option>
+              <option key={level} value={level}>{t(`welcome:onboarding.welcome.agent.proactivity.${level}.title`)}</option>
             ))}
           </Select>
         </SettingRow>

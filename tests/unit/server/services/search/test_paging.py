@@ -2,6 +2,7 @@
 matching turns across pages, where a wider search keeps a few per thread."""
 
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
 
 import psycopg
 import pytest
@@ -30,15 +31,20 @@ MATCHES = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def borrows_nothing(monkeypatch):
+    monkeypatch.setattr(query, "read_borrowing", AsyncMock(return_value=None))
+
+
 @pytest.fixture
 def calls(monkeypatch):
     """``search_turns`` over ``MATCHES``, honouring its cap and keyset as the
     SQL does."""
     seen = []
 
-    async def search_turns(user_id, terms, *, limit, per_thread, after=None, **scope):
+    async def search_turns(scope, terms, *, limit, per_thread, phrase=None, after=None):
         seen.append(per_thread)
-        rows = sorted(MATCHES, key=lambda r: r.key, reverse=True)
+        rows = sorted(MATCHES if terms == ["send"] else [], key=lambda r: r.key, reverse=True)
         if per_thread is not None:
             rows = rows[:per_thread]
         if after is not None:

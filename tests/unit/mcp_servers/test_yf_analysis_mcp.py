@@ -83,43 +83,10 @@ class TestGetAnalystRecommendations:
 # --- get_sustainability_data ---
 
 
-class TestGetSustainabilityData:
-    def test_success(self, mock_ticker):
-        mock_ticker.sustainability = pd.DataFrame(
-            {"Value": [25.0, 10.0, 8.0]},
-            index=["totalEsg", "environmentScore", "socialScore"],
-        )
-        result = get_sustainability_data("AAPL")
-        assert_ok_envelope(result, symbol="AAPL", count=1)
-        assert result["data"]["totalEsg"] == 25.0
-        assert result["data"]["environmentScore"] == 10.0
-
-    def test_empty(self, mock_ticker):
-        mock_ticker.sustainability = pd.DataFrame()
-        result = get_sustainability_data("AAPL")
-        assert_ok_envelope(result, count=0)
-        assert result["data"] == {}
-
-    def test_none(self, mock_ticker):
-        mock_ticker.sustainability = None
-        result = get_sustainability_data("AAPL")
-        assert result["data"] == {}
-
-    def test_nan_values(self, mock_ticker):
-        mock_ticker.sustainability = pd.DataFrame(
-            {"Value": [25.0, float("nan")]},
-            index=["totalEsg", "governanceScore"],
-        )
-        result = get_sustainability_data("AAPL")
-        assert result["data"]["totalEsg"] == 25.0
-        assert result["data"]["governanceScore"] is None
-
-    def test_exception(self, mock_ticker):
-        type(mock_ticker).sustainability = property(
-            lambda self: (_ for _ in ()).throw(Exception("fail"))
-        )
-        result = get_sustainability_data("AAPL")
-        assert_error(result, "upstream_error")
+def test_retired_esg_is_explicit_without_calling_yahoo():
+    with patch("plugins.yfinance.yf_analysis_mcp_server.yf.Ticker") as ticker:
+        assert_error(get_sustainability_data("AAPL"), "not_found", detail_contains="retired")
+        ticker.assert_not_called()
 
 
 # --- get_institutional_holders ---
@@ -278,7 +245,7 @@ class TestGetNews:
                 "link": "https://example.com/article2",
             },
         ]
-        result = get_news("AAPL", count=5)
+        result = get_news("AAPL", limit=5)
         assert_ok_envelope(result, symbol="AAPL", count=2)
         assert result["data"][0]["title"] == "Apple announces new product"
 
@@ -301,7 +268,7 @@ class TestGetNews:
             },
         ]
         result = get_news("AAPL")
-        assert result["data"][0]["published_at"] == "2024-01-15 12:00:00"
+        assert result["data"][0]["published_at"] == "2024-01-15T12:00:00"
         assert result["data"][0]["nested"]["date"] == "2024-01-16"
 
     def test_with_nan_values(self, mock_ticker):
@@ -313,7 +280,7 @@ class TestGetNews:
 
     def test_tab_parameter(self, mock_ticker, mock_search):
         mock_ticker.get_news.return_value = []
-        get_news("AAPL", count=5, tab="press releases")
+        get_news("AAPL", limit=5, tab="press releases")
         mock_ticker.get_news.assert_called_once_with(count=5, tab="press releases")
 
     def test_empty_primary_falls_back_to_search_in_the_same_shape(
@@ -331,17 +298,17 @@ class TestGetNews:
                 "relatedTickers": ["AAPL", "MSFT"],
             }
         ]
-        result = get_news("AAPL", count=5)
+        result = get_news("AAPL", limit=5)
         assert_ok_envelope(result, symbol="AAPL", count=1)
         assert result["data"][0] == {
             "id": "abc",
-            "relatedTickers": ["AAPL", "MSFT"],
+            "related_tickers": ["AAPL", "MSFT"],
             "content": {
                 "title": "Headline",
-                "contentType": "STORY",
-                "pubDate": "2023-11-14T22:13:20+00:00",
-                "provider": {"displayName": "Wire"},
-                "canonicalUrl": {"url": "https://example.com/a"},
+                "content_type": "STORY",
+                "pub_date": "2023-11-14T22:13:20+00:00",
+                "provider": {"display_name": "Wire"},
+                "canonical_url": {"url": "https://example.com/a"},
             },
         }
 
@@ -366,7 +333,7 @@ class TestGetNews:
         mock_search.return_value.news = [
             {"uuid": "abc", "title": "Headline", "providerPublishTime": 1700000000}
         ]
-        result = get_news("AAPL", count=5)
+        result = get_news("AAPL", limit=5)
         assert_ok_envelope(result, symbol="AAPL", count=1)
         assert result["data"][0]["content"]["title"] == "Headline"
 
@@ -436,7 +403,7 @@ class TestGetUpgradesDowngrades:
         result = get_upgrades_downgrades("AAPL")
         assert_ok_envelope(result, symbol="AAPL")
         assert result["data"][0]["firm"] == "Morgan Stanley"
-        assert result["data"][0]["tograde"] == "Overweight"
+        assert result["data"][0]["to_grade"] == "Overweight"
 
     def test_empty(self, mock_ticker):
         mock_ticker.upgrades_downgrades = pd.DataFrame()
@@ -463,7 +430,7 @@ class TestGetEarningsHistory:
         )
         result = get_earnings_history("AAPL")
         assert_ok_envelope(result, symbol="AAPL")
-        assert result["data"][0]["epsactual"] == 1.46
+        assert result["data"][0]["eps_actual"] == 1.46
 
     def test_empty(self, mock_ticker):
         mock_ticker.earnings_history = pd.DataFrame()
@@ -621,8 +588,8 @@ class TestEstimatePeriods:
         assert rows["0q"]["period_end"] == "2026-09-30"
         for period in ("0q", "0y", "+1y"):
             assert rows[period]["year_ago_stale"] is True
-            assert rows[period]["yearagoeps"] is None and rows[period]["growth"] is None
-        assert rows["+1q"]["yearagoeps"] == 2.01
+            assert rows[period]["year_ago_eps"] is None and rows[period]["growth"] is None
+        assert rows["+1q"]["year_ago_eps"] == 2.01
         assert "year_ago_stale" not in rows["+1q"]
 
     def test_calendar_year_company_keeps_its_fourth_quarter(self, mock_ticker):
@@ -644,7 +611,8 @@ class TestMajorHoldersKey:
             index=pd.Index(["insidersPercentHeld", "institutionsCount"]),
         )
         data = get_major_holders("AAPL")["data"]
-        assert data[0] == {"breakdown": "insidersPercentHeld", "value": 0.016}
+        assert data[0] == {"breakdown": "insidersPercentHeld", "value": 0.016, "unit": "fraction"}
+        assert data[1]["unit"] == "count"
 
 
 class TestGradeDatesAreUtc:
@@ -656,4 +624,4 @@ class TestGradeDatesAreUtc:
         )
         result = get_upgrades_downgrades("AAPL")
         assert result["timezone"] == "UTC"
-        assert result["data"][0]["gradedate"] == "2026-11-03 18:16:44"
+        assert result["data"][0]["grade_date"] == "2026-11-03T18:16:44"

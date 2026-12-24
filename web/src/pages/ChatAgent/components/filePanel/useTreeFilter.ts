@@ -59,25 +59,11 @@ export function useTreeFilter({ workspaceId, files, scopeDir, rootRef }: TreeFil
 
   const fileTree = useMemo(() => buildFileTree(filteredSortedFiles), [filteredSortedFiles]);
 
-  // The set carries the key it was read for: a workspace switch queues the
-  // new set and re-runs the persist below in the same flush, and without the
-  // key it would write the old workspace's folders under the new one's.
   const expandKey = `filePanel.expandedDirs.${workspaceId}`;
-  const [expanded, setExpanded] = useState<{ key: string; dirs: Set<string> }>(
-    () => ({ key: expandKey, dirs: readExpandedDirs(expandKey) }),
-  );
+  const [expandedDirs, setExpandedDirs] = useState(() => readExpandedDirs(expandKey));
   useEffect(() => {
-    if (expanded.key === expandKey) return;
-    setExpanded({ key: expandKey, dirs: readExpandedDirs(expandKey) });
-  }, [expandKey, expanded.key]);
-  useEffect(() => {
-    if (expanded.key !== expandKey) return;
-    try { userLocalStorage.setItem(expandKey, JSON.stringify([...expanded.dirs])); } catch { /* blocked store */ }
-  }, [expanded, expandKey]);
-  const expandedDirs = expanded.dirs;
-  const setExpandedDirs = useCallback((fn: (prev: Set<string>) => Set<string>) => {
-    setExpanded((prev) => ({ ...prev, dirs: fn(prev.dirs) }));
-  }, []);
+    try { userLocalStorage.setItem(expandKey, JSON.stringify([...expandedDirs])); } catch { /* blocked store */ }
+  }, [expandedDirs, expandKey]);
 
   // A search shows every hit, so it opens every directory on the way to one.
   const visibleExpandedDirs = useMemo(() => {

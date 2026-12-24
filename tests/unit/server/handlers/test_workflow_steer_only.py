@@ -24,7 +24,7 @@ from src.server.services.turn_runtime import TurnRoute
 
 from src.server.services.shared_workspaces.turn import TurnIdentity
 
-PTC = "src.server.handlers.chat.ptc_run"
+AGENT_RUN = "src.server.handlers.chat.agent_run"
 # RunScope routes burst releases through the definition site.
 RELEASE = "src.server.dependencies.usage_limits.release_burst_slot"
 
@@ -61,7 +61,7 @@ def _make_manager(admission_state: str = "fresh"):
 async def _drain(gen) -> list[str]:
     """Collect events; tolerate the workflow's post-error re-raise (the
     generator yields the SSE error events, then re-raises for the route
-    layer — see the ``except Exception`` tail of ``astream_ptc_workflow``)."""
+    layer; see the ``except Exception`` tail of ``astream_agent_workflow``)."""
     collected: list[str] = []
     try:
         async for event in gen:
@@ -79,19 +79,19 @@ async def _drain(gen) -> list[str]:
 
 
 @pytest.mark.asyncio
-async def test_ptc_foreground_forwards_steer_only_and_can_steer():
-    from src.server.handlers.chat.ptc_run import astream_ptc_workflow
+async def test_foreground_turn_forwards_steer_only_and_can_steer():
+    from src.server.handlers.chat.agent_run import astream_agent_workflow
 
     wm = MagicMock()
     wm.has_ready_session = MagicMock(return_value=True)
 
     with (
-        patch(f"{PTC}.setup") as mock_setup,
-        patch(f"{PTC}.LocalRunExecutor") as mock_btm_cls,
-        patch(f"{PTC}.WorkspaceManager") as mock_wm_cls,
+        patch(f"{AGENT_RUN}.runtime") as mock_setup,
+        patch(f"{AGENT_RUN}.LocalRunExecutor") as mock_btm_cls,
+        patch(f"{AGENT_RUN}.WorkspaceManager") as mock_wm_cls,
         patch(RELEASE, new_callable=AsyncMock),
         patch(
-            f"{PTC}.wait_or_steer",
+            f"{AGENT_RUN}.wait_or_steer",
             new_callable=AsyncMock,
             return_value=(False, None),
         ) as mock_wos,
@@ -101,7 +101,7 @@ async def test_ptc_foreground_forwards_steer_only_and_can_steer():
         mock_wm_cls.get_instance.return_value = wm
 
         await _drain(
-            astream_ptc_workflow(
+            astream_agent_workflow(
                 request=_make_request(steer_only=True),
                 thread_id="t-1",
                 run_id="r-1",
@@ -124,19 +124,19 @@ async def test_ptc_foreground_forwards_steer_only_and_can_steer():
 
 
 @pytest.mark.asyncio
-async def test_ptc_dispatched_forwards_can_steer_false():
-    from src.server.handlers.chat.ptc_run import astream_ptc_workflow
+async def test_dispatched_turn_forwards_can_steer_false():
+    from src.server.handlers.chat.agent_run import astream_agent_workflow
 
     wm = MagicMock()
     wm.has_ready_session = MagicMock(return_value=True)
 
     with (
-        patch(f"{PTC}.setup") as mock_setup,
-        patch(f"{PTC}.LocalRunExecutor") as mock_btm_cls,
-        patch(f"{PTC}.WorkspaceManager") as mock_wm_cls,
+        patch(f"{AGENT_RUN}.runtime") as mock_setup,
+        patch(f"{AGENT_RUN}.LocalRunExecutor") as mock_btm_cls,
+        patch(f"{AGENT_RUN}.WorkspaceManager") as mock_wm_cls,
         patch(RELEASE, new_callable=AsyncMock),
         patch(
-            f"{PTC}.wait_or_steer",
+            f"{AGENT_RUN}.wait_or_steer",
             new_callable=AsyncMock,
             return_value=(False, None),
         ) as mock_wos,
@@ -146,7 +146,7 @@ async def test_ptc_dispatched_forwards_can_steer_false():
         mock_wm_cls.get_instance.return_value = wm
 
         await _drain(
-            astream_ptc_workflow(
+            astream_agent_workflow(
                 request=_make_request(steer_only=True),
                 thread_id="t-1",
                 run_id="r-1",
@@ -205,14 +205,14 @@ async def _run_to_admission(
     wait_side_effect=None,
     wait_seconds: float = 0,
 ):
-    """Drive ``astream_ptc_workflow`` through its early frames.
+    """Drive ``astream_agent_workflow`` through its early frames.
 
     ``wait_or_steer`` is stubbed to refuse admission, so the generator ends
     right after it; ``order`` records when the stub ran relative to the frames.
     Returns (frames, wait_or_steer mock, order, errors), ``errors`` being what
     the generator handed its error path.
     """
-    from src.server.handlers.chat.ptc_run import astream_ptc_workflow
+    from src.server.handlers.chat.agent_run import astream_agent_workflow
 
     wm = MagicMock()
     wm.has_ready_session = MagicMock(return_value=True)
@@ -235,19 +235,19 @@ async def _run_to_admission(
 
     frames: list[str] = []
     with (
-        patch(f"{PTC}.setup") as mock_setup,
-        patch(f"{PTC}.LocalRunExecutor") as mock_btm_cls,
-        patch(f"{PTC}.WorkspaceManager") as mock_wm_cls,
+        patch(f"{AGENT_RUN}.runtime") as mock_setup,
+        patch(f"{AGENT_RUN}.LocalRunExecutor") as mock_btm_cls,
+        patch(f"{AGENT_RUN}.WorkspaceManager") as mock_wm_cls,
         patch(RELEASE, new_callable=AsyncMock),
-        patch(f"{PTC}.wait_or_steer", side_effect=_wait) as mock_wos,
+        patch(f"{AGENT_RUN}.wait_or_steer", side_effect=_wait) as mock_wos,
         patch(f"{MUTATION_RUNNER}.get_instance", return_value=runner),
-        patch(f"{PTC}.handle_workflow_error", _error_path),
+        patch(f"{AGENT_RUN}.handle_workflow_error", _error_path),
     ):
         mock_setup.agent_config = MagicMock()
         mock_btm_cls.get_instance.return_value = _make_manager()
         mock_wm_cls.get_instance.return_value = wm
 
-        gen = astream_ptc_workflow(
+        gen = astream_agent_workflow(
             request=_make_request(steer_only=steer_only),
             thread_id="t-1",
             run_id="r-1",
@@ -332,3 +332,88 @@ async def test_a_409_from_admission_still_surfaces_after_the_held_frame():
     ]
     assert order == ["turn_held", "wait_or_steer"]
     assert errors == [refusal]
+
+
+# ---------------------------------------------------------------------------
+# The user's message starts agent-message counts again once admitted
+# ---------------------------------------------------------------------------
+
+_STEERED = "event: steering_accepted\ndata: {}\n\n"
+
+
+async def _admit_as(outcome, *, origin=None) -> AsyncMock:
+    """Drive the workflow through admission, ``outcome`` being what
+    ``wait_or_steer`` returns or raises; the turn then stops at its thread
+    row. Returns the ``note_user_wrote`` mock."""
+    from fastapi import HTTPException
+
+    from src.server.handlers.chat.agent_run import astream_agent_workflow
+
+    request = _make_request(steer_only=False)
+    request.query_type = None
+    request.steer_job_id = None
+    request.origin = origin
+    wm = MagicMock()
+    wm.has_ready_session = MagicMock(return_value=True)
+
+    async def _error_path(exc, **kwargs):
+        return
+        yield  # pragma: no cover
+
+    wait = (
+        AsyncMock(side_effect=outcome)
+        if isinstance(outcome, HTTPException)
+        else AsyncMock(return_value=outcome)
+    )
+    with (
+        patch(f"{AGENT_RUN}.runtime") as mock_setup,
+        patch(f"{AGENT_RUN}.LocalRunExecutor") as mock_btm_cls,
+        patch(f"{AGENT_RUN}.WorkspaceManager") as mock_wm_cls,
+        patch(RELEASE, new_callable=AsyncMock),
+        patch(f"{AGENT_RUN}.wait_or_steer", new=wait),
+        patch(f"{AGENT_RUN}.ensure_thread", new=AsyncMock(side_effect=RuntimeError("stop"))),
+        patch(f"{AGENT_RUN}.handle_workflow_error", _error_path),
+        patch(f"{AGENT_RUN}.agent_messages.note_user_wrote", new=AsyncMock()) as noted,
+    ):
+        mock_setup.agent_config = MagicMock()
+        mock_btm_cls.get_instance.return_value = _make_manager()
+        mock_wm_cls.get_instance.return_value = wm
+        await _drain(
+            astream_agent_workflow(
+                request=request,
+                thread_id="t-1",
+                run_id="r-1",
+                user_input="hi",
+                user_id="u-1",
+                route=TurnRoute("ws-1", "analyst", "u-1"),
+                identity=TurnIdentity("u-1", "u-1", "u-1"),
+            )
+        )
+        await asyncio.sleep(0)
+    return noted
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", [(True, None), (False, _STEERED)], ids=["turn", "steer"])
+async def test_the_users_admitted_message_starts_the_threads_counts_again(outcome):
+    noted = await _admit_as(outcome)
+
+    noted.assert_called_once_with("t-1")
+
+
+@pytest.mark.asyncio
+async def test_a_message_admission_refuses_leaves_the_counts_as_they_are():
+    from fastapi import HTTPException
+
+    noted = await _admit_as(HTTPException(status_code=409, detail="not_running"))
+
+    noted.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_an_automations_admitted_turn_is_not_the_user_writing():
+    from src.server.models.chat import ThreadOrigin
+
+    noted = await _admit_as((True, None), origin=ThreadOrigin(type="automation", id="a-1"))
+
+    noted.assert_not_called()

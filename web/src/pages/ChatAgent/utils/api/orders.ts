@@ -34,55 +34,25 @@ export type {
 export { ORDER_ASSET_CLASSES, ORDER_STATUSES } from '@/types/orders';
 
 /**
- * The status filter's vocabulary: six ways an order can stand, each covering
- * the ledger statuses a person means by it. The row still says which of them
- * an order is in; the filter asks the coarser question.
+ * What the list is filtered by: whether an order can still move and, if not,
+ * whether it traded. The server decides which an order is, since one cancelled
+ * part way did trade and its status alone does not say so.
  */
-export type OrderStatusGroup =
-  | 'awaiting'
-  | 'open'
-  | 'filled'
-  | 'cancelled'
-  | 'expired'
-  | 'handed_off'
-  | 'rejected'
-  | 'failed';
+export const ORDER_STATES = ['open', 'filled', 'unfilled', 'handed_off'] as const;
+export type OrderState = (typeof ORDER_STATES)[number];
 
-export const ORDER_STATUS_GROUPS: readonly OrderStatusGroup[] = [
-  'awaiting',
-  'open',
-  'filled',
-  'cancelled',
-  'expired',
-  'handed_off',
-  'rejected',
-  'failed',
-] as const;
-
-export const ORDER_STATUS_GROUP_STATUSES: Record<OrderStatusGroup, readonly OrderStatus[]> = {
-  awaiting: ['proposed'],
-  open: [
-    'approved',
-    'submitting',
-    'submitted',
-    'pending_confirm',
-    'working',
-    'partially_filled',
-    // The server still reconciles an unknown row against the vendor's list,
-    // so a surface watching one keeps polling until it settles.
-    'unknown',
-  ],
-  filled: ['filled'],
-  cancelled: ['cancelled'],
-  expired: ['expired'],
-  handed_off: ['handed_off'],
-  rejected: ['rejected_by_user', 'refused', 'rejected_by_vendor'],
-  failed: ['failed'],
-};
-
-export function isOrderStatusGroup(value: string | null | undefined): value is OrderStatusGroup {
-  return !!value && (ORDER_STATUS_GROUPS as readonly string[]).includes(value);
-}
+const OPEN_STATUSES: ReadonlySet<OrderStatus> = new Set([
+  'proposed',
+  'approved',
+  'submitting',
+  'submitted',
+  'pending_confirm',
+  'working',
+  'partially_filled',
+  // The server still reconciles an unknown row against the vendor's list,
+  // so a surface watching one keeps polling until it settles.
+  'unknown',
+]);
 
 /**
  * Whether the ledger can still move this row: the broker is holding the order,
@@ -90,11 +60,16 @@ export function isOrderStatusGroup(value: string | null | undefined): value is O
  * ended, so a surface watching one has nothing left to ask for.
  */
 export function isOrderOpen(status: OrderStatus | null | undefined): boolean {
-  if (!status) return false;
-  return (
-    ORDER_STATUS_GROUP_STATUSES.open.includes(status) ||
-    ORDER_STATUS_GROUP_STATUSES.awaiting.includes(status)
-  );
+  return !!status && OPEN_STATUSES.has(status);
+}
+
+/**
+ * Whether anything still reads this order. An order placed elsewhere is read
+ * only while the agent waits on it, so its status can be an open one that
+ * nothing will ever move; only the server knows which.
+ */
+export function isOrderLive(order: Pick<OrderAttempt, 'status' | 'is_open'>): boolean {
+  return order.is_open ?? isOrderOpen(order.status);
 }
 
 /**
@@ -114,9 +89,18 @@ export function fillFigure(value: string | number | null | undefined): string | 
   return Number.isFinite(parsed) && parsed === 0 ? null : written;
 }
 
+/** A later call on an order that the broker took. */
+export interface OrderAmendment {
+  attempt_id: string;
+  action: OrderAction;
+  order: OrderSummary | null;
+  dispatched_at: string | null;
+}
+
 export interface OrderAttempt {
   attempt_id: string;
   thread_id: string | null;
+  turn_index?: number | null;
   workspace_id: string | null;
   conversation_response_id: string | null;
   vendor: string;
@@ -131,7 +115,9 @@ export interface OrderAttempt {
   approval_required: boolean;
   decided_at: string | null;
   decision_message: string | null;
+  /** When its approval was spent. Only `dispatched_at` says it left for the broker. */
   executed_at: string | null;
+  dispatched_at?: string | null;
   completed_at: string | null;
   vendor_order_id: string | null;
   /** What the vendor has filled, as reconciliation last read it back. Absent
@@ -146,6 +132,14 @@ export interface OrderAttempt {
   route: Record<string, string> | null;
   failure: OrderFailure | null;
   parent_attempt_id: string | null;
+  /** The order this call acts on. A cancel names only an id, so this is what a
+   *  row about one is drawn from. */
+  target_order?: OrderSummary | null;
+  /** What was asked of this order since, oldest first. Such a call has no row
+   *  of its own: its status is the order's. */
+  amendments?: OrderAmendment[];
+  /** Whether it can still move, as the list is ordered and filtered by. */
+  is_open?: boolean;
   created_at: string | null;
   updated_at: string | null;
   /** When a complete vendor listing first lacked this order. An end the
@@ -162,7 +156,7 @@ export interface OrderPage {
 export interface OrderFilters {
   vendor?: string | null;
   mode?: OrderMode | null;
-  status?: OrderStatusGroup | null;
+  state?: OrderState | null;
   asset_class?: OrderAssetClass | null;
 }
 
@@ -171,25 +165,13 @@ export interface OrderFilters {
  * rather than sent empty, so it is also what the list's cache key is keyed on:
  * two filter sets that ask the same question share one cached list.
  */
-export function ordersQueryParams(
-  filters: OrderFilters,
-): Record<string, string | string[]> {
-  const params: Record<string, string | string[]> = {};
+export function ordersQueryParams(filters: OrderFilters): Record<string, string> {
+  const params: Record<string, string> = {};
   if (filters.vendor) params.vendor = filters.vendor;
   if (filters.mode) params.mode = filters.mode;
-  if (filters.status) params.status = [...ORDER_STATUS_GROUP_STATUSES[filters.status]];
+  if (filters.state) params.state = filters.state;
   if (filters.asset_class) params.asset_class = filters.asset_class;
   return params;
-}
-
-/** The server reads a repeated `status`, and plain params carry scalars only; spell it out. */
-function ordersSearchParams(params: Record<string, string | string[] | number>): URLSearchParams {
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
-    if (Array.isArray(value)) value.forEach((v) => search.append(key, v));
-    else search.append(key, String(value));
-  }
-  return search;
 }
 
 export async function getOrders(
@@ -197,15 +179,23 @@ export async function getOrders(
   cursor?: string | null,
   limit = 50,
 ): Promise<OrderPage> {
-  const params: Record<string, string | string[] | number> = {
-    ...ordersQueryParams(filters),
-    limit,
-  };
-  if (cursor) params.cursor = cursor;
   const { data } = await api.get<OrderPage>('/api/v1/orders', {
-    params: ordersSearchParams(params),
+    params: { ...ordersQueryParams(filters), limit, ...(cursor && { cursor }) },
   });
   return { items: data.items ?? [], next_cursor: data.next_cursor ?? null };
+}
+
+/** The values each filter takes across everything the user ever ordered. */
+export interface OrderFacets {
+  vendors: string[];
+  modes: OrderMode[];
+  asset_classes: OrderAssetClass[];
+  handed_off: boolean;
+}
+
+export async function getOrderFacets(): Promise<OrderFacets> {
+  const { data } = await api.get<OrderFacets>('/api/v1/orders/facets');
+  return data;
 }
 
 export async function getOrder(attemptId: string): Promise<OrderAttempt> {

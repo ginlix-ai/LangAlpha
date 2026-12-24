@@ -10,7 +10,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from src.server.services.market_targets.listing import target_listing
-from src.utils.market_watch import add_symbols, clean_symbols, get_watchlist, remove_symbols
+from src.packs.finance.watch_list import add_symbols, clean_symbols, get_watchlist, remove_symbols
 
 # Returned with every successful watch: the reciprocal action (how to stop).
 # Feed mechanics — newest block = current price, throttling, venue hours — live

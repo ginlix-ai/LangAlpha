@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from dataclasses import replace
 from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
@@ -19,9 +20,11 @@ from src.server.services.drive.errors import http_status
 from src.server.dependencies.principal import Principal
 from src.server.database.drive.keys import normalize
 from src.server.models.drive import UploadIn
-from src.server.services import drive
-from src.server.services.drive import DriveError, uploads
+from src.server.services.drive import service as drive
+from src.server.services.drive import uploads
+from src.server.services.drive.service import DriveError
 from src.server.services.livefs.tokens import LivefsIdentity
+from tests.unit.server.services.drive.conftest import entry, personal, team
 
 
 def test_a_path_with_a_lone_surrogate_is_refused_as_a_path():
@@ -76,18 +79,14 @@ def relay(monkeypatch):
     """A begin that reaches the point of opening an upload in parts."""
     from src.server.database.drive.records import Limits
 
-    space = drive.Space(
-        space_id=str(uuid.uuid4()),
-        kind="personal",
-        user_id="u",
-        created_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
-    )
+    space = personal("u")
     big = Limits(
         max_space_bytes=None,
         max_entries=10,
         max_trash_bytes=None,
         max_file_bytes=1 << 50,
         max_request_bytes=1,
+        allowance_bytes=None,
     )
     monkeypatch.setattr(drive, "limits", AsyncMock(return_value=big))
     monkeypatch.setattr(drive, "room_for", AsyncMock())
@@ -137,7 +136,7 @@ def test_the_mounts_feed_sends_usage_whenever_the_cursor_moved(mount, monkeypatc
         max_file_bytes=1, max_upload_bytes=1,
     )
     monkeypatch.setattr(drive_mount.drive_notices, "mark_seen", AsyncMock())
-    monkeypatch.setattr(drive, "open", AsyncMock(return_value=SimpleNamespace(space_id="s")))
+    monkeypatch.setattr(drive, "open", AsyncMock(return_value=SimpleNamespace(space_id="s", folder="personal", writable=True)))
     monkeypatch.setattr(
         drive, "changes", AsyncMock(return_value=drive.Changes(entries=[], cursor=cursor, resync=False))
     )
@@ -180,23 +179,21 @@ def test_a_body_past_the_cap_is_refused_unread(mount, monkeypatch, method, path)
         (Principal("u", "cli", scopes=("drive:write",)), 200),
     ],
 )
-def test_only_the_person_clears_a_files_history(monkeypatch, principal, status):
+@pytest.mark.asyncio
+async def test_only_the_person_clears_a_files_history(monkeypatch, drive_client, principal, status):
     """Refused for a computer's token, not asked: an approval kind an older
     app does not know would break it."""
     from src.server.app import drive as routes
 
-    app = FastAPI()
-    app.include_router(routes.router)
-    app.dependency_overrides[routes.WritePrincipal.__metadata__[0].dependency] = lambda: principal
-    entry = SimpleNamespace(entry_id=str(uuid.uuid4()), kind="file", path="f.bin")
     monkeypatch.setattr(drive, "open", AsyncMock())
-    monkeypatch.setattr(drive, "stat", AsyncMock(return_value=entry))
+    monkeypatch.setattr(drive, "stat", AsyncMock(return_value=entry(path="f.bin")))
     cleared = AsyncMock(return_value=(2, 10))
     monkeypatch.setattr(drive, "clear_history", cleared)
     asked = AsyncMock()
     monkeypatch.setattr(routes.cli_approval, "gate", asked)
 
-    answer = TestClient(app).post("/api/v1/drive/s/versions/clear", json={"path": "f.bin"})
+    async with drive_client(principal) as c:
+        answer = await c.post("/api/v1/drive/s/versions/clear", json={"path": "f.bin"})
 
     assert answer.status_code == status
     asked.assert_not_called()
@@ -381,14 +378,11 @@ async def test_a_notice_whose_outcome_was_not_recorded_can_be_filed_again(monkey
     assert record.await_count == 2
 
 
-def test_each_version_says_whether_it_is_text(monkeypatch):
+@pytest.mark.asyncio
+async def test_each_version_says_whether_it_is_text(monkeypatch, drive_client):
     """A past version is shown by its own kind, not the head's."""
-    from src.server.app import drive as routes
     from src.server.database.drive.records import Actor, Version
 
-    app = FastAPI()
-    app.include_router(routes.router)
-    app.dependency_overrides[routes.ReadPrincipal.__metadata__[0].dependency] = lambda: Principal("u", "session")
     when = datetime(2026, 1, 1, tzinfo=timezone.utc)
     by = Actor(kind="person", user_id="u", via="app")
 
@@ -396,11 +390,11 @@ def test_each_version_says_whether_it_is_text(monkeypatch):
         return Version(seq, "ab" * 32, 3, "text/plain", when, None, None, by, is_text=is_text)
 
     monkeypatch.setattr(drive, "open", AsyncMock())
-    entry = SimpleNamespace(entry_id="e", name="f", memo=None)
-    listed = (entry, [version(2, False), version(1, True)], False, 0, 0)
+    listed = (entry(name="f"), [version(2, False), version(1, True)], False, 0, 0)
     monkeypatch.setattr(drive, "versions", AsyncMock(return_value=listed))
 
-    answer = TestClient(app).get("/api/v1/drive/s/versions", params={"path": "f"})
+    async with drive_client(Principal("u", "session")) as c:
+        answer = await c.get("/api/v1/drive/s/versions", params={"path": "f"})
 
     assert answer.status_code == 200
     assert [v["is_text"] for v in answer.json()["versions"]] == [False, True]
@@ -410,22 +404,17 @@ def test_each_version_says_whether_it_is_text(monkeypatch):
 def test_a_save_of_held_bytes_is_filed_with_what_its_upload_would_have_said(mount, monkeypatch, line):
     """Bytes the space holds are saved at begin, with no upload to file the
     save's end, so the missing check-out is reported from here."""
-    from src.server.database.drive.records import Entry
-
-    when = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    entry = Entry(
-        entry_id="e", space_id="s", path="memo.md", parent="", name="memo.md", kind="file",
-        head_seq=2, sha256="ab" * 32, size=3, content_type="text/markdown", is_text=True,
-        created_at=when, modified_at=when, changed_seq=5, deleted_at=None, trash_id=None,
-        deleted_by=None, modified_by=None,
+    saved = entry(
+        entry_id="e", path="memo.md", name="memo.md", head_seq=2, sha256="ab" * 32, size=3,
+        changed_seq=5,
     )
-    monkeypatch.setattr(drive, "open", AsyncMock(return_value=SimpleNamespace(space_id="s")))
+    monkeypatch.setattr(drive, "open", AsyncMock(return_value=SimpleNamespace(space_id="s", folder="personal", writable=True)))
     monkeypatch.setattr(drive, "cursor", AsyncMock(return_value=5))
     monkeypatch.setattr(drive_mount, "_reaches_store", AsyncMock(return_value=False))
     monkeypatch.setattr(drive_mount.outcomes, "call_context", AsyncMock(return_value=None))
     record = AsyncMock()
     monkeypatch.setattr(drive_mount.outcomes, "record", record)
-    monkeypatch.setattr(uploads, "begin", AsyncMock(return_value={"mode": "held", "entry": entry}))
+    monkeypatch.setattr(uploads, "begin", AsyncMock(return_value={"mode": "held", "entry": saved}))
     unchecked = AsyncMock(return_value=line)
     monkeypatch.setattr(drive_mount.memo, "unchecked", unchecked)
 
@@ -436,7 +425,7 @@ def test_a_save_of_held_bytes_is_filed_with_what_its_upload_would_have_said(moun
 
     assert answer.status_code == 200 and answer.json()["mode"] == "held"
     shown = drive_mount.drive_notices.shown("/root", "personal", "memo.md")
-    assert unchecked.await_args.args[:2] == (entry, shown)
+    assert unchecked.await_args.args[:2] == (saved, shown)
     outcome = record.await_args.args[2]
     assert outcome == {"op": "write", "ok": True, "path": shown, "size": 3} | ({"report": line} if line else {})
 
@@ -461,7 +450,7 @@ async def test_held_bytes_are_reused_only_under_a_name_that_keeps_their_kind(
     from src.server.database.drive.records import Content, Limits
 
     limits = Limits(max_space_bytes=None, max_entries=10, max_trash_bytes=None,
-                    max_file_bytes=1 << 40, max_request_bytes=50 << 20)
+                    max_file_bytes=1 << 40, max_request_bytes=50 << 20, allowance_bytes=None)
     held = Content(space_id="s", sha256="ab" * 32, size=size, is_text=held_text,
                    content_type="text/plain", blob_user_id=None)
     saved = AsyncMock(return_value=SimpleNamespace())
@@ -473,7 +462,7 @@ async def test_held_bytes_are_reused_only_under_a_name_that_keeps_their_kind(
     monkeypatch.setattr(drive, "room_for", AsyncMock())
 
     req = UploadIn(path=name, size=size, sha256="ab" * 32)
-    out = await uploads.begin(SimpleNamespace(space_id="s", user_id="u"), SimpleNamespace(user_id="u"), req, direct=True)
+    out = await uploads.begin(SimpleNamespace(space_id="s", user_id="u", writable=True), SimpleNamespace(user_id="u"), req, direct=True)
 
     assert (out["mode"] == "held") is reused
     assert saved.await_count == (1 if reused else 0)
@@ -496,7 +485,7 @@ async def test_a_clear_wakes_the_feed_only_when_it_dropped_a_version(monkeypatch
     monkeypatch.setattr(drive.writes, "upkeep", upkeep)
     monkeypatch.setattr(drive.retention, "clear", AsyncMock(return_value=(dropped, 0)))
     monkeypatch.setattr(feed, "announce", announced)
-    space = SimpleNamespace(space_id="s")
+    space = SimpleNamespace(space_id="s", manager=True, writable=True, grant_workspace_id=None)
     person = drive.Actor(kind="person", user_id="u", via="app")
     assert await drive.clear_history(space, str(uuid.UUID(int=1)), actor=person) == (dropped, 0)
     assert announced.await_count == (1 if woken else 0)
@@ -529,7 +518,7 @@ async def test_a_clear_is_bound_to_the_pinned_final_its_caller_was_shown(
     monkeypatch.setattr(drive.writes, "upkeep", upkeep)
     monkeypatch.setattr(drive.retention, "clear", cleared)
     monkeypatch.setattr(feed, "announce", AsyncMock())
-    space = SimpleNamespace(space_id="s")
+    space = SimpleNamespace(space_id="s", manager=True, writable=True, grant_workspace_id=None)
     person = drive.Actor(kind="person", user_id="u", via="app")
     call = drive.clear_history(space, str(uuid.UUID(int=1)), before=7, pinned=shown, actor=person)
     if refused:
@@ -538,3 +527,88 @@ async def test_a_clear_is_bound_to_the_pinned_final_its_caller_was_shown(
         assert err.value.code == "changed" and cleared.await_count == 0
     else:
         assert await call == (2, 0)
+
+
+TEAM_ID = "6b0f3d4e-8a51-4c3b-9b1e-0f2a7d5c9e11"
+
+
+def _team_space():
+    return team("t", "Alpha", space_id=TEAM_ID, org_id="o")
+
+
+def test_the_mount_lists_every_space_by_its_id_shown_as_its_folder(mount, monkeypatch):
+    """The id, which a team's rename leaves as it is, is what a running
+    daemon names the space by; the folder is what it shows."""
+    mine = personal("u", "p1")
+    monkeypatch.setattr(drive, "enabled", AsyncMock(return_value=True))
+    kb = replace(_team_space(), space_id="kb1", folder="kb-team-alpha", purpose="knowledge")
+    listed = AsyncMock(return_value=[mine, _team_space(), kb])
+    monkeypatch.setattr(drive, "spaces", listed)
+    answer = mount.get("/api/v1/livefs/drive/spaces")
+    assert answer.json() == {"spaces": [
+        {"ref": "p1", "name": "personal", "read_only": False},
+        {"ref": TEAM_ID, "name": "team-alpha", "read_only": False},
+        {"ref": "kb1", "name": "kb-team-alpha", "read_only": True},
+    ]}
+    listed.assert_awaited_once_with("u", "all")
+
+
+def _filed(monkeypatch) -> AsyncMock:
+    monkeypatch.setattr(drive_mount.outcomes, "call_context", AsyncMock(return_value=SimpleNamespace(sitting=None)))
+    record = AsyncMock()
+    monkeypatch.setattr(drive_mount.outcomes, "record", record)
+    return record
+
+
+def test_a_change_is_filed_under_its_spaces_folder_not_the_ref_it_came_by(mount, monkeypatch):
+    monkeypatch.setattr(drive, "open", AsyncMock(return_value=_team_space()))
+    monkeypatch.setattr(drive, "trash", AsyncMock(return_value="t1"))
+    monkeypatch.setattr(drive, "cursor", AsyncMock(return_value=4))
+    monkeypatch.setattr(drive_mount.Actor, "of_call", lambda *a, **k: None)
+    record = _filed(monkeypatch)
+    answer = mount.post(f"/api/v1/livefs/drive/trash?space={TEAM_ID}&path=notes/a.md", headers={"X-Livefs-Call": "c1"})
+    assert answer.status_code == 200
+    assert record.await_args.args[2]["path"] == "/root/.agents/drive/team-alpha/notes/a.md"
+
+
+def test_a_space_no_longer_reached_is_named_by_the_folder_this_computer_shows(mount, monkeypatch):
+    """Left the team while the daemon still shows its folder: the refusal is
+    filed at the path the agent wrote to, not under the id."""
+    monkeypatch.setattr(drive, "open", AsyncMock(side_effect=DriveError("not_found", "No such space")))
+    shown = AsyncMock(return_value="team-alpha")
+    monkeypatch.setattr(drive, "folder_shown", shown)
+    record = _filed(monkeypatch)
+    answer = mount.post(f"/api/v1/livefs/drive/trash?space={TEAM_ID}&path=a.md", headers={"X-Livefs-Call": "c1"})
+    assert answer.status_code == 404
+    outcome = record.await_args.args[2]
+    assert outcome["path"] == "/root/.agents/drive/team-alpha/a.md" and outcome["code"] == "not_found"
+    assert shown.await_args.args[1] == TEAM_ID
+
+
+def test_a_space_the_user_may_not_know_is_named_by_its_ref(mount, monkeypatch):
+    """An id of a space outside the user's own and their organization's:
+    the refusal's path shows what was sent, never that space's folder."""
+    monkeypatch.setattr(drive, "open", AsyncMock(side_effect=DriveError("not_found", "No such space")))
+    monkeypatch.setattr(drive, "folder_shown", AsyncMock(return_value=None))
+    record = _filed(monkeypatch)
+    mount.post(f"/api/v1/livefs/drive/trash?space={TEAM_ID}&path=a.md", headers={"X-Livefs-Call": "c1"})
+    assert record.await_args.args[2]["path"] == f"/root/.agents/drive/{TEAM_ID}/a.md"
+
+
+@pytest.mark.asyncio
+async def test_downgrade_allows_completion_receipts_and_only_the_senders_cleanup(monkeypatch):
+    space = replace(team(), read_only=True, grant_workspace_id="ws")
+    row = {"upload_id": "job", "user_id": "shared-owner", "state": "done"}
+    monkeypatch.setattr(uploads, "owned", AsyncMock(return_value=row))
+    monkeypatch.setattr(uploads, "status", AsyncMock(side_effect=lambda r: r["state"]))
+    monkeypatch.setattr(uploads.rows, "end", AsyncMock(return_value={"state": "aborted"}))
+    monkeypatch.setattr(uploads, "_clean", AsyncMock())
+    assert await uploads.complete(space, "job") == "done"
+    row["state"] = "uploading"
+    with pytest.raises(DriveError):
+        await uploads.complete(space, "job")
+    with pytest.raises(DriveError):
+        await uploads.cancel(space, "job", caller="shared-other")
+    uploads.rows.end.assert_not_awaited()
+    assert await uploads.cancel(space, "job", caller="shared-owner") == "aborted"
+    uploads._clean.assert_awaited_once()

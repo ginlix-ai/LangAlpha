@@ -5,9 +5,12 @@ import pytest
 
 from langchain_openai.chat_models._client_utils import StreamChunkTimeoutError
 
+from langchain_core.exceptions import IncompleteStreamError
+
 from src.llms.error_classification import (
     NON_RETRYABLE_STATUSES,
     UnfinishedReplyError,
+    is_cut_stream,
     extract_status_code,
     is_context_overflow,
     is_programming_error,
@@ -214,7 +217,7 @@ class TestDashScopeFailureStatus:
 
     @staticmethod
     def _error(code, message):
-        from src.llms.extension.dashscope import ResponsesStreamFailedError, _status_for_failure_code
+        from src.llms.extension.responses_stream import ResponsesStreamFailedError, _status_for_failure_code
 
         return ResponsesStreamFailedError(
             f"Responses stream failed ({code}): {message}",
@@ -389,9 +392,11 @@ class TestRefusesInput:
         assert not refuses_input(Exception("param: input"))
 
 
-class TestUnfinishedReplyError:
-    def test_is_retried_on_the_same_model(self):
-        assert is_retryable_error(UnfinishedReplyError("cut"))
+@pytest.mark.parametrize("cut", [UnfinishedReplyError, IncompleteStreamError])
+class TestCutStream:
+    def test_is_retried_on_the_same_model(self, cut):
+        assert is_retryable_error(cut("cut"))
 
-    def test_counts_as_a_failure_inside_an_open_stream(self):
-        assert is_mid_stream_error(UnfinishedReplyError("cut"))
+    def test_counts_as_a_failure_inside_an_open_stream(self, cut):
+        assert is_cut_stream(cut("cut"))
+        assert is_mid_stream_error(cut("cut"))

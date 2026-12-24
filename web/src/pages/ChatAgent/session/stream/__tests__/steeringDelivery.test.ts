@@ -69,6 +69,12 @@ describe('deliveredEntryRow', () => {
     expect(row).not.toHaveProperty('turnIndex');
   });
 
+  it('draws the cards sent with it, alone when it had no words', () => {
+    const card = { widget_type: 'chat.mcp_app', widget_id: 'w1', label: 'Draw', captured_at: '', text: 'note', data: {} };
+    expect(deliveredEntryRow(steer('', { widget_contexts: [card] }), id, 2)).toMatchObject({ content: '', widgetSnapshots: [card] });
+    expect(deliveredEntryRow(steer('', { widget_contexts: [] }), id, 2)).toBeNull();
+  });
+
   it('draws the user\'s words labelled with the chat app they came from', () => {
     expect(deliveredEntryRow(steer('from the phone', { platform: 'telegram', timestamp: 1_700_000_000 }), id, 2)).toEqual({
       id: 'row-user',
@@ -135,6 +141,16 @@ describe('deliveredEntryRow', () => {
 });
 
 describe('foldSteeringDelivery: claiming', () => {
+  it('does not use a keyless delivery to acknowledge a keyed side share of the same text', () => {
+    const prior = waiting('s1', 'margins', { requestKey: 'browser' });
+    const { messages, settledKeys } = foldSteeringDelivery(
+      [...transcript(), prior], [steer('margins')], 0, mint(), (key) => key === 'browser',
+    );
+    expect(settledKeys).toEqual([]);
+    expect(byId(messages, 's1')).toEqual(prior);
+    expect(messages.filter((m) => m.role === 'user' && m.content === 'margins')).toHaveLength(2);
+  });
+
   it('marks the waiting steer delivered where it sits and makes no copy', () => {
     const prev = [...transcript(), waiting('s1', 'also check margins')];
     const { messages, clearedErrors } = fold(prev, [steer('also check margins')]);

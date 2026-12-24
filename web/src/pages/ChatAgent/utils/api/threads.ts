@@ -3,9 +3,11 @@
  */
 import { api, type RequestConfig } from '@/api/client';
 import { authSessionCheck } from '@/lib/authResets';
-import type { Thread, ThreadsResponse } from '@/types/api';
+import { apiErrorStatus } from '@/api/errors';
+import type { Thread, ThreadHandleHit, ThreadsResponse } from '@/types/api';
 import type { WakeupCancelResponse, WakeupsResponse } from '@/types/wakeups';
 import type { CommandStopResponse, CommandsResponse } from '@/types/commands';
+import type { Automation } from '@/types/automation';
 
 export interface ThreadCreatedInfo {
   thread_id: string;
@@ -39,6 +41,8 @@ export async function createThreadWithTitle(opts: {
   /** Lets title generation resolve relative dates ("today") on the user's
    *  wall clock; the server reads UTC without it. */
   timezone?: string;
+  /** The model the first message goes to, null for the account's default. */
+  llmModel?: string | null;
   /** Left out, the thread stores no value and follows the owner's default. */
   subagentsAllowed?: boolean;
   /** In a shared workspace, start the thread shared with everyone there;
@@ -51,7 +55,7 @@ export async function createThreadWithTitle(opts: {
   timeoutMs?: number;
 }): Promise<ThreadCreatedInfo> {
   const {
-    workspaceId, firstQuery, title, platform, timezone, subagentsAllowed, reasoningEffort, fastMode, sharedWithWorkspace,
+    workspaceId, firstQuery, title, platform, timezone, llmModel, subagentsAllowed, reasoningEffort, fastMode, sharedWithWorkspace,
     timeoutMs = 8000,
   } = opts;
 
@@ -60,6 +64,7 @@ export async function createThreadWithTitle(opts: {
   if (workspaceId) body.workspace_id = workspaceId;
   if (platform) body.platform = platform;
   if (timezone) body.timezone = timezone;
+  if (llmModel !== undefined) body.llm_model = llmModel;
   if (subagentsAllowed !== undefined) body.subagents_allowed = subagentsAllowed;
   if (reasoningEffort !== undefined) body.reasoning_effort = reasoningEffort;
   if (fastMode !== undefined) body.fast_mode = fastMode;
@@ -95,11 +100,85 @@ export async function getThread(threadId: string): Promise<Thread> {
   return data;
 }
 
+/**
+ * The thread a handle names, or null when none the caller may read does:
+ * the server answers 404 for both. Case-insensitive, and a handle a thread
+ * was given before its title keeps resolving.
+ */
+export async function getThreadByHandle(handle: string, signal?: AbortSignal): Promise<ThreadHandleHit | null> {
+  try {
+    const { data } = await api.get<ThreadHandleHit>(`/api/v1/threads/by-handle/${encodeURIComponent(handle)}`, { signal });
+    return data;
+  } catch (err) {
+    if (apiErrorStatus(err) === 404) return null;
+    throw err;
+  }
+}
+
 export interface ThreadForkResult {
   /** The new thread, as `GET /threads/{id}` reads it. */
   thread: Thread;
   /** Turns the fork shows from the threads it came from, which it does not hold. */
   turns_borrowed: number;
+}
+
+export interface SideChatSummary {
+  thread_id: string;
+  title: string | null;
+}
+
+export async function getSideChats(parentId: string, signal?: AbortSignal) {
+  const { data } = await api.get<SideChatSummary[]>(
+    `/api/v1/threads/${parentId}/side-chats`, { signal },
+  );
+  return data;
+}
+
+type SideChatRange = { from_turn: number; to_turn: number; bookmark: string; more: boolean; reset_prefixes?: string[] | null };
+type SideChatContext = { kind: 'no_new_turns' } | { kind: 'not_shared'; missing: string[] }
+  | (SideChatRange & ({ kind: 'reference' } | { kind: 'quote'; text: string }));
+
+// A token refresh is shared with other requests. Stop waiting for it at
+// the caller's deadline without cancelling refresh for everyone else.
+async function untilAborted<T>(signal: AbortSignal, call: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
+  let abort: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+  });
+  try {
+    return await Promise.race([call(), cancelled]);
+  } finally {
+    signal.removeEventListener('abort', abort!);
+  }
+}
+
+/** Only needed after a steering POST lost its acknowledgement. */
+export async function missingThreadShares(parentId: string, keys: string[], signal: AbortSignal) {
+  const { data } = await untilAborted(signal, () => api.post<string[]>(
+    `/api/v1/threads/${parentId}/missing-shares`, { share_keys: keys }, { signal },
+  ));
+  return new Set(data);
+}
+
+export async function getSideChatContext(
+  parentId: string, sideId: string, after: string | null, signal: AbortSignal, shareKeys: string[],
+): Promise<SideChatContext> {
+  const path = `/api/v1/threads/${parentId}/side-chats/${sideId}/context`;
+  const { data } = await untilAborted(signal, () => api.post<SideChatContext>(
+    path, { share_keys: shareKeys }, { signal, params: after ? { after } : undefined },
+  ));
+  return data;
+}
+
+/** A fork with its own turn stream and no navigation entry. */
+export async function startSideChat(source: string, creationKey: string): Promise<string> {
+  const signal = AbortSignal.timeout(30_000);
+  const { data } = await untilAborted(signal, () => api.post<{ thread_id: string }>(
+    `/api/v1/threads/${source}/side-chat`, { creation_key: creationKey }, { signal },
+  ));
+  return data.thread_id;
 }
 
 /**
@@ -155,6 +234,17 @@ export async function fetchWakeups(threadId: string): Promise<WakeupsResponse> {
   return data;
 }
 
+/** The automations saved from the thread, whose runs may report to it and
+ *  whose stop notice reaches it. The newest 50, which is more than a thread
+ *  saves. */
+export async function fetchAutomationsSavedFrom(threadId: string): Promise<Automation[]> {
+  if (!threadId) throw new Error('Thread ID is required');
+  const { data } = await api.get<{ automations: Automation[] }>('/api/v1/automations', {
+    params: { saved_from_thread_id: threadId, limit: 50 },
+  });
+  return data.automations;
+}
+
 /** Cancel the named wakeups, or every one with `'all'`. The answer carries each
  *  outcome and the listing as it stands, so a `too_late` one shows where it is;
  *  the listing is null when the server could not read it after the cancel. */
@@ -181,11 +271,12 @@ export async function fetchCommands(threadId: string): Promise<CommandsResponse>
  *  resolved. The panel words only the first; the rest show the window alone. */
 export type ThreadContextUnavailable = 'computer_stopped' | 'no_compaction' | 'refused';
 
-/** The parts the thread's next model call sends ahead of its messages. */
+/** Parts of the current Claude Code session's prefix or the next call's prefix. */
 export type ThreadContextPart = 'system' | 'tools' | 'mcp' | 'skills' | 'memory' | 'environment';
 
-/** Tokens per part; a part may be absent. `parts` is null when they cannot
- *  be counted, and `reason` says why. */
+/** Empty parts are explicit zeros. Missing counts are unknown, including
+ *  on older servers that returned only part of the prefix.
+ *  When the breakdown is unavailable, `parts` is null and `reason` says why. */
 export interface ThreadContextResponse {
   thread_id: string;
   parts: Partial<Record<ThreadContextPart, number>> | null;
@@ -216,18 +307,25 @@ export async function stopCommand(threadId: string, commandId: string): Promise<
  * @param {number} offset - Pagination offset (default: 0)
  * @returns {Promise<Object>} Response with threads array, total, limit, offset
  */
+/** The most threads one read of a workspace's list returns. */
+export const THREAD_LIST_MAX = 100;
+
 export async function getWorkspaceThreads(
   workspaceId: string,
   limit: number = 20,
   offset: number = 0,
   platformPrefix: string | null = null,
   archived: boolean = false,
+  hideBotWork: boolean = false,
 ) {
   if (!workspaceId) throw new Error('Workspace ID is required');
   const params: Record<string, string | number | boolean> = { workspace_id: workspaceId, limit, offset };
   if (platformPrefix) params.platform_prefix = platformPrefix;
   // Only sent when true — the hot path never carries archived rows.
   if (archived) params.archived = true;
+  // Leaves out what the caller's own bots handed work to, which the sidebar
+  // can list under each bot instead.
+  if (hideBotWork) params.bot_work = false;
   const { data } = await api.get('/api/v1/threads', { params });
   return data;
 }
@@ -366,6 +464,56 @@ export async function summarizeThread(threadId: string) {
 export async function offloadThread(threadId: string) {
   if (!threadId) throw new Error('Thread ID is required');
   const { data } = await api.post(`/api/v1/threads/${threadId}/offload`);
+  return data;
+}
+
+/** Who paid for a model call: the deployment, the user's own key, or a plan
+ *  they signed in to. `member` is another member's call in a shared thread,
+ *  whose payer and cost are theirs, so it comes with tokens only. */
+export type UsageBillingType = 'platform' | 'byok' | 'oauth' | 'member';
+
+export interface ThreadUsageModel {
+  model: string;
+  billing_type: UsageBillingType;
+  tokens: number;
+  list_value_usd: number;
+  charged_credits: number;
+}
+
+export interface ThreadUsageVendor {
+  vendor: string;
+  label: string;
+  charged_credits: number;
+  calls: { tool: string; count: number }[];
+}
+
+export interface ThreadUsageSubagent {
+  task_id: string;
+  description: string | null;
+  subagent_type: string | null;
+  tokens: number;
+  charged_credits: number;
+  billing_types: UsageBillingType[];
+}
+
+/** What the thread has used over its finished runs, subagents included. A
+ *  run in flight is counted once it settles. */
+export interface ThreadUsage {
+  /** `input` is fresh input: the cached reads and cache writes are apart. */
+  tokens: { input: number; cached: number; cache_write: number; output: number; total: number };
+  charged_credits: number;
+  /** The share of `charged_credits` the model calls took, tools and data calls apart. */
+  model_credits: number;
+  credits_per_usd: number;
+  models: ThreadUsageModel[];
+  tools: { charged_credits: number; services: { name: string; count: number }[] };
+  /** Paid data calls the agent's code made on a vendor account the deployment holds. */
+  data_calls: ThreadUsageVendor[];
+  subagents: ThreadUsageSubagent[];
+}
+
+export async function getThreadUsage(threadId: string): Promise<ThreadUsage> {
+  const { data } = await api.get<ThreadUsage>(`/api/v1/threads/${threadId}/usage`);
   return data;
 }
 

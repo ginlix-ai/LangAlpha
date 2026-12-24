@@ -162,8 +162,7 @@ async def test_a_preferences_write_cannot_set_or_clear_the_account_setup_stamp(c
 
 @pytest.mark.asyncio
 async def test_a_preferences_reset_keeps_the_account_setup_stamp():
-    """A reset clears what the user chose; the onboarding record survives it,
-    and so must the stamp it is read beside."""
+    """The onboarding record survives a reset, as must its setup stamp."""
     from contextlib import asynccontextmanager
 
     from src.server.database.user import delete_user_preferences
@@ -195,11 +194,11 @@ async def test_a_preferences_reset_keeps_the_account_setup_stamp():
 
     conn.cursor, conn.transaction = _cursor, _transaction
     with patch("src.server.database.user.get_db_connection", _connection):
-        assert await delete_user_preferences(USER, keep_overrides=["claude_oauth"]) is True
+        assert await delete_user_preferences(USER) is True
 
     sql, params = cursor.execute.await_args.args
     assert "INSERT INTO user_preferences" in sql
     assert params[1].obj == {
-        "feature_overrides": {"claude_oauth": True},
+        "feature_overrides": {"claude_oauth": True, "market_watch": True},
         "account_setup_completed_at": "2026-11-15T09:30:00Z",
     }

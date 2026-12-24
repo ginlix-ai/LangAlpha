@@ -15,8 +15,8 @@ import pytest
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
-from ptc_agent.core.sandbox.browser_runtime import care, choices, everyday, launch, protocol
-from ptc_agent.core.sandbox.browser_runtime.launch import Launch
+from harness.core.sandbox.browser_runtime import care, choices, everyday, launch, protocol
+from harness.core.sandbox.browser_runtime.launch import Launch
 
 def _never_started(wait_s: float):
     raise AssertionError("nothing to bring, so no browser to start")

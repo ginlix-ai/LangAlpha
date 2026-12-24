@@ -5,7 +5,7 @@ first, so ``nv`` showed NVDA thirteenth), and every symbol field reads the
 same route, so the order is settled here once for every source. A wider set
 of candidates is asked for than any caller shows, sorted into relevance tiers,
 and ordered inside a tier by traded value in dollars: the twenty-session
-average from ginlix-data's liquidity tables where ginlix-data is configured
+average from LangAlpha Data's liquidity tables where LangAlpha Data is configured
 (:class:`TableTradedValue`), else today's from the quote cache
 (:class:`QuoteTradedValue`).
 """
@@ -200,7 +200,7 @@ def _by_instrument(symbols: list[str]) -> dict[str, tuple[InstrumentRef, list[st
 
 class QuoteTradedValue:
     """Today's dollar volume from the quote cache, for a deployment without
-    ginlix-data's tables or a market they do not cover.
+    LangAlpha Data's tables or a market they do not cover.
 
     One batched fill for every miss. A fill that outlasts the timeout is left
     to finish, so its quotes are cached for the next search.
@@ -248,7 +248,7 @@ def _drained(task: asyncio.Task) -> None:
 
 
 class TableTradedValue:
-    """Average daily traded value from ginlix-data's liquidity tables, with
+    """Average daily traded value from LangAlpha Data's liquidity tables, with
     no quote fetch and no wait once a table is held.
 
     A candidate in a market a table covers is ranked by it, or has no figure
@@ -298,7 +298,7 @@ class TableTradedValue:
 
 
 def traded_value() -> TradedValue:
-    """ginlix-data's tables where it is configured, else today's quotes (a self-hosted stack)."""
+    """LangAlpha Data's tables where it is configured, else today's quotes (a self-hosted stack)."""
     from src.config.settings import LANGALPHA_DATA_ENABLED
 
     quotes = QuoteTradedValue()

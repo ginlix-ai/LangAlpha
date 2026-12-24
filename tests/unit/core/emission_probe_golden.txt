@@ -16,27 +16,62 @@ except ImportError:
     def _call_mcp_tool(server_name: str, tool_name: str, arguments: dict[str, Any]) -> Any:
         raise NotImplementedError(
             "MCP client not initialized. "
-            "This module must be used within a PTC sandbox with mcp_client.py installed."
+            "This module must be used within the sandbox with mcp_client.py installed."
         )
 
 
+from functools import wraps as _wraps
+
+
+def _aliases(names):
+    def decorate(fn):
+        @_wraps(fn)
+        def call(*args, **kwargs):
+            for old, new in names.items():
+                if old in kwargs:
+                    if new in kwargs:
+                        raise TypeError(f"Pass only {new}, not both {old} and {new}.")
+                    kwargs[new] = kwargs.pop(old)
+            return fn(*args, **kwargs)
+        return call
+    return decorate
+
+
+def __getattr__(name: str) -> Any:
+    import builtins
+
+    if name.startswith("_"):
+        raise builtins.AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import difflib
+    import os
+
+    server = 'probe'
+    docs = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'docs', server, "")
+    wrappers = ('probe_tool', 'probe_tool_2')
+    match = difflib.get_close_matches(name, wrappers, n=1)
+    hint = f" Did you mean '{match[0]}'?" if match else ""
+    raise builtins.ImportError(
+        f"tools.{server} has no {name}. If it is one of your tools, call it as "
+        f"a tool; this server's functions are documented in {docs}.{hint}"
+    )
+
+
+@_aliases({'categories': 'tags'})
 def probe_tool(type_: Literal['market', 'limit'], class_: str, tags: list[str] | None = None, note: str | None = 'hi') -> dict:
     """Emission probe.
 
-Returns:
-    dict: probe result
-    
     Args:
-        type_ (string) (required):  [allowed: 'market', 'limit']
-        class_ (string) (required): 
-        tags (array): 
-        note (string):  [default: 'hi']
-    
+        type_ (string) (required): Choose a mode. [allowed: 'market', 'limit']
+        class_ (string) (required): Category. [default: 'basic']
+        tags (array)
+        note (string): [default: 'hi']
+
     Returns:
-        dict: dict: probe result
-    
+        dict: probe result
+
     Example:
-        result = probe_tool(type_='market', class_="example")"""
+        result = probe_tool(type_='limit', class_='basic')
+    """
     arguments = {
         "type": type_,
         "class": class_,
@@ -49,29 +84,25 @@ Returns:
         "note": note,
     }
     arguments.update({k: v for k, v in optional.items() if v is not None})
+    if isinstance(tags, str):
+        arguments['tags'] = [v.strip() for v in tags.split(',') if v.strip()]
 
     return _call_mcp_tool("probe", "probe_tool", arguments)
 
 def probe_tool_2(count: int, ratio: float, payload: dict, flag: bool = False, mode: str | None = None) -> list[dict]:
     """Second probe with a breakout attempt: \"\"\" and a backslash \\.
 
-Returns:
-    list[dict]: first line of a multiline return
-    second line with \\ and \"\"\" and ''' inside
-    
     Args:
         count (integer) (required): Count. Ends with \\ and ''' fence
-        ratio (number) (required): 
-        flag (boolean):  [default: False]
-        payload (object) (required): 
-        mode (string):  [allowed: 'm0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', ...]
-    
+        ratio (number) (required)
+        payload (object) (required)
+        flag (boolean): [default: False]
+        mode (string): [allowed: 'm0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', ...]
+
     Returns:
-        list[dict]: list[dict]: first line of a multiline return
+        list[dict]: first line of a multiline return
         second line with \\ and \"\"\" and ''' inside
-    
-    Example:
-        result = probe_tool_2(count=42, ratio=42.0)"""
+    """
     arguments = {
         "count": count,
         "ratio": ratio,
@@ -106,27 +137,44 @@ except ImportError:
     def _call_mcp_tool(server_name: str, tool_name: str, arguments: dict[str, Any]) -> Any:
         raise NotImplementedError(
             "MCP client not initialized. "
-            "This module must be used within a PTC sandbox with mcp_client.py installed."
+            "This module must be used within the sandbox with mcp_client.py installed."
         )
+
+
+def __getattr__(name: str) -> Any:
+    import builtins
+
+    if name.startswith("_"):
+        raise builtins.AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import difflib
+    import os
+
+    server = 'probe'
+    docs = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'docs', server, "")
+    wrappers = ('probe_tool', 'probe_tool_2')
+    match = difflib.get_close_matches(name, wrappers, n=1)
+    hint = f" Did you mean '{match[0]}'?" if match else ""
+    raise builtins.ImportError(
+        f"tools.{server} has no {name}. If it is one of your tools, call it as "
+        f"a tool; this server's functions are documented in {docs}.{hint}"
+    )
 
 
 def probe_tool(type_: Literal['market', 'limit'], class_: str, tags: list[str] | None = None, note: str | None = 'hi') -> dict:
     """Emission probe.
 
-Returns:
-    dict: probe result
-    
     Args:
-        type_ (string) (required):  [allowed: 'market', 'limit']
-        class_ (string) (required): 
-        tags (array): 
-        note (string):  [default: 'hi']
-    
+        type_ (string) (required): Choose a mode. [allowed: 'market', 'limit']
+        class_ (string) (required): Category. [default: 'basic']
+        tags (array)
+        note (string): [default: 'hi']
+
     Returns:
-        dict: dict: probe result
-    
+        dict: probe result
+
     Example:
-        result = probe_tool(type_='market', class_="example")"""
+        result = probe_tool(type_='limit', class_='basic')
+    """
     arguments = {
         'type': type_,
         'class': class_,
@@ -145,23 +193,17 @@ Returns:
 def probe_tool_2(count: int, ratio: float, payload: dict, flag: bool = False, mode: str | None = None) -> list[dict]:
     """Second probe with a breakout attempt: \"\"\" and a backslash \\.
 
-Returns:
-    list[dict]: first line of a multiline return
-    second line with \\ and \"\"\" and \'\'\' inside
-    
     Args:
         count (integer) (required): Count. Ends with \\ and \'\'\' fence
-        ratio (number) (required): 
-        flag (boolean):  [default: False]
-        payload (object) (required): 
-        mode (string):  [allowed: 'm0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', ...]
-    
+        ratio (number) (required)
+        payload (object) (required)
+        flag (boolean): [default: False]
+        mode (string): [allowed: 'm0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', ...]
+
     Returns:
-        list[dict]: list[dict]: first line of a multiline return
+        list[dict]: first line of a multiline return
         second line with \\ and \"\"\" and \'\'\' inside
-    
-    Example:
-        result = probe_tool_2(count=42, ratio=42.0)"""
+    """
     arguments = {
         'count': count,
         'ratio': ratio,
@@ -182,22 +224,19 @@ Returns:
 
 Emission probe.
 
-Returns:
-    dict: probe result
-
 ## Parameters
 
 - `type_` (string) - **Required** [allowed: 'market', 'limit']
+  Choose a mode.
 
-- `class_` (string) - **Required**
+- `class_` (string) - **Required** [default: 'basic']
+  Category.
 
 - `tags` (array) - Optional
 
 - `note` (string) - Optional [default: 'hi']
 
 ## Returns
-
-**Type:** `dict`
 
 dict: probe result
 
@@ -206,29 +245,26 @@ dict: probe result
 ```python
 from tools.probe import probe_tool
 
-result = probe_tool(type_='market', class_="example")
+result = probe_tool(type_='limit', class_='basic')
 print(result)  # noqa: T201
 ```
 # probe_tool(type_: Literal['market', 'limit'], class_: str, tags: list[str] | None = None, note: str | None = 'hi')
 
 Emission probe.
 
-Returns:
-    dict: probe result
-
 ## Parameters
 
 - `type_` (string) - **Required** [allowed: 'market', 'limit']
+  Choose a mode.
 
-- `class_` (string) - **Required**
+- `class_` (string) - **Required** [default: 'basic']
+  Category.
 
 - `tags` (array) - Optional
 
 - `note` (string) - Optional [default: 'hi']
 
 ## Returns
-
-**Type:** `dict`
 
 dict: probe result
 
@@ -237,16 +273,12 @@ dict: probe result
 ```python
 from tools.probe import probe_tool
 
-result = probe_tool(type_='market', class_="example")
+result = probe_tool(type_='limit', class_='basic')
 print(result)  # noqa: T201
 ```
 # probe_tool_2(count: int, ratio: float, payload: dict, flag: bool = False, mode: str | None = None)
 
 Second probe with a breakout attempt: """ and a backslash \.
-
-Returns:
-    list[dict]: first line of a multiline return
-    second line with \ and """ and ''' inside
 
 ## Parameters
 
@@ -255,67 +287,53 @@ Returns:
 
 - `ratio` (number) - **Required**
 
-- `flag` (boolean) - Optional [default: False]
-
 - `payload` (object) - **Required**
+
+- `flag` (boolean) - Optional [default: False]
 
 - `mode` (string) - Optional [allowed: 'm0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', ...]
 
 ## Returns
 
-**Type:** `list[dict]`
-
 list[dict]: first line of a multiline return
-    second line with \ and """ and ''' inside
+second line with \ and """ and ''' inside
 
-## Example
+## Import
 
 ```python
 from tools.probe import probe_tool_2
-
-result = probe_tool_2(count=42, ratio=42.0, payload={})
-print(result)  # noqa: T201
 ```
 # probe_tool_2(count: int, ratio: float, payload: dict, flag: bool = False, mode: str | None = None)
 
-Second probe with a breakout attempt: \"\"\" and a backslash \\.
-
-Returns:
-    list[dict]: first line of a multiline return
-    second line with \\ and \"\"\" and \'\'\' inside
+Second probe with a breakout attempt: \"\"\" and a backslash \.
 
 ## Parameters
 
 - `count` (integer) - **Required**
-  Count. Ends with \\ and \'\'\' fence
+  Count. Ends with \ and \'\'\' fence
 
 - `ratio` (number) - **Required**
 
-- `flag` (boolean) - Optional [default: False]
-
 - `payload` (object) - **Required**
+
+- `flag` (boolean) - Optional [default: False]
 
 - `mode` (string) - Optional [allowed: 'm0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', ...]
 
 ## Returns
 
-**Type:** `list[dict]`
-
 list[dict]: first line of a multiline return
-    second line with \\ and \"\"\" and \'\'\' inside
+second line with \ and \"\"\" and \'\'\' inside
 
-## Example
+## Import
 
 ```python
 from tools.probe import probe_tool_2
-
-result = probe_tool_2(count=42, ratio=42.0, payload={})
-print(result)  # noqa: T201
 ```
 
 
 # --- Per-workspace configuration (generated epilogue). ---
-_apply_config_dict(json.loads("{\"fold_union\": true, \"layout\": {\"SandboxLayout\": {\"EGRESS_RELAY_FILE\": \"_internal/.egress_relay.json\", \"INTERNAL_DIR\": \"_internal\", \"INTERNAL_SRC_DIR\": \"_internal/src\", \"MCP_TOKENS_FILE\": \"_internal/.mcp_tokens.json\", \"UNION_LEDGER_FILE\": \"_internal/tools/.union.json\", \"VAULT_SECRETS_FILE\": \"_internal/.vault_secrets.json\"}, \"WorkspaceLayout\": {\"MCP_CLIENT_CONFIG_FILE\": \".agents/tools/mcp_client_config.json\", \"TOOLS_DIR\": \".agents/tools\"}}, \"result_body_max_bytes\": 65536, \"result_body_trace_budget_bytes\": 4194304, \"servers\": {\"probe_builtin\": {\"args\": [\"run\", \"python\", \"/probe/mcp_servers/probe_server.py\"], \"command\": \"uv\", \"env_keys\": [\"PROBE_API_KEY\"], \"transport\": \"stdio\", \"untrusted\": false}, \"probe_data\": {\"auth\": \"data_token\", \"transport\": \"http\", \"untrusted\": false, \"url\": \"https://probe.example/data\"}, \"probe_oauth\": {\"relay_bound\": true, \"transport\": \"http\", \"untrusted\": true}, \"probe_org\": {\"relay_bound\": true, \"transport\": \"http\", \"untrusted\": true}, \"probe_user\": {\"discovery_uses_secrets\": true, \"headers\": {\"Authorization\": \"${vault:PROBE_TOKEN}\"}, \"transport\": \"http\", \"untrusted\": true, \"url\": \"https://probe.example/mcp\"}}, \"working_dir\": \"/probe\"}"))
+_apply_config_dict(json.loads("{\"fold_union\": true, \"layout\": {\"SandboxLayout\": {\"EGRESS_RELAY_FILE\": \"_internal/.egress_relay.json\", \"INTERNAL_DIR\": \"_internal\", \"INTERNAL_SRC_DIR\": \"_internal/src\", \"MCP_TOKENS_FILE\": \"_internal/.mcp_tokens.json\", \"UNION_LEDGER_FILE\": \"_internal/tools/.union.json\", \"VAULT_SECRETS_FILE\": \"_internal/.vault_secrets.json\"}, \"WorkspaceLayout\": {\"MCP_CLIENT_CONFIG_FILE\": \".agents/tools/mcp_client_config.json\", \"TOOLS_DIR\": \".agents/tools\", \"TOOL_RESULTS_DIR\": \".agents/tool_results\"}}, \"result_body_max_bytes\": 65536, \"result_body_trace_budget_bytes\": 4194304, \"servers\": {\"probe_builtin\": {\"args\": [\"run\", \"python\", \"/probe/mcp_servers/probe_server.py\"], \"command\": \"uv\", \"env_keys\": [\"PROBE_API_KEY\"], \"transport\": \"stdio\", \"untrusted\": false}, \"probe_data\": {\"auth\": \"data_token\", \"transport\": \"http\", \"untrusted\": false, \"url\": \"https://probe.example/data\"}, \"probe_oauth\": {\"relay_bound\": true, \"transport\": \"http\", \"untrusted\": true}, \"probe_org\": {\"relay_bound\": true, \"transport\": \"http\", \"untrusted\": true}, \"probe_relayed\": {\"relay_bound\": true, \"relay_timeout\": 180.0, \"save_results\": true, \"transport\": \"http\", \"untrusted\": false}, \"probe_user\": {\"discovery_uses_secrets\": true, \"headers\": {\"Authorization\": \"${vault:PROBE_TOKEN}\"}, \"transport\": \"http\", \"untrusted\": true, \"url\": \"https://probe.example/mcp\"}}, \"working_dir\": \"/probe\"}"))
 
 if __name__ == "__main__":
     _cli_main()

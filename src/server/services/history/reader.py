@@ -1,6 +1,6 @@
 """Checkpoint history reader — materialize thread transcripts from checkpoints.
 
-``messages`` is a ``DeltaChannel`` (see ``ptc_agent.agent.state``), so a raw
+``messages`` is a ``DeltaChannel`` (see ``harness.agent.state``), so a raw
 ``checkpointer.aget_tuple`` cannot materialize it: deltas live in
 ``checkpoint_writes`` and are only replayed by a compiled graph. This module
 compiles a no-op ``StateGraph(MainAgentState)`` against the server checkpointer
@@ -17,7 +17,7 @@ from bisect import bisect_right
 from dataclasses import dataclass, field
 from typing import Any
 
-from ptc_agent.agent.main_state import MainAgentState
+from harness.agent.main_state import MainAgentState
 from src.server.services.history import slices
 from src.server.utils.checkpoint_helpers import (
     Boundary,
@@ -189,7 +189,7 @@ class CheckpointHistoryReader:
     def __init__(self, checkpointer: Any):
         # Imported here so this module never sits on the agent middleware
         # package's order-sensitive import graph; the reader is built once.
-        from ptc_agent.agent.middleware.background_subagent.workflow.ui_snapshot import (
+        from harness.agent.middleware.background_subagent.workflow.ui_snapshot import (
             task_namespace_graph,
         )
 
@@ -205,11 +205,11 @@ class CheckpointHistoryReader:
     @classmethod
     def get_instance(cls) -> CheckpointHistoryReader:
         if cls._instance is None:
-            from src.server.app import setup
+            from src.server import runtime
 
-            if not setup.checkpointer:
+            if not runtime.checkpointer:
                 raise RuntimeError("Checkpointer not initialized")
-            cls._instance = cls(setup.checkpointer)
+            cls._instance = cls(runtime.checkpointer)
         return cls._instance
 
     @classmethod
@@ -325,30 +325,31 @@ class CheckpointHistoryReader:
         Found by the run, not the thread's tip, which a later turn may have
         moved past it or compacted.
         """
-        config = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
-        newest = [
-            tup
-            async for tup in self._checkpointer.alist(
-                config, filter={"run_id": run_id}, limit=1
-            )
-        ]
-        if not newest:
+        checkpoint = await self._run_tail_id(thread_id, run_id)
+        if checkpoint is None:
             return None
-        return await self._aget_state_at(
-            thread_id, newest[0].config["configurable"]["checkpoint_id"]
-        )
+        return await self._aget_state_at(thread_id, checkpoint)
+
+    async def _run_tail_id(self, thread_id: str, run_id: str) -> str | None:
+        config = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
+        async for step in self._checkpointer.alist(
+            config, filter={"run_id": run_id}, limit=1
+        ):
+            return step.config["configurable"]["checkpoint_id"]
+        return None
 
     async def aget_task_history(
-        self, thread_id: str, task_id: str
+        self, thread_id: str, task_id: str, at: str | None = None
     ) -> TaskHistory:
-        """Materialize replay-relevant state from a ``task:{task_id}`` namespace.
+        """Materialize replay-relevant state from a ``task:{task_id}`` namespace,
+        at its newest checkpoint or the one ``at``.
 
         A fork that carries the task but holds none of its lane reads it
         where it lives, at the carried runs' end, its records naming the
         fork's runs, while its maker can still open it (``forks.tasks``)."""
         from src.server.services.forks.tasks import carried_lane
 
-        snapshot = await self.aget_task_state(thread_id, task_id)
+        snapshot = await self.aget_task_state(thread_id, task_id, at)
         values = snapshot.values
         checkpoint_id = (snapshot.config or {}).get("configurable", {}).get("checkpoint_id")
         if checkpoint_id is None and (lane := await carried_lane(thread_id, task_id)) and await lane.readable():
@@ -400,11 +401,21 @@ class CheckpointHistoryReader:
 
         Found by its run rather than taken as the newest, since a later turn
         may have started by the time it is asked for: only its own boundary
-        and its end are materialized. A resume anchor names no run, so only
-        the turn the run opened can match.
+        and its end are materialized. A resume starts on the interrupted
+        run's checkpoint, so match the resume by the last step it saved.
         """
         anchors, _ = await self.aget_turn_anchors(thread_id)
         anchor = next((a for a in reversed(anchors) if a.run_id == run_id), None)
+        if anchor is None and any(a.is_resume for a in anchors):
+            tail = await self._run_tail_id(thread_id, run_id)
+            if tail:
+                anchor = next(
+                    (
+                        a for a in anchors
+                        if a.is_resume and a.tail_checkpoint_id == tail and a.input_checkpoint_id != tail
+                    ),
+                    None,
+                )
         if anchor is None:
             return None
         (turn,) = await self.aget_turn_slices(thread_id, [anchor])

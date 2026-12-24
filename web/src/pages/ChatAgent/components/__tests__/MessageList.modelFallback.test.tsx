@@ -11,12 +11,13 @@ import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { MessageContentSegments } from '../MessageList';
+import { ProjectedSegments } from '../messageList/__tests__/projected';
 
 // ---------------------------------------------------------------------------
 // Mocks (same shape as MessageList.lifecycle.test.tsx, keep the module light)
 // ---------------------------------------------------------------------------
 
+vi.mock('@/hooks/useFeatures', () => ({ useFeatureEnabled: () => false }));
 vi.mock('@/lib/framer', async () => {
   const React = await vi.importActual<typeof import('react')>('react');
   const FRAMER_ONLY_PROPS = new Set([
@@ -93,7 +94,7 @@ vi.mock('../charts/InlinePreviewCard', () => ({
 // Helpers
 // ---------------------------------------------------------------------------
 
-type SegmentsProps = React.ComponentProps<typeof MessageContentSegments>;
+type SegmentsProps = React.ComponentProps<typeof ProjectedSegments>;
 
 const baseProps = {
   reasoningProcesses: {},
@@ -125,25 +126,25 @@ const textSeg = (order: number, content = 'placeholder answer text') => ({
 describe('model_fallback divider, error detail expander', () => {
   it('uses the error toggle labels and reveals the detail text', () => {
     render(
-      <MessageContentSegments
+      <ProjectedSegments
         {...baseProps}
         segments={[fallbackSeg(0, 'model-b'), textSeg(1)]}
       />,
     );
 
     // Error flavor, not the compaction summary flavor.
-    const toggle = screen.getByRole('button', { name: 'chat.viewErrorDetail' });
-    expect(screen.queryByRole('button', { name: 'chat.viewSummary' })).toBeNull();
+    const toggle = screen.getByRole('button', { name: 'chatView:chat.viewErrorDetail' });
+    expect(screen.queryByRole('button', { name: 'chatView:chat.viewSummary' })).toBeNull();
     expect(screen.queryByText(/placeholder upstream error/)).toBeNull();
 
     fireEvent.click(toggle);
     expect(screen.getByText(/placeholder upstream error for model-b/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'chat.hideErrorDetail' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'chatView:chat.hideErrorDetail' })).toBeInTheDocument();
   });
 
   it('keeps the summary labels for detail without detailKind (compaction)', () => {
     render(
-      <MessageContentSegments
+      <ProjectedSegments
         {...baseProps}
         segments={[
           { type: 'notification' as const, content: 'context compacted', order: 0, detail: 'summary body' },
@@ -151,8 +152,8 @@ describe('model_fallback divider, error detail expander', () => {
         ]}
       />,
     );
-    expect(screen.getByRole('button', { name: 'chat.viewSummary' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'chat.viewErrorDetail' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'chatView:chat.viewSummary' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'chatView:chat.viewErrorDetail' })).toBeNull();
   });
 });
 
@@ -163,15 +164,15 @@ describe('model_fallback divider, error detail expander', () => {
 describe('model_fallback divider, no inline switch action', () => {
   it('renders only the error toggle, no other buttons', () => {
     render(
-      <MessageContentSegments
+      <ProjectedSegments
         {...baseProps}
         segments={[fallbackSeg(0, 'model-b'), fallbackSeg(1, 'model-c'), textSeg(2)]}
       />,
     );
     const buttons = screen.getAllByRole('button');
     expect(buttons.map((b) => b.textContent)).toEqual([
-      'chat.viewErrorDetail',
-      'chat.viewErrorDetail',
+      'chatView:chat.viewErrorDetail',
+      'chatView:chat.viewErrorDetail',
     ]);
   });
 });

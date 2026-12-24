@@ -24,7 +24,7 @@ from typing import Any, Dict, List, Literal, Tuple
 
 from psycopg.rows import dict_row
 
-from src.server.contracts.status import (
+from harness.agent.wire import (
     CREDIT_STOP_ERROR_TYPE,
     INTERRUPT_REASON_CREDIT_PAUSE,
 )

@@ -5,11 +5,15 @@ Provides cached access to FMP intraday data for stocks and indexes.
 """
 
 import logging
+import re
+from datetime import date, timedelta
 from typing import NamedTuple, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 
 from src.server.dependencies.principal import DataReadUserId
+from src.server.utils.api import upstream_failure
+from src.utils.refusals import refused
 
 from src.server.models.market_data import (
     IntradayDataPoint,
@@ -42,11 +46,13 @@ from src.server.services.cache.daily_cache_service import (
     DailyCacheService,
 )
 from src.data_client.normalize import listing_currency, series_lineage
+from src.server.services.cache._ohlcv_envelope import series_publisher
 from src.server.services.cache.quote_cache_service import QuoteCacheService
 from src.server.services.cache.profile_cache_service import get_profiles
 from src.data_client.freshness import measure_bars, measure_daily, measure_quote
+from src.packs.finance.market_hours import us_market_status
 from market_protocol import (
-    InstrumentRef, display_spelling, is_family_index, to_canonical, to_legacy_api,
+    InstrumentRef, display_spelling, is_family_index, served_display_decimals, to_canonical, to_legacy_api,
 )
 from market_protocol.enums import AssetClass
 
@@ -58,6 +64,51 @@ router = APIRouter(
 )
 
 
+_DAY_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+_EARLIEST_DAY = date(1900, 1, 1)
+# Longest spelling a symbol takes (BTC-USD.CRYPTO, 600519.XSHG); a longer one
+# is refused before it keys a cache entry or reaches a provider.
+_MAX_SYMBOL_LENGTH = 32
+_MAX_SEARCH_EXCHANGES = 20
+
+
+def _window(from_date: Optional[str], to_date: Optional[str]) -> None:
+    """Refuse a ``from``/``to`` that is not a ``YYYY-MM-DD`` day in a plausible
+    range, or a range that ends before it starts.
+
+    A past window keys its own cache entry by these strings, so free text would
+    make every request a miss and a fresh upstream fetch.
+    """
+    days = []
+    for name, value in (("from", from_date), ("to", to_date)):
+        if value is None:
+            days.append(None)
+            continue
+        try:
+            if not _DAY_RE.match(value):
+                raise ValueError
+            day = date.fromisoformat(value)
+        except ValueError:
+            raise HTTPException(status_code=422, detail=f"{name} must be YYYY-MM-DD") from None
+        if not _EARLIEST_DAY <= day <= date.today() + timedelta(days=366):
+            raise HTTPException(status_code=422, detail=f"{name} is out of range")
+        days.append(day)
+    if days[0] and days[1] and days[0] > days[1]:
+        raise HTTPException(status_code=422, detail="from is after to")
+
+
+def _check_symbol_length(
+    symbol: str, *, route: str = "/api/v1/market-data", user_id: Optional[str] = None
+) -> None:
+    if len(symbol) > _MAX_SYMBOL_LENGTH:
+        refused(
+            logger, "market_data.symbol_length",
+            "%s refused a symbol of %d characters for user %s: the cap is %d",
+            route, len(symbol), user_id, _MAX_SYMBOL_LENGTH, key=user_id,
+        )
+        raise HTTPException(status_code=422, detail="Symbol is too long")
+
+
 def _convert_data_points(raw_data: list) -> list[IntradayDataPoint]:
     """Convert raw OHLCV data to IntradayDataPoint models."""
     return [
@@ -67,7 +118,8 @@ def _convert_data_points(raw_data: list) -> list[IntradayDataPoint]:
             high=point.get("high", 0.0),
             low=point.get("low", 0.0),
             close=point.get("close", 0.0),
-            volume=point.get("volume", 0),
+            volume=point.get("volume"),
+            volume_missing=point.get("volume") is None,
         )
         for point in raw_data
     ]
@@ -108,14 +160,15 @@ def _series_meta(symbol: str, result, *, is_index: bool = False, equity: bool = 
     """
     ref = _price_ref(symbol, is_index=is_index, equity=equity)
     header = result.header or {}
-    treatment, tier = series_lineage(header.get("publisher"), ref)
+    treatment, tier = series_lineage(series_publisher(header), ref)
     return _SeriesMeta(
         fields={
             "currency": listing_currency(ref),
+            "display_decimals": served_display_decimals(ref) if ref else None,
             "timezone": ref.tz if ref else None,
             "price_treatment": header.get("price_treatment") or treatment,
         },
-        source=header.get("publisher") or None,
+        source=series_publisher(header) or None,
         tier=str(header.get("tier") or tier.value),
     )
 
@@ -220,7 +273,8 @@ async def _get_daily(
         is_index=is_index, user_id=user_id,
     )
     if result.error:
-        raise HTTPException(status_code=500, detail=result.error)
+        logger.error("Error fetching daily data for %s: %s", symbol, result.error)
+        raise upstream_failure("daily data")
     data_points = _convert_data_points(result.data)
     meta = _series_meta(symbol, result, is_index=is_index, equity=not is_index)
     return DailyResponse(
@@ -251,6 +305,12 @@ async def _get_intraday(
     """One intraday series. A stock answers in the caller's spelling; an index
     in the cache's, as it always has."""
     _check_interval(interval, is_index)
+    _window(from_date, to_date)
+    _check_symbol_length(
+        symbol,
+        route=f"{router.prefix}/intraday/{'indexes' if is_index else 'stocks'}/{{symbol}}",
+        user_id=user_id,
+    )
     requested = _requested(symbol)
     symbol = _series_symbol(symbol, is_index=is_index)
     try:
@@ -260,7 +320,8 @@ async def _get_intraday(
             symbol=symbol, interval=interval, from_date=from_date, to_date=to_date, user_id=user_id,
         )
         if result.error:
-            raise HTTPException(status_code=500, detail=result.error)
+            logger.error("Error fetching intraday data for %s: %s", symbol, result.error)
+            raise upstream_failure("intraday data")
         data_points = _convert_data_points(result.data)
         meta = _series_meta(symbol, result, is_index=is_index, equity=not is_index)
         return IntradayResponse(
@@ -280,13 +341,20 @@ async def _get_intraday(
     except Exception as e:
         kind = "index" if is_index else "stock"
         logger.error(f"Error fetching {kind} intraday data for {symbol}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise upstream_failure("intraday data")
 
 
 async def _get_batch_intraday(
     request: BatchIntradayRequest, user_id: str, *, is_index: bool,
 ) -> BatchIntradayResponse:
     _check_interval(request.interval, is_index)
+    _window(request.from_date, request.to_date)
+    for symbol in request.symbols:
+        _check_symbol_length(
+            symbol,
+            route=f"{router.prefix}/intraday/{'indexes' if is_index else 'stocks'}",
+            user_id=user_id,
+        )
     try:
         service = IntradayCacheService.get_instance()
         fetch = service.get_batch_indexes if is_index else service.get_batch_stocks
@@ -300,7 +368,9 @@ async def _get_batch_intraday(
         return BatchIntradayResponse(
             interval=request.interval,
             results={symbol: _convert_data_points(data) for symbol, data in results.items()},
-            errors=errors,
+            # Each value is the upstream error's text (logged where it was
+            # caught); the caller learns only which symbols failed.
+            errors={symbol: "Failed to fetch intraday data" for symbol in errors},
             cache_stats=BatchCacheStats(**cache_stats),
         )
     except HTTPException:
@@ -308,7 +378,7 @@ async def _get_batch_intraday(
     except Exception as e:
         kind = "index" if is_index else "stock"
         logger.error(f"Error fetching batch {kind} intraday data: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise upstream_failure("intraday data")
 
 
 @router.get(
@@ -358,6 +428,10 @@ async def get_stock_daily(
     to_date: Optional[str] = Query(None, alias="to", description="End date (YYYY-MM-DD)"),
 ) -> DailyResponse:
     """Get daily historical data for a single stock."""
+    _window(from_date, to_date)
+    _check_symbol_length(
+        symbol, route=f"{router.prefix}/daily/stocks/{{symbol}}", user_id=user_id
+    )
     try:
         return await _get_daily(
             _series_symbol(symbol, is_index=False), user_id, from_date, to_date,
@@ -367,7 +441,7 @@ async def get_stock_daily(
         raise
     except Exception as e:
         logger.error(f"Error fetching daily stock data for {symbol}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise upstream_failure("daily data")
 
 
 @router.get(
@@ -383,6 +457,10 @@ async def get_index_daily(
     to_date: Optional[str] = Query(None, alias="to", description="End date (YYYY-MM-DD)"),
 ) -> DailyResponse:
     """Get daily historical data for a single index."""
+    _window(from_date, to_date)
+    _check_symbol_length(
+        symbol, route=f"{router.prefix}/daily/indexes/{{symbol}}", user_id=user_id
+    )
     try:
         return await _get_daily(
             _series_symbol(symbol, is_index=True), user_id, from_date, to_date, is_index=True,
@@ -391,7 +469,7 @@ async def get_index_daily(
         raise
     except Exception as e:
         logger.error(f"Error fetching daily index data for {symbol}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise upstream_failure("daily data")
 
 
 @router.post(
@@ -435,7 +513,9 @@ async def get_batch_indexes_intraday(
 )
 async def search_stocks(
     user_id: DataReadUserId,
-    query: str = Query(..., description="Search query (symbol or company name)", min_length=1),
+    query: str = Query(
+        ..., description="Search query (symbol or company name)", min_length=1, max_length=100,
+    ),
     limit: int = Query(50, description="Maximum number of results to return", ge=1, le=100),
     exchange: list[str] = Query(default=[], description="Filter by exchange short names (e.g., NASDAQ, NYSE)"),
 ) -> StockSearchResponse:
@@ -454,6 +534,14 @@ async def search_stocks(
     """
     if not query or not query.strip():
         raise HTTPException(status_code=422, detail="Query parameter is required and cannot be empty")
+    if len(exchange) > _MAX_SEARCH_EXCHANGES or any(len(e) > 16 for e in exchange):
+        refused(
+            logger, "market_data.search_exchange_cap",
+            "%s/search/stocks refused %d exchange filters for user %s: "
+            "the cap is %d filters of at most 16 characters",
+            router.prefix, len(exchange), user_id, _MAX_SEARCH_EXCHANGES, key=user_id,
+        )
+        raise HTTPException(status_code=422, detail="Too many or too long exchange filters")
 
     try:
         from src.server.services.symbol_search import NoSearchSource, search_symbols
@@ -552,7 +640,7 @@ async def get_company_overview(symbol: str, user_id: DataReadUserId) -> CompanyO
         raise
     except Exception as e:
         logger.error(f"Error fetching company overview for {symbol}: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to fetch company overview: {str(e)}")
+        raise upstream_failure("company overview")
 
 
 # =============================================================================
@@ -701,7 +789,7 @@ async def get_analyst_data(
         raise
     except Exception as e:
         logger.error(f"Error fetching analyst data for {symbol}: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to fetch analyst data: {str(e)}")
+        raise upstream_failure("analyst data")
 
 
 # =============================================================================
@@ -714,6 +802,8 @@ _MARKET_STATUS_MARKETS = {"us", "cn", "hk"}
 # Enforced batch width — matches the documented "max 250" in the query docs;
 # bounds the Redis MGET width and upstream fan-out per request.
 _MAX_BATCH_SNAPSHOT_SYMBOLS = 250
+# Room for the full batch of the longest spellings, with separators.
+_MAX_SNAPSHOT_QUERY_LENGTH = _MAX_BATCH_SNAPSHOT_SYMBOLS * (_MAX_SYMBOL_LENGTH + 1)
 
 
 @router.get(
@@ -724,7 +814,10 @@ _MAX_BATCH_SNAPSHOT_SYMBOLS = 250
 )
 async def get_stock_snapshots(
     user_id: DataReadUserId,
-    symbols: str = Query(..., description="Comma-separated stock symbols (max 250)"),
+    symbols: str = Query(
+        ..., max_length=_MAX_SNAPSHOT_QUERY_LENGTH,
+        description="Comma-separated stock symbols (max 250)",
+    ),
 ) -> SnapshotResponse:
     """Get batch snapshots for stocks."""
     return await _get_batch_snapshots(symbols, "stocks", user_id)
@@ -738,7 +831,10 @@ async def get_stock_snapshots(
 )
 async def get_index_snapshots(
     user_id: DataReadUserId,
-    symbols: str = Query(..., description="Comma-separated index symbols (e.g. GSPC,IXIC,DJI)"),
+    symbols: str = Query(
+        ..., max_length=_MAX_SNAPSHOT_QUERY_LENGTH,
+        description="Comma-separated index symbols (e.g. GSPC,IXIC,DJI)",
+    ),
 ) -> SnapshotResponse:
     """Get batch snapshots for indexes."""
     return await _get_batch_snapshots(symbols, "indices", user_id)
@@ -826,7 +922,7 @@ async def _get_batch_snapshots(
         raise
     except Exception as e:
         logger.error("Error fetching %s snapshots: %s", asset_type, e)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise upstream_failure("snapshots")
 
 
 @router.get(
@@ -851,7 +947,7 @@ async def get_single_stock_snapshot(symbol: str, user_id: DataReadUserId) -> Sna
         raise
     except Exception as e:
         logger.error(f"Error fetching snapshot for {requested}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise upstream_failure("snapshot")
 
 
 # =============================================================================
@@ -871,6 +967,15 @@ async def get_market_status_alias(
 ) -> MarketStatusResponse:
     """Alias for get_market_status."""
     return await get_market_status(user_id, market)
+
+
+def _with_overnight(response: MarketStatusResponse, market: str) -> MarketStatusResponse:
+    """*response* with the US overnight flag read off the calendar, as bars'
+    ``market_phase`` is, whatever the provider said or left out. Applied on
+    read, so a cached status turns at 21:00 with the phase."""
+    if market != "us":
+        return response
+    return response.model_copy(update={"overnight": us_market_status()["overnight"]})
 
 
 @router.get(
@@ -901,7 +1006,7 @@ async def get_market_status(
 
         cached = await cache.get(cache_key)
         if cached is not None:
-            return MarketStatusResponse(**cached)
+            return _with_overnight(MarketStatusResponse(**cached), market)
 
         provider = await get_market_data_provider()
         raw = await provider.get_market_status(user_id=user_id, market=market)
@@ -910,16 +1015,17 @@ async def get_market_status(
             market=raw.get("market"),
             afterHours=raw.get("afterHours"),
             earlyHours=raw.get("earlyHours"),
+            overnight=raw.get("overnight"),
             serverTime=raw.get("serverTime"),
             exchanges=raw.get("exchanges"),
             providers=provider.source_names_for_market(market),
         )
         await cache.set(cache_key, response.model_dump(), ttl=_MARKET_STATUS_CACHE_TTL)
 
-        return response
+        return _with_overnight(response, market)
 
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Error fetching market status: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise upstream_failure("market status")

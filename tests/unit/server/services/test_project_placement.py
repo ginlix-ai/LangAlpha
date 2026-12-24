@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.server.database.workspace_binding import get_project_binding
-from src.server.services.workspace_layout import placement_from_binding
+from src.server.ports.workspace_layout import placement_from_binding
 
 ROOT = "/home/workspace"
 WS = "7f1c2a4e-9b3d-4c5e-8f60-1a2b3c4d5e6f"
@@ -84,15 +84,15 @@ async def test_the_binding_read_returns_the_previous_names():
 
 @pytest.mark.asyncio
 async def test_the_turn_project_carries_the_previous_names(monkeypatch):
-    from src.server.services import workspace_layout
+    from src.server.services import thread_agent
 
     placement = placement_from_binding(WS, _binding(), root=ROOT)
     monkeypatch.setattr(
-        workspace_layout,
+        thread_agent,
         "resolve_project_placement",
         AsyncMock(return_value=placement),
     )
     session = SimpleNamespace(sandbox=SimpleNamespace(working_dir=ROOT))
-    project = await workspace_layout.resolve_project_context(session, WS)
+    project = await thread_agent.resolve_project_context(session, WS)
     assert project.previous_dir_names == ("Old Name", "Older")
     assert project.sibling_dir_names == ("Beta",)

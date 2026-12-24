@@ -36,7 +36,7 @@ from pydantic import ValidationError
 # inline literal so we don't clutter the vault. Defined in mcp_sanitize so the
 # redaction lanes apply the identical credential test, and so the import dialog
 # and ``looks_like_placeholder`` read a stand-in the same way.
-from ptc_agent.core.mcp_sanitize import (
+from harness.core.mcp_sanitize import (
     VAULT_REF_RE,
     iter_arg_flag_pairs,
     looks_like_placeholder,
@@ -529,12 +529,16 @@ async def refuse_user_connector_import(
 ) -> None:
     """Refuse an import while the policy withholds the user's own connectors
     (403), before anything is vaulted or checked. An import of brokerages
-    alone passes: their rows are the ``trading`` rule's."""
-    from src.server.services.policy import governed_by_user_connectors
-    from src.server.services.account import refuse_user_connector
+    alone passes: their rows are the ``trading`` rule's. Any entry at a host
+    whose pack does not run here refuses the whole import, wherever it sits."""
+    from src.server.services import connector_families
+    from src.server.services.account import require_policy
+    from src.server.services.policy import USER_CONNECTORS, governed_by_user_connectors
 
-    for entry in parsed:
-        url = entry.config.get("url")
-        if governed_by_user_connectors(url):
-            await refuse_user_connector(user_id, "Importing connectors", url=url)
-            return
+    urls = [entry.config.get("url") for entry in parsed]
+    for url in urls:
+        connector_families.refuse_unserved(url)
+    # One read of the policy for the whole import, as one entry it governs
+    # is enough to refuse it.
+    if any(governed_by_user_connectors(url) for url in urls):
+        (await require_policy(user_id)).require(USER_CONNECTORS, "Importing connectors")

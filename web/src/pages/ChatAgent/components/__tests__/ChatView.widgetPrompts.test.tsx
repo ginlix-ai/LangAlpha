@@ -39,13 +39,11 @@ vi.mock('@/hooks/useFeatures', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   useFeatureEnabled: (feature: string) => feature === 'market_watch',
 }));
-vi.mock('../chatView/usePanelChart', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../chatView/usePanelChart')>();
+vi.mock('@/components/chart/chartComposer', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/components/chart/chartComposer')>();
   return {
-    usePanelChart: (...args: Parameters<typeof real.usePanelChart>) => ({
-      ...real.usePanelChart(...args),
-      viewsForSend: () => mocks.chartViews,
-    }),
+    ...real,
+    createChartComposer: () => ({ ...real.createChartComposer(), collectViews: () => mocks.chartViews }),
   };
 });
 vi.mock('../../../../components/ui/chat-input', async () => {
@@ -163,7 +161,7 @@ describe('ChatView: a widget prompt call', () => {
     act(() => a.sendPrompt('Go'));
     const [, contexts, , options] = chatState.handleSendMessage.mock.calls.at(-1)!;
     expect(contexts).toEqual([expect.objectContaining({ type: 'skills', name: 'market-watch' })]);
-    expect(options.chartViews).toEqual([{ symbol: 'NVDA' }]);
+    expect(options.packContext).toEqual({ chart_views: [{ symbol: 'NVDA' }] });
 
     // The composer's own send carries the same.
     act(() => (chatInput.props!.onSend as (send: unknown) => void)({
@@ -171,7 +169,7 @@ describe('ChatView: a widget prompt call', () => {
     }));
     const [, sentContexts, , sentOptions] = chatState.handleSendMessage.mock.calls.at(-1)!;
     expect(sentContexts).toEqual([expect.objectContaining({ type: 'skills', name: 'market-watch' })]);
-    expect(sentOptions.chartViews).toEqual([{ symbol: 'NVDA' }]);
+    expect(sentOptions.packContext).toEqual({ chart_views: [{ symbol: 'NVDA' }] });
   });
 
   // Sent by a widget all the same: the agent reads it differently from typed input.

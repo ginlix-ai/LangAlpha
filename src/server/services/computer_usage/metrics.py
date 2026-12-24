@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Optional
 
-from ptc_agent.core.sandbox.runtime import MetricSample
+from harness.core.sandbox.runtime import MetricSample
 
 CPU_BUCKET_PCT = 5
 CPU_BUCKETS = 100 // CPU_BUCKET_PCT

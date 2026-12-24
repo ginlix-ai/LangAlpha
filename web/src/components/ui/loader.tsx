@@ -4,6 +4,7 @@
 
 import { useCallback, useSyncExternalStore, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
+import { useMotionSafe } from "@/lib/reducedMotion";
 import { cn } from "@/lib/utils";
 
 // Terminal-style frame set — the loader CLI AI agents cycle through.
@@ -64,34 +65,6 @@ function subscribeFrame(stepMs: number, cb: () => void): () => void {
   };
 }
 
-// One matchMedia subscription for every loader instance.
-const REDUCE_QUERY = "(prefers-reduced-motion: reduce)";
-const reduceListeners = new Set<() => void>();
-let reduceMq: MediaQueryList | null = null;
-
-function subscribeReduce(cb: () => void): () => void {
-  if (!reduceMq && typeof window !== "undefined") {
-    reduceMq = window.matchMedia(REDUCE_QUERY);
-    reduceMq.addEventListener("change", notifyReduce);
-  }
-  reduceListeners.add(cb);
-  return () => {
-    reduceListeners.delete(cb);
-  };
-}
-
-function notifyReduce(): void {
-  reduceListeners.forEach((l) => l());
-}
-
-function getReduceSnapshot(): boolean {
-  if (!reduceMq && typeof window !== "undefined") {
-    reduceMq = window.matchMedia(REDUCE_QUERY);
-    reduceMq.addEventListener("change", notifyReduce);
-  }
-  return reduceMq?.matches ?? false;
-}
-
 export function Loader({
   size = 32,
   speed = 0.8,
@@ -103,12 +76,8 @@ export function Loader({
   const name = label ?? t("common.loading");
   // Reduced motion slows the cycle rather than stopping it — it's a glyph
   // swap, not on-screen movement.
-  const reduce = useSyncExternalStore(
-    subscribeReduce,
-    getReduceSnapshot,
-    () => false,
-  );
-  const stepMs = ((reduce ? speed * 2.5 : speed) / ASCII_FRAMES.length) * 1000;
+  const motionSafe = useMotionSafe();
+  const stepMs = ((motionSafe ? speed : speed * 2.5) / ASCII_FRAMES.length) * 1000;
   // Stable subscribe identity: an inline closure is a NEW function every
   // render, and useSyncExternalStore resubscribes whenever it changes — each
   // frame tick would tear the interval down and rebuild it at frame 0,

@@ -14,8 +14,8 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
-from src.server.services.computer_errors import ComputerRepairRefused
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+from src.server.contracts.computer_errors import ComputerRepairRefused
 from tests.conftest import create_test_app
 
 USER = "test-user-123"
@@ -28,7 +28,7 @@ KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh
 
 @pytest.fixture(autouse=True)
 def sandbox_config():
-    from ptc_agent.config.core import SandboxConfig
+    from harness.config.core import SandboxConfig
 
     with patch("src.server.app.computers._sandbox_config", return_value=SandboxConfig()):
         yield
@@ -65,6 +65,7 @@ def manager(mock_computer_manager, row):
     mock_computer_manager.reinstall_computer = AsyncMock(return_value=row)
     mock_computer_manager.reconnect_computer = AsyncMock()
     with (
+        patch("src.server.services.computer_start.get_computer", AsyncMock(return_value=row)),
         patch("src.server.app.computers.get_computer", AsyncMock(return_value=row)),
         patch(
             "src.server.app.computers._computer_manager",
@@ -84,7 +85,13 @@ async def test_a_reinstall_answers_once_its_start_is_claimed(client, manager):
     assert resp.status_code == 202
     assert resp.json()["status"] == "starting"
     manager.reinstall_computer.assert_awaited_once_with(
-        COMPUTER_ID, folder="take_back", root_dir=None, settings=ANY, take_over=None
+        COMPUTER_ID,
+        folder="take_back",
+        root_dir=None,
+        settings=ANY,
+        take_over=None,
+        take_over_unfinished=False,
+        start=ANY,
     )
     manager.start_computer.assert_awaited_once_with(COMPUTER_ID, on_start_claimed=ANY)
 
@@ -223,7 +230,7 @@ async def test_a_reconnect_keeping_its_tunnel_releases_nothing(client, manager, 
 async def test_a_failed_start_is_on_the_row_before_its_frame_goes_out(row):
     """The client re-reads the list on the error frame, and the frame carries
     the failure too, for a client that patches its copy."""
-    from src.server.app import computers
+    from src.server.services import computer_start
 
     events = []
     stored = {
@@ -233,25 +240,19 @@ async def test_a_failed_start_is_on_the_row_before_its_frame_goes_out(row):
         "remedy": "reinstall",
         "at": "2026-10-25T16:33:00+00:00",
     }
-    starting = {**row, "status": "starting"}
+    # The start handed its claim back with the failure before it raised.
     settled = {**row, "status": "stopped", "start_failure": stored}
-
-    async def record(computer_id, exc):
-        events.append(("record", computer_id))
 
     async def publish(computer_id, status, *, extra):
         events.append(("publish", status, extra))
 
     with (
-        patch.object(computers, "get_computer", AsyncMock(side_effect=[starting, settled])),
-        patch.object(computers, "update_computer_status", AsyncMock(return_value=settled)),
-        patch.object(computers, "record_start_failure", record),
-        patch.object(computers, "publish_computer_status_change", publish),
+        patch.object(computer_start, "get_computer", AsyncMock(return_value=settled)),
+        patch.object(computer_start, "publish_computer_status_change", publish),
     ):
-        await computers._report_start_failure(COMPUTER_ID, RuntimeError("boom"))
+        await computer_start.report_start_failure(COMPUTER_ID, RuntimeError("boom"))
 
-    assert events[0] == ("record", COMPUTER_ID)
-    kind, status, extra = events[1]
+    [(kind, status, extra)] = events
     assert (kind, status) == ("publish", "error")
     assert extra["start_failure"]["code"] == "folder_marked"
     assert extra["start_failure"]["owner"] == FOREIGN

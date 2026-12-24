@@ -288,9 +288,9 @@ export function PluginDetail({
           key={`withheld:${key}`}
           mark={<BrandMark name={key} kind="server" size="md" />}
           name={key}
-          line={t('organization.connectors.heldBackReason', { who: ownConnectors.who.start })}
+          line={t('org:organization.connectors.heldBackReason', { who: ownConnectors.who.start })}
           off
-          trailing={<span className="surface-state-off">{t('organization.connectors.heldBack')}</span>}
+          trailing={<span className="surface-state-off">{t('org:organization.connectors.heldBack')}</span>}
         />
       ))
     : [];

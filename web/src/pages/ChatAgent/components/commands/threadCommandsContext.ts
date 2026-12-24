@@ -12,6 +12,13 @@ import { threadCommandsQuery } from '../../hooks/useCommands';
 export const ThreadCommandsContext = createContext<string | null>(null);
 
 /**
+ * The agent lane a transcript draws: `main`, or a subagent's `task:<id>`,
+ * which its host provides. A call's job progress is looked up in its lane,
+ * since call ids repeat across lanes.
+ */
+export const AgentLaneContext = createContext('main');
+
+/**
  * The command a tool call handed off to, or null for a call that returned as
  * any call does. It watches the host's read in the cache and never reads
  * itself, so a change to the listing re-renders only the row it changed.

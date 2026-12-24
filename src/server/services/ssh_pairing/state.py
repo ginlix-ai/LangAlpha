@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
 import secrets
 import shlex
 from datetime import datetime, timedelta, timezone
@@ -34,7 +35,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
-from src.config.urls import host_class
+from src.config.product import get_product
 from src.server.models.computer import (
     ComputerSSHPairingError,
     ComputerSSHPairingMachine,
@@ -43,7 +44,7 @@ from src.server.models.computer import (
     ComputerSSHPairingTarget,
     ComputerSSHProbeResponse,
 )
-from src.server.services.egress.reachability import effective_relay_base_url
+from src.server.services.egress.reachability import machine_base
 from src.server.services.ssh_computers import (
     SSH_KIND,
     SSHUnavailable,
@@ -52,17 +53,29 @@ from src.server.services.ssh_computers import (
 from src.utils.cache.redis_cache import get_cache_client
 
 PAIRING_TTL_S = 15 * 60
+logger = logging.getLogger(__name__)
+
 # Not the prefix a pairing stored as one JSON string had, so a worker still
 # reading those during a deploy finds no pairing rather than the wrong type.
 _KEY_PREFIX = "ssh:pairing-v2:"
-PRODUCT = "LangAlpha"
-EXPIRED = f"This command has expired. Copy a new one from {PRODUCT} and run it again."
 # The error code of a pairing whose script stopped on the machine.
 SCRIPT_FAILED = "script_failed"
+# Why a pairing failed, as its log line says (:func:`stop`): its script's own
+# failure, or the server's refusal of the script's report.
+PairingFailure = Literal[
+    "script_failed",
+    "not_repairable",
+    "bad_report",
+    "no_tunnel",
+    "taking_off",
+    "tunnel_taken",
+    "dial_budget",
+]
 
-# Names Docker and Podman give the host inside a container. A base on one
-# serves the local Docker sandboxes and resolves nowhere else.
-_CONTAINER_HOSTS = ("host.docker.internal", "host.containers.internal")
+
+def expired() -> str:
+    """What every step of a pairing whose command has expired answers."""
+    return f"This command has expired. Copy a new one from {get_product().name} and run it again."
 
 
 class PairingNotFound(LookupError):
@@ -76,6 +89,9 @@ class ReportedMachine(BaseModel):
     hostname: str = ""
     os: str = ""
     addresses: List[str] = Field(default_factory=list)
+    # Of those, the ones the machine named as its own, as against where its
+    # report came from.
+    own_addresses: List[str] = Field(default_factory=list)
     host_keys: List[str] = Field(default_factory=list)
     ports: List[int] = Field(default_factory=lambda: [22])
     # Whether the script could connect the machine out, and the tunnel an
@@ -83,6 +99,8 @@ class ReportedMachine(BaseModel):
     can_tunnel: bool = False
     # No SSH server answers on the machine, so no address is worth a dial.
     tunnel_only: bool = False
+    # The offer the helper accepted. Used only to explain a failed connection.
+    gateway_wss: bool = False
     tunnel_id: Optional[str] = None
     # The run of the command that reported it; empty from a script that does
     # not name its run.
@@ -135,6 +153,7 @@ class PairingState(BaseModel):
     """Every field of one pairing, as read in one go."""
 
     token: str
+    package_code: str | None = None
     user_id: str
     base: str
     expires_at: datetime
@@ -374,15 +393,47 @@ async def settle(
     script that stopped; a report's dial, under way as the script stopped,
     does not.
     """
-    return await _write(
+    written = await _write(
         state,
         {_result_field(state.attempt): result.model_dump_json()},
         clear=("stopped",) if supersede_stop else (),
     )
+    if written and result.error is not None:
+        _log_failed(state, result.error.code)
+    return written
 
 
-async def stop(state: PairingState, message: str) -> bool:
-    return await _write(state, {"stopped": message})
+async def stop(
+    state: PairingState, message: str, reason: PairingFailure = SCRIPT_FAILED
+) -> bool:
+    """Fail the pairing with *message*, as its script stopping does. *reason*
+    is the log's word for why, which the owner's message does not carry as a
+    code: the script's own failure, or the server's refusal of its report."""
+    stopped = await _write(state, {"stopped": message})
+    if stopped:
+        _log_failed(state, reason)
+    return stopped
+
+
+def _log_failed(state: PairingState, code: str) -> None:
+    """One line per failed pairing, for the logs: its reason is otherwise kept
+    only with the pairing in Redis, which lapses with it. The failure's code,
+    how the server was reaching the machine (the helper, which reports
+    ``tunnel_only``, the script's tunnel, or a dial of its address) and id
+    prefixes alone, never the machine's account or name."""
+    machine = state.machine
+    tunnel_id = state.tunnel_id or (machine.tunnel_id if machine else None)
+    if machine is not None and machine.tunnel_only:
+        path = "helper"
+    else:
+        path = "script_tunnel" if tunnel_id else "direct"
+    logger.info(
+        "SSH pairing failed: reason=%s path=%s pairing=%s tunnel=%s",
+        code,
+        path,
+        state.token[:6],
+        tunnel_id[:8] if tunnel_id else "-",
+    )
 
 
 async def hand_out_tunnel(state: PairingState, tunnel_id: str) -> bool:
@@ -398,15 +449,7 @@ def pairing_base(request_base: str) -> str:
     gives way to the address the dialog's browser reached this server at,
     which at least the machine running that browser can dial.
     """
-    base = effective_relay_base_url(SSH_KIND)
-    host = (urlsplit(base).hostname or "").lower()
-    if (
-        host_class(base) in ("none", "loopback")
-        or host in _CONTAINER_HOSTS
-        or host.endswith(".docker.internal")
-    ):
-        base = request_base
-    return base.rstrip("/")
+    return machine_base(SSH_KIND) or request_base.rstrip("/")
 
 
 def script_url(token: str, base: str) -> str:
@@ -453,11 +496,17 @@ async def create_pairing(
     Raises:
         SSHUnavailable: Keys cannot be stored here, or Redis is off.
     """
+    from src.server.services.ssh_pairing import linux_helper
+
     await ensure_client_key(user_id)
     token = secrets.token_hex(16)
     expires_at = datetime.now(timezone.utc) + timedelta(seconds=PAIRING_TTL_S)
     base = pairing_base(request_base)
     pairing = {"user_id": user_id, "base": base, "expires_at": expires_at.isoformat()}
+    if linux_helper.package_available(base):
+        # Bind the terminal prompt to this signed-in dialog without disclosing
+        # the account identifier to anyone with the link.
+        pairing["package_code"] = secrets.token_hex(4)
     if computer_id is not None:
         pairing["computer_id"] = computer_id
     async with _redis().pipeline(transaction=True) as pipe:
@@ -470,7 +519,11 @@ async def create_pairing(
         # echo is the shell's own, so no process holds the token in its
         # arguments.
         command=f"echo {shlex.quote(curl_url_line(url))} | curl -fsSL -K - | sh",
+        linux_helper_command=linux_helper.command(url)
+        if linux_helper.available()
+        else None,
         script_url=url,
+        linux_helper_pairing_code=pairing.get("package_code"),
         expires_at=expires_at,
         local_only=base_is_local(base),
     )

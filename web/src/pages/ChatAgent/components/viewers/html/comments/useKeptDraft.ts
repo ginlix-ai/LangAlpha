@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState, type Dispatch } from 'react';
 import { useStorageUser } from '@/lib/userStorage';
-import type { ArtifactKind } from '@/types/api';
 import { boxReducer, initialBox, type BoxAction, type BoxStart, type BoxState, type Draft } from './boxReducer';
 import { dropDraft, keepDraft, readDraft } from './commentDrafts';
 import { useCommentSurface } from './commentSurface';
 
-/** Where a draft is kept: the workspace, and the file or chart it is on. */
+/** Where a draft is kept: the workspace, and the file or chart it is on, with its kind as the store files it. */
 interface Place {
   workspaceId: string;
-  kind: ArtifactKind;
+  kind: string;
   path: string;
 }
 

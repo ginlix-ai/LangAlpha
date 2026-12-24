@@ -16,6 +16,7 @@ import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { queryKeys } from '@/lib/queryKeys';
 import NavigationPanel from '../NavigationPanel';
 import { useArchiveThreadConfirm } from '../threadArchiveAction';
 import { resetNavPanelExpansion } from '../navExpansionStore';
@@ -34,7 +35,12 @@ vi.mock('react-i18next', () => ({
 
 function Providers({ children }: { children: React.ReactNode }) {
   const [client] = React.useState(
-    () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+    () => {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      // The flags read: until it answers, the panel waits to open the current folder.
+      qc.setQueryData(queryKeys.features.list(), { features: [] });
+      return qc;
+    },
   );
   return (
     <MemoryRouter>
@@ -72,11 +78,7 @@ describe('NavigationPanel — archive confirm', () => {
         }}
         currentWorkspaceId={WS_ID}
         currentThreadId={THREAD_ID}
-        agents={[]}
-        activeAgentId={null}
         expandWorkspace={vi.fn()}
-        onSelectAgent={vi.fn()}
-        onRemoveAgent={vi.fn()}
         onNavigateThread={vi.fn()}
         onArchiveThread={onArchiveThread}
       />,

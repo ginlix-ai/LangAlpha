@@ -1,38 +1,41 @@
-import { Plus } from 'lucide-react';
+import { Plus, Users } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { buttonSlot } from '@/components/ui/button-class';
 
 interface GalleryActionsProps {
   onNewWorkspace: () => void;
-  /** Fill the row (the narrow header). */
+  onNewSharedWorkspace?: () => void;
+  /** Fill the row below the title on phones. */
   stacked?: boolean;
 }
 
-/**
- * The gallery's header action. One component because the desktop header and
- * the mobile one show the same button, and a copy is how they drift apart.
- * The computers are reached from the toolbar's computer control, not here.
- */
-export function GalleryActions({ onNewWorkspace, stacked = false }: GalleryActionsProps) {
+/** Keep both creation paths in reach even when the shared list is below the fold. */
+export function GalleryActions({ onNewWorkspace, onNewSharedWorkspace, stacked }: GalleryActionsProps) {
   const { t } = useTranslation();
+  const personal = t(onNewSharedWorkspace ? 'workspaces:sharedWorkspace.newPersonal' : 'workspace.newWorkspace');
+  const button = cn('gap-1.5 rounded-lg whitespace-nowrap', stacked ? 'w-full px-2' : 'px-4');
   return (
-    <button
-      {...buttonSlot()}
-      onClick={onNewWorkspace}
-      className={cn(
-        'flex items-center gap-1.5 py-2 h-9 rounded-lg press hover:opacity-90',
-        stacked ? 'w-full min-w-0 justify-center px-3' : 'px-4',
+    <div className={cn('gap-2', stacked ? 'grid grid-flow-col auto-cols-fr' : 'flex')}>
+      <Button size="sm" className={button} onClick={onNewWorkspace} aria-label={personal}>
+        <Plus aria-hidden size={16} />
+        {onNewSharedWorkspace ? (
+          <>
+            <span className="@min-[39rem]:hidden">{t('workspaces:sharedWorkspace.personal')}</span>
+            <span className="hidden @min-[39rem]:inline">{personal}</span>
+          </>
+        ) : personal}
+      </Button>
+      {onNewSharedWorkspace && (
+        <Button size="sm" variant="outline" className={button} onClick={onNewSharedWorkspace} aria-label={t('workspaces:sharedWorkspace.new')}>
+          <Users aria-hidden size={16} className="hidden @min-[39rem]:block" />
+          <Plus aria-hidden size={16} className="@min-[39rem]:hidden" />
+          <span className="@min-[39rem]:hidden">{t('workspaces:sharedWorkspace.badge')}</span>
+          <span className="hidden @min-[39rem]:inline">{t('workspaces:sharedWorkspace.new')}</span>
+        </Button>
       )}
-      style={{
-        backgroundColor: 'var(--color-btn-primary-bg)',
-        color: 'var(--color-btn-primary-text)',
-      }}
-    >
-      <Plus className="h-4 w-4 shrink-0" />
-      <span className="truncate whitespace-nowrap text-sm font-medium">{t('workspace.newWorkspace')}</span>
-    </button>
+    </div>
   );
 }
 

@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '@/i18n';
 import { AppBridge, type BridgeOptions } from '../AppBridge';
-import type { MethodEntry } from '../methods';
+import type { MethodEntry, StreamEntry } from '@/packs/slots/bridge';
 
 const navigate = vi.fn();
 const grant = vi.fn();
@@ -27,9 +27,9 @@ vi.mock('@/lib/quotes', async (importOriginal) => ({
 vi.mock('../methods', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../methods')>();
   const replaced: Record<string, MethodEntry> = {
-    'news.list': { ...actual.METHODS['news.list'], run: () => news() },
-    'portfolio.holdings': { ...actual.METHODS['portfolio.holdings'], run: () => holdings() },
-    'quotes.stream': { ...actual.METHODS['quotes.stream'], first: (...args) => readQuoteArgs(...args) },
+    'news.list': { scope: 'news', kind: 'read', run: () => news() },
+    'portfolio.holdings': { scope: 'portfolio', kind: 'read', run: () => holdings() },
+    'quotes.stream': { ...(actual.METHODS['quotes.stream'] as StreamEntry<unknown>), first: (...args) => readQuoteArgs(...args) },
   };
   return {
     ...actual,
@@ -40,18 +40,21 @@ vi.mock('../methods', async (importOriginal) => {
 const PAGE = `${window.location.origin}/api/v1/files/page.html`;
 // An opaque frame: served HTML without allow-same-origin.
 const OPAQUE = 'allow-scripts';
-// A frame whose document keeps the page's origin.
+// A frame whose document keeps its own origin: an app on a host of its own,
+// heard through the frame host, so from the app's origin. On the app's own
+// origin a frame never keeps one (`frameSandbox`).
 const SAME_ORIGIN = 'allow-scripts allow-same-origin';
+const ELSEWHERE = 'https://app-1.preview.example/page.html';
 
 let frame: HTMLIFrameElement;
 let posted: ReturnType<typeof vi.fn>;
 
-function mount(props: Partial<BridgeOptions> & { loaded?: boolean } = {}, sandbox = OPAQUE) {
+function mount(props: Partial<BridgeOptions> & { loaded?: boolean } = {}, sandbox = OPAQUE, src = PAGE) {
   const queryClient = new QueryClient();
   const frameRef = { current: frame };
   const ui = (p: typeof props) => (
     <QueryClientProvider client={queryClient}>
-      <AppBridge frameRef={frameRef} src={PAGE} sandbox={sandbox} {...p} grantKey={p.grantKey ?? null} />
+      <AppBridge frameRef={frameRef} src={src} sandbox={sandbox} {...p} grantKey={p.grantKey ?? null} />
     </QueryClientProvider>
   );
   const view = render(ui(props));
@@ -184,7 +187,7 @@ describe('AppBridge: sessions', () => {
 
   it('answers nothing after a bye until a new hello, in a frame that keeps its origin', async () => {
     const origin = window.location.origin;
-    mount({}, SAME_ORIGIN);
+    mount({}, SAME_ORIGIN, ELSEWHERE);
     send({ type: 'hello', scopes: ['news'], doc: 'd1' }, origin);
     send({ type: 'bye', doc: 'd1' }, origin);
     send({ type: 'req', id: 'r1', method: 'news.list' }, origin);

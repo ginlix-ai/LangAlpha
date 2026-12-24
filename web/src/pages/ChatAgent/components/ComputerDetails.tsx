@@ -1,15 +1,12 @@
-/**
- * One computer in full, in place of the rail inside the Computers dialog:
- * the drawing beside its name, spec and storage by workspace, its settings,
- * and the rarer things done to it (make it primary, remove it). Kept in the
- * dialog rather than on a page of its own, so managing a machine never takes
- * the reader away from their workspaces, and back is one step.
- */
-import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+/** Shared by the Settings page and the in-chat computer dialog. */
+import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft, Pencil } from 'lucide-react';
+import { AppWindow, Blocks, BookOpen, ChevronLeft, ChevronRight, Cpu, Ellipsis, HardDrive, Network, Pencil, PackageSearch, SquareTerminal, Terminal, type LucideIcon } from 'lucide-react';
 
+import { withCopy } from '@/i18n';
 import { Button } from '@/components/ui/button';
+import { SettingsGroup } from '@/pages/Settings/components/SettingsLayout';
+import '@/pages/Settings/Settings.css';
 import { toast } from '@/components/ui/use-toast';
 import { SwapCell } from '@/components/ui/crossfade';
 import { Loader } from '@/components/ui/loader';
@@ -22,6 +19,16 @@ import type { Computer } from '@/types/api';
 import { useBrowserHere } from '../hooks/useBrowserHere';
 import { useComputerProviders, useComputerStorage } from '../hooks/useComputers';
 import type { ThisMac } from '../hooks/useRemoteControl';
+import { CLAUDE_CODE_CONNECTION } from '@/lib/claudeCode';
+import { MachineArt } from './machineArt/MachineArt';
+import { ComputerStatusIndicator } from './computerStatusUi';
+import { useBrowserQuality } from './browserQuality';
+import { useUpgradingRuntime } from '../hooks/useComputerRuntime';
+import { SystemDependencies } from './SystemDependencies';
+import { RuntimeOptions } from './RuntimeOptions';
+import { RuntimeHealth } from './RuntimeHealth';
+import { PackageManager, RefreshTools, WorkspaceStats } from './WorkspaceControls';
+import { RuntimeSetting } from './RuntimeChoice';
 import { BrowserQualitySetting } from './BrowserQualitySetting';
 import { BrowserSigninsSetting } from './BrowserSigninsSetting';
 import { BrowserWindowSetting } from './BrowserWindowSetting';
@@ -29,19 +36,21 @@ import {
   homeEligibility,
   isComputerPreparing,
   isComputerStatusTransitional,
+  statusIsConnection,
 } from '../utils/computerStatus';
-import { DiskBar, DiskUsageText } from './computerDiskUi';
+import { DiskBar, DiskUsageText, diskLevelColor } from './computerDiskUi';
 import { activeSpecChange, effectiveTier } from './specChangeUi';
 import { COMPUTER_NAME_MAX, computerNameTakenMessage } from '../utils/computerName';
 import { MakePrimaryButton } from './MakePrimaryDialog';
-import { providerIsOwnMachine, providerManagesSpec } from './providerUi';
-import { localMachine } from './machineArt/machine';
+import { providerLabel, providerIsOwnMachine, providerManagesSpec } from './providerUi';
+import { localMachine, machineArtOf, machineModelOf, machineStateOf } from './machineArt/machine';
 import { ComputerFacts } from './computerFacts';
 import { ComputerClaudeCode } from './ComputerClaudeCode';
+import { ComputerConnection } from './ComputerConnection';
 import {
   ComputerNotes,
   ComputerSpecRows,
-  MachineFrame,
+  RolePills,
   NameRefusal,
   PowerButton,
   SpecRow,
@@ -51,26 +60,40 @@ import {
 } from './computerParts';
 import { railOrdinal } from './computerRailState';
 
+const McpTab = lazy(withCopy(async () => ({ default: (await import('./mcp/McpTab')).McpTab }), ['mcp', 'plugins', 'vault']));
+const SkillsTab = lazy(withCopy(async () => ({ default: (await import('./SkillsTab')).SkillsTab }), ['mcp', 'plugins']));
+
 type Translate = ReturnType<typeof useTranslation>['t'];
 
 interface ComputerDetailsProps {
   computer: Computer;
   /** Its place in the rail, from 1, and how many machines the rail holds. */
-  index: number;
+  index?: number;
   total: number;
-  /** The rail's height on screen when it was left, for the details to take; none opened straight onto them. */
-  height?: number | null;
   onBack: () => void;
-  /** The page back returns to, when that is not the rail (Settings, which
-   *  lists the machines itself). No rail behind, the place in it is not shown. */
+  /** A direct opening names its origin in place of the computer rail. */
   backLabel?: string;
+  /** Only workspace entry points can configure this workspace's tools. */
+  workspaceId?: string;
   thisMac: ThisMac | null;
   showProvider: boolean;
   actions: MachineActions;
+  /** A setting to land on in place of the way back. */
+  focus?: 'keepAwake';
 }
 
-function ComputerDetails({ computer, index, total, height, onBack, backLabel, thisMac, showProvider, actions }: ComputerDetailsProps) {
+/** Brings a setting drawn under `root` into view and focus; false where it is not drawn. */
+function reveal(root: HTMLElement | null, setting: 'keepAwake'): boolean {
+  const target = root?.querySelector<HTMLElement>(`[data-setting="${setting}"]`);
+  if (!target) return false;
+  target.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  target.focus({ preventScroll: true });
+  return true;
+}
+
+function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceId, thisMac, showProvider, actions, focus }: ComputerDetailsProps) {
   const { t } = useTranslation();
+  const locale = useLocale();
   const prepareHintId = useId();
   const removeHintId = useId();
   const backRef = useRef<HTMLButtonElement>(null);
@@ -85,7 +108,7 @@ function ComputerDetails({ computer, index, total, height, onBack, backLabel, th
   // goes. Workspaces on it do not hold it: the confirmation offers to delete them.
   const removable = !computer.is_primary || providerIsOwnMachine(computer.kind);
   const removeHeld = removable ? removeBlock(computer, actions.powerBusy) : null;
-  const removeHint = removeHeld ? removeBlockHint(t, removeHeld) : null;
+  const removeHint = removeHeld ? removeBlockHint(t, removeHeld, computer) : null;
   // Backup off is not held here: the confirmation offers to turn it on.
   const home = homeEligibility(computer);
   const primaryUnreachable = !computer.is_primary && home.held === 'unreachable';
@@ -93,145 +116,300 @@ function ComputerDetails({ computer, index, total, height, onBack, backLabel, th
   // said here, beside the button that asks again.
   const primaryDropped = !computer.is_primary && computer.make_primary?.state === 'dropped' ? computer.make_primary : null;
   const primaryHintId = useId();
-  const hasSettings = (managesSpec && computer.is_always_on) || !managesSpec;
+  const [page, setPage] = useState<DetailPage>(focus ? 'connection' : 'overview');
+  const [checkFrom, setCheckFrom] = useState<DetailPage>('overview');
+  const parent = page === 'check' ? checkFrom : 'overview';
+  const rootRef = useRef<HTMLDivElement>(null);
+  const initialFocus = useRef(focus);
+  const previous = useRef<DetailPage>('overview');
+  const overview = page === 'overview';
+  const machine = computer.kind === 'local' ? localMachine(computer) : computer.ssh;
+  const system = machine?.distro || systemName(machine?.os) || machineModelOf(computer) || (managesSpec ? 'Linux' : providerLabel(computer.kind, t));
+  const profile = computer.ssh?.runtime_profile;
+  const canInspectSystem = computer.status === 'running' && computer.ssh?.helper && computer.ssh.os?.toLowerCase() === 'linux';
+  const phase = computer.ssh?.runtime_upgrade;
+  const upgrading = useUpgradingRuntime(computer.computer_id);
+  const workspace = workspaceId && computer.status === 'running' && !upgrading
+    ? { id: computer.computer_id, workspaceId } : null;
+  const canCheck = !upgrading && profile && ['running', 'error', 'stopped'].includes(computer.status);
+  const browserPage = page === 'browser' && browserHere && computer.status === 'running';
+  const quality = useBrowserQuality(browserHere ? computer : null);
+  const summary = [
+    machine?.cores && t('computers:computer.page.cores', { count: machine.cores }),
+    machine?.memory_bytes && t('computers:computer.machine.gb', { count: Math.round(machine.memory_bytes / 2 ** 30) }),
+  ].filter(Boolean).join(' · ');
+  const labels = {
+    overview: computer.name,
+    mcp: t('computers:computer.page.mcp'),
+    skills: t('computers:computer.page.skills'),
+    manage: t('computers:computer.page.manage'),
+    runtime: t('computer.ssh.runtime'),
+    dependencies: t('computers:computer.dependencies.title'),
+    browser: t('computers:computer.page.browser'),
+    connection: t('computers:computer.connectionDetails.title'),
+    system: t('computers:computer.page.system'),
+    storage: managesSpec ? t('computers:computer.card.storage') : t('computers:computer.page.storage'),
+    claude: CLAUDE_CODE_CONNECTION.display_name,
+    check: t('computers:computer.page.installation'),
+  };
 
-  // The view replaced the button that opened it, so focus starts on the way back.
   useEffect(() => {
-    backRef.current?.focus();
-  }, []);
+    const last = previous.current;
+    previous.current = page;
+    if (initialFocus.current) {
+      initialFocus.current = undefined;
+      if (reveal(rootRef.current, 'keepAwake')) return;
+    }
+    // The workspace opens straight into this view. Let ModalShell remember
+    // the opener before anything inside the dialog takes focus.
+    if (workspaceId && overview && last === 'overview') return;
+    const origin = (overview && last !== 'overview') || last === 'check'
+      ? rootRef.current?.querySelector<HTMLButtonElement>(`[data-open="${last}"]`) : null;
+    (origin ?? backRef.current)?.focus();
+  }, [page, overview, workspaceId]);
+
+  function row(key: DetailPage, icon: LucideIcon, value: ReactNode) {
+    return <DetailRow icon={icon} label={labels[key]} value={value} target={key} onOpen={setPage} />;
+  }
 
   return (
-    <div className="computer-details" style={height ? ({ '--computer-view-h': `${height}px` } as CSSProperties) : undefined}>
+    <div ref={rootRef} className="computer-details">
       <div className="computer-details-head">
-        <button ref={backRef} type="button" className="computer-details-back" onClick={onBack}>
-          <ChevronLeft className="h-3.5 w-3.5" />
-          {backLabel ?? t('computer.computers', 'Computers')}
+        <button ref={backRef} type="button" className="computer-details-back" onClick={overview ? onBack : () => setPage(parent)}>
+          <ChevronLeft size={16} />
+          <span>{overview ? backLabel ?? t('computers:computer.computers') : labels[parent]}</span>
         </button>
-        {!backLabel && (
-          <span className="computer-rail-count">
-            {t('computer.card.position', '{{n}} / {{total}}', { n: railOrdinal(index), total: railOrdinal(total) })}
-          </span>
+        {overview && (
+          <div className="flex items-center gap-3">
+            {index && !backLabel && (
+              <span className="computer-rail-count">
+                {t('computers:computer.card.position', { n: railOrdinal(index), total: railOrdinal(total) })}
+              </span>
+            )}
+            <button className="computer-more" type="button" data-open="manage"
+              aria-label={labels.manage} onClick={() => setPage('manage')}>
+              <Ellipsis size={19} />
+            </button>
+          </div>
         )}
       </div>
 
-      <div className="computer-details-grid">
-        {/* The card that was clicked, as on the rail, with what the machine
-            is under it and every action on it after that. */}
-        <div className="computer-details-side">
-          <MachineFrame computer={computer} index={index} thisMac={thisMac} />
-          <MachineFacts computer={computer} onChangeSpec={actions.changeSpec} />
-          <div className="computer-details-actions">
-            <StartFailureAction computer={computer} actions={actions} />
+      {overview ? (
+        <>
+          <header className="computer-summary">
+            <MachineArt art={machineArtOf(computer)} state={machineStateOf(computer, isComputerPreparing(computer))}
+              label={system} tier={effectiveTier(computer)} brand={providerLabel(computer.kind, t)} />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2>{computer.name}</h2>
+                <RolePills computer={computer} />
+                {thisMac && <span className="text-xs">{t('computer.remoteControl.thisMacBadge')}</span>}
+              </div>
+              <div className="computer-summary-facts">
+                <ComputerStatusIndicator computer={computer} glyphSize={10} />
+                <span>{system}</span>
+                {typeof computer.workspace_count === 'number' && <span className="computer-summary-count">{t('computer.workspaceCount', { count: computer.workspace_count })}</span>}
+              </div>
+            </div>
             <PowerButton computer={computer} actions={actions} />
-            {removable && (
-              <div className="computer-details-rarer">
-                {!computer.is_primary && (
-                  <MakePrimaryButton
-                    movingHome={actions.movingHome}
-                    disabled={actions.makePrimaryHeld || !!specChange || home.held !== null}
-                    onClick={actions.makePrimary}
-                    describedBy={primaryUnreachable && !actions.movingHome ? primaryHintId : undefined}
-                  />
-                )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="ml-auto"
-                  onClick={actions.remove}
-                  disabled={!!removeHeld}
-                  // A preparing computer already says why, in its own hint.
-                  aria-describedby={removeHeld === 'preparing' ? prepareHintId : removeHint ? removeHintId : undefined}
-                >
-                  {t('computer.remove', 'Remove')}
-                </Button>
+          </header>
+          <ComputerNotes computer={computer} thisMac={thisMac} variant="overview" prepareHintId={prepareHintId}
+            onKeepAwake={() => {
+              initialFocus.current = 'keepAwake';
+              setPage('connection');
+            }} />
+          <StartFailureAction computer={computer} actions={actions} />
+        </>
+      ) : <h2 className="computer-page-title">{labels[page]}</h2>}
+
+      {workspace && page === 'mcp' && <RefreshTools {...workspace} />}
+      {workspaceId && (page === 'mcp' || page === 'skills') && (
+        <Suspense fallback={<Loader size={16} />}>
+          {page === 'mcp' ? <McpTab workspaceId={workspaceId} /> : <SkillsTab workspaceId={workspaceId} />}
+        </Suspense>
+      )}
+      {page === 'dependencies' && (
+        canInspectSystem
+          ? <SystemDependencies id={computer.computer_id} />
+          : <p role="status">{t('computers:computer.dependencies.offline')}</p>
+      )}
+      {page === 'runtime' && profile && !upgrading && <RuntimeSetting computer={computer} />}
+      {(overview || page === 'runtime' || page === 'check' || browserPage) && (upgrading || phase === 'failed') && (
+        <p role={phase === 'failed' ? 'alert' : 'status'} className="computer-detail-copy">
+          {t(`computer.options.${phase ?? 'preparing'}`)}
+        </p>
+      )}
+      {canCheck && (overview || page === 'check' || page === 'runtime' || browserPage) && (
+          <RuntimeHealth key={computer.computer_id + computer.status + profile} id={computer.computer_id}
+            browserEnabled={computer.status === 'running' ? browserHere : undefined} browserPage={browserPage}
+            overview={page !== 'check'} onReview={() => { setCheckFrom(page); setPage('check'); }} />
+      )}
+      {page === 'runtime' && (!phase || phase === 'failed') && computer.status === 'running' && profile && (
+        <RuntimeOptions key={[computer.computer_id, profile, ...(computer.ssh?.runtime_options ?? [])].join('/')}
+          computer={computer} />
+      )}
+      {page === 'runtime' && workspace && <PackageManager {...workspace} />}
+      {(page === 'check' || page === 'runtime') && !canCheck && profile && !upgrading && (
+        <ComputerNotes computer={computer} thisMac={thisMac} variant="overview" prepareHintId={prepareHintId} />
+      )}
+
+      {overview && (
+        <div className="computer-links settings-content">
+          <SettingsGroup title={t('computers:computer.page.environment')}>
+            {!profile && workspace && row('runtime', SquareTerminal, null)}
+            {profile && computer.status !== 'starting' && row('runtime', SquareTerminal,
+              computer.ssh?.runtime_options?.length ? t('computer.options.custom') : profile === 'full' ? t('computer.ssh.full') : t('computer.ssh.minimal'))}
+            {canInspectSystem && row('dependencies', PackageSearch, null)}
+            {browserHere && row('browser', AppWindow, quality.label(quality.value))}
+            <ComputerClaudeCode computerId={computer.computer_id} actions={actions}
+              summary={status => row('claude', Terminal, status)} />
+          </SettingsGroup>
+          <SettingsGroup title={t('computers:computer.page.computer')}>
+            {computer.ssh && row('connection', Network, computer.ssh.helper
+              ? t('computer.remoteControl.asAccount', { account: computer.ssh.username })
+              : t('computers:computer.page.login', { user: computer.ssh.username }))}
+            {row('storage', HardDrive, disk
+              ? <span style={{ color: diskLevelColor(disk.level) }}>{formatBytes(disk.used_bytes, locale)} / {formatBytes(disk.total_bytes, locale)}</span>
+              : t('computers:computer.disk.unknown'))}
+            {row('system', Cpu, summary || system)}
+          </SettingsGroup>
+          {workspaceId && (
+            <SettingsGroup title={t('thread.workspace')}>
+              {row('mcp', Blocks, null)}
+              {row('skills', BookOpen, null)}
+            </SettingsGroup>
+          )}
+        </div>
+      )}
+
+      {page === 'manage' && (
+        <section className="computer-details-actions">
+          <div className="flex flex-wrap items-center gap-2">
+            <EditableName name={computer.name} onCommit={actions.rename} />
+            <RolePills computer={computer} />
+          </div>
+          {computer.is_primary && <p className="computer-detail-copy">{t('computer.primaryBadgeTitle')}</p>}
+          {computer.kind === 'daytona' && computer.status === 'stopped' && computer.provider_ref && (
+            <Button variant="outline" size="sm" disabled={actions.powerBusy || !!specChange}
+              onClick={() => actions.power('archive')}>
+              {t('computers:computer.overview.archive')}
+            </Button>
+          )}
+          {removeHeld === 'preparing' && (
+            <ComputerNotes computer={computer} thisMac={thisMac} variant="overview" prepareHintId={prepareHintId} />
+          )}
+          {removable && (
+            <div className="computer-details-rarer">
+              {!computer.is_primary && (
+                <MakePrimaryButton
+                  movingHome={actions.movingHome}
+                  disabled={actions.makePrimaryHeld || !!specChange || home.held !== null}
+                  onClick={actions.makePrimary}
+                  describedBy={primaryUnreachable && !actions.movingHome ? primaryHintId : undefined}
+                />
+              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                className="ml-auto"
+                onClick={actions.remove}
+                disabled={!!removeHeld}
+                // A preparing computer already says why, in its own hint.
+                aria-describedby={removeHeld === 'preparing' ? prepareHintId : removeHint ? removeHintId : undefined}
+              >
+                {t('computers:computer.remove', 'Remove')}
+              </Button>
+            </div>
+          )}
+          {/* Under the buttons, so its arriving moves none of them. */}
+          {removable && primaryUnreachable && !actions.movingHome && (
+            <p id={primaryHintId} className="computer-details-hint">
+              {t('computers:computer.makePrimary.unreachable', "You can make it primary once it's connected.")}
+            </p>
+          )}
+          {primaryDropped && (
+            <p className="computer-details-hint" data-testid="computer-primary-dropped">
+              {t('computers:computer.makePrimary.dropped', "{{name}} wasn't made primary. {{reason}}", {
+                name: computer.name,
+                reason: primaryDropped.error?.message ?? '',
+              }).trim()}
+            </p>
+          )}
+          {removeHint && (
+            <p id={removeHintId} className="computer-details-hint">
+              {removeHint}
+            </p>
+          )}
+        </section>
+      )}
+      {page === 'system' && (
+        <>
+          {workspace && <WorkspaceStats {...workspace} />}
+          <MachineFacts computer={computer} onChangeSpec={actions.changeSpec} />
+          <ComputerSpecRows computer={computer} spec={false}>
+            {!managesSpec && computer.root_dir && (
+              <div>
+                <dt>{t('computers:computer.machine.folder')}</dt>
+                <dd className="break-all">{computer.root_dir}</dd>
               </div>
             )}
-            {/* Under the buttons, so its arriving moves none of them. */}
-            {removable && primaryUnreachable && !actions.movingHome && (
-              <p id={primaryHintId} className="computer-details-hint">
-                {t('computer.makePrimary.unreachable', "You can make it primary once it's connected.")}
-              </p>
-            )}
-            {primaryDropped && (
-              <p className="computer-details-hint" data-testid="computer-primary-dropped">
-                {t('computer.makePrimary.dropped', "{{name}} wasn't made primary. {{reason}}", {
-                  name: computer.name,
-                  reason: primaryDropped.error?.message ?? '',
-                }).trim()}
-              </p>
-            )}
-            {removeHint && (
-              <p id={removeHintId} className="computer-details-hint">
-                {removeHint}
-              </p>
-            )}
-          </div>
-        </div>
-
-        <div className="computer-details-main">
-          <section className="computer-details-group">
-            <EditableName name={computer.name} onCommit={actions.rename} />
-            <ComputerFacts computer={computer} showProvider={showProvider} />
-            <ComputerNotes computer={computer} thisMac={thisMac} prepareHintId={prepareHintId} primaryNote />
-            <ComputerSpecRows computer={computer} spec={false}>
-              {/* Where its workspaces are, on a machine the user brings. */}
-              {!managesSpec && computer.root_dir && (
-                <div>
-                  <dt>{t('computer.machine.folder', 'Folder')}</dt>
-                  <dd title={computer.root_dir}>
-                    <span className="truncate">{computer.root_dir}</span>
-                  </dd>
-                </div>
-              )}
-            </ComputerSpecRows>
-          </section>
-
-          <ComputerClaudeCode computerId={computer.computer_id} actions={actions} />
-
-          <section className="computer-details-group">
-            <h3 className="computer-details-title">{t('computer.card.storage', 'Storage')}</h3>
-            <p className="text-[12.5px]" style={{ color: 'var(--color-text-primary)' }}>
-              <DiskUsageText disk={disk} />
-            </p>
-            {disk && <DiskBar disk={disk} className="mt-1.5" />}
-            <StorageBreakdown computer={computer} />
-          </section>
-
-          {browserHere && <BrowserQualitySetting computer={computer} />}
-          {browserHere && computer.browser?.window_available && <BrowserWindowSetting computer={computer} />}
-          {browserHere && <BrowserSigninsSetting computer={computer} />}
-
-          {hasSettings && (
-            <section className="computer-details-group">
-              <dl className="computer-card-spec mt-0">
-                {/* Always-on is no longer offered, so the switch is only there to turn it off. */}
-                {managesSpec && computer.is_always_on && (
-                  <ToggleRow
-                    label={t('computer.alwaysOn', 'Always-on')}
-                    checked
-                    onChange={actions.turnOffAlwaysOn}
-                    // Mid start or stop the switch would promise a state the machine
-                    // is about to leave; it opens again once the machine settles.
-                    disabled={actions.alwaysOnBusy || isTransitional || computer.status === 'deleted'}
-                  />
-                )}
-                {/* Only a machine the user brings offers the choice: a hosted one always backs up. */}
-                {!managesSpec && (
-                  <ToggleRow
-                    label={t('computer.filesBackup.label', 'Back up files')}
-                    checked={computer.files_backup !== false}
-                    onChange={() => actions.setFilesBackup(computer.files_backup === false)}
-                    disabled={actions.filesBackupBusy || computer.status === 'deleted'}
-                  />
-                )}
-              </dl>
-            </section>
+          </ComputerSpecRows>
+          {managesSpec && computer.is_always_on && (
+            <dl className="computer-card-spec">
+              <ToggleRow label={t('computers:computer.alwaysOn')} checked onChange={actions.turnOffAlwaysOn}
+                disabled={actions.alwaysOnBusy || isTransitional || computer.status === 'deleted'} />
+            </dl>
           )}
-
-        </div>
-      </div>
-
+        </>
+      )}
+      {page === 'connection' && (
+        <>
+          <ComputerFacts computer={computer} showProvider={showProvider} />
+          <ComputerNotes computer={computer} thisMac={thisMac} variant="details" prepareHintId={prepareHintId}
+            onKeepAwake={() => reveal(rootRef.current, 'keepAwake')} />
+          <ComputerConnection computer={computer} />
+        </>
+      )}
+      {page === 'claude' && <ComputerClaudeCode computerId={computer.computer_id} actions={actions} />}
+      {page === 'browser' && browserHere && (
+        <>
+          <BrowserQualitySetting computer={computer} />
+          {computer.browser?.window_available && <BrowserWindowSetting computer={computer} />}
+          <BrowserSigninsSetting computer={computer} />
+        </>
+      )}
+      {page === 'storage' && (
+        <>
+          <DiskUsageText disk={disk} />
+          {disk && <DiskBar disk={disk} className="mt-2" />}
+          <StorageBreakdown computer={computer} />
+          {!managesSpec && (
+            <dl className="computer-card-spec">
+              <ToggleRow label={t('computers:computer.filesBackup.label')} checked={computer.files_backup !== false}
+                onChange={() => actions.setFilesBackup(computer.files_backup === false)}
+                disabled={actions.filesBackupBusy || computer.status === 'deleted'} />
+            </dl>
+          )}
+        </>
+      )}
     </div>
+  );
+}
+
+type DetailPage = 'overview' | 'manage' | 'runtime' | 'dependencies' | 'browser' | 'claude' | 'storage' | 'connection' | 'system' | 'check' | 'mcp' | 'skills';
+
+function DetailRow({ icon: Icon, label, value, target, onOpen }: {
+  icon: LucideIcon; label: string; value: ReactNode; target: DetailPage; onOpen: (page: DetailPage) => void;
+}) {
+  return (
+    <button type="button" className="settings-machine" data-open={target} onClick={() => onOpen(target)}>
+      <span className="settings-machine-icon" aria-hidden="true"><Icon /></span>
+      <span className="settings-machine-text">
+        <span className="settings-machine-label">{label}</span>
+      </span>
+      <span className="computer-detail-value">{value}</span>
+      <ChevronRight className="settings-row-chevron" aria-hidden="true" />
+    </button>
   );
 }
 
@@ -249,26 +427,26 @@ function MachineFacts({ computer, onChangeSpec }: { computer: Computer; onChange
   const add = (key: string, label: string, value: string | null | undefined) => {
     if (value) rows.push({ key, label, value });
   };
-  const gb = (count: number) => t('computer.machine.gb', '{{count}} GB', { count });
+  const gb = (count: number) => t('computers:computer.machine.gb', '{{count}} GB', { count });
   const ssh = computer.kind === 'ssh' ? computer.ssh : computer.kind === 'local' ? localMachine(computer) : null;
   if (ssh) {
-    add('system', t('computer.machine.system', 'System'), ssh.distro || systemName(ssh.os));
-    add('processor', t('computer.machine.processor', 'Processor'), ssh.cpu || ssh.arch);
-    add('cores', t('computer.machine.cores', 'Cores'), ssh.cores ? String(ssh.cores) : null);
-    add('memory', t('computer.machine.memory', 'Memory'), ssh.memory_bytes ? gb(Math.round(ssh.memory_bytes / 2 ** 30)) : null);
+    add('system', t('computers:computer.machine.system', 'System'), ssh.distro || systemName(ssh.os));
+    add('processor', t('computers:computer.machine.processor', 'Processor'), ssh.cpu || ssh.arch);
+    add('cores', t('computers:computer.machine.cores', 'Cores'), ssh.cores ? String(ssh.cores) : null);
+    add('memory', t('computers:computer.machine.memory', 'Memory'), ssh.memory_bytes ? gb(Math.round(ssh.memory_bytes / 2 ** 30)) : null);
   } else {
     const spec = data?.providers
       .find((p) => p.kind === computer.kind)
       ?.tiers?.find((s) => s.tier === effectiveTier(computer));
-    add('system', t('computer.machine.system', 'System'), 'Linux');
-    add('processor', t('computer.machine.processor', 'Processor'), spec && t('workspace.tierFact.cpu', '{{count}} vCPU', { count: spec.cpu }));
-    add('memory', t('computer.machine.memory', 'Memory'), spec && gb(spec.memory_gib));
+    add('system', t('computers:computer.machine.system', 'System'), 'Linux');
+    add('processor', t('computers:computer.machine.processor', 'Processor'), spec && t('workspace.tierFact.cpu', '{{count}} vCPU', { count: spec.cpu }));
+    add('memory', t('computers:computer.machine.memory', 'Memory'), spec && gb(spec.memory_gib));
   }
   const row = ({ key, label, value }: (typeof rows)[number]) => (
     <div key={key}>
       <dt>{label}</dt>
       <dd title={value}>
-        <span className="truncate">{value}</span>
+        <span>{value}</span>
       </dd>
     </div>
   );
@@ -303,14 +481,18 @@ function removeBlock(computer: Computer, busy: boolean): RemoveBlock | null {
 }
 
 /** The line under a held Remove. A preparing computer has its own hint already. */
-function removeBlockHint(t: Translate, block: RemoveBlock): string | null {
+function removeBlockHint(t: Translate, block: RemoveBlock, computer: Pick<Computer, 'kind'>): string | null {
   switch (block) {
     case 'specChange':
-      return t('computer.removeBlocked.specChange', 'You can remove it once the spec change finishes.');
+      return t('computers:computer.removeBlocked.specChange', 'You can remove it once the spec change finishes.');
     case 'starting':
-      return t('computer.removeBlocked.starting', 'You can remove it once it has started.');
+      return statusIsConnection(computer)
+        ? t('computers:computer.removeBlocked.connecting', 'You can remove it once it has connected.')
+        : t('computers:computer.removeBlocked.starting', 'You can remove it once it has started.');
     case 'stopping':
-      return t('computer.removeBlocked.stopping', 'You can remove it once it has stopped.');
+      return statusIsConnection(computer)
+        ? t('computers:computer.removeBlocked.disconnecting', 'You can remove it once it has disconnected.')
+        : t('computers:computer.removeBlocked.stopping', 'You can remove it once it has stopped.');
     default:
       return null;
   }
@@ -382,7 +564,7 @@ function EditableName({ name, onCommit }: { name: string; onCommit: (name: strin
               ref={inputRef}
               value={draft}
               maxLength={COMPUTER_NAME_MAX}
-              aria-label={t('computer.renameLabel', 'Computer name')}
+              aria-label={t('computers:computer.renameLabel', 'Computer name')}
               {...field}
               className="computer-card-name min-w-0 w-full rounded border bg-transparent px-1.5 py-0.5"
               style={{ borderColor, color: 'var(--color-text-primary)', backgroundColor: 'var(--color-bg-input)' }}
@@ -419,7 +601,7 @@ function EditableName({ name, onCommit }: { name: string; onCommit: (name: strin
         type="button"
         className="-m-1 shrink-0 rounded p-2 opacity-60 hover:opacity-100 focus-visible:opacity-100"
         style={{ color: 'var(--color-text-tertiary)' }}
-        aria-label={t('computer.rename', 'Rename computer')}
+        aria-label={t('computers:computer.rename', 'Rename computer')}
         onClick={() => {
           setDraft(name);
           setEditing(true);
@@ -442,19 +624,19 @@ function StorageBreakdown({ computer }: { computer: Computer }) {
   // The reading goes in as props, so the layer fading out keeps what it showed.
   return (
     <SwapCell swapKey={shown} as="div" enterDuration={DURATION.enter}>
-      <StorageReading status={computer.status} data={query.data} isLoading={query.isLoading} isError={query.isError} />
+      <StorageReading computer={computer} data={query.data} isLoading={query.isLoading} isError={query.isError} />
     </SwapCell>
   );
 }
 
 interface StorageReadingProps {
-  status: Computer['status'];
+  computer: Pick<Computer, 'kind' | 'status'>;
   data: ReturnType<typeof useComputerStorage>['data'];
   isLoading: boolean;
   isError: boolean;
 }
 
-function StorageReading({ status, data, isLoading, isError }: StorageReadingProps) {
+function StorageReading({ computer, data, isLoading, isError }: StorageReadingProps) {
   const { t } = useTranslation();
   const locale = useLocale();
 
@@ -462,14 +644,14 @@ function StorageReading({ status, data, isLoading, isError }: StorageReadingProp
     return (
       <div className="flex items-center gap-2 py-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
         <Loader size={12} className="text-(--color-accent-primary)" />
-        {t('computer.disk.measuring', 'Measuring')}
+        {t('computers:computer.disk.measuring', 'Measuring')}
       </div>
     );
   }
   if (isError || !data) {
     return (
       <p className="py-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-        {t('computer.disk.breakdownFailed', 'Could not read storage right now.')}
+        {t('computers:computer.disk.breakdownFailed', 'Could not read storage right now.')}
       </p>
     );
   }
@@ -479,17 +661,19 @@ function StorageReading({ status, data, isLoading, isError }: StorageReadingProp
     // (no storage quota) if not. Neither is fixed by starting it.
     return (
       <p className="py-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-        {status !== 'running'
-          ? t('computer.disk.startForBreakdown', 'Start the computer to see what each workspace uses.')
+        {computer.status !== 'running'
+          ? statusIsConnection(computer)
+            ? t('computers:computer.disk.connectForBreakdown', 'What each workspace uses shows once it is connected.')
+            : t('computers:computer.disk.startForBreakdown', 'Start the computer to see what each workspace uses.')
           : data.disk
-            ? t('computer.disk.breakdownFailed', 'Could not read storage right now.')
-            : t('computer.disk.breakdownUnavailable', "This computer doesn't report storage by workspace.")}
+            ? t('computers:computer.disk.breakdownFailed', 'Could not read storage right now.')
+            : t('computers:computer.disk.breakdownUnavailable', "This computer doesn't report storage by workspace.")}
       </p>
     );
   }
   const rows = [...data.workspaces].sort((a, b) => b.bytes - a.bytes);
   return (
-    <ul className="computer-details-storage" aria-label={t('computer.disk.breakdown', 'By workspace')}>
+    <ul className="computer-details-storage" aria-label={t('computers:computer.disk.breakdown', 'By workspace')}>
       {rows.map((w) => (
         <li key={w.workspace_id}>
           <span className="truncate">{w.name}</span>
@@ -499,7 +683,7 @@ function StorageReading({ status, data, isLoading, isError }: StorageReadingProp
       {data.other_bytes > 0 && (
         <li>
           <span className="truncate" style={{ color: 'var(--color-text-tertiary)' }}>
-            {t('computer.disk.other', 'System, caches and shared files')}
+            {t('computers:computer.disk.other', 'System, caches and shared files')}
           </span>
           <span className="shrink-0 tabular-nums" style={{ color: 'var(--color-text-tertiary)' }}>{formatBytes(data.other_bytes, locale)}</span>
         </li>

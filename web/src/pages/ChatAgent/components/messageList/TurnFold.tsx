@@ -69,8 +69,8 @@ export const TurnFold = memo(function TurnFold({ state, startedAt, completedAt, 
   useLayoutEffect(() => (enter && rowRef.current ? playEntrance(rowRef.current) : undefined), [enter]);
 
   const workedFor = completedAt === undefined
-    ? t('chat.worked')
-    : t('chat.workedFor', { duration: formatWorkedFor(completedAt - startedAt, t) });
+    ? t('chatView:chat.worked')
+    : t('chatView:chat.workedFor', { duration: formatWorkedFor(completedAt - startedAt, t) });
 
   return (
     <div ref={rowRef} className="rule-b [text-transform:var(--term-case)] tracking-[calc(0.08em*var(--term-track))]" style={ROW_STYLE} data-turn-fold={state}>
@@ -122,7 +122,7 @@ export function WorkingLabel({ startedAt }: { startedAt: number }): React.ReactE
   useLayoutEffect(() => {
     const write = () => {
       const el = ref.current;
-      if (el) writeRolling(el, t('chat.workingFor', { duration: formatWorkedFor(Date.now() - startedAt, t) }));
+      if (el) writeRolling(el, t('chatView:chat.workingFor', { duration: formatWorkedFor(Date.now() - startedAt, t) }));
     };
     write();
     const id = setInterval(write, 1000);

@@ -238,7 +238,9 @@ export default function ExportPreviewModal({
         `--print-line-height:${debouncedTypo.height}`,
         `--print-font-family:${debouncedTypo.font}`,
       ].join(';');
-      wrapper.innerHTML = sourceEl.innerHTML;
+      // Cloned as nodes, not re-parsed from markup: what the sanitizer passed
+      // stays the tree it passed.
+      wrapper.append(...Array.from(sourceEl.childNodes, (node) => node.cloneNode(true)));
 
       const fragment = document.createDocumentFragment();
       fragment.appendChild(wrapper);
@@ -332,7 +334,7 @@ export default function ExportPreviewModal({
     pageStyle: PRINT_PAGE_STYLE,
     // The browser print dialog names the file after `document.title`, which is
     // the app's, so every report saved from a browser landed in the user's
-    // downloads as `LangAlpha.pdf`. react-to-print swaps the title in for the
+    // downloads as the app name plus `.pdf`. react-to-print swaps the title in for the
     // duration of the print and puts it back after.
     documentTitle: pdfStem,
   });

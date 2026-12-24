@@ -18,6 +18,7 @@ import redis.asyncio as redis
 import redis.exceptions as redis_exceptions
 from redis.asyncio.connection import BlockingConnectionPool, ConnectionPool
 
+from src.utils.cache.counter_script import WRITE_AT_COUNTERS_LUA
 from src.config.settings import (
     is_redis_cache_enabled,
     get_nested_config,
@@ -168,7 +169,8 @@ class RedisCacheClient:
 
         # Check if caching is enabled (config.yaml and env var)
         cache_enabled_env = os.getenv("REDIS_CACHE_ENABLED", "true").lower() in ["true", "1", "yes"]
-        self.enabled = is_redis_cache_enabled() and cache_enabled_env
+        self.configured = is_redis_cache_enabled() and cache_enabled_env
+        self.enabled = self.configured
 
         self.pool: Optional[ConnectionPool] = None
         self.client: Optional[redis.Redis] = None
@@ -437,6 +439,53 @@ class RedisCacheClient:
             self._log_error(f"Cache set_many_fenced error ({len(items)} keys)", e)
             self.stats["errors"] += 1
             return False
+        if written:
+            self.stats["sets"] += len(items)
+        return bool(written)
+
+    async def write_at_counters(
+        self,
+        items: list[tuple[str, Any, Optional[int]]],
+        *,
+        counters: list[tuple[str, int, bool]],
+        ttl: int,
+        renew: tuple[str, ...] = (),
+    ) -> Optional[bool]:
+        """Write ``items`` in one script, only while every counter reads as
+        expected; True when written, False when refused, None when the cache
+        could not take it.
+
+        Each counter is ``(key, expected, move)``; the script moves each by
+        ``move`` (a count; True is one) in the same call, so a reader never sees a moved
+        counter without what was written under it, nor the reverse. The
+        counters and the ``renew`` keys get ``ttl``. An input the script
+        refuses (``counter_script``) changes nothing and returns None.
+        """
+        if not self.enabled or not self.client:
+            return None
+        args: list[Any] = [len(counters), ttl, len(renew)]
+        for _, expected, move in counters:
+            args += [expected, int(move)]
+        try:
+            for _, value, item_ttl in items:
+                args.append(json.dumps(value, ensure_ascii=False, cls=DateTimeEncoder))
+                args.append(item_ttl if item_ttl and item_ttl > 0 else SAFETY_TTL)
+            written = await self.client.eval(
+                WRITE_AT_COUNTERS_LUA,
+                len(counters) + len(renew) + len(items),
+                *(key for key, _, _ in counters),
+                *renew,
+                *(key for key, _, _ in items),
+                *args,
+            )
+        except (TypeError, ValueError) as e:
+            logger.error(f"Failed to serialize values for write_at_counters: {e}")
+            self.stats["errors"] += 1
+            return None
+        except Exception as e:
+            self._log_error(f"Cache write_at_counters error ({len(items)} keys)", e)
+            self.stats["errors"] += 1
+            return None
         if written:
             self.stats["sets"] += len(items)
         return bool(written)

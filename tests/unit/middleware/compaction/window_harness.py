@@ -34,26 +34,26 @@ from langgraph.types import Overwrite
 from langsmith import tracing_context
 from pydantic import Field
 
-from ptc_agent.agent.context_stack import build_context_middleware
-from ptc_agent.agent.main_state import MainAgentState
-from ptc_agent.agent.middleware.runtime_context import durable
-from ptc_agent.agent.middleware.compaction import notes as notes_module
-from ptc_agent.agent.middleware.compaction.compact import Summarizer
-from ptc_agent.agent.middleware.compaction.middleware import CompactionMiddleware
-from ptc_agent.agent.middleware.compaction.notes import (
+from harness.agent.context_stack import build_context_middleware
+from harness.agent.main_state import MainAgentState
+from harness.agent.middleware.runtime_context import durable
+from harness.agent.middleware.compaction import notes as notes_module
+from harness.agent.middleware.compaction.compact import Summarizer
+from harness.agent.middleware.compaction.middleware import CompactionMiddleware
+from harness.agent.middleware.compaction.notes import (
     NotesDueMiddleware,
     ThreadScratchpad,
     notes_window_carry,
     thread_notes_subdir,
 )
-from ptc_agent.agent.middleware.compaction.types import OffloadSettings
-from ptc_agent.agent.middleware.subagent_switch import (
+from harness.agent.middleware.compaction.types import OffloadSettings
+from harness.agent.middleware.subagent_switch import (
     SubagentSwitchMiddleware,
     subagents_window_carry,
 )
-from ptc_agent.agent.transcript import TranscriptTarget, Window, build_directory, load_manifest
-from ptc_agent.agent.transcript.render import split_runs
-from ptc_agent.core.sandbox.livefs_mount import TranscriptReach
+from harness.agent.transcript import TranscriptTarget, Window, build_directory, load_manifest
+from harness.agent.transcript.render import split_runs
+from harness.core.sandbox.livefs_mount import TranscriptReach
 
 THREAD = "abcd1234-5678-4000-8000-00000000c0de"
 WORKSPACE = "/home/workspace"

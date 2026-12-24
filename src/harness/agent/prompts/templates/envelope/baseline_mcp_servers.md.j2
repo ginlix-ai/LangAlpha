@@ -1,0 +1,11 @@
+{# The MCP roster, rendered into the cached per-thread baseline: byte-
+   deterministic for equal inputs, so no timestamps, no dict iteration, and no
+   guidance fence. An empty roster renders nothing rather than an empty element:
+   there is no server to name, and a labelled blank would read as one. #}
+{% if content %}
+<mcp-servers>
+{% include 'components/mcp_imports.md.j2' %}
+
+{{ content }}
+</mcp-servers>
+{% endif %}

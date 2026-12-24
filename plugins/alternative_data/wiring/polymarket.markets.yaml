@@ -1,0 +1,12 @@
+provider: blockrun.ai
+endpoint: /api/v1/pm/polymarket/markets
+max_cost_usd: 0.02
+places:
+  search: query
+  status: query
+  sort: query
+  limit: query
+  pagination_key: query
+records: markets
+next: pagination.pagination_key
+drop: [outcomes.predexon_id]

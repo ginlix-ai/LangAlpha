@@ -1,0 +1,68 @@
+{
+  "brokerages": {
+    "capabilities": {
+      "market_data": {
+        "label": "行情与研究",
+        "desc": "报价、K 线、基本面、公告和选股器。不涉及你的账户。"
+      },
+      "watchlists": {
+        "label": "自选列表",
+        "desc": "读取自选列表，增删标的，并可新建或删除整个列表。"
+      },
+      "scanners": {
+        "label": "已保存的选股条件",
+        "desc": "读取你保存的选股器，并可新建、运行或修改。"
+      },
+      "alerts": {
+        "label": "价格提醒",
+        "desc": "读取你的价格提醒及已触发的记录，并可新建、修改或删除。"
+      },
+      "charts": {
+        "label": "已保存的图表",
+        "desc": "读取你保存的图表布局，并可修改其设置、指标和画线。"
+      },
+      "account": {
+        "label": "账户与持仓",
+        "desc": "余额、持仓和订单历史。仅读取。"
+      },
+      "banking": {
+        "label": "银行账户与信用卡",
+        "desc": "支票、储蓄和信用卡余额，以及收支明细。仅读取。"
+      },
+      "paper_trading": {
+        "label": "模拟交易",
+        "desc": "在券商的模拟账户中交易。它有自己的资金和持仓，不涉及真实资金。"
+      },
+      "order_preview": {
+        "label": "订单预览",
+        "desc": "针对真实账户试算一笔订单，查看成本与风险提示。不会提交，也不会保存。"
+      },
+      "staged_orders": {
+        "label": "待提交订单",
+        "desc": "在真实账户中保存一份订单草稿。它尚未生效，但你可以在券商端一键提交。"
+      },
+      "trading": {
+        "label": "实盘下单",
+        "desc": "使用账户中的真实资金买入、卖出、改单和撤单。除非你在设置中修改交易权限，每笔订单都会先征询你的确认。",
+        "needs": "需同时开启账户与持仓，才能跟踪已下的订单。"
+      }
+    },
+    "manageTradingPermission": "在设置中更改",
+    "manageTradingPermissionLabel": "管理交易权限",
+    "orders": "订单"
+  },
+  "detail": {
+    "orderApprovalLive": "每笔实盘订单前先询问",
+    "orderApprovalLiveDesc": "你的交易权限允许实盘订单无需你批准即可发出。开启后，这家券商的每笔订单仍会先询问你。",
+    "orderApprovalPaper": "每笔模拟订单前先询问",
+    "orderApprovalPaperDesc": "模拟订单不涉及真实资金，默认直接执行。开启后，每笔也会等你确认。",
+    "orderApprovalStaged": "在券商挂出预设订单前先询问",
+    "orderApprovalStagedDesc": "你的交易权限允许预设订单无需你批准即可发出。开启后，这家券商的每笔预设订单仍会先询问你。",
+    "orderApprovalLiveLockedDesc": "在你当前的交易权限下始终开启。如果想让实盘订单无需你批准即可发出，请<setting>修改交易权限</setting>。",
+    "orderApprovalStagedLockedDesc": "在你当前的交易权限下始终开启。如果想让预设订单无需你批准即可发出，请<setting>修改交易权限</setting>。",
+    "orderModeLive": "实盘",
+    "orderModePaper": "模拟",
+    "orderModeStaged": "预设",
+    "orderModeTitle": "该工具作用的订单类型"
+  }
+}

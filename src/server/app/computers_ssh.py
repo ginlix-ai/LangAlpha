@@ -15,14 +15,14 @@ from typing import Any, Awaitable, Callable, Iterator, Optional, TypeVar
 from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel
 from starlette.requests import ClientDisconnect
 
-from ptc_agent.config.core import SSHConfig
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+from harness.config.core import SSHConfig
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 from src.server.app import computers
-from src.server.database.computer import get_computer, get_computers_for_user
+from src.server.database.computer import get_computer
 from src.server.dependencies.usage_limits import assert_provider_allowed
 from src.server.models.computer import (
     ComputerSSHAddress,
@@ -36,6 +36,8 @@ from src.server.models.computer import (
     ComputerSSHTunnelRequest,
 )
 from src.server.services import ssh_pairing
+from src.config.ssh_release import helper_release
+from src.server.services.ssh_pairing import linux_helper, state
 from src.server.services.ssh_dial_budget import SSHDialBudgetExceeded, spend_dials
 from src.server.services.ssh_computers import (
     SSH_KIND,
@@ -44,11 +46,11 @@ from src.server.services.ssh_computers import (
     check_ssh_capacity,
     client_key,
     ensure_client_key,
-    key_install,
     probe,
     probe_response,
-    suggested_root_dir,
+    suggest_root_dir,
 )
+from src.server.services.ssh_key_install import key_install
 from src.server.dependencies.principal import ComputerAddUserId, ReadUserId
 
 logger = logging.getLogger(__name__)
@@ -212,12 +214,8 @@ async def probe_ssh(request: ComputerSSHProbeRequest, x_user_id: ComputerAddUser
         )
     return probe_response(
         found,
-        suggested_root_dir=suggested_root_dir(
-            await get_computers_for_user(x_user_id),
-            home=found.home,
-            host_key=found.host_key,
-            host=request.host,
-            port=request.port,
+        suggested_root_dir=await suggest_root_dir(
+            x_user_id, found, host=request.host, port=request.port
         ),
     )
 
@@ -295,6 +293,53 @@ def _shell_message(message: str) -> str:
     return f"#!/bin/sh\necho {shlex.quote(message)} >&2\nexit 1\n"
 
 
+@router.get("/pairings/{token}/linux-helper", response_class=PlainTextResponse)
+async def linux_helper_script(token: str, target: bool = False):
+    await _ssh_settings(None)
+    pairing = await state.load(token)
+    if target:
+        # The third field makes clients without the Settings check reject
+        # this response before they can activate a service.
+        if (
+            not pairing
+            or not pairing.package_code
+            or not linux_helper.tunnels_enabled()
+        ):
+            raise HTTPException(status_code=404, detail=state.expired())
+        deployment = await linux_helper.deployment_tunnel_name()
+        action = "reconnect" if pairing.computer_id else "new"
+        return PlainTextResponse(
+            f"{deployment} {action} {pairing.package_code}\n",
+            headers={"Cache-Control": "no-store"},
+        )
+    if not pairing:
+        script = _shell_message(state.expired())
+    elif not linux_helper.available():
+        script = _shell_message("Linux helper downloads are unavailable.")
+    else:
+        script = await linux_helper.render(pairing)
+    return PlainTextResponse(script, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/pairings/{token}/linux-helper/download", response_class=FileResponse)
+async def linux_helper_download(token: str, request: Request):
+    await _ssh_settings(None)
+    if linux_helper.available() and await state.load(token):
+        for arch in linux_helper.ARCHES:
+            artifact = helper_release(arch)
+            if (
+                artifact
+                and artifact.digest == request.headers.get("X-Helper-Digest")
+                and artifact.path.is_file()
+            ):
+                return FileResponse(
+                    artifact.path,
+                    media_type="application/gzip",
+                    headers={"Cache-Control": "no-store"},
+                )
+    raise HTTPException(status_code=404)
+
+
 @router.get("/pairings/{token}/script", response_class=PlainTextResponse)
 async def ssh_pairing_script(token: str):
     """The script a pairing's command runs. Public: the token is the credential.
@@ -324,7 +369,7 @@ async def ssh_pairing_key(token: str):
     with _ssh_errors():
         line = await ssh_pairing.pairing_key(token, settings)
     if line is None:
-        raise HTTPException(status_code=404, detail=ssh_pairing.EXPIRED)
+        raise HTTPException(status_code=404, detail=ssh_pairing.expired())
     return PlainTextResponse(f"{line}\n", headers={"Cache-Control": "no-store"})
 
 

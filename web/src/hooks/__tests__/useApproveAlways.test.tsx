@@ -8,11 +8,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, waitFor } from '@testing-library/react';
 import { renderHookWithProviders } from '@/test/utils';
 
-vi.mock('@/pages/Dashboard/utils/api', () => ({
+vi.mock('@/api/user', () => ({
   updatePreferences: vi.fn(),
 }));
 
-import { updatePreferences } from '@/pages/Dashboard/utils/api';
+import { updatePreferences } from '@/api/user';
 import { AUTO_APPROVE, useApproveAlways } from '../useAutoApprove';
 
 const mockUpdate = updatePreferences as unknown as ReturnType<typeof vi.fn>;

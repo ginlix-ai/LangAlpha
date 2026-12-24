@@ -413,7 +413,7 @@ class TestHeaderBetas:
 
         _patch_langchain_anthropic_header_betas()
         return ChatAnthropic(
-            model="claude-opus-5-5", api_key="sk-ant-test", default_headers={"anthropic-beta": self.HEADER}
+            model="claude-opus-5-6", api_key="sk-ant-test", default_headers={"anthropic-beta": self.HEADER}
         )
 
     def test_a_call_time_list_keeps_the_header(self):
@@ -603,7 +603,7 @@ class TestInputTransformations:
     def _model():
         from langchain_anthropic import ChatAnthropic
 
-        return ChatAnthropic(model="claude-opus-5-5", api_key="sk-ant-test-placeholder")
+        return ChatAnthropic(model="claude-opus-5-6", api_key="sk-ant-test-placeholder")
 
     @staticmethod
     def _message(**extra):
@@ -614,7 +614,7 @@ class TestInputTransformations:
             "id": "msg_01",
             "type": "message",
             "role": "assistant",
-            "model": "claude-opus-5-5",
+            "model": "claude-opus-5-6",
             "content": [
                 {"type": "thinking", "thinking": "", "signature": "sig-1"},
                 {"type": "text", "text": "ok"},
@@ -642,7 +642,7 @@ class TestInputTransformations:
             self._start(input_transformations=entries), coerce_content_to_string=False
         )
         assert chunk.response_metadata["input_transformations"] == entries
-        assert chunk.response_metadata["model_name"] == "claude-opus-5-5"
+        assert chunk.response_metadata["model_name"] == "claude-opus-5-6"
 
     def test_a_stream_without_the_list_is_unchanged(self):
         chunk, _ = self._model()._make_message_chunk_from_anthropic_event(
@@ -664,3 +664,42 @@ class TestInputTransformations:
         _patch_langchain_anthropic_context_management()
         _patch_langchain_anthropic_compaction_block()
         assert ChatAnthropic._make_message_chunk_from_anthropic_event is on_event
+
+
+class TestHttpx2ZstdDecoders:
+    """Two zstd responses decoded at once each come out whole. httpx2 2.9
+    shared one decompression context across every response in the process, so
+    a turn and its subagents streaming from a zstd endpoint broke each other
+    ("Unknown frame descriptor") or took in each other's bytes."""
+
+    @staticmethod
+    def _stream(tag: str, events: int) -> tuple[list[bytes], bytes]:
+        zstandard = pytest.importorskip("zstandard")
+        compressor = zstandard.ZstdCompressor().compressobj()
+        chunks, plain = [], b""
+        for i in range(events):
+            event = f"data: {tag}-{i} {tag * (i % 7 + 1)} {i * 7919}\n\n".encode()
+            plain += event
+            chunks.append(compressor.compress(event) + compressor.flush(zstandard.COMPRESSOBJ_FLUSH_BLOCK))
+        chunks.append(compressor.flush())
+        return chunks, plain
+
+    def test_interleaved_streams_decode_whole(self):
+        httpx2 = pytest.importorskip("httpx2")
+        from httpx2 import _decoders
+
+        if "zstd" not in _decoders.SUPPORTED_DECODERS:
+            # Without a zstd backend no response can come back zstd-encoded.
+            assert "zstd" not in httpx2.Client().headers["accept-encoding"]
+            return
+        (a, plain_a), (b, plain_b) = self._stream("A", 20), self._stream("B", 6)
+        first = _decoders.ZStandardDecoder()
+        out_a = first.decode(a[0])
+        second = _decoders.ZStandardDecoder()
+        # The second response arrives whole in one read, then the first goes on.
+        out_b = second.decode(b"".join(b))
+        for chunk in a[1:]:
+            out_a += first.decode(chunk)
+
+        assert out_a == plain_a
+        assert out_b == plain_b

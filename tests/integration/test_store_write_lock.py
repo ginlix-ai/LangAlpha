@@ -17,7 +17,7 @@ import pytest
 from langgraph.store.postgres import AsyncPostgresStore
 from psycopg_pool import AsyncConnectionPool
 
-from ptc_agent.agent.backends import StoreBackend, langgraph_store
+from harness.agent.backends import StoreBackend, langgraph_store
 from src.server.services.livefs.routes import LivefsError, adapt
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]

@@ -160,7 +160,7 @@ describe('runnableDeploymentDefaults', () => {
 describe('slotDefaultModel', () => {
   const deployment = { default_model: 'deploy-default', background_model: 'deploy-background' };
 
-  it("resolves PTC to the user's primary, then the deployment's", () => {
+  it("resolves the default slot to the user's primary, then the deployment's", () => {
     expect(slotDefaultModel({ preferred_model: 'mine' }, deployment, 'default')).toBe('mine');
     expect(slotDefaultModel({}, deployment, 'default')).toBe('deploy-default');
   });

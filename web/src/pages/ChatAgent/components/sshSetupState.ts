@@ -10,7 +10,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
 import { queryKeys } from '@/lib/queryKeys';
-import type { SshErrorCode, SshPairingMachine, SshTarget } from '@/types/api';
+import type { SshRuntimeChoice, SshErrorCode, SshPairingMachine, SshPairingStatus, SshTarget } from '@/types/api';
 
 import { useSshKey, useSshPairingMint, useSshPairingStatus } from '../hooks/useComputers';
 import { connectSshPairing, probeSsh } from '../utils/api';
@@ -54,7 +54,7 @@ function requestErrorText(err: unknown, t: Translate): string {
   if (invalid) return invalid;
   const raw = apiErrorDetail(err);
   if (typeof raw === 'string' && raw) return raw;
-  return apiErrorDetailMessage(err) ?? t('computer.ssh.error.generic', 'Could not connect. Try again.');
+  return apiErrorDetailMessage(err, t) ?? t('computer.ssh.error.generic', 'Could not connect. Try again.');
 }
 
 /**
@@ -124,6 +124,8 @@ function machineAddress(machine: SshPairingMachine | null): string {
 
 /** What the ready step shows and sets; `startOver` is offered only where another machine can be picked. */
 export interface SshReadyStep {
+  runtime: SshRuntimeChoice;
+  setRuntime: (runtime: SshRuntimeChoice) => void;
   folder: string;
   setFolder: (folder: string) => void;
   folderOpen: boolean;
@@ -146,14 +148,17 @@ export function useSshReadyFields(ready: SshReady | null) {
   const [folderOpen, setFolderOpen] = useState(false);
   // On unless the user says otherwise: a folder lost on their machine can then
   // be restored.
+  const [runtime, setRuntime] = useState<SshRuntimeChoice>({ runtime_profile: 'full', reuse_dependencies: false });
   const [filesBackup, setFilesBackup] = useState(true);
 
   const folder = typedFolder ?? ready?.probe.suggested_root_dir ?? '';
   // The machine's part of the create body, or null until a supported one is in.
   const body = sshCreateBody(ready, folder);
+  if (body && ready?.probe.runtime_profiles) Object.assign(body, runtime);
   const create = body ? { ssh: body, files_backup: filesBackup } : null;
 
   const step: SshReadyStep = {
+    runtime, setRuntime,
     folder,
     setFolder: setTypedFolder,
     folderOpen,
@@ -169,6 +174,7 @@ export function useSshReadyFields(ready: SshReady | null) {
     defaultName: ready ? sshDefaultName(ready) : null,
     /** Back to the prefill, for another machine. */
     reset: () => {
+      setRuntime({ runtime_profile: 'full', reuse_dependencies: false });
       setTypedFolder(null);
       setFolderOpen(false);
     },
@@ -208,7 +214,14 @@ export function useSshSetup(
       connectSshPairing(args.token, { host: args.host, port: args.port }),
   });
   const status = useSshPairingStatus(token, { enabled: active && view === 'pairing', paused: connect.isPending });
-  const pairing = token ? status.data : undefined;
+  const packageCode = token ? mint.data?.linux_helper_pairing_code ?? null : null;
+  const reported = token ? status.data : undefined;
+  // The server reached the machine, but answered the helper with 422.
+  // Keep the package retry available for this computer, including reconnect.
+  const pairing: SshPairingStatus | undefined =
+    packageCode && reported?.status === 'ready' && reported.probe?.helper && !reported.probe.supported
+      ? { ...reported, status: 'failed', error: { code: 'unsupported', message: '' } }
+      : reported;
   const machine = pairing?.machine ?? null;
   // Both belong to the pairing they were typed against, so a replacement
   // pairing starts from the address its own machine reports.
@@ -288,7 +301,7 @@ export function useSshSetup(
         const detail = apiErrorObject(err);
         const limit = sshLimitMessage(err, t);
         const code = !limit && typeof detail?.code === 'string' ? detail.code : null;
-        const message = limit ?? (code ? (apiErrorDetailMessage(err) ?? '') : requestErrorText(err, t));
+        const message = limit ?? (code ? (apiErrorDetailMessage(err, t) ?? '') : requestErrorText(err, t));
         const retryAfter = typeof detail?.retry_after === 'number' ? detail.retry_after : undefined;
         setProbeFailure({ code, message, target, username: target.username, os: null, retryAfter });
       },
@@ -353,6 +366,8 @@ export function useSshSetup(
       limitMessage: mint.isError ? sshLimitMessage(mint.error, t) : null,
       command: token ? mint.data?.command ?? null : null,
       localOnly: mint.data?.local_only ?? false,
+      linuxCommand: token ? mint.data?.linux_helper_command ?? null : null,
+      packageCode,
       scriptUrl: token ? mint.data?.script_url ?? null : null,
       status: pairing,
       expired,

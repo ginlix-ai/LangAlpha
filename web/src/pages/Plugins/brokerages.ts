@@ -2,7 +2,7 @@
  * The join between a catalog row and the brokerage it belongs to, and what
  * each vendor's quirks mean for the surfaces that draw them.
  *
- * The registry itself is the API layer's (`Brokerage`, `getBrokerages`) and the
+ * The registry itself comes from a pack (`lib/brokerageRegistry.ts`) and the
  * hooks over it are `useMcpServers`', beside every other MCP query -- a
  * brokerage row is an ordinary catalog row and shares their invalidation
  * radius. What is left here is the part that is neither: which row is which
@@ -16,37 +16,13 @@ import type {
   CatalogServer,
   McpOauthStatus,
 } from '@/pages/ChatAgent/utils/api';
+import { brokerageForUrl } from './brokerageHost';
 import { isEffectivelyEnabled } from './utils/provenance';
 
 // Re-exported because this module is where the concept lives for every surface
-// that draws one; the wire shape is declared with the call that fetches it.
+// that draws one; the wire shape is declared in the API layer.
 export type { Brokerage, CapabilityGroup };
-
-/**
- * The brokerage a server address belongs to, matched on host.
- *
- * Host and not the full URL: a row is the user's to edit once it exists, and
- * moving to a sibling path on the same vendor host keeps every reason the
- * vendor quirks applied. A different host is a different server, and claiming
- * a vendor's constraints for it would be a guess.
- */
-export function brokerageForUrl(
-  url: string | null | undefined,
-  brokerages: readonly Brokerage[],
-): Brokerage | null {
-  if (!url) return null;
-  const host = hostOf(url);
-  if (!host) return null;
-  return brokerages.find((b) => hostOf(b.url) === host) ?? null;
-}
-
-function hostOf(url: string): string | null {
-  try {
-    return new URL(url).hostname.toLowerCase();
-  } catch {
-    return null;
-  }
-}
+export { brokerageForUrl };
 
 /** A shipped brokerage joined to the user's row for it. */
 export interface ResolvedBroker {
@@ -168,16 +144,15 @@ export function settledGrant(
 /**
  * The groups a connect starts with ticked.
  *
- * Everything the vendor offers except the ones that place real orders. A
+ * Everything the vendor offers except what the backend marks as off until
+ * chosen (`default_on`): real orders, and the user's bank and card activity. A
  * brokerage connected with nothing ticked is a broker that does nothing, which
- * reads as broken rather than careful; ticking everything is what this change
- * exists to stop being the only option. The line is drawn at `danger` because
- * that is the tone's whole meaning, so a group added later lands on the right
- * side of it without anyone remembering to come back here.
+ * reads as broken rather than careful. A backend that predates the flag is read
+ * by tone, so real orders never open ticked.
  */
 export function defaultGrant(vendor: Brokerage | null | undefined): string[] {
   return (vendor?.capabilities ?? [])
-    .filter((group) => group.tone !== 'danger')
+    .filter((group) => group.default_on ?? group.tone !== 'danger')
     .map((group) => group.key);
 }
 

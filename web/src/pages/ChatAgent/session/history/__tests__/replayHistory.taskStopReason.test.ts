@@ -61,7 +61,7 @@ function buildRuntime() {
     renderedInterruptIdsRef: ref(new Set<string>()),
     subagentHistory: createSubagentHistoryStore(),
     recentlySentTrackerRef: ref({ isRecentlySent: () => false }),
-    requestKeyRef: ref({ settle: () => {} }),
+    requestKeyRef: ref({ delivered: () => {} }),
     offloadBatchRef: ref(null),
   } as unknown as HistoryRuntime;
 }

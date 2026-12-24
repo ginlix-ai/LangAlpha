@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { LineChart } from 'lucide-react';
+import { useMarketIndices } from '../../hooks/useDashboardData';
 import IndexMovementCard from '../../components/IndexMovementCard';
 import { useDashboardContext } from '../framework/DashboardDataContext';
 import { registerWidget } from '../framework/WidgetRegistry';
-import { useWidgetContextExport } from '../framework/contextSnapshot';
+import { useWidgetContextExport } from '@/lib/chatContext/contextSnapshot';
 import {
   serializeRowsToMarkdown,
-  wrapWidgetContext,
 } from '../framework/snapshotSerializers';
+import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import { MarketsOverviewConfigSchema } from '../framework/configSchemas';
 import type { WidgetRenderProps } from '../types';
 
@@ -21,11 +22,11 @@ const COMPACT_WIDTH_PX = 640;
 
 function MarketsOverviewWidget({ instance }: WidgetRenderProps<MarketsOverviewConfig>) {
   const { t } = useTranslation();
-  const { dashboard } = useDashboardContext();
+  const { marketStatus } = useDashboardContext();
+  const { indices, loading } = useMarketIndices(marketStatus);
 
   useWidgetContextExport(instance.id, {
     full: () => {
-      const indices = dashboard.indices ?? [];
       const rows = indices.map((idx) => ({
         symbol: idx.symbol,
         name: idx.name,
@@ -72,8 +73,8 @@ function MarketsOverviewWidget({ instance }: WidgetRenderProps<MarketsOverviewCo
   return (
     <div ref={containerRef} className="h-full">
       <IndexMovementCard
-        indices={dashboard.indices}
-        loading={dashboard.indicesLoading}
+        indices={indices}
+        loading={loading}
         forceMobile={compact}
         singleRow
       />

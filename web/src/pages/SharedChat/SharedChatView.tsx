@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@/config/brand';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Link } from 'react-router';
 import { ArrowLeft, PanelRight } from 'lucide-react';
@@ -13,12 +14,14 @@ import {
   type MessageActions,
 } from '../ChatAgent/components/messageList/MessageActionsContext';
 import FilePanel, { type PanelTarget } from '../ChatAgent/components/FilePanel';
-import { dirTarget, fileTarget, stampTarget, type ChartTabSpec } from '../ChatAgent/components/filePanel/types';
-import type { FileTab } from '../ChatAgent/components/filePanel/useFileTabs';
+import { dirTarget, fileTarget, stampTarget, type PackTarget, type TabKindName } from '../ChatAgent/components/filePanel/types';
+import { packTabView } from '../ChatAgent/components/filePanel/tabViews';
 import { handOffToggleFocus } from '../ChatAgent/components/filePanel/panelToggleFocus';
-import { CHART_SURFACE_MIN_WIDTH } from '@/pages/MarketView/components/chartSurfaceLayout';
 import { WorkspaceProvider } from '../ChatAgent/contexts/WorkspaceContext';
+import { LinkActionsContext, SHARE_LINK_ACTIONS } from '../ChatAgent/contexts/LinkActionsContext';
 import { useAuth } from '../../contexts/AuthContext';
+import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
+import { useShareInApp } from './shareInApp';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@/components/ui/use-toast';
 import {
@@ -51,7 +54,7 @@ import { computeAgentArtifactRouting } from '../ChatAgent/utils/agentArtifactRou
 import { computerFolders, type ComputerFolders } from '../ChatAgent/utils/agentPaths';
 import { collectRecentWritePaths, downloadTarget, type TurnMessage } from '../ChatAgent/utils/fileRefResolver';
 import { useStableHandler } from '@/hooks/useStableHandler';
-import { DispatchStatusProvider } from '../ChatAgent/hooks/usePTCDispatchStatus';
+import { DispatchStatusProvider } from '../ChatAgent/hooks/useAnalystDispatchStatus';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import type { MessageRecord, SetMessages } from '../ChatAgent/hooks/utils/types';
 import { applyPlanSnapshot, readPlanSteps } from '@/pages/ChatAgent/session/planUpdate';
@@ -63,7 +66,7 @@ import { threadPlans } from '../ChatAgent/components/messageList/requestPlans';
 const PANEL_MIN_WIDTH = 280;
 const PANEL_MAX_RATIO = 0.6;
 /** A chart opens wide, as it does beside the owner's chat, so its toolbar has room. */
-const CHART_MAX_RATIO = 0.92;
+const SURFACE_MAX_RATIO = 0.92;
 
 /**
  * SharedChatView — Public read-only view of a shared conversation.
@@ -97,6 +100,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
   // File panel (right side, matching ChatView's rightPanelType === 'file')
   const [showFilePanel, setShowFilePanel] = useState(false);
   const [files, setFiles] = useState<string[]>([]);
+  const [filesTruncated, setFilesTruncated] = useState(false);
   const [filesLoading, setFilesLoading] = useState(false);
   // Where the one listing fetch stands, so a second opener (or a re-render
   // while it is in flight) does not ask again. A failed fetch goes back to
@@ -107,9 +111,10 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
   const filePanelTargetSeq = useRef(0);
   const { isLoggedIn, isInitialized: authInitialized } = useAuth();
   const isMobile = useIsMobile();
+  const inApp = useShareInApp();
   const [rightPanelWidth, setRightPanelWidth] = useState(750);
-  // What the panel has in front: a chart holds the divider at its floor.
-  const [panelTabKind, setPanelTabKind] = useState<FileTab['kind'] | null>(null);
+  // What the panel has in front: a pack's tab with a floor (a chart) holds the divider there.
+  const [panelTabKind, setPanelTabKind] = useState<TabKindName | null>(null);
   // Expanded, the panel lies over the whole view, as it does in the owner's.
   // Closing the panel ends it, so the next open starts beside the chat, and
   // so does the mobile layout, which offers no toggle.
@@ -117,8 +122,9 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
   if (expanded && (!showFilePanel || isMobile)) setExpanded(false);
   const panelExpanded = expanded && !isMobile;
   const handleTogglePanelExpanded = useCallback(() => setExpanded((v) => !v), []);
-  const panelMinWidth = panelTabKind === 'chart' ? CHART_SURFACE_MIN_WIDTH : PANEL_MIN_WIDTH;
-  const panelMaxRatio = panelTabKind === 'chart' ? CHART_MAX_RATIO : PANEL_MAX_RATIO;
+  const frontView = packTabView(panelTabKind);
+  const panelMinWidth = frontView?.minWidth ?? PANEL_MIN_WIDTH;
+  const panelMaxRatio = frontView?.width === 'surface' ? SURFACE_MAX_RATIO : PANEL_MAX_RATIO;
   useEffect(() => {
     setRightPanelWidth((w) => Math.max(w, Math.min(panelMinWidth, window.innerWidth * panelMaxRatio)));
   }, [panelMinWidth, panelMaxRatio]);
@@ -378,6 +384,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
   // and its listing belong to the share they were opened on.
   useEffect(() => {
     setFiles([]);
+    setFilesTruncated(false);
     setShowFilePanel(false);
     setFilePanelTarget(null);
   }, [shareToken]);
@@ -398,6 +405,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
         if (cancelled) return;
         const listed = result.files || [];
         setFiles(listed);
+        setFilesTruncated(result.truncated === true);
         // An empty listing is asked again on the next open, as it was before
         // the load moved here: files can land after the share was made.
         filesFetchRef.current = { token: shareToken, state: listed.length ? 'loaded' : 'idle' };
@@ -464,24 +472,23 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
     setFilePanelTarget(dir == null ? fileTarget(filePath, { location, pin: opts?.pin }, seq) : dirTarget(dir, seq));
   }, [canBrowseFiles, folders]);
 
-  // A chart card opens the symbol as a chart tab here, prices only. The card
-  // names the owner's workspace, whose drawings and events the share does not
-  // reach, so the tab is opened with none: the surface then asks nothing of
-  // any workspace. No file permission is needed for a chart, so the panel
-  // opens for it either way and, without files to browse, holds just this tab.
-  // Market data is served per account, so a signed-out reader would get a
-  // chart that never loads; they are told why and stay on the thread. Until
-  // the session has resolved, signed-out is not yet known, so the tab opens
-  // and the chart surface itself fails soft if the data is refused.
-  const handleOpenChart = useCallback(({ symbol, timeframe }: ChartTabSpec) => {
-    if (authInitialized && !isLoggedIn) {
-      toast({ description: t('share.signInForChart') });
+  // A card opens a pack's tab here (a stock's chart) as the pack says a share
+  // opens it, prices only for a chart. No file permission is needed for one,
+  // so the panel opens for it either way and, without files to browse, holds
+  // just this tab. A reader the kind needs signed in (a chart's market data is
+  // served per account) is told why and stays on the thread. Until the
+  // session has resolved, signed-out is not yet known, so the tab opens and
+  // fails soft if its data is refused. A kind this build does not carry opens nothing.
+  const handleOpenPackTab = useCallback((target: PackTarget) => {
+    const share = packTabView(target.packKind)?.share;
+    if (!share) return;
+    if (share.signedOut && authInitialized && !isLoggedIn) {
+      toast({ description: t(share.signedOut) });
       return;
     }
     setShowFilePanel(true);
-    setFilePanelTarget(stampTarget({ kind: 'chart', symbol, timeframe }, ++filePanelTargetSeq.current));
+    setFilePanelTarget(stampTarget({ ...target, ask: share.ask(target.ask) }, ++filePanelTargetSeq.current));
   }, [authInitialized, isLoggedIn, t]);
-
   // Clears only the ask it names, so one landed in between is kept.
   const handleTargetHandled = useCallback((seq?: number) => {
     setFilePanelTarget((prev) => (prev?.seq === seq ? null : prev));
@@ -490,7 +497,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
   // This thread's writes break ties between namesakes, the same tiebreak the
   // owner view passes. Identity-stable, so the actions memo below does not
   // rebuild on every replayed message.
-  const getRecentWritePaths = useStableHandler(() => collectRecentWritePaths(messages as TurnMessage[], folders));
+  const getRecentWritePaths = useStableHandler(() => collectRecentWritePaths(messages as TurnMessage[], '', folders));
 
   // Read-only adapter for the transcript's action surface. The shared view has
   // no turn to edit/regenerate/rate and no interrupt to approve. Subagent-task
@@ -499,7 +506,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
   const readOnlyActions = useMemo<MessageActions>(() => ({
     ...READ_ONLY_MESSAGE_ACTIONS,
     onOpenFile: handleOpenFile,
-    onOpenChart: handleOpenChart,
+    onOpenPackTab: handleOpenPackTab,
     // A copy-link share grants allow_files without allow_download, so the
     // deliverable card offers Download only where the share actually permits
     // saving the bytes.
@@ -531,7 +538,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
           }
         }
       : undefined,
-  }), [handleOpenFile, handleOpenChart, canDownload, access, getRecentWritePaths, t]);
+  }), [handleOpenFile, handleOpenPackTab, canDownload, access, getRecentWritePaths, t]);
 
   // Deep link: `?file=<path>` opens that report directly once metadata + file
   // permission are known. One-shot — the share-link target from §1.3b.
@@ -549,13 +556,15 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
     e.preventDefault();
     isDraggingRef.current = true;
     const startX = e.clientX;
-    const startWidth = rightPanelWidth;
+    // The view's own width: in the app the sidebar takes some of the window's.
+    const cap = e.currentTarget.parentElement!.clientWidth * panelMaxRatio;
+    const startWidth = Math.min(rightPanelWidth, cap);
 
     const onMouseMove = (moveEvent: MouseEvent) => {
       if (!isDraggingRef.current) return;
       const delta = startX - moveEvent.clientX;
       // The floor goes in before the cap so a narrow window still wins.
-      const newWidth = Math.max(PANEL_MIN_WIDTH, Math.min(Math.max(startWidth + delta, panelMinWidth), window.innerWidth * panelMaxRatio));
+      const newWidth = Math.max(PANEL_MIN_WIDTH, Math.min(Math.max(startWidth + delta, panelMinWidth), cap));
       setRightPanelWidth(newWidth);
     };
 
@@ -581,7 +590,6 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
   const filePanel = (
     <WorkspaceProvider workspaceId={null} downloadFile={null} folders={folders}>
       <FilePanel
-        readOnly
         canDownload={canDownload}
         workspaceId=""
         apiAdapter={fileApiAdapter}
@@ -595,6 +603,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
         // browse) has no toggle to stand in for, so it keeps its close.
         panelToggle={canBrowseFiles}
         files={files}
+        filesTruncated={filesTruncated}
         filesLoading={filesLoading}
         target={filePanelTarget}
         onTargetHandled={handleTargetHandled}
@@ -609,27 +618,27 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
     return <ShareUnavailable variant="failed" onRetry={() => window.location.reload()} />;
   }
 
+  // The sharer's threads are not the reader's to open, so links to them are text.
   return (
+    <LinkActionsContext value={SHARE_LINK_ACTIONS}>
     <div
-      className="pf-shell relative flex h-screen w-full overflow-hidden"
+      className={cn('pf-shell relative flex w-full overflow-hidden', inApp ? 'h-full' : 'h-screen')}
       style={{ backgroundColor: 'var(--color-bg-page)' }}
     >
       {/* Left Side: Topbar + Chat Window — identical structure to ChatView,
           inert and isolated under an expanded panel as there. */}
       <div className={cn('flex flex-col flex-1 min-w-0', panelExpanded && 'isolate')} inert={panelExpanded}>
         {/* Top bar — matches ChatView's top bar exactly */}
-        <div className="flex items-center justify-between px-4 py-2 border-b min-w-0 shrink-0" style={{ borderColor: 'var(--color-border-muted)' }}>
+        <div data-chrome={inApp ? 'drag' : undefined} className="flex items-center justify-between px-4 py-2 border-b min-w-0 shrink-0" style={{ borderColor: 'var(--color-border-muted)' }}>
           <div className="flex items-center gap-4 min-w-0 shrink">
-            <Link
+            {inApp ? <SidebarReveal titlebar /> : <Link
               to="/"
-              className="p-2 rounded-md transition-colors shrink-0"
+              className="p-2 rounded-md transition-colors shrink-0 hover:bg-(--color-border-muted)"
               style={{ color: 'var(--color-text-primary)' }}
-              title="Back to LangAlpha"
-              onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'var(--color-border-muted)'; }}
-              onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = ''; }}
+              title={`Back to ${BRAND_NAME}`}
             >
               <ArrowLeft className="h-5 w-5" />
-            </Link>
+            </Link>}
             <h1 className="title-font text-[length:var(--cs-text-heading,1rem)] leading-6 font-semibold tracking-[var(--cs-title-track,-0.01em)] whitespace-nowrap truncate" style={{ color: 'var(--color-text-primary)' }}>
               {metadata.workspace_name || metadata.title || 'Shared Conversation'}
             </h1>
@@ -721,15 +730,15 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
                     <div className="flex items-center justify-between">
                       <span className="text-xs px-1" style={{ color: 'var(--color-text-tertiary)' }}>
                         Powered by{' '}
-                        <Link to="/" className="hover:underline" style={{ color: 'var(--color-accent-primary)' }}>
-                          LangAlpha
+                        <Link to="/" className="font-medium text-(--color-graphite) hover:underline">
+                          {BRAND_NAME}
                         </Link>
                       </span>
                       <button
                         disabled
                         className="flex items-center justify-center w-8 h-8 rounded-lg"
                         style={{
-                          backgroundColor: 'var(--color-accent-disabled)',
+                          backgroundColor: 'var(--color-graphite-soft)',
                           color: 'var(--color-text-tertiary)',
                           cursor: 'not-allowed',
                         }}
@@ -757,7 +766,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
           animate={{ x: 0 }}
           transition={TWEEN.enter}
           // A chart pans with the same rightward swipe, so a chart tab closes by its button.
-          drag={panelTabKind === 'chart' ? false : 'x'}
+          drag={frontView?.pans ? false : 'x'}
           dragConstraints={{ left: 0, right: 0 }}
           dragElastic={{ left: 0, right: 0.5 }}
           onDragEnd={(_: unknown, info: PanInfo) => {
@@ -775,12 +784,13 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
           {!panelExpanded && <div className="chat-split-divider" onMouseDown={handleDividerMouseDown} />}
           <div
             className={panelExpanded ? 'absolute inset-0 z-10' : 'shrink-0'}
-            style={panelExpanded ? undefined : { width: rightPanelWidth }}
+            style={panelExpanded ? undefined : { width: rightPanelWidth, maxWidth: `${panelMaxRatio * 100}%` }}
           >
             {filePanel}
           </div>
         </>
       ))}
     </div>
+    </LinkActionsContext>
   );
 }

@@ -22,7 +22,7 @@ vi.mock('../../../contexts/ThemeContext', () => ({
 
 // MessageList is mocked, so nothing registers with the dispatch-status
 // provider the view hosts above it.
-vi.mock('../../ChatAgent/hooks/usePTCDispatchStatus', () => ({
+vi.mock('../../ChatAgent/hooks/useAnalystDispatchStatus', () => ({
   DispatchStatusProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 

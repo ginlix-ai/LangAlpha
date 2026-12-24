@@ -26,13 +26,26 @@ if (supabaseUrl && !supabaseKey) {
 const isBrowser = typeof window !== 'undefined' && typeof window.document !== 'undefined';
 const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
 
+/**
+ * A cookie's name or value as written, when it is not valid percent-encoding.
+ * Any page on the domain can set such a cookie (`x=100%`), and a throw here
+ * would fail every session read and write, so no one could sign in.
+ */
+function decodeCookiePart(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
 function parseCookies(): { name: string; value: string }[] {
   if (typeof document === 'undefined' || !document.cookie) return [];
   return document.cookie.split('; ').filter(Boolean).map((part) => {
     const eq = part.indexOf('=');
     return eq === -1
       ? { name: part, value: '' }
-      : { name: decodeURIComponent(part.slice(0, eq)), value: decodeURIComponent(part.slice(eq + 1)) };
+      : { name: decodeCookiePart(part.slice(0, eq)), value: decodeCookiePart(part.slice(eq + 1)) };
   });
 }
 
@@ -58,11 +71,20 @@ const cookieOptions: CookieOptionsWithName = {
 };
 
 /**
+ * The auth client as the build ships it. The admin API, passkeys, WebAuthn
+ * factors and Sign in with Ethereum are stubs there
+ * (scripts/vite-plugins/authJsStubs.ts) that throw when reached, so they are
+ * typed away too. So is MFA as a whole: its general challenge and verify
+ * reach the WebAuthn stubs for a WebAuthn factor, and the app uses none.
+ */
+export type AuthClientInBuild = Omit<GoTrueClient, 'admin' | 'mfa' | 'signInWithWeb3' | 'signInWithPasskey' | 'registerPasskey'>;
+
+/**
  * Everything the app reaches through Supabase. Only auth, so nothing can
  * reach for `.from()` or `.channel()` and pull the rest of the SDK back in.
  */
 export interface SupabaseAuth {
-  readonly auth: GoTrueClient;
+  readonly auth: AuthClientInBuild;
 }
 
 /**

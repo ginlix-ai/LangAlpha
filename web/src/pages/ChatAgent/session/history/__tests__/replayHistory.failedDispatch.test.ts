@@ -44,7 +44,7 @@ async function replayedCard(content: string) {
   api.replayThreadHistory.mockImplementation(replayWithResult(content));
   await loadConversationHistory(rt, makeDeps());
   const bubble = read().find((m: ChatMessage) => m.id === 'history-assistant-0') as unknown as AssistantMessage;
-  return (bubble.ptcAgentProposals as unknown as Record<string, Record<string, unknown>>)['int-1'];
+  return (bubble.analystProposals as unknown as Record<string, Record<string, unknown>>)['int-1'];
 }
 
 beforeEach(() => vi.clearAllMocks());
@@ -75,7 +75,7 @@ describe('history replay: a hand-off whose dispatch failed', () => {
   });
 
   it('still reads a decline as declined', async () => {
-    const card = await replayedCard('User declined PTC agent dispatch.');
+    const card = await replayedCard('User declined the hand-off.');
     expect(card.status).toBe('rejected');
     expect(card.dispatch_failed).toBeUndefined();
   });

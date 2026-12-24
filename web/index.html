@@ -154,15 +154,14 @@
           // reload would throw away whatever the user was in the middle of —
           // an agent turn streaming for minutes, a half-written message — so
           // publish the fact and let the app offer the reload instead.
-          if (window.__LA_BOOTED__) {
-            window.__LA_STALE_BUILD__ = reason;
-            try {
-              window.dispatchEvent(new CustomEvent('la:stale-build', { detail: reason }));
-            } catch (e) {}
-            return;
-          }
+          if (window.__LA_BOOTED__) return publish(reason);
           if (acted) return;
           acted = true;
+          // Flagged now, not when the reload fires: the app can boot inside the
+          // jitter, and a chunk error that names no URL (Safari's) reaching a
+          // boundary before then has only this flag to be read as stale by,
+          // where unread it unmounts the page with nothing left to reload it.
+          window.__LA_STALE_BUILD__ = reason;
           var attempts = attemptsSoFar();
           if (attempts >= MAX_ATTEMPTS) return showDeadEnd();
           try {
@@ -180,9 +179,23 @@
           // long-cached, so this refetches it and gets the new asset names with
           // it. Jittered because the bound is per tab: a bad deploy would
           // otherwise have every open tab reload in the same second.
+          //
+          // The app can boot inside that jitter, from a failure that never
+          // reached what it renders. Reloading it then would discard what the
+          // user has started, and markBooted() has already cleared the count,
+          // so the next document fails the same way and the cap never holds:
+          // a loop. Once booted, the reload is the app's to offer.
           setTimeout(function () {
+            if (window.__LA_BOOTED__) return publish(reason);
             location.reload();
           }, Math.random() * 3000);
+        }
+
+        function publish(reason) {
+          window.__LA_STALE_BUILD__ = reason;
+          try {
+            window.dispatchEvent(new CustomEvent('la:stale-build', { detail: reason }));
+          } catch (e) {}
         }
 
         // Capture phase: resource load errors do not bubble.

@@ -1,5 +1,4 @@
 import { SkeletonBar } from '@/components/ui/skeleton';
-import { cn } from '@/lib/utils';
 
 // Line widths per placeholder turn, so the stack reads as text rather than a grid.
 const TURNS: { ask: string; lines: string[] }[] = [
@@ -18,14 +17,11 @@ const TURNS: { ask: string; lines: string[] }[] = [
  * and it shrinks to nothing as pages land and fill the screen. A pin holding
  * room for a fresh send hides it, as that room belongs below the send.
  */
-export function OlderHistorySkeleton({ isMobile }: { isMobile: boolean }) {
+export function OlderHistorySkeleton() {
   return (
     <div
       aria-hidden="true"
-      className={cn(
-        'flex min-h-0 grow basis-0 justify-center overflow-hidden group-data-[pinned]/floor:hidden',
-        isMobile ? 'px-3' : 'px-6',
-      )}
+      className="flex min-h-0 grow basis-0 justify-center overflow-hidden group-data-[pinned]/floor:hidden px-3 md:px-6"
     >
       <div className="flex w-full max-w-3xl flex-col justify-end gap-8 pb-6 opacity-70">
         {TURNS.map((turn, i) => (

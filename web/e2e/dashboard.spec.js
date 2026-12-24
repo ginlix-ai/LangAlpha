@@ -10,6 +10,7 @@ import {
   configureSSE,
 } from './fixtures.js';
 import {
+  defaultResponses,
   sampleIndexSnapshot,
   sampleNewsArticle,
   sampleWatchlistItem,
@@ -116,9 +117,9 @@ function holdingsWidget(page) {
  * WidgetFrame, after which a cell reports a smaller height and starts to slide.
  */
 async function gridSettled(page) {
-  await expect(page.locator('.react-grid-layout').locator('[data-fit-hold], .animate-pulse')).toHaveCount(0);
+  await expect(page.locator('[data-widget-type]').locator('[data-fit-hold], .animate-pulse')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => new Promise((resolve) => {
-    const cells = () => Array.from(document.querySelectorAll('.react-grid-item'), (cell) => {
+    const cells = () => Array.from(document.querySelectorAll('[data-widget-type]'), (cell) => {
       const r = cell.getBoundingClientRect();
       return `${r.x},${r.y},${r.width},${r.height}`;
     }).join(' ');
@@ -143,6 +144,227 @@ test.beforeEach(async ({ page }) => {
   await configureIntradayDefaults();
   await suppressOnboarding(page);
 });
+
+test('a holdings-only dashboard can delete a watchlist item without fetching indexes or news', async ({ page }) => {
+  const requests = [];
+  page.on('request', (request) => {
+    const { pathname } = new URL(request.url());
+    if (/\/(news|market-data\/(snapshots|intraday)\/indexes)(\/|$)/.test(pathname)) requests.push(pathname);
+  });
+  const prefs = defaultResponses['GET /users/me/preferences'];
+  const dashboard = {
+    version: 2,
+    widgets: [{ id: 'list', type: 'personal.portfolioWatchlist', config: {} }],
+    layouts: { lg: [{ i: 'list', x: 0, y: 0, w: 12, h: 14 }] },
+  };
+  await mockAPI(page, dashboardOverrides({
+    'GET /users/me/preferences': { ...prefs, other_preference: { ...prefs.other_preference, dashboard } },
+    'GET /users/me/watchlists/*/items': { items: [sampleWatchlistItem({ symbol: 'TSLA', watchlist_item_id: 'wi-del' })], total: 1 },
+    'DELETE /users/me/watchlists/*/items/*': route => route.fulfill({ status: 200, json: {} }),
+  }));
+  await page.goto('/dashboard');
+  const row = holdingsWidget(page).getByTitle('TSLA');
+  await expect(row).toBeVisible();
+  await gridSettled(page);
+  await row.click({ button: 'right' });
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === 'DELETE' && r.url().includes('/watchlists/')),
+    page.getByRole('menuitem', { name: 'Delete' }).click(),
+  ]);
+  expect(new URL(response.url()).pathname).toBe('/api/v1/users/me/watchlists/wl-1/items/wi-del');
+  expect(response.ok()).toBe(true);
+  expect(requests).toEqual([]);
+});
+
+// Hold each response until the preceding widget has rendered. Measure from the
+// first frame, including any movement that reverses before the last response.
+async function expectSteadyReload(page, symbol) {
+  const markets = Promise.withResolvers();
+  const brief = Promise.withResolvers();
+  const lists = Promise.withResolvers();
+  const delay = (gate) => async (route) => {
+    await gate.promise;
+    await route.fallback();
+  };
+  await page.route('**/market-data/snapshots/indexes*', delay(markets));
+  await page.route('**/insights/today*', delay(brief));
+  await page.route('**/users/me/watchlists/*/items*', delay(lists));
+  await page.route('**/users/me/portfolio*', delay(lists));
+  await page.addInitScript(() => {
+    const ranges = {};
+    const measure = () => {
+      for (const type of ['news.feed', 'calendar.earnings']) {
+        const widget = document.querySelector(`[data-widget-type="${type}"]`);
+        if (!widget) continue;
+        const { top } = widget.getBoundingClientRect();
+        const range = ranges[type] ??= { min: top, max: top };
+        range.min = Math.min(range.min, top);
+        range.max = Math.max(range.max, top);
+      }
+      requestAnimationFrame(measure);
+    };
+    window.widgetRanges = ranges;
+    requestAnimationFrame(measure);
+  });
+
+  try {
+    await page.reload();
+    await expect(holdingsWidget(page).locator('[data-fit-hold]').first()).toBeVisible();
+    markets.resolve();
+    await expect(widget(page, 'markets.overview').getByText('5,500.25').first()).toBeVisible();
+    brief.resolve();
+    await expect(widget(page, 'insight.brief').locator('[data-fit-hold]')).toHaveCount(0);
+    lists.resolve();
+    await expect(holdingsWidget(page).getByTitle(symbol)).toBeVisible();
+    await gridSettled(page);
+    const ranges = await page.evaluate(() => window.widgetRanges);
+    for (const type of ['news.feed', 'calendar.earnings']) {
+      const { min, max } = ranges[type];
+      expect(max - min, type).toBeLessThanOrEqual(2);
+    }
+  } finally {
+    markets.resolve();
+    brief.resolve();
+    lists.resolve();
+  }
+}
+
+const longWatchlist = ['TSLA', 'NVDA', 'AMD', 'AVGO', 'IBM', 'QCOM', 'INTC', 'MSFT', 'GOOG', 'META', 'AMZN', 'BAC']
+  .map((symbol) => sampleWatchlistItem({ symbol, watchlist_item_id: symbol }));
+
+test('the phone calendar holds its latest height when the date changes', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date('2026-12-13T12:00:00Z'));
+  const data = Array.from({ length: 10 }, (_, i) => ({ symbol: `SYM${i}`, date: '2026-12-15' }));
+  await mockAPI(page, dashboardOverrides({ 'GET /calendar/earnings': { data } }));
+  await page.goto('/dashboard');
+  const calendar = widget(page, 'calendar.earnings');
+  await expect(calendar.getByText('SYM0', { exact: true })).toBeVisible();
+  await gridSettled(page);
+  const height = await calendar.evaluate((el) => el.offsetHeight);
+
+  const nextDay = Promise.withResolvers();
+  await page.route('**/calendar/earnings*', async (route) => {
+    await nextDay.promise;
+    await route.fallback();
+  });
+  try {
+    await page.clock.setFixedTime(new Date('2026-12-14T12:00:00Z'));
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(calendar.locator('[data-fit-hold]')).toBeVisible();
+    await expect(calendar.getByText('SYM0', { exact: true })).toHaveCount(0);
+    expect(await calendar.evaluate((el) => el.offsetHeight)).toBe(height);
+  } finally {
+    nextDay.resolve();
+  }
+});
+
+for (const width of [390, 1280]) {
+  test.describe(`widget loading at ${width}px`, () => {
+    test.use({ viewport: { width, height: 844 } });
+
+    test.beforeEach(async ({ page }) => {
+      await mockAPI(page, dashboardOverrides({
+        'GET /market-data/snapshots/indexes': { snapshots: allIndexSnapshots },
+        'GET /users/me/watchlists/*/items': { items: longWatchlist, total: longWatchlist.length },
+        'GET /users/me/portfolio': { holdings: [samplePortfolioHolding()] },
+      }));
+    });
+
+    test('a failed read preserves the previous list height', async ({ page }) => {
+      await page.goto('/dashboard');
+      await expect(holdingsWidget(page).getByTitle('TSLA')).toBeVisible();
+      await gridSettled(page);
+
+      const items = '**/users/me/watchlists/*/items*';
+      const fail = (route) => route.fulfill({ status: 500, json: { detail: 'Unavailable' } });
+      await page.route(items, fail);
+      await page.reload();
+      // The widget reports failure only after the membership query retries.
+      await expect(holdingsWidget(page).locator('[data-fit-error]')).toBeVisible({ timeout: 15_000 });
+      await gridSettled(page);
+      await page.unroute(items, fail);
+      await expectSteadyReload(page, 'TSLA');
+    });
+
+    test('a previously empty list remembers its new height', async ({ page }) => {
+      await page.route('**/users/me/watchlists/*/items*', (route) =>
+        route.fulfill({ json: { items: [], total: 0 } }), { times: 1 });
+      await page.goto('/dashboard');
+      await expect(holdingsWidget(page)).toBeVisible();
+      await gridSettled(page);
+      await expect(holdingsWidget(page).getByTitle('TSLA')).toHaveCount(0);
+      await page.reload();
+      await expect(holdingsWidget(page).getByTitle('TSLA')).toBeVisible();
+      await gridSettled(page);
+      await expectSteadyReload(page, 'TSLA');
+    });
+
+    test('expanding earlier briefs keeps the collapsed height for the next visit', async ({ page }) => {
+      const insights = Array.from({ length: 4 }, (_, i) => ({
+        market_insight_id: String(i),
+        type: 'market_update',
+        headline: `Market update ${i}`,
+        summary: 'Technology shares rose in early trading.',
+        completed_at: new Date(Date.now() - i * 3600000).toISOString(),
+      }));
+      await page.route('**/insights/today*', (route) => route.fulfill({ json: { insights } }));
+      await page.goto('/dashboard');
+      const brief = widget(page, 'insight.brief');
+      await expect(brief.getByText('Market update 0', { exact: true })).toBeVisible();
+      await gridSettled(page);
+      await brief.locator('button[aria-expanded="false"]').click();
+      await expect(brief.getByText('Market update 3', { exact: true })).toBeVisible();
+      await gridSettled(page);
+      await expectSteadyReload(page, 'TSLA');
+    });
+
+    test('switching to Holdings remembers the selected tab’s height', async ({ page }) => {
+      let prefs = defaultResponses['GET /users/me/preferences'];
+      await page.route('**/users/me/preferences', (route) => {
+        if (route.request().method() === 'PUT') {
+          const patch = route.request().postDataJSON();
+          prefs = { ...prefs, ...patch, other_preference: { ...prefs.other_preference, ...patch.other_preference } };
+        }
+        return route.fulfill({ json: prefs });
+      });
+      await page.goto('/dashboard');
+      await expect(holdingsWidget(page).getByTitle('TSLA')).toBeVisible();
+      await gridSettled(page);
+      const saved = page.waitForResponse((r) =>
+        r.url().endsWith('/users/me/preferences') && r.request().method() === 'PUT'
+        && !!r.request().postDataJSON().other_preference?.dashboard);
+      await holdingsWidget(page).getByRole('button', { name: 'Holdings', exact: true }).click();
+      await expect(holdingsWidget(page).getByTitle('AAPL')).toBeVisible();
+      await saved;
+      await gridSettled(page);
+      await expectSteadyReload(page, 'AAPL');
+    });
+  });
+
+  test(`navigation removes dashboard actions while the next section loads at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await mockAPI(page, dashboardOverrides());
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    // Hold the lazy page module on the dev server or its production chunk.
+    await page.route(/\/MarketView\/MarketView\.tsx(\?|$)|\/assets\/MarketView-[\w-]+\.js$/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    try {
+      await page.goto('/dashboard');
+      const add = page.getByRole('button', { name: 'Add Symbol', exact: true });
+      await expect(add).toBeVisible({ timeout: 15000 });
+      await page.getByRole('button', { name: 'Market View', exact: true }).click();
+      await expect(page.locator('.page-loading--pane')).toBeVisible();
+      await expect(add).toHaveCount(0);
+    } finally {
+      release();
+    }
+    await expect(page.locator('.page-loading--pane')).toHaveCount(0);
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Market Indices & News
@@ -320,23 +542,12 @@ test.describe('Watchlist CRUD', () => {
   });
 
   test('add watchlist item', async ({ page }) => {
-    let addCaptured = null;
-
     await mockAPI(page, dashboardOverrides({
-      'POST /users/me/watchlists/*/items': (route) => {
-        const req = route.request();
-        addCaptured = req.postDataJSON();
-        return route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            watchlist_item_id: 'wi-new',
-            symbol: addCaptured?.symbol || 'AAPL',
-            name: 'Apple Inc.',
-          }),
-        });
+      'POST /users/me/watchlists/*/items': {
+        watchlist_item_id: 'wi-new',
+        symbol: 'AAPL',
+        name: 'Apple Inc.',
       },
-      // After add, the refetch of watchlist items returns the new item
       'GET /users/me/watchlists/*/items': {
         items: [],
         total: 0,
@@ -379,61 +590,31 @@ test.describe('Watchlist CRUD', () => {
       .first()
       .click();
 
-    // On page 2 now: click "Add to Watchlist" and wait for the POST to complete
-    await Promise.all([
+    await expect(dialog.getByText('$180.00')).toBeVisible();
+    await dialog.getByLabel('Notes').fill('Earnings');
+    await dialog.getByLabel('Above').fill('200');
+    await dialog.getByLabel('Below').fill('150');
+
+    // Switching between the desktop dialog and phone sheet must preserve the draft.
+    const desktop = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(dialog).toHaveAttribute('data-sheet', '');
+    await expect(dialog.getByLabel('Notes')).toHaveValue('Earnings');
+    await page.setViewportSize(desktop);
+    await expect(dialog).not.toHaveAttribute('data-sheet', '');
+
+    const [response] = await Promise.all([
       page.waitForResponse((r) => r.url().includes('/watchlists/') && r.request().method() === 'POST'),
-      page.getByRole('button', { name: 'Add to Watchlist' }).click(),
+      dialog.getByRole('button', { name: 'Add to Watchlist' }).click(),
     ]);
 
-    // Verify the POST was made with the correct symbol
-    expect(addCaptured).toBeTruthy();
-    expect(addCaptured.symbol).toBe('AAPL');
-  });
-
-  test('delete watchlist item', async ({ page }) => {
-    const item = sampleWatchlistItem({ watchlist_item_id: 'wi-del' });
-    let deleteCalled = false;
-
-    await mockAPI(page, dashboardOverrides({
-      'GET /users/me/watchlists/*/items': {
-        items: [item],
-        total: 1,
-      },
-      'GET /market-data/snapshots/stocks': {
-        snapshots: [
-          {
-            symbol: 'TSLA',
-            price: 250.0,
-            change: 5.0,
-            change_percent: 2.04,
-            previous_close: 245.0,
-          },
-        ],
-      },
-      'DELETE /users/me/watchlists/*/items/*': (route) => {
-        deleteCalled = true;
-        return route.fulfill({ status: 200, body: '{}' });
-      },
-    }));
-
-    await page.goto('/dashboard');
-
-    // Wait for the item to render
-    const row = holdingsWidget(page).getByTitle('TSLA');
-    await expect(row).toBeVisible();
-
-    // Right-click to open the row's context menu (Radix ContextMenu)
-    await row.click({ button: 'right' });
-
-    // Click "Delete" in context menu (Radix renders items as role="menuitem")
-    // and wait for the DELETE to complete
-    await Promise.all([
-      page.waitForResponse((r) => r.url().includes('/watchlists/') && r.request().method() === 'DELETE'),
-      page.getByRole('menuitem', { name: 'Delete' }).click(),
-    ]);
-
-    // Verify the DELETE request was made
-    expect(deleteCalled).toBe(true);
+    expect(new URL(response.url()).pathname).toBe('/api/v1/users/me/watchlists/wl-1/items');
+    expect(response.request().postDataJSON()).toMatchObject({
+      symbol: 'AAPL',
+      notes: 'Earnings',
+      alert_settings: { price_above: 200, price_below: 150 },
+    });
+    await expect(dialog).toBeHidden();
   });
 });
 
@@ -584,8 +765,8 @@ test.describe('Portfolio CRUD', () => {
     // Verify the POST payload
     expect(addCaptured).toBeTruthy();
     expect(addCaptured.symbol).toBe('AAPL');
-    expect(addCaptured.quantity).toBe('25');
-    expect(addCaptured.average_cost).toBe('150');
+    expect(addCaptured.quantity).toBe(25);
+    expect(addCaptured.average_cost).toBe(150);
   });
 
   test('edit portfolio holding', async ({ page }) => {

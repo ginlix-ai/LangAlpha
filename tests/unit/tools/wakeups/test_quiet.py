@@ -3,7 +3,7 @@
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from ptc_agent.agent.middleware.direct_mcp import METADATA_KEY
+from harness.agent.middleware.direct_mcp import METADATA_KEY
 from src.tools.wakeups import tool as tool_mod
 from src.tools.wakeups.quiet import quiet_refusal
 from tests.unit.tools.wakeups.conftest import configurable
@@ -154,7 +154,7 @@ async def test_an_accepted_quiet_ends_the_turn_and_says_nothing_changed(db):
     )
     assert (text, artifact, error) == (
         "Ended without a reply.",
-        {"quiet": True, "changed": False, "set": [], "cancelled": []},
+        {"quiet": True, "changed": False, "set": [], "cancelled": [], "ends_turn": True},
         False,
     )
 
@@ -166,7 +166,7 @@ async def test_a_quiet_check_that_set_a_wakeup_reports_a_change(db):
         messages=[wake_input()],
         wake_turn=True,
     )
-    assert (artifact["quiet"], artifact["changed"]) == (True, True)
+    assert (artifact["quiet"], artifact["changed"], artifact["ends_turn"]) == (True, True, True)
     # The closing line names what the check changed, as the listing shows it.
     assert [(w["kind"], w["at"]) for w in artifact["set"]] == [("at", "2026-10-21T08:30:00+08:00")]
     assert artifact["cancelled"] == []
@@ -181,7 +181,7 @@ async def test_quiet_on_a_turn_with_a_user_message_is_an_error_and_does_not_end_
     assert text == (
         "quiet only ends a turn a wakeup started; this turn has a user message, so reply to it."
     )
-    assert (artifact["quiet"], error) == (False, True)
+    assert (artifact["quiet"], "ends_turn" in artifact, error) == (False, False, True)
 
 
 @pytest.mark.asyncio
@@ -199,7 +199,7 @@ async def test_quiet_after_an_order_is_an_error_that_asks_for_a_reply(db):
         "quiet ends a check that found nothing to tell; this turn acted on an order "
         "or handed work to an analyst, so tell the user what you did."
     )
-    assert (artifact["quiet"], error) == (False, True)
+    assert (artifact["quiet"], "ends_turn" in artifact, error) == (False, False, True)
 
 
 @pytest.mark.asyncio

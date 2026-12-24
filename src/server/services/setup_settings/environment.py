@@ -12,7 +12,7 @@ import os
 from collections.abc import Mapping
 from types import MappingProxyType
 
-from ptc_agent.config.core import kind_refusals
+from harness.config.core import kind_refusals
 from src.server.services.setup_settings.catalog import (
     INSTALL_GROUPS_SETTING,
     PROVIDER_SETTING,

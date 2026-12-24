@@ -3,8 +3,8 @@
 Whether a settle is news and what it says is ``services/notices.settle_news``,
 which the desktop's ``user_notification`` job asks too; this executor sends
 it through APNs. Always registered, push configured or not: a row whose type
-has no executor nacks toward dead, and a server whose key was removed still
-has rows to drain.
+no live drainer can run is nacked toward dead, and a server whose key was
+removed still has rows to drain.
 """
 
 from __future__ import annotations
@@ -93,7 +93,7 @@ async def _badge(user_id: str) -> int:
     workspaces' threads the user reaches among them."""
     reach = await reach_of(user_id)
     if reach is not None and reach.workspace_ids:
-        return await count_shared_attention(user_id, sorted(reach.workspace_ids))
+        return await count_shared_attention(user_id, sorted(reach.workspace_ids), team_ids=reach.team_ids)
     return await count_threads_needing_attention(user_id)
 
 
@@ -144,8 +144,10 @@ async def execute_push(job: Dict[str, Any]) -> None:
 
     # The devices are sent to at once. A database error on one counts as a
     # miss to retry, so the devices already reached are still recorded.
+    # A later turn summary must not replace an execution alert on the lock screen.
+    collapse_id = payload.get("wakeup_id") or thread_id
     outcomes = await asyncio.gather(
-        *(_deliver(client, d, aps_payload, thread_id, deadline) for d in targets),
+        *(_deliver(client, d, aps_payload, collapse_id, deadline) for d in targets),
         return_exceptions=True,
     )
     sent = [
@@ -164,7 +166,7 @@ async def execute_push(job: Dict[str, Any]) -> None:
         # Fresh runway for the writes below and the ack, so no other worker
         # claims the job and sends again before what this one sent is recorded.
         # A lost fence changes nothing here: recording it still helps.
-        from src.server.services.hook_outbox import LEASE_SECONDS
+        from src.server.ports.outbox import LEASE_SECONDS
 
         await outbox_db.extend_job_lease(
             str(job_id), LEASE_SECONDS, attempts=job["attempts"]
@@ -180,6 +182,6 @@ async def execute_push(job: Dict[str, Any]) -> None:
 
 def register_outbox_executors() -> None:
     """Bind the push executor. Must run before the drainer starts."""
-    from src.server.services.hook_outbox import register_hook_executor
+    from src.server.ports.outbox import register_hook_executor
 
     register_hook_executor("push", execute_push)

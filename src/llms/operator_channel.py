@@ -387,10 +387,13 @@ INLINE_TOOLS_BETA = "inline-tools-2026-09-15"
 def carries_tool_changes(model: Any) -> bool:
     """Whether *model* takes ``tool_addition`` / ``tool_removal`` on the system channel.
 
-    The official host only, on the models whose profile says they serve
-    mid-conversation tool changes: a compatible host that places a system entry
-    is no evidence it reads the blocks inside one, and an entry it misreads
-    turns tools on or off without the model knowing.
+    The official host only: a compatible host that places a system entry is no
+    evidence it reads the blocks inside one, and an entry it misreads turns
+    tools on or off without the model knowing. There every model that serves
+    the system role takes the changes too, so the channel answers for both. The
+    client's own profile is not asked: it ships with langchain-anthropic, which
+    does not know a model on the day it launches, and a thread told no sends a
+    reworded ``tools`` array, which costs it every earlier thinking block.
     """
     try:
         from langchain_anthropic import ChatAnthropic
@@ -400,7 +403,6 @@ def carries_tool_changes(model: Any) -> bool:
         isinstance(model, ChatAnthropic)
         and resolve_operator_channel(model) == "system"
         and _resolved_host(getattr(model, "anthropic_api_url", None)) == OFFICIAL_ANTHROPIC_HOST
-        and bool((getattr(model, "profile", None) or {}).get("mid_conversation_tools"))
     )
 
 

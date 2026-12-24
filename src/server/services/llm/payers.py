@@ -18,7 +18,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from ptc_agent.config.agent import CredentialPayer, Payer
+from harness.config.agent import CredentialPayer, Payer
 from src.config import settings as app_settings
 from src.llms.claude_code import is_claude_code_model
 from src.llms.llm import LLM as LLMFactory
@@ -46,7 +46,7 @@ from .clients import (
     credential_route,
     plan_includes,
 )
-from .config import deployment_key, deployment_llm, plan_exempt_models
+from .config import deployment_key, deployment_llm, plan_exempt_models, saved_default_model
 
 
 class ModelPayer(BaseModel):
@@ -131,6 +131,25 @@ def route_payer(route: Route, mc) -> CredentialPayer | None:
         # A provider the user added is named as they named it.
         return CredentialPayer("own_key", mc.get_display_name(holder) if info else holder)
     return None
+
+
+async def model_payer(user_id: str, model: str | None) -> Payer | None:
+    """Who a turn on ``model`` bills, None for the account's default; None
+    when nothing serves it, or the user's policy keeps turns off it."""
+    model_pref, own = await asyncio.gather(
+        user_models.get_model_preference(user_id), own_access(user_id, sign_ins=False)
+    )
+    llm = deployment_llm()
+    name = model or saved_default_model(model_pref, "primary") or (llm.name if llm else None)
+    if not name or policy_refuses(own.policy, model_pref, name):
+        return None
+    route = await credential_route(
+        user_id, name, is_byok=own.api_keys, policy=own.policy, _pref_cache=model_pref,
+    )
+    if isinstance(route, NoRoute):
+        return None
+    paid = route_payer(route, LLMFactory.get_model_config())
+    return (paid or source_payer("platform")).payer
 
 
 async def _sign_ins(user_id: str) -> dict[str, dict | None]:

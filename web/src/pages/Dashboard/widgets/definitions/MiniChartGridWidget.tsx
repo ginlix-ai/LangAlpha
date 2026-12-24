@@ -7,11 +7,11 @@ import { useNavigate } from 'react-router';
 import { useDashboardContext } from '../framework/DashboardDataContext';
 import { registerWidget } from '../framework/WidgetRegistry';
 import { WidgetCardMeta } from '../framework/widgetCardSlots';
-import { useWidgetContextExport } from '../framework/contextSnapshot';
+import { useWidgetContextExport } from '@/lib/chatContext/contextSnapshot';
 import {
   serializeRowsToMarkdown,
-  wrapWidgetContext,
 } from '../framework/snapshotSerializers';
+import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import { MiniChartGridConfigSchema } from '../framework/configSchemas';
 import {
   currencyForSymbol,
@@ -274,13 +274,10 @@ function MiniChartGridWidget({ instance }: WidgetRenderProps<MiniChartGridConfig
                   key={cell.symbol}
                   type="button"
                   onClick={() => navigate(`/market?symbol=${encodeURIComponent(cell.symbol)}`)}
-                  className="widget-drag-cancel p-2 rounded-lg border text-left transition-colors"
+                  className="widget-drag-cancel p-2 rounded-lg border text-left transition-colors border-(--color-border-muted) hover:border-(--color-border-default)"
                   style={{
                     backgroundColor: 'var(--color-bg-card)',
-                    borderColor: 'var(--color-border-muted)',
                   }}
-                  onMouseEnter={(e) => (e.currentTarget.style.borderColor = 'var(--color-border-default)')}
-                  onMouseLeave={(e) => (e.currentTarget.style.borderColor = 'var(--color-border-muted)')}
                 >
                   <div className="flex items-center justify-between">
                     <span

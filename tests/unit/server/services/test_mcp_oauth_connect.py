@@ -55,7 +55,8 @@ from src.server.services.mcp_oauth.redirects import (
     sanitize_web_origin,
 )
 from src.server.database.mcp_oauth import ConnectionStatus
-from src.server.utils.egress_guard import EgressBlockedError, PinnedTarget
+from src.utils.egress_guard import EgressBlockedError, PinnedTarget
+from tests.unit.packs.deployment import runs
 
 USER_ID = "user-connect-1"
 # The space is deliberate: it proves the redirect percent-encodes the name.
@@ -66,6 +67,8 @@ ISSUER = "https://auth.demo.test"
 AUTH_HOST = "auth.demo.test"
 STATE_PREFIX = "mcp:oauth:state:"
 INFLIGHT_PREFIX = "mcp:oauth:inflight:"
+#: Brokerages, their consent groups and the orders a reconnect refuses are finance's.
+finance = pytest.mark.pack("finance")
 # Two addresses on the one host a shipped brokerage answers on, because host is
 # what joins a row to a vendor: the row is the user's to edit once it exists,
 # and a sibling path is still that vendor.
@@ -293,11 +296,20 @@ def phase1(monkeypatch) -> SimpleNamespace:
             url=url, host=AUTH_HOST, ip="203.0.113.10", authority=AUTH_HOST
         )
 
+    # The record's secrets are sealed by Postgres. Passed through here, so the
+    # suite reads the record as the flow uses it; test_mcp_oauth_connect_state
+    # covers the sealing itself.
+    async def _through(values):
+        return list(values)
+
     monkeypatch.setattr(connect, "_discover", _discover)
     monkeypatch.setattr(connect, "_register_client", _register_client)
     monkeypatch.setattr(connect, "get_catalog_server", _get_catalog_server)
     monkeypatch.setattr(connect, "oauth_http_client", _fake_http_client)
-    monkeypatch.setattr("src.server.utils.egress_guard.pin_public_url", _pin)
+    monkeypatch.setattr(connect, "seal_texts", _through)
+    monkeypatch.setattr(connect, "open_texts", _through)
+    monkeypatch.setattr(connect, "encryption_configured", lambda: True)
+    monkeypatch.setattr("src.utils.egress_guard.pin_public_url", _pin)
     return env
 
 
@@ -398,9 +410,11 @@ def phase2(monkeypatch) -> SimpleNamespace:
         env.write_conns.append(conn)
         return []
 
-    monkeypatch.setattr(
-        connect, "refuse_attempts_on_connection_change", _refuse_open_orders
-    )
+    if runs("finance"):
+        monkeypatch.setattr(
+            "src.packs.finance.database.order_attempts.refuse_attempts_on_connection_change",
+            _refuse_open_orders,
+        )
     monkeypatch.setattr(connect, "own_description_scope", AsyncMock(return_value=[]))
     monkeypatch.setattr(connect, "drop_descriptions", AsyncMock())
     monkeypatch.setattr(
@@ -411,6 +425,9 @@ def phase2(monkeypatch) -> SimpleNamespace:
         connect, "get_running_workspace_ids_for_user", _running_workspaces
     )
     monkeypatch.setattr(connect, "schedule_proactive_apply", _schedule_proactive_apply)
+    # No connection before this one, so there is nothing to revoke at the
+    # vendor; test_mcp_oauth_revocation covers a reconnect that replaces one.
+    monkeypatch.setattr(connect, "get_connection", AsyncMock(return_value=None))
     return env
 
 
@@ -570,7 +587,8 @@ class TestRegistrationReuse:
         return SimpleNamespace(
             client_info=client_info.model_dump(mode="json", exclude_none=True),
             client_secret="sec-1",
-            as_metadata={"issuer": str(_as_metadata().issuer)},
+            server_url=SERVER_URL,
+            as_metadata=_as_metadata().model_dump(mode="json", exclude_none=True),
         )
 
     def _metadata_for(
@@ -591,7 +609,7 @@ class TestRegistrationReuse:
     async def test_reuses_while_issuer_and_redirect_still_fit(self, monkeypatch):
         stored = _client_info()
         monkeypatch.setattr(
-            connect, "get_connection", AsyncMock(return_value=self._existing(stored))
+            connect, "get_refresh_bundle", AsyncMock(return_value=self._existing(stored))
         )
         send = AsyncMock(side_effect=AssertionError("re-registered"))
         monkeypatch.setattr(connect, "pinned_send", send)
@@ -600,6 +618,7 @@ class TestRegistrationReuse:
             object(),
             user_id=USER_ID,
             server_name=SERVER_NAME,
+            server_url=SERVER_URL,
             as_metadata=_as_metadata(),
             client_metadata=self._metadata_for(callback_uri()),
             auth_base_url=ISSUER,
@@ -616,7 +635,7 @@ class TestRegistrationReuse:
         request with no in-product path back."""
         stored = _client_info(redirect_uris=["https://old.example.test/oauth/cb"])
         monkeypatch.setattr(
-            connect, "get_connection", AsyncMock(return_value=self._existing(stored))
+            connect, "get_refresh_bundle", AsyncMock(return_value=self._existing(stored))
         )
         fresh = _client_info(client_id="client-fresh")
         monkeypatch.setattr(
@@ -633,6 +652,7 @@ class TestRegistrationReuse:
             object(),
             user_id=USER_ID,
             server_name=SERVER_NAME,
+            server_url=SERVER_URL,
             as_metadata=_as_metadata(),
             client_metadata=self._metadata_for(callback_uri()),
             auth_base_url=ISSUER,
@@ -660,7 +680,7 @@ class TestRegistrationReuse:
         named code is the one the RFC defines, and a bare 400 is the fallback
         for a server that refuses our optional members without saying so.
         """
-        monkeypatch.setattr(connect, "get_connection", AsyncMock(return_value=None))
+        monkeypatch.setattr(connect, "get_refresh_bundle", AsyncMock(return_value=None))
         sent: list[dict] = []
 
         async def send(_client, request):
@@ -679,6 +699,7 @@ class TestRegistrationReuse:
             object(),
             user_id=USER_ID,
             server_name=SERVER_NAME,
+            server_url=SERVER_URL,
             as_metadata=_as_metadata(),
             client_metadata=self._metadata_for(callback_uri(), scope="a:read a:write"),
             auth_base_url=ISSUER,
@@ -714,7 +735,7 @@ class TestRegistrationReuse:
         """
         stored = _client_info(scope="notes.read")
         monkeypatch.setattr(
-            connect, "get_connection", AsyncMock(return_value=self._existing(stored))
+            connect, "get_refresh_bundle", AsyncMock(return_value=self._existing(stored))
         )
         fresh = _client_info(client_id="client-fresh", scope="notes.read offline_access")
         monkeypatch.setattr(
@@ -731,6 +752,7 @@ class TestRegistrationReuse:
             object(),
             user_id=USER_ID,
             server_name=SERVER_NAME,
+            server_url=SERVER_URL,
             as_metadata=_as_metadata(),
             client_metadata=self._metadata_for(
                 callback_uri(), scope="notes.read offline_access"
@@ -750,7 +772,7 @@ class TestRegistrationReuse:
         stored = _client_info()
         assert stored.scope is None
         monkeypatch.setattr(
-            connect, "get_connection", AsyncMock(return_value=self._existing(stored))
+            connect, "get_refresh_bundle", AsyncMock(return_value=self._existing(stored))
         )
         send = AsyncMock(side_effect=AssertionError("re-registered"))
         monkeypatch.setattr(connect, "pinned_send", send)
@@ -759,6 +781,7 @@ class TestRegistrationReuse:
             object(),
             user_id=USER_ID,
             server_name=SERVER_NAME,
+            server_url=SERVER_URL,
             as_metadata=_as_metadata(),
             client_metadata=self._metadata_for(
                 callback_uri(), scope="notes.read offline_access"
@@ -789,7 +812,7 @@ class TestRegistrationReuse:
         fixed by sending less metadata, and the real status is what the caller
         needs to see.
         """
-        monkeypatch.setattr(connect, "get_connection", AsyncMock(return_value=None))
+        monkeypatch.setattr(connect, "get_refresh_bundle", AsyncMock(return_value=None))
         sent: list[dict] = []
 
         async def send(_client, request):
@@ -803,6 +826,7 @@ class TestRegistrationReuse:
                 object(),
                 user_id=USER_ID,
                 server_name=SERVER_NAME,
+                server_url=SERVER_URL,
                 as_metadata=_as_metadata(),
                 client_metadata=self._metadata_for(callback_uri()),
                 auth_base_url=ISSUER,
@@ -831,7 +855,7 @@ class TestRegistrationReuse:
         """
         stored = _client_info(scope="notes.read notes.write admin offline_access")
         monkeypatch.setattr(
-            connect, "get_connection", AsyncMock(return_value=self._existing(stored))
+            connect, "get_refresh_bundle", AsyncMock(return_value=self._existing(stored))
         )
         send = AsyncMock(side_effect=AssertionError("re-registered"))
         monkeypatch.setattr(connect, "pinned_send", send)
@@ -840,6 +864,7 @@ class TestRegistrationReuse:
             object(),
             user_id=USER_ID,
             server_name=SERVER_NAME,
+            server_url=SERVER_URL,
             as_metadata=_as_metadata(),
             client_metadata=self._metadata_for(
                 callback_uri(), scope="notes.read offline_access"
@@ -868,7 +893,7 @@ class TestRegistrationReuse:
         """
         stored = _client_info(scope="notes.read notes.write admin offline_access")
         monkeypatch.setattr(
-            connect, "get_connection", AsyncMock(return_value=self._existing(stored))
+            connect, "get_refresh_bundle", AsyncMock(return_value=self._existing(stored))
         )
         monkeypatch.setattr(
             connect, "pinned_send", AsyncMock(side_effect=AssertionError("re-registered"))
@@ -878,6 +903,7 @@ class TestRegistrationReuse:
             object(),
             user_id=USER_ID,
             server_name=SERVER_NAME,
+            server_url=SERVER_URL,
             as_metadata=_as_metadata(),
             client_metadata=self._metadata_for(
                 callback_uri(), scope="notes.read offline_access"
@@ -892,16 +918,18 @@ class TestRegistrationReuse:
                 mode="json", exclude_none=True, exclude={"client_secret"}
             ),
             client_secret="sec-1",
-            as_metadata={"issuer": str(_as_metadata().issuer)},
+            server_url=SERVER_URL,
+            as_metadata=_as_metadata().model_dump(mode="json", exclude_none=True),
         )
         monkeypatch.setattr(
-            connect, "get_connection", AsyncMock(return_value=persisted)
+            connect, "get_refresh_bundle", AsyncMock(return_value=persisted)
         )
 
         again, authorize_scope = await connect._register_client(
             object(),
             user_id=USER_ID,
             server_name=SERVER_NAME,
+            server_url=SERVER_URL,
             as_metadata=_as_metadata(),
             client_metadata=self._metadata_for(
                 callback_uri(), scope="notes.read notes.write admin offline_access"
@@ -926,7 +954,7 @@ class TestRegistrationReuse:
         """
         stored = _client_info(client_id="https://app.example.test/client.json")
         monkeypatch.setattr(
-            connect, "get_connection", AsyncMock(return_value=self._existing(stored))
+            connect, "get_refresh_bundle", AsyncMock(return_value=self._existing(stored))
         )
         monkeypatch.setattr(
             connect, "create_client_registration_request", lambda *a: object()
@@ -943,6 +971,7 @@ class TestRegistrationReuse:
             object(),
             user_id=USER_ID,
             server_name=SERVER_NAME,
+            server_url=SERVER_URL,
             as_metadata=_as_metadata(),
             client_metadata=self._metadata_for(callback_uri()),
             auth_base_url=ISSUER,
@@ -958,7 +987,7 @@ class TestRegistrationReuse:
         attempt, and is told the same thing. The AS named what it rejected;
         that is the answer worth surfacing.
         """
-        monkeypatch.setattr(connect, "get_connection", AsyncMock(return_value=None))
+        monkeypatch.setattr(connect, "get_refresh_bundle", AsyncMock(return_value=None))
         sent: list[dict] = []
 
         async def send(_client, request):
@@ -972,6 +1001,7 @@ class TestRegistrationReuse:
                 object(),
                 user_id=USER_ID,
                 server_name=SERVER_NAME,
+                server_url=SERVER_URL,
                 as_metadata=_as_metadata(),
                 client_metadata=self._metadata_for(callback_uri()),
                 auth_base_url=ISSUER,
@@ -1016,7 +1046,7 @@ class TestRegistrationRefusals:
     async def test_refused_with_the_status_and_never_the_body(
         self, monkeypatch, status, content_type, body, expected
     ):
-        monkeypatch.setattr(connect, "get_connection", AsyncMock(return_value=None))
+        monkeypatch.setattr(connect, "get_refresh_bundle", AsyncMock(return_value=None))
         answer = httpx2.Response(
             status, headers={"content-type": content_type}, content=body
         )
@@ -1027,6 +1057,7 @@ class TestRegistrationRefusals:
                 object(),
                 user_id=USER_ID,
                 server_name=SERVER_NAME,
+                server_url=SERVER_URL,
                 as_metadata=_as_metadata(),
                 client_metadata=self._metadata_for(callback_uri()),
                 auth_base_url=ISSUER,
@@ -1050,7 +1081,7 @@ class TestRegistrationRefusals:
     async def test_a_registration_that_never_lands_is_refused_too(
         self, monkeypatch, failure
     ):
-        monkeypatch.setattr(connect, "get_connection", AsyncMock(return_value=None))
+        monkeypatch.setattr(connect, "get_refresh_bundle", AsyncMock(return_value=None))
         monkeypatch.setattr(connect, "pinned_send", AsyncMock(side_effect=failure))
 
         with pytest.raises(McpOAuthError, match="sign-in could not be set up"):
@@ -1058,6 +1089,7 @@ class TestRegistrationRefusals:
                 object(),
                 user_id=USER_ID,
                 server_name=SERVER_NAME,
+                server_url=SERVER_URL,
                 as_metadata=_as_metadata(),
                 client_metadata=self._metadata_for(callback_uri()),
                 auth_base_url=ISSUER,
@@ -1554,8 +1586,9 @@ class TestExclusiveVendorScope:
         async def _get_connection(user_id, name, **kwargs):
             return env.connections.get(name)
 
-        async def _disconnect_server(user_id, name):
+        async def _disconnect_server(user_id, name, *, revoke_at_vendor=True):
             env.disconnected.append(name)
+            env.revoked_at_vendor = revoke_at_vendor
             return True
 
         monkeypatch.setattr(connect, "list_catalog_servers", _list_catalog_servers)
@@ -1566,6 +1599,7 @@ class TestExclusiveVendorScope:
         )
         return env
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_second_row_at_the_vendor_retires_the_first_connect(
         self, redis, phase1
@@ -1599,6 +1633,7 @@ class TestExclusiveVendorScope:
 
         assert f"{STATE_PREFIX}{first.state}" in redis.store
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_connect_retires_the_row_the_vendor_just_dropped(
         self, redis, phase1, phase2, siblings
@@ -1626,6 +1661,7 @@ class TestExclusiveVendorScope:
         # vendor whatever else the user has connected.
         assert siblings.disconnected == ["my_ibkr"]
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_row_already_revoked_is_left_where_it_is(
         self, redis, phase1, phase2, siblings
@@ -1650,6 +1686,7 @@ class TestExclusiveVendorScope:
         assert await _callback(started, code="code-1") == self.CONNECTED
         assert siblings.disconnected == []
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_sibling_that_cannot_be_retired_does_not_fail_the_connect(
         self, redis, phase1, phase2, siblings, monkeypatch
@@ -2604,6 +2641,7 @@ class TestIssuerReconciliation:
 # ---------------------------------------------------------------------------
 
 
+@finance
 class TestConsentIsSettledFirst:
     """A brokerage connect that has no selection to record is refused, and it
     is refused before anything is created at the vendor."""
@@ -2701,6 +2739,7 @@ class TestOlderShapedStateAtABrokerage:
         redis.store.clear()
         redis.park(started.state, record)
 
+    @finance
     @pytest.mark.asyncio
     async def test_it_is_refused_before_the_code_is_spent(
         self, redis, phase1, phase2, monkeypatch
@@ -2772,11 +2811,26 @@ class TestConsentReachesTheLiveGrants:
 
         await _callback(started, code="auth-code-1")
 
-        # The row, its grants' consent, and the refusal of the orders proposed
-        # against whatever login the row held before this exchange.
+        # The row and its grants' consent, and with finance the refusal of
+        # the orders proposed against the login the row held before.
+        handles = phase2.write_conns
+        assert len(handles) == (3 if runs("finance") else 2)
+        assert handles[0] is not None
+        assert all(handle is handles[0] for handle in handles)
+
+    @finance
+    @pytest.mark.asyncio
+    async def test_the_orders_refused_for_the_old_login_ride_it_too(
+        self, redis, phase1, phase2
+    ):
+        """The orders proposed against whatever login the row held before
+        this exchange are refused in the same transaction."""
+        started = await start_connect(USER_ID, SERVER_NAME)
+
+        await _callback(started, code="auth-code-1")
+
         handles = phase2.write_conns
         assert len(handles) == 3
-        assert handles[0] is not None
         assert all(handle is handles[0] for handle in handles)
         assert phase2.refusals == [(USER_ID, SERVER_NAME)]
 
@@ -2798,3 +2852,43 @@ class TestConsentReachesTheLiveGrants:
             f"{DEFAULT_RETURN_TO}?mcp_error=internal&server={SERVER_NAME_Q}"
         )
         assert phase2.bumps == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("selected,requested,issued,stored", [
+    (["account"], "trade:read", "trade:read", ["account"]),
+    (["account", "trading"], "trade:read order:write", "trade:read", ["account"]),
+    (["account", "trading"], "trade:read order:write", "trade:read order:write", ["account", "trading"]),
+    (["account"], "trade:read", "order:write", None),
+    (["account"], "trade:read", "trade:read order:write", ["account"]),
+])
+async def test_connector_scopes(
+    monkeypatch, redis, phase1, phase2, selected, requested, issued, stored
+):
+    from src.server.services.connector_families import Curation, Curated, Group
+
+    policy = Curated(
+        {"account": Group("account", 0), "trading": Group("trading", 1, requires=("account",))},
+        Curation(
+            tools={"account": ("view",), "trading": ("submit",)},
+            oauth_scopes={"account": ("trade:read",), "trading": ("order:write",)},
+        ),
+    )
+    monkeypatch.setattr(connect.connector_families, "member_for_url", lambda url: "demo")
+    monkeypatch.setattr(connect.connector_families, "curated", lambda member: policy)
+    advertised = ["trade:read", "order:write", "ranking:read", "research:write"]
+    phase1.as_metadata = _as_metadata(scopes_supported=advertised)
+    phase1.client_info = _client_info(scope=" ".join(advertised))
+    phase2.payload = _token_payload(scope=issued)
+    register = AsyncMock(wraps=connect._register_client)
+    monkeypatch.setattr(connect, "_register_client", register)
+    started = await start_connect(USER_ID, SERVER_NAME, granted_capabilities=selected)
+    assert register.await_args.kwargs["client_metadata"].scope == requested
+    assert _query(started.authorize_url)["scope"] == requested
+    assert redis.only_record()["scope"] == requested
+    await _callback(started, code="auth-code")
+    if stored is None:
+        assert not phase2.upserts
+    else:
+        [connection] = phase2.upserts
+        assert connection["granted_capabilities"] == stored

@@ -6,19 +6,19 @@ holds more firings than its cap.
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.config.agent import Admitted, CompactionConfig, IdleCompactConfig
+from harness.config.agent import Admitted, CompactionConfig, IdleCompactConfig
 from src.config import features
 from src.server.services import idle_compaction
 from src.server.services.idle_compaction import Firing, IdleCompactionSweeper, arm_after_turn, plan_firing, start_sweeper
 from src.server.services.llm.config import apply_compaction
 from src.llms.preferences import Tuning
+from src.config.models import FeatureFlagOverride
 
 T = 1_000_000.0
 SETTINGS = CompactionConfig()
@@ -26,8 +26,14 @@ LEAD = SETTINGS.idle_compact.lead_seconds
 
 
 def _feature(monkeypatch, on: bool) -> None:
-    spec = features.FEATURES["idle_compaction"]
-    monkeypatch.setitem(features.FEATURES, "idle_compaction", dataclasses.replace(spec, enabled=on))
+    """The deployment's ``features:`` entry for idle_compaction."""
+    config = features.get_infrastructure_config()
+    overrides = {**config.features, "idle_compaction": FeatureFlagOverride(enabled=on)}
+    monkeypatch.setattr(
+        features,
+        "get_infrastructure_config",
+        lambda: config.model_copy(update={"features": overrides}),
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -141,11 +147,11 @@ def armed():
     arm, disarm = AsyncMock(), AsyncMock()
     state = SimpleNamespace(computer={"status": "running", "kind": "ssh"}, stop=None)
     with (
-        patch("src.server.app.setup.agent_config", SimpleNamespace(compaction=SETTINGS)),
+        patch("src.server.runtime.agent_config", SimpleNamespace(compaction=SETTINGS)),
         patch("src.server.database.runs.lifecycle.get_latest_attempt", latest),
         patch(
             "src.server.database.conversation.threads_read.get_thread_branch_read",
-            AsyncMock(return_value=SimpleNamespace(checkpoint_id="cp-1")),
+            AsyncMock(return_value=SimpleNamespace(checkpoint_id="cp-1", fork=None)),
         ),
         patch("src.server.utils.checkpoint_helpers.get_checkpointer", return_value=saver),
         patch(
@@ -165,6 +171,17 @@ def armed():
 
 
 JOB = {"payload": {"thread_id": "t-1", "run_id": "run-1", "user_id": "u-1", "workspace_id": "ws-1"}}
+
+
+@pytest.mark.asyncio
+async def test_a_saved_side_chat_does_not_spend_on_an_idle_summary(armed):
+    with patch(
+        "src.server.database.conversation.threads_read.get_thread_branch_read",
+        AsyncMock(return_value=SimpleNamespace(fork={"kind": "side_chat"})),
+    ):
+        await arm_after_turn(JOB)
+    armed.saver.aget_tuple.assert_not_awaited()
+    armed.arm.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -203,7 +220,7 @@ async def test_with_start_computer_off_its_idle_stop_comes_first_and_nothing_is_
     armed.state.computer = {"status": "running", "kind": "e2b"}
     armed.state.stop = _at(T + 900)
 
-    with patch("src.server.app.setup.agent_config", SimpleNamespace(compaction=settings)):
+    with patch("src.server.runtime.agent_config", SimpleNamespace(compaction=settings)):
         await arm_after_turn(JOB)
         armed.state.computer = {"status": "stopped", "kind": "e2b"}
         await arm_after_turn(JOB)
@@ -240,7 +257,7 @@ async def test_a_claude_code_thread_whose_cli_runs_elsewhere_arms_whatever_its_c
     timed = AsyncMock(return_value=Firing("CC", _at(T + 3600 - LEAD), _at(T + 3600 - 300)))
     off = AsyncMock(return_value=True)
     with (
-        patch("src.server.app.setup.agent_config", SimpleNamespace(compaction=settings)),
+        patch("src.server.runtime.agent_config", SimpleNamespace(compaction=settings)),
         patch.object(idle_compaction, "cli_off_computer", off),
         patch.object(idle_compaction, "_claude_code_firing", timed),
         patch("src.server.database.computer.get_computer_for_workspace", AsyncMock()) as computer,
@@ -406,3 +423,31 @@ async def test_a_claim_that_returns_after_a_stop_starts_nothing(table, caplog):
     assert await sweeper.sweep_once() == 0
     sweeper._fire.assert_not_called()
     assert "idle=discard reason=shutdown kind=I1 thread_id=t-1" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_claude_code_arm_reads_the_sessions_pin_in_the_threads_scope(monkeypatch):
+    """An unchanged bot's session is not due a move, as its turn start would
+    find; one whose switches changed since is, at once."""
+    from harness.agent.prompts import release
+    from harness.agent.subagents.ceiling import ToolCeiling
+    from src.server.services.agent_profiles import EVERY_PART, TurnScope
+
+    bot = TurnScope(None, ToolCeiling.of(["web"], None))
+    with bot.bound():
+        recorded = release.configuration()
+    stamp = _at(T).isoformat().replace("+00:00", "Z")
+    usage = {"input_tokens": 10, "cache_read_input_tokens": 990, "cache_creation_input_tokens": 0, "output_tokens": 0,
+             "cache_creation": {"ephemeral_1h_input_tokens": 10}}
+    pin = {"system_prompt": "p", "tools": [], "source_digest": release.source_digest(),
+           "prompt_version": release.prompt_version(), "configuration": recorded}
+    session = {"session_id": "s", "pinned": pin, "entries": [{"type": "assistant", "timestamp": stamp, "message": {"usage": usage}}]}
+    scope = AsyncMock(return_value=bot)
+    monkeypatch.setattr("src.server.services.agent_profiles.read_thread_scope", scope)
+    monkeypatch.setattr("src.server.utils.checkpoint_helpers.read_claude_session", AsyncMock(return_value=session))
+    rules = {"threshold": 300_000, "floor_tokens": 150_000, "requested_at": T, "at": T}
+
+    assert await idle_compaction._claude_code_firing("t-1", "cp-1", rules, stop_at=None, lead=LEAD) == "under_cold"
+    scope.return_value = EVERY_PART
+    firing = await idle_compaction._claude_code_firing("t-1", "cp-1", rules, stop_at=None, lead=LEAD)
+    assert firing.kind == "CC"

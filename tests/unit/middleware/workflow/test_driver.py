@@ -10,20 +10,20 @@ import pytest
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command
 
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent.registry import (
     TIME_LIMIT_CANCEL,
     BackgroundTaskRegistry,
 )
-from ptc_agent.agent.middleware.background_subagent.workflow.driver import (
+from harness.agent.middleware.background_subagent.workflow.driver import (
     WorkflowDriver,
     WorkflowRunError,
     WorkflowRunSpec,
 )
-from ptc_agent.agent.middleware.background_subagent.workflow.emitter import (
+from harness.agent.middleware.background_subagent.workflow.emitter import (
     WorkflowEmitter,
 )
-from ptc_agent.agent.middleware.background_subagent.workflow.engine import compile_check
-from ptc_agent.agent.middleware.background_subagent.workflow.ui_snapshot import (
+from harness.agent.middleware.background_subagent.workflow.engine import compile_check
+from harness.agent.middleware.background_subagent.workflow.ui_snapshot import (
     read_task_result,
 )
 from src.config.models import WorkflowOrchestrationConfig
@@ -867,9 +867,12 @@ async def test_a_further_stop_does_not_cut_off_the_time_limit_terminal() -> None
         _script("return await agent('park');"), behaviors=[Hang(started)]
     )
     finalize = driver._finalize
+    finalizing = asyncio.Event()
+    release = asyncio.Event()
 
     async def slow_finalize(*args, **kwargs):
-        await asyncio.sleep(0.1)
+        finalizing.set()
+        await release.wait()
         await finalize(*args, **kwargs)
 
     driver._finalize = slow_finalize
@@ -877,13 +880,16 @@ async def test_a_further_stop_does_not_cut_off_the_time_limit_terminal() -> None
     await asyncio.wait_for(started.wait(), timeout=5)
 
     run_task.cancel(TIME_LIMIT_CANCEL)
-    await asyncio.sleep(0.05)
+    # The further stop lands while the time limit's terminal is being written.
+    await asyncio.wait_for(finalizing.wait(), timeout=5)
     run_task.cancel(TIME_LIMIT_CANCEL)
     with pytest.raises((asyncio.CancelledError, WorkflowRunError)):
         await run_task
     # The terminal bookkeeping still checkpoints, so it is still a writer.
-    assert driver.spec.run_task.live_writers
-    await asyncio.sleep(0.2)
+    writers = driver.spec.run_task.live_writers
+    assert writers
+    release.set()
+    await asyncio.wait_for(asyncio.wait(writers), timeout=5)
     assert not driver.spec.run_task.live_writers
 
     terminal = registry.events[-1]
@@ -1245,7 +1251,7 @@ async def test_snapshot_frames_replay_with_every_field_intact() -> None:
     """
     from langgraph.checkpoint.memory import InMemorySaver
 
-    from ptc_agent.agent.middleware.background_subagent.workflow.emitter import (
+    from harness.agent.middleware.background_subagent.workflow.emitter import (
         WORKFLOW_FRAME_FIELDS,
     )
     from src.server.services.history.projector import workflow_run_items
@@ -1274,10 +1280,10 @@ def test_every_run_status_the_driver_finalizes_is_declared() -> None:
     import ast
     import inspect
 
-    from ptc_agent.agent.middleware.background_subagent.workflow import (
+    from harness.agent.middleware.background_subagent.workflow import (
         driver as driver_module,
     )
-    from ptc_agent.agent.middleware.background_subagent.workflow.emitter import (
+    from harness.agent.middleware.background_subagent.workflow.emitter import (
         WORKFLOW_RUN_STATUSES,
     )
 
@@ -1300,11 +1306,11 @@ def test_child_status_never_widens_the_declared_child_vocabulary() -> None:
     """
     from typing import get_args
 
-    from ptc_agent.agent.middleware.background_subagent.registry import TerminalStatus
-    from ptc_agent.agent.middleware.background_subagent.workflow.driver import (
+    from harness.agent.middleware.background_subagent.registry import TerminalStatus
+    from harness.agent.middleware.background_subagent.workflow.driver import (
         _child_status,
     )
-    from ptc_agent.agent.middleware.background_subagent.workflow.emitter import (
+    from harness.agent.middleware.background_subagent.workflow.emitter import (
         WORKFLOW_CHILD_STATUSES,
     )
 

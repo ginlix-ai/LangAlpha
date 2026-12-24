@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from ptc_agent.core.sandbox import mcp_setup
+from harness.core.sandbox import mcp_setup
 
 
 class TestMissingImport:
@@ -47,6 +47,19 @@ class TestMissingImport:
     def test_anything_but_one_module_name_yields_no_package(self, payload):
         assert mcp_setup.missing_import(payload) is None
 
+    @pytest.mark.parametrize(
+        "raised",
+        [
+            "tools", "tools.yf_price", "mcp_client", "chartkit.layers", "data_client",
+            "job_progress", "Tools.sub", "ChartKit", "MCP__Client",
+        ],
+    )
+    def test_a_module_the_sandbox_provides_is_never_installed(self, raised):
+        """A missing wrapper module (a server switched off or never added)
+        reduced to ``tools`` would install the unrelated PyPI project of that
+        name into the user's sandbox and rerun their code against it."""
+        assert mcp_setup.missing_import(raised) is None
+
     def test_a_traceback_is_never_parsed(self):
         """What an exception's message says is content, not the import
         machinery's record: the old parser read this as 'evilpkg'."""
@@ -65,9 +78,9 @@ class TestInstallPackageQuoting:
         """Defense in depth for callers that don't come via the parser."""
         sandbox = MagicMock()
         sandbox.runtime = MagicMock()
-        sandbox._runtime_call = AsyncMock(return_value=MagicMock(exit_code=0))
+        sandbox._exec_call = AsyncMock(return_value=MagicMock(exit_code=0))
 
         assert await mcp_setup._install_package(sandbox, "x; rm -rf /") is True
 
-        command = sandbox._runtime_call.await_args.args[1]
+        command = sandbox._exec_call.await_args.args[0]
         assert command == "uv pip install -q 'x; rm -rf /'"

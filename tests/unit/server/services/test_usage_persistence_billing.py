@@ -216,7 +216,7 @@ class TestPersistUsageProducer:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("named", "stored"),
-        [({}, "ptc"), ({"msg_type": "task"}, "task")],
+        [({}, "agent"), ({"msg_type": "task"}, "task")],
         ids=["turn", "subagent"],
     )
     async def test_row_names_its_producer(self, named, stored):

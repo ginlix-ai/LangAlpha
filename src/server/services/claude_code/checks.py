@@ -25,7 +25,7 @@ from src.utils.cache.redis_cache import get_cache_client
 from .plan import PlanState, plan_out
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.claude_code.launcher import Launcher
+    from harness.agent.claude_code.launcher import Launcher
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +84,7 @@ async def keep_check(key: str, answer: Check) -> None:
 async def run_check(launcher: Launcher) -> bool:
     """Whether Claude serves the token ``launcher`` signs in with, wherever it
     runs, cut off at ``CHECK_S``; raises when it could not tell."""
-    from ptc_agent.agent.claude_code.runtime import token_works
+    from harness.agent.claude_code.runtime import token_works
 
     async with asyncio.timeout(CHECK_S):
         return await token_works(launcher, token_check_model())

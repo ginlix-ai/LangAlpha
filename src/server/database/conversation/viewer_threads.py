@@ -54,9 +54,8 @@ def member_baseline_sql(user: str) -> str:
     Reach starts when they were listed (``added_at``) or, through everyone,
     at the later of the workspace opening to everyone and their account being
     made (migration 143). Someone neither listed nor reaching it through
-    everyone reaches it through its team, every caller here having checked
-    that they reach it: from the later of the team being named and their
-    account being made (migration 147)."""
+    everyone reaches it through a team. Only teams this viewer belongs to
+    contribute to their earliest access date (migration 175)."""
     return f"""COALESCE((
         SELECT MAX(cr.run_seq) FROM conversation_responses cr
          WHERE cr.conversation_thread_id = ct.conversation_thread_id
@@ -69,8 +68,12 @@ def member_baseline_sql(user: str) -> str:
                           sm.added_at,
                           CASE WHEN sw.everyone
                                THEN GREATEST(sw.everyone_since, su.created_at) END,
-                          CASE WHEN sm.user_id IS NULL AND NOT sw.everyone AND sw.team_id IS NOT NULL
-                               THEN GREATEST(sw.team_since, su.created_at) END
+                          CASE WHEN sm.user_id IS NULL AND NOT sw.everyone THEN (
+                              SELECT GREATEST(MIN(t.added_at), su.created_at)
+                                FROM shared_workspace_teams t
+                               WHERE t.workspace_id = sw.workspace_id
+                                 AND t.team_id = ANY(%(teams)s::text[])
+                          ) END
                       )
                  FROM shared_workspaces sw
                  LEFT JOIN shared_workspace_members sm
@@ -120,7 +123,7 @@ def has_unread_sql(workspace: str, user: str) -> str:
              ORDER BY cr.run_seq DESC
              LIMIT 1
         ) la ON TRUE
-        WHERE t.workspace_id = {workspace} AND t.archived_at IS NULL
+        WHERE t.workspace_id = {workspace} AND t.archived_at IS NULL AND {_sql.not_side_chat()}
           AND la.status IN ({_sql.sql_literals(RAW_TERMINAL_SNAPSHOT_STATUSES)})
           AND la.run_seq > t.last_seen_run_seq
     )"""
@@ -157,29 +160,36 @@ async def workspace_threads_for_member(
     workspace_id: str,
     member: str,
     *,
+    team_ids: Sequence[str] = (),
     limit: int = 20,
     offset: int = 0,
     sort_by: str = "updated_at",
     sort_order: str = "desc",
     platform_prefix: Optional[str] = None,
     archived: bool = False,
+    hide_bot_work_of: Optional[str] = None,
 ) -> tuple[list[dict[str, Any]], int]:
     """``get_workspace_threads`` for a shared workspace as ``member`` sees
     it, ordered by their own pin."""
     sort_by, sort_order = _order(sort_by, sort_order)
     params: dict[str, Any] = {
+        "teams": list(team_ids),
         "ws": workspace_id, "member": member, "limit": limit, "offset": offset
     }
     where = (
         "t.workspace_id = %(ws)s AND t.archived_at IS "
         + ("NOT NULL" if archived else "NULL")
         + _platform(params, platform_prefix)
+        + f" AND {_sql.listed()}"
     )
+    if hide_bot_work_of:
+        params["hide_work_of"] = hide_bot_work_of
+        where += f" AND {_sql.not_bot_work_of('%(hide_work_of)s')}"
     pinned = "" if archived else "t.is_pinned DESC, "
     return await _page(
         f"SELECT COUNT(*) AS total FROM {viewer_threads('%(member)s')} t WHERE {where}",
         f"""
-        SELECT t.*, tc.turn_count, {LATEST_ATTEMPT_LATERAL_COLS}
+        SELECT t.*, tc.turn_count, {LATEST_ATTEMPT_LATERAL_COLS}, h.handle
         FROM (
             SELECT * FROM {viewer_threads("%(member)s")} t
             WHERE {where}
@@ -188,6 +198,7 @@ async def workspace_threads_for_member(
         ) t
         {TURN_COUNT_LATERAL}
         {LATEST_ATTEMPT_LATERAL}
+        {_sql.CURRENT_HANDLE_JOIN}
         ORDER BY {pinned}t.{sort_by} {sort_order}, t.conversation_thread_id DESC
         """,
         params,
@@ -198,6 +209,7 @@ async def threads_with_shared(
     user_id: str,
     shared_workspace_ids: Sequence[str],
     *,
+    team_ids: Sequence[str] = (),
     limit: int = 20,
     offset: int = 0,
     sort_by: str = "updated_at",
@@ -208,6 +220,7 @@ async def threads_with_shared(
     ones they reach, each shared thread with their own pin and cursor."""
     sort_by, sort_order = _order(sort_by, sort_order)
     params: dict[str, Any] = {
+        "teams": list(team_ids),
         "user": user_id,
         "shared": list(shared_workspace_ids),
         "limit": limit,
@@ -217,13 +230,13 @@ async def threads_with_shared(
         FROM {viewer_threads("%(user)s")} t
         WHERE (t.owner_id = %(user)s OR t.workspace_id = ANY(%(shared)s::uuid[]))
           AND t.workspace_status != 'deleted'
-          AND t.archived_at IS NULL{_platform(params, platform_prefix)}
+          AND t.archived_at IS NULL AND {_sql.listed()}{_platform(params, platform_prefix)}
     """
     return await _page(
         f"SELECT COUNT(*) AS total {reach}",
         f"""
         SELECT t.*, fq.content AS first_query_content,
-               tc.turn_count, {LATEST_ATTEMPT_LATERAL_COLS}
+               tc.turn_count, {LATEST_ATTEMPT_LATERAL_COLS}, h.handle
         FROM (
             SELECT t.* {reach}
             ORDER BY t.{sort_by} {sort_order}, t.conversation_thread_id DESC
@@ -238,22 +251,24 @@ async def threads_with_shared(
         ) fq ON TRUE
         {TURN_COUNT_LATERAL}
         {LATEST_ATTEMPT_LATERAL}
+        {_sql.CURRENT_HANDLE_JOIN}
         ORDER BY t.{sort_by} {sort_order}, t.conversation_thread_id DESC
         """,
         params,
     )
 
 
-async def get_thread_for_viewer(thread_id: str, viewer: str) -> Optional[dict[str, Any]]:
+async def get_thread_for_viewer(thread_id: str, viewer: str, *, team_ids: Sequence[str] = ()) -> Optional[dict[str, Any]]:
     thread_id = normalize_uuid(thread_id)
     if thread_id is None:
         return None
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                f"SELECT * FROM {viewer_threads('%(viewer)s')} t"
+                f"SELECT t.*, {_sql.current_handle('t')} AS handle"
+                f" FROM {viewer_threads('%(viewer)s')} t"
                 " WHERE t.conversation_thread_id = %(thread)s",
-                {"viewer": viewer, "thread": thread_id},
+                {"viewer": viewer, "thread": thread_id, "teams": list(team_ids)},
             )
             row = await cur.fetchone()
     return dict(row) if row else None
@@ -293,24 +308,87 @@ _SHARED_ARM = f"""
         ) la ON TRUE
         WHERE t.workspace_id = ANY(%(shared)s::uuid[])
           AND t.workspace_status != 'deleted'
-          AND t.owner_id <> %(user)s"""
+          AND {_sql.not_side_chat()} AND t.owner_id <> %(user)s"""
 _SHARED_SNAPSHOT_SQL = snapshot_sql(owned_threads("%(user)s") + _SHARED_ARM, "%(cap)s")
 
 
 async def shared_lifecycle_rows(
-    user_id: str, shared_workspace_ids: Sequence[str], *, unseen_cap: int = 256
+    user_id: str, shared_workspace_ids: Sequence[str], *, team_ids: Sequence[str] = (), unseen_cap: int = 256
 ) -> tuple[list[dict[str, Any]], int]:
     """``get_thread_lifecycle_rows`` with the shared workspaces' threads."""
     return await read_snapshot(
         _SHARED_SNAPSHOT_SQL,
-        {"user": user_id, "shared": list(shared_workspace_ids), "cap": unseen_cap + 1},
+        {"user": user_id, "teams": list(team_ids), "shared": list(shared_workspace_ids), "cap": unseen_cap + 1},
     )
 
 
-async def count_shared_attention(user_id: str, shared_workspace_ids: Sequence[str]) -> int:
+async def count_shared_attention(user_id: str, shared_workspace_ids: Sequence[str], *, team_ids: Sequence[str] = ()) -> int:
     """``count_threads_needing_attention`` with the shared workspaces'
     threads, by the user's own cursor and only their own paused turns."""
     return await count_attention(
         _SHARED_SNAPSHOT_SQL,
-        {"user": user_id, "shared": list(shared_workspace_ids), "cap": None},
+        {"user": user_id, "teams": list(team_ids), "shared": list(shared_workspace_ids), "cap": None},
+    )
+
+
+# A group chat's newest post, a comment included, as its row in the list
+# shows it: its id and seq stand where a thread's latest run's do, for the
+# reader's seen cursor. Its files by name, up to three, and their count.
+_NEWEST_POST_LATERAL = """
+    LEFT JOIN LATERAL (
+        SELECT p.post_id::text AS latest_post_id, p.post_seq AS latest_post_seq,
+               p.author_kind AS last_post_author_kind,
+               CASE WHEN p.author_kind = 'bot' THEN p.bot_name ELSE u.name END
+                   AS last_post_author_name,
+               (p.author_kind = 'member' AND p.user_id = %(member)s) AS last_post_mine,
+               left(p.text, 400) AS last_post_text, p.created_at AS last_post_created_at,
+               (p.parent_post_id IS NOT NULL) AS last_post_comment,
+               (SELECT count(*) FROM thread_post_files f WHERE f.post_id = p.post_id)
+                   AS last_post_file_count,
+               ARRAY(SELECT f.name FROM thread_post_files f WHERE f.post_id = p.post_id
+                      ORDER BY f.ordinal LIMIT 3) AS last_post_file_names
+          FROM thread_posts p
+          LEFT JOIN users u ON u.user_id = p.user_id
+         WHERE p.thread_id = t.conversation_thread_id
+         ORDER BY p.created_at DESC, p.post_id DESC
+         LIMIT 1
+    ) lp ON TRUE
+"""
+
+
+async def group_chats_for_member(
+    workspace_id: str,
+    member: str,
+    *,
+    team_ids: Sequence[str] = (),
+    limit: int = 20,
+    offset: int = 0,
+    archived: bool = False,
+) -> tuple[list[dict[str, Any]], int]:
+    """A shared workspace's group chats as ``member`` sees them, most
+    recently active first (a post moves ``updated_at``), each with its
+    newest post and the member's own seen cursor, and how many there are."""
+    params: dict[str, Any] = {
+        "teams": list(team_ids),
+        "ws": workspace_id, "member": member, "limit": limit, "offset": offset,
+    }
+    where = (
+        f"t.workspace_id = %(ws)s AND {_sql.group_chat()}"
+        " AND t.archived_at IS " + ("NOT NULL" if archived else "NULL")
+    )
+    return await _page(
+        f"SELECT COUNT(*) AS total FROM {viewer_threads('%(member)s')} t WHERE {where}",
+        f"""
+        SELECT t.*, lp.*, h.handle
+        FROM (
+            SELECT * FROM {viewer_threads("%(member)s")} t
+            WHERE {where}
+            ORDER BY t.updated_at DESC, t.conversation_thread_id DESC
+            LIMIT %(limit)s OFFSET %(offset)s
+        ) t
+        {_NEWEST_POST_LATERAL}
+        {_sql.CURRENT_HANDLE_JOIN}
+        ORDER BY t.updated_at DESC, t.conversation_thread_id DESC
+        """,
+        params,
     )

@@ -10,7 +10,7 @@ import { buttonSlot } from '@/components/ui/button-class';
 
 /**
  * Shared building blocks for the list surfaces: the Plugins page, the
- * workspace settings MCP tab, and the Orders page. They must read as one
+ * workspace MCP settings, and the Orders page. They must read as one
  * system: same row anatomy (name line, status line, detail), same toggle,
  * same chrome. Anything visual that exists on more than one of them lives
  * here; the surfaces keep only their own semantics.
@@ -250,11 +250,12 @@ export function EnabledToggle({
       onClick={onToggle}
       className="tap-target relative inline-flex h-5 w-9 items-center rounded-full transition-colors"
       style={{
-        backgroundColor: enabled ? 'var(--color-accent-primary)' : 'var(--color-border-muted)',
+        backgroundColor: enabled ? 'var(--color-graphite)' : 'var(--color-border-muted)',
       }}
     >
       <motion.span
         className="inline-block h-4 w-4 rounded-full bg-white"
+        style={{ backgroundColor: enabled ? 'var(--color-bg-page)' : undefined }}
         animate={{ x: enabled ? 18 : 2 }}
         transition={SPRING_INDICATOR}
       />
@@ -307,7 +308,7 @@ export function ListHeader({
   children?: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between">
+    <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex items-center gap-2">
         <Icon className="h-4 w-4" style={{ color: 'var(--color-accent-primary)' }} />
         <span className="text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
@@ -320,7 +321,7 @@ export function ListHeader({
           {max === undefined ? count : `${count} / ${max}`}
         </span>
       </div>
-      {children && <div className="flex items-center gap-1.5">{children}</div>}
+      {children && <div className="flex flex-wrap items-center gap-1.5">{children}</div>}
     </div>
   );
 }
@@ -353,7 +354,7 @@ export function HeaderButton({
       className={cn(
         // Every variant takes the secondary's 1px edge, unpainted where it
         // draws none, so mixed variants in one row stand the same height.
-        'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md border border-transparent transition-colors',
+        'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-1.5 text-xs rounded-md border border-transparent transition-colors',
         HEADER_BUTTON[variant],
         className,
       )}

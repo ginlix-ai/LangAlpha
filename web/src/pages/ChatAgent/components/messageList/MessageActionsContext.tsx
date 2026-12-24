@@ -16,11 +16,13 @@
 import React from 'react';
 import type { FeedbackResult, SubagentInfo } from './types';
 import type { ThumbDownFollowUp, ThumbDownFollowUpOutcome } from '../../hooks/useChatFeedback';
-import type { PTCAgentProposalState, ToolApprovalPosition } from '@/types/chat';
+import type { AnalystProposalState, ConversationQuote, ToolApprovalPosition } from '@/types/chat';
+import type { HandoffOverrides } from '@/types/api';
 import type { OpenFileHandler } from '../../utils/fileLocation';
-import type { ChartTabSpec } from '../filePanel/types';
+import type { PackTarget } from '../filePanel/types';
 import type { ArtifactCommentOpeners } from '../artifactComments/artifactCommentReply';
 import type { EditDraftStore } from '../../hooks/utils/editDrafts';
+import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import type { WidgetPrompts } from '../../utils/widgetPrompt';
 
 export interface MessageActions {
@@ -46,6 +48,11 @@ export interface MessageActions {
    *  hand-off's report. Through the host's scroll controller for the reason
    *  above. False when the message is not drawn, so the link can go elsewhere. */
   onRevealMessage?: (messageId: string) => boolean;
+  /** Goes to the original a bot's message quotes, as a jump to a turn does:
+   *  brought into view and tinted, its turn paged in first when it is older
+   *  than any loaded. Absent where nothing can jump (a share, a subagent's
+   *  tab), which draws the quote plain. */
+  onOpenQuoted?: (quote: ConversationQuote) => void;
   /** Saves a workspace file to disk. Separate from `onOpenFile` because a host
    *  may grant reading without granting download: a copy-link share does. Its
    *  absence is what hides the deliverable card's Download item. */
@@ -58,22 +65,22 @@ export interface MessageActions {
    *  click and the card's busy state must agree on it. */
   downloadKeyFor?: (path: string, workspaceId?: string) => string;
   onOpenSources?: (messageId: string) => void;
-  /** Opens a live chart for a symbol beside the chat; absent where there is no panel to land in. */
-  onOpenChart?: (spec: ChartTabSpec) => void;
-  /** Opens a file or a chart beside the chat on one of its comments, by its
-   *  kind; a kind with no place to land in is left out (a shared chat has
-   *  none, the market page only its chart). */
+  /** Opens a pack's tab beside the chat, as a card's click asks (a stock's live chart); absent where there is no panel to land in. */
+  onOpenPackTab?: (target: PackTarget) => void;
+  /** Opens a file or a pack's target (a chart) beside the chat on one of its
+   *  comments, by its kind; a kind with no place to land in is left out (a
+   *  shared chat has none, the market page only its chart). */
   onOpenArtifactComment?: ArtifactCommentOpeners;
   /** Opens a tool call's result by id; the host reads the live record. */
-  onToolCallDetailClick?: (toolCallId: string) => void;
+  onToolCallDetailClick?: (toolCallId: string, agentId?: string) => void;
   onAnswerQuestion?: (answer: string, questionId: string, interruptId: string) => void;
   onSkipQuestion?: (questionId: string, interruptId: string) => void;
   onApproveCreateWorkspace?: (proposalData: Record<string, unknown>) => void;
   onRejectCreateWorkspace?: (proposalData: Record<string, unknown>) => void;
   onApproveStartQuestion?: (proposalData: Record<string, unknown>) => void;
   onRejectStartQuestion?: (proposalData: Record<string, unknown>) => void;
-  onApprovePTCAgent?: (proposal: PTCAgentProposalState, overrides: { report_back?: boolean } | undefined, proposalId: string, interruptId: string) => void;
-  onRejectPTCAgent?: (proposal: PTCAgentProposalState, proposalId: string, interruptId: string) => void;
+  onApproveAnalyst?: (proposal: AnalystProposalState, overrides: HandoffOverrides | undefined, proposalId: string, interruptId: string) => void;
+  onRejectAnalyst?: (proposal: AnalystProposalState, proposalId: string, interruptId: string) => void;
   onApproveSecretaryAction?: (proposalData: Record<string, unknown>) => void;
   onRejectSecretaryAction?: (proposalData: Record<string, unknown>) => void;
   onResumeCreditPause?: (pauseId: string, interruptId: string) => void;
@@ -93,6 +100,9 @@ export interface MessageActions {
   editDrafts?: EditDraftStore;
   onRegenerate?: (messageId: string) => void;
   onRetry?: () => void;
+  /** Retries on a model the user picks first: opens the composer's picker,
+   *  and retries once a pick there has saved. */
+  onRetryOnPickedModel?: () => void;
   /** Makes a new chat that carries on from this one through a turn, and opens
    *  it. Unlike edit and regenerate it changes nothing in this thread, so
    *  reading the thread is enough to offer it. It runs as the fork mutation
@@ -110,6 +120,10 @@ export interface MessageActions {
    *  object (`useWidgetPromptActions`). A call left out does nothing: a shared
    *  view answers none. */
   widgetPrompts?: WidgetPrompts;
+  /** Puts what the user did in a connector's page in the message box, as a
+   *  card that goes with the next message, in place of that page's last one;
+   *  null takes it out. Absent where nothing can be sent. */
+  onAppContext?: (widgetId: string, snapshot: WidgetContextSnapshot | null) => void;
   /** Asks for the reader's own waiting message to be read now, by the id it
    *  went out under: a steer's `requestKey` in the main transcript, an
    *  instruction's `inputId` in a task's. Resolves false when there was

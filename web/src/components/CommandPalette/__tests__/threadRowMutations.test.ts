@@ -88,7 +88,7 @@ describe('pinThreadRow', () => {
     const client = seeded();
     await pinThreadRow(client, 'ws1', 't1', false);
     const pageSize = getNavPrefs().threadPageSize;
-    expect(getWorkspaceThreads).toHaveBeenCalledWith('ws1', pageSize, 0);
+    expect(getWorkspaceThreads).toHaveBeenCalledWith('ws1', pageSize, 0, null, false, false);
     expect(ids(client.getQueryData(queryKeys.threads.page('ws1', pageSize)))).toEqual(['t2', 't1']);
   });
 });
@@ -122,6 +122,29 @@ describe('archiveThreadRow', () => {
     expect(await archiveThreadRow(client, 'ws1', 't1')).toBe(false);
     expect(snapshot(client)).toEqual(before);
     expect(isThreadRemoved('t1')).toBe(false);
+  });
+
+  it('reads a list again when another row of it changed before the server refused', async () => {
+    let refuse: (error: Error) => void = () => {};
+    vi.mocked(updateThread).mockReturnValue(new Promise((_, reject) => (refuse = reject)) as never);
+    vi.mocked(getWorkspaceThreads).mockResolvedValue({ threads: [row('t1'), row('t2')], total: 2 } as never);
+    const client = seeded();
+    client.setQueryData(queryKeys.bots.list(), []);
+    const archiving = archiveThreadRow(client, 'ws1', 't1');
+    // A title event for the other row lands meanwhile.
+    client.setQueryData(keys.gallery, { pages: [{ threads: [row('t2', { title: 'Renamed' })], total: 1 }], pageParams: [0] });
+
+    refuse(new Error('Request failed with status code 500'));
+    expect(await archiving).toBe(false);
+
+    // The changed list keeps its change and is read again; the untouched
+    // ones go back as they were.
+    expect(ids(client.getQueryData(keys.gallery))).toEqual(['t2']);
+    expect(client.getQueryState(keys.gallery)?.isInvalidated).toBe(true);
+    expect(ids(client.getQueryData(keys.recent))).toEqual(['t2', 't1']);
+    expect(getWorkspaceThreads).toHaveBeenCalledWith('ws1', getNavPrefs().threadPageSize, 0, null, false, false);
+    // The bots' conversations, which that list read does not reach, too.
+    expect(client.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(true);
   });
 });
 

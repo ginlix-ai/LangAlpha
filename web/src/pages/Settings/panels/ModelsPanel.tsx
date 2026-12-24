@@ -65,14 +65,14 @@ function ClaudeCodeDefaultHeld({ className }: { className?: string }) {
   if (!held || steps.status !== 'pending') return null;
   return (
     <p role="note" className={cn('flex flex-wrap items-center gap-x-2 gap-y-1 text-xs', className)} style={{ color: 'var(--color-text-secondary)' }}>
-      <span>{t('modelAccess.claudeCode.steps.defaultHeld', { home: t('agents.chiefOfStaff'), fallback: modelLabel(startsOn, metadata) })}</span>
+      <span>{t('models:modelAccess.claudeCode.steps.defaultHeld', { home: t('agents.chiefOfStaff'), fallback: modelLabel(startsOn, metadata) })}</span>
       <button
         type="button"
         className="tap-target font-medium underline underline-offset-2 hover:opacity-80"
         style={{ color: 'var(--color-text-primary)' }}
         onClick={() => navigate(CLAUDE_CODE_CHOICE_URL)}
       >
-        {t('modelAccess.claudeCode.steps.setUp')}
+        {t('models:modelAccess.claudeCode.steps.setUp')}
       </button>
     </p>
   );
@@ -283,7 +283,7 @@ export function ModelsPanel() {
                 >
                   {modelLabel(key, modelMetadata)}
                   {refusedModel(key)
-                    ? <NameTag>{t('modelAccess.status.notAllowed')}</NameTag>
+                    ? <NameTag>{t('models:modelAccess.status.notAllowed')}</NameTag>
                     : <PayerBadge payer={payers[key]} />}
                   <button
                     type="button"

@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
-from ptc_agent.core.sandbox.livefs_runtime import lifecycle
+from harness.core.sandbox.livefs_runtime import lifecycle
 
 
 def test_a_start_between_install_and_rebase_cannot_split_the_pair(tmp_path, monkeypatch):

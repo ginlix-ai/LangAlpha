@@ -30,7 +30,7 @@ from src.server.services.mcp_oauth.http import (
 )
 from src.server.services.plugins.errors import PluginFatal
 from src.server.services.plugins.paths import split_member
-from src.server.utils.egress_guard import EgressBlockedError, pin_public_url
+from src.utils.egress_guard import EgressBlockedError, pin_public_url
 
 # Wire cap on a plugin package (upload and remote fetch alike); the archive
 # layer separately caps the uncompressed tree. Sized for marketplace repos,

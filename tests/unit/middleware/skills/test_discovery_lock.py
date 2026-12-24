@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock
 import pytest
 from deepagents.backends.protocol import LsResult
 
-from ptc_agent.agent.middleware.skills.discovery import (
+from harness.agent.middleware.skills.discovery import (
     adiscover_skills,
 )
 

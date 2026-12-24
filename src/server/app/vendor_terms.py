@@ -16,7 +16,7 @@ from fastapi import APIRouter, HTTPException, Response
 
 from src.server.dependencies.principal import CurrentPrincipal, Principal, forbidden
 from src.server.services import vendor_terms
-from src.server.services.egress import AccountUnavailable, RelayRejection
+from src.server.services.egress.errors import AccountUnavailable, RelayRejection
 
 logger = logging.getLogger(__name__)
 

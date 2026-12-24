@@ -1,0 +1,273 @@
+#!/bin/bash
+# Package-only service management. Keep the Rust CLI available unchanged.
+set -euo pipefail
+umask 077
+bin=/usr/lib/langalpha/langalpha-helper
+export LANGALPHA_BUNDLED_SFTP=1
+base=$HOME/.langalpha/helpers
+export LANGALPHA_PACKAGE_INSTALLATION=/var/lib/langalpha-helper/installation
+fail() { echo "$*" >&2; exit 1; }
+service() { systemctl --user "$@"; }
+
+select_target() {
+    local targets=() path
+    if [[ -z $1 ]]; then
+        for path in "$base"/tunnel-*/state; do
+            [[ -d $path ]] || continue
+            targets+=("$(basename "$(dirname "$path")")")
+        done
+        case ${#targets[@]} in
+            0) fail 'No helper found. Run langalpha-helper connect.' ;;
+            1) set -- "${targets[0]}" ;;
+            *) fail "Specify a deployment: ${targets[*]}" ;;
+        esac
+    fi
+    [[ $1 =~ ^tunnel-[0-9a-f]{8}$ ]] || fail 'Invalid deployment name.'
+    deployment=$1
+    unit=langalpha-helper@$deployment.service
+    old=langalpha-helper-$deployment.service
+    standalone=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$old
+    guard=$standalone.d/langalpha-adopt.conf
+    root=$base/$deployment
+    dir=$root/state
+}
+
+session() {
+    (( EUID != 0 )) || fail 'Run as your regular Linux user, without sudo.'
+    service show-environment >/dev/null 2>&1 || fail 'Start a systemd user session. On WSL enable systemd and restart the distribution.'
+}
+
+lock_target() {
+    mkdir -p "$dir"
+    chmod 700 "$root" "$dir"
+    exec 9>"$root/install.lock"
+    flock -n 9 || fail "Another installation is running."
+}
+
+# A multiline paste must never supply consent along with the command.
+confirm() {
+    local code answer
+    [[ -t 0 ]] || fail 'Confirm the connection in an interactive terminal.'
+    code=$(od -An -N3 -tx1 /dev/urandom)
+    code=${code// /}
+    [[ $code =~ ^[0-9a-f]{6}$ ]] || fail 'Could not create a confirmation code.'
+    printf '%s Type %s to confirm.\n' "$1" "$code" >&2
+    IFS= read -r answer && [[ $answer = "$code" ]] || fail 'Cancelled.'
+}
+
+read_target() {
+    local input url pattern target code
+    echo 'Paste the private pairing link or Linux / WSL helper command from Computer Settings (input hidden):' >&2
+    IFS= read -rs input || fail 'No pairing link or command supplied.'
+    echo >&2
+    # Extract the URL as data. Never evaluate a pasted command or run server code.
+    local prefix="printf '%s\\n' 'url = \"" suffix="\"' | curl -q -fsS -K - | sh"
+    url=${input#"$prefix"}
+    if [[ $url != "$input" ]]; then
+        [[ $url == *"$suffix" ]] || fail 'Invalid pairing command.'
+        url=${url%"$suffix"}
+    fi
+    pattern='^(https?://([a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\])(:[0-9]+)?(/[a-zA-Z0-9_.~-]+)*)/api/v1/computers/ssh/pairings/([a-f0-9]{32})/(linux-helper|script)$'
+    [[ $url =~ $pattern ]] || fail 'Use a fresh Linux / WSL helper command or its pairing URL.'
+    local origin=${BASH_REMATCH[1]} token=${BASH_REMATCH[5]}
+    if [[ $origin == http://* && ! $origin =~ ^http://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?(/|$) ]]; then
+        fail 'Use HTTPS for a remote deployment.'
+    fi
+    confirm "Allow $origin to run commands as $(id -un)? Only approve a pairing you requested."
+    local pairing="$origin/api/v1/computers/ssh/pairings/$token"
+    local -a options=(--globoff)
+    if [[ $origin == http://* ]]; then options+=(--noproxy '*'); fi
+    target=$(printf 'url = "%s/linux-helper?target=true"\n' "$pairing" |
+        curl -q -fs "${options[@]}" --max-time 15 --max-filesize 256 --config -) ||
+        case $? in
+            5|6) fail 'Cannot resolve the server or proxy. Check DNS and your VPN.' ;;
+            7|28|56) fail 'Cannot reach the server. Check the network, firewall and proxy settings.' ;;
+            35) fail 'TLS handshake failed. Check the firewall, proxy and server TLS settings.' ;;
+            63) fail 'Unexpected server response. Check the server address and get a fresh link and code.' ;;
+            60|77) fail 'Cannot verify the TLS connection. Check the clock and trusted certificates.' ;;
+            22) fail 'The server rejected the request. Check access and get a fresh link and code.' ;;
+            *) fail 'Cannot read the deployment. Check the server and request a fresh pairing.' ;;
+        esac
+    [[ $target =~ ^(tunnel-[0-9a-f]{8})\ (new|reconnect)\ ([0-9a-f]{8})$ ]] ||
+        fail 'Request a new link from a server that supports verified package pairing.'
+    # Keep the random terminal challenge above. A pasted link may include
+    # extra lines, even the matching code from somebody else's Settings.
+    printf 'Enter the pairing code from your own LangAlpha Settings: ' >&2
+    IFS= read -r code && [[ $code = "${BASH_REMATCH[3]}" ]] ||
+        fail 'Pairing code mismatch. Get a fresh link and code from your own Settings.'
+    mode=${BASH_REMATCH[2]}
+    select_target "${BASH_REMATCH[1]}"
+    pair_url=$pairing/script
+}
+
+activate() {
+    service daemon-reload || return 1
+    # Enable first. During adoption the atomic rename switches which
+    # of the two enabled units is eligible to start at login.
+    service enable "$unit" || return 1
+    cp "$LANGALPHA_PACKAGE_INSTALLATION" "$root/package-id.new" || return 1
+    mv -T "$root/package-id.new" "$root/package-id" || return 1
+    service start "$unit" && service is-active --quiet "$unit"
+}
+
+deactivate() {
+    # A failed disconnect must leave the ownership marker for a retry.
+    service disable --now "$unit" || return 1
+    "$bin" disconnect --dir "$dir" || return 1
+    rm -f "$root/package-id"
+}
+
+connect() {
+    session
+    read_target
+    lock_target
+    if [[ -e $standalone ]]; then
+        fail "Standalone installation found. Run langalpha-helper adopt $deployment first."
+    fi
+    # is-active also returns false while systemd is about to restart
+    # a paired service. Never retire its login during that interval.
+    local state
+    state=$(service show -p ActiveState --value "$unit") || fail "Cannot check $unit."
+    case $state in
+        active|inactive|failed) ;;
+        *) fail "Wait for $unit to finish changing state, then try again." ;;
+    esac
+    if [[ -e $dir/paired || -e $dir/next/paired ]]; then
+        if [[ $state = active && $mode != reconnect ]] && ! grep -Eq '^removed=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$dir/paired"; then
+            fail 'Already paired. Use Reconnect on the existing computer.'
+        fi
+        confirm "Replace the saved connection for $deployment? This can disconnect another computer."
+        # The confirmation prompt can stay open across a service restart.
+        [[ $(service show -p ActiveState --value "$unit") = "$state" ]] ||
+            fail "The state of $unit changed. Try again."
+    fi
+    if [[ $state != active ]]; then
+        # Never restore the saved tunnel just to pair again.
+        if [[ -e $root/package-id ]]; then service stop "$unit"; fi
+        "$bin" disconnect --dir "$dir"
+        trap deactivate EXIT
+        activate || fail "Cannot start $unit. Check journalctl --user -u $unit."
+    fi
+    local id
+    id=$(cat /proc/sys/kernel/random/uuid)
+    id=${id//-/}
+    printf 'url=%s\nid=%s\n' "$pair_url" "$id" > "$dir/pairing.$id"
+    mv -T "$dir/pairing.$id" "$dir/pairing"
+    echo "Waiting for $deployment..."
+    for ((i=0; i<85; i++)); do
+        if grep -qsx "pairing_id=$id" "$dir/state"; then
+            if grep -qx 'pairing=done' "$dir/state"; then
+                trap - EXIT
+                echo 'Connected. Return to the app.'
+                return
+            fi
+            if grep -qx 'pairing=failed' "$dir/state"; then fail "Pairing failed. Check $dir/helper.log, then get a fresh link and code."; fi
+        fi
+        sleep 1
+    done
+    fail "Pairing timed out. Check $dir/helper.log for gateway errors, then get a fresh link and code."
+}
+
+restore_standalone() {
+    # The standalone unit may have been started manually. Leave its
+    # login policy alone and keep the retry guard until it is running.
+    rm -f "$root/package-id"
+    service disable "$unit" || true
+    if ! service stop "$unit"; then
+        echo "To restore the previous service, run: systemctl --user stop $unit && systemctl --user start $old" >&2
+        return 1
+    fi
+    if service start "$old" && service is-active --quiet "$old"; then
+        rm -f "$guard"
+    else
+        echo "Restore with systemctl --user start $old" >&2
+        return 1
+    fi
+}
+
+adopt() {
+    session
+    lock_target
+    if [[ ! -f $dir/paired || ! -x $root/current/langalpha-helper ]] ||
+        ! grep -qsxF "# managed by langalpha-helper-$deployment" "$standalone" ||
+        { [[ ! -e $root/package-id && ! -f $guard ]] &&
+            ! service is-active --quiet "$old" && ! service is-enabled --quiet "$old"; }; then
+        fail 'No running standalone installation to migrate.'
+    fi
+    # Both units can be enabled during adoption. Even after a reboot, the
+    # standalone unit must defer to the package while its marker exists.
+    mkdir -p "$standalone.d"
+    local rule="[Unit]
+ConditionPathExists=!%h/.langalpha/helpers/$deployment/package-id"
+    if [[ -e $guard || -L $guard ]]; then
+        # This also identifies a retry if we stopped a manually started
+        # unit before publishing package-id. Never replace a user override.
+        cmp -s "$guard" - <<< "$rule" || fail "Unexpected systemd override: $guard"
+    else
+        local tmp
+        tmp=$(mktemp "$guard.XXXXXXXX")
+        printf '%s\n' "$rule" > "$tmp"
+        mv -T "$tmp" "$guard"
+    fi
+    trap restore_standalone EXIT
+    service stop "$old"
+    if [[ -e $root/package-id ]]; then service stop "$unit"; fi
+    # Both writers are stopped. A previous boot may have used the same
+    # PID. Invalidate its report but keep the file present for last_run.
+    if [[ -f $dir/state ]]; then
+        local blank
+        blank=$(mktemp "$dir/state.XXXXXXXX")
+        mv -T "$blank" "$dir/state"
+    fi
+    if activate; then
+        for ((i=0; i<30; i++)); do
+            local pid
+            pid=$(service show -p MainPID --value "$unit")
+            if [[ $pid -gt 1 && -f $dir/state ]] && awk -v pid="$pid" '
+                $0 == "pid=" pid { owner = 1 }
+                $0 == "state=connected" { connected = 1 }
+                END { exit !(owner && connected) }
+            ' "$dir/state"; then
+                service disable "$old"
+                # The package now owns the connection. Backup failures must
+                # not stop it and try to restore a unit we may have moved.
+                trap - EXIT
+                rm -f "$guard"
+                if [[ -f $root/uninstall.sh ]]; then mv -T "$root/uninstall.sh" "$root/standalone-uninstall.sh"; fi
+                mv -T "$standalone" "$root/standalone.service"
+                service daemon-reload
+                echo "Migrated $deployment."
+                return
+            fi
+            sleep 1
+        done
+    fi
+    fail 'Package did not connect. Restoring the standalone service.'
+}
+
+# The contract tests source the parser without opening a user session.
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return; fi
+case ${1:-} in
+    connect)
+        [[ $# = 1 ]] || fail 'Run langalpha-helper connect without arguments.'
+        connect ;;
+    status|doctor)
+        if [[ ${2:-} == -* ]]; then exec "$bin" "$@"; fi
+        (( $# <= 2 )) || fail "Usage: langalpha-helper $1 [tunnel-ID]"
+        select_target "${2:-}"
+        exec "$bin" "$1" --dir "$dir" ;;
+    disconnect|adopt)
+        (( $# <= 2 )) || fail "Usage: langalpha-helper $1 [tunnel-ID]"
+        select_target "${2:-}"
+        if [[ $1 = adopt ]]; then adopt; exit; fi
+        session
+        [[ -e $root/package-id ]] || fail 'This deployment is not managed by the package.'
+        lock_target
+        [[ ! -e $standalone ]] || fail 'This deployment uses the standalone service.'
+        deactivate
+        echo 'Stopped locally. Remove the computer in LangAlpha to revoke its pairing.' ;;
+    --help|-h|'')
+        echo 'Package commands: connect, status [tunnel-ID], doctor [tunnel-ID], adopt [tunnel-ID], disconnect [tunnel-ID]'
+        exec "$bin" --help ;;
+    *) exec "$bin" "$@" ;;
+esac

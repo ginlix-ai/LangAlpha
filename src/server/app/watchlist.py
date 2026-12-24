@@ -8,7 +8,7 @@ import logging
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 
-from src.server.database.watchlist import (
+from src.packs.finance.database.watchlist import (
     create_watchlist as db_create_watchlist,
     create_watchlist_item as db_create_watchlist_item,
     delete_watchlist as db_delete_watchlist,

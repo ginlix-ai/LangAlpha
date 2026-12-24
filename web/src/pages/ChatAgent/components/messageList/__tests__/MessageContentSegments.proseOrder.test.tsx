@@ -19,6 +19,7 @@ import { projectMessageContent } from '../contentProjection';
 import { TranscriptDisplayContext } from '@/lib/transcriptDisplay';
 import type { ContentSegmentRecord, MessageRecord } from '../types';
 
+vi.mock('@/hooks/useFeatures', () => ({ useFeatureEnabled: () => false }));
 vi.mock('@/hooks/useUser', () => ({ useUser: () => ({ user: null }) }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'light' }) }));
 vi.mock('react-i18next', () => ({
@@ -52,6 +53,10 @@ vi.mock('../../charts/InlineArtifactCards', async (orig) => ({
   INLINE_ARTIFACT_MAP: { quote: () => <div data-testid="artifact-card" /> },
 }));
 
+vi.mock('../../agentMessages/AgentMessageSlip', () => ({
+  AgentMessageSlip: () => <div data-testid="message-slip" />,
+}));
+
 /** A paragraph with no blank line after it: the gate holds its tail. */
 const HELD = 'The first paragraph is complete.\n\nThe second one is still being';
 
@@ -66,9 +71,20 @@ const ARTIFACT_PROCS = {
   },
 };
 
+// A `message_agent` call, drawn as its slip rather than in the timeline.
+const MESSAGE_PROCS = {
+  t1: {
+    toolName: 'message_agent',
+    toolCall: { id: 't1', name: 'message_agent', args: { to: 't', message: 'hi' } },
+    toolCallResult: { content: 'Sent.', artifact: { status: 'sent' } },
+    isComplete: true,
+    order: 1,
+  },
+};
+
 function renderSegments(
   text: string,
-  after: 'subagent_task' | 'user_question' | 'compact_artifact' | 'notification' = 'subagent_task',
+  after: 'subagent_task' | 'user_question' | 'compact_artifact' | 'notification' | 'agent_message' = 'subagent_task',
 ) {
   const trailing = after === 'subagent_task'
     ? { type: 'subagent_task', order: 1, subagentId: 'task-1' }
@@ -77,7 +93,7 @@ function renderSegments(
       : after === 'notification'
         ? { type: 'notification', order: 1, content: 'Switched to gpt-5 after 2 retries' }
         : { type: 'tool_call', order: 1, toolCallId: 't1' };
-  const toolCallProcesses = after === 'compact_artifact' ? ARTIFACT_PROCS : {};
+  const toolCallProcesses = after === 'compact_artifact' ? ARTIFACT_PROCS : after === 'agent_message' ? MESSAGE_PROCS : {};
   const segments: ContentSegmentRecord[] = [
     { type: 'text', content: text, order: 0 },
     trailing as ContentSegmentRecord,
@@ -89,9 +105,7 @@ function renderSegments(
   return render(
     <TranscriptDisplayContext.Provider value={{ turnDisplay: 'lean', streamingMode: 'paragraph' }}>
       <MessageContentSegments
-        segments={segments}
         contentProjection={projectMessageContent(message)}
-        reasoningProcesses={{}}
         toolCallProcesses={toolCallProcesses}
         subagentTasks={{ 'task-1': { status: 'running' } as never }}
         userQuestions={{ 'q-1': { question: 'Which tickers?', options: [], interruptId: 'q-1', status: 'pending' } }}
@@ -152,6 +166,15 @@ describe('block order while a paragraph is held', () => {
     const { container } = renderSegments(whole, 'notification');
 
     expect(container.textContent).toContain('Switched to gpt-5');
+  });
+
+  it('shows the prose before a message call whole, and the slip under it', () => {
+    // The call ends that prose as a step would: the model has turned to the
+    // message, so its tail is not waiting on more words.
+    const { container } = renderSegments(HELD, 'agent_message');
+
+    expect(container.textContent).toContain('The second one is still being');
+    expect(present(container, 'message-slip')).toBe(true);
   });
 
   it('lets the card through once the prose it follows has landed whole', () => {

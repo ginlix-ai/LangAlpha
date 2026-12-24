@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatMessage, PlanStep } from '@/types/chat';
 import { createAssistantMessage, createUserMessage } from '../../../hooks/utils/messageHelpers';
-import { latestPlanSteps, planProgress, threadPlans } from '../requestPlans';
+import { latestPlanSteps, planProgress, requestBegan, threadPlans } from '../requestPlans';
 
 function ask(id: string, extra: Partial<ChatMessage> = {}): ChatMessage {
   return { ...createUserMessage(id, undefined, { id }), ...extra } as ChatMessage;
@@ -22,6 +22,11 @@ function reply(id: string, ...snapshots: PlanStep['status'][][]): ChatMessage {
     })),
   };
 }
+
+const messaged = {
+  kind: 'agent_message', threadId: 't2', workspaceId: null, workspaceName: null,
+  senderKind: 'analyst', senderName: null, messageId: 'mm1', text: 'Can you check Q3?',
+};
 
 const statuses = (steps: readonly { status: string }[] | undefined) => (steps ?? []).map((step) => step.status);
 
@@ -70,6 +75,38 @@ describe('threadPlans: one plan per request', () => {
     ], false, false);
     expect([...underMessages.keys()]).toEqual(['u1']);
     expect(statuses(underMessages.get('u1')?.steps)).toEqual(['completed', 'in_progress']);
+  });
+
+  it("starts a new request at another agent's message that began a turn", () => {
+    const { underMessages } = threadPlans([
+      ask('u1'),
+      reply('a1', ['completed']),
+      ask('m1', { provenance: messaged } as Partial<ChatMessage>),
+      reply('a2', ['in_progress', 'pending']),
+    ], false, false);
+    expect([...underMessages.keys()]).toEqual(['u1', 'm1']);
+    expect(statuses(underMessages.get('u1')?.steps)).toEqual(['completed']);
+  });
+
+  it("keeps another agent's message a running turn took in inside its request", () => {
+    const { underMessages } = threadPlans([
+      ask('u1'),
+      reply('a1', ['in_progress', 'pending']),
+      ask('m1', { provenance: messaged, steeringDelivered: true } as Partial<ChatMessage>),
+      reply('a2', ['completed', 'in_progress']),
+    ], false, false);
+    expect([...underMessages.keys()]).toEqual(['u1']);
+  });
+});
+
+describe('requestBegan', () => {
+  it("dates the request from another agent's boxed message, not from a report-back", () => {
+    const at = (ms: number) => ({ timestamp: new Date(ms) }) as Partial<ChatMessage>;
+    expect(requestBegan([
+      ask('u1', at(1)),
+      ask('m1', { ...at(2), provenance: messaged } as Partial<ChatMessage>),
+      ask('r1', { ...at(3), provenance: { kind: 'task_report' } } as Partial<ChatMessage>),
+    ])).toBe(2);
   });
 });
 

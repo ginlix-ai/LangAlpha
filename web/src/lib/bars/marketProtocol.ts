@@ -53,6 +53,9 @@ export function intervalToSchema(interval: string): SchemaId {
   return INTERVAL_TO_SCHEMA[interval] ?? 'ohlcv-1m';
 }
 
+/** `TradeStatus` in market-protocol (`enums.py`) defines the values. */
+export type TradeStatus = 'trading' | 'halted' | 'suspended';
+
 /** Series envelope header — instrument + presentation metadata. */
 export interface SeriesHeader {
   instrument_key?: string;
@@ -68,6 +71,10 @@ export interface SeriesHeader {
   revision?: number;
   watermark?: number | string | null;
   market_phase?: string;
+  /** `SeriesHeader` in market-protocol (`models.py`) defines it; absent when null. */
+  price_basis_date?: string;
+  /** `SeriesHeader` in market-protocol defines it; absent when null. */
+  basis_factor?: number;
   [key: string]: unknown;
 }
 
@@ -80,7 +87,16 @@ export interface SeriesRecord {
   low: number;
   close: number;
   volume: number;
+  /** `OhlcvBar` in market-protocol (`models.py`) defines it; absent when null. */
+  amount?: number;
   is_final?: boolean;
+  /** `OhlcvBar` in market-protocol defines it; absent when null. */
+  adj_factor?: number;
+  /** `OhlcvBar` in market-protocol defines it; absent when null. */
+  split_factor?: number;
+  /** `OhlcvBar` in market-protocol defines it, `Series` what a series that
+   *  carries it promises; absent when null. */
+  trade_status?: TradeStatus;
   [key: string]: unknown;
 }
 
@@ -98,7 +114,7 @@ export interface BarsPage {
 export interface BarsCache {
   cached: boolean;
   cache_key: string | null;
-  /** Venue market phase (`pre|open|post|closed`), calendar-derived server-side. */
+  /** Venue market phase (`overnight|pre|open|post|closed`), calendar-derived server-side. */
   market_phase?: string | null;
   /** Epoch ms of the phase's next calendar boundary; null for 24/7 venues. */
   next_change_at?: number | null;
@@ -122,19 +138,21 @@ export interface BarsResponse {
  */
 export interface ChartBar {
   time: number;
+  /** UTC midnight in seconds when the trading date differs from the chart clock. */
+  tradeDay?: number;
   open: number;
   high: number;
   low: number;
   close: number;
-  volume: number;
+  volume: number | null;
 }
 
 /**
  * Metadata the loaders surface to chart consumers. Sourced from either the
  * protocol series header or the legacy REST envelope, normalized to one shape.
  * `watermark` is the backend's epoch-ms high-water mark used to drive `after=`
- * delta polls. Both routes carry `revision`, currency and freshness;
- * `displayDecimals` and `nextChangeAt` come only from the protocol endpoint.
+ * delta polls. Both routes carry `revision`, currency, display decimals and
+ * freshness. Only the protocol endpoint supplies `nextChangeAt`.
  */
 export interface LoaderMeta {
   watermark: number | null;

@@ -16,10 +16,10 @@ from langgraph.graph import START, StateGraph
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.types import Command, interrupt
 
-from ptc_agent.agent.middleware.compaction.types import CompactionState
-from ptc_agent.agent.state import DeltaAgentState
-from ptc_agent.agent.main_state import MainAgentState
-from ptc_agent.agent.transcript.classify import is_run_boundary_message
+from harness.agent.middleware.compaction.types import CompactionState
+from harness.agent.state import DeltaAgentState
+from harness.agent.main_state import MainAgentState
+from harness.agent.transcript.classify import is_run_boundary_message
 from src.server.services.history.reader import CheckpointHistoryReader, TaskHistory
 from src.server.utils.checkpoint_helpers import CheckpointBranchTipNotFound
 from tests.unit.server.services.history.reader_graphs import (
@@ -169,7 +169,10 @@ async def test_hitl_resume_is_its_own_turn_boundary():
 
     def agent(state):
         answer = interrupt({"action_requests": [{"description": "proceed?"}]})
-        return {"messages": [AIMessage(content=f"resumed: {answer}", id="ai-r")]}
+        return {"messages": [AIMessage(
+            content=f"resumed: {answer}", id="ai-r",
+            response_metadata={"catalog_model": "fallback", "catalog_effort": "low"},
+        )]}
 
     graph = (
         StateGraph(DeltaAgentState)
@@ -193,7 +196,7 @@ async def test_hitl_resume_is_its_own_turn_boundary():
     # Pending, not answered — it must not double as an ending interrupt.
     assert pending.turns[0].anchor.ending_interrupts == []
 
-    await graph.ainvoke(Command(resume="yes"), _cfg())
+    await graph.ainvoke(Command(resume="yes"), _cfg(turn_index=1, run_id="run-1"))
     resumed = await _history(reader)
     # The resume is a boundary of its own — it persists a resume_feedback
     # query row, so boundaries must stay 1:1 with persisted turns.
@@ -213,6 +216,16 @@ async def test_hitl_resume_is_its_own_turn_boundary():
     ]
     assert resumed.turns[0].anchor.ending_interrupts[0]["id"] is not None
     assert resumed.turns[1].anchor.ending_interrupts == []
+
+    # Recovery must find the resumed run even after another turn advances the tip.
+    await graph.ainvoke(
+        {"messages": [HumanMessage(content="q2", id="h-2")]},
+        _cfg(turn_index=2, run_id="run-2"),
+    )
+    recovered = await reader.aget_run_turn(THREAD, "run-1")
+    assert [m.content for m in recovered.messages] == ["resumed: yes"]
+    assert await reader.aget_run_turn(THREAD, "unrelated") is None
+    assert recovered.messages[0].response_metadata["catalog_model"] == "fallback"
 
 
 async def test_task_namespace_transcript():
@@ -633,7 +646,7 @@ async def test_summarization_event_attributed_to_its_turn():
     # Auto-compaction stores its summary in the _summarization_event state key
     # (never the messages channel). The reader must materialize that private
     # channel and attribute the event to exactly the turn it landed in.
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
 
     saver = InMemorySaver()
     summary_message = build_summary_message(

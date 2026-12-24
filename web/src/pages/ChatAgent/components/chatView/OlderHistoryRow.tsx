@@ -50,7 +50,7 @@ export function OlderHistoryRow({
   }, [getRoot, canLoad, onLoadRef]);
 
   if (status === 'end' || status === 'reloading') return null;
-  const label = t('chat.loadingOlderHistory');
+  const label = t('chatView:chat.loadingOlderHistory');
   return (
     <div
       ref={rowRef}
@@ -64,7 +64,7 @@ export function OlderHistoryRow({
         </>
       ) : status === 'failed' ? (
         <span role="alert" className="flex items-center gap-2">
-          {t('chat.olderHistoryFailed')}
+          {t('chatView:chat.olderHistoryFailed')}
           <button
             type="button"
             className="underline-offset-2 hover:underline"

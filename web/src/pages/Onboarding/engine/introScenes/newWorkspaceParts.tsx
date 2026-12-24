@@ -32,11 +32,11 @@ function FieldLabel({ children, required = false }: { children: ReactNode; requi
   );
 }
 
-/** A text field in the modal: the card fill, and the accent edge while focused. */
+/** A text field in the modal: the card fill, and the graphite edge while focused. */
 function field(focus: boolean): CSSProperties {
   return {
     background: 'var(--color-bg-card)',
-    borderColor: focus ? 'var(--color-accent-primary)' : 'var(--color-border-muted)',
+    borderColor: focus ? 'var(--color-graphite)' : 'var(--color-border-muted)',
   };
 }
 

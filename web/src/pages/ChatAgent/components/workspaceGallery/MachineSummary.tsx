@@ -14,7 +14,7 @@ import type { Computer } from '@/types/api';
 
 import { ComputerBadge, computerIdentity } from '../ComputerBadge';
 import { ComputerStatusIndicator } from '../computerStatusUi';
-import { PREPARING_UI, computerStatusUi, isComputerPreparing } from '../../utils/computerStatus';
+import { computerStatusUi, isComputerPreparing } from '../../utils/computerStatus';
 
 interface MachineSummaryProps {
   computer: Computer;
@@ -29,14 +29,15 @@ export function MachineSummary({ computer, isThisMac, onOpen, compact = false }:
   const { t } = useTranslation();
   const preparing = isComputerPreparing(computer);
   const running = computer.status === 'running' && !preparing;
-  const stateUi = preparing ? PREPARING_UI : computerStatusUi(computer.status);
+  const stateUi = computerStatusUi(computer);
   const KindIcon = computerIdentity(t, computer, isThisMac).icon;
 
   // The glyph carries the state for a screen reader (its label is sr-only), so
-  // the visible word at the end is not read a second time.
+  // the visible word at the end is not read a second time. Every card on a
+  // machine repeats it, so none announces the machine's connection.
   const name = (
     <>
-      <ComputerStatusIndicator status={computer.status} preparing={preparing} glyphSize={10} glyphOnly className="shrink-0" />
+      <ComputerStatusIndicator computer={computer} glyphSize={10} glyphOnly connectionSpokenElsewhere className="shrink-0" />
       <KindIcon className="h-3 w-3 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} aria-hidden="true" />
       <span className="truncate" style={{ color: 'var(--color-text-secondary)' }}>{computer.name}</span>
     </>
@@ -48,7 +49,7 @@ export function MachineSummary({ computer, isThisMac, onOpen, compact = false }:
         <button
           type="button"
           className="-mx-1 flex min-w-0 items-center gap-1.5 rounded px-1 hover:bg-(--color-bg-hover)"
-          title={t('computer.manageComputer', 'Manage {{name}}', { name: computer.name })}
+          title={t('computers:computer.manageComputer', 'Manage {{name}}', { name: computer.name })}
           onClick={(e) => {
             // The card opens the workspace; this name is the machine.
             e.stopPropagation();

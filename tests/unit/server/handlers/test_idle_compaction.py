@@ -23,7 +23,8 @@ from src.server.handlers.idle_compaction import (
     _unless_returned,
     fire,
 )
-from ptc_agent.config.agent import CompactionConfig, IdleCompactConfig
+from harness.config.agent import CompactionConfig, IdleCompactConfig
+from src.server.services.agent_profiles import EVERY_PART
 from src.server.utils.checkpoint_helpers import INTERRUPT_CHANNEL
 
 ROW = {
@@ -36,7 +37,7 @@ ROW = {
 }
 
 #: What ``_precheck`` passes on for a thread whose computer runs.
-ON_RUNNING = SimpleNamespace(computer={"status": "running"}, runs_in="ws-1")
+ON_RUNNING = SimpleNamespace(computer={"status": "running"}, runs_in="ws-1", scope=EVERY_PART)
 
 
 #: The next turn's config on an API model.
@@ -322,7 +323,7 @@ async def test_an_installed_summary_reaches_the_tabs_that_show_the_thread(monkey
     from src.server.handlers.thread_maintenance import SummaryWrite
 
     publish = AsyncMock()
-    monkeypatch.setattr("src.server.services.thread_lifecycle_feed.publish_thread_compacted", publish)
+    monkeypatch.setattr("src.server.services.idle_compaction.publish_thread_compacted", publish)
     monkeypatch.setattr("src.server.services.shared_workspaces.access.shared_org_of", AsyncMock(return_value=org))
     write = SummaryWrite({}, {"original_message_count": 214}, "the summary")
 
@@ -337,7 +338,9 @@ async def test_an_installed_summary_reaches_the_tabs_that_show_the_thread(monkey
 # -- the workspace's computer a summary uses -------------------------------------
 
 
-ON_STOPPED = SimpleNamespace(computer={"status": "stopped", "kind": "e2b", "computer_id": "c-1"}, runs_in="ws-1")
+ON_STOPPED = SimpleNamespace(
+    computer={"status": "stopped", "kind": "e2b", "computer_id": "c-1"}, runs_in="ws-1", scope=EVERY_PART
+)
 ON_SWEPT = SimpleNamespace(computer={"status": "running", "kind": "e2b", "computer_id": "c-1"}, runs_in="ws-1")
 
 
@@ -346,7 +349,7 @@ def manager(monkeypatch) -> SimpleNamespace:
     """The computer's acquire, as a turn's, and its reach, in reach."""
     stub = SimpleNamespace(get_session_for_workspace=AsyncMock())
     monkeypatch.setattr("src.server.services.workspace_manager.WorkspaceManager.get_instance", lambda: stub)
-    monkeypatch.setattr("src.server.services.ssh_computers.computer_unreachable", AsyncMock(return_value=False))
+    monkeypatch.setattr("src.server.services.ssh_tunnel_reach.computer_unreachable", AsyncMock(return_value=False))
     return stub
 
 
@@ -406,7 +409,7 @@ async def test_a_summary_on_a_computer_it_cannot_use_is_skipped(
     manager, monkeypatch, computer, start_computer, unreachable, reason
 ):
     monkeypatch.setattr(
-        "src.server.services.ssh_computers.computer_unreachable", AsyncMock(return_value=unreachable)
+        "src.server.services.ssh_tunnel_reach.computer_unreachable", AsyncMock(return_value=unreachable)
     )
     settings = CompactionConfig(idle_compact=IdleCompactConfig(start_computer=start_computer))
     with pytest.raises(_Skip) as skip:
@@ -496,7 +499,7 @@ def session_at(monkeypatch):
     """A Claude Code thread's checkpoint holding ``values``, as ``_session_due`` reads it."""
     from langgraph.checkpoint.memory import InMemorySaver
 
-    from ptc_agent.agent.claude_code.runtime import session_graph
+    from harness.agent.claude_code.runtime import session_graph
 
     saver = InMemorySaver()
     monkeypatch.setattr("src.server.utils.checkpoint_helpers.get_checkpointer", lambda: saver)
@@ -508,7 +511,7 @@ def session_at(monkeypatch):
     return write
 
 
-def _cc_config(model: str = "claude-sonnet-5-5"):
+def _cc_config(model: str = "claude-sonnet-5-6"):
     from src.llms.claude_code import ClaudeCodeTarget
 
     return SimpleNamespace(compaction=CompactionConfig(), llm_client=ClaudeCodeTarget(model=model))
@@ -520,7 +523,7 @@ SESSION = {"session_id": "s-1", "entries": [], "pinned": {"system_prompt": "p", 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("model", "due", "reason"),
-    [("claude-opus-5-5", True, "request_changed"), ("claude-sonnet-5-5", False, "under_cold"), ("claude-sonnet-5-5", True, None)],
+    [("claude-opus-5-6", True, "request_changed"), ("claude-sonnet-5-6", False, "under_cold"), ("claude-sonnet-5-6", True, None)],
     ids=["model-changed", "not-due", "due"],
 )
 async def test_a_claude_code_firing_is_judged_on_its_checkpoint_and_the_users_settings(
@@ -528,13 +531,13 @@ async def test_a_claude_code_firing_is_judged_on_its_checkpoint_and_the_users_se
 ):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from ptc_agent.agent.claude_code.compaction import CompactionRules
+    from harness.agent.claude_code.compaction import CompactionRules
 
     monkeypatch.setattr(CompactionRules, "idle_plan", lambda self, records: (due, "under_cold" if not due else "cold"))
     row = await session_at({
         "messages": [HumanMessage("hi", id="h"), AIMessage("hello", id="a")],
         "claude_session": [SESSION],
-        "_claude_code_rules": {"model": "claude-sonnet-5-5", "effort": None, "at": 1.0},
+        "_claude_code_rules": {"model": "claude-sonnet-5-6", "effort": None, "at": 1.0},
     })
 
     if reason is None:
@@ -546,6 +549,37 @@ async def test_a_claude_code_firing_is_judged_on_its_checkpoint_and_the_users_se
 
 
 @pytest.mark.asyncio
+async def test_a_claude_code_firing_reads_the_sessions_pin_in_the_threads_scope(session_at):
+    """As its arm and its turn start do: an unchanged bot's session is not
+    due a move, one whose switches changed since is."""
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from harness.agent.prompts import release
+    from harness.agent.subagents.ceiling import ToolCeiling
+    from src.server.services.agent_profiles import TurnScope
+
+    bot = TurnScope(None, ToolCeiling.of(["web"], None))
+    with bot.bound():
+        recorded = release.configuration()
+    stamp = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    usage = {"input_tokens": 10, "cache_read_input_tokens": 990, "cache_creation_input_tokens": 0, "output_tokens": 0,
+             "cache_creation": {"ephemeral_1h_input_tokens": 10}}
+    pin = {"system_prompt": "p", "tools": [], "source_digest": release.source_digest(),
+           "prompt_version": release.prompt_version(), "configuration": recorded}
+    row = await session_at({
+        "messages": [HumanMessage("hi", id="h"), AIMessage("hello", id="a")],
+        "claude_session": [{"session_id": "s-1", "pinned": pin,
+                            "entries": [{"type": "assistant", "timestamp": stamp, "message": {"usage": usage}}]}],
+        "_claude_code_rules": {"model": "claude-sonnet-5-6", "effort": None, "at": 1.0},
+    })
+
+    with pytest.raises(_Skip) as skip:
+        await handler._session_due(row, _cc_config(), scope=bot)
+    assert skip.value.reason != "reconfigured"
+    await handler._session_due(row, _cc_config())
+
+
+@pytest.mark.asyncio
 async def test_the_detached_agent_compacts_on_the_sessions_pin_and_writes_with_no_step_to_follow(monkeypatch):
     """Read and written through the session graph, its compaction on a spec
     that knows no build's pin, by the turn's rules, pointing at the
@@ -553,8 +587,8 @@ async def test_the_detached_agent_compacts_on_the_sessions_pin_and_writes_with_n
     from langchain_core.messages import AIMessage, HumanMessage
     from langgraph.checkpoint.memory import InMemorySaver
 
-    from ptc_agent.agent.claude_code.runtime import session_graph
-    from ptc_agent.config.agent import CompactionConfig
+    from harness.agent.claude_code.runtime import session_graph
+    from harness.config.agent import CompactionConfig
     from src.llms.claude_code import ClaudeCodeTarget
     from src.server.services.livefs.history_files import ComputerHistory
 
@@ -577,7 +611,7 @@ async def test_the_detached_agent_compacts_on_the_sessions_pin_and_writes_with_n
     )
     advance = AsyncMock(return_value=True)
     monkeypatch.setattr("src.server.database.conversation.threads_write.advance_thread_checkpoint_id", advance)
-    config = SimpleNamespace(compaction=CompactionConfig(), llm_client=ClaudeCodeTarget(model="claude-sonnet-5-5"))
+    config = SimpleNamespace(compaction=CompactionConfig(), llm_client=ClaudeCodeTarget(model="claude-sonnet-5-6"))
     thread = SimpleNamespace(
         meta={"workspace_id": "ws-0"}, route=SimpleNamespace(owner_id="u-1"), computer={"computer_id": "c-1"}, runs_in="ws-1"
     )
@@ -593,7 +627,7 @@ async def test_the_detached_agent_compacts_on_the_sessions_pin_and_writes_with_n
     assert rules.backend.transcripts.home is history and rules.backend.transcripts.shell is False
     turn = agent.graph.turn({"configurable": {"thread_id": "t-1"}})
     assert turn.launcher is launcher and turn.identity == "u-1" and turn.spec.builds_pin is False
-    assert turn.spec.model == "claude-sonnet-5-5"
+    assert turn.spec.model == "claude-sonnet-5-6"
 
     assert await agent.write({"ui": [{"type": "ui", "id": "u-1", "name": "context_window", "props": {}}]}, "idle_compact")
     written = advance.await_args.kwargs["to_checkpoint_id"]

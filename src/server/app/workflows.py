@@ -6,11 +6,11 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import APIRouter, FastAPI, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel
 
-from ptc_agent.agent.backends import namespace_write_lock
-from ptc_agent.agent.backends.workflows import (
+from harness.agent.backends import namespace_write_lock
+from harness.agent.backends.workflows import (
     WORKFLOW_NAME_RE,
     MalformedWorkflowError,
     build_workflow_value,
@@ -20,16 +20,15 @@ from ptc_agent.agent.backends.workflows import (
     workflow_script_byte_cap,
     workflow_script_from_value,
 )
-from ptc_agent.agent.middleware.background_subagent.workflow.engine import (
+from harness.agent.middleware.background_subagent.workflow.engine import (
     WorkflowScriptError,
     acompile_check,
     compile_is_memoized,
 )
-from ptc_agent.agent.middleware.background_subagent.workflow.prebuilt import (
+from harness.agent.middleware.background_subagent.workflow.prebuilt import (
     get_prebuilt_workflows,
 )
-from src.config.settings import get_workflow_orchestration_config
-from src.server.app import setup
+from src.server import runtime
 from src.server.app._store_helpers import (
     adelete,
     aget,
@@ -112,7 +111,7 @@ def _validate_name(name: str) -> None:
 
 @router.get("/", response_model=list[WorkflowListEntry])
 async def list_workflows(user_id: CurrentUserId) -> list[WorkflowListEntry]:
-    store = require_store(setup.store)
+    store = require_store(runtime.store)
     rows, _truncated = await paginate_namespace(
         store,
         workflow_namespace(user_id),
@@ -162,7 +161,7 @@ async def list_workflows(user_id: CurrentUserId) -> list[WorkflowListEntry]:
 @router.get("/{name}", response_model=WorkflowReadResponse)
 async def get_workflow(name: str, user_id: CurrentUserId) -> WorkflowReadResponse:
     _validate_name(name)
-    store = require_store(setup.store)
+    store = require_store(runtime.store)
     item = await aget(store, workflow_namespace(user_id), workflow_key(name))
     if item is not None:
         content = _script_or_none(item.value)
@@ -215,7 +214,7 @@ async def put_workflow(
             detail=f"meta.name '{meta.name}' must match workflow name '{name}'",
         )
 
-    store = require_store(setup.store)
+    store = require_store(runtime.store)
     namespace = workflow_namespace(user_id)
     key = workflow_key(name)
     async with _write_lock(store, namespace):
@@ -233,7 +232,7 @@ async def put_workflow(
 @router.delete("/{name}", status_code=204)
 async def delete_workflow(name: str, user_id: CurrentUserId) -> Response:
     _validate_name(name)
-    store = require_store(setup.store)
+    store = require_store(runtime.store)
     namespace = workflow_namespace(user_id)
     key = workflow_key(name)
     async with _write_lock(store, namespace):
@@ -247,9 +246,3 @@ async def delete_workflow(name: str, user_id: CurrentUserId) -> Response:
             raise HTTPException(status_code=404, detail="Workflow not found")
         await adelete(store, namespace, key)
     return Response(status_code=204)
-
-
-def include_workflow_router(app: FastAPI) -> None:
-    """Register workflow routes only when orchestration is enabled."""
-    if get_workflow_orchestration_config().enabled:
-        app.include_router(router)

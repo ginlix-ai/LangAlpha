@@ -126,6 +126,11 @@ class LocalRunExecution:
     stream_quota: Optional[StreamQuota] = None
 
 
+#: Execution metadata: seconds a run may go unwatched before the cleanup
+#: sweep reaps it, over the configured ``abandoned_timeout`` (a persistent
+#: turn's day).
+ABANDON_AFTER_META = "abandon_after_s"
+
 # Type alias for the key used throughout the manager.
 TaskKey = tuple[str, str]
 
@@ -485,7 +490,13 @@ class LocalRunExecutor:
                     finish = info.finish_failed_finalize
                     if finish is not None and (info.task is None or info.task.done()):
                         unfinalized.append((key, finish))
-                    if info.active_connections == 0 and info.last_access_at < abandoned_threshold:
+                    own = info.metadata.get(ABANDON_AFTER_META)
+                    threshold = (
+                        now - timedelta(seconds=max(own, self.abandoned_timeout))
+                        if isinstance(own, (int, float))
+                        else abandoned_threshold
+                    )
+                    if info.active_connections == 0 and info.last_access_at < threshold:
                         # Locally cold — candidate only. The cross-worker
                         # consumer signal is consulted outside the lock
                         # before anything is cancelled.
@@ -1090,7 +1101,8 @@ class LocalRunExecutor:
         the SETNX gate and retention-stamp contract. A terminal frame also
         carries the thread's token totals: every caller has committed the
         finalize, and with it the run's own usage row, so the count holds
-        every call the run recorded, whether or not its stream reported it.
+        every call the run recorded, whether or not its stream reported it,
+        and the run's own verdict on whether the chat draws it.
         """
         if self.event_storage_backend != "redis":
             return
@@ -1098,7 +1110,7 @@ class LocalRunExecutor:
 
         token_totals = None
         next_summary = UNREAD
-        images = None
+        settled = finalization.SettledRun()
         closing_frames: list[str] = []
         if outcome is not None:
             from src.server.database.conversation.usage import (
@@ -1106,10 +1118,10 @@ class LocalRunExecutor:
             )
 
             # An interrupted run resumes where it stopped, past its turn start.
-            token_totals, next_summary, images = await asyncio.gather(
+            token_totals, next_summary, settled = await asyncio.gather(
                 get_thread_token_totals(thread_id),
                 read_next_summary(thread_id) if outcome != "interrupted" else asyncio.sleep(0),
-                finalization.settled_images(run_id),
+                finalization.settled_run(run_id),
             )
             # Ahead of ``run_end``: a gateway stops reading there, and every
             # reader of the stream, a reconnect included, then sees it once.
@@ -1121,7 +1133,9 @@ class LocalRunExecutor:
             error_frame=error_frame,
             token_totals=token_totals,
             next_summary=next_summary,
-            images=images,
+            images=settled.images,
+            posted_nothing=settled.posted_nothing,
+            reply_model=settled.model,
             closing_frames=closing_frames,
             stopped_by=stopped_by,
             redis_event_ttl=self.redis_event_ttl,
@@ -1430,7 +1444,7 @@ class LocalRunExecutor:
         user_id: Optional[str],
         workspace_id: Optional[str],
     ) -> None:
-        from src.observability.sentry import capture_turn_failure
+        from src.server.telemetry.sentry import capture_turn_failure
         from src.server.services.runs.stream_errors import failure_kind_metadata
 
         if failure_kind_metadata(exc).get("error_kind") == "internal":
@@ -1456,7 +1470,7 @@ class LocalRunExecutor:
         from src.server.services.background_registry_store import (
             BackgroundRegistryStore,
         )
-        from ptc_agent.agent.middleware.background_subagent.tail_drain import (
+        from harness.agent.middleware.background_subagent.tail_drain import (
             drain_tail_writers,
         )
 

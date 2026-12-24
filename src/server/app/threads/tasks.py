@@ -8,7 +8,7 @@ from fastapi import Header, Path, Query
 from fastapi.responses import StreamingResponse
 
 from src.server.dependencies.principal import ReadUserId, RunUserId
-from src.server.services.shared_workspaces.access import ThreadWatch, thread_access
+from src.server.services.shared_workspaces.access import ThreadWatch, thread_access, turn_access
 from src.server.models.chat import SubagentMessageRequest
 
 
@@ -150,7 +150,7 @@ async def send_subagent_message(
 ):
     """Send a message/instruction to a running background subagent. In a
     shared workspace, only the member whose turn launched it instructs it."""
-    access = await thread_access(thread_id, x_user_id)
+    access = await turn_access(thread_id, x_user_id)
     written_by = None
     if access.is_shared:
         await refuse_others_task(thread_id, task_id, x_user_id)
@@ -180,7 +180,7 @@ async def send_subagent_message_now(
     """Send a queued message to a background task now: a command it waits
     on is set aside, still running, however busy it is. ``sent_now`` is
     false once the task read or settled it."""
-    await thread_access(thread_id, x_user_id)
+    await turn_access(thread_id, x_user_id)
     from src.server.services.report_back.task_steer import send_task_message_now
 
     return {"sent_now": await send_task_message_now(thread_id, task_id, input_id, x_user_id)}

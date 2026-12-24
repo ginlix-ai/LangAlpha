@@ -13,7 +13,7 @@ import re
 
 import pytest
 
-from src.server.database.wakeups import fire
+from src.packs.finance.wakeups import fire
 from src.server.services.brokerage_orders.models import (
     TERMINAL_STATUSES,
     AttemptStatus,

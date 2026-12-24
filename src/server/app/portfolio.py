@@ -5,7 +5,7 @@ import logging
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 
-from src.server.database.portfolio import (
+from src.packs.finance.database.portfolio import (
     HoldingCurrencyMismatch,
     delete_portfolio_holding as db_delete_portfolio_holding,
     get_portfolio_holding as db_get_portfolio_holding,

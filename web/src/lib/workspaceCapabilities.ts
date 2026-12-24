@@ -1,9 +1,8 @@
 /**
  * What a workspace offers its surfaces, by whether it is shared. A shared
- * workspace's content is its holder's, whose settings, memos and skills no
- * member reaches, so each of those is withheld there:
+ * workspace's content is its holder's, whose settings and skills no member
+ * reaches, so each of those is withheld there:
  *
- * - memos: its files go to no one's memos.
  * - user memory: every member's agent writes the workspace's memory, and no
  *   member's own memory is shown there.
  * - restore offer: a restore is the folder's owner's to answer.
@@ -23,7 +22,6 @@
 import type { SharedWorkspaceEntry } from '@/types/sharedWorkspaces';
 
 export interface WorkspaceCapabilities {
-  memos: boolean;
   userMemory: boolean;
   restoreOffer: boolean;
   machineSettings: boolean;
@@ -37,7 +35,6 @@ export interface WorkspaceCapabilities {
 export function capabilitiesOf(entry: SharedWorkspaceEntry | null | undefined): WorkspaceCapabilities {
   const personal = entry === null;
   return {
-    memos: personal,
     userMemory: personal,
     restoreOffer: personal,
     machineSettings: personal,

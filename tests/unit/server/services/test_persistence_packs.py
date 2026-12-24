@@ -17,11 +17,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.sandbox import wsfiles_transfer_runtime as rt
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox.files import FileOverCap
+from harness.core.sandbox import wsfiles_transfer_runtime as rt
 from src.server.services.persistence import backup, blobs, resolve, restore
 from src.server.services.persistence.resolve import resolve_file_bytes
-from src.server.services.persistence.transfer import PACK_CUTOFF, PACK_MAX_BYTES, ScanEntry, ScanResult
+from src.server.services.persistence.transfer import PACK_CUTOFF, PACK_MAX_BYTES, SYNC_MARKER_NAME, ScanEntry, ScanResult
 from src.server.database.workspace_file import micros_to_datetime
 from tests.unit.server.services._no_db import NoDbConn
 
@@ -82,8 +83,25 @@ def _sandbox(provider="daytona"):
     sb = MagicMock()
     sb.working_dir = ROOT
     sb.config.sandbox.provider = provider
-    sb.adownload_file_bytes = AsyncMock(return_value=A + B)
+    # Every read hands back the bytes but the sync marker's, which is absent:
+    # the folder is unrestored, as a restore finds it.
+    sb.adownload_file_bytes = AsyncMock(
+        side_effect=lambda path: None if path.endswith(SYNC_MARKER_NAME) else A + B
+    )
+    sb.adownload_file_bytes_capped = _capped(sb)
     return sb
+
+
+def _capped(sb):
+    """A capped read: the plain read, refused past the cap it is given."""
+
+    async def read(path, cap):
+        data = await sb.adownload_file_bytes(path)
+        if data is not None and len(data) > cap(data):
+            raise FileOverCap(cap(data))
+        return data
+
+    return read
 
 
 def _chunk(members):
@@ -366,6 +384,28 @@ async def test_a_run_cancelled_mid_push_removes_its_chunks(db):
     unlink.assert_awaited_once_with(sb, [f"_internal/packs/chunk-{CHUNK}"], layout=MACHINE_LAYOUT)
 
 
+@pytest.mark.asyncio
+async def test_a_cut_runs_cleanup_is_not_waited_on_past_a_short_bound(db):
+    """A sandbox that does not answer the unlink would hold a cut backup, and
+    the stop behind it, past its own deadline: the cleanup is let go after a
+    short wait and the cut goes on, the pack's age sweep taking the chunks."""
+    def push(sandbox, items, *, layout=None):
+        if any(i["sha256"] == CHUNK for i in items):
+            raise asyncio.CancelledError
+        return {i["sha256"]: {"status": "ok"} for i in items}
+
+    async def unanswered(*_args, **_kwargs):
+        await asyncio.Event().wait()
+
+    db["push"].side_effect = push
+    with (
+        patch.object(blobs, "_CHUNK_UNLINK_WAIT_S", 0.1),
+        patch.object(blobs, "unlink_direct", new=AsyncMock(side_effect=unanswered)),
+    ):
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(backup.sync_to_db(WS, _sandbox(), layout=LAYOUT), 5)
+
+
 def test_runs_pack_into_the_chunks_one_pass_over_the_whole_set_writes(tmp_path):
     """An unchanged chunk dedups against the registry only while the runs cut
     exactly where the pack op closes a chunk. Zero-length members included."""
@@ -385,6 +425,267 @@ def test_runs_pack_into_the_chunks_one_pass_over_the_whole_set_writes(tmp_path):
         runs = [pack(run) for run in blobs._pack_runs(entries)]
     assert len(runs) > 1 and all(len(chunks) <= 3 for chunks in runs)
     assert [sha for chunks in runs for sha in chunks] == pack(entries)
+
+
+def test_a_second_attempt_at_a_pack_writes_over_the_first(tmp_path):
+    """An attempt whose answer was cut left chunks no release names; the
+    rerun of the same call takes its directory and leaves one set."""
+    (tmp_path / "a.txt").write_bytes(b"one")
+    spec = {
+        "root": str(tmp_path),
+        "pack_root": str(tmp_path),
+        "op_dir": "op-" + "0" * 32,
+        "max_bytes": 100,
+        "members": [{"path": "a.txt", "sha256": _sha(b"one"), "size": 3}],
+    }
+    rt.pack(spec)
+    (tmp_path / "a.txt").write_bytes(b"two")
+    spec["members"] = [{"path": "a.txt", "sha256": _sha(b"two"), "size": 3}]
+    rt.pack(spec)
+    op = tmp_path / "_internal" / "packs" / spec["op_dir"]
+    assert [f.name for f in op.iterdir()] == [f"chunk-{_sha(b'two')}"]
+    # The lock goes with the pack that held it.
+    assert [d.name for d in op.parent.iterdir()] == [spec["op_dir"]]
+
+
+def test_a_pack_whose_directory_is_held_by_another_attempt_leaves_it_alone(tmp_path):
+    """A retry after a cut stream must not wipe what the first, still running
+    pack is writing; once that one is gone the rerun takes the directory."""
+    import fcntl
+    import os
+
+    (tmp_path / "a.txt").write_bytes(b"one")
+    spec = {
+        "root": str(tmp_path),
+        "pack_root": str(tmp_path),
+        "op_dir": "op-" + "1" * 32,
+        "max_bytes": 100,
+        "members": [{"path": "a.txt", "sha256": _sha(b"one"), "size": 3}],
+    }
+    op = tmp_path / "_internal" / "packs" / spec["op_dir"]
+    op.mkdir(parents=True)
+    (op / "chunk-first").write_bytes(b"x")
+    fd = os.open(str(op.parent / (spec["op_dir"] + ".lock")), os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        with pytest.raises(RuntimeError, match="still running"):
+            rt.pack(spec)
+        assert (op / "chunk-first").exists()
+    finally:
+        os.close(fd)
+    rt.pack(spec)
+    assert [f.name for f in op.iterdir()] == [f"chunk-{_sha(b'one')}"]
+
+
+def test_a_lock_taken_on_a_file_since_replaced_is_not_trusted(tmp_path, monkeypatch):
+    """The attempt it waited on unlinked the file and let go, and a third
+    attempt has locked a new one at the path: the lock on the old one would
+    let two attempts empty the directory at once."""
+    import fcntl
+    import os
+
+    (tmp_path / "a.txt").write_bytes(b"one")
+    spec = {
+        "root": str(tmp_path),
+        "pack_root": str(tmp_path),
+        "op_dir": "op-" + "2" * 32,
+        "max_bytes": 100,
+        "members": [{"path": "a.txt", "sha256": _sha(b"one"), "size": 3}],
+    }
+    op = tmp_path / "_internal" / "packs" / spec["op_dir"]
+    op.mkdir(parents=True)
+    (op / "chunk-third").write_bytes(b"x")
+    lock_path = str(op.parent / (spec["op_dir"] + ".lock"))
+    real_flock = fcntl.flock
+    third = []
+
+    def flock(fd, how):
+        if not third:
+            os.unlink(lock_path)
+            third.append(os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600))
+            real_flock(third[0], fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return real_flock(fd, how)
+
+    monkeypatch.setattr(rt.fcntl, "flock", flock)
+    try:
+        with pytest.raises(RuntimeError, match="still running"):
+            rt.pack(spec)
+        assert (op / "chunk-third").exists()
+    finally:
+        os.close(third[0])
+
+
+def test_the_stale_sweep_leaves_a_pack_that_still_holds_its_lock(tmp_path):
+    """A pack past the sweep's age is still writing while it holds its lock,
+    so another pack's sweep leaves its directory and lock file; an old one
+    nothing holds is still swept."""
+    import fcntl
+    import os
+    import time
+
+    (tmp_path / "a.txt").write_bytes(b"one")
+    packs = tmp_path / "_internal" / "packs"
+    packs.mkdir(parents=True)
+    old = time.time() - rt._PACK_STALE_S - 60
+    entries = {}
+    for name in ("op-" + "3" * 32, "op-" + "4" * 32):
+        (packs / name).mkdir()
+        (packs / name / "chunk-x").write_bytes(b"x")
+        (packs / (name + ".lock")).touch()
+        entries[name] = (packs / name, packs / (name + ".lock"))
+    for path in [p for pair in entries.values() for p in pair]:
+        os.utime(path, (old, old))
+    live, done = entries.values()
+    fd = os.open(live[1], os.O_RDWR)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        rt.pack({
+            "root": str(tmp_path),
+            "pack_root": str(tmp_path),
+            "op_dir": "op-" + "5" * 32,
+            "max_bytes": 100,
+            "members": [{"path": "a.txt", "sha256": _sha(b"one"), "size": 3}],
+        })
+        assert (live[0] / "chunk-x").exists() and live[1].exists()
+        assert not done[0].exists() and not done[1].exists()
+    finally:
+        os.close(fd)
+
+
+def _stale_pack(packs, name, *, lock=True):
+    import os
+    import time
+
+    packs.mkdir(parents=True, exist_ok=True)
+    (packs / name).mkdir()
+    (packs / name / "chunk-x").write_bytes(b"x")
+    old = time.time() - rt._PACK_STALE_S - 60
+    os.utime(packs / name, (old, old))
+    if lock:
+        (packs / (name + ".lock")).touch()
+        os.utime(packs / (name + ".lock"), (old, old))
+    return packs / name, str(packs / (name + ".lock"))
+
+
+def test_the_sweep_leaves_a_pack_that_locked_a_new_file_as_the_sweep_locked_the_old(
+    tmp_path, monkeypatch
+):
+    """The sweep opened the old lock file; its holder unlinked it and let go,
+    and a retry locked a new one at the path before the sweep's flock. The
+    sweep holds the old file, which nothing locks, and must not take that
+    for the retry's."""
+    import fcntl
+    import os
+
+    op, lock_path = _stale_pack(tmp_path / "packs", "op-" + "6" * 32)
+    real_flock = fcntl.flock
+    retry = []
+
+    def flock(fd, how):
+        if not retry:
+            os.unlink(lock_path)
+            retry.append(os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600))
+            real_flock(retry[0], fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return real_flock(fd, how)
+
+    monkeypatch.setattr(rt.fcntl, "flock", flock)
+    try:
+        rt._sweep_stale(str(op.parent), rt._PACK_STALE_S, locked=True)
+        assert (op / "chunk-x").exists() and os.path.exists(lock_path)
+    finally:
+        os.close(retry[0])
+
+
+def test_the_sweep_holds_a_lock_even_where_no_lock_file_was(tmp_path, monkeypatch):
+    """A pack let go and unlinked its lock, so none is there; a retry
+    arriving while the sweep removes the directory finds it locked rather
+    than writing into what is being removed."""
+    op, lock_path = _stale_pack(tmp_path / "packs", "op-" + "7" * 32, lock=False)
+    real_rmtree = rt._rmtree_quiet
+    refused = []
+
+    def rmtree(path):
+        with pytest.raises(RuntimeError, match="still running"):
+            rt._lock_op_dir(str(op.parent), op.name)
+        refused.append(path)
+        real_rmtree(path)
+
+    monkeypatch.setattr(rt, "_rmtree_quiet", rmtree)
+    rt._sweep_stale(str(op.parent), rt._PACK_STALE_S, locked=True)
+
+    assert refused == [str(op)]
+    assert not op.exists()
+    assert not (op.parent / (op.name + ".lock")).exists()
+
+
+def test_the_sweep_unlinks_a_stale_lock_file_once(tmp_path, monkeypatch):
+    """Once the sweep unlinks a stale lock, a pack can lock a new file at the
+    path; a second unlink would take that one, and a retry could then lock a
+    third and empty the directory the pack is writing."""
+    import fcntl
+    import os
+
+    packs = tmp_path / "packs"
+    _, lock_path = _stale_pack(packs, "op-" + "9" * 32)
+    rt._rmtree_quiet(str(packs / ("op-" + "9" * 32)))
+    real_unlink = rt._unlink_quiet
+    pack = []
+
+    def unlink(path):
+        real_unlink(path)
+        if path == lock_path and not pack:
+            pack.append(os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600))
+            fcntl.flock(pack[0], fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    monkeypatch.setattr(rt, "_unlink_quiet", unlink)
+    try:
+        rt._sweep_stale(str(packs), rt._PACK_STALE_S, locked=True)
+        assert pack and os.path.exists(lock_path)
+        assert os.fstat(pack[0]).st_ino == os.stat(lock_path).st_ino
+    finally:
+        os.close(pack[0])
+
+
+def test_the_sweep_leaves_a_directory_a_pack_wrote_since_it_was_read(tmp_path, monkeypatch):
+    """A retry wrote the directory again and let go between the sweep's
+    first read and its lock: what it wrote waits for a push."""
+    import os
+
+    op, lock_path = _stale_pack(tmp_path / "packs", "op-" + "8" * 32)
+    real_take = rt._take_lock
+
+    def take(path):
+        os.utime(op)
+        return real_take(path)
+
+    monkeypatch.setattr(rt, "_take_lock", take)
+    rt._sweep_stale(str(op.parent), rt._PACK_STALE_S, locked=True)
+    assert (op / "chunk-x").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("too_large", [True, False], ids=["cut", "file-did-not-check-out"])
+async def test_a_pack_whose_answer_was_not_read_has_its_directory_removed(too_large):
+    """The chunks are on the machine, but not the answer naming them."""
+    from src.server.services.persistence import transfer
+    from src.server.services.persistence.runtime_call import (
+        TransferResultTooLarge,
+        TransferRuntimeError,
+    )
+
+    error = TransferResultTooLarge("cut") if too_large else TransferRuntimeError("digest")
+    sandbox = MagicMock()
+    sandbox._exec_call = AsyncMock()
+    with patch.object(
+        transfer, "run_transfer_op", AsyncMock(side_effect=error)
+    ) as op, pytest.raises(type(error)):
+        await transfer.pack_direct(
+            sandbox,
+            [{"path": "a.txt", "sha256": _sha(b"one"), "size": 3}],
+            layout=transfer.TransferRoots(workspace="/w/ws", root="/w"),
+        )
+    op_dir = op.await_args.args[2]["op_dir"]
+    assert sandbox._exec_call.await_args.args[0] == f"rm -rf /w/_internal/packs/{op_dir}"
 
 
 @pytest.mark.asyncio

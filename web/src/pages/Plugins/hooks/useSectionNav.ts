@@ -40,10 +40,11 @@ export function useSectionNav() {
   /**
    * An item's own page, on the section that lists it. What is installed lives
    * in Yours, so a connector or a skill opened from a catalog page leaves
-   * Discover; a plugin's page opens in either view.
+   * Discover; a plugin's page, and an organization catalog item's, open in
+   * either view.
    */
   function openDetail(ref: Ref, opts?: { replace?: boolean }) {
-    const view = ref.kind === 'catalog' ? 'discover' : ref.kind === 'plugin' ? null : 'yours';
+    const view = ref.kind === 'catalog' ? 'discover' : ref.kind === 'plugin' || ref.kind === 'org' ? null : 'yours';
     go(ref, DETAIL_KIND_TAB[ref.kind], view, opts);
   }
 

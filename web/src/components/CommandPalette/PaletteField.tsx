@@ -51,7 +51,7 @@ export function PaletteField({ query, onText, onKeyDown, placeholder, label, chi
               <button
                 type="button"
                 tabIndex={-1}
-                title={t('palette.scope.leave')}
+                title={t('commandPalette:palette.scope.leave')}
                 className="command-palette-chip-leave tap-target"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={onLeave}

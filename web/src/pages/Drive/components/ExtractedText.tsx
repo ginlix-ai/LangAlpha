@@ -24,7 +24,7 @@ export function ExtractedText({ entryId, name, seq, sha, source, onDownload }: {
   onDownload: () => void;
 }) {
   const { t } = useTranslation();
-  const { space } = useDriveContext();
+  const { here: { ref: space } } = useDriveContext();
   const text = useDriveVersionText(space, entryId, name, { seq, sha });
   // A save folded into this version while its text was read: the text is of
   // other bytes than the header names, so it waits for the two to agree.

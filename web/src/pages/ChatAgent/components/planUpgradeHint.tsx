@@ -43,7 +43,7 @@ export function PlanUpgradeHint({
         {planUrl && SUPPORT_EMAIL && <span aria-hidden="true"> · </span>}
         {SUPPORT_EMAIL && (
           <a href={`mailto:${SUPPORT_EMAIL}`} style={{ textDecoration: 'underline', fontWeight: 500 }}>
-            {t('computer.spec.contactSupport', 'Contact support')}
+            {t('computers:computer.spec.contactSupport', 'Contact support')}
           </a>
         )}
       </span>

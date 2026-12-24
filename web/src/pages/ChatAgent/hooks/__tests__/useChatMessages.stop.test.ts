@@ -17,6 +17,8 @@
  * observable on result.current.messages, but mock the api + toast modules.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { userLocalStorage } from '@/lib/userStorage';
+import { forgetShared, lastShared, onSideChatAccepted } from '../utils/sideChatBookmarks';
 import type { Mock } from 'vitest';
 import { act, waitFor } from '@testing-library/react';
 import { renderHookWithProviders } from '@/test/utils';
@@ -158,6 +160,38 @@ describe('useChatMessages — stopWorkflow (hard stop)', () => {
     await act(async () => { await send.catch(() => undefined); });
     expect(result.current.isLoading).toBe(false);
     expect(result.current.messageError).toBeNull();
+  });
+
+  it.each([
+    { writer: undefined, expected: { id: 'primary', effort: 'high' } },
+    { writer: { id: 'fallback', effort: 'low' }, expected: { id: 'fallback', effort: 'low' } },
+    { writer: null, expected: undefined },
+  ])('stops at the last visible text and its writer after a fallback notice ($writer)', async ({ writer, expected }) => {
+    const { result } = await mountSettled();
+    const hang = deferred<{ disconnected: boolean; aborted: boolean }>();
+    mockSendStream.mockImplementationOnce(async (_ws, _tid, _body, { onEvent }) => {
+      onEvent({ event: 'metadata', thread_id: 'th-stop', run_id: 'run-1', turn_index: 0, model: 'primary', reasoning_effort: 'high' });
+      const text = { event: 'message_chunk', role: 'assistant', agent: 'main', content_type: 'text' };
+      onEvent({ ...text, content: 'first', _eventId: 5 });
+      onEvent({ event: 'model_fallback', from_model: 'primary', to_model: 'fallback', _eventId: 6 });
+      if (writer !== undefined) onEvent({ ...text, content: ' second', reply_model: writer, _eventId: 7 });
+      return hang.promise;
+    });
+    let send: Promise<unknown> = Promise.resolve();
+    await act(async () => { send = result.current.handleSendMessage('question'); });
+    const reply = () => result.current.liveMessages.get().find((m) => m.role === 'assistant') as AssistantMessage;
+    const visible = writer === undefined ? 'first' : 'first second';
+    await waitFor(() => expect(reply()?.content).toBe(visible));
+    await act(async () => { await result.current.stopWorkflow(); });
+    expect(result.current.isLoading).toBe(false);
+    expect(mockReconnect).not.toHaveBeenCalled();
+    await act(async () => {
+      hang.resolve({ disconnected: false, aborted: true });
+      await send;
+    });
+    expect(reply().stopped).toBe(true);
+    expect(reply().content).toBe(visible);
+    expect(reply().turnModel).toEqual(expected);
   });
 
   it('while the computer starts, cancels first and drops the reader once the server has it', async () => {
@@ -335,7 +369,7 @@ describe('useChatMessages — stopWorkflow (hard stop)', () => {
     expect(mockCancel).toHaveBeenCalledTimes(2);
     expect(toastMock).toHaveBeenCalledTimes(1);
     expect(toastMock).toHaveBeenCalledWith(
-      expect.objectContaining({ variant: 'destructive', description: 'chat.stopFailed' }),
+      expect.objectContaining({ variant: 'destructive', description: 'chatView:chat.stopFailed' }),
     );
     // Stop still cleared loading even though cancel failed.
     expect(result.current.isLoading).toBe(false);
@@ -366,7 +400,7 @@ describe('useChatMessages — stopWorkflow (hard stop)', () => {
     // One attempt: the POST succeeded, so there is nothing to retry.
     expect(mockCancel).toHaveBeenCalledTimes(1);
     expect(toastMock).toHaveBeenCalledWith(
-      expect.objectContaining({ variant: 'destructive', description: 'chat.stopFailed' }),
+      expect.objectContaining({ variant: 'destructive', description: 'chatView:chat.stopFailed' }),
     );
 
     hang.resolve({ disconnected: false, aborted: true });
@@ -553,6 +587,148 @@ describe('useChatMessages — stopWorkflow gives the user\'s steers back', () =>
 
   const userTexts = (result: { current: ReturnType<typeof useChatMessages> }) =>
     result.current.messages.filter((m) => m.role === 'user').map((m) => m.content);
+
+  it('gives a steer back with the cards it was sent with', async () => {
+    const card = { widget_type: 'chat.mcp_app', widget_id: 'w1', label: 'Draw', captured_at: '', text: 'note', data: {} };
+    const { result, keys } = await runningTurnWithSteers(['Which year?']);
+    mockCancel.mockResolvedValue({ cancelled: true, returned_steers: [
+      { content: 'Which year?', request_key: keys[0], widget_contexts: [card] },
+    ] });
+    await act(async () => { await result.current.stopWorkflow(); });
+    expect(result.current.returnedSteering).toBe('Which year?');
+    expect(result.current.returnedDraft?.widgetSnapshots).toEqual([card]);
+    expect(userTexts(result)).toEqual(['analyze AAPL']);
+  });
+
+  it('records a side chat receipt when the primary stream confirms a disconnected steer', async () => {
+    const { result, feed } = await runningTurnWithSteers([]);
+    mockSendStream.mockResolvedValueOnce({ disconnected: true });
+    await act(async () => {
+      await result.current.handleSendMessage('more', null, null, {
+        draft: { text: 'more', commands: [], files: [], mentions: [{
+          kind: 'chip', source: 'side-chat', parentId: 'th-stop', sideId: 'aside',
+          label: 'Aside', snippet: 'Read turn 1', bookmark: 'first', throughTurn: 1, after: null,
+        }] },
+      });
+    });
+    const key = (mockSendStream.mock.calls.at(-1)?.[3] as SendOpts).requestKey;
+    expect(lastShared('th-stop', 'aside')).toBeNull();
+    await feed({ event: 'steering_delivered', messages: [{ content: 'more', request_key: key }] });
+    expect(lastShared('th-stop', 'aside')).toBe('first');
+    forgetShared('th-stop', 'aside');
+  });
+
+  it.each([
+    ['saved', false], ['queued', false], ['unreadable', false],
+    ['saved', true], ['queued', true], ['unreadable', true],
+  ] as const)('restores a stopped chip for resend (%s, reset: %s)', async (storage, reset) => {
+    const queued = storage === 'queued';
+    const { result } = await runningTurnWithSteers([]);
+    const chip = {
+      kind: 'chip' as const, source: 'side-chat' as const, parentId: 'th-stop', sideId: 'aside',
+      label: 'Aside', snippet: 'Private exchange', bookmark: 'first', throughTurn: 1, after: null,
+    };
+    const after = reset ? 'old' : null;
+    if (reset) onSideChatAccepted('th-stop', {
+      text: 'Previous', commands: [], files: [], mentions: [{ ...chip, bookmark: 'old' }],
+    })!(0, 'previous');
+    const original = Object.getOwnPropertyDescriptor(navigator, 'locks');
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const request = vi.fn(async (_name: string, _options: unknown, run: () => void) => {
+      await gate;
+      run();
+    });
+    if (queued) Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+    const unlock = async () => {
+      if (!queued) return;
+      release();
+      await Promise.all(request.mock.results.map((r) => r.value));
+      if (original) Object.defineProperty(navigator, 'locks', original);
+      else Reflect.deleteProperty(navigator, 'locks');
+    };
+    const content = 'More\n\n<details>\n<summary>[Side chat · Aside]</summary>\n\n```\nPrivate exchange\n```\n</details>';
+    try {
+      await act(async () => {
+        await result.current.handleSendMessage(content, null, null, {
+          draft: { text: 'More', commands: [], files: [], mentions: [{ ...chip, after, reset, branch: 0 }] },
+        });
+      });
+      const key = (mockSendStream.mock.calls.at(-1)?.[3] as SendOpts).requestKey;
+      expect(lastShared('th-stop', 'aside')).toBe(queued ? after : 'first');
+      mockCancel.mockResolvedValue({ cancelled: true, returned_steers: [
+        { content: 'First' }, { content, request_key: key }, { content: 'Last' },
+      ] });
+      // The write succeeded. Only the read that restores the chip fails.
+      const read = userLocalStorage.getItem;
+      const blocked = vi.spyOn(userLocalStorage, 'getItem');
+      let missed = false;
+      try {
+        if (storage === 'unreadable') blocked.mockImplementation((key) => {
+          if (!missed && key === 'side-chat:shares:th-stop') {
+            missed = true;
+            return null;
+          }
+          return read(key);
+        });
+        await act(async () => { await result.current.stopWorkflow(); });
+        expect(missed).toBe(storage === 'unreadable');
+      } finally {
+        blocked.mockRestore();
+      }
+      expect(lastShared('th-stop', 'aside')).toBe(after);
+      // What the box sends again: its files are staged once more by then.
+      const draft = { ...result.current.returnedDraft!, files: [] };
+      expect(draft.text).toBe('First\nMore\nLast');
+      expect(result.current.returnedSteering).toBeNull();
+      expect(draft.mentions).toMatchObject([{ source: 'side-chat', snippet: 'Private exchange' }]);
+      await unlock();
+      if (reset) onSideChatAccepted('th-stop', {
+        ...draft, mentions: [{ ...chip, after, reset, branch: 0, bookmark: 'stale' }],
+      })!(1, 'stale-key');
+      expect(lastShared('th-stop', 'aside')).toBe(after);
+      onSideChatAccepted('th-stop', draft)!(1, 'new-key', false);
+      expect(lastShared('th-stop', 'aside')).toBe('first');
+    } finally {
+      await unlock();
+      forgetShared('th-stop', 'aside');
+    }
+  });
+
+  it('rolls back only the side chat ranges a stop returns, preserving delivered ones', async () => {
+    const { result, feed } = await runningTurnWithSteers([]);
+    const share = async (turn: number) => {
+      const text = `Read turn ${turn}`;
+      const content = `${text}\n\n<details>\n<summary>[Side chat · Aside]</summary>\n\n\`\`\`\n${text}\n\`\`\`\n</details>`;
+      await act(async () => {
+        await result.current.handleSendMessage(content, null, null, {
+          draft: { text, commands: [], files: [], mentions: [{
+            kind: 'chip', source: 'side-chat', parentId: 'th-stop', sideId: 'aside',
+            label: 'Aside', snippet: text, bookmark: `shared-${turn}`, throughTurn: turn,
+            after: lastShared('th-stop', 'aside'),
+          }] },
+        });
+      });
+      return { content, request_key: (mockSendStream.mock.calls.at(-1)?.[3] as SendOpts).requestKey };
+    };
+    try {
+      const first = await share(1);
+      await feed({ event: 'steering_delivered', messages: [first] });
+      const second = await share(2);
+      const third = await share(3);
+      expect(lastShared('th-stop', 'aside')).toBe('shared-3');
+      mockCancel.mockResolvedValue({ cancelled: true, returned_steers: [first, second, third] });
+      await act(async () => { await result.current.stopWorkflow(); });
+      expect(result.current.returnedSteering).toBeNull();
+      expect(result.current.returnedDraft).toMatchObject({
+        text: 'Read turn 2\nRead turn 3',
+        mentions: [{ bookmark: 'shared-2' }, { bookmark: 'shared-3' }],
+      });
+      expect(lastShared('th-stop', 'aside')).toBe('shared-1');
+    } finally {
+      forgetShared('th-stop', 'aside');
+    }
+  });
 
   it('puts each returned steer in the composer once, by its key, and removes its bubble', async () => {
     const { result, keys } = await runningTurnWithSteers(['steer one', 'steer two']);

@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AT_BOTTOM_PX, NEAR_BOTTOM_PX, isNearBottom } from '../../utils/scrollHelpers';
-import { findMessageElement, resolveScrollContent, resolveScrollViewport } from '../../utils/scrollDom';
+import { findMessageElement, resolveScrollContent, resolveScrollViewport, type AnchorPart } from '../../utils/scrollDom';
 import { scrollMemory } from '@/lib/scrollMemory';
 import { ANCHORED_TOGGLE_EVENT } from '../../utils/anchoredToggle';
 import { useLatestRef } from '@/hooks/useLatestRef';
 import { TRANSCRIPT_STATUS_SELECTOR } from './TranscriptStatus';
 import { INTENT_EVENTS, towardStart, type StreamFollowControls, type TurnStart } from './streamFollow';
-import { blockSize, createTranscriptFollow, type PinTarget, type TabPlace, type TranscriptFollow } from './transcriptFollow';
+import { blockSize, createTranscriptFollow, readPlace, type PinTarget, type Spot, type TabPlace, type TranscriptFollow } from './transcriptFollow';
 import { createTurnPin, type TurnPin } from './turnPin';
 
 export type { PinTarget };
@@ -14,26 +14,6 @@ export type { PinTarget };
 // How long a toggled row is held in place while its disclosure animates open
 // or shut; longer than the fold spring, shorter than the next streamed chunk.
 const TOGGLE_HOLD_MS = 1000;
-
-/** The bubble at the viewport top and how far into it the view starts. With
- *  `orFirst`, a view that starts above every bubble (the top of the transcript)
- *  is placed by the first one, `delta` negative by the gap over it. */
-function readPlace(c: HTMLElement, orFirst = false): { id: string; delta: number } | null {
-  const bubbles = c.querySelectorAll<HTMLElement>('[data-message-id]');
-  const top = c.getBoundingClientRect().top;
-  let hit: HTMLElement | null = orFirst ? (bubbles[0] ?? null) : null;
-  for (let lo = 0, hi = bubbles.length - 1; lo <= hi; ) {
-    const mid = (lo + hi) >> 1;
-    if (bubbles[mid].getBoundingClientRect().top <= top) {
-      hit = bubbles[mid];
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  if (!hit?.dataset.messageId) return null;
-  return { id: hit.dataset.messageId, delta: top - hit.getBoundingClientRect().top };
-}
 
 /** The row a width change holds a reader mid-thread on, found as the browser's
  *  scroll anchoring finds its anchor: from the bubble at the view's top down
@@ -99,6 +79,21 @@ interface ShownPlace {
 const REPLAYED_TURN_ID = /^history-(?:(?:user|assistant)-\d+|steering-user-\d+-\d+-\d+|assistant-steering-\d+-\d+)$/;
 
 /**
+ * How many messages from `from` on the jump pill counts as new: each one, or,
+ * where the list says which messages its rows count (a bot's chat, which
+ * leaves a turn that posted nothing out), each of those.
+ */
+export function newRowCount(messages: readonly unknown[], from: number, counted: ReadonlySet<string> | null): number {
+  if (!counted) return messages.length - from;
+  let n = 0;
+  for (let at = Math.max(from, 0); at < messages.length; at++) {
+    const id = (messages[at] as { id?: unknown } | null)?.id;
+    if (typeof id === 'string' && counted.has(id)) n++;
+  }
+  return n;
+}
+
+/**
  * The main transcript's scroll controller, over the follow both chat surfaces
  * share (transcriptFollow): a send's message pinned under the top (turnPin), a
  * thread opening where the reader left it (scrollMemory) or at its end, older
@@ -146,6 +141,7 @@ export function useChatScroll({
   const resolvedTid = currentThreadId || threadId;
   const memoryTidRef = useLatestRef(resolvedTid && resolvedTid !== '__default__' ? resolvedTid : null);
   const messagesLenRef = useLatestRef(messages.length);
+  const messagesRef = useLatestRef(messages);
   const stayPutRef = useLatestRef(stayPut);
 
   const getScrollContainer = useCallback(
@@ -224,6 +220,7 @@ export function useChatScroll({
       const c = letGo ? getScrollContainer(scrollAreaRef) : null;
       if (c) recordPlace(c, true);
     },
+    pastEnd: (c) => turnPinRef.current?.pastHeld(c) ?? null,
     stayPut: () => stayPutRef.current && !turnPinRef.current?.waiting,
   })), [messagesLenRef, setPillState, stayPutRef, getScrollContainer, recordPlace]);
   // A reply can outgrow the view while the send's landing still owns it, and
@@ -350,7 +347,7 @@ export function useChatScroll({
 
   // A link to a message further on (a hand-off's report), landed as the
   // minimap's jump lands, then focused, so the next Tab reaches what it holds.
-  const revealMessage = useCallback((id: string) => getFollow().reveal(id), [getFollow]);
+  const revealMessage = useCallback((id: string, part?: AnchorPart, spot?: Spot) => getFollow().reveal(id, part, spot), [getFollow]);
 
   // For a turn that finished under 'follow_start': the first line of the reply
   // under the viewport top (transcriptFollow), once the thread's entry is.
@@ -386,8 +383,8 @@ export function useChatScroll({
   // of pushing what they are reading down by its own height. `commit` renders
   // the page before it returns, so the place is read and applied around it in
   // one task, and the settle window keeps it while the page's media lays out.
-  // A bottom pin or the follow already holds the end, and an anchor or a
-  // reveal names a bubble the page cannot move. `prepended` keeps the jump
+  // A bottom pin or the follow already holds the end, and an anchor, a
+  // reveal or a spot names a bubble the page cannot move. `prepended` keeps the jump
   // pill from counting the page as new messages.
   const holdPlace = useCallback(
     (prepended: number, commit: () => void) => {
@@ -407,7 +404,7 @@ export function useChatScroll({
       const follow = getFollow();
       const mode = pinTargetRef.current?.mode;
       if (mode === 'bottom' || isFollowing()) return commit();
-      if (mode !== 'anchor' && mode !== 'reveal') {
+      if (mode !== 'anchor' && mode !== 'reveal' && mode !== 'spot') {
         const place = readPlace(c, true);
         if (!place) return commit();
         follow.hold({ mode: 'anchor', id: place.id, delta: place.delta });
@@ -474,6 +471,12 @@ export function useChatScroll({
 
     const handleScroll = () => {
       if (observedHeight() === judgedHeight) judgeEnd();
+      // A layout the observer has yet to report sends anchoring's scroll
+      // first. History rewrapping shorter above a pinned message is held in
+      // place that way while the floor still holds the end where the old
+      // layout put it, so the view moving up reads as the reader leaving the
+      // end. The floor follows the transcript first, as the observer has it.
+      else if (turnPin.active && !turnPin.waiting) turnPin.settle(c, engine);
       const byReader = follow.scrolled();
       // Record every settle (user scrolls AND pins/follows) so the cross-unmount
       // store always reflects where the transcript actually is: a bottom pin
@@ -523,12 +526,14 @@ export function useChatScroll({
     // says so as well: what the row opened can have pushed the end out of
     // view with no scroll of the reader's to raise it, and a reply then ran
     // on under the composer with nothing to bring them back. Only for a row
-    // they toggled: a rewrap's hold is none of their doing, and its end
-    // leaves the pill as it was.
+    // they toggled: a rewrap's hold is none of their doing, so its end can
+    // take the end from them but never hand it back. A reader the follow let
+    // go whose reply fits again after a resize is still let go, and is not
+    // carried off by the next chunk. Its end leaves the pill as it was.
     const endHold = (atEndNow: boolean) => {
       const toggled = toggleHoldRef.current?.toggled;
       toggleHoldRef.current = null;
-      isNearBottomRef.current = atEndNow;
+      isNearBottomRef.current = toggled ? atEndNow : isNearBottomRef.current && atEndNow;
       if (toggled) offerJump(!atEndNow);
     };
     // The view is held on `el` where it stands. A toggle's hold ends on its
@@ -640,18 +645,30 @@ export function useChatScroll({
       // Where the hold left them before the growth this callback is
       // reporting, or a reader at the end is read as that growth short of it.
       if (hold) endHold(atEndBefore());
-      // A rewrap is a relayout, not news. A reader at the very end, or
-      // one the follow is carrying, stays at the end through every frame of
-      // it, by a jump: a glide would trail the rewrap and leave the last lines
-      // under the composer. A reader mid-thread is held on the row at the top
-      // of the view, as a toggle holds its row, and so is one who stays put
-      // when the rewrap is what takes the reply's end out of view. A landing
+      // A rewrap is a relayout, not news. A reader the follow has at the very
+      // end, or is carrying, stays at the end through every frame of it, by a
+      // jump: a glide would trail the rewrap and leave the last lines under
+      // the composer. A reader mid-thread is held on the row at the top of the
+      // view, as a toggle holds its row, and so is one who stays put when the
+      // rewrap (or a resize this same frame) takes the reply's end out of
+      // view. One who stays put whose reply is within a pixel of its room is
+      // neither: history rewrapping above moves the pin down past them, and
+      // they are put back on it, though never taken up from below it, where
+      // the composer growing can have carried them; and a hold would skip the
+      // judgment of what grows next, which is what lets them go. A landing
       // re-reads its target every frame, so it carries on to where the rewrap
       // moved it.
       if (relaid && !engine.landing && entryRestoreSettled()) {
-        if ((atEnd || follow.carrying) && !follow.letGo()) {
-          engine.jump(c.scrollHeight - c.clientHeight);
-          return;
+        if (atEnd || follow.carrying) {
+          if (follow.keepsEnd()) {
+            engine.jump(c.scrollHeight - c.clientHeight);
+            return;
+          }
+          if (follow.stayingPut) {
+            const top = turnPin.pinnedAt(c);
+            if (top != null && top - c.scrollTop >= 1) engine.jump(top);
+            return;
+          }
         }
         const row = rowAtTop(c);
         if (row) {
@@ -691,7 +708,7 @@ export function useChatScroll({
       if (document.visibilityState !== 'visible') return;
       const jump = () => {
         if (!isFollowing() || c.scrollHeight - c.scrollTop - c.clientHeight <= 1) return;
-        if (!follow.letGo()) engine.jump(c.scrollHeight - c.clientHeight);
+        if (follow.keepsEnd()) engine.jump(c.scrollHeight - c.clientHeight);
       };
       jump();
       if (visibilityRafRef.current != null) cancelAnimationFrame(visibilityRafRef.current);
@@ -736,17 +753,31 @@ export function useChatScroll({
 
   // New messages for a reader who is not following: the ResizeObserver above
   // keeps a following reader at the bottom, so all that is left here is the
-  // "N new" count on the jump pill. Held until the thread-entry decision
-  // (below) has landed, as messages render while history is still hydrating.
-  useEffect(() => {
+  // "N new" count on the jump pill, which goes back to none when what it
+  // counted is gone. Held until the thread-entry decision (below) has
+  // landed, as messages render while history is still hydrating.
+  const countedRowsRef = useRef<ReadonlySet<string> | null>(null);
+  const countNew = useCallback(() => {
     if (pinTargetRef.current) return; // a held place owns the scroll during settle
     if (!entryRestoreSettled()) return;
     if (isNearBottomRef.current) return;
-    const delta = messagesLenRef.current - pillBaselineLenRef.current;
-    if (delta > 0) {
-      setJumpPill((prev) => (prev.visible ? { visible: true, hasNew: true, newCount: delta } : prev));
-    }
-  }, [messages, entryRestoreSettled, messagesLenRef]);
+    const delta = newRowCount(messagesRef.current, pillBaselineLenRef.current, countedRowsRef.current);
+    setJumpPill((prev) => {
+      if (!prev.visible) return prev;
+      const newCount = Math.max(delta, 0);
+      return prev.newCount === newCount && prev.hasNew === newCount > 0 ? prev : { visible: true, hasNew: newCount > 0, newCount };
+    });
+  }, [entryRestoreSettled, messagesRef]);
+  // Where every message counts, a new one is counted here. Where the list
+  // says which messages its rows count (`setCountedRows`), it says so for
+  // every change to them, from its own effect, which runs before this one.
+  useEffect(() => {
+    if (!countedRowsRef.current) countNew();
+  }, [messages, countNew]);
+  const setCountedRows = useCallback((ids: ReadonlySet<string> | null) => {
+    countedRowsRef.current = ids;
+    countNew();
+  }, [countNew]);
 
   // A thread switched to, or a history load replaying this one, starts with no
   // floor. A new thread taking its id from the send that created it keeps the
@@ -863,6 +894,7 @@ export function useChatScroll({
     pinTargetRef,
     saveScrollPosition,
     jumpPill,
+    setCountedRows,
     parked,
     jumping,
     activeAgentIdRef,

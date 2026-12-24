@@ -256,7 +256,7 @@ async def run() -> dict[str, Any]:
             # The bundled servers as shipped, whatever config sits beside the run.
             config = Path(tmp) / "agent_config.yaml"
             config.write_text("{}\n")
-            mp.setenv("PTC_CONFIG_FILE", str(config))
+            mp.setenv("LANGALPHA_CONFIG_FILE", str(config))
             await _alembic(uri, "upgrade", "054")
             await _execute(uri, _seed())
             out["before"] = await _workspace_columns(uri)

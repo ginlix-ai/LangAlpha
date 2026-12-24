@@ -21,7 +21,7 @@ from src.server.database.artifacts import Artifact, PublishResult, ReadBasis
 from src.server.database.artifacts.versions import LeftOutChanged
 from src.server.services.artifacts import manifest as manifest_mod
 from src.server.services.artifacts import reader as reader_mod
-from src.server.services.artifacts import dashboards, snapshot
+from src.server.services.artifacts import dashboards, following, snapshot
 from src.server.services.artifacts.manifest import MAX_FILES, ManifestEntryMissing
 from src.server.services.artifacts.reader import NotInStoredCopy, Reader, ReadMode
 from src.server.services.served_paths import may_be_artifact
@@ -31,6 +31,7 @@ _NOW = datetime(2026, 10, 31, tzinfo=timezone.utc)
 
 def _captured(*paths: str) -> SimpleNamespace:
     return SimpleNamespace(
+        secrets_of=frozenset(),
         files=[SimpleNamespace(path=p) for p in paths],
         entries=[SimpleNamespace(path=p, reason="page") for p in paths],
         left_out=[],
@@ -280,7 +281,7 @@ def legacy(monkeypatch):
     capture = AsyncMock(side_effect=snapshot.SnapshotRefused("too_many_bytes"))
     refuse = AsyncMock()
     published = AsyncMock()
-    monkeypatch.setattr(snapshot, "_capture", capture)
+    monkeypatch.setattr(snapshot, "capture", capture)
     monkeypatch.setattr(snapshot.artifacts_db, "refuse_legacy", refuse)
     monkeypatch.setattr(snapshot, "publish_artifact_change", published)
     return capture, refuse, published
@@ -318,7 +319,7 @@ async def test_other_views_hear_of_a_version_only_when_it_changed_the_record(
     published = AsyncMock()
     monkeypatch.setattr(snapshot, "publish_artifact_change", published)
 
-    await snapshot._announce(
+    await snapshot.announce(
         "u",
         SimpleNamespace(files=[], total=0),
         PublishResult(record, 1, False, False, changed),
@@ -331,7 +332,7 @@ async def test_other_views_hear_of_a_version_only_when_it_changed_the_record(
 async def test_an_owners_publish_names_what_its_read_began_from(monkeypatch, lands):
     record = _artifact(latest_seq=7, revision=3, left_out_files=("x.html",))
     monkeypatch.setattr(
-        snapshot, "_capture", AsyncMock(return_value=_captured(record.path))
+        snapshot, "capture", AsyncMock(return_value=_captured(record.path))
     )
 
     await snapshot.publish(
@@ -344,7 +345,7 @@ async def test_an_owners_publish_names_what_its_read_began_from(monkeypatch, lan
     )
 
     assert lands.publish.await_args.kwargs["read"] == ReadBasis(
-        3, 7, frozenset({"x.html"})
+        3, 7, frozenset({"x.html"}), "reports/q3.html"
     )
 
 
@@ -376,10 +377,10 @@ async def test_a_keep_updated_cut_is_based_on_the_version_before_the_read(
 ):
     artifact = _artifact(latest_seq=7)
     monkeypatch.setattr(
-        snapshot, "_capture", AsyncMock(return_value=_captured(*artifact.files))
+        following, "capture", AsyncMock(return_value=_captured(*artifact.files))
     )
 
-    await snapshot._keep_one(artifact, "u")
+    await following.keep_one(artifact, "u")
 
     assert lands.turn.await_args.kwargs["read"].latest_seq == 7
 
@@ -388,11 +389,19 @@ async def test_a_keep_updated_cut_is_based_on_the_version_before_the_read(
 async def test_keep_updated_cuts_no_version_without_a_listed_file(monkeypatch, lands):
     """The list never widens on its own, so a version cut while a file is being
     rebuilt would leave the link without it for good."""
-    monkeypatch.setattr(
-        snapshot, "_capture", AsyncMock(return_value=_captured("reports/q3.html"))
-    )
+    gone = _LinkedReader({"reports/q3.html": ("reports/q3.html", 3)})
+    reader = SimpleNamespace(files=gone, work_dir="/", entries={})
 
-    await snapshot._keep_one(_artifact(), "u")
+    async def capture(artifact, *, source, **_):
+        try:
+            await source.manifest(reader, artifact)
+        except snapshot.ManifestEntryMissing:
+            raise snapshot.SnapshotRefused("file_missing") from None
+        return _captured("reports/q3.html")
+
+    monkeypatch.setattr(following, "capture", capture)
+
+    await following.keep_one(_artifact(), "u")
 
     lands.turn.assert_not_awaited()
 
@@ -443,7 +452,7 @@ async def test_a_listed_path_resolving_to_a_hidden_file_is_left_out():
     artifact = _artifact(files=("reports/q3.html", "reports/data.json"))
 
     entries = (
-            await snapshot._Listed(
+            await snapshot.Listed(
                 ("reports/data.json", "reports/style.css")
             ).manifest(reader, artifact)
         ).entries
@@ -452,7 +461,7 @@ async def test_a_listed_path_resolving_to_a_hidden_file_is_left_out():
 
     linked.found["reports/q3.html"] = (".agents/q3.html", 10)
     with pytest.raises(ManifestEntryMissing):
-        await snapshot._Listed(()).manifest(reader, artifact)
+        await snapshot.Listed(()).manifest(reader, artifact)
 
 
 def test_a_path_past_what_the_schema_holds_may_not_be_an_artifact():
@@ -475,9 +484,9 @@ async def test_a_turns_end_cut_leaves_out_what_the_owner_took_off(monkeypatch, l
         left_out_files=("reports/other.html",),
     )
     capture = AsyncMock(return_value=_captured("reports/q3.html"))
-    monkeypatch.setattr(snapshot, "_capture", capture)
+    monkeypatch.setattr(following, "capture", capture)
 
-    await snapshot._keep_one(artifact, "u")
+    await following.keep_one(artifact, "u")
 
     assert capture.await_args.kwargs["source"].paths == ("reports/q3.html",)
     lands.turn.assert_awaited_once()
@@ -502,7 +511,7 @@ async def test_a_file_left_out_by_one_path_goes_by_every_path_a_link_reached(lef
     reader = _linked_page(b'<a href="link.png">chart</a>')
     artifact = _artifact(files=_BOTH_PATHS, left_out_files=(left,))
 
-    found = await snapshot._Listed(snapshot._frozen_list(artifact)).manifest(
+    found = await snapshot.Listed(snapshot.frozen_list(artifact)).manifest(
         reader, artifact
     )
 
@@ -516,7 +525,7 @@ async def test_a_path_the_page_loads_stays_when_another_path_to_its_file_is_left
     page = b'<a href="link.png">chart</a><img src="../data/real.png">'
     artifact = _artifact(files=_BOTH_PATHS, left_out_files=("reports/link.png",))
 
-    found = await snapshot._Listed(snapshot._frozen_list(artifact)).manifest(
+    found = await snapshot.Listed(snapshot.frozen_list(artifact)).manifest(
         _linked_page(page), artifact
     )
 
@@ -532,7 +541,7 @@ async def test_a_turns_end_cut_drops_the_other_path_and_still_cuts(
         {"reports/q3.html": b'<a href="link.png">chart</a>', "data/real.png": b"png"},
         {"reports/link.png": "data/real.png"},
     )
-    await snapshot._keep_one(
+    await following.keep_one(
         _artifact(files=_BOTH_PATHS, left_out_files=("reports/link.png",)), "u"
     )
 
@@ -548,11 +557,11 @@ async def test_a_turns_end_cut_steps_aside_for_a_file_left_out_during_its_read(
 ):
     artifact = _artifact(left_out_files=("reports/other.html",))
     monkeypatch.setattr(
-        snapshot, "_capture", AsyncMock(return_value=_captured(*artifact.files))
+        following, "capture", AsyncMock(return_value=_captured(*artifact.files))
     )
     lands.turn.side_effect = LeftOutChanged
 
-    await snapshot._keep_one(artifact, "u")
+    await following.keep_one(artifact, "u")
 
     assert lands.turn.await_args.kwargs["read"].left_out == {"reports/other.html"}
 
@@ -595,11 +604,11 @@ async def test_a_file_reached_through_a_link_counts_once_against_the_byte_cap(
     )
     unique = len(page) + 60
 
-    found = await snapshot._capture(
+    found = await snapshot.capture(
         _artifact(),
         user_id="u",
         mode=snapshot.ReadMode.OWNER,
-        source=snapshot._Walked(
+        source=snapshot.Walked(
             caps=snapshot._Caps(files=10, bytes=unique, listed=2 * unique)
         ),
     )
@@ -637,8 +646,8 @@ async def test_a_version_holds_the_bytes_its_list_was_built_from(workspace_holds
     )
     workspace_holds(files)
 
-    found = await snapshot._capture(
-        _artifact(), user_id="u", mode=snapshot.ReadMode.OWNER, source=snapshot._Walked()
+    found = await snapshot.capture(
+        _artifact(), user_id="u", mode=snapshot.ReadMode.OWNER, source=snapshot.Walked()
     )
 
     page = next(f for f in found.files if f.path == "reports/q3.html")
@@ -660,11 +669,11 @@ async def test_one_file_named_through_many_links_stops_at_what_is_read(workspace
     unique = len(page) + 60
 
     with pytest.raises(snapshot.SnapshotRefused) as refused:
-        await snapshot._capture(
+        await snapshot.capture(
             _artifact(),
             user_id="u",
             mode=snapshot.ReadMode.OWNER,
-            source=snapshot._Walked(
+            source=snapshot.Walked(
                 caps=snapshot._Caps(files=10, bytes=unique, listed=2 * unique)
             ),
         )
@@ -687,11 +696,11 @@ async def test_a_legacy_links_first_cut_leaves_out_what_the_owner_took_off(legac
 
 
 async def _page_code(loaded: tuple[str, ...] = (), earlier: tuple[str, ...] = ()) -> str:
-    found = await snapshot._capture(
+    found = await snapshot.capture(
         _artifact(),
         user_id="u",
         mode=snapshot.ReadMode.OWNER,
-        source=snapshot._Walked(loaded=loaded, earlier=earlier),
+        source=snapshot.Walked(loaded=loaded, earlier=earlier),
     )
     return found.page_sha256
 
@@ -946,11 +955,11 @@ async def test_a_visitors_first_cut_without_the_libraries_is_not_made(
     stopped_computer({"reports/q3.html": b"x"})
 
     with pytest.raises(snapshot.SnapshotUnavailable):
-        await snapshot._capture(
+        await snapshot.capture(
             _artifact(),
             user_id="u",
             mode=ReadMode.WARM_OR_STORED,
-            source=snapshot._Listed(("reports/q3.html", "reports/node_modules/lib.js")),
+            source=snapshot.Listed(("reports/q3.html", "reports/node_modules/lib.js")),
         )
 
 
@@ -975,7 +984,7 @@ _RUNS_DATA = b'<html><script src="data.js"></script></html>'
 def held(monkeypatch):
     """The latest version's paths, which a kept record reads off the version."""
     hashes = AsyncMock(return_value={"reports/data.js": "h", "reports/q3.html": "h"})
-    monkeypatch.setattr(snapshot.artifacts_db, "get_version_hashes", hashes)
+    monkeypatch.setattr(snapshot.artifacts_db, "get_held_files", hashes)
     return hashes
 
 
@@ -987,7 +996,7 @@ async def test_a_turns_end_cuts_no_dashboard_version_while_a_file_it_held_is_gon
     then (a rebuild, a failed turn) is the Dashboard without its data."""
     workspace_holds({"reports/q3.html": _RUNS_DATA})
 
-    await snapshot._keep_one(_kept(), "u")
+    await following.keep_one(_kept(), "u")
 
     lands.turn.assert_not_awaited()
 
@@ -998,7 +1007,7 @@ async def test_a_file_the_page_stopped_naming_leaves_the_dashboards_next_version
 ):
     workspace_holds({"reports/q3.html": b"<html>no script</html>"})
 
-    await snapshot._keep_one(_kept(), "u")
+    await following.keep_one(_kept(), "u")
 
     lands.turn.assert_awaited_once()
     assert [f.path for f in lands.turn.await_args.kwargs["files"]] == ["reports/q3.html"]
@@ -1013,10 +1022,10 @@ async def test_a_turns_end_cut_steps_aside_for_a_share_changing_during_its_read(
     workspace_holds({"reports/q3.html": _RUNS_DATA, "reports/data.js": b"1"})
     lands.turn.side_effect = snapshot.artifacts_db.SharingChanged
 
-    await snapshot._keep_one(_kept(revision=5), "u")
+    await following.keep_one(_kept(revision=5), "u")
 
     lands.turn.assert_awaited_once()
-    assert lands.turn.await_args.kwargs["read"] == ReadBasis(5, 2, frozenset())
+    assert lands.turn.await_args.kwargs["read"] == ReadBasis(5, 2, frozenset(), "reports/q3.html")
 
 
 @pytest.mark.asyncio
@@ -1030,11 +1039,11 @@ async def test_a_turns_end_cut_looks_once_more_when_a_version_lands_during_its_r
     moved = _kept(revision=5, latest_seq=3)
     monkeypatch.setattr(snapshot.artifacts_db, "get_artifact", AsyncMock(return_value=moved))
 
-    await snapshot._keep_one(_kept(revision=5), "u")
+    await following.keep_one(_kept(revision=5), "u")
 
     assert [c.kwargs["read"] for c in lands.turn.await_args_list] == [
-        ReadBasis(5, 2, frozenset()),
-        ReadBasis(5, 3, frozenset()),
+        ReadBasis(5, 2, frozenset(), "reports/q3.html"),
+        ReadBasis(5, 3, frozenset(), "reports/q3.html"),
     ]
 
 
@@ -1046,7 +1055,7 @@ async def test_keeping_cuts_the_first_version_in_the_write_that_keeps_it(
     kept = _kept(kept_at=None, latest_seq=0, files=None, revision=3)
 
     assert await snapshot.keep(kept, user_id="u") == "landed"
-    assert lands.keep.await_args.kwargs["read"] == ReadBasis(3, 0, frozenset())
+    assert lands.keep.await_args.kwargs["read"] == ReadBasis(3, 0, frozenset(), "reports/q3.html")
 
 
 @pytest.mark.asyncio
@@ -1120,7 +1129,7 @@ async def test_a_kept_and_shared_record_is_walked_at_a_turns_end(
         files=("reports/q3.html",),
     )
 
-    await snapshot._keep_one(record, "u")
+    await following.keep_one(record, "u")
 
     assert [f.path for f in lands.turn.await_args.kwargs["files"]] == [
         "reports/q3.html",
@@ -1151,7 +1160,7 @@ async def test_a_kept_walk_carries_what_the_owner_left_out_to_the_visitors_rule(
         left_out_files=("reports/other.html",),
     )
 
-    await snapshot._keep_one(record, "u")
+    await following.keep_one(record, "u")
 
     kwargs = lands.turn.await_args.kwargs
     assert [f.path for f in kwargs["files"]] == ["reports/q3.html"]
@@ -1169,7 +1178,7 @@ async def test_status_drift_is_against_what_a_publish_would_replace(
     otherwise the latest, which a publish of the same files resumes at."""
     workspace_holds({"reports/q3.html": b"<html></html>"})
     hashes = AsyncMock(return_value={"reports/q3.html": "old"})
-    monkeypatch.setattr(snapshot.artifacts_db, "get_version_hashes", hashes)
+    monkeypatch.setattr(snapshot.artifacts_db, "get_held_files", hashes)
     record = _kept(
         shared_at=shared_at,
         latest_seq=4,
@@ -1203,11 +1212,11 @@ def pass_over(monkeypatch):
     )
     monkeypatch.setattr(snapshot.artifacts_db, "list_kept_updated", found.kept)
     monkeypatch.setattr(snapshot.artifacts_db, "release_unlisted", found.release)
-    monkeypatch.setattr(snapshot.dashboards, "listed_pages", found.listed)
-    monkeypatch.setattr(snapshot, "_keep_one", found.cut)
-    monkeypatch.setattr(snapshot, "publish_artifact_change", found.announced)
+    monkeypatch.setattr(following.dashboards, "listed_pages", found.listed)
+    monkeypatch.setattr(following, "keep_one", found.cut)
+    monkeypatch.setattr(following, "publish_artifact_change", found.announced)
     monkeypatch.setattr(
-        snapshot,
+        following,
         "db_get_workspace",
         AsyncMock(return_value={"user_id": "u", "status": "running"}),
     )
@@ -1226,11 +1235,11 @@ async def test_a_kept_page_off_the_list_is_let_go_after_the_grace_not_cut(pass_o
     pass_over.kept.return_value = [listed, off]
     pass_over.release.return_value = [_kept(artifact_id=_OFF, kept_at=None)]
 
-    await snapshot.keep_updated_after_turn(workspace_id="w", user_id="u")
+    await following.keep_updated_after_turn(workspace_id="w", user_id="u")
 
     kwargs = pass_over.release.await_args.kwargs
     assert kwargs["listed"] == frozenset({_LISTED})
-    assert kwargs["grace"] == snapshot.KEPT_RELEASE_GRACE
+    assert kwargs["grace"] == following.KEPT_RELEASE_GRACE
     assert _cut_ids(pass_over) == [_LISTED]
     pass_over.announced.assert_awaited_once()
 
@@ -1243,14 +1252,14 @@ async def test_a_members_turn_refreshes_the_shared_workspaces_records_as_its_hol
     blobs and versions are the holder's: cut as the member, the row lock finds
     no record of theirs and the page goes stale."""
     monkeypatch.setattr(
-        snapshot,
+        following,
         "db_get_workspace",
         AsyncMock(return_value={"user_id": "holder", "status": "running"}),
     )
     pass_over.kept.return_value = [_kept(artifact_id=_OFF, kept_at=_LONG_AGO)]
     pass_over.listed.return_value = None
 
-    await snapshot.keep_updated_after_turn(workspace_id="w", user_id="member")
+    await following.keep_updated_after_turn(workspace_id="w", user_id="member")
 
     pass_over.listed.assert_awaited_once_with("holder")
     assert [c.args[1] for c in pass_over.cut.await_args_list] == ["holder"]
@@ -1263,7 +1272,7 @@ async def test_a_page_kept_inside_the_grace_is_left_alone(pass_over):
         _kept(artifact_id=_OFF, kept_at=datetime.now(timezone.utc))
     ]
 
-    await snapshot.keep_updated_after_turn(workspace_id="w", user_id="u")
+    await following.keep_updated_after_turn(workspace_id="w", user_id="u")
 
     pass_over.listed.assert_not_awaited()
     pass_over.release.assert_not_awaited()
@@ -1275,7 +1284,7 @@ async def test_a_list_that_cannot_be_read_lets_go_of_nothing(pass_over):
     pass_over.kept.return_value = [_kept(artifact_id=_OFF, kept_at=_LONG_AGO)]
     pass_over.listed.return_value = None
 
-    await snapshot.keep_updated_after_turn(workspace_id="w", user_id="u")
+    await following.keep_updated_after_turn(workspace_id="w", user_id="u")
 
     pass_over.release.assert_not_awaited()
     assert _cut_ids(pass_over) == [_OFF]
@@ -1336,11 +1345,11 @@ async def test_a_burst_of_changes_in_a_workspace_with_a_kept_page_runs_one_pass(
     monkeypatch.setattr(
         snapshot.artifacts_db, "list_kept_updated", AsyncMock(return_value=[_kept()])
     )
-    monkeypatch.setattr(snapshot, "_CHANGE_SETTLE_S", 0)
+    monkeypatch.setattr(following, "_CHANGE_SETTLE_S", 0)
     passes = AsyncMock()
-    monkeypatch.setattr(snapshot, "keep_updated_after_turn", passes)
+    monkeypatch.setattr(following, "keep_updated_after_turn", passes)
 
-    await asyncio.gather(*(snapshot._after_change("w", "u") for _ in range(3)))
+    await asyncio.gather(*(following._after_change("w", "u") for _ in range(3)))
 
     passes.assert_awaited_once_with(workspace_id="w", user_id="u")
 
@@ -1359,9 +1368,9 @@ async def test_a_change_in_a_workspace_with_nothing_kept_claims_no_pass(monkeypa
         snapshot.artifacts_db, "list_kept_updated", AsyncMock(return_value=[])
     )
     passes = AsyncMock()
-    monkeypatch.setattr(snapshot, "keep_updated_after_turn", passes)
+    monkeypatch.setattr(following, "keep_updated_after_turn", passes)
 
-    await snapshot._after_change("w", "u")
+    await following._after_change("w", "u")
 
     assert not claims.held
     passes.assert_not_awaited()

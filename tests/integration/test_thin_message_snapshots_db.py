@@ -20,7 +20,7 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import START, StateGraph
 from langgraph.graph.message import add_messages
 
-from ptc_agent.agent.state import DeltaAgentState, messages_delta_reducer
+from harness.agent.state import DeltaAgentState, messages_delta_reducer
 from scripts.ops import thin_message_snapshots as thinning
 from scripts.ops._delta_loads import (
     Loader,

@@ -376,7 +376,7 @@ async def test_a_home_turn_in_the_stand_in_keeps_the_stand_in_computer_busy(seed
         conversation_thread_id=thread_id,
         workspace_id=str(home["workspace_id"]),
         current_status="in_progress",
-        msg_type="ptc",
+        msg_type="agent",
     )
     assert not await computer_has_active_run(cloud)
 
@@ -386,7 +386,7 @@ async def test_a_home_turn_in_the_stand_in_keeps_the_stand_in_computer_busy(seed
         thread_id=thread_id,
         request_key=str(uuid.uuid4()),
         turn_index=1,
-        metadata={"msg_type": "ptc", "user_id": user_id, STAND_IN_COMPUTER: cloud},
+        metadata={"msg_type": "agent", "user_id": user_id, STAND_IN_COMPUTER: cloud},
     )
     task = await subagent_runs.start_task_run(
         task_run_id=str(uuid.uuid4()),
@@ -417,7 +417,7 @@ async def test_a_turn_checked_for_the_stand_ins_computer_starts_only_there(seed_
         conversation_thread_id=thread_id,
         workspace_id=str(notes["workspace_id"]),
         current_status="completed",
-        msg_type="ptc",
+        msg_type="agent",
     )
 
     async def checked_on(computer_id):

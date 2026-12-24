@@ -14,9 +14,8 @@ interface PersonAvatarProps {
   edged?: boolean;
 }
 
-/** A person in a shared workspace: their picture, else their initials, on
- *  the account menu's soft accent disc. Decorative: the name always sits
- *  beside it or in its label. */
+/** A person in a shared workspace: their picture, else their initials, on a
+ *  graphite disc. The name always sits beside it or in its label. */
 export function PersonAvatar({ name, email, avatarUrl, size = 20, className, edged }: PersonAvatarProps) {
   const [failed, setFailed] = useState<string | null>(null);
   // Two letters need more room than a small disc has, more so where the
@@ -31,10 +30,8 @@ export function PersonAvatar({ name, email, avatarUrl, size = 20, className, edg
         width: size,
         height: size,
         fontSize: Math.max(8, Math.round(size * 0.42)),
-        // The soft accent over the page's ground, so a disc stacked over
-        // another hides it rather than showing through.
-        background: 'linear-gradient(var(--color-accent-soft), var(--color-accent-soft)), var(--color-bg-page)',
-        color: 'var(--color-accent-light)',
+        background: 'var(--color-graphite-soft)',
+        color: 'var(--color-graphite)',
         ...(edged ? { boxShadow: '0 0 0 2px var(--color-bg-page)' } : {}),
       }}
     >
@@ -51,14 +48,15 @@ export function PersonAvatar({ name, email, avatarUrl, size = 20, className, edg
 
 interface AvatarStackProps {
   people: { user_id: string; name: string | null; email?: string | null; avatar_url?: string | null }[];
+  total?: number;
   max?: number;
   size?: number;
 }
 
 /** The first few people of a workspace, overlapped, and how many more. */
-export function AvatarStack({ people, max = 4, size = 20 }: AvatarStackProps) {
+export function AvatarStack({ people, total = people.length, max = 4, size = 20 }: AvatarStackProps) {
   const shown = people.slice(0, max);
-  const more = people.length - shown.length;
+  const more = total - shown.length;
   return (
     <span className="inline-flex items-center" aria-hidden="true">
       {shown.map((p, i) => (

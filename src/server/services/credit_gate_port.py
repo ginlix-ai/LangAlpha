@@ -1,7 +1,7 @@
 """Server wiring for the runtime credit gate.
 
-The gate middleware (``ptc_agent.agent.middleware.credit_gate``) is
-deployment-agnostic: it talks to a duck-typed port. This module is the
+The gate middleware (``harness.agent.middleware.credit_gate``) is
+deployment-agnostic: it talks to a ``CreditGatePort``. This module is the
 platform-mode implementation — leases against the quota service's
 ``/api/auth/billing/leases`` endpoints, heartbeats into this service's own
 run ledgers — and the factory that decides whether a run gets a gate at
@@ -16,7 +16,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from ptc_agent.agent.middleware.credit_gate import (
+from harness.agent.middleware.credit_gate import (
     LEASE_RENEW_MARGIN_SECONDS,
     CreditGateState,
     CreditLease,
@@ -27,6 +27,7 @@ from src.config.env import USD_TO_CREDITS_RATE
 from src.config.settings import PLATFORM_SERVICE_URL
 from src.llms.pricing_utils import chunk_multiplier
 from src.server.database.runs import credit_ledger
+from src.server.services.infrastructure_costs import calculate_infrastructure_credits
 from src.server.services.shared_workspaces.holder import refuse_holder
 from src.server.services import platform_client
 
@@ -387,6 +388,10 @@ class PlatformCreditGatePort:
             logger.error("[CreditGate] capability body unusable: %s", resp.text[:200])
             return None
         return body
+
+    def tool_credits(self, usage: dict[str, int]) -> float:
+        """What a lane's tool-usage counts cost, in credits."""
+        return calculate_infrastructure_credits(usage).get("total_credits") or 0.0
 
     async def heartbeat(
         self, kind: credit_ledger.RunKind, run_ref: str, credits: float

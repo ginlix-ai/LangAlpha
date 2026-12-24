@@ -3,8 +3,8 @@ import { formatTimezoneName, relativeTime } from '@/lib/format';
 import { currentTimezoneName } from '@/lib/deviceTimezone';
 import type { Automation } from '@/types/automation';
 import { cronToHuman } from './cron';
-import { formatPriceTrigger, formatRetriggerMode } from './price';
 import { formatDateTimeShort, formatUpcoming } from './time';
+import { isBaseTriggerType, triggerKind } from './triggerKinds';
 
 /** When a one-time automation runs, or ran: its pending slot while it has
  *  one, otherwise the slot its last execution was scheduled for. */
@@ -19,9 +19,10 @@ export function awayZoneName(tz: string | null | undefined, homeZone: string, lo
   return tz && currentTimezoneName(tz) !== homeZone ? formatTimezoneName(tz, locale) : null;
 }
 
-/** The compact line under a name in a list: what makes this automation run. */
+/** The compact line under a name in a list: what makes this automation run.
+ *  A type nothing in this build claims is named, and no more. */
 export function scheduleLine(a: Automation, t: TFunction, homeZone: string, locale: string): string {
-  if (a.trigger_type === 'price') return formatPriceTrigger(a.trigger_config, t);
+  if (!isBaseTriggerType(a.trigger_type)) return triggerKind(a.trigger_type)?.line(a.trigger_config, t) ?? a.trigger_type;
   let line: string;
   if (a.trigger_type === 'once') {
     const at = onceAt(a);
@@ -35,12 +36,7 @@ export function scheduleLine(a: Automation, t: TFunction, homeZone: string, loca
 
 /** The inspector's sentence: the schedule, then the next occurrence. */
 export function scheduleSentence(a: Automation, t: TFunction, locale: string, now: number): string {
-  if (a.trigger_type === 'price') {
-    return t('automation:sentenceWatching', {
-      condition: formatPriceTrigger(a.trigger_config, t),
-      retrigger: formatRetriggerMode(a.trigger_config, t),
-    });
-  }
+  if (!isBaseTriggerType(a.trigger_type)) return triggerKind(a.trigger_type)?.sentence(a.trigger_config, t) ?? a.trigger_type;
   if (a.trigger_type === 'once') {
     const at = onceAt(a);
     if (!at) return t('automation:once');

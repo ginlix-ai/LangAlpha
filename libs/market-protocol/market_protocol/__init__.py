@@ -4,13 +4,32 @@ One vocabulary for market-data identity, time, price and freshness, shared by
 every producer and consumer of bars, quotes and series.
 """
 
+from .dated import (
+    ActionCoverage,
+    ActionGap,
+    CorporateAction,
+    CorporateActions,
+    CorporateActionsHeader,
+    DateRange,
+    IndexMembership,
+    MembershipHeader,
+    MembershipSpan,
+    UnkeyedMember,
+)
 from .enums import (
+    EXTENDED_PHASES,
     OHLCV_SCHEMAS,
+    PRE_OPEN_PHASES,
+    TRADING_PHASES,
     AssetClass,
+    CorporateActionKind,
+    DividendType,
     FeedScope,
     MarketPhase,
     PriceTreatment,
     Tier,
+    TradeStatus,
+    UnkeyedReason,
 )
 from .freshness import classify_lag
 from .models import (
@@ -22,7 +41,13 @@ from .models import (
     Series,
     SeriesHeader,
 )
-from .series import build_series, served_display_decimals, served_display_unit
+from .series import (
+    adjusted_price,
+    build_series,
+    raw_price,
+    served_display_decimals,
+    served_display_unit,
+)
 from .symbology import (
     CARET_INDEX_REGIONS,
     InvalidSymbol,
@@ -44,25 +69,44 @@ from .symbology import (
     us_class_share,
     vendor_spelling,
     vendor_symbol,
+    venue_markets,
     venue_suffixes,
 )
 
 __all__ = [
     "CARET_INDEX_REGIONS",
+    "EXTENDED_PHASES",
     "OHLCV_SCHEMAS",
+    "PRE_OPEN_PHASES",
+    "TRADING_PHASES",
+    "ActionCoverage",
+    "ActionGap",
     "AssetClass",
+    "CorporateAction",
+    "CorporateActionKind",
+    "CorporateActions",
+    "CorporateActionsHeader",
     "Coverage",
+    "DateRange",
+    "DividendType",
     "FeedScope",
     "Gap",
+    "IndexMembership",
     "InstrumentRef",
     "InvalidSymbol",
     "MarketPhase",
+    "MembershipHeader",
+    "MembershipSpan",
     "OhlcvBar",
     "Quote",
     "PriceTreatment",
     "Series",
     "SeriesHeader",
     "Tier",
+    "TradeStatus",
+    "UnkeyedMember",
+    "UnkeyedReason",
+    "adjusted_price",
     "build_series",
     "classify_lag",
     "display_decimals_for",
@@ -75,6 +119,7 @@ __all__ = [
     "market_home",
     "market_of",
     "parse_instrument_key",
+    "raw_price",
     "served_display_decimals",
     "served_display_unit",
     "to_canonical",
@@ -85,5 +130,6 @@ __all__ = [
     "us_class_share",
     "vendor_spelling",
     "vendor_symbol",
+    "venue_markets",
     "venue_suffixes",
 ]

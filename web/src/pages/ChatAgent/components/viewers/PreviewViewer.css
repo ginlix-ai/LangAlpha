@@ -42,9 +42,9 @@
   font-size: 0.625rem;
   font-weight: 600;
   font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   /* A card's tag in the open card styles. */
-  background: var(--color-shell-fill, var(--color-accent-soft));
+  background: var(--color-shell-fill, var(--color-graphite-soft));
   border: 1px solid var(--color-border-muted);
   flex-shrink: 0;
 }

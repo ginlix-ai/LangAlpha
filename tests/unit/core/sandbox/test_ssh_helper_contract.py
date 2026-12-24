@@ -10,11 +10,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from ptc_agent.core.sandbox.providers._ssh_connect import (
+from harness.core.sandbox.providers._ssh_connect import (
     HELPER_ID_PREFIX,
     answered_by_helper,
 )
-from ptc_agent.core.sandbox.providers._ssh_shell import BOOT
+from harness.core.sandbox.providers._ssh_shell import BOOT
 
 _HELPER_SRC = Path(__file__).resolve().parents[4] / "helper" / "src"
 

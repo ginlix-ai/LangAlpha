@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import type { Scope } from './protocol';
+import { scopeLabelKey, type Scope } from './protocol';
 
 /**
  * How long Allow stays off once the bar, or what it asks for, appears: the
@@ -35,7 +35,7 @@ export function ConsentBar({ subject, pending, visible, onAllow, onDismiss }: Co
     return () => clearTimeout(timer);
   }, [showing]);
   const armed = arm.showing === showing && arm.ready;
-  const scopes = pending.map((s) => t(`appBridge.scope.${s}`)).join(t('appBridge.and'));
+  const scopes = pending.map((s) => t(scopeLabelKey(s))).join(t('appBridge.and'));
 
   return (
     <div

@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+# Retire the ID under the same lock held by every packaged service.
+# A login racing removal cannot start after the last running check.
+id=/var/lib/langalpha-helper/installation
+if [ "$1" = remove ] && [ -f "$id" ]; then
+    exec 9<"$id"
+    if ! flock -xn 9; then
+        echo "Stop each user's packaged helper with langalpha-helper disconnect before removing it." >&2
+        exit 1
+    fi
+    mv "$id" "$id.removing"
+fi

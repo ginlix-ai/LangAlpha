@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Args } from "../src/args.js";
-import { Exit } from "../src/errors.js";
+import { CliError, Exit } from "../src/errors.js";
 import type { Command, Ctx } from "../src/commands/command.js";
-import { threads } from "../src/commands/threads.js";
+import { computers } from "../src/commands/computers.js";
+import { resolveThread, threads } from "../src/commands/threads.js";
 import { workspaces } from "../src/commands/workspaces.js";
 import type { Api } from "../src/http.js";
 
@@ -42,6 +43,19 @@ describe("threads list", () => {
     expect(first).toContain("claude-opus-5-5");
     // A thread that has not run says nothing ran it, not the model it holds.
     expect(second).not.toContain("gpt-6");
+  });
+
+  it("shows each thread by its handle where the server gives one", async () => {
+    const rows = [
+      { thread_id: "t1", handle: "nvda-margins-4821", title: "NVDA" },
+      { thread_id: "t2", handle: null, title: "New" },
+    ];
+    const [header, first, second] = (await printed(list(threads), api({ "/api/v1/threads": { threads: rows } })))
+      .trimEnd()
+      .split("\n");
+    expect(header).toMatch(/^HANDLE\s+TITLE/);
+    expect(first).toMatch(/^nvda-margins-4821\s/);
+    expect(second).toMatch(/^t2\s/);
   });
 
   it("prints the server's rows as they are under --json", async () => {
@@ -108,6 +122,43 @@ describe("workspaces list", () => {
   });
 });
 
+describe("threads output", () => {
+  const output = threads.find((c) => c.words[1] === "output")!;
+  const path = "/api/v1/threads/t-1/transcript";
+  const read = (a: Api, flags: Record<string, string | number | true>) =>
+    printed(output, a, false, new Args(new Map(Object.entries(flags)), new Map([["id", "t-1"]])));
+
+  it("uses the transcript numbers verbatim and can discover them without reading messages", async () => {
+    const a = api({ [path]: { text: "Turn 2" } });
+    expect(await read(a, { "list-turns": true })).toContain("Turn 2");
+    expect(a.json).toHaveBeenCalledWith("GET", path, { query: { list_turns: true } });
+    await read(a, { "from-turn": 2, "to-turn": 4, through: "v1" });
+    expect(a.json).toHaveBeenCalledWith("GET", path, { query: { from_turn: 2, to_turn: 4, through: "v1" } });
+  });
+
+  it("resolves a handle before reading numbered turns", async () => {
+    const handle = "quarterly-results-4821";
+    const a = api({ [`/api/v1/threads/by-handle/${handle}`]: { thread_id: "t-1" }, [path]: { text: "Turn 3" } });
+    const args = new Args(new Map([["from-turn", 3]]), new Map([["id", handle]]));
+    expect(await printed(output, a, false, args)).toContain("Turn 3");
+    expect(a.json).toHaveBeenCalledWith("GET", path, { query: { from_turn: 3 } });
+  });
+
+  it("rejects invalid and ambiguous ranges before reading", async () => {
+    const a = api({});
+    await expect(read(a, { "from-turn": 0 })).rejects.toThrow();
+    await expect(read(a, { "from-turn": 3, "to-turn": 2 })).rejects.toThrow();
+    await expect(read(a, { "to-turn": 3, turns: 2 })).rejects.toThrow();
+    expect(a.json).not.toHaveBeenCalled();
+  });
+
+  it("keeps recent-answer polling on the original endpoint", async () => {
+    const a = api({ "/api/v1/threads/t-1/output": { text: "latest", status: "completed" } });
+    expect(await read(a, { turns: 2 })).toContain("latest");
+    expect(a.json).toHaveBeenCalledWith("GET", "/api/v1/threads/t-1/output", { query: { turns: 2 } });
+  });
+});
+
 describe("threads cancel", () => {
   const cancel = threads.find((c) => c.words[1] === "cancel")!;
 
@@ -133,5 +184,55 @@ describe("threads cancel", () => {
     const out = await printed(cancel, { json } as unknown as Api, false, args);
     expect(out).toContain("Run already finished; nothing to cancel.");
     expect(out).not.toContain("Cancel requested");
+  });
+});
+
+describe("computers list", () => {
+  const ssh = (extra: Record<string, unknown>) => ({ host: "h", tunnel: true, tunnel_connected: null, ...extra });
+  const rows = [
+    { computer_id: "c1", name: "Cloud", kind: "daytona", status: "running", resource_tier: "standard", ssh: null },
+    { computer_id: "c2", name: "Mac", kind: "ssh", status: "stopped", resource_tier: "-", ssh: ssh({ health: { reason: "asleep", since: "2026-12-12T09:30:45Z" } }) },
+    { computer_id: "c3", name: "Box", kind: "ssh", status: "stopped", resource_tier: "-", ssh: ssh({ health: { reason: "weird" }, tunnel_connected: false }) },
+    { computer_id: "c4", name: "Up", kind: "ssh", status: "running", resource_tier: "-", ssh: ssh({ tunnel_connected: true }) },
+    { computer_id: "c5", name: "Down", kind: "ssh", status: "running", resource_tier: "-", ssh: ssh({ tunnel_connected: false }) },
+    { computer_id: "c6", name: "Moved", kind: "ssh", status: "stopped", resource_tier: "-", ssh: ssh({ paired_elsewhere: true, tunnel_connected: false }) },
+    { computer_id: "c7", name: "Direct", kind: "ssh", status: "running", resource_tier: "-", ssh: ssh({ tunnel: false, tunnel_connected: null, health: { reason: "connected" } }) },
+    { computer_id: "c8", name: "Unknown", kind: "ssh", status: "running", resource_tier: "-", ssh: ssh({}) },
+    { computer_id: "c9", name: "Booting", kind: "ssh", status: "starting", resource_tier: "-", ssh: ssh({ health: { reason: "asleep", since: "2026-12-12T09:30:45Z" }, tunnel_connected: false }) },
+    { computer_id: "c10", name: "Healthy", kind: "ssh", status: "running", resource_tier: "-", ssh: ssh({ health: { reason: "connected", since: "2026-12-12T09:30:45Z" }, tunnel_connected: true }) },
+    { computer_id: "c11", name: "MovedWhy", kind: "ssh", status: "stopped", resource_tier: "-", ssh: ssh({ paired_elsewhere: true, health: { reason: "silent", since: "2026-12-12T09:30:45Z" } }) },
+  ];
+  it("adds a connection column for tunneled ssh machines only", async () => {
+    const text = await printed(list(computers), api({ "/api/v1/computers": { computers: rows } }));
+    const lines = text.trimEnd().split("\n").map((l) => l.trimEnd());
+    expect(lines[0]).toMatch(/RESOURCE_TIER\s+CONNECTION$/);
+    const col = lines[0]!.indexOf("CONNECTION");
+    const cells = lines.slice(1).map((l) => l.slice(col));
+    expect(cells).toEqual(["", "asleep since 2026-12-12 09:30Z", "weird", "connected", "disconnected", "paired elsewhere", "", "", "disconnected", "connected", "paired elsewhere"]);
+  });
+
+  it("leaves --json rows whole", async () => {
+    const text = await printed(list(computers), api({ "/api/v1/computers": { computers: rows } }), true);
+    expect(JSON.parse(text)).toEqual(rows);
+  });
+});
+
+describe("resolveThread", () => {
+  const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+  it("takes an id as given and asks the server only for a handle", async () => {
+    const a = api({ "/api/v1/threads/by-handle/NVDA-Margins-4821": { thread_id: id } });
+    expect(await resolveThread(a, id)).toBe(id);
+    expect(await resolveThread(a, "results")).toBe("results");
+    expect(a.json).not.toHaveBeenCalled();
+    expect(await resolveThread(a, " NVDA-Margins-4821 ")).toBe(id);
+  });
+
+  it("refuses a handle that names nothing with the fix", async () => {
+    const a = api({ "/api/v1/threads/by-handle/ghost-thread-9999": new CliError("Thread not found", Exit.notFound, { status: 404 }) });
+    await expect(resolveThread(a, "ghost-thread-9999")).rejects.toMatchObject({
+      message: expect.stringMatching(/^No thread has the handle "ghost-thread-9999"; `\S+ threads list` shows each thread's handle\.$/),
+      code: Exit.notFound,
+    });
   });
 });

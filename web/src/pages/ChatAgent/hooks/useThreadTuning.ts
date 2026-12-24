@@ -62,14 +62,14 @@ export function useThreadTuning({ threadId, landing = null }: UseThreadTuningOpt
     thread,
     field: 'reasoning_effort',
     landing: landing && { key: landing.key, value: landing.reasoningEffort },
-    failedMessage: t('chat.pills.effortFailed'),
+    failedMessage: t('chatView:chat.pills.effortFailed'),
   });
   const fast = useThreadOverride({
     liveThreadId,
     thread,
     field: 'fast_mode',
     landing: landing && { key: landing.key, value: landing.fastMode },
-    failedMessage: t('chat.pills.fastModeFailed'),
+    failedMessage: t('chatView:chat.pills.fastModeFailed'),
   });
 
   const tuning = useMemo<ThreadTuning>(

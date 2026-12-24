@@ -170,7 +170,7 @@ def test_a_chart_comment_goes_only_to_its_own_workspace():
     not Home's stand-in."""
     rule = " ".join(routing.destination_sql("l", "t", "tw").split())
     assert rule == (
-        "(t.archived_at IS NULL AND (t.workspace_id = l.workspace_id"
+        "(t.archived_at IS NULL AND NOT t.group_chat AND (t.workspace_id = l.workspace_id"
         " OR (l.kind IN ('drive', 'file') AND t.workspace_id = %(home_id)s)"
         " OR (l.kind = 'drive' AND NOT COALESCE(tw.config, '{}'::jsonb) ? 'home_stand_in'"
         " AND NOT EXISTS ( SELECT 1 FROM shared_workspaces s"

@@ -45,7 +45,14 @@ def _attempt(**over):
 
 
 @pytest.fixture
-def arm(monkeypatch):
+def read_flags(monkeypatch):
+    read = AsyncMock(return_value={"wakeups": True, "order_wakeups": True})
+    monkeypatch.setattr(placed, "effective_flags_for_user", read)
+    return read
+
+
+@pytest.fixture
+def arm(monkeypatch, read_flags):
     """Wakeups on, order status read back, and an arm that records its specs."""
     calls = []
 
@@ -63,7 +70,6 @@ def arm(monkeypatch):
 
     monkeypatch.setattr(placed.arm_db, "arm_wakeups", arm_wakeups)
     monkeypatch.setattr(order_wakeups, "readback_on", lambda: True)
-    monkeypatch.setattr(placed, "user_feature_enabled_or", AsyncMock(return_value=True))
     monkeypatch.setattr(placed, "user_timezone", AsyncMock(return_value="Asia/Shanghai"))
     return calls
 
@@ -73,9 +79,10 @@ async def _note(attempt, thread_id=THREAD):
 
 
 @pytest.mark.asyncio
-async def test_a_working_order_gets_a_wakeup_that_watches_it(arm):
+async def test_a_working_order_gets_a_wakeup_that_watches_it(arm, read_flags):
     note, row = await _note(_attempt())
 
+    read_flags.assert_awaited_once_with("u_test")
     assert note == (
         "Order ledger: order 7712045 is working and has not filled yet. "
         "Order wakeup w_3f2a was set for you: you hear here when this order fills, even "
@@ -154,8 +161,22 @@ async def test_only_a_placement_gets_a_note(arm, action):
 
 
 @pytest.mark.asyncio
-async def test_with_wakeups_off_the_note_states_only_the_order(arm, monkeypatch):
-    monkeypatch.setattr(placed, "user_feature_enabled_or", AsyncMock(return_value=False))
+async def test_unavailable_settings_preserve_order_state_without_claiming_opt_out(arm, read_flags):
+    read_flags.side_effect = ConnectionError("unavailable")
+
+    note, row = await _note(_attempt())
+
+    assert note == (
+        "Order ledger: order 7712045 is working and has not filled yet. "
+        + PLACED_WATCH["settings_unavailable"]
+    )
+    assert row is None
+    assert arm == []
+
+
+@pytest.mark.asyncio
+async def test_with_wakeups_off_the_note_states_only_the_order(arm, read_flags):
+    read_flags.return_value = {"wakeups": False}
 
     note, row = await _note(_attempt())
 
@@ -165,11 +186,8 @@ async def test_with_wakeups_off_the_note_states_only_the_order(arm, monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_with_order_wakeups_off_the_note_says_none_was_set(arm, monkeypatch):
-    async def on(user_id, key, *, on_error):
-        return key == "wakeups"
-
-    monkeypatch.setattr(placed, "user_feature_enabled_or", on)
+async def test_with_order_wakeups_off_the_note_says_none_was_set(arm, read_flags):
+    read_flags.return_value = {"wakeups": True, "order_wakeups": False}
 
     note, row = await _note(_attempt())
 
@@ -276,3 +294,20 @@ async def test_a_coin_fill_keeps_its_price_precision(arm):
         )
     )
     assert "at an average $0.00000464" in note
+
+
+@pytest.mark.asyncio
+async def test_exact_submission_arms_before_an_order_id_exists(arm, monkeypatch):
+    from unittest.mock import Mock
+
+    attempt = _attempt(vendor_order_id=None)
+    attempt["order_json"]["submission_id"] = "submission-01"
+    adapter = Mock()
+    monkeypatch.setattr(order_wakeups, "adapter_for", lambda _: adapter)
+    note, watch = await _note(attempt)
+    assert "awaiting a brokerage order ID" in note and watch
+    [spec] = arm[0][2]
+    assert spec.vendor_order_id is None and spec.attempt_id == attempt["attempt_id"]
+    assert adapter.status_query.call_args.args[0].submission_id == "submission-01"
+    adapter.status_query.return_value = None
+    assert (await _note(attempt))[1] is None

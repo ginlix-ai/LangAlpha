@@ -3,7 +3,9 @@
 Opt-in on purpose. ``get_current_user_id`` refuses every token but a session,
 so a route that does not depend on ``require_scopes`` keeps refusing an
 outside app, a personal access token and a computer's token alike. What no
-scope grants (orders, secrets, publishing, identity) stays on those routes.
+scope grants (orders, secrets, publishing, identity) stays on those routes;
+the one door to secrets beside them is a computer's own ``la vault``
+(``app.cli_vault``), which reads names only and asks the user for a value.
 
 A computer's token (``lac1.``, what the ``la`` CLI presents from inside a
 computer) is held by agent code, and every computer's is held to one rule.
@@ -17,7 +19,9 @@ cannot be undone, what adds a place for work to go, and what starts work on
 another computer waits until the user approves that exact request in the app
 (``cli_approval``): a delete, a new workspace, a removed computer, and a
 message, a retry or an automation whose turn would run on a computer other
-than the token's own. Home runs on whichever computer holds it.
+than the token's own. A secret it asks for waits until the user types its
+value in the app; the token never reads a value. Home runs on whichever
+computer holds it.
 """
 
 from __future__ import annotations
@@ -32,11 +36,12 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.types import Scope
 
 from src.server.auth import computer_token_core, oauth_resource, pats
-from src.server.database import order_attempts, turn_targets
+from src.server.database import turn_targets
+from src.server.database.shared_workspaces import is_holder
 from src.server.database.computer import get_computer
 from src.server.database.workspace import get_workspace
 from src.server.models.chat import ChatRequest, ThreadOrigin
-from src.server.services import account, cli_tokens, membership
+from src.server.services import account, cli_tokens, membership, pending_work
 from src.server.services.shared_workspaces import access as reach
 from src.server.services.livefs import outcomes
 from src.server.utils.api import (
@@ -87,6 +92,12 @@ class CliCall:
     #: The workspace the command ran in, filed the same way: which folder a
     #: command means by default, checked against the user like any other id.
     workspace_id: str | None = None
+    #: The turn's run, the agent that ran the command (``main`` or a
+    #: subagent's name) and the surface the turn answers on, filed the same
+    #: way (``CallContext``).
+    run_id: str | None = None
+    agent: str | None = None
+    platform: str | None = None
 
     def running_thread(self) -> str | None:
         """The thread the command runs in; None for a command that names no
@@ -113,6 +124,23 @@ def computer_call(scope: Scope) -> CliCall | None:
     it; None for every other caller."""
     call = (scope.get("state") or {}).get(_CLI_CALL)
     return call if isinstance(call, CliCall) else None
+
+
+def filed_call(scope: Scope) -> CliCall | None:
+    """``computer_call``, for a route that answers for the turn a command
+    runs in. A command that named its call, but whose filing is gone (Redis
+    is down, or the command outlived it), is refused with a 503 it may run
+    again on, rather than answered as a command tied to no turn."""
+    call = computer_call(scope)
+    if call is not None and call.call_id is not None and call.thread_id is None:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "type": "call_unknown",
+                "message": "Cannot tell which conversation this command runs in. Run it again.",
+            },
+        )
+    return call
 
 
 def _invalid_token(message: str) -> HTTPException:
@@ -157,6 +185,9 @@ async def _computer_principal(request: Request, token: str) -> Principal:
         call_id,
         str(thread_id) if thread_id else None,
         str(workspace_id) if workspace_id else None,
+        run_id=context.run_id if context is not None else None,
+        agent=context.agent if context is not None else None,
+        platform=context.platform if context is not None else None,
     )
     return principal
 
@@ -173,7 +204,21 @@ async def get_principal(
     account, as ``get_current_user_id`` refuses a session, before the call is
     noted, so a refused call is recorded nowhere (``cli_calls``).
     """
+    return await _admit(request, await _principal(request, credentials))
+
+
+async def _drive_principal(
+    request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)
+) -> Principal:
+    # Only the Drive routes opt in. A holder has no account to admit.
+    # Drive.open checks the workspace's organization and grant on each call.
     principal = await _principal(request, credentials)
+    if principal.auth == "computer" and is_holder(principal.user_id):
+        return principal
+    return await _admit(request, principal)
+
+
+async def _admit(request: Request, principal: Principal) -> Principal:
     refuse_holder_credential(principal.user_id)
     try:
         await admit_caller(request, principal.user_id)
@@ -354,6 +399,7 @@ def require_scopes(
     own_thread: bool = True,
     adds_computer: bool = False,
     gated: bool = False,
+    workspace_drive: bool = False,
 ):
     """A dependency answering the caller once it holds every one of ``scopes``.
 
@@ -371,7 +417,7 @@ def require_scopes(
     """
 
     async def dependency(
-        request: Request, principal: Principal = Depends(get_principal)
+        request: Request, principal: Principal = Depends(_drive_principal if workspace_drive else get_principal)
     ) -> Principal:
         if principal.unlimited:
             return principal
@@ -434,6 +480,17 @@ ComputerRemovePrincipal = Annotated[
     Principal, Depends(require_scopes("computer:write", own_computer=False, gated=True))
 ]
 
+
+async def _personal_agent_user(
+    principal: Principal = Depends(require_scopes("agent:read", "agent:run")),
+) -> str:
+    """Account access for a session or the user's own computer."""
+    if not principal.unlimited and principal.computer_id is None:
+        raise forbidden("Sign in or use one of your own computers")
+    return principal.user_id
+
+
+PersonalAgentUserId = Annotated[str, Depends(_personal_agent_user)]
 ReadUserId = Annotated[str, Depends(_user_of(_READ))]
 RunUserId = Annotated[str, Depends(_user_of(_RUN))]
 WorkspaceWriteUserId = Annotated[str, Depends(_user_of(_WORKSPACE_WRITE))]
@@ -493,7 +550,7 @@ async def check_turn_body(
         any(getattr(answer, "order_decisions", None) for answer in answers.values())
         or (
             (waiting := uuid_or_none(thread_id)) is not None
-            and await order_attempts.thread_awaits_order(waiting)
+            and await pending_work.awaits_app_answer(waiting)
         )
     ):
         raise forbidden("Orders are answered only in the app", "order_decision_forbidden")

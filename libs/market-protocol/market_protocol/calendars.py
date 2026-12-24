@@ -6,7 +6,8 @@ Implementations:
 - ``XcalsCalendar`` wraps ``exchange_calendars`` (XNYS, XHKG incl. lunch
   break, ...). Instances are module-cached and session bounds memoized, since
   a staleness check can run on every request. Past the published horizon it
-  projects weekday sessions (see ``calendar_range``).
+  projects weekday sessions (see ``calendar_range``). The US venues add
+  extended hours and the overnight session around the regular one.
 - ``Always24x7`` for crypto, ``Weekdays24x5`` for FX.
 
 Call ``prebuild_calendars()`` at startup so the ~15 exchange calendars build
@@ -19,7 +20,7 @@ import logging
 import threading
 from datetime import date, datetime, time, timedelta, timezone
 from functools import lru_cache
-from typing import Protocol
+from typing import NamedTuple, Protocol
 from zoneinfo import ZoneInfo
 
 from .enums import MarketPhase
@@ -60,7 +61,11 @@ class MarketCalendar(Protocol):
     def is_trading_day(self, d: date) -> bool: ...
 
     def latest_trading_date(self, at: datetime) -> date:
-        """Trading date the market is currently 'in' (previous session before open)."""
+        """Trading date the market is currently 'in' (previous session before open).
+
+        A session that opens the evening before its date (the US overnight
+        session, CME Globex) is the one the market is in from that open.
+        """
         ...
 
     def expected_latest_daily_date(self, at: datetime) -> date:
@@ -77,9 +82,9 @@ class MarketCalendar(Protocol):
         """Regular open of the session after the current one.
 
         Unlike ``seconds_until_next_open`` this never answers "now": while any
-        phase of a session is active (extended hours and lunch included) it
-        names the next trading day's open, which is what a once-per-day lock
-        needs. Outside a session it is the next regular open.
+        phase of a session is active (overnight, extended hours and lunch
+        included) it names the next trading day's open, which is what a
+        once-per-day lock needs. Outside a session it is the next regular open.
         """
         ...
 
@@ -90,6 +95,23 @@ class MarketCalendar(Protocol):
     def session_open_ms(self, d: date) -> int | None: ...
 
     def session_close_ms(self, d: date) -> int | None: ...
+
+    def overnight_bounds_ms(self, d: date) -> tuple[int, int] | None:
+        """(overnight open, pre-market open) of session *d*, or None where there is none."""
+        ...
+
+    def trade_date_of(self, ms: int) -> date:
+        """The trade date a moment or bar stamp *ms* belongs to.
+
+        The venue-local date, or the next session's date once that session's
+        overnight hours have opened on this evening.
+        """
+        ...
+
+    def trade_date_start_ms(self, d: date) -> int:
+        """When trade date *d* starts: its overnight open on the evening before
+        where it has one, else local midnight of *d*."""
+        ...
 
 
 # ---------------------------------------------------------------------------
@@ -118,6 +140,16 @@ NEXT_OPEN_FALLBACK_S = 43200
 # in too (NYSE: 13:00 close, 17:00 end).
 _EXTENDED_HOURS: dict[str, tuple[time, time, time]] = {
     "XNYS": (time(4, 0), time(20, 0), time(16, 0)),
+}
+
+# Overnight sessions, exchange-local: (open on the evening before the trade
+# date, first trade date that has one). The session runs to the pre-market
+# open and belongs to the trade date it ends on, so Monday's opens on Sunday
+# evening and a Friday evening has none. US equities have traded this way
+# since the session of 2026-12-07, which opened at 21:00 on Sunday 2026-12-06;
+# the hour after the after-hours close (20:00 to 21:00) stays CLOSED.
+_OVERNIGHT_HOURS: dict[str, tuple[time, date]] = {
+    "XNYS": (time(21, 0), date(2026, 12, 7)),
 }
 
 
@@ -293,6 +325,46 @@ def _session_bounds(
     return (open_ms, close_ms, break_start, break_end)
 
 
+class _Day(NamedTuple):
+    """One session's instants, Unix ms; built once per (calendar, date)."""
+
+    bounds: tuple[int, int, int | None, int | None] | None
+    extended: tuple[int, int] | None  # (pre-market open, after-hours close)
+    overnight: tuple[int, int] | None  # (overnight open, pre-market open)
+    first_phase: int | None  # the earliest phase's start, else the open
+    last_phase: int | None  # the latest phase's end, else the close
+
+
+_NO_DAY = _Day(None, None, None, None, None)
+
+
+@lru_cache(maxsize=16384)
+def _day(calendar_id: str, d: date) -> _Day:
+    """Memoized like ``_session_bounds``: phase lookups run on every request,
+    and each instant here is a zone conversion."""
+    bounds = _session_bounds(calendar_id, d.isoformat())
+    if bounds is None:
+        return _NO_DAY
+    hours = _EXTENDED_HOURS.get(calendar_id)
+    if hours is None:
+        return _Day(bounds, None, None, bounds[0], bounds[1])
+    tz = _zone(_xcals(calendar_id))
+
+    def ms(day: date, t: time) -> int:
+        return int(datetime.combine(day, t, tzinfo=tz).timestamp() * 1000)
+
+    pre_open, post_close, full_close = hours
+    # After-hours runs as long past an early close as past a full day's.
+    post_ms = min(ms(d, post_close), bounds[1] + ms(d, post_close) - ms(d, full_close))
+    extended = (ms(d, pre_open), post_ms)
+    overnight = None
+    night = _OVERNIGHT_HOURS.get(calendar_id)
+    if night is not None and d >= night[1]:
+        overnight = (ms(d - timedelta(days=1), night[0]), extended[0])
+    first = overnight[0] if overnight is not None else extended[0]
+    return _Day(bounds, extended, overnight, first, post_ms)
+
+
 def session_bounds(
     calendar_id: str, iso_date: str
 ) -> tuple[int, int, int | None, int | None] | None:
@@ -365,37 +437,57 @@ class XcalsCalendar:
     def __init__(self, calendar_id: str) -> None:
         self.calendar_id = calendar_id
         self.tz = _zone(_xcals(calendar_id))
-        self._extended = _EXTENDED_HOURS.get(calendar_id)
-        # A session that opens the evening before its date (CME Globex) is
-        # already running on the eve, so the next day's session counts too.
-        self._opens_on_eve = _xcals(calendar_id).open_offset < 0
+        # A session that starts the evening before its date (CME Globex by its
+        # open_offset, the US overnight session) is already running on the
+        # eve, so the next day's session counts too.
+        self._starts_on_eve = (
+            _xcals(calendar_id).open_offset < 0 or calendar_id in _OVERNIGHT_HOURS
+        )
 
     def _bounds(self, d: date) -> tuple[int, int, int | None, int | None] | None:
-        return _session_bounds(self.calendar_id, d.isoformat())
+        return _day(self.calendar_id, d).bounds
 
     def extended_bounds_ms(self, d: date) -> tuple[int, int] | None:
         """(pre-market open, after-hours close) of session *d*, or None.
 
         None when *d* is not a session or the venue has no extended hours.
         """
-        bounds = self._bounds(d)
-        if bounds is None or not self._extended:
-            return None
-        pre_open, post_close, full_close = self._extended
+        return _day(self.calendar_id, d).extended
 
-        def ms(t: time) -> int:
-            return int(datetime.combine(d, t, tzinfo=self.tz).timestamp() * 1000)
+    def overnight_bounds_ms(self, d: date) -> tuple[int, int] | None:
+        """(overnight open, pre-market open) of session *d*, or None.
 
-        post_ms = min(ms(post_close), bounds[1] + ms(post_close) - ms(full_close))
-        return ms(pre_open), post_ms
+        The open is on the evening before *d*, whatever that day is: a Sunday
+        for a Monday session, a holiday for the session after it. None when
+        *d* is not a session, the venue has no overnight session, or *d* is
+        before the venue's first one.
+        """
+        return _day(self.calendar_id, d).overnight
 
-    def _day_start_ms(self, d: date) -> int | None:
-        """Start of the session's data day: pre-market open if extended, else open."""
-        extended = self.extended_bounds_ms(d)
-        if extended is not None:
-            return extended[0]
-        bounds = self._bounds(d)
-        return bounds[0] if bounds else None
+    def _first_phase_ms(self, d: date) -> int | None:
+        """Start of session *d*'s earliest phase (overnight, pre-market, else the open)."""
+        return _day(self.calendar_id, d).first_phase
+
+    def trade_date_of(self, ms: int) -> date:
+        """The local date, or the next one from that session's overnight open.
+
+        A session that opens on the eve by its own hours (CME Globex, by
+        ``open_offset``) is not an overnight session here and keeps the local
+        date, the convention its providers' bars and windows follow, so a
+        Globex evening bar is filed under the day it printed on.
+        """
+        local = datetime.fromtimestamp(ms / 1000, tz=self.tz).date()
+        nxt = local + timedelta(days=1)
+        overnight = _day(self.calendar_id, nxt).overnight
+        if overnight is not None and overnight[0] <= ms:
+            return nxt
+        return local
+
+    def trade_date_start_ms(self, d: date) -> int:
+        overnight = _day(self.calendar_id, d).overnight
+        if overnight is not None:
+            return overnight[0]
+        return int(datetime.combine(d, time(0, 0), tzinfo=self.tz).timestamp() * 1000)
 
     def is_trading_day(self, d: date) -> bool:
         return self._bounds(d) is not None
@@ -404,34 +496,43 @@ class XcalsCalendar:
         for i in range(_WALK_DAYS):
             yield d + timedelta(days=i * step)
 
-    def _session_date(self, at: datetime, ms: int) -> date:
-        """The local date of *at*, or the next day once its session has opened on this evening."""
+    def _session_day(self, at: datetime, ms: int) -> tuple[date, _Day]:
+        """The local date of *at*, or the next day once its session has started
+        on this evening, with that day's instants."""
         today = at.astimezone(self.tz).date()
-        if self._opens_on_eve:
-            open_ms = self.session_open_ms(today + timedelta(days=1))
-            if open_ms is not None and open_ms <= ms:
-                return today + timedelta(days=1)
-        return today
+        day = _day(self.calendar_id, today)
+        # No session starts before the one before it ends, so while today's
+        # runs the next one has not started.
+        if self._starts_on_eve and (day.last_phase is None or ms >= day.last_phase):
+            nxt = today + timedelta(days=1)
+            following = _day(self.calendar_id, nxt)
+            if following.first_phase is not None and following.first_phase <= ms:
+                return nxt, following
+        return today, day
+
+    def _session_date(self, at: datetime, ms: int) -> date:
+        return self._session_day(at, ms)[0]
 
     def phase_at(self, at: datetime) -> MarketPhase:
         at = _aware(at)
         ms = int(at.timestamp() * 1000)
-        local_date = self._session_date(at, ms)
-        bounds = self._bounds(local_date)
-        if bounds is None:
+        day = self._session_day(at, ms)[1]
+        if day.bounds is None:
             return MarketPhase.CLOSED
-        open_ms, close_ms, break_start, break_end = bounds
+        open_ms, close_ms, break_start, break_end = day.bounds
         if break_start is not None and break_end is not None and break_start <= ms < break_end:
             return MarketPhase.LUNCH
         if open_ms <= ms < close_ms:
             return MarketPhase.REGULAR
-        extended = self.extended_bounds_ms(local_date)
-        if extended is not None:
-            pre_ms, post_ms = extended
+        if day.extended is not None:
+            pre_ms, post_ms = day.extended
             if pre_ms <= ms < open_ms:
                 return MarketPhase.PRE
             if close_ms <= ms < post_ms:
                 return MarketPhase.POST
+        overnight = day.overnight
+        if overnight is not None and overnight[0] <= ms < overnight[1]:
+            return MarketPhase.OVERNIGHT
         return MarketPhase.CLOSED
 
     def _phase_edges_ms(self, d: date) -> list[int]:
@@ -446,6 +547,9 @@ class XcalsCalendar:
         extended = self.extended_bounds_ms(d)
         if extended is not None:
             edges += list(extended)
+        overnight = self.overnight_bounds_ms(d)
+        if overnight is not None:
+            edges.append(overnight[0])  # it ends at the pre-market open, an edge already
         return sorted(edges)
 
     def next_phase_change_ms(self, at: datetime) -> int | None:
@@ -468,9 +572,8 @@ class XcalsCalendar:
     def latest_trading_date(self, at: datetime) -> date:
         at = _aware(at)
         ms = int(at.timestamp() * 1000)
-        today = self._session_date(at, ms)
-        day_start = self._day_start_ms(today)
-        if day_start is not None and ms >= day_start:
+        today, day = self._session_day(at, ms)
+        if day.first_phase is not None and ms >= day.first_phase:
             return today
         return self.previous_session(today)
 
@@ -489,7 +592,7 @@ class XcalsCalendar:
             return 0
         ms = int(at.timestamp() * 1000)
         for d in self._days_from(at.astimezone(self.tz).date()):
-            day_start = self._day_start_ms(d)
+            day_start = self._first_phase_ms(d)
             if day_start is not None and day_start > ms:
                 return (day_start - ms) // 1000
         return NEXT_OPEN_FALLBACK_S
@@ -497,7 +600,9 @@ class XcalsCalendar:
     def next_session_open_ms(self, at: datetime) -> int | None:
         at = _aware(at)
         ms = int(at.timestamp() * 1000)
-        today = at.astimezone(self.tz).date()
+        # The session's own date, not the local one: an overnight session is
+        # running on the evening before its date.
+        today = self._session_date(at, ms)
         if self.phase_at(at) != MarketPhase.CLOSED:
             today += timedelta(days=1)
         for d in self._days_from(today):
@@ -518,6 +623,14 @@ class XcalsCalendar:
 # ---------------------------------------------------------------------------
 # Hand-rolled regimes
 # ---------------------------------------------------------------------------
+
+def _utc_trade_date(ms: int) -> date:
+    return datetime.fromtimestamp(ms / 1000, tz=_UTC).date()
+
+
+def _utc_midnight_ms(d: date) -> int:
+    return int(datetime.combine(d, time(0, 0), tzinfo=_UTC).timestamp() * 1000)
+
 
 class Always24x7:
     """Crypto: always regular session; the trading date is the UTC date."""
@@ -554,6 +667,15 @@ class Always24x7:
 
     def session_close_ms(self, d: date) -> int | None:
         return int(datetime.combine(d + timedelta(days=1), time(0, 0), tzinfo=_UTC).timestamp() * 1000)
+
+    def overnight_bounds_ms(self, d: date) -> tuple[int, int] | None:
+        return None
+
+    def trade_date_of(self, ms: int) -> date:
+        return _utc_trade_date(ms)
+
+    def trade_date_start_ms(self, d: date) -> int:
+        return _utc_midnight_ms(d)
 
 
 class Weekdays24x5:
@@ -620,6 +742,15 @@ class Weekdays24x5:
         if d.weekday() >= 5:
             return None
         return int(datetime.combine(d + timedelta(days=1), time(0, 0), tzinfo=_UTC).timestamp() * 1000)
+
+    def overnight_bounds_ms(self, d: date) -> tuple[int, int] | None:
+        return None
+
+    def trade_date_of(self, ms: int) -> date:
+        return _utc_trade_date(ms)
+
+    def trade_date_start_ms(self, d: date) -> int:
+        return _utc_midnight_ms(d)
 
 
 # ---------------------------------------------------------------------------

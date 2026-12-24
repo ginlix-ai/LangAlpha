@@ -45,18 +45,18 @@ function DriveLinkMenuBody({ href, children }: DriveLinkMenuProps): React.ReactE
       <ContextMenuContent>
         <ContextMenuItem onSelect={() => guardLeave(() => navigate(href))}>
           <HardDrive className="h-4 w-4" />
-          {t('linkMenu.openInDrive')}
+          {t('filePanel:linkMenu.openInDrive')}
         </ContextMenuItem>
         <ContextMenuItem onSelect={() => window.open(href, '_blank', 'noopener,noreferrer')}>
           <ExternalLink className="h-4 w-4" />
-          {t('linkMenu.openInNewTab')}
+          {t('filePanel:linkMenu.openInNewTab')}
         </ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem
           onSelect={() => copyWithToast(new URL(href, window.location.origin).href, t('nav.linkCopied'), t('nav.copyLinkFailed'))}
         >
           <Copy className="h-4 w-4" />
-          {t('linkMenu.copyLink')}
+          {t('filePanel:linkMenu.copyLink')}
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>

@@ -56,11 +56,13 @@ async def test_status_full_path_threads_is_shared(threads_client):
     meta = AsyncMock(return_value={"user_id": CALLER, "is_shared": True})
     full = AsyncMock(return_value={"thread_id": TID, "is_shared": True})
     pending = AsyncMock(return_value=[])
+    suggestion = AsyncMock(return_value={"run_id": "run-1", "text": "Plot both."})
     with (
+        patch("src.server.services.prompt_suggestion.store.read", suggestion),
         patch("src.server.database.conversation.get_thread_auth_meta", meta),
         patch("src.server.services.thread_status.read_thread_runtime_status", full),
         patch(
-            "src.server.database.runs.outbox.list_pending_steers",
+            "src.server.database.runs.steers.list_pending_steers",
             pending,
             create=True,
         ),
@@ -69,6 +71,8 @@ async def test_status_full_path_threads_is_shared(threads_client):
 
     assert resp.status_code == 200
     full.assert_awaited_once_with(TID, is_shared=True, user_id=CALLER)
+    assert resp.json()["prompt_suggestion"] == {"run_id": "run-1", "text": "Plot both."}
+    suggestion.assert_awaited_once_with(TID, CALLER)
 
 
 @pytest.mark.asyncio

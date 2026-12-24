@@ -7,7 +7,7 @@ until the table has rules for user-space installs.
 
 import pytest
 
-from ptc_agent.core.sandbox.providers import PROVIDER_KINDS, provider_class
+from harness.core.sandbox.providers import PROVIDER_KINDS, provider_class
 
 
 @pytest.mark.parametrize("kind", PROVIDER_KINDS)

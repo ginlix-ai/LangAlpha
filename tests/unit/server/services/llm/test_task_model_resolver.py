@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from ptc_agent.config.agent import Admitted, CredentialSource, TaskAsk, TaskModel, TaskModelRefused
+from harness.config.agent import Admitted, CredentialSource, TaskAsk, TaskModel, TaskModelRefused
 from src.server.services.llm import task_model as tm
 from src.server.services.llm import user_models
 from src.server.services.llm.clients import ResolvedClient

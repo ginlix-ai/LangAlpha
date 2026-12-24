@@ -21,27 +21,72 @@ from src.config.settings import HOST_MODE, LOCAL_DEV_USER_ID
 from src.observability.private_errors import failure
 from src.server.auth import owner_requests
 from src.server.auth.jwt_bearer import _decode_token
+from src.utils.refusals import refused
 
 # Type variable for generic return type preservation
 T = TypeVar("T")
+# Named apart from the ``logger`` that callers pass to the helpers below.
+_logger = logging.getLogger(__name__)
 
 _optional_bearer = HTTPBearer(auto_error=False)
 _SERVICE_TOKEN = os.getenv("INTERNAL_SERVICE_TOKEN", "")
+_SERVICE_ROLLOVER_TOKEN = os.getenv("INTERNAL_SERVICE_ROLLOVER_TOKEN", "")
 
 
-def service_token_matches(candidate: str, secret: str) -> bool:
-    """Constant-time check that a client-supplied service token equals ``secret``.
+def service_token_matches(
+    candidate: str, secret: str, rollover: str = "", *, request: Request | None = None
+) -> bool:
+    """Constant-time check that a client-supplied service token equals ``secret``
+    or ``rollover`` (``INTERNAL_SERVICE_ROLLOVER_TOKEN``), a second value
+    accepted but never sent, so the token can be changed one service at a time.
 
     Compares as UTF-8 bytes: ``hmac.compare_digest`` raises ``TypeError`` on
     non-ASCII ``str`` and header values arrive latin-1-decoded, so a non-ASCII
     token must not 500. An empty ``candidate`` or ``secret`` (service auth
-    unconfigured, or no header sent) is never a match.
+    unconfigured, or no header sent) is never a match; a ``secret`` or
+    ``rollover`` that is blank after stripping is unset and matches nothing.
+    A match on ``rollover`` alone logs the route of ``request``, so an
+    operator sees what still sends that value.
     """
-    return bool(
-        secret
-        and candidate
-        and hmac.compare_digest(candidate.encode("utf-8"), secret.encode("utf-8"))
+    if not (secret.strip() and candidate):
+        return False
+    given = candidate.encode("utf-8")
+    # Both compares run whichever value was sent, so the time taken does not
+    # tell which one matched.
+    on_secret = hmac.compare_digest(given, secret.encode("utf-8"))
+    on_rollover = hmac.compare_digest(given, rollover.encode("utf-8"))
+    on_rollover &= bool(rollover.strip())
+    if on_rollover and not on_secret:
+        route = _route_of(request)
+        refused(
+            _logger,
+            "auth.service_token_rollover",
+            "Accepted INTERNAL_SERVICE_ROLLOVER_TOKEN rather than "
+            "INTERNAL_SERVICE_TOKEN on %s: its caller still sends that value, so "
+            "keep the rollover until these lines stop",
+            route,
+            key=route,
+        )
+    return on_secret or on_rollover
+
+
+def is_server_request(request: Request | None) -> bool:
+    """Whether the server sent *request* itself: it carries the service token,
+    or oss mode has no token configured to check, which trusts the
+    self-dispatch, from anything the owner fallback would answer
+    (``owner_requests``). No request is an in-process call, which is the
+    server's own only on that oss path. Both read at call time."""
+    from src.config import settings
+
+    token = os.getenv("INTERNAL_SERVICE_TOKEN", "")
+    rollover = os.getenv("INTERNAL_SERVICE_ROLLOVER_TOKEN", "")
+    sent = request.headers.get("X-Service-Token", "") if request else ""
+    trusted = (
+        settings.HOST_MODE == "oss"
+        and not token.strip()
+        and (request is None or owner_requests.is_owner(request.scope))
     )
+    return service_token_matches(sent, token, rollover, request=request) or trusted
 
 
 def _service_token_user_id(request: Request) -> tuple[bool, Optional[str]]:
@@ -59,12 +104,14 @@ def _service_token_user_id(request: Request) -> tuple[bool, Optional[str]]:
     Shared by ``get_current_user_id`` (which then requires ``X-User-Id``) and
     ``get_stamp_auth`` (which tolerates its absence).
     """
-    if not _SERVICE_TOKEN:
+    if not _SERVICE_TOKEN.strip():
         return False, None
     token = request.headers.get("X-Service-Token")
     if not token:
         return False, None
-    if not service_token_matches(token, _SERVICE_TOKEN):
+    if not service_token_matches(
+        token, _SERVICE_TOKEN, _SERVICE_ROLLOVER_TOKEN, request=request
+    ):
         raise HTTPException(status_code=401, detail="Invalid service token")
     user_id = request.headers.get("X-User-Id")
     refuse_holder_credential(user_id)
@@ -220,6 +267,35 @@ async def require_service_caller(request: Request) -> None:
 ServiceCaller = Depends(require_service_caller)
 
 
+def _route_of(request: Request) -> str:
+    """The matched route's path template, for a log line: never the raw path,
+    whose ids and codes are the caller's."""
+    scope = getattr(request, "scope", None) or {}
+    return getattr(scope.get("route"), "path", None) or "an unmatched route"
+
+
+async def refuse_service_token(request: Request) -> None:
+    """For the vault's routes, a person's own surface: 403 for a request
+    carrying the service token (a wrong one is the resolver's 401), so a
+    leaked token cannot read every user's secrets."""
+    # Late: the principal module imports this one.
+    from src.server.dependencies.principal import forbidden
+
+    matched, user_id = _service_token_user_id(request)
+    if matched:
+        route = _route_of(request)
+        refused(
+            _logger,
+            "vault.service_token",
+            "Refused the service token on %s (X-User-Id %s): vault secrets are "
+            "reached only by the signed-in user",
+            route,
+            user_id,
+            key=(user_id, route),
+        )
+        raise forbidden("Vault secrets are reached only by the signed-in user")
+
+
 async def get_optional_user_id(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_optional_bearer),
@@ -306,7 +382,8 @@ async def get_stamp_auth(
     impersonating any user via ``X-User-Id``, so omitting the ownership check for
     a token-only call is not an escalation. A service token WITH ``X-User-Id``
     resolves to that user (ownership enforced). Every other caller resolves to a
-    concrete id via the normal ``get_current_user_id`` path.
+    concrete id via the normal ``get_current_user_id`` path, and is then refused
+    (403) unless the server sent the request: only a channel gateway stamps one.
     """
     matched, user_id = _service_token_user_id(request)
     if matched:
@@ -314,8 +391,24 @@ async def get_stamp_auth(
         # caller is a privileged service acting without a specific owner.
         if user_id:
             await admit_caller(request, user_id)
-        return user_id
-    return await get_current_user_id(request, credentials)
+    else:
+        user_id = await get_current_user_id(request, credentials)
+    if not is_server_request(request):
+        route = _route_of(request)
+        refused(
+            _logger,
+            "threads.external_id_stamp",
+            "Refused user %s stamping a thread's external id on %s: only a channel "
+            "gateway sending X-Service-Token (INTERNAL_SERVICE_TOKEN) may",
+            user_id,
+            route,
+            key=(user_id, route),
+        )
+        raise HTTPException(
+            status_code=403,
+            detail="Only a channel integration may stamp a thread's external id.",
+        )
+    return user_id
 
 
 # Annotated type for the stamp route's auth dependency: the resolved owner id, or
@@ -345,6 +438,13 @@ def database_unavailable(
         detail="Database unavailable, please retry",
         headers={"Retry-After": "2"},
     )
+
+
+def upstream_failure(what: str) -> HTTPException:
+    """The 500 a route answers when a read from a data provider fails. The
+    upstream error's text can name the provider's URL and key, so it stays in
+    the log, which the caller writes."""
+    return HTTPException(status_code=500, detail=f"Failed to fetch {what}")
 
 
 def handle_api_exceptions(
@@ -457,7 +557,7 @@ _ROUTE_UUID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE
 )
 # Literal (non-UUID) path segments that are valid endpoints, not ids.
-_ROUTE_ID_ALLOWLIST = frozenset({"messages", "home", "reorder", "dispatches"})
+_ROUTE_ID_ALLOWLIST = frozenset({"messages", "home", "reorder", "dispatches", "by-handle"})
 _WS_PATH_RE = re.compile(r"^/api/v1/workspaces/([^/]+)")
 _THREAD_PATH_RE = re.compile(r"^/api/v1/threads/([^/]+)")
 
@@ -468,7 +568,7 @@ def find_malformed_route_ids(
     """Return (slot, value) pairs where a workspace/thread id isn't a UUID.
 
     Inspects the workspaces/threads path segment and the ``workspace_id`` query
-    param; allowlisted literal segments (messages/home/reorder/dispatches) are ignored.
+    param; allowlisted literal segments (messages/home/reorder/dispatches/by-handle) are ignored.
     """
     findings: list[tuple[str, str]] = []
 

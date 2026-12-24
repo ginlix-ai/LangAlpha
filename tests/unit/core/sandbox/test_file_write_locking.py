@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     CoreConfig,
     DaytonaConfig,
     FilesystemConfig,
@@ -24,15 +24,16 @@ from ptc_agent.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from ptc_agent.core.sandbox import path_locks as path_locks_module
-from ptc_agent.core.sandbox.files import SandboxWriteVerificationError
-from ptc_agent.core.sandbox.path_locks import _PathLockRegistry
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.sandbox import path_locks as path_locks_module
+from harness.core.sandbox.files import SandboxWriteVerificationError
+from harness.core.sandbox.path_locks import _PathLockRegistry
+from harness.core.sandbox.runtime import (
     ExecResult,
     SandboxTransientError,
     SandboxFailureKind,
     SandboxProvider,
 )
+from tests.unit.sandbox_call_fakes import with_runtime_deadlines
 
 WORK_DIR = "/home/workspace"
 
@@ -75,6 +76,9 @@ class _FakeRuntime:
         if resolved not in self.files:
             raise FileNotFoundError(path)
         return self.files[resolved]
+
+    async def download_file_stream(self, path: str):
+        yield await self.download_file(path)
 
     async def upload_file(self, content: bytes, path: str) -> None:
         self.in_flight += 1
@@ -141,7 +145,7 @@ class _TruncatingRuntime(_FakeRuntime):
 
 
 def _make_sandbox(runtime: _FakeRuntime):
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
     provider = AsyncMock(spec=SandboxProvider)
     provider.is_transient_error = MagicMock(return_value=False)
@@ -153,10 +157,10 @@ def _make_sandbox(runtime: _FakeRuntime):
         )
     )
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider", return_value=provider
+        "harness.core.sandbox.sandbox.create_provider", return_value=provider
     ):
-        sandbox = PTCSandbox(config=_make_config())
-    sandbox.runtime = runtime
+        sandbox = Sandbox(config=_make_config())
+    sandbox.runtime = with_runtime_deadlines(runtime)
     sandbox.sandbox_id = "sbx-1"
     return sandbox
 
@@ -189,6 +193,19 @@ async def test_concurrent_edits_of_one_file_all_land():
     assert [line for line in final.splitlines() if line != "END"] != []
     for i in range(8):
         assert f"line{i}" in final, f"edit {i} was clobbered: {final!r}"
+
+
+@pytest.mark.asyncio
+async def test_a_fold_to_the_text_already_there_writes_nothing():
+    runtime = _FakeRuntime(files={f"{WORK_DIR}/notes.md": "Q3\u2013Q4\n".encode()})
+    sandbox = _make_sandbox(runtime)
+
+    result = await sandbox.aedit_file_text("notes.md", "Q3-Q4", "Q3\u2013Q4")
+
+    assert result["success"] is True
+    assert result["folded"] is True
+    assert runtime.uploads == []
+    assert runtime.files[f"{WORK_DIR}/notes.md"] == "Q3\u2013Q4\n".encode()
 
 
 @pytest.mark.asyncio

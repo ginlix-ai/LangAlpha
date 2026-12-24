@@ -15,8 +15,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+from harness.core.sandbox.runtime import (
     SandboxHostUnavailableError,
     SandboxTransientError,
 )
@@ -55,6 +55,7 @@ def _make_request(*, messages=(), checkpoint_id=None, hitl_response=None, additi
 def _run_handle(attempt_no: int = 1):
     return SimpleNamespace(
         run_id="r-1",
+        turn_index=4,
         attempt_no=attempt_no,
         finalized=False,
         workspace_id=None,
@@ -400,6 +401,7 @@ async def test_failure_of_a_started_run_names_retry(
         err, scope=_scope(_run_handle(attempt_no)), request=_make_request(**_SEND)
     )
 
+    assert frames[0][1]["turn_index"] == 4
     # The frame names the run, which is now the thread's latest attempt.
     assert [(name, data["recovery"], data.get("run_id")) for name, data in frames] == [
         (event, "retry", "r-1")
@@ -458,6 +460,21 @@ async def test_another_members_refusal_names_the_member_on_the_frame(coordinator
     assert [(name, data["code"], data.get("member")) for name, data in frames] == [
         ("error", "another_member", member)
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_stale_retry_names_the_run_that_replaced_it_on_the_frame(coordinator):
+    from src.server.services.runs.admission import stale_retry
+
+    latest = {"conversation_response_id": "r-newer", "status": "completed"}
+    frames = await _fail(
+        stale_retry(latest), scope=_scope(None), request=_make_request(**_SEND)
+    )
+
+    assert [
+        (name, data["code"], data.get("latest_run_id"), data.get("latest_status"))
+        for name, data in frames
+    ] == [("error", "stale_retry", "r-newer", "completed")]
 
 
 _FIND_KEY = "src.server.database.runs.lifecycle.find_run_by_request_key"
@@ -539,7 +556,7 @@ async def test_a_refused_resend_of_a_steered_send_reconnects_to_its_turn(
     }
     with (
         patch(
-            "src.server.database.runs.outbox.get_steer_job",
+            "src.server.database.runs.steers.get_steer_job",
             AsyncMock(return_value=job),
             create=True,
         ),
@@ -707,7 +724,7 @@ async def test_a_suspended_account_ends_the_turn_with_its_own_frame(coordinator)
 
 
 def _unavailable(cause: Exception, *, starting: bool):
-    from src.server.services.computer_errors import ComputerUnavailableError
+    from src.server.contracts.computer_errors import ComputerUnavailableError
 
     try:
         raise ComputerUnavailableError(starting=starting) from cause
@@ -733,7 +750,7 @@ async def _finalized_text(coordinator, err, attempt_no=1):
 async def test_a_computer_still_starting_is_kept_in_plain_words(coordinator, attempt_no):
     # A shared workspace's second turn waiting on the first one's start:
     # retried as the lock timeout always was, kept as the person reads it.
-    from src.server.services.computer_errors import MachineLockTimeout
+    from src.server.contracts.computer_errors import MachineLockTimeout
 
     err = _unavailable(MachineLockTimeout("Timeout acquiring lock for computer c-1 after 60.0s"), starting=True)
     frames, text = await _finalized_text(coordinator, err, attempt_no)

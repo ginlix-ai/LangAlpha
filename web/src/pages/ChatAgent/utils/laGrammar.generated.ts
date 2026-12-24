@@ -16,6 +16,8 @@ export interface FlagSpec {
   /** The value's placeholder in help: ``--name N``. */
   value?: string;
   required?: boolean;
+  /** A string flag that may be given more than once: its values, in order (``FlagValue``). */
+  repeat?: boolean;
 }
 
 export type FlagSpecs = Readonly<Record<string, FlagSpec>>;
@@ -37,9 +39,14 @@ export function operandSpec(spec: string): { name: string; rest: boolean; option
   return { name: rest ? bare.slice(0, -3) : bare, rest, optional };
 }
 
+/** A parsed flag's value. A repeatable flag's is the list of its values: what it carries
+ *  is free text (a team's name) that may hold a comma, so one comma-separated value
+ *  could not say where one ends. */
+export type FlagValue = string | number | true | string[];
+
 export interface Parsed {
   operands: string[];
-  values: Map<string, string | number | true>;
+  values: Map<string, FlagValue>;
 }
 
 /** Words that do not read under the grammar. The CLI reports it as a usage error. */
@@ -49,7 +56,7 @@ export class GrammarError extends Error {}
  *  taken as a value-less flag that swallows the next word. */
 export function parse(argv: readonly string[], flags: FlagSpecs): Parsed {
   const operands: string[] = [];
-  const values = new Map<string, string | number | true>();
+  const values = new Map<string, FlagValue>();
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === "--") {
@@ -85,6 +92,9 @@ export function parse(argv: readonly string[], flags: FlagSpecs): Parsed {
       const n = Number(value);
       if (value.trim() === "" || !Number.isInteger(n)) throw new GrammarError(`--${name} must be a whole number`);
       values.set(name, n);
+    } else if (flag.repeat) {
+      const given = values.get(name);
+      values.set(name, [...(Array.isArray(given) ? given : []), value]);
     } else {
       values.set(name, value);
     }
@@ -153,6 +163,9 @@ export function workspaceRef(ref: string): WorkspaceRef {
 
 // The command table, from cli/src/commands.
 
+export const LA_AGENT_COMMAND = "la";
+export const LA_PROGRAMS: readonly string[] = ["langalpha","la"];
+
 /** The options every command takes, which may also come before its words. */
 export const LA_GLOBAL_FLAGS: FlagSpecs = {
   "server": {
@@ -188,7 +201,7 @@ export const LA_COMMANDS: readonly CommandSpec[] = [
   {"words":["workspaces","delete"],"operands":["ws"],"flags":{"yes":{"type":"bool","short":"y"},"delete-files":{"type":"bool"}}},
   {"words":["threads","list"],"operands":[],"flags":{"workspace":{"type":"string","short":"w"},"archived":{"type":"bool"},"limit":{"type":"int"},"offset":{"type":"int"}}},
   {"words":["threads","show"],"operands":["id"],"flags":{}},
-  {"words":["threads","output"],"operands":["id"],"flags":{"turns":{"type":"int"}}},
+  {"words":["threads","output"],"operands":["id"],"flags":{"through":{"type":"string"},"list-turns":{"type":"bool"},"from-turn":{"type":"int"},"to-turn":{"type":"int"},"turns":{"type":"int"}}},
   {"words":["threads","new"],"operands":["message..."],"flags":{"workspace":{"type":"string","short":"w","required":true},"model":{"type":"string","short":"m"},"wait":{"type":"bool"},"detach":{"type":"bool"}}},
   {"words":["threads","send"],"operands":["id","message..."],"flags":{"model":{"type":"string","short":"m"},"wait":{"type":"bool"},"detach":{"type":"bool"}}},
   {"words":["threads","follow"],"operands":["id"],"flags":{}},
@@ -210,11 +223,13 @@ export const LA_COMMANDS: readonly CommandSpec[] = [
   {"words":["drive","get"],"operands":["path"],"flags":{"output":{"type":"string","short":"o"},"rev":{"type":"int"},"force":{"type":"bool"},"space":{"type":"string"}}},
   {"words":["drive","put"],"operands":["file","path"],"flags":{"note":{"type":"string"},"new":{"type":"bool"},"if-match":{"type":"string"},"space":{"type":"string"}}},
   {"words":["drive","mkdir"],"operands":["path"],"flags":{"space":{"type":"string"}}},
-  {"words":["drive","mv"],"operands":["from","to"],"flags":{"space":{"type":"string"}}},
+  {"words":["drive","mv"],"operands":["from","to"],"flags":{"space":{"type":"string"},"to-space":{"type":"string"}}},
+  {"words":["drive","cp"],"operands":["from","to"],"flags":{"space":{"type":"string"},"to-space":{"type":"string"}}},
   {"words":["drive","rm"],"operands":["path"],"flags":{"space":{"type":"string"}}},
   {"words":["drive","history","clear"],"operands":["path"],"flags":{"before":{"type":"int"},"space":{"type":"string"}}},
   {"words":["drive","history"],"operands":["path"],"flags":{"space":{"type":"string"}}},
   {"words":["drive","usage"],"operands":[],"flags":{"space":{"type":"string"}}},
+  {"words":["drive","spaces"],"operands":[],"flags":{}},
   {"words":["drive","restore"],"operands":["path"],"flags":{"rev":{"type":"int","required":true},"note":{"type":"string"},"space":{"type":"string"}}},
   {"words":["drive","trash","restore"],"operands":["trash_id"],"flags":{"space":{"type":"string"}}},
   {"words":["drive","trash"],"operands":[],"flags":{"space":{"type":"string"}}},
@@ -226,6 +241,39 @@ export const LA_COMMANDS: readonly CommandSpec[] = [
   {"words":["drive","checkout"],"operands":["path","reason...?"],"flags":{"continue":{"type":"bool"},"space":{"type":"string"}}},
   {"words":["drive","checkin"],"operands":["path","reason...?"],"flags":{"space":{"type":"string"}}},
   {"words":["drive","undo"],"operands":["path"],"flags":{"note":{"type":"string"},"space":{"type":"string"}}},
+  {"words":["knowledge","spaces"],"operands":[],"flags":{}},
+  {"words":["knowledge","ls"],"operands":["space"],"flags":{}},
+  {"words":["knowledge","history"],"operands":["space","entry"],"flags":{}},
+  {"words":["knowledge","publish"],"operands":["path?"],"flags":{"to":{"type":"string","required":true},"thread":{"type":"string"},"update":{"type":"string"},"path":{"type":"string"},"title":{"type":"string"},"summary":{"type":"string"},"note":{"type":"string"},"space":{"type":"string"}}},
+  {"words":["knowledge","unpublish"],"operands":["space","entry"],"flags":{}},
+  {"words":["catalog","list"],"operands":[],"flags":{}},
+  {"words":["catalog","show"],"operands":["name"],"flags":{}},
+  {"words":["catalog","get"],"operands":["name","version?"],"flags":{"to":{"type":"string"},"as":{"type":"string"}}},
+  {"words":["catalog","diff"],"operands":["name","from","to?"],"flags":{}},
   {"words":["skills","save"],"operands":["name"],"flags":{"workspace":{"type":"string","short":"w"}}},
+  {"words":["vault","list"],"operands":[],"flags":{}},
+  {"words":["vault","request"],"operands":["name"],"flags":{"description":{"type":"string"},"reason":{"type":"string"}}},
+  {"words":["vault","import"],"operands":["file"],"flags":{"only":{"type":"string"},"skip":{"type":"string"},"reason":{"type":"string"},"remove":{"type":"bool"}}},
+  {"words":["vault","delete"],"operands":["name"],"flags":{}},
+  {"words":["groups","list"],"operands":[],"flags":{}},
+  {"words":["groups","read"],"operands":["chat?"],"flags":{"from":{"type":"string"},"grep":{"type":"string"},"context":{"type":"int","short":"C"},"since":{"type":"string"},"until":{"type":"string"},"after":{"type":"string"},"before":{"type":"string"},"around":{"type":"string"},"files":{"type":"bool"},"limit":{"type":"int"}}},
+  {"words":["groups","get"],"operands":["message"],"flags":{"to":{"type":"string"}}},
+  {"words":["message","targets"],"operands":[],"flags":{}},
+  {"words":["message","agents"],"operands":[],"flags":{"workspace":{"type":"string","short":"w"},"limit":{"type":"int"},"offset":{"type":"int"}}},
+  {"words":["layouts","snapshot"],"operands":["file"],"flags":{"symbol":{"type":"string"},"view":{"type":"string"},"select":{"type":"string"},"width":{"type":"string"},"height":{"type":"string"},"theme":{"type":"string"}}},
+  {"words":["layouts","inspect"],"operands":[],"flags":{"current":{"type":"bool"}}},
+  {"words":["layouts","list"],"operands":[],"flags":{}},
+  {"words":["layouts","get"],"operands":["id"],"flags":{}},
+  {"words":["layouts","publish"],"operands":["file"],"flags":{"replace-preview":{"type":"string"},"seen":{"type":"string"},"update":{"type":"string"},"revision":{"type":"string"},"symbol":{"type":"string"}}},
   {"words":["models","list"],"operands":[],"flags":{}},
+  {"words":["admin","catalog","publish"],"operands":["folder"],"flags":{"note":{"type":"string","required":true},"draft":{"type":"bool"}}},
+  {"words":["admin","catalog","live"],"operands":["name","version"],"flags":{}},
+  {"words":["admin","catalog","unpublish"],"operands":["name"],"flags":{}},
+  {"words":["admin","catalog","discard"],"operands":["name"],"flags":{}},
+  {"words":["admin","catalog","maintainers","add"],"operands":["name","email"],"flags":{}},
+  {"words":["admin","catalog","maintainers","remove"],"operands":["name","email"],"flags":{}},
+  {"words":["admin","catalog","ask"],"operands":["name"],"flags":{"note":{"type":"string","required":true},"org":{"type":"bool"},"team":{"type":"string","repeat":true}}},
+  {"words":["admin","catalog","audience"],"operands":["name"],"flags":{"org":{"type":"bool"},"team":{"type":"string","repeat":true},"none":{"type":"bool"}}},
+  {"words":["admin","catalog","requests"],"operands":["name"],"flags":{}},
+  {"words":["admin","catalog","dismiss"],"operands":["request-id"],"flags":{}},
 ];

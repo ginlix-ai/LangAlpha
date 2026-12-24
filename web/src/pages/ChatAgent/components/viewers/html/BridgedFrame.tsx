@@ -96,12 +96,14 @@ interface BridgedFrameProps {
   /** The document on screen, or about to be, fired its `load`: what it fetches to draw is in. */
   onLoad?: () => void;
   /**
-   * Answer the LangAlpha kit (`lib/appBridge`) for the owner, so a page built
+   * Answer the app bridge kit (`lib/appBridge`) for the owner, so a page built
    * on it shows their data here as on their Dashboard. `grantKey` is the
    * file's `/a/` code, which keys what the owner let it read. `active` is the
    * bridge's: false while the frame is mounted out of sight.
    */
   kit?: Pick<BridgeOptions, 'grantKey' | 'active'>;
+  /** The longest a first load stays covered: past it the page shows as it draws, for one waiting on a slow script or image. Without it the cover waits for the load. */
+  coverCapMs?: number;
 }
 
 /**
@@ -117,7 +119,7 @@ interface BridgedFrameProps {
  * address would reload it under the reader.
  */
 export function BridgedFrame({
-  source, title, groundKey, notice, overlay, onBridge, onUnbridged, onLoad, kit,
+  source, title, groundKey, notice, overlay, onBridge, onUnbridged, onLoad, kit, coverCapMs,
 }: BridgedFrameProps): React.ReactElement {
   const { t } = useTranslation();
   const frameKey = source?.key ?? null;
@@ -128,7 +130,7 @@ export function BridgedFrame({
   if (source && swap.current?.doc.key !== source.key) {
     const action: FrameSwapAction = {
       type: 'frame',
-      doc: { key: source.key, src: source.src, origin: messageOrigin(source.src, source.sandbox), sandbox: source.sandbox },
+      doc: { key: source.key, src: source.src, origin: messageOrigin(source.src), sandbox: source.sandbox },
     };
     swap = frameSwap(swap, action);
     dispatch(action);
@@ -271,7 +273,13 @@ export function BridgedFrame({
 
   // A first load has nothing to hold on screen, so it waits under a cover,
   // which fades once the document is in.
-  const loading = !notice && !behind && (!frame || !loaded);
+  const [uncovered, setUncovered] = useState<string | null>(null);
+  useEffect(() => {
+    if (!coverCapMs || !current || loaded) return;
+    const timer = setTimeout(() => setUncovered(current), coverCapMs);
+    return () => clearTimeout(timer);
+  }, [coverCapMs, current, loaded]);
+  const loading = !notice && !behind && (!frame || (!loaded && uncovered !== current));
   const [coverHeld, setCoverHeld] = useState(loading);
   if (loading && !coverHeld) setCoverHeld(true);
   useEffect(() => {

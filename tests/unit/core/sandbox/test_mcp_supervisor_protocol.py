@@ -21,8 +21,10 @@ from typing import Any
 
 import pytest
 
-from ptc_agent.core.sandbox.supervisor_runtime import daemon as d
-from ptc_agent.core.sandbox.supervisor_runtime import protocol as p
+from harness.core.sandbox._shared import PREVIOUS_ENV_NAMES, WORKSPACE_CONFIG_ENV
+from harness.core.sandbox._supervisor_ready import wait_ready
+from harness.core.sandbox.supervisor_runtime import daemon as d
+from harness.core.sandbox.supervisor_runtime import protocol as p
 
 #: Every read is bounded, so a framing regression fails the test instead of
 #: parking the suite on a blocking recv.
@@ -243,6 +245,7 @@ def _wait_until(predicate, timeout=READ_TIMEOUT_S):
     raise AssertionError("condition did not become true")
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_call_emits_ack_then_reply_and_flips_cold(start_supervisor):
     backend = FakeBackend({"alpha"})
     client = start_supervisor(backend).connect()
@@ -268,6 +271,7 @@ def test_call_emits_ack_then_reply_and_flips_cold(start_supervisor):
     assert second[1]["cold"] is False
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_two_calls_in_flight_keep_their_own_ids(start_supervisor):
     backend = FakeBackend({"alpha", "beta"})
     backend.gate = threading.Event()
@@ -291,6 +295,7 @@ def test_two_calls_in_flight_keep_their_own_ids(start_supervisor):
     assert second_frames[-1][_REPLY_KEY]["result"]["tool"] == "two"
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_queue_deadline_includes_the_server_lock_wait(start_supervisor):
     backend = FakeBackend({"alpha"})
     backend.gate = threading.Event()
@@ -308,6 +313,7 @@ def test_queue_deadline_includes_the_server_lock_wait(start_supervisor):
     assert active.frames()[-1]["type"] == p.TYPE_REPLY
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_server_queue_rejects_beyond_its_bound(start_supervisor):
     backend = FakeBackend({"alpha"})
     backend.gate = threading.Event()
@@ -332,6 +338,7 @@ def test_server_queue_rejects_beyond_its_bound(start_supervisor):
     assert queued.frames()[-1]["type"] == p.TYPE_REPLY
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_queued_calls_do_not_consume_global_dispatch_slots(start_supervisor):
     backend = FakeBackend({"alpha", "beta"})
     backend.gates["alpha"] = threading.Event()
@@ -356,6 +363,7 @@ def test_queued_calls_do_not_consume_global_dispatch_slots(start_supervisor):
     assert active.frames()[-1]["type"] == p.TYPE_REPLY
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_disconnect_cancels_a_call_while_it_is_queued(start_supervisor):
     backend = FakeBackend({"alpha"})
     backend.gate = threading.Event()
@@ -375,6 +383,7 @@ def test_disconnect_cancels_a_call_while_it_is_queued(start_supervisor):
     assert backend.calls == [("alpha", "active")]
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_server_missing_from_the_config_is_not_enabled(start_supervisor, tmp_path):
     harness = start_supervisor(FakeBackend({"alpha", "beta"}))
     config = _write_config(tmp_path, {"workspace_id": "ws-1", "servers": {"alpha": {}}})
@@ -389,6 +398,7 @@ def test_server_missing_from_the_config_is_not_enabled(start_supervisor, tmp_pat
     assert p.ERR_NOT_ENABLED in p.FATAL_CODES
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_unknown_server_is_refused_before_any_ack(start_supervisor):
     backend = FakeBackend({"alpha"})
     harness = start_supervisor(backend)
@@ -401,6 +411,7 @@ def test_unknown_server_is_refused_before_any_ack(start_supervisor):
     assert backend.entered.acquire(blocking=False) is False
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_config_for_another_workspace_is_a_mismatch(start_supervisor, tmp_path):
     harness = start_supervisor(FakeBackend({"alpha"}))
     config = _write_config(
@@ -417,6 +428,7 @@ def test_config_for_another_workspace_is_a_mismatch(start_supervisor, tmp_path):
     assert p.ERR_CONFIG_MISMATCH in p.FATAL_CODES
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_caller_config_newer_than_the_daemon_is_stale(start_supervisor, tmp_path):
     harness = start_supervisor(FakeBackend({"alpha"}, config_version=3))
     # The version compared is the one in the caller's config file on disk, not
@@ -435,6 +447,7 @@ def test_caller_config_newer_than_the_daemon_is_stale(start_supervisor, tmp_path
     _wait_until(harness.supervisor._stop.is_set)
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_stale_daemon_drains_inflight_and_refuses_new_calls(start_supervisor, tmp_path):
     backend = FakeBackend({"alpha"}, config_version=3)
     backend.gate = threading.Event()
@@ -460,6 +473,7 @@ def test_stale_daemon_drains_inflight_and_refuses_new_calls(start_supervisor, tm
     _wait_until(harness.supervisor._stop.is_set)
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_a_retired_daemon_finishes_inflight_and_frees_its_computer(start_supervisor):
     # For a computer whose env changed: the call it took still answers, and
     # retire() returns only once the lock is free for the replacement.
@@ -502,6 +516,7 @@ def test_retiring_with_no_daemon_listening_is_done_at_once():
         shutil.rmtree(directory, ignore_errors=True)
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_absent_config_file_refuses_until_repaired(start_supervisor, tmp_path):
     harness = start_supervisor(FakeBackend({"alpha"}))
     missing = str(tmp_path / "never-written.json")
@@ -519,6 +534,19 @@ def test_absent_config_file_refuses_until_repaired(start_supervisor, tmp_path):
     assert [f["type"] for f in healed] == [p.TYPE_ACK, p.TYPE_REPLY]
 
 
+@pytest.mark.needs_host("unix_socket")
+def test_replacement_requires_a_live_health_reply(start_supervisor):
+    harness = start_supervisor(FakeBackend(set()))
+    path = harness.supervisor.socket_path
+    assert wait_ready(path, p)
+    stale = path + ".dead"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.bind(stale)
+    assert os.path.exists(stale)
+    assert not wait_ready(stale, p, timeout=0.05)
+
+
+@pytest.mark.needs_host("unix_socket")
 def test_health_reports_the_known_servers(start_supervisor):
     backend = FakeBackend({"beta", "alpha"})
     harness = start_supervisor(backend)
@@ -535,6 +563,7 @@ def test_health_reports_the_known_servers(start_supervisor):
     assert data["servers"] == {}
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_backend_failure_is_transport_and_the_daemon_keeps_serving(start_supervisor):
     backend = FakeBackend({"alpha"})
     backend.error = RuntimeError("upstream died")
@@ -553,6 +582,51 @@ def test_backend_failure_is_transport_and_the_daemon_keeps_serving(start_supervi
     assert later[-1][_REPLY_KEY]["result"]["tool"] == "quote"
 
 
+@pytest.mark.needs_host("unix_socket")
+def test_reply_too_large_survives_supervisor_exchange(start_supervisor, monkeypatch):
+    from harness.core.sandbox import mcp_client_runtime as c
+
+    backend = FakeBackend({"alpha"})
+    backend.error = c._ReplyError("oversize", "reply_too_large")
+    harness = start_supervisor(backend)
+    monkeypatch.setattr(c, "_supervisor_unavailable", False)
+    monkeypatch.setattr(c, "_supervisor_socket_path", lambda: harness.supervisor.socket_path)
+    monkeypatch.setattr(c, "_workspace_view", lambda: {
+        "workspace_id": "ws-default", "path": _DEFAULT_CALL_CONFIG["path"]
+    })
+    monkeypatch.delenv("MCP_SUPERVISOR", raising=False)
+    with pytest.raises(c._ReplyError) as error:
+        c._supervisor_reply("alpha", "quote", {})
+    assert error.value.reason == "reply_too_large"
+    assert str(error.value).count("[reply_too_large]") == 1
+
+
+@pytest.mark.needs_host("unix_socket")
+def test_a_refusal_before_sending_is_not_reported_as_a_call_that_may_have_run(
+    start_supervisor, monkeypatch
+):
+    from harness.core.sandbox import mcp_client_runtime as c
+
+    backend = FakeBackend({"alpha"})
+    backend.error = c._NotSent(
+        "MCP server alpha: relay rejected the call [credits_exhausted]", "alpha.quote"
+    )
+    harness = start_supervisor(backend)
+    monkeypatch.setattr(c, "_supervisor_unavailable", False)
+    monkeypatch.setattr(c, "_supervisor_socket_path", lambda: harness.supervisor.socket_path)
+    monkeypatch.setattr(c, "_workspace_view", lambda: {
+        "workspace_id": "ws-default", "path": _DEFAULT_CALL_CONFIG["path"]
+    })
+    monkeypatch.delenv("MCP_SUPERVISOR", raising=False)
+    with pytest.raises(c._NotSent) as error:
+        c._supervisor_reply("alpha", "quote", {})
+    # The same text the call raises in process.
+    assert str(error.value) == str(backend.error) == (
+        "alpha.quote was not run: MCP server alpha: relay rejected the call [credits_exhausted]"
+    )
+
+
+@pytest.mark.needs_host("unix_socket")
 def test_secret_rotation_drops_running_servers_and_recools(start_supervisor):
     backend = FakeBackend({"alpha"})
     client = start_supervisor(backend).connect()
@@ -569,6 +643,7 @@ def test_secret_rotation_drops_running_servers_and_recools(start_supervisor):
     assert second[-1]["cold"] is True
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_secret_rotation_drops_only_dependent_servers(start_supervisor):
     backend = FakeBackend({"alpha", "beta", "public"})
     backend.fingerprint = [
@@ -595,6 +670,7 @@ def test_secret_rotation_drops_only_dependent_servers(start_supervisor):
     assert backend.running() == ["beta", "public"]
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_secret_rotation_waits_for_a_dependent_inflight_call(start_supervisor):
     backend = FakeBackend({"alpha", "beta"})
     backend.fingerprint = [["/secrets/x", 1, 10]]
@@ -672,7 +748,7 @@ def test_the_sandbox_client_carries_the_same_wire_constants(root, monkeypatch):
     once kept the daemon from ever binding on a Mac, so the daemon, its
     starter and the client must still meet at one path a socket can hold.
     """
-    from ptc_agent.core.sandbox import mcp_client_runtime as client
+    from harness.core.sandbox import mcp_client_runtime as client
 
     assert client._SUPERVISOR_PROTOCOL_VERSION == p.VERSION
     assert client._SUPERVISOR_PACKAGE == p.PACKAGE_NAME
@@ -719,7 +795,7 @@ class TestClientRequestIdentity:
     """
 
     def test_the_id_carries_the_process(self):
-        from ptc_agent.core.sandbox import mcp_client_runtime as c
+        from harness.core.sandbox import mcp_client_runtime as c
 
         c._message_id_counter = 0
         first, second = c._next_supervisor_id(), c._next_supervisor_id()
@@ -732,13 +808,13 @@ class TestClientRequestIdentity:
     def test_the_id_stays_an_integer(self):
         # A warm sandbox's daemon predates this change and rejects a non-int
         # id before the handshake, so the wire type cannot move to a hex uuid.
-        from ptc_agent.core.sandbox import mcp_client_runtime as c
+        from harness.core.sandbox import mcp_client_runtime as c
 
         assert isinstance(c._next_supervisor_id(), int)
 
 
 def test_in_process_stdio_queue_wait_uses_the_call_deadline(monkeypatch):
-    from ptc_agent.core.sandbox import mcp_client_runtime as c
+    from harness.core.sandbox import mcp_client_runtime as c
 
     seen = {}
 
@@ -766,7 +842,7 @@ class TestAckGatedRetry:
     """
 
     def test_a_break_after_the_ack_raises_instead_of_retrying(self, monkeypatch):
-        from ptc_agent.core.sandbox import mcp_client_runtime as c
+        from harness.core.sandbox import mcp_client_runtime as c
 
         attempts = []
 
@@ -785,7 +861,7 @@ class TestAckGatedRetry:
         assert len(attempts) == 1
 
     def test_a_break_before_the_ack_is_retried_with_a_fresh_id(self, monkeypatch):
-        from ptc_agent.core.sandbox import mcp_client_runtime as c
+        from harness.core.sandbox import mcp_client_runtime as c
 
         attempts = []
 
@@ -808,7 +884,7 @@ class TestAckGatedRetry:
     def test_exhausted_pre_ack_retries_fall_back_in_process(
         self, monkeypatch, capsys, code
     ):
-        from ptc_agent.core.sandbox import mcp_client_runtime as c
+        from harness.core.sandbox import mcp_client_runtime as c
 
         attempts = []
         delays = []
@@ -837,7 +913,7 @@ class TestAckGatedRetry:
         "code", ["transport", "not_enabled", "unknown_server", "config_mismatch"]
     )
     def test_terminal_failure_raises_without_retry_or_fallback(self, monkeypatch, code):
-        from ptc_agent.core.sandbox import mcp_client_runtime as c
+        from harness.core.sandbox import mcp_client_runtime as c
 
         attempts = []
 
@@ -858,7 +934,7 @@ class TestAckGatedRetry:
         assert len(attempts) == 1
 
     def test_draining_reconnects_and_returns_the_fresh_daemons_reply(self, monkeypatch):
-        from ptc_agent.core.sandbox import mcp_client_runtime as c
+        from harness.core.sandbox import mcp_client_runtime as c
 
         attempts = []
 
@@ -930,6 +1006,7 @@ class TestTheCallersConfigPathIsAHint:
         )
         assert sup._contained_config_path(os.path.join(root, "beta-2", "x.json")) == ""
 
+    @pytest.mark.needs_host("unix_socket")
     def test_a_forged_view_cannot_disable_a_server(self, start_supervisor, tmp_path):
         root = self._root(tmp_path)
         forged = str(tmp_path / "mcp_client_config.json")
@@ -953,6 +1030,7 @@ class _PreAckFailingBackend(FakeBackend):
         raise RuntimeError("liveness probe exploded")
 
 
+@pytest.mark.needs_host("unix_socket")
 def test_a_failure_before_the_ack_still_ends_in_a_terminal_frame(start_supervisor):
     backend = _PreAckFailingBackend({"alpha"})
     client = start_supervisor(backend).connect()
@@ -967,9 +1045,16 @@ def test_a_failure_before_the_ack_still_ends_in_a_terminal_frame(start_superviso
     assert p.ERR_INTERNAL not in p.FATAL_CODES
 
 
+@pytest.mark.parametrize(
+    "name",
+    [WORKSPACE_CONFIG_ENV, PREVIOUS_ENV_NAMES[WORKSPACE_CONFIG_ENV]],
+    ids=["the-name", "the-previous-release-name"],
+)
 @pytest.mark.parametrize("content", [None, "{bad", "{}", '{"servers": []}'])
-def test_client_missing_config_does_not_use_root_and_can_recover(tmp_path, monkeypatch, content):
-    from ptc_agent.core.sandbox import mcp_client_runtime as client
+def test_client_missing_config_does_not_use_root_and_can_recover(
+    tmp_path, monkeypatch, content, name
+):
+    from harness.core.sandbox import mcp_client_runtime as client
 
     root_config = tmp_path / ".agents/tools/mcp_client_config.json"
     root_config.parent.mkdir(parents=True)
@@ -980,7 +1065,9 @@ def test_client_missing_config_does_not_use_root_and_can_recover(tmp_path, monke
         project_config.write_text(content)
     monkeypatch.setattr(client, "_WORK_DIR", str(tmp_path))
     monkeypatch.setattr(client, "_WORKSPACE_VIEW_CACHE", {})
-    monkeypatch.setenv("PTC_WORKSPACE_CONFIG", str(project_config))
+    for either in (WORKSPACE_CONFIG_ENV, PREVIOUS_ENV_NAMES[WORKSPACE_CONFIG_ENV]):
+        monkeypatch.delenv(either, raising=False)
+    monkeypatch.setenv(name, str(project_config))
     with pytest.raises(RuntimeError, match="Retry the turn"):
         client._require_enabled("sibling")
     project_config.write_text(json.dumps({"workspace_id": "project", "servers": {"own": {}}}))

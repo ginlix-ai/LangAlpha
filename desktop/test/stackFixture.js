@@ -77,19 +77,22 @@ function fakeTree({ digest = 'one', major = 18 } = {}) {
   `)
   program(path.join(tree, 'python', 'bin', 'python3'), `
     const a=process.argv.slice(2);
-    if(a[0]==='-c'){
+    if(a[0]==='-m'&&a[1]==='src.packs.migrate'&&a[2]==='unknown'&&a.length===3){
       record('check');
-      if(control().newerData){console.log('f00dfeed');process.exit(3)}
-      if(control().failCheck){console.error('could not connect');process.exit(1)}
+      const c=control();
+      if(c.newerData){console.log(c.newerData===true?'base f00dfeed':c.newerData);process.exit(3)}
+      if(c.failCheck){console.error('could not connect');process.exit(1)}
       process.exit(0);
     }
-    if(a[0]==='-m'&&a[1]==='alembic'){
-      record('migrate');
+    if(a[0]==='-m'&&a[1]==='src.packs.migrate'&&a[2]==='upgrade'){
+      record(['migrate',...a.slice(3)].join(' '));
       const c=control();
       if(c.scribble)fs.writeFileSync(c.scribble,'half migrated');
       if(c.failMigrate){console.error('ERROR [alembic] migration failed');process.exit(1)}
       process.exit(0);
     }
+    // Any other command is not one the supervisor runs, so a test sees it fail.
+    if(a[0]==='-m'||a[0]==='-c'){record('unexpected '+a.join(' '));console.error('unexpected: '+a.join(' '));process.exit(2)}
     const port=Number(a[a.indexOf('--port')+1]);
     record('server '+process.pid+' '+port);
     fs.writeFileSync(path.join(tree,'server-env.json'),JSON.stringify(process.env));

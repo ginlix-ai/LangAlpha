@@ -5,7 +5,7 @@ interval, theme, visible range, size) in the request's ``chart_views``, so a
 chart snapshot the agent takes in that turn looks like what the user sees.
 They are never rendered for the model: they ride the turn's graph config (``command_handoff.JOB_ENV_KEY``), which every tool call
 of the turn, a subagent's included, inherits, to every Bash and ExecuteCode
-job as ``PTC_CHART_VIEWS``. chartkit's ``snapshot()`` reads it and bounds the
+job as chartkit's ``CHART_VIEWS_ENV`` (``command_env`` spells it). ``snapshot()`` reads it and bounds the
 sizes itself, since it must check the variable anyway.
 """
 

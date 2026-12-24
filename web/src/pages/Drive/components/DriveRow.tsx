@@ -31,6 +31,7 @@ import { EntryMenuItems } from './EntryMenuItems';
 import { EntryName } from './EntryName';
 import { MemoChip, MemoStatus } from './MemoBadges';
 import { RowOpener } from './RowOpener';
+import { SharedMarker } from './SharedMarker';
 
 /** Moves keyboard focus to the row before or after the one focused. */
 function stepFocus(from: HTMLElement, delta: number) {
@@ -54,7 +55,7 @@ export function DriveRow({ entry, compact, active, drop }: {
   const { t } = useTranslation();
   const locale = useLocale();
   const now = useNow();
-  const { space, open, ask, trash } = useDriveContext();
+  const { here: { ref: space, allows }, open, ask, trash } = useDriveContext();
   const prefetchList = usePrefetchDriveList();
   const folder = entry.kind === 'folder';
   const state = memoState(entry);
@@ -89,6 +90,8 @@ export function DriveRow({ entry, compact, active, drop }: {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       stepFocus(e.currentTarget, e.key === 'ArrowDown' ? 1 : -1);
+    } else if (!allows.change) {
+      // Neither renamed nor trashed where nothing changes.
     } else if (e.key === 'F2') {
       e.preventDefault();
       ask.rename(entry);
@@ -118,6 +121,7 @@ export function DriveRow({ entry, compact, active, drop }: {
             <span className="drive-row-text">
               <span className="drive-row-title">
                 <EntryName name={entry.name} folder={folder} className="drive-row-name" />
+                {!folder && <SharedMarker entry={entry} />}
                 {!folder && <CommentMarker entry={entry} />}
                 {/* Beside a file the column is narrow: the memo's marks go under the name, which keeps the width. */}
                 {state.kind === 'memo' && !compact && (

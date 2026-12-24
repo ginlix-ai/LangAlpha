@@ -6,8 +6,33 @@
    sets it to that ground. */
 .nav-panel {
   --nav-panel-surface: var(--color-bg-page);
+  /* A section header's (Sidebar.css), which its rows scroll clear of. */
+  --nav-header-height: 36px;
   background: var(--nav-panel-surface);
   border-right: 1px solid var(--color-border-muted);
+}
+
+/* A row scrolled to by focus or by "Show in workspace" stops clear of the
+   section headers held on the list's edges (Sidebar.css). On the rows, not as
+   the list's scroll padding, which would scroll a held header on focus too. */
+.nav-panel-scroll :is(.nav-panel-row, .nav-panel-row :is(button, [role='button'])) {
+  scroll-margin-block: var(--nav-header-height);
+}
+
+/* A row's margin from its panel's edge. A bot's thread tree measures its
+   line from it too, so the two cannot drift apart. */
+.nav-panel-row,
+.bot-tree {
+  --nav-row-inset: 6px;
+}
+
+/* Registered so it can fade: the row's ground and its actions overlay both
+   read it, and take the same step of the fade. Fading the ground alone left
+   the overlay a jump ahead, a dark end on the stripe as the pointer left. */
+@property --nav-row-fill {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
 }
 
 /* The open thread, the hovered one and one with its menu open share a tint
@@ -20,9 +45,8 @@
   gap: 8px;
   padding-inline: 10px;
   cursor: pointer;
-  --nav-row-inset: 6px;
   margin: 1px var(--nav-row-inset);
-  transition: background-color var(--motion-quick) var(--ease-out);
+  transition: --nav-row-fill var(--motion-quick) var(--ease-out);
   min-height: 28px;
   /* The row's fill and corner, read by the actions overlay too, so the two
      cannot drift apart. */
@@ -61,6 +85,32 @@ button.nav-panel-row {
 }
 /* Terminal marks the open thread with a prompt too: its title carries
    rail-prompt (styles/cardStyle.css). */
+
+/* A row "Show in workspace" brought into view: a neutral wash, a step past
+   hover's, that fades back to the row's own fill. The row may be a button,
+   which the accent never washes (DESIGN.md, Accent discipline). */
+.nav-panel-row-flash {
+  /* motion-exempt: how long a found row stays marked, a wait, not a transition */
+  animation: nav-row-flash 1.6s var(--ease-out);
+}
+
+@keyframes nav-row-flash {
+  0%, 35% { background-color: var(--color-border-strong); }
+  100% { background-color: var(--nav-row-fill); }
+}
+
+/* With less motion the mark still has to be seen: it holds, unfaded, for the
+   same time and then goes, where the app-wide rule would end it at once. */
+@media (prefers-reduced-motion: reduce) {
+  .nav-panel-row-flash {
+    /* motion-exempt: the same wait, held still */
+    animation: nav-row-flash-held 1.6s step-end 1 !important;
+  }
+}
+
+@keyframes nav-row-flash-held {
+  0%, 100% { background-color: var(--color-border-strong); }
+}
 
 /* Terminal sets the sidebar's rows a size down. */
 .sidebar .nav-panel-row .text-sm {
@@ -128,53 +178,6 @@ button.nav-panel-row {
   }
 }
 
-/* Agent group — visually nested under thread with a left guide line.
-   margin-right matches .nav-panel-row's 6px so the agent pills' tails align
-   with the thread/workspace pills above instead of overhanging to the edge. */
-.nav-panel-agent-group {
-  margin-left: 44px;
-  margin-right: 6px;
-  margin-top: 2px;
-  margin-bottom: 2px;
-  padding-left: 10px;
-  border-left: 1px solid var(--color-border-muted);
-}
-
-/* The selected agent and the hovered one share a tint. */
-.nav-panel-agent-row {
-  @apply row-inset;
-  --row-py: 4px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-inline: 8px;
-  cursor: pointer;
-  border-radius: 4px;
-  margin: 1px 0;
-  transition: background-color var(--motion-quick) var(--ease-out);
-  min-height: 26px;
-}
-
-.nav-panel-agent-row:hover {
-  background-color: var(--color-border-muted);
-}
-
-/* Hierarchy glyph for subagent rows. Width is glyph (text-xs ~12px) + 2px
-   optical correction so the label column aligns with main-agent rows. The
-   monospace stack guards against system fonts missing U+2514 / U+2500. */
-.nav-panel-agent-glyph {
-  width: 14px;
-  flex-shrink: 0;
-  color: var(--color-icon-muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-}
-
-/* Lift the glyph one shade when its row is selected so the connector
-   participates in the selection state alongside the label. */
-.nav-panel-agent-row.is-selected .nav-panel-agent-glyph {
-  color: var(--color-text-secondary);
-}
-
 /* Drag lift preview — a single header row rendered in a DragOverlay portal so
    the dragged workspace follows the cursor at a fixed size instead of the tall
    expanded section distorting in place. Override the panel's right border (the
@@ -223,15 +226,14 @@ button.nav-panel-row {
 /* ====== Mobile touch targets ====== */
 @media (max-width: 767px) {
   .nav-panel-row { min-height: 44px; --row-py: 10px; padding-inline: 16px; }
-  .nav-panel-agent-row { min-height: 44px; --row-py: 10px; padding-inline: 16px; }
 }
 
 /* A finger's worth of row wherever the tree shows under a touch, the app
    sidebar on a tablet included: the rows touch, so each grows, and the
    desktop's padding stays. */
 @media (pointer: coarse) {
-  .nav-panel-row,
-  .nav-panel-agent-row { min-height: 44px; }
+  .nav-panel { --nav-header-height: 44px; }
+  .nav-panel-row { min-height: 44px; }
 }
 
 /* Subagent avatar glyph: solid white on the charcoal tile; light theme flips
@@ -241,4 +243,47 @@ button.nav-panel-row {
 }
 [data-theme='light'] .subagent-avatar-glyph {
   filter: brightness(0) saturate(100%);
+}
+
+/* A bot's threads hang from its avatar (BotsSection): a line down from the
+   avatar's centre, in a gutter left of the rows, through every row but the
+   last, and a short rounded branch to each row, which starts just past it
+   and 3px short of it. The geometry comes from the list's --bot-tree-*
+   properties, measured from a row's edge, past its inset. Each item
+   holds its row's margins, so the line runs unbroken between rows. The
+   colour is translucent, so the line past a branch starts where the
+   branch's corner does rather than doubling over its upright. */
+.bot-tree-item {
+  position: relative;
+  display: flow-root;
+}
+.bot-tree-item > .nav-panel-row {
+  margin-inline-start: calc(var(--nav-row-inset) + var(--bot-tree-row-start));
+}
+.bot-tree-item > button.nav-panel-row {
+  width: calc(100% - var(--bot-tree-row-start) - 2 * var(--nav-row-inset));
+}
+.bot-tree-item::before,
+.bot-tree-item:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: calc(var(--nav-row-inset) + var(--bot-tree-spine));
+  border-left: 1px solid var(--color-border-strong);
+  pointer-events: none;
+}
+.bot-tree-item::before {
+  height: 50%;
+  width: calc(var(--bot-tree-row-start) - 3px - var(--bot-tree-spine));
+  border-bottom: 1px solid var(--color-border-strong);
+  border-bottom-left-radius: 5px;
+}
+/* The line starts a little below the avatar, not against it. */
+.bot-tree-item:first-child::before {
+  top: 3px;
+  height: calc(50% - 3px);
+}
+.bot-tree-item:not(:last-child)::after {
+  top: calc(50% - 5px);
+  bottom: 0;
 }

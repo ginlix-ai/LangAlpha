@@ -18,6 +18,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 import { join } from 'node:path'
 import { CATALOG_URL } from './locale-preload.ts'
+import { hashStripper, readExceptions, reportStray, strayMainKeys } from './catalog-reads.mjs'
 
 // `rolldown-runtime` is the bundler's shared module runtime (under 1 kB gz).
 // Rolldown emits it whenever the build has more than one chunk, and no config
@@ -142,7 +143,7 @@ if (preloadingEntry.length) {
   process.exit(1)
 }
 
-const stripHash = (/** @type {string} */ f) => f.replace(/\.(js|css)$/, '').replace(/-[A-Za-z0-9_-]{8}$/, '')
+const stripHash = hashStripper(entryFile ?? '')
 
 const eager = [...new Set(assets.filter((f) => f.endsWith('.js')).map(stripHash))].sort()
 const expected = [...EXPECTED].sort()
@@ -218,4 +219,26 @@ if (added.length || removed.length || overBudget) {
   process.exit(1)
 }
 
+// --- what the main catalog holds -------------------------------------------
+//
+// The catalog counted above is the main one, and it holds every key the
+// entry reads; a key only lazy code reads is paid for there on every load
+// for nothing, which is how it grew to over half the first-load JSON. So each
+// main key has to be read by the entry graph or be excused in
+// main-catalog-exceptions.json (scripts/catalog-reads.mjs says how a read is
+// found). Anything this check cannot read fails it.
+/** @type {Awaited<ReturnType<typeof strayMainKeys>>} */
+let mainKeys
+try {
+  mainKeys = await strayMainKeys(outDir, readExceptions())
+} catch (err) {
+  console.error(`\n✗ could not check what the main catalog holds: ${err instanceof Error ? err.message : String(err)}\n`)
+  process.exit(1)
+}
+if (mainKeys.stray.length) {
+  reportStray(mainKeys.stray, outDir, 40)
+  process.exit(1)
+}
+
 console.log(`✓ critical path: ${eager.join(', ')} + ${catalog.locale} catalog — ${kb.toFixed(1)} kB gz, ${zlib} (ceiling ${MAX_EAGER_KB} kB)`)
+console.log(`✓ main catalog: ${mainKeys.keyCount} keys, each read by the entry or excused (${mainKeys.entryCount} by the entry, ${mainKeys.chunkCount} by an excepted chunk's code)`)

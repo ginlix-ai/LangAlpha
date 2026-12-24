@@ -9,12 +9,14 @@
 import type { AssistantMessage } from '@/types/chat';
 import { updateMessage } from '../../hooks/utils/messageHelpers';
 import {
+  interruptCardType,
   setCardStatus,
   resolvePendingHistoryInterrupt,
   historyCardKey,
   CARD_BUCKET_FOR_TYPE,
 } from './buckets';
 import { claimedCardFields, evidenceLookup, type ApprovalEvidence } from './claims';
+import { handoffCard } from './handoffCard';
 import { buildCreditPauseState } from './creditPauseCard';
 import {
   batchToolApprovalFields,
@@ -43,7 +45,7 @@ export function projectHistoryInterrupt(
   ctx: HistoryInterruptContext,
 ): void {
   const actionRequests = event.action_requests || [];
-  const actionType = actionRequests[0]?.type as string | undefined;
+  const actionType = interruptCardType(actionRequests[0]?.type);
   const pairIndex = event.turn_index ?? ctx.currentActivePairIndex;
   const interruptAssistantId = pairIndex != null ? ctx.assistantMessagesByPair.get(pairIndex) : null;
   const pairState = pairIndex != null ? ctx.pairStateByPair.get(pairIndex) : null;
@@ -227,9 +229,9 @@ export function projectHistoryInterrupt(
         proposalId,
         interruptId: event.interrupt_id,
       });
-    } else if (actionType === 'ptc_agent') {
-      // --- PTC agent interrupt (history) ---
-      const proposalId = event.interrupt_id || `ptc-agent-history-${Date.now()}`;
+    } else if (actionType === 'delegate_to_analyst') {
+      // --- Hand-off to an analyst interrupt (history) ---
+      const proposalId = event.interrupt_id || `analyst-history-${Date.now()}`;
       const proposalData = actionRequests[0];
       const order = eventOrder(event, () => ++pairState.contentOrderCounter);
 
@@ -239,27 +241,17 @@ export function projectHistoryInterrupt(
           const msg = m as AssistantMessage;
           return {
             ...msg,
-            contentSegments: [...(msg.contentSegments || []), { type: 'ptc_agent' as const, proposalId, order }],
-            ptcAgentProposals: {
-              ...(msg.ptcAgentProposals || {}),
-              [proposalId]: {
-                workspace_id: proposalData.workspace_id,
-                workspace_name: proposalData.workspace_name,
-                question: proposalData.question ?? '',
-                report_back: proposalData.report_back ?? true,
-                model: proposalData.model ?? null,
-                effort: proposalData.effort ?? null,
-                interruptId: event.interrupt_id,
-                tool_call_id: proposalData.tool_call_id,
-                status: 'pending',
-              },
+            contentSegments: [...(msg.contentSegments || []), { type: 'delegate_to_analyst' as const, proposalId, order }],
+            analystProposals: {
+              ...(msg.analystProposals || {}),
+              [proposalId]: handoffCard(proposalData, event.interrupt_id),
             },
           };
         })
       );
 
       ctx.pendingHistoryInterrupts.push({
-        type: 'ptc_agent',
+        type: 'delegate_to_analyst',
         assistantMessageId: interruptAssistantId,
         proposalId,
         interruptId: event.interrupt_id,

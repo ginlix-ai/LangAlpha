@@ -33,7 +33,13 @@ export interface SubagentTelemetry {
   startedAtMs?: number;
   finishedAtMs?: number;
   /** The call running now, for a step label. Live only. */
-  currentToolCall?: { toolName: string; args?: Record<string, unknown> };
+  currentToolCall?: {
+    toolName: string;
+    args?: Record<string, unknown>;
+    /** Its id, and the lane it runs on (`task:<id>`) where known, for its job's live progress. */
+    id?: string;
+    agent?: string;
+  };
   /** How many of the run's calls are running at once, when more than one
    *  (a batch from one model call). Live only. */
   runningCalls?: number;
@@ -115,10 +121,12 @@ function runWindow(runs: readonly TaskRun[], run: TaskRun | undefined): RunWindo
   return { from: earlier ? start : -Infinity, to: next };
 }
 
-function processesOf(message: MessageLike): CallProcess[] {
+function processesOf(message: MessageLike): (CallProcess & { id: string })[] {
   const procs = message.toolCallProcesses;
   if (!procs || typeof procs !== 'object') return [];
-  return (Object.values(procs) as CallProcess[]).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  return (Object.entries(procs) as [string, CallProcess][])
+    .map(([id, proc]) => ({ ...proc, id }))
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 }
 
 /** A notice the view adds to a run's transcript (an instruction it never
@@ -159,7 +167,7 @@ function openCallsOf(message: MessageLike | undefined): OpenCalls {
   const newest = open.at(-1);
   const result: OpenCalls = {
     ...(newest?.toolName
-      ? { call: { toolName: newest.toolName, ...(newest.toolCall?.args ? { args: newest.toolCall.args } : {}) } }
+      ? { call: { toolName: newest.toolName, ...(newest.toolCall?.args ? { args: newest.toolCall.args } : {}), id: newest.id } }
       : {}),
     count: open.length,
   };
@@ -216,13 +224,15 @@ function closingTextOf(messages: MessageLike[] | undefined, owned: RunWindow): s
 /**
  * `runs` are the task's runs (`taskRuns.ts`) and `launchId` the Task call the
  * asking row stands for. A resumed task has one row per launch, all over one
- * task, so each row draws the run its own launch started.
+ * task, so each row draws the run its own launch started. `lane` is the
+ * task's agent lane, which its current call is named in.
  */
 export function resolveSubagentTelemetry(
   subagentData: SubagentDataLike | undefined,
   history: SubagentHistoryLike | undefined,
   runs: readonly TaskRun[] = [],
   launchId?: string,
+  lane?: string,
 ): SubagentTelemetry | undefined {
   const sdMessages = subagentData?.messages;
   const sdTokenUsage = subagentData?.tokenUsage;
@@ -260,7 +270,7 @@ export function resolveSubagentTelemetry(
     && !isTerminalStatus(normalizeWireStatus(subagentData ? subagentData.status : history?.status));
   const liveMessage = live ? liveMessageOf(sdMessages, owned) : undefined;
   const open = live ? openCallsOf(liveMessage) : undefined;
-  const currentToolCall = open?.call;
+  const currentToolCall = open?.call && lane ? { ...open.call, agent: lane } : open?.call;
   const between = open && open.count === 0 ? betweenOf(liveMessage) : undefined;
   // No closing prose while the run is live: it would change with every chunk
   // and say nothing the row's status does not.

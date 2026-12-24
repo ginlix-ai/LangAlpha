@@ -1,15 +1,16 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useWorkspaceFiles } from '../../hooks/useWorkspaceFiles';
 
 /**
- * Which workspace's files the chat's file panel shows, and what it may do
- * with them. A view shows its own unless a link named a sibling's, which it
- * shows read-only: each agent works only in its own folder.
+ * Which workspace's files the chat's file panel shows. A view shows its own
+ * unless a link named another workspace's. Those are the reader's own files
+ * too, so the panel does with them all it does with the view's (comments,
+ * versions, edits, the tree), and only says whose they are and how to get back.
  *
- * `refreshOwn` is for after the agent writes, and lists the view's own files
- * even while a sibling's are on screen: the turn wrote its own, and listing
- * the sibling's would start its computer. It never starts the view's own
- * either: a write replayed into a thread opened later finds it stopped.
+ * `refreshAfterWrite` lists the view's own files again, and another
+ * workspace's while they are on screen, since a turn can write in either. It
+ * starts neither computer: a write replayed into a thread opened later finds
+ * it stopped.
  */
 export function usePanelFiles({ isHome, workspaceId, workspaceName = null, includeSystem }: {
   isHome: boolean;
@@ -25,6 +26,12 @@ export function usePanelFiles({ isHome, workspaceId, workspaceName = null, inclu
   // An @-mention is a bare path the agent reads in its own folder, so the
   // composer offers the view's own files even while the panel shows a sibling's.
   const own = useWorkspaceFiles(showsSibling ? workspaceId : null, { includeSystem });
+  const workspace = showsSibling ? own : shown;
+  const refreshShown = shown.refreshInBackground;
+  const refreshOwn = own.refreshInBackground;
+  const refreshAfterWrite = useCallback(async () => {
+    await Promise.all([refreshShown(), refreshOwn()]);
+  }, [refreshShown, refreshOwn]);
 
   return {
     override,
@@ -32,22 +39,18 @@ export function usePanelFiles({ isHome, workspaceId, workspaceName = null, inclu
     /** The workspace the panel lists. */
     shownWorkspaceId: shownId,
     files: shown.files,
+    truncated: shown.truncated,
     loading: shown.loading,
     error: shown.error,
     refresh: shown.refresh,
-    mentionFiles: showsSibling ? own.files : shown.files,
-    refreshOwn: showsSibling ? own.refreshInBackground : shown.refreshInBackground,
-    /** FilePanel's access props, spread onto every mount. */
-    panelAccess: showsSibling
-      ? {
-          readOnly: true, singleFileMode: true, isHome: false,
-          onReturnHome: () => setOverride(null), returnLabel: isHome ? null : workspaceName,
-          filesAway: shown.away,
-        }
-      : {
-          readOnly: false, singleFileMode: false, isHome,
-          onReturnHome: null, returnLabel: null,
-          filesAway: shown.away,
-        },
+    mentionFiles: workspace.files,
+    mentionFilesLoading: workspace.loading,
+    refreshAfterWrite,
+    /** What every `FilePanel` mount takes of whose files it shows. */
+    panelOrigin: {
+      onReturnHome: showsSibling ? () => setOverride(null) : null,
+      returnLabel: showsSibling && !isHome ? workspaceName : null,
+      filesSource: shown.source,
+    },
   };
 }

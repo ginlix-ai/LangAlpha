@@ -4,6 +4,9 @@
  * StreamRuntime lane port plus cross-lane orchestration callbacks.
  */
 
+import streamParts from 'virtual:packs/chatStream';
+import { mergeLookup } from '@/packs/merge';
+import type { ResultRefresh } from '@/packs/slots/chatStream';
 import { readSender, withTurnSender } from '../turnSender';
 import { othersTurnWords, readTurnRefusal } from '@/lib/turnRefusal';
 import { rereadRules } from '@/lib/ruleRefusal';
@@ -16,12 +19,12 @@ import { noteLiveRun } from '../latestRun';
 import type { StructuredError } from '@/utils/rateLimitError';
 import { claudeCodeRefusal } from '@/lib/claudeCode';
 import type { AssistantMessage, ChatMessage } from '@/types/chat';
-import { invalidateReportedLayers } from '@/pages/MarketView/utils/chartLayerCache';
 import { CREDIT_STOP_ERROR_TYPE, isDeliveredNotice, isDeliveredReport, isDeliveredSteer } from '@/types/sse';
 import { setStoredThreadId } from '../../hooks/utils/threadStorage';
 import { createAssistantMessage, updateMessage } from '../../hooks/utils/messageHelpers';
 import { turnOf } from '../../components/messageList/turnProjection';
 import { withLiveReportRow } from '../provenance';
+import { readTurnModel } from '../../utils/runModel';
 import { stampRunTurn } from './runTurn';
 import type { HtmlWidgetData } from '../../hooks/utils/types';
 import {
@@ -60,21 +63,31 @@ import { BrowserUseWatch } from './browserUse';
 import type { StreamRuntime } from '../runtime';
 import { preapprovedReportBack } from '../../utils/preapprovedCards';
 import { dispatchResultFields } from '../../utils/dispatchResult';
-import { applySideChannelArtifact } from './sideChannelArtifact';
-import { pinCapturedImages } from './capturedImages';
+import { applySideChannelArtifact, applyCommandReport } from './sideChannelArtifact';
+import { stampReplyTurn } from './settledTurn';
 import { noteAccountSuspended } from '@/lib/accountSuspension';
 import { applyPlanSnapshot, readPlanSteps } from '../planUpdate';
-
-type RefreshOnResult = 'refreshMarketWatch' | 'refreshWakeups' | 'refreshCommands';
+import { syncToolCallResult } from '@/lib/jobProgress/store';
 
 /** The tools whose result is when the chip and the Status panel re-read what
- *  the call changed, rather than at turn end. */
-const REFRESH_ON_RESULT = new Map<string, RefreshOnResult>([
-  ['watch_market', 'refreshMarketWatch'],
-  [SCHEDULE_WAKEUP, 'refreshWakeups'],
-  // A status read can stop a command.
-  ['ThreadStatus', 'refreshCommands'],
-]);
+ *  the call changed, rather than at turn end: base's, then each pack's. */
+const REFRESH_ON_RESULT: ReadonlyMap<string, ResultRefresh> = new Map(Object.entries(mergeLookup<ResultRefresh>(
+  'refresh on result',
+  {
+    [SCHEDULE_WAKEUP]: 'refreshWakeups',
+    // A status read can stop a command.
+    ThreadStatus: 'refreshCommands',
+  },
+  streamParts.map(({ pack, part }) => ({ pack, entries: part.refreshOnResult })),
+)));
+
+/** The artifact fields that say a result changed one of the thread's lists,
+ *  whichever tool returned it: each pack's. */
+const REFRESH_ON_ARTIFACT: readonly (readonly [string, ResultRefresh])[] = Object.entries(mergeLookup<ResultRefresh>(
+  'refresh on artifact',
+  {},
+  streamParts.map(({ pack, part }) => ({ pack, entries: part.refreshOnArtifact })),
+));
 
 export interface StreamRouterDeps {
   /** Fold a model-fallback event into the fallback banner state. */
@@ -178,7 +191,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
   const pendingTaskToolCallIds: string[] = [];
 
   // Those calls still to answer, by call id.
-  const pendingRefreshCalls = new Map<string, RefreshOnResult>();
+  const pendingRefreshCalls = new Map<string, ResultRefresh>();
 
   const browserUse = new BrowserUseWatch();
 
@@ -233,6 +246,8 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
     // and (critically) from the main reconnect cursor: task-lane frames
     // carry per-task seqs that must never clobber lastEventIdRef.
     const isSubagent = isSubagentEvent(event);
+    // Every call's result, a subagent's too, may end the job it ran in its lane.
+    if (eventType === 'tool_call_result') syncToolCallResult({ threadId: rt.threadIdRef.current, agent: event.agent ?? 'main', toolCallId: event.tool_call_id }, event.artifact);
 
     // Track last event ID for reconnection (main lane only)
     if (event._eventId != null && !isSubagent) {
@@ -254,8 +269,8 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
           // The command it reports on has ended, which its tool card shows.
           if (source.kind === 'command_report') {
             deps.refreshCommands();
-            // Layers it published after the hand-off came with no stream.
-            invalidateReportedLayers(rt.queryClient, source.chart_layers);
+            // What it did after the hand-off came with no stream.
+            applyCommandReport(source, rt);
           }
         } else {
           // A wake, attached live, draws its opener row from this frame,
@@ -279,7 +294,8 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
         const runBubbleId = assistantMessageId;
         const runId = typeof event.run_id === 'string' ? event.run_id : undefined;
         deps.onAdmittedTurn?.(runBubbleId, turn);
-        rt.setMessages((prev) => stampRunTurn(prev, runBubbleId, turn, runId));
+        const model = readTurnModel(event.model, event.reasoning_effort);
+        rt.setMessages((prev) => stampRunTurn(prev, runBubbleId, turn, runId, model));
         // A shared workspace's run names who sent it, so a view attached to
         // another member's turn draws it as theirs, as a reload would.
         const sender = readSender(event.sender);
@@ -308,6 +324,14 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       }
     }
 
+    // Local Stop freezes the visible reply. Its writer must travel with the
+    // content that reached this reader, even if the server generates more.
+    if (!isSubagent && event.reply_model !== undefined
+      && (eventType === 'message_chunk' || eventType === 'tool_call_result')) {
+      const visibleId = assistantMessageId;
+      queueMessagesForHandlers((prev) => stampReplyTurn(prev, visibleId, { reply_model: event.reply_model }));
+    }
+
     // The run's closing frame counts what the thread has used once the run's
     // own usage committed, calls this stream never reported included, so the
     // count replaces the live sum.
@@ -317,10 +341,9 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
     // stopped here, the way a reload shows it. This tab's Stop aborts the read
     // first and settles the bubble itself.
     if (eventType === 'run_end' && !isSubagent) {
-      // A turn on a Claude Code model moved its Claude plan, which the
-      // picker's meter and the composer's row read. The stream does not say
-      // which model ran, and only reads on screen go out again.
       deps.refreshClaudeCodePlan();
+      const settledId = assistantMessageId;
+      queueMessagesForHandlers((prev) => stampReplyTurn(prev, settledId, event));
       const counted = event.token_totals;
       if (counted) rt.setTokenUsage((prev) => withServerTotals(prev, counted));
       // A frame without the field could not read it, and the stream's end
@@ -328,12 +351,6 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       const told = 'next_summary' in event;
       if (told) rt.setNextSummary(event.next_summary ?? null);
       rt.nextSummaryOwedRef.current = !told;
-      // Each image the reply streamed as a path, and where it was captured:
-      // the copy the reply showed, which a later rewrite of the file leaves.
-      const images = event.images;
-      if (images && Object.keys(images).length) {
-        queueMessagesForHandlers((prev) => pinCapturedImages(prev, assistantMessageId, images));
-      }
       if (event.outcome === 'cancelled') {
         // Stopped by the account's suspension rather than by its user: the
         // bubble says so instead of "Stopped".
@@ -366,13 +383,16 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       return;
     }
 
-    // turn_placement: a Home turn running on the user's cloud computer while
-    // the machine Home lives on can't be reached. Put on the row the turn
-    // answers, where a replay puts it from the turn's metadata. A retry back
-    // on Home sends null, which takes its first attempt's off.
+    // turn_placement: where a Home turn runs, the user's cloud computer while
+    // the machine Home lives on can't be reached, or null for its own. Kept
+    // as the turn's status, which the composer's computer reads while the
+    // turn runs, and put on the row the turn answers, where a replay puts it
+    // from the turn's metadata; a retry back on Home's own takes its first
+    // attempt's off that row.
     if (eventType === 'turn_placement') {
       const fallback = event.home_fallback === null ? null : readHomeFallback(event.home_fallback);
       if (fallback || event.home_fallback === null) {
+        rt.setTurnStatus({ homeStandIn: fallback ? fallback.cloud_computer_id : null });
         setMessagesForHandlers((prev) => stampHomeFallback(prev, assistantMessageId, fallback));
       }
       return;
@@ -429,7 +449,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       );
       if (commandReports.length > 0) {
         deps.refreshCommands();
-        for (const source of commandReports) invalidateReportedLayers(rt.queryClient, source.chart_layers);
+        for (const source of commandReports) applyCommandReport(source, rt);
       }
 
       // 1. Roll back old assistant message to the snapshot taken at steering_accepted
@@ -520,13 +540,14 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       let settledKeys: string[] = [];
       rt.setMessages((prev) => {
         const fold = foldSteeringDelivery(prev, entries, turnOf(prev, steeredId), (kind) =>
-          `steering-${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+          `steering-${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        (key) => rt.requestKeyRef.current.isSharing(key));
         clearedErrors = fold.clearedErrors;
         settledKeys = fold.settledKeys;
         return fold.messages;
       });
       if (clearedErrors.length > 0) rt.setMessageError((prev) => (clearedErrors.includes(prev) ? null : prev));
-      for (const key of settledKeys) rt.requestKeyRef.current.settle(key, 'accepted');
+      for (const key of settledKeys) rt.requestKeyRef.current.delivered(key);
 
       // 3. Create new assistant message placeholder (steering continuation — not a new backend turn),
       //    above any steer still waiting. Random suffix: the turn's first bubble uses the same
@@ -580,14 +601,14 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
           let text;
           let detail: string | undefined;
           if (action === 'summarize' && event.signal === 'complete') {
-            text = rt.t('chat.compactedNotification', { from: event.original_message_count });
+            text = rt.t('chatView:chat.compactedNotification', { from: event.original_message_count });
             detail = (event.summary_text as string | undefined) || undefined;
           } else if (action === 'offload' && event.signal === 'complete') {
             const args = event.offloaded_args || 0;
             const reads = event.offloaded_reads || 0;
-            if (args > 0 && reads > 0) text = rt.t('chat.offloadedNotification', { args, reads });
-            else if (reads > 0) text = rt.t('chat.offloadedReadsNotification', { count: reads });
-            else if (args > 0) text = rt.t('chat.offloadedArgsNotification', { count: args });
+            if (args > 0 && reads > 0) text = rt.t('chatView:chat.offloadedNotification', { args, reads });
+            else if (reads > 0) text = rt.t('chatView:chat.offloadedReadsNotification', { count: reads });
+            else if (args > 0) text = rt.t('chatView:chat.offloadedArgsNotification', { count: args });
           }
           if (text) {
             appendTaskNotification(taskId, text, detail);
@@ -822,7 +843,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
           if (returned) {
             // The notice goes up whether or not a bubble here was pending: the
             // frame is the server's word, and another tab may have sent it.
-            returnTaskInstruction(taskRefs, returned, rt.t('chat.taskSteeringReturnedNotification'));
+            returnTaskInstruction(taskRefs, returned, rt.t('chatView:chat.taskSteeringReturnedNotification'));
             rt.updateSubagentCard(taskId, { messages: taskRefs.messages });
           }
         } else if (eventType === 'error' || event.error) {
@@ -840,7 +861,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
           // transcript they have to open the task to see.
           appendTaskNoticeMessage(
             taskId,
-            rt.t(stopped ? 'chat.taskStoppedNotification' : 'chat.taskErrorNotification'),
+            rt.t(stopped ? 'chatView:chat.taskStoppedNotification' : 'chatView:chat.taskErrorNotification'),
             errMsg || undefined,
             errMsg
               ? { error: errMsg, ...(event.error_type ? { errorType: event.error_type } : {}) }
@@ -935,7 +956,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
         : busyCode !== null
         ? rt.t(BUSY_REPLY_KEYS[busyCode])
         : typeof event.max_retries === 'number'
-          ? rt.t('chat.autoRetryExhausted')
+          ? rt.t('chatView:chat.autoRetryExhausted')
           : event.error || event.message || 'An error occurred while processing your request.';
       // Backend (stream_errors.error_event_data) enriches the event
       // with ``error_kind``, ``status_code`` and ``hints``. We route the
@@ -1163,11 +1184,11 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
         const agentId = `task:${event.artifact.task_id}`;
         rt.subagentHistory.toolCalls.set(toolCallId, agentId);
       }
-      // A call that moved its command to the background, or started one
-      // there, names it on its artifact. Its end can start a turn of its own,
-      // which the report-back watch attaches in place, so the watch is armed
-      // too; it owes nothing the tray names, since the command's row is there.
-      if (event.artifact?.command_id) {
+      // A call that handed its command to the background names it on its
+      // artifact; its end can start a turn the report-back watch attaches, so
+      // the watch is armed too, owing nothing the tray names (the row is
+      // there). A subagent's set-aside job has no row and reports to nobody.
+      if (event.artifact?.command_id && event.artifact.set_aside !== true) {
         deps.refreshCommands();
         deps.armReportBack(null);
       }
@@ -1201,9 +1222,10 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
         pendingRefreshCalls.delete(toolCallId);
         deps[refresh]();
       }
-      // Placing an order sets the wakeup that reports how it ends, which
-      // changes the pending list as much as a schedule_wakeup call does.
-      else if (event.artifact?.order_wakeup) deps.refreshWakeups();
+      else {
+        const marked = REFRESH_ON_ARTIFACT.find(([field]) => event.artifact?.[field]);
+        if (marked) deps[marked[1]]();
+      }
 
       // Detect navigate_to_workspace action from start_question tool result
       if (rt.onWorkspaceCreated && typeof event.content === 'string') {
@@ -1220,12 +1242,12 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       // arrives on a NEW assistant message while the proposals live on the OLD
       // one (from the interrupt turn), so setCardFields searches every bubble.
       // Match by tool_call_id for exact correlation (safe under concurrent dispatches).
-      if (rt.pendingPTCBackfillRef.current.size > 0 && typeof event.content === 'string') {
-        const backfillPid = toolCallId ? rt.pendingPTCBackfillRef.current.get(toolCallId) : undefined;
+      if (rt.pendingAnalystBackfillRef.current.size > 0 && typeof event.content === 'string') {
+        const backfillPid = toolCallId ? rt.pendingAnalystBackfillRef.current.get(toolCallId) : undefined;
         if (backfillPid) {
-          rt.pendingPTCBackfillRef.current.delete(toolCallId);
+          rt.pendingAnalystBackfillRef.current.delete(toolCallId);
           const fields = dispatchResultFields(event);
-          rt.setMessages((prev) => setCardFields(prev, 'ptcAgentProposals', backfillPid, fields));
+          rt.setMessages((prev) => setCardFields(prev, 'analystProposals', backfillPid, fields));
         }
       }
     } else if (eventType === 'interrupt') {

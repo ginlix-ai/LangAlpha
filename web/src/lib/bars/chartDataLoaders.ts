@@ -8,14 +8,16 @@
  * pages/MarketView) so lib/ never imports a page module.
  */
 
-import { dateStrInTz } from '@/lib/utils';
-import { BarsNotAvailableError, fetchBarsSeries, headerToMeta, toChartBars } from './barsClient';
-import { timezoneForSymbol, US_MARKET_TZ } from './exchanges';
+import { basisOf, fillBasis, isRebuilt, type SeriesBasis } from './seriesBasis';
+import { chartSecToDateStr, dateStrInTz, utcMsToChartSec } from '@/lib/utils';
+import { BarsNotAvailableError, dailyCalendar, fetchBarsSeries, headerToMeta, toChartBars } from './barsClient';
+import { isIndexFamilySpelling, timezoneForSymbol, US_MARKET_TZ } from './exchanges';
 import { intervalToSchema } from './marketProtocol';
+import { onUSTradeCalendar, onUTCTradeCalendar, symbolTradeDate, symbolTradeDateOfChartSec, venueTradeDate, venueTradeDateOfChartSec } from './marketSession';
 import type { ChartBar, LoaderMeta } from './marketProtocol';
 import {
-  BARS_PER_DAY,
-  INITIAL_LOAD_DAYS,
+  BARS_PER_DAY, INTERVAL_SECONDS,
+  INITIAL_LOAD_DAYS, SCROLL_CHUNK_DAYS,
   STAGE1_LOAD_DAYS,
   WS_RECONCILE_POLL_MS,
   WS_STALE_WINDOW_MS,
@@ -49,29 +51,44 @@ export function etDateStr(d: Date = new Date()): string {
  * without waiting for the backfill — pass 0 (or omit) when the caller has
  * no MAs to warm up (the dashboard widget's case). `tz` is the symbol's
  * venue timezone — "today" must be the venue's trading date (an ET "today"
- * excludes the session an Asian venue is currently trading).
+ * excludes the session an Asian venue is currently trading, and a New York
+ * evening's calendar date excludes the overnight session already trading).
  *
  * Returns `{ fromStr: undefined, toStr: undefined }` when `days === 0`,
  * which the backend treats as "full available history".
  */
 export function computeInitialLoadRange(
   interval: string,
-  { now = new Date(), maxMaPeriod = 0, tz = US_MARKET_TZ }:
-    { now?: Date; maxMaPeriod?: number; tz?: string } = {},
+  { now = new Date(), maxMaPeriod = 0, tz = US_MARKET_TZ, days: windowDays, usTradeDate }:
+    { now?: Date; maxMaPeriod?: number; tz?: string; days?: number; usTradeDate?: boolean } = {},
 ): { fromStr?: string; toStr?: string; days: number } {
-  const days = (interval in STAGE1_LOAD_DAYS)
+  const days = windowDays ?? ((interval in STAGE1_LOAD_DAYS)
     ? STAGE1_LOAD_DAYS[interval]
-    : (INITIAL_LOAD_DAYS[interval] ?? 90);
+    : (INITIAL_LOAD_DAYS[interval] ?? 90));
   if (days <= 0) return { fromStr: undefined, toStr: undefined, days: 0 };
 
   const overheadDays = maxMaPeriod > 0
     ? Math.ceil((maxMaPeriod / (BARS_PER_DAY[interval] || 1)) * 1.5)
     : 0;
 
-  const toStr = dateStrInTz(now, tz);
+  const toStr = venueTradeDate(now, tz, usTradeDate);
   const from = new Date(now);
-  from.setDate(from.getDate() - days - overheadDays);
+  // UTC sessions include today. A 60-day request starting 60 midnights
+  // ago asks for 61 dates and can miss the provider's retention window.
+  if (tz === 'UTC' && interval !== '1day') from.setUTCDate(from.getUTCDate() - days - overheadDays + 1);
+  else from.setDate(from.getDate() - days - overheadDays);
   return { fromStr: dateStrInTz(from, tz), toStr, days };
+}
+
+// A layout loads its full initial window in one pass across all symbols.
+// Single charts may request a smaller first page and backfill in the background.
+export function fetchInitialBars(symbol: string, interval: string,
+  { signal, maxMaPeriod, days, chartTz }: { signal: AbortSignal; maxMaPeriod?: number; days?: number; chartTz?: string }) {
+  const tz = onUTCTradeCalendar(symbol) ? 'UTC' : timezoneForSymbol(symbol);
+  const { fromStr, toStr } = computeInitialLoadRange(interval, {
+    maxMaPeriod, tz, days, usTradeDate: interval !== '1day' && onUSTradeCalendar(symbol),
+  });
+  return fetchStockData(symbol, interval, fromStr, toStr, { signal, chartTz });
 }
 
 /**
@@ -186,24 +203,77 @@ export function dedupeMergeByTime<T extends TimedBar>(
 }
 
 /**
- * Given the unix-seconds timestamp of the current oldest bar, produce the
- * YYYY-MM-DD from/to date strings for a fetch that asks for `days` worth of
- * bars *before* that point. There's a 1-day gap between `toDate` and the
- * oldest bar so the new range doesn't overlap with what we already have.
+ * Given the chart timestamp of the current oldest bar, produce the YYYY-MM-DD
+ * from/to date strings for a fetch that asks for `days` worth of bars
+ * *before* that point: `to` is the trade date before the oldest bar's, so the
+ * new range doesn't overlap with what we already have. Request dates select
+ * by trade date, and a New York trade date opens at 21:00 the evening before
+ * (`tz` is the venue's), so the oldest bar's calendar date would skip a day.
  */
 export function rangeBeforeOldest(
   oldestSec: number,
   days: number,
+  tz: string,
 ): { fromStr: string; toStr: string } {
-  // Chart timestamps encode venue wall clock as fake UTC, so reading them
-  // with UTC arithmetic yields the venue's calendar date directly.
-  const oldest = new Date(oldestSec * 1000);
-  const to = new Date(oldest);
+  const to = new Date(`${venueTradeDateOfChartSec(oldestSec, tz)}T00:00:00Z`);
   to.setUTCDate(to.getUTCDate() - 1);
   const from = new Date(to);
   from.setUTCDate(from.getUTCDate() - days);
   const iso = (d: Date) => d.toISOString().split('T')[0];
   return { fromStr: iso(from), toStr: iso(to) };
+}
+
+// Translate the plotted coordinate to the date the history endpoint accepts.
+// A mixed-venue axis uses real UTC seconds. A UTC pair on the New York
+// display clock crosses midnight at 19:00 or 20:00 depending on DST.
+export function barRequestDate(symbol: string, seconds: number, chartTz?: string) {
+  if (chartTz === 'UTC') return onUTCTradeCalendar(symbol) ? chartSecToDateStr(seconds) : symbolTradeDate(seconds * 1000, symbol);
+  if (!onUTCTradeCalendar(symbol)) return symbolTradeDateOfChartSec(seconds, symbol);
+  const midnight = (Math.floor(seconds / 86400) + 1) * 86400;
+  return chartSecToDateStr(seconds >= utcMsToChartSec(midnight * 1000, timezoneForSymbol(symbol)) ? midnight : seconds);
+}
+
+/** Dated history and the loaded series disagree. A retry must refresh the seed. */
+export class HistoryBasisChanged extends Error {
+  constructor(readonly symbol: string) {
+    super('History price basis changed');
+  }
+}
+
+// Look across multi-year trading gaps without an extra request for a new listing.
+// A dated page only establishes what was loaded within its bounds.
+export function historyPageDays(interval: string) {
+  return interval === '1day' ? 5 * 366 : SCROLL_CHUNK_DAYS[interval];
+}
+
+interface EarlierBarsOptions {
+  signal?: AbortSignal;
+  chartTz?: string;
+  priceTreatment?: string;
+}
+
+export async function fetchEarlierBars(symbol: string, interval: string, before: number, range: number | { since: number },
+  { signal, chartTz, priceTreatment }: EarlierBarsOptions = {}) {
+  const read = async (from: string, to: string, since = -Infinity) => {
+    const result = await fetchStockData(symbol, interval, from, to, { signal, chartTz });
+    // Dated keys have independent revisions. Only their price basis must match.
+    if (result.error) return { data: [], error: result.error };
+    if (isRebuilt({ priceTreatment }, result.meta ?? {})) throw new HistoryBasisChanged(symbol);
+    const data = result.data.filter(bar => bar.time >= since && bar.time < before);
+    if (!data.length && result.meta?.truncated) return { data, error: 'History truncated' };
+    return { data };
+  };
+  const date = barRequestDate(symbol, before, chartTz);
+  // A linked axis supplies an exact window. Its endpoints can fall inside
+  // different trading days across venues. Only the group may probe further.
+  if (typeof range !== 'number') return read(barRequestDate(symbol, range.since, chartTz), date, range.since);
+  const { fromStr, toStr } = rangeBeforeOldest(Date.parse(date) / 1000, range, 'UTC');
+  const page = await read(fromStr, toStr);
+  // An intraday page can fall entirely inside a holiday or trading halt.
+  // Look one window further, without repeatedly paging a delisted symbol.
+  if (interval === '1day' || page.data.length || page.error || signal?.aborted) return page;
+  const earlier = rangeBeforeOldest(Date.parse(fromStr) / 1000, Math.max(range, 7), 'UTC');
+  return read(earlier.fromStr, earlier.toStr);
 }
 
 /**
@@ -224,6 +294,19 @@ export function advanceWatermark(
   if (current == null) return incoming;
   if (incoming < current - intervalSec * 1000) return incoming;
   return Math.max(current, incoming);
+}
+
+// Check the server's basis before merging any bars, even on an empty delta.
+// A changed series must be seeded again, without the old polling cursor.
+export function nextBarsCursor(interval: string, previous: { basis: SeriesBasis; watermark: number | null },
+  meta: Partial<LoaderMeta>) {
+  const served = basisOf(meta);
+  const rebuilt = isRebuilt(previous.basis, served);
+  return {
+    rebuilt,
+    basis: rebuilt ? served : fillBasis(previous.basis, served),
+    watermark: rebuilt ? null : advanceWatermark(previous.watermark, meta.watermark, INTERVAL_SECONDS[interval] ?? 60),
+  };
 }
 
 /**
@@ -270,34 +353,42 @@ export async function fetchBarsDelta(
   instrument: string,
   interval: string,
   watermark: number | null | undefined,
-  { assetClass, signal }: { assetClass?: string; signal?: AbortSignal } = {},
+  { assetClass, signal, chartTz }: { assetClass?: string; signal?: AbortSignal; chartTz?: string } = {},
 ): Promise<BarsDeltaResult> {
   const schema = intervalToSchema(interval);
   const tz = timezoneForSymbol(instrument);
+  const calendar = schema === 'ohlcv-1d' ? dailyCalendar(instrument) : undefined;
   try {
     const res = await fetchBarsSeries(instrument, schema, {
       after: watermark ?? undefined,
-      assetClass,
+      // Match fetchStockData's route. Bare COMP is a stock even though it also names an index.
+      assetClass: assetClass ?? (isIndexFamilySpelling(instrument) ? 'index' : 'equity'),
       signal,
     });
+    // The server resolves bare pairs (BTCUSD, EURUSD) to a venue key.
+    const key = res.series.header.instrument_key;
+    const utcPair = key && onUTCTradeCalendar(key);
     return {
-      bars: toChartBars(res.series.records, tz),
+      bars: toChartBars(res.series.records, chartTz ?? tz, calendar && utcPair ? dailyCalendar(key) : calendar),
       meta: headerToMeta(res.series.header, res.cache),
       source: 'protocol',
     };
   } catch (err) {
     if (!(err instanceof BarsNotAvailableError)) throw err;
     // Legacy fallback — one full re-fetch.
-    const toStr = dateStrInTz(new Date(), tz);
+    const usTradeDate = onUSTradeCalendar(instrument);
+    const calendarTz = onUTCTradeCalendar(instrument) ? 'UTC' : tz;
+    const toStr = venueTradeDate(Date.now(), calendarTz, usTradeDate);
     let fromStr: string;
     if (watermark != null) {
-      fromStr = dateStrInTz(watermark, tz);
+      fromStr = venueTradeDate(watermark, calendarTz, usTradeDate);
     } else {
       const d = new Date();
       d.setDate(d.getDate() - 3);
-      fromStr = dateStrInTz(d, tz);
+      fromStr = dateStrInTz(d, calendarTz);
     }
-    const result = await fetchStockData(instrument, interval, fromStr, toStr, { signal });
+    const result = await fetchStockData(instrument, interval, fromStr, toStr, { signal, chartTz });
+    if (result.error) throw new Error(result.error, { cause: err });
     return { bars: result.data ?? [], meta: result.meta ?? EMPTY_META, source: 'legacy' };
   }
 }

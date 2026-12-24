@@ -237,7 +237,7 @@ describe('turn deliverables deck', () => {
       { button: 0, ctrlKey: false },
     );
     const items = await screen.findAllByRole('menuitem');
-    expect(items.map((el) => el.textContent)).toEqual(['chat.turnFiles.open', 'filePanel:openInNewTab', 'chat.turnFiles.download']);
+    expect(items.map((el) => el.textContent)).toEqual(['chatView:chat.turnFiles.open', 'filePanel:openInNewTab', 'chatView:chat.turnFiles.download']);
     fireEvent.click(items[2]);
     expect(onDownloadFile).toHaveBeenCalledWith('results/review.md', undefined);
   });
@@ -253,7 +253,7 @@ describe('turn deliverables deck', () => {
       { button: 0, ctrlKey: false },
     );
     const items = await screen.findAllByRole('menuitem');
-    expect(items.map((el) => el.textContent)).toEqual(['chat.turnFiles.open', 'filePanel:openInNewTab']);
+    expect(items.map((el) => el.textContent)).toEqual(['chatView:chat.turnFiles.open', 'filePanel:openInNewTab']);
   });
 
   /**
@@ -304,7 +304,7 @@ describe('turn deliverables deck', () => {
 
     const bubble = container.querySelector('[data-message-id="a0"]')!;
     const deck = bubble.querySelector('[data-testid="turn-files"]')!;
-    const copy = bubble.querySelector('[title="chat.actions.copyMessage"]')!;
+    const copy = bubble.querySelector('[title="chatView:chat.actions.copyMessage"]')!;
     expect(deck.compareDocumentPosition(copy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 

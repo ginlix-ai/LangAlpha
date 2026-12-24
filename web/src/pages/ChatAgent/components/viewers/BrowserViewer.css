@@ -13,6 +13,16 @@
   min-height: 0;
 }
 
+/* Along the page's top edge while it loads, over the frame and taking no input. */
+.browser-viewer-loading {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  border-radius: 0;
+  pointer-events: none;
+}
+
 /* While the person holds the page: the agent is kept out, which nothing on the
    page itself shows. */
 .browser-viewer-strip {
@@ -38,6 +48,37 @@
   cursor: pointer;
   background: none;
   border: none;
+}
+
+/* A command the person runs on their machine, copied whole on a click, so a
+   narrow panel cuts it short rather than its buttons. */
+.browser-viewer-strip-command {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  color: var(--color-text-primary);
+  user-select: all;
+}
+
+.browser-viewer-strip-command + .browser-viewer-strip-action {
+  margin-left: 0;
+}
+
+.browser-viewer-strip-close {
+  display: inline-flex;
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 2px;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  background: none;
+  border: none;
+}
+
+.browser-viewer-strip-close:hover {
+  color: var(--color-text-primary);
 }
 
 .browser-viewer-strip-keys {
@@ -238,10 +279,6 @@
   background-color: var(--color-bg-card);
   border: 1px solid var(--color-border-default);
   box-shadow: var(--shadow-card);
-}
-
-.browser-start-box:focus-within {
-  border-color: var(--color-focus-ring);
 }
 
 .browser-start-input {

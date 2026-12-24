@@ -5,12 +5,12 @@ import { httpCatalogServer } from '@/test/factories';
 import type { CatalogServer } from '@/pages/ChatAgent/utils/api';
 import type { Brokerage } from '@/pages/Plugins/brokerages';
 import { NAV_ITEMS } from '../navItems';
-import { useNavItems } from '../useNavItems';
+import { useNavItems, useShellGates } from '../useNavItems';
 
 /**
- * Which primary nav items get drawn, which is not the same question as which
- * routes exist: /orders is a page about brokers, and someone who has connected
- * none is offered an entry into a list that can only ever be empty for them.
+ * Which primary nav items get drawn, and whether the user's orders are worth
+ * offering at all: someone who has connected no broker is spared a way into a
+ * list that can only ever be empty for them.
  *
  * The gate runs for real here -- only the queries behind it are stubbed, by key --
  * because the interesting part is which catalog row counts as a connected
@@ -61,6 +61,11 @@ function keys() {
   return renderHook(() => useNavItems()).result.current.map((item) => item.key);
 }
 
+/** What the Brokerages section and the desktop menu read before they offer the user's orders. */
+function ordersOffered() {
+  return renderHook(() => useShellGates()).result.current.finance?.orders === true;
+}
+
 beforeEach(() => {
   shipped = [MOOMOO];
   servers = [];
@@ -70,84 +75,82 @@ beforeEach(() => {
 
 describe('the primary nav', () => {
   it('draws every ungated item whatever the gate answers', () => {
-    const ungated = NAV_ITEMS.filter((item) => !item.requires).map((item) => item.key);
+    const ungated = NAV_ITEMS.filter((item) => !item.requires && !item.gate).map((item) => item.key);
     expect(keys()).toEqual(ungated);
     servers = [httpCatalogServer({ url: MOOMOO.url, oauth_status: 'connected' })];
     expect(keys()).toEqual(expect.arrayContaining(ungated));
   });
 
-  it('shows Orders once a shipped brokerage is connected', () => {
+  it('draws every item in its declared place once its feature is on, and none for orders', () => {
     servers = [httpCatalogServer({ name: 'moomoo', url: MOOMOO.url, oauth_status: 'connected' })];
     features = [{ key: 'org_library', enabled: true }, { key: 'drive', enabled: true }];
-    expect(keys()).toContain('/orders');
-    // In its declared place, not appended: the gate filters the list, it does
-    // not rebuild it.
     expect(keys()).toEqual(NAV_ITEMS.map((item) => item.key));
+    // They live under Plugins → Brokerages.
+    expect(keys()).not.toContain('/orders');
   });
 
-  it('shows the Library only where the organization library is on for the account', () => {
-    expect(keys()).not.toContain('/library');
+  it('shows the Drive only where its feature is on', () => {
+    expect(keys()).not.toContain('/drive');
     features = undefined;
-    expect(keys()).not.toContain('/library');
-    features = [{ key: 'org_library', enabled: false }];
-    expect(keys()).not.toContain('/library');
-    features = [{ key: 'org_library', enabled: true }];
-    expect(keys()).toContain('/library');
-  });
-
-  it('shows the Drive only where its feature is on, apart from the library', () => {
+    expect(keys()).not.toContain('/drive');
     features = [{ key: 'org_library', enabled: true }];
     expect(keys()).not.toContain('/drive');
     features = [{ key: 'drive', enabled: true }];
     expect(keys()).toContain('/drive');
-    expect(keys()).not.toContain('/library');
   });
 
-  it('hides Orders while the answer is still in flight', () => {
+  it('draws no item of its own for the knowledge bases, which the Drive holds', () => {
+    features = [{ key: 'org_library', enabled: true }, { key: 'drive', enabled: true }];
+    expect(keys()).not.toContain('/knowledge');
+  });
+});
+
+describe('whether orders are offered', () => {
+  it('holds orders back while the answer is still in flight', () => {
     servers = undefined;
-    expect(keys()).not.toContain('/orders');
+    expect(ordersOffered()).toBe(false);
     servers = [httpCatalogServer({ url: MOOMOO.url, oauth_status: 'connected' })];
     shipped = undefined;
-    expect(keys()).not.toContain('/orders');
+    expect(ordersOffered()).toBe(false);
   });
 
-  it('hides Orders when the user has connected nothing and placed nothing', () => {
-    expect(keys()).not.toContain('/orders');
+  it('holds orders back when the user has connected nothing and placed nothing', () => {
+    expect(ordersOffered()).toBe(false);
   });
 
-  it('shows Orders for a ledger with history and no broker left', () => {
+  it('offers orders for a ledger with history and no broker left', () => {
     ledgerRows = 1;
-    expect(keys()).toContain('/orders');
+    expect(ordersOffered()).toBe(true);
     // The broker answer is not even needed once the ledger has said yes.
     servers = undefined;
     shipped = undefined;
-    expect(keys()).toContain('/orders');
+    expect(ordersOffered()).toBe(true);
   });
 
-  it('shows Orders for a connected broker before the ledger has answered', () => {
+  it('offers orders for a connected broker before the ledger has answered', () => {
     ledgerRows = undefined;
     servers = [httpCatalogServer({ url: MOOMOO.url, oauth_status: 'connected' })];
-    expect(keys()).toContain('/orders');
+    expect(ordersOffered()).toBe(true);
   });
 
-  it('hides Orders while only the ledger is still in flight and no broker is connected', () => {
+  it('holds orders back while only the ledger is still in flight and no broker is connected', () => {
     ledgerRows = undefined;
-    expect(keys()).not.toContain('/orders');
+    expect(ordersOffered()).toBe(false);
   });
 
   it('does not count a connection that is not live', () => {
     for (const status of ['needs_reauth', 'revoked', 'refresh_ambiguous'] as const) {
       servers = [httpCatalogServer({ url: MOOMOO.url, oauth_status: status })];
-      expect(keys()).not.toContain('/orders');
+      expect(ordersOffered()).toBe(false);
     }
     // Nor an added-but-never-connected row, which carries no status at all.
     servers = [httpCatalogServer({ url: MOOMOO.url })];
-    expect(keys()).not.toContain('/orders');
+    expect(ordersOffered()).toBe(false);
   });
 
   it('does not count an ordinary connected server', () => {
     servers = [httpCatalogServer({ name: 'notion', oauth_status: 'connected' })];
-    expect(keys()).not.toContain('/orders');
+    expect(ordersOffered()).toBe(false);
   });
 
   it('does not count a row the user pointed at another address', () => {
@@ -160,13 +163,6 @@ describe('the primary nav', () => {
         oauth_status: 'connected',
       }),
     ];
-    expect(keys()).not.toContain('/orders');
-  });
-
-  it('leaves the gated route itself alone', () => {
-    // Hiding an entry is not a route guard: /orders stays in the shared config
-    // that the active-state matcher reads, so the page is reachable by URL and
-    // lights the nav up if the user is standing on it.
-    expect(NAV_ITEMS.map((item) => item.key)).toContain('/orders');
+    expect(ordersOffered()).toBe(false);
   });
 });

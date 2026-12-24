@@ -50,7 +50,6 @@ function inputs(over: Partial<Inputs> = {}): Inputs {
     isHome: false,
     awaitingAnswer: false,
     from: null,
-    onSelectAgent: vi.fn(),
     onOpenSubagentTask: vi.fn(),
     onOpenCommand: vi.fn(),
     onOpenStatusPanel: vi.fn(),
@@ -70,6 +69,17 @@ function readStatus(messages: ChatMessage[], { isLoading = false, awaitingAnswer
 }
 
 describe('useThreadStatusValue', () => {
+  it('opens an existing status-only card through the same task loader as a transcript link', () => {
+    const open = vi.fn();
+    const task = { description: 'Review the filings', type: 'research', status: 'completed' };
+    const { result } = renderStatus({
+      cards: { 'subagent-task:a': { subagentData: { ...task, messages: [], lastActivityMs: Date.now() } } },
+      onOpenSubagentTask: open,
+    });
+    result.current.status.onOpenTask('task:a');
+    expect(open).toHaveBeenCalledWith({ subagentId: 'task:a', ...task });
+  });
+
   it('puts a running plan in the tray and leaves it out of the transcript', () => {
     const { status, plansUnderMessages } = readStatus(transcript('completed', 'in_progress'), { isLoading: true });
     expect(status.contents?.plan).toBe(status.latestPlan?.steps);
@@ -146,7 +156,7 @@ function analyst(status: RosterAnalyst['status'], running: boolean): RosterAnaly
   return { threadId: `t-${status}`, workspaceId: 'w-1', workspaceName: null, title: null, status, running };
 }
 
-const NO_WORK: TrayWork = { watch: null, wakeups: null, commands: null, tasks: null, analysts: null, reportBack: null };
+const NO_WORK: TrayWork = { watch: null, wakeups: null, commands: null, tasks: null, analysts: null, reportBack: null, linked: null };
 
 function waits(work: Partial<TrayWork>, awaitingAnswer = false): boolean {
   const tray = { ...NO_WORK, ...work };

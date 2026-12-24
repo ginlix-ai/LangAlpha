@@ -30,17 +30,17 @@ from src.server.services.ssh_pairing.dial import source_addresses
 from src.server.services.ssh_pairing.flow import connect, issue_tunnel, report
 from src.server.services.ssh_pairing.script import pairing_key, render_script
 from src.server.services.ssh_pairing.state import (
-    EXPIRED,
     PairingNotFound,
     create_pairing,
+    expired,
     pairing_status,
 )
 
 __all__ = [
-    "EXPIRED",
     "PairingNotFound",
     "connect",
     "create_pairing",
+    "expired",
     "issue_tunnel",
     "pairing_key",
     "pairing_status",

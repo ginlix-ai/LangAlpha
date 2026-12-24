@@ -148,8 +148,8 @@ const LA_ITEMS: ToolActivityItem[] = [
 ];
 
 const TASKS: RosterTask[] = [
-  { id: 'task:k7Xm2p', name: 'Task-k7Xm2p', description: 'Compare momentum papers', isMainAgent: false, status: 'active', running: true },
-  { id: 'task:Qm3xLp', name: 'Task-Qm3xLp', description: 'Summarize the Fed minutes', isMainAgent: false, status: 'completed', running: false },
+  { id: 'task:k7Xm2p', name: 'Task-k7Xm2p', description: 'Compare momentum papers', status: 'active', running: true },
+  { id: 'task:Qm3xLp', name: 'Task-Qm3xLp', description: 'Summarize the Fed minutes', status: 'completed', running: false },
 ];
 
 type CommandReport = Extract<MessageProvenance, { kind: 'command_report' }>;
@@ -188,7 +188,7 @@ function Surfaces(): React.ReactElement {
   const [opened, setOpened] = useState<string | null>(null);
   const running = runningCommands(listing);
   const contents: TrayContents = {
-    plan: null, watch: null, wakeups: null, analysts: null, reportBack: null,
+    plan: null, watch: null, wakeups: null, analysts: null, reportBack: null, linked: null,
     commands: running.length ? running : null,
     tasks: { rows: TASKS, unnamedRunning: false },
   };

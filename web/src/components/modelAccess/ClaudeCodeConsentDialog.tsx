@@ -15,21 +15,21 @@ export function ConsentTerms({ className }: { className?: string }) {
   const { t } = useTranslation();
   return (
     <div className={cn('flex flex-col gap-3 text-sm', className)} style={{ color: 'var(--color-text-secondary)' }}>
-      <p>{t('modelAccess.claudeCode.consent.encrypted')}</p>
-      <p>{t('modelAccess.claudeCode.consent.unattended')}</p>
+      <p>{t('models:modelAccess.claudeCode.consent.encrypted')}</p>
+      <p>{t('models:modelAccess.claudeCode.consent.unattended')}</p>
       <p>
-        {t('modelAccess.claudeCode.consent.terms')}{' '}
+        {t('models:modelAccess.claudeCode.consent.terms')}{' '}
         <a
           href={ANTHROPIC_TERMS_URL}
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex items-center gap-1 underline underline-offset-2 hover:opacity-80"
         >
-          {t('modelAccess.claudeCode.consent.termsLink')}
+          {t('models:modelAccess.claudeCode.consent.termsLink')}
           <ExternalLink aria-hidden="true" className="h-3 w-3" />
         </a>
       </p>
-      <p>{t('modelAccess.claudeCode.consent.undo')}</p>
+      <p>{t('models:modelAccess.claudeCode.consent.undo')}</p>
     </div>
   );
 }
@@ -41,13 +41,13 @@ export function ConsentDialog({ onConfirm, onClose }: { onConfirm: () => void; o
   return (
     <ModalShell
       labelId={titleId}
-      title={t('modelAccess.claudeCode.consent.title')}
+      title={t('models:modelAccess.claudeCode.consent.title')}
       onClose={onClose}
       stacked
       footer={
         <div className="flex items-center justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>{t('common.cancel')}</Button>
-          <Button type="button" onClick={onConfirm}>{t('modelAccess.claudeCode.consent.confirm')}</Button>
+          <Button type="button" onClick={onConfirm}>{t('models:modelAccess.claudeCode.consent.confirm')}</Button>
         </div>
       }
     >
@@ -70,7 +70,7 @@ export function ConsentForm({ agreed, locked, onAgree }: { agreed: boolean; lock
     <section aria-labelledby={titleId} data-testid="token-consent" className="shell-box flex flex-col gap-2.5 px-4 py-3.5">
       <h3 id={titleId} className="flex items-center gap-2 text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
         <ShieldCheck aria-hidden="true" className="h-4 w-4 shrink-0" style={{ color: 'var(--color-text-secondary)' }} />
-        {t('modelAccess.claudeCode.consent.title')}
+        {t('models:modelAccess.claudeCode.consent.title')}
       </h3>
       <ConsentTerms className="gap-2 text-xs leading-relaxed" />
       <CheckboxChoice
@@ -80,7 +80,7 @@ export function ConsentForm({ agreed, locked, onAgree }: { agreed: boolean; lock
         size="md"
         className="mt-1 items-center gap-2.5 self-start text-sm font-medium"
       >
-        <span style={{ color: 'var(--color-text-primary)' }}>{t('modelAccess.claudeCode.consent.agree')}</span>
+        <span style={{ color: 'var(--color-text-primary)' }}>{t('models:modelAccess.claudeCode.consent.agree')}</span>
       </CheckboxChoice>
     </section>
   );

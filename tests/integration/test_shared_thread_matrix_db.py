@@ -25,6 +25,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import HTTPException
 
+from harness.core.sandbox.search_found import GlobListing
+
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 ORG, TEAM = "org-matrix", "team-semis"
@@ -40,7 +42,7 @@ ROOT = "/home/workspace"
 @pytest.fixture(autouse=True)
 def _tuple_rows(patched_get_db_connection, monkeypatch):
     from src.server.database import pool, thread_transcripts
-    from tests.integration.test_steer_outbox_db import _app_rows
+    from tests.integration.thread_fixtures import app_rows as _app_rows
 
     _app_rows(monkeypatch)
     # The transcript reads index their rows by position, as the app's pool hands them.
@@ -85,9 +87,13 @@ async def _seed(conn) -> SimpleNamespace:
                 (workspace, owner, name, name),
             )
         await cur.execute(
-            "INSERT INTO shared_workspaces (workspace_id, holder_id, org_id, created_by,"
-            " team_id, team_since) VALUES (%s, %s, %s, %s, %s, now())",
-            (ws, HOLDER, ORG, MAYA, TEAM),
+            "INSERT INTO shared_workspaces (workspace_id, holder_id, org_id, created_by)"
+            " VALUES (%s, %s, %s, %s)",
+            (ws, HOLDER, ORG, MAYA),
+        )
+        await cur.execute(
+            "INSERT INTO shared_workspace_teams(workspace_id, team_id, position) VALUES (%s, %s, 1)",
+            (ws, TEAM),
         )
         for uid, role in ((MAYA, "member"), (LEE, "member"), (NATE, "manager")):
             await cur.execute(
@@ -149,6 +155,7 @@ async def test_the_thread_by_id_and_the_lists(patched_get_db_connection, cleanup
         workspace_threads_for_member,
     )
     from src.server.database.search.read import search_threads
+    from src.server.database.search.scope import Scope
     from src.server.database.workspace import get_workspace
     from src.server.services.shared_workspaces.access import thread_access, workspace_access
 
@@ -173,7 +180,7 @@ async def test_the_thread_by_id_and_the_lists(patched_get_db_connection, cleanup
             continue
         page, _ = await workspace_threads_for_member(s.ws, who)
         recents, _ = await threads_with_shared(who, [s.ws])
-        found = await search_threads(who, ["Orchid"], limit=20, shared=[s.ws])
+        found = await search_threads(Scope(who, shared=[s.ws]), ["Orchid"], limit=20)
         assert ids(page) == sees[who], who
         assert ids(recents) & {s.private, s.shared} == sees[who], who
         assert {m.thread_id for m in found} & {s.private, s.shared} == sees[who], who
@@ -199,7 +206,9 @@ def files(monkeypatch):
     sandbox.is_ready.return_value = True
     sandbox.validate_path.return_value = True
     sandbox.virtualize_path = lambda p: p
-    sandbox.aglob_files = AsyncMock(side_effect=lambda *a, **k: [f"{ROOT}/{p}" for p in stored])
+    sandbox.aglob_files = AsyncMock(
+        side_effect=lambda *a, **k: GlobListing([f"{ROOT}/{p}" for p in stored])
+    )
 
     @asynccontextmanager
     async def acquire(workspace_id, _caller):
@@ -298,7 +307,7 @@ def _served_on_computer(workspace_id: str, layout, owner: str):
 async def test_a_threads_transcript(patched_get_db_connection, cleanup_tables, seats):
     """The computer's agents read the shared thread's transcript and none
     kept private; a turn in the private thread reads it only as Maya's."""
-    from ptc_agent.core.paths import SandboxLayout
+    from harness.core.paths import SandboxLayout
     from src.server.services.livefs.history_files import private_thread_history
 
     async with patched_get_db_connection() as conn:
@@ -333,7 +342,7 @@ async def test_a_threads_transcript(patched_get_db_connection, cleanup_tables, s
 def published(monkeypatch):
     """Every event put on a Redis channel, as each feed connection would
     receive it."""
-    from src.server.services import thread_lifecycle_feed
+    from src.server.ports import thread_lifecycle_feed
 
     sent: list[dict] = []
 
@@ -350,7 +359,7 @@ async def test_a_feed_event(patched_get_db_connection, cleanup_tables, seats, pu
     everyone the workspace reaches and names the thread only to them."""
     from src.server.services.artifacts.events import publish_comment_change
     from src.server.services.shared_workspaces.feed import SharedFeed
-    from src.server.services.thread_lifecycle_feed import publish_thread_title
+    from src.server.services.thread_feed import publish_thread_title
 
     async with patched_get_db_connection() as conn:
         s = await _seed(conn)

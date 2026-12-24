@@ -1,7 +1,7 @@
 """Tests for the thread `/watch` SSE endpoint (src/server/app/threads.py).
 
 Regression guard for the report-back persistent-watch fix: a Chief of Staff thread can
-dispatch N concurrent PTC analyses whose report-backs arrive as separate runs.
+dispatch N concurrent analyst runs whose report-backs arrive as separate runs.
 The watch must forward EVERY ``workflow_started`` wake on one pub/sub
 subscription — the old one-shot ``break`` after the first wake dropped wake #2+,
 so only the first report-back streamed and the rest needed a page refresh.
@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from src.server.services.report_back.handoff.keys import (
+from src.server.contracts.handoff_keys import (
     thread_wake_key,
     thread_wake_pattern,
 )
@@ -103,7 +103,7 @@ async def test_watch_forwards_every_wake_on_one_subscription(
     with as_owner(THREADS_MOD), patch(
         "src.utils.cache.redis_cache.get_cache_client", return_value=cache
     ), patch(
-        "src.server.services.workspace_status_pubsub.get_shared_pubsub_client",
+        "src.utils.cache.pubsub_pool.get_shared_pubsub_client",
         AsyncMock(return_value=client),
     ), patch.object(wake, "WAKE_KEEPALIVE_INTERVAL", 0.05), patch.object(
         wake, "WAKE_MAX_WATCH_DURATION", 2.0

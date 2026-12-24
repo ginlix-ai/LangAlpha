@@ -1,6 +1,6 @@
 """Coverage for the report-back dispatch caps (per-thread + per-user).
 
-A Chief of Staff thread can fan out many background PTC analyses, but unbounded fan-out
+A Chief of Staff thread can fan out many background analyses, but unbounded fan-out
 would overload the single backend. ``report_back.reserve()`` admits a dispatch
 under both caps as ONE atomic Redis script *before* the dispatch POST (rolled
 back gen-gated on failure), so racing calls can't both pass the check then
@@ -17,9 +17,9 @@ from src.server.services.report_back.handoff import reserve as T
 from tests.unit.server.handlers.chat.redis_fakes import FakeCache as _FakeCache
 
 
-async def _reserve_err(dispatcher, ptc, user) -> str | None:
+async def _reserve_err(dispatcher, analyst, user) -> str | None:
     """Reserve a slot like a successful dispatch; return the cap error."""
-    async with T.reserve(dispatcher, ptc, f"ws-{ptc}", "fws-1", user) as slot:
+    async with T.reserve(dispatcher, analyst, f"ws-{analyst}", "fws-1", user) as slot:
         if slot.error is None:
             slot.commit()
         return slot.error
@@ -78,21 +78,32 @@ async def test_idempotent_redispatch_does_not_count_against_cap(cache):
 
 @pytest.mark.asyncio
 async def test_uncommitted_reserve_rolls_back_both_sets_and_origin(cache):
-    dispatcher, user, ptc = "cos-1", "u-1", "p0"
-    async with T.reserve(dispatcher, ptc, "ws-1", "fws-1", user) as slot:
+    dispatcher, user, analyst = "cos-1", "u-1", "p0"
+    async with T.reserve(dispatcher, analyst, "ws-1", "fws-1", user) as slot:
         assert slot.error is None
         assert slot.wired is True
         assert slot.dispatch_gen
-        assert ptc in cache.client.sets[f"handoff_watch:{dispatcher}"]
-        assert ptc in cache.client.sets[f"handoff_user_pending:{user}"]
-        assert cache.kv[T.ptc_origin_key(ptc)]["dispatch_gen"] == slot.dispatch_gen
+        assert analyst in cache.client.sets[f"handoff_watch:{dispatcher}"]
+        assert analyst in cache.client.sets[f"handoff_user_pending:{user}"]
+        assert cache.kv[T.origin_key(analyst)]["dispatch_gen"] == slot.dispatch_gen
         # ...exit WITHOUT commit -> rollback
 
-    assert ptc not in cache.client.sets[f"handoff_watch:{dispatcher}"]
-    assert ptc not in cache.client.sets[f"handoff_user_pending:{user}"]
-    assert T.ptc_origin_key(ptc) not in cache.kv
+    assert analyst not in cache.client.sets[f"handoff_watch:{dispatcher}"]
+    assert analyst not in cache.client.sets[f"handoff_user_pending:{user}"]
+    assert T.origin_key(analyst) not in cache.kv
     # A freed slot is reusable.
     assert await _reserve_err(dispatcher, "p-new", user) is None
+
+
+@pytest.mark.asyncio
+async def test_the_origin_names_the_analyst_under_both_names(cache):
+    """The build before this one reads the analyst's thread and workspace of
+    an origin only under the earlier keys."""
+    async with T.reserve("cos-1", "p0", "ws-1", "fws-1", "u-1") as slot:
+        slot.commit()
+    origin = cache.kv[T.origin_key("p0")]
+    assert origin["analyst_thread_id"] == origin["ptc_thread_id"] == "p0"
+    assert origin["analyst_workspace_id"] == origin["ptc_workspace_id"] == "ws-1"
 
 
 @pytest.mark.asyncio
@@ -100,24 +111,24 @@ async def test_refresh_rollback_restores_prev_origin_and_memberships(cache):
     """A continuation reserve of an existing pair stashes the previous origin;
     its uncommitted exit restores that incarnation and srems NOTHING it did
     not add — the live pair keeps its membership and its own generation."""
-    dispatcher, user, ptc = "cos-1", "u-1", "T"
+    dispatcher, user, analyst = "cos-1", "u-1", "T"
 
-    assert await _reserve_err(dispatcher, ptc, user) is None  # committed incarnation
-    first_gen = cache.kv[T.ptc_origin_key(ptc)]["dispatch_gen"]
+    assert await _reserve_err(dispatcher, analyst, user) is None  # committed incarnation
+    first_gen = cache.kv[T.origin_key(analyst)]["dispatch_gen"]
     assert first_gen
 
-    async with T.reserve(dispatcher, ptc, "ws-T", "fws-1", user) as slot:
+    async with T.reserve(dispatcher, analyst, "ws-T", "fws-1", user) as slot:
         assert slot.error is None
         assert slot.wired is True
         assert slot._added == {"watch": False, "user": False}
         # The refresh bumped the generation in place...
-        assert cache.kv[T.ptc_origin_key(ptc)]["dispatch_gen"] == slot.dispatch_gen
+        assert cache.kv[T.origin_key(analyst)]["dispatch_gen"] == slot.dispatch_gen
         assert slot.dispatch_gen != first_gen
 
     # ...and the uncommitted exit restored the previous incarnation wholesale.
-    assert cache.kv[T.ptc_origin_key(ptc)]["dispatch_gen"] == first_gen
-    assert ptc in cache.client.sets[f"handoff_watch:{dispatcher}"]
-    assert ptc in cache.client.sets[f"handoff_user_pending:{user}"]
+    assert cache.kv[T.origin_key(analyst)]["dispatch_gen"] == first_gen
+    assert analyst in cache.client.sets[f"handoff_watch:{dispatcher}"]
+    assert analyst in cache.client.sets[f"handoff_user_pending:{user}"]
 
 
 @pytest.mark.asyncio
@@ -128,26 +139,26 @@ async def test_rollback_is_noop_after_a_rival_rewrote_the_origin(cache):
     dispatch depends on, nor touch its origin — the gen CAS makes it a
     no-op. (The in-process interleaving is now impossible: same-pair
     lifecycles serialize on the pair lock.)"""
-    dispatcher, user, ptc = "cos-1", "u-1", "p-race"
+    dispatcher, user, analyst = "cos-1", "u-1", "p-race"
 
-    async with T.reserve(dispatcher, ptc, "ws-1", "fws-1", user) as slot_a:
+    async with T.reserve(dispatcher, analyst, "ws-1", "fws-1", user) as slot_a:
         assert slot_a._added == {"watch": True, "user": True}
         # A rival worker's reserve commits mid-flight: same memberships,
         # origin rewritten under ITS generation (Redis-side state is what
         # the rollback CAS sees; the asyncio lock doesn't span processes).
-        rival = dict(cache.kv[T.ptc_origin_key(ptc)])
+        rival = dict(cache.kv[T.origin_key(analyst)])
         rival["dispatch_gen"] = "g-rival"
-        cache.kv[T.ptc_origin_key(ptc)] = rival
+        cache.kv[T.origin_key(analyst)] = rival
         # A exits without commit -> its rollback runs against the rival's gen.
 
-    assert ptc in cache.client.sets[f"handoff_watch:{dispatcher}"]
-    assert ptc in cache.client.sets[f"handoff_user_pending:{user}"]
-    assert cache.kv[T.ptc_origin_key(ptc)]["dispatch_gen"] == "g-rival"
+    assert analyst in cache.client.sets[f"handoff_watch:{dispatcher}"]
+    assert analyst in cache.client.sets[f"handoff_user_pending:{user}"]
+    assert cache.kv[T.origin_key(analyst)]["dispatch_gen"] == "g-rival"
 
 
 @pytest.mark.asyncio
 async def test_cross_dispatcher_reserve_proceeds_unwired_touching_nothing(cache):
-    """A PTC whose origin belongs to a DIFFERENT Chief of Staff thread can't be wired
+    """An analyst whose origin belongs to a DIFFERENT Chief of Staff thread can't be wired
     twice: the reserve returns unwired without mutating any state."""
     other_origin = {
         "origin": "home",
@@ -156,13 +167,13 @@ async def test_cross_dispatcher_reserve_proceeds_unwired_touching_nothing(cache)
         "user_id": "u-2",
         "dispatch_gen": "gen-other",
     }
-    cache.kv[T.ptc_origin_key("p1")] = other_origin
+    cache.kv[T.origin_key("p1")] = other_origin
     async with T.reserve("cos-1", "p1", "ws-1", "fws-1", "u-1") as slot:
         assert slot.error is None
         assert slot.wired is False
         assert slot.dispatch_gen is None
 
-    assert cache.kv[T.ptc_origin_key("p1")] == other_origin
+    assert cache.kv[T.origin_key("p1")] == other_origin
     assert "p1" not in cache.client.sets.get("handoff_watch:cos-1", set())
     assert "p1" not in cache.client.sets.get("handoff_user_pending:u-1", set())
 
@@ -178,8 +189,8 @@ async def test_over_cap_reserve_reaps_orphaned_members_and_retries(cache):
         assert await _reserve_err(dispatcher, f"p{i}", user) is None
     # Strand two members: their origins vanish (TTL expiry of a lost-reply
     # reservation) but the memberships remain.
-    for ptc in ("p0", "p1"):
-        del cache.kv[T.ptc_origin_key(ptc)]
+    for analyst in ("p0", "p1"):
+        del cache.kv[T.origin_key(analyst)]
 
     assert await _reserve_err(dispatcher, "p-new", user) is None
     assert "p0" not in cache.client.sets[f"handoff_watch:{dispatcher}"]
@@ -195,12 +206,12 @@ async def test_same_pair_lifecycles_serialize_no_resurrection(cache):
     prev, A fails, B fails -> B's rollback would restore A's already-failed
     incarnation. The per-pair lock serializes whole lifecycles, so B only
     starts after A's rollback settled and the interleaving cannot exist."""
-    dispatcher, user, ptc = "cos-1", "u-1", "p-race"
+    dispatcher, user, analyst = "cos-1", "u-1", "p-race"
     a_inside = asyncio.Event()
     a_release = asyncio.Event()
 
     async def cycle_a():
-        async with T.reserve(dispatcher, ptc, "ws-1", "fws-1", user) as slot:
+        async with T.reserve(dispatcher, analyst, "ws-1", "fws-1", user) as slot:
             assert slot.error is None
             a_inside.set()
             await a_release.wait()
@@ -208,7 +219,7 @@ async def test_same_pair_lifecycles_serialize_no_resurrection(cache):
 
     async def cycle_b():
         await a_inside.wait()
-        async with T.reserve(dispatcher, ptc, "ws-1", "fws-1", user) as slot:
+        async with T.reserve(dispatcher, analyst, "ws-1", "fws-1", user) as slot:
             # B could only enter after A's whole lifecycle (incl. rollback)
             # finished: A's state is gone, B reserves FRESH (no prev stash).
             assert slot._prev_origin_raw is None
@@ -223,9 +234,9 @@ async def test_same_pair_lifecycles_serialize_no_resurrection(cache):
     await asyncio.gather(task_a, task_b)
 
     # No resurrected incarnation: everything rolled back clean.
-    assert T.ptc_origin_key(ptc) not in cache.kv
-    assert ptc not in cache.client.sets.get(f"handoff_watch:{dispatcher}", set())
-    assert ptc not in cache.client.sets.get(f"handoff_user_pending:{user}", set())
+    assert T.origin_key(analyst) not in cache.kv
+    assert analyst not in cache.client.sets.get(f"handoff_watch:{dispatcher}", set())
+    assert analyst not in cache.client.sets.get(f"handoff_user_pending:{user}", set())
     assert T._pair_locks == {}
 
 

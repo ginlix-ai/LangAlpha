@@ -14,16 +14,16 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, Mapping, Optional, Tuple
 
-from src.server.database import order_attempts as attempts_db
+from src.packs.finance.database import order_attempts as attempts_db
 from src.server.database.wakeups import arm as arm_db
 from src.server.database.wakeups.contract import as_datetime
 from src.server.services.brokerage_capabilities import OrderAction
 from src.server.services.brokerage_orders import AttemptStatus
 from src.server.services.brokerage_orders.models import outcome_key, partly_filled
 from src.server.services.brokerage_orders.view import order_price, order_view, plain
-from src.server.services.features import user_feature_enabled_or
+from src.server.services.features import effective_flags_for_user
 from src.server.services.wakeups.message import user_timezone
-from src.tools.wakeups.clock import when, zone_of
+from src.server.contracts.wakeup_clock import when, zone_of
 from src.tools.wakeups.orders import Unfollowable, follow_spec
 from src.tools.wakeups.schedule import MAX_PENDING
 from src.tools.wakeups.wording import PLACED_AT_AVG, PLACED_LINES, PLACED_WATCH
@@ -79,13 +79,19 @@ async def placed_note(
     if state is None:
         return None, None
     order_id = attempt.get("vendor_order_id")
-    if status not in _WATCHED or not order_id or not thread_id:
+    submission = (attempt.get("order_json") or {}).get("submission_id")
+    if status not in _WATCHED or not (order_id or submission) or not thread_id:
         return state, None
     # Fails closed: a wakeup the user turned off is a turn they did not ask for.
-    if not await user_feature_enabled_or(str(user_id), "wakeups", on_error=False):
+    try:
+        flags = await effective_flags_for_user(str(user_id))
+    except Exception:
+        logger.warning("[ORDERS] Could not check wakeup settings", exc_info=True)
+        return f"{state} {PLACED_WATCH['settings_unavailable']}", None
+    if not flags.get("wakeups"):
         # No schedule_wakeup either, so there is nothing to point it at.
         return state, None
-    if not await user_feature_enabled_or(str(user_id), "order_wakeups", on_error=False):
+    if not flags.get("order_wakeups"):
         return f"{state} {PLACED_WATCH['auto_off']}", None
     watch, row = await _watch(attempt, user_id, thread_id, now or datetime.now(timezone.utc))
     return f"{state} {watch}", row
@@ -131,6 +137,8 @@ def _state_line(attempt: Mapping[str, Any], status: Any) -> Optional[str]:
         ),
         "reason": ((attempt.get("failure") or {}).get("message") or "no reason given"),
     }
+    if not fields["order_id"] and status in (AttemptStatus.SUBMITTED, AttemptStatus.WORKING):
+        return "Order ledger: submitted, awaiting a brokerage order ID. Do not resubmit."
     if status in _ENDS:
         key = outcome_key(status, filled_qty)
     elif status in (AttemptStatus.SUBMITTED, AttemptStatus.WORKING):

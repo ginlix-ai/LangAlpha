@@ -8,24 +8,26 @@ binding and carries nothing but the ids that scope its writes.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import Sequence
 from typing import Any, Mapping
 
 from langchain_core.messages import ToolMessage
 
-from ptc_agent.agent.middleware.order_governance import (
+from src.packs.finance.order_governance import (
     ExecutionGrant,
     Proposed,
     Refusal,
     Settled,
 )
-from ptc_agent.agent.provenance.types import (
+from harness.agent.provenance.types import (
     fingerprint_result,
     hash_args,
     redact_args,
 )
 from src.config.env import EGRESS_RELAY_SECRET
-from src.server.database.order_attempts import (
+from src.packs.finance.database.order_attempts import (
     complete_attempt,
     consume_attempt,
     decide_attempt,
@@ -36,26 +38,30 @@ from src.server.database.order_attempts import (
     latest_attempt_for_vendor_order,
     refuse_attempt,
 )
-from src.server.database.order_reconciliation import refuse_cut_off_proposal
+from src.packs.finance.database.order_reconciliation import refuse_cut_off_proposal
 from src.server.models.orders import (
     attempt_row_to_response,
     order_summary,
     receipt_from_attempt,
 )
-from src.server.services.brokerage_capabilities import OrderAction
+from src.server.services.brokerage_capabilities import OrderAction, OrderMode
 from src.server.services.brokerage_orders import (
+    REFUSAL_PREFIX,
     AttemptStatus,
     BrokerOrder,
     Failure,
     OrderOutcome,
     adapter_for,
+    argument_problem,
     pre_vendor_outcome,
 )
+from src.server.services.brokerage_orders.base import SubmissionStatus
 from src.server.services.egress.execution_token import (
     ExecutionTokenError,
     mint_execution_token,
 )
 from src.server.services.wakeups.placed import placed_note
+from src.utils import refusals
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +73,24 @@ ORDER_WAKEUP_KEY = "order_wakeup"
 
 def _sha256_of(args: Mapping[str, Any] | None) -> str | None:
     return (hash_args(dict(args or {})) or {}).get("sha256")
+
+
+def _argument_problem(
+    vendor: str, stamp: Mapping[str, Any], args: Mapping[str, Any]
+) -> str | None:
+    """Why this call's arguments cannot be shown as the order they send,
+    read with the vendor's adapter where there is one. The parameters come
+    off the binder's stamp, which names the tool's declared ones."""
+    parameters = stamp.get("parameters")
+    declared = (
+        [str(p) for p in parameters] if isinstance(parameters, (list, tuple)) else None
+    )
+    adapter = adapter_for(vendor)
+    return argument_problem(
+        dict(args or {}),
+        parameters=declared,
+        aliases=adapter.request_aliases if adapter else (),
+    )
 
 
 class OrderAttemptLedger:
@@ -107,6 +131,25 @@ class OrderAttemptLedger:
         order = stamp.get("order") if isinstance(stamp.get("order"), Mapping) else {}
         approval_required = bool(stamp.get("approval"))
         parsed = self._parse_request(vendor, tool, args)
+        problem = _argument_problem(vendor, stamp, args)
+        action, mode = order.get("action"), order.get("mode")
+        if approval_mode := order.get("approval_mode"):
+            if parsed is None or not parsed.action or not parsed.account_ref:
+                problem = "Invalid order. Include the explicit account and action"
+            else:
+                action = parsed.action
+                if not problem:
+                    try:
+                        mode, broker_label = await self._verified_account(
+                            vendor, stamp.get("server"), parsed.account_ref
+                        )
+                        parsed = parsed.model_copy(update={"broker_label": broker_label})
+                    except Exception:
+                        logger.warning("[ORDERS] account mode unavailable for %s", vendor)
+                        problem = "Could not verify the selected account's trading mode"
+                parsed = parsed.model_copy(
+                    update={"mode": mode, "approval_mode": OrderMode(approval_mode)}
+                )
         row = await insert_attempt(
             user_id=self._user_id,
             message_id=message_id,
@@ -118,21 +161,38 @@ class OrderAttemptLedger:
             turn_index=self._turn_index,
             server=stamp.get("server"),
             tool=tool,
-            action=order.get("action"),
-            mode=order.get("mode"),
+            action=action,
+            mode=mode,
             account_ref=parsed.account_ref if parsed else None,
             args=redact_args(dict(args or {})),
             args_sha256=_sha256_of(args),
             order=parsed.to_json() if parsed else None,
             approval_required=approval_required,
             status=(
-                AttemptStatus.PROPOSED if approval_required else AttemptStatus.APPROVED
+                AttemptStatus.PROPOSED if approval_required or problem else AttemptStatus.APPROVED
             ),
-            parent_attempt_id=await self._parent_of(
-                vendor, parsed, order.get("action")
-            ),
+            parent_attempt_id=await self._parent_of(vendor, parsed, action),
         )
         attempt = attempt_row_to_response(row)
+        # Written first and refused after, so the call still has the attempt
+        # it is settled by: an order the card could show one way and the
+        # vendor run another is never put to the user, and its execution finds
+        # it refused. A row a resume finds already decided is left alone.
+        if problem is not None and attempt.status in (
+            AttemptStatus.PROPOSED,
+            AttemptStatus.APPROVED,
+        ):
+            refusals.refused(
+                logger, "orders.arguments",
+                "[ORDERS] brokerage %s tool %r: attempt %s refused before approval: %s",
+                vendor, tool, attempt.attempt_id, problem,
+                key=(self._user_id, vendor, tool),
+            )
+            refused = await refuse_attempt(
+                attempt.attempt_id, f"{REFUSAL_PREFIX} {problem}. The order was not sent."
+            )
+            if refused is not None:
+                attempt = attempt_row_to_response(refused)
         return Proposed(
             attempt_id=attempt.attempt_id,
             # Off the row the insert returned, never a second read: the
@@ -144,6 +204,21 @@ class OrderAttemptLedger:
             ),
             summary=order_summary(attempt),
         )
+
+    async def _verified_account(
+        self, vendor: str, server: str | None, account_ref: str
+    ) -> tuple[OrderMode, str | None]:
+        from src.server.services.orders.status_read import Unreachable, status_reader
+
+        if not server:
+            raise ValueError("Missing order connection")
+        reader = await status_reader(self._user_id, server, reader="approval")
+        if isinstance(reader, Unreachable) or reader.vendor != vendor:
+            raise ValueError("Account connection unavailable")
+        mode, broker_label = await reader.adapter.resolve_account(account_ref, reader.read_body)
+        if mode not in (OrderMode.PAPER, OrderMode.LIVE):
+            raise ValueError("Unsupported execution mode")
+        return OrderMode(mode), broker_label
 
     async def _parent_of(
         self, vendor: str, parsed: BrokerOrder | None, action: Any
@@ -163,7 +238,13 @@ class OrderAttemptLedger:
             return None
         try:
             parent = await latest_attempt_for_vendor_order(
-                self._user_id, vendor, target, account_ref=parsed.account_ref
+                self._user_id,
+                vendor,
+                target,
+                account_ref=parsed.account_ref,
+                # A confirm releases its parent, and the placement of an order
+                # since changed has ended.
+                follow_changes=action != OrderAction.CONFIRM,
             )
             if parent is None and action == OrderAction.CONFIRM:
                 parent = await latest_attempt_for_confirm_token(
@@ -234,10 +315,23 @@ class OrderAttemptLedger:
             found = await get_attempt(attempt_id)
             if found is None:
                 return Refusal("this order has no attempt on record")
+            failure = found.get("failure")
+            if found.get("status") == AttemptStatus.REFUSED.value and isinstance(
+                failure, Mapping
+            ) and failure.get("message"):
+                # Refused before anyone was asked: the reason is what the
+                # model needs to send a call that can be shown. Stored with
+                # the outcome's ``REFUSAL_PREFIX``, which the governance
+                # layer writes itself in front of every reason.
+                return Refusal(
+                    str(failure["message"]).removeprefix(REFUSAL_PREFIX).strip(),
+                    receipt_from_attempt(attempt_row_to_response(found)),
+                )
             return Refusal(
                 "this order is not approved for execution "
                 f"(it is {found.get('status')}); a retry needs a new order",
                 receipt_from_attempt(attempt_row_to_response(found)),
+                user_replied=found.get("status") == AttemptStatus.REJECTED_BY_USER.value,
             )
         try:
             token = mint_execution_token(
@@ -248,6 +342,13 @@ class OrderAttemptLedger:
                 args_sha256=row.get("args_sha256"),
             )
         except ExecutionTokenError as e:
+            refusals.refused(
+                logger, "orders.execution_token",
+                "[ORDERS] brokerage %s tool %r: attempt %s cannot be authorized "
+                "for execution: %s; set EGRESS_RELAY_SECRET (at least 32 bytes)",
+                row.get("vendor"), row.get("tool"), attempt_id, e,
+                key="EGRESS_RELAY_SECRET",
+            )
             # The attempt is spent either way: leaving it in ``submitting``
             # would make a call that never left the host look in flight.
             settled = await complete_attempt(
@@ -265,16 +366,24 @@ class OrderAttemptLedger:
             )
         return ExecutionGrant(token=token)
 
-    async def complete(self, attempt_id: str, result: ToolMessage) -> Settled:
+    async def complete(
+        self, attempt_id: str, result: ToolMessage, declined: Sequence[str] = ()
+    ) -> Settled:
         try:
             row = await get_attempt(attempt_id)
             if row is None:
                 return Settled()
-            outcome = self._outcome(row, result)
+            outcome = (
+                _declined_question(declined)
+                if declined and getattr(result, "status", None) == "error"
+                else self._outcome(row, result)
+            )
             if _lost_after_dispatch(row, outcome):
                 outcome = outcome.model_copy(
                     update={"status": AttemptStatus.UNKNOWN}
                 )
+            if outcome.status == AttemptStatus.FILLED and outcome.vendor_order_id:
+                outcome = await self._immediate_fill(row, outcome)
             sha256, _, _ = fingerprint_result(result.content)
             settled = await complete_attempt(attempt_id, outcome, sha256)
             if settled is None:
@@ -301,6 +410,30 @@ class OrderAttemptLedger:
             # wakeups the way a schedule_wakeup result makes it.
             receipt[ORDER_WAKEUP_KEY] = {"short_id": wakeup.get("short_id")}
         return Settled(receipt, note)
+
+    async def _immediate_fill(self, row: Mapping[str, Any], outcome: OrderOutcome) -> OrderOutcome:
+        """Terminal replies will never enter the reconciliation sweep."""
+        from src.server.services.orders.status_read import Unreachable, status_reader
+
+        data = row.get("order_json") or {}
+        if not data.get("submission_id") or not row.get("server"):
+            return outcome
+        try:
+            async with asyncio.timeout(5):
+                order = BrokerOrder.from_json(data)
+                reader = await status_reader(self._user_id, row["server"], reader="reconcile")
+                if isinstance(reader, Unreachable) or reader.vendor != row.get("vendor"):
+                    return outcome
+                query = reader.adapter.status_query(order, vendor_order_id=outcome.vendor_order_id)
+                if query is None:
+                    return outcome
+                submission = SubmissionStatus(order.account_ref, order.submission_id, outcome)
+                enriched = await reader.adapter.enrich_submission(query, submission, reader.read_body)
+                if enriched.status == outcome.status and enriched.vendor_order_id == outcome.vendor_order_id:
+                    return enriched
+        except Exception:
+            logger.warning("[ORDERS] immediate fill details unavailable", exc_info=True)
+        return outcome
 
     async def _placed(
         self, settled: Mapping[str, Any]
@@ -349,6 +482,27 @@ class OrderAttemptLedger:
                 exc_info=True,
             )
             return OrderOutcome(status=AttemptStatus.UNKNOWN)
+
+
+def _declined_question(declined: Sequence[str]) -> OrderOutcome:
+    """A call the vendor refused after asking something it was told no to.
+
+    The vendor runs nothing it is told no about, so the order did not reach
+    the market, and filing it as unknown would hand the sweep a row it can
+    only match against an order the user placed themselves.
+    """
+    return OrderOutcome(
+        status=AttemptStatus.REFUSED,
+        failure=Failure(
+            kind="policy",
+            code="vendor_question_declined",
+            message=(
+                "the brokerage asked something mid-order that the user's approval "
+                f"did not cover ({declined[0]!r}); it was answered no, so the order "
+                "was not placed. Ask the user how to proceed."
+            ),
+        ),
+    )
 
 
 def _lost_after_dispatch(row: Mapping[str, Any], outcome: OrderOutcome) -> bool:

@@ -13,8 +13,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox._shared import REPLACE_UNLESS_NEWER_SCRIPT
-from ptc_agent.core.sandbox.asset_gate import AssetGate
+from harness.core.sandbox._shared import REPLACE_UNLESS_NEWER_SCRIPT
+from harness.core.sandbox.asset_gate import AssetGate
 from src.server.database import computer_data_tokens as db
 from src.server.services import data_token_sweep, data_tokens
 from src.server.services.data_token_sweep import DataTokenSweeper
@@ -81,7 +81,7 @@ class TestPush:
         assert pushed is True
         revoke.assert_not_awaited()
         payload = write.await_args.args[0]
-        assert set(payload) == {"access_token", "iat_ms", "expires_at", "ginlix_data_url"}
+        assert set(payload) == {"access_token", "iat_ms", "expires_at", "langalpha_data_url", "ginlix_data_url"}
         assert payload["access_token"] == "tok"
         assert payload["iat_ms"] == ISSUED_AT_MS
         assert payload["expires_at"] == "2026-10-18T13:00:00Z"
@@ -245,7 +245,7 @@ class TestSweepClaim:
                 return_value=manager,
             ),
             patch(
-                "src.server.services.ssh_computers.computer_tunnel_down",
+                "src.server.services.ssh_tunnel_reach.computer_tunnel_down",
                 AsyncMock(return_value=True),
             ),
         ):
@@ -254,7 +254,7 @@ class TestSweepClaim:
     @pytest.mark.asyncio
     async def test_a_sandbox_paused_during_the_mint_is_not_written(self):
         # Attaching resumes a paused E2B sandbox, which would undo the stop.
-        from ptc_agent.core.sandbox.runtime import RuntimeState
+        from harness.core.sandbox.runtime import RuntimeState
 
         sweeper = DataTokenSweeper()
         runtime = MagicMock()
@@ -280,7 +280,7 @@ class TestSweepClaim:
             patch.object(data_tokens, "_mint", AsyncMock(return_value=minted)),
             patch.object(db, "save", AsyncMock(return_value=db.Saved(True, 1))),
             patch.object(db, "mark_held", mark_held),
-            patch("ptc_agent.core.sandbox._shared.publish_private_file", publish),
+            patch("harness.core.sandbox._shared.publish_private_file", publish),
         ):
             assert await sweeper._write_locked(COMPUTER_ID, _row()) is False
 
@@ -322,6 +322,126 @@ class TestSweepPass:
             await sweeper.sweep_once()
 
         assert claim.await_count == data_token_sweep.SWEEP_MAX_PAGES
+
+
+def _could_not_connect(code: str) -> Exception:
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+    from harness.core.sandbox.runtime import SandboxHostUnavailableError
+
+    try:
+        raise SSHConnectError(code, f"{code}.")
+    except SSHConnectError as e:
+        try:
+            raise SandboxHostUnavailableError(SANDBOX_ID, str(e)) from e
+        except SandboxHostUnavailableError as wrapped:
+            return wrapped
+
+
+class TestUnreachableMachines:
+    """A machine of the user's own that cannot be reached is not dialed every
+    pass: one whose tunnel is not live is never claimed, and one the sweep
+    failed to connect to is held off the claim for a while."""
+
+    @pytest.mark.asyncio
+    async def test_the_claim_leaves_out_a_machine_whose_tunnel_is_not_live(self):
+        from src.server.database.ssh_tunnels import computer_tunnel_not_live_sql
+
+        executed: list[str] = []
+        cur = MagicMock(fetchall=AsyncMock(return_value=[]))
+        cur.execute = AsyncMock(side_effect=lambda sql, params=None: executed.append(sql))
+
+        @asynccontextmanager
+        async def cursor(**_kwargs):
+            yield cur
+
+        @asynccontextmanager
+        async def connection():
+            yield MagicMock(cursor=cursor)
+
+        with patch.object(db, "get_db_connection", connection):
+            await db.claim_due(
+                refresh_below=timedelta(minutes=30), retry_after=timedelta(minutes=5), limit=5
+            )
+
+        due = executed[0][: executed[0].index("ORDER BY")]
+        assert f"AND NOT {computer_tunnel_not_live_sql('c.computer_id::text')}" in due
+
+    @pytest.mark.asyncio
+    async def test_a_hold_off_stamps_the_try_ahead_so_the_claim_window_ends_then(self):
+        executed: list[str] = []
+        with patch.object(db, "get_db_connection", _conn(True, executed)):
+            await db.hold_off(
+                COMPUTER_ID, due_in=timedelta(minutes=30), retry_after=timedelta(minutes=5)
+            )
+
+        assert executed == [
+            "UPDATE computer_data_tokens SET attempted_at = NOW() + %s - %s"
+            " WHERE computer_id = %s AND (expires_at IS NULL OR expires_at <= NOW())"
+        ]
+
+    @pytest.mark.parametrize(
+        ("code", "held"),
+        [
+            ("unreachable", True),
+            ("timeout", True),
+            ("not_connected", True),
+            ("refused", True),
+            ("paired_elsewhere", True),
+            ("gateway_unreachable", False),
+        ],
+    )
+    def test_only_a_failure_of_the_machine_itself_holds_it_off(self, code, held):
+        assert data_token_sweep.could_not_connect(_could_not_connect(code)) is held
+
+    def test_a_failure_with_no_connect_error_behind_it_does_not(self):
+        assert data_token_sweep.could_not_connect(RuntimeError("mint refused")) is False
+
+    @pytest.mark.asyncio
+    async def test_a_machine_the_pass_could_not_connect_to_is_held_off(self, caplog):
+        sweeper = DataTokenSweeper()
+        dark = {**_row(), "computer_id": "dark"}
+        failing = {**_row(), "computer_id": "failing"}
+        sweep_one = AsyncMock(
+            side_effect=[_could_not_connect("unreachable"), RuntimeError("x"), True]
+        )
+        hold_off = AsyncMock()
+
+        with (
+            patch.object(db, "claim_due", AsyncMock(return_value=[dark, failing, _row()])),
+            patch.object(db, "claim_revocations", AsyncMock(return_value=[])),
+            patch.object(db, "hold_off", hold_off),
+            patch.object(sweeper, "_sweep_one", sweep_one),
+            caplog.at_level("WARNING"),
+        ):
+            assert await sweeper.sweep_once() == 1
+
+        hold_off.assert_awaited_once_with(
+            "dark",
+            due_in=data_token_sweep.UNREACHABLE_RETRY_AFTER,
+            retry_after=data_token_sweep.RETRY_AFTER,
+        )
+        assert data_token_sweep.UNREACHABLE_RETRY_AFTER > data_token_sweep.RETRY_AFTER
+        assert (
+            "computer dark not swept (SandboxHostUnavailableError);"
+            " its machine is tried again in 30 min"
+        ) in caplog.text
+        assert "computer failing not swept (RuntimeError)" in caplog.text
+        assert "computer failing not swept (RuntimeError);" not in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_a_hold_off_that_fails_leaves_the_usual_retry_and_the_pass_goes_on(self):
+        sweeper = DataTokenSweeper()
+        sweep_one = AsyncMock(side_effect=[_could_not_connect("timeout"), True])
+
+        with (
+            patch.object(db, "claim_due", AsyncMock(return_value=[_row(), _row()])),
+            patch.object(db, "claim_revocations", AsyncMock(return_value=[])),
+            patch.object(db, "hold_off", AsyncMock(side_effect=RuntimeError("db down"))),
+            patch.object(sweeper, "_sweep_one", sweep_one),
+        ):
+            assert await sweeper.sweep_once() == 1
+
+        assert sweep_one.await_count == 2
 
 
 def _revocation(*users: str) -> db.Revocation:
@@ -856,15 +976,16 @@ class TestSweepSparesIdleComputers:
 
 
 class TestTheAcquireKeepsTheToken:
-    @staticmethod
-    async def _acquire(*, later: bool):
+    OWNER_ID = "computer-owner"
+
+    async def _acquire(self, *, later: bool):
         @asynccontextmanager
         async def in_use(_workspace_id):
             yield
 
         session = SimpleNamespace(sandbox=SimpleNamespace(runtime=object(), assets=AssetGate()))
         binding = SimpleNamespace(
-            computer_id=COMPUTER_ID, root_dir="/home/workspace", dir_name=None, user_id=USER_ID
+            computer_id=COMPUTER_ID, root_dir="/home/workspace", dir_name=None, user_id=self.OWNER_ID
         )
         manager = SimpleNamespace(
             _acquire_session=AsyncMock(return_value=session),
@@ -890,7 +1011,9 @@ class TestTheAcquireKeepsTheToken:
         computer's token to lapse, so the acquire is what renews it."""
         manager, session = await self._acquire(later=False)
 
-        manager._keep_computer_tokens.assert_awaited_once_with(COMPUTER_ID, USER_ID, session.sandbox)
+        manager._keep_computer_tokens.assert_awaited_once_with(
+            COMPUTER_ID, USER_ID, session.sandbox, owner_id=self.OWNER_ID
+        )
         manager._catch_up_soon.assert_not_called()
 
     @pytest.mark.asyncio
@@ -903,4 +1026,6 @@ class TestTheAcquireKeepsTheToken:
         work = manager._catch_up_soon.call_args.args[2]
         assert manager._catch_up_soon.call_args.kwargs == {"what": "tokens"}
         await work()
-        manager._keep_computer_tokens.assert_awaited_once_with(COMPUTER_ID, USER_ID, session.sandbox)
+        manager._keep_computer_tokens.assert_awaited_once_with(
+            COMPUTER_ID, USER_ID, session.sandbox, owner_id=self.OWNER_ID
+        )

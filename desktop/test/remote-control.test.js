@@ -262,6 +262,17 @@ describe('reading the state file', () => {
       fingerprint: 'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU',
       supersedes: '1',
       pid: '4242',
+      // What `langalpha-helper status` shows a person on the machine.
+      version: '0.2.0',
+      supervised: 'yes',
+      since: '2026-12-08T13:50:02Z',
+      attempts: '3',
+      last_error: 'connect to tunnel.example.com:2022 timed out',
+      waiting: '',
+      last_run: 'clean',
+      last_run_detail: '',
+      report: '',
+      log: '/Users/a/Library/Logs/LangAlpha/helper.log',
     })
     assert.deepEqual(state.toStatus('on', parsed, () => true), {
       supported: true, service: 'on', helper: 'connected', paired: true, fingerprint: parsed.fingerprint,
@@ -279,6 +290,16 @@ describe('reading the state file', () => {
       fingerprint: 'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU',
       supersedes: '1',
       pid: '4242',
+      version: '0.2.0',
+      supervised: 'no',
+      since: '2026-12-08T13:50:02Z',
+      attempts: '0',
+      last_error: '',
+      waiting: '',
+      last_run: 'unclean',
+      last_run_detail: 'panicked at src/tunnel.rs:212: no forward',
+      report: 'sent 2026-12-08T13:52:03Z',
+      log: '/Users/a/Library/Logs/LangAlpha/helper.log',
     })
     assert.equal(state.toStatus('on', parsed, () => true).paired, false)
   })
@@ -877,6 +898,23 @@ describe('the menu', () => {
     await remote.disable()
     assert.equal(changes, 3)
     assert.equal(remote.menuView(), null)
+  })
+
+  test('lifecycle observers see a key replacement even when the menu stays On', async (t) => {
+    t.mock.timers.enable({ apis: ['setInterval'] })
+    loginItems.status = 'enabled'
+    const remote = onMac()
+    const events = []
+    remote.onStatus(status => events.push([status.service, status.fingerprint]))
+    writeState(remote.dir, { state: 'connected', tunnel_id: 'tun_1', fingerprint: 'SHA256:a' })
+    remote.watch(1000)
+    t.after(remote.unwatch)
+    writeState(remote.dir, { state: 'connected', tunnel_id: 'tun_2', fingerprint: 'SHA256:b' })
+    t.mock.timers.tick(1000)
+    remote.pause()
+    assert.deepEqual(events, [['on', 'SHA256:a'], ['on', 'SHA256:b'], ['off', 'SHA256:b']])
+    await remote.disable()
+    assert.deepEqual(events.at(-1), ['off', null])
   })
 
   test('watching hears what the helper changed on its own, until it stops', (t) => {

@@ -92,7 +92,7 @@ function fastestOtherPick(input: DefaultChoicesInput, pool: string[], primary: s
   return { background: fastest?.model ?? others[0], backgroundWhy: fastest ? 'fastest' : null };
 }
 
-/** Served by the deployment, as LangAlpha's models are: never a key or plan the user connected. */
+/** Served by the deployment, as the product's models are: never a key or plan the user connected. */
 const platformServed = (input: DefaultChoicesInput, model: string) => input.payers[model] === 'credits' || input.payers[model] === 'server_key';
 
 /** How each answer picks its primary and its Background. */

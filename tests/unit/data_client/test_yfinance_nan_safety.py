@@ -124,7 +124,7 @@ class TestFetchSnapshotNanSafety:
             "src.data_client.yfinance.yahoo.yf.Ticker",
             return_value=self._mock_ticker(meta),
         ):
-            assert _fetch_single_snapshot("TEST") is None
+            assert _fetch_single_snapshot("TEST", None) is None
 
     def test_nan_optional_fields_become_none_not_zero(self):
         # Valid price, NaN everything else: the snapshot survives with the
@@ -136,7 +136,7 @@ class TestFetchSnapshotNanSafety:
             "src.data_client.yfinance.yahoo.yf.Ticker",
             return_value=self._mock_ticker(meta, day),
         ):
-            snap = _fetch_single_snapshot("TEST")
+            snap = _fetch_single_snapshot("TEST", None)
 
         assert snap is not None
         assert snap["price"] == 105.5
@@ -155,7 +155,7 @@ class TestFetchSnapshotNanSafety:
             "src.data_client.yfinance.yahoo.yf.Ticker",
             return_value=self._mock_ticker(meta, day),
         ):
-            snap = _fetch_single_snapshot("TEST")
+            snap = _fetch_single_snapshot("TEST", None)
 
         assert snap is not None
         assert snap["price"] == 105.5

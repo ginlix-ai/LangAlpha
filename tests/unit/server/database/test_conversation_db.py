@@ -49,7 +49,7 @@ def _thread_row(
         "conversation_thread_id": thread_id or str(uuid.uuid4()),
         "workspace_id": workspace_id or str(uuid.uuid4()),
         "current_status": status,
-        "msg_type": "ptc",
+        "msg_type": "agent",
         "thread_index": 0,
         "title": title,
         "is_shared": False,
@@ -70,7 +70,7 @@ def _query_row(query_id=None, thread_id="t-1", turn_index=0, **overrides):
         "conversation_thread_id": thread_id,
         "turn_index": turn_index,
         "content": "Hello",
-        "type": "ptc",
+        "type": "initial",
         "feedback_action": None,
         "metadata": {},
         "created_at": now,
@@ -114,7 +114,7 @@ async def test_create_thread(mock_db_connection, mock_cursor):
         conversation_thread_id="t-1",
         workspace_id="ws-1",
         current_status="in_progress",
-        msg_type="ptc",
+        msg_type="agent",
     )
 
     assert result["conversation_thread_id"] == "t-1"
@@ -181,13 +181,13 @@ async def test_create_thread_binds_the_switch_with_its_workspace(
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("named", "stored"),
-    [({}, "ptc"), ({"msg_type": "flash"}, "flash")],
+    [({}, "agent"), ({"msg_type": "flash"}, "flash")],
     ids=["omitted", "named"],
 )
 async def test_create_thread_stamps_the_full_agent_unless_told_otherwise(
     mock_db_connection, mock_cursor, named, stored
 ):
-    """No caller names the producer any more; the insert still writes 'ptc'."""
+    """No caller names the producer; the insert writes 'agent'."""
     from src.server.database.conversation import create_thread
 
     mock_cursor.fetchone.side_effect = [_thread_row()]
@@ -227,7 +227,7 @@ async def test_a_thread_a_turn_creates_is_the_full_agents(
 
     assert created is True
     values = _insert_values(*mock_cursor.execute.call_args_list[-1].args)
-    assert values["msg_type"] == "ptc"
+    assert values["msg_type"] == "agent"
 
 
 @pytest.mark.asyncio
@@ -394,18 +394,21 @@ async def test_thread_model_writers_never_touch_updated_at(
 ):
     """Recording, clearing and moving a thread's model are not activity; a
     clear is conditional on the name read, so a newer pick survives it."""
-    from src.server.database.conversation.threads_write import (
+    from src.server.database.conversation.thread_settings import (
+        Pick,
         clear_thread_llm_model,
-        remember_thread_llm_model,
+        remember_picks,
     )
 
-    mock_cursor.rowcount = 1
-    assert await remember_thread_llm_model("t-1", "m-a", seen=None) is True
+    assert await remember_picks(
+        "t-1", model=Pick("m-a", "m-a"), effort=Pick("high", "high")
+    ) is None
+    mock_cursor.execute.assert_not_called()
+    mock_cursor.fetchone.return_value = None
+    await remember_picks("t-1", model=Pick("m-a", None), effort=None)
     sql, params = mock_cursor.execute.call_args[0]
     assert "updated_at" not in sql
-    assert "llm_model IS DISTINCT FROM %s" in sql
-    assert "llm_model IS NOT DISTINCT FROM %s" in sql
-    assert params == ("m-a", "t-1", "m-a", None)
+    assert params["model"] == "m-a" and params["seen_model"] is None
 
     mock_cursor.rowcount = 0
     assert await clear_thread_llm_model("t-1", "m-a") is False
@@ -421,7 +424,7 @@ async def test_reassign_thread_models_moves_threads_off_the_old_default(
     mock_db_connection, mock_cursor
 ):
     """Only threads on exactly the old name move, whatever their type."""
-    from src.server.database.conversation.threads_write import (
+    from src.server.database.conversation.thread_settings import (
         reassign_thread_llm_models,
     )
 
@@ -622,7 +625,7 @@ async def test_create_query_idempotent(mock_db_connection, mock_cursor):
         conversation_thread_id="t-1",
         turn_index=0,
         content="Hello",
-        query_type="ptc",
+        query_type="initial",
     )
 
     assert result["conversation_query_id"] == "q-1"
@@ -845,6 +848,7 @@ async def test_thread_labels_drop_non_uuids_and_scope_to_the_owner(
             "workspace_id": uuid.UUID(workspace),
             "workspace_name": "Semis",
             "title": "NVDA margins",
+            "handle": "nvda-margins",
         }
     ]
 
@@ -861,6 +865,7 @@ async def test_thread_labels_drop_non_uuids_and_scope_to_the_owner(
             "workspace_id": workspace,
             "workspace_name": "Semis",
             "title": "NVDA margins",
+            "handle": "nvda-margins",
         }
     ]
 
@@ -918,6 +923,23 @@ async def test_get_thread_by_share_token(mock_db_connection, mock_cursor):
     sql = mock_cursor.execute.call_args[0][0]
     assert "share_token = %s" in sql
     assert "is_shared = TRUE" in sql
+
+
+@pytest.mark.asyncio
+async def test_a_share_token_opens_nothing_in_a_deleted_workspace(
+    mock_db_connection, mock_cursor
+):
+    """Workspace delete is a tombstone, so the token lookup itself must skip
+    it: every public thread route (metadata, replay, files, member grants)
+    resolves through this one read."""
+    from src.server.database.conversation import get_thread_by_share_token
+
+    mock_cursor.fetchone.return_value = None
+
+    await get_thread_by_share_token("tok-abc")
+
+    sql = mock_cursor.execute.call_args[0][0]
+    assert "w.status <> 'deleted'" in sql
 
 
 @pytest.mark.asyncio

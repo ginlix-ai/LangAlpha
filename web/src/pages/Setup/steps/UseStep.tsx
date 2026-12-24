@@ -207,12 +207,13 @@ function UseForm() {
             title={t(inDesktopApp ? 'setup:answers.use.thisComputer' : 'setup:answers.use.serverComputer')}
             detail={t(inDesktopApp ? 'setup:answers.use.thisComputerDesc' : 'setup:answers.use.serverComputerDesc')}
           />
-          {inDesktopApp && (
+          {/* The pitch is its links: a product with neither page leaves it out. */}
+          {inDesktopApp && (DESKTOP_DOWNLOAD_URL || HOSTED_OR_SELF_HOSTED_URL) && (
             <SetupNote icon={<Cloud />}>
               {t('setup:answers.use.hostedPitch')}
               <span className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
-                <PitchLink href={DESKTOP_DOWNLOAD_URL}>{t('setup:answers.use.hostedApp')}</PitchLink>
-                <PitchLink href={HOSTED_OR_SELF_HOSTED_URL}>{t('setup:answers.use.hostedCompare')}</PitchLink>
+                {DESKTOP_DOWNLOAD_URL && <PitchLink href={DESKTOP_DOWNLOAD_URL}>{t('setup:answers.use.hostedApp')}</PitchLink>}
+                {HOSTED_OR_SELF_HOSTED_URL && <PitchLink href={HOSTED_OR_SELF_HOSTED_URL}>{t('setup:answers.use.hostedCompare')}</PitchLink>}
               </span>
             </SetupNote>
           )}

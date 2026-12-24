@@ -704,7 +704,7 @@ async def _decide(state, **kwargs):
 
 @pytest.mark.asyncio
 async def test_owed_stand_in_files_keep_their_computer_and_its_marker(retiring):
-    from src.server.services.computer_errors import Retirement
+    from src.server.contracts.computer_errors import Retirement
 
     retiring["reads"] = [_stand_in(), _stand_in(owed=True)]
 
@@ -718,7 +718,7 @@ async def test_owed_stand_in_files_keep_their_computer_and_its_marker(retiring):
 async def test_a_turn_admitted_before_the_hold_keeps_the_owners_remove_off(retiring):
     """Read again under the hold: a Home turn admitted after the first read
     marked Home owed, so the remove is refused rather than taking the files."""
-    from src.server.services.computer_errors import Retirement
+    from src.server.contracts.computer_errors import Retirement
 
     retiring["reads"] = [_stand_in(), _stand_in(owed=True)]
 
@@ -728,7 +728,7 @@ async def test_a_turn_admitted_before_the_hold_keeps_the_owners_remove_off(retir
 
 @pytest.mark.asyncio
 async def test_a_turn_being_admitted_keeps_the_stand_ins_computer(retiring):
-    from src.server.services.computer_errors import Retirement
+    from src.server.contracts.computer_errors import Retirement
 
     retiring["reads"] = [_stand_in()]
     retiring["held"] = False
@@ -739,7 +739,7 @@ async def test_a_turn_being_admitted_keeps_the_stand_ins_computer(retiring):
 
 @pytest.mark.asyncio
 async def test_the_stand_in_alone_goes_with_its_computer_under_the_hold(retiring):
-    from src.server.services.computer_errors import Retirement
+    from src.server.contracts.computer_errors import Retirement
 
     retiring["reads"] = [_stand_in(), _stand_in()]
 

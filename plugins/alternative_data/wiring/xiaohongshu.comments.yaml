@@ -1,0 +1,7 @@
+provider: tikhub
+endpoint: /api/v1/xiaohongshu/app_v2/get_note_comments
+max_cost_usd: 0.025
+places: {note_id: query, sort_strategy: query, cursor: query, index: query}
+records: data.comments
+next: data.cursor
+total: data.comment_count

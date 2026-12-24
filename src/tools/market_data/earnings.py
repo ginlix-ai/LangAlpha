@@ -1,7 +1,7 @@
 """Earnings reports, each joined to the fiscal quarter it announced.
 
 An earnings row carries an announcement date and its EPS; the income
-statements carry the quarter and its diluted EPS. ginlix-data's CN rows name
+statements carry the quarter and its diluted EPS. LangAlpha Data's CN rows name
 the quarter (``fiscalDateEnding``) and carry the statement's own basic EPS;
 FMP's stable rows name no quarter and carry the consensus-basis EPS analysts
 estimate, so those are placed by date. The join happens once, here, and the
@@ -19,7 +19,7 @@ from .fiscal_periods import infer_fiscal_period, period_name
 from .utils import format_percentage
 
 _DAYS_PER_QUARTER = 91
-# ginlix-data's CN rows: a periodic report or its preliminary (快报), whose EPS
+# LangAlpha Data's CN rows: a periodic report or its preliminary (快报), whose EPS
 # is the statement's basic EPS rather than a consensus figure.
 _STATEMENT_KINDS = ("report", "express")
 

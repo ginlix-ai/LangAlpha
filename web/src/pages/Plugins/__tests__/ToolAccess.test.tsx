@@ -4,10 +4,12 @@ import '@testing-library/jest-dom';
 import { renderWithProviders } from '@/test/utils';
 import { httpCatalogServer } from '@/test/factories';
 import { enUS, zhCN } from '@/test/catalogs';
-import type {
-  CatalogServer,
-  McpOrderMode,
-  McpToolSummary,
+import {
+  readCatalogBindings,
+  readToolBindings,
+  type CatalogServer,
+  type McpOrderMode,
+  type McpToolSummary,
 } from '@/pages/ChatAgent/utils/api';
 import type { Brokerage } from '../brokerages';
 import { getTradingPermission } from '@/api/tradingPermission';
@@ -43,7 +45,7 @@ const TOOLS: McpToolSummary[] = [
     capability: 'account',
     binding: 'direct',
     binding_source: 'override',
-    allowed: ['ptc', 'direct', 'both'],
+    allowed: ['computer', 'direct', 'both'],
     approval: false,
   },
   {
@@ -89,16 +91,16 @@ const TOOLS: McpToolSummary[] = [
     order: { action: 'cancel', mode: 'live' },
   },
   // Restricted without being pinned: a curated vendor permits a tool no
-  // capability group names, but only from the sandbox.
+  // capability group names, but only from the computer.
   {
     name: 'vendor_beta_tool',
     description: '',
     input_schema: {},
     capability: null,
     always_denied: false,
-    binding: 'ptc',
+    binding: 'computer',
     binding_source: 'default',
-    allowed: ['ptc'],
+    allowed: ['computer'],
     approval: false,
   },
 ];
@@ -187,13 +189,13 @@ describe('the tool access section', () => {
     await waitFor(() =>
       expect(patch).toHaveBeenCalledWith({
         name: 'moomoo',
-        body: { binding_preset: 'ptc_only' },
+        body: { binding_preset: 'computer_only' },
       }),
     );
   });
 
   it('clears the preset to null when switched back on', async () => {
-    await renderDetail({ binding_preset: 'ptc_only' });
+    await renderDetail({ binding_preset: 'computer_only' });
     const toggle = screen.getByRole('switch', { name: /Use each tool group's default/ });
 
     expect(toggle).toHaveAttribute('aria-checked', 'false');
@@ -206,8 +208,27 @@ describe('the tool access section', () => {
     );
   });
 
+  // Rows written before this release, and a server of an earlier release, spell
+  // the preset `ptc_only` and the binding `ptc`; the API reads both as the
+  // new words, so the switch and the segment cannot tell them apart.
+  it.each(['computer_only', 'ptc_only'])('reads a stored %s preset as the switch being off', async (stored) => {
+    await renderDetail(readCatalogBindings(row({ binding_preset: stored as CatalogServer['binding_preset'] })));
+    const toggle = screen.getByRole('switch', { name: /Use each tool group's default/ });
+
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it.each(['computer', 'ptc'])('draws a %s binding on the Computer segment', async (word) => {
+    const stored = { ...TOOLS[5], binding: word, allowed: [word] } as unknown as McpToolSummary;
+    tools = [readToolBindings(stored)];
+    await renderDetail();
+
+    expect(segment('vendor_beta_tool', 'Computer')).toHaveAttribute('aria-pressed', 'true');
+    expect(segment('vendor_beta_tool', 'Computer')).not.toBeDisabled();
+  });
+
   // A row written before the preset lost its second value may still hold the
-  // old string; anything other than `ptc_only` is the on position.
+  // old string; anything other than `computer_only` is the on position.
   it('reads a legacy stored preset as the switch being on', async () => {
     await renderDetail({ binding_preset: 'order_direct' as unknown as CatalogServer['binding_preset'] });
     const toggle = screen.getByRole('switch', { name: /Use each tool group's default/ });
@@ -331,12 +352,12 @@ describe('the tool access section', () => {
   // quietly cost the common case an extra step.
   it('changes one tool in a single click', async () => {
     await renderDetail();
-    fireEvent.click(segment('sim_trade_account_list', 'PTC'));
+    fireEvent.click(segment('sim_trade_account_list', 'Computer'));
 
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
     expect(patch).toHaveBeenCalledWith({
       name: 'moomoo',
-      body: { tool_binding_set: { sim_trade_account_list: 'ptc' } },
+      body: { tool_binding_set: { sim_trade_account_list: 'computer' } },
     });
   });
 
@@ -344,16 +365,16 @@ describe('the tool access section', () => {
     await renderDetail();
 
     expect(segment('existing_tool', 'Direct')).toHaveAttribute('aria-pressed', 'true');
-    expect(segment('existing_tool', 'PTC')).toHaveAttribute('aria-pressed', 'false');
+    expect(segment('existing_tool', 'Computer')).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('offers only Direct on a live order tool the server pins to direct', async () => {
-    // The server answers `ptc` or `both` on a live order tool with a 422, so
+    // The server answers `computer` or `both` on a live order tool with a 422, so
     // the row says where the tool runs rather than let the user find out by
     // picking a value that comes straight back.
     await renderDetail();
 
-    expect(segment('trading_order_place', 'PTC')).toBeDisabled();
+    expect(segment('trading_order_place', 'Computer')).toBeDisabled();
     expect(segment('trading_order_place', 'Both')).toBeDisabled();
     expect(segment('trading_order_place', 'Direct')).not.toBeDisabled();
     expect(
@@ -367,11 +388,11 @@ describe('the tool access section', () => {
   it('disables exactly the options outside allowed', async () => {
     await renderDetail();
 
-    for (const name of ['PTC', 'Direct', 'Both']) {
+    for (const name of ['Computer', 'Direct', 'Both']) {
       expect(segment('existing_tool', name)).not.toBeDisabled();
     }
     expect(segment('trading_order_place', 'Direct')).not.toBeDisabled();
-    expect(segment('trading_order_place', 'PTC')).toBeDisabled();
+    expect(segment('trading_order_place', 'Computer')).toBeDisabled();
   });
 
   // A response without `allowed` is a stale one, not a locked tool: every
@@ -379,18 +400,18 @@ describe('the tool access section', () => {
   it('treats a missing allowed list as unrestricted', async () => {
     await renderDetail();
 
-    for (const name of ['PTC', 'Direct', 'Both']) {
+    for (const name of ['Computer', 'Direct', 'Both']) {
       expect(segment('sim_trade_account_list', name)).not.toBeDisabled();
     }
   });
 
   // `allowed` is the whole rule the row draws, on a restriction that is not a
-  // pin: a tool no capability group names is reachable from the sandbox and
+  // pin: a tool no capability group names is reachable from the computer and
   // nowhere else, and the row still says which three answers exist.
   it('greys out the paths a restricted tool refuses without pinning it', async () => {
     await renderDetail();
 
-    expect(segment('vendor_beta_tool', 'PTC')).not.toBeDisabled();
+    expect(segment('vendor_beta_tool', 'Computer')).not.toBeDisabled();
     expect(segment('vendor_beta_tool', 'Direct')).toBeDisabled();
     expect(segment('vendor_beta_tool', 'Both')).toBeDisabled();
   });

@@ -118,6 +118,160 @@ class TestXNYS:
         assert cal.next_phase_change_ms(early) == self._ms(early.replace(hour=17, minute=0))
 
 
+class TestXNYSOvernight:
+    """US equities trade overnight from the session of 2026-12-07: 21:00 on the
+    evening before a trade date to its 04:00 pre-market open."""
+
+    @staticmethod
+    def at(text):
+        return datetime.fromisoformat(text).replace(tzinfo=ET)
+
+    @staticmethod
+    def _ms(dt: datetime) -> int:
+        return int(dt.timestamp() * 1000)
+
+    PHASES = [
+        # The first overnight session opens on a Sunday, for Monday's date.
+        ("2026-12-06 20:59", MarketPhase.CLOSED),
+        ("2026-12-06 21:00", MarketPhase.OVERNIGHT),
+        ("2026-12-07 03:59", MarketPhase.OVERNIGHT),
+        ("2026-12-07 04:00", MarketPhase.PRE),
+        ("2026-12-07 19:59", MarketPhase.POST),
+        # The hour between after-hours and the next overnight session is dark.
+        ("2026-12-07 20:00", MarketPhase.CLOSED),
+        ("2026-12-07 20:59", MarketPhase.CLOSED),
+        ("2026-12-07 21:00", MarketPhase.OVERNIGHT),
+        # A Friday evening has no session to open: Saturday is not a trade date.
+        ("2026-12-11 19:59", MarketPhase.POST),
+        ("2026-12-11 21:00", MarketPhase.CLOSED),
+        ("2026-12-12 02:00", MarketPhase.CLOSED),
+        # Nor has the evening before a holiday; trading resumes on the
+        # evening before the next session, here a Sunday.
+        ("2026-12-24 21:00", MarketPhase.CLOSED),
+        ("2026-12-25 21:00", MarketPhase.CLOSED),
+        ("2026-12-27 21:00", MarketPhase.OVERNIGHT),
+        # A holiday's own evening opens the session after it.
+        ("2027-01-18 20:59", MarketPhase.CLOSED),
+        ("2027-01-18 21:00", MarketPhase.OVERNIGHT),
+        # Before the first session the night stays closed.
+        ("2026-12-03 21:00", MarketPhase.CLOSED),
+        ("2026-12-04 02:00", MarketPhase.CLOSED),
+    ]
+
+    @pytest.mark.parametrize(("text", "phase"), PHASES, ids=[text for text, _ in PHASES])
+    def test_phases(self, text, phase):
+        assert get_calendar("XNYS").phase_at(self.at(text)) == phase
+
+    def test_bounds(self):
+        cal = get_calendar("XNYS")
+        monday = date(2026, 12, 7)
+        assert cal.overnight_bounds_ms(monday) == (
+            self._ms(self.at("2026-12-06 21:00")), self._ms(self.at("2026-12-07 04:00")),
+        )
+        # Pre-market open and after-hours close are where they were.
+        assert cal.extended_bounds_ms(monday) == (
+            self._ms(self.at("2026-12-07 04:00")), self._ms(self.at("2026-12-07 20:00")),
+        )
+        assert cal.overnight_bounds_ms(date(2026, 12, 4)) is None  # before the first one
+        assert cal.overnight_bounds_ms(date(2026, 12, 12)) is None  # not a session
+        assert get_calendar("XHKG").overnight_bounds_ms(date(2026, 12, 7)) is None
+
+    def test_the_evening_trades_the_next_date(self):
+        cal = get_calendar("XNYS")
+        # Through the dark hour the market is still in the session that ended.
+        assert cal.latest_trading_date(self.at("2026-12-07 20:30")) == date(2026, 12, 7)
+        assert cal.latest_trading_date(self.at("2026-12-07 21:00")) == date(2026, 12, 8)
+        assert cal.latest_trading_date(self.at("2026-12-08 02:00")) == date(2026, 12, 8)
+        assert cal.latest_trading_date(self.at("2026-12-06 21:00")) == date(2026, 12, 7)
+        # A Friday evening and the weekend stay on Friday.
+        assert cal.latest_trading_date(self.at("2026-12-11 22:00")) == date(2026, 12, 11)
+        assert cal.latest_trading_date(self.at("2026-12-13 20:59")) == date(2026, 12, 11)
+
+    def test_the_daily_bar_still_waits_for_the_regular_open(self):
+        cal = get_calendar("XNYS")
+        assert cal.expected_latest_daily_date(self.at("2026-12-07 22:00")) == date(2026, 12, 7)
+        assert cal.expected_latest_daily_date(self.at("2026-12-08 09:29")) == date(2026, 12, 7)
+        assert cal.expected_latest_daily_date(self.at("2026-12-08 09:30")) == date(2026, 12, 8)
+
+    def test_phase_changes_walk_the_night(self):
+        cal = get_calendar("XNYS")
+        edges = []
+        cursor = self.at("2026-12-07 19:00")
+        for _ in range(4):
+            edge = cal.next_phase_change_ms(cursor)
+            cursor = datetime.fromtimestamp(edge / 1000, tz=ET)
+            edges.append(cursor.strftime("%m-%d %H:%M"))
+        assert edges == ["12-07 20:00", "12-07 21:00", "12-08 04:00", "12-08 09:30"]
+        # Friday's after-hours close is followed by Sunday's overnight open.
+        friday_close = self.at("2026-12-11 20:00")
+        assert cal.next_phase_change_ms(friday_close) == self._ms(self.at("2026-12-13 21:00"))
+
+    def test_next_open_is_the_overnight_open(self):
+        cal = get_calendar("XNYS")
+        assert cal.seconds_until_next_open(self.at("2026-12-07 20:30")) == 1800
+        assert cal.seconds_until_next_open(self.at("2026-12-07 22:00")) == 0
+        assert cal.seconds_until_next_open(self.at("2026-12-11 20:00")) == 49 * 3600
+
+    def test_next_session_open_follows_the_session_the_night_belongs_to(self):
+        cal = get_calendar("XNYS")
+        tuesday_open = self._ms(self.at("2026-12-08 09:30"))
+        wednesday_open = self._ms(self.at("2026-12-09 09:30"))
+        # The dark hour is outside any session, so the next open is tomorrow's.
+        assert cal.next_session_open_ms(self.at("2026-12-07 20:30")) == tuesday_open
+        # Tuesday's session is running from Monday 21:00 to Tuesday 20:00.
+        for inside in ("2026-12-07 22:00", "2026-12-08 02:00", "2026-12-08 05:00", "2026-12-08 12:00"):
+            assert cal.next_session_open_ms(self.at(inside)) == wednesday_open, inside
+
+    def test_trade_date_of_rolls_at_the_overnight_open(self):
+        cal = get_calendar("XNYS")
+        cases = [
+            ("2026-12-07 20:59", date(2026, 12, 7)),
+            ("2026-12-07 21:00", date(2026, 12, 8)),
+            ("2026-12-08 03:00", date(2026, 12, 8)),
+            # A daily bar stamped at its trade date's midnight or at the
+            # overnight open the evening before reads the same.
+            ("2026-12-08 00:00", date(2026, 12, 8)),
+            # Friday evening has no session after it; Sunday's opens Monday's.
+            ("2026-12-11 22:00", date(2026, 12, 11)),
+            ("2026-12-13 20:59", date(2026, 12, 13)),
+            ("2026-12-13 21:30", date(2026, 12, 14)),
+            # Before the first overnight session the night keeps its local date.
+            ("2026-12-04 22:00", date(2026, 12, 4)),
+        ]
+        for text, expected in cases:
+            assert cal.trade_date_of(self._ms(self.at(text))) == expected, text
+
+    def test_trade_date_start(self):
+        cal = get_calendar("XNYS")
+        assert cal.trade_date_start_ms(date(2026, 12, 8)) == self._ms(self.at("2026-12-07 21:00"))
+        # No session, or none overnight yet: local midnight.
+        assert cal.trade_date_start_ms(date(2026, 12, 13)) == self._ms(self.at("2026-12-13 00:00"))
+        assert cal.trade_date_start_ms(date(2026, 12, 4)) == self._ms(self.at("2026-12-04 00:00"))
+        hk = get_calendar("XHKG")
+        assert hk.trade_date_start_ms(date(2026, 12, 7)) == self._ms(
+            datetime(2026, 12, 7, tzinfo=HKT)
+        )
+        assert hk.trade_date_of(self._ms(datetime(2026, 12, 7, 23, 0, tzinfo=HKT))) == date(2026, 12, 7)
+
+    def test_the_per_day_instants_are_memoized(self):
+        cal = get_calendar("XNYS")
+        at = self.at("2026-12-07 22:00")
+        cal.phase_at(at)
+        before = calendars._day.cache_info()
+        cal.phase_at(at)
+        cal.latest_trading_date(at)
+        after = calendars._day.cache_info()
+        assert after.misses == before.misses
+        assert after.hits > before.hits
+
+    def test_regular_session_bounds_are_untouched(self):
+        cal = get_calendar("XNYS")
+        monday = date(2026, 12, 7)
+        assert cal.session_open_ms(monday) == self._ms(self.at("2026-12-07 09:30"))
+        assert cal.session_close_ms(monday) == self._ms(self.at("2026-12-07 16:00"))
+        assert not cal.is_trading_day(date(2026, 12, 6))
+
+
 class TestXHKG:
     def test_lunch_break(self):
         cal = get_calendar("XHKG")
@@ -242,8 +396,10 @@ class TestPastThePublishedHorizon:
     def fresh_projection_state(self, monkeypatch):
         monkeypatch.setattr(calendars, "_PROJECTION_WARNED", set())
         calendars._session_bounds.cache_clear()
+        calendars._day.cache_clear()
         yield
         calendars._session_bounds.cache_clear()
+        calendars._day.cache_clear()
 
     def test_projection_warns_once_per_calendar(self, fresh_projection_state, caplog):
         caplog.set_level(logging.WARNING, logger=calendars.__name__)
@@ -292,6 +448,15 @@ class TestHandRolled:
         assert cal.phase_at(monday) == MarketPhase.REGULAR
         # Saturday noon → Monday 00:00 UTC is 36h.
         assert cal.seconds_until_next_open(saturday) == 36 * 3600
+
+    @pytest.mark.parametrize("cal", [Always24x7(), Weekdays24x5()], ids=HAND_ROLLED_IDS)
+    def test_the_trade_date_is_the_utc_date(self, cal):
+        late = datetime(2026, 12, 8, 23, 30, tzinfo=timezone.utc)
+        assert cal.trade_date_of(int(late.timestamp() * 1000)) == date(2026, 12, 8)
+        assert cal.trade_date_start_ms(date(2026, 12, 8)) == int(
+            datetime(2026, 12, 8, tzinfo=timezone.utc).timestamp() * 1000
+        )
+        assert cal.overnight_bounds_ms(date(2026, 12, 8)) is None
 
     def test_crypto_phase_never_changes(self):
         cal = Always24x7()
@@ -566,6 +731,17 @@ class TestGlobex:
         evening = self.at("2026-11-09 17:30")
         assert cal.phase_at(evening) == MarketPhase.REGULAR
         assert cal.latest_trading_date(evening) == date(2026, 11, 10)
+
+    def test_the_trade_date_of_a_bar_keeps_the_local_date(self):
+        # Globex opens on the eve by its hours, not an overnight session: its
+        # providers file an evening bar under the day it printed on.
+        cal = get_calendar("GLBX")
+        evening = self.at("2026-11-09 17:30")
+        assert cal.trade_date_of(int(evening.timestamp() * 1000)) == date(2026, 11, 9)
+        assert cal.overnight_bounds_ms(date(2026, 11, 10)) is None
+        assert cal.trade_date_start_ms(date(2026, 11, 10)) == int(
+            self.at("2026-11-10 00:00").timestamp() * 1000
+        )
 
     def test_the_weekend_holds_until_sunday_evening(self):
         cal = get_calendar("GLBX")

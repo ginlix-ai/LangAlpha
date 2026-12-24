@@ -17,15 +17,6 @@ vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
 });
 vi.mock('@/hooks/useWorkspace', () => ({ useWorkspace: () => ({ data: { status: 'running', name: 'ws' } }) }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'dark' }) }));
-vi.mock('@/pages/ChatAgent/components/FilePanelMemo', () => ({
-  memoMimeForName: () => null,
-  useAddToMemo: () => vi.fn(),
-  useWorkspaceMemoIndex: () => new Map(),
-  useMemoStaleCheck: () => ({ status: null, sandboxText: null, refresh: () => {} }),
-  MemoStaleBanner: () => null,
-  MemoDiffModal: () => null,
-}));
-vi.mock('@/pages/ChatAgent/components/SandboxSettingsPanel', () => ({ SandboxSettingsContent: () => null }));
 // Monaco stands in as a textarea: the guard reads what the editor reports, not how.
 vi.mock('@/pages/ChatAgent/components/viewers/CodeEditor', () => ({
   default: ({ value, onChange }: { value?: string; onChange?: (v: string) => void }) => (
@@ -38,6 +29,11 @@ import FilePanel from '@/pages/ChatAgent/components/FilePanel';
 const panel = () => (
   <FilePanel workspaceId="ws" onClose={() => {}} files={['notes.md']} target={null} />
 );
+
+const SHARE = {
+  servePrefix: '/s/',
+  readFile: async () => ({ content: '# Notes', mime: 'text/markdown' }),
+};
 
 const back = () => screen.getByRole('button', { name: 'Back' });
 const forward = () => screen.getByRole('button', { name: 'Forward' });
@@ -101,7 +97,7 @@ describe('FilePanel back and forward', () => {
 
   it('steps back in a panel locked to one file', async () => {
     const locked = (path: string, seq: number) => (
-      <FilePanel workspaceId="ws" onClose={() => {}} files={['notes.md', 'plan.md']} singleFileMode readOnly target={{ kind: 'file', path, seq }} />
+      <FilePanel workspaceId="" apiAdapter={SHARE} onClose={() => {}} files={[]} singleFileMode target={{ kind: 'file', path, seq }} />
     );
     const { rerender } = renderWithProviders(locked('notes.md', 1));
     await screen.findByText('notes.md', { selector: '.file-panel-tab-name' });

@@ -5,7 +5,8 @@
  * the only one that can be refused for capacity; every other call is about a
  * machine the user already has.
  */
-import { api } from '@/api/client';
+import { api, type RequestConfig } from '@/api/client';
+import type { SshRuntimeChoice } from '@/types/api';
 import type {
   Computer,
   ComputerActionResponse,
@@ -18,6 +19,7 @@ import type {
   ComputerRemoveResponse,
   ComputerStorage,
   ComputersResponse,
+  HelperDiagnostics,
   MakePrimaryResponse,
   SshKeyResponse,
   SshPairing,
@@ -147,9 +149,144 @@ export async function stopComputer(computerId: string): Promise<ComputerActionRe
   return data;
 }
 
+export async function archiveComputer(computerId: string): Promise<ComputerActionResponse> {
+  const { data } = await api.post<ComputerActionResponse>(
+    `/api/v1/computers/${computerId}/archive`, null, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
+  );
+  return data;
+}
+
+type BrowserInstallation = 'missing' | 'installing' | 'ready' | 'unusable' | 'unavailable';
+
+export async function getBrowserInstallation(computerId: string): Promise<BrowserInstallation> {
+  const { data } = await api.get<BrowserInstallation>(
+    `/api/v1/computers/${computerId}/ssh/runtime/browser`, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
+  );
+  return data;
+}
+
+export async function installComputerBrowser(computerId: string): Promise<BrowserInstallation> {
+  const { data } = await api.post<BrowserInstallation>(
+    `/api/v1/computers/${computerId}/ssh/runtime/browser`, null, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
+  );
+  return data;
+}
+
+export interface SystemProgram {
+  name: 'curl' | 'tar' | 'unzip' | 'git' | 'make' | 'Xvfb' | 'ffmpeg' | 'pdftotext';
+  path: string | null;
+  package: string | null;
+  version: string | null;
+  status: 'ready' | 'missing' | 'failed';
+}
+
+export interface SystemInventory {
+  helper_version: string;
+  apt: boolean;
+  programs: SystemProgram[];
+}
+
+export async function getSystemDependencies(id: string) {
+  const { data } = await api.get<SystemInventory | null>(
+    `/api/v1/computers/${id}/ssh/runtime/dependencies`, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
+  );
+  return data;
+}
+
+type RuntimeHealth = Record<'python' | 'packages' | 'tools' | 'files' | 'browser', boolean>;
+
+export async function checkComputerRuntime(computerId: string): Promise<RuntimeHealth> {
+  const { data } = await api.post<RuntimeHealth>(
+    `/api/v1/computers/${computerId}/ssh/runtime/check`, null, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
+  );
+  return data;
+}
+
+export async function repairComputerRuntime(computerId: string): Promise<ComputerActionResponse> {
+  const { data } = await api.post<ComputerActionResponse>(
+    `/api/v1/computers/${computerId}/ssh/runtime/repair`, null, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
+  );
+  return data;
+}
+
+export interface RuntimeDetails {
+  version: string;
+  executable: string;
+  binary: string;
+  managed: boolean;
+  system_available: boolean;
+  chrome: string | null;
+  installed: Record<string, string>;
+  options: Record<string, string[]>;
+  receipt: null | {
+    downloaded: number;
+    saved: number;
+    packages: { name: string; version: string; source: string | null; rejected: string | null }[];
+  };
+}
+
+export async function getRuntimeDetails(id: string): Promise<RuntimeDetails> {
+  const { data } = await api.get<RuntimeDetails>(`/api/v1/computers/${id}/ssh/runtime/details`, {
+    timeout: COMPUTER_MUTATION_TIMEOUT_MS,
+  });
+  return data;
+}
+
+export async function previewRuntime(id: string, options: string[]) {
+  const { data } = await api.post<{ download_bytes: number; reused: number; system_python: boolean; estimated: boolean }>(
+    `/api/v1/computers/${id}/ssh/runtime/preview`, { options }, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
+  );
+  return data;
+}
+
+export async function upgradeComputerRuntime(computerId: string, options?: string[]): Promise<ComputerActionResponse> {
+  const { data } = await api.post<ComputerActionResponse>(
+    `/api/v1/computers/${computerId}/ssh/runtime/upgrade`, options ? { options } : null, { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
+  );
+  return data;
+}
+
+export async function setComputerRuntime(computerId: string, choice: SshRuntimeChoice): Promise<Computer> {
+  const { data } = await api.put<Computer>(`/api/v1/computers/${computerId}/ssh/runtime`, choice);
+  return data;
+}
+
 export async function renameComputer(computerId: string, name: string): Promise<Computer> {
   if (!computerId) throw new Error('Computer ID is required');
   const { data } = await api.patch<Computer>(`/api/v1/computers/${computerId}`, { name });
+  return data;
+}
+
+/**
+ * Whether a Mac stays awake on power so the agent can reach it, read back as
+ * `ssh.keep_awake`. The server passes it on to the machine's helper; a 409
+ * says the computer has no tunnel to carry it.
+ */
+export async function setComputerKeepAwake(computerId: string, keepAwake: boolean): Promise<void> {
+  if (!computerId) throw new Error('Computer ID is required');
+  await api.put(`/api/v1/computers/${computerId}/ssh/keep-awake`, { keep_awake: keepAwake });
+}
+
+/**
+ * Ask a connected machine's helper to run its checks, and with `logs` to send
+ * its recent log lines too. The answer arrives later on
+ * {@link getHelperDiagnostics} under the returned id; a 409 says why the
+ * machine can't be asked now (its tunnel is down).
+ */
+export async function requestHelperDiagnostics(
+  computerId: string, logs: boolean, config: Pick<RequestConfig, 'signal'> = {},
+): Promise<{ id: string }> {
+  if (!computerId) throw new Error('Computer ID is required');
+  const { data } = await api.post<{ id: string }>(`/api/v1/computers/${computerId}/ssh/diagnostics`, { logs }, config);
+  return data;
+}
+
+/** The latest diagnostics the machine sent back; a 404 until it ever has. */
+export async function getHelperDiagnostics(
+  computerId: string, config: Pick<RequestConfig, 'signal'> = {},
+): Promise<HelperDiagnostics> {
+  if (!computerId) throw new Error('Computer ID is required');
+  const { data } = await api.get<HelperDiagnostics>(`/api/v1/computers/${computerId}/ssh/diagnostics`, config);
   return data;
 }
 
@@ -200,7 +337,7 @@ export async function setComputerSpec(computerId: string, tier: ResourceTier, pl
  * in the query, and in the query too while they fit there, for a backend from
  * before the body and a proxy that drops a DELETE's body. `workspaces_deleted`
  * answers which went: one moved off it meanwhile still exists.
- * `deleteFiles`, on an SSH computer, also deletes LangAlpha's files from its
+ * `deleteFiles`, on an SSH computer, also deletes the app's files from its
  * machine, the named workspaces' folders among them. It refuses
  * with a 409 whose `detail.code` says why: `primary` (make another computer
  * primary first, which moves Home there), `only_computer` (the user's only

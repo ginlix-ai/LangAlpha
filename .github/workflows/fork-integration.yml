@@ -24,14 +24,16 @@ on:
   pull_request_target:
     types: [opened, synchronize, reopened]
     paths:
-      - src/ptc_agent/core/**
-      - src/ptc_agent/config/**
-      - src/ptc_agent/agent/backends/**
-      - src/ptc_agent/agent/filesystem_routes.py
-      - src/ptc_agent/agent/middleware/skills/**
+      - src/harness/core/**
+      - src/harness/config/**
+      - src/harness/agent/backends/**
+      - src/harness/agent/filesystem_routes.py
+      - src/server/agent_files/**
+      - src/harness/agent/middleware/skills/**
       - src/server/app/computers*.py
       - src/server/app/workspace_files/**
       - src/server/app/workspace_sandbox.py
+      - src/server/contracts/computer_errors.py
       - src/server/database/computer.py
       - src/server/database/computer_names.py
       - src/server/database/computer_root.py
@@ -41,12 +43,13 @@ on:
       - src/server/services/computer_manager/**
       - src/server/services/persistence/**
       - src/server/services/platform_secret_rollout.py
+      - src/server/services/thread_agent.py
       - src/server/services/toolset.py
       - src/server/services/toolset_sweep.py
       - src/server/services/warm_files.py
       - src/server/services/workspace_file_containment.py
       - src/server/services/workspace_files.py
-      - src/server/services/workspace_layout.py
+      - src/server/ports/workspace_layout.py
       - src/server/services/workspace_manager.py
       - src/server/utils/multimodal_context.py
       - src/server/utils/secret_redactor.py
@@ -62,6 +65,10 @@ on:
       - tests/integration/sandbox/**
       - tests/integration/test_message_hot_path.py
       - .github/workflows/fork-integration.yml
+
+# Read only unless a job asks for more.
+permissions:
+  contents: read
 
 concurrency:
   group: fork-integration-${{ github.event.pull_request.number }}
@@ -119,8 +126,12 @@ jobs:
       DAYTONA_API_KEY: ${{ secrets.DAYTONA_API_KEY }}
       DAYTONA_BASE_URL: ${{ secrets.DAYTONA_BASE_URL }}
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # checkout refuses a fork's code under pull_request_target unless a
+          # step says it means to. This one does: the fork-ci approval, the
+          # read-only token and the scoped key above are what make it safe.
+          allow-unsafe-pr-checkout: true
           # Pin to the exact head SHA from the event payload (UNTRUSTED fork
           # code — see the SECURITY note above). This is immutable and equals the
           # commit the fork-ci reviewer approved, so a force-push after approval
@@ -132,14 +143,18 @@ jobs:
           # Don't write the token into .git/config — fork code that runs during
           # `uv sync`/pytest could otherwise read it back and use it.
           persist-credentials: false
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
+          # pull_request_target runs in the base branch's cache scope, which
+          # every run on that branch restores from, and this job runs a fork's
+          # code. It saves nothing there.
+          enable-cache: false
       - run: uv sync --group dev --extra test
       # The selection sandbox-integration.yml's sandbox-daytona runs. The fork
       # gets no FMP key, so the Daytona platform-secret test skips.
       - run: uv run pytest tests/integration/ -v --tb=short -m "integration and provider_daytona and not slow" --junitxml=test-results/sandbox-daytona-fork.xml --sandbox-metrics --sandbox-metrics-file test-results/sandbox_metrics_daytona.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: sandbox-daytona-fork-results

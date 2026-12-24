@@ -97,7 +97,6 @@ class McpOAuthRefreshSweeper:
 
     async def sweep_once(self) -> int:
         """One bounded pass; returns how many connections were refreshed."""
-        from src.server.database.mcp_oauth import list_due_refresh
         from src.server.services.mcp_oauth.lifecycle import (
             TokenUnavailable,
             ensure_fresh_access_token,
@@ -120,9 +119,7 @@ class McpOAuthRefreshSweeper:
                 exc_info=True,
             )
 
-        rows = await list_due_refresh(
-            margin_seconds=DUE_MARGIN_SECONDS, limit=SWEEP_BATCH_LIMIT
-        )
+        rows = await self._due()
         refreshed = 0
         for row in rows:
             if self._stop_event.is_set():
@@ -148,3 +145,31 @@ class McpOAuthRefreshSweeper:
                 "connections pending next pass"
             )
         return refreshed
+
+    async def _due(self) -> list[dict]:
+        """The due connections this deployment may refresh.
+
+        One at a host a pack that does not run claims is left as it is, as
+        every other door refuses it: nothing here keeps that pack's rules for
+        its token. It stays due, so it is passed over by id, and a batch full
+        of them never keeps the rest from their refresh.
+        """
+        from src.server.database.mcp_oauth import connection_urls, list_due_refresh
+        from src.server.services import connector_families
+
+        passing: list[str] = []
+        while True:
+            rows = await list_due_refresh(
+                margin_seconds=DUE_MARGIN_SECONDS, limit=SWEEP_BATCH_LIMIT, passing=passing
+            )
+            if not rows or not connector_families.registry().absent:
+                return rows
+            urls = await connection_urls([row["connection_id"] for row in rows])
+            unserved = [
+                connection_id
+                for connection_id, url in urls.items()
+                if connector_families.unserved(url) is not None
+            ]
+            if not unserved:
+                return rows
+            passing += unserved

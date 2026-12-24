@@ -12,7 +12,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
 import { SERVER_KEY, useConfiguredProviders, type ConfiguredProvider } from '@/hooks/useConfiguredProviders';
 import { useUser } from '@/hooks/useUser';
-import { getCurrentUser } from '@/pages/Dashboard/utils/api';
+import { getCurrentUser } from '@/api/user';
 import { RemoveAccessDialog } from '@/components/modelAccess/RemoveAccessDialog';
 import { BrandMark } from '@/pages/ChatAgent/components/mcp/BrandMark';
 import { llmProviderArt } from '@/lib/providerArt';
@@ -98,7 +98,7 @@ function ConnectedSummary({
           {t('setup:providersConnected', { count: providers.length })}
         </span>
         <span className="inline-flex items-center gap-1 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-          {t('modelAccess.manage')}
+          {t('models:modelAccess.manage')}
           {expanded
             ? <ChevronUp aria-hidden="true" className="h-3.5 w-3.5" />
             : <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />}

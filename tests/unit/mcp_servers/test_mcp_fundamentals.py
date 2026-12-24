@@ -378,8 +378,8 @@ class TestGetTechnicalIndicator:
         assert_ok_envelope(result, symbol="AAPL", count=1)
         assert result["data_type"] == "technical_indicator"
         assert result["indicator"] == "rsi"
-        assert result["period"] == 14
-        assert result["timeframe"] == "1day"
+        assert result["lookback"] == result["period"] == 14
+        assert result["interval"] == result["timeframe"] == "1day"
         client.get_technical_indicator.assert_awaited_once_with(
             "AAPL", indicator="rsi", period=14, timeframe="1day",
         )
@@ -399,28 +399,25 @@ class TestGetTechnicalIndicator:
 
         assert result["price_treatment"] == "split_adjusted"
         assert result["in_progress"] == "2025-01-03"
-        assert [r["date"] for r in result["data"]] == ["2025-01-03", "2025-01-02"]
+        assert [r["date"] for r in result["data"]] == ["2025-01-02", "2025-01-03"]
 
     @pytest.mark.asyncio
-    async def test_caret_index_reaches_fmp_with_its_caret(self):
+    @pytest.mark.parametrize("symbol", ["^GSPC", "SPX.INDEX"])
+    @pytest.mark.parametrize("indicator", ["ema", "rsi", "standard_deviation"])
+    async def test_index_indicator_units(self, symbol, indicator):
         from plugins.langalpha_market_data.fundamentals_mcp_server import get_technical_indicator
 
         client = _make_fmp_client()
+        provider_name = "standardDeviation" if indicator == "standard_deviation" else indicator
+        client.get_technical_indicator.return_value = [
+            {"date": "2025-01-02", "close": 5972, "volume": 12, provider_name: 50}
+        ]
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
-            await get_technical_indicator("^GSPC", indicator="rsi")
-
+            result = await get_technical_indicator(symbol, indicator=indicator)
+        assert result["indicator"] == indicator
+        assert client.get_technical_indicator.await_args.kwargs["indicator"] == provider_name
         assert client.get_technical_indicator.await_args.args[0] == "^GSPC"
-
-    @pytest.mark.asyncio
-    async def test_canonical_index_key_reaches_fmp_with_its_caret(self):
-        """The display spelling ``SPX`` is not one FMP reads."""
-        from plugins.langalpha_market_data.fundamentals_mcp_server import get_technical_indicator
-
-        client = _make_fmp_client()
-        with patch(f"{_MOD}.get_fmp_client", return_value=client):
-            await get_technical_indicator("SPX.INDEX", indicator="rsi")
-
-        assert client.get_technical_indicator.await_args.args[0] == "^GSPC"
+        assert result["units"] == {"close": "index", "volume": "unknown", indicator: "index"}
 
     @pytest.mark.asyncio
     async def test_ticker_colliding_with_an_index_alias_stays_the_company(self):
@@ -438,30 +435,24 @@ class TestGetTechnicalIndicator:
 
         client = _make_fmp_client()
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
-            result = await get_technical_indicator("AAPL", indicator="ema", period=50, timeframe="1hour")
+            result = await get_technical_indicator("AAPL", indicator="ema", lookback=50, interval="1hour")
 
         assert result["indicator"] == "ema"
         assert result["period"] == 50
         assert result["timeframe"] == "1hour"
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("timeframe", ["2day", "1d", "1h", "1HOUR", "1week", ""])
+    @pytest.mark.parametrize("timeframe", ["2day", "1week", ""])
     async def test_unknown_timeframe_is_refused_before_fmp(self, timeframe):
         from plugins.langalpha_market_data.fundamentals_mcp_server import get_technical_indicator
 
         client = _make_fmp_client()
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
-            result = await get_technical_indicator("AAPL", indicator="rsi", timeframe=timeframe)
+            result = await get_technical_indicator("AAPL", indicator="rsi", interval=timeframe)
 
-        # The hosted tool's envelope, word for word.
-        assert result == {
-            "error": "invalid_argument",
-            "detail": (
-                "timeframe must be one of 1min, 5min, 15min, 30min, 1hour, 4hour, 1day, "
-                f"not {timeframe!r}"
-            ),
-            "symbol": "AAPL",
-        }
+        assert_error(result, "unsupported_interval", symbol="AAPL")
+        assert result["interval"] == timeframe
+        assert set(result["supported"]) == {"1min", "5min", "15min", "30min", "1hour", "4hour", "1day"}
         client.get_technical_indicator.assert_not_awaited()
 
     @pytest.mark.asyncio
@@ -471,7 +462,7 @@ class TestGetTechnicalIndicator:
 
         client = _make_fmp_client()
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
-            result = await get_technical_indicator("AAPL", indicator="rsi", timeframe=timeframe)
+            result = await get_technical_indicator("AAPL", indicator="rsi", interval=timeframe)
 
         assert result["timeframe"] == timeframe
         assert client.get_technical_indicator.await_args.kwargs["timeframe"] == timeframe
@@ -535,15 +526,15 @@ class TestGetAnalystRatings:
         data = result["data"]
         assert data["target_consensus"] == [{"high": 300, "low": 200, "median": 255, "mean": 250.5}]
         assert data["rating_counts"] == [
-            {"date": "2026-02-01", "strongBuy": 2, "buy": 10, "hold": 5, "sell": 1, "strongSell": 0},
+            {"date": "2026-02-01", "strong_buy": 2, "buy": 10, "hold": 5, "sell": 1, "strong_sell": 0},
         ]
         assert data["rating_actions"] == [{
-            "date": "2026-01-20", "gradingCompany": "Firm A", "previousGrade": "Hold",
-            "newGrade": "Buy", "action": "upgrade",
+            "date": "2026-01-20", "grading_company": "Firm A", "previous_grade": "Hold",
+            "new_grade": "Buy", "action": "upgrade",
         }]
         assert data["price_targets"] == [{
-            "date": "2026-01-15", "analystCompany": "Firm B", "priceTarget": 260, "priceWhenPosted": 240.5,
-            "newsTitle": "Firm B raises target", "newsURL": "https://example.com/a",
+            "date": "2026-01-15", "analyst_company": "Firm B", "price_target": 260, "price_when_posted": 240.5,
+            "news_title": "Firm B raises target", "news_url": "https://example.com/a",
         }]
         for read in (client.get_grades_historical, client.get_stock_grades, client.get_price_target_news):
             assert read.await_args.kwargs["limit"] == 5
@@ -563,7 +554,7 @@ class TestGetAnalystRatings:
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
             result = await get_analyst_ratings("AAPL", limit=5)
 
-        expected = ["2026-01-20", "2026-01-19", "2026-01-18", "2026-01-17", "2026-01-16"]
+        expected = ["2026-01-16", "2026-01-17", "2026-01-18", "2026-01-19", "2026-01-20"]
         for name in ("rating_counts", "rating_actions", "price_targets"):
             assert [row["date"] for row in result["data"][name]] == expected, name
 
@@ -594,7 +585,7 @@ class TestGetAnalystRatings:
             result = await get_analyst_ratings("AAPL")
 
         target = result["data"]["price_targets"][0]
-        assert (target["priceTarget"], target["priceWhenPosted"]) == (140, 115)
+        assert (target["price_target"], target["price_when_posted"]) == (140, 115)
 
     @pytest.mark.asyncio
     async def test_pence_listing_prices_in_pounds(self):
@@ -606,7 +597,7 @@ class TestGetAnalystRatings:
 
         assert result["currency"] == "GBP"
         assert result["data"]["target_consensus"][0]["high"] == 3
-        assert result["data"]["price_targets"][0]["priceWhenPosted"] == 2.405
+        assert result["data"]["price_targets"][0]["price_when_posted"] == 2.405
 
     @pytest.mark.asyncio
     async def test_no_consensus_is_an_empty_list(self):
@@ -663,9 +654,9 @@ class TestGetAnalystEstimates:
         row = result["data"][0]
         assert "symbol" not in row
         # No analysts: no consensus. All three zero where FMP counts nobody: none either.
-        assert (row["revenueAvg"], row["revenueLow"], row["revenueHigh"]) == (None, None, None)
-        assert (row["ebitAvg"], row["epsAvg"], row["epsLow"], row["epsHigh"]) == (None, None, None, None)
-        assert (row["ebitdaAvg"], row["netIncomeAvg"], row["sgaExpenseAvg"]) == (6, 3.5, 1)
+        assert (row["revenue_avg"], row["revenue_low"], row["revenue_high"]) == (None, None, None)
+        assert (row["ebit_avg"], row["eps_avg"], row["eps_low"], row["eps_high"]) == (None, None, None, None)
+        assert (row["ebitda_avg"], row["net_income_avg"], row["sga_expense_avg"]) == (6, 3.5, 1)
         client.get_analyst_estimates.assert_awaited_once_with("TSM", period="quarter", limit=4)
 
     @pytest.mark.asyncio
@@ -680,7 +671,7 @@ class TestGetAnalystEstimates:
             result = await get_analyst_estimates("AAPL")
 
         row = result["data"][0]
-        assert (row["epsAvg"], row["epsLow"], row["epsHigh"]) == (0, 0, 0)
+        assert (row["eps_avg"], row["eps_low"], row["eps_high"]) == (0, 0, 0)
 
     @pytest.mark.asyncio
     async def test_statement_failure_only_drops_the_currency(self):
@@ -717,13 +708,13 @@ class TestGetEarningsSurprises:
             result = await get_earnings_surprises("AAPL", limit=3)
 
         assert_ok_envelope(result, symbol="AAPL", currency="USD", count=3)
-        assert [(r["date"], r["fiscalDateEnding"]) for r in result["data"]] == [
-            ("2099-01-28", None),
-            ("2026-10-29", "2026-09-27"),
+        assert [(r["date"], r["fiscal_date_ending"]) for r in result["data"]] == [
             ("2026-07-30", "2026-06-28"),
+            ("2026-10-29", "2026-09-27"),
+            ("2099-01-28", None),
         ]
         assert set(result["data"][1]) == {
-            "date", "fiscalDateEnding", "epsActual", "epsEstimated", "revenueActual", "revenueEstimated",
+            "date", "fiscal_date_ending", "eps_actual", "eps_estimated", "revenue_actual", "revenue_estimated",
         }
         client.get_income_statement.assert_awaited_once_with("AAPL", period="quarter", limit=5)
 
@@ -736,7 +727,7 @@ class TestGetEarningsSurprises:
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
             result = await get_earnings_surprises("AAPL")
 
-        assert [r["fiscalDateEnding"] for r in result["data"]] == [None, None, "2026-06-28"]
+        assert [r["fiscal_date_ending"] for r in result["data"]] == ["2026-06-28", None, None]
 
     @pytest.mark.asyncio
     async def test_an_annual_report_after_the_next_quarter_ends_keeps_its_own_quarter(self):
@@ -756,7 +747,7 @@ class TestGetEarningsSurprises:
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
             result = await get_earnings_surprises("600519.SH")
 
-        assert [r["fiscalDateEnding"] for r in result["data"]] == ["2026-03-31", "2025-12-31", "2025-09-30"]
+        assert [r["fiscal_date_ending"] for r in result["data"]] == ["2025-09-30", "2025-12-31", "2026-03-31"]
         assert "currency" not in result
 
     @pytest.mark.asyncio
@@ -772,7 +763,7 @@ class TestGetEarningsSurprises:
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
             result = await get_earnings_surprises("AAPL")
 
-        assert [r["date"] for r in result["data"]] == ["2026-10-29", "2026-07-30"]
+        assert [r["date"] for r in result["data"]] == ["2026-07-30", "2026-10-29"]
 
     @pytest.mark.asyncio
     async def test_a_report_with_revenue_but_no_eps_takes_its_quarter(self):
@@ -785,7 +776,7 @@ class TestGetEarningsSurprises:
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
             result = await get_earnings_surprises("AAPL")
 
-        assert result["data"][0]["fiscalDateEnding"] == "2026-09-27"
+        assert result["data"][0]["fiscal_date_ending"] == "2026-09-27"
 
     @pytest.mark.asyncio
     async def test_two_reports_on_one_day_are_both_unmatched(self):
@@ -799,7 +790,7 @@ class TestGetEarningsSurprises:
         with patch(f"{_MOD}.get_fmp_client", return_value=client):
             result = await get_earnings_surprises("AAPL")
 
-        assert [r["fiscalDateEnding"] for r in result["data"]] == [None, None]
+        assert [r["fiscal_date_ending"] for r in result["data"]] == [None, None]
 
     @pytest.mark.asyncio
     async def test_a_us_listing_filing_in_another_currency_names_none(self):

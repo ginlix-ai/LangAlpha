@@ -379,3 +379,100 @@ def test_a_delayed_feed_counts_its_delay_on_the_session_clock():
     quote = measure_quote("0700.HK", printed, "delayed_15m", now=at(9, 16, 5))
     assert (quote.label, quote.lag_s) == ("delayed", 600)
     assert measure_quote("0700.HK", printed, "delayed_15m", now=at(9, 18, 0)).label == "stale"
+
+
+class TestUsOvernight:
+    """From the session of 2026-12-07 US equities trade 21:00 to 04:00. Nothing
+    is due then: a quote or series is held to the last regular close, as on a
+    closed venue, but the venue reads open."""
+
+    MON_NIGHT = datetime(2026, 12, 7, 22, 0, tzinfo=ET)
+    TUE_NIGHT = datetime(2026, 12, 8, 2, 0, tzinfo=ET)
+
+    @staticmethod
+    def _ms(*args) -> int:
+        return int(datetime(*args, tzinfo=ET).timestamp() * 1000)
+
+    def test_a_quiet_listing_keeps_its_close_and_reads_current(self):
+        for now in (self.MON_NIGHT, self.TUE_NIGHT):
+            f = measure_quote("AAPL", self._ms(2026, 12, 7, 19, 58), "realtime", now=now)
+            assert (f.label, f.closed, f.lag_s) == ("live", False, 0)
+            assert f.expected_latest == self._ms(2026, 12, 7, 16, 0)
+
+    def test_an_overnight_print_is_live(self):
+        f = measure_quote("NVDA", self._ms(2026, 12, 7, 21, 59), "realtime", now=self.MON_NIGHT)
+        assert (f.label, f.closed) == ("live", False)
+
+    def test_a_quote_short_of_the_close_is_stale_not_delayed(self):
+        f = measure_quote("AAPL", self._ms(2026, 12, 7, 15, 50), "realtime", now=self.MON_NIGHT)
+        assert (f.label, f.closed) == ("stale", False)
+
+    def test_a_series_is_measured_for_completeness(self):
+        whole = [_bar(datetime(2026, 12, 7, 19, 59, tzinfo=ET))]
+        f = measure_bars("AAPL", "1min", whole, now=self.TUE_NIGHT)
+        assert (f.label, f.closed, f.lag_s) == ("live", False, 0)
+        night = [_bar(datetime(2026, 12, 8, 1, 30, tzinfo=ET))]
+        assert measure_bars("AAPL", "1min", night, now=self.TUE_NIGHT).label == "live"
+        short = [_bar(datetime(2026, 12, 7, 15, 0, tzinfo=ET))]
+        f = measure_bars("AAPL", "1min", short, now=self.MON_NIGHT)
+        assert (f.label, f.closed) == ("incomplete", False)
+
+    def test_a_delayed_feed_inside_its_delay_after_the_overnight_open_is_measured_as_closed(self):
+        # At 21:05 a 15-minute feed's newest print, 16:00, is the close it owes:
+        # complete, but the declared delay stands (no print is due to show it).
+        at = datetime(2026, 12, 7, 21, 5, tzinfo=ET)
+        f = measure_quote("AAPL", self._ms(2026, 12, 7, 16, 0), "delayed_15m", now=at)
+        assert (f.label, f.measured, f.closed) == ("delayed", False, False)
+
+    def test_a_delayed_feed_reads_delayed_all_night(self):
+        # A delayed plan lags 15 minutes in every session. Overnight nothing is
+        # due, so the measurement cannot show the delay; the declaration stands.
+        at = datetime(2026, 12, 7, 23, 0, tzinfo=ET)
+        for printed in (self._ms(2026, 12, 7, 22, 44), self._ms(2026, 12, 7, 19, 58)):
+            q = measure_quote("AAPL", printed, "delayed_15m", now=at)
+            assert (q.label, q.measured, q.closed) == ("delayed", False, False)
+            b = measure_bars("AAPL", "1min", [{"time": printed}], now=at, tier="delayed_15m")
+            assert (b.label, b.measured, b.closed) == ("delayed", False, False)
+
+    def test_a_realtime_feed_overnight_is_unchanged(self):
+        at = datetime(2026, 12, 7, 23, 0, tzinfo=ET)
+        for printed in (self._ms(2026, 12, 7, 22, 44), self._ms(2026, 12, 7, 19, 58)):
+            q = measure_quote("AAPL", printed, "realtime", now=at)
+            assert (q.label, q.measured, q.closed) == ("live", True, False)
+            b = measure_bars("AAPL", "1min", [{"time": printed}], now=at, tier="realtime")
+            assert (b.label, b.measured, b.closed) == ("live", True, False)
+
+    def test_a_delayed_feed_in_the_dark_hour_is_a_closed_venues_final_print(self):
+        at = datetime(2026, 12, 7, 20, 30, tzinfo=ET)
+        printed = self._ms(2026, 12, 7, 19, 58)
+        q = measure_quote("AAPL", printed, "delayed_15m", now=at)
+        assert (q.label, q.measured, q.closed, q.lag_s) == ("live", True, True, 0)
+        b = measure_bars("AAPL", "1min", [{"time": printed}], now=at, tier="delayed_15m")
+        assert (b.label, b.measured, b.closed, b.lag_s) == ("live", True, True, 0)
+
+    def test_an_index_reads_closed(self):
+        f = measure_quote("^GSPC", self._ms(2026, 12, 7, 16, 0), "realtime", is_index=True, now=self.MON_NIGHT)
+        assert (f.label, f.closed) == ("live", True)
+
+    def test_the_dark_hour_and_friday_night_are_closed(self):
+        for now in (datetime(2026, 12, 7, 20, 30, tzinfo=ET), datetime(2026, 12, 11, 22, 0, tzinfo=ET)):
+            f = measure_quote("AAPL", int(now.timestamp() * 1000) - 3 * 3600_000, "realtime", now=now)
+            assert f.closed is True
+
+    def test_daily_through_the_night(self):
+        monday = [_bar(datetime(2026, 12, 7, tzinfo=ET))]
+        f = measure_daily("AAPL", monday, now=self.MON_NIGHT)
+        assert (f.label, f.closed) == ("live", False)
+        # The trading date rolled at 21:00: a forming Tuesday bar is not a future one.
+        tuesday = [_bar(datetime(2026, 12, 8, tzinfo=ET))]
+        f = measure_daily("AAPL", tuesday, now=self.MON_NIGHT)
+        assert (f.label, f.measured) == ("live", True)
+
+    def test_daily_bars_file_under_their_trade_date_under_either_stamp(self):
+        # The vendor stamps a daily bar 21:00 the evening before its trade
+        # date; a restamped feed uses 00:00 of it. Both are the same session.
+        at = datetime(2026, 12, 8, 10, 0, tzinfo=ET)
+        for tuesday in (datetime(2026, 12, 8, tzinfo=ET), datetime(2026, 12, 7, 21, 0, tzinfo=ET)):
+            assert measure_daily("AAPL", [_bar(tuesday)], now=at).label == "live", tuesday
+        for monday in (datetime(2026, 12, 7, tzinfo=ET), datetime(2026, 12, 6, 21, 0, tzinfo=ET)):
+            assert measure_daily("AAPL", [_bar(monday)], now=at).label == "delayed", monday

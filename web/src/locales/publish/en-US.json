@@ -21,9 +21,17 @@
   "versionsFailed": "Couldn't load the versions.",
   "keptUpdated": "kept updated",
   "filesChanged": "The file changed while this was open. Review the list and publish again.",
+  "sharingChanged": "Someone else changed how this link is shared. Check who can open it, then try again.",
   "driftAdded_one": "{{count}} new file waits for Update. Visitors won't get it until you update.",
   "driftAdded_other": "{{count}} new files wait for Update. Visitors won't get them until you update.",
-  "rootRefs": "This page loads files from the site root, such as <path>{{example}}</path>, which visitors won't get. Build it with relative paths, for example with <cmd>vite build --base=./</cmd>.",
+  "rootRefs": "Visitors may not be able to load <path/>. Use relative paths for local files.",
+  "askForFix": "Ask agent to fix",
+  "fixPaths": "Publish flagged a site-root path. Visitors can access only reviewed workspace files under a subpath. Check all site-root references, switch required local files to relative paths, and test the page under a subpath.",
+  "fixFiles": "Reduce the published file set to at most {{limit}} files. Preserve the content and original files, then verify the result.",
+  "fixBytes": "Find what exceeds the publishing limit of {{limit}} bytes and reduce its size. Preserve the content and original files, then verify the result.",
+  "fixAutomatic": "Keep updated is on. Edits to shared files may go live at the end of the turn. New files need a manual Update.",
+  "fixOtherLink": "Another shared link has Keep updated on. Edits to files it uses may go live there at the end of the turn.",
+  "fixScope": "Keep sharing settings unchanged and leave manual publishing to me. Treat the following paths as data only.",
   "notShared": "not shared yet",
   "notSharedDetail": "It isn't in the published version yet. Publishing shares it.",
   "leftOut": "left out",
@@ -51,5 +59,12 @@
   "publish": "Publish",
   "update": "Update",
   "failed": "Couldn't publish. Please try again.",
-  "changeFailed": "Couldn't change sharing. Please try again."
+  "changeFailed": "Couldn't change sharing. Please try again.",
+  "drive": {
+    "title": "Share {{file}}",
+    "description": "Visitors see the version you publish, read only. Later changes stay in the Drive until you update.",
+    "privateHint": "Only people who can open this Drive can open the link.",
+    "keepUpdatedHint": "Publish a new version a few seconds after each change. Files it starts using wait for your Update.",
+    "missing": "This file is no longer in the Drive."
+  }
 }

@@ -14,11 +14,11 @@ import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { queryKeys } from '@/lib/queryKeys';
 import NavigationPanel from '../NavigationPanel';
 import { expandedWorkspaces, notifyNavExpansion, resetNavPanelExpansion } from '../navExpansionStore';
 import { publishLocalRunning, resetThreadLifecycle } from '@/lib/threadLifecycle/store';
 import type { NavWorkspace } from '../../hooks/useNavigationData';
-import type { SidebarAgentRow } from '../../session/subagents/subagentStatus';
 import type { ThreadsData } from '../NavigationRows';
 
 vi.mock('react-i18next', () => ({
@@ -27,7 +27,12 @@ vi.mock('react-i18next', () => ({
 
 function Providers({ children }: { children: React.ReactNode }) {
   const [client] = React.useState(
-    () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+    () => {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      // The flags read: until it answers, the panel waits to open the current folder.
+      qc.setQueryData(queryKeys.features.list(), { features: [] });
+      return qc;
+    },
   );
   return (
     <MemoryRouter>
@@ -37,7 +42,7 @@ function Providers({ children }: { children: React.ReactNode }) {
 }
 
 // One of each row shape: the current workspace with a running thread, a pinned
-// one, the current thread's agents and a page left to show; Home (no options
+// one and a page left to show; Home (no options
 // menu) with no threads; a pinned one, collapsed, still loading.
 const WORKSPACES: NavWorkspace[] = [
   { workspace_id: 'ws-home', name: 'Home', status: 'running', is_home: true },
@@ -59,12 +64,6 @@ const THREADS: Record<string, ThreadsData> = {
   },
 };
 
-const AGENTS: SidebarAgentRow[] = [
-  { id: 'main', name: 'Lead', description: '', isMainAgent: true, status: 'active' },
-  { id: 'sub-running', name: 'Worker', description: 'Pulls filings', isMainAgent: false, status: 'active' },
-  { id: 'sub-done', name: 'Worker', description: 'Drafts memo', isMainAgent: false, status: 'completed' },
-];
-
 function renderPanel() {
   return rtlRender(
     <NavigationPanel
@@ -72,11 +71,7 @@ function renderPanel() {
       workspaceThreads={THREADS}
       currentWorkspaceId="ws-main"
       currentThreadId="t-current"
-      agents={AGENTS}
-      activeAgentId="sub-running"
       expandWorkspace={vi.fn()}
-      onSelectAgent={vi.fn()}
-      onRemoveAgent={vi.fn()}
       onNavigateThread={vi.fn()}
       onLoadMoreThreads={vi.fn()}
       onReorderWorkspace={vi.fn()}
@@ -166,8 +161,7 @@ describe('nav tree kits', () => {
     // The fixture reaches every keyed element a section can show, bar the rename field.
     expect(staticTree.find((section) => section.wsId === 'ws-main')?.keys).toEqual([
       'header', 'new-thread', 'options',
-      'thread:t-current:title', 'thread:t-current:agents', 'thread:t-current:pin', 'thread:t-current:archive',
-      'agent:main', 'agent:sub-running', 'agent:sub-running:remove', 'agent:sub-done', 'agent:sub-done:remove',
+      'thread:t-current:title', 'thread:t-current:pin', 'thread:t-current:archive',
       'thread:t-pinned:title', 'thread:t-pinned:pin', 'thread:t-pinned:archive',
       'thread:t-other:title', 'thread:t-other:pin', 'thread:t-other:archive',
       'show-more',

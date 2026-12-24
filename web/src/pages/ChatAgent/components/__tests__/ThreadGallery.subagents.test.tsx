@@ -24,7 +24,6 @@ vi.mock('../../hooks/useWorkspaceFiles', () => ({
   useWorkspaceFiles: () => ({ files: [], loading: false, error: null, refresh: vi.fn() }),
 }));
 vi.mock('../FilePanel', () => ({ default: () => null, SYSTEM_DIR_PREFIXES: [] }));
-vi.mock('../SandboxSettingsPanel', () => ({ default: () => null }));
 vi.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: 'light', setTheme: () => {} }),
 }));
@@ -98,7 +97,7 @@ describe('ThreadGallery: the Subagents toggle', () => {
     ChatInputRegistry.__resetForTests();
   });
 
-  it('shows the default on a PTC workspace, and a flip rides the navigation into the new thread', async () => {
+  it('shows the default on a workspace, and a flip rides the navigation into the new thread', async () => {
     renderGallery();
     await screen.findByRole('textbox');
     expect(pill()).toHaveAttribute('aria-pressed', 'true');

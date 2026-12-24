@@ -4,6 +4,9 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { EventEmitter } = require('node:events')
+
+// The channels main sends the preload's page, for the tests that run the real preload.
+const rendererBus = new EventEmitter()
 const Module = require('node:module')
 
 // The shell's modules require('electron'), which only resolves inside the
@@ -436,6 +439,9 @@ const electronStub = {
   // The renderer half, for running the real preload rather than reading it.
   contextBridge: { exposeInMainWorld: (key, api) => { exposed[key] = api } },
   ipcRenderer: {
+    // What main sends the page: a test emits on `rendererBus` as main would send.
+    on: (channel, listener) => rendererBus.on(channel, listener),
+    removeListener: (channel, listener) => rendererBus.removeListener(channel, listener),
     invoke: async () => undefined,
     sendSync: (channel) => (channel === 'shell:window-facts' ? preloadFacts : undefined),
   },
@@ -752,7 +758,7 @@ function cleanup() {
 }
 
 module.exports = {
-  loadShell, loadEntryWith, loadPreload, cleanup, opened, copied, electronStub, setOnline, setSaveDialog, tempDir,
+  loadShell, loadEntryWith, loadPreload, rendererBus, cleanup, opened, copied, electronStub, setOnline, setSaveDialog, tempDir,
   emitApp, windows, focusOrder, signedIn, openUrl, isAccount, navigateFrom, quietly,
   loginItems, resetLoginItems, messageBoxes, setMessageBox, ipcHandlers, ipcListeners, quits, trays, display,
   logged, from, closeEvent, sweep, menubarWindow, readyShell, fakeTimers, appMenuItem, findMenuItem,

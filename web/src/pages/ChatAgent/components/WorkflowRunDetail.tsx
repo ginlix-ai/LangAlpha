@@ -117,7 +117,7 @@ function RunHeader({
             marginTop: 2,
           }}
         >
-          {run?.description || agent.description || t('chat.workflowRun.titleFallback')}
+          {run?.description || agent.description || t('chatView:chat.workflowRun.titleFallback')}
         </div>
       </div>
       <TaskStatusChip kind={kind} style={{ marginTop: 3 }} />
@@ -146,7 +146,7 @@ function RunHeader({
           }}
         >
           <StopCircle style={{ width: 11, height: 11 }} />
-          {t(stopping ? 'chat.workflowRun.stopping' : 'chat.workflowRun.stop')}
+          {t(stopping ? 'chatView:chat.workflowRun.stopping' : 'chatView:chat.workflowRun.stop')}
         </button>
       )}
     </div>
@@ -202,8 +202,8 @@ function PhaseGroup({
           const tokens = child.tokensUsed ?? telemetry?.tokenUsage.total ?? 0;
           const toolCalls = telemetry?.toolCalls ?? 0;
           const meta = [
-            toolCalls > 0 ? t('chat.workflowRun.toolCalls', { count: toolCalls }) : null,
-            tokens > 0 ? t('chat.workflowRun.tokensShort', { value: compactNumber(tokens, locale) }) : null,
+            toolCalls > 0 ? t('chatView:chat.workflowRun.toolCalls', { count: toolCalls }) : null,
+            tokens > 0 ? t('chatView:chat.workflowRun.tokensShort', { value: compactNumber(tokens, locale) }) : null,
           ].filter(Boolean).join(' · ');
           const showError =
             child.status !== 'running' && child.status !== 'ok' && !!child.error;
@@ -366,15 +366,15 @@ function WorkflowRunDetail({
           }}
         >
           <Stat
-            label={t('chat.workflowRun.statAgents')}
+            label={t('chatView:chat.workflowRun.statAgents')}
             value={isRunning && agentCount > 0 ? `${doneCount} / ${agentCount}` : String(agentCount)}
           />
           {run.phases.length > 0 && (
-            <Stat label={t('chat.workflowRun.statPhases')} value={String(run.phases.length)} />
+            <Stat label={t('chatView:chat.workflowRun.statPhases')} value={String(run.phases.length)} />
           )}
-          {duration && <Stat label={t('chat.workflowRun.statDuration')} value={duration} />}
+          {duration && <Stat label={t('chatView:chat.workflowRun.statDuration')} value={duration} />}
           {run.tokensSpent != null && (
-            <Stat label={t('chat.workflowRun.statTokens')} value={compactNumber(run.tokensSpent, locale)} />
+            <Stat label={t('chatView:chat.workflowRun.statTokens')} value={compactNumber(run.tokensSpent, locale)} />
           )}
         </div>
       )}
@@ -396,14 +396,15 @@ function WorkflowRunDetail({
 
       {/* Terminal result — the script's return value, clipped server-side */}
       {(resultStructured || resultPretty) && (
-        <Section label={t('chat.workflowRun.sectionResult')}>
+        <Section label={t('chatView:chat.workflowRun.sectionResult')}>
           {resultStructured ? (
-            <div data-testid="workflow-detail-result">
+            <div data-testid="workflow-detail-result" data-run-result="">
               <StructuredResultBlock result={resultStructured} collapsedMaxHeight={320} />
             </div>
           ) : (
             <pre
               data-testid="workflow-detail-result"
+              data-run-result=""
               style={{
                 border: '1px solid var(--color-border-subtle)',
                 borderRadius: 8,
@@ -425,7 +426,7 @@ function WorkflowRunDetail({
       )}
 
       {(run?.logs.length ?? 0) > 0 && (
-        <Section label={t('chat.workflowRun.sectionLog')}>
+        <Section label={t('chatView:chat.workflowRun.sectionLog')}>
           <div
             style={{
               border: '1px solid var(--color-border-subtle)',
@@ -451,7 +452,7 @@ function WorkflowRunDetail({
 
       {!run && (
         <div style={{ marginTop: 14, fontSize: '0.75rem', color: 'var(--color-text-tertiary)' }}>
-          {t(isRunning ? 'chat.workflowRun.starting' : 'chat.workflowRun.noProgress')}
+          {t(isRunning ? 'chatView:chat.workflowRun.starting' : 'chatView:chat.workflowRun.noProgress')}
         </div>
       )}
     </div>

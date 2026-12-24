@@ -56,7 +56,7 @@ async def late_note(automation: Dict[str, Any], row: Dict[str, Any]) -> Optional
         return None
     if datetime.now(timezone.utc) - due < _LATE_AFTER:
         return None
-    from ptc_agent.agent.prompts import format_current_time
+    from harness.agent.prompts import format_current_time
     from src.server.database.computer import get_computer
 
     computer = None
@@ -82,7 +82,7 @@ async def park_for_computer(
     can't be reached (``computer_away``); True when it parked, or was settled
     meanwhile, and nothing more runs here. A computer that answers costs one
     read and no wait."""
-    from src.server.services.ssh_computers import computer_away
+    from src.server.services.ssh_tunnel_reach import computer_away
 
     try:
         away = await computer_away(workspace_id)

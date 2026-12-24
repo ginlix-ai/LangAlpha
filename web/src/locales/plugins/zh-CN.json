@@ -46,49 +46,7 @@
     "warningTitle": "服务器已保存（含提示）"
   },
   "brokerages": {
-    "capabilities": {
-      "market_data": {
-        "label": "行情与研究",
-        "desc": "报价、K 线、基本面、公告和选股器。不涉及你的账户。"
-      },
-      "watchlists": {
-        "label": "自选列表",
-        "desc": "读取自选列表，增删标的，并可新建或删除整个列表。"
-      },
-      "scanners": {
-        "label": "已保存的选股条件",
-        "desc": "读取你保存的选股器，并可新建、运行或修改。"
-      },
-      "alerts": {
-        "label": "价格提醒",
-        "desc": "读取你的价格提醒及已触发的记录，并可新建、修改或删除。"
-      },
-      "charts": {
-        "label": "已保存的图表",
-        "desc": "读取你保存的图表布局，并可修改其设置和图上的指标。"
-      },
-      "account": {
-        "label": "账户与持仓",
-        "desc": "余额、持仓和订单历史。仅读取。"
-      },
-      "paper_trading": {
-        "label": "模拟交易",
-        "desc": "在券商的模拟账户中交易。它有自己的资金和持仓，不涉及真实资金。"
-      },
-      "order_preview": {
-        "label": "订单预览",
-        "desc": "针对真实账户试算一笔订单，查看成本与风险提示。不会提交，也不会保存。"
-      },
-      "staged_orders": {
-        "label": "待提交订单",
-        "desc": "在真实账户中保存一份订单草稿。它尚未生效，但你可以在券商端一键提交。"
-      },
-      "trading": {
-        "label": "实盘下单",
-        "desc": "使用账户中的真实资金买入、卖出、改单和撤单。除非你在设置中修改交易权限，每笔订单都会先征询你的确认。",
-        "needs": "需同时开启账户与持仓，才能跟踪已下的订单。"
-      }
-    },
+    "connections": "连接",
     "consent": {
       "title": "连接“{{server}}”",
       "subtitle": "选择此连接允许 Agent 在该券商做哪些事。",
@@ -119,8 +77,6 @@
     "notAdded": "未添加",
     "openInMcp": "在连接器中打开",
     "redirectedNote": "指向自定义地址",
-    "manageTradingPermission": "在设置中更改",
-    "manageTradingPermissionLabel": "管理交易权限",
     "removeConfirm": "确定移除“{{server}}”吗？这将断开你的账户连接，并从所有工作区中移除。",
     "toggleFailed": "无法更改此连接器",
     "sections": {
@@ -275,7 +231,7 @@
     "uninstallFailed": "卸载失败",
     "uninstallConfirmYes": "卸载",
     "uninstallConfirmNo": "保留",
-    "sourceBundled": "随 LangAlpha 提供",
+    "sourceBundled": "随 {{brand}} 提供",
     "updateKeysTitle": "更新 {{plugin}}",
     "updateKeysSubmit": "检查并更新",
     "uninstalledRemoved": "已移除 {{what}}。",
@@ -492,20 +448,8 @@
     "toolAccessNote": "下方列表中单个工具的设置决定 Agent 如何调用它。列表中的任何设置都不会关闭审批。",
     "groupDefaults": "按工具组默认方式调用",
     "groupDefaultsDesc": "开启后，由每个工具组决定其工具的调用方式，支持的工具作为应用可展示的单次调用运行；关闭后，该行可切换的工具全部由 Agent 在代码中调用。",
-    "orderApprovalLive": "每笔实盘订单前先询问",
-    "orderApprovalLiveDesc": "你的交易权限允许实盘订单无需你批准即可发出。开启后，这家券商的每笔订单仍会先询问你。",
-    "orderApprovalPaper": "每笔模拟订单前先询问",
-    "orderApprovalPaperDesc": "模拟订单不涉及真实资金，默认直接执行。开启后，每笔也会等你确认。",
-    "orderApprovalStaged": "在券商挂出预设订单前先询问",
-    "orderApprovalStagedDesc": "你的交易权限允许预设订单无需你批准即可发出。开启后，这家券商的每笔预设订单仍会先询问你。",
-    "orderApprovalLiveLockedDesc": "在你当前的交易权限下始终开启。如果想让实盘订单无需你批准即可发出，请<setting>修改交易权限</setting>。",
-    "orderApprovalStagedLockedDesc": "在你当前的交易权限下始终开启。如果想让预设订单无需你批准即可发出，请<setting>修改交易权限</setting>。",
-    "orderModeLive": "实盘",
-    "orderModePaper": "模拟",
-    "orderModeStaged": "预设",
-    "orderModeTitle": "该工具作用的订单类型",
     "viewOrders": "查看订单",
-    "binding_ptc": "PTC",
+    "binding_computer": "计算机",
     "binding_direct": "直接",
     "binding_both": "两者",
     "bindingAria": "Agent 调用 {{name}} 的方式",
@@ -528,7 +472,7 @@
     "bulkClear": "取消选择",
     "bulkSkipped": "{{count}} 项跳过，该方式不被允许",
     "pathLegendTitle": "Agent 调用工具的方式",
-    "pathLegendPtc": "在 Agent 编写的 Python 中调用：多次调用及对结果的处理在一步内完成，工具定义按需读取。适合数据类工具。",
+    "pathLegendComputer": "在 Agent 编写的 Python 中调用：多次调用及对结果的处理在一步内完成，工具定义按需读取。适合数据类工具。",
     "pathLegendDirect": "Agent 调用工具的常规方式：单次调用，完整结果原样读取，完整定义直接呈现。适合高优先级或调用频繁的工具。",
     "pathLegendBoth": "两条路径都可用，由 Agent 按每次调用自行选择。",
     "bulkSelectHint": "选中多个工具，即可一次性把它们改到同一条路径。",
@@ -709,9 +653,18 @@
     "removeNoteIn": "{{workspace}} 会立即停止使用它。",
     "removeYes": "移除",
     "thisWorkspace": "当前工作区",
-    "emptyOwn": "还没有添加技能。上传技能文件夹、.zip 或 SKILL.md，或直接粘贴，教 Agent 一个新的工作流程。"
+    "emptyOwn": "还没有添加技能。上传技能文件夹、.zip 或 SKILL.md，或直接粘贴，教 Agent 一个新的工作流程。",
+    "organization": "组织",
+    "organizationNote": "由维护者管理",
+    "openInCatalog": "打开组织技能页",
+    "orgNote": "这个技能由组织的维护者管理，你可以选择它在哪些工作区运行。",
+    "orgDraft": "草稿 v{{v}}",
+    "shadowedByOrg": "当前使用的是组织的版本。想继续用你自己的，请给它改个名。",
+    "shadowedByOrgShort": "当前使用的是组织的版本",
+    "shadowedByOrgBody": "组织里有同名技能，Agent 会用那个，不用你的。想继续用你自己的，请给它改个名。"
   },
   "discoverPage": {
+    "sectionOrganization": "来自你的组织",
     "catalogCount_other": "目录共 {{count}} 个",
     "vendorCount_other": "{{count}} 个数据供应商",
     "collectionCount_other": "{{count}} 个技能合集",
@@ -871,7 +824,8 @@
     "skills": "无法加载你的技能。",
     "brokerages": "无法加载券商。",
     "secrets": "无法加载你的密钥，未做任何更改。",
-    "subagents": "无法加载你的子 Agent。"
+    "subagents": "无法加载你的子 Agent。",
+    "orgCatalog": "无法加载组织的技能。"
   },
   "signin": {
     "tryAgain": "重试",
@@ -1106,7 +1060,7 @@
     "orphanBody": "这些修改针对的子 Agent 已不存在，因此不再起作用。移除它们即可清除这条提示。",
     "collisionTitle": "现在有一个内置子 Agent 使用了这个名称",
     "collisionBody": "Agent 会使用内置的那个。如需继续使用这个，请复制并换一个新名称。",
-    "baseBanner": "内置指令会随 langalpha 的改进保持更新。如需编写自己的指令，请以它为起点新建一个子 Agent。",
+    "baseBanner": "内置指令会随 {{brand}} 的改进保持更新。如需编写自己的指令，请以它为起点新建一个子 Agent。",
     "baseBannerPlugin": "指令来自 {{plugin}}，会随该插件更新而变化。如需编写自己的指令，请以它为起点新建一个子 Agent。",
     "baseBannerDeployment": "指令由运行此服务器的人设定，会随其更新而变化。如需编写自己的指令，请以它为起点新建一个子 Agent。",
     "duplicateToEdit": "复制后编辑",
@@ -1205,5 +1159,151 @@
     "availableNextTurn": "从下一轮起可用。",
     "copyStartsOff": "与 {{name}} 一样默认关闭。创建后开启即可使用。",
     "atLimit": "你已有 {{count}} 个自己的子 Agent，已达上限。移除一个后才能再添加。"
+  },
+  "orgCatalog": {
+    "waiting": {
+      "title": "等你处理",
+      "note": "为它们选择使用范围"
+    },
+    "card": {
+      "deploy": "部署",
+      "reachesYou": "你可以使用",
+      "notForYou": "不在你的使用范围内",
+      "notLive": "未上线",
+      "asked": "申请扩大范围",
+      "maintainer": "维护者",
+      "updated": "{{when}}更新：{{note}}"
+    },
+    "audience": {
+      "title": "使用范围",
+      "org": "整个组织",
+      "none": "尚未设置",
+      "teamsMore_other": "{{first}} 等 {{count}} 个团队",
+      "unnamedTeam": "未命名团队",
+      "save": "保存范围",
+      "saving": "保存中…",
+      "teamAdminNote": "你只能增减自己管理的团队，其他团队保持不变。",
+      "noTeamsNote": "这里只列出你所在的团队。",
+      "emptyNote": "选好使用范围后，成员才能用到它。",
+      "changed": "有人刚改了这个技能的使用范围，请确认后重新保存。"
+    },
+    "requests": {
+      "asked": "{{who}} 申请开放给：{{audience}} · {{when}}",
+      "apply": "采纳",
+      "dismiss": "忽略",
+      "ask": "申请扩大使用范围",
+      "noteLabel": "申请理由",
+      "notePlaceholder": "申请理由（选填）",
+      "send": "提交申请",
+      "sent": "申请已提交给管理员"
+    },
+    "maintainers": {
+      "title": "维护者",
+      "add": "添加",
+      "emailLabel": "要添加的成员邮箱",
+      "emailPlaceholder": "name@company.com",
+      "remove": "移除 {{name}}",
+      "lastNote": "每个技能至少要有一位维护者。",
+      "lastOne": "这是最后一位维护者，请先添加其他人。",
+      "notFound": "组织里没有使用这个邮箱的在职成员。",
+      "notOne": "这个人已经不是这项技能的维护者了。"
+    },
+    "versions": {
+      "title": "版本",
+      "live": "线上",
+      "draft": "草稿",
+      "by": "{{name}} · {{date}}",
+      "files_other": "{{count}} 个文件",
+      "makeLive": "设为线上版本",
+      "rollBack": "回滚到此版本",
+      "rollBackYes": "回滚",
+      "discard": "丢弃草稿",
+      "compare": "对比",
+      "promoteConfirm": "将 v{{v}} 设为线上版本？范围内的成员下一轮对话就会用上它。",
+      "rollbackConfirm": "回滚到 v{{v}}？范围内的成员下一轮对话就会改用这个版本。",
+      "discardConfirm": "丢弃草稿 v{{v}}？它仍会留在列表里，但发布者不再使用它。"
+    },
+    "compare": {
+      "title": "版本对比",
+      "from": "从",
+      "to": "到",
+      "optionLive": "v{{v}}（线上）",
+      "optionDraft": "v{{v}}（草稿）",
+      "added": "新增",
+      "removed": "删除",
+      "changed": "修改",
+      "binary": "非文本文件，无法逐行对比。",
+      "tooLarge": "文件太大，无法在此显示。",
+      "cap": "这次对比改动太多，这个文件没有显示。",
+      "empty": "空文件。",
+      "unchanged": "文本没有改动。",
+      "other": "这个文件没有逐行显示。",
+      "executable": "改为可执行",
+      "notExecutable": "不再可执行",
+      "same": "请选择两个不同的版本。",
+      "none": "两个版本的文件完全相同。"
+    },
+    "history": {
+      "title": "动态",
+      "empty": "暂无记录。",
+      "someone": "有人",
+      "published": "{{who}} 发布了 v{{v}}",
+      "versionPublished": "{{who}} 发布了 v{{v}}",
+      "draftPublished": "{{who}} 发布了草稿 v{{v}}",
+      "madeLive": "{{who}} 将 v{{v}} 设为线上版本",
+      "rolledBack": "{{who}} 回滚到了 v{{v}}",
+      "unpublished": "{{who}} 下架了它",
+      "draftDiscarded": "{{who}} 丢弃了草稿 v{{v}}",
+      "audienceChanged": "{{who}} 修改了使用范围",
+      "audienceChangedTo": "{{who}} 将使用范围设为：{{audience}}",
+      "maintainerAdded": "{{who}} 添加了维护者 {{name}}",
+      "maintainerRemoved": "{{who}} 移除了维护者 {{name}}",
+      "audienceRequested": "{{who}} 申请扩大使用范围",
+      "requestDismissed": "{{who}} 忽略了一条扩大范围的申请",
+      "moved": "从原组织资料库迁移而来",
+      "other": "{{who}} 做了修改"
+    },
+    "item": {
+      "liveVersion": "线上 v{{v}}",
+      "draftVersion": "草稿 v{{v}}",
+      "versions": "版本数",
+      "loadFailed": "无法加载这个技能。",
+      "unpublish": "下架",
+      "unpublishNote": "成员下一轮对话起就不再使用它。版本、草稿和使用范围都会保留，之后可以重新上线。",
+      "unpublishConfirm": "下架“{{name}}”？成员下一轮对话起就不再使用它。",
+      "shadowsOwnTitle": "它会替代你自己的同名技能",
+      "shadowsOwnBody": "你也有一个叫 {{name}} 的技能，Agent 会用这个，不用你的。想继续用你自己的，请给它改个名。",
+      "changed": "有人刚改了这个技能的版本，请确认后再试。",
+      "gone": "组织技能中已没有这个技能。",
+      "forbidden": "你没有权限修改这个技能。",
+      "failed": "保存失败，请重试。"
+    },
+    "publish": {
+      "title": "发布到组织",
+      "noteLabel": "更新说明",
+      "notePlaceholder": "一两句话说明它的用途",
+      "notePlaceholderUpdate": "这个版本改了什么",
+      "asDraft": "以草稿发布",
+      "publish": "发布",
+      "publishVersion": "发布 v{{v}}",
+      "publishing": "发布中…",
+      "open": "查看",
+      "newItemNote": "发布后需由管理员选择使用范围。以草稿发布时，上线前只有你能用。",
+      "maintainersOnly": "只有 {{name}} 的维护者才能发布新版本。",
+      "notAllowed": "{{who}}不允许你向组织发布技能。",
+      "outcomeLive": "v{{v}} 已上线，使用范围：{{audience}}。",
+      "outcomeDraft": "v{{v}} 已存为草稿。上线前只有你能用。",
+      "outcomeWaiting": "v{{v}} 已发布，正等待管理员选择使用范围。",
+      "notMaintainer": "组织里已有同名技能，只有它的维护者能发布新版本：{{names}}。",
+      "notMaintainerUnnamed": "组织里已有同名技能，只有它的维护者能发布新版本。",
+      "nameTaken": "组织里已有同名技能，请换一个名字。",
+      "unchanged": "和上一个版本相比没有任何改动。",
+      "changed": "有人刚刚发布了 v{{v}}，请先查看，再重新发布。",
+      "changedUnnumbered": "有人刚刚发布了新版本，请先查看，再重新发布。",
+      "pluginSkill": "这个技能来自插件，无法发布。",
+      "policyOrganization": "你的组织不允许你发布技能。",
+      "policyDeployment": "当前部署不允许向组织发布技能。",
+      "failed": "发布失败，请重试。"
+    }
   }
 }

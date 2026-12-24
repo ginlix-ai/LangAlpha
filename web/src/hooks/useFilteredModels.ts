@@ -33,6 +33,10 @@ export interface ModelMetadataEntry {
   reasoning_efforts?: string[];
   /** Level used when the user has not picked one. */
   reasoning_effort_default?: string;
+  /** The model offers persistent reasoning beside its ladder: ``hosted`` where
+   *  the provider keeps the clock (it refuses a thread that ran any other way),
+   *  ``client`` where the harness does. Absent = not offered. */
+  reasoning_persistent?: 'hosted' | 'client';
   /** Guidance level the model declares for itself. Absent = the detailed fail-safe. */
   prompt_guidance?: string;
   /** Compaction preset the model resolves to on its own — its declaration, else

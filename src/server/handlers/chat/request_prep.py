@@ -1,4 +1,4 @@
-"""Chat request preparation for the PTC run generator.
+"""Chat request preparation for the agent's run generator.
 
 Everything that turns a raw ``ChatRequest`` into a runnable graph invocation:
 message normalization, HITL response translation, fork/timezone resolution,
@@ -13,16 +13,22 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional, get_args
 
 
-from ptc_agent.agent.limits import UNBOUNDED_RECURSION_LIMIT
-from ptc_agent.agent.middleware.provenance.command_trace import REPORT_COMMAND_KEY
-from ptc_agent.agent.middleware.runtime_context import HomeAway, TurnContext, parse_surface
-from ptc_agent.agent.tools.command_handoff import JOB_ENV_KEY
+from harness.agent.limits import UNBOUNDED_RECURSION_LIMIT
+from harness.agent.middleware.provenance.command_trace import REPORT_COMMAND_KEY
+from harness.agent.middleware.runtime_context import (
+    HomeAway,
+    PersistentTurn,
+    TurnContext,
+    parse_surface,
+)
+from harness.agent.tools.command_handoff import JOB_ENV_KEY
 from src.config.settings import (
     get_langsmith_metadata,
     get_langsmith_tags,
@@ -32,32 +38,35 @@ from src.observability.langsmith_tracer import with_run_tracer
 from src.server.contracts.run_times import run_settled_at
 from src.server.contracts.turn_kinds import (
     ANNOUNCED_KEYS,
-    NOTIFICATION_QUERY_TYPES,
     WAKE_QUERY_TYPE,
+    is_notification_type,
     posted_by_server,
 )
 from src.server.database import conversation as qr_db
-from src.server.database.conversation.threads_write import remember_thread_llm_model
+from src.server.models.bot import conversation_bot_id
+from src.server.services.bots.profile import BotTurn
 from src.server.services.forks.model import ForkLineage
-from src.server.services.llm.thread_model import NamedModel
+from src.server.services.turn_origin import CONFIG_KEY as TURN_ORIGIN_KEY
+from src.server.services.turn_origin import turn_origin
 from src.server.services.runs.pending_input import (
     PENDING_INPUT_KEY,
     cache_clock_attempt,
 )
 from src.server.database.runs import lifecycle as tl_db
 from src.server.database.runs.hook_jobs import SURFACE_META
-from src.server.models.chat import CommandReport, Device, summarize_hitl_response_map
-from src.server.utils.chart_view_context import chart_views_env
+from harness.agent.wire import Device
+from src.server.models.chat import CommandReport, summarize_hitl_response_map
 from src.server.utils.skill_context import (
     detect_slash_commands,
     parse_skill_contexts,
 )
 from src.utils.timezone_utils import zone_or_none
 from src.utils.tracking import TokenTrackingManager
-from src.tools.decorators import ToolUsageTracker
+from src.utils.tracking.tool_usage import ToolUsageTracker
 
 if TYPE_CHECKING:
     from src.server.models.chat import ChatRequest
+    from src.server.services.agent_profiles import TurnScope
     from src.server.services.runs.coordinator import ForkSpec
 
 # ---------------------------------------------------------------------------
@@ -397,9 +406,11 @@ def init_tracking(thread_id: str) -> tuple[TokenTrackingManager, ToolUsageTracke
 class PriorThread(NamedTuple):
     """The thread row as it stood before this turn stamped it.
 
-    Every field is absent on a thread's first turn, and on any turn whose read
-    failed: they are context for the turn rather than correctness, so a read
-    failure degrades to nothing rather than failing the turn start.
+    Every field is absent on a thread's first turn. The attempt's fields are
+    also absent on a turn whose attempt read failed: they are context for the
+    turn rather than correctness, so that failure degrades to nothing rather
+    than failing the turn start, while the row's fields, which say who
+    answers, are kept.
     """
 
     last_turn_at: Optional[datetime] = None
@@ -420,6 +431,12 @@ class PriorThread(NamedTuple):
     # The thread's title, which a fork's first message replaces while it is
     # still the one the fork was made with.
     title: Optional[str] = None
+    # The bot whose own conversation the thread is; None for any other
+    # thread, one a bot handed work to among them.
+    bot_id: Optional[str] = None
+    # The thread's handle, which the stream's first frame announces; a
+    # thread too new to have one (its title call gives it one) has none.
+    handle: Optional[str] = None
 
 
 #: Attempts a notification's surface passes over. An automation's run states
@@ -463,8 +480,24 @@ async def _read_prior_thread(
     # last refreshed the provider's cache over the history they share.
     if before_turn is not None:
         reads.append(tl_db.get_latest_attempt(thread_id))
+    row, attempt, *newest = await asyncio.gather(*reads, return_exceptions=True)
+    if isinstance(row, BaseException):
+        # The row says who answers, a bot or the thread's agent, so a turn
+        # that cannot read it is refused, as a database error is, rather
+        # than run as the wrong one.
+        raise row
+    if not row:
+        return PriorThread()
+    from_row = PriorThread(
+        fork=ForkLineage.of(row.get("metadata")),
+        title=row.get("title"),
+        bot_id=conversation_bot_id(row),
+        handle=row.get("handle"),
+    )
     try:
-        row, attempt, *newest = await asyncio.gather(*reads)
+        for read in (attempt, *newest):
+            if isinstance(read, BaseException):
+                raise read
         clock = await cache_clock_attempt(thread_id, newest[0] if newest else attempt)
         voiced = attempt
         if notification and any(
@@ -476,9 +509,7 @@ async def _read_prior_thread(
             )
     except Exception:
         logger.debug("thread runtime-context read failed", exc_info=True)
-        return PriorThread()
-    if not row:
-        return PriorThread()
+        return from_row
 
     stamp = (attempt or {}).get("created_at")
     last_turn_at = None
@@ -488,7 +519,7 @@ async def _read_prior_thread(
 
     ran_on = ((voiced or {}).get("metadata") or {}).get(SURFACE_META)
     attempt_platform = ran_on.get("platform") if isinstance(ran_on, dict) else None
-    return PriorThread(
+    return from_row._replace(
         last_turn_at=last_turn_at,
         attempt_platform=(
             attempt_platform
@@ -496,8 +527,6 @@ async def _read_prior_thread(
             else None
         ),
         last_run_settled_at=run_settled_at(clock),
-        fork=ForkLineage.of(row.get("metadata")),
-        title=row.get("title"),
     )
 
 
@@ -516,16 +545,21 @@ async def ensure_thread(
     callers.
 
     ``row_ensured``: ``make_thread`` already found or made the row, which is
-    then the only call that applies creation-time fields, so this one has the
-    status to resume and nothing to create or title.
+    then the only call that applies creation-time fields, so this one has
+    nothing to create or title.
+
+    A thread this finds keeps its status: the send may yet be refused at
+    START, which writes ``in_progress`` in the transaction that admits its run.
     """
     prior = await _read_prior_thread(
         thread_id,
         before_turn=_fork_predecessor_turn(request),
         notification=is_notification_turn(request),
     )
-    if row_ensured:
-        await qr_db.update_thread_status(thread_id, "in_progress")
+    # A side chat was created by the fork endpoint. Deletion between
+    # authorization and START must never recreate it as an ordinary thread.
+    if row_ensured or request.require_side_chat is True:
+        await qr_db.touch_thread(thread_id)
         return prior
     created = await _ensure_thread_row(
         request, thread_id, workspace_id, user_id, initial_query=initial_query
@@ -544,7 +578,13 @@ async def ensure_thread(
             first_query=initial_query,
             expected_title=stamped_title(initial_query),
             timezone=request.timezone,
+            reply_model=request.llm_model,
         )
+    elif created:
+        # No words to title it by, so no title call: a placeholder now.
+        from src.server.services.thread_handles import issue_new
+
+        await issue_new(thread_id, None)
 
     return prior
 
@@ -555,8 +595,10 @@ async def make_thread(
     """Make the thread a send needs before its admission, untitled. Whether
     this call made it; a thread it finds keeps its status, since the send
     may yet be refused. A thread this call made has no prior turn."""
+    if request.require_side_chat is True:
+        return False
     return await _ensure_thread_row(
-        request, thread_id, workspace_id, user_id, initial_query="", resume=False
+        request, thread_id, workspace_id, user_id, initial_query=""
     )
 
 
@@ -567,17 +609,13 @@ async def _ensure_thread_row(
     user_id: str,
     *,
     initial_query: str,
-    resume: bool = True,
 ) -> bool:
     ensure_kwargs = dict(
         workspace_id=workspace_id,
         conversation_thread_id=thread_id,
         user_id=user_id,
         initial_query=initial_query,
-        initial_status="in_progress",
     )
-    if not resume:
-        ensure_kwargs["resume"] = False
     if request.platform:
         ensure_kwargs["platform"] = request.platform
     if request.external_thread_id:
@@ -586,25 +624,13 @@ async def _ensure_thread_row(
         ensure_kwargs["metadata"] = {
             "origin": request.origin.model_dump(exclude_none=True)
         }
+        if request.origin.type == "agent" and request.origin.id:
+            # A bot's hand-off nests under the bot, if the thread is a bot's.
+            ensure_kwargs["handed_off_from"] = request.origin.id
     # Applied only if this send creates the thread; PATCH owns it after.
     if request.subagents_allowed is not None:
         ensure_kwargs["subagents_allowed"] = request.subagents_allowed
     return await qr_db.ensure_thread_exists(**ensure_kwargs)
-
-
-async def keep_named_model(thread_id: str, named_model: NamedModel | None) -> None:
-    """Keep the model a client named on its thread, once the turn is admitted.
-
-    Called after START commits and the run is attached, so a send refused
-    before admission leaves the thread as it was, and the committed run
-    always has an owner when this waits on the database. A hand-off steered
-    into a running turn calls it too: it steers only a turn on the model it
-    named (``wait_or_steer``'s ``on_model``).
-    """
-    if named_model:
-        await remember_thread_llm_model(
-            thread_id, named_model.name, seen=named_model.seen
-        )
 
 
 def build_turn_context(
@@ -619,6 +645,9 @@ def build_turn_context(
     carried_unwatched: bool | None = None,
     home_away: HomeAway | None = None,
     home_back: dict[str, Any] | None = None,
+    saved_from_thread_id: str | None = None,
+    own_data: bool = True,
+    origin_handles: dict[str, str] | None = None,
 ) -> TurnContext:
     """What this turn knows about itself: the request's surface plus the prior row.
 
@@ -635,7 +664,10 @@ def build_turn_context(
     from ``carry.carried_unwatched``). ``sent_at`` is when the server
     received the request, ahead of admission and the workspace's start.
     ``home_away`` and ``home_back`` say where a Home turn runs
-    (``home_placement``).
+    (``home_placement``). ``saved_from_thread_id`` is the thread an
+    automation's turn was saved from and ``own_data`` whether the build
+    binds ``message_agent`` (see ``services/turn_origin.py``);
+    ``origin_handles`` the handles the run line shows those threads by.
 
     The zone is the profile's before the request's: a channel or an
     automation's own request names none, and the request alone would put
@@ -651,8 +683,9 @@ def build_turn_context(
         sent_at=sent_at,
         platform=request.platform,
         device=request.device,
-        origin=request.origin.type if request.origin else None,
-        origin_agent=request.origin.agent if request.origin else None,
+        origin=turn_origin(
+            request, saved_from=saved_from_thread_id, own_data=own_data, handles=origin_handles
+        ),
         surface_rules=request.surface_rules,
         inherits_rules=inherits_rules or is_notification_turn(request),
         unwatched=(
@@ -666,6 +699,25 @@ def build_turn_context(
         tool_timezone=zone
         or get_locale_config(request.locale or "en-US", "en").get("timezone", "UTC"),
     )
+
+
+def with_persistent(turn: TurnContext, mode: str, deadline: datetime) -> TurnContext:
+    """``turn`` running persistent reasoning in ``mode`` until ``deadline``."""
+    return replace(turn, persistent=PersistentTurn(mode=mode, deadline=deadline))
+
+
+def with_bot_surface(
+    turn: TurnContext, request: ChatRequest, bot: Optional[BotTurn]
+) -> TurnContext:
+    """The turn as it runs in a bot's own conversation: with the server's
+    surface paragraph for that chat (``BotTurn.surface_rules``) in place of
+    the built-in line, on every turn whatever client or path sent it, so its
+    rules key holds from one turn to the next. A client's own rules win, and
+    any other thread's turn is as it was. Applied once the bot is read
+    (``AgentInputs.read``), so a bot deleted since leaves an ordinary thread."""
+    if bot is None or request.surface_rules:
+        return turn
+    return replace(turn, surface_rules=bot.surface_rules(request.device))
 
 
 def is_notification_turn(request: ChatRequest) -> bool:
@@ -686,7 +738,7 @@ def is_unwatched_turn(request: ChatRequest) -> bool:
     the turn it carries on instead (``carry.carried_unwatched``).
     """
     return (
-        request.query_type in NOTIFICATION_QUERY_TYPES
+        is_notification_type(request.query_type)
         or bool(request.wakeup or request.market_target)
         or (request.origin is not None and request.origin.type in ("automation", "agent"))
     )
@@ -823,7 +875,9 @@ def user_skill_commands(config) -> dict[str, str] | None:
 
     Fold precedence, lowest first: platform renames, user-tier skills,
     workspace-tier rows — so a workspace row wins a same-trigger collision in
-    its workspace, the invariant the cross-scope alias checks rely on.
+    its workspace, the invariant the cross-scope alias checks rely on. An
+    organization's skill is outside the fold: the bundle already gave its
+    name back to it from any alias or rename that held it.
     """
     if config is None:
         return None
@@ -841,32 +895,47 @@ def user_skill_commands(config) -> dict[str, str] | None:
     return extra or None
 
 
-def turn_skill_names(config) -> set[str] | None:
+def turn_skill_names(
+    config,
+    scope: TurnScope,
+    *,
+    mcp_registry: Any = None,
+    direct_tools: Sequence[Any] = (),
+) -> set[str] | None:
     """The skill names this turn's build actually exposes.
 
     Slash detection otherwise matches against the process-wide registry, which
-    knows nothing about this user's disables or feature opt-outs. A command
-    matching a skill the build then refuses does not error: the prefix is
-    stripped and nothing loads, so the model silently receives a shortened
-    message. Assembled from the config ``resolve_llm_config`` already
-    populated, by the same call the agent build makes, so the two cannot drift.
+    knows nothing about this user's disables or feature opt-outs, nor about a
+    bot's profile, whose turn runs without the skills of the parts it leaves
+    out or of the servers its tool settings take away. A command matching a
+    skill the build then refuses does not error: the prefix is stripped and
+    nothing loads, so the model silently receives a shortened message.
+    Assembled from the config ``resolve_llm_config`` already populated, under
+    the turn's ``scope``, by the call the agent build makes
+    (``turn_skill_registry``), so the two cannot drift.
+
+    ``mcp_registry`` is the turn's (the process's where not given), and
+    ``direct_tools`` the tools the turn binds direct, which are the only way a
+    turn whose ceiling takes code off calls a server: without them, such a
+    turn matches no skill that needs one.
     """
     if config is None:
         return None
-    from ptc_agent.agent.middleware.skills.registry import (
-        build_effective_skill_registry,
-    )
+    from harness.agent.middleware.skills.registry import turn_skill_registry
+    from harness.agent.subagents.ceiling import registry_servers, turn_reach
+    from harness.core.mcp_registry import get_global_registry
 
-    return set(
-        build_effective_skill_registry(
-            feature_resolver=getattr(config, "feature_enabled", None),
-            disabled_skills=getattr(config, "disabled_skills", None) or (),
-            user_skills=getattr(config, "user_skills", None) or (),
-            user_skill_dir=getattr(config, "user_skill_dir", None),
-            workspace_skill_dir=getattr(config, "workspace_skill_dir", None),
-            withheld=getattr(config, "withheld_skills", None) or (),
+    registry = mcp_registry if mcp_registry is not None else get_global_registry()
+    with scope.bound():
+        reach = turn_reach(registry_servers(registry), scope.ceiling)
+        skills, _ = turn_skill_registry(
+            config,
+            scope.ceiling,
+            reach=reach,
+            connected=registry.connectors.keys() if registry is not None else None,
+            direct_tools=direct_tools,
         )
-    )
+    return set(skills)
 
 
 def prepare_skill_contexts(
@@ -908,7 +977,7 @@ def prepare_skill_contexts(
 
     if skill_contexts:
         logger.info(
-            f"[PTC_CHAT] Skills requested: {[s.name for s in skill_contexts]}"
+            f"[AGENT_CHAT] Skills requested: {[s.name for s in skill_contexts]}"
         )
 
     return [
@@ -944,7 +1013,7 @@ def _origin_metadata(request: ChatRequest, *, from_server: bool) -> dict[str, st
     believed: a person's turn labelled an automation's would drop out of the
     user traffic and pin its failures on an automation.
     """
-    if request.query_type in NOTIFICATION_QUERY_TYPES:
+    if is_notification_type(request.query_type):
         return {"origin": "system", "query_type": request.query_type}
     origin = request.origin
     if origin is None or not from_server:
@@ -971,8 +1040,10 @@ def build_graph_config(
     surface: str | None = None,
     base_checkpoint_id: str | None = None,
     from_server: bool = False,
+    job_env: Mapping[str, str] | None = None,
+    turn_origin: Any = None,
 ) -> dict:
-    """Build the LangGraph ``config`` dict for a PTC turn.
+    """Build the LangGraph ``config`` dict for an agent turn.
 
     ``extra_configurable`` is an optional dict merged into ``configurable``.
     ``skill_contexts`` (+ ``skill_dirs``) are passed to ``SkillsMiddleware`` so it
@@ -985,13 +1056,18 @@ def build_graph_config(
     reads which run and which conversation it is acting in.
     ``base_checkpoint_id`` is where a turn that names no checkpoint starts
     (``turn_start_checkpoint_id``). ``from_server`` says the server sent the
-    request, so the trace believes the origin it names.
+    request, so the trace believes the origin it names. ``job_env`` is what
+    the packs read off the request for the turn's sandbox jobs
+    (``pack_context.read``). ``turn_origin`` is the turn's origin
+    (``TurnContext.origin``), which ``message_agent`` reads to name who the
+    message is from and what it may reach.
     """
     langsmith_tags = get_langsmith_tags(locale=request.locale)
     langsmith_metadata = get_langsmith_metadata(
         user_id=user_id,
         workspace_id=workspace_id,
         thread_id=thread_id,
+        # A trace filter outside this process matches this value exactly.
         workflow_type="ptc_agent",
         locale=request.locale,
         timezone=timezone_str,
@@ -1021,11 +1097,12 @@ def build_graph_config(
     report = request.report_source
     if isinstance(report, CommandReport):
         configurable[REPORT_COMMAND_KEY] = report.command_id
-    # The user's chart views reach the turn's sandbox jobs from here, never
-    # the prompt; a turn with no user message of its own has none.
-    job_env = chart_views_env(request.chart_views)
+    # Every tool call of the turn, a subagent's included, inherits this, so
+    # the jobs get it and the prompt never does.
     if job_env:
-        configurable[JOB_ENV_KEY] = job_env
+        configurable[JOB_ENV_KEY] = dict(job_env)
+    if turn_origin is not None:
+        configurable[TURN_ORIGIN_KEY] = turn_origin
     if extra_configurable:
         configurable.update(extra_configurable)
     if skill_contexts:

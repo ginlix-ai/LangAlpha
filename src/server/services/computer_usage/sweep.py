@@ -20,7 +20,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Dict, Optional
 
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.sandbox.runtime import (
     SandboxFailureKind,
     SandboxGoneError,
     SandboxProvider,

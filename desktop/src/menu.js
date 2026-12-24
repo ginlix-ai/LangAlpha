@@ -3,6 +3,7 @@
 const { app, Menu } = require('electron')
 
 const { COMMANDS } = require('./commands')
+const { offers } = require('./packItems')
 
 /**
  * Every handler takes the window the menu event carries, never a module-level
@@ -14,6 +15,9 @@ const { COMMANDS } = require('./commands')
  * window's page whichever window has focus, since the main window is the only
  * one that runs the app, and they are enabled by what that page declared (see
  * `syncCommandMenu`).
+ *
+ * `packs` is what the app's page said it offers, or null until it has said;
+ * an item of a pack it does not offer is left out (packItems.js).
  */
 function buildMenu({
   isSaas,
@@ -35,8 +39,10 @@ function buildMenu({
   onGlance = () => {},
   menubarEnabled = true,
   onToggleMenubar = () => {},
+  packs = null,
 }) {
   const isMac = process.platform === 'darwin'
+  const offered = (item) => offers(item, packs)
 
   // A command the main window's page carries out. Disabled until the page says
   // it handles it, so a build that does not shows it greyed rather than as a key
@@ -137,7 +143,7 @@ function buildMenu({
     ],
   }
 
-  const glanceItem = { label: 'Market Glance', click: () => onGlance() }
+  const glanceItems = offered('market-glance') ? [{ label: 'Market Glance', click: () => onGlance() }] : []
 
   const viewMenu = {
     label: 'View',
@@ -158,7 +164,7 @@ function buildMenu({
       { type: 'separator' },
       { role: 'togglefullscreen' },
       // macOS keeps it in the Window menu, beside the menu bar switch.
-      ...(isMac ? [] : [{ type: 'separator' }, glanceItem]),
+      ...(isMac || !glanceItems.length ? [] : [{ type: 'separator' }, ...glanceItems]),
       { type: 'separator' },
       // A shipping consumer app should not carry DevTools in its primary menu,
       // but the shell loads a remote page and a support conversation sometimes
@@ -191,9 +197,9 @@ function buildMenu({
       { label: 'Home', accelerator: 'Shift+CmdOrCtrl+H', click: (_item, win) => win && onHome(win) },
       { type: 'separator' },
       command('Chief of Staff', 'go-chief-of-staff', 'CmdOrCtrl+1'),
-      command('Market', 'go-market', 'CmdOrCtrl+2'),
+      ...(offered('go-market') ? [command('Market', 'go-market', 'CmdOrCtrl+2')] : []),
       command('Automations', 'go-automations', 'CmdOrCtrl+3'),
-      command('Orders', 'go-orders', 'CmdOrCtrl+4'),
+      ...(offered('go-orders') ? [command('Orders', 'go-orders', 'CmdOrCtrl+4')] : []),
       { type: 'separator' },
       { label: 'Open in Browser', click: (_item, win) => win && onOpenInBrowser(win) },
     ],
@@ -209,7 +215,7 @@ function buildMenu({
         { role: 'minimize' },
         { role: 'zoom' },
         { type: 'separator' },
-        glanceItem,
+        ...glanceItems,
         {
           id: 'menubar-enabled',
           label: 'Show in Menu Bar',

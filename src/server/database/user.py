@@ -22,6 +22,7 @@ from src.server.database.user_lock import lock_user_profile
 from src.server.models.onboarding import ACCOUNT_SETUP_KEY
 from src.server.models.profile_vocabulary import structured_preferences
 from src.server.utils.db import UpdateQueryBuilder
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -114,12 +115,53 @@ async def create_user(
             return dict(result)
 
 
-async def find_user_by_email(email: str) -> Optional[Dict[str, Any]]:
-    """Find a user by email address (for legacy migration lookup)."""
+# A row made before this moment was never tied to a signed-in identity.
+# Every row made since
+# was made by a verified sign-in, and belongs to it.
+SIGNED_SIGN_IN_SINCE = "2026-02-10T04:54:20Z"
+
+
+async def claim_legacy_user(
+    email: str, user_id: str, auth_provider: Optional[str] = None
+) -> Optional[Dict[str, Any]]:
+    """Re-key the one pre-sign-in row registered under ``email`` to ``user_id``.
+
+    ``email`` must be the address in the caller's verified token. Only a row
+    made before ``SIGNED_SIGN_IN_SINCE`` that no sign-in has touched since
+    (no ``auth_provider``, no ``last_login_at``: a claim and every sign-in
+    stamp them) is matched, and only when the address names exactly one such
+    row, compared case-insensitively. A row any signed-in account made or used
+    is never moved to another. One statement, so of two syncs racing for the
+    row one claims it and the other matches nothing. Child rows follow only
+    through ``ON UPDATE CASCADE`` foreign keys, as with ``migrate_user_id``.
+    """
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute("""
-                SELECT
+                WITH candidates AS (
+                    SELECT user_id FROM users
+                    WHERE lower(email) = lower(%(email)s)
+                      AND created_at < %(since)s::timestamptz
+                      AND auth_provider IS NULL
+                      AND last_login_at IS NULL
+                    LIMIT 2
+                ),
+                legacy AS (
+                    SELECT user_id AS legacy_id FROM candidates
+                    WHERE (SELECT count(*) FROM candidates) = 1
+                )
+                UPDATE users
+                SET user_id = %(user_id)s,
+                    email = %(email)s,
+                    auth_provider = %(auth_provider)s,
+                    last_login_at = NOW(),
+                    updated_at = NOW()
+                FROM legacy
+                WHERE users.user_id = legacy.legacy_id
+                  AND users.auth_provider IS NULL
+                  AND users.last_login_at IS NULL
+                RETURNING
+                    legacy.legacy_id,
                     user_id, email, name, avatar_url, timezone, locale,
                     onboarding_completed,
                     COALESCE(personalization_completed, FALSE) AS personalization_completed,
@@ -127,19 +169,61 @@ async def find_user_by_email(email: str) -> Optional[Dict[str, Any]]:
                     created_at, updated_at, last_login_at,
                     """ + _HAS_API_KEY + """,
                     """ + _HAS_OAUTH + """
-                FROM users
-                WHERE email = %s
-                LIMIT 1
-            """, (email,))
+            """, {
+                "email": email,
+                "user_id": user_id,
+                "auth_provider": auth_provider,
+                "since": SIGNED_SIGN_IN_SINCE,
+            })
             result = await cur.fetchone()
-            return dict(result) if result else None
+            if not result:
+                await _note_unclaimed(cur, email, user_id)
+                return None
+            user = dict(result)
+            legacy_id = user.pop("legacy_id")
+            logger.info(f"[user_db] claim_legacy_user {legacy_id} -> {user_id}")
+            return user
+
+
+async def _note_unclaimed(cur, email: str, user_id: str) -> None:
+    """Log rows under ``email`` that ``claim_legacy_user`` left where they are,
+    when there are any: the signed-in user then starts a new account."""
+    await cur.execute(
+        """
+        SELECT
+            count(*) AS rows,
+            count(*) FILTER (
+                WHERE created_at < %(since)s::timestamptz
+                  AND auth_provider IS NULL
+                  AND last_login_at IS NULL
+            ) AS claimable
+        FROM users
+        WHERE lower(email) = lower(%(email)s) AND user_id <> %(user_id)s
+        """,
+        {"email": email, "user_id": user_id, "since": SIGNED_SIGN_IN_SINCE},
+    )
+    found = await cur.fetchone()
+    if not found or not found["rows"]:
+        return
+    if found["claimable"] > 1:
+        reason = f"{found['claimable']} rows made before signed sign-in share its address"
+    else:
+        reason = "the row under its address was made or used by a signed-in account"
+    refused(
+        logger,
+        "users.legacy_claim",
+        "Did not move an existing account row to user %s: %s; a new account is made instead",
+        user_id,
+        reason,
+        key=user_id,
+    )
 
 
 async def migrate_user_id(old_user_id: str, new_user_id: str) -> Optional[Dict[str, Any]]:
     """Update a user's PK from old_user_id to new_user_id.
 
     Requires ON UPDATE CASCADE on all FK constraints so child tables
-    (workspaces, watchlists, etc.) update automatically.
+    (workspaces among them) update automatically.
     """
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -169,15 +253,30 @@ async def create_user_from_auth(
     auth_provider: Optional[str] = None,
     timezone: Optional[str] = None,
     locale: Optional[str] = None,
-) -> Dict[str, Any]:
+    *,
+    email_kept_for: Collection[str] = (),
+    own_rows_only: bool = False,
+    conn=None,
+) -> Optional[Dict[str, Any]]:
     """Create a new user from Supabase auth data.
 
     Uses ON CONFLICT DO UPDATE so it's idempotent — if the user already
-    exists it just refreshes their profile fields.  ``auth_provider``,
-    ``timezone``, and ``locale`` are only written when the existing value
-    is NULL (lazy backfill on next login).
+    exists it just refreshes their profile fields.  ``auth_provider`` is
+    only written when the existing value is NULL or empty (lazy backfill on
+    next login); ``timezone`` and ``locale`` replace what is stored when
+    given.
+
+    ``email_kept_for`` names the providers whose rows keep their email: a row
+    that already exists under one of them takes everything here but the
+    address (``src.server.services.account_providers``).
+
+    ``own_rows_only`` writes an existing row only where it records this
+    provider, or records none (NULL or empty) and holds no email (a stub no sign-in has
+    given an address); any other row is left as it is and None returned. A
+    pack writes only accounts of its own provider. ``conn`` is a connection
+    of the caller's to write on.
     """
-    async with get_db_connection() as conn:
+    async with get_db_connection(conn) as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute("""
                 INSERT INTO users (
@@ -188,13 +287,20 @@ async def create_user_from_auth(
                 VALUES (%s, %s, %s, %s, %s, %s, %s, FALSE, NOW(), NOW())
                 ON CONFLICT (user_id) DO UPDATE
                 SET
-                    email = COALESCE(EXCLUDED.email, users.email),
+                    email = CASE
+                        WHEN users.auth_provider = ANY(%s::text[]) THEN users.email
+                        ELSE COALESCE(EXCLUDED.email, users.email)
+                    END,
                     name = COALESCE(EXCLUDED.name, users.name),
                     avatar_url = COALESCE(EXCLUDED.avatar_url, users.avatar_url),
-                    auth_provider = COALESCE(users.auth_provider, EXCLUDED.auth_provider),
+                    auth_provider = COALESCE(NULLIF(users.auth_provider, ''), EXCLUDED.auth_provider),
                     timezone = COALESCE(EXCLUDED.timezone, users.timezone),
                     locale = COALESCE(EXCLUDED.locale, users.locale),
                     updated_at = NOW()
+                WHERE NOT %s
+                   OR users.auth_provider = EXCLUDED.auth_provider
+                   OR (NULLIF(users.auth_provider, '') IS NULL
+                       AND """ + _BLANK.format("users.email") + """)
                 RETURNING
                     user_id, email, name, avatar_url, timezone, locale,
                     onboarding_completed,
@@ -203,8 +309,14 @@ async def create_user_from_auth(
                     created_at, updated_at, last_login_at,
                     """ + _HAS_API_KEY + """,
                     """ + _HAS_OAUTH + """
-            """, (user_id, email, name, avatar_url, auth_provider, timezone, locale))
+            """, (
+                user_id, email, name, avatar_url, auth_provider, timezone, locale,
+                list(email_kept_for), own_rows_only,
+            ))
             result = await cur.fetchone()
+            if result is None:
+                # ``own_rows_only``, and the row is another provider's.
+                return None
 
             # Ensure a preferences row exists so the user can configure
             # models/BYOK without completing onboarding first.
@@ -323,6 +435,66 @@ async def update_user(
             return dict(result) if result else None
 
 
+async def refresh_sign_in(
+    user_id: str,
+    *,
+    email: Optional[str],
+    auth_provider: Optional[str],
+    email_kept_for: Collection[str],
+) -> Optional[Dict[str, Any]]:
+    """Give an existing account what a sign-in carries: the token's email,
+    unless the row's provider, as it stands when this writes, is one of
+    ``email_kept_for``; and the token's provider where the row records none.
+    Decided at write time, so a pack's write that lands after the caller read
+    the row is never overwritten. The row's ``email`` and ``auth_provider``
+    once written, or None where nothing changed (or there is no row).
+    """
+    async with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            """
+            UPDATE users SET
+                email = CASE
+                    WHEN %(email)s::text IS NULL
+                      OR auth_provider = ANY(%(kept)s::text[]) THEN email
+                    ELSE %(email)s
+                END,
+                auth_provider = COALESCE(NULLIF(auth_provider, ''), %(auth_provider)s),
+                updated_at = NOW()
+            WHERE user_id = %(user_id)s
+              AND (
+                (%(auth_provider)s::text IS NOT NULL AND NULLIF(auth_provider, '') IS NULL)
+                OR (
+                    %(email)s::text IS NOT NULL
+                    AND email IS DISTINCT FROM %(email)s
+                    AND (auth_provider IS NULL OR NOT auth_provider = ANY(%(kept)s::text[]))
+                )
+              )
+            RETURNING email, auth_provider
+            """,
+            {
+                "user_id": user_id,
+                "email": email,
+                "auth_provider": auth_provider,
+                "kept": list(email_kept_for),
+            },
+        )
+        row = await cur.fetchone()
+    return dict(row) if row else None
+
+
+async def backfill_user_name(user_id: str, name: str, *, replacing: str | None) -> bool:
+    """Name an account whose name the caller read as ``replacing`` (none, or
+    a blank one). Decided at write time, so a name saved after that read is
+    never overwritten. Whether it wrote."""
+    async with get_db_connection() as conn, conn.cursor() as cur:
+        await cur.execute(
+            "UPDATE users SET name = %s, updated_at = NOW()"
+            " WHERE user_id = %s AND name IS NOT DISTINCT FROM %s",
+            (name, user_id, replacing),
+        )
+        return cur.rowcount > 0
+
+
 async def upsert_user(
     user_id: str,
     email: Optional[str] = None,
@@ -390,8 +562,8 @@ _USER_PREFS_TTL = 86400  # 24h — freshness via explicit invalidation
 _USER_PREFS_SHAPE = 3
 
 
-def _user_prefs_cache_key(user_id: str) -> str:
-    return f"user_prefs:v{_USER_PREFS_SHAPE}:{user_id}"
+def _user_prefs_cache_keys(user_id: str) -> tuple[str, str]:
+    return f"user_prefs:v{_USER_PREFS_SHAPE}:{user_id}", f"user_prefs_epoch:{user_id}"
 
 
 async def get_user_preferences(user_id: str, *, cached: bool = True) -> Optional[Dict[str, Any]]:
@@ -405,8 +577,7 @@ async def get_user_preferences(user_id: str, *, cached: bool = True) -> Optional
     Args:
         user_id: User ID
         cached: False reads the row itself and leaves the cache alone, for a
-            read that must see the latest write: a read that misses the cache
-            as a write commits can put the old value back for the TTL.
+            read that must see the latest write even if invalidation failed.
 
     Returns:
         Preferences dict or None if not found
@@ -414,16 +585,17 @@ async def get_user_preferences(user_id: str, *, cached: bool = True) -> Optional
     import json as _json
     from src.utils.cache.redis_cache import get_cache_client
 
-    cache_key = _user_prefs_cache_key(user_id)
+    cache_key, epoch_key = _user_prefs_cache_keys(user_id)
     cache = get_cache_client()
-    use_cache = cached and cache.enabled and cache.client
-    if use_cache:
+    epoch = None
+    if cached and cache.enabled and cache.client:
         try:
-            hit = await cache.client.get(cache_key)
+            hit, generation = await cache.client.mget([cache_key, epoch_key])
             if hit is not None:
-                return _json.loads(hit) if hit != b"null" else None
+                return _json.loads(hit)
+            epoch = int(generation or 0)
         except Exception:
-            pass  # Redis down — fall through to DB
+            pass  # Without a generation, read Postgres but skip the cache fill.
 
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -440,17 +612,25 @@ async def get_user_preferences(user_id: str, *, cached: bool = True) -> Optional
             row = await cur.fetchone()
             result = dict(row) if row else None
 
-    if use_cache:
-        try:
-            await cache.client.set(
-                cache_key,
-                _json.dumps(result, default=str) if result else b"null",
-                ex=_USER_PREFS_TTL,
-            )
-        except Exception:
-            pass
+    if epoch is not None:
+        # A preference save that overtook this SELECT invalidated its result.
+        await cache.set_many_fenced(
+            [(cache_key, result, _USER_PREFS_TTL)],
+            counter=(epoch_key, epoch, _USER_PREFS_TTL),
+        )
 
     return result
+
+
+async def read_feature_overrides(user_id: str) -> dict[str, Any]:
+    """Read committed overrides so a failed cache invalidation cannot undo an opt-out."""
+    async with get_db_connection() as conn, conn.cursor(row_factory=tuple_row) as cur:
+        await cur.execute(
+            "SELECT other_preference -> 'feature_overrides' FROM user_preferences WHERE user_id = %s",
+            (user_id,),
+        )
+        row = await cur.fetchone()
+        return row[0] if row and isinstance(row[0], dict) else {}
 
 
 async def invalidate_user_prefs_cache(user_id: str) -> None:
@@ -458,11 +638,21 @@ async def invalidate_user_prefs_cache(user_id: str) -> None:
     from src.utils.cache.redis_cache import get_cache_client
 
     cache = get_cache_client()
-    if cache.enabled and cache.client:
+    if not cache.enabled or not cache.client:
+        return
+    key, epoch_key = _user_prefs_cache_keys(user_id)
+    # A lost reply can mean the first bump committed. Advancing twice is
+    # safe: readers only check whether the generation is unchanged.
+    for attempt in range(2):
         try:
-            await cache.client.delete(_user_prefs_cache_key(user_id))
-        except Exception:
-            pass
+            await cache.bump(epoch_key, _USER_PREFS_TTL, also_delete=(key,))
+            return
+        except Exception as exc:
+            if attempt:
+                logger.error(
+                    "Failed to invalidate preferences after two attempts for user_id=%s (%s)",
+                    user_id, type(exc).__name__,
+                )
 
 
 def _split_updates_and_deletes(data: Optional[Dict[str, Any]]) -> tuple[Dict[str, Any], list[str]]:
@@ -714,18 +904,10 @@ _KEPT_MODEL_KEYS: frozenset[str] = frozenset(MOVED_MODEL_KEYS) | {
 }
 
 
-async def delete_user_preferences(user_id: str, *, keep_overrides: Collection[str] = ()) -> bool:
-    """
-    Delete a user's preferences, except their model settings, the
-    ``feature_overrides`` named in ``keep_overrides`` and the account setup
-    stamp (``ACCOUNT_SETUP_KEY``). The reset sits with the investing profile, so
-    it clears what the user told the agent about investing and leaves the
-    models their turns run on: wiping those fell back to a deployment default
-    the user may hold no key for. Grants and the stamp are the server's, a
-    record of what their account has done rather than a choice.
-
-    Returns:
-        True if a row was deleted, False if no preferences existed
+async def delete_user_preferences(user_id: str) -> bool:
+    """Reset the investing profile and agent settings. Keep model settings,
+    all feature switches (including opt-outs and server grants), and the
+    account setup stamp. Return whether a row existed.
     """
     async with get_db_connection() as conn, conn.transaction():
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -742,10 +924,9 @@ async def delete_user_preferences(user_id: str, *, keep_overrides: Collection[st
             model = (row or {}).get("model_preference")
             model = model if isinstance(model, dict) else {}
             overrides = other.get("feature_overrides")
-            kept = {k: v for k, v in overrides.items() if k in keep_overrides} if isinstance(overrides, dict) else {}
             saved: dict[str, Any] = {k: v for k, v in other.items() if k in _KEPT_MODEL_KEYS}
-            if kept:
-                saved["feature_overrides"] = kept
+            if isinstance(overrides, dict) and overrides:
+                saved["feature_overrides"] = overrides
             if other.get(ACCOUNT_SETUP_KEY) is not None:
                 saved[ACCOUNT_SETUP_KEY] = other[ACCOUNT_SETUP_KEY]
             if saved or model:
@@ -947,3 +1128,67 @@ async def user_by_email(email: str) -> Optional[dict[str, Any]]:
         rows = await cur.fetchall()
     # Two accounts under one address cannot be told apart by it.
     return dict(rows[0]) if len(rows) == 1 else None
+
+
+#: A column holding no character but whitespace, or none at all.
+_BLANK = "COALESCE({0}, '') !~ '\\S'"
+
+
+async def fill_profile(
+    user_id: str,
+    *,
+    auth_provider: str,
+    name: str | None,
+    avatar_url: str | None,
+    email: str | None = None,
+    conn=None,
+) -> bool | None:
+    """Set the name, picture and email given, each only where the row has
+    none (NULL or blank), so a value already there is never replaced, on a
+    row recorded under ``auth_provider``; whether the row changed. False for
+    no row, and None, writing nothing, for a row recorded under another
+    provider or none (``src.server.services.account_providers``). ``conn``
+    is a connection of the caller's to write on.
+
+    The cached profile the agent's prompt reads the name from is dropped
+    whenever the row is under ``auth_provider``, changed or not, so a call
+    repeated after one cut short before its drop still drops it. On a
+    ``conn`` in a transaction of the caller's, that is before the caller's
+    commit.
+    """
+    columns = {"name": name, "avatar_url": avatar_url, "email": email}
+    sets = ",\n".join(
+        f"{c} = CASE WHEN {_BLANK.format(c)} THEN COALESCE(%({c})s, {c}) ELSE {c} END"
+        for c in columns
+    )
+    wanted = " OR ".join(
+        f"(%({c})s::text IS NOT NULL AND {_BLANK.format(c)})" for c in columns
+    )
+    # One statement: the provider is checked by the write itself, and the
+    # row read beside it only says why nothing was written.
+    async with get_db_connection(conn) as conn, conn.cursor(row_factory=tuple_row) as cur:
+        await cur.execute(
+            f"""
+            WITH filled AS (
+                UPDATE users SET {sets}, updated_at = NOW()
+                WHERE user_id = %(user_id)s
+                  AND auth_provider = %(auth_provider)s
+                  AND ({wanted})
+                RETURNING 1
+            )
+            SELECT
+                EXISTS (SELECT 1 FROM filled),
+                EXISTS (SELECT 1 FROM users WHERE user_id = %(user_id)s),
+                EXISTS (
+                    SELECT 1 FROM users
+                    WHERE user_id = %(user_id)s AND auth_provider = %(auth_provider)s
+                )
+            """,
+            {"user_id": user_id, "auth_provider": auth_provider, **columns},
+        )
+        changed, found, owned = await cur.fetchone()
+    if found and not owned:
+        return None
+    if owned:
+        await invalidate_user_profile_cache(user_id)
+    return changed

@@ -24,7 +24,7 @@ from src.server.database.runs.lifecycle import (
 )
 from src.server.database.runs.subagent_runs import TaskRunSlotBusyError
 
-OA_DB = "src.server.database.runs.lifecycle.oa_db"
+OA_DB = "src.packs.finance.database.order_attempts"
 QR_DB = "src.server.database.runs.lifecycle.qr_db"
 SR_DB = "src.server.database.runs.lifecycle.sr_db"
 TT_DB = "src.server.database.runs.lifecycle.tt_db"
@@ -36,6 +36,8 @@ LIVE_RUN_ID = "33333333-3333-3333-3333-333333333333"
 TASK_RUN_ID = "44444444-4444-4444-4444-444444444444"
 
 FORK = ForkSpec(from_turn=2, checkpoint_id="ckpt-1", branch_tip="ckpt-tip")
+#: The orders a fork refuses are finance's; with no finance nothing is refused.
+finance = pytest.mark.pack("finance")
 
 
 @pytest.fixture(autouse=True)
@@ -66,12 +68,15 @@ async def _start(conn):
     )
 
 
+@finance
 @pytest.mark.asyncio
 async def test_refusal_follows_the_guards_and_precedes_the_truncation(
     mock_connection, mock_cursor
 ):
     # No duplicate request_key, the tip where the fork read it, no live run.
-    mock_cursor.fetchone.side_effect = [{"workspace_id": "ws-1", "status": "running"}, None, None]
+    mock_cursor.fetchone.side_effect = [
+        {"workspace_id": "ws-1", "status": "running", "group_chat": False, "side_parent": None}, None, None,
+    ]
     mock_cursor.rowcount = 1
     calls: list[str] = []
 
@@ -137,7 +142,9 @@ async def test_refusal_follows_the_guards_and_precedes_the_truncation(
 async def test_a_refused_fork_refuses_no_order(
     mock_connection, mock_cursor, tip_moved, live_root, live_task, refusal
 ):
-    mock_cursor.fetchone.side_effect = [{"workspace_id": "ws-1", "status": "running"}, None, live_root]
+    mock_cursor.fetchone.side_effect = [
+        {"workspace_id": "ws-1", "status": "running", "group_chat": False, "side_parent": None}, None, live_root,
+    ]
     mock_cursor.rowcount = 0 if tip_moved else 1
     refuse = AsyncMock(return_value=[])
     truncate = AsyncMock(return_value=0)

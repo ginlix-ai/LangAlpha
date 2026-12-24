@@ -32,7 +32,7 @@ function serve(status: ClaudeCodeStatus, custody: () => Promise<ClaudeCodeCustod
 
 function run() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } });
-  queryClient.setQueryData(queryKeys.features.list(), [{ key: 'claude_code_runtime', enabled: true }]);
+  queryClient.setQueryData(queryKeys.features.list(), { features: [{ key: 'claude_code_runtime', enabled: true }] });
   return renderHookWithProviders(() => useClaudeCodeCustody(), { queryClient });
 }
 

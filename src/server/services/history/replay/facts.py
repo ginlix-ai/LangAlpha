@@ -26,11 +26,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Required, TypedDict
 
-from ptc_agent.agent.middleware.image_capture import (
+from harness.agent.middleware.image_capture import (
     recorded_images,
     resolve_image_paths,
 )
-from ptc_agent.config.agent import RunModel
+from harness.config.agent import RunModel
 from src.server.services.history.replay.lanes import MAIN_LANE, agent_lane
 from src.server.services.history.slices import SpanDelta
 

@@ -302,7 +302,7 @@ def test_a_failed_turn_names_the_account_the_picker_names():
     ],
 )
 async def test_a_turn_on_the_deployment_records_its_local_server(monkeypatch, source, route, payer):
-    from ptc_agent.config.agent import CredentialSource
+    from harness.config.agent import CredentialSource
     from src.server.services.llm import clients
 
     monkeypatch.setattr("src.config.settings.HOST_MODE", "oss")
@@ -312,3 +312,29 @@ async def test_a_turn_on_the_deployment_records_its_local_server(monkeypatch, so
 
     await clients._stamp_credential_payer(config, "u", "m", is_byok=False, model_pref={}, byok_cache={}, policy=ALLOW_ALL)
     assert config.credential_payer == payer
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("named", "saved", "asked"), [("keyed", "signed", "keyed"), (None, "signed", "signed"), (None, None, "house")],
+)
+async def test_one_models_payer_is_asked_for_the_model_a_turn_would_run(named, saved, asked):
+    from src.server.services.llm.clients import DeploymentRoute, NoRoute
+    from src.server.services.llm.payers import model_payer
+
+    route = AsyncMock(return_value=DeploymentRoute({"provider": "deepseek"}))
+    with (
+        patch("src.llms.llm.LLM.get_model_config", return_value=_Manifest()),
+        patch(f"{PAYERS}.user_models.get_model_preference", AsyncMock(return_value={"preferred_model": saved})),
+        patch(f"{PAYERS}.own_access", AsyncMock(return_value=SimpleNamespace(api_keys=True, policy=ALLOW_ALL))),
+        patch(f"{PAYERS}.deployment_llm", return_value=SimpleNamespace(name="house", background=None)),
+        patch(f"{PAYERS}.app_settings.HOST_MODE", "platform"),
+        patch(f"{PAYERS}.credential_route", route),
+    ):
+        assert await model_payer("u1", named) == "credits"
+        assert route.await_args.args == ("u1", asked)
+        # A default the policy keeps turns off is not what the turn will run.
+        with patch(f"{PAYERS}.policy_refuses", return_value="models_allowed"):
+            assert await model_payer("u1", named) is None
+        route.return_value = NoRoute()
+        assert await model_payer("u1", named) is None

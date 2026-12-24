@@ -50,7 +50,7 @@
             {
               "name": "standard",
               "display_name": "Standard",
-              "credits": 1,
+              "credits": 1.6,
               "native_params": {}
             }
           ]
@@ -108,7 +108,7 @@
             {
               "name": "standard",
               "display_name": "Standard",
-              "credits": 8,
+              "credits": 9,
               "native_params": {}
             }
           ]
@@ -126,9 +126,9 @@
             {
               "name": "fast",
               "display_name": "Fast",
-              "credits": 7,
+              "credits": 4,
               "native_params": {
-                "search_type": "fast"
+                "search_type": "lite"
               }
             },
             {
@@ -199,7 +199,7 @@
               "display_name": "Fast",
               "credits": 1,
               "native_params": {
-                "mode": "turbo"
+                "mode": "fast"
               }
             },
             {
@@ -267,6 +267,34 @@
               "credits": 100,
               "native_params": {
                 "processor": "pro"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "perplexity": {
+      "display_name": "Perplexity",
+      "env_key": "PERPLEXITY_API_KEY",
+      "capabilities": {
+        "search": {
+          "tracking_name": "PerplexitySearchTool",
+          "default_level": "standard",
+          "levels": [
+            {
+              "name": "fast",
+              "display_name": "Fast",
+              "credits": 1,
+              "native_params": {
+                "search_type": "fast"
+              }
+            },
+            {
+              "name": "standard",
+              "display_name": "Standard",
+              "credits": 5,
+              "native_params": {
+                "search_type": "web"
               }
             }
           ]
@@ -385,6 +413,10 @@
     "FirecrawlCredits": {
       "credits_per_use": 4,
       "search_type": "per_firecrawl_credit"
+    },
+    "MonidCredits": {
+      "credits_per_use": 0.001,
+      "search_type": "per_monid_micro_dollar"
     }
   }
 }

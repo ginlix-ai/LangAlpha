@@ -50,7 +50,7 @@ from src.observability.langsmith_run import (
     record_child_run,
 )
 from src.tools.web.breaker import CircuitBreaker
-from src.tools.decorators import get_tool_tracker
+from src.utils.tracking.tool_usage import get_tool_tracker
 from src.tools.web.manifest import (
     CAPABILITY_FETCH,
     CapabilitySpec,

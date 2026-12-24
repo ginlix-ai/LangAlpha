@@ -33,10 +33,10 @@ function run(toolCallProcesses: Record<string, ToolCallProcessRecord>) {
 }
 
 describe('buildRenderBlocks: preapproved secretary calls', () => {
-  it('draws an approved ptc_agent card for a preapproved hand-off', () => {
+  it('draws an approved hand-off card for a preapproved hand-off', () => {
     const { blocks } = run({
       tc1: {
-        toolName: 'ptc_agent',
+        toolName: 'delegate_to_analyst',
         toolCall: { args: { question: 'Is NVDA overvalued?' } },
         toolCallResult: handoffResult(),
         isComplete: true,
@@ -44,7 +44,7 @@ describe('buildRenderBlocks: preapproved secretary calls', () => {
     });
 
     expect(blocks).toMatchObject([
-      { type: 'ptc_agent', key: 'ptc-agent-tc1', segment: TOOL_SEGMENT, proposal: { status: 'approved' } },
+      { type: 'delegate_to_analyst', key: 'analyst-tc1', segment: TOOL_SEGMENT, proposal: { status: 'approved' } },
     ]);
   });
 
@@ -68,7 +68,7 @@ describe('buildRenderBlocks: preapproved secretary calls', () => {
   it('renders no block (stays hidden) when the same call asked first (no preapproved flag)', () => {
     const { blocks } = run({
       tc1: {
-        toolName: 'ptc_agent',
+        toolName: 'delegate_to_analyst',
         toolCall: { args: { question: 'Is NVDA overvalued?' } },
         toolCallResult: { content: JSON.stringify({ success: true }) },
         isComplete: true,
@@ -81,7 +81,7 @@ describe('buildRenderBlocks: preapproved secretary calls', () => {
   it('renders no block while the hidden call has no result yet', () => {
     const { blocks } = run({
       tc1: {
-        toolName: 'ptc_agent',
+        toolName: 'delegate_to_analyst',
         toolCall: { args: { question: 'Is NVDA overvalued?' } },
         isInProgress: true,
       },
@@ -98,11 +98,11 @@ describe('buildRenderBlocks: preapproved secretary calls', () => {
       segments: [TOOL_SEGMENT, { type: 'text', content: text, order: 1 }],
       reasoningProcesses: {},
       toolCallProcesses: {
-        tc1: { toolName: 'ptc_agent', toolCall: { args: { question: 'Q' } }, toolCallResult: result, isComplete: true },
+        tc1: { toolName: 'delegate_to_analyst', toolCall: { args: { question: 'Q' } }, toolCallResult: result, isComplete: true },
       },
       isStreaming: true,
     });
-    const card = (p: ContentProjection) => p.blocks.find((b) => b.type === 'ptc_agent');
+    const card = (p: ContentProjection) => p.blocks.find((b) => b.type === 'delegate_to_analyst');
 
     const first = projectContent(chunk('Handed'));
     const second = projectContent(chunk('Handed off.'), first);

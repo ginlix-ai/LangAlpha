@@ -7,7 +7,7 @@ is at once the consumer's cursor and the write's idempotency fence.
 
 Lives in the cache layer rather than in either caller. The root-lane writer
 (``server.services.runs.stream_writer``) and the subagent spill
-(``ptc_agent...background_subagent.redis_stream``) need the identical
+(``harness...background_subagent.redis_stream``) need the identical
 protocol, and those two layers deliberately keep separate error vocabularies
 — so this module raises its own neutral error and each side translates it.
 """

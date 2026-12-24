@@ -11,7 +11,7 @@ import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import type { CreditPauseState, SubagentTaskRecord } from '@/types/chat';
-import { MessageContentSegments } from '../MessageContentSegments';
+import { ProjectedSegments } from './projected';
 import { SubagentTelemetryContext } from '../../SubagentTelemetryContext';
 
 // The row paints its word twice (the ascii liveness glyph carries it as its
@@ -19,7 +19,7 @@ import { SubagentTelemetryContext } from '../../SubagentTelemetryContext';
 // asserting a single node.
 const shows = (label: string): boolean => screen.queryAllByText(label).length > 0;
 
-type SegmentsProps = React.ComponentProps<typeof MessageContentSegments>;
+type SegmentsProps = React.ComponentProps<typeof ProjectedSegments>;
 
 // A run that has begun: without a sign of life a running task reads as
 // starting up, which is not the state these pin.
@@ -31,7 +31,7 @@ const BEGUN = {
 function Segments(p: SegmentsProps): React.ReactElement {
   return (
     <SubagentTelemetryContext.Provider value={BEGUN}>
-      <MessageContentSegments {...p} />
+      <ProjectedSegments {...p} />
     </SubagentTelemetryContext.Provider>
   );
 }

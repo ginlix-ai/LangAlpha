@@ -18,8 +18,8 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any, NoReturn
 
-from ptc_agent.config.agent import Admitted
-from ptc_agent.core.sandbox.providers.ssh import MUSL_UNSUPPORTED
+from harness.config.agent import Admitted
+from harness.core.sandbox.providers.ssh import MUSL_UNSUPPORTED
 from src.llms.claude_code import (
     FEATURE,
     ClaudeTurnFailed,
@@ -31,6 +31,7 @@ from src.llms.claude_code import (
     rows_available,
 )
 from src.llms.error_classification import iter_exception_chain
+from src.config.product import get_product
 from src.config.settings import get_claude_code_config
 from src.server.database.claude_code_hosted import (
     CLAUDE_CODE_TURN, CLI_COMPUTER, CLOUD_TURN, STORED_TURN, live_cloud_turns,
@@ -47,7 +48,8 @@ from .availability import drop_models, model_resolves
 
 logger = logging.getLogger(__name__)
 
-#: Why a Claude Code row cannot run this turn, as the user is told it.
+#: Why a Claude Code row cannot run this turn, as the user is told it, filled
+#: by ``claude_code_off_message``: ``{product}`` is the product's name.
 CLAUDE_CODE_OFF = {
     "server": "This server does not run Claude Code models. Pick another model.",
     "account": "Claude Code is off for your account. Turn it on in Settings under Model access, or pick another model.",
@@ -131,7 +133,8 @@ SUBAGENT_PLAN_REFUSAL_NO_RESET = (
 _PLATFORM_OFF = {
     "needs_bigger_computer": (
         "Claude Code runs on Medium or larger cloud computers, and {where} is smaller. Change its spec or upgrade "
-        "your LangAlpha plan, or choose to run Claude Code on your own computers in Settings under Model access."
+        "your {product} plan, or choose to run Claude Code on your own computers in Settings under "
+        "Model access."
     ),
 }
 #: Home can't move to another computer, so its words for a computer too
@@ -151,7 +154,7 @@ def claude_code_off_message(reason: str, **fields: Any) -> str:
     words = (_PLATFORM_OFF.get(reason) if HOST_MODE == "platform" else None) or CLAUDE_CODE_OFF[reason]
     if reason == "needs_bigger_computer" and home and HOST_MODE != "platform":
         words = _HOME_TOO_SMALL
-    return words.format(**fields, where=_TOO_SMALL_WHERE[home])
+    return words.format(**fields, where=_TOO_SMALL_WHERE[home], product=get_product().name)
 
 
 def raise_claude_code_off(model_name: str, reason: str, *, message: str | None = None, **fields: Any) -> NoReturn:
@@ -191,7 +194,7 @@ def plan_words(
 
 def _plan_time(until: datetime, zone: str | None) -> str:
     """A reset on ``zone``'s clock: the time alone on today's date there."""
-    from src.tools.wakeups.clock import user_zone_of
+    from src.server.contracts.wakeup_clock import user_zone_of
 
     if zone is None:
         return until.astimezone(UTC).strftime("%b %-d, %H:%M UTC")

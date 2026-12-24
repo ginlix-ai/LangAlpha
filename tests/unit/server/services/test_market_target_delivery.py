@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from src.server.services.hook_outbox import MAX_ATTEMPTS
+from src.server.ports.outbox import MAX_ATTEMPTS
 from src.server.services.market_targets import delivery
 from src.server.services.market_targets.delivery import (
     execute_market_target,
@@ -28,9 +28,11 @@ from src.server.services.market_targets.delivery import (
 from src.server.services.report_back.notify_turn import TURN_ROOM_WAIT_S
 from tests.unit.server.handlers.chat.redis_fakes import FakeCache
 
-MT_DB = "src.server.database.market_targets"
+MT_DB = "src.packs.finance.database.market_targets"
 TL_DB = "src.server.database.runs.lifecycle"
 OUTBOX = "src.server.database.runs.outbox"
+PARKING = "src.server.database.runs.notification_parking"
+OUTBOX_ALERTS = "src.server.database.runs.outbox_alerts"
 CONV = "src.server.database.conversation"
 WS_DB = "src.server.database.workspace"
 
@@ -156,9 +158,9 @@ def _env(env: Env):
         ),
         patch(f"{CONV}.get_thread_auth_meta", new=AsyncMock(return_value={"user_id": "u-1"})),
         patch(f"{OUTBOX}.extend_job_lease", new=AsyncMock(return_value=True)),
-        patch(f"{OUTBOX}.defer_claimed_job", new=env.defer),
-        patch(f"{OUTBOX}.release_deferred_notifications", new=env.release),
-        patch(f"{OUTBOX}.exhaust_alert", new=env.exhaust),
+        patch(f"{PARKING}.defer_claimed_job", new=env.defer),
+        patch(f"{PARKING}.release_deferred_notifications", new=env.release),
+        patch(f"{OUTBOX_ALERTS}.exhaust_alert", new=env.exhaust),
         patch("src.server.database.pool.get_db_connection", new=_conn),
         patch(
             "src.server.services.report_back.notify_turn.post_notification_turn",
@@ -167,8 +169,8 @@ def _env(env: Env):
         patch("src.server.services.report_back.handoff.wake.publish_wake", new=env.wake),
         patch("src.utils.cache.redis_cache.get_cache_client", return_value=env.cache),
         patch(
-            "src.server.services.hook_outbox.HookOutboxDrainer.get_instance",
-            return_value=env.drainer,
+            "src.server.ports.outbox.nudge",
+            new=env.drainer.nudge,
         ),
         patch.object(delivery, "_BUSY_RETRY_DELAY", 0),
         patch.object(delivery, "last_quote", new=AsyncMock(return_value=None)),
@@ -356,7 +358,7 @@ async def test_refusals_past_the_cap_with_retries_left_nack_into_backoff():
 async def test_no_room_for_another_claude_code_turn_asks_again_by_the_clock_unspent():
     env = Env(target=_target(), post_outcomes=[("full", None)])
     room = AsyncMock(return_value=True)
-    with _env(env), patch("src.server.database.runs.outbox.wait_for_room", new=room):
+    with _env(env), patch("src.server.database.runs.outbox_alerts.wait_for_room", new=room):
         await execute_market_target(_job(attempts=MAX_ATTEMPTS))
 
     assert env.post.await_args.kwargs["room_fails_fast"]
@@ -371,7 +373,7 @@ async def test_a_suspended_accounts_notice_asks_again_each_hour_still_owed():
 
     env = Env(target=_target(), post_outcomes=[("suspended", None)])
     room = AsyncMock(return_value=True)
-    with _env(env), patch("src.server.database.runs.outbox.wait_for_room", new=room):
+    with _env(env), patch("src.server.database.runs.outbox_alerts.wait_for_room", new=room):
         await execute_market_target(_job(attempts=MAX_ATTEMPTS))
 
     assert env.post.await_args.kwargs["suspension_waits"]

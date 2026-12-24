@@ -152,5 +152,6 @@ function menuView(status) {
 }
 
 module.exports = {
+  isLoopbackHost,
   unsupportedReason, serviceOf, scriptUrlFrom, parseState, pidOf, toStatus, unsupportedStatus, menuView,
 }

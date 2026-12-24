@@ -24,7 +24,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiohttp
 import pytest
 
-from src.server.services.report_back.handoff import keys, reserve
+from src.server.contracts import handoff_keys as keys
+from src.server.services.report_back.handoff import reserve
 from src.tools.secretary.chief_of_staff import delegate_to_analyst
 from tests.unit.server.handlers.chat.redis_fakes import FakeCache as _FakeCache
 
@@ -83,7 +84,7 @@ def _fill_thread_cap(cache) -> None:
     # Live origins too: originless members would be reaped as orphans on the
     # over-cap retry, and the cap wouldn't hold.
     for i in range(reserve.MAX_DISPATCH_PER_THREAD):
-        cache.kv[keys.ptc_origin_key(f"p{i}")] = {
+        cache.kv[keys.origin_key(f"p{i}")] = {
             "home_thread_id": DISPATCHER_THREAD_ID,
             "report_back": True,
         }
@@ -197,13 +198,13 @@ async def test_dispatch_timeout_with_probe_down_keeps_the_reservation(cache, led
 
 
 def _reservation(cache) -> str | None:
-    """The reserved ptc thread id, or None when the reservation was rolled back."""
+    """The reserved analyst thread id, or None when the reservation was rolled back."""
     members = cache.client.sets.get(keys.watch_key(DISPATCHER_THREAD_ID), set())
     if not members:
         return None
-    (ptc,) = members
-    assert keys.ptc_origin_key(ptc) in cache.kv  # membership implies live origin
-    return ptc
+    (analyst,) = members
+    assert keys.origin_key(analyst) in cache.kv  # membership implies live origin
+    return analyst
 
 
 @pytest.fixture(autouse=True)
@@ -227,7 +228,7 @@ def _attempt_with_our_gen(cache, ledger) -> None:
     tool)."""
 
     async def _row(thread_id):
-        o = cache.kv.get(keys.ptc_origin_key(thread_id))
+        o = cache.kv.get(keys.origin_key(thread_id))
         gen = o.get("dispatch_gen") if isinstance(o, dict) else None
         return {"metadata": {"origin_dispatch_gen": gen}}
 
@@ -511,20 +512,21 @@ async def test_connection_never_established_rolls_back_reservation(cache):
 # retains without probing — a prior run's marker must never read as ours.
 # ---------------------------------------------------------------------------
 
-PTC_THREAD_ID = "11111111-1111-1111-1111-111111111111"
+ANALYST_THREAD_ID = "11111111-1111-1111-1111-111111111111"
 CONT_WORKSPACE_ID = "44444444-4444-4444-4444-444444444444"
 PRIOR_GEN = "gen-prior"
 
 
 def _seed_predecessor(cache) -> None:
-    """A prior wired dispatch of the same (dispatcher, ptc) pair, still live."""
-    cache.client.sets[keys.watch_key(DISPATCHER_THREAD_ID)] = {PTC_THREAD_ID}
-    cache.client.sets[keys.user_pending_key(USER_ID)] = {PTC_THREAD_ID}
-    cache.kv[keys.ptc_origin_key(PTC_THREAD_ID)] = {
+    """A prior wired dispatch of the same (dispatcher, analyst) pair, still live."""
+    cache.client.sets[keys.watch_key(DISPATCHER_THREAD_ID)] = {ANALYST_THREAD_ID}
+    cache.client.sets[keys.user_pending_key(USER_ID)] = {ANALYST_THREAD_ID}
+    cache.kv[keys.origin_key(ANALYST_THREAD_ID)] = {
         "origin": "home",
         "report_back": True,
         "home_thread_id": DISPATCHER_THREAD_ID,
-        "ptc_thread_id": PTC_THREAD_ID,
+        keys.ANALYST_THREAD_FIELD: ANALYST_THREAD_ID,
+        keys.EARLIER_ANALYST_THREAD_FIELD: ANALYST_THREAD_ID,
         "user_id": USER_ID,
         "dispatch_gen": PRIOR_GEN,
     }
@@ -533,16 +535,9 @@ def _seed_predecessor(cache) -> None:
 def _continuation_patches(
     post_exc: Exception | None = None, resp: FakeResp | None = None
 ) -> list:
-    owner = AsyncMock(return_value=USER_ID)
-    by_id = AsyncMock(
-        return_value={
-            "conversation_thread_id": PTC_THREAD_ID,
-            "workspace_id": CONT_WORKSPACE_ID,
-        }
-    )
+    meta = AsyncMock(return_value={"user_id": USER_ID, "workspace_id": CONT_WORKSPACE_ID})
     return [
-        patch("src.server.database.conversation.threads_read.get_thread_owner_id", owner),
-        patch("src.server.database.conversation.threads_read.get_thread_by_id", by_id),
+        patch("src.server.database.conversation.threads_read.get_thread_auth_meta", meta),
         patch("src.tools.secretary.dispatch.hitl_confirm", return_value=(True, {})),
         patch(
             "aiohttp.ClientSession",
@@ -561,7 +556,7 @@ async def _continuation_dispatch(
         for p in _continuation_patches(post_exc, resp):
             stack.enter_context(p)
         result = await delegate_to_analyst.ainvoke(
-            _tool_call({"question": "follow up", "thread_id": PTC_THREAD_ID}),
+            _tool_call({"question": "follow up", "target": ANALYST_THREAD_ID}),
             config=_config(),
         )
     return _payload(result)
@@ -579,8 +574,8 @@ async def test_continuation_ambiguous_no_marker_retains_provisional(cache):
     assert payload["success"] is False
     assert payload["error"] == "dispatch_failed"
     assert payload["outcome"] == "unknown_retained"
-    assert cache.kv[keys.ptc_origin_key(PTC_THREAD_ID)]["dispatch_gen"] != PRIOR_GEN
-    assert PTC_THREAD_ID in cache.client.sets[keys.watch_key(DISPATCHER_THREAD_ID)]
+    assert cache.kv[keys.origin_key(ANALYST_THREAD_ID)]["dispatch_gen"] != PRIOR_GEN
+    assert ANALYST_THREAD_ID in cache.client.sets[keys.watch_key(DISPATCHER_THREAD_ID)]
 
 
 @pytest.mark.asyncio
@@ -595,8 +590,8 @@ async def test_continuation_foreign_marker_is_not_success(cache, ledger):
 
     assert payload["success"] is False
     assert payload["outcome"] == "unknown_retained"
-    assert cache.kv[keys.ptc_origin_key(PTC_THREAD_ID)]["dispatch_gen"] != PRIOR_GEN
-    assert PTC_THREAD_ID in cache.client.sets[keys.watch_key(DISPATCHER_THREAD_ID)]
+    assert cache.kv[keys.origin_key(ANALYST_THREAD_ID)]["dispatch_gen"] != PRIOR_GEN
+    assert ANALYST_THREAD_ID in cache.client.sets[keys.watch_key(DISPATCHER_THREAD_ID)]
 
 
 @pytest.mark.asyncio
@@ -614,7 +609,7 @@ async def test_unwired_continuation_never_reads_a_marker_as_ours(cache, ledger):
             _tool_call(
                 {
                     "question": "follow up",
-                    "thread_id": PTC_THREAD_ID,
+                    "target": ANALYST_THREAD_ID,
                     "report_back": False,
                 }
             ),
@@ -636,7 +631,7 @@ async def test_continuation_our_marker_reports_success(cache, ledger):
 
     assert payload["success"] is True
     assert payload["status"] == "dispatched"
-    new_gen = cache.kv[keys.ptc_origin_key(PTC_THREAD_ID)]["dispatch_gen"]
+    new_gen = cache.kv[keys.origin_key(ANALYST_THREAD_ID)]["dispatch_gen"]
     assert new_gen != PRIOR_GEN
 
 
@@ -651,8 +646,8 @@ async def test_a_busy_thread_says_so_and_restores_the_running_hand_off(cache):
     payload = await _continuation_dispatch(resp=FakeResp(status=409))
 
     assert payload == {"success": False, "error": _THREAD_BUSY}
-    assert cache.kv[keys.ptc_origin_key(PTC_THREAD_ID)]["dispatch_gen"] == PRIOR_GEN
-    assert PTC_THREAD_ID in cache.client.sets[keys.watch_key(DISPATCHER_THREAD_ID)]
+    assert cache.kv[keys.origin_key(ANALYST_THREAD_ID)]["dispatch_gen"] == PRIOR_GEN
+    assert ANALYST_THREAD_ID in cache.client.sets[keys.watch_key(DISPATCHER_THREAD_ID)]
 
 
 @pytest.mark.asyncio
@@ -666,7 +661,7 @@ async def test_continuation_probe_down_retains_unknown(cache, ledger):
 
     assert payload["success"] is False
     assert payload["outcome"] == "unknown_retained"
-    assert cache.kv[keys.ptc_origin_key(PTC_THREAD_ID)]["dispatch_gen"] != PRIOR_GEN
+    assert cache.kv[keys.origin_key(ANALYST_THREAD_ID)]["dispatch_gen"] != PRIOR_GEN
 
 
 # ---------------------------------------------------------------------------

@@ -1,10 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { replaceEqualDeep, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiErrorObject } from '@/api/errors';
 import { queryKeys } from '@/lib/queryKeys';
 import {
-  addMember, createSharedWorkspace, getMembers, getTeam, listSharedWorkspaces, removeMember, setEveryone, setMemberContext, setMemberRole, setShareOut, setTeam,
+  createSharedWorkspace, getMembers, getTeam, listSharedWorkspaces, removeMember, saveWorkspaceEdits, transferAndLeave,
 } from '@/api/sharedWorkspaces';
 import type {
-  MembersView, SharedMember, SharedRole, ShareOut, SharedWorkspaceCreate, SharedWorkspaceEntry, TeamPerson,
+  MembersView, SharedMember, WorkspaceEdits, ShareOut, SharedWorkspaceCreate, SharedWorkspaceEntry, TeamPerson,
 } from '@/types/sharedWorkspaces';
 import { capabilitiesOf, type WorkspaceCapabilities } from '@/lib/workspaceCapabilities';
 import { rereadRules } from '@/lib/ruleRefusal';
@@ -84,22 +85,22 @@ export interface AudienceTeam {
   failed: boolean;
 }
 
-/** Who can open a shared workspace: the team it names and the people added
+/** Who can open a shared workspace: the teams it names and the people added
  *  to it individually. */
 export interface WorkspaceAudience {
-  team: AudienceTeam | null;
+  teams: AudienceTeam[];
   /** The people added individually, inactive ones included, once read. */
   listed: SharedMember[] | undefined;
-  /** Reaches it through the team. */
+  /** Reaches it through any team. */
   inTeam: (userId: string) => boolean;
   /** Everyone who can open it, each once: its active listed people and its
-   *  team's. Null until both are read. */
+   *  teams. Null until all are read. */
   reach: number | null;
 }
 
 /**
  * The workspace's audience, read only as far as a surface needs it: `people`
- * reads who is listed, and `roster` the named team's people, or with
+ * reads who is listed, and `roster` each selected team's people, or with
  * `'to name'` only when the list does not say the team's name, which the
  * roster gives anyone. The auth service keeps the roster, and nothing here
  * stores it.
@@ -110,50 +111,50 @@ export function useWorkspaceAudience(
 ): WorkspaceAudience {
   const workspaceId = entry?.workspace.workspace_id;
   const members = useWorkspaceMembers(workspaceId, people);
-  // The people view's team once it is read, which a change answers first.
-  const ref = members.data ? members.data.team ?? null : entry?.shared.team ?? null;
-  const read = useWorkspaceTeam(workspaceId, !!ref && (roster === true || (roster === 'to name' && !ref.name)));
-  const view = ref && read.data?.id === ref.id ? read.data : undefined;
-  const team = ref && {
-    id: ref.id,
-    name: view?.name ?? ref.name ?? null,
-    people: view?.people,
-    loading: read.isLoading,
-    failed: read.isError,
-  };
+  const source = members.data ?? entry?.shared;
+  const refs = source?.teams ?? (source?.team ? [source.team] : []);
+  const reads = useQueries({
+    queries: refs.map((ref) => ({
+      queryKey: queryKeys.sharedWorkspaces.roster(workspaceId ?? '', ref.id),
+      queryFn: () => getTeam(workspaceId!, ref.id),
+      enabled: !!workspaceId && (roster === true || (roster === 'to name' && !ref.name)),
+      staleTime: 30_000,
+      retry: false,
+    })),
+  });
+  const teams = refs.map((ref, i) => {
+    const read = reads[i];
+    const view = read.data?.id === ref.id ? read.data : undefined;
+    return {
+      id: ref.id, name: view?.name ?? ref.name ?? null, people: view?.people,
+      loading: read.isLoading, failed: read.isError,
+    };
+  });
   const listed = members.data?.members;
-  let reach: number | null = null;
-  if (listed && (!ref || view)) {
-    const ids = new Set(listed.filter((m) => m.active !== false).map((m) => m.user_id));
-    for (const p of view?.people ?? []) if (p.active) ids.add(p.user_id);
-    reach = ids.size;
-  }
-  return {
-    team,
-    listed,
-    inTeam: (userId) => !!view?.people.some((p) => p.user_id === userId),
-    reach,
-  };
+  const throughTeams = new Set(teams.flatMap((team) =>
+    team.people?.filter((p) => p.active).map((p) => p.user_id) ?? []));
+  const reach = listed && teams.every((team) => team.people)
+    ? new Set([...throughTeams, ...listed.filter((m) => m.active !== false).map((m) => m.user_id)]).size
+    : null;
+  return { teams, listed, inTeam: (id) => throughTeams.has(id), reach };
+}
+
+// A GET that started before a save can finish after the PUT. Apply the
+// same revision ordering to both responses, even during a focus refresh.
+function olderMembers(current: MembersView | undefined, incoming: MembersView) {
+  return (current?.access_revision ?? 0) > (incoming.access_revision ?? 0);
 }
 
 export function useWorkspaceMembers(workspaceId: string | null | undefined, enabled = true) {
   return useQuery({
     queryKey: queryKeys.sharedWorkspaces.members(workspaceId ?? ''),
     queryFn: () => getMembers(workspaceId!),
+    structuralSharing: (current, incoming) =>
+      olderMembers(current as MembersView | undefined, incoming as MembersView)
+        ? current : replaceEqualDeep(current, incoming),
     enabled: enabled && !!workspaceId,
     staleTime: 30_000,
     refetchOnWindowFocus: true,
-  });
-}
-
-/** The team a workspace names and its people. */
-function useWorkspaceTeam(workspaceId: string | null | undefined, enabled: boolean) {
-  return useQuery({
-    queryKey: queryKeys.sharedWorkspaces.team(workspaceId ?? ''),
-    queryFn: () => getTeam(workspaceId!),
-    enabled: enabled && !!workspaceId,
-    staleTime: 30_000,
-    retry: false,
   });
 }
 
@@ -168,44 +169,45 @@ export function useCreateSharedWorkspace() {
   });
 }
 
-type MemberChange =
-  | { kind: 'add'; email: string; role?: SharedRole }
-  | { kind: 'role'; userId: string; role: SharedRole }
-  | { kind: 'everyone'; everyone: boolean }
-  | { kind: 'sharing'; sharing: ShareOut }
-  | { kind: 'memberContext'; on: boolean }
-  | { kind: 'team'; teamId: string | null }
-  | { kind: 'remove'; userId: string };
-
-/** Every change to who is in a workspace, as one mutation: each answers with
- *  the member list (a removal with nothing), which replaces the cached one,
- *  and the caller's own list is read again since their role may have moved. */
 export function useChangeMembers(workspaceId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (change: MemberChange): Promise<MembersView | null> => {
-      switch (change.kind) {
-        case 'add': return addMember(workspaceId, change.email, change.role);
-        case 'role': return setMemberRole(workspaceId, change.userId, change.role);
-        case 'everyone': return setEveryone(workspaceId, change.everyone);
-        case 'sharing': return setShareOut(workspaceId, change.sharing);
-        case 'memberContext': return setMemberContext(workspaceId, change.on);
-        case 'team': return setTeam(workspaceId, change.teamId);
-        case 'remove': await removeMember(workspaceId, change.userId); return null;
-      }
+    mutationFn: async (change: { edits: WorkspaceEdits } | { leave: string } | { successor: string; revision: number }): Promise<MembersView | null | undefined> => {
+      if ('edits' in change) return saveWorkspaceEdits(workspaceId, change.edits);
+      if ('successor' in change) await transferAndLeave(workspaceId, change.successor, change.revision);
+      else await removeMember(workspaceId, change.leave);
+      return null;
     },
     onError: (err) => {
       if (sharedRefusal(err).kind === 'rule') rereadRules(queryClient);
+      if (['workspace_access_changed', 'last_manager', 'invalid_successor'].includes(String(apiErrorObject(err)?.type))) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.members(workspaceId) });
+      }
     },
     onSuccess: (view, change) => {
-      if (view) queryClient.setQueryData(queryKeys.sharedWorkspaces.members(workspaceId), view);
-      else void queryClient.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.members(workspaceId) });
+      const key = queryKeys.sharedWorkspaces.members(workspaceId);
+      if (view) {
+        // The feed can deliver a later manager's save before this HTTP response.
+        queryClient.setQueryData<MembersView>(key, (current) =>
+          olderMembers(current, view) ? undefined : view);
+      } else {
+        void queryClient.invalidateQueries({ queryKey: key });
+      }
       void queryClient.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.list() });
-      // Who is in the team, and which of them are also listed here.
-      void queryClient.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.team(workspaceId) });
-      // Who may publish from here may have moved.
-      if (change.kind === 'sharing' || change.kind === 'everyone' || change.kind === 'team') {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.orgLibrary.all });
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.sharedWorkspaces.team(workspaceId),
+        refetchType: 'none',
+      });
+      // Who is in it, and whether members may bring bots, decide which bots
+      // count here; the person's own bots list where theirs are.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.bots(workspaceId) });
+      if ('edits' in change && change.edits.member_bots !== undefined) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.bots.list() });
+      }
+      if ('edits' in change && (change.edits.name !== undefined || change.edits.description !== undefined)) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.workspaces.detail(workspaceId) });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.workspaces.lists() });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.threads.dispatchLivenessAll() });
       }
     },
   });

@@ -11,11 +11,11 @@ from unittest.mock import MagicMock
 import pytest
 import yaml
 
-import ptc_agent.agent.middleware.skills.middleware as middleware_module
-import ptc_agent.agent.middleware.skills.registry as registry
-from ptc_agent.agent.middleware.skills.middleware import SkillsMiddleware
-from ptc_agent.agent.middleware.skills.registry import (
-    SKILL_REGISTRY,
+import harness.agent.middleware.skills.middleware as middleware_module
+import harness.agent.middleware.skills.registry as registry
+from harness.agent.middleware.skills.middleware import SkillsMiddleware
+from harness.agent.middleware.skills.registry import (
+    builtin_skills,
     get_skill,
     get_skill_registry,
     list_skills,
@@ -48,7 +48,7 @@ def _tool_names(request):
 
 
 def test_skill_registered_as_name_gated_skill():
-    skill = SKILL_REGISTRY[SKILL_NAME]
+    skill = builtin_skills()[SKILL_NAME]
     assert skill.name == SKILL_NAME
     assert skill.tool_names == (TOOL_NAME,)
     assert skill.tool_names == (TOOL_NAME,)
@@ -60,7 +60,7 @@ def test_skill_registered_as_name_gated_skill():
 
 def test_skill_md_frontmatter_matches_registry(shipped_skill_md):
     """SKILL.md exists and its frontmatter description stays in sync with the registry."""
-    skill = SKILL_REGISTRY[SKILL_NAME]
+    skill = builtin_skills()[SKILL_NAME]
     skill_md = shipped_skill_md(SKILL_NAME)
 
     match = _FRONTMATTER_RE.match(skill_md.read_text(encoding="utf-8"))
@@ -130,7 +130,7 @@ def test_kill_switch_drops_the_skill_from_every_accessor(monkeypatch):
     assert SKILL_NAME not in get_skill_registry()
     assert SKILL_NAME in skills_outside_sandbox()
     assert SKILL_NAME not in {s["name"] for s in list_skills()}
-    assert "pdf" in SKILL_REGISTRY
+    assert "pdf" in builtin_skills()
     assert "pdf" not in skills_outside_sandbox()
 
 

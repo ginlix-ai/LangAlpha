@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { Args } from "../src/args.js";
 import { drive } from "../src/commands/drive.js";
-import { buffersFor, getFile, pool, writeAll } from "../src/commands/driveTransfer.js";
+import { by, fromMount } from "../src/commands/driveApi.js";
+import { buffersFor, getFile, localName, maxUpload, pool, writeAll } from "../src/commands/driveTransfer.js";
+import { findSpace } from "../src/commands/driveApi.js";
 import { bind, command, parseFor, select } from "../src/commands/command.js";
 import { Api } from "../src/http.js";
 import { COMMANDS } from "../src/commands/index.js";
@@ -107,7 +109,7 @@ describe("drive put", () => {
     });
     const err = (await run(["drive", "put", file, "x.txt", "--if-match", "old"]).catch((e) => e)) as CliError;
     expect(err.code).toBe(Exit.conflict);
-    expect(err.message).toContain("la drive history");
+    expect(err.message).toContain("langalpha drive history");
   });
 
   it("refuses a file over the allowance before reading or sending a byte", async () => {
@@ -416,7 +418,7 @@ describe("drive get and cat", () => {
   it("refuses a binary file and points at get", async () => {
     fetchMock.mockResolvedValueOnce(json(200, { ...entry, is_text: false }));
     const err = (await run(["drive", "cat", "_cli/a.bin"]).catch((e) => e)) as CliError;
-    expect(err.message).toContain("la drive get _cli/a.txt");
+    expect(err.message).toContain("langalpha drive get _cli/a.txt");
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
@@ -496,7 +498,7 @@ describe("drive cat of an older version", () => {
       "GET /versions": () => json(200, { versions: [{ seq: 1, is_text: false }] }),
     });
     const err = (await run(["drive", "cat", "_cli/a.txt", "--rev", "1"]).catch((e) => e)) as CliError;
-    expect(err.message).toContain("la drive get _cli/a.txt");
+    expect(err.message).toContain("langalpha drive get _cli/a.txt");
   });
 
   it("falls back to the bytes when the history does not say", async () => {
@@ -547,12 +549,114 @@ describe("a download's temporary file", () => {
     expect(existsSync(lock)).toBe(false);
   });
 
+  it.skipIf(process.getuid === undefined)("is not taken from a download another user is running", async () => {
+    const dest = join(tempDir(), "out.bin");
+    const lock = join(dirname(dest), ".out.bin.la-part.lock");
+    writeFileSync(lock, String(process.pid));
+    const uid = process.getuid!();
+    vi.spyOn(process as { getuid(): number }, "getuid").mockReturnValue(uid + 1);
+    route();
+    const err = (await get(dest).catch((e) => e)) as CliError;
+    expect(err.code).toBe(Exit.conflict);
+    expect(readFileSync(lock, "utf8")).toBe(String(process.pid));
+  });
+
   it("is taken over from a download that was killed", async () => {
     const dest = join(tempDir(), "out.bin");
     writeFileSync(join(dirname(dest), ".out.bin.la-part.lock"), String(spawnSync(process.execPath, ["-e", ""]).pid));
     route();
     await get(dest);
     expect([...readFileSync(dest)]).toEqual([4, 5, 6]);
+  });
+});
+
+describe("a download into a directory someone else filled", () => {
+  const bytes = Buffer.from([4, 5, 6]);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const route = (name = "a.bin") =>
+    serve({
+      "GET /content/link": () =>
+        json(200, { url: "/api/v1/drive/personal/content?id=e1&seq=1&download=true", signed: false, size: 3, sha256, name }),
+      "GET /content": () => new Response(bytes, { status: 206 }),
+    });
+  const get = (out: string | undefined, force = false) =>
+    getFile({ api: new Api(credential), base: "/api/v1/drive/personal", path: "a.bin", force, quiet: true, out });
+  /** A file elsewhere that a link at the partial file points at, and that must come through untouched. */
+  const victim = () => localFile("victim", "keep me\n");
+  const untouched = (file: string) => expect(readFileSync(file, "utf8")).toBe("keep me\n");
+
+  it("never writes through a link planted at the partial file or its state file", async () => {
+    const dest = join(tempDir(), "out.bin");
+    const part = victim();
+    const state = victim();
+    symlinkSync(part, join(dirname(dest), ".out.bin.la-part"));
+    symlinkSync(state, join(dirname(dest), ".out.bin.la-part.json"));
+    route();
+    await get(dest);
+    untouched(part);
+    untouched(state);
+    expect([...readFileSync(dest)]).toEqual([4, 5, 6]);
+    expect(lstatSync(dest).isSymbolicLink()).toBe(false);
+  });
+
+  it("does not take a planted link for an earlier attempt to go on with", async () => {
+    const dest = join(tempDir(), "out.bin");
+    const part = localFile("victim", "abc");
+    writeFileSync(join(dirname(dest), ".out.bin.la-part.json"), JSON.stringify({ sha256, size: 3, chunk: 16 * 1024 * 1024, done: [0] }));
+    symlinkSync(part, join(dirname(dest), ".out.bin.la-part"));
+    route();
+    await get(dest);
+    expect(readFileSync(part, "utf8")).toBe("abc");
+    expect([...readFileSync(dest)]).toEqual([4, 5, 6]);
+    expect(sent("GET /content")).toBeDefined();
+  });
+
+  it("still goes on with an earlier attempt of its own", async () => {
+    const dest = join(tempDir(), "out.bin");
+    writeFileSync(join(dirname(dest), ".out.bin.la-part.json"), JSON.stringify({ sha256, size: 3, chunk: 16 * 1024 * 1024, done: [0] }));
+    writeFileSync(join(dirname(dest), ".out.bin.la-part"), bytes);
+    route();
+    vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    await get(dest);
+    expect([...readFileSync(dest)]).toEqual([4, 5, 6]);
+    expect(sent("GET /content")).toBeUndefined();
+  });
+
+  it("counts a link at the target as there, and with --force replaces the link rather than its file", async () => {
+    const dest = join(tempDir(), "out.bin");
+    const target = victim();
+    symlinkSync(join(dirname(target), "nowhere"), dest);
+    route();
+    expect(((await get(dest).catch((e) => e)) as CliError).code).toBe(Exit.conflict);
+    expect(existsSync(join(dirname(target), "nowhere"))).toBe(false);
+    rmSync(dest);
+    symlinkSync(target, dest);
+    await get(dest, true);
+    untouched(target);
+    expect(lstatSync(dest).isSymbolicLink()).toBe(false);
+    expect([...readFileSync(dest)]).toEqual([4, 5, 6]);
+  });
+
+  it("takes over a lock that is a planted link rather than reading who holds it through the link", async () => {
+    const dest = join(tempDir(), "out.bin");
+    const holder = localFile("holder", String(process.pid));
+    symlinkSync(holder, join(dirname(dest), ".out.bin.la-part.lock"));
+    route();
+    await get(dest);
+    expect(readFileSync(holder, "utf8")).toBe(String(process.pid));
+    expect([...readFileSync(dest)]).toEqual([4, 5, 6]);
+  });
+
+  it("saves under the Drive's name only when it is a plain file name", async () => {
+    for (const name of ["..", ".", "", "a\nb", "a\u001b[2Jb", "cod‮gnp.exe"]) {
+      route(name);
+      const err = (await get(undefined).catch((e) => e)) as CliError;
+      expect(err.code, JSON.stringify(name)).toBe(Exit.usage);
+    }
+    expect(localName("report.pdf")).toBe("report.pdf");
+    // The command's own default, from the entry's path, is held to the same.
+    serve({ "GET /entry": () => json(200, { ...entry, path: "_cli/..", is_text: false }) });
+    expect(((await run(["drive", "get", "_cli/x"]).catch((e) => e)) as CliError).message).toContain("pass -o FILE");
   });
 });
 
@@ -601,7 +705,7 @@ describe("drive rm and restore", () => {
     expect(init.method).toBe("POST");
     expect(new URL(String(url)).pathname).toBe("/api/v1/drive/personal/trash");
     expect(JSON.parse(init.body)).toEqual({ path: "_cli/a.txt" });
-    expect(out.join("")).toContain("la drive trash restore t1");
+    expect(out.join("")).toContain("langalpha drive trash restore t1");
   });
 
   it("lists the trash by the largest page and says when more remain", async () => {
@@ -645,7 +749,7 @@ describe("drive history and usage", () => {
     expect(text).toContain("current");
     expect(text).toContain("2026-12-20 10:00");
     expect(text).toContain("2026-12-19 10:00");
-    expect(text).toContain("_cli/m.bin keeps one earlier copy, for 7 days after a save. To keep every version, mark it as a memo: la drive memo mark _cli/m.bin");
+    expect(text).toContain("_cli/m.bin keeps one earlier copy, for 7 days after a save. To keep every version, mark it as a memo: langalpha drive memo mark _cli/m.bin");
   });
 
   it("says a file too large for history keeps none", async () => {
@@ -677,7 +781,7 @@ describe("drive history and usage", () => {
 
   it("shows the trash apart from the counted space", async () => {
     const usage = { bytes: 1024 * 1024, trash_bytes: 5 * 1024 * 1024, entries: 4, max_bytes: 1024 ** 3, max_entries: 100 };
-    fetchMock.mockResolvedValueOnce(json(200, { spaces: [{ id: "s1", kind: "personal", usage, trash_days: 14 }] }));
+    fetchMock.mockResolvedValueOnce(json(200, { spaces: [{ id: "s1", kind: "personal", folder: "personal", usage, trash_days: 14 }] }));
     await run(["drive", "usage"]);
     const text = out.join("");
     expect(text).toContain("1.0 MB of 1.0 GB used.");
@@ -715,5 +819,92 @@ describe("operand types", () => {
         void [a, b];
       },
     });
+  });
+});
+
+describe("drive spaces", () => {
+  const MB = 1024 * 1024;
+  const spaces = [
+    { id: "s1", kind: "personal", name: null, folder: "personal", usage: { bytes: 2 * MB, entries: 1, max_bytes: 10 * MB, pool_bytes: null, max_entries: 100, max_upload_bytes: 5 * MB }, trash_days: 14 },
+    { id: "s2", kind: "team", name: "Macro", folder: "team-macro", usage: { bytes: MB, entries: 1, max_bytes: 100 * MB, pool_bytes: 40 * MB, max_entries: 100, max_upload_bytes: 7 * MB }, trash_days: 14 },
+    { id: "s3", kind: "org", name: "Acme", folder: "org", usage: { bytes: 0, entries: 0, max_bytes: null, pool_bytes: 40 * MB, max_entries: 100 }, trash_days: 14 },
+  ];
+
+  it("lists each space with its folder, name, kind, use and room left, the pool's for a team", async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { spaces }));
+    await run(["drive", "spaces"]);
+    expect(out.join("")).toBe(
+      ["FOLDER      NAME   KIND      USED    LEFT", "personal    -      personal  2.0 MB  8.0 MB", "team-macro  Macro  team      1.0 MB  60 MB", "org         Acme   org       0 B     -"].join("\n") + "\n",
+    );
+    expect(String(fetchMock.mock.calls[0]![0])).toContain("/api/v1/drive/spaces");
+  });
+
+  it("finds a space by id or folder, never by kind", async () => {
+    for (const [want, id] of [["team-macro", "s2"], ["s2", "s2"], ["org", "s3"], [undefined, "s1"]] as const) {
+      fetchMock.mockResolvedValueOnce(json(200, { spaces }));
+      expect((await findSpace(new Api(credential), want)).id).toBe(id);
+    }
+    fetchMock.mockResolvedValueOnce(json(200, { spaces }));
+    await expect(findSpace(new Api(credential), "team")).rejects.toMatchObject({ code: Exit.notFound });
+  });
+
+  it("takes the upload limit of the named team folder", async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { spaces }));
+    expect(await maxUpload(new Api(credential), "team-macro")).toBe(7 * MB);
+  });
+
+  it("shows a team space's bytes beside the organization's pool", async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { spaces }));
+    await run(["drive", "usage", "--space", "team-macro"]);
+    expect(out.join("")).toContain("This space holds 1.0 MB. All of the organization's spaces together use 40 MB of its 100 MB.");
+  });
+});
+
+describe("by", () => {
+  it("names a colleague and their agent, and keeps the caller's own side as it reads alone", () => {
+    expect(by({ kind: "person", yours: true, user_name: "Ada Lovelace" })).toBe("person");
+    expect(by({ kind: "person" })).toBe("person");
+    expect(by({ kind: "person", yours: false, user_name: "Ada Lovelace" })).toBe("Ada Lovelace");
+    expect(by({ kind: "person", yours: false, user_name: null })).toBe("a colleague");
+    expect(by({ kind: "agent", yours: true, user_name: "Ada Lovelace", agent: "research" })).toBe("agent research");
+    expect(by({ kind: "agent", yours: false, user_name: "Ada Lovelace", agent: "research" })).toBe("agent research of Ada Lovelace");
+    expect(by({ kind: "agent", yours: false, user_name: "Ada Lovelace" })).toBe("agent of Ada Lovelace");
+    expect(by(null)).toBe("-");
+  });
+});
+
+describe("fromMount spaces", () => {
+  const parse = (typed: string) => fromMount({ operands: [typed], values: new Map() }, ["path"]);
+
+  it("takes the first folder under .agents/drive as the space, for org and team folders too", () => {
+    for (const [typed, space, path] of [
+      [".agents/drive/org/notes/a.md", "org", "notes/a.md"],
+      ["/home/x/ws/.agents/drive/team-macro/a.md", "team-macro", "a.md"],
+      ["~/.agents/drive/team-macro/", "team-macro", ""],
+    ] as const) {
+      const got = parse(typed);
+      expect([got.values.get("space"), got.operands[0]]).toEqual([space, path]);
+    }
+  });
+});
+
+describe("drive spaces and knowledge bases", () => {
+  it("asks for every purpose and marks a read-only space", async () => {
+    let query = "";
+    serve({
+      "GET /spaces": (u) => {
+        query = u.search;
+        return json(200, {
+          spaces: [
+            { id: "s1", kind: "personal", folder: "personal", usage: { bytes: 0, max_bytes: null } },
+            { id: "s2", kind: "org", folder: "kb-org", name: "Acme", purpose: "knowledge", read_only: true, usage: { bytes: 0, max_bytes: null } },
+          ],
+        });
+      },
+    });
+    await run(["drive", "spaces"]);
+    expect(query).toBe("?purpose=all");
+    expect(out.join("")).toMatch(/kb-org\s+Acme\s+org\s+read-only/);
+    expect((await findSpace(new Api(credential), "kb-org")).id).toBe("s2");
   });
 });

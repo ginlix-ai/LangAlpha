@@ -56,6 +56,17 @@ def resolve_listing(
     return ref, (to_legacy_api(ref) if ref is not None else symbol)
 
 
+def with_price_currency(ref: Optional[InstrumentRef], code: object) -> Optional[InstrumentRef]:
+    """Use the returned price currency for display without changing the listing identity."""
+    if (
+        ref is None or ref.asset_class is AssetClass.INDEX or not isinstance(code, str)
+        or len(code) != 3 or not code.isascii() or not code.isalpha() or not code.isupper()
+        or code in {"GBX", ref.price_currency}
+    ):
+        return ref
+    return ref.model_copy(update={"price_currency": code, "display_unit": None})
+
+
 def _symbol_currency(ref: Optional[InstrumentRef]) -> DisplaySpec:
     """Display spec (currency + decimals) for a resolved instrument.
 
@@ -206,6 +217,7 @@ def zone_label(local: datetime) -> str:
 
 # MarketPhase -> display label for the "Market Status:" quote line.
 _PHASE_LABELS: Dict[MarketPhase, str] = {
+    MarketPhase.OVERNIGHT: "Overnight",
     MarketPhase.PRE: "Pre-Market",
     MarketPhase.REGULAR: "Regular Hours",
     MarketPhase.LUNCH: "Lunch Break",

@@ -36,6 +36,12 @@ export async function visitFor(t: TFunction, view: BrowserViewSession, typed: st
   return refusal === null;
 }
 
+/** Open a blank tab in *view*'s browser for the person, saying why none opened. */
+export async function openTabFor(t: TFunction, view: BrowserViewSession): Promise<void> {
+  const refusal = await view.openTab();
+  if (refusal !== null) toastBrowserRefusal(t, refusal);
+}
+
 /** Why a page the person asked for did not open. */
 export function toastBrowserRefusal(t: TFunction, refusal: BrowserVisitRefusal): void {
   toast({

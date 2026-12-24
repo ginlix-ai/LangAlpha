@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "example-reading",
+  "version": "1.0.0",
+  "description": "A sample pack's skill: keeping the user's reading list.",
+  "license": "Apache-2.0",
+  "keywords": [
+    "example",
+    "reading-list"
+  ]
+}

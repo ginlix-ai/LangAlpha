@@ -11,12 +11,13 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.runtime import PreviewInfo, RuntimeState
+from harness.core.sandbox.runtime import PreviewInfo, RuntimeState
 from src.server.services import browser_view as module
-from ptc_agent.core.sandbox.browser_runtime import protocol
+from harness.core.sandbox.browser_runtime import protocol
 from src.server.services.toolset import Answer
 from src.server.services.browser_view import (
     VIEW_LIFETIME_S,
+    Navigation,
     browser_close,
     browser_control,
     browser_fit,
@@ -348,13 +349,13 @@ async def test_a_browser_that_is_not_running_is_never_native():
 def test_whether_a_machine_sets_its_browser_up_is_its_providers():
     """The runtime a provider builds does not carry the flag, which left every
     machine of the person's own reading as one built before the browser."""
-    from ptc_agent.core.sandbox.providers import provider_class
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.providers import provider_class
+    from harness.core.sandbox.sandbox import Sandbox
 
     own = SimpleNamespace(provider=provider_class("ssh").__new__(provider_class("ssh")))
     cloud = SimpleNamespace(provider=provider_class("docker").__new__(provider_class("docker")))
-    assert PTCSandbox.installs_browser.fget(own) is True
-    assert PTCSandbox.installs_browser.fget(cloud) is False
+    assert Sandbox.installs_browser.fget(own) is True
+    assert Sandbox.installs_browser.fget(cloud) is False
 
 
 @pytest.mark.asyncio
@@ -363,6 +364,66 @@ async def test_a_signed_url_gets_the_token_path_and_keeps_its_query():
     assert view.state == "running"
     assert view.url == f"https://p.example.com/b/{TOKEN}?t=1"
     assert view.expires_in == VIEW_LIFETIME_S
+
+
+@pytest.mark.asyncio
+async def test_a_browser_the_machine_sends_as_video_is_offered_on_the_same_link():
+    """The provider's credential rides in the query, so the video keeps it."""
+    view = await browser_view(_sandbox(_status(running=True, token=TOKEN, video=True)), "ws-1", "c-1")
+    assert view.url == f"https://p.example.com/b/{TOKEN}?t=1"
+    assert view.video_url == f"https://p.example.com/b/{TOKEN}{protocol.VIDEO_SUFFIX}?t=1"
+
+
+@pytest.mark.asyncio
+async def test_a_link_with_no_query_gets_the_video_on_its_path():
+    sandbox = _sandbox(_status(running=True, token=TOKEN, video=True), url="https://p.example.com/")
+    view = await browser_view(sandbox, "ws-1", "c-1")
+    assert view.video_url == f"https://p.example.com/b/{TOKEN}{protocol.VIDEO_SUFFIX}"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        # A runtime from before the video says nothing.
+        {},
+        {"video": False},
+        {"video": "true"},
+    ],
+)
+@pytest.mark.asyncio
+async def test_no_video_unless_the_machine_says_it_sends_it(fields: dict):
+    view = await browser_view(_sandbox(_status(running=True, token=TOKEN, **fields)), "ws-1", "c-1")
+    assert view.state == "running" and view.url and view.video_url is None
+
+
+@pytest.mark.asyncio
+async def test_a_browser_that_is_not_running_offers_no_video():
+    idle = await browser_view(_sandbox(_status(video=True)), "ws-1", "c-1")
+    assert idle.state == "idle" and idle.video_url is None
+
+
+@pytest.mark.parametrize("running", [True, False])
+@pytest.mark.asyncio
+async def test_the_owner_of_a_machine_without_xvfb_is_told_what_installs_it(running: bool):
+    """Open or not: the person can install it before the browser next starts."""
+    fields = {"running": True, "token": TOKEN} if running else {}
+    view = await browser_view(_own_machine(_status(no_xvfb="dnf", **fields)), "ws-1", "c-1")
+    assert (view.state, view.no_xvfb) == ("running" if running else "idle", "dnf")
+
+
+@pytest.mark.parametrize("installer", ["brew", 1, None])
+@pytest.mark.asyncio
+async def test_no_xvfb_names_only_a_package_manager_the_tab_knows(installer):
+    view = await browser_view(_own_machine(_status(no_xvfb=installer)), "ws-1", "c-1")
+    assert view.no_xvfb is None
+
+
+@pytest.mark.asyncio
+async def test_no_xvfb_is_for_the_owner_of_their_own_machine_alone():
+    """A member cannot install anything there, and a cloud image has Xvfb."""
+    member = await browser_view(_own_machine(_status(no_xvfb="apt")), "ws-1", "c-1", viewer_id="u-2")
+    cloud = await browser_view(_sandbox(_status(no_xvfb="apt")), "ws-1", "c-1")
+    assert (member.no_xvfb, cloud.no_xvfb) == (None, None)
 
 
 @pytest.mark.asyncio
@@ -545,16 +606,46 @@ def test_an_address_is_read_as_an_address_bar_reads_it_and_only_a_web_page_opens
 @pytest.mark.asyncio
 async def test_navigating_sends_the_holder_and_the_address_it_was_read_as():
     sandbox = _sandbox(json.dumps({"done": True}))
-    assert await browser_navigate(sandbox, holder="view-1", action="open", address="example.com") is None
+    assert await browser_navigate(sandbox, holder="view-1", action="open", argument="example.com") == Navigation(True)
     assert sandbox.runtime.exec.await_args.args[0].endswith("navigate view-1 open https://example.com")
-    await browser_navigate(sandbox, holder="view-1", action="back", address=None)
+    await browser_navigate(sandbox, holder="view-1", action="back")
     assert sandbox.runtime.exec.await_args.args[0].endswith("navigate view-1 back")
+
+
+@pytest.mark.asyncio
+async def test_a_tab_action_sends_the_tab_it_names_and_only_a_tab():
+    sandbox = _sandbox(json.dumps({"done": True}))
+    assert await browser_navigate(sandbox, holder="view-1", action="show_tab", argument="AB12") == Navigation(True)
+    assert sandbox.runtime.exec.await_args.args[0].endswith("navigate view-1 show_tab AB12")
+    sandbox.runtime.exec.reset_mock()
+    assert await browser_navigate(sandbox, holder="view-1", action="close_tab", argument="a b") == Navigation(False, "failed")
+    assert await browser_navigate(sandbox, holder="view-1", action="close_tab") == Navigation(False, "failed")
+    # An action that names nothing is refused one that names something.
+    assert await browser_navigate(sandbox, holder="view-1", action="new_tab", argument="AB12") == Navigation(False, "failed")
+    assert await browser_navigate(sandbox, holder="view-1", action="back", argument="example.com") == Navigation(False, "failed")
+    sandbox.runtime.exec.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("answer", "navigation"),
+    [
+        ({"done": True, "tab": "T9"}, Navigation(True, tab="T9")),
+        ({"done": True, "tab": "../x"}, Navigation(True)),
+        ({"done": True}, Navigation(True)),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_new_tab_answers_with_the_tab_it_opened(answer, navigation):
+    sandbox = _sandbox(json.dumps(answer))
+    assert await browser_navigate(sandbox, holder="view-1", action="new_tab") == navigation
+    assert sandbox.runtime.exec.await_args.args[0].endswith("navigate view-1 new_tab")
 
 
 @pytest.mark.asyncio
 async def test_an_address_that_is_not_a_web_page_never_reaches_the_machine():
     sandbox = _sandbox(json.dumps({"done": True}))
-    assert await browser_navigate(sandbox, holder="a", action="open", address="file:///etc/passwd") == "bad_address"
+    assert await browser_navigate(sandbox, holder="a", action="open", argument="file:///etc/passwd") == Navigation(False, "bad_address")
+    assert await browser_navigate(sandbox, holder="a", action="open") == Navigation(False, "bad_address")
     sandbox.runtime.exec.assert_not_awaited()
 
 
@@ -569,7 +660,7 @@ async def test_an_address_that_is_not_a_web_page_never_reaches_the_machine():
 )
 @pytest.mark.asyncio
 async def test_a_navigation_that_did_nothing_says_why(sandbox, refusal):
-    assert await browser_navigate(sandbox, holder="a", action="forward", address=None) == refusal
+    assert await browser_navigate(sandbox, holder="a", action="forward") == Navigation(False, refusal)
 
 
 @pytest.mark.parametrize(
@@ -578,6 +669,9 @@ async def test_a_navigation_that_did_nothing_says_why(sandbox, refusal):
         {"holder": "a", "action": "home"},
         {"holder": "a b", "action": "back"},
         {"holder": "a", "action": "open", "url": "x" * 2049},
+        {"holder": "a", "action": "show_tab", "tab": "../B"},
+        {"holder": "a", "action": "back", "url": "example.com"},
+        {"holder": "a", "action": "show_tab"},
     ],
 )
 def test_a_navigation_names_its_holder_and_one_of_the_ways_to_go(body: dict):
@@ -732,3 +826,53 @@ async def test_a_size_the_machine_did_not_take_leaves_the_page_as_it_is(answer):
     sandbox = _sandbox()
     sandbox.runtime.exec = AsyncMock(side_effect=[answer])
     assert await browser_fit(sandbox, viewer="view-1", width=700, height=900) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("found,command,video", [(False, (), False), (True, (), True), (False, ("chrome",), True)])
+async def test_stage_video_only_for_a_browser_that_can_use_it(found, command, video):
+    class Runtime(module.BrowserArtifactProvider):
+        prepare_browser = AsyncMock()
+
+    runtime = Runtime()
+    requirements = {"agent-browser": "a" * 64}
+    if video:
+        requirements["pyav"] = "b" * 64
+    with patch.object(module, "ask_runtime", AsyncMock(side_effect=[requirements, {"done": True}])):
+        assert await module.install(runtime, "src", *command) == {"done": True}
+    runtime.prepare_browser.assert_awaited_once_with(requirements)
+
+
+@pytest.mark.asyncio
+async def test_computer_installation_detaches_only_on_request_and_reads_the_machine(monkeypatch):
+    sandbox = _sandbox('{"state":"missing"}')
+    machine = (sandbox.runtime, sandbox.layout.internal_src)
+    attach = Mock(side_effect=lambda row: contextlib.nullcontext(machine))
+    monkeypatch.setattr(module.data_token_sweep, "running_machine", attach)
+    row = {"status": "stopped", "provider_ref": "ssh"}
+    assert await module.browser_installation(row, start=True) == "unavailable"
+    attach.assert_not_called()
+    row["status"] = "running"
+    with patch.object(module, "install", AsyncMock(return_value={"done": True})) as start:
+        assert await module.browser_installation(row, start=False) == "missing"
+        start.assert_not_awaited()
+        assert await module.browser_installation(row, start=True) == "installing"
+        start.assert_awaited_once_with(*machine, "chrome")
+        sandbox.runtime.exec.return_value.stdout = '{"state":"ready"}'
+        assert await module.browser_installation(row, start=False) == "ready"
+        sandbox.runtime.exec.return_value.stdout = "unsupported"
+        assert await module.browser_installation(row, start=False) == "unavailable"
+
+
+@pytest.mark.asyncio
+async def test_stalled_staging_still_dispatches_detached_chrome_install(monkeypatch):
+    async def stalled(needs):
+        await asyncio.Event().wait()
+
+    runtime = Mock(spec=module.BrowserArtifactProvider, prepare_browser=AsyncMock(side_effect=stalled))
+    ask = AsyncMock(side_effect=[{"browser": "needed"}, {"done": True}])
+    monkeypatch.setattr(module, "ask_runtime", ask)
+    monkeypatch.setattr(module, "_CHROME_STAGE_TIMEOUT_S", 0.01)
+    assert await module.install(runtime, "src", "chrome") == {"done": True}
+    runtime.prepare_browser.assert_awaited_once()
+    assert ask.await_args.args == (runtime, "src", "install", "chrome")

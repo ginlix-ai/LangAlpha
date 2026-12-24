@@ -1,0 +1,5 @@
+provider: litescrape
+endpoint: /app-store/search
+max_cost_usd: 0.0005
+places: {term: query, country: query, num: query, property: query, device: query}
+records: organic_results

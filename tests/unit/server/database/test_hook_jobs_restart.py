@@ -59,7 +59,7 @@ def test_a_handed_off_turn_reports_once_its_resume_ends():
 
 
 def test_a_summary_keeps_its_pair_for_the_turn_that_resumes_it():
-    kw = dict(report_back_ptc_thread_id="ptc-9", dispatcher_thread_id="home-1")
+    kw = dict(report_back_analyst_thread_id="ptc-9", dispatcher_thread_id="home-1")
     assert "watch_clear" in _types(_jobs("cancelled", restart_interrupted=False, **kw))
     assert "watch_clear" not in _types(_jobs("cancelled", **kw))
 

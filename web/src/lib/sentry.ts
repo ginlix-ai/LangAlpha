@@ -18,14 +18,26 @@ type SentryModule = typeof import('@sentry/react');
 // Paths that are their own credential: a share page, a public share, a file
 // grant, a share-link code, a helper's pairing. The segment after each goes
 // as a placeholder, in the page's URL and in every breadcrumb's.
-const CAPABILITY_PATH = /(\/(?:api\/v1\/public\/shared|wsfiles\/g|artifacts\/g|share-links|pairings)\/)[^/?#\s"'()<>]+/g;
-// A share page is `/s/` or `/a/` at the root of a path: at the start of the
+const CAPABILITY_PATH = /(\/(?:api\/v1\/public\/shared|wsfiles\/g|artifacts\/g|share-links|shared-with-me|drive-pages|pairings)\/)[^/?#\s"'()<>]+/g;
+// A share page is `/s/`, `/a/` or `/shared/` at the root of a path: at the start of the
 // text or after a separator, as in an error's message, never inside another
 // path (`/assets/s/x`).
-const SHARE_PAGE = /(^|[\s"'(=])((?:https?:\/\/[^/\s"']+)?\/[sa]\/)[^/?#\s"'()<>]+/g;
+const SHARE_PAGE = /(^|[\s"'(=])((?:https?:\/\/[^/\s"']+)?\/(?:[sa]|shared)\/)[^/?#\s"'()<>]+/g;
+
+// The Drive's address for a file shared by link, whose code is as good as the
+// link; a chat's own address holds it encoded in `?drive=`, which goes whole.
+const SHARED_IN_DRIVE = /([?&](?:link|drive)=)[^&#\s"'()<>]+/g;
+
+// A session token named in an address: an auth link's fragment
+// (`#access_token=…&refresh_token=…`), which the SDK's query filter keeps.
+const SESSION_TOKEN = /([#&?;\s"'(]|^)((?:provider_)?(?:access|refresh)_token|provider_token|token_hash)=[^&#\s"'()<>]+/g;
 
 export function redactCapabilities(text: string): string {
-  return text.replace(SHARE_PAGE, '$1$2[redacted]').replace(CAPABILITY_PATH, '$1[redacted]');
+  return text
+    .replace(SHARE_PAGE, '$1$2[redacted]')
+    .replace(CAPABILITY_PATH, '$1[redacted]')
+    .replace(SHARED_IN_DRIVE, '$1[redacted]')
+    .replace(SESSION_TOKEN, '$1$2=[redacted]');
 }
 
 type Crumb = { category?: string; message?: string; data?: Record<string, unknown> };
@@ -73,6 +85,24 @@ export function releaseFromEntry(entryUrl: string): string | undefined {
   return name ? `web@${name}` : undefined;
 }
 
+/**
+ * An abort's rejection that reached the window with no handler. The abort was
+ * asked for, so nothing is broken whoever left its promise unhandled, and in
+ * practice that is code outside the app: a browser extension that wraps
+ * `fetch` and chains off each call without a catch rejects for every request
+ * aborted or failed, the thread-events feed's pagehide abort among them. The
+ * app's own aborts are awaited and caught (`streamFetch`, `api/client`). Only
+ * the global handler's reports are dropped: an abort a boundary or a caller
+ * reports itself still goes.
+ */
+export function isUnhandledAbort(
+  event: { exception?: { values?: Array<{ mechanism?: { type?: string } }> } },
+  error: unknown,
+): boolean {
+  if ((error as { name?: unknown } | null)?.name !== 'AbortError') return false;
+  return (event.exception?.values ?? []).some((v) => v.mechanism?.type === 'auto.browser.global_handlers.onunhandledrejection');
+}
+
 let sentry: SentryModule | null = null;
 // The account, kept for an SDK that has not loaded yet.
 let userId: string | null = null;
@@ -104,6 +134,7 @@ export function initSentry(entryUrl: string, isStaleBuildError: (error: unknown)
         // A translated page rewrites the DOM under React, so an error from one
         // is told apart from a bug in our own markup.
         beforeSend: (event, hint) => {
+          if (isUnhandledAbort(event, hint.originalException)) return null;
           event.tags = { page_translated: pageIsTranslated() ? 'yes' : 'no', ...event.tags };
           // A chunk a deploy removed, met by a tab still on the build before
           // it: every deploy brings some, and the tab was offered a reload. One
@@ -122,6 +153,8 @@ export function initSentry(entryUrl: string, isStaleBuildError: (error: unknown)
       pendingAbsorbed = [];
       for (const block of pendingEdgeBlocks) sendEdgeBlock(mod, block);
       pendingEdgeBlocks = [];
+      for (const caught of pendingCaught) sendCaught(mod, caught);
+      pendingCaught = [];
     }).catch(() => {
       // An ad blocker refusing the chunk or the ingest host is the user's call.
     });
@@ -180,6 +213,29 @@ function sendEdgeBlock(mod: SentryModule, { kind, method, route, rayId }: EdgeBl
 /** For errors React caught in a boundary, which never reach the global handler. */
 export function captureException(error: unknown): void {
   sentry?.captureException(error);
+}
+
+type Caught = { error: unknown; tags: Readonly<Record<string, string>> };
+// Caught errors met before the SDK arrived, sent once it does: a table merged
+// at module load reports before the SDK can have loaded.
+let pendingCaught: Caught[] = [];
+
+/**
+ * An error the app caught and went on past, which no global handler sees: a
+ * pack's feed handler that failed, or a pack's entry a table dropped. The
+ * caller reports each once, since what fails on every event would otherwise
+ * send an event each time, and the tags say what failed.
+ */
+export function reportCaughtError(error: unknown, tags: Readonly<Record<string, string>>): void {
+  if (sentry) sendCaught(sentry, { error, tags });
+  else pendingCaught.push({ error, tags });
+}
+
+function sendCaught(mod: SentryModule, { error, tags }: Caught): void {
+  mod.withScope((scope) => {
+    scope.setTags(tags);
+    mod.captureException(error);
+  });
 }
 
 /**

@@ -29,7 +29,7 @@ export function denialMessage(err: unknown, t: Translate): string {
   if (apiErrorObject(err)?.type === 'shared_workspace_manager_only') {
     return t('sharedWorkspace.refusal.managersOnly');
   }
-  const detail = formatApiErrorDetail(err);
+  const detail = formatApiErrorDetail(err, t);
   return detail || t('common.error', 'Error');
 }
 

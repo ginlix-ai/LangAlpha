@@ -1,0 +1,8 @@
+provider: tikhub
+endpoint: /api/v1/weibo/web_v2/fetch_post_comments
+max_cost_usd: 0.0025
+places: {id: query, max_id: query}
+records: data
+next: max_id
+total: total_number
+from: {reply_count: total_number}

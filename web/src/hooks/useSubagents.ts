@@ -166,7 +166,7 @@ export function usePatchSubagent() {
       toast({
         variant: 'destructive',
         title: t('plugins:subagents.saveFailed'),
-        description: formatApiErrorDetail(err),
+        description: formatApiErrorDetail(err, t),
       });
     },
   });
@@ -229,7 +229,7 @@ export function useDeleteSubagent() {
       toast({
         variant: 'destructive',
         title: t('plugins:subagents.saveFailed'),
-        description: formatApiErrorDetail(err),
+        description: formatApiErrorDetail(err, t),
       });
     },
   });

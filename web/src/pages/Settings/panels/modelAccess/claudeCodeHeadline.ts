@@ -59,7 +59,7 @@ export function claudeCodeHeadline(
       // small and no own computer's token works. Almost ready, never ready.
       const small = setup.chief_of_staff?.refusal === 'needs_bigger_computer' ? setup.chief_of_staff : null;
       if (small && !own.some((c) => computerTokenWorks(c, now))) {
-        const body = small.name ? t(S + '.connected.almostBody', { name: small.name }) : t('modelAccess.claudeCode.medium.row');
+        const body = small.name ? t(S + '.connected.almostBody', { name: small.name }) : t('models:modelAccess.claudeCode.medium.row');
         return { title: t(S + '.connected.almostTitle'), body };
       }
       const cos = setup.chief_of_staff?.refusal ? null : setup.chief_of_staff;

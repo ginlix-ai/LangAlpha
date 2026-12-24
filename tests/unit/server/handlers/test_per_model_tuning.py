@@ -11,8 +11,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.agent import AgentConfig, COMPACTION_PROFILES, LLMConfig
-from ptc_agent.config.core import (
+from harness.config.agent import AgentConfig, COMPACTION_PROFILES, LLMConfig
+from harness.config.core import (
     DaytonaConfig,
     FilesystemConfig,
     LoggingConfig,

@@ -15,7 +15,7 @@ import asyncio
 import logging
 from typing import Any, Optional
 
-from ptc_agent.core.project_context import ProjectContext, current_project
+from harness.core.project_context import ProjectContext, current_project
 from src.server.database import chat_attachments as db
 from src.server.database.blob_keys import RELAY_MAX_BYTES
 from src.server.database.chat_attachments import ChatAttachmentRow
@@ -33,7 +33,7 @@ from src.server.services.persistence.transfer import (
     sandbox_pulls_from_store,
     transfer_timeout_s,
 )
-from src.server.utils.error_sanitization import single_line
+from src.utils.error_text import single_line
 from src.server.utils.multimodal_context import (
     inline_attachment,
     parse_multimodal_contexts,
@@ -134,7 +134,7 @@ async def resolve_turn_attachments(
         # One note for the lot: the request sets how many there are.
         missing.append(MissingAttachment(f"{over_cap} more", "file", _OVER_CAP))
     if missing:
-        logger.info(f"[PTC_CHAT] {len(missing)} attachment(s) not received")
+        logger.info(f"[AGENT_CHAT] {len(missing)} attachment(s) not received")
     return TurnAttachments(files, missing)
 
 
@@ -156,7 +156,7 @@ async def refuse_too_large(
         return
     for att in large:
         attachments.files.remove(att)
-        attachments.missing.append(MissingAttachment(att.name, att.kind, _TOO_LARGE))
+        attachments.missing.append(MissingAttachment(att.name, att.kind, _TOO_LARGE, attached_by=att.attached_by))
 
 
 async def mark_sent(attachments: TurnAttachments, conn: Any) -> bool:
@@ -167,15 +167,20 @@ async def mark_sent(attachments: TurnAttachments, conn: Any) -> bool:
     either: a worker lost between the two would leave an admitted message
     naming files the sweep then removes. One discarded in between is no
     longer there to place, and is said so like any other. Whether any was.
+    A group chat post's file is the post's, never stamped.
     """
-    stored = [a for a in attachments.files if isinstance(a.source, StoredSource)]
+    stored = [
+        a
+        for a in attachments.files
+        if isinstance(a.source, StoredSource) and a.source.post_id is None
+    ]
     if not stored:
         return False
     kept = await db.mark_sent([a.source.attachment_id for a in stored], conn)
     gone = [a for a in stored if a.source.attachment_id not in kept]
     for att in gone:
         attachments.files.remove(att)
-        attachments.missing.append(MissingAttachment(att.name, att.kind, _GONE))
+        attachments.missing.append(MissingAttachment(att.name, att.kind, _GONE, attached_by=att.attached_by))
     return bool(gone)
 
 
@@ -239,7 +244,7 @@ async def _pull(files: list[TurnAttachment], sandbox: Any, ctx: ProjectContext) 
 
     async def plan(att: TurnAttachment) -> tuple[TurnAttachment, str, dict[str, Any]] | None:
         assert isinstance(att.source, StoredSource) and att.source.object_key
-        rel_path = upload_rel_path(att.name, att.mime_type)
+        rel_path = att.save_as or upload_rel_path(att.name, att.mime_type)
         target = sandbox.normalize_path(rel_path, project=ctx)
         if not target.startswith(f"{root}/"):
             return None
@@ -282,7 +287,7 @@ async def _pull(files: list[TurnAttachment], sandbox: Any, ctx: ProjectContext) 
 
 
 async def _write(att: TurnAttachment, sandbox: Any, ctx: ProjectContext | None) -> None:
-    rel_path = upload_rel_path(att.name, att.mime_type)
+    rel_path = att.save_as or upload_rel_path(att.name, att.mime_type)
     try:
         abs_path = sandbox.normalize_path(rel_path, project=ctx)
         if isinstance(att.source, StoredSource):

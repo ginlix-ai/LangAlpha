@@ -3,6 +3,7 @@
  * the account's MCP servers and are pushed into every workspace's sandbox.
  */
 import { api } from '@/api/client';
+import type { SecretImportPreview, SecretImportResult } from '@/api/vaultImport';
 
 export interface UserVaultSecret {
   user_vault_secret_id: string;
@@ -75,4 +76,35 @@ export async function revealUserVaultSecret(name: string): Promise<string> {
 export async function deleteUserVaultSecret(name: string) {
   const { data } = await api.delete(`/api/v1/mcp/vault/secrets/${name}`);
   return data as { ok: boolean };
+}
+
+/**
+ * The most `.env` text one import sends, in UTF-8 bytes. The server counts
+ * characters against the same number, so this check is the stricter one.
+ */
+export const MAX_SECRET_IMPORT_BYTES = 256 * 1024;
+
+/**
+ * What importing `content` (a `.env` file's text) would write, without
+ * writing it. A 400 `nothing_to_import` means no line holds a key; a 422 that
+ * the text is too large or not text.
+ */
+export async function previewUserVaultImport(content: string): Promise<SecretImportPreview> {
+  const { data } = await api.post<SecretImportPreview>('/api/v1/mcp/vault/import', { content, dry_run: true });
+  return data;
+}
+
+/**
+ * Writes the keys in `content` named in `only`, replacing the value of those
+ * in `replacing`, the saved ones the preview showed. A 409 `secret_limit`
+ * means the new ones would not fit; a 409 `secret_taken` that some were saved
+ * since the preview, which this would replace unseen. Either saves nothing.
+ */
+export async function importUserVaultSecrets(
+  content: string,
+  only: string[],
+  replacing: string[],
+): Promise<SecretImportResult> {
+  const { data } = await api.post<SecretImportResult>('/api/v1/mcp/vault/import', { content, only, replacing });
+  return data;
 }

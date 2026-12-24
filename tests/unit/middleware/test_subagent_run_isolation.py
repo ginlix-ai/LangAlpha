@@ -19,7 +19,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.config import get_config
 from langgraph.graph import END, START, MessagesState, StateGraph
 
-from ptc_agent.agent.middleware.background_subagent.subagent import (
+from harness.agent.middleware.background_subagent.subagent import (
     arun_subagent_streaming,
 )
 
@@ -131,8 +131,8 @@ async def test_a_follow_up_launched_from_a_resumed_turn_reaches_the_subagent(
     from types import SimpleNamespace
     from unittest.mock import MagicMock
 
-    from ptc_agent.agent.middleware.background_subagent import subagent as sa
-    from ptc_agent.agent.middleware.background_subagent.middleware import (
+    from harness.agent.middleware.background_subagent import subagent as sa
+    from harness.agent.middleware.background_subagent.middleware import (
         current_background_tool_call_id,
     )
 
@@ -196,8 +196,8 @@ async def test_tasks_launched_from_one_graph_task_each_write_their_own_namespace
     from types import SimpleNamespace
     from unittest.mock import MagicMock
 
-    from ptc_agent.agent.middleware.background_subagent import subagent as sa
-    from ptc_agent.agent.middleware.background_subagent.middleware import (
+    from harness.agent.middleware.background_subagent import subagent as sa
+    from harness.agent.middleware.background_subagent.middleware import (
         current_background_tool_call_id,
     )
 

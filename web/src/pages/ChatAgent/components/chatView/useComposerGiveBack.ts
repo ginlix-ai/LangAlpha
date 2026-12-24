@@ -1,6 +1,6 @@
 import { useEffect, type RefObject } from 'react';
 import type { ChatInputHandle } from '@/components/ui/chat-input';
-import type { ComposerDraft } from '@/components/ui/chat-input.types';
+import type { ReturnedDraft } from '@/components/ui/chat-input.types';
 
 /** What the chat hands back to its composer, each with its clear. */
 interface ReturnedToComposer {
@@ -8,7 +8,7 @@ interface ReturnedToComposer {
   clearReturnedSteering: () => void;
   returnedEdit: string | null;
   clearReturnedEdit: () => void;
-  returnedDraft: ComposerDraft | null;
+  returnedDraft: ReturnedDraft | null;
   clearReturnedDraft: () => void;
 }
 

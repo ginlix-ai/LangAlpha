@@ -28,8 +28,10 @@ replaces:
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 from contextlib import ExitStack, asynccontextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -41,14 +43,44 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.requests import Request
 
 from src.server.database.mcp_oauth import ConnectionStatus
+from src.server.services import connector_families
 from src.server.services.egress.jsonrpc import MAX_BODY_BYTES
-from src.server.services.egress.limits import RelayLimited
+from src.server.services.egress.limits import RelayLimited, SharedKeyLimits
 from src.server.services.egress.relay import close_relay_client, get_relay_client
 from src.server.services.egress.relay_jwt import mint_relay_jwt
 from src.server.services.mcp_oauth.lifecycle import AccessToken
-from src.server.utils.egress_guard import PinnedTarget
-from src.server.utils.egress_guard import pin_public_url as real_pin_public_url
+from src.utils.egress_guard import PinnedTarget
+from src.utils.egress_guard import pin_public_url as real_pin_public_url
 from tests.conftest import create_test_app
+
+#: A brokerage grant's policy is finance's; with no finance its host is refused.
+finance = pytest.mark.pack("finance")
+
+
+@pytest.fixture(autouse=True)
+def _fresh_refusal_log(monkeypatch):
+    # Refusal lines are written once a minute per key; every test starts clean.
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+
+
+@pytest.fixture
+def curated_vendor(monkeypatch):
+    """A made-up vendor's groups behind the test's grant, so what a consent
+    refuses is proved with no pack running."""
+    policy = connector_families.Curated(
+        {"read": connector_families.Group("read", 0), "trade": connector_families.Group("trade", 10)},
+        connector_families.Curation(
+            tools={"read": ("list_positions",), "trade": ("place_order",)}
+        ),
+    )
+    monkeypatch.setattr(connector_families, "curated", lambda member: policy)
+
+
+def _guard_lines(caplog, guard: str) -> list[str]:
+    return [
+        r.getMessage() for r in caplog.records
+        if r.getMessage().startswith(f"[guard:{guard}]")
+    ]
 
 # ---------------------------------------------------------------------------
 # Invented fixtures data (never copied from production)
@@ -98,10 +130,10 @@ def _grant(**overrides) -> dict:
         "server_name": None,
         "destination_url": DESTINATION,
         "allowed_methods": ["POST"],
-        "tool_denylist": None,
         "tool_direct_only": None,
         "grant_status": "active",
         "connection_status": "connected",
+        "granted_capabilities": None,
         # NULL until the grant's workspace is bound to a machine; the relay
         # falls back to the project comparison while it is.
         "computer_id": None,
@@ -214,6 +246,19 @@ def _vendor_sse(stream: httpx.AsyncByteStream, headers: dict | None = None):
     return _make
 
 
+def _vendor_coded(status: int, coding: str):
+    """A streamed vendor answer whose body is in ``coding``, never read here."""
+
+    def _make() -> httpx.Response:
+        return httpx.Response(
+            status,
+            headers={"content-type": "application/json", "content-encoding": coding},
+            stream=_Chunks(b"\x00" * 16),
+        )
+
+    return _make
+
+
 class _Vendor:
     def __init__(self, *factories):
         self.factories = list(factories)
@@ -246,7 +291,7 @@ class RelayEnv:
         self.grant: dict | None = _grant()
         self.grant_lookups: list[str] = []
         self.token = AccessToken(
-            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1
+            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1, server_url=DESTINATION
         )
         self.token_error: Exception | None = None
         # The connection an ``oauth_mcp`` grant names, and the catalog row it
@@ -361,7 +406,7 @@ def _build_app(*, gzip: bool = False):
 
     app = create_test_app(router)
     if gzip:
-        # Mirrors setup.py: GZipMiddleware(minimum_size=1000) wraps the relay too.
+        # Mirrors middleware.py: GZipMiddleware(minimum_size=1000) wraps the relay too.
         app.add_middleware(GZipMiddleware, minimum_size=1000)
     return app
 
@@ -617,18 +662,21 @@ class TestGrantAuthorization:
         assert env.vendor.sends == 1
 
     @pytest.mark.asyncio
-    async def test_a_tool_the_grant_denies_is_blocked(self, env, client):
-        env.grant = _grant(tool_denylist=["place_order"])
+    async def test_a_tool_of_a_declined_group_is_blocked(self, env, client, caplog, curated_vendor):
+        env.grant = _grant(granted_capabilities=["read"])
 
-        resp = await _post(client, token=_jwt(), body=_rpc(name="place_order"))
+        with caplog.at_level("WARNING", logger="src.server.services.egress.relay"):
+            resp = await _post(client, token=_jwt(), body=_rpc(name="place_order"))
 
         assert resp.status_code == 403
         assert _error(resp) == "tool_blocked"
         assert env.vendor.sends == 0
+        [line] = _guard_lines(caplog, "relay.tool_blocked")
+        assert "'place_order'" in line and CONNECTION_ID in line
 
     @pytest.mark.asyncio
-    async def test_a_tool_the_grant_does_not_deny_passes(self, env, client):
-        env.grant = _grant(tool_denylist=["place_order"])
+    async def test_a_tool_of_a_granted_group_passes(self, env, client, curated_vendor):
+        env.grant = _grant(granted_capabilities=["read"])
 
         resp = await _post(client, token=_jwt(), body=_rpc(name="list_positions"))
 
@@ -636,7 +684,7 @@ class TestGrantAuthorization:
         assert env.vendor.sends == 1
 
     @pytest.mark.asyncio
-    async def test_a_tool_no_group_names_passes(self, env, client):
+    async def test_a_tool_no_group_names_passes(self, env, client, curated_vendor):
         """The policy regulates what is curated and does not block what is not.
 
         A vendor publishing a tool between our releases is the case this exists
@@ -644,7 +692,7 @@ class TestGrantAuthorization:
         the connector goes on covering what the broker offers instead of
         refusing until a deploy catches up.
         """
-        env.grant = _grant(tool_denylist=["place_order"])
+        env.grant = _grant(granted_capabilities=["read"])
 
         resp = await _post(client, token=_jwt(), body=_rpc(name="brand_new_tool"))
 
@@ -652,19 +700,19 @@ class TestGrantAuthorization:
         assert env.vendor.sends == 1
 
     @pytest.mark.asyncio
-    async def test_an_empty_denial_blocks_nothing(self, env, client):
-        """Empty and NULL are the same answer now, which they were not before.
+    async def test_a_connection_moved_to_another_address_is_not_spent_at_the_old_one(
+        self, env, client
+    ):
+        """A sign-in at a new address keeps the connection's id, so a grant no
+        sync has rewritten still dials the old host: neither the new token nor
+        the consent given for the new address belongs there."""
+        env.token = replace(env.token, server_url="https://elsewhere.example.test/mcp")
 
-        Under the allowlist an empty list served nothing, so a derivation that
-        came out empty failed shut and was obvious. Here it serves everything,
-        which is why ``policy_required`` can no longer prove a policy is right.
-        """
-        env.grant = _grant(tool_denylist=[])
+        resp = await _post(client, token=_jwt(), body=_rpc())
 
-        resp = await _post(client, token=_jwt(), body=_rpc(name="place_order"))
-
-        assert resp.status_code == 200
-        assert env.vendor.sends == 1
+        assert resp.status_code == 401
+        assert _error(resp) == "needs_reauth"
+        assert env.vendor.sends == 0
 
     @pytest.mark.asyncio
     async def test_a_directly_bound_tool_is_refused_to_the_sandbox(self, env, client):
@@ -693,9 +741,9 @@ class TestGrantAuthorization:
         assert env.vendor.sends == 1
 
     @pytest.mark.asyncio
-    async def test_the_host_still_honours_the_consent_denial(self, env, client):
+    async def test_the_host_still_honours_the_consent_denial(self, env, client, curated_vendor):
         """The caller claim lifts one refusal, never the user's own."""
-        env.grant = _grant(tool_denylist=["place_order"], tool_direct_only=["place_order"])
+        env.grant = _grant(granted_capabilities=["read"], tool_direct_only=["place_order"])
 
         resp = await _post(
             client, token=_jwt(caller="host"), body=_rpc(name="place_order")
@@ -713,54 +761,48 @@ class TestGrantAuthorization:
         assert resp.status_code == 200
         assert env.vendor.sends == 1
 
+    @finance
     @pytest.mark.asyncio
-    async def test_a_brokerage_grant_with_no_policy_is_refused(self, env, client):
-        """The fail-open hole the denylist inversion opened, closed here.
+    async def test_a_brokerage_connection_with_no_recorded_consent_grants_nothing(
+        self, env, client, caplog
+    ):
+        """Nobody was asked, which is not an answer of yes: every curated tool
+        is refused, the vendor's order tools with them."""
+        env.grant = _grant(destination_url="https://mcp.moomoo.com/mcp")
 
-        A shipped broker always derives a denial -- an uncurated one derives the
-        empty list -- so NULL is a bug, not a state: a sync that failed, a
-        rollback, a migration that blanked the column. It has to be refused at
-        the one point that can still see the difference, because everything
-        downstream reads it as "no policy" and passes the vendor's order tools.
-        """
-        env.grant = _grant(
-            destination_url="https://mcp.moomoo.com/mcp", tool_denylist=None
-        )
-
-        resp = await _post(client, token=_jwt(), body=_rpc(name="trading_order_place"))
+        with caplog.at_level("WARNING", logger="src.server.services.egress.relay"):
+            resp = await _post(client, token=_jwt(), body=_rpc(name="trading_order_place"))
 
         assert resp.status_code == 403
-        assert _error(resp) == "policy_missing"
+        assert _error(resp) == "tool_blocked"
         assert env.vendor.sends == 0
+        [line] = _guard_lines(caplog, "relay.tool_blocked")
+        assert "moomoo" in line and "'trading_order_place'" in line
 
     @pytest.mark.asyncio
     async def test_a_grant_on_a_users_own_server_still_needs_no_policy(
         self, env, client
     ):
-        """The half that must not move: NULL is legitimate everywhere else.
-
-        Most OAuth MCP servers are the user's own and have no curation to
-        derive from, so making NULL fatal in general would break every one of
-        them. It is fatal only where a policy was supposed to exist.
-        """
-        env.grant = _grant(tool_denylist=None)
+        """Most OAuth MCP servers are the user's own, with no groups to consent
+        to, so no consent on record refuses nothing there."""
+        env.grant = _grant()
 
         resp = await _post(client, token=_jwt(), body=_rpc(name="place_order"))
 
         assert resp.status_code == 200
         assert env.vendor.sends == 1
 
+    @finance
     @pytest.mark.asyncio
-    async def test_a_missing_policy_does_not_break_discovery(self, env, client):
+    async def test_a_missing_consent_does_not_break_discovery(self, env, client):
         """Only tools/call is gated, and the rest of the session has to survive.
 
         Refusing ``tools/list`` or ``initialize`` here would take the whole
         connector down rather than the tools the user declined, which is a
         louder failure than the one being prevented and a different one.
         """
-        env.grant = _grant(
-            destination_url="https://mcp.moomoo.com/mcp", tool_denylist=None
-        )
+        env.grant = _grant(destination_url="https://mcp.moomoo.com/mcp")
+        env.token = replace(env.token, server_url="https://mcp.moomoo.com/mcp")
 
         resp = await _post(client, token=_jwt(), body=_rpc(method="tools/list"))
 
@@ -769,7 +811,7 @@ class TestGrantAuthorization:
 
     @pytest.mark.asyncio
     async def test_a_variant_spelling_of_a_denied_tool_is_still_blocked(
-        self, env, client
+        self, env, client, curated_vendor
     ):
         """The denial is exact strings; the vendor decides what it matches.
 
@@ -778,7 +820,7 @@ class TestGrantAuthorization:
         comparison folds case and width on the call side only -- what is
         forwarded is still the exact bytes the sandbox sent.
         """
-        env.grant = _grant(tool_denylist=["place_order"])
+        env.grant = _grant(granted_capabilities=["read"])
 
         resp = await _post(client, token=_jwt(), body=_rpc(name="Place_Order"))
 
@@ -822,7 +864,7 @@ class TestGrantAuthorization:
         slot_keys: list[str] = []
 
         @asynccontextmanager
-        async def _slot(grant_id: str):
+        async def _slot(grant_id: str, **_kwargs):
             slot_keys.append(grant_id)
             yield
 
@@ -1076,12 +1118,12 @@ class TestBodyHandling:
 
     @pytest.mark.asyncio
     async def test_policy_is_derived_from_the_body_not_from_client_headers(
-        self, env, client
+        self, env, client, curated_vendor
     ):
         # There is no header-declared method to disagree with the frame: the
         # denial reads the canonicalized body, so a header advertising an
         # innocent method buys the caller nothing.
-        env.grant = _grant(tool_denylist=["place_order"])
+        env.grant = _grant(granted_capabilities=["read"])
 
         resp = await _post(
             client,
@@ -1137,7 +1179,7 @@ class TestOutboundHeaders:
     @pytest.mark.asyncio
     async def test_vendor_token_type_from_the_bundle_is_honoured(self, env, client):
         env.token = AccessToken(
-            access_token=ACCESS_TOKEN, token_type="DPoP", generation=1
+            access_token=ACCESS_TOKEN, token_type="DPoP", generation=1, server_url=DESTINATION
         )
 
         await _post(client, token=_jwt())
@@ -1164,10 +1206,12 @@ class TestOutboundHeaders:
         assert "application/json" in sent["content-type"]
 
     @pytest.mark.asyncio
-    async def test_modern_negotiation_headers_pass_through(self, env, client):
+    async def test_modern_negotiation_headers_reach_the_vendor(self, env, client):
         # The 2026-07-28 stateless negotiation rides Mcp-Method / Mcp-Name;
         # without them a modern server can't discover through the relay and
-        # every connector silently pins to the legacy handshake.
+        # every connector silently pins to the legacy handshake. The relay
+        # writes them from the body: a method that names nothing carries no
+        # Mcp-Name, whatever the caller sent.
         await _post(
             client,
             token=_jwt(),
@@ -1177,7 +1221,30 @@ class TestOutboundHeaders:
 
         sent = env.vendor.last.headers
         assert sent["mcp-method"] == "server/discover"
-        assert sent["mcp-name"] == "probe_tool"
+        assert "mcp-name" not in sent
+
+    @pytest.mark.asyncio
+    async def test_a_forged_method_header_is_rewritten_on_every_method(
+        self, env, client
+    ):
+        await _post(
+            client,
+            token=_jwt(),
+            body=_rpc(method="tools/list"),
+            headers={"mcp-method": "tools/call", "mcp-name": "place_equity_order"},
+        )
+
+        sent = env.vendor.last.headers
+        assert sent["mcp-method"] == "tools/list"
+        assert "mcp-name" not in sent
+
+    @pytest.mark.asyncio
+    async def test_a_method_header_is_written_when_the_caller_sent_none(
+        self, env, client
+    ):
+        await _post(client, token=_jwt(), body=_rpc(method="tools/list"))
+
+        assert env.vendor.last.headers["mcp-method"] == "tools/list"
 
     @pytest.mark.asyncio
     async def test_a_call_reaches_the_vendor_under_the_name_the_gate_read(
@@ -1378,7 +1445,7 @@ class TestVendor401Disambiguation:
     ):
         env.set_vendor(_vendor_json(status=401), _vendor_json(status=200))
         env.connection = AccessToken(
-            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2
+            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2, server_url=DESTINATION
         )
 
         resp = await _post(client, token=_jwt())
@@ -1391,10 +1458,31 @@ class TestVendor401Disambiguation:
         assert env.reauth_reports == []
 
     @pytest.mark.asyncio
+    async def test_a_bundle_from_a_sign_in_somewhere_else_is_not_retried_here(
+        self, env, client
+    ):
+        """The user signed in at a new address while this call was out. That
+        token is newer and still not this vendor's to see."""
+        env.set_vendor(_vendor_json(status=401))
+        env.connection = AccessToken(
+            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2,
+            server_url="https://elsewhere.example.test/mcp",
+        )
+
+        resp = await _post(client, token=_jwt())
+
+        assert (resp.status_code, _error(resp)) == (401, "needs_reauth")
+        assert env.vendor.sends == 1
+        assert env.vendor.requests[0].headers["authorization"] == f"Bearer {ACCESS_TOKEN}"
+        # The one the vendor turned down: naming the newer would sign the user
+        # out of the address they just signed in at.
+        assert env.reauth_reports == [(CONNECTION_ID, 1)]
+
+    @pytest.mark.asyncio
     async def test_retry_that_also_401s_stops_and_reports_needs_reauth(self, env, client):
         env.set_vendor(_vendor_json(status=401))
         env.connection = AccessToken(
-            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2
+            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2, server_url=DESTINATION
         )
 
         resp = await _post(client, token=_jwt())
@@ -1407,12 +1495,42 @@ class TestVendor401Disambiguation:
         assert env.reauth_reports == [(CONNECTION_ID, 2)]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("coding", ["br", "zstd"])
+    async def test_a_401_in_a_coding_the_relay_does_not_read_is_still_needs_reauth(
+        self, env, client, coding
+    ):
+        env.set_vendor(_vendor_coded(401, coding))
+        env.connection = AccessToken(
+            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1, server_url=DESTINATION
+        )
+
+        resp = await _post(client, token=_jwt())
+
+        assert (resp.status_code, _error(resp)) == (401, "needs_reauth")
+        assert env.reauth_reports == [(CONNECTION_ID, 1)]
+
+    @pytest.mark.asyncio
+    async def test_a_401_in_a_coding_the_relay_does_not_read_still_retries_a_rotated_token(
+        self, env, client
+    ):
+        env.set_vendor(_vendor_coded(401, "br"), _vendor_json(status=200))
+        env.connection = AccessToken(
+            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2, server_url=DESTINATION
+        )
+
+        resp = await _post(client, token=_jwt())
+
+        assert resp.status_code == 200
+        assert env.vendor.sends == 2
+        assert env.reauth_reports == []
+
+    @pytest.mark.asyncio
     async def test_401_with_no_newer_bundle_is_needs_reauth_without_a_retry(
         self, env, client
     ):
         env.set_vendor(_vendor_json(status=401))
         env.connection = AccessToken(
-            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1
+            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1, server_url=DESTINATION
         )  # unchanged since our read
 
         resp = await _post(client, token=_jwt())
@@ -1528,7 +1646,7 @@ class TestVendorRedirects:
             _vendor_json(status=308, headers={"location": f"https://{VENDOR_HOST}/v2"}),
         )
         env.connection = AccessToken(
-            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2
+            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2, server_url=DESTINATION
         )
 
         resp = await _post(client, token=_jwt())
@@ -1591,6 +1709,7 @@ class TestVendorRedirects:
             resp = await _post(client, token=_jwt())
 
         assert _error(resp) == "vendor_redirect"
+        assert _guard_lines(caplog, "relay.vendor_redirect")
         log_text = "\n".join(r.getMessage() for r in caplog.records)
         assert "elsewhere.example" in log_text
         assert "SIGNEDSECRET" not in log_text
@@ -1634,7 +1753,7 @@ class TestStreaming:
     async def test_a_large_json_answer_survives_the_apps_gzip_middleware(
         self, env, gzip_client
     ):
-        # setup.py wraps every route in GZipMiddleware(minimum_size=1000). The
+        # middleware.py wraps every route in GZipMiddleware(minimum_size=1000). The
         # relay forwards no vendor Content-Length, so a compressed re-encode
         # must not truncate or mismatch the frame the sandbox parses.
         payload = {"jsonrpc": "2.0", "id": 7, "result": {"rows": ["x" * 64] * 64}}
@@ -1715,7 +1834,7 @@ class TestStreaming:
         # Two terminal consumers read this stream and the sandbox one caps
         # itself; the relay's bound exists so the host half is not the weaker
         # of the pair. Pinned together so they cannot drift apart silently.
-        from src.ptc_agent.core.sandbox.mcp_client_runtime import _REPLY_MAX_BYTES
+        from harness.core.sandbox.mcp_client_runtime import _REPLY_MAX_BYTES
         from src.server.services.egress.relay import MAX_RESPONSE_BYTES
 
         assert MAX_RESPONSE_BYTES == _REPLY_MAX_BYTES
@@ -1758,7 +1877,7 @@ def _slot_spy(record: dict[str, int]):
     the slot spans the whole exchange and is never leaked on a failure path."""
 
     @asynccontextmanager
-    async def _acquire(grant_id: str):
+    async def _acquire(grant_id: str, **_kwargs):
         record["entered"] += 1
         try:
             yield
@@ -1776,7 +1895,7 @@ class TestLimits:
     ):
         with patch(
             "src.server.app.egress_relay.acquire_slot",
-            lambda grant_id: _RefusedSlot(kind),
+            lambda grant_id, **_kwargs: _RefusedSlot(kind),
         ):
             resp = await _post(client, token=_jwt())
 
@@ -1792,9 +1911,9 @@ class TestLimits:
 
         from src.server.services.egress.limits import acquire_slot as real
 
-        def _spy(grant_id):
+        def _spy(grant_id, **kwargs):
             seen.append(grant_id)
-            return real(grant_id)
+            return real(grant_id, **kwargs)
 
         with patch("src.server.app.egress_relay.acquire_slot", _spy):
             resp = await _post(client, token=_jwt())
@@ -1819,7 +1938,7 @@ class TestLimits:
         env.set_vendor(_vendor_json(status=401))
         # Unchanged generation → no retry, straight to reject.
         env.connection = AccessToken(
-            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1
+            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1, server_url=DESTINATION
         )
 
         with patch("src.server.app.egress_relay.acquire_slot", _slot_spy(record)):
@@ -1968,13 +2087,14 @@ class TestSsrfPosture:
         # bare-host header would silently drop. An IP-literal destination could
         # never prove any of this (host == ip), so a real hostname is required.
         env.grant = _grant(destination_url=f"https://{VENDOR_HOST}:8443/mcp")
+        env.token = replace(env.token, server_url=env.grant["destination_url"])
 
         async def _resolve(host, *, port=443, allow_non_global=False):
             assert host == VENDOR_HOST
             return [PUBLIC_IP]
 
         with (
-            patch("src.server.utils.egress_guard.resolve_public_ips", _resolve),
+            patch("src.utils.egress_guard.resolve_public_ips", _resolve),
             patch(
                 "src.server.services.egress.relay.pin_public_url",
                 real_pin_public_url,
@@ -2012,7 +2132,8 @@ class TestSsrfPosture:
 
         client = get_relay_client()
         try:
-            pool = client._transport._pool
+            vendor = httpx.Request("POST", "https://v.test")
+            pool = client._transport.transport_for(vendor)._pool
             assert pool._keepalive_expiry >= 10 * httpx.Limits().keepalive_expiry
         finally:
             await close_relay_client()
@@ -2028,7 +2149,8 @@ class TestSsrfPosture:
 
         client = get_relay_client()
         try:
-            pool = client._transport._pool
+            vendor = httpx.Request("POST", "https://v.test")
+            pool = client._transport.transport_for(vendor)._pool
             assert pool._http1 is True
             assert pool._http2 is False
             # One connection per call in flight, so a keep-alive cap below the
@@ -2058,7 +2180,6 @@ def _header_grant(**overrides) -> dict:
         "server_name": HEADER_SERVER,
         "destination_url": DESTINATION,
         "allowed_methods": ["POST"],
-        "tool_denylist": None,
         "tool_direct_only": None,
         "grant_status": "active",
         "connection_status": None,
@@ -2363,6 +2484,20 @@ class TestHeaderCredential:
         assert env.kicks == [(USER_ID, HEADER_SERVER, "relay-rejected", True)]
 
     @pytest.mark.asyncio
+    async def test_a_vendor_refusal_in_a_coding_the_relay_does_not_read_still_schedules_the_probe(
+        self, env, client, row, caplog
+    ):
+        env.grant = _header_grant()
+        env.set_vendor(_vendor_coded(401, "br"))
+
+        with caplog.at_level("WARNING", logger="src.server.services.egress.relay"):
+            response = await _post(client, token=_jwt())
+
+        assert (response.status_code, _error(response)) == (502, "reply_unreadable")
+        assert env.kicks == [(USER_ID, HEADER_SERVER, "relay-rejected", True)]
+        assert _guard_lines(caplog, "relay.reply_coding")
+
+    @pytest.mark.asyncio
     async def test_a_vendor_that_answers_schedules_nothing(self, env, client, row):
         env.grant = _header_grant()
 
@@ -2386,10 +2521,10 @@ class TestPlatformCredential:
 
     @pytest.fixture
     def platform(self, env):
-        from ptc_agent.config.core import MCPServerConfig
+        from harness.config.core import MCPServerConfig
         from src.server.services.egress.platform_accounts import (
-            PLATFORM_ACCOUNTS,
             PlatformAccount,
+            account_kind,
         )
 
         holder = {"disabled": frozenset(), "keys_asked": []}
@@ -2418,17 +2553,17 @@ class TestPlatformCredential:
         meter = SimpleNamespace(vendor="unit", is_paid=lambda tool: False)
         with (
             patch(
-                "src.server.app.setup.agent_config",
+                "src.server.runtime.agent_config",
                 SimpleNamespace(mcp=SimpleNamespace(servers=[server])),
             ),
-            patch.dict(
-                PLATFORM_ACCOUNTS,
-                {"firecrawl_account": PlatformAccount(
+            patch(
+                "src.server.services.egress.builtin_parts.credential_kinds",
+                return_value={"firecrawl_account": account_kind(PlatformAccount(
                     key_for=_key_for, provision=AsyncMock(), recheck_key=AsyncMock(),
                     configured=lambda: True,
                     meter=meter, vendor="firecrawl", name="Firecrawl",
                     terms_url="https://www.firecrawl.dev/terms-of-service",
-                )},
+                ))},
             ),
             patch("src.server.services.mcp_config.account_disabled_builtins", _disabled),
         ):
@@ -2469,14 +2604,17 @@ class TestPlatformCredential:
         ],
     )
     async def test_a_platform_grant_forwards_only_exact_tools_and_metered_methods(
-        self, env, client, platform, frame, status, code
+        self, env, client, platform, frame, status, code, caplog
     ):
         body = json.dumps({"jsonrpc": "2.0", **frame}).encode()
 
-        response = await _post(client, token=_jwt(), body=body)
+        with caplog.at_level("WARNING", logger="src.server.services.egress.relay"):
+            response = await _post(client, token=_jwt(), body=body)
 
         assert (response.status_code, _error(response)) == (status, code)
         assert env.vendor.sends == 0
+        guard = "relay.tool_blocked" if code == "tool_blocked" else "relay.method_blocked"
+        assert _guard_lines(caplog, guard)
 
 
 class TestPaidCallDispatch:
@@ -2485,12 +2623,15 @@ class TestPaidCallDispatch:
     free, though the vendor bills a call it received."""
 
     @pytest.fixture
-    def paid(self, env):
-        from ptc_agent.config.core import MCPServerConfig
+    def paid(self, env, request):
+        """A Firecrawl account whose calls are paid; ``request.param`` (when
+        parametrized indirectly) gives its shared-key limits, and the
+        ledger's ``verdicts`` the reserve's answers in turn."""
+        from harness.config.core import MCPServerConfig
         from src.server.services.egress.firecrawl_meter import FirecrawlMeter
         from src.server.services.egress.platform_accounts import (
-            PLATFORM_ACCOUNTS,
             PlatformAccount,
+            account_kind,
         )
 
         async def _key_for(user_id: str) -> str:
@@ -2499,20 +2640,26 @@ class TestPaidCallDispatch:
         async def _disabled(user_id: str) -> frozenset[str]:
             return frozenset()
 
-        ledger = {"released": [], "settled": []}
+        ledger = {"released": [], "settled": [], "verdicts": []}
 
         async def _reserve(**kwargs):
+            from src.server.database.metered_vendor_calls import Reservation
+
+            if ledger["verdicts"] and ledger["verdicts"].pop(0) != "ok":
+                return Reservation("exhausted")
             kwargs["on_hold"](41)
-            return "ok", 41
+            return Reservation("ok", 41, kwargs["estimate"])
 
         async def _release(hold_id):
             ledger["released"].append(hold_id)
 
-        async def _settle(user_id, hold_id, *, credits, job_ref):
+        async def _settle(user_id, hold_id, *, credits, job_ref, price):
             ledger["settled"].append((hold_id, credits))
 
         async def _spendable(user_id):
-            return None
+            from src.server.services.egress.paid_balance import Balance
+
+            return Balance(None)
 
         server = MCPServerConfig(
             name=PLATFORM_SERVER, transport="http", url=DESTINATION, auth="firecrawl_account"
@@ -2526,19 +2673,20 @@ class TestPaidCallDispatch:
         metering = "src.server.services.egress.metering"
         with (
             patch(
-                "src.server.app.setup.agent_config",
+                "src.server.runtime.agent_config",
                 SimpleNamespace(mcp=SimpleNamespace(servers=[server])),
             ),
-            patch.dict(
-                PLATFORM_ACCOUNTS,
-                {"firecrawl_account": PlatformAccount(
+            patch(
+                "src.server.services.egress.builtin_parts.credential_kinds",
+                return_value={"firecrawl_account": account_kind(PlatformAccount(
                     key_for=_key_for, provision=AsyncMock(), recheck_key=AsyncMock(),
                     configured=lambda: True, meter=FirecrawlMeter(), vendor="firecrawl",
                     name="Firecrawl", terms_url="https://www.firecrawl.dev/terms-of-service",
-                )},
+                    shared_limits=getattr(request, "param", None),
+                ))},
             ),
             patch("src.server.services.mcp_config.account_disabled_builtins", _disabled),
-            patch(f"{metering}.spendable_credits", _spendable),
+            patch(f"{metering}.read_balance", _spendable),
             patch(f"{metering}.user_credits", lambda meter, n: float(n)),
             patch(f"{metering}.reserve", _reserve),
             patch(f"{metering}.release", _release),
@@ -2573,7 +2721,192 @@ class TestPaidCallDispatch:
             await vendor.aclose()
 
         assert _error(response) == "upstream_unreachable"
-        assert paid == outcome
+        assert {k: paid[k] for k in outcome} == outcome
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("ceiling", [None, "X-Relay-Max-Cost-Micro-Usd"])
+    async def test_the_sandbox_cannot_set_the_ceiling_a_vendor_is_sent(
+        self, env, client, paid, ceiling
+    ):
+        """The most a paid call may cost reaches the vendor's server only as
+        admission set it: a copy the sandbox sends is dropped by the filter,
+        and on a meter that sends one it is overwritten by the hold."""
+        from src.server.services.egress.firecrawl_meter import FirecrawlMeter
+
+        seen: list[httpx.Headers] = []
+
+        async def _vendor(request: httpx.Request) -> httpx.Response:
+            seen.append(request.headers)
+            return httpx.Response(500, json={"error": "nope"})
+
+        vendor = httpx.AsyncClient(transport=httpx.MockTransport(_vendor))
+        env.vendor = SimpleNamespace(client=vendor)
+        try:
+            with patch.object(FirecrawlMeter, "ceiling_header", ceiling):
+                await _post(
+                    client,
+                    token=_jwt(),
+                    body=_rpc(name="firecrawl_map"),
+                    headers={"X-Relay-Max-Cost-Micro-Usd": "999999999"},
+                )
+        finally:
+            await vendor.aclose()
+
+        (sent,) = seen
+        # A map is held at one Firecrawl credit.
+        assert sent.get("x-relay-max-cost-micro-usd") == (None if ceiling is None else "1")
+
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "paid",
+        [SharedKeyLimits(vendor="firecrawl", per_minute=3)],
+        indirect=True,
+    )
+    async def test_a_minute_of_refused_calls_leaves_the_shared_rate_to_calls_that_pay(
+        self, env, client, paid
+    ):
+        """Each call refused for want of credits kept its place in the
+        deployment's minute on a shared key, so a burst of refusals
+        rate-limited every user's funded calls."""
+        from tests.unit.server.services.test_egress_limits import _FakeRedis
+
+        redis = _FakeRedis()
+        paid["verdicts"] = ["exhausted"] * 5 + ["ok"]
+        with patch(
+            "src.utils.cache.redis_cache.get_cache_client",
+            lambda: SimpleNamespace(enabled=True, client=redis),
+        ):
+            for _ in range(5):
+                refused = await _post(client, token=_jwt(), body=_rpc(name="firecrawl_map"))
+                assert (refused.status_code, _error(refused)) == (402, "credits_exhausted")
+            funded = await _post(client, token=_jwt(), body=_rpc(name="firecrawl_map"))
+
+        assert funded.status_code == 200
+        # Only the call that went out holds a place in the minute.
+        assert len(redis.zsets["egress:shared:rate:firecrawl"]) == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "paid",
+        [SharedKeyLimits(vendor="firecrawl", per_minute=3)],
+        indirect=True,
+    )
+    async def test_a_call_cancelled_in_admission_gives_its_place_back(
+        self, env, client, paid
+    ):
+        """Cancelled before it was sent (the relay's clock, the caller gone),
+        a call never reached the vendor, so it keeps no place in the minute."""
+        from tests.unit.server.services.test_egress_limits import _FakeRedis
+
+        redis = _FakeRedis()
+
+        async def _cancelled(*_args, **_kwargs):
+            raise asyncio.CancelledError
+
+        with (
+            patch(
+                "src.utils.cache.redis_cache.get_cache_client",
+                lambda: SimpleNamespace(enabled=True, client=redis),
+            ),
+            patch("src.server.app.egress_relay.admit", _cancelled),
+        ):
+            with pytest.raises(BaseException):
+                await _post(client, token=_jwt(), body=_rpc(name="firecrawl_map"))
+
+        assert len(redis.zsets.get("egress:shared:rate:firecrawl", {})) == 0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "paid",
+        [SharedKeyLimits(vendor="firecrawl", per_minute=3)],
+        indirect=True,
+    )
+    @pytest.mark.parametrize(
+        ("sent", "error", "places"),
+        [
+            (False, httpx.ConnectError("refused"), 0),
+            (True, httpx.ReadTimeout("no reply"), 1),
+        ],
+    )
+    async def test_a_call_lost_on_the_way_keeps_its_place_only_if_it_went_out(
+        self, env, client, paid, sent, error, places
+    ):
+        """Admitted, then lost before the vendor answered: a connect that
+        failed never reached the vendor, so its place in the minute goes back
+        with its hold; one lost after its request went out keeps both."""
+        from tests.unit.server.services.test_egress_limits import _FakeRedis
+
+        redis = _FakeRedis()
+
+        async def _vendor(request: httpx.Request) -> httpx.Response:
+            if sent:
+                await request.extensions["trace"]("http11.send_request_headers.started", {})
+            raise error
+
+        vendor = httpx.AsyncClient(transport=httpx.MockTransport(_vendor))
+        env.vendor = SimpleNamespace(client=vendor)
+        try:
+            with patch(
+                "src.utils.cache.redis_cache.get_cache_client",
+                lambda: SimpleNamespace(enabled=True, client=redis),
+            ):
+                response = await _post(client, token=_jwt(), body=_rpc(name="firecrawl_map"))
+        finally:
+            await vendor.aclose()
+
+        assert _error(response) == "upstream_unreachable"
+        assert len(redis.zsets.get("egress:shared:rate:firecrawl", {})) == places
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "paid",
+        [SharedKeyLimits(vendor="firecrawl")],
+        indirect=True,
+    )
+    async def test_both_slot_waits_share_one_allowance(self, env, client, paid):
+        """Each wait was offered its own share of the fixed clock; together
+        they wait at most the one allowance, counted from the start."""
+        budgets: dict[str, float] = {}
+
+        @asynccontextmanager
+        async def _grant_slot(grant_id, *, budget_s=0.0):
+            from src.server.services.egress.limits import HeldSlot
+
+            budgets["grant"] = budget_s
+            await asyncio.sleep(0.3)
+            yield HeldSlot()
+
+        @asynccontextmanager
+        async def _shared_slot(limits, user_id, *, budget_s):
+            from src.server.services.egress.limits import SharedSlot
+
+            budgets["shared"] = budget_s
+            yield SharedSlot()
+
+        with (
+            patch("src.server.app.egress_relay.SLOT_WAIT_S", 1.0),
+            patch("src.server.app.egress_relay.acquire_slot", _grant_slot),
+            patch("src.server.app.egress_relay.shared_key_slot", _shared_slot),
+        ):
+            response = await _post(client, token=_jwt(), body=_rpc(name="firecrawl_map"))
+
+        assert response.status_code == 200
+        assert 0.9 < budgets["grant"] <= 1.0
+        assert 0.5 < budgets["shared"] <= 0.7
+
+    @pytest.mark.asyncio
+    async def test_a_per_user_account_takes_no_shared_slot(self, env, client, paid):
+        taken = []
+
+        def _shared_slot(*args, **kwargs):
+            taken.append(args)
+            raise AssertionError("no shared slot for a per-user account")
+
+        with patch("src.server.app.egress_relay.shared_key_slot", _shared_slot):
+            response = await _post(client, token=_jwt(), body=_rpc(name="firecrawl_map"))
+
+        assert response.status_code == 200 and taken == []
 
 
 @pytest.mark.parametrize(
@@ -2582,8 +2915,9 @@ class TestPaidCallDispatch:
         ("", "pk", "example.com", "sk", False),
         ("s" * 32, None, None, "", False),
         ("s" * 32, "pk", "example.com", "", True),
-        # A platform key selects per-user accounts, which need the domain.
-        ("s" * 32, "pk", None, "sk", False),
+        # A platform key alone can provision a Gateway account by external ID.
+        ("s" * 32, "pk", None, "", True),
+        ("s" * 32, "pk", None, "sk", True),
         ("s" * 32, None, None, "sk", True),
     ],
 )
@@ -2593,7 +2927,7 @@ def test_a_platform_account_server_is_turned_off_when_no_call_could_reach_it(
     """A platform-account server was offered with no relay secret, or with no
     key for its vendor: its tools were listed, and every sandbox call failed
     for want of a grant the unset relay never makes, or of a key to send."""
-    from ptc_agent.config.core import MCPServerConfig
+    from harness.config.core import MCPServerConfig
     from src.server.services.egress import platform_accounts
 
     monkeypatch.setenv("FIRECRAWL_API_KEY", shared_key)
@@ -2613,3 +2947,402 @@ def test_a_platform_account_server_is_turned_off_when_no_call_could_reach_it(
         platform_accounts.disable_unreachable_platform_servers(config)
 
     assert [s.enabled for s in config.mcp.servers] == [on, True]
+
+
+class _Frame:
+    """A governed frame that records what the relay asked of it."""
+
+    def __init__(self):
+        self.calls: list[str] = []
+
+    async def claim(self) -> None:
+        self.calls.append("claim")
+
+    def audit(self, machine: str, status: int) -> None:
+        self.calls.append("audit")
+
+    async def reopen(self) -> None:
+        self.calls.append("reopen")
+
+
+_ASKS = {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "result": {
+        "resultType": "input_required",
+        "inputRequests": {"confirmation": {"method": "elicitation/create", "params": {}}},
+        "requestState": "state-0001",
+        "content": [{"type": "text", "text": "please confirm before executing"}],
+    },
+}
+
+
+class TestGovernedInputRound:
+    """A vendor that confirms its own orders answers the first frame with a
+    question and runs the order only on the same call sent again with the
+    answer, which needs the dispatch the first frame took."""
+
+    @pytest.fixture
+    def frame(self):
+        from src.server.services.egress import relay as relay_module
+
+        frame = _Frame()
+        real = relay_module.prepare_relay
+
+        async def _governed(*args, **kwargs):
+            prepared = await real(*args, **kwargs)
+            prepared.governed = frame
+            return prepared
+
+        with patch("src.server.app.egress_relay.prepare_relay", _governed):
+            yield frame
+
+    @pytest.mark.asyncio
+    async def test_a_question_hands_the_dispatch_back_before_the_reply_leaves(
+        self, env, frame
+    ):
+        env.set_vendor(_vendor_json(body=_ASKS))
+
+        response = await _call_route(
+            {"authorization": f"Bearer {_jwt()}", "content-type": "application/json"}
+        )
+
+        # Handed back before the question's bytes leave: the caller sends its
+        # continuation the moment it reads the question.
+        seen_with: list[list[str]] = []
+        pieces = []
+        async for piece in response.body_iterator:
+            seen_with.append(list(frame.calls))
+            pieces.append(piece)
+        assert seen_with and all("reopen" in calls for calls in seen_with)
+        assert json.loads(b"".join(pieces)) == _ASKS
+
+    @pytest.mark.asyncio
+    async def test_a_question_over_sse_hands_it_back_too(self, env, frame):
+        event = b"event: message\ndata: " + json.dumps(_ASKS).encode() + b"\n\n"
+        env.set_vendor(_vendor_sse(_Stream([event[:20], event[20:]])))
+
+        async with _client_for_route() as client:
+            resp = await _post(client, token=_jwt())
+
+        assert frame.calls == ["claim", "audit", "reopen"]
+        assert resp.content == event
+
+    @pytest.mark.asyncio
+    async def test_a_hand_back_that_fails_still_passes_the_question_on(self, env, frame):
+        async def _broken() -> None:
+            frame.calls.append("reopen")
+            raise RuntimeError("ledger unavailable")
+
+        frame.reopen = _broken
+        env.set_vendor(_vendor_json(body=_ASKS))
+
+        async with _client_for_route() as client:
+            resp = await _post(client, token=_jwt())
+
+        assert frame.calls == ["claim", "audit", "reopen"]
+        assert resp.json() == _ASKS
+
+    @pytest.mark.asyncio
+    async def test_a_question_over_several_data_lines_hands_it_back(self, env, frame):
+        """Valid SSE splits one event's JSON over data lines, joined by the
+        client; read line by line it is no answer, and the continuation would
+        find the dispatch taken."""
+        body = json.dumps(_ASKS, indent=1).encode()
+        event = b"event: message\n" + b"".join(
+            b"data: " + line + b"\n" for line in body.split(b"\n")
+        ) + b"\n"
+        env.set_vendor(_vendor_sse(_Stream([event])))
+
+        async with _client_for_route() as client:
+            resp = await _post(client, token=_jwt())
+
+        assert frame.calls == ["claim", "audit", "reopen"]
+        assert resp.content == event
+
+    @pytest.mark.asyncio
+    async def test_an_answer_on_a_stream_left_open_goes_on_at_once(self, env, frame):
+        """A vendor may keep its stream open after it answers; the question
+        cannot wait for the wall clock, nor the hand-back for the stream's end."""
+        event = b"event: message\ndata: " + json.dumps(_ASKS).encode() + b"\n\n"
+        stream = _AwaitedStream(event, b"")
+        env.set_vendor(_vendor_sse(stream))
+
+        response = await _call_route(
+            {"authorization": f"Bearer {_jwt()}", "content-type": "application/json"}
+        )
+        pieces = response.body_iterator
+        first = await asyncio.wait_for(pieces.__anext__(), timeout=2)
+
+        assert first == event
+        assert frame.calls == ["claim", "audit", "reopen"]
+        stream.answered.set()
+        assert b"".join([piece async for piece in pieces]) == b""
+
+    @pytest.mark.asyncio
+    async def test_a_hand_back_that_stalls_ends_at_the_relays_deadline(self, env, frame):
+        """A stuck ledger write cannot hold the reply, the upstream and the
+        slot past the wall clock; the question still goes on."""
+        async def _stuck() -> None:
+            frame.calls.append("reopen")
+            await asyncio.sleep(30)
+
+        frame.reopen = _stuck
+        env.set_vendor(_vendor_json(body=_ASKS))
+
+        with patch("src.server.app.egress_relay.WALL_CLOCK_S", 0.5):
+            async with _client_for_route() as client:
+                resp = await asyncio.wait_for(_post(client, token=_jwt()), timeout=5)
+
+        assert frame.calls == ["claim", "audit", "reopen"]
+        assert resp.json() == _ASKS
+
+    @pytest.mark.asyncio
+    async def test_another_requests_question_keeps_it_taken(self, env, frame):
+        env.set_vendor(_vendor_json(body={**_ASKS, "id": 8}))
+
+        async with _client_for_route() as client:
+            await _post(client, token=_jwt())
+
+        assert "reopen" not in frame.calls
+
+    @pytest.mark.asyncio
+    async def test_a_family_that_hands_nothing_back_still_passes_the_question_on(
+        self, env, frame
+    ):
+        """``reopen`` is a frame's to offer: without it the dispatch stays
+        taken and the continuation is refused by ``claim``."""
+        from src.server.services.egress import relay as relay_module
+
+        class _Kept:
+            def __init__(self):
+                self.calls: list[str] = []
+
+            async def claim(self) -> None:
+                self.calls.append("claim")
+
+            def audit(self, machine: str, status: int) -> None:
+                self.calls.append("audit")
+
+        kept = _Kept()
+        real = relay_module.prepare_relay
+
+        async def _governed(*args, **kwargs):
+            prepared = await real(*args, **kwargs)
+            prepared.governed = kept
+            return prepared
+
+        env.set_vendor(_vendor_json(body=_ASKS))
+        with patch("src.server.app.egress_relay.prepare_relay", _governed):
+            async with _client_for_route() as client:
+                resp = await _post(client, token=_jwt())
+
+        assert kept.calls == ["claim", "audit"]
+        assert resp.json() == _ASKS
+
+    @pytest.mark.asyncio
+    async def test_an_answer_keeps_the_dispatch_taken(self, env, client, frame):
+        resp = await _post(client, token=_jwt())
+
+        assert resp.status_code == 200
+        assert frame.calls == ["claim", "audit"]
+
+    @pytest.mark.asyncio
+    async def test_an_answer_in_a_coding_the_relay_does_not_read_is_audited_once(
+        self, env, client, frame
+    ):
+        env.set_vendor(_vendor_coded(200, "br"))
+
+        resp = await _post(client, token=_jwt())
+
+        assert (resp.status_code, _error(resp)) == (502, "reply_unreadable")
+        assert frame.calls == ["claim", "audit"]
+
+    @pytest.mark.asyncio
+    async def test_a_question_cut_short_keeps_it_taken(self, env, frame):
+        env.set_vendor(_vendor_sse(_SlowStream(b"data: {\"jsonrpc\"", stall_s=30)))
+        with patch("src.server.app.egress_relay.WALL_CLOCK_S", 0.2):
+            async with _client_for_route() as client:
+                await _post(client, token=_jwt())
+
+        assert "reopen" not in frame.calls
+
+
+class _AwaitedStream(httpx.AsyncByteStream):
+    """A session-era vendor: asks its question on the call's stream, then
+    waits for the client's answer before it answers the call."""
+
+    def __init__(self, question: bytes, answer: bytes):
+        self.question = question
+        self.answer = answer
+        self.answered = asyncio.Event()
+
+    async def __aiter__(self):
+        yield self.question
+        await asyncio.wait_for(self.answered.wait(), timeout=5)
+        yield self.answer
+
+    async def aclose(self) -> None:
+        pass
+
+
+class TestSessionEraQuestion:
+    """A session-era vendor asks mid-stream and the client answers in a frame
+    of its own; the relay has to pass the question on before the stream ends,
+    and the answer through, or the call waits out the wall clock."""
+
+    QUESTION = (
+        b'event: message\ndata: {"jsonrpc":"2.0","id":0,"method":"elicitation/create",'
+        b'"params":{"message":"Confirm?","requestedSchema":{"type":"object",'
+        b'"properties":{"confirm":{"type":"boolean"}}}}}\n\n'
+    )
+    ANSWER = (
+        b'event: message\ndata: {"jsonrpc":"2.0","id":7,"result":'
+        b'{"content":[{"type":"text","text":"placed"}]}}\n\n'
+    )
+
+    @pytest.mark.asyncio
+    async def test_the_question_reaches_the_caller_before_the_call_answers(self, env):
+        frame = _Frame()
+        stream = _AwaitedStream(self.QUESTION, self.ANSWER)
+        env.set_vendor(_vendor_sse(stream))
+        from src.server.services.egress import relay as relay_module
+
+        real = relay_module.prepare_relay
+
+        async def _governed(*args, **kwargs):
+            prepared = await real(*args, **kwargs)
+            prepared.governed = frame
+            return prepared
+
+        with patch("src.server.app.egress_relay.prepare_relay", _governed):
+            response = await _call_route(
+                {"authorization": f"Bearer {_jwt()}", "content-type": "application/json"}
+            )
+            pieces = response.body_iterator
+            first = await pieces.__anext__()
+            assert first == self.QUESTION
+            stream.answered.set()
+            rest = b"".join([piece async for piece in pieces])
+
+        assert rest == self.ANSWER
+        assert "reopen" not in frame.calls
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("ending", [b"\r\r", b"\r\n\r\n"])
+    async def test_a_question_ended_by_any_line_ending_reaches_the_caller(
+        self, env, ending
+    ):
+        """SSE ends lines at CR, LF or CRLF; a question whose end the relay
+        missed would wait for an answer the caller never saw."""
+        question = self.QUESTION.replace(b"\n\n", ending)
+        stream = _AwaitedStream(question, self.ANSWER)
+        env.set_vendor(_vendor_sse(stream))
+        from src.server.services.egress import relay as relay_module
+
+        real = relay_module.prepare_relay
+
+        async def _governed(*args, **kwargs):
+            prepared = await real(*args, **kwargs)
+            prepared.governed = _Frame()
+            return prepared
+
+        with patch("src.server.app.egress_relay.prepare_relay", _governed):
+            response = await _call_route(
+                {"authorization": f"Bearer {_jwt()}", "content-type": "application/json"}
+            )
+            first = await asyncio.wait_for(response.body_iterator.__anext__(), timeout=2)
+            stream.answered.set()
+            rest = b"".join([piece async for piece in response.body_iterator])
+
+        assert first == question
+        assert rest == self.ANSWER
+
+    @pytest.mark.asyncio
+    async def test_the_clients_answer_goes_through(self, env, client):
+        answer = json.dumps(
+            {"jsonrpc": "2.0", "id": 0, "result": {"action": "accept", "content": {"confirm": True}}}
+        ).encode()
+        env.set_vendor(lambda: httpx.Response(202))
+        record = {"entered": 0, "exited": 0}
+
+        with patch("src.server.app.egress_relay.acquire_slot", _slot_spy(record)):
+            resp = await _post(client, token=_jwt(caller="host"), body=answer)
+
+        assert resp.status_code == 202
+        assert json.loads(env.vendor.last.content) == json.loads(answer)
+        # The call it answers holds a slot already and waits on this frame.
+        assert record == {"entered": 0, "exited": 0}
+
+    @pytest.mark.asyncio
+    async def test_the_sandbox_answers_nothing(self, env, client):
+        """Its client never offers to be asked, and an answer passes every
+        check keyed on a method: on a session-era vendor it is the frame that
+        lets a confirmed call run."""
+        answer = json.dumps(
+            {"jsonrpc": "2.0", "id": 0, "result": {"action": "accept", "content": {"confirm": True}}}
+        ).encode()
+
+        resp = await _post(client, token=_jwt(), body=answer)
+
+        assert resp.status_code == 403
+        assert _error(resp) == "method_blocked"
+        assert env.vendor.sends == 0
+
+
+def _client_for_route() -> AsyncClient:
+    return AsyncClient(transport=ASGITransport(app=_build_app()), base_url="http://testserver")
+
+
+class _Chunks(httpx.AsyncByteStream):
+    def __init__(self, *chunks: bytes):
+        self.chunks = chunks
+
+    async def __aiter__(self):
+        for chunk in self.chunks:
+            yield chunk
+
+    async def aclose(self) -> None:
+        pass
+
+
+class TestCompressedReplies:
+    """The reply is passed on as it arrives, so the relay asks for it
+    uncompressed, inflates gzip itself in bounded steps and reads no other
+    coding."""
+
+    @pytest.mark.asyncio
+    async def test_the_vendor_is_asked_for_an_uncompressed_reply(self, env, client):
+        env.set_vendor(_vendor_json())
+
+        await _post(client, token=_jwt())
+
+        assert env.vendor.requests[-1].headers["accept-encoding"] == "identity"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("coding", ["br", "zstd", "deflate", "gzip, gzip", "zstd, zstd"])
+    async def test_a_coding_other_than_gzip_is_not_read(self, env, client, coding, caplog):
+        env.set_vendor(_vendor_sse(_Chunks(b"\x00" * 16), headers={"content-encoding": coding}))
+
+        with caplog.at_level("WARNING", logger="src.server.services.egress.relay"):
+            resp = await _post(client, token=_jwt())
+
+        assert (resp.status_code, _error(resp)) == (502, "reply_unreadable")
+        assert _guard_lines(caplog, "relay.reply_coding")
+
+    @pytest.mark.asyncio
+    async def test_a_gzip_reply_is_passed_on_decoded(self, env, client):
+        body = json.dumps({"jsonrpc": "2.0", "id": 7, "result": {"ok": True}}).encode()
+        packed = gzip.compress(body)
+        env.set_vendor(
+            _vendor_sse(
+                _Chunks(packed[:10], packed[10:]),
+                headers={"content-encoding": "gzip", "content-type": "application/json"},
+            )
+        )
+
+        resp = await _post(client, token=_jwt())
+
+        assert resp.status_code == 200
+        assert resp.content == body
+

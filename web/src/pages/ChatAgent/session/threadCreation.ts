@@ -1,7 +1,7 @@
 /**
  * Create-first flow: pre-create the thread (POST /threads) so the real id
  * arrives one round-trip after send — the URL swap, the sidebar row, and the
- * auto-title all run without waiting on the run stream (a cold PTC sandbox can
+ * auto-title all run without waiting on the run stream (a cold computer can
  * hold the first SSE frame for seconds). Any failure falls back to the legacy
  * `__default__` door, where the server mints the id mid-stream.
  */
@@ -23,6 +23,8 @@ export interface EnsureThreadIdArgs {
   platform: string | null | undefined;
   /** The user's zone, which the title reads relative dates on. */
   timezone: string;
+  /** The model the send names; absent when it follows the account's default. */
+  llmModel?: string;
   /** The composer's subagents pick for the new thread; absent leaves the
    *  owner's default to the server. */
   subagentsAllowed?: boolean;
@@ -58,6 +60,7 @@ export async function ensureThreadId({
   title,
   platform,
   timezone,
+  llmModel,
   subagentsAllowed,
   reasoningEffortOverride,
   fastModeOverride,
@@ -82,6 +85,7 @@ export async function ensureThreadId({
       title,
       platform,
       timezone,
+      llmModel: llmModel ?? null,
       subagentsAllowed,
       reasoningEffort: reasoningEffortOverride,
       fastMode: fastModeOverride,

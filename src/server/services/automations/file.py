@@ -37,7 +37,8 @@ from fastapi import HTTPException
 from psycopg.errors import DataError, IntegrityError, UniqueViolation
 from pydantic import BaseModel, ConfigDict, ValidationError, ValidationInfo, field_validator
 
-from ptc_agent.agent.backends.db_json_route import (
+import src.packs as packs
+from src.server.agent_files.db_json_route import (
     DbJsonFile,
     ErrorType,
     Plan,
@@ -45,17 +46,16 @@ from ptc_agent.agent.backends.db_json_route import (
     UserDataValidationError,
     load_json,
 )
-from ptc_agent.core.paths import AUTOMATION_FILE_NAME
-from ptc_agent.core.sandbox.livefs_mount import CallContext
+from harness.core.paths import AUTOMATION_FILE_NAME
+from harness.core.sandbox.livefs_mount import CallContext
 from src.server.database import automation as auto_db
 from src.server.database.home_workspace import get_home_workspace_id, is_home_id
 from src.server.database.user_lock import lock_user_writes
+from src.server.contracts.automation_keys import SAVED_FROM_THREAD_KEY
 from src.server.models.automation import (
     SCHEDULE_FIELD,
     AutomationCreate,
     AutomationUpdate,
-    MarketType,
-    PriceTriggerConfig,
     future_run,
     in_own_thread,
     on_clock,
@@ -65,10 +65,11 @@ from src.server.models.automation import (
     thread_fields,
 )
 from src.server.services.automations import lifecycle
+from src.server.services.automations.held import HeldChange, automation_held, held_refusal
 from src.server.services.claude_code.hosted import checks_automations
 from src.server.services.llm import user_models
-from src.server.services.price_monitor import watched_market
 from src.server.utils.pg_sanitize import normalize_uuid
+from src.utils import refusals
 from src.utils.timezone_utils import zone_or_none
 
 logger = logging.getLogger(__name__)
@@ -344,6 +345,8 @@ class _Update:
     # The row as the save's check read it, which the lifecycle writes over
     # rather than reading it again.
     row: dict[str, Any]
+    # ``fields`` as the route reads them; None with none.
+    body: AutomationUpdate | None = None
 
 
 @dataclass
@@ -365,6 +368,20 @@ class FilePlan:
 
     def __bool__(self) -> bool:
         return bool(self.create or self.update or self.delete)
+
+    def held_change(self) -> tuple[HeldChange, str | None, AutomationCreate | AutomationUpdate | None] | None:
+        """The change ``la`` would hold for the user's OK, as ``automation_held`` takes it:
+        its kind, the automation's id and the body. None for a pause or no change, never held."""
+        if self.delete:
+            return "delete", self.delete.automation_id, None
+        if self.create:
+            return "create", None, self.create.data
+        if update := self.update:
+            if update.fields:
+                return "edit", update.automation_id, update.body
+            if update.action == "resume":
+                return "resume", update.automation_id, None
+        return None
 
 
 class _Problems:
@@ -467,8 +484,8 @@ def _status_problem(current: str, value: Any) -> str:
         return f"this automation {_RAN_ONCE}"
     return (
         f'can\'t go from "{current}" to {json.dumps(value)}: set "paused" to pause an active '
-        'automation, "active" to resume a paused or disabled one, or "deleted" to delete it. '
-        "Other statuses are set by the server."
+        'automation, or "active" to resume a paused or disabled one; `la automations delete` '
+        "deletes one. Other statuses are set by the server."
     )
 
 
@@ -533,6 +550,10 @@ def _plan_create(entry: _Entry, call: CallContext, zone: str, problems: _Problem
             data[key] = getattr(entry, key)
     if "delivery" in written:
         data["delivery_config"] = entry.delivery
+    # The conversation that saved it, which its runs may report to. Never
+    # shown in the file, and kept by every update.
+    if call.thread_id:
+        data["metadata"] = {SAVED_FROM_THREAD_KEY: call.thread_id}
     for other_kind, kind_field in SCHEDULE_FIELD.items():
         value = getattr(entry, kind_field)
         # Another kind's field left null reads as absent, as on an update.
@@ -632,11 +653,12 @@ def _plan_update(entry: _Entry, raw: dict[str, Any], row: dict[str, Any], proble
         fields[key] = value
         changed.append(key)
 
+    body: AutomationUpdate | None = None
     if fields:
         # Checked again by the lifecycle under the lock; checked here too so
         # one refusal lists every field's problems, as a create's does.
         try:
-            AutomationUpdate.model_validate(fields, context={"trigger_type": kind})
+            body = AutomationUpdate.model_validate(fields, context={"trigger_type": kind})
         except ValidationError as exc:
             problems.add_validation(exc)
             return None
@@ -649,6 +671,7 @@ def _plan_update(entry: _Entry, raw: dict[str, Any], row: dict[str, Any], proble
         changed=changed,
         action=action,
         row=row,
+        body=body,
     )
 
 
@@ -661,27 +684,12 @@ def _next_run(row: dict[str, Any] | None) -> str:
     # Only an active automation runs; a paused one keeps its next_run_at.
     if not row or row.get("status") != "active":
         return ""
-    if row["trigger_type"] == "price":
-        # Named with the feed it is watched on, so a symbol read as a US
-        # stock doesn't pass for the crypto or foreign listing meant.
-        try:
-            config = PriceTriggerConfig(**(row.get("trigger_config") or {}))
-        except (ValidationError, TypeError):
-            return ""
-        return f"; watching {config.symbol} as {_watched_as(config)}"
+    # A trigger a pack fires is worded by that pack, as what it waits on.
+    text = packs.automation_text(row["trigger_type"], row.get("trigger_config"))
+    if text is not None:
+        return f"; {text}" if text else ""
     when = _iso(row.get("next_run_at"), row.get("timezone"))
     return f"; next run {when}" if when else ""
-
-
-def _watched_as(config: PriceTriggerConfig) -> str:
-    """``a CN stock``, ``an HK index``: the market is the monitor's own reading."""
-    kind = "index" if config.market == MarketType.INDEX else "stock"
-    market = watched_market(config.symbol, config.market) or "other"
-    if market == "other":
-        return f"{'an' if kind == 'index' else 'a'} {kind} on an unknown venue"
-    label = market.upper()
-    # The article follows the first letter's spoken name: an HK, a US.
-    return f"{'an' if label[0] in 'AEFHILMNORSX' else 'a'} {label} {kind}"
 
 
 def _at(model_field: str | None) -> str:
@@ -822,6 +830,57 @@ class AutomationFile(DbJsonFile[dict[str, Any] | None, Document, FilePlan]):
             result.update = _plan_update(entry, raw, row, problems)
         problems.raise_if_any()
         return Plan(result)
+
+    async def admit(
+        self,
+        user_id: str,
+        call: CallContext,
+        parsed: Document | None,
+        row: Any = ...,
+        changes: FilePlan | None = None,
+        judged: Any = None,
+    ) -> Any:
+        """Refuse what ``la`` holds for the user's OK (``held.automation_held``): a save
+        cannot wait for an answer, so it is refused and pointed at the ``la`` command,
+        which asks. Judged on ``changes`` where given, the plan made from ``row`` under
+        the save's lock, which is the check that decides; else on the plan ``row`` gives
+        now, read here unless given (a delete's, read under its lock). Returns the change
+        it judged, which a check given it back as ``judged`` need not ask about again;
+        None where it judged nothing."""
+        if changes is None:
+            if row is ...:
+                row = await auto_db.get_automation_file(user_id, self.file_name)
+            if parsed is None:
+                if row is None:
+                    return None  # Nothing to delete: the route answers it.
+                changes = self.plan_delete(row).changes
+            else:
+                try:
+                    changes = self.plan(call, parsed, row).changes
+                except AutomationFileError:
+                    # Nothing judged: the plan under the save's lock decides,
+                    # and refuses it there with every problem.
+                    return None
+        if (held := changes.held_change()) is None:
+            return None
+        kind, automation_id, body = held
+        # What the commit writes, nulls included.
+        fields = changes.update.fields if changes.update else None
+        change = (kind, automation_id, body, fields)
+        if change == judged:
+            return change  # Asked already, and allowed.
+        if await automation_held(
+            user_id, kind, computer_id=call.computer_id, workspace_id=call.workspace_id, automation_id=automation_id, body=body, fields=fields
+        ):
+            refusals.refused(
+                logger, "automations.held",
+                "refused a save of %s for user %s: a %s of automation %s waits for the user's OK, "
+                "which only `la automations` asks for",
+                self.file_name, user_id, kind, automation_id or "(new)",
+                key=(user_id, self.file_name, kind),
+            )
+            raise _refuse(self.file_name, held_refusal(kind, automation_id), "forbidden")
+        return change
 
     def plan_delete(self, row: dict[str, Any] | None) -> Plan[FilePlan]:
         return Plan(FilePlan(delete=_Delete(automation_id=str(row["automation_id"]), name=row["name"])))

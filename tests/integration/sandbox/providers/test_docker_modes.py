@@ -11,9 +11,9 @@ import os
 import pytest
 import pytest_asyncio
 
-from ptc_agent.config.core import DockerConfig
-from ptc_agent.core.sandbox.providers.docker import DockerProvider, DockerRuntime
-from ptc_agent.core.sandbox.runtime import RuntimeState
+from harness.config.core import DockerConfig
+from harness.core.sandbox.providers.docker import DockerProvider, DockerRuntime
+from harness.core.sandbox.runtime import RuntimeState
 
 pytestmark = [
     pytest.mark.asyncio,
@@ -119,7 +119,8 @@ class TestBindMountMode:
             host_work_dir=host_dir,
         ))
         rt = await provider.create(env_vars={"TEST_VAR": "bind_test"})
-        yield rt, host_dir
+        # Each container is bound to a folder of its own under host_work_dir.
+        yield rt, os.path.join(host_dir, rt.id)
         try:
             await rt.delete()
         except Exception:

@@ -16,7 +16,7 @@ Evidence labels, source tiers, staleness, the readiness posture and the intake l
 
 - **fundamentals MCP**: `get_financial_statements`, `get_financial_ratios`, `get_growth_metrics`; diluted shares come from here
 - **macro MCP**: `get_treasury_rates`, `get_market_risk_premium`
-- **`get_company_overview`**: share price, analyst consensus, earnings surprises, revenue segmentation
+- **the `get_company_overview` tool**: share price, analyst consensus, earnings surprises, revenue segmentation
 - **`yf_fundamentals` MCP**: `compare_valuations`, whose per-symbol record carries the `beta` field
 - **`yf_analysis` MCP**: `get_growth_estimates` for consensus growth, one record per `period` (`0q`, `+1q`, `0y`, `+1y`, `+5y`, `-5y`)
 - Web search and fetch, and user-provided data, as supplements
@@ -49,7 +49,7 @@ A required input that cannot be sourced is written into the cell as required-and
 
 **Present each stage as you finish it.**
 
-A PTC turn is not chat-interactive at every step, so this is not a blocking question: present the block, say what you are about to build next, and carry on unless the user objects. The point is that a wrong margin assumption surfaces while it is cheap to fix, not after 75 sensitivity formulas have been wired to it.
+A turn is not chat-interactive at every step, so this is not a blocking question: present the block, say what you are about to build next, and carry on unless the user objects. The point is that a wrong margin assumption surfaces while it is cheap to fix, not after 75 sensitivity formulas have been wired to it.
 
 1. **Inputs** - revenue, margins, diluted shares, net debt, beta, risk-free rate, each with its source
 2. **Projections** - the projected top line and margin build, with the implied growth rates
@@ -62,11 +62,11 @@ Do not build the model end to end and present it complete.
 
 ### Step 1: Data Retrieval and Validation
 
-- **Financial statements**: fundamentals MCP `get_financial_statements(symbol, 'all', 'annual', 5)`; the diluted share count is `weightedAverageShsOutDil` on the income-statement records
+- **Financial statements**: fundamentals MCP `get_financial_statements(symbol, 'all', 'annual', 5)`; the diluted share count is `weighted_average_shs_out_dil` on the income-statement records
 - **Ratios and metrics**: `get_financial_ratios(symbol)`; **growth rates**: `get_growth_metrics(symbol)`
-- **Historical valuation**: `get_financial_ratios(symbol)`, whose `key_metrics` carry the enterprise-value history (`enterpriseValue`) and the `evToEBITDA` the exit-multiple back-check compares against; a CN A share's rows (`source` `"tushare"`) carry neither, so its back-check records an evidence gap
-- **Risk-free rate**: macro MCP `get_treasury_rates()`, the 10Y
-- **Equity risk premium**: macro MCP `get_market_risk_premium()`; `as_of` is null (the table is undated), so the basis comment cites the table that `method` names and says it is undated, not the run date
+- **Historical valuation**: `get_financial_ratios(symbol)`, whose `key_metrics` carry the enterprise-value history (`enterprise_value`) and the `ev_to_ebitda` the exit-multiple back-check compares against; a CN A share's rows (`source` `"tushare"`) carry neither, so its back-check records an evidence gap
+- **Risk-free rate**: macro MCP `get_treasury_rates()`, latest `year_10_rate`. Use the fraction directly in WACC and format the cell as a percentage.
+- **Equity risk premium**: macro MCP `get_market_risk_premium()`, `total_equity_risk_premium` as a fraction. `as_of` is null (the table is undated), so the basis comment cites the table that `method` names and says it is undated, not the run date
 - **Consensus and price**: `get_company_overview`
 - **Beta**: `yf_fundamentals` MCP `compare_valuations([symbol])`, the `beta` field on the symbol's record; where the basis comment needs a window and frequency the model controls, regress the name's returns against an index over bars from `yf_price` MCP `get_stock_history(ticker, period="5y", interval="1month")` and record that basis instead
 - **Web search and fetch**: current price, debt and cash when a tool does not carry them
@@ -183,7 +183,7 @@ PV of Terminal Value = Terminal Value / (1 + WACC)^Final Period
 
 **Exit multiple (alternative):** `Terminal Value = Final Year EBITDA x Exit Multiple`, with the multiple taken from where the subject and its peers actually trade.
 
-**The implied-exit-multiple back-check is mandatory, whichever method built the terminal value.** Divide the terminal value by the terminal-year EBITDA and compare the result against the subject's own trading history from `evToEBITDA` in the `key_metrics` list of `get_financial_ratios`, and against the peer set. A perpetuity growth rate that implies an exit multiple far from where the stock has ever traded is the tell that the terminal assumptions are wrong, and it is a finding about the model rather than a footnote. Run it the other way too when the exit-multiple method was used: solve for the perpetuity growth rate that multiple implies, and check it is a rate a company could actually sustain.
+**The implied-exit-multiple back-check is mandatory, whichever method built the terminal value.** Divide the terminal value by the terminal-year EBITDA and compare the result against the subject's own trading history from `ev_to_ebitda` in the `key_metrics` list of `get_financial_ratios`, and against the peer set. A perpetuity growth rate that implies an exit multiple far from where the stock has ever traded is the tell that the terminal assumptions are wrong, and it is a finding about the model rather than a footnote. Run it the other way too when the exit-multiple method was used: solve for the perpetuity growth rate that multiple implies, and check it is a rate a company could actually sustain.
 
 **Terminal value share of enterprise value** is a structural finding about horizon adequacy, not a formatting note. Around half to two thirds is normal. Above 80 percent, the model is a claim about the terminal year wearing a forecast, and the answer is a longer explicit period, not a different growth rate. Below about 40 percent, check the terminal assumptions are not too conservative to be credible.
 

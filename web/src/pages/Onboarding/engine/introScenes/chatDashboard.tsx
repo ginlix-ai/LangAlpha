@@ -9,7 +9,7 @@ import { HEADER_H } from './transcriptParts';
 /* The Analyst's dashboard, capex-tracker.html, as the file panel previews it
    in the capex thread (capexThread.tsx): written top to bottom as the
    workflow's build step runs, then filtered to META by a click on its chip.
-   The chat intro's ptcSandbox scene plays that; the share scene opens on it
+   The chat intro's analystThread scene plays that; the share scene opens on it
    finished, and shows the page again as its link's visitor sees it. The
    page is laid out as the html-report skill writes one: a title and its
    basis, filter chips, KPI tiles, a stacked column chart, and a timeline of

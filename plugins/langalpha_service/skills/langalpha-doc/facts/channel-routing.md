@@ -25,6 +25,7 @@ One chat can show answers from more than one conversation. In a group, each pers
 - `/new <text>` sent as a message starts a new conversation with the text, inside a thread too. As a command, it posts the text in the chat and answers it in a thread under it. `/new` alone makes the user's next message in that chat within 24 hours start one, even a reply in a thread already under way; typed alone in a thread, it starts only that thread over.
 - After `/workspace`, a thread already under way stays where it was; new messages at the top, new assistant chats and `/new` use the new place.
 - There is no command to stop an answer.
+- A task channel, a channel opened for one task, is one conversation with no `/new`: the owner needs no mention there, and a teammate's message gets 👀 and reaches you as a note in the owner's next message, not a lock. A message in the thread the task was opened from is told to continue in the task channel.
 - A message you send goes in your conversation's thread in that chat, or at the top, starting one. The user's replies there come back to you. `new_thread` starts another thread; the old one still reaches the same conversation.
 
 ## Discord

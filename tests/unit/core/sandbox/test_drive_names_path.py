@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from ptc_agent.core.sandbox.drive_mount import names_drive
+from harness.core.sandbox.drive_mount import names_drive
 
 
 @pytest.mark.parametrize("text", ["ls /mnt/drive", "cat /mnt/drive/a.txt", "cd .agents/drive", "x=.agents/drive/b"])

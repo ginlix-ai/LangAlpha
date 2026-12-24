@@ -235,8 +235,8 @@ async def execute_restart_resume(job: dict) -> None:
     resume (``settle_unresumed``). A resume that ran settles both at its
     own end."""
     from src.server.database.runs import restart_resume as rr_db
+    from src.server.ports.outbox import nudge
     from src.server.services.automation_settlement import settle_unresumed
-    from src.server.services.hook_outbox import HookOutboxDrainer
     from src.server.services.runs import restart_drain
 
     if restart_drain.draining():
@@ -250,12 +250,12 @@ async def execute_restart_resume(job: dict) -> None:
         str(run_id),
         refire=isinstance(declined, FiringRunsAgain),
     ):
-        HookOutboxDrainer.get_instance().nudge()
+        nudge()
     else:
         await settle_unresumed(str(run_id))
 
 
 def register_outbox_executors() -> None:
-    from src.server.services.hook_outbox import register_hook_executor
+    from src.server.ports.outbox import register_hook_executor
 
     register_hook_executor(RESTART_RESUME_HOOK, execute_restart_resume)

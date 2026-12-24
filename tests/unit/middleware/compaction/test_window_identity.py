@@ -17,9 +17,9 @@ from dataclasses import dataclass
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 
-from ptc_agent.agent.middleware.compaction import middleware as middleware_module
-from ptc_agent.agent.state import DeltaAgentState
-from ptc_agent.agent.transcript import Window, build_directory
+from harness.agent.middleware.compaction import middleware as middleware_module
+from harness.agent.state import DeltaAgentState
+from harness.agent.transcript import Window, build_directory
 from tests.unit.middleware.compaction import window_harness as h
 
 

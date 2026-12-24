@@ -1,6 +1,6 @@
 import { Fragment, useRef, useState, type CSSProperties, type Ref, type RefObject, type WheelEvent } from 'react';
 import {
-  Archive, ArrowUp, ChartCandlestick, ClipboardList, Mic, MicOff, MoreHorizontal, Quote, Square, TextSelect, X,
+  Archive, ArrowUp, ChartCandlestick, ClipboardList, MessageCircleDashed, Mic, MicOff, MoreHorizontal, Quote, Square, TextSelect, X,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -35,6 +35,7 @@ const STOP_ARM_MS = 500;
 /** The context a chip stands for, by what made it. */
 function chipIcon(f: ChipContext) {
   const Icon = f.source === 'paste' ? ClipboardList
+    : f.source === 'side-chat' ? MessageCircleDashed
     : f.source === 'chart' ? ChartCandlestick
     : TextSelect;
   return <Icon className="h-3.5 w-3.5 shrink-0" />;
@@ -71,8 +72,8 @@ export function ComposerChips({
               type="button"
               className="composer-quote-remove"
               onClick={(e) => { e.stopPropagation(); onRemove(f); }}
-              title={t('chat.composer.remove')}
-              aria-label={t('chat.composer.remove')}
+              title={t('chatView:chat.composer.remove')}
+              aria-label={t('chatView:chat.composer.remove')}
             >
               <X className="h-2.5 w-2.5" />
             </button>
@@ -175,11 +176,11 @@ export function ComposerAttachments({
             {...CHIP_PRESENCE}
             className="relative group shrink-0 w-24 h-24 rounded-xl overflow-hidden border border-(--color-border-muted) bg-(--color-bg-elevated) transition-colors hover:border-(--color-border-default)"
           >
-            <img src={chartImage} alt={t('chat.composer.chartAlt')} className="w-full h-full object-cover" />
+            <img src={chartImage} alt={t('chatView:chat.composer.chartAlt')} className="w-full h-full object-cover" />
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); onRemoveChartImage?.(); }}
-              aria-label={t('chat.composer.remove')}
+              aria-label={t('chatView:chat.composer.remove')}
               className={`absolute top-1 right-1 p-1 bg-black/50 hover:bg-black/70 rounded-full text-white transition-opacity ${isMobile ? 'opacity-60' : 'opacity-0 group-hover:opacity-100'}`}
             >
               <X className="w-3 h-3" />
@@ -206,8 +207,8 @@ export function ComposerAttachments({
 export function FilesHoldHint({ uploading, failed }: { uploading: number; failed: number }) {
   const { t } = useTranslation();
   const text = failed > 0
-    ? t('chat.composer.attachment.holdFailed', { count: failed })
-    : t('chat.composer.attachment.holdUploading', { count: uploading });
+    ? t('chatView:chat.composer.attachment.holdFailed', { count: failed })
+    : t('chatView:chat.composer.attachment.holdUploading', { count: uploading });
   return (
     <span
       role="status"
@@ -233,7 +234,7 @@ export function VoiceOverlay() {
             <div key={bar} className="waveform-bar" style={{ '--bar': bar } as CSSProperties} />
           ))}
         </div>
-        <span className="animate-pulse">{t('chat.voice.listening', { defaultValue: 'Listening... (Type to cancel)' })}</span>
+        <span className="animate-pulse">{t('chatView:chat.voice.listening', { defaultValue: 'Listening... (Type to cancel)' })}</span>
       </div>
     </>
   );
@@ -273,8 +274,8 @@ export function VoiceButton({
           listening ? 'recording' : 'text-(--color-icon-muted) hover:text-(--color-text-muted) hover:bg-foreground/5',
         )}
         type="button"
-        title={listening ? t('chat.voice.stop') : t('chat.voice.start')}
-        aria-label={listening ? t('chat.voice.stop') : t('chat.voice.start')}
+        title={listening ? t('chatView:chat.voice.stop') : t('chatView:chat.voice.start')}
+        aria-label={listening ? t('chatView:chat.voice.stop') : t('chatView:chat.voice.start')}
       >
         {listening ? (
           <MicOff className="w-4 h-4" />
@@ -315,7 +316,7 @@ export function SendStopButton({
 
   const stopMode = running && !!onStop;
   const sendFace = stopMode ? (isStopping ? 'stopping' : 'stop') : 'send';
-  const stopLabel = isStopping ? t('chat.stopping') : t('chat.stop');
+  const stopLabel = isStopping ? t('chatView:chat.stopping') : t('chatView:chat.stop');
 
   const handleStop = () => {
     if (isStopping) return;
@@ -348,7 +349,7 @@ export function SendStopButton({
         stopMode ? 'disabled:cursor-not-allowed' : 'disabled:cursor-default',
       )}
       title={stopMode ? stopLabel : undefined}
-      aria-label={stopMode ? stopLabel : t('chat.composer.send')}
+      aria-label={stopMode ? stopLabel : t('chatView:chat.composer.send')}
       type="button"
     >
       <SwapCell swapKey={sendFace} scale layerClassName="flex items-center justify-center">
@@ -357,7 +358,7 @@ export function SendStopButton({
         ) : sendFace === 'stop' ? (
           <Square className="h-4 w-4" fill="currentColor" />
         ) : (
-          <Loader size={16} label={t('chat.stopping')} className="text-current" />
+          <Loader size={16} label={t('chatView:chat.stopping')} className="text-current" />
         )}
       </SwapCell>
     </button>
@@ -379,7 +380,7 @@ export function DropOverlay({ active }: { active: boolean }) {
       )}
     >
       <Archive className="w-10 h-10 mb-2 text-(--color-icon-muted)" />
-      <p className="font-medium text-(--color-text-secondary)">{t('chat.composer.dropFiles')}</p>
+      <p className="font-medium text-(--color-text-secondary)">{t('chatView:chat.composer.dropFiles')}</p>
     </div>
   );
 }
@@ -414,8 +415,8 @@ export function ToolbarOverflowMenu({
           className="relative inline-flex flex-none items-center justify-center h-8 w-8 rounded-lg transition-colors text-(--color-icon-muted) hover:text-(--color-text-muted) hover:bg-foreground/5 data-[state=open]:bg-foreground/5 data-[state=open]:text-(--color-text-muted)"
           onClick={(e) => e.stopPropagation()}
           type="button"
-          title={t('chat.moreTools', { defaultValue: 'More tools' })}
-          aria-label={t('chat.moreTools', { defaultValue: 'More tools' })}
+          title={t('chatView:chat.moreTools', { defaultValue: 'More tools' })}
+          aria-label={t('chatView:chat.moreTools', { defaultValue: 'More tools' })}
         >
           <MoreHorizontal className="w-4 h-4" />
           {items.some((item) => item.active) && (

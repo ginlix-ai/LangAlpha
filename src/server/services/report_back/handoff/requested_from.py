@@ -28,13 +28,13 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from ptc_agent.agent.middleware.runtime_context.surface import (
+from harness.agent.middleware.runtime_context.surface import (
     is_chat_app,
     parse_surface,
 )
 from src.server.services import automation_delivery
 from src.server.services.automation_delivery import Delivery
-from src.server.services.report_back.handoff.keys import ORIGIN_THREAD_FIELD
+from src.server.contracts.handoff_keys import ORIGIN_THREAD_FIELD
 
 #: The report-back record's key for the requests it reports on.
 KEY = "requested_from"
@@ -78,27 +78,42 @@ def entries(record: Optional[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def recorded(
-    entry: dict[str, Any],
+    entry: dict[str, Any] | list[dict[str, Any]],
     previous: Optional[dict[str, Any]],
     *,
     dispatcher_thread_id: str,
     reported: bool,
 ) -> list[dict[str, Any]]:
     """The requests a dispatch records: those still waiting on a report of
-    this analysis, then its own.
+    this analysis (``waiting``), then its own (``joined``)."""
+    return joined(
+        waiting(previous, dispatcher_thread_id=dispatcher_thread_id, reported=reported),
+        entry,
+    )
 
-    The previous record's requests stay unless their report already started
-    or the record reports to another thread. The same request from the same
-    place is kept once, at its latest.
-    """
-    kept: list[dict[str, Any]] = []
+
+def waiting(
+    previous: Optional[dict[str, Any]], *, dispatcher_thread_id: str, reported: bool
+) -> list[dict[str, Any]]:
+    """The previous record's requests still waiting on a report: none once
+    their report started or when the record reports to another thread."""
     if (
         previous is not None
         and previous.get(ORIGIN_THREAD_FIELD) == dispatcher_thread_id
         and not reported
     ):
-        kept = [e for e in entries(previous) if e != entry]
-    return [*kept, entry][-MAX_ENTRIES:]
+        return entries(previous)
+    return []
+
+
+def joined(
+    kept: list[dict[str, Any]], entry: dict[str, Any] | list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """``kept``, then ``entry`` (one request, or a list of them, oldest
+    first, for a live turn taking in several messages at once). The same
+    request from the same place is kept once, at its latest."""
+    every = [*kept, *(entry if isinstance(entry, list) else [entry])]
+    return [e for i, e in enumerate(every) if e not in every[i + 1 :]][-MAX_ENTRIES:]
 
 
 def _delivery(entry: dict[str, Any]) -> Optional[Delivery]:

@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 
-from src.server.services.history import replay
+from src.server.services.history.replay import pages as replay
 from src.server.services.history.replay import refresh
 from src.utils.concurrency import CoalescingRunner
 from tests.unit.server.services.history.replay_builders import thread_rows

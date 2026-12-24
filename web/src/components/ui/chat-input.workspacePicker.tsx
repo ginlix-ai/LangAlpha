@@ -1,7 +1,7 @@
 import { useRef, useState, type RefObject } from 'react';
-import { Check, FolderOpen, Layers, type LucideIcon } from 'lucide-react';
+import { Check, FolderOpen, Layers, Plus, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { Menu, MenuItem, MenuSection, useFilter, type Key } from 'react-aria-components';
+import { Button, Menu, MenuItem, MenuSection, useFilter, type Key } from 'react-aria-components';
 import { Autocomplete, SearchField } from './aria-search-field';
 import {
   ComposerPopover, MENU_ROW, MENU_SECTION, useFocusCheckedRow, usePickToDraft,
@@ -28,10 +28,13 @@ export function WorkspacePicker({
   workspaces,
   selectedKey,
   onPick,
+  onCreate,
   emptyHint,
   direction,
   container,
   draftRef,
+  label,
+  allRow,
 }: {
   triggerRef: RefObject<HTMLButtonElement | null>;
   isOpen: boolean;
@@ -40,6 +43,8 @@ export function WorkspacePicker({
   /** A workspace id, ALL_WORKSPACES_KEY, or null when nothing is chosen. */
   selectedKey: string | null;
   onPick: (key: string) => void;
+  /** Opens the caller's workspace form, even when the search has no matches. */
+  onCreate?: () => void;
   /** Shown under the list when there are no workspaces to pick. */
   emptyHint?: string | null;
   direction: 'up' | 'down';
@@ -47,8 +52,13 @@ export function WorkspacePicker({
   container?: HTMLElement | null;
   /** The message the pick is for, which takes focus after a pick by pointer. */
   draftRef?: RefObject<HTMLElement | null>;
+  /** The panel's name, where it picks something other than a send's place. */
+  label?: string;
+  /** What the first row means there, the Chief of Staff unless said. */
+  allRow?: { label: string; hint?: string };
 }) {
   const { t } = useTranslation();
+  const name = label ?? t('agents.pickWhere');
   const pickToDraft = usePickToDraft(isOpen, draftRef);
   const pick = (key: Key) => {
     onPick(String(key));
@@ -64,21 +74,46 @@ export function WorkspacePicker({
       direction={direction}
       align="start"
       container={container}
-      label={t('agents.pickWhere')}
+      label={name}
       className="w-64"
     >
-      <WorkspaceList workspaces={workspaces} selectedKey={selectedKey} emptyHint={emptyHint} onPick={pick} />
+      <WorkspaceList
+        workspaces={workspaces}
+        selectedKey={selectedKey}
+        emptyHint={emptyHint}
+        onPick={pick}
+        label={name}
+        allRow={allRow ?? { label: t('agents.chiefOfStaff'), hint: t('agents.chiefOfStaffHint') }}
+      />
+      {onCreate && (
+        <div className="shrink-0 border-t border-(--color-border-muted) p-1">
+          <Button
+            type="button"
+            data-slot="menu-item"
+            className={cn(MENU_ROW, 'w-full font-medium')}
+            onPress={() => {
+              onOpenChange(false);
+              onCreate();
+            }}
+          >
+            <Plus aria-hidden className="h-4 w-4 flex-none text-(--color-text-tertiary)" />
+            {t('workspace.newWorkspace')}
+          </Button>
+        </div>
+      )}
     </ComposerPopover>
   );
 }
 
 /** The picker's content, mounted while it is open, so the query starts empty
  *  on each opening. */
-function WorkspaceList({ workspaces, selectedKey, emptyHint, onPick }: {
+function WorkspaceList({ workspaces, selectedKey, emptyHint, onPick, label, allRow }: {
   workspaces: Workspace[];
   selectedKey: string | null;
   emptyHint?: string | null;
   onPick: (key: Key) => void;
+  label: string;
+  allRow: { label: string; hint?: string };
 }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
@@ -102,7 +137,7 @@ function WorkspaceList({ workspaces, selectedKey, emptyHint, onPick }: {
         )}
         <Menu
           ref={menuRef}
-          aria-label={t('agents.pickWhere')}
+          aria-label={label}
           selectionMode="single"
           // There is always a current choice, and without this Escape spends
           // itself clearing it instead of closing the picker.
@@ -113,17 +148,12 @@ function WorkspaceList({ workspaces, selectedKey, emptyHint, onPick }: {
           className="max-h-72 min-h-0 overflow-y-auto p-1 outline-hidden"
           renderEmptyState={() => (
             <p className="px-3 py-4 text-center text-[0.8125rem] text-(--color-text-tertiary)">
-              {t('workspace.noWorkspacesFound')}
+              {t('workspaces:workspace.noWorkspacesFound')}
             </p>
           )}
         >
-          <MenuSection id="all" aria-label={t('agents.chiefOfStaff')} className={MENU_SECTION}>
-            <Row
-              id={ALL_WORKSPACES_KEY}
-              icon={Layers}
-              label={t('agents.chiefOfStaff')}
-              hint={t('agents.chiefOfStaffHint')}
-            />
+          <MenuSection id="all" aria-label={allRow.label} className={MENU_SECTION}>
+            <Row id={ALL_WORKSPACES_KEY} icon={Layers} label={allRow.label} hint={allRow.hint} />
           </MenuSection>
           {workspaces.length > 0 && (
             <MenuSection id="workspaces" aria-label={t('workspace.workspaces')} className={MENU_SECTION}>

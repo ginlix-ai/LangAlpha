@@ -22,7 +22,7 @@ class TestRunSSEProducerFormatting:
     ):
         from types import SimpleNamespace
 
-        from ptc_agent.config.agent import CredentialPayer
+        from harness.config.agent import CredentialPayer
         from src.server.services.runs.sse_producer import RunSSEProducer
 
         config = (
@@ -987,20 +987,20 @@ class TestResolveTokenThreshold:
         base = self._cfg(200_000)
         handler = self._handler(agent_config=per_request)
 
-        with patch("src.server.app.setup.agent_config", base):
+        with patch("src.server.runtime.agent_config", base):
             assert handler._resolve_token_threshold() == 100_000
 
     def test_falls_back_to_base_config_when_no_per_request(self):
         base = self._cfg(180_000)
         handler = self._handler(agent_config=None)
 
-        with patch("src.server.app.setup.agent_config", base):
+        with patch("src.server.runtime.agent_config", base):
             assert handler._resolve_token_threshold() == 180_000
 
     def test_falls_back_to_default_when_nothing_configured(self):
         handler = self._handler(agent_config=None)
 
-        with patch("src.server.app.setup.agent_config", None):
+        with patch("src.server.runtime.agent_config", None):
             assert handler._resolve_token_threshold() == 120_000
 
 
@@ -1359,8 +1359,8 @@ class _InFlightGraph:
 
 
 def _orchestrated(graph):
-    """The PTC shape: the real orchestrator around the graph."""
-    from ptc_agent.agent.middleware.background_subagent.orchestrator import (
+    """The agent's shape: the real orchestrator around the graph."""
+    from harness.agent.middleware.background_subagent.orchestrator import (
         BackgroundSubagentOrchestrator,
     )
 
@@ -1375,7 +1375,7 @@ _SHAPES = pytest.mark.parametrize(
 class TestGraphStreamClosedOnExit:
     """Every way out of the producer cancels the graph's work in flight
     before its caller, the executor about to finalize, regains control, with
-    the orchestrator between them as in a PTC turn."""
+    the orchestrator between them as in an agent turn."""
 
     def _make_handler(self, **kwargs):
         from src.server.services.runs.sse_producer import RunSSEProducer
@@ -1926,7 +1926,7 @@ class TestSupersededInterrupt:
     pause the checkpoint holds and nothing else."""
 
     async def _steered_past_a_question(self, asks_on):
-        from ptc_agent.agent.middleware.background_subagent.orchestrator import (
+        from harness.agent.middleware.background_subagent.orchestrator import (
             BackgroundSubagentOrchestrator,
         )
         from src.server.services.runs.sse_producer import RunSSEProducer
@@ -1943,7 +1943,7 @@ class TestSupersededInterrupt:
         handler = RunSSEProducer(thread_id="t-steer", run_id="r-steer")
         config = {"configurable": {"thread_id": "t-steer"}}
         with patch(
-            "ptc_agent.agent.middleware.background_subagent.utils.build_message_checker",
+            "harness.agent.middleware.background_subagent.utils.build_message_checker",
             new=AsyncMock(return_value=_checker),
         ):
             frames = [

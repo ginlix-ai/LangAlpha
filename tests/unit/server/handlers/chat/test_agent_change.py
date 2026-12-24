@@ -10,6 +10,8 @@ call, whether it brings a new message or a stale resume.
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock
+
 import pytest
 from langchain.agents import create_agent
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
@@ -19,10 +21,13 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
-from ptc_agent.agent.state import DeltaAgentState
+from harness.agent.state import DeltaAgentState
 from src.llms.claude_code import MESSAGE_ID_KEY
-from src.server.handlers.chat import agent_change
-from src.server.handlers.chat.agent_change import cancel_tool_calls_it_lacks, opens_afresh
+from src.server.handlers.chat.agent_change import (
+    cancel_tool_calls_it_lacks,
+    opens_afresh,
+    set_aside_card,
+)
 
 CONFIG = {"configurable": {"thread_id": "thread-1"}}
 
@@ -35,7 +40,9 @@ def refused(monkeypatch) -> list[tuple[str, str, str]]:
     async def refuse(user_id, message_id, tool_call_id):
         seen.append((user_id, message_id, tool_call_id))
 
-    monkeypatch.setattr(agent_change, "refuse_cut_off_proposal", refuse)
+    monkeypatch.setattr(
+        "src.packs.finance.database.order_reconciliation.refuse_cut_off_proposal", refuse
+    )
     return seen
 
 
@@ -153,6 +160,63 @@ async def test_a_question_the_full_agent_can_resume_is_left_waiting():
     assert (await full.aget_state(CONFIG)).interrupts
 
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("still_waits", [True, False])
+async def test_a_question_a_report_sets_aside_tells_the_agent_to_ask_again(
+    monkeypatch, still_waits
+):
+    """The agent the card belongs to could resume it; a report's turn answers
+    it anyway, in words that say the user never replied, unless the user got
+    to the card first."""
+    monkeypatch.setattr(
+        "src.server.database.runs.notification_parking.card_still_waits",
+        AsyncMock(return_value=still_waits),
+    )
+    saver = InMemorySaver()
+    await _flash_waiting_on(
+        saver, {"name": "ask_user", "args": {"question": "Which?"}, "id": "call-ask"}
+    )
+    full = _agent(saver, [_quote, _ask], AIMessage(content="reported", id="a-2"))
+    aside = dict(card_run_id="card-run", run_id="report-run", user_id="user-1")
+
+    answers = await set_aside_card(full, "thread-1", **aside)
+
+    if not still_waits:
+        assert answers == []
+        assert (await full.aget_state(CONFIG)).interrupts
+        return
+    assert [(m.tool_call_id, m.status) for m in answers] == [("call-ask", "error")]
+    assert "10 minutes" in answers[0].content
+    assert "Ask again if you still need it" in answers[0].content
+    assert not (await full.aget_state(CONFIG)).interrupts
+    # Nothing is left to set aside, and the report's message runs a model call.
+    assert await set_aside_card(full, "thread-1", **aside) == []
+    out = await full.ainvoke({"messages": [HumanMessage("report", id="h-2")]}, CONFIG)
+    assert out["messages"][-1].content == "reported"
+
+
+@pytest.mark.asyncio
+async def test_a_set_aside_that_cannot_check_the_card_fails_the_turn(monkeypatch):
+    """Swallowed, the report would run past a card it never set aside; the
+    turn's error funnel takes it instead."""
+    monkeypatch.setattr(
+        "src.server.database.runs.notification_parking.card_still_waits",
+        AsyncMock(side_effect=ConnectionError("db down")),
+    )
+    saver = InMemorySaver()
+    await _flash_waiting_on(
+        saver, {"name": "ask_user", "args": {"question": "Which?"}, "id": "call-ask"}
+    )
+    full = _agent(saver, [_quote, _ask])
+
+    with pytest.raises(ConnectionError):
+        await set_aside_card(
+            full, "thread-1", card_run_id="card-run", run_id="report-run", user_id="user-1"
+        )
+    assert (await full.aget_state(CONFIG)).interrupts
+
+
 @pytest.mark.asyncio
 async def test_a_step_the_chief_of_staff_lacks_is_cancelled():
     """The approved call would otherwise reach an agent that has no such tool."""
@@ -229,6 +293,7 @@ async def test_a_call_claude_code_holds_is_cancelled_for_a_turn_on_another_model
     assert await cancel_tool_calls_it_lacks(other, "thread-1", user_id="user-1", by_name=False) == []
 
 
+@pytest.mark.pack("finance")  # an order attempt is finance's to refuse
 @pytest.mark.asyncio
 async def test_an_order_card_claude_code_holds_is_refused_when_a_turn_on_another_model_cancels_it(refused):
     """No answer reaches the card once its call is cancelled, so its attempt

@@ -1,6 +1,6 @@
 """Integration tests for workspace files API endpoints.
 
-Each test wires a real PTCSandbox (MemoryProvider) to the FastAPI router
+Each test wires a real Sandbox (MemoryProvider) to the FastAPI router
 via the ``files_client`` fixture. Database and auth are mocked.
 """
 

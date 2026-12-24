@@ -1,0 +1,7 @@
+{
+  "//": [
+    "words.ts merges the packs' refusal words when it loads and imports the i18n instance, so without this declaration Rolldown counts it, api/errors.ts that imports it, and the ChatAgent API facade that re-exports errors.ts, as side-effectful, which puts every leaf behind that facade on the critical path.",
+    "The merge matters only once its lookup is used, and errors.ts always uses it, so the module still loads and a bad key still fails at load."
+  ],
+  "sideEffects": false
+}

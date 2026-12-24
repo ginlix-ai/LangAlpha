@@ -4,11 +4,11 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { updateCurrentUser, uploadAvatar } from '@/pages/Dashboard/utils/api';
+import { updateCurrentUser, uploadAvatar } from '@/api/user';
 import { useAuth } from '@/contexts/AuthContext';
 import { useUser } from '@/hooks/useUser';
 import { queryKeys } from '@/lib/queryKeys';
-import ConfirmDialog from '@/pages/Dashboard/components/ConfirmDialog';
+import ConfirmDialog from '@/components/ui/confirm-dialog';
 import { useDebouncedSave } from '@/hooks/useDebouncedSave';
 import { isImeComposing } from '@/lib/ime';
 import { SettingRow, SettingsGroup } from '../components/SettingsLayout';
@@ -96,7 +96,7 @@ export function AccountPanel() {
             <button
               type="button"
               className="h-12 w-12 rounded-xl flex items-center justify-center overflow-hidden shrink-0"
-              style={{ backgroundColor: 'var(--color-accent-soft)' }}
+              style={{ backgroundColor: 'var(--color-graphite-soft)' }}
               onClick={pickPhoto}
               aria-disabled={isUploadingAvatar}
               aria-label={t('settings:changeAvatar')}
@@ -104,7 +104,7 @@ export function AccountPanel() {
               {avatarUrl ? (
                 <img src={avatarUrl} alt="" className="h-full w-full object-cover" onError={() => setBrokenAvatar(avatarUrl)} />
               ) : (
-                <User className="h-6 w-6" style={{ color: 'var(--color-accent-primary)' }} />
+                <User className="h-6 w-6" style={{ color: 'var(--color-graphite)' }} />
               )}
             </button>
             <Button

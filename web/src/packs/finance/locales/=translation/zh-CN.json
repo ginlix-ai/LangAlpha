@@ -1,0 +1,20 @@
+{
+  "workspace": {
+    "cosStarter2": "建一个工作区，跟踪半导体板块的广度",
+    "cosStarter3": "我的自选股今天有什么异动？为什么？"
+  },
+  "onboarding": {
+    "gettingStarted": {
+      "tasks": {
+        "firstChat": {
+          "desc": "询问任意股票、行业或财报。"
+        }
+      }
+    }
+  },
+  "sharedWorkspace": {
+    "create": {
+      "namePlaceholder": "第四季度财报复盘"
+    }
+  }
+}

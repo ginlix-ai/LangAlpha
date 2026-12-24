@@ -5,16 +5,20 @@ carrying them is checkpointed."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.agent.middleware.steering import SteeredReport
+from src.server.services.report_back.handoff.executor import OwedAnalystReport
+
+from harness.agent.middleware.steering import SteeredReport
 from src.server.services.report_back import steer
 from src.server.services.report_back.notify_turn import NotOwed
 
-_OUTBOX = "src.server.database.runs.outbox"
+_REPORT_HOLDS = "src.server.database.runs.report_holds"
+_STEERS = "src.server.database.runs.steers"
 _BY_KEY = "src.server.database.runs.lifecycle.find_run_by_request_key"
 _WAKE = "src.server.services.report_back.subagent.publish_cleared_wake"
 
@@ -26,9 +30,18 @@ def _no_admitted_turn():
 
 
 @pytest.fixture(autouse=True)
+def _no_message_to_the_dispatcher():
+    with patch(
+        "src.server.services.report_back.handoff.executor._messages_to_dispatcher",
+        new=AsyncMock(return_value=((), False, False)),
+    ) as sent:
+        yield sent
+
+
+@pytest.fixture(autouse=True)
 def _no_live_hand_off():
     with patch(
-        "src.server.database.runs.outbox.has_live_hand_off",
+        "src.server.database.runs.steers.has_live_hand_off",
         new=AsyncMock(return_value=False),
     ) as live:
         yield live
@@ -53,9 +66,9 @@ async def _take(jobs, decisions, held, *, closed=(), hold=None, close=None):
     close = close or AsyncMock(return_value=list(closed))
     wake = AsyncMock()
     with (
-        patch(f"{_OUTBOX}.list_steerable_report_jobs", new=AsyncMock(return_value=jobs)),
-        patch(f"{_OUTBOX}.hold_steered_report_jobs", new=hold),
-        patch(f"{_OUTBOX}.close_unowed_report_jobs", new=close),
+        patch(f"{_REPORT_HOLDS}.list_steerable_report_jobs", new=AsyncMock(return_value=jobs)),
+        patch(f"{_REPORT_HOLDS}.hold_steered_report_jobs", new=hold),
+        patch(f"{_REPORT_HOLDS}.close_unowed_report_jobs", new=close),
         patch.object(steer, "_task_offer", new=AsyncMock(side_effect=decisions)),
         patch.object(steer, "_analyst_offer", new=AsyncMock(side_effect=decisions)),
         patch(_WAKE, new=wake),
@@ -77,7 +90,7 @@ async def test_holds_reports_it_hands_over_and_closes_unowed_jobs():
 
     # job-3 (left to its executor) is neither held nor closed; job-4 was lost
     # to its executor between the read and the hold.
-    hold.assert_awaited_once_with(["job-1", "job-4"], run_id="run-A")
+    hold.assert_awaited_once_with(["job-1", "job-4"], run_id="run-A", watch=None)
     close.assert_awaited_once_with(["job-2"])
     assert reports == [_report(1)]
     wake.assert_awaited_once_with("t-1")
@@ -113,14 +126,14 @@ async def test_jobs_are_decided_concurrently():
 
     with (
         patch(
-            f"{_OUTBOX}.list_steerable_report_jobs",
+            f"{_REPORT_HOLDS}.list_steerable_report_jobs",
             new=AsyncMock(return_value=[_job(1), _job(2)]),
         ),
         patch(
-            f"{_OUTBOX}.hold_steered_report_jobs",
+            f"{_REPORT_HOLDS}.hold_steered_report_jobs",
             new=AsyncMock(return_value=["job-1", "job-2"]),
         ),
-        patch(f"{_OUTBOX}.close_unowed_report_jobs", new=AsyncMock(return_value=[])),
+        patch(f"{_REPORT_HOLDS}.close_unowed_report_jobs", new=AsyncMock(return_value=[])),
         patch.object(steer, "_task_offer", new=_offer),
         patch(_WAKE, new=AsyncMock()),
     ):
@@ -135,7 +148,7 @@ async def test_a_job_whose_read_fails_is_left_to_its_executor():
         [_job(1), _job(2)], [RuntimeError("boom"), _report(2)], held=["job-2"]
     )
 
-    hold.assert_awaited_once_with(["job-2"], run_id="run-A")
+    hold.assert_awaited_once_with(["job-2"], run_id="run-A", watch=None)
     close.assert_awaited_once_with([])
     assert reports == [_report(2)]
 
@@ -143,7 +156,7 @@ async def test_a_job_whose_read_fails_is_left_to_its_executor():
 @pytest.mark.asyncio
 async def test_listing_failure_takes_nothing():
     with patch(
-        f"{_OUTBOX}.list_steerable_report_jobs",
+        f"{_REPORT_HOLDS}.list_steerable_report_jobs",
         new=AsyncMock(side_effect=RuntimeError("db down")),
     ):
         assert await steer.SteeredReportInbox().take("t-1", "run-A", kinds=("report",)) == []
@@ -179,12 +192,17 @@ async def test_close_failure_keeps_the_reports_already_held():
 _OVERTAKING = "src.server.services.report_back.handoff.executor.overtaking_run"
 
 
+def _analyst_payload(thread_id: str, **extra) -> dict:
+    """The analyst's thread as this build's enqueue writes it, under both names."""
+    return {"analyst_thread_id": thread_id, "ptc_thread_id": thread_id, **extra}
+
+
 def _held_analyst(n: int, run_id: str) -> dict:
     return {
         "hook_outbox_id": f"job-{n}",
         "hook_type": "report_back",
         "run_id": run_id,
-        "payload": {"ptc_thread_id": f"ptc-{n}"},
+        "payload": _analyst_payload(f"ptc-{n}"),
     }
 
 
@@ -197,14 +215,14 @@ async def test_a_report_a_newer_run_took_over_after_the_read_is_given_back(
     # the hold; job-2's did not.
     jobs = [_held_analyst(1, "run-old"), _held_analyst(2, "run-2")]
     newer = {"ptc-1": "run-newer", "ptc-2": None}
-    overtaking = AsyncMock(side_effect=lambda _run, ptc: newer[ptc])
+    overtaking = AsyncMock(side_effect=lambda _run, analyst: newer[analyst])
     release = AsyncMock(
         side_effect=RuntimeError("db") if release_fails else None,
         return_value=["job-1"],
     )
     with (
         patch(_OVERTAKING, new=overtaking),
-        patch(f"{_OUTBOX}.release_steered_report_jobs", new=release),
+        patch(f"{_REPORT_HOLDS}.release_steered_report_jobs", new=release),
     ):
         reports, *_ = await _take(
             jobs, [_report(1), _report(2)], held=["job-1", "job-2"]
@@ -220,7 +238,7 @@ async def test_a_held_report_whose_thread_cannot_be_read_again_is_given_back():
     release = AsyncMock(return_value=["job-1"])
     with (
         patch(_OVERTAKING, new=AsyncMock(side_effect=RuntimeError("db"))),
-        patch(f"{_OUTBOX}.release_steered_report_jobs", new=release),
+        patch(f"{_REPORT_HOLDS}.release_steered_report_jobs", new=release),
     ):
         reports, *_ = await _take(
             [_held_analyst(1, "run-old")], [_report(1)], held=["job-1"]
@@ -230,17 +248,67 @@ async def test_a_held_report_whose_thread_cannot_be_read_again_is_given_back():
     assert reports == []
 
 
+_CLOSE_RESUMED_STOPS = "src.server.database.agent_messages.close_resumed_held_stops"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read_fails", [False, True])
+async def test_a_stop_notice_whose_automation_resumed_after_the_read_is_not_shown(
+    read_fails,
+):
+    """The verdict read the automation as stopped before the hold; one resumed
+    in between is closed, not steered into the turn. A failed re-read shows
+    it, as it read."""
+    jobs = [_job(1, "automation_stopped"), _job(2, "automation_stopped")]
+    recheck = AsyncMock(
+        side_effect=RuntimeError("db") if read_fails else None,
+        return_value=["job-1"],
+    )
+    with (
+        patch.object(steer, "_pipeline_offer", new=AsyncMock(side_effect=[_report(1), _report(2)])),
+        patch(_CLOSE_RESUMED_STOPS, new=recheck),
+    ):
+        reports, *_ = await _take(jobs, [], held=["job-1", "job-2"])
+
+    recheck.assert_awaited_once_with(["job-1", "job-2"], "run-A")
+    assert reports == ([_report(1), _report(2)] if read_fails else [_report(2)])
+
+
+@pytest.mark.asyncio
+async def test_a_take_that_closes_only_stop_notices_still_clears_the_wake():
+    """The notices it closed were the thread's pending wake; leaving the wake
+    up would open a turn with nothing to read."""
+    jobs = [_job(1, "automation_stopped")]
+    with (
+        patch.object(steer, "_pipeline_offer", new=AsyncMock(return_value=_report(1))),
+        patch(_CLOSE_RESUMED_STOPS, new=AsyncMock(return_value=["job-1"])),
+    ):
+        reports, _, _, wake = await _take(jobs, [], held=["job-1"])
+
+    assert reports == []
+    wake.assert_awaited_once_with("t-1")
+
+
+@pytest.mark.asyncio
+async def test_a_take_holding_no_stop_notice_reads_no_automation():
+    recheck = AsyncMock(return_value=[])
+    with patch(_CLOSE_RESUMED_STOPS, new=recheck):
+        await _take([_job(1)], [_report(1)], held=["job-1"])
+
+    recheck.assert_not_awaited()
+
+
 @pytest.mark.asyncio
 async def test_confirm_closes_the_runs_held_reports_and_never_raises():
     # No alert among them: nothing to stamp ahead of the close.
-    no_alerts = patch(f"{_OUTBOX}.held_notice_jobs", new=AsyncMock(return_value=[]))
+    no_alerts = patch(f"{_REPORT_HOLDS}.held_notice_jobs", new=AsyncMock(return_value=[]))
     confirm = AsyncMock(return_value=["job-1"])
-    with no_alerts, patch(f"{_OUTBOX}.confirm_jobs", new=confirm):
+    with no_alerts, patch(f"{_STEERS}.confirm_jobs", new=confirm):
         await steer.SteeredReportInbox().confirm("run-A", ["job-1"])
     confirm.assert_awaited_once_with(["job-1"], owner=("run", "run-A"))
 
     with no_alerts, patch(
-        f"{_OUTBOX}.confirm_jobs",
+        f"{_STEERS}.confirm_jobs",
         new=AsyncMock(side_effect=RuntimeError("db down")),
     ):
         await steer.SteeredReportInbox().confirm("run-A", ["job-1"])
@@ -351,7 +419,7 @@ def _analyst_job(**over) -> dict:
     return {
         "hook_outbox_id": "job-1",
         "hook_type": "report_back",
-        "payload": {"ptc_thread_id": "ptc-1", "final_status": "completed"},
+        "payload": _analyst_payload("ptc-1", final_status="completed"),
         **over,
     }
 
@@ -375,7 +443,7 @@ async def test_analyst_offer_steers_an_owed_report():
     assert offer.job_id == "job-1"
     assert offer.content == (
         "<system>\n"
-        "The analysis you dispatched (thread ptc-1 in a workspace) has completed.\n"
+        "The work you sent to thread ptc-1 in a workspace has completed.\n"
         "</system>"
     )
     assert offer.shown["report_source"] == {
@@ -392,10 +460,7 @@ async def test_analyst_offer_labels_the_run_it_reports():
     in as steers."""
     job = _analyst_job(
         run_id="run-1",
-        payload={
-            "ptc_thread_id": "ptc-1",
-            "final_status": "error",
-        },
+        payload=_analyst_payload("ptc-1", final_status="error"),
     )
     with (
         patch(_CACHE, return_value=_analyst_cache(_origin())),
@@ -408,7 +473,7 @@ async def test_analyst_offer_labels_the_run_it_reports():
             new=AsyncMock(return_value=["run-0", "run-1"]),
         ),
         patch(
-            f"{_OUTBOX}.list_taken_hand_offs",
+            f"{_STEERS}.list_taken_hand_offs",
             # Taken in by one of the runs the report names, on its thread.
             new=AsyncMock(
                 side_effect=lambda thread, runs: (
@@ -449,9 +514,47 @@ async def test_analyst_offer_leaves_what_is_not_owed_here(origin, member):
         assert await steer._analyst_offer(_analyst_job(), "t-1") is None
 
 
+_REPORT_MESSAGE = "src.server.services.report_back.handoff.executor.report_message"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("going", [True, False])
+async def test_analyst_offer_waits_out_a_message_still_on_its_way(going):
+    """A pending message to this thread may be the one that closes the report;
+    the executor drains after it on the same key, so a steer must not take
+    the report ahead of it."""
+    source = MagicMock()
+    source.model_dump.return_value = {"kind": "analyst"}
+    report = AsyncMock(return_value=("body", source))
+    with (
+        patch(_CACHE, return_value=_analyst_cache(_origin())),
+        patch(
+            "src.server.services.report_back.handoff.executor.analyst_report_verdict",
+            new=AsyncMock(
+                return_value=OwedAnalystReport(
+                    origin=_origin(),
+                    dispatcher_thread_id="t-1",
+                    analyst_thread_id="ptc-1",
+                    final_status="completed",
+                    message_going=going,
+                )
+            ),
+        ),
+        patch(_REPORT_MESSAGE, new=report),
+    ):
+        offer = await steer._analyst_offer(_analyst_job(), "t-1")
+
+    if going:
+        assert offer is None
+        report.assert_not_awaited()
+    else:
+        assert offer.job_id == "job-1"
+        report.assert_awaited_once()
+
+
 @pytest.mark.asyncio
 async def test_analyst_offer_leaves_an_outcome_it_has_no_words_for():
-    job = _analyst_job(payload={"ptc_thread_id": "ptc-1", "final_status": "weird"})
+    job = _analyst_job(payload=_analyst_payload("ptc-1", final_status="weird"))
     with patch(_CACHE, return_value=_analyst_cache(_origin())):
         assert await steer._analyst_offer(job, "t-1") is None
 
@@ -508,7 +611,7 @@ async def test_analyst_offer_carries_where_the_work_was_asked_for_inline():
 
     assert offer.content == (
         "<system>\n"
-        "The analysis you dispatched (thread ptc-1 in a workspace) has completed.\n"
+        "The work you sent to thread ptc-1 in a workspace has completed.\n"
         "</system>"
     ) + build_directive_reminder(
         [DirectiveContext(content="Asked in a Slack conversation.")]
@@ -531,14 +634,14 @@ async def test_a_full_page_counts_the_reports_past_it_as_new(listed, kept_all, p
     inbox = steer.SteeredReportInbox()
     arrived = AsyncMock(return_value=True)
     with (
-        patch(f"{_OUTBOX}.list_steerable_report_jobs", new=AsyncMock(return_value=jobs)),
-        patch(f"{_OUTBOX}.hold_steered_report_jobs", new=AsyncMock(return_value=[])),
-        patch(f"{_OUTBOX}.close_unowed_report_jobs", new=AsyncMock(return_value=[])),
+        patch(f"{_REPORT_HOLDS}.list_steerable_report_jobs", new=AsyncMock(return_value=jobs)),
+        patch(f"{_REPORT_HOLDS}.hold_steered_report_jobs", new=AsyncMock(return_value=[])),
+        patch(f"{_REPORT_HOLDS}.close_unowed_report_jobs", new=AsyncMock(return_value=[])),
         patch.object(
             steer, "_task_offer",
             new=AsyncMock(return_value=None if kept_all else NotOwed("delivered")),
         ),
-        patch(f"{_OUTBOX}.run_inbox_arrived", new=arrived),
+        patch(f"{_STEERS}.run_inbox_arrived", new=arrived),
     ):
         await inbox.take("t-1", "run-A", kinds=("report",))
         await inbox.arrived("t-1", "run-A", kinds=("report",))
@@ -552,11 +655,252 @@ async def test_a_full_page_counts_the_reports_past_it_as_new(listed, kept_all, p
 
 
 @pytest.mark.asyncio
+async def test_a_full_page_of_messages_left_for_their_own_turn_counts_nothing_past_it():
+    """Watched messages to another thread than the one the run reports to
+    wait for a turn of their own: a page of only those is kept for later as
+    a page left to executors is, so no report past it ends a wait while the
+    next take lists the same page again."""
+    from src.server.services.report_back import agent_message as agent_message_rb
+
+    at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    jobs = [
+        {**_job(n, "agent_message"), "created_at": at + timedelta(seconds=n)}
+        for n in range(steer._REPORTS_PER_READ)
+    ]
+
+    @contextlib.asynccontextmanager
+    async def all_later(run_id, thread_id, listed):
+        yield agent_message_rb.HoldTakeIn(
+            later=frozenset(str(j["hook_outbox_id"]) for j in listed)
+        )
+
+    inbox = steer.SteeredReportInbox()
+    arrived = AsyncMock(return_value=True)
+    hold = AsyncMock(return_value=[])
+    with (
+        patch(f"{_REPORT_HOLDS}.list_steerable_report_jobs", new=AsyncMock(return_value=jobs)),
+        patch(f"{_REPORT_HOLDS}.hold_steered_report_jobs", new=hold),
+        patch(f"{_REPORT_HOLDS}.close_unowed_report_jobs", new=AsyncMock(return_value=[])),
+        patch.object(
+            steer, "_pipeline_offer",
+            new=AsyncMock(side_effect=lambda job, pipeline: _report(int(job["hook_outbox_id"][4:]))),
+        ),
+        patch.object(agent_message_rb, "watch_for_hold", new=all_later),
+        patch(f"{_STEERS}.run_inbox_arrived", new=arrived),
+    ):
+        assert await inbox.take("t-1", "run-A", kinds=("report",)) == []
+        await inbox.arrived("t-1", "run-A", kinds=("report",))
+    assert hold.await_args.args[0] == []
+    since = arrived.await_args.kwargs["reports_since"]
+    assert since > jobs[-1]["created_at"]
+    assert arrived.await_args.kwargs["reports_since_id"] is None
+
+
+@pytest.mark.asyncio
 async def test_a_task_steer_to_resume_counts_before_any_report_read():
     """The next model call resumes a task a steer waits on, so a wait ends
     for one even in a run that has read no reports."""
     arrived = AsyncMock(return_value=True)
-    with patch(f"{_OUTBOX}.run_inbox_arrived", new=arrived):
+    with patch(f"{_STEERS}.run_inbox_arrived", new=arrived):
         assert await steer.SteeredReportInbox().arrived("t-1", "run-A", kinds=("resume",))
     assert arrived.await_args.kwargs["resumes"] is True
     assert arrived.await_args.kwargs["reports_since"] is None
+
+
+# -- a bot's own chat: each steer the user sends gets its id ---------------------
+
+
+def _steer_job(n: int, **payload) -> dict:
+    return {
+        "hook_outbox_id": f"s-{n}",
+        "hook_type": "steer",
+        "payload": {"content": f"steer {n}", "request_key": f"rk-{n}", **payload},
+        "before_run": True,
+    }
+
+
+def _numbering(start: int):
+    """``number_messages`` handing out numbers from ``start``, one per message."""
+    numbers = iter(range(start, start + 100))
+
+    async def number(thread_id, messages, turn_index):
+        return [next(numbers) for _ in messages]
+
+    return AsyncMock(side_effect=number)
+
+
+async def _take_steers(inbox, run_id: str, jobs: list[dict], numbered):
+    with (
+        patch(f"{_STEERS}.list_takeable_jobs", new=AsyncMock(return_value=jobs)),
+        patch(
+            f"{_STEERS}.hold_jobs",
+            new=AsyncMock(return_value=[j["hook_outbox_id"] for j in jobs]),
+        ),
+        patch("src.server.database.bot_chat_messages.number_messages", new=numbered),
+    ):
+        return await inbox.take("t-1", run_id, kinds=("steer",))
+
+
+@pytest.mark.asyncio
+async def test_a_turn_in_a_bots_own_chat_numbers_each_steer_the_user_sent():
+    """One batch, in reading order, keyed by each send; a steer an automation
+    sent is nobody's message and has no id."""
+    from src.server.contracts.message_refs import OwnChat
+    from src.server.database.bot_chat_messages import Message
+
+    inbox = steer.SteeredReportInbox()
+    inbox.bind_turn("run-A", None, OwnChat("t-1", "ada-bots-1234", 2))
+    numbered = _numbering(5)
+    taken = await _take_steers(
+        inbox,
+        "run-A",
+        [_steer_job(1), _steer_job(2, origin={"type": "automation"}), _steer_job(3)],
+        numbered,
+    )
+    assert [(s.content, s.ref) for s in taken] == [
+        ("steer 1", "ada-bots-1234#5"), ("steer 2", None), ("steer 3", "ada-bots-1234#6"),
+    ]
+    (thread_id, messages, turn_index), _ = numbered.await_args
+    assert (thread_id, turn_index) == ("t-1", 2)
+    assert messages == [
+        Message("steer:s-1", "steer", "steer 1", "rk-1"),
+        Message("steer:s-3", "steer", "steer 3", "rk-3"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_steer_sent_with_no_key_is_keyed_by_its_job_and_held_by_no_key():
+    """Keyed by its outbox row, which the turn it may open names alike; the
+    app holds it by no key."""
+    from src.server.contracts.message_refs import OwnChat
+    from src.server.database.bot_chat_messages import steer_key
+
+    inbox = steer.SteeredReportInbox()
+    inbox.bind_turn("run-A", None, OwnChat("t-1", "ada-bots-1234", 2))
+    numbered = _numbering(1)
+    await _take_steers(inbox, "run-A", [_steer_job(1, request_key=None)], numbered)
+    (message,) = numbered.await_args.args[1]
+    assert (message.source_key, message.kind, message.request_key) == (
+        steer_key("s-1"), "steer", None,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_steer_with_file_comments_is_quoted_by_its_note():
+    from src.server.contracts.message_refs import OwnChat
+
+    inbox = steer.SteeredReportInbox()
+    inbox.bind_turn("run-A", None, OwnChat("t-1", "ada-bots-1234", 2))
+    numbered = _numbering(1)
+    shown = {"note": "", "reading": "chat", "comments": [{"text": "this margin?"}]}
+    job = _steer_job(
+        1, content="<file-comments>...</file-comments>", artifact_comments=shown
+    )
+    await _take_steers(inbox, "run-A", [job], numbered)
+    (message,) = numbered.await_args.args[1]
+    assert message.text == "this margin?"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("told", [None, "run-other"])
+async def test_a_turn_not_told_of_an_own_chat_leaves_its_steers_unnumbered(told):
+    """Only the run the turn runner told numbers, as any other run reads none."""
+    from src.server.contracts.message_refs import OwnChat
+
+    inbox = steer.SteeredReportInbox()
+    if told:
+        inbox.bind_turn(told, None, OwnChat("t-1", "ada-bots-1234", 2))
+    numbered = _numbering(5)
+    taken = await _take_steers(inbox, "run-A", [_steer_job(1)], numbered)
+    assert [s.ref for s in taken] == [None]
+    numbered.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_turn_told_of_no_own_chat_leaves_its_steers_unnumbered():
+    inbox = steer.SteeredReportInbox()
+    inbox.bind_turn("run-A", None, None)
+    numbered = _numbering(5)
+    taken = await _take_steers(inbox, "run-A", [_steer_job(1)], numbered)
+    assert [s.ref for s in taken] == [None]
+    numbered.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_numbering_leaves_the_steers_without_ids():
+    from src.server.contracts.message_refs import OwnChat
+
+    inbox = steer.SteeredReportInbox()
+    inbox.bind_turn("run-A", None, OwnChat("t-1", "ada-bots-1234", 2))
+    taken = await _take_steers(
+        inbox, "run-A", [_steer_job(1)], AsyncMock(side_effect=RuntimeError("db down"))
+    )
+    assert [(s.content, s.ref) for s in taken] == [("steer 1", None)]
+
+
+@pytest.mark.asyncio
+async def test_the_steers_a_turn_opens_with_are_numbered_in_its_own_chat():
+    from src.server.contracts.message_refs import OwnChat
+
+    with (
+        patch(f"{_STEERS}.list_takeable_jobs", new=AsyncMock(return_value=[_steer_job(1)])),
+        patch(f"{_STEERS}.hold_jobs", new=AsyncMock(return_value=["s-1"])),
+        patch("src.server.database.bot_chat_messages.number_messages", new=_numbering(3)),
+    ):
+        own = await steer.take_steers_ahead("t-1", "run-A", OwnChat("t-1", "ada-bots-1234", 2))
+        elsewhere = await steer.take_steers_ahead("t-1", "run-A")
+    assert [s.ref for s in own] == ["ada-bots-1234#3"]
+    assert [s.ref for s in elsewhere] == [None]
+
+
+@pytest.mark.asyncio
+async def test_the_steers_a_turn_opens_with_are_numbered_as_read_ahead_of_it():
+    from src.server.contracts.message_refs import OwnChat
+
+    numbered = _numbering(3)
+    with (
+        patch(f"{_STEERS}.list_takeable_jobs", new=AsyncMock(return_value=[_steer_job(1)])),
+        patch(f"{_STEERS}.hold_jobs", new=AsyncMock(return_value=["s-1"])),
+        patch("src.server.database.bot_chat_messages.number_messages", new=numbered),
+    ):
+        await steer.take_steers_ahead("t-1", "run-A", OwnChat("t-1", "ada-bots-1234", 2))
+    assert [(m.source_key, m.kind) for m in numbered.await_args.args[1]] == [("steer:s-1", "ahead")]
+
+
+@pytest.mark.asyncio
+async def test_a_turns_opener_is_numbered_after_the_steers_waiting_ahead_of_it():
+    """The turn reads the steers sent before its input first, so they are
+    numbered first, in one batch with the opener; one sent after the input
+    is not ahead of it."""
+    from src.server.contracts.message_refs import OwnChat
+    from src.server.database.bot_chat_messages import Message
+
+    jobs = [_steer_job(1), {**_steer_job(2), "before_run": False}, _steer_job(3)]
+    numbered = _numbering(7)
+    opener = Message("send:rk-9", "opener", "how did TSMC guide?")
+    with (
+        patch(f"{_STEERS}.list_takeable_jobs", new=AsyncMock(return_value=jobs)) as listed,
+        patch("src.server.database.bot_chat_messages.number_messages", new=numbered),
+    ):
+        ref = await steer.number_opening(OwnChat("t-1", "ada-1", 4), "run-A", opener)
+    assert ref == "ada-1#9"
+    assert listed.await_args.kwargs == {"run_id": "run-A", "limit": None}
+    assert [(m.source_key, m.kind) for m in numbered.await_args.args[1]] == [
+        ("steer:s-1", "ahead"), ("steer:s-3", "ahead"), ("send:rk-9", "opener"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_an_opener_whose_steers_cannot_be_read_is_numbered_alone():
+    from src.server.contracts.message_refs import OwnChat
+    from src.server.database.bot_chat_messages import Message
+
+    numbered = _numbering(2)
+    opener = Message("send:rk-9", "opener", "hi")
+    with (
+        patch(f"{_STEERS}.list_takeable_jobs", new=AsyncMock(side_effect=RuntimeError("db"))),
+        patch("src.server.database.bot_chat_messages.number_messages", new=numbered),
+    ):
+        ref = await steer.number_opening(OwnChat("t-1", "ada-1", 4), "run-A", opener)
+    assert ref == "ada-1#2"
+    assert numbered.await_args.args[1] == [opener]

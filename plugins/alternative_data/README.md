@@ -1,19 +1,17 @@
 # alternative-data
 
-Two servers that look outside the market tape: X post search and general web
-scraping.
+Signals from outside the market tape: Monid's social sentiment and alternative
+data channels, and general web scraping.
 
-## `x_api` ships with an empty `env` on purpose
+## `monid` is a loopback HTTP server, not a subprocess
 
-The bearer token reaches the tool as a per-call argument read from the
-vault (`from vault import get; get("X_BEARER_TOKEN")`), never from the MCP
-subprocess environment. In a multi-tenant deployment every user gets their own
-token that way; putting it in `env` would hand one host-wide token to all of
-them.
-
-A single-tenant self-host that wants the convenience can add
-`"X_BEARER_TOKEN": "${X_BEARER_TOKEN}"` to the server's `env` in `mcp.json`.
-The tool falls back to the process environment when the argument is omitted.
+It points at the Monid adapter (`python -m src.server.monid_adapter`) on
+`127.0.0.1:7782`, and every call goes through the egress relay, which attaches
+the deployment's `MONID_API_KEY` and charges the user per run. The adapter holds
+no key. A channel runs only with both its card,
+`skills/alt-data/channels/<id>.md`, which the agent reads, and its wiring,
+`wiring/<id>.yaml`, which only the server reads. The wiring sits outside
+`skills/`, so it never reaches the agent's computer.
 
 ## `scrape` is ours rather than `scrapling mcp`
 

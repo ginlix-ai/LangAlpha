@@ -12,6 +12,7 @@ from src.server.utils.child_fds import keep_descriptors_from_children
 pytestmark = [
     pytest.mark.skipif(sys.platform == "win32", reason="no fork or uvloop"),
     pytest.mark.enable_socket,  # a loopback listener, nothing beyond it
+    pytest.mark.needs_host("loopback"),
 ]
 
 

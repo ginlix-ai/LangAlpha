@@ -3,8 +3,6 @@ import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { Pin, Pencil, Copy, FolderOutput, Trash2 } from 'lucide-react';
-import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
-import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu';
 import { toast } from '@/components/ui/use-toast';
 import { queryKeys } from '@/lib/queryKeys';
 import type { Computer } from '@/types/api';
@@ -16,6 +14,7 @@ import { useComputers } from '../hooks/useComputers';
 import { liveComputers, takesWorkspaces } from '../utils/computerStatus';
 import { providerKeepsFilesOnRemove } from './providerUi';
 import { OpenInNewTabItem } from './OpenInNewTabItem';
+import { NAV_MENU_PARTS, type NavMenu } from './navMenuParts';
 import { workspacePath } from '../utils/chatRoutes';
 import { lazyWithMotion } from '@/lib/lazyWithMotion';
 import type { OwnMachineFolder } from './DeleteConfirmModal';
@@ -40,17 +39,10 @@ export interface MenuWorkspace {
   [key: string]: unknown;
 }
 
-// The same items under either menu: the options button's dropdown or the
-// row's right-click menu. Radix ties an item to its own menu's context.
-const MENU_PARTS = {
-  dropdown: { Item: DropdownMenuItem, Separator: DropdownMenuSeparator },
-  context: { Item: ContextMenuItem, Separator: ContextMenuSeparator },
-} as const;
-
 interface WorkspaceMenuItemsProps<W extends MenuWorkspace> {
   workspace: W;
   /** Which menu renders them. Defaults to a DropdownMenuContent. */
-  menu?: keyof typeof MENU_PARTS;
+  menu?: NavMenu;
   onTogglePin?: (workspace: W) => void;
   onRename?: (workspace: W) => void;
   onDuplicate: (workspace: W) => void;
@@ -85,7 +77,7 @@ export function WorkspaceMenuItems<W extends MenuWorkspace>({
     !workspace.is_home
     && !!workspace.computer_id
     && liveComputers(computerData?.computers).filter(takesWorkspaces).length >= 2;
-  const { Item, Separator } = MENU_PARTS[menu];
+  const { Item, Separator } = NAV_MENU_PARTS[menu];
 
   return (
     <>

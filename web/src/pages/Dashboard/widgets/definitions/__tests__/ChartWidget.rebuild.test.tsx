@@ -45,7 +45,7 @@ vi.mock('@/pages/MarketView/contexts/MarketDataWSContext', () => ({
     prices: new Map(),
     subscribe: vi.fn(),
     unsubscribe: vi.fn(),
-    ginlixDataEnabled: false,
+    langalphaDataEnabled: false,
   }),
 }));
 

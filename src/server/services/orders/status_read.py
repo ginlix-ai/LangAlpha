@@ -17,7 +17,7 @@ from typing import Any, Literal
 
 from src.config.env import EGRESS_RELAY_SECRET
 from src.server.database.mcp_oauth import SERVABLE, get_connection, list_connections
-from src.server.database.order_reconciliation import active_grant_for_connection
+from src.packs.finance.database.order_reconciliation import active_grant_for_connection
 from src.server.services.brokerage_capabilities import order_tool, vendor_for_url
 from src.server.services.brokerage_orders import (
     ListingIncomplete,
@@ -26,6 +26,7 @@ from src.server.services.brokerage_orders import (
     VendorOrder,
     adapter_for,
 )
+from src.server.services.brokerage_orders.base import SubmissionStatus
 from src.server.services.egress.direct_tools import relay_mcp_client
 from src.server.services.egress.relay_jwt import CALLER_HOST, mint_relay_jwt
 
@@ -65,6 +66,7 @@ class Listing:
 
     orders: list[VendorOrder]
     complete: bool
+    submission: SubmissionStatus | None = None
 
 
 class NotAStatusRead(Exception):
@@ -127,16 +129,37 @@ class StatusReader:
         )
         return relay_mcp_client(self.grant["grant_id"], token=minted.token)
 
+    async def read_body(self, query: StatusQuery) -> Any:
+        """One account read through the same grant and guard as status checks."""
+        if not is_status_read(self.vendor, query):
+            raise NotAStatusRead(query.tool)
+        async with self.client() as client:
+            return _result_body(await client.call_tool(query.tool, dict(query.args)))
+
     async def read(self, client: Any, query: StatusQuery) -> Listing:
         """Every page the vendor offers, up to the bound, and whether that was all."""
         if not is_status_read(self.vendor, query):
             raise NotAStatusRead(query.tool)
+
+        async def read_detail(detail: StatusQuery) -> Any:
+            if not is_status_read(self.vendor, detail):
+                raise NotAStatusRead(detail.tool)
+            return _result_body(await client.call_tool(detail.tool, dict(detail.args)))
+
         orders: list[VendorOrder] = []
         page: StatusQuery | None = query
         for _ in range(MAX_LISTING_PAGES):
             result = await client.call_tool(page.tool, dict(page.args))
             body = _result_body(result)
-            orders.extend(self.adapter.parse_status(page, body))
+            result_page = self.adapter.parse_status(page, body)
+            if isinstance(result_page, SubmissionStatus):
+                outcome = await self.adapter.enrich_submission(page, result_page, read_detail)
+                if outcome.vendor_order_id != result_page.outcome.vendor_order_id:
+                    raise ValueError("Order details belong to another submission")
+                return Listing([], complete=False, submission=SubmissionStatus(
+                    result_page.account, result_page.submission_id, outcome
+                ))
+            orders.extend(result_page)
             try:
                 page = self.adapter.next_page(page, body)
             except ListingIncomplete as e:

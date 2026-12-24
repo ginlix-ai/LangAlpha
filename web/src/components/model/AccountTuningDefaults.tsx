@@ -2,6 +2,7 @@ import { useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Select } from '@/components/ui/select';
 import { ToggleSwitch } from '@/components/ui/switch';
+import { useFeatureEnabled } from '@/hooks/useFeatures';
 import { CompactionProfilePicker } from './CompactionProfilePicker';
 import { usePreferences } from '@/hooks/usePreferences';
 import { useModelProfileWriter } from '@/hooks/useModelProfile';
@@ -9,9 +10,10 @@ import { modelPrefs } from '@/lib/modelPreferences';
 import {
   EFFORT_LABELS,
   EFFORT_ORDER,
-  GUIDANCE_LABELS,
   GUIDANCE_LEVELS,
 } from '@/lib/modelTuning';
+import type { SuggestionContext } from '@/lib/modelTuning';
+import { GUIDANCE_LABELS } from './guidanceLabels';
 import type { CompactionProfileCatalog } from '@/hooks/useAllModels';
 import type { ModelMetadataEntry } from '@/hooks/useFilteredModels';
 
@@ -57,6 +59,7 @@ export function AccountTuningDefaults({
   const guidance = account.prompt_guidance ?? '';
   const coldCompaction = account.cold_compaction !== false;
   const coldId = useId();
+  const suggestionsOn = useFeatureEnabled('prompt_suggestions');
 
   return (
     <div className="flex flex-col gap-4">
@@ -104,6 +107,26 @@ export function AccountTuningDefaults({
           className="mt-0.5"
         />
       </div>
+
+      {suggestionsOn && (
+        <div className="flex flex-col gap-1.5">
+          <label className="text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
+            {t('settings:modelTuning.suggestionContext')}
+          </label>
+          <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+            {t('settings:modelTuning.suggestionContextDesc')}
+          </p>
+          <Select
+            value={account.suggestion_context ?? ''}
+            onChange={(e) => writeAccountDefault({ suggestion_context: (e.target.value || null) as SuggestionContext | null })}
+            aria-label={t('settings:modelTuning.suggestionContext')}
+          >
+            <option value="">{t('settings:modelTuning.suggestionAuto')}</option>
+            <option value="digest">{t('settings:modelTuning.suggestionDigest')}</option>
+            <option value="thread">{t('settings:modelTuning.suggestionThread')}</option>
+          </Select>
+        </div>
+      )}
 
       <div className="flex flex-col gap-1.5">
         <label className="text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>

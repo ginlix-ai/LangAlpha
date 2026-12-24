@@ -30,7 +30,7 @@ const replayEvents = [
       turn_index: 0,
       content: 'What is AAPL?',
       timestamp: '2025-01-01T00:00:00Z',
-      metadata: { msg_type: 'ptc', workspace_id: 'ws-shared' },
+      metadata: { msg_type: 'agent', workspace_id: 'ws-shared' },
     },
   },
   {

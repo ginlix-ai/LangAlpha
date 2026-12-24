@@ -2,11 +2,41 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 
 import numpy as np
 import pandas as pd
 import pytest
+
+from src.data_client.yfinance.financial_source import _get_profile
+
+
+def test_complete_profile_never_reads_fast_info():
+    ticker = MagicMock(info={"currentPrice": 20, "marketCap": 1000, "currency": "USD", "exchange": "NMS"})
+    fallback = PropertyMock(side_effect=AssertionError("unexpected fallback"))
+    type(ticker).fast_info = fallback
+    with patch("src.data_client.yfinance.financial_source.yahoo_ticker", return_value=ticker):
+        row = _get_profile("AAPL")[0]
+    fallback.assert_not_called()
+    assert (row["price"], row["currency"], row["exchange"]) == (20, "USD", "NMS")
+
+
+def test_profile_fills_only_missing_quote_metadata():
+    ticker = MagicMock(info={"regularMarketPrice": 20, "marketCap": 1000, "currency": "USD", "exchange": None})
+    ticker.fast_info.get.return_value = "NMS"
+    with patch("src.data_client.yfinance.financial_source.yahoo_ticker", return_value=ticker):
+        row = _get_profile("AAPL")[0]
+    ticker.fast_info.get.assert_called_once_with("exchange")
+    assert (row["price"], row["currency"], row["exchangeShortName"]) == (20, "USD", "NMS")
+
+
+def test_missing_chart_key_keeps_the_price_and_other_metadata():
+    ticker = MagicMock(info={"regularMarketPrice": 20, "marketCap": 1000})
+    ticker.fast_info.get.side_effect = {"exchange": "NMS"}.__getitem__
+    with patch("src.data_client.yfinance.financial_source.yahoo_ticker", return_value=ticker):
+        row = _get_profile("AAPL")[0]
+    assert row["price"] == 20 and row["currency"] is None
+    assert row["exchange"] == row["exchangeShortName"] == "NMS"
 
 
 def _make_income_stmt_df(rows: list[tuple[str, list]], dates: list[str]) -> pd.DataFrame:
@@ -93,6 +123,16 @@ class TestGetIncomeStatementsPlaceholderRows:
         result = self._run(df)
         assert len(result) == 1
         assert result[0]["date"] == "2025-12-31"
+
+    def test_operating_revenue_stands_in_for_total(self):
+        # Yahoo stopped publishing Total Revenue in late 2026.
+        df = _make_income_stmt_df(
+            rows=[("Operating Revenue", [200.0]), ("Gross Profit", [80.0])],
+            dates=["2026-09-30"],
+        )
+        result = self._run(df)
+        assert result[0]["revenue"] == 200.0
+        assert result[0]["grossProfitRatio"] == 0.4
 
 
 @pytest.mark.parametrize(

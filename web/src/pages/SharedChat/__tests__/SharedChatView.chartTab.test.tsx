@@ -34,7 +34,7 @@ vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: () => viewport.isMobile }))
 
 // MessageList is mocked, so nothing registers with the dispatch-status
 // provider the view hosts above it.
-vi.mock('../../ChatAgent/hooks/usePTCDispatchStatus', () => ({
+vi.mock('../../ChatAgent/hooks/useAnalystDispatchStatus', () => ({
   DispatchStatusProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 
@@ -105,23 +105,23 @@ describe('SharedChatView chart cards', () => {
     const actions = await mount();
     expect(panelProps).toBeNull();
 
-    act(() => actions.onOpenChart!({ symbol: 'NVDA', timeframe: '1hour', workspaceId: 'ws-owner' }));
+    act(() => actions.onOpenPackTab!({ kind: 'pack', packKind: 'chart', ask: { symbol: 'NVDA', timeframe: '1hour', workspaceId: 'ws-owner' } }));
 
     await waitFor(() => expect(panelProps).not.toBeNull());
-    expect(panelProps!.target).toEqual({ kind: 'chart', symbol: 'NVDA', timeframe: '1hour', seq: 1 });
+    expect(panelProps!.target).toEqual({ kind: 'pack', packKind: 'chart', ask: { symbol: 'NVDA', timeframe: '1hour' }, seq: 1 });
     expect(panelProps!.workspaceId).toBe('');
     expect(panelProps!.singleFileMode).toBe(true);
-    expect(panelProps!.onOpenInMarketView).toBeUndefined();
+    expect(panelProps!.onOpenPage).toBeUndefined();
   });
 
   it('opens the chart beside the files where the share permits browsing', async () => {
     permissions.allow_files = true;
     const actions = await mount();
 
-    act(() => actions.onOpenChart!({ symbol: 'NVDA' }));
+    act(() => actions.onOpenPackTab!({ kind: 'pack', packKind: 'chart', ask: { symbol: 'NVDA' } }));
 
     await waitFor(() => expect(panelProps).not.toBeNull());
-    expect(panelProps!.target).toMatchObject({ kind: 'chart', symbol: 'NVDA' });
+    expect(panelProps!.target).toMatchObject({ kind: 'pack', packKind: 'chart', ask: { symbol: 'NVDA' } });
     expect(panelProps!.singleFileMode).toBe(false);
   });
 
@@ -129,7 +129,7 @@ describe('SharedChatView chart cards', () => {
     auth.isLoggedIn = false;
     const actions = await mount();
 
-    act(() => actions.onOpenChart!({ symbol: 'NVDA' }));
+    act(() => actions.onOpenPackTab!({ kind: 'pack', packKind: 'chart', ask: { symbol: 'NVDA' } }));
 
     expect(toast).toHaveBeenCalledTimes(1);
     expect(panelProps).toBeNull();
@@ -140,10 +140,10 @@ describe('SharedChatView chart cards', () => {
     auth.isInitialized = false;
     const actions = await mount();
 
-    act(() => actions.onOpenChart!({ symbol: 'NVDA' }));
+    act(() => actions.onOpenPackTab!({ kind: 'pack', packKind: 'chart', ask: { symbol: 'NVDA' } }));
 
     await waitFor(() => expect(panelProps).not.toBeNull());
-    expect(panelProps!.target).toMatchObject({ kind: 'chart', symbol: 'NVDA' });
+    expect(panelProps!.target).toMatchObject({ kind: 'pack', packKind: 'chart', ask: { symbol: 'NVDA' } });
     expect(toast).not.toHaveBeenCalled();
   });
 
@@ -152,7 +152,7 @@ describe('SharedChatView chart cards', () => {
     const actions = await mount();
     expect(getSharedFiles).not.toHaveBeenCalled();
 
-    act(() => actions.onOpenChart!({ symbol: 'NVDA' }));
+    act(() => actions.onOpenPackTab!({ kind: 'pack', packKind: 'chart', ask: { symbol: 'NVDA' } }));
 
     await waitFor(() => expect(panelProps?.files).toEqual(['report.md']));
     expect(panelProps!.filesLoading).toBe(false);
@@ -171,7 +171,7 @@ describe('SharedChatView chart cards', () => {
 
   it('never asks for a listing on a share that permits no browsing', async () => {
     const actions = await mount();
-    act(() => actions.onOpenChart!({ symbol: 'NVDA' }));
+    act(() => actions.onOpenPackTab!({ kind: 'pack', packKind: 'chart', ask: { symbol: 'NVDA' } }));
     await waitFor(() => expect(panelProps).not.toBeNull());
     expect(getSharedFiles).not.toHaveBeenCalled();
   });
@@ -180,7 +180,7 @@ describe('SharedChatView chart cards', () => {
     viewport.isMobile = true;
     const actions = await mount();
 
-    act(() => actions.onOpenChart!({ symbol: 'NVDA' }));
+    act(() => actions.onOpenPackTab!({ kind: 'pack', packKind: 'chart', ask: { symbol: 'NVDA' } }));
 
     await waitFor(() => expect(panelProps).not.toBeNull());
     expect(document.querySelector('.mobile-panel-overlay')).not.toBeNull();
@@ -193,7 +193,7 @@ describe('SharedChatView chart cards', () => {
 
   it('keeps the divider and side column on desktop', async () => {
     const actions = await mount();
-    act(() => actions.onOpenChart!({ symbol: 'NVDA' }));
+    act(() => actions.onOpenPackTab!({ kind: 'pack', packKind: 'chart', ask: { symbol: 'NVDA' } }));
     await waitFor(() => expect(panelProps).not.toBeNull());
     expect(document.querySelector('.chat-split-divider')).not.toBeNull();
     expect(document.querySelector('.mobile-panel-overlay')).toBeNull();

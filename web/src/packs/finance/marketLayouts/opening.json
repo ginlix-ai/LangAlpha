@@ -1,0 +1,10 @@
+{
+  "name": "Opening range",
+  "arrangement": "stack",
+  "timeframe": "5min",
+  "sessions": 156,
+  "openingMinutes": 15,
+  "panes": [{ "study": "price", "symbol": "$symbol", "volumeOverlays": ["session"] }],
+  "panels": ["opening-range"],
+  "onSelect": { "opening-range": { "before": 0, "after": 0 } }
+}

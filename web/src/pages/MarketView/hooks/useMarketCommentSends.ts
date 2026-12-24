@@ -15,14 +15,13 @@ type ChatCommentSendsOptions = Parameters<typeof useChatCommentSends>[0];
  * line naming a comment calls. The chart is the only target this page opens
  * a comment on; a file has no panel to open in here.
  */
-export function useMarketCommentSends({ onCommentSends, onOpenChartComment, ...chat }: Omit<ChatCommentSendsOptions, 'chatCovered'> & {
+export function useMarketCommentSends({ onCommentSends, onOpenChartComment, ...chat }: ChatCommentSendsOptions & {
   /** The chat's sends for the chart beside; null once this chat is gone. */
   onCommentSends?: (sends: Pick<ChatCommentSends, 'sender' | 'sends'> | null) => void;
   /** Brings a comment on the chart beside forward. */
   onOpenChartComment?: (comment: ArtifactCommentRef) => void;
 }): Pick<ChatCommentSends, 'deck' | 'take'> & { openers: ArtifactCommentOpeners | undefined } {
-  // The chat is always on screen beside the chart.
-  const { deck, take, sender, sends } = useChatCommentSends({ ...chat, chatCovered: () => false });
+  const { deck, take, sender, sends } = useChatCommentSends(chat);
   useEffect(() => {
     onCommentSends?.({ sender, sends });
   }, [onCommentSends, sender, sends]);

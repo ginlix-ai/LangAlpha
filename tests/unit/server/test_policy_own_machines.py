@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
-from ptc_agent.core.sandbox.providers import BROUGHT_KINDS, PROVIDER_KINDS, provider_class
+from harness.core.sandbox.providers import BROUGHT_KINDS, PROVIDER_KINDS, provider_class
 from tests.unit.server.policy_standing import standing_under
 from src.config.models import PolicyLayer
 from src.server.services.policy import ALLOW_ALL, OWN_MACHINES, merge

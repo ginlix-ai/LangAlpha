@@ -2,8 +2,9 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
 import {
   getOrder,
+  getOrderFacets,
   getOrders,
-  isOrderOpen,
+  isOrderLive,
   ordersQueryParams,
   type OrderFilters,
   type OrderPage,
@@ -13,7 +14,7 @@ import { useNoteOrderExists } from './useOrdersVisible';
 const ORDERS_PAGE_SIZE = 50;
 
 /**
- * The user's order attempts, newest first, paged on the server's keyset cursor.
+ * The user's orders, the open ones first, paged on the server's keyset cursor.
  *
  * A filter is part of the key rather than a client-side predicate: the page is
  * a slice of a ledger that keeps growing, so filtering the loaded pages would
@@ -34,6 +35,10 @@ export function useOrders(filters: OrderFilters = {}) {
   });
 }
 
+export function useOrderFacets() {
+  return useQuery({ queryKey: queryKeys.orders.facets(), queryFn: getOrderFacets, staleTime: 60_000 });
+}
+
 /** How often a surface watching an order still at the broker asks again. Long
  *  enough that a thread full of receipts is quiet, short enough that a fill
  *  lands while the reader is still looking at the card. The ledger itself moves
@@ -41,7 +46,7 @@ export function useOrders(filters: OrderFilters = {}) {
 const ORDER_POLL_MS = 30_000;
 
 export function pagesHoldOpenOrder(pages: OrderPage[] | undefined): boolean {
-  return !!pages?.some((page) => page.items.some((row) => isOrderOpen(row.status)));
+  return !!pages?.some((page) => page.items.some(isOrderLive));
 }
 
 /**
@@ -93,7 +98,7 @@ export function useOrder(
               ? false
               : ORDER_POLL_MS;
           }
-          return isOrderOpen(row.status) ? ORDER_POLL_MS : false;
+          return isOrderLive(row) ? ORDER_POLL_MS : false;
         }
       : false,
     retry: (failureCount, error) =>

@@ -14,11 +14,11 @@ import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-from ptc_agent.agent.middleware.compaction import CompactionMiddleware
-from ptc_agent.agent.middleware.compaction import compact as compact_module
-from ptc_agent.agent.middleware.compaction.compact import Compaction, Summarizer
-from ptc_agent.agent.middleware.compaction.summarize import Summary
-from ptc_agent.agent.middleware.compaction.notes import (
+from harness.agent.middleware.compaction import CompactionMiddleware
+from harness.agent.middleware.compaction import compact as compact_module
+from harness.agent.middleware.compaction.compact import Compaction, Summarizer
+from harness.agent.middleware.compaction.summarize import Summary
+from harness.agent.middleware.compaction.notes import (
     NotesDueMiddleware,
     NotesOffMiddleware,
     ThreadScratchpad,
@@ -26,28 +26,28 @@ from ptc_agent.agent.middleware.compaction.notes import (
     notes_due_at,
     render_pointer,
 )
-from ptc_agent.agent.middleware.compaction.summary_request import _summarizable
-from ptc_agent.agent.middleware.compaction.utils import (
+from harness.agent.middleware.compaction.summary_request import _summarizable
+from harness.agent.middleware.compaction.utils import (
     build_summary_message,
     count_tokens_claude,
     parse_summary_message,
 )
-from ptc_agent.agent.middleware.runtime_context import runtime_update_from_message
-from ptc_agent.agent.middleware.runtime_context.baseline import _retained_change_rows
-from ptc_agent.agent.middleware.runtime_context.durable import (
+from harness.agent.middleware.runtime_context import runtime_update_from_message
+from harness.agent.middleware.runtime_context.baseline import _retained_change_rows
+from harness.agent.middleware.runtime_context.durable import (
     DurableUpdate,
     build_update_message,
 )
-from ptc_agent.agent.middleware.runtime_context.frozen_prompt import STATE_SYSTEM_PIN
-from ptc_agent.agent.middleware.runtime_context.turn import (
+from harness.agent.middleware.runtime_context.frozen_prompt import STATE_SYSTEM_PIN
+from harness.agent.middleware.runtime_context.turn import (
     NOTES_CHECK_IN_ROW_KIND,
     NOTES_DUE_ROW_KIND,
     TURN_ROW_KIND,
 )
-from ptc_agent.agent.prompts import init_loader
-from ptc_agent.agent.transcript import TranscriptTarget, Window
-from ptc_agent.core.paths import WorkspaceLayout
-from tests.unit.ptc_agent.agent.prefix_stability import reply
+from harness.agent.prompts import init_loader
+from harness.agent.transcript import TranscriptTarget, Window
+from harness.core.paths import WorkspaceLayout
+from tests.unit.harness.agent.prefix_stability import reply
 
 THREAD = "a1b2c3d4-0000-4000-8000-000000000000"
 ROOT = WorkspaceLayout("/home/workspace", "acme").workspace
@@ -711,7 +711,7 @@ def _thought() -> AIMessage:
         (_pin(BEFORE), _thought(), False),
         (_pin(AFTER), _thought(), True),
         (_pin(BEFORE), AIMessage("On it.", id="msg_01"), True),
-        (_pin(BEFORE, "claude-opus-5-5"), _thought(), True),
+        (_pin(BEFORE, "claude-opus-5-6"), _thought(), True),
         ({}, _thought(), True),
     ],
     ids=["pinned-before", "pinned-after", "no-bound-thinking", "pinned-for-another-model", "no-pin"],
@@ -828,7 +828,7 @@ def test_the_reminder_measures_as_the_main_compaction_does():
     assert notes_due._token_threshold == 123_000
     assert notes_due._estimate.counter is _chars
     # And counts as the turn's model does, as the trigger counts it.
-    assert _middleware(model="claude-sonnet-5-5")._estimate.counter is count_tokens_claude
+    assert _middleware(model="claude-sonnet-5-6")._estimate.counter is count_tokens_claude
 
 
 def test_only_the_main_agents_copy_names_the_notes():

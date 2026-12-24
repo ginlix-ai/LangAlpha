@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import pytest
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     CoreConfig,
     DaytonaConfig,
     DockerConfig,
@@ -29,7 +29,7 @@ from ptc_agent.config.core import (
     SecurityConfig,
     validate_sandbox_api_keys,
 )
-from ptc_agent.config.utils import create_sandbox_config
+from harness.config.utils import create_sandbox_config
 
 
 # ---------------------------------------------------------------------------
@@ -592,7 +592,7 @@ class TestOfferedProviders:
         cfg.validate_api_keys()
 
     def test_the_agent_config_checks_the_offer_too(self):
-        from ptc_agent.config.agent import AgentConfig
+        from harness.config.agent import AgentConfig
 
         config = AgentConfig.model_construct(
             sandbox=SandboxConfig(

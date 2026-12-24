@@ -5,7 +5,7 @@
  * inert, rather than loading for good.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -17,7 +17,6 @@ vi.mock('../../hooks/useWorkspaceFiles', () => ({
   useWorkspaceFiles: () => ({ files: [], loading: false, error: null, refresh: vi.fn() }),
 }));
 vi.mock('../FilePanel', () => ({ default: () => null, SYSTEM_DIR_PREFIXES: [] }));
-vi.mock('../SandboxSettingsPanel', () => ({ default: () => <div data-testid="machine-settings" /> }));
 vi.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: 'light', setTheme: () => {} }),
 }));
@@ -28,6 +27,7 @@ vi.mock('@/pages/ChatAgent/utils/api', async (importActual) => ({
   getWorkspaceThreads: vi.fn().mockResolvedValue({ threads: [], total: 0 }),
 }));
 
+import { closeComputersPanel, useComputersPanel } from '../../hooks/computerPanelStore';
 import ThreadGallery from '../ThreadGallery';
 
 function renderGallery() {
@@ -64,15 +64,28 @@ describe('ThreadGallery: the header before and without the workspace row', () =>
     workspace.current = { data: undefined, error: Object.assign(new Error('Request failed with status code 500'), { response: { status: 500 } }) };
     renderGallery();
     await screen.findByRole('textbox');
-    fireEvent.click(machineIcon()!);
-    expect(screen.queryByTestId('machine-settings')).toBeNull();
+    expect(machineIcon()).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Computer settings' })).toBeNull();
   });
 
-  it('opens machine settings from the icon of a loaded workspace', async () => {
-    workspace.current = { data: { workspace_id: WORKSPACE_ID, name: 'Research', status: 'running', is_home: false }, error: null };
+  it.each([
+    { is_home: true, computer_id: 'machine' },
+    { is_home: false, computer_id: null },
+  ])('offers no computer controls for $is_home Home with computer $computer_id', async (row) => {
+    workspace.current = { data: { workspace_id: WORKSPACE_ID, name: 'Research', ...row }, error: null };
     renderGallery();
     await screen.findByRole('textbox');
-    fireEvent.click(machineIcon()!);
-    expect(screen.getByTestId('machine-settings')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Computer settings' })).toBeNull();
+  });
+
+  it('opens the assigned computer and carries the workspace for tool settings', async () => {
+    workspace.current = { data: { workspace_id: WORKSPACE_ID, name: 'Research', computer_id: 'machine', is_home: false }, error: null };
+    const { result } = renderHook(useComputersPanel);
+    renderGallery();
+    fireEvent.click(await screen.findByRole('button', { name: 'Computer settings' }));
+    expect(result.current.panel).toEqual({
+      view: 'details', computerId: 'machine', returnTo: { workspaceId: WORKSPACE_ID, name: 'Research' },
+    });
+    act(closeComputersPanel);
   });
 });

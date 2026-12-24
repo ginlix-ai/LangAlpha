@@ -544,7 +544,7 @@ def cell_14_retry_race(st: Stack) -> tuple[bool, str]:
     # `error` terminal. Override with GATE_FAIL_MODEL if your env differs.
     # Turn 1 must COMPLETE first: retry replays from the last checkpoint, and
     # a thread whose only run died at agent init has none (404 no_checkpoints).
-    fail_model = os.environ.get("GATE_FAIL_MODEL", "claude-sonnet-5-5")
+    fail_model = os.environ.get("GATE_FAIL_MODEL", "claude-sonnet-5-6")
     tid = st.settled_thread()
     code, resp = st.dispatch("A", QUICK_PROMPT, tid, llm_model=fail_model)
     if code not in (200, 202):
@@ -983,7 +983,7 @@ def cell_22_task_steer_vs_finish(st: Stack) -> tuple[bool, str]:
     ends delivered, resumed (a cause='resume' run reads it) or returned
     (with ``replay_facts.steering_returned``), exactly one of them.
 
-    Needs a real sandbox: a PTC turn in a running workspace launches the task.
+    Needs a real sandbox: a main-agent turn in a running workspace launches the task.
     Rep 1 steers mid-generation (the task's one model call is under way, so it
     misses it); rep 2 times the steer at rep 1's measured task duration.
     """

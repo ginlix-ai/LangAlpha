@@ -36,11 +36,25 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"
-    command: redis-server --requirepass ${REDIS_PASSWORD:-redis}
+    # The password goes to Redis as config on its standard input (`-`), never
+    # on its command line, where `ps` and `docker inspect` would show it. The
+    # sed escapes backslashes and double quotes for the config's quoting. A
+    # here-document rather than a pipe, so that Redis replaces the shell as
+    # PID 1 and gets the stop signal (and saves). `$$` keeps Compose from
+    # expanding the shell's own variables.
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-redis}"
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        pw=$$(printf '%s' "$$REDIS_PASSWORD" | sed 's/[\\"]/\\&/g')
+        exec docker-entrypoint.sh redis-server - <<EOF
+        requirepass "$$pw"
+        EOF
     volumes:
       - langalpha-redis-data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-redis}", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -74,6 +88,8 @@ services:
     depends_on:
       cli:
         condition: service_completed_successfully
+    # Also how the Docker provider finds the bridge gateway it publishes
+    # preview ports on for this container to dial, on a Linux host.
     extra_hosts:
       - "host.docker.internal:host-gateway"
     init: true
@@ -81,11 +97,22 @@ services:
     mem_limit: 8g
     memswap_limit: 8g
     restart: unless-stopped
+    # On every interface: Docker computers on Linux reach the API through the
+    # Docker bridge (host.docker.internal), which a port bound to 127.0.0.1
+    # does not answer. With no sign-in, anything that reaches this port acts as
+    # you. On Linux a port Docker publishes skips ufw's rules, so ufw does not
+    # close it (rules in the DOCKER-USER chain do). To keep it off the network,
+    # set BACKEND_BIND to 127.0.0.1 (this machine only; on Linux that also
+    # cuts off Docker computers, as above) or to one interface's address, such
+    # as a VPN's.
     ports:
-      - "${BACKEND_PORT:-8000}:8000"
+      - "${BACKEND_BIND:-0.0.0.0}:${BACKEND_PORT:-8000}:8000"
     env_file: .env
     environment:
       BYOK_ENCRYPTION_KEY: ${BYOK_ENCRYPTION_KEY:-langalpha-local-dev-encryption-key}
+      # The web container's proxy names the API by its service name; an
+      # open-source server refuses a Host it does not know.
+      SERVER_ALLOWED_HOSTS: ${SERVER_ALLOWED_HOSTS:-backend}
       # `make up PROVIDER=...` sets this in the shell, which env_file never reads.
       SANDBOX_PROVIDER: ${SANDBOX_PROVIDER:-}
       # Default to Docker service names for inter-container networking.
@@ -114,6 +141,8 @@ services:
       - ./config.yaml:/app/config.yaml
       - ./mcp_servers:/app/mcp_servers
       - ./plugins:/app/plugins
+      # Sample packs, for a config.yaml that lists examples/packs in pack_roots.
+      - ./examples:/app/examples:ro
       - ./scripts:/app/scripts
       - ./alembic.ini:/app/alembic.ini
       - ./migrations:/app/migrations
@@ -183,13 +212,60 @@ services:
       backend:
         condition: service_healthy
 
+  # Monid adapter: the alt-data channels' one MCP tool, run_channel, over
+  # Monid's REST API. The backend's egress relay dials it at 127.0.0.1:7782
+  # and sends the Monid key; the adapter holds none. It shares the backend's
+  # network, so that address reaches it here as on a host-networked server,
+  # and only the backend container reaches it. The channels run once
+  # MONID_API_KEY is set, in .env or in the app's setup, and the egress relay
+  # is on (EGRESS_RELAY_SECRET in .env).
+  monid-adapter:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.dev
+      args:
+        INSTALL_OBSERVABILITY: ${INSTALL_OBSERVABILITY:-${OTEL_EXPORTER_OTLP_ENDPOINT:+true}}
+        INSTALL_CLAUDE_CODE: ${INSTALL_CLAUDE_CODE:-false}
+    init: true
+    restart: unless-stopped
+    network_mode: "service:backend"
+    # The backend's network is joined when this container is created, so a
+    # recreated backend (an .env change, `up -d --no-deps backend`) leaves it
+    # unreachable. Recreate both together:
+    #   docker compose up -d --no-deps backend monid-adapter
+    depends_on:
+      backend:
+        condition: service_started
+        restart: true
+    # No env_file: the relay sends the Monid key per call, so the adapter
+    # takes only what it reads, never the backend's secrets.
+    environment:
+      # Fixed: the monid server's mcp.json entry dials exactly this address.
+      MONID_ADAPTER_LISTEN: 127.0.0.1:7782
+      MONID_API_BASE_URL: ${MONID_API_BASE_URL:-}
+      # Picks the config overlay (log level and format).
+      APP_ENV: ${APP_ENV:-}
+    # Its own entrypoint: the image's waits for the database, which the
+    # adapter never opens and is given no address for.
+    entrypoint: ["uv", "run", "python", "-m", "src.server.monid_adapter"]
+    volumes:
+      - ./src:/app/src
+      - ./plugins:/app/plugins
+      - ./libs/market-protocol:/app/libs/market-protocol
+      - ./libs/chartkit:/app/libs/chartkit
+      - ./libs/edgar-engine:/app/libs/edgar-engine
+
   frontend:
     image: node:22-alpine
     working_dir: /app
     command: sh -c "npm install -g pnpm@12 && pnpm install --frozen-lockfile && pnpm dev --host 0.0.0.0"
     restart: unless-stopped
+    # This machine only. To open the app from other machines, set
+    # FRONTEND_BIND=0.0.0.0 and PUBLIC_APP_URL to the address they open
+    # (http://<host>:5173) in .env, and VITE_DEV_ALLOWED_HOSTS in web/.env to
+    # its name if that is not an IP address.
     ports:
-      - "${FRONTEND_PORT:-5173}:5173"
+      - "${FRONTEND_BIND:-127.0.0.1}:${FRONTEND_PORT:-5173}:5173"
     environment:
       VITE_PROXY_BACKEND: http://backend:8000
     volumes:

@@ -91,7 +91,7 @@ export function CommandStopButton({ command }: { command: CommandRun }) {
         type="button"
         className={STOP}
         disabled={stopping}
-        aria-label={t('chat.commands.stopLabel', { name })}
+        aria-label={t('chatView:chat.commands.stopLabel', { name })}
         onClick={(event) => {
           // A row that opens something holds this button; the stop is all it does.
           event.stopPropagation();
@@ -100,11 +100,11 @@ export function CommandStopButton({ command }: { command: CommandRun }) {
         }}
       >
         <Square aria-hidden className="h-2 w-2 shrink-0" fill="currentColor" strokeWidth={0} />
-        {stopping ? t('chat.stopping') : t('chat.stop')}
+        {stopping ? t('chatView:chat.stopping') : t('chatView:chat.stop')}
       </button>
       {failed && (
         <span role="alert" className="shrink-0 text-[0.71875rem] text-(--color-icon-danger)">
-          {t('chat.commands.stopFailed')}
+          {t('chatView:chat.commands.stopFailed')}
         </span>
       )}
     </>

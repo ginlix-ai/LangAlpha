@@ -2,9 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { queryOptions, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../lib/queryKeys';
+import { invalidateMcpFanout } from './mcpFanout';
 import { FAIL_FAST_OFFLINE } from '../lib/network';
 import { needsDiscoveryProbe, PROBE_KICK_WINDOW_MS } from '../pages/ChatAgent/components/mcp/mcpState';
 import { useAccount } from './useAccount';
+import { settledServerPacks, useServedPacks } from './useServerPacks';
+import { BROKERAGE_REGISTRY, offeredBrokerageRegistry } from '../lib/brokerageRegistry';
+import { BUILD_PACKS, type OfferedPacks } from '../packs/offered';
 import {
   getWorkspaceMcpServers,
   addWorkspaceMcpServer,
@@ -28,9 +32,8 @@ import {
   mergeOrderApproval,
   importMcpCatalogServers,
   disconnectMcpOauth,
-  refreshMcpOauthSchemas,
-  getBrokerages,
-  setBrokerageEnabled,
+  refreshMcpServerTools,
+  type Brokerage,
   type CatalogServer,
   type CatalogServerList,
   type EffectiveServerList,
@@ -49,42 +52,6 @@ import {
  * The enabled toggle is OPTIMISTIC with rollback on error (plan requirement):
  * the row flips instantly, and reverts if the PATCH fails.
  */
-
-// ---------------------------------------------------------------------------
-// Invalidation
-// ---------------------------------------------------------------------------
-
-/**
- * One blast radius for every mutation that changes what an MCP row looks like:
- * `queryKeys.mcp.all`.
- *
- * A server lives on the account and every workspace lists it, so creating,
- * editing, deleting or disconnecting one, from either surface, changes the
- * catalog and each workspace's effective list at once. Invalidating only the
- * surface that asked leaves the other showing the pre-edit definition, which
- * is the drift these three different radii had already produced.
- *
- * Exported because callers outside this module need the same radius without
- * re-deciding it: a bulk MCP action on the Plugins page reaching for the
- * plugin-wide fan-out instead would drop the skills and vault caches too, which
- * an MCP change cannot have altered.
- *
- * The radius covers the cached probe verdicts (`queryKeys.mcp.probes`) on
- * purpose: a vault mutation answers their `missing_secrets`.
- */
-export function invalidateMcpFanout(qc: QueryClient) {
-  qc.invalidateQueries({ queryKey: queryKeys.mcp.all });
-  // Plugin cards list their still-owned components as chips, so deleting or
-  // customizing a server changes what the Plugins tab should show. The
-  // dependency runs one way only — the plugin fanout already invalidates this
-  // key — so naming it here is what keeps the two tabs from disagreeing. Only
-  // the list: the catalog beside it marks installed from plugin rows, which no
-  // server or key change touches, and each read of it is the whole listing.
-  qc.invalidateQueries({ queryKey: queryKeys.plugins.list() });
-  // The subagents list says which preferred connectors are off or gone and
-  // whether a brokerage is connected.
-  qc.invalidateQueries({ queryKey: queryKeys.subagents.all });
-}
 
 // ---------------------------------------------------------------------------
 // Anti-flicker
@@ -707,11 +674,11 @@ export function useDisconnectMcpOauth() {
   });
 }
 
-/** Host-side schema re-discovery for an OAuth-connected server. */
-export function useRefreshMcpOauthSchemas() {
+/** Ask a remote server for its tool list now. */
+export function useRefreshMcpServerTools() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (name: string) => refreshMcpOauthSchemas(name),
+    mutationFn: (name: string) => refreshMcpServerTools(name),
     onSuccess: () => {
       invalidateMcpFanout(queryClient);
     },
@@ -724,26 +691,42 @@ export function useRefreshMcpOauthSchemas() {
  * The shipped brokerage registry, as one query: the hook below renders it, and
  * a connect that has to know which vendor an address belongs to before it can
  * ask anything awaits the same query rather than reading an unanswered list as
- * "no vendor".
+ * "no vendor". A server that does not run the pack keeping the registry lists
+ * no vendors, answered here without a request.
  */
-export const brokeragesQuery = queryOptions({
-  queryKey: queryKeys.brokerages.list(),
-  // Read at call time, not when this module loads: every importer of this
-  // file would otherwise touch the API module just by importing it.
-  queryFn: () => getBrokerages(),
-  // What this build ships cannot change under a running page.
-  staleTime: Infinity,
-});
+export function brokeragesQuery(offered: OfferedPacks) {
+  const registry = offeredBrokerageRegistry(offered);
+  return queryOptions({
+    queryKey: registry ? queryKeys.brokerages.list() : queryKeys.brokerages.none(),
+    queryFn: (): Promise<Brokerage[]> => (registry ? registry.list() : Promise.resolve([])),
+    // A running server's list does not change; whether it keeps one is the key.
+    staleTime: Infinity,
+  });
+}
 
+/** The registry for a connect, once the server has said which packs it runs. */
+export async function fetchBrokerages(queryClient: QueryClient): Promise<Brokerage[]> {
+  return queryClient.fetchQuery(brokeragesQuery(await settledServerPacks(queryClient)));
+}
+
+/**
+ * The list as a surface draws it: settled in the app, and the build's packs on
+ * a page that reads no features (a shared thread), where a stored tool row
+ * still names its broker.
+ */
 export function useBrokerages() {
-  return useQuery(brokeragesQuery);
+  const offered = useServedPacks();
+  return useQuery({ ...brokeragesQuery(offered ?? BUILD_PACKS), enabled: offered !== undefined });
 }
 
 export function useToggleBrokerage() {
   const queryClient = useQueryClient();
   return useMutation({
+    // Only a vendor the registry listed has a switch, so the build keeps one.
     mutationFn: ({ name, enabled }: { name: string; enabled: boolean }) =>
-      setBrokerageEnabled(name, enabled),
+      BROKERAGE_REGISTRY
+        ? BROKERAGE_REGISTRY.setEnabled(name, enabled)
+        : Promise.reject(new Error('This build keeps no brokerage registry')),
     // The shared catalog radius, not just the MCP keys: this writes a catalog
     // row, and a plugin card lists the rows it still owns.
     onSuccess: () => invalidateMcpFanout(queryClient),

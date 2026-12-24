@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.server.services.computer_manager import ComputerManager
-from src.server.services.computer_errors import ComputerBusyError
+from src.server.contracts.computer_errors import ComputerBusyError
 from src.server.services.computer_manager._move import _PUT_BACK_GIVE_UP_S, _folder_held
 from src.server.services.persistence.transfer import SYNC_MARKER_NAME
 from src.server.services.workspace_move import MoveNoRoom, move_error, move_from_row
@@ -159,7 +159,7 @@ async def test_a_stopped_source_is_started_to_take_its_folder_back(put_back):
 
     put_back.manager.wake_computer.assert_awaited_once_with(SOURCE, user_id="user-1")
     put_back.clear.assert_awaited_once_with(
-        put_back.runtime, ROOT, f"move-{MOVE_ID}", "Research", "finish"
+        put_back.runtime, ROOT, f"move-{MOVE_ID}", "Research", "finish", workspace_id="ws-1"
     )
     (command,) = put_back.runtime.exec.await_args.args
     assert f"mv {ROOT}/{AWAY} {ROOT}/Research" in command

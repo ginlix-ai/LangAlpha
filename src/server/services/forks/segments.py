@@ -116,3 +116,29 @@ def _state_of(segment: BorrowedSegment, found: BorrowedRows, readable: bool) -> 
             break
         through = turn_index
     return SegmentState("changed", through)
+
+
+def last_file_shown(
+    first: int, last: int, segment: BorrowedSegment | None, state: SegmentState | None
+) -> int | None:
+    """The last of a segment's files ``first`` to ``last`` that still holds
+    what the fork saw, None when none does. A source edited or regenerated since the fork has rewritten
+    its files from the changed turn on, so a changed segment reads only
+    through the turns it still shows (``SegmentState.upper``, as the chat's
+    replay bounds it). A turn that never checkpointed has no file. Older
+    forks without a reliable mapping must still fail closed."""
+    if segment is None or state is None:
+        return None
+    if state.state == "shown":
+        return last
+    top = state.upper(segment, segment.through_turn + 1)
+    if top is None:
+        return None
+    if segment.file_turns:
+        if len(segment.file_turns) != last - first + 1:
+            return None
+        count = sum(turn <= top for turn in segment.file_turns)
+        return first + count - 1 if count else None
+    if last - first != segment.through_turn - segment.first_turn:
+        return None
+    return first + top - segment.first_turn

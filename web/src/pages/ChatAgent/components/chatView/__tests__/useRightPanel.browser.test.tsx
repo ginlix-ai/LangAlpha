@@ -71,7 +71,7 @@ describe('the agent using the browser', () => {
     expect(result.current.browserViewFor('ws').getSnapshot().agent).toEqual({ key: 'reading', detail: null });
   });
 
-  it('brings no tab up for a reader who has not turned the browser on', () => {
+  it('keeps the tab closed when Browser is off for the reader', () => {
     const result = open({ browserOn: false });
     act(() => result.current.handleBrowserUse(use()));
     expect(result.current.rightPanelType).not.toBe('file');

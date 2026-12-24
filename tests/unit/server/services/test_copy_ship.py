@@ -22,12 +22,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from ptc_agent.agent.tools import copy_file as cf
-from ptc_agent.agent.tools.computer_reach import ComputerTarget, ComputerUnreachable
-from ptc_agent.core.paths import lexical_path
-from ptc_agent.core.project_context import ProjectContext
-from src.server.services.persistence import blobs, ship, transfer
+from harness.agent.tools import copy_file as cf
+from harness.agent.tools.computer_reach import ComputerTarget, ComputerUnreachable
+from harness.core.paths import lexical_path
+from harness.core.sandbox.runtime import ExecResult
+from harness.core.project_context import ProjectContext
+from src.server.services.persistence import blobs, runtime_call, ship
 from src.server.services.persistence.ship import StoreUnreachable, ship_via_store
+from tests.unit.sandbox_call_fakes import FakeSandboxCalls
 
 USER = "user-ship"
 
@@ -106,7 +108,7 @@ def store(bucket, monkeypatch):
     return bucket
 
 
-class Machine:
+class Machine(FakeSandboxCalls):
     """A computer's sandbox calls, served from a local folder, the transfer
     runtime run as the python3 subprocess a computer runs."""
 
@@ -119,14 +121,14 @@ class Machine:
         )
         self.runtime = SimpleNamespace(exec=self._exec, upload_file=self._upload)
 
-    async def _runtime_call(self, fn, *args, retry_policy=None):
-        return await fn(*args)
+    async def _runtime_call(self, fn, *args, retry_policy=None, **kwargs):
+        return await fn(*args, **kwargs)
 
     async def _exec(self, command, timeout):
         done = await asyncio.to_thread(
             subprocess.run, ["bash", "-c", command], capture_output=True, text=True, timeout=timeout
         )
-        return SimpleNamespace(stdout=done.stdout, exit_code=done.returncode)
+        return ExecResult(stdout=done.stdout, stderr=done.stderr, exit_code=done.returncode)
 
     async def _upload(self, content: bytes, path: str) -> None:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -258,6 +260,7 @@ def _carried(tree: dict[str, tuple]) -> dict[str, tuple]:
     }
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_a_folder_goes_through_the_store_as_it_is(machines, store):
@@ -272,6 +275,7 @@ async def test_a_folder_goes_through_the_store_as_it_is(machines, store):
     assert not [p for p in (a / "_internal").rglob("*") if p.is_file() and "packs" in str(p)]
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_what_the_store_holds_is_not_uploaded_again(machines, store):
@@ -289,6 +293,7 @@ async def test_what_the_store_holds_is_not_uploaded_again(machines, store):
     assert (b / "three/notes.md").read_text() == "changed\n"
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_a_file_goes_through_the_store_keeping_its_mode(machines, store):
@@ -303,6 +308,7 @@ async def test_a_file_goes_through_the_store_keeping_its_mode(machines, store):
     assert not _leftovers(a, b)
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_a_merge_through_the_store_keeps_the_folder_it_merges_into(machines, store):
@@ -328,6 +334,7 @@ async def test_a_merge_through_the_store_keeps_the_folder_it_merges_into(machine
     assert not _leftovers(a, b)
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_a_folder_over_the_limit_is_refused_before_it_is_read(machines, store, monkeypatch):
@@ -340,6 +347,7 @@ async def test_a_folder_over_the_limit_is_refused_before_it_is_read(machines, st
     assert not _leftovers(a, b)
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_a_destination_without_the_store_leaves_the_route(machines, store, monkeypatch):
@@ -359,6 +367,7 @@ async def test_a_destination_without_the_store_leaves_the_route(machines, store,
         await _ship(mac, shipment, cloud)
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_a_blob_the_store_no_longer_holds_leaves_the_route(machines, store, monkeypatch):
@@ -390,6 +399,7 @@ async def test_no_store_route_carries_through_the_server(machines):
     assert not _leftovers(a, b)
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_a_read_only_folder_lands_read_only_and_leaves_nothing(machines, store):
@@ -408,6 +418,7 @@ async def test_a_read_only_folder_lands_read_only_and_leaves_nothing(machines, s
             (b / "ws/locked/inner").chmod(0o755)
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_the_computers_own_folder_is_not_read(machines, store):
@@ -448,17 +459,18 @@ sys.exit(rt._main(sys.argv))
 """
 
 
+@pytest.mark.needs_host("loopback")
 @pytest.mark.enable_socket
 @pytest.mark.asyncio
 async def test_a_runtime_from_before_a_copys_rules_is_replaced_before_it_scans(machines, store):
     mac, cloud, a, b = machines
     top = _project(a)
-    script = Path(transfer._script_path(mac.sandbox))
+    script = Path(runtime_call._script_path(mac.sandbox))
     script.parent.mkdir(parents=True, exist_ok=True)
-    script.write_text(_STALE_RUNTIME.format(real=str(transfer._TRANSFER_RUNTIME_SOURCE)))
+    script.write_text(_STALE_RUNTIME.format(real=str(runtime_call._TRANSFER_RUNTIME_SOURCE)))
     await cf.copy_file(mac, "proj", cloud, "ws/proj", ship=_ship)
     assert _tree(b / "ws/proj") == _carried(_tree(top))
-    assert script.read_bytes() == transfer._TRANSFER_RUNTIME_SOURCE.read_bytes()
+    assert script.read_bytes() == runtime_call._TRANSFER_RUNTIME_SOURCE.read_bytes()
 
 
 @pytest.mark.asyncio

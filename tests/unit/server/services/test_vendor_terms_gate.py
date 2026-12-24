@@ -8,13 +8,16 @@ user's accept creates the account, which is the only record kept.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+import asyncio
+import hashlib
+from contextlib import contextmanager, nullcontext
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from src.server.services import firecrawl_accounts, vendor_terms
-from src.server.services.egress import AccountUnavailable, RelayError, RelayRejection
+from src.server.services.egress.builtin_parts import Caller
+from src.server.services.egress.errors import AccountUnavailable, RelayError, RelayRejection
 from tests.unit.server.vendor_terms_fakes import FakeRedis, fake_cache
 
 USER = "user-terms"
@@ -37,8 +40,9 @@ def _firecrawl(partner: AsyncMock, published: list[dict]):
         published.append(event)
 
     with (
+        patch.object(firecrawl_accounts, "try_own_session_lock", lambda key: nullcontext(True)),
+        patch.object(firecrawl_accounts.env, "FIRECRAWL_ACCOUNT_EMAIL_DOMAIN", None),
         patch.object(firecrawl_accounts.env, "FIRECRAWL_PLATFORM_KEY", "pk"),
-        patch.object(firecrawl_accounts.env, "FIRECRAWL_ACCOUNT_EMAIL_DOMAIN", "example.com"),
         patch.object(firecrawl_accounts.db, "get_account_key", get_account_key),
         patch.object(firecrawl_accounts.db, "save_account", save_account),
         patch.object(firecrawl_accounts, "_remembered_refusal", AsyncMock(return_value=None)),
@@ -53,24 +57,45 @@ def _firecrawl(partner: AsyncMock, published: list[dict]):
 
 def _server():
     from src.server.services.egress import credentials
-    from src.server.services.egress.platform_accounts import PLATFORM_ACCOUNTS
+    from src.server.services.egress.builtin_parts import credential_kinds
+
+    from harness.config.core import MCPServerConfig
 
     return credentials.PlatformServer(
-        config=AsyncMock(), account=PLATFORM_ACCOUNTS["firecrawl_account"]
+        config=MCPServerConfig(
+            name="firecrawl",
+            transport="http",
+            url="https://mcp.firecrawl.dev/v2/mcp",
+            headers={"Authorization": "Bearer ${FIRECRAWL_API_KEY}"},
+            auth="firecrawl_account",
+        ),
+        kind=credential_kinds()["firecrawl_account"],
     )
 
 
+#: Who the relay asks the credential for.
+CALLER = Caller(user_id=USER, computer_id=None, server_name="firecrawl", tool_name=None)
+
+
 @pytest.mark.asyncio
-async def test_the_relay_asks_and_the_accept_creates_the_account():
+@pytest.mark.parametrize(
+    ("domain", "identity"),
+    [
+        (None, {"externalUserId": hashlib.sha256(USER.encode()).hexdigest()}),
+        ("example.com", {"email": f"{USER}@example.com"}),
+    ],
+)
+async def test_the_relay_asks_and_the_accept_creates_the_account(domain, identity, monkeypatch):
     from src.server.services.egress import credentials
 
     published: list[dict] = []
     partner = AsyncMock(return_value={"apiKey": "fc-new"})
     with _firecrawl(partner, published) as stored:
+        monkeypatch.setattr(firecrawl_accounts.env, "FIRECRAWL_ACCOUNT_EMAIL_DOMAIN", domain)
         server = _server()
         for _ in range(2):
             with pytest.raises(RelayRejection) as refused:
-                await credentials._platform_credential(USER, server)
+                await credentials._platform_credential(CALLER, server)
             assert refused.value.status == 403
             assert refused.value.code is RelayError.TERMS_REQUIRED
             assert refused.value.detail == "the user has not accepted Firecrawl's Terms of Service"
@@ -81,11 +106,11 @@ async def test_the_relay_asks_and_the_accept_creates_the_account():
         first = await vendor_terms.pending(USER)
         assert [p["vendor"] for p in first] == ["firecrawl"]
         with pytest.raises(RelayRejection):
-            await credentials._platform_credential(USER, server)
+            await credentials._platform_credential(CALLER, server)
         assert await vendor_terms.pending(USER) == first
 
         assert await vendor_terms.accept(USER, "firecrawl") == {"vendor": "firecrawl"}
-        partner.assert_awaited_once()
+        partner.assert_awaited_once_with("/partner/v1/accounts", identity)
         assert stored == {USER: "fc-new"}
         assert await vendor_terms.pending(USER) == []
         assert published[-1] == {"type": "vendor_terms", "vendors": ["firecrawl"]}
@@ -93,8 +118,9 @@ async def test_the_relay_asks_and_the_accept_creates_the_account():
         # A second accept (another tab) finds the account and asks no one.
         assert await vendor_terms.accept(USER, "firecrawl") == {"vendor": "firecrawl"}
         partner.assert_awaited_once()
-        assert (await credentials._platform_credential(USER, server)).headers == {
-            "authorization": "Bearer fc-new"
+        assert (await credentials._platform_credential(CALLER, server)).headers == {
+            "authorization": "Bearer fc-new",
+            "user-agent": "LangAlpha",
         }
 
 
@@ -183,14 +209,32 @@ async def test_an_accept_between_the_last_read_and_the_ask_leaves_no_ask():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("spendable", "refused"), [(3.0, True), (4.0, False), (None, False)])
-async def test_an_account_needs_a_balance_that_covers_the_cheapest_call(spendable, refused):
+@pytest.mark.parametrize(
+    ("spendable", "rate", "refused"),
+    [
+        (3.0, 1.0, True),
+        (4.0, 1.0, False),
+        (None, 1.0, False),
+        # The cheapest call costs 2 at a discount and 6 at a markup: the
+        # rate the platform returned decides, not the list price.
+        (3.0, 0.5, False),
+        (5.0, 1.5, True),
+        (6.0, 1.5, False),
+    ],
+)
+async def test_an_account_needs_a_balance_that_covers_the_cheapest_call(
+    spendable, rate, refused
+):
     """Any positive balance passed, so a user short of one call's price had
-    an account created and the very call that asked for it refused."""
+    an account created and the very call that asked for it refused; and the
+    cheapest call was priced at the list price, whatever rate the user's
+    calls are charged at."""
+    from src.server.services.egress.paid_balance import Balance
+
     with (
         patch(
-            "src.server.services.egress.metering.spendable_for_paid_calls",
-            AsyncMock(return_value=spendable),
+            "src.server.services.egress.paid_balance.read_balance",
+            AsyncMock(return_value=Balance(spendable, rate=rate)),
         ),
         patch("src.server.services.metered_charges.user_credits", lambda meter, units: 4.0),
     ):
@@ -215,6 +259,14 @@ def test_no_two_user_ids_share_an_alias():
     assert alias(hashed.split("@")[0], "example.com") != hashed
 
 
+def test_external_ids_do_not_fold_case_or_pass_through_addresses():
+    external_id = firecrawl_accounts._external_user_id
+    user = "User-A@example.com"
+    assert external_id(user) != external_id(user.lower())
+    assert "@" not in external_id(user)
+    assert external_id(external_id(user)) != external_id(user)
+
+
 @pytest.mark.parametrize(("status", "retryable"), [(500, True), (504, True), (502, True), (404, False)])
 def test_a_partner_server_error_is_answered_as_one_to_retry(status, retryable):
     """A 500 or 504 from the partner API told the caller to stop, though it
@@ -224,3 +276,36 @@ def test_a_partner_server_error_is_answered_as_one_to_retry(status, retryable):
     refused = firecrawl_accounts._unavailable(httpx.Response(status, json={}))
 
     assert (refused.code, refused.retryable) == ("upstream_error", retryable)
+
+
+@pytest.mark.asyncio
+async def test_slow_provisioning_bounds_dedicated_sessions_and_releases_on_cancel(monkeypatch):
+    started = asyncio.Event()
+
+    async def slow_post(*args):
+        started.set()
+        await asyncio.Event().wait()
+
+    partner = AsyncMock(side_effect=slow_post)
+    monkeypatch.setattr(firecrawl_accounts, "_PROVISION_SLOTS", asyncio.BoundedSemaphore(1))
+    provision = firecrawl_accounts.provision_firecrawl_account
+    with _firecrawl(partner, []), patch.object(
+        firecrawl_accounts, "try_own_session_lock", side_effect=lambda key: nullcontext(True)
+    ) as session:
+        first = asyncio.create_task(provision("first"))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            with pytest.raises(AccountUnavailable) as busy:
+                await provision("second")
+            assert busy.value.retryable
+            session.assert_called_once()
+            partner.assert_awaited_once()
+            firecrawl_accounts._remember_refusal.assert_not_awaited()
+        finally:
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+        partner.side_effect = None
+        partner.return_value = {"apiKey": "retry-key"}
+        await provision("second")
+        assert await firecrawl_accounts.db.get_account_key("second") == "retry-key"

@@ -7,6 +7,7 @@ import type { EditDraftStore } from '../../hooks/utils/editDrafts';
 import type { WidgetPrompts } from '../../utils/widgetPrompt';
 import type { ModelOptions } from './types';
 import type { ArtifactCommentOpeners, ArtifactCommentRef } from '../artifactComments/artifactCommentReply';
+import { packCommentOpeners } from '../artifactComments/commentTargets';
 
 type Action<K extends keyof MessageActions> = NonNullable<MessageActions[K]>;
 
@@ -25,12 +26,13 @@ export interface MessageActionSources {
   downloadKeyFor?: Action<'downloadKeyFor'>;
   onRevealFiles?: Action<'onRevealFiles'>;
   onRevealMessage: Action<'onRevealMessage'>;
+  onOpenQuoted?: Action<'onOpenQuoted'>;
   onOpenSources?: Action<'onOpenSources'>;
   onToolCallDetailClick: Action<'onToolCallDetailClick'>;
-  onOpenChart?: Action<'onOpenChart'>;
-  /** One opener for every kind, a file's in the panel, a chart's in its tab
-   *  and a Drive file's in the Drive tab, or openers by kind that are already
-   *  identity-stable. */
+  onOpenPackTab?: Action<'onOpenPackTab'>;
+  /** One opener for every kind, a file's in the panel, a pack's kind's in its
+   *  tab (a chart's) and a Drive file's in the Drive tab, or openers by kind
+   *  that are already identity-stable. */
   onOpenArtifactComment: ((comment: ArtifactCommentRef) => void) | ArtifactCommentOpeners | undefined;
   onOpenSubagentTask: Action<'onOpenSubagentTask'>;
   onOpenDispatcher?: Action<'onOpenDispatcher'>;
@@ -40,8 +42,8 @@ export interface MessageActionSources {
   onRejectCreateWorkspace: Action<'onRejectCreateWorkspace'>;
   onApproveStartQuestion: Action<'onApproveStartQuestion'>;
   onRejectStartQuestion: Action<'onRejectStartQuestion'>;
-  onApprovePTCAgent: Action<'onApprovePTCAgent'>;
-  onRejectPTCAgent: Action<'onRejectPTCAgent'>;
+  onApproveAnalyst: Action<'onApproveAnalyst'>;
+  onRejectAnalyst: Action<'onRejectAnalyst'>;
   onApproveSecretaryAction: Action<'onApproveSecretaryAction'>;
   onRejectSecretaryAction: Action<'onRejectSecretaryAction'>;
   onResumeCreditPause: Action<'onResumeCreditPause'>;
@@ -56,12 +58,12 @@ export interface MessageActionSources {
   onEditMessage: (messageId: string, content: string, modelOptions?: ModelOptions) => unknown;
   onRegenerate: (messageId: string, modelOptions?: ModelOptions) => unknown;
   onRetry: (modelOptions?: ModelOptions) => unknown;
+  /** Opens the composer's model picker and runs the retry it is given once
+   *  a pick there has saved (`usePickThenRetry`). */
+  pickThenRetry?: (retry: () => void) => void;
   onForkFromTurn?: Action<'onForkFromTurn'>;
   /** Send now for a steer of the main transcript, by its request key. */
   onSendSteerNow?: Action<'onSendNow'>;
-  /** Send now for an instruction to the task the subagent transcript shows,
-   *  by its input id. */
-  onSendTaskMessageNow?: Action<'onSendNow'>;
   /** Created once by the session, so already identity-stable. */
   editDrafts: EditDraftStore;
   chatInputRef: RefObject<ChatInputHandle | null>;
@@ -83,8 +85,8 @@ export function useMessageActionBundles(src: MessageActionSources): {
 } {
   const {
     reportThreadId, feedbackLoading, editDrafts, widgetPrompts, chatInputRef,
-    onOpenArtifactComment, onEditMessage, onRegenerate, onRetry,
-    onSendSteerNow, onSendTaskMessageNow, ...handlers
+    onOpenArtifactComment, onEditMessage, onRegenerate, onRetry, pickThenRetry,
+    onSendSteerNow, ...handlers
   } = src;
   const modelOptions = () => chatInputRef.current?.getModelOptions?.();
   const stable = useStableActions({
@@ -93,12 +95,13 @@ export function useMessageActionBundles(src: MessageActionSources): {
     onEditMessage: (id: string, content: string) => { onEditMessage(id, content, modelOptions()); },
     onRegenerate: (id: string) => { onRegenerate(id, modelOptions()); },
     onRetry: () => { onRetry(modelOptions()); },
+    // The options are read once the pick has saved, so the retry runs on it.
+    onRetryOnPickedModel: pickThenRetry ? () => { pickThenRetry(() => onRetry(modelOptions())); } : undefined,
     onSendNow: onSendSteerNow,
   });
-  const task = useStableActions({ onSendNow: onSendTaskMessageNow });
   const openComment = stable.onOpenArtifactComment;
   const openArtifactComment = useMemo(
-    () => (openComment ? { file: openComment, chart: openComment, drive: openComment } : undefined),
+    () => (openComment ? { file: openComment, ...packCommentOpeners(openComment), drive: openComment } : undefined),
     [openComment],
   );
   const commentOpeners = typeof onOpenArtifactComment === 'function' ? openArtifactComment : onOpenArtifactComment;
@@ -111,14 +114,18 @@ export function useMessageActionBundles(src: MessageActionSources): {
     onFocusComposer: () => chatInputRef.current?.focus(),
     editDrafts,
     widgetPrompts,
+    onAppContext: (widgetId, snapshot) => {
+      if (snapshot) chatInputRef.current?.addWidgetSnapshot(snapshot, { replace: true });
+      else chatInputRef.current?.takeWidgetSnapshot(widgetId);
+    },
     reportThreadId,
     feedbackLoading,
   }), [stable, commentOpeners, chatInputRef, editDrafts, widgetPrompts, reportThreadId, feedbackLoading]);
 
   // The subagent transcript is a DIFFERENT surface: its cards belong to a task,
   // not to the main thread's turn, so the main thread's approve/reject/edit
-  // handlers must not be reachable from it. Navigation only, and Send now for
-  // the reader's own instruction to that task.
+  // handlers must not be reachable from it. Each transcript binds Send now
+  // to its own task.
   // No onRevealFiles: it moves the main transcript, and the settle-aware
   // observer that follows an unfolding deck is only attached there.
   const subagentMessageActions = useMemo<MessageActions>(() => ({
@@ -127,9 +134,8 @@ export function useMessageActionBundles(src: MessageActionSources): {
     onPublishFile: stable.onPublishFile,
     downloadKeyFor: stable.downloadKeyFor,
     onToolCallDetailClick: stable.onToolCallDetailClick,
-    onOpenChart: stable.onOpenChart,
-    onSendNow: task.onSendNow,
-  }), [stable, task]);
+    onOpenPackTab: stable.onOpenPackTab,
+  }), [stable]);
 
   return { messageActions, subagentMessageActions };
 }

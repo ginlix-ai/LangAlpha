@@ -161,6 +161,20 @@ describe('writeQuoteFromWs', () => {
     });
   });
 
+  it("pins a regular-only row's close before an extended tick replaces its price, and drops it on a regular one", () => {
+    const key = queryKeys.quote.detail('AAPL');
+    client.setQueryData(key, { symbol: 'AAPL', price: 105, previous_close: 100, regular_only: true });
+    writeQuoteFromWs(client, 'AAPL', { price: 106, change: 1, changePercent: 0.95, extended: true });
+    writeQuoteFromWs(client, 'AAPL', { price: 107, change: 2, changePercent: 1.9, extended: true });
+    expect(client.getQueryData(key)).toMatchObject({ price: 107, regular_close: 105 });
+    writeQuoteFromWs(client, 'AAPL', { price: 108, change: 3, changePercent: 2.9 });
+    expect(client.getQueryData(key)).not.toHaveProperty('regular_close');
+    // A row that carries extended hours keeps its own regular close.
+    client.setQueryData(key, { symbol: 'AAPL', price: 105, regular_close: 104, previous_close: 100 });
+    writeQuoteFromWs(client, 'AAPL', { price: 106, change: 2, changePercent: 1.9 });
+    expect(client.getQueryData(key)).toMatchObject({ price: 106, regular_close: 104 });
+  });
+
   it('never seeds an entry nobody is watching', () => {
     writeQuoteFromWs(client, 'TSLA', { price: 300, change: 1, changePercent: 0.3 });
     expect(client.getQueryData(queryKeys.quote.detail('TSLA'))).toBeUndefined();
@@ -202,6 +216,14 @@ describe('snapshotToStockPrice', () => {
     });
     expect(snapshotToStockPrice('AAPL', { symbol: 'AAPL', price: null }).quoteAvailable).toBe(false);
     expect(snapshotToStockPrice('AAPL', { symbol: 'AAPL', price: null, previous_close: 0 }).quoteAvailable).toBe(false);
+  });
+
+  it('carries the trade time, the regular-only flag and the served price into the session', () => {
+    expect(
+      snapshotToStockPrice('ACME', {
+        symbol: 'ACME', price: 105, change: 5, previous_close: 100, last_trade_at: 1_765_000_000_000, regular_only: true,
+      }).session,
+    ).toMatchObject({ price: 105, previousClose: 100, lastTradeAt: 1_765_000_000_000, regularOnly: true });
   });
 
   it('keeps a sub-cent tick and a CN fund price unrounded', () => {

@@ -91,6 +91,17 @@ describe('chooseTrayLayout', () => {
     expect(chooseTrayLayout(widths(without, fit), FULL_LAYOUT).moved).toEqual(['reportBack', 'watch']);
   });
 
+  it('moves the links before anything else', () => {
+    const rows: Record<TrayDensity, Row> = {
+      full: { plan: 300, reportBack: 200, linked: 120 },
+      compact: { plan: 200, reportBack: 200, linked: 100 },
+      tight: { plan: 70, reportBack: 100, linked: 50 },
+    };
+    const after = (...ids: TrayChipId[]) => need(rows.tight) + MORE - ids.reduce((sum, id) => sum + rows.tight[id]! + GAP, 0);
+    expect(chooseTrayLayout(widths(rows, after('linked')), FULL_LAYOUT).moved).toEqual(['linked']);
+    expect(chooseTrayLayout(widths(rows, after('linked', 'reportBack')), FULL_LAYOUT).moved).toEqual(['linked', 'reportBack']);
+  });
+
   it('never moves the plan, the subagents, the Analysts or the Status button, even when nothing fits', () => {
     const layout = chooseTrayLayout(widths(THREAD, 10), FULL_LAYOUT);
     expect(layout).toEqual({ density: 'tight', moved: ['wakeups', 'watch'] });

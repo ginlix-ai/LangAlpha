@@ -1,0 +1,9 @@
+provider: litescrape
+endpoint: /lever/jobs
+max_cost_usd: 0.0005
+places:
+  company: query
+  skip: query
+  limit: query
+records: jobs
+next: next_skip

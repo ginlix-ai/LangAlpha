@@ -1,3 +1,3 @@
 
 echo "Asking PRODUCT to connect..."
-send
+report_in

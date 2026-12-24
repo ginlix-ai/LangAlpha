@@ -8,13 +8,14 @@ import type {
   OrderSummary,
 } from './orders';
 import type { ArtifactCommentsShown, ReportSource, ThreadOrigin } from './api';
+import type { SentCard } from '@/lib/chatContext/contextSnapshot';
 import type { MarketTargetNotice } from '@/pages/ChatAgent/session/wakeupEvents';
 import type { WakeNotice } from './wakeups';
 
 /**
  * `error_type` on a task's terminal frame when the credit gate stopped it,
  * rather than something failing. Mirrors CREDIT_STOP_ERROR_TYPE in
- * src/server/contracts/status.py by hand — change there first, then here.
+ * src/harness/agent/wire.py by hand: change it there first, then here.
  */
 export const CREDIT_STOP_ERROR_TYPE = 'credit_stop';
 
@@ -301,6 +302,8 @@ export interface DeliveredSteer {
   origin?: ThreadOrigin;
   /** On a steer that sent file comments, what the chat shows for it. */
   artifact_comments?: ArtifactCommentsShown;
+  /** The cards sent with it. */
+  widget_contexts?: SentCard[];
   report_source?: never;
   market_alert?: never;
   wakeup?: never;
@@ -471,6 +474,11 @@ export interface OrderReceipt {
   outcome: OrderOutcome;
 }
 
+export interface HandoffThreadSettings {
+  model: string | null;
+  effort: string | null;
+}
+
 export interface ActionRequest {
   type?: string;
   name?: string;
@@ -484,9 +492,10 @@ export interface ActionRequest {
   workspace_id?: string;
   thread_id?: string;
   report_back?: boolean;
-  /** ptc_agent: the model the hand-off names, or null for the thread's own. */
+  thread_settings?: HandoffThreadSettings | null;
+  /** The hand-off: the model it names, or null for the thread's own. */
   model?: string | null;
-  /** ptc_agent: the effort the hand-off names, or null for the thread's own. */
+  /** The hand-off: the effort it names, or null for the thread's own. */
   effort?: string | null;
   tool_call_id?: string;
   /**
@@ -537,8 +546,8 @@ export interface HomeFallback {
 }
 
 /**
- * Sent once near the start of a Home turn that runs on the cloud stand-in,
- * and of a retry of a Home turn, where null says this attempt runs on Home.
+ * Sent once near the start of every Home turn: the cloud stand-in it runs on,
+ * or null for Home's own computer, which on a retry clears the first attempt's.
  * A reconnect to a turn that ran there sends it again, with no id and no
  * `workspace_id`, ahead of the run's own frames.
  */

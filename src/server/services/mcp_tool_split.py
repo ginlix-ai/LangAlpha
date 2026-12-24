@@ -13,9 +13,9 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from src.server.services.brokerage_capabilities import vendor_for_url
-from src.server.services.brokerage_tool_overlays import overlay_tool_schemas
-from src.server.services.egress import fold_tool_name, folded_contains
+from src.server.services import connector_families
+from src.server.services.connector_families import member_for_url, overlay_tool_schemas
+from src.server.services.egress.naming import fold_tool_name, folded_contains
 from src.server.services.tool_binding import BindingPlan, Resolved
 
 
@@ -52,11 +52,12 @@ class DirectServerTools:
 
     ``vendor`` rides along because the binder has the server name and nothing
     else, and the brokerage whose rules a call is judged by is a question only
-    the address can answer.
+    the address can answer. ``url`` is that address.
     """
 
     tools: tuple[DirectTool, ...]
     vendor: str | None = None
+    url: str | None = None
 
 
 def split_server_tools(
@@ -65,14 +66,15 @@ def split_server_tools(
     denied: frozenset[str] | None,
     plan: BindingPlan | None,
     vendor: str | None = None,
+    url: str | None = None,
 ) -> tuple[list[dict], DirectServerTools | None]:
     """``(sandbox_tools, direct)``.
 
     ``sandbox_tools`` is what the wrappers and docs are generated from;
     ``direct`` is None when nothing on this server is bound directly.
     """
-    if denied:
-        tools = [t for t in tools if not folded_contains(denied, t.get("name"))]
+    policy = connector_families.curated(vendor)
+    tools = [t for t in tools if policy.permits(t.get("name") or "", denied)]
     if plan is None or not plan.direct:
         return tools, None
     # Folded, because the plan is keyed by the curated or stored spelling while
@@ -86,7 +88,7 @@ def split_server_tools(
         if (resolved := by_name.get(fold_tool_name(t.get("name")))) is not None
         and resolved.binding in ("direct", "both")
     )
-    direct = DirectServerTools(tools=bound, vendor=vendor) if bound else None
+    direct = DirectServerTools(tools=bound, vendor=vendor, url=url) if bound else None
     sandbox_tools = [
         t for t in tools if not folded_contains(plan.sandbox_excluded, t.get("name"))
     ]
@@ -111,13 +113,14 @@ def build_direct_entries(
         snapshot = snapshots.ok(server)
         if snapshot is None:
             continue
-        vendor = vendor_for_url(server.url)
+        vendor = member_for_url(server.url)
         tools = overlay_tool_schemas(vendor, snapshot.get("tools") or [])
         sandbox_tools, direct = split_server_tools(
             tools,
             denied=denied.get(server.name),
             plan=plans.get(server.name),
             vendor=vendor,
+            url=server.url,
         )
         sandbox_by_server[server.name] = sandbox_tools
         if direct is not None:

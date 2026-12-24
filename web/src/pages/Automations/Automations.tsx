@@ -7,7 +7,7 @@ import { useHomeTimezone } from '@/hooks/useHomeTimezone';
 import { homeWorkspaceQuery } from '@/hooks/useHomeWorkspace';
 import { ListError, ListSkeleton } from '@/components/mcp/McpPrimitives';
 import { useScrollMemory } from '@/lib/scrollMemory';
-import ConfirmDialog from '@/pages/Dashboard/components/ConfirmDialog';
+import ConfirmDialog from '@/components/ui/confirm-dialog';
 import AutomationsHeader, { type AutomationsView } from './components/AutomationsHeader';
 import AutomationInlineForm, { type FormSubmission } from './components/AutomationInlineForm';
 import ConfirmDeleteDialog from './components/ConfirmDeleteDialog';
@@ -19,9 +19,10 @@ import { useAutomations } from './hooks/useAutomations';
 import { useOrderedGroups } from './hooks/useOrderedGroups';
 import { recentRunsQuery } from './hooks/useRecentRuns';
 import { useAutomationMutations } from './hooks/useAutomationMutations';
-import { useWatchedReadings } from './hooks/useWatchedReadings';
 import { automationToFormState } from './utils/form';
-import { AUTOMATION_TEMPLATES, type TemplateId, applyTemplate } from './utils/templates';
+import { type TemplateId, applyTemplate, templatesFor } from './utils/templates';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import { usePackReadings } from './triggerViews';
 import type { Automation } from '@/types/automation';
 import { usePageTabLeaveGuard } from '@/components/PageTabs/usePageTabLeaveGuard';
 import './Automations.css';
@@ -91,7 +92,7 @@ export default function Automations() {
   // A row in Home names Home's id, which an edit reads as the Chief of Staff, so
   // an edit opens once Home is known (or could not be read).
   const { data: homeRow, isPending: homePending } = useQuery(homeWorkspaceQuery(queryClient));
-  const readings = useWatchedReadings(automations);
+  const readings = usePackReadings(automations);
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [storedView, setStoredView] = useState(readStoredView);
@@ -188,11 +189,13 @@ export default function Automations() {
   // through `startCreate` in an effect, which would set state there and keep
   // the compiler off this page.
   const newTemplate = searchParams.get('new');
+  // A template of a pack the server does not run opens the blank form.
+  const offeredTemplates = templatesFor(useServerPacks()).all;
   const location = useLocation();
   const [newFrom, setNewFrom] = useState<string | null>(null);
   if (newTemplate && newFrom !== location.key) {
     setNewFrom(location.key);
-    const template = AUTOMATION_TEMPLATES.find((tpl) => tpl.id === newTemplate)?.id ?? 'custom';
+    const template = offeredTemplates.find((tpl) => tpl.id === newTemplate)?.id ?? 'custom';
     // A fresh nonce without reading the clock in render: one past the form it replaces.
     leaveForm(() => setForm((prev) => ({ kind: 'create', template, nonce: (prev?.kind === 'create' ? prev.nonce : 0) + 1 })));
     setStoredView('manage');

@@ -25,11 +25,12 @@ import type {
   ArtifactVersion,
   CreateArtifactCommentRequest,
   DestinationThread,
+  LinkShown,
   PublishArtifactRequest,
   PublishArtifactResponse,
   QueuedArtifactComment,
   UpdateArtifactCommentRequest,
-  ShareAudience,
+  AudienceChoice,
 } from '@/types/api';
 import { sendChatMessageStream } from './messages';
 import type { StreamRequestError } from './transport';
@@ -80,8 +81,9 @@ export async function getArtifact(artifactId: string): Promise<Artifact> {
   return asRecord(data);
 }
 
-export async function setArtifactKeepUpdated(artifactId: string, keepUpdated: boolean): Promise<Artifact> {
-  const { data } = await api.patch<Wire<Artifact>>(artifactPath(artifactId), { keep_updated: keepUpdated });
+/** `shown` is checked when it is turned on, which sends out what changed since. */
+export async function setArtifactKeepUpdated(artifactId: string, keepUpdated: boolean, shown?: LinkShown): Promise<Artifact> {
+  const { data } = await api.patch<Wire<Artifact>>(artifactPath(artifactId), { keep_updated: keepUpdated, shown });
   return asRecord(data);
 }
 
@@ -101,6 +103,12 @@ export async function setArtifactKept(artifactId: string, kept: boolean, loads?:
 /** Take a file the page does not need to draw off what a publish carries, or put it back. */
 export async function setArtifactFileLeftOut(artifactId: string, path: string, leftOut: boolean): Promise<Artifact> {
   const { data } = await api.post<Wire<Artifact>>(`${artifactPath(artifactId)}/left-out`, { path, left_out: leftOut });
+  return asRecord(data);
+}
+
+/** A Drive file's link, made private if it has none. `space` as the Drive's routes address it. */
+export async function ensureDriveLink(space: string, entryId: string): Promise<Artifact> {
+  const { data } = await api.post<Wire<Artifact>>(`/api/v1/drive/${encodeURIComponent(space)}/links`, { id: entryId });
   return asRecord(data);
 }
 
@@ -188,13 +196,13 @@ export async function publishArtifact(artifactId: string, body: PublishArtifactR
   return { ...data, artifact: asRecord(data.artifact) };
 }
 
-/** Stop sharing; every version is kept and sharing again resumes at the same link. */
-/** Who the link opens to; on a shared link it holds from every visitor's next request. */
-export async function setArtifactAudience(artifactId: string, audience: ShareAudience): Promise<Artifact> {
-  const { data } = await api.put<Wire<Artifact>>(`${artifactPath(artifactId)}/audience`, { audience });
+/** Who the link opens to, `team_id` with a team; on a shared link it holds from every visitor's next request. */
+export async function setArtifactAudience(artifactId: string, to: AudienceChoice, shown?: LinkShown): Promise<Artifact> {
+  const { data } = await api.put<Wire<Artifact>>(`${artifactPath(artifactId)}/audience`, { ...to, shown });
   return asRecord(data);
 }
 
+/** Stop sharing; every version is kept and sharing again resumes at the same link. */
 export async function unshareArtifact(artifactId: string): Promise<Artifact> {
   const { data } = await api.post<Wire<Artifact>>(`${artifactPath(artifactId)}/unshare`);
   return asRecord(data);

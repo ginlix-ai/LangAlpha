@@ -4,7 +4,7 @@ import unicodedata
 
 import pytest
 
-from src.server.services.drive import DriveError
+from src.server.services.drive.service import DriveError
 from src.server.database.drive.keys import normalize, path_key
 
 

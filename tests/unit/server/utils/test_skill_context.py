@@ -1,6 +1,6 @@
 """Tests for the server's skill request-parsing helpers.
 
-Body loading + inline injection moved into ``ptc_agent`` (SkillsMiddleware); this
+Body loading + inline injection moved into ``harness`` (SkillsMiddleware); this
 module now only resolves *which* skills a request activated:
 ``parse_skill_contexts`` (from ``additional_context``) and ``detect_slash_commands``
 (leading ``/command`` fallback).

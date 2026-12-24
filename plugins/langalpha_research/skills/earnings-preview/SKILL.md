@@ -29,7 +29,7 @@ Preview-specific, on top of those:
 
 ## Step 1: Freeze the clock and map the period
 
-Pull the setup: `get_company_overview` for consensus, earnings history and price targets; `get_daily_prices` for the price history and the event window; `get_sec_filing` for the prior quarter, with its transcript attached, to recover the guidance in force; `get_shares_float` and `get_short_data` for the positioning picture; `WebSearch` and `WebFetch` for news since that filing.
+Pull the setup: `get_company_overview` tool for consensus, earnings history and price targets; `get_daily_prices` for the price history and the event window; `get_sec_filing` for the prior quarter, with its transcript attached, to recover the guidance in force; `get_shares_float` and `get_short_data` for positioning (`free_float_fraction` and `short_volume_fraction` are fractions); `WebSearch` and `WebFetch` for news since that filing.
 
 Pin the **period map** once and reuse it everywhere, taking each fiscal label from the earnings event name `get_company_overview` returns: the preview quarter, the prior quarter, the year-ago quarter and the two-years-ago quarter. Every table, chart, scenario and options reference uses those same four labels. Ask the user only when the preview quarter is genuinely ambiguous, for example when the company reports two quarters inside one month.
 
@@ -42,7 +42,7 @@ Five expectation sources, kept separate because they say different things. Colla
 | Source | What it is | Where it comes from |
 |---|---|---|
 | Company guide | the range management put in force, with its date and venue | prior release, prior transcript, any 8-K since |
-| Published consensus | the mean estimate and the analyst count, with its vintage | `yf_analysis` MCP `get_earnings_estimates` and `get_revenue_estimates`, the `0q` record's `avg` and `numberofanalysts`; the feed carries no observation date, so the vintage is the retrieval time, labelled as such |
+| Published consensus | the mean estimate and the analyst count, with its vintage | `yf_analysis` MCP `get_earnings_estimates` and `get_revenue_estimates`, the `0q` record's `avg` and `number_of_analysts`; the feed carries no observation date, so the vintage is the retrieval time, labelled as such |
 | Whisper | the buy-side number, when it is genuinely sourced | see the whisper rules below |
 | Our base | what we expect, built from the drivers | our own model or the driver work in this note |
 | Last-reported baseline | the operating run-rate the company actually printed last quarter | prior release |
@@ -115,7 +115,7 @@ Calibrate the reaction column on history rather than intuition:
 
 Then state what is already priced, and the two asymmetries that matter: what would make a weak print buyable, and what would make a strong print fadeable.
 
-**Options tenor caveat.** The implied move is a two-step pull on the options MCP server, in the same session the note is written. First discover the contracts with `get_options_chain`: `expiration_date_gte` and `expiration_date_lte` bracketing the print date, `strike_price_gte` and `strike_price_lte` straddling spot, `contract_type` run once as `call` and once as `put`. It returns contract tickers, strikes and expiries and no prices at all. Then price the at-the-money pair with `get_options_snapshot`, handing those tickers back as a comma-separated `options_tickers` string: the `last_quote` midpoint when a row carries one, else the `session` close, which is the last trade's only when `session.stale` is false. The implied move is the straddle mid over spot, and the expiry is recorded beside it. An options-implied move is an earnings hurdle only when the expiry brackets the event tightly. When the nearest expiry sits well past the print, relabel the figure as expiry-tenor volatility context, keep it out of the headline tiles, and say what it does and does not measure.
+**Options tenor caveat.** The implied move is a two-step pull on the options MCP server, in the same session the note is written. First discover the contracts with `get_options_chain`: `expiration_date_gte` and `expiration_date_lte` bracketing the print date, `strike_min` and `strike_max` straddling spot, `contract_type` run once as `call` and once as `put`. It returns contract tickers, strikes and expiries and no prices at all. If either chain is `truncated`, narrow the expiry and strike range or raise `limit` until both sides cover the strikes nearest spot. Then price the at-the-money pair with `get_options_snapshot`, passing the two contract symbols as a list in `symbols`. Use the `last_quote` midpoint when a row carries one, else the `session` close, which is the last trade's only when `session.stale` is false. The implied move is the straddle mid over spot, and the expiry is recorded beside it. An options-implied move is an earnings hurdle only when the expiry brackets the event tightly. When the nearest expiry sits well past the print, relabel the figure as expiry-tenor volatility context, keep it out of the headline tiles, and say what it does and does not measure.
 
 **Complete when** each scenario names its driver and its falsifier, the reaction column is grounded in the historical table, and any implied move carries its expiry and tenor.
 

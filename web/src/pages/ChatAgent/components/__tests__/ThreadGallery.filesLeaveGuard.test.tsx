@@ -32,10 +32,6 @@ vi.mock('@/hooks/useWorkspaceLabel', async (importOriginal) => ({
   useWorkspaceLabel: () => (ws: { name?: string } | null | undefined) => ws?.name ?? '',
 }));
 vi.mock('@/components/ui/chat-input', () => ({ default: () => null }));
-vi.mock('@/pages/ChatAgent/components/SandboxSettingsPanel', () => ({
-  default: () => null,
-  SandboxSettingsContent: () => null,
-}));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'dark' }) }));
 // The panel stands in as what the gallery sees of it: a mount that hands up
 // its leave guard, answered here the way the reader answers its dialog.

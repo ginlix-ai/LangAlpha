@@ -13,11 +13,13 @@ shadows and disables shape its effective set and its link view, never that
 directory.
 """
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from src.server.database.account_disables import AccountDisables
 from src.server.services.plugins import bundled
-from src.server.services.user_skills import materialize
+from src.server.services.user_skills import audience, materialize
 
 
 def _row(
@@ -74,6 +76,10 @@ def db(monkeypatch):
         "disabled_bundles": set(),
     }
 
+    # The owner's features as no account read answers them: no skill is
+    # withheld for a feature here.
+    monkeypatch.setattr(audience, "owner_flags", AsyncMock(return_value=None))
+
     async def _rows(user_id, workspace_id=None):
         return state["rows"]
 
@@ -83,7 +89,7 @@ def db(monkeypatch):
         return [r for r in state["rows"] if r["workspace_id"] == workspace_id]
 
     async def _ws_disabled(workspace_id):
-        return state["ws_disabled"]
+        return state["ws_disabled"], state.get("servers_off", set())
 
     async def _disabled_builtins(user_id):
         return frozenset(state["disabled_builtins"])
@@ -106,9 +112,10 @@ def db(monkeypatch):
             },
         )
 
+    monkeypatch.setattr(audience.plugins, "skill_needs", dict)
     monkeypatch.setattr(materialize, "list_enabled_user_skills", _rows)
     monkeypatch.setattr(materialize, "list_user_skills", _all_ws_rows)
-    monkeypatch.setattr(materialize, "list_workspace_skill_disables", _ws_disabled)
+    monkeypatch.setattr("src.server.database.user_skills.workspace_skill_switches", _ws_disabled)
     monkeypatch.setattr(
         materialize, "get_disabled_builtin_skills", _disabled_builtins
     )
@@ -288,9 +295,12 @@ class TestTheListingAgreesWithDelivery:
 
     @pytest.fixture
     def listing(self, monkeypatch):
-        from src.server.app import skills as skills_app
+        from src.server.services.user_skills import listing
 
         state = {"platform": ["alpha", "beta"], "disabled_bundles": set()}
+        # The owner's features as no account read answers them: no skill is
+        # withheld for a feature here.
+        monkeypatch.setattr(audience, "owner_flags", AsyncMock(return_value=None))
 
         async def _none(user_id):
             return set()
@@ -307,7 +317,7 @@ class TestTheListingAgreesWithDelivery:
             return []
 
         monkeypatch.setattr(
-            skills_app,
+            listing,
             "list_skills",
             lambda: [
                 {
@@ -320,11 +330,11 @@ class TestTheListingAgreesWithDelivery:
                 for n in state["platform"]
             ],
         )
-        monkeypatch.setattr(skills_app, "get_disabled_builtin_skills", _none)
-        monkeypatch.setattr(skills_app, "get_skill_command_overrides", _empty)
-        monkeypatch.setattr(skills_app, "list_account_disables", _disables)
-        monkeypatch.setattr(skills_app, "list_user_skills", _rows)
-        monkeypatch.setattr(skills_app, "list_enabled_user_skills", _rows)
+        monkeypatch.setattr(listing, "get_disabled_builtin_skills", _none)
+        monkeypatch.setattr(listing, "get_skill_command_overrides", _empty)
+        monkeypatch.setattr(listing, "list_account_disables", _disables)
+        monkeypatch.setattr(listing, "list_user_skills", _rows)
+        monkeypatch.setattr(listing, "list_enabled_user_skills", _rows)
         monkeypatch.setattr(
             bundled,
             "component_owners",
@@ -333,9 +343,9 @@ class TestTheListingAgreesWithDelivery:
         return state
 
     async def _names(self, *, include_disabled: bool) -> list[str]:
-        from src.server.app.skills import _assemble_skills
+        from src.server.services.user_skills.listing import assemble_skills
 
-        payload = await _assemble_skills("u-1", include_disabled, None)
+        payload = await assemble_skills("u-1", include_disabled, None)
         return [s.name for s in payload["skills"]]
 
     @pytest.mark.asyncio
@@ -347,10 +357,10 @@ class TestTheListingAgreesWithDelivery:
     async def test_it_stays_in_the_management_view_wearing_its_reason(
         self, listing
     ):
-        from src.server.app.skills import _assemble_skills
+        from src.server.services.user_skills.listing import assemble_skills
 
         listing["disabled_bundles"] = {"pack"}
-        payload = await _assemble_skills("u-1", True, None)
+        payload = await assemble_skills("u-1", True, None)
         (alpha,) = [s for s in payload["skills"] if s.name == "alpha"]
         assert (alpha.enabled, alpha.plugin_name, alpha.plugin_enabled) == (
             True, "pack", False,
@@ -373,12 +383,12 @@ async def test_a_bundle_disable_subtracts_against_the_boot_snapshot(
     with the registry still carrying them; the server-side twin already reads
     the snapshot, and this path was the one left behind.
     """
-    from src.server.app import setup
+    from src.server import runtime
 
     db["disabled_bundles"] = {"market"}
 
     monkeypatch.setattr(
-        setup,
+        runtime,
         "bundle_owners",
         bundled.ComponentOwners(servers={}, skills={"morning-note": "market"}),
     )
@@ -432,7 +442,7 @@ class TestWorkspaceDisablesStayOffTheSharedTier:
 
         params = await materialize.sandbox_skill_sync_params("u-1", "ws-1")
 
-        assert "disabled_skills" not in params
+        assert params["skills"].disabled == frozenset()
 
     @pytest.mark.asyncio
     async def test_an_account_disable_still_prunes_the_shared_upload(self, db):
@@ -441,7 +451,7 @@ class TestWorkspaceDisablesStayOffTheSharedTier:
 
         params = await materialize.sandbox_skill_sync_params("u-1", "ws-1")
 
-        assert params["disabled_skills"] == frozenset({"morning-note"})
+        assert params["skills"].disabled == frozenset({"morning-note"})
 
     @pytest.mark.asyncio
     async def test_both_tiers_naming_one_skill_still_prunes_the_upload(self, db):
@@ -460,4 +470,72 @@ class TestWorkspaceDisablesStayOffTheSharedTier:
         assert bundle.account_disabled_builtins == frozenset({"morning-note"})
         assert bundle.workspace_disabled_builtins == frozenset({"morning-note"})
         assert bundle.disabled_builtins == frozenset({"morning-note"})
-        assert params["disabled_skills"] == frozenset({"morning-note"})
+        assert params["skills"].disabled == frozenset({"morning-note"})
+
+
+@pytest.mark.asyncio
+async def test_workspace_server_switch_only_removes_the_local_skill(db, monkeypatch):
+    from harness.config.core import MCPConfig, MCPServerConfig
+    from types import SimpleNamespace
+
+    config = MCPConfig(servers=[MCPServerConfig(name="search")])
+    monkeypatch.setattr("src.server.runtime.agent_config", SimpleNamespace(mcp=config))
+    monkeypatch.setattr(
+        audience.plugins, "skill_needs",
+        lambda: {"lookup": audience.SkillNeeds(servers=frozenset({"search"}))},
+    )
+    db["servers_off"] = {"search"}
+    bundle = await materialize.load_user_skill_bundle("u-1", "ws-1")
+    assert not bundle.workspace_disabled_builtins
+    assert bundle.workspace_withheld == {"lookup"}
+    params = await materialize.sandbox_skill_sync_params("u-1", "ws-1")
+    assert params["skills"].disabled == frozenset()
+    db["servers_off"] = set()
+    assert not (await materialize.load_user_skill_bundle("u-1", "ws-1")).workspace_withheld
+
+
+@pytest.mark.asyncio
+async def test_a_required_skill_follows_workspace_access_without_resyncing_siblings(db, monkeypatch):
+    from types import SimpleNamespace
+
+    from harness.agent.middleware.skills import registry
+    from harness.config.core import MCPConfig, MCPServerConfig
+    from src.server.services.llm import config as llm_config
+
+    config = SimpleNamespace(mcp=MCPConfig(servers=[MCPServerConfig(name="search")]))
+    monkeypatch.setattr("src.server.runtime.agent_config", config)
+    monkeypatch.setattr(llm_config, "effective_flags_for_user", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        audience, "shipped_skill_needs",
+        lambda: {"lookup": audience.SkillNeeds(servers=frozenset({"search"}))},
+    )
+    monkeypatch.setattr(registry, "builtin_skills", lambda: {
+        "lookup": registry.SkillDefinition("lookup", "Search"),
+        "guide": registry.SkillDefinition("guide", "Guide", requires=("lookup",)),
+    })
+    connectors = {"search": object()}
+    monkeypatch.setattr(
+        "harness.core.mcp_registry.get_global_registry", lambda: SimpleNamespace(connectors=connectors)
+    )
+    db["ws_disabled"] = {"lookup"}
+
+    async def visible():
+        await llm_config.load_user_context(config, "u-1", "ws-1", {})
+        return "lookup" in registry.build_effective_skill_registry(
+            disabled_skills=config.disabled_skills, withheld=config.withheld_skills
+        )
+
+    assert await visible()
+    signature = config.skills_signature
+    db["servers_off"] = {"search"}
+    assert not await visible()
+    assert config.skills_signature == signature
+    db["servers_off"].clear()
+    connectors.clear()
+    assert not await visible()
+    assert config.skills_signature == signature
+    params = await materialize.sandbox_skill_sync_params("u-1", "ws-1")
+    assert params["skills"].withheld == frozenset()
+    config.mcp.servers[0].enabled = False
+    assert not await visible()
+    assert config.skills_signature != signature

@@ -17,16 +17,20 @@ from typing import TYPE_CHECKING
 
 from src.server.services import automation_delivery
 from src.server.services.report_back.handoff import leases, pointer, requested_from, wake
-from src.server.services.report_back.handoff.keys import (
+from src.server.contracts.handoff_keys import (
     ORIGIN_KIND,
     ORIGIN_THREAD_FIELD,
     ORIGIN_WORKSPACE_FIELD,
+    analyst_thread_of,
+    analyst_workspace_of,
     decode,
-    ptc_origin_key,
+    origin_key,
     rb_run_key,
+    report_back_meta,
     watch_key,
 )
 from src.server.services.report_back.notify_turn import NotOwed
+from src.server.services.thread_handles import shown_one
 
 if TYPE_CHECKING:
     from src.server.models.chat import AnalystReport
@@ -54,9 +58,28 @@ class OwedAnalystReport:
 
     origin: dict
     dispatcher_thread_id: str
-    ptc_thread_id: str
+    analyst_thread_id: str
     final_status: str
     run_id: str | None = None
+    #: The messages to the dispatching thread that the run's last
+    #: tool-calling step sent, one of which is then the report.
+    last_step_messages: tuple[str, ...] = ()
+    #: Whether the run messaged the dispatching thread before its last step.
+    messaged_before: bool = False
+    #: Whether a message the run sent the dispatching thread has yet to
+    #: settle, read before the delivered ones so the two agree. The outbox
+    #: drains it ahead of the report on the dispatcher's key; only a path
+    #: that takes both at once (a steer) has to wait it out.
+    message_going: bool = False
+
+    @property
+    def closed_by_message(self) -> bool:
+        """Whether the message the run ended on is its report, which then
+        goes no further. A report an automation run sends on is still
+        posted: only its summary turn sends."""
+        return bool(self.last_step_messages) and not requested_from.deliveries(
+            self.origin
+        )
 
     def steerable_into(self, thread_id: str) -> bool:
         """Whether a live turn on ``thread_id`` can take this report in. A
@@ -78,10 +101,10 @@ async def analyst_report_verdict(cache, job: dict) -> OwedAnalystReport | NotOwe
     dispatch as "not report-back".
     """
     payload = job.get("payload") or {}
-    ptc_thread_id = payload.get("ptc_thread_id")
-    if not ptc_thread_id:
+    analyst_thread_id = analyst_thread_of(payload)
+    if not analyst_thread_id:
         return NotOwed("it names no analyst thread", wake=False)
-    origin = await cache.get_strict(ptc_origin_key(ptc_thread_id))
+    origin = await cache.get_strict(origin_key(analyst_thread_id))
     if (
         not isinstance(origin, dict)
         or origin.get("origin") != ORIGIN_KIND
@@ -93,18 +116,91 @@ async def analyst_report_verdict(cache, job: dict) -> OwedAnalystReport | NotOwe
         return NotOwed("its origin names no thread or owner", wake=False)
     # Already terminal-cleared (duplicate completion event, or a reclaimed job
     # whose summary turn already finished and watch-cleared): nothing to do.
-    if not await cache.client.sismember(watch_key(dispatcher_thread_id), ptc_thread_id):
+    if not await cache.client.sismember(watch_key(dispatcher_thread_id), analyst_thread_id):
         return NotOwed("its pair was already cleared", wake=False)
-    run_id = job.get("run_id")
+    run_id = str(job["run_id"]) if job.get("run_id") else None
+    # Rows enqueued before the field existed carry none, and only completed
+    # runs were enqueued then.
+    final_status = payload.get("final_status") or "completed"
+    last_step, before, going = (), False, False
+    if final_status == "completed" and run_id:
+        # A summary that must post (an automation's deliveries) or already
+        # started is the report whatever was sent; it reads the messages only
+        # for its wording, so a failed read words it plainly rather than
+        # holding it back.
+        replaceable = not requested_from.deliveries(origin) and not payload.get(
+            "dispatched_run_id"
+        )
+        try:
+            last_step, before, going = await _messages_to_dispatcher(
+                analyst_thread_id, str(dispatcher_thread_id), run_id
+            )
+        except Exception:
+            if replaceable:
+                raise
+            logger.warning(
+                f"[HANDOFF_REPORT_BACK] Reading what {analyst_thread_id} sent "
+                f"{dispatcher_thread_id} failed; its summary goes without it",
+                exc_info=True,
+            )
     return OwedAnalystReport(
         origin=origin,
         dispatcher_thread_id=dispatcher_thread_id,
-        ptc_thread_id=ptc_thread_id,
-        # Rows enqueued before the field existed carry none, and only
-        # completed runs were enqueued then.
-        final_status=payload.get("final_status") or "completed",
-        run_id=str(run_id) if run_id else None,
+        analyst_thread_id=analyst_thread_id,
+        final_status=final_status,
+        run_id=run_id,
+        last_step_messages=last_step,
+        messaged_before=before,
+        message_going=going,
     )
+
+
+async def covering_gen(run_id, job_gen: str | None, origin_gen: str | None) -> str | None:
+    """The generation a report on ``run_id`` is consumed under, by its
+    summary turn or a live turn taking it in, and whatever clears its pair:
+    the origin's, when the run took that watch in too, else the one its job
+    carries. A run that took in more than one hand-off from a thread carries
+    one generation on its row but owns them all; the pair's origin holds the
+    newest reserved, and a clear under any other is fenced out of the
+    teardown that frees the thread's watch."""
+    from src.server.database.runs import lifecycle as tl_db
+
+    if (
+        origin_gen
+        and origin_gen != job_gen
+        and run_id
+        and await tl_db.run_has_dispatch_gen(str(run_id), origin_gen)
+    ):
+        return origin_gen
+    return job_gen
+
+
+async def _messages_to_dispatcher(
+    analyst_thread_id: str, dispatcher_thread_id: str, run_id: str
+) -> tuple[tuple[str, ...], bool, bool]:
+    """What the run (with the interrupted runs it continued) delivered to
+    the dispatching thread: the messages its last tool-calling step sent
+    there, whether it sent one there before that step, and whether one is
+    still on its way (read first: a message settles only forward, so the
+    delivered read after it cannot miss one that settled between). A step is one model
+    response, so where a message sits in a batch does not matter, and the
+    thread's checkpoint says which was last, so a run that continued an
+    interrupted one and took no step of its own keeps that run's. Raises on
+    a failed read, as the verdict does."""
+    from src.server.database import agent_messages as messages_db
+    from src.server.database.runs import lifecycle as tl_db
+    from src.server.services.agent_messages import last_step_messages
+
+    # One read rules out the common run that sent nothing to that thread.
+    if not await messages_db.has_messaged(analyst_thread_id, dispatcher_thread_id):
+        return (), False, False
+    runs = await tl_db.get_continued_runs(analyst_thread_id, run_id) or [run_id]
+    going = await messages_db.still_going_by_runs(analyst_thread_id, dispatcher_thread_id, runs)
+    sent = await messages_db.delivered_by_runs(analyst_thread_id, dispatcher_thread_id, runs)
+    if not sent:
+        return (), False, going
+    last = sent & await last_step_messages(analyst_thread_id)
+    return tuple(sorted(last)), bool(sent - last), going
 
 
 async def execute_report_back(job: dict) -> None:
@@ -121,13 +217,12 @@ async def execute_report_back(job: dict) -> None:
     destructive exit re-verifies the lease fence first — a stale owner must
     not tear down state the reclaiming owner is executing against.
     """
-    from src.server.database.runs import lifecycle as tl_db
     from src.server.database.runs import outbox as outbox_db
-    from src.server.services.hook_outbox import LEASE_SECONDS
+    from src.server.ports.outbox import LEASE_SECONDS
     from src.utils.cache.redis_cache import get_cache_client
 
     payload = job.get("payload") or {}
-    ptc_thread_id = payload["ptc_thread_id"]
+    analyst_thread_id = analyst_thread_of(payload)
     dispatch_gen = payload.get("dispatch_gen")
     job_id = str(job["hook_outbox_id"])
     attempts = job["attempts"]
@@ -146,27 +241,16 @@ async def execute_report_back(job: dict) -> None:
         return
     origin, dispatcher_thread_id = owed.origin, owed.dispatcher_thread_id
     final_status = owed.final_status
-    # A run that took in more than one hand-off from this Home carries one
-    # generation on its row but owns them all; the pair's origin holds the
-    # newest one reserved, and a report under any other is fenced out of the
-    # teardown that frees Home's watch.
-    origin_gen = origin.get("dispatch_gen")
-    if (
-        origin_gen
-        and origin_gen != dispatch_gen
-        and job.get("run_id")
-        and await tl_db.run_has_dispatch_gen(str(job["run_id"]), origin_gen)
-    ):
-        dispatch_gen = origin_gen
+    dispatch_gen = await covering_gen(job.get("run_id"), dispatch_gen, origin.get("dispatch_gen"))
     user_id = origin.get("user_id")
     # Claimed under a stale ordering key (pre-deploy row that finalized
-    # unstamped, keyed on its own PTC thread): requeue onto the dispatching
+    # unstamped, keyed on the analyst's own thread): requeue onto the dispatching
     # thread's chain instead of executing here — N such jobs would busy-wait their
     # individual caps CONCURRENTLY against that one thread's admission gate
     # and can drop summaries permanently, where correctly-keyed rows just
     # wait their turn at the chain head. The fenced ack no-ops afterwards.
     if job.get("ordering_key") != dispatcher_thread_id:
-        from src.server.services.hook_outbox import MAX_ATTEMPTS
+        from src.server.ports.outbox import MAX_ATTEMPTS
 
         requeued = await outbox_db.requeue_job_with_key(
             job_id,
@@ -175,42 +259,60 @@ async def execute_report_back(job: dict) -> None:
             max_attempts=MAX_ATTEMPTS,
         )
         logger.info(
-            f"[HANDOFF_REPORT_BACK] Requeued job {job_id} for {ptc_thread_id} "
+            f"[HANDOFF_REPORT_BACK] Requeued job {job_id} for {analyst_thread_id} "
             f"onto the chain of {dispatcher_thread_id} "
             f"(stale key {job.get('ordering_key')!r}, status={requeued})"
         )
         return
 
     rb_run_id = payload.get("dispatched_run_id")
+    if (
+        not rb_run_id
+        and owed.closed_by_message
+        and not await summary_started(
+            cache, dispatcher_thread_id, analyst_thread_id, job_request_key
+        )
+    ):
+        await _close_by_message(
+            cache, owed, job, attempts=attempts, request_key=job_request_key,
+            dispatch_gen=dispatch_gen, fence=_fence,
+        )
+        return
     if rb_run_id:
         logger.info(
             f"[HANDOFF_REPORT_BACK] Resuming in-flight report-back run {rb_run_id} "
-            f"for {ptc_thread_id} on thread {dispatcher_thread_id} (no re-dispatch)"
+            f"for {analyst_thread_id} on thread {dispatcher_thread_id} (no re-dispatch)"
         )
     else:
         # A live turn on the thread takes the report in as a steer before its
         # next model call (``report_back.steer``), as a task's report-back
-        # does. The summary turn runs in Home, on Home's computer.
-        from src.server.services.report_back.notify_turn import park_unless_ready
+        # does. The summary turn runs in Home, on Home's computer, and sets
+        # aside a card the user left there as a task's report does.
+        from src.server.services.report_back.notify_turn import (
+            card_to_set_aside,
+            park_unless_ready,
+        )
 
+        card_run = await card_to_set_aside(payload, dispatcher_thread_id)
         if await park_unless_ready(
             job_id,
             attempts,
             dispatcher_thread_id,
             workspace_id=origin.get(ORIGIN_WORKSPACE_FIELD),
             log_prefix="[HANDOFF_REPORT_BACK]",
-            subject=f"PTC thread {ptc_thread_id}",
+            subject=f"analyst thread {analyst_thread_id}",
+            wait_for_thread=card_run is None,
         ):
             return
 
         async def _still_due() -> bool:
             return not await _superseded(
-                cache, job.get("run_id"), ptc_thread_id, dispatcher_thread_id,
+                cache, job.get("run_id"), analyst_thread_id, dispatcher_thread_id,
                 job_request_key,
             )
 
         if not await _wait_for_hand_off(
-            ptc_thread_id, dispatcher_thread_id, _fence, _still_due
+            analyst_thread_id, dispatcher_thread_id, _fence, _still_due
         ):
             return  # lease lost: the reclaiming owner carries on
 
@@ -221,6 +323,7 @@ async def execute_report_back(job: dict) -> None:
             heartbeat=_fence,
             dispatch_gen=dispatch_gen,
             still_due=_still_due,
+            set_aside_card_of=card_run,
         )
 
         if outcome == "lost":
@@ -261,16 +364,11 @@ async def execute_report_back(job: dict) -> None:
                     # clear lands); on refusal we nack, and the retry adopts
                     # the claim's run row, takes over its corpse, or finds
                     # the claim released.
-                    cleared = await pointer.clear_handoff_report_back(
-                        cache, ptc_thread_id, dispatcher_thread_id, user_id=user_id,
-                        expected_gen=dispatch_gen, refuse_if_pointer=True,
+                    cleared = await _clear_pair_unless_admitting(
+                        cache, analyst_thread_id, dispatcher_thread_id,
+                        user_id=user_id, dispatch_gen=dispatch_gen,
+                        what="report-back drop",
                     )
-                    if not cleared and cleared.fencer_gen is None:
-                        raise RuntimeError(
-                            f"report-back drop for {ptc_thread_id} refused: a "
-                            f"live run pointer on thread {dispatcher_thread_id} "
-                            f"may still be mid-admission; nacking to retry"
-                        )
                     if cleared and final_status != "completed":
                         # No summary will tell the user about the stop or the
                         # failure, so the card has to: the wake a failed
@@ -293,7 +391,7 @@ async def execute_report_back(job: dict) -> None:
             # request_key and recovers the id via 409 duplicate_request (or
             # the admission run-pointer claim).
             raise RuntimeError(
-                f"report-back for {ptc_thread_id} dispatched without a run_id; "
+                f"report-back for {analyst_thread_id} dispatched without a run_id; "
                 f"nacking to recover it via request_key dedup"
             )
 
@@ -326,7 +424,7 @@ async def execute_report_back(job: dict) -> None:
             pointer_ok = await pointer.reassert_run_pointer(
                 cache,
                 dispatcher_thread_id,
-                ptc_thread_id,
+                analyst_thread_id,
                 rb_run_id,
                 dispatch_gen=dispatch_gen,
                 request_key=job_request_key,
@@ -337,13 +435,104 @@ async def execute_report_back(job: dict) -> None:
             await wake.publish_wake(cache, dispatcher_thread_id, run_id=rb_run_id)
         else:
             logger.warning(
-                f"[HANDOFF_REPORT_BACK] Pointer for {ptc_thread_id} on "
+                f"[HANDOFF_REPORT_BACK] Pointer for {analyst_thread_id} on "
                 f"thread {dispatcher_thread_id} refused run {rb_run_id}; not waking"
             )
 
     await _await_run_terminal(
-        job_id, attempts, rb_run_id, dispatcher_thread_id, ptc_thread_id, user_id,
+        job_id, attempts, rb_run_id, dispatcher_thread_id, analyst_thread_id, user_id,
         dispatch_gen,
+    )
+
+
+async def _clear_pair_unless_admitting(
+    cache,
+    analyst_thread_id: str,
+    dispatcher_thread_id: str,
+    *,
+    user_id: str | None,
+    dispatch_gen: str | None,
+    what: str,
+):
+    """Clear the pair under a held fence, pointer-gated: a POST's server
+    route can outlive the client's socket timeout and still sit pre-START
+    inside a lawful admission hold, and the chain lease serializes only this
+    executor. A live claim fences the teardown atomically, so on refusal this
+    raises to nack, and the retry adopts the claim's run row or finds it
+    released. Returns the clear's result (falsy when a newer generation owns
+    the pair)."""
+    cleared = await pointer.clear_handoff_report_back(
+        cache, analyst_thread_id, dispatcher_thread_id, user_id=user_id,
+        expected_gen=dispatch_gen, refuse_if_pointer=True,
+    )
+    if not cleared and cleared.fencer_gen is None:
+        raise RuntimeError(
+            f"{what} for {analyst_thread_id} refused: a live run pointer on "
+            f"thread {dispatcher_thread_id} may still be mid-admission; "
+            f"nacking to retry"
+        )
+    return cleared
+
+
+class _PairKept(Exception):
+    """The pair a message would close is being taken over by a new hand-off."""
+
+
+async def _close_by_message(
+    cache,
+    owed: OwedAnalystReport,
+    job: dict,
+    *,
+    attempts: int,
+    request_key: str,
+    dispatch_gen: str | None,
+    fence,
+) -> None:
+    """The analyst ended on a message to the dispatching thread, which is its
+    report: release the pair as a summary turn's end would, posting nothing.
+    The message went ahead of this job on the thread's chain, so the thread
+    has it. Waits out a hand-off still queued on the analyst's thread, as a
+    posted report does, and a newer run that took the report over owes it
+    instead."""
+    from src.server.database import agent_messages as messages_db
+    from src.server.database.runs import outbox as outbox_db
+
+    job_id = str(job["hook_outbox_id"])
+    analyst_thread_id, dispatcher_thread_id = owed.analyst_thread_id, owed.dispatcher_thread_id
+
+    async def _still_due() -> bool:
+        return not await _superseded(
+            cache, job.get("run_id"), analyst_thread_id, dispatcher_thread_id, request_key
+        )
+
+    if not await _wait_for_hand_off(
+        analyst_thread_id, dispatcher_thread_id, fence, _still_due
+    ):
+        return
+    if not await _still_due():
+        return
+    async with outbox_db.fenced_job_guard(job_id, attempts) as owned:
+        if not owned:
+            return
+        # The mark goes first, in a savepoint of the fence's transaction: one
+        # that fails nacks the job while the pair still stands for its retry,
+        # and a pair a new hand-off is taking over rolls the mark back.
+        try:
+            async with owned.cur.connection.transaction():
+                await messages_db.mark_as_report(list(owed.last_step_messages), cur=owned.cur)
+                if not await _clear_pair_unless_admitting(
+                    cache, analyst_thread_id, dispatcher_thread_id,
+                    user_id=owed.origin.get("user_id"), dispatch_gen=dispatch_gen,
+                    what="closing the report-back",
+                ):
+                    raise _PairKept
+        except _PairKept:
+            return
+        await wake.publish_wake(cache, dispatcher_thread_id, cleared=True)
+    logger.info(
+        f"[HANDOFF_REPORT_BACK] Run {owed.run_id} on {analyst_thread_id} ended on "
+        f"message {', '.join(owed.last_step_messages)} to {dispatcher_thread_id}; "
+        f"closed its report-back"
     )
 
 
@@ -352,7 +541,7 @@ async def _await_run_terminal(
     attempts: int,
     rb_run_id: str,
     dispatcher_thread_id: str,
-    ptc_thread_id: str,
+    analyst_thread_id: str,
     user_id: str | None,
     dispatch_gen: str | None = None,
 ) -> None:
@@ -382,7 +571,7 @@ async def _await_run_terminal(
     # Row-lock fence held across the clear (see fenced_job_guard) — a
     # heartbeat alone can't cover a pause between check and mutation.
     logger.warning(
-        f"[HANDOFF_REPORT_BACK] Terminal wait cap hit for {ptc_thread_id} "
+        f"[HANDOFF_REPORT_BACK] Terminal wait cap hit for {analyst_thread_id} "
         f"on thread {dispatcher_thread_id}; clearing"
     )
     cache = get_cache_client()
@@ -390,7 +579,7 @@ async def _await_run_terminal(
         if not owned:
             return
         cleared = await pointer.clear_handoff_report_back(
-            cache, ptc_thread_id, dispatcher_thread_id, user_id=user_id,
+            cache, analyst_thread_id, dispatcher_thread_id, user_id=user_id,
             expected_gen=dispatch_gen,
         )
         if cleared:
@@ -435,7 +624,15 @@ _OUTCOME_INSTRUCTIONS = {
 }
 
 
-async def _reported_runs(ptc_thread_id: str, run_id) -> list[str]:
+# A completed run that messaged the dispatching thread, then worked on
+# without ending on a message to it: what it sent may not be its result.
+_MESSAGED_BEFORE = (
+    " It last messaged you before more work, so its result may not be in that "
+    "message; read it with `la threads output {thread}`."
+)
+
+
+async def _reported_runs(analyst_thread_id: str, run_id) -> list[str]:
     """The reported run and the interrupted runs it continued, oldest first.
     A read that fails or finds nothing names the reported run alone rather
     than hold the report."""
@@ -444,7 +641,7 @@ async def _reported_runs(ptc_thread_id: str, run_id) -> list[str]:
     from src.server.database.runs import lifecycle as tl_db
 
     try:
-        chain = await tl_db.get_continued_runs(ptc_thread_id, str(run_id))
+        chain = await tl_db.get_continued_runs(analyst_thread_id, str(run_id))
     except Exception:
         logger.debug(
             f"[HANDOFF_REPORT_BACK] Could not read the runs {run_id} continued",
@@ -455,7 +652,7 @@ async def _reported_runs(ptc_thread_id: str, run_id) -> list[str]:
 
 
 async def _taken_hand_offs(
-    ptc_thread_id: str, run_ids: list[str]
+    analyst_thread_id: str, run_ids: list[str]
 ) -> list[str] | None:
     """The hand-off steers ``run_ids`` took in, oldest first. None when that
     is unknown, with no run to ask about or a read that failed, since a view
@@ -463,10 +660,10 @@ async def _taken_hand_offs(
     to this report; the report goes all the same."""
     if not run_ids:
         return None
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
     try:
-        return await outbox_db.list_taken_hand_offs(ptc_thread_id, run_ids)
+        return await steers_db.list_taken_hand_offs(analyst_thread_id, run_ids)
     except Exception:
         logger.debug(
             f"[HANDOFF_REPORT_BACK] Could not read the hand-offs {run_ids} took in",
@@ -484,15 +681,20 @@ async def report_message(
     reminder inline, where its own turn sends it as additional context."""
     from src.server.models.chat import AnalystReport
 
-    ptc_thread_id, origin = owed.ptc_thread_id, owed.origin
+    analyst_thread_id, origin = owed.analyst_thread_id, owed.origin
     final_status = owed.final_status
-    ptc_workspace_id = origin.get("ptc_workspace_id")
-    ws_name = await _workspace_name(ptc_workspace_id)
+    analyst_workspace_id = analyst_workspace_of(origin)
+    ws_name = await _workspace_name(analyst_workspace_id)
     ws_label = f'the "{ws_name}" workspace' if ws_name else "a workspace"
+    outcome = _OUTCOME_INSTRUCTIONS[final_status]
+    # Shown to the agent by its handle, as the hand-off's result showed it.
+    thread = await shown_one(analyst_thread_id)
+    if final_status == "completed" and owed.messaged_before and not owed.last_step_messages:
+        outcome += _MESSAGED_BEFORE.format(thread=thread)
     message = (
         "<system>\n"
-        f"The analysis you dispatched (thread {ptc_thread_id} in {ws_label}) "
-        f"{_OUTCOME_INSTRUCTIONS[final_status]}\n"
+        f"The work you sent to thread {thread} in {ws_label} "
+        f"{outcome}\n"
         "</system>"
     )
     reminder = requested_from.reminder(origin) if steered else None
@@ -501,11 +703,11 @@ async def report_message(
         from src.server.utils.directive_context import build_directive_reminder
 
         message += build_directive_reminder([DirectiveContext(content=reminder)]) or ""
-    run_ids = await _reported_runs(ptc_thread_id, owed.run_id)
+    run_ids = await _reported_runs(analyst_thread_id, owed.run_id)
     report_source = AnalystReport(
         kind="analyst",
-        thread_id=ptc_thread_id,
-        workspace_id=str(ptc_workspace_id) if ptc_workspace_id else None,
+        thread_id=analyst_thread_id,
+        workspace_id=str(analyst_workspace_id) if analyst_workspace_id else None,
         workspace_name=ws_name,
         # One of the three the message has words for, or it raised above.
         outcome=final_status,
@@ -514,7 +716,7 @@ async def report_message(
         # And to a hand-off steered into a run that ended before reading it,
         # whose result named the steer. Empty when the runs took none in;
         # absent when that is unknown.
-        steer_ids=await _taken_hand_offs(ptc_thread_id, run_ids),
+        steer_ids=await _taken_hand_offs(analyst_thread_id, run_ids),
     )
     return message, report_source
 
@@ -527,6 +729,7 @@ async def _post_report_back(
     heartbeat=None,
     dispatch_gen: str | None = None,
     still_due=None,
+    set_aside_card_of: str | None = None,
 ) -> tuple[str, str | None]:
     """POST the synthetic report-back message to the Chief of Staff thread.
 
@@ -540,7 +743,7 @@ async def _post_report_back(
     """
     from src.server.services.report_back.notify_turn import post_notification_turn
 
-    ptc_thread_id, origin = owed.ptc_thread_id, owed.origin
+    analyst_thread_id, origin = owed.analyst_thread_id, owed.origin
     message, report_source = await report_message(owed)
     body = {
         "messages": [{"role": "user", "content": message}],
@@ -548,8 +751,10 @@ async def _post_report_back(
         "workspace_id": origin.get(ORIGIN_WORKSPACE_FIELD),
         "query_type": "system",
         # Lets the report-back run identify which watch member to clear
-        # on its own completion.
-        "report_back_ptc_thread_id": ptc_thread_id,
+        # on its own completion. Under both spellings: this goes to the
+        # server's own listener, which a deployment may put behind a port
+        # that workers of the build before this one also answer on.
+        **report_back_meta(analyst_thread_id),
         # The pair's dispatch generation rides into the summary run's START
         # metadata so its consumption watch_clear is fenced to THIS incarnation.
         "origin_dispatch_gen": dispatch_gen,
@@ -571,6 +776,8 @@ async def _post_report_back(
         ]
     if request_key:
         body["request_key"] = request_key
+    if set_aside_card_of:
+        body["set_aside_card_of"] = set_aside_card_of
     return await post_notification_turn(
         thread_id=owed.dispatcher_thread_id,
         body=body,
@@ -578,7 +785,7 @@ async def _post_report_back(
         wait_cap=leases.RB_BUSY_WAIT_CAP,
         heartbeat=heartbeat,
         log_prefix="[HANDOFF_REPORT_BACK]",
-        subject=f"PTC thread {ptc_thread_id}",
+        subject=f"analyst thread {analyst_thread_id}",
         still_due=still_due,
     )
 
@@ -588,7 +795,7 @@ _HAND_OFF_POLL_S = 2.0
 
 
 async def _wait_for_hand_off(
-    ptc_thread_id: str, dispatcher_thread_id: str, fence, still_due
+    analyst_thread_id: str, dispatcher_thread_id: str, fence, still_due
 ) -> bool:
     """Hold the report while a hand-off from the same Home thread waits on the
     analyst's thread: the run that reads it reports back, and ``_superseded``
@@ -597,16 +804,16 @@ async def _wait_for_hand_off(
     taken this report over, as nothing is left to wait for, and past the cap
     it goes anyway: the later run's report then finds the pair cleared. False
     when the lease is lost."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
     loop = asyncio.get_running_loop()
     deadline = loop.time() + leases.RB_BUSY_WAIT_CAP
-    while await outbox_db.has_live_hand_off(ptc_thread_id, dispatcher_thread_id):
+    while await steers_db.has_live_hand_off(analyst_thread_id, dispatcher_thread_id):
         if not await still_due():
             return True
         if loop.time() >= deadline:
             logger.warning(
-                f"[HANDOFF_REPORT_BACK] Hand-off into {ptc_thread_id} from "
+                f"[HANDOFF_REPORT_BACK] Hand-off into {analyst_thread_id} from "
                 f"{dispatcher_thread_id} still pending past the cap; reporting anyway"
             )
             return True
@@ -617,7 +824,7 @@ async def _wait_for_hand_off(
 
 
 async def summary_started(
-    cache, dispatcher_thread_id: str, ptc_thread_id: str, request_key: str
+    cache, dispatcher_thread_id: str, analyst_thread_id: str, request_key: str
 ) -> bool:
     """Whether this job's summary run already started: a run row under its
     request key, or the run pointer its executor claims before posting. A
@@ -627,11 +834,11 @@ async def summary_started(
 
     if await tl_db.find_run_by_request_key(request_key):
         return True
-    claim = await cache.get_strict(rb_run_key(dispatcher_thread_id, ptc_thread_id))
+    claim = await cache.get_strict(rb_run_key(dispatcher_thread_id, analyst_thread_id))
     return isinstance(claim, dict) and claim.get("request_key") == request_key
 
 
-async def overtaking_run(run_id, ptc_thread_id: str) -> str | None:
+async def overtaking_run(run_id, analyst_thread_id: str) -> str | None:
     """The newer run on the analyst's thread that took over ``run_id``'s
     report-back, if one started: the summary turn names only the thread, and
     ``la threads output`` reads its latest turns, so a summary posted after a
@@ -641,7 +848,7 @@ async def overtaking_run(run_id, ptc_thread_id: str) -> str | None:
 
     if not run_id:
         return None
-    latest = await tl_db.get_latest_attempt(ptc_thread_id)
+    latest = await tl_db.get_latest_attempt(analyst_thread_id)
     if not latest or str(latest["conversation_response_id"]) == str(run_id):
         return None
     return str(latest["conversation_response_id"])
@@ -650,19 +857,19 @@ async def overtaking_run(run_id, ptc_thread_id: str) -> str | None:
 async def _superseded(
     cache,
     run_id,
-    ptc_thread_id: str,
+    analyst_thread_id: str,
     dispatcher_thread_id: str,
     request_key: str,
 ) -> bool:
     """Whether a newer run on the thread has taken over this run's report-back
     and this job's own summary never started."""
-    newer = await overtaking_run(run_id, ptc_thread_id)
+    newer = await overtaking_run(run_id, analyst_thread_id)
     if newer is None or await summary_started(
-        cache, dispatcher_thread_id, ptc_thread_id, request_key
+        cache, dispatcher_thread_id, analyst_thread_id, request_key
     ):
         return False
     logger.info(
-        f"[HANDOFF_REPORT_BACK] Run {run_id} on {ptc_thread_id} is superseded by "
+        f"[HANDOFF_REPORT_BACK] Run {run_id} on {analyst_thread_id} is superseded by "
         f"run {newer}; its report-back is owed there"
     )
     return True
@@ -690,13 +897,13 @@ async def _discard_dispatcher_thread(cache, dispatcher_thread_id: str) -> None:
     watch_set = watch_key(dispatcher_thread_id)
     members = await cache.client.smembers(watch_set)
     for member in members or []:
-        ptc_tid = decode(member)
-        origin = await cache.get_strict(ptc_origin_key(ptc_tid))
+        analyst_tid = decode(member)
+        origin = await cache.get_strict(origin_key(analyst_tid))
         if isinstance(origin, dict) and origin.get(ORIGIN_THREAD_FIELD) not in (
             None,
             dispatcher_thread_id,
         ):
-            await cache.client.srem(watch_set, ptc_tid)
+            await cache.client.srem(watch_set, analyst_tid)
             continue
         observed_gen = (
             origin.get("dispatch_gen") if isinstance(origin, dict) else None
@@ -705,7 +912,7 @@ async def _discard_dispatcher_thread(cache, dispatcher_thread_id: str) -> None:
         # ever render these turns.
         cleared = await pointer.clear_handoff_report_back(
             cache,
-            ptc_tid,
+            analyst_tid,
             dispatcher_thread_id,
             record_drained=False,
             expected_gen=observed_gen,
@@ -715,15 +922,15 @@ async def _discard_dispatcher_thread(cache, dispatcher_thread_id: str) -> None:
             # Re-read: moved cross-thread -> drop only our reference; gone ->
             # already torn down; still ours -> retry the whole job rather
             # than delete the watch set out from under live state.
-            fresh = await cache.get_strict(ptc_origin_key(ptc_tid))
+            fresh = await cache.get_strict(origin_key(analyst_tid))
             if isinstance(fresh, dict) and fresh.get(ORIGIN_THREAD_FIELD) not in (
                 None,
                 dispatcher_thread_id,
             ):
-                await cache.client.srem(watch_set, ptc_tid)
+                await cache.client.srem(watch_set, analyst_tid)
                 continue
             if fresh is not None:
                 raise RuntimeError(
                     f"discard of thread {dispatcher_thread_id}: clear of "
-                    f"member {ptc_tid} refused (generation moved); nacking"
+                    f"member {analyst_tid} refused (generation moved); nacking"
                 )

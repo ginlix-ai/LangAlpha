@@ -1,12 +1,12 @@
 /**
  * Pure-function coverage for the tool classification + label helpers.
- * Focus is on the memo write/edit branch added for Fix #4 — confirming
- * `categorizeTool` distinguishes a memo `Write/Edit` from a memo `Read`,
- * and that the completed-row title surfaces the right verb so a future
- * regression letting the agent mutate memos doesn't render as "Read memo".
+ * A memo path is read-only: a Read keeps the memo category, title and icon,
+ * and a Write/Edit on it reads as the same call on an ordinary file.
  */
 import { describe, it, expect } from 'vitest';
-import { Clock, Contact, HardDrive, Send, User, Wrench } from 'lucide-react';
+import {
+  Clock, Contact, HardDrive, MessagesSquare, Send, Terminal, User, Wrench,
+} from 'lucide-react';
 import {
   categorizeTool,
   getActiveLabel,
@@ -16,11 +16,11 @@ import {
   getInProgressText,
   getPreparingText,
   getToolIcon,
+  isPlainFileToolPath,
 } from '../toolDisplayConfig';
 
 // Identity translator — surfaces the i18n key so we can assert which
-// branch fired without depending on an actual locale bundle. Mirrors the
-// pattern used in MemoPanel.test.tsx.
+// branch fired without depending on an actual locale bundle.
 const tIdentity = (key: string, opts?: Record<string, unknown>) => {
   if (opts && typeof opts === 'object') {
     let out = key;
@@ -32,19 +32,33 @@ const tIdentity = (key: string, opts?: Record<string, unknown>) => {
   return key;
 };
 
+describe('skill activity', () => {
+  const entry = { args: { file_path: '.agents/skills/research/SKILL.md' } };
+
+  it('shows the skill name only when reading its entry file', () => {
+    expect(categorizeTool('Read', entry)).toBe('skill');
+    expect(getCompletedRowTitle('Read', entry)).toBe('Activated skill');
+    expect(getCompletedSummary('Read', entry)).toBe('research');
+    expect(categorizeTool('Write', entry)).toBe('fileEdit');
+    expect(categorizeTool('Edit', entry)).toBe('fileEdit');
+  });
+
+  it.each(['references/drive.md', 'facts/files.md', 'examples/SKILL.md', 'scripts/run.py'])(
+    'displays %s as an ordinary file throughout the read',
+    (path) => {
+      const file_path = `/home/daytona/.agents/skills/research/${path}`;
+      const read = { args: { file_path } };
+      expect(isPlainFileToolPath('Read', file_path)).toBe(true);
+      expect(categorizeTool('Read', read)).toBe('fileRead');
+      expect(getActiveLabel('Read', read)).toBe(getActiveLabel('Read', { args: { file_path: path } }));
+      expect(getToolIcon('Read', read.args)).toBe(getToolIcon('Read'));
+      expect(getCompletedRowTitle('Read', read)).toBe('Read');
+      expect(getCompletedSummary('Read', read)).toBe(path.split('/').pop());
+    },
+  );
+});
+
 describe('categorizeTool — memo classification', () => {
-  it('classifies a Write to a memo path as memoWrite', () => {
-    expect(
-      categorizeTool('Write', { args: { file_path: '.agents/user/memo/x.md' } })
-    ).toBe('memoWrite');
-  });
-
-  it('classifies an Edit to a memo path (with sandbox-root prefix) as memoWrite', () => {
-    expect(
-      categorizeTool('Edit', { args: { file_path: '/home/workspace/.agents/user/memo/x.md' } })
-    ).toBe('memoWrite');
-  });
-
   it('keeps a Read on a memo path as memo (read bucket)', () => {
     expect(
       categorizeTool('Read', { args: { file_path: '.agents/user/memo/x.md' } })
@@ -86,25 +100,7 @@ describe('categorizeTool — memo classification', () => {
   });
 });
 
-describe('getCompletedRowTitle — memo write/edit verbs', () => {
-  it('returns the wroteMemo i18n key for Write on a memo path', () => {
-    const title = getCompletedRowTitle(
-      'Write',
-      { args: { file_path: '.agents/user/memo/x.md' } },
-      tIdentity,
-    );
-    expect(title).toBe('toolArtifact:completed.wroteMemo');
-  });
-
-  it('returns the updatedMemo i18n key for Edit on a memo path', () => {
-    const title = getCompletedRowTitle(
-      'Edit',
-      { args: { file_path: '.agents/user/memo/x.md' } },
-      tIdentity,
-    );
-    expect(title).toBe('toolArtifact:completed.updatedMemo');
-  });
-
+describe('getCompletedRowTitle — memo read', () => {
   it('still returns the readMemo key for Read on a memo path', () => {
     const title = getCompletedRowTitle(
       'Read',
@@ -115,37 +111,18 @@ describe('getCompletedRowTitle — memo write/edit verbs', () => {
   });
 });
 
-describe('getInProgressText — memo write/edit progress phrases', () => {
-  it('emits writingMemoSlug for Write on a memo path', () => {
-    const out = getInProgressText(
-      'Write',
-      { args: { file_path: '.agents/user/memo/notes.md' } },
-      tIdentity,
-    );
-    expect(out).toBe('toolArtifact:inProgress.writingMemoSlug');
-  });
+describe('a Write or Edit on a memo path reads as one on an ordinary file', () => {
+  const memo = '.agents/user/memo/x.md';
+  const plain = 'notes/x.md';
 
-  it('emits updatingMemoSlug for Edit on a memo path', () => {
-    const out = getInProgressText(
-      'Edit',
-      { args: { file_path: '.agents/user/memo/notes.md' } },
-      tIdentity,
-    );
-    expect(out).toBe('toolArtifact:inProgress.updatingMemoSlug');
-  });
-});
-
-describe('getToolIcon — memo write/edit icon variant', () => {
-  it('uses a different icon for memo writes vs memo reads', () => {
-    const readIcon = getToolIcon('Read', { file_path: '.agents/user/memo/x.md' });
-    const writeIcon = getToolIcon('Write', { file_path: '.agents/user/memo/x.md' });
-    expect(readIcon).not.toBe(writeIcon);
-  });
-
-  it('uses the same icon for both Edit and Write on memo paths', () => {
-    const editIcon = getToolIcon('Edit', { file_path: '.agents/user/memo/x.md' });
-    const writeIcon = getToolIcon('Write', { file_path: '.agents/user/memo/x.md' });
-    expect(editIcon).toBe(writeIcon);
+  it.each(['Write', 'Edit'])('gives %s the same category, title, icon and summary', (tool) => {
+    const on = (file_path: string) => ({ args: { file_path } });
+    expect(categorizeTool(tool, on(memo))).toBe(categorizeTool(tool, on(plain)));
+    expect(categorizeTool(tool, on(memo))).toBe('fileEdit');
+    expect(getCompletedRowTitle(tool, on(memo), tIdentity)).toBe(getCompletedRowTitle(tool, on(plain), tIdentity));
+    expect(getInProgressText(tool, on(memo), tIdentity)).toBe(getInProgressText(tool, on(plain), tIdentity));
+    expect(getToolIcon(tool, { file_path: memo })).toBe(getToolIcon(tool, { file_path: plain }));
+    expect(getCompletedSummary(tool, on(memo), tIdentity)).toBe(getCompletedSummary(tool, on(plain), tIdentity));
   });
 });
 
@@ -309,6 +286,10 @@ describe('messaging tools: a named step, not a bare wrench', () => {
   });
 });
 
+it('names a send to a group chat by its handle', () => {
+  expect(getCompletedSummary('send_message', { args: { text: 'hi', target: 'group:tsmc-capex-4248' } })).toBe('tsmc-capex-4248');
+});
+
 describe('schedule_wakeup row summary', () => {
   const call = (args: Record<string, unknown>) => ({ args });
   const answered = (artifact: Record<string, unknown>) => ({ record: { toolCallResult: { artifact } } });
@@ -346,5 +327,39 @@ describe('a Drive file: a plain file with its own glyph', () => {
 
   it('shows the Drive glyph', () => {
     expect(getToolIcon('Read', read.args)).toBe(HardDrive);
+  });
+});
+
+describe('an `la <app>` Bash call: named by its app and leading words', () => {
+  const bash = (command: string) => ({ args: { command, description: 'Open the channel' } });
+  const open = bash(`la slack channel open --title 'Q3 model review'`);
+  const publish = bash('la slack channel publish - --name Notes');
+
+  it('draws every app command with one glyph', () => {
+    expect(getToolIcon('Bash', open.args)).toBe(MessagesSquare);
+    expect(getToolIcon('Bash', publish.args)).toBe(MessagesSquare);
+    expect(getToolIcon('Bash', bash('ls -la').args)).toBe(Terminal);
+  });
+
+  it('names the app and the words, translated and not, whether or not it has ended', () => {
+    expect(getDisplayName('Bash', undefined, open.args)).toBe('Slack · channel open');
+    expect(getCompletedRowTitle('Bash', publish)).toBe('Slack · channel publish');
+    expect(getCompletedRowTitle('Bash', bash('la feishu chat history'))).toBe('Feishu · chat history');
+    expect(getCompletedRowTitle('Bash', open, tIdentity)).toBe('toolArtifact:tool.appCommand');
+    expect(getCompletedRowTitle('Bash', bash('ls -la'))).toBe('Bash');
+  });
+
+  it('keeps the call\'s own description as its pill', () => {
+    expect(getCompletedSummary('Bash', open)).toBe('Open the channel');
+  });
+
+  it('says what it is running while it runs', () => {
+    expect(getActiveLabel('Bash', open)).toBe('running Slack channel open...');
+    expect(getInProgressText('Bash', publish, tIdentity)).toBe('toolArtifact:inProgress.appCommand');
+  });
+
+  it('counts as a step, not as code', () => {
+    expect(categorizeTool('Bash', open)).toBe('generic');
+    expect(categorizeTool('Bash', bash('ls -la'))).toBe('code');
   });
 });

@@ -12,7 +12,7 @@ from market_protocol.intervals import schema_seconds, to_schema
 from .data import BarsUnavailable, fetch_bars
 
 FETCH_TIMEOUT_S = 30.0
-#: The backend's daily window when the chart names none (ginlix-data's ``_DAILY_LOOKBACK_DAYS``).
+#: The backend's daily window when the chart names none (LangAlpha Data's ``_DAILY_LOOKBACK_DAYS``).
 _DAILY_DEFAULT_DAYS = 730
 
 
@@ -108,7 +108,7 @@ class ChartBars:
         """The tool's bars as route rows, or why there are none."""
         if self.tf == "1day" and not start:
             # The chart's daily load names no window; the backend then serves its own default, which
-            # the tool would not (undated, it skips ginlix-data for FMP's shorter window).
+            # the tool would not (undated, it skips LangAlpha Data for FMP's shorter window).
             end = end or pd.Timestamp.now().strftime("%Y-%m-%d")
             start = (pd.Timestamp(end) - pd.Timedelta(days=_DAILY_DEFAULT_DAYS)).strftime("%Y-%m-%d")
         try:

@@ -15,7 +15,7 @@ import { refreshArtifactThreads } from '@/lib/artifactCache';
 import { threadStanding } from '@/lib/sharedThreads';
 import { dropThreadFromViews, threadRowsOf } from '@/lib/threadListCache';
 import type { Thread, User } from '@/types/api';
-import type { SharedWorkspaceList } from '@/types/sharedWorkspaces';
+import type { MembersView, SharedWorkspaceList } from '@/types/sharedWorkspaces';
 import { pruneThread } from './threadLifecycle/store';
 import type { WorkspaceGone } from './sharedGone';
 
@@ -74,6 +74,7 @@ export function applyThreadVisibility(qc: QueryClient, { threadId, workspaceId, 
     return;
   }
   dropThreadFromViews(qc, threadId, workspaceId);
+  forgetSearches(qc);
   void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.list() });
   tellThreadGone(threadId, workspaceId, 'private');
 }
@@ -133,6 +134,13 @@ export function refreshSharedUnreadAfterSeen(qc: QueryClient, threadId: string):
   }
 }
 
+/** The viewer lost something they could read, which any search's answer or
+ *  preview may hold (a fork's holds its source's words): all of them go, and
+ *  one on screen is asked again. */
+function forgetSearches(qc: QueryClient): void {
+  void qc.resetQueries({ queryKey: queryKeys.threads.searchAll() });
+}
+
 function leave(qc: QueryClient, workspaceId: string, reason: WorkspaceGone): void {
   // Its threads leave every cached list and the lifecycle store, so nothing
   // keeps drawing or asking for them; the lists are read again if shown.
@@ -141,7 +149,12 @@ function leave(qc: QueryClient, workspaceId: string, reason: WorkspaceGone): voi
   }
   qc.removeQueries({ queryKey: queryKeys.threads.byWorkspace(workspaceId) });
   qc.removeQueries({ queryKey: queryKeys.sharedWorkspaces.members(workspaceId) });
+  qc.removeQueries({ queryKey: queryKeys.sharedWorkspaces.team(workspaceId) });
+  qc.removeQueries({ queryKey: queryKeys.sharedWorkspaces.bots(workspaceId) });
+  forgetSearches(qc);
   void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.list() });
+  // The person's bots no longer sit there.
+  void qc.invalidateQueries({ queryKey: queryKeys.bots.list() });
   void qc.invalidateQueries({ queryKey: queryKeys.threads.recentAll() });
   try {
     gone.emit({ workspaceId, reason });
@@ -188,6 +201,29 @@ export interface SharedWorkspaceEvent {
   shared?: boolean;
 }
 
+async function refreshMembers(qc: QueryClient, id: string) {
+  const queryKey = queryKeys.sharedWorkspaces.members(id);
+  const rosters = queryKeys.sharedWorkspaces.team(id);
+  // Cancel reads started before the event, including initial reads with no
+  // cached data. Otherwise their responses can clear the invalidation.
+  void qc.cancelQueries({ queryKey });
+  void qc.cancelQueries({ queryKey: rosters });
+  void qc.invalidateQueries({ queryKey: rosters, refetchType: 'none' });
+  await qc.invalidateQueries({ queryKey });
+  const result = qc.getQueryState<MembersView>(queryKey);
+  if (!result?.data || result.isInvalidated) {
+    // A failed members read still leaves the previous teams on screen.
+    void qc.refetchQueries({ queryKey: rosters, type: 'active', stale: true }, { cancelRefetch: false });
+    return;
+  }
+  const teams = result.data.teams ?? (result.data.team ? [result.data.team] : []);
+  for (const team of teams) {
+    void qc.refetchQueries({
+      queryKey: queryKeys.sharedWorkspaces.roster(id, team.id), type: 'active', stale: true,
+    }, { cancelRefetch: false });
+  }
+}
+
 export function applySharedWorkspaceEvent(qc: QueryClient, evt: SharedWorkspaceEvent): void {
   if (evt.type === 'shared_reach') {
     // The account's organization or teams changed: its teams are read again
@@ -201,27 +237,27 @@ export function applySharedWorkspaceEvent(qc: QueryClient, evt: SharedWorkspaceE
   if (!workspaceId) return;
   switch (evt.type) {
     case 'shared_members':
-      // Someone joined, left or changed role, the workspace opened to
-      // everyone or closed, or it names another team. The caller's own entry
-      // (their role, a workspace just shared with them), the people list and
-      // the team's roster are read again: the roster is keyed by workspace
-      // alone, so a cached one of the old team would stay and be refused.
-      void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.members(workspaceId) });
-      void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.team(workspaceId) });
+      void refreshMembers(qc, workspaceId);
       void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.list() });
+      // A member who left takes their bots with them.
+      void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.bots(workspaceId) });
       return;
     case 'shared_workspace':
       if (evt.change === 'deleted') {
         leave(qc, workspaceId, 'deleted');
         return;
       }
-      // A rename, or who may share its work outside it: the entry, the
-      // people view that shows the choice, and what may be published.
+      // A rename, who may share its work outside it, or whether members may
+      // bring their bots: the entry and the people view that shows the
+      // choice, the bots that count there (each chat's too), and the
+      // person's own bots, whose seats name it and count only while bots
+      // are allowed.
       void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.list() });
       void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.members(workspaceId) });
+      void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.bots(workspaceId) });
+      void qc.invalidateQueries({ queryKey: queryKeys.bots.list() });
       void qc.invalidateQueries({ queryKey: queryKeys.workspaces.detail(workspaceId) });
       void qc.invalidateQueries({ queryKey: queryKeys.workspaces.lists() });
-      void qc.invalidateQueries({ queryKey: queryKeys.orgLibrary.all });
       return;
     case 'shared_access_ended':
       leave(qc, workspaceId, 'removed');

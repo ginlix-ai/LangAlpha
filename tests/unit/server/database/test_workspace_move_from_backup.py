@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.providers import provider_class
+from harness.core.sandbox.providers import provider_class
 from src.server.database.workspace_move import MoveRefused, _check_left_for_backup
 from src.server.services import workspace_move as service
 

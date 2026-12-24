@@ -79,7 +79,7 @@ function startNotifier(qc: QueryClient): () => void {
   let lastAttention = '';
 
   const titleOf = (threadId: string): string =>
-    cachedThreadTitle(qc, threadId) ?? titles.get(threadId) ?? i18n.t('desktopApp.untitledThread');
+    cachedThreadTitle(qc, threadId) ?? titles.get(threadId) ?? i18n.t('settings:desktopApp.untitledThread');
 
   /** Read the titles the attention list is missing, once each, then list again. */
   const lookUpTitles = (ids: readonly string[]) => {

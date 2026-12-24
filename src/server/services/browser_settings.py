@@ -21,7 +21,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from ptc_agent.core.sandbox.browser_runtime.protocol import (
+from harness.core.sandbox.browser_runtime.protocol import (
     NO_REVISION,
     REVISION_PATTERN,
     STREAM_QUALITIES,

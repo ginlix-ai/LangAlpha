@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from ptc_agent.core.sandbox import mcp_client_runtime as m
+from harness.core.sandbox import mcp_client_runtime as m
 
 
 class TestReservedHeaderStrip:
@@ -151,7 +151,7 @@ class TestReservedSetParity:
     the sandbox, so it cannot import the host's copy to stay in step."""
 
     def test_the_runtime_set_matches_the_hosts(self):
-        from src.server.utils.egress_guard import RESERVED_HEADERS
+        from src.utils.egress_guard import RESERVED_HEADERS
 
         assert m._RESERVED_HEADERS == RESERVED_HEADERS
 

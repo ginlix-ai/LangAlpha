@@ -1,255 +1,252 @@
 """Serper provider: Google Search results via serper.dev.
 
-Official docs: https://serper.dev/docs — auth via ``X-API-KEY`` (SERPER_API_KEY).
+API docs: https://serper.dev — auth via ``X-API-KEY`` (SERPER_API_KEY). One
+credit a request on /search and /news alike, ten results a page (a larger
+``num`` still returns ten).
+
+Google's snippets are ~150 chars a result and /news returns none, so this is
+the lightest engine on context. It takes no language filter: ``hl`` is the
+interface language (it reorders nothing in a live probe and localizes the
+dates), and ``lr`` is ignored.
 """
 
-import logging
-import os
-import time
-from typing import Any, Dict, List, Literal, Optional, Tuple, Union
+import re
+from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
-import httpx
-
-from src.tools.turn_tool import turn_tool
 from src.tools.web.providers._shared import (
-    lazy,
-    normalize_time_range,
-    request_json,
-    result_card,
-    search_failed,
+    now_in,
+    on_sites,
+    provider_key,
+    result_list,
+    search_json,
+    site_operators,
+)
+from src.tools.web.types import (
+    SearchRequest,
+    SearchResponse,
+    SearchResult,
+    WebErrorType,
+    WebToolError,
 )
 
-logger = logging.getLogger(__name__)
+_BASE_URL = "https://google.serper.dev"
+_TIMEOUT = 30.0
+_MAX_RESULTS = 10
+
+_QDR = {"h": "qdr:h", "d": "qdr:d", "w": "qdr:w", "m": "qdr:m", "y": "qdr:y"}
+
+# Google's relative dates, as "<n> <unit> ago". Minutes and hours are kept to
+# the minute, days to the day; weeks and longer are rounded by Google ("1 week
+# ago" is 7-13 days), so those stay as Google wrote them.
+_RELATIVE = re.compile(r"^(\d+)\s+(minute|min|hour|day)s?\s+ago$", re.IGNORECASE)
+_ABSOLUTE_FORMATS = ("%b %d, %Y", "%d %b %Y", "%B %d, %Y", "%d %B %Y", "%Y/%m/%d")
 
 
 def _favicon_url(url: str) -> str:
-    """Build a Google favicon service URL from a page URL."""
-    try:
-        domain = urlparse(url).netloc.removeprefix("www.")
-        return f"https://www.google.com/s2/favicons?domain={domain}&sz=32" if domain else ""
-    except Exception:
-        return ""
+    """Google's favicon service URL for a page's domain."""
+    domain = (urlparse(url).hostname or "").removeprefix("www.")
+    return f"https://www.google.com/s2/favicons?domain={domain}&sz=32" if domain else ""
 
 
-class SerperAPI:
-    """Serper.dev API client for Google Search."""
+def _date(value: Any, now: Optional[datetime] = None) -> Optional[str]:
+    """Google's date string as an ISO timestamp for minutes and hours ago,
+    YYYY-MM-DD where it is exact to the day; a coarser relative date ("2
+    weeks ago") is kept as Google wrote it."""
+    if not value or not isinstance(value, str):
+        return None
+    text = value.strip()
+    for fmt in _ABSOLUTE_FORMATS:
+        try:
+            return datetime.strptime(text, fmt).date().isoformat()
+        except ValueError:
+            continue
+    match = _RELATIVE.match(text)
+    if not match:
+        return text
+    n, unit = int(match.group(1)), match.group(2).lower()
+    moment = now or now_in(timezone.utc)
+    if unit == "day":
+        return (moment - timedelta(days=n)).date().isoformat()
+    delta = timedelta(hours=n) if unit == "hour" else timedelta(minutes=n)
+    return (moment - delta).replace(second=0, microsecond=0).isoformat()
 
-    def __init__(self, api_key: Optional[str] = None):
-        """Initialize Serper API client.
 
-        Args:
-            api_key: Serper API key. If not provided, reads from SERPER_API_KEY env var.
-        """
-        self.api_key = api_key or os.getenv("SERPER_API_KEY")
-        if not self.api_key:
-            raise ValueError("SERPER_API_KEY not found in environment variables")
+def _google_date(iso: str) -> str:
+    """YYYY-MM-DD -> M/D/YYYY, the form Google's custom date range reads."""
+    d = date.fromisoformat(iso)
+    return f"{d.month}/{d.day}/{d.year}"
 
-        self.base_url = "https://google.serper.dev"
 
-    async def _make_request(
-        self,
-        query: str,
-        search_type: Literal["search", "news"] = "search",
-        num: int = 10,
-        time_range: Optional[str] = None,
-        gl: str = "us",
-        hl: str = "en",
-    ) -> dict:
-        """Make HTTP request to Serper API.
+def _tbs(req: SearchRequest) -> Optional[str]:
+    if req.start_date or req.end_date:
+        parts = ["cdr:1"]
+        if req.start_date:
+            parts.append(f"cd_min:{_google_date(req.start_date)}")
+        if req.end_date:
+            parts.append(f"cd_max:{_google_date(req.end_date)}")
+        return ",".join(parts)
+    return _QDR.get(req.time_range) if req.time_range else None
 
-        Args:
-            query: Search query
-            search_type: Type of search - "search" for general, "news" for news
-            num: Number of results (max 100)
-            time_range: Time range filter (d, w, m, y)
-            gl: Geographic location code (e.g., 'us', 'cn')
-            hl: Language code (e.g., 'en', 'zh-cn')
 
-        Returns:
-            Raw API response as dict
+def _redirect(url: str) -> bool:
+    """Google's opaque redirect links (``google.com/url``, ``/goto``), which
+    Google substitutes for some results under ``site:``: they name no page."""
+    parsed = urlparse(url)
+    host = parsed.hostname or ""
+    return (host == "google.com" or host.endswith(".google.com")) and parsed.path in ("/url", "/goto")
 
-        Raises:
-            httpx.HTTPError: If API request fails
-        """
-        headers = {
-            "X-API-KEY": self.api_key,
-            "Content-Type": "application/json",
+
+def _kept(url: Any, req: SearchRequest) -> bool:
+    """Whether an answer-box, knowledge-graph or top-story item passes the
+    request's site filters. Under a filter, one naming no page cannot be
+    checked and is dropped."""
+    if not (req.include_domains or req.exclude_domains):
+        return True
+    return bool(url) and on_sites(url, req)
+
+
+def _on_site_kg(kg: Dict[str, Any], req: SearchRequest) -> Dict[str, Any]:
+    """The knowledge graph with each part whose source fails the site
+    filters taken out: the entity's site, and the description with the page
+    it was taken from. Empty when neither source remains under a filter."""
+    kept = dict(kg)
+    if not _kept(kg.get("website"), req):
+        kept.pop("website", None)
+    if not _kept(kg.get("descriptionLink"), req):
+        kept.pop("description", None)
+        kept.pop("descriptionLink", None)
+    if (req.include_domains or req.exclude_domains) and not (
+        kept.get("website") or kept.get("descriptionLink")
+    ):
+        return {}
+    return kept
+
+
+def _knowledge_graph(kg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    website = kg.get("website")
+    item = {
+        "type": "knowledge_graph",
+        "title": kg.get("title"),
+        "entity_type": kg.get("type"),
+        # The entity's site, else its description's source: what the search
+        # service checks site filters against.
+        "url": website or kg.get("descriptionLink"),
+        "description": kg.get("description"),
+        "description_link": kg.get("descriptionLink") if website else None,
+        "attributes": kg.get("attributes"),
+    }
+    item = {k: v for k, v in item.items() if v}
+    # A bare title ("Apple") tells the model nothing the query did not.
+    return item if len(item) > 2 else None
+
+
+class SerperSearchAdapter:
+    name = "serper"
+    supports = frozenset({
+        "topic", "time_range", "start_date", "end_date",
+        "include_domains", "exclude_domains", "country",
+    })
+    finest_window = "h"
+    date_zone = None
+
+    async def search(self, req: SearchRequest, native_params: Dict[str, Any]) -> SearchResponse:
+        # /news turns any site: operator into a page of Google redirect links
+        # with no dates, so a news search kept to named sites goes to /search
+        # (the sites are the news sources asked for); excluded sites are
+        # dropped from /news results by the search service instead.
+        news = req.topic == "news" and not req.include_domains
+        ignored = ("topic",) if req.topic == "news" and not news else ()
+        operators = site_operators(req.include_domains, () if news else req.exclude_domains)
+        payload: Dict[str, Any] = {
+            "q": f"{req.query} {operators}" if operators else req.query,
+            "num": min(req.max_results, _MAX_RESULTS),
+            # English keeps Google's dates in a form _date reads.
+            "hl": "en",
         }
+        tbs = _tbs(req)
+        if tbs:
+            payload["tbs"] = tbs
+        if req.country:
+            payload["gl"] = req.country.lower()
 
-        payload = {
-            "q": query,
-            "num": min(num, 100),  # Serper max is 100
-            "gl": gl,
-            "hl": hl,
-        }
+        try:
+            data = await search_json(
+                "POST", f"{_BASE_URL}/{'news' if news else 'search'}", provider="Serper",
+                timeout=_TIMEOUT, json_body=payload,
+                headers={"X-API-KEY": provider_key(self.name)},
+            )
+        except WebToolError as e:
+            # Serper answers an exhausted balance with 400 "Not enough credits".
+            error = e.error
+            if error.http_status == 400 and "credit" in error.message.lower():
+                raise WebToolError(replace(
+                    error, type=WebErrorType.BUDGET_EXCEEDED, provider_fault=True,
+                )) from e
+            raise
 
-        # Add time range if specified
-        if time_range:
-            # Serper uses 'tbs' parameter for time filtering
-            time_map = {
-                "h": "qdr:h",  # Past hour
-                "d": "qdr:d",  # Past day
-                "w": "qdr:w",  # Past week
-                "m": "qdr:m",  # Past month
-                "y": "qdr:y",  # Past year
-            }
-            if time_range.lower() in time_map:
-                payload["tbs"] = time_map[time_range.lower()]
+        results: List[SearchResult] = []
 
-        endpoint = f"{self.base_url}/{search_type}"
+        def add(item: Dict[str, Any], result_type: str) -> None:
+            url = item.get("link") or ""
+            if _redirect(url):
+                return
+            results.append(
+                SearchResult(
+                    title=item.get("title") or "",
+                    url=url,
+                    content=item.get("snippet") or "",
+                    published_date=_date(item.get("date")),
+                    source=item.get("source") or None,
+                    favicon=_favicon_url(url),
+                    result_type=result_type,
+                )
+            )
 
-        return await request_json(
-            "POST", endpoint, provider="Serper",
-            headers=headers, json_body=payload, timeout=30.0,
-        )
+        if news:
+            for item in result_list(data, "news", provider="Serper"):
+                add(item, "news")
+            return SearchResponse(
+                results=tuple(results), provider=self.name, search_type="news", ignored=ignored,
+            )
 
-    def _format_news_results(
-        self,
-        raw_response: dict,
-        query: str,
-        response_time: float,
-    ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-        """Format news search results.
+        for item in result_list(data, "organic", provider="Serper"):
+            add(item, "page")
+        top_stories = data.get("topStories") or []
+        for item in top_stories:
+            add(item, "news")
 
-        Args:
-            raw_response: Raw API response
-            query: Original search query
-            response_time: Time taken for the search
+        extras: List[Dict[str, Any]] = []
+        # Google's answer box and knowledge graph describe today, so a search
+        # bounded by dates (often in the past) leaves them out.
+        dated = bool(req.start_date or req.end_date)
+        kg = {} if dated else _on_site_kg(data.get("knowledgeGraph") or {}, req)
+        kg_item = _knowledge_graph(kg) if kg else None
+        if kg_item:
+            extras.append(kg_item)
+        for paa in data.get("peopleAlsoAsk") or []:
+            if paa.get("question") and paa.get("link") and not _redirect(paa["link"]):
+                extras.append({
+                    "type": "people_also_ask",
+                    "question": paa["question"],
+                    "snippet": paa.get("snippet") or "",
+                    "url": paa.get("link") or "",
+                })
+        related = [rs.get("query") for rs in data.get("relatedSearches") or [] if rs.get("query")]
+        if related:
+            extras.append({"type": "related_searches", "queries": related})
 
-        Returns:
-            Tuple of (detailed_results, metadata)
-        """
-        detailed_results = []
-        news_results = raw_response.get("news", [])
-
-        for article in news_results:
-            detailed_results.append({
-                "type": "news",
-                "title": article.get("title", ""),
-                "url": article.get("link", ""),
-                "source": article.get("source", ""),
-                "date": article.get("date", ""),
-                "content": article.get("snippet", ""),
-                "image_url": article.get("imageUrl", ""),
-            })
-
-        metadata = {
-            "type": "web_search",
-            "query": query,
-            "search_type": "news",
-            "search_engine": "serper",
-            "response_time": round(response_time, 2),
-            "total_results": len(detailed_results),
-            "results": [
-                {
-                    "title": r["title"],
-                    "url": r["url"],
-                    "favicon": _favicon_url(r["url"]),
-                    "source": r["source"],
-                    "date": r["date"],
-                    "snippet": r["content"],
-                    "image_url": r["image_url"],
-                }
-                for r in detailed_results
-            ],
-        }
-
-        return detailed_results, metadata
-
-    def _format_general_results(
-        self,
-        raw_response: dict,
-        query: str,
-        response_time: float,
-    ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-        """Format general search results.
-
-        Args:
-            raw_response: Raw API response
-            query: Original search query
-            response_time: Time taken for the search
-
-        Returns:
-            Tuple of (detailed_results, metadata)
-        """
-        detailed_results = []
-
-        # Add knowledge graph as first item if present
-        knowledge_graph = raw_response.get("knowledgeGraph")
-        if knowledge_graph:
-            detailed_results.append({
-                "type": "knowledge_graph",
-                "title": knowledge_graph.get("title", ""),
-                "entity_type": knowledge_graph.get("type", ""),
-                "website": knowledge_graph.get("website", ""),
-                "description": knowledge_graph.get("description", ""),
-                "description_source": knowledge_graph.get("descriptionSource", ""),
-                "description_link": knowledge_graph.get("descriptionLink", ""),
-                "image_url": knowledge_graph.get("imageUrl", ""),
-                "attributes": knowledge_graph.get("attributes", {}),
-            })
-
-        # Extract organic results with sitelinks
-        organic_results = raw_response.get("organic", [])
-        for result in organic_results:
-            page_result = {
-                "type": "page",
-                "title": result.get("title", ""),
-                "url": result.get("link", ""),
-                "content": result.get("snippet", ""),
-                "position": result.get("position", 0),
-                "date": result.get("date", ""),
-            }
-
-            sitelinks = result.get("sitelinks", [])
-            if sitelinks:
-                page_result["sitelinks"] = [
-                    {"title": sl.get("title", ""), "url": sl.get("link", "")}
-                    for sl in sitelinks
-                ]
-
-            detailed_results.append(page_result)
-
-        # Add top stories (news) if present in general search
-        top_stories = raw_response.get("topStories", [])
-        for story in top_stories:
-            detailed_results.append({
-                "type": "news",
-                "title": story.get("title", ""),
-                "url": story.get("link", ""),
-                "source": story.get("source", ""),
-                "date": story.get("date", ""),
-                "image_url": story.get("imageUrl", ""),
-            })
-
-        # Add people also ask (FAQ) results if present
-        people_also_ask = raw_response.get("peopleAlsoAsk", [])
-        for paa in people_also_ask:
-            detailed_results.append({
-                "type": "people_also_ask",
-                "question": paa.get("question", ""),
-                "snippet": paa.get("snippet", ""),
-                "url": paa.get("link", ""),
-            })
-
-        # Add related searches at the end if present
-        related_searches = raw_response.get("relatedSearches", [])
-        if related_searches:
-            detailed_results.append({
-                "type": "related_searches",
-                "queries": [rs.get("query", "") for rs in related_searches],
-            })
-
-        metadata = {
-            "type": "web_search",
-            "query": query,
-            "search_type": "general",
-            "search_engine": "serper",
-            "response_time": round(response_time, 2),
-            "total_results": len(detailed_results),
-            "answer_box": raw_response.get("answerBox"),
-            "knowledge_graph": knowledge_graph,
+        # The result cards render these, so they keep to the sites asked for too.
+        answer_box = data.get("answerBox")
+        if answer_box and (dated or not _kept(answer_box.get("link"), req)):
+            answer_box = None
+        # Top stories are also results; the search service keeps the panel
+        # to the ones that pass its filters.
+        ui: Dict[str, Any] = {
+            "answer_box": answer_box,
+            "knowledge_graph": kg or None,
             "top_stories": [
                 {
                     "title": s.get("title", ""),
@@ -260,133 +257,16 @@ class SerperAPI:
                 }
                 for s in top_stories
             ],
-            "related_searches": [
-                rs.get("query", "") for rs in related_searches
-            ],
-            "results": [
-                result_card(
-                    title=r.get("title", ""),
-                    url=r.get("link", ""),
-                    favicon=_favicon_url(r.get("link", "")),
-                    snippet=r.get("snippet", ""),
-                )
-                for r in organic_results
-            ],
+            "related_searches": related,
         }
-
-        return detailed_results, metadata
-
-    async def web_search(
-        self,
-        query: str,
-        search_type: Literal["search", "news"] = "search",
-        num: int = 10,
-        time_range: Optional[str] = None,
-        gl: str = "us",
-        hl: str = "en",
-    ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-        """Execute web search and return formatted results.
-
-        Args:
-            query: Search query
-            search_type: Type of search - "search" for general, "news" for news
-            num: Number of results
-            time_range: Time range filter (d, w, m, y)
-            gl: Geographic location code
-            hl: Language code
-
-        Returns:
-            Tuple of (detailed_results, metadata):
-                - detailed_results: List of search result dicts for LLM
-                - metadata: Search metadata for UI/frontend
-        """
-        start_time = time.time()
-        raw_response = await self._make_request(
-            query=query,
-            search_type=search_type,
-            num=num,
-            time_range=time_range,
-            gl=gl,
-            hl=hl,
+        return SearchResponse(
+            results=tuple(results),
+            provider=self.name,
+            search_type="general",
+            ignored=ignored,
+            extras=tuple(extras),
+            ui=ui,
         )
-        response_time = time.time() - start_time
-
-        if search_type == "news":
-            return self._format_news_results(raw_response, query, response_time)
-        return self._format_general_results(raw_response, query, response_time)
 
 
-def build_web_search_tool(
-    max_results: int = 10,
-    default_time_range: Optional[str] = None,
-    verbose: bool = True,
-    default_gl: str = "us",
-    default_hl: str = "en",
-):
-    """Build a per-request Serper web_search tool.
-
-    Each call returns a fresh tool whose settings live in closure scope, so
-    concurrent requests with different settings can't race. The API wrapper is
-    created lazily inside the tool call so a missing SERPER_API_KEY surfaces
-    as a per-call error, not a build crash. ``verbose`` is accepted for the
-    uniform builder interface; Serper results have no image variant.
-    """
-    _get_api_wrapper = lazy(SerperAPI)
-
-    @turn_tool(response_format="content_and_artifact")
-    async def web_search(
-        query: str,
-        search_type: Optional[Literal["general", "news"]] = "general",
-        time_range: Optional[Literal["h", "d", "w", "m", "y"]] = None,
-        geographic_location: Optional[str] = None,
-        language: Optional[str] = None,
-    ) -> tuple[Union[list[dict[str, Any]], str], dict[str, Any]]:
-        """Search the web for current information, news, and facts.
-
-        Use when you need to:
-        - Find recent news or current events
-        - Look up facts, statistics, or real-time data
-        - Research topics beyond your knowledge cutoff
-        - Verify or update information
-
-        Args:
-            query: Search query to execute
-            search_type: 'general' (default) or 'news' for news articles only
-            time_range: Filter by recency - 'h' (hour), 'd' (day), 'w' (week), 'm' (month), 'y' (year)
-            geographic_location: Country code (e.g., 'us', 'cn', 'uk')
-            language: Language code (e.g., 'en', 'zh-cn')
-
-        Returns:
-            Ranked results as titles, snippets and URLs — not full page text.
-        """
-        try:
-            api = _get_api_wrapper()
-            serper_type = "news" if search_type == "news" else "search"
-            effective_time_range = normalize_time_range(
-                time_range, default_time_range, provider="Serper"
-            )
-            gl = geographic_location or default_gl
-            hl = language or default_hl
-
-            logger.debug(
-                f"Executing Serper search: query='{query}', "
-                f"type={serper_type}, time_range={effective_time_range}, gl={gl}, hl={hl}"
-            )
-
-            detailed_results, metadata = await api.web_search(
-                query=query,
-                search_type=serper_type,
-                num=max_results,
-                time_range=effective_time_range,
-                gl=gl,
-                hl=hl,
-            )
-
-            logger.debug(f"Serper search completed: {len(detailed_results)} results returned")
-            return detailed_results, metadata
-
-        except httpx.HTTPError as e:
-            logger.error(f"Serper search failed: {e}", exc_info=True)
-            return search_failed(e, query, quote_http_body=True)
-
-    return web_search
+search_adapter = SerperSearchAdapter()

@@ -1,0 +1,6 @@
+provider: tikhub
+endpoint: /api/v1/weibo/web_v2/fetch_advanced_search
+max_cost_usd: 0.0025
+places: {q: query, search_type: query, timescope: query, page: query}
+records: parsed_data.results
+drop: [media.images, media.videos]

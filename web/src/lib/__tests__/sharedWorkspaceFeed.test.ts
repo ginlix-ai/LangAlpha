@@ -33,7 +33,7 @@ function list(...ids: string[]): SharedWorkspaceList {
     can_create: true,
     workspaces: ids.map((id) => ({
       workspace: { workspace_id: id, name: id } as SharedWorkspaceList['workspaces'][number]['workspace'],
-      shared: { role: 'member', can_manage: false, everyone: false, created_by: null, sharing: 'managers', can_share_out: false, can_change_links: false },
+      shared: { role: 'member', can_manage: false, everyone: false, created_by: null, sharing: 'managers', can_share_out: false, can_change_links: false, member_bots: false },
     })),
   };
 }
@@ -60,17 +60,55 @@ describe('applySharedWorkspaceEvent', () => {
   it('a members change reads the people, the team and the shared list again', () => {
     qc.setQueryData(queryKeys.sharedWorkspaces.list(), list(W));
     qc.setQueryData(queryKeys.sharedWorkspaces.members(W), []);
-    qc.setQueryData(queryKeys.sharedWorkspaces.team(W), {});
-    qc.setQueryData(queryKeys.sharedWorkspaces.team(W2), {});
+    qc.setQueryData([...queryKeys.sharedWorkspaces.team(W), 'research'], {});
+    qc.setQueryData([...queryKeys.sharedWorkspaces.team(W2), 'research'], {});
 
     applySharedWorkspaceEvent(qc, { type: 'shared_members', workspace_id: W });
 
     expect(invalidated(queryKeys.sharedWorkspaces.members(W))).toBe(true);
     expect(invalidated(queryKeys.sharedWorkspaces.list())).toBe(true);
-    // Another tab named another team: the old roster is keyed by workspace.
-    expect(invalidated(queryKeys.sharedWorkspaces.team(W))).toBe(true);
-    expect(invalidated(queryKeys.sharedWorkspaces.team(W2))).toBe(false);
+    // Another tab named another team: only this workspace’s rosters are stale.
+    expect(invalidated([...queryKeys.sharedWorkspaces.team(W), 'research'])).toBe(true);
+    expect(invalidated([...queryKeys.sharedWorkspaces.team(W2), 'research'])).toBe(false);
     expect(gone).toEqual([]);
+  });
+
+  it.each(['during', 'after', 'failed'])('replaces a pre-event roster read (%s members refresh)', async (timing) => {
+    const members = queryKeys.sharedWorkspaces.members(W);
+    const roster = queryKeys.sharedWorkspaces.roster(W, 'research');
+    const other = queryKeys.sharedWorkspaces.roster(W, 'trading');
+    qc.setQueryData(members, { teams: [{ id: 'research' }, { id: 'trading' }] });
+    qc.setQueryData(other, ['old']);
+    let finishMembers!: () => void;
+    const refreshing = new Promise<void>((resolve) => { finishMembers = resolve; });
+    const membership = new QueryObserver(qc, {
+      queryKey: members, staleTime: Infinity, queryFn: async () => {
+        await refreshing;
+        if (timing === 'failed') throw new Error('offline');
+        return { teams: [{ id: 'research' }] };
+      },
+    });
+    let finishRoster!: (value: string[]) => void;
+    const old = new Promise<string[]>((resolve) => { finishRoster = resolve; });
+    const read = vi.fn().mockReturnValueOnce(old).mockResolvedValue(['new']);
+    const observers = [
+      membership.subscribe(() => {}),
+      new QueryObserver(qc, { queryKey: roster, staleTime: 30_000, queryFn: read }).subscribe(() => {}),
+      new QueryObserver(qc, { queryKey: other, staleTime: 30_000, queryFn: async () => ['updated'] }).subscribe(() => {}),
+    ];
+    expect(read).toHaveBeenCalledOnce();
+    applySharedWorkspaceEvent(qc, { type: 'shared_members', workspace_id: W });
+    if (timing === 'during') {
+      finishRoster(['old']);
+      await old;
+    }
+    finishMembers();
+    await vi.waitFor(() => expect(qc.getQueryData(roster)).toEqual(['new']));
+    finishRoster(['old']);
+    await old;
+    expect(qc.getQueryData(roster)).toEqual(['new']);
+    expect(qc.getQueryData(other)).toEqual(timing === 'failed' ? ['updated'] : ['old']);
+    observers.forEach((stop) => stop());
   });
 
   it('a rename reads the workspace again', () => {
@@ -80,6 +118,22 @@ describe('applySharedWorkspaceEvent', () => {
     expect(gone).toEqual([]);
   });
 
+  it("a switch of members' bots reads the bots there, each chat's, and the person's own again", () => {
+    const keys = [
+      queryKeys.sharedWorkspaces.bots(W), queryKeys.sharedWorkspaces.botsIn(W, 't-1'),
+      queryKeys.bots.list(), queryKeys.sharedWorkspaces.bots(W2),
+    ];
+    for (const key of keys) qc.setQueryData(key, {});
+    applySharedWorkspaceEvent(qc, { type: 'shared_workspace', workspace_id: W, change: 'updated' });
+    expect(keys.map(invalidated)).toEqual([true, true, true, false]);
+  });
+
+  it('a members change reads the bots there again', () => {
+    qc.setQueryData(queryKeys.sharedWorkspaces.botsIn(W, 't-1'), {});
+    applySharedWorkspaceEvent(qc, { type: 'shared_members', workspace_id: W });
+    expect(invalidated(queryKeys.sharedWorkspaces.botsIn(W, 't-1'))).toBe(true);
+  });
+
   it.each([
     ['deleted', { type: 'shared_workspace', change: 'deleted' }],
     ['removed', { type: 'shared_access_ended' }],
@@ -87,6 +141,8 @@ describe('applySharedWorkspaceEvent', () => {
     qc.setQueryData(queryKeys.threads.byWorkspace(W), { threads: [{ thread_id: 't-1' }] });
     qc.setQueryData(queryKeys.threads.byWorkspace(W2), { threads: [{ thread_id: 't-2' }] });
     qc.setQueryData(queryKeys.sharedWorkspaces.members(W), []);
+    qc.setQueryData(queryKeys.sharedWorkspaces.botsIn(W, 't-1'), {});
+    qc.setQueryData(queryKeys.bots.list(), []);
     for (const t of ['t-1', 't-2']) {
       applyFeedEvent({ type: 'run_settled', thread_id: t, run_id: `r-${t}`, run_seq: 1, status: 'completed' });
     }
@@ -96,6 +152,8 @@ describe('applySharedWorkspaceEvent', () => {
     expect(gone).toEqual([{ workspaceId: W, reason }]);
     expect(qc.getQueryData(queryKeys.threads.byWorkspace(W))).toBeUndefined();
     expect(qc.getQueryData(queryKeys.sharedWorkspaces.members(W))).toBeUndefined();
+    expect(qc.getQueryData(queryKeys.sharedWorkspaces.botsIn(W, 't-1'))).toBeUndefined();
+    expect(invalidated(queryKeys.bots.list())).toBe(true);
     expect(getEffectiveObservation('t-1')).toBeUndefined();
     // Another workspace's threads stay.
     expect(getEffectiveObservation('t-2')?.status).toBe('completed');
@@ -227,6 +285,21 @@ describe('thread_visibility', () => {
     expect(rows()).toEqual([]);
     expect(heard).toEqual([{ threadId: T, workspaceId: W, reason: 'private' }]);
     expect(invalidated(queryKeys.sharedWorkspaces.list())).toBe(true);
+  });
+
+  it.each([
+    ['a thread made private', () => applySharedWorkspaceEvent(qc, { type: 'thread_visibility', workspace_id: W, thread_id: T, shared: false })],
+    ['a workspace lost', () => applySharedWorkspaceEvent(qc, { type: 'shared_access_ended', workspace_id: W })],
+  ])('%s leaves no search that could still say its words', (_, happens) => {
+    me('lee');
+    const answers = [
+      queryKeys.threads.search({ q: 'orchid', limit: 9 }),
+      queryKeys.threads.find('t-fork', 'orchid'),
+      queryKeys.threads.searchPreview({ threadId: T, turnIndex: 0 }),
+    ];
+    for (const key of answers) qc.setQueryData(key, { said: 'orchid' });
+    happens();
+    expect(answers.map((key) => qc.getQueryData(key))).toEqual([undefined, undefined, undefined]);
   });
 
   // A comment queued for the thread must leave the colleague's Send all: the

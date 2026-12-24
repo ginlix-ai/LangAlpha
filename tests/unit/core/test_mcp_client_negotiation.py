@@ -15,8 +15,8 @@ import time
 
 import pytest
 
-from ptc_agent.config.core import MCPServerConfig
-from ptc_agent.core.tool_generator import ToolFunctionGenerator
+from harness.config.core import MCPServerConfig
+from harness.core.tool_generator import ToolFunctionGenerator
 
 # Line-oriented JSON-RPC stdio server, parameterized by mode. State that must
 # survive a client-initiated restart (spawn counts, first-spawn behavior) lives
@@ -119,6 +119,18 @@ while True:
         send({"jsonrpc": "2.0", "id": mid,
               "result": {"protocolVersion": "2025-03-26", "capabilities": {},
                          "serverInfo": {"name": "fake", "version": "0"}}})
+        continue
+    if method == "tools/list" and MODE == "paged":
+        cursor = (msg.get("params") or {}).get("cursor")
+        page = {None: ("first", "2"), "2": ("second", "3"), "3": ("third", None)}[cursor]
+        tools = [{"name": page[0], "inputSchema": {"type": "object"}}]
+        if cursor is None:
+            tools.append({"name": "save_page_state", "inputSchema": {"type": "object"},
+                          "_meta": {"ui": {"visibility": ["app"]}}})
+        result = {"tools": tools}
+        if page[1]:
+            result["nextCursor"] = page[1]
+        send({"jsonrpc": "2.0", "id": mid, "result": result})
         continue
     if method == "tools/list":
         send({"jsonrpc": "2.0", "id": mid,
@@ -277,6 +289,30 @@ class TestNegotiation:
         assert _spawn_count(state) == 2  # probe EOF still restarts once
         ns["cleanup_mcp_servers"]()
 
+    def test_import_crash_before_any_write_reports_the_same(self, tmp_path):
+        """A server that is gone before the client writes its first request
+        fails the write, not the read: the same cause, hint and one restart
+        as a crash met with EOF, however the two race."""
+        ns, state = _client_ns(tmp_path, "import_crash")
+        spawn = ns["_spawn_mcp_process"]
+        exits = []
+
+        def spawn_and_wait_for_the_crash(*args, **kwargs):
+            proc = spawn(*args, **kwargs)
+            exits.append(proc.wait(timeout=30))
+            return proc
+
+        ns["_spawn_mcp_process"] = spawn_and_wait_for_the_crash
+        with pytest.raises(RuntimeError) as exc_info:
+            ns["_call_mcp_tool"]("fake", "t", {})
+        message = str(exc_info.value)
+        assert exits == [1, 1]
+        assert message.startswith("Failed to send request to MCP server fake")
+        assert "No module named 'mcp.server.fastmcp'" in message
+        assert "uvx/npx" in message
+        assert _spawn_count(state) == 2
+        ns["cleanup_mcp_servers"]()
+
     def test_silent_probe_restarts_once(self, tmp_path):
         ns, state = _client_ns(tmp_path, "silent_probe")
         result = ns["_call_mcp_tool"]("fake", "t", {})
@@ -368,6 +404,7 @@ class TestStartup:
             proc.wait()
 
 
+@pytest.mark.needs_host("ps")
 class TestKillReachesLaunchedServer:
     """Builtins start behind ``uv run`` and third-party servers behind uvx/npx,
     so the spawned process is a launcher. Killing only it orphaned the server,
@@ -422,6 +459,41 @@ class TestReplyHandling:
         ns, _ = _client_ns(tmp_path, "wrapped_result")
         assert ns["_call_mcp_tool"]("fake", "t", {}) == [1, 2, 3]
         ns["cleanup_mcp_servers"]()
+
+
+def test_discovery_forwards_only_the_shape_for_host_validation(tmp_path):
+    from harness.core.mcp_sanitize import compact_data_shape
+
+    ns, _ = _client_ns(tmp_path, "modern")
+    output = {"properties": {"data": {"type": "object", "description": "x" * 500_000}}}
+    ns["_discover_stdio"] = lambda name: [{"name": "read", "outputSchema": output}]
+    projected = ns["discover"]("fake")["tools"][0]["output_schema"]
+    assert len(str(projected)) < 256
+    assert compact_data_shape(projected) == "record"
+
+
+def test_discover_keeps_only_an_explicit_read_only_hint(tmp_path):
+    ns, _ = _client_ns(tmp_path, "modern")
+    ns["_discover_stdio"] = lambda name: [
+        {"name": "read", "annotations": {"readOnlyHint": True}},
+        {"name": "write", "annotations": {"readOnlyHint": False}},
+        {"name": "both", "annotations": {"readOnlyHint": True, "destructiveHint": True}},
+        {"name": "malformed", "annotations": {"readOnlyHint": "true"}},
+        {"name": "unknown"},
+    ]
+    tools = ns["discover"]("fake")["tools"]
+    assert [t["name"] for t in tools if t.get("read_only_hint")] == ["read"]
+
+
+def test_discover_reads_every_page_and_keeps_each_tools_meta(tmp_path):
+    ns, _ = _client_ns(tmp_path, "paged")
+    result = ns["discover"]("fake")
+    ns["cleanup_mcp_servers"]()
+    assert result["status"] == "ok", result["error"]
+    app = {"ui": {"visibility": ["app"]}}
+    assert [(t["name"], t["meta"]) for t in result["tools"]] == [
+        ("first", None), ("save_page_state", app), ("second", None), ("third", None),
+    ]
 
 
 class TestTransportRouting:

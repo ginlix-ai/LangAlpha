@@ -19,11 +19,11 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph import START, StateGraph
 
-from ptc_agent.agent.state import DeltaAgentState
+from harness.agent.state import DeltaAgentState
 from src.server.database.conversation.replay_rows import ThreadRows
 from src.server.database.replay_facts import ARCHIVE_KEY
 from src.server.services.history.reader import CheckpointHistoryReader
-from src.server.services.history.replay import read_replay_page
+from src.server.services.history.replay.pages import read_replay_page
 from src.server.utils import checkpoint_helpers
 from tests.conftest import create_test_app
 
@@ -74,7 +74,7 @@ async def broken_walk(
         conversation_thread_id=thread_id,
         workspace_id=str(seed_workspace["workspace_id"]),
         current_status="completed",
-        msg_type="ptc",
+        msg_type="agent",
     )
     response_id = str(uuid.uuid4())
     await seed_response(response_id, thread_id, 0)
@@ -152,6 +152,5 @@ async def test_the_endpoint_answer(broken_walk, source, status, replayed_from):
         assert "event: user_message" in resp.text
         assert "archived answer" in resp.text
     else:
-        assert resp.json()["detail"].startswith(
-            'Failed to replay thread: column "parent_id" does not exist'
-        )
+        # The database's error text stays in the log.
+        assert resp.json()["detail"] == "Failed to replay thread"

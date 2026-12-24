@@ -1,8 +1,10 @@
 import { useRef, type ReactNode, type Ref, type RefObject } from 'react';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import { useJobPercent } from '@/lib/jobProgress/store';
 import { useThreadStatus, type ThreadStatus } from './threadStatus';
 import { LiquidRow, TrayLiquid } from './trayLiquid';
 import { MOVE_ORDER, TRAY_DENSITIES, type MeasuredId, type TrayLayout } from './trayDensity';
-import { chipFace, openStatusFace, useFaceContext, type ChipFace, type FaceContext } from './trayFaces';
+import { chipFace, drawsChip, openStatusFace, useFaceContext, type BaseFaceContext, type ChipFace } from './trayFaces';
 import { OpenStatusButton, TrayChip } from './trayChips';
 import type { LiquidPhase, TrayFoldPhase } from './useTrayFold';
 import { trayEntries, type TrayContents, type TrayEntry } from './useTrayContents';
@@ -114,8 +116,12 @@ function ShownLine({ status, contents, layout, probeRef, draw }: {
   probeRef: Ref<HTMLDivElement>;
   draw: (parts: LineParts) => ReactNode;
 }) {
-  const ctx = useFaceContext();
-  const entries = trayEntries(contents);
+  // The commands chip shows how far along a command running alone is.
+  const lone = contents.commands?.length === 1 ? contents.commands[0].command_id : null;
+  const ctx: BaseFaceContext = { ...useFaceContext(), commandPercent: useJobPercent(lone) };
+  const offered = useServerPacks();
+  // An entry no pack offered draws is left out, as if the tray held none.
+  const entries = trayEntries(contents).filter(({ id }) => drawsChip(id, offered));
   const row = entries.filter(({ id }) => !layout.moved.includes(id));
   return draw({
     layout,
@@ -140,7 +146,7 @@ function TrayRow({ row, moved, layout, status, ctx }: {
   moved: number;
   layout: TrayLayout;
   status: ThreadStatus;
-  ctx: FaceContext;
+  ctx: BaseFaceContext;
 }) {
   return (
     <>
@@ -158,7 +164,7 @@ function TrayRow({ row, moved, layout, status, ctx }: {
  * scroll to the page; inert and hidden from assistive tech, so only the row
  * is the tray.
  */
-function TrayProbe({ ref, entries, ctx }: { ref: Ref<HTMLDivElement>; entries: TrayEntry[]; ctx: FaceContext }) {
+function TrayProbe({ ref, entries, ctx }: { ref: Ref<HTMLDivElement>; entries: TrayEntry[]; ctx: BaseFaceContext }) {
   const measured = (id: MeasuredId, face: ChipFace) => (
     <div key={id} data-chip={id} className="shrink-0">
       <span className={face.className}>{face.content}</span>

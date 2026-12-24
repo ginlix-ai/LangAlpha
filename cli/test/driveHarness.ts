@@ -76,5 +76,5 @@ export function serve(routes: Record<string, Handler>): void {
   });
 }
 
-export const usage = (limit: number) => () => json(200, { spaces: [{ id: "s1", kind: "team", usage: { max_upload_bytes: limit } }] });
+export const usage = (limit: number) => () => json(200, { spaces: [{ id: "s1", kind: "personal", folder: "personal", usage: { max_upload_bytes: limit } }] });
 export const sent = (key: string) => fetchMock.mock.calls.find(([u, i]) => `${i?.method ?? "GET"} ${drivePath(new URL(String(u)))}` === key);

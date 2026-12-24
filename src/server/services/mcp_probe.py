@@ -36,7 +36,7 @@ import httpx2
 from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
 
-from ptc_agent.core.mcp_sanitize import VAULT_REF_RE, looks_like_secret
+from harness.core.mcp_sanitize import VAULT_REF_RE, looks_like_secret, read_only_hint
 from src.server.database.user_vault_secrets import get_user_secrets_decrypted
 from src.server.models.mcp_server import (
     ProbeResult,
@@ -45,13 +45,14 @@ from src.server.models.mcp_server import (
 )
 from src.server.services.mcp_identity import bounded_identity
 from src.server.services.mcp_oauth.http import (
+    DISCOVERY_MAX_BYTES,
     OAuthHopBlocked,
     oauth_http_client,
     pinned_discovery_client,
     pinned_request,
 )
 from src.server.services.mcp_oauth.tokens import PROTOCOL_VERSION
-from src.server.utils.egress_guard import (
+from src.utils.egress_guard import (
     EgressBlockedError,
     pin_public_url,
     strip_configured_headers,
@@ -694,7 +695,8 @@ async def _probe(
     timeout_s: float,
     secrets: tuple[str, ...],
 ) -> ProbeOutcome:
-    from ptc_agent.core.mcp_schema import client_identity
+    from harness.core.mcp_schema import client_identity, list_all_tools
+    from src.server.services.mcp_app_meta import apps_extension
     from src.server.services.mcp_discovery import sanitize_discovered_tools
 
     # The first attempt's failure, when it never connected and a second one
@@ -733,10 +735,15 @@ async def _probe(
                         target, headers=headers
                     ) as http_client:
                         # The streams context manager IS the SDK's Transport
-                        # protocol.
-                        transport = streamable_http_client(url, http_client=http_client)
-                        async with Client(transport) as client:
-                            result = await client.list_tools(cache_mode="refresh")
+                        # protocol. Its own 1 MiB cap on a streamed reply gives
+                        # way to the one the pinned client already holds.
+                        transport = streamable_http_client(
+                            url,
+                            http_client=http_client,
+                            max_sse_event_size=DISCOVERY_MAX_BYTES,
+                        )
+                        async with Client(transport, extensions=[apps_extension()]) as client:
+                            listed = await list_all_tools(client)
                             # The handshake already asked who this is; read it
                             # here rather than reconnect later. Never raises.
                             identity = client_identity(client)
@@ -781,8 +788,11 @@ async def _probe(
             "name": t.name,
             "description": t.description or "",
             "input_schema": t.input_schema or {},
+            "output_schema": getattr(t, "output_schema", None),
+            "read_only_hint": read_only_hint(t),
+            "meta": t.meta,
         }
-        for t in result.tools
+        for t in listed
     ]
     kept, skipped = sanitize_discovered_tools(raw)
     return ProbeOutcome(

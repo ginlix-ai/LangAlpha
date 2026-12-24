@@ -40,15 +40,22 @@ struct Rig {
 }
 
 impl Rig {
+    /// A machine paired now: its host key and the deployment's key are of the
+    /// type both make new ones in.
     fn new() -> Result<Self> {
+        Self::with_keys(crate::folder::KEY_ALGORITHM)
+    }
+
+    /// A machine whose host key, and the deployment's key, are `algorithm`.
+    fn with_keys(algorithm: Algorithm) -> Result<Self> {
         let dir = tempfile::tempdir()?;
-        let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
+        let key = PrivateKey::random(&mut rand::rng(), algorithm.clone())?;
         // The deployment's line, as pairing records it.
         let line = format!(
             "no-agent-forwarding,no-X11-forwarding {}",
             key.public_key().to_openssh()?
         );
-        let host_key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
+        let host_key = PrivateKey::random(&mut rand::rng(), algorithm)?;
         let authorized = keys::key_in_line(&line).context("the line holds no key")?;
         let busy = Busy::default();
         let machine = Machine::new(Account::current()?, host_key, authorized, busy.clone());
@@ -133,6 +140,27 @@ async fn runs_the_backends_script_runner() -> Result<()> {
     assert_eq!(ran.stdout, "out\n");
     assert_eq!(ran.stderr, "err\n");
     assert_eq!(ran.status, Some(3));
+    Ok(())
+}
+
+#[tokio::test]
+async fn keys_made_before_p384_still_log_in() -> Result<()> {
+    // A folder paired with an Ed25519 host key, for a deployment whose key is
+    // Ed25519: nothing makes either again.
+    let rig = Rig::with_keys(Algorithm::Ed25519)?;
+    let handle = rig.login().await?;
+    let ran = exec(&handle, RUNNER, "echo ok\n").await?;
+    assert_eq!(ran.stdout, "ok\n");
+    Ok(())
+}
+
+#[tokio::test]
+async fn new_keys_are_p384() -> Result<()> {
+    let rig = Rig::new()?;
+    assert_eq!(rig.key.algorithm().as_str(), "ecdsa-sha2-nistp384");
+    let handle = rig.login().await?;
+    let ran = exec(&handle, RUNNER, "echo ok\n").await?;
+    assert_eq!(ran.stdout, "ok\n");
     Ok(())
 }
 
@@ -271,6 +299,87 @@ async fn refuses_what_the_backend_never_asks_for() -> Result<()> {
     assert!(refused(channel.wait().await), "shell");
     channel.request_subsystem(true, "other").await?;
     assert!(refused(channel.wait().await), "subsystem");
+    channel.agent_forward(true).await?;
+    assert!(refused(channel.wait().await), "agent forwarding");
+    channel
+        .request_x11(true, false, "MIT-MAGIC-COOKIE-1", "00", 0)
+        .await?;
+    assert!(refused(channel.wait().await), "X11 forwarding");
+
+    // Nothing listens here for the far side, and nothing but TCP to this
+    // machine's loopback is opened for it.
+    assert!(
+        handle.tcpip_forward("127.0.0.1", 0).await.is_err(),
+        "tcpip-forward"
+    );
+    let socket = rig.dir.path().join("socket");
+    let socket = socket.to_string_lossy();
+    assert!(
+        handle.streamlocal_forward(socket.as_ref()).await.is_err(),
+        "streamlocal-forward"
+    );
+    assert!(
+        handle
+            .channel_open_direct_streamlocal(socket.as_ref())
+            .await
+            .is_err(),
+        "direct-streamlocal"
+    );
+    assert!(
+        handle.channel_open_x11("127.0.0.1", 6000).await.is_err(),
+        "x11 channel"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn negotiates_no_compression() -> Result<()> {
+    let rig = Rig::new()?;
+    let (near, far) = tokio::io::duplex(1 << 16);
+    tokio::spawn(rig.machine.clone().serve(far, 50022));
+    let config = client::Config {
+        preferred: russh::Preferred {
+            compression: std::borrow::Cow::Borrowed(&[russh::compression::ZLIB]),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let connected = client::connect_stream(Arc::new(config), near, Trusting).await;
+    assert!(connected.is_err(), "a compressed session was agreed");
+    Ok(())
+}
+
+#[tokio::test]
+async fn negotiates_no_small_dh_group_or_aes_128() -> Result<()> {
+    use russh::{cipher, kex};
+    use std::borrow::Cow;
+
+    const DH_ONLY: &[kex::Name] = &[
+        kex::DH_G14_SHA256,
+        kex::EXTENSION_SUPPORT_AS_CLIENT,
+        kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT,
+    ];
+    let offers = [
+        russh::Preferred {
+            kex: Cow::Borrowed(DH_ONLY),
+            ..Default::default()
+        },
+        russh::Preferred {
+            cipher: Cow::Borrowed(&[cipher::AES_128_CTR]),
+            ..Default::default()
+        },
+    ];
+    let rig = Rig::new()?;
+    for preferred in offers {
+        let (near, far) = tokio::io::duplex(1 << 16);
+        tokio::spawn(rig.machine.clone().serve(far, 50022));
+        let config = client::Config {
+            preferred: preferred.clone(),
+            ..Default::default()
+        };
+        let connected = client::connect_stream(Arc::new(config), near, Trusting).await;
+        assert!(connected.is_err(), "agreed {preferred:?}");
+    }
     Ok(())
 }
 
@@ -441,7 +550,7 @@ async fn a_write_the_gateway_never_takes_ends_the_session() -> Result<()> {
         keepalive_max: 3,
         ..Default::default()
     });
-    let stream = crate::tunnel::WriteWatch::new(ours, Duration::from_secs(1));
+    let stream = crate::socket::WriteWatch::new(ours, Duration::from_secs(1));
     let mut handle = client::connect_stream(config, stream, Trusting).await?;
     let key = PrivateKeyWithHashAlg::new(rig.key.clone(), None);
     let user = &rig.machine.account.name;
@@ -459,5 +568,244 @@ async fn a_write_the_gateway_never_takes_ends_the_session() -> Result<()> {
         ended.is_ok_and(|r| r.is_err()),
         "the session outlived the stall"
     );
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn linux_inventory_uses_a_read_only_subsystem() -> Result<()> {
+    let rig = Rig::new()?;
+    let handle = rig.login().await?;
+    let mut channel = handle.channel_open_session().await?;
+    channel
+        .request_subsystem(true, "langalpha-inventory-v1")
+        .await?;
+    let mut result = Vec::new();
+    let mut status = None;
+    while let Some(msg) = channel.wait().await {
+        match msg {
+            ChannelMsg::Data { data } => result.extend_from_slice(&data),
+            ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),
+            ChannelMsg::Failure => bail!("subsystem refused"),
+            ChannelMsg::Close => break,
+            _ => {}
+        }
+    }
+    assert_eq!(status, Some(0));
+    let report: serde_json::Value = serde_json::from_slice(&result)?;
+    assert_eq!(report["helper_version"], env!("CARGO_PKG_VERSION"));
+    let programs = report["programs"].as_array().unwrap();
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../web/src/lib/__tests__/__fixtures__/inventory.json"
+    ))?;
+    let expected = fixture["programs"].as_array().unwrap();
+    assert_eq!(programs.len(), expected.len());
+    for (program, example) in programs.iter().zip(expected) {
+        assert_eq!(program["name"], example["name"]);
+    }
+    assert!(
+        programs.iter().all(|p| p["path"].is_null()
+            || p["path"] == format!("/usr/bin/{}", p["name"].as_str().unwrap()))
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn preparation_refuses_invalid_computer() -> Result<()> {
+    for name in ["langalpha-prepare-v1", "langalpha-prepare-v2"] {
+        reject_invalid_computer(name).await?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+async fn reject_invalid_computer(name: &str) -> Result<()> {
+    let rig = Rig::new()?;
+    let handle = rig.login().await?;
+    let mut channel = handle.channel_open_session().await?;
+    channel.request_subsystem(true, name).await?;
+    channel.data(&b"../other\n{}"[..]).await?;
+    channel.eof().await?;
+    while let Some(msg) = channel.wait().await {
+        match msg {
+            ChannelMsg::ExitStatus { exit_status } => {
+                assert_eq!(exit_status, 1);
+                return Ok(());
+            }
+            ChannelMsg::Failure => bail!("subsystem refused"),
+            _ => {}
+        }
+    }
+    bail!("missing exit status")
+}
+
+#[cfg(target_os = "linux")]
+fn installer(script: &str) -> Result<(Rig, String)> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut rig = Rig::new()?;
+    let home = rig.dir.path();
+    Arc::get_mut(&mut rig.machine).unwrap().account.home = home.into();
+    let computer = "a".repeat(32);
+    let record = home.join(".langalpha/computers").join(&computer);
+    let bin = home.join(".langalpha/runtime/Active01/venv/bin");
+    fs::create_dir_all(&record)?;
+    fs::create_dir_all(&bin)?;
+    fs::write(record.join("runtime"), "Active01\n")?;
+    let python = bin.join("python");
+    fs::write(&python, script)?;
+    fs::set_permissions(&python, fs::Permissions::from_mode(0o700))?;
+    Ok((rig, computer))
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn preparation_requires_the_negotiated_storage_mode() -> Result<()> {
+    let (rig, id) = installer("#!/bin/bash\ncat >/dev/null\nexit 0\n")?;
+    let handle = rig.login().await?;
+    for (name, links, expected) in [
+        ("langalpha-prepare-v2", true, 0),
+        ("langalpha-prepare-v2", false, 1),
+        ("langalpha-prepare-v1", true, 1),
+        ("langalpha-prepare-v1", false, 0),
+    ] {
+        let mut channel = handle.channel_open_session().await?;
+        channel.request_subsystem(true, name).await?;
+        channel
+            .data(
+                format!(
+                    r#"{id}
+{{"private_links":{links}}}"#
+                )
+                .as_bytes(),
+            )
+            .await?;
+        channel.eof().await?;
+        let mut status = None;
+        while let Some(msg) = channel.wait().await {
+            if let ChannelMsg::ExitStatus { exit_status } = msg {
+                status = Some(exit_status);
+                break;
+            }
+        }
+        assert_eq!(status, Some(expected));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn disconnected_prepare_keeps_update_hold_until_publication() -> Result<()> {
+    let (rig, computer) = installer(
+        r#"#!/bin/bash
+set -e
+cat >/dev/null
+touch ready
+for i in {1..500}; do
+    if test -e proceed; then
+        head -c 1048576 /dev/zero >&2
+        echo finished >receipt
+        exit 0
+    fi
+    sleep .01
+done
+exit 1
+"#,
+    )?;
+    let home = rig.dir.path();
+    let handle = rig.login().await?;
+    let channel = handle.channel_open_session().await?;
+    channel
+        .request_subsystem(true, "langalpha-prepare-v1")
+        .await?;
+    channel.data(format!("{computer}\n{{}}").as_bytes()).await?;
+    channel.eof().await?;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !home.join("ready").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    channel.close().await?;
+    // A round trip on the same connection puts the close ahead of this check.
+    assert_eq!(exec(&handle, "true", "").await?.status, Some(0));
+    assert!(rig.busy.in_flight() > 0);
+    fs::write(home.join("proceed"), "")?;
+    assert!(rig.idle().await);
+    assert_eq!(fs::read_to_string(home.join("receipt"))?, "finished\n");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+async fn preparation_timeout(script: &str, expected: u32) -> Result<()> {
+    let (rig, id) = installer(script)?;
+    let handle = rig.login().await?;
+    let mut channel = handle.channel_open_session().await?;
+    channel
+        .request_subsystem(true, "langalpha-prepare-v1")
+        .await?;
+    channel
+        .data(format!("{id}\n{{\"timeout\":1}}").as_bytes())
+        .await?;
+    channel.eof().await?;
+    while let Some(msg) = channel.wait().await {
+        if let ChannelMsg::ExitStatus { exit_status } = msg {
+            assert_eq!(exit_status, expected);
+            assert!(rig.idle().await);
+            return Ok(());
+        }
+    }
+    bail!("missing status")
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn preparation_honors_a_shorter_backend_timeout() -> Result<()> {
+    preparation_timeout("#!/bin/bash\ncat >/dev/null\nexec sleep 10\n", 124).await
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn forced_preparation_timeout_is_also_retryable() -> Result<()> {
+    preparation_timeout("#!/bin/bash\ntrap '' TERM\nexec sleep 10\n", 137).await
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn preparation_rejects_oversize_before_starting_python() -> Result<()> {
+    let (rig, id) = installer("#!/bin/bash\ntouch started\ncat >/dev/null\nexit 1\n")?;
+    let home = rig.dir.path();
+    let handle = rig.login().await?;
+    let mut channel = handle.channel_open_session().await?;
+    channel
+        .request_subsystem(true, "langalpha-prepare-v1")
+        .await?;
+    channel.data(format!("{id}\n").as_bytes()).await?;
+    channel.data(&vec![b' '; 262145][..]).await?;
+    let _ = channel.eof().await;
+    while let Some(msg) = channel.wait().await {
+        if let ChannelMsg::ExitStatus { exit_status } = msg {
+            assert_eq!(exit_status, 1);
+            assert!(!home.join("started").exists(), "oversize launched Python");
+            return Ok(());
+        }
+    }
+    bail!("missing status")
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn incomplete_preparation_never_starts_the_installer() -> Result<()> {
+    let (rig, id) = installer("#!/bin/bash\ntouch started\n")?;
+    let handle = rig.login().await?;
+    let channel = handle.channel_open_session().await?;
+    channel
+        .request_subsystem(true, "langalpha-prepare-v1")
+        .await?;
+    channel.data(format!("{id}\n{{}}").as_bytes()).await?;
+    channel.close().await?;
+    assert_eq!(exec(&handle, "true", "").await?.status, Some(0));
+    assert!(rig.idle().await);
+    assert!(!rig.dir.path().join("started").exists());
     Ok(())
 }

@@ -10,57 +10,50 @@ handed to clients.
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextlib
-import binascii
-import hashlib
 import logging
 import posixpath
-import re
 from dataclasses import asdict, dataclass, field
 from typing import (
     Any,
     AsyncIterator,
+    Collection,
     Dict,
     Iterable,
     Iterator,
     List,
-    Literal,
     Mapping,
     Optional,
 )
 
-from ptc_agent.config.core import SSHConfig
-from ptc_agent.core.sandbox.providers import ssh as ssh_provider
-from ptc_agent.core.sandbox.providers._ssh_authorized_key import authorized_key_line
-from ptc_agent.core.sandbox.providers._ssh_connect import not_connected_error
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
+from harness.config.core import SSHConfig
+from harness.core.sandbox.providers import ssh as ssh_provider
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
 from src.server.database.computer import (
     count_live_computers_of_kind,
-    get_computer_for_workspace,
     get_computers_for_user,
 )
-from src.server.database.encryption import encryption_configured
+from src.config.encryption import encryption_configured
+from src.config.ssh_release import profiles_available
+from src.server.database.ssh_key_line import record_key_line_note
 from src.server.database.ssh_keys import (
     get_user_ssh_private_key,
     get_user_ssh_public_key,
     insert_user_ssh_key,
 )
 from src.server.database.ssh_tunnels import (
-    computer_tunnel_down,
-    gateway_settled,
-    get_tunnels,
     get_user_tunnel,
     renew_tunnel,
 )
 from src.server.models.computer import (
-    ComputerSSHInfo,
     ComputerSSHProbeResponse,
     ComputerSSHSpec,
     ROOT_DIR_MAX,
 )
 from src.server.services.ssh_dial_budget import spend_dials
+from src.server.services.ssh_key_install import key_line_refused
 from src.server.services.ssh_tunnels import tunnels_enabled
+from src.utils import refusals
 
 logger = logging.getLogger(__name__)
 
@@ -69,9 +62,6 @@ SSH_KIND = "ssh"
 # is better told the machine is slow to answer than kept waiting.
 PROBE_TIMEOUT_S = 20.0
 _KEY_COMMENT = "langalpha"
-# A key line's characters: the key's base64, its type and comment, and the
-# options' address list, whose double quotes the command escapes.
-_QUOTABLE_LINE = re.compile(r'[A-Za-z0-9+/=@._ ,:"-]+')
 
 
 class SSHUnavailable(RuntimeError):
@@ -110,34 +100,6 @@ def _require_encryption() -> None:
             "SSH computers need encryption at rest, which this server has not "
             "configured. Set BYOK_ENCRYPTION_KEY to enable them."
         )
-
-
-def authorized_keys_command(line: str) -> str:
-    """Adds the key's line to the login account once, however often it is run.
-
-    A file whose last line has no newline gets one first, or the line would
-    be appended to that one and both keys stop working. It runs under
-    ``sh -c`` so a fish or csh login shell runs it as well, which is why the
-    line, ours, must hold nothing either shell would read as quoting but the
-    double quotes escaped here, which neither reads inside single quotes. An
-    older line for the key is left; the computer's next start replaces it.
-    """
-    if not _QUOTABLE_LINE.fullmatch(line):
-        raise ValueError("The key line holds characters the command cannot quote.")
-    quoted = line.replace('"', '\\"')
-    return (
-        f'sh -c \'k="{quoted}"; f=~/.ssh/authorized_keys; '
-        "mkdir -p ~/.ssh && chmod 700 ~/.ssh && "
-        '{ grep -qxF "$k" "$f" 2>/dev/null || '
-        '{ [ -s "$f" ] && [ -n "$(tail -c 1 "$f")" ] && echo >> "$f"; '
-        'echo "$k" >> "$f"; }; } && chmod 600 "$f"\''
-    )
-
-
-def key_install(key: Dict[str, str], settings: SSHConfig) -> Dict[str, str]:
-    """``key``, from :func:`ensure_client_key`, with the command that installs it."""
-    line = authorized_key_line(key["public_key"], settings.login_from)
-    return {**key, "authorized_keys_command": authorized_keys_command(line)}
 
 
 async def ensure_client_key(user_id: str) -> Dict[str, str]:
@@ -196,13 +158,26 @@ async def client_key(user_id: str) -> str:
     return await load_client_key(user_id)
 
 
+async def _record_key_line_note(target: Any, note: Optional[str]) -> None:
+    await record_key_line_note(
+        target.key_owner,
+        host=target.host,
+        port=target.port,
+        username=target.username,
+        tunnel=target.tunnel or "",
+        note=note,
+    )
+
+
 def install_client_key_loader() -> None:
-    """Give the provider its key loader in this worker.
+    """Give the provider its key loader in this worker, and where a start
+    keeps what the owner is told of the key's line on the machine.
 
     Every worker runs this from the lifespan, since a computer's start can land
     on any of them.
     """
     ssh_provider.set_client_key_loader(load_client_key)
+    ssh_provider.set_key_line_noticer(_record_key_line_note)
 
 
 async def probe(
@@ -235,7 +210,8 @@ async def probe(
         SSHConnectError: The machine refused, could not be reached, presented
             a host key other than ``host_key``, is at an address *settings*
             do not allow, did not answer in time, or cannot give the login
-            user ``root_dir`` (code ``root_dir``).
+            user ``root_dir`` (code ``root_dir``). A refused key on an sshd
+            that cannot take the key's line is ``key_line_refused``.
     """
     try:
         async with asyncio.timeout(PROBE_TIMEOUT_S):
@@ -258,6 +234,27 @@ async def probe(
             "timeout",
             f"{host} did not finish answering within {int(PROBE_TIMEOUT_S)} seconds.",
         ) from None
+    except SSHConnectError as e:
+        if e.code == "auth_failed":
+            refused = key_line_refused(
+                e,
+                ssh_provider.public_key_of(private_key),
+                settings.login_from,
+                username=username,
+                host=host,
+            )
+            if refused is not None:
+                refusals.refused(
+                    logger,
+                    "ssh.key_line_refused",
+                    "%s turned away the deployment's key line: its SSH server "
+                    "(%s) predates the line's options (restrict, port-forwarding)",
+                    host,
+                    e.server_version[:80] or "unknown version",
+                    key=host,
+                )
+                raise refused from e
+        raise
 
 
 def probe_response(
@@ -265,7 +262,8 @@ def probe_response(
 ) -> ComputerSSHProbeResponse:
     """What a probe found, as POST /ssh/probe and a ready pairing answer it."""
     return ComputerSSHProbeResponse(
-        **asdict(found), suggested_root_dir=suggested_root_dir
+        **asdict(found), suggested_root_dir=suggested_root_dir,
+        runtime_profiles=profiles_available(found.os, found.arch),
     )
 
 
@@ -279,6 +277,9 @@ def provider_config_for(
     tunnel_id: Optional[str] = None,
     helper: bool = False,
     os: str = "",
+    runtime_profile: str = "full",
+    runtime_options: tuple = (),
+    reuse_dependencies: bool = False,
 ) -> Dict[str, Any]:
     """What a new ssh computer is built from. The key owner is always the caller.
 
@@ -296,6 +297,12 @@ def provider_config_for(
         "tunnel": tunnel_id or "",
         "helper": helper,
     }
+    if runtime_profile != "full":
+        config["runtime_profile"] = runtime_profile
+        if runtime_options:
+            config["runtime_options"] = list(runtime_options)
+    if reuse_dependencies:
+        config["reuse_dependencies"] = True
     if os:
         config["os"] = os
     return config
@@ -427,19 +434,22 @@ def suggested_root_dir(
     host: str,
     port: int,
     tunnel_id: Optional[str] = None,
+    held: Collection[str] = (),
 ) -> str:
     """The folder a new computer on a probed machine works in unless told otherwise.
 
     ``~/langalpha``, in the login's home rather than beside it: every account can
     make it without sudo, it reads as ours to whoever owns the machine, and it
     goes wherever their home does. A folder another of the caller's computers
-    already works in, above or below, would only be refused at create, so the
-    next numbered one is proposed instead.
+    already works in, above or below, or one in *held*, which another
+    computer's mark keeps on the machine (:func:`held_root_dirs`), would only
+    be refused at create, so the next numbered one is proposed instead.
     """
-    base = posixpath.join(home or "/", "langalpha")
     computers = list(computers)
-    candidate = base
-    for n in range(2, 100):
+    candidates = ssh_provider.default_root_dirs(home)
+    for candidate in candidates:
+        if candidate in held:
+            continue
         if (
             computer_sharing_folder(
                 computers,
@@ -451,9 +461,39 @@ def suggested_root_dir(
             )
             is None
         ):
-            break
-        candidate = f"{base}-{n}"
-    return candidate
+            return candidate
+    return candidates[-1]
+
+
+def held_root_dirs(found: ssh_provider.SSHProbe, reclaim: Collection[str]) -> List[str]:
+    """The default folders the probe found marked by a computer that would
+    refuse them, of another account or another server as much as the caller's.
+
+    Not one of *reclaim*, the caller's removed computers: the create's probe
+    clears its mark (``reclaim``) and takes the folder.
+    """
+    return [path for path, owner in found.root_marks.items() if owner not in reclaim]
+
+
+async def suggest_root_dir(
+    user_id: str,
+    found: ssh_provider.SSHProbe,
+    *,
+    host: str,
+    port: int,
+    tunnel_id: Optional[str] = None,
+) -> str:
+    """:func:`suggested_root_dir` for what a probe of the caller's found."""
+    computers = await get_computers_for_user(user_id, include_deleted=True)
+    return suggested_root_dir(
+        [c for c in computers if c.get("status") != "deleted"],
+        home=found.home,
+        host_key=found.host_key,
+        host=host,
+        port=port,
+        tunnel_id=tunnel_id,
+        held=held_root_dirs(found, _removed_ids(computers)),
+    )
 
 
 def _nested(a: str, b: str) -> bool:
@@ -503,7 +543,8 @@ class SSHCreatePlan:
         await check_ssh_capacity(user_id, self.settings)
         await _unshared_root_dir(user_id, self.spec, self.root_dir)
         if self.spec.tunnel_id is not None:
-            renewed = await renew_tunnel(user_id, self.spec.tunnel_id)
+            # For the computer this create makes, which has no row yet.
+            renewed = await renew_tunnel(user_id, self.spec.tunnel_id, paired_for=None)
             if renewed is not True:
                 raise SSHConnectError(
                     "not_connected",
@@ -634,6 +675,7 @@ async def plan_create(
                 host=spec.host,
                 port=spec.port,
                 tunnel_id=spec.tunnel_id,
+                held=held_root_dirs(found, reclaim),
             )
         await _unshared_root_dir(user_id, spec, root_dir)
         found = await dial(root_dir)
@@ -649,6 +691,8 @@ async def plan_create(
             "unsupported",
             " ".join(found.problems) or f"{spec.host} cannot host a computer.",
         )
+    if (spec.runtime_profile != "full" or spec.reuse_dependencies) and not profiles_available(found.os, found.arch):
+        raise SSHConnectError("unsupported", "Runtime choices are unavailable for this machine.")
     return SSHCreatePlan(
         spec=spec,
         provider_config=provider_config_for(
@@ -660,6 +704,8 @@ async def plan_create(
             tunnel_id=spec.tunnel_id,
             helper=found.helper,
             os=found.os,
+            runtime_profile=spec.runtime_profile,
+            reuse_dependencies=spec.reuse_dependencies,
         ),
         root_dir=root_dir,
         default_name=found.hostname or spec.host,
@@ -699,13 +745,23 @@ async def _removed_ssh_computers(user_id: str) -> List[str]:
     its folder, which would refuse that folder to every new computer; one of
     these ids there is the caller's own, so the probe clears it.
     """
+    return _removed_ids(await get_computers_for_user(user_id, include_deleted=True))
+
+
+def _removed_ids(computers: Iterable[Dict[str, Any]]) -> List[str]:
     return [
-        str(computer["provider_ref"])
-        for computer in await get_computers_for_user(user_id, include_deleted=True)
-        if computer.get("status") == "deleted"
-        and computer.get("kind") == SSH_KIND
-        and computer.get("provider_ref")
+        machine_id(computer)
+        for computer in computers
+        if computer.get("status") == "deleted" and computer.get("kind") == SSH_KIND
     ]
+
+
+def machine_id(computer: Mapping[str, Any]) -> str:
+    """The ssh computer's id on its machine, which its folder's mark names:
+    the one its row was bound to, or until its first start completes, the one
+    that start takes."""
+    ref = computer.get("provider_ref")
+    return str(ref or ssh_provider.SSHProvider.sandbox_id_for(str(computer["computer_id"])))
 
 
 async def _unshared_root_dir(
@@ -732,14 +788,10 @@ def _folder_taken(computer: Dict[str, Any]) -> SSHFolderTaken:
 
 
 def _ssh_computer_by_machine_id(
-    computers: Iterable[Dict[str, Any]], machine_id: str
+    computers: Iterable[Dict[str, Any]], marked: str
 ) -> Optional[Dict[str, Any]]:
     return next(
-        (
-            c
-            for c in computers
-            if c.get("kind") == SSH_KIND and str(c.get("provider_ref") or "") == machine_id
-        ),
+        (c for c in computers if c.get("kind") == SSH_KIND and machine_id(c) == marked),
         None,
     )
 
@@ -770,184 +822,3 @@ def is_mac_under_remote_control(computer: Optional[Mapping[str, Any]]) -> bool:
         return False
     machine = computer.get("provider_config") or {}
     return machine.get("helper") is True and machine.get("os") == "Darwin"
-
-
-def tunnel_of(computer: Dict[str, Any]) -> str:
-    """The id of the tunnel an ssh computer's machine connects out through, or ""."""
-    if computer.get("kind") != SSH_KIND:
-        return ""
-    return (computer.get("provider_config") or {}).get("tunnel") or ""
-
-
-async def _tunnel_down(
-    computer_id: Any, kind: Any, provider_config: Any, *, conn=None
-) -> bool:
-    if not computer_id or kind != SSH_KIND or not (provider_config or {}).get("tunnel"):
-        return False
-    return await computer_tunnel_down(str(computer_id), conn=conn)
-
-
-async def computer_unreachable(computer: Optional[Mapping[str, Any]], *, conn=None) -> bool:
-    """Whether *computer* is a machine the user brings that connects out
-    through a tunnel, and that tunnel is not up.
-
-    A machine the server dials directly has no tunnel record and is never
-    judged unreachable here, nor is a cloud computer. A tunnel row that is
-    gone is one the machine cannot connect through. Judged in Postgres by the
-    predicate every worker's statements use (``computer_tunnel_down``), where
-    the gateway records each tunnel's liveness, so every worker agrees; a
-    computer that predicate could never find down costs no query.
-    """
-    if not computer or computer.get("status") == "deleted":
-        return False
-    return await _tunnel_down(
-        computer.get("computer_id"),
-        computer.get("kind"),
-        computer.get("provider_config"),
-        conn=conn,
-    )
-
-
-async def refuse_if_tunnel_down(
-    computer_id: Optional[str], kind: Optional[str], provider_config: Any
-) -> None:
-    """Raise what a dial through the gateway would for a machine whose tunnel
-    is down, known without the dial, naming the computer for its
-    ``computer_unreachable`` frame. One Postgres read, and none for a
-    computer without a tunnel.
-    """
-    if await _tunnel_down(computer_id, kind, provider_config):
-        raise not_connected_error("The machine", computer_id=str(computer_id))
-
-
-async def computer_away(workspace_id: str, *, conn=None) -> Optional[Dict[str, Any]]:
-    """The computer *workspace_id* runs on, while it cannot be reached; None
-    when a turn there could reach it now.
-
-    For work nobody is watching (an automation's firing, a wake, a
-    report-back), which waits for the machine rather than fail at its
-    connect. Home's work waits only where its turn would not run in the
-    stand-in instead (``home_placement.home_turn_computer``). A read:
-    nothing is started or placed.
-    """
-    from src.server.database.home_workspace import is_home_id
-
-    computer = await get_computer_for_workspace(workspace_id, conn=conn)
-    if not await computer_unreachable(computer, conn=conn):
-        return None
-    user_id = str(computer.get("user_id") or "")
-    if is_home_id(user_id, workspace_id):
-        from src.server.services.home_placement import home_turn_computer
-
-        _, stand_in = await home_turn_computer(user_id, conn=conn)
-        if stand_in:
-            return None
-    return dict(computer)
-
-
-#: A tunnel row's ``state``, as ``ssh_tunnels`` selects it: not judged while
-#: the gateway is not settled, since its dials then fail as its own outage.
-TunnelState = Literal["live", "paired_elsewhere", "unsettled", "down"]
-
-
-async def tunnels_for(
-    user_id: str, computers: Iterable[Dict[str, Any]], *, conn=None
-) -> Optional[Dict[str, Dict[str, Any]]]:
-    """The tunnels *computers* name, by id, for :func:`ssh_info` to tell which are up.
-
-    A tunnel no longer there is one the machine cannot connect through, and
-    stands in as a row whose ``state`` is down, or unsettled while the
-    gateway is. None when none of *computers* has a tunnel, so a listing
-    without one costs no query, and when they cannot be read: whether a
-    tunnel is up is not worth failing a listing over. Read on ``conn`` where
-    a caller holding locks on it passes one, inside a savepoint, so a read
-    that fails leaves the caller's transaction as it was.
-    """
-    tunnel_ids = {tunnel_of(computer) for computer in computers} - {""}
-    if not tunnel_ids:
-        return None
-    try:
-        if conn is None:
-            return await _tunnels_with_gone(tunnel_ids)
-        async with conn.transaction():
-            return await _tunnels_with_gone(tunnel_ids, conn=conn)
-    except Exception:  # noqa: BLE001 - shown as not known instead
-        logger.warning("Could not read the tunnels of user %s", user_id, exc_info=True)
-        return None
-
-
-async def _tunnels_with_gone(
-    tunnel_ids: set[str], *, conn=None
-) -> Dict[str, Dict[str, Any]]:
-    tunnels = await get_tunnels(tunnel_ids, conn=conn)
-    gone = tunnel_ids - tunnels.keys()
-    if gone:
-        settled = await gateway_settled(conn=conn)
-        state: TunnelState = "down" if settled else "unsettled"
-        tunnels.update({tunnel_id: {"state": state} for tunnel_id in gone})
-    return tunnels
-
-
-def host_key_fingerprint(host_key: str) -> Optional[str]:
-    """The SHA256 fingerprint OpenSSH shows for a key line; None if it does not decode.
-
-    Worked out here rather than by the provider's key parser: a listing
-    fingerprints every pinned key, each parsed when it was pinned.
-    """
-    parts = host_key.split()
-    try:
-        blob = base64.b64decode(parts[1], validate=True)
-    except (IndexError, binascii.Error):
-        return None
-    digest = base64.b64encode(hashlib.sha256(blob).digest()).decode()
-    return f"SHA256:{digest.rstrip('=')}"
-
-
-def ssh_info(
-    computer: Dict[str, Any], tunnels: Optional[Dict[str, Dict[str, Any]]] = None
-) -> Optional[ComputerSSHInfo]:
-    """The part of an ssh computer's target its owner may read back.
-
-    Never the rest of ``provider_config``: the key owner, and whatever a later
-    field holds, stay on the server. ``tunnels`` is :func:`tunnels_for`'s
-    answer; without it, whether the machine's tunnel is up is not known.
-    """
-    if computer.get("kind") != SSH_KIND:
-        return None
-    config = computer.get("provider_config") or {}
-    host_key = config.get("host_key") or ""
-    fingerprint = host_key_fingerprint(host_key) if host_key else None
-    if host_key and fingerprint is None:
-        # A listing never fails on one bad pin.
-        logger.warning(
-            "Could not fingerprint the host key of computer %s",
-            computer.get("computer_id"),
-        )
-    shown = computer.get("config") or {}
-    machine = shown.get("machine") if isinstance(shown.get("machine"), dict) else {}
-    tunnel_id = tunnel_of(computer)
-    connected = None
-    paired_elsewhere = False
-    if tunnel_id and tunnels is not None:
-        row = tunnels.get(tunnel_id) or {}
-        state: TunnelState = row.get("state", "down")
-        # A machine last seen connected shows so; one not seen is not known
-        # while the gateway is not settled, as it is not down then.
-        if state == "live" or row.get("live"):
-            connected = True
-        elif state != "unsettled":
-            connected = False
-        paired_elsewhere = state == "paired_elsewhere"
-    return ComputerSSHInfo(
-        host=config.get("host") or "",
-        port=int(config.get("port") or 22),
-        username=config.get("username") or "",
-        fingerprint=fingerprint,
-        tunnel=bool(tunnel_id),
-        tunnel_connected=connected,
-        paired_elsewhere=paired_elsewhere,
-        helper=bool(config.get("helper")),
-        os=config.get("os") or None,
-        model=shown.get("model") or None,
-        **{k: machine.get(k) for k in ("distro", "arch", "cpu", "cores", "memory_bytes")},
-    )

@@ -10,7 +10,7 @@ against real code on every side:
     ``ToolFunctionGenerator.generate_mcp_client_code`` is exec'd and driven
     through its *full* ``_call_mcp_tool`` (negotiation state machine, request
     builders, SSE/JSON reply parsing, result finalization) — not a stand-in.
-  * **Server** — a real ``mcp==2.0.0`` ``MCPServer`` (the SDK GA server this
+  * **Server** — a real ``mcp==2.4.0`` ``MCPServer`` (the SDK GA server this
     migration targets), its ``streamable_http_app`` driven inside the SDK's own
     ``session_manager.run()``. A hand-written wire double could silently encode
     the same wrong assumption as the client; a real server can't.
@@ -39,11 +39,11 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from mcp.server.mcpserver import MCPServer
 
-from ptc_agent.config.core import MCPServerConfig
-from ptc_agent.core.tool_generator import ToolFunctionGenerator
+from harness.config.core import MCPServerConfig
+from harness.core.tool_generator import ToolFunctionGenerator
 from src.server.services.egress.relay_jwt import mint_relay_jwt
 from src.server.services.mcp_oauth.lifecycle import AccessToken
-from src.server.utils.egress_guard import PinnedTarget
+from src.utils.egress_guard import PinnedTarget
 from tests.conftest import create_test_app
 
 # ---------------------------------------------------------------------------
@@ -93,7 +93,6 @@ def _grant() -> dict:
         "server_name": None,
         "destination_url": VENDOR_URL,
         "allowed_methods": ["POST"],
-        "tool_denylist": None,
         "grant_status": "active",
         "connection_status": "connected",
     }
@@ -272,7 +271,8 @@ class _Harness:
         async def _ensure_token(connection_id: str):
             self.token_lookups.append(connection_id)
             return AccessToken(
-                access_token=VENDOR_TOKEN, token_type="Bearer", generation=1
+                access_token=VENDOR_TOKEN, token_type="Bearer", generation=1,
+                server_url=VENDOR_URL,
             )
 
         async def _connection_by_id(connection_id: str, **kwargs):

@@ -1,11 +1,5 @@
-"""Date bounds read the way the hosted market-data tools read them.
-
-The hosted implementation of these tools refuses a bound it cannot parse, and a
-window whose start is after its end, where a read reaches FMP. FMP does
-neither: it drops a bound it cannot read and serves its default window, which
-can be years of rows, and answers a reversed window with nothing. Reading the
-bounds here by the same rules, in the same words, gives the agent the same
-answer on either deployment. Pure stdlib, like ``_envelope``.
+"""Validate and normalize market-data windows before a provider can drop a
+malformed bound or treat a reversed window as an empty result.
 """
 
 from __future__ import annotations
@@ -25,7 +19,7 @@ _CALENDAR_SPAN_DAYS = 7
 
 #: A tool's names for its start and end bounds, which its refusals quote.
 Bounds = tuple[str, str]
-FROM_TO: Bounds = ("from_date", "to_date")
+DATE_BOUNDS: Bounds = ("start_date", "end_date")
 
 #: FMP labels a currency or crypto pair's intraday bars, and a commodity's, in New York time.
 NEW_YORK = "America/New_York"
@@ -44,21 +38,21 @@ class DateBoundError(ValueError):
 
 
 def calendar_days(
-    from_date: Optional[str], to_date: Optional[str]
+    start_date: Optional[str], end_date: Optional[str]
 ) -> tuple[Optional[str], Optional[str]]:
     """A calendar or rates read's bounds as ISO days; an absent bound stays absent."""
     days: list[Optional[str]] = []
-    for value, name in ((from_date, "from"), (to_date, "to")):
+    for value, name in zip((start_date, end_date), DATE_BOUNDS, strict=True):
         try:
             days.append(date.fromisoformat(value).isoformat() if value else None)
         except (TypeError, ValueError):
             raise DateBoundError(f"{name} must be an ISO date, not {value!r}") from None
     if days[0] and days[1] and days[0] > days[1]:
-        raise DateBoundError("from is after to")
+        raise DateBoundError("start_date is after end_date")
     return days[0], days[1]
 
 
-def upcoming_days(from_date: Optional[str], to_date: Optional[str]) -> tuple[str, str]:
+def upcoming_days(start_date: Optional[str], end_date: Optional[str]) -> tuple[str, str]:
     """An event calendar's bounds, which are always sent in full.
 
     An absent start is yesterday (UTC), so a US evening, when UTC has already
@@ -68,7 +62,7 @@ def upcoming_days(from_date: Optional[str], to_date: Optional[str]) -> tuple[str
 
     FMP answers a calendar read with no bounds from the past three months.
     """
-    days = calendar_days(from_date, to_date)
+    days = calendar_days(start_date, end_date)
     lo, hi = (date.fromisoformat(day) if day else None for day in days)
     yesterday = datetime.now(timezone.utc).date() - timedelta(days=1)
     span = timedelta(days=_CALENDAR_SPAN_DAYS)
@@ -84,16 +78,16 @@ def upcoming_days(from_date: Optional[str], to_date: Optional[str]) -> tuple[str
         raise DateBoundError("date is out of range") from None
 
 
-def rates_days(from_date: Optional[str], to_date: Optional[str]) -> tuple[Optional[str], str]:
+def rates_days(start_date: Optional[str], end_date: Optional[str]) -> tuple[Optional[str], str]:
     """A rates read's bounds: an absent end is today (UTC).
 
     FMP's own undated answer stops a few days short of the newest rate, so the
     end is always sent.
     """
-    lo, hi = calendar_days(from_date, to_date)
+    lo, hi = calendar_days(start_date, end_date)
     today = datetime.now(timezone.utc).date().isoformat()
     if lo and not hi and lo > today:
-        raise DateBoundError(f"from is after to, which is today ({today}) unless given")
+        raise DateBoundError(f"start_date is after end_date, which is today ({today}) unless given")
     return lo, hi or today
 
 
@@ -134,40 +128,28 @@ def _back_from(start: Optional[date], end: Optional[date]) -> Optional[date]:
 
 
 def daily_days(
-    from_date: Optional[str], to_date: Optional[str], names: Bounds = FROM_TO
+    start_date: Optional[str], end_date: Optional[str], names: Bounds = DATE_BOUNDS
 ) -> tuple[Optional[str], Optional[str]]:
     """A daily FMP bar read's bounds as ISO days; with neither, the client's default stands."""
-    start, end = _day(from_date, names[0]), _day(to_date, names[1])
+    start, end = _day(start_date, names[0]), _day(end_date, names[1])
     _no_future_start(start, end, names[0])
     if start and end and start > end:
-        raise DateBoundError("start is after end")
+        raise DateBoundError("start_date is after end_date")
     return _iso(_back_from(start, end)), _iso(end)
 
 
 def whole_daily_days(
-    from_date: Optional[str], to_date: Optional[str], names: Bounds = FROM_TO
+    start_date: Optional[str], end_date: Optional[str], names: Bounds = DATE_BOUNDS
 ) -> tuple[str, str]:
     """``daily_days`` with both bounds set, so a source that reads only a whole
     window answers an undated read as FMP would: a start the FMP client's
     lookback before today (UTC), and an end of today at the venue whose day
     starts first, so a session ahead of UTC keeps its forming bar."""
-    lo, hi = daily_days(from_date, to_date, names)
+    lo, hi = daily_days(start_date, end_date, names)
     if hi:
         return lo, hi
     start = lo or _iso(datetime.now(timezone.utc).date() - timedelta(days=_FMP_DAILY_LOOKBACK_DAYS))
     return start, datetime.now(_EARLIEST_ZONE).date().isoformat()
-
-
-def commodity_daily_days(
-    from_date: Optional[str], to_date: Optional[str]
-) -> tuple[Optional[str], Optional[str]]:
-    """A daily commodity read's bounds, read as ``daily_days`` reads them; a
-    reversed pair is worded as the hosted commodity route words it."""
-    start, end = _day(from_date, "from_date"), _day(to_date, "to_date")
-    _no_future_start(start, end, "from_date")
-    if start and end and start > end:
-        raise DateBoundError("from is after to")
-    return _iso(_back_from(start, end)), _iso(end)
 
 
 def _ms(moment: datetime, zone: tzinfo) -> int:
@@ -228,11 +210,11 @@ def _instant(value: str, zone: tzinfo, what: str) -> datetime:
 
 
 def intraday_window(
-    from_date: str,
-    to_date: str,
+    start_date: str,
+    end_date: str,
     zone_name: Optional[str],
     labels: Optional[str] = None,
-    names: Bounds = FROM_TO,
+    names: Bounds = DATE_BOUNDS,
 ) -> IntradayWindow:
     """An intraday read's bounds in *zone_name*: a bare day spans the whole day, a time counts to the second.
 
@@ -242,13 +224,13 @@ def intraday_window(
     """
     zone = ZoneInfo(zone_name or "UTC")
     label_zone = ZoneInfo(labels) if labels else zone
-    start = _instant(from_date, zone, names[0])
-    end = _instant(to_date, zone, names[1])
-    bare_end = len(to_date.strip()) <= 10
+    start = _instant(start_date, zone, names[0])
+    end = _instant(end_date, zone, names[1])
+    bare_end = len(end_date.strip()) <= 10
     end_ms = _ms(end + (timedelta(days=1) if bare_end else timedelta(seconds=1)), zone) - 1
     start_ms = _ms(start, zone)
     if start_ms > end_ms:
-        raise DateBoundError("start is after end")
+        raise DateBoundError("start_date is after end_date")
     return IntradayWindow(
         zone,
         label_zone,

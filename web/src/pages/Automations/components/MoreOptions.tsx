@@ -18,8 +18,8 @@ import { useAutomationPlace } from '../hooks/useAutomationPlace';
 import { useDeliveryOptions } from '../hooks/useDeliveryOptions';
 import { useWorkspaceOptions, workspaceNameOf } from '../hooks/useWorkspaceOptions';
 import { type DeliveryProblem, deliveryEntryName, deliveryMethodName, deliveryNames } from '../utils/delivery';
+import { triggerView } from '../triggerViews';
 import { ALL_WORKSPACES, type FormPatch, type FormState } from '../utils/form';
-import { MIN_COOLDOWN_MINUTES, RETRIGGER_MODES } from '../utils/price';
 import CountInput from './CountInput';
 import DeliveryPicker, { DeliveryProblems } from './DeliveryPicker';
 import FormRow from './FormRow';
@@ -61,11 +61,10 @@ export default function MoreOptions({
 }: MoreOptionsProps) {
   const { t } = useTranslation();
   const uid = useId();
+  const MoreRows = triggerView(form.trigger_type)?.MoreRows;
   const ids = {
     thread: `${uid}-thread`,
     delivery: `${uid}-delivery`,
-    retrigger: `${uid}-retrigger`,
-    cooldown: `${uid}-cooldown`,
     failures: `${uid}-failures`,
     description: `${uid}-description`,
     panel: `${uid}-panel`,
@@ -196,33 +195,7 @@ export default function MoreOptions({
           )}
         </FormRow>
 
-        {form.trigger_type === 'price' && (
-          <FormRow label={t('automation:priceRetrigger')} labelId={ids.retrigger}>
-            <SegmentedControl
-              labelledBy={ids.retrigger}
-              value={form.price_retrigger_mode}
-              onChange={(mode) => patch('price_retrigger_mode', mode)}
-              options={RETRIGGER_MODES.map((opt) => ({ value: opt.value, label: t(opt.labelKey) }))}
-            />
-          </FormRow>
-        )}
-
-        {form.trigger_type === 'price' && form.price_retrigger_mode === 'recurring' && (
-          <FormRow label={t('automation:priceCooldown')} htmlFor={ids.cooldown}>
-            <div className="flex items-center gap-2">
-              <Input
-                id={ids.cooldown}
-                type="number"
-                min={MIN_COOLDOWN_MINUTES}
-                value={form.price_cooldown_minutes}
-                onChange={(e) => patch('price_cooldown_minutes', e.target.value)}
-                className="w-28 font-mono tabular-nums"
-              />
-              <span className="automation-form-joiner">{t('automation:minutes')}</span>
-            </div>
-            <p className="automation-form-readout">{t('automation:cooldownHint')}</p>
-          </FormRow>
-        )}
+        {MoreRows && <MoreRows form={form} patch={patch} idPrefix={uid} />}
 
         <FormRow label={t('automation:maxFailures')} htmlFor={ids.failures}>
           <CountInput

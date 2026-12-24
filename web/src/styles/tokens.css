@@ -91,7 +91,7 @@ html {
      (centre of a 28px title row: --page-top + 14px). */
   --page-top: clamp(16px, 3vw, 32px);
   /* The lane every webkit scrollbar takes from the layout (rules below). */
-  --scrollbar-size: 12px;
+  --scrollbar-size: 10px;
 
   /* ---------- Background roles ----------
      Which fill belongs on which surface. Reach for the role, not a lookalike
@@ -157,6 +157,9 @@ html {
      alone is opaque and pale, which the theme's text cannot be read on; thinned,
      it reads as the selection the browser paints itself and keeps the OS accent. */
   --color-quote-highlight: color-mix(in srgb, Highlight 42%, transparent);
+  /* Words a search landed on, in the transcript. */
+  --color-search-match: color-mix(in srgb, var(--color-accent-bright) 34%, transparent);
+  --color-search-current: color-mix(in srgb, var(--color-accent-bright) 72%, transparent);
 
   /* Data cards in the transcript (charts/termCard.css): an unfilled box held
      by its edge, the rules inside it a step quieter. Light is cool against
@@ -183,18 +186,18 @@ html {
   --Labels-Tertiary: rgba(255, 255, 255, 0.45);
   --Labels-Quaternary: rgba(255, 255, 255, 0.4);
 
-  /* Burnished amber — annotation language, never a CTA fill. The solid face
-     is derived from --primary (see the role table); the alpha variants below
-     stay literal because rgba() needs channels, not an hsl() twin. Flat: the
-     old three-stop gradient is retired; the token stays a gradient type
-     because call sites use it as background-image. */
+  /* Controls pair a solid graphite surface with a high-contrast foreground. */
+  --color-graphite: var(--color-text-primary);
+  --color-graphite-soft: hsl(var(--accent));
+  /* Widgets use this public token as a translucent overlay. */
+  --color-accent-soft: rgba(230, 230, 228, 0.10);
+
+  /* Bright amber backs an ink glyph or reinforces a label. Keep the
+     deeper shade for strokes and marks that must stand alone on white. */
+  --color-accent-bright: #FFAA21;
+  --color-progress-fill: var(--color-accent-bright);
   --color-accent-primary: hsl(var(--primary));
-  --color-accent-soft: rgba(233, 149, 74, 0.14);
-  --color-accent-disabled: rgba(233, 149, 74, 0.5);
-  /* Open/selected edges + glows. High alpha on purpose: at ~0.5 the amber
-     blends toward muddy brown over charcoal instead of reading as accent. */
   --color-accent-overlay: rgba(233, 149, 74, 0.75);
-  --color-accent-gradient: linear-gradient(90deg, #E9954A 0%, #E9954A 100%);
 
   /* Focus ring, for plain CSS files. Derived from --ring so Tailwind's
      ring-ring and a hand-written box-shadow can never drift apart. */
@@ -218,6 +221,8 @@ html {
   /* An extended-hours price as text: the hue of its chart line, held to 4.5:1. */
   --color-ext-pre: #FBBF24;
   --color-ext-post: #60A5FA;
+  /* Overnight: violet, a night hue clear of amber, blue and profit/loss. */
+  --color-ext-overnight: #A78BFA;
   --color-success: #3FB950;
   --color-success-soft: rgba(63, 185, 80, 0.12);
   /* The parts of the context window, in the composer's context panel: a hue
@@ -243,7 +248,6 @@ html {
   --color-chart-6: #0CA30C;
   --color-chart-7: #9085E9;
   --color-chart-8: #E66767;
-  --color-accent-light: #F2B67C;
   --color-btn-primary-bg: #ECECEA;
   --color-btn-primary-text: #1A1B1D;
   /* Stop-button hover: the paper send face warmed toward red — hover intent
@@ -288,6 +292,58 @@ html {
   --color-art-term-ink: #C9C8C4;
   --color-art-term-prompt: #7FBF8E;
 
+  /* Bot characters (components/botCharacter/). An illustration, so one set
+     for both themes (the light theme inherits these): a flat body in its hue,
+     the hue's shade for its edge and the orb's ring, its light for the
+     accessories' highlights. Snow and ink are the panda kit's. The ink parts
+     (eyes, gear, eye patches) stay near black on either ground, and the
+     contact shadow is black at the opacities the drawing gives it. */
+  --color-bot-teal: #3F8F84;
+  --color-bot-teal-shade: #2C6B63;
+  --color-bot-teal-light: #7CC2B7;
+  --color-bot-blue: #4A78B5;
+  --color-bot-blue-shade: #35598A;
+  --color-bot-blue-light: #86AADB;
+  --color-bot-violet: #7C66B8;
+  --color-bot-violet-shade: #5C4891;
+  --color-bot-violet-light: #AB9ADE;
+  --color-bot-rose: #C2607E;
+  --color-bot-rose-shade: #94445D;
+  --color-bot-rose-light: #E597AE;
+  --color-bot-clay: #C46D4E;
+  --color-bot-clay-shade: #964F37;
+  --color-bot-clay-light: #E9A385;
+  --color-bot-ochre: #C99A3A;
+  --color-bot-ochre-shade: #9A7426;
+  --color-bot-ochre-light: #ECC878;
+  --color-bot-moss: #5F9250;
+  --color-bot-moss-shade: #466F3A;
+  --color-bot-moss-light: #93C283;
+  --color-bot-graphite: #6C717B;
+  --color-bot-graphite-shade: #4F535B;
+  --color-bot-graphite-light: #A0A5AE;
+  --color-bot-snow: #F1EEE7;
+  --color-bot-snow-shade: #CBC4B6;
+  --color-bot-snow-light: #FFFFFF;
+  --color-bot-ink: #3A3B40;
+  --color-bot-ink-shade: #26272B;
+  --color-bot-ink-light: #606269;
+  --color-bot-eye: #18191B;
+  --color-bot-eye-light: #F6F5F1;
+  --color-bot-glint: #FFFFFF;
+  --color-bot-gear: #2B2C30;
+  --color-bot-patch: #2A2B2E;
+  --color-bot-patch-edge: #595A5C;
+  --color-bot-snow-edge: #F4F2EC;
+  --color-bot-holly: #DA3947;
+  --color-bot-holly-shade: #A42136;
+  --color-bot-leaf: #6AA35A;
+  --color-bot-leaf-light: #7FB86E;
+  --color-bot-leaf-stem: #4F8A43;
+  --color-bot-bamboo: #5F9A4F;
+  --color-bot-bamboo-node: #3F7A35;
+  --color-bot-ground: #000000;
+
   /* Identity tiles (Plugins rows): a name hashes to one of these eight muted
      tints, so every server/skill/plugin keeps a recognizable mark across
      surfaces. Identity is meaning — the one sanctioned hue system outside
@@ -325,8 +381,8 @@ html {
   --secondary-foreground: 60 4% 90%;
   --muted: 218 6% 63%;
   --muted-foreground: 60 4% 90% / 0.62;
-  --accent: 28 78% 60%;
-  --accent-foreground: 28 60% 8%;
+  --accent: 225 4% 19.6%;
+  --accent-foreground: var(--foreground);
   --destructive: 3 93% 63%;
   --destructive-foreground: 0 0% 98%;
   --border: 0 0% 100% / 0.08;
@@ -358,11 +414,8 @@ html {
   --sidebar-border: 0 0% 100% / 0.08;
   --sidebar-hover: 0 0% 100% / 0.06;
   --sidebar-icon: 0 0% 100% / 0.60;
-  /* Selection is two parts: the glyph darkens to -selected (that's the readable
-     signal) and -indicator paints the edge bar. Split because the accent alone is
-     under the 3:1 floor for a graphical indicator on the light rail. */
+  /* The glyph carries selection. The bright edge bar reinforces it. */
   --sidebar-icon-selected: 0 0% 100%;
-  --sidebar-indicator: 28 78% 60%;
 }
 
 /* ---------- Light theme overrides ---------- */
@@ -428,16 +481,12 @@ html {
   --Labels-Tertiary: rgba(31, 31, 30, 0.45);
   --Labels-Quaternary: rgba(31, 31, 30, 0.4);
 
-  /* Amber, one step darker than dark-theme so it reads on white (the solid
-     face follows the light --primary below). Annotation only — rules,
-     underlines, markers — never a button fill. */
-  --color-accent-soft: rgba(208, 125, 51, 0.10);
-  --color-accent-disabled: rgba(208, 125, 51, 0.5);
-  /* Matches the dark-theme note: high alpha so the edge stays amber, not a
-     chalky wash over paper. */
+  --color-graphite: #363635;
+  /* A progress bar can be the only sign of activity. The bright amber
+     reads at just 1.53:1 against its light track. */
+  --color-progress-fill: #BF6E00;
+  --color-accent-soft: rgba(54, 54, 53, 0.08);
   --color-accent-overlay: rgba(208, 125, 51, 0.65);
-  --color-accent-gradient: linear-gradient(90deg, #F8F2EA 0%, #F8F2EA 100%);
-
 
   --color-profit: #1A7F37;
   --color-profit-soft: rgba(26, 127, 55, 0.08);
@@ -455,6 +504,7 @@ html {
   --color-info-soft: rgba(68, 119, 212, 0.08);
   --color-ext-pre: #B45309;
   --color-ext-post: #2563EB;
+  --color-ext-overnight: #7C3AED;
   --color-success: #1A7F37;
   --color-success-soft: rgba(26, 127, 55, 0.08);
   --color-context-system: #2A78D6;
@@ -472,7 +522,6 @@ html {
   --color-chart-6: #008300;
   --color-chart-7: #6250D6;
   --color-chart-8: #E34948;
-  --color-accent-light: #E09A57;
   /* Confirm/approve buttons in chat — deliberately ink, not the accent, so
      approving a request never reads as the same affordance as a brand action. */
   --color-btn-primary-bg: #1F1D1A;
@@ -544,8 +593,8 @@ html {
   --secondary-foreground: 60 2% 20%;
   --muted: 48 2% 54%;
   --muted-foreground: 60 2% 12% / 0.55;
-  --accent: 28 63% 51%;
-  --accent-foreground: 28 60% 8%;
+  --accent: 0 0% 93.3%;
+  --accent-foreground: var(--foreground);
   --destructive: 356 72% 47%;
   --destructive-foreground: 0 0% 100%;
   --border: 60 2% 12% / 0.09;
@@ -571,7 +620,6 @@ html {
   --sidebar-hover: 60 2% 12% / 0.04;
   --sidebar-icon: 60 2% 12% / 0.50;
   --sidebar-icon-selected: 60 2% 12%;
-  --sidebar-indicator: 28 63% 51%;
 }
 
 /* Focus rings.
@@ -600,7 +648,7 @@ html {
      and it rings on the field's behalf. Such a container carries
      `owns-its-edge` too, its sibling opt-out for the focused-field edge below.
 
-     Scoped to a direct-child input so a button sharing the container -- a clear
+     Scoped to a direct-child input or select so a sibling button -- a clear
      affordance, a chip's remove -- still rings itself instead of lighting the
      whole box. Held off under the pointer like everything else here, and for
      the same reason: the field inside matches :focus-visible for either
@@ -612,17 +660,17 @@ html {
      Split, the fallback is not a ring in the wrong place, it is no ring at
      all. Together they degrade to the baseline, which rings the field. */
   @supports selector(:has(*)) {
-    .rings-within > input:focus-visible {
+    .rings-within > :is(input, select):focus-visible {
       outline: none;
     }
 
-    .rings-within:has(> input:focus-visible) {
+    .rings-within:has(> :is(input, select):focus-visible) {
       outline: 2px solid var(--color-focus-ring);
       outline-offset: 2px;
     }
 
     /* Transparent for the reason the rule at the end of this layer is. */
-    :root[data-pointer-focus] .rings-within:has(> input:focus-visible) {
+    :root[data-pointer-focus] .rings-within:has(> :is(input, select):focus-visible) {
       outline-color: transparent;
     }
   }
@@ -661,9 +709,8 @@ html {
   /* Menu and listbox items are tabindex="-1" as well (roving focus), but they
      are the one landing spot the user drives through: someone arrowing down a
      menu needs the ring to travel with them. Inward, because the menu clips at
-     its own padding. currentColor rather than the ink token: a highlighted
-     item swaps its text to the accent foreground, and a ring in the page ink
-     drawn inside that fill reads at under 2:1 against it.
+     its own padding. The ring follows the item's text color, including on
+     destructive actions.
 
      The ring below it is transparent rather than absent, and it is on every
      item rather than the focused one: forced colors drops the highlight tint
@@ -718,12 +765,8 @@ html {
 
 /* Focused text fields.
 
-   The layer above answers one question: does a keyboard ring draw. This
-   answers a different one: does a field the pointer just clicked look
-   focused. It does, by its edge and nothing else -- the accent border that
-   marks the about-to-act moment everywhere else, plus a one-pixel halo of
-   the soft accent so that edge reads on a dark card. No outline and no
-   pointer gate: a field the mouse focused is about to receive typing.
+   A graphite border and one-pixel halo mark a field ready for typing,
+   whether the pointer or the keyboard put focus there.
 
    Unlayered and !important on purpose. Fields set their resting border as
    an inline style across the app, and inline beats every stylesheet rule
@@ -742,14 +785,14 @@ html {
    box that draws its focus otherwise says so in `--focus-edge`/`--focus-halo`
    (the dashboard search, in ink in the open card styles). */
 :where(input, textarea, select):focus:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="submit"], [type="button"], [aria-invalid="true"], .owns-its-edge, .owns-its-edge *) {
-  border-color: var(--color-accent-primary) !important;
-  box-shadow: 0 0 0 1px var(--color-accent-soft) !important;
+  border-color: var(--color-graphite) !important;
+  box-shadow: 0 0 0 1px var(--color-graphite-soft) !important;
 }
 
 @supports selector(:has(*)) {
   .owns-its-edge:has(> :where(input, textarea):focus) {
-    border-color: var(--focus-edge, var(--color-accent-primary)) !important;
-    box-shadow: var(--focus-halo, 0 0 0 1px var(--color-accent-soft)) !important;
+    border-color: var(--focus-edge, var(--color-graphite)) !important;
+    box-shadow: var(--focus-halo, 0 0 0 1px var(--color-graphite-soft)) !important;
   }
 }
 
@@ -764,33 +807,56 @@ html {
   font-feature-settings: "tnum";
 }
 
-/* A scrollbar never touches the edge it runs along. The thumb paints only the
-   middle of its --scrollbar-size lane, a transparent border insetting it from
-   the container's border, and the track stops short of both ends, clear of
-   rounded corners and of a divider above the list. A container that tints its
-   thumb sets background-color, never the background shorthand, which would
-   reset the clip and paint the inset too. Documents the app frames carry a
-   copy, so a change here goes to each: viewers/html/frameStyles.ts (widgets), the
-   server's workspace_files/serve.py (served HTML) and sec_proxy.py (filings). */
-::-webkit-scrollbar {
-  width: var(--scrollbar-size);
-  height: var(--scrollbar-size);
+/* Only the paint changes. Chromium needs the pane's style to change to
+   repaint its thumb on hover. Keep that color local to the pane, inherited
+   by its thumb alone, so a scroll doesn't restyle the entire subtree.
+   Match frame geometry in frameStyles.ts and server/utils/frame_scrollbars.py. */
+@property --scrollbar-thumb {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: transparent;
 }
 
-::-webkit-scrollbar-track {
-  background: transparent;
-  margin: 4px;
-}
+@media (forced-colors: none) {
+  [data-scroll-active], :focus-visible { --scrollbar-thumb: var(--color-border-elevated); }
+  @media (hover: hover) {
+    :hover { --scrollbar-thumb: var(--color-border-elevated); }
+  }
 
-::-webkit-scrollbar-thumb {
-  background-color: var(--color-border-elevated);
-  background-clip: padding-box;
-  border: 3px solid transparent;
-  border-radius: calc(var(--scrollbar-size) / 2);
-}
+  @media (prefers-contrast: more) {
+    :root, :root * { --scrollbar-thumb: var(--color-text-tertiary); }
+  }
 
-::-webkit-scrollbar-thumb:hover {
-  background-color: var(--color-text-tertiary);
+  ::-webkit-scrollbar {
+    width: var(--scrollbar-size);
+    height: var(--scrollbar-size);
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+    margin: 4px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    --scrollbar-thumb: inherit;
+    background-color: var(--scrollbar-thumb);
+    background-clip: padding-box;
+    border: 3px solid transparent;
+    border-radius: calc(var(--scrollbar-size) / 2);
+  }
+
+  ::-webkit-scrollbar-thumb:hover,
+  ::-webkit-scrollbar-thumb:active {
+    background-color: var(--color-text-tertiary);
+  }
+
+  /* Non-auto standard properties override the inset rules in Chromium. */
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--scrollbar-thumb) transparent;
+    }
+  }
 }
 
 /* Tailwind's scrollbar-none sets only scrollbar-width, which Safari reads from

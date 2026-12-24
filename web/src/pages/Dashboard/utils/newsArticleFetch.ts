@@ -8,12 +8,12 @@
  * the list row or from inside the detail modal.
  */
 
-import type { WidgetContextSnapshot } from '../widgets/framework/contextSnapshot';
+import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import {
   serializeNewsArticleToMarkdown,
-  wrapWidgetContext,
   type NewsArticleDetail,
 } from '../widgets/framework/snapshotSerializers';
+import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import { getNewsArticle } from './api';
 import type { NewsSentiment } from './tickerImpact';
 

@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AliasChoices, BaseModel, Field, model_validator
 
 # The timeframes a chart can exist on (charts are SYMBOL:timeframe), defined
 # once with the chart layer contract chartkit ships into the sandbox.
@@ -11,13 +11,14 @@ from chartkit.schema import Timeframe
 ChartLayerAction = Literal["list", "remove", "clear_all"]
 
 
-class ManageChartLayersArgs(BaseModel):
+class ManageChartLayersArgs(BaseModel, extra="forbid"):
     """Arguments for ``manage_chart_layers``."""
 
     symbol: str = Field(max_length=32, description="Ticker of the chart (e.g. 'NVDA').")
-    timeframe: Timeframe = Field(
+    interval: Timeframe = Field(
+        validation_alias=AliasChoices("interval", "timeframe"),
         default="1day",
-        description="Chart interval; with the symbol it names the chart (SYMBOL:timeframe).",
+        description="Chart interval. Together with the symbol it identifies the chart (SYMBOL:interval).",
     )
     action: ChartLayerAction = Field(
         description="'list' the layers, 'remove' the ids given, or 'clear_all'."

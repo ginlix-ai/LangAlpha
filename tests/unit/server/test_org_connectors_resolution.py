@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
-from ptc_agent.config.core import MCPServerConfig
+from harness.config.core import MCPServerConfig
 from src.server.database.org_keys import org_key
 from src.server.services.account_contract import NO_ORG, Account, Org, OrgConnector
 from src.server.services.mcp_config import Origin, State
@@ -239,7 +239,7 @@ async def test_user_connectors_denied_does_not_withhold_the_organizations():
 
 
 def test_the_sandbox_entry_carries_no_url_and_no_headers():
-    from ptc_agent.core.tool_generator import ToolFunctionGenerator
+    from harness.core.tool_generator import ToolFunctionGenerator
     from src.server.services.mcp_config import org_server_config
 
     server = org_server_config(CRM)

@@ -2,21 +2,21 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
 from src.server.contracts.run_times import run_completed_at
-from src.server.contracts.status import TERMINAL_STATUSES, unreachable_facts
-from src.server.contracts.turn_kinds import NOTIFICATION_QUERY_TYPES
+from src.server.contracts.status import TERMINAL_STATUSES, drew_nothing, unreachable_facts
+from src.server.contracts.turn_kinds import is_notification_type
 from src.server.database.provenance import provenance_row_to_event
+from src.server.services.answer_model import reply_model_fields
 from src.server.services.history.replay import facts as replay_facts
 from src.server.services.history.replay import legacy
 from src.server.services.history.replay import stopped
 from src.server.services.history.replay.lanes import MAIN_LANE, agent_lane
 from src.server.services.runs.credit_usage import build_credit_usage_data
-from src.server.utils.error_sanitization import (
-    sanitize_error_text as _sanitize_error_text,
-)
+from src.utils.error_text import sanitize_error_text as _sanitize_error_text
 
 
 def _user_message_item(
@@ -24,6 +24,8 @@ def _user_message_item(
     query: dict[str, Any],
     response: dict[str, Any] | None = None,
     open_run: str | None = None,
+    *,
+    messages: Iterable[Any] = (),
 ) -> dict[str, Any]:
     payload = {
         "thread_id": thread_id,
@@ -32,11 +34,16 @@ def _user_message_item(
         "timestamp": query.get("created_at"),
         "metadata": query.get("metadata"),
     }
-    # Turns nobody typed: a system notification, or the wake a market
-    # target's notice or a wakeup started. The client draws them apart from
-    # user bubbles.
-    if query.get("type") in NOTIFICATION_QUERY_TYPES:
+    # Keep the query's model selection intact for the composer's recent list.
+    payload.update(reply_model_fields(response, messages))
+    # Turns nobody typed: a report-back, a wake, or a type this server does
+    # not know (a pack's that no longer runs). The client draws them apart
+    # from user bubbles.
+    if is_notification_type(query.get("type")):
         payload["query_type"] = query["type"]
+    # Identify an in-flight replacement for turn links without marking it rendered.
+    if open_run:
+        payload["open_run_id"] = open_run
     if query.get("type") == "system":
         # A report-back's row is drawn from its query, and a live attach draws
         # it again from the stream's first frame. Naming the run here, ended or
@@ -55,6 +62,10 @@ def _user_message_item(
     # or legacy status must not stamp).
     if response is not None and response.get("status") in TERMINAL_STATUSES:
         payload["run_id"] = str(response.get("conversation_response_id"))
+        # Whether the chat draws nothing of the settled turn, said either way:
+        # the server decides which turns are silent, and a client reading a
+        # server from before this key falls back to its own reading.
+        payload["posted_nothing"] = drew_nothing(response)
     completed_at = run_completed_at(response)
     if completed_at is not None:
         payload["run_completed_at"] = completed_at

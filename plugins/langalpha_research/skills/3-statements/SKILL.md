@@ -22,7 +22,7 @@ Evidence labels, source tiers, staleness, the readiness posture and the intake l
 
 **Build with openpyxl, recalc, audit.** Build as a saved Python script (for example `<task>/build_model.py`), following `.agents/skills/xlsx/SKILL.md`: blue font for inputs, black for formulas, green for cross-sheet links, a provenance comment on every input, an explicit number format on every computed cell. Then `python .agents/skills/xlsx/scripts/recalc.py <file> 30` until the status is "success", and `python .agents/skills/xlsx/scripts/audit.py <file> --strict` with every `fail` fixed. A saved script is what lets you edit one section and rerun cheaply.
 
-**Present each stage as you finish it.** A PTC turn is not chat-interactive at every step, so this is not a blocking question: present the block, say what you are building next, and carry on unless the user objects. A mis-mapped tab or a wrong historical surfaces while it is still cheap to fix.
+**Present each stage as you finish it.** A turn is not chat-interactive at every step, so this is not a blocking question: present the block, say what you are building next, and carry on unless the user objects. A mis-mapped tab or a wrong historical surfaces while it is still cheap to fix.
 
 1. **The architecture or the template map** - which sheets exist, what each holds, where the inputs live
 2. **Historicals** - the transcribed block, with periods and sources

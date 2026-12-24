@@ -7,7 +7,6 @@ import { motion } from '@/lib/framer';
 import { TWEEN } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { Loader } from '@/components/ui/loader';
-import type { MemoEntry } from '../../utils/api';
 import type { ContextPayload } from '@/components/ui/chat-input.types';
 import type { ContextMenuData } from './types';
 import { SORT_OPTIONS } from './fileMeta';
@@ -43,8 +42,6 @@ export interface TreeColumnProps {
   onFileDoubleClick: (path: string) => void;
   onOpenFromKeyboard: (path: string, modifiers: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }) => void;
   onEscape: () => void;
-  memoedMap: Map<string, MemoEntry>;
-  memoedTitle: string;
   onAddContext: ((ctx: ContextPayload) => void) | null;
   setContextMenu: (menu: ContextMenuData | null) => void;
   activeContextPath: string | null;
@@ -61,9 +58,10 @@ export interface TreeColumnProps {
   /** Set while a file is being sent; the upload button becomes its cancel. */
   onCancelUpload: (() => void) | null;
   onOpenSettings: (() => void) | null;
-  workspaceName?: string;
   /** The backup restore did not finish, so the listing may be short. */
   filesRestoreIncomplete: boolean;
+  /** Set when the listing was cut (the folder holds more files than one listing brings back): the number of files it did bring. */
+  truncatedAt: number | null;
 
   /** Under a narrow panel the column floats over the viewer instead of beside it. */
   overlay: boolean;
@@ -124,7 +122,7 @@ export function TreeColumn(props: TreeColumnProps): React.ReactElement {
       )}
       <motion.aside
         className={cn('file-panel-tree', overlay && 'is-overlay', props.full && 'is-full')}
-        aria-label={t('chat.workspaceFiles')}
+        aria-label={t('chatView:chat.workspaceFiles')}
         {...columnMotion}
       >
        <div className="file-panel-tree-inner">
@@ -253,7 +251,8 @@ export function TreeColumn(props: TreeColumnProps): React.ReactElement {
                 <button
                   className="file-panel-icon-btn"
                   onClick={props.onOpenSettings}
-                  title={props.workspaceName || t('chat.workspaceSettings')}
+                  aria-label={t('chatView:chat.computerSettings')}
+                  title={t('chatView:chat.computerSettings')}
                 >
                   <Settings className="h-4 w-4" />
                 </button>
@@ -402,7 +401,7 @@ export function TreeColumn(props: TreeColumnProps): React.ReactElement {
         <div
           className="file-panel-tree-list file-tree-root"
           role="tree"
-          aria-label={t('chat.workspaceFiles')}
+          aria-label={t('chatView:chat.workspaceFiles')}
           aria-multiselectable={selection.selectMode}
           ref={listRef}
           // The rows rove with tabIndex -1, so the tree itself is the tab stop;
@@ -443,8 +442,6 @@ export function TreeColumn(props: TreeColumnProps): React.ReactElement {
                 readOnly={props.readOnly}
                 backedUpSet={backup.backedUpSet}
                 modifiedSet={backup.modifiedSet}
-                memoedMap={props.memoedMap}
-                memoedTitle={props.memoedTitle}
                 openPaths={props.openPaths}
                 activePath={props.activePath}
                 onAddContext={props.onAddContext}
@@ -454,6 +451,11 @@ export function TreeColumn(props: TreeColumnProps): React.ReactElement {
             ))
           )}
         </div>
+        {showList && props.truncatedAt != null && props.truncatedAt > 0 && (
+          <p className="file-panel-truncated-note px-2 py-1.5 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+            {t('filePanel:listingTruncated', { count: props.truncatedAt })}
+          </p>
+        )}
        </div>
       </motion.aside>
     </>

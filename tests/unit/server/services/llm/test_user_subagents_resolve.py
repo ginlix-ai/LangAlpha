@@ -8,10 +8,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.agent.subagents import create_subagents
-from ptc_agent.agent.subagents.definition import SubagentDefinition
-from ptc_agent.agent.subagents.merge import ResolvedSubagents, narrow_to_request, turn_roster
-from ptc_agent.config.agent import AgentConfig, LLMConfig, SubagentConfig, SubagentsConfig
+from harness.agent.subagents import create_subagents
+from harness.agent.subagents.definition import SubagentDefinition
+from harness.agent.subagents.merge import ResolvedSubagents, narrow_to_request, turn_roster
+from harness.config.agent import AgentConfig, LLMConfig, SubagentConfig, SubagentsConfig
 from src.server.services.llm import subagents as turn_subagents
 from src.server.services.llm.subagents import (
     model_on_plan,
@@ -27,9 +27,9 @@ USER = "user-1"
 
 def _deployment() -> SubagentsConfig:
     return SubagentsConfig(
-        enabled=["research", "data-prep", "macro"],
+        enabled=["research", "report-builder", "macro"],
         definitions={
-            "data-prep": SubagentConfig(description="Data desk", tools=["execute_code", "filesystem"]),
+            "report-builder": SubagentConfig(description="Report desk", tools=["execute_code", "filesystem"]),
             "macro": SubagentConfig(description="Macro desk", model="m-deploy"),
         },
     )
@@ -156,10 +156,10 @@ async def test_a_user_with_no_rows_compiles_what_the_deployment_alone_would(
 @pytest.mark.parametrize(
     ("requested", "enabled"),
     [
-        (None, ("data-prep", "macro", "macro-desk")),
-        ([], ("data-prep", "macro", "macro-desk")),
+        (None, ("report-builder", "macro", "macro-desk")),
+        ([], ("report-builder", "macro", "macro-desk")),
         # A name the user switched off stays off even when a stored request names it.
-        (["research", "macro-desk", "data-prep"], ("macro-desk", "data-prep")),
+        (["research", "macro-desk", "report-builder"], ("macro-desk", "report-builder")),
     ],
 )
 async def test_the_roster_is_the_users_enabled_list_narrowed_by_the_request(
@@ -174,7 +174,7 @@ async def test_the_roster_is_the_users_enabled_list_narrowed_by_the_request(
 async def test_a_user_who_turns_every_subagent_off_gets_none(rows, plugin_rows):
     rows += [
         _override("research", "builtin:research", enabled=False),
-        _override("data-prep", "builtin:data-prep", enabled=False),
+        _override("report-builder", "builtin:report-builder", enabled=False),
         _override("macro", "deployment:macro", enabled=False),
     ]
     deployment = _deployment()
@@ -211,7 +211,7 @@ async def test_a_plugins_subagent_joins_under_its_plugin_key_while_the_plugin_is
 
     resolved = await _resolve()
 
-    assert resolved.enabled == ("research", "data-prep", "macro", "desk")
+    assert resolved.enabled == ("research", "report-builder", "macro", "desk")
     assert resolved.definitions["desk"].reasoning_effort == "high"
     assert "quiet" not in resolved.definitions
 
@@ -347,13 +347,13 @@ async def test_a_pin_on_a_claude_code_row_runs_only_where_claude_code_runs(rows,
     Code has no runtime for it, so it runs as inherit, whichever writer
     pinned it."""
     on_plan.return_value = True
-    rows += [_custom("macro-desk", model="claude-sonnet-5-5-code")]
+    rows += [_custom("macro-desk", model="claude-sonnet-5-6-code")]
     plugin_rows += [_plugin_row("desk", model="claude-haiku-5-5-code")]
 
     resolved = await _resolve(claude_code=claude_code)
 
     pins = (resolved.definitions["macro-desk"].model, resolved.definitions["desk"].model)
-    assert pins == (("claude-sonnet-5-5-code", "claude-haiku-5-5-code") if claude_code else (None, None))
+    assert pins == (("claude-sonnet-5-6-code", "claude-haiku-5-5-code") if claude_code else (None, None))
 
 
 def _system(tier=None, provider="p-1") -> tuple[str, dict]:

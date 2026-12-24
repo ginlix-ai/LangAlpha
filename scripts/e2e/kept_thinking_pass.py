@@ -49,7 +49,7 @@ The stack phase binds a Read tool, as the main agent does, so a request
 setting that only a bound tool brings on goes out on the compaction request
 too. Each answer's cache reads and writes are printed beside its list.
 
-Live runs use Sonnet 5.5 and Haiku 5.5; Opus only where the behavior under
+Live runs use Sonnet 5.6 and Haiku 5.5; Opus only where the behavior under
 test differs on it. The deploy and rollout phases open with a reasoning turn at
 the highest effort and fail as "not armed" when it still produces no thinking,
 since a skipped precondition must never read as a pass.
@@ -144,8 +144,7 @@ def sdk_phase(model: str, behavior: str) -> bool:
 
     summarized, kept_turns = history[:2], history[2:]
     history = summarized
-    # anthropic 0.120 has no ``compaction`` parameter, so it rides the body.
-    summary = send(extra_body={"compaction": {"type": "summarize"}})
+    summary = send(compaction={"type": "summarize"})
     if summary.stop_reason != "compaction":
         print(f"[sdk] no summary: stop_reason={summary.stop_reason}")
         return False
@@ -159,7 +158,7 @@ def sdk_phase(model: str, behavior: str) -> bool:
     except anthropic.BadRequestError as e:
         print(f"[sdk] refused: {e.message}")
         return False
-    listed = getattr(third, "input_transformations", None) or []
+    listed = third.model_dump(mode="json").get("input_transformations") or []
     print(f"[sdk] input_transformations after the swap: {json.dumps(listed)}")
     for name, answer in (("first", first), ("second", second), ("summary", summary), ("third", third)):
         print(f"[sdk] usage {name}: {answer.usage.model_dump_json(exclude_none=True)}")
@@ -176,12 +175,12 @@ async def stack_phase(model_name: str, behavior: str, max_turns: int, threshold:
     from langchain_core.tools import tool
     from langgraph.checkpoint.memory import InMemorySaver
 
-    from ptc_agent.agent.middleware.compaction.compact import Summarizer
-    from ptc_agent.agent.middleware.compaction.middleware import CompactionMiddleware
-    from ptc_agent.agent.middleware.model_resilience import ModelResilienceMiddleware
-    from ptc_agent.agent.middleware.reasoning_compat import ReasoningCompatibilityMiddleware
+    from harness.agent.middleware.compaction.compact import Summarizer
+    from harness.agent.middleware.compaction.middleware import CompactionMiddleware
+    from harness.agent.middleware.model_resilience import ModelResilienceMiddleware
+    from harness.agent.middleware.reasoning_compat import ReasoningCompatibilityMiddleware
     from src.llms.llm import create_llm
-    from tests.unit.ptc_agent.agent.prefix_stability import (
+    from tests.unit.harness.agent.prefix_stability import (
         Wire,
         is_compaction_request,
         kept_breaks,
@@ -304,15 +303,15 @@ async def stack_phase(model_name: str, behavior: str, max_turns: int, threshold:
 def _recorder():
     """A Wire that records every request the project's clients send, and the
     HTTP body each went out with (what the SDK serialized)."""
-    import httpx
+    import httpx2
     from langchain_anthropic import ChatAnthropic
 
-    from tests.unit.ptc_agent.agent.prefix_stability import Wire
+    from tests.unit.harness.agent.prefix_stability import Wire
 
     sent = Wire()
     sent.answers = []
     acreate = ChatAnthropic._acreate
-    send = httpx.AsyncClient.send
+    send = httpx2.AsyncClient.send
 
     async def recording(model, payload):
         sent.payloads.append(json.loads(json.dumps(payload, default=str)))
@@ -328,7 +327,7 @@ def _recorder():
         return response
 
     ChatAnthropic._acreate = recording
-    httpx.AsyncClient.send = sending
+    httpx2.AsyncClient.send = sending
     return sent
 
 
@@ -340,8 +339,8 @@ def _stamp_middleware():
     it has a new price, so the deploy phase sends the stamps as history."""
     from langchain.agents.middleware import AgentMiddleware
 
-    from ptc_agent.agent.middleware.runtime_context.durable import DurableUpdate, build_update_message
-    from ptc_agent.agent.middleware.runtime_context.turn import MARKET_WATCH_KEPT_SINCE
+    from harness.agent.middleware.runtime_context.durable import DurableUpdate, build_update_message
+    from harness.agent.middleware.runtime_context.turn import MARKET_WATCH_KEPT_SINCE
 
     class Stamp(AgentMiddleware):
         async def abefore_model(self, state, runtime):
@@ -356,7 +355,7 @@ def _stamp_middleware():
 def _attribute(sent) -> None:
     """Each block to the last request before the one that first sent it back
     that asked for an answer (see stack_phase)."""
-    from tests.unit.ptc_agent.agent.prefix_stability import is_compaction_request, thinking_prefixes
+    from tests.unit.harness.agent.prefix_stability import is_compaction_request, thinking_prefixes
 
     first_sent: dict[str, int] = {}
     for n, payload in enumerate(sent.payloads):
@@ -447,13 +446,13 @@ def _agent(model_name, behavior, saver, system, tools, *, pinned=True, stamped=F
     from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
     from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 
-    from ptc_agent.agent.main_state import MainAgentState
-    from ptc_agent.agent.middleware.compaction.compact import Summarizer
-    from ptc_agent.agent.middleware.compaction.middleware import CompactionMiddleware
-    from ptc_agent.agent.middleware.reasoning_compat import ReasoningCompatibilityMiddleware
-    from ptc_agent.agent.middleware.runtime_context.frozen_prompt import SystemPinMiddleware
-    from ptc_agent.agent.middleware.runtime_context.tail import RowCarrierMiddleware
-    from ptc_agent.agent.middleware.tool_surface import ToolSurfaceMiddleware
+    from harness.agent.main_state import MainAgentState
+    from harness.agent.middleware.compaction.compact import Summarizer
+    from harness.agent.middleware.compaction.middleware import CompactionMiddleware
+    from harness.agent.middleware.reasoning_compat import ReasoningCompatibilityMiddleware
+    from harness.agent.middleware.runtime_context.frozen_prompt import SystemPinMiddleware
+    from harness.agent.middleware.runtime_context.tail import RowCarrierMiddleware
+    from harness.agent.middleware.tool_surface import ToolSurfaceMiddleware
     from src.llms.llm import create_llm
 
     model = create_llm(model_name, api_key=_key(), reasoning_effort=effort)
@@ -499,12 +498,12 @@ async def deploy_phase(model_name: str, behavior: str) -> bool:
     from langchain_core.messages import AIMessage, HumanMessage
     from langgraph.checkpoint.memory import InMemorySaver
 
-    from ptc_agent.agent.middleware.thinking_binding import holds_bound_thinking
-    from tests.unit.ptc_agent.agent.prefix_stability import is_compaction_request, kept_breaks, thinking_count
+    from harness.agent.middleware.thinking_binding import holds_bound_thinking
+    from tests.unit.harness.agent.prefix_stability import is_compaction_request, kept_breaks, thinking_count
 
     sent = _recorder()
     if os.environ.get("KTP_TRACE"):
-        from ptc_agent.agent.middleware.compaction import middleware as _mw
+        from harness.agent.middleware.compaction import middleware as _mw
 
         _ct = _mw.context_tokens
 
@@ -616,8 +615,8 @@ async def rollout_phase(model_name: str) -> bool:
     from langchain_core.messages import AIMessage, HumanMessage
     from langgraph.checkpoint.memory import InMemorySaver
 
-    from ptc_agent.agent.middleware.thinking_binding import holds_bound_thinking
-    from tests.unit.ptc_agent.agent.prefix_stability import thinking_count
+    from harness.agent.middleware.thinking_binding import holds_bound_thinking
+    from tests.unit.harness.agent.prefix_stability import thinking_count
 
     lookup_a, lookup_b = _lookups()
     ok = True

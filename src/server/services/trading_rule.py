@@ -14,8 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from src.config.env import EGRESS_RELAY_SECRET, PUBLIC_APP_URL
-from src.server.services.tool_binding import REAL_MONEY_MODES
-from src.server.services.trading_permission import TradingPermission
+from src.server.services.trading_permission import REAL_MONEY_MODES, TradingPermission
 
 if TYPE_CHECKING:
     from src.server.services.mcp_config import ResolvedMCP
@@ -54,8 +53,8 @@ def trading_rule(resolved: ResolvedMCP | None) -> TradingRule | None:
                 continue
             if tool not in plan.direct:
                 continue
-            # Every row comes from one catalog read, which joins the same
-            # level on, so the plans cannot name two.
+            # Every row comes from one catalog read, which adds the same
+            # level to each, so the plans cannot name two.
             level = plan.trading
             if order.approval:
                 asking.add(server)
@@ -76,11 +75,18 @@ def with_trading_rule(
     """
     if rule is None:
         return user_profile
-    profile = {
-        **(user_profile or {}),
+    return {**(user_profile or {}), **profile_keys(rule)}
+
+
+def profile_keys(rule: TradingRule | None) -> dict[str, Any]:
+    """The profile keys that name the rule, in the order the block reads
+    them; none without a rule."""
+    if rule is None:
+        return {}
+    keys: dict[str, Any] = {
         "trading_permission": rule.level.value,
         "trading_settings_url": TRADING_SETTINGS_URL,
     }
     if rule.asks_on:
-        profile["trading_asks_on"] = list(rule.asks_on)
-    return profile
+        keys["trading_asks_on"] = list(rule.asks_on)
+    return keys

@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-SANDBOX = REPO_ROOT / "src" / "ptc_agent" / "core" / "sandbox"
+SANDBOX = REPO_ROOT / "src" / "harness" / "core" / "sandbox"
 PACKAGE = SANDBOX / "livefs_runtime"
 SANDBOX_PYTHON = (3, 12)
 

@@ -21,8 +21,8 @@ from src.server.app.artifacts import comments as comment_routes
 from src.server.app.artifacts.models import CreateCommentRequest
 from src.server.database.artifacts import Artifact
 from src.server.database.home_workspace import get_home_workspace_id
-from src.server.services import drive
-from src.server.services.drive import DriveError
+from src.server.services.drive import service as drive
+from src.server.services.drive.service import DriveError
 from src.server.utils.api import get_current_user_id
 from tests.conftest import create_test_app
 

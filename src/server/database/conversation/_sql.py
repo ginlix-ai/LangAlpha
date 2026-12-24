@@ -21,11 +21,106 @@ _THREAD_COLUMN_NAMES = (
     "conversation_thread_id", "workspace_id", "current_status", "msg_type",
     "thread_index", "title", "platform", "metadata", "is_shared", "is_pinned",
     "archived_at", "llm_model", "subagents_allowed", "reasoning_effort",
-    "fast_mode", "created_at", "updated_at",
+    "fast_mode", "bot_id", "bot_role", "group_chat", "created_at", "updated_at",
 )
 _THREAD_COLUMNS = ", ".join(_THREAD_COLUMN_NAMES)
 # For a query that joins another table under the ``t`` alias.
 _THREAD_COLUMNS_T = ", ".join(f"t.{c}" for c in _THREAD_COLUMN_NAMES)
+
+
+#: ``conversation_threads.bot_role`` (migration 172): a bot's own
+#: conversation, or a thread a bot handed work to.
+BOT_CONVERSATION = "conversation"
+BOT_WORK = "work"
+
+
+def bot_conversation(alias: str = "t") -> str:
+    """Whether thread ``alias`` is a bot's own conversation. Spelled as
+    ``uq_threads_bot_conversation``'s predicate, so that index serves it."""
+    return f"{alias}.bot_role = '{BOT_CONVERSATION}'"
+
+
+def conversation_of(bot_id_sql: str, alias: str = "t") -> str:
+    """Whether thread ``alias`` is the conversation of the bot
+    ``bot_id_sql`` names: one thread at most."""
+    return f"{alias}.bot_id = {bot_id_sql} AND {bot_conversation(alias)}"
+
+
+def group_chat(alias: str = "t") -> str:
+    """Whether thread ``alias`` is a shared workspace's group chat
+    (migration 179), where only members and their bots write: the one SQL
+    spelling, as ``contracts.group_chat.is_group_chat`` is the one in Python.
+    Spelled as ``idx_threads_group_chats``' predicate, so that index serves
+    it."""
+    return f"{alias}.group_chat"
+
+
+def listed(alias: str = "t") -> str:
+    """Whether thread ``alias`` belongs in a thread list: a bot's own
+    conversation is reached through its bot, a group chat through its
+    workspace's list of them and a side chat through its parent, so no other
+    list shows any of them."""
+    return (
+        f"({bot_conversation(alias)}) IS NOT TRUE AND NOT {group_chat(alias)}"
+        f" AND {not_side_chat(alias)}"
+    )
+
+
+def not_bot_work_of(user_sql: str, alias: str = "t") -> str:
+    """Whether thread ``alias`` is anything but work a bot of the user
+    ``user_sql`` names handed off, for a list that shows those threads under
+    their bot. ``IS NOT TRUE`` keeps a thread with no role, where
+    ``NOT (...)`` would drop it. Deleting a bot clears its threads' marks, so
+    they rejoin the list on their own."""
+    return (
+        f"({alias}.bot_role = '{BOT_WORK}' AND {alias}.bot_id IN"
+        f" (SELECT b.bot_id FROM bots b WHERE b.user_id = {user_sql})) IS NOT TRUE"
+    )
+
+
+def current_handle_join(alias: str = "h", thread: str = "t") -> str:
+    """The join a list query reads each thread's current handle through:
+    select ``<alias>.handle``, and join it after the page is cut, beside the
+    lifecycle laterals. ``uq_thread_handles_current`` makes it one row at
+    most, so it never widens the rows."""
+    return (
+        f"LEFT JOIN thread_handles {alias}"
+        f" ON {alias}.thread_id = {thread}.conversation_thread_id AND {alias}.is_current"
+    )
+
+
+CURRENT_HANDLE_JOIN = current_handle_join()
+
+
+def current_handle(thread: str) -> str:
+    """The current handle of the one thread ``thread`` names (an alias, or
+    the table), as a scalar: for a single-row read, where a join would be
+    the only one in the query."""
+    return (
+        "(SELECT th.handle FROM thread_handles th"
+        f" WHERE th.thread_id = {thread}.conversation_thread_id AND th.is_current)"
+    )
+
+
+def shareable_thread(alias: str = "t") -> str:
+    """Listed forks still carry private context copied from a side chat."""
+    return (
+        f"({alias}.metadata->'fork'->>'kind') IS DISTINCT FROM 'side_chat' AND "
+        f"({alias}.metadata->'fork'->>'private_context') IS DISTINCT FROM 'true'"
+    )
+
+
+def not_side_chat(alias: str = "t") -> str:
+    """A side chat belongs in its parent's panel until detached."""
+    fork = f"{alias}.metadata->'fork'"
+    # A first send can race the parent's deletion. Preserve its fork, but
+    # only show it once the question actually exists.
+    return f"""(({fork}->>'kind') IS DISTINCT FROM 'side_chat' OR
+        ({fork}->>'detached' = 'true' AND EXISTS (
+            SELECT 1 FROM conversation_queries side_query
+            WHERE side_query.conversation_thread_id = {alias}.conversation_thread_id
+        )))"""
+
 
 def first_query(*, untitled_only: bool = False) -> str:
     """The first message of thread ``t``, which an untitled thread shows as

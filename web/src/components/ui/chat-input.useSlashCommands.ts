@@ -18,7 +18,9 @@ export function useSlashCommands({
   setMessage,
   workspaceId,
   skillsAllowed,
+  sideChatAvailable,
 }: {
+  sideChatAvailable?: boolean;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   message: string;
   setMessage: Dispatch<SetStateAction<string>>;
@@ -46,8 +48,11 @@ export function useSlashCommands({
     if (!open) return [];
     const q = query.toLowerCase();
     const items: SlashCommand[] = [
-      ...skills.filter((s) => s.command).map((s) => ({ type: 'skill', name: s.command!, skillName: s.name, description: t(`chat.slashCommand.${s.command}Desc`, { defaultValue: s.description }) })),
-      ...BUILTIN_SLASH_COMMANDS.map((c) => ({ ...c, description: t(`chat.slashCommand.${c.name}Desc`) })),
+      ...(sideChatAvailable && !message.slice(0, slashStart).trim()
+        ? [{ type: 'side-chat', name: 'btw', aliases: ['side'], description: t('chatView:chat.slashCommand.btwDesc') }]
+        : []),
+      ...skills.filter((s) => s.command).map((s) => ({ type: 'skill', name: s.command!, skillName: s.name, description: t(`chatView:chat.slashCommand.${s.command}Desc`, { defaultValue: s.description }) })),
+      ...BUILTIN_SLASH_COMMANDS.map((c) => ({ ...c, description: t(`chatView:chat.slashCommand.${c.name}Desc`) })),
     ];
     return items
       .filter((item) => !slashCommands.some((c) => c.name === item.name))
@@ -71,7 +76,7 @@ export function useSlashCommands({
       // sort before slice so a high-rank match never falls off the top-10.
       .sort((a, b) => slashRank(a, q) - slashRank(b, q))
       .slice(0, 10);
-  }, [skills, open, query, slashCommands, t]);
+  }, [skills, open, query, slashCommands, t, sideChatAvailable, message, slashStart]);
 
   useEffect(() => {
     setActiveIndex(0);

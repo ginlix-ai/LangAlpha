@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
-from ptc_agent.config.core import MCPServerConfig
+from harness.config.core import MCPServerConfig
 from src.server.database.egress_grants import (
     GRANT_KIND_HEADER_MCP,
     GRANT_KIND_OAUTH_MCP,

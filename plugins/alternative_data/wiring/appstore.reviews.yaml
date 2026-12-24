@@ -1,0 +1,6 @@
+provider: litescrape
+endpoint: /app-store/reviews
+max_cost_usd: 0.0005
+places: {product_id: query, country: query, sort: query, page: query}
+records: reviews
+next: litescrape_pagination.next.queryParams.page

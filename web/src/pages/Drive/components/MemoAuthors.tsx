@@ -21,7 +21,7 @@ export function MemoAuthors({ entry, onPick }: { entry: DriveEntry; onPick: (seq
   const { t } = useTranslation();
   const locale = useLocale();
   const now = useNow();
-  const { space } = useDriveContext();
+  const { here: { ref: space } } = useDriveContext();
   const attribution = useDriveAttribution(space, entry.id, entry.version !== null && entry.sha256 ? { seq: entry.version, sha: entry.sha256 } : null);
   const text = useDriveVersionText(
     space,

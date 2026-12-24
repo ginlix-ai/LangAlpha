@@ -61,7 +61,7 @@ describe('StructuredErrorDisplay — model-aware headline + "Also tried"', () =>
       statusCode: 500,
       model: 'model-alpha',
     });
-    expect(screen.getByText('chat.errorUpstreamHeadlineModelStatus:Alpha:500')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.errorUpstreamHeadlineModelStatus:Alpha:500')).toBeInTheDocument();
   });
 
   it('renders a model-aware headline without status when statusCode is absent', () => {
@@ -70,7 +70,7 @@ describe('StructuredErrorDisplay — model-aware headline + "Also tried"', () =>
       kind: 'upstream',
       model: 'model-alpha',
     });
-    expect(screen.getByText('chat.errorUpstreamHeadlineModel:Alpha')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.errorUpstreamHeadlineModel:Alpha')).toBeInTheDocument();
   });
 
   it('falls back to the generic provider headline when no model is attributed', () => {
@@ -79,7 +79,7 @@ describe('StructuredErrorDisplay — model-aware headline + "Also tried"', () =>
       kind: 'upstream',
       statusCode: 500,
     });
-    expect(screen.getByText('chat.errorUpstreamHeadlineStatus:500')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.errorUpstreamHeadlineStatus:500')).toBeInTheDocument();
   });
 
   it('shows an "Also tried" line (primary excluded) with per-model error in a tooltip', () => {
@@ -93,7 +93,7 @@ describe('StructuredErrorDisplay — model-aware headline + "Also tried"', () =>
       ],
     });
 
-    expect(screen.getByText('chat.errorAttemptedModels')).toBeInTheDocument();
+    expect(screen.getByText('chatView:chat.errorAttemptedModels')).toBeInTheDocument();
     // The non-primary model is listed; its error rides a title tooltip.
     const beta = screen.getByText('Beta');
     expect(beta).toHaveAttribute('title', 'timed out');
@@ -109,6 +109,6 @@ describe('StructuredErrorDisplay — model-aware headline + "Also tried"', () =>
       model: 'model-alpha',
       attemptedModels: [{ model: 'model-alpha', error: '500 upstream unavailable' }],
     });
-    expect(screen.queryByText('chat.errorAttemptedModels')).not.toBeInTheDocument();
+    expect(screen.queryByText('chatView:chat.errorAttemptedModels')).not.toBeInTheDocument();
   });
 });

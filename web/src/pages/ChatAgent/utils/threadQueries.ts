@@ -6,7 +6,7 @@ import { queryOptions, useQuery } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
 import { isLastingRefusal } from '@/api/errors';
 import type { ThreadsResponse } from '@/types/api';
-import { getRecentThreads, getThread, getThreadForkCount, getThreadShareStatus, getWorkspaceThreads } from './api';
+import { fetchAutomationsSavedFrom, getRecentThreads, getThread, getThreadForkCount, getThreadShareStatus, getWorkspaceThreads } from './api';
 
 /**
  * One thread, read to learn its workspace on a direct link. No retry: the chat
@@ -46,11 +46,15 @@ export function threadForkCountQuery(threadId: string) {
   });
 }
 
-/** A workspace's newest `limit` threads, the list the sidebar and dashboard read. */
-export function workspaceThreadsQuery(workspaceId: string, limit: number) {
+/**
+ * A workspace's newest `limit` threads, the list the sidebar and dashboard
+ * read. `hideBotWork` leaves out the person's bots' handed-off threads, as
+ * the sidebar lists them when they show under their bot alone.
+ */
+export function workspaceThreadsQuery(workspaceId: string, limit: number, hideBotWork = false) {
   return queryOptions({
-    queryKey: queryKeys.threads.page(workspaceId, limit),
-    queryFn: () => getWorkspaceThreads(workspaceId, limit, 0) as Promise<ThreadsResponse>,
+    queryKey: queryKeys.threads.page(workspaceId, limit, hideBotWork),
+    queryFn: () => getWorkspaceThreads(workspaceId, limit, 0, null, false, hideBotWork) as Promise<ThreadsResponse>,
     staleTime: 30_000,
   });
 }
@@ -75,5 +79,17 @@ export function threadShareQuery(threadId: string) {
     staleTime: 30_000,
     // A refusal stands: asking again only doubles the request.
     retry: (count, error) => count < 1 && !isLastingRefusal(error),
+  });
+}
+
+/**
+ * The automations saved from a thread, which report to it. Under the
+ * automations' list prefix, so an edit on the Automations page rereads it.
+ */
+export function automationsSavedFromQuery(threadId: string) {
+  return queryOptions({
+    queryKey: queryKeys.automations.list({ savedFromThreadId: threadId }),
+    queryFn: () => fetchAutomationsSavedFrom(threadId),
+    staleTime: 30_000,
   });
 }

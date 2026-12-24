@@ -10,7 +10,7 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
-from ptc_agent.config.core import VaultBlueprint
+from harness.config.core import VaultBlueprint
 
 
 class Diagnostic(BaseModel):

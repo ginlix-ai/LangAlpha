@@ -8,9 +8,9 @@ import pytest
 
 from src.server.services.policy import ALLOW_ALL
 
-from ptc_agent.agent.subagents.definition import SubagentDefinition
-from ptc_agent.agent.subagents.merge import ResolvedSubagents
-from ptc_agent.config.agent import CredentialSource
+from harness.agent.subagents.definition import SubagentDefinition
+from harness.agent.subagents.merge import ResolvedSubagents
+from harness.config.agent import CredentialSource
 from src.server.services.llm import clients
 from src.server.services.llm.clients import LLMRole, ResolvedClient
 from src.server.services.llm.subagents import subagent_roles
@@ -123,6 +123,7 @@ def _turn(credential: CredentialSource) -> SimpleNamespace:
     return SimpleNamespace(
         credential_source=credential, llm_client=main, prompt_guidance=f"guidance:{MAIN}",
         subsidiary_llm_clients={}, role_prompt_guidance={},
+        role_base_client=lambda: main,
     )
 
 
@@ -322,3 +323,21 @@ def test_a_turn_client_built_later_is_named_at_the_level_its_model_sends_unasked
 
     assert card_model({}, None, MAIN) == {"id": MAIN, "provider": "deepseek", "effort": "high"}
     assert card_model({}, _client(MAIN, "low"), MAIN)["effort"] == "low"
+
+
+@pytest.mark.usefixtures("entries")
+def test_on_a_persistent_turn_an_unpinned_subagent_records_the_steady_level():
+    """It runs the steady twin, so its run names that level, not the turn's."""
+    from src.server.services.llm.subagents import subagent_models
+
+    defn = SubagentDefinition(name="desk", description="")
+    config = SimpleNamespace(
+        subagents=SimpleNamespace(
+            resolved=ResolvedSubagents(definitions={"desk": defn}, enabled=("desk",))
+        ),
+        subsidiary_llm_clients={},
+        runs_on={**_TURN, "effort": "persistent"},
+        steady_llm_client=_client(MAIN, "medium"),
+    )
+
+    assert subagent_models(config, {}, MAIN)["desk"]["effort"] == "medium"

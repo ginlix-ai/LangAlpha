@@ -16,7 +16,7 @@ bump re-pends exactly that kind's computers while certified rows keep their
 version. The identity only changes at registration (boot, or the sweep's retry
 for a kind with no rows), so each kind's set is memoized per process and the
 per-acquisition resync costs zero extra DB queries. Sandbox-facing mechanics
-live in ``ptc_agent.core.sandbox.platform_secrets``; the scrub-restart for
+live in ``harness.core.sandbox.platform_secrets``; the scrub-restart for
 never-certified sandboxes is owned by the background ``PlatformSecretSweeper``
 and the request path only ever hot-remounts.
 """
@@ -31,7 +31,7 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
-from ptc_agent.core.sandbox.platform_secrets import (
+from harness.core.sandbox.platform_secrets import (
     PlatformSecretConfigurationError,
     PlatformSecretError,
     PlatformSecretReconciliationError,
@@ -45,7 +45,7 @@ from ptc_agent.core.sandbox.platform_secrets import (
     resolve_platform_secrets,
     verify_runtime_platform_secrets,
 )
-from ptc_agent.core.sandbox.providers import provider_class
+from harness.core.sandbox.providers import provider_class
 from src.server.database.pool import get_db_connection
 
 
@@ -539,7 +539,7 @@ async def reconcile_and_register_kind(
     Each kind is reconciled with that provider's own account and namespace,
     the same settings its computers are built with.
     """
-    from ptc_agent.core.sandbox.providers import build_provider
+    from harness.core.sandbox.providers import build_provider
 
     secrets = resolve_platform_secrets(core_config, kind=kind)
     provider = build_provider(

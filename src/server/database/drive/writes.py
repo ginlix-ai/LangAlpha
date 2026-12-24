@@ -13,7 +13,8 @@ so the case a caller sends never decides which entry it meets.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import AsyncIterator, Awaitable, Callable
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -25,9 +26,8 @@ from psycopg.rows import dict_row
 from src.server.database.drive import aside, changes, reads, retention, trash
 from src.server.database.drive.policy import UNDO_TARGET_SQL, folds
 from src.server.database.drive.keys import (
-    MAX_DEPTH,
-    MAX_PATH_BYTES,
     check,
+    check_under,
     path_bytes,
     path_depth,
     path_key,
@@ -80,8 +80,9 @@ class Renamed:
     trashed_memo: str | None = None
 
 
-class _Trial(Exception):
-    """Rolls back a change tried only to learn whether it would commit."""
+class Trial(Exception):
+    """Rolls back a change tried only to learn whether it would commit
+    (``Tx.trial``)."""
 
 
 def refuse_conflict(found: Entry | None, if_match: str | None, if_none_match: bool) -> None:
@@ -101,16 +102,22 @@ def refuse_conflict(found: Entry | None, if_match: str | None, if_none_match: bo
 class Tx:
     """One locked transaction on a space, and the changes made in it."""
 
-    def __init__(self, cur: Any, space_id: str, limits: Limits) -> None:
+    def __init__(self, cur: Any, space_id: str, limits: Limits, folder: str) -> None:
         self.cur = cur
         self.space_id = space_id
         self.limits = limits
+        #: The space's folder, which a ``la drive`` command the agent is told
+        #: to run names (``policy.la_drive``).
+        self.folder = folder
         self._seq: int | None = None
         #: Each file this transaction gave a new head, by id.
         self.written: set[str] = set()
         #: Those still live, as the transaction leaves them: read once it is
         #: done, what the caller hands on once it commits.
         self.heads: list[Entry] = []
+        #: Set to have the transaction rolled back once every check its
+        #: commit makes has passed; it then leaves by raising ``Trial``.
+        self.trial = False
 
     # --- building blocks ---------------------------------------------------
 
@@ -156,6 +163,15 @@ class Tx:
         )
         assert row is not None
         return entry_from_row(row)
+
+    async def entries(self, ids: Sequence[str]) -> list[Entry]:
+        """The entries ``ids`` name, live or deleted, in path order."""
+        rows = await self.all(
+            f"SELECT {ENTRY_COLUMNS} FROM {ENTRY_FROM}"
+            " WHERE e.entry_id = ANY(%(ids)s::uuid[]) ORDER BY e.path",
+            {"ids": list(ids)},
+        )
+        return [entry_from_row(r) for r in rows]
 
     async def now(self) -> datetime:
         """The transaction's time, the one every ``now()`` in it reads."""
@@ -226,6 +242,30 @@ class Tx:
         if checked:
             check(stored)
         return stored
+
+    async def free_name(self, path: str, *, folder: bool, below: int = 0) -> str:
+        """``path``, or the first numbered name beside it that nothing live
+        has (``trash.beside``). ``below``: as ``beside`` takes it."""
+        target, n = path, 1
+        while await self.live(target) is not None:
+            n += 1
+            if n > trash.NAMES_TRIED:
+                raise DriveError("exists", f"No free name beside {path}")
+            target = trash.beside(path, n, folder=folder, below=below)
+        return target
+
+    async def mark_from_link(self, top: Entry) -> None:
+        """Mark the live entry ``top`` and everything under it as one copy saved
+        from someone's link (``services/drive/from_link``)."""
+        await self.cur.execute(
+            "UPDATE drive_entries SET from_link = %(copy)s"
+            " WHERE space_id = %(space)s AND deleted_at IS NULL AND (entry_id = %(id)s"
+            " OR (path_key >= %(key)s || '/' AND path_key < %(key)s || '0'))",
+            {
+                "space": self.space_id, "id": top.entry_id, "key": path_key(top.path),
+                "copy": uuid.uuid4(),
+            },
+        )
 
     async def relocate(
         self, top_id: str, old: str, new: str, *, revive: list[str] | None = None
@@ -431,19 +471,39 @@ class Tx:
             # The copy it replaced is no version now: released, not dropped,
             # so a reader holding its digest can finish.
             await retention.release(self, [found.sha256])
-        else:
-            version = (found.head_seq or 0) + 1
-            await self.record_version(
-                found.entry_id, version, content, actor, note, restored_from, change_id
-            )
+            # A save folded into the head is still the file's last save.
+            return await self._headed(found.entry_id, version)
+        return await self.append(
+            found, content, actor, note=note, restored_from=restored_from, change_id=change_id
+        )
+
+    async def append(
+        self,
+        found: Entry,
+        content: ContentRef,
+        actor: Actor,
+        *,
+        note: str | None = None,
+        restored_from: int | None = None,
+        change_id: str | None = None,
+    ) -> Entry:
+        """``content``, which the space holds, as ``found``'s next version,
+        never folded into its head; what the file keeps of its earlier
+        versions follows the history rule (``retention.keep``)."""
+        version = (found.head_seq or 0) + 1
+        await self.record_version(
+            found.entry_id, version, content, actor, note, restored_from, change_id
+        )
+        return await self._headed(found.entry_id, version)
+
+    async def _headed(self, entry_id: str, version: int) -> Entry:
         await self.cur.execute(
             "UPDATE drive_entries SET head_seq = %s, modified_at = now(), changed_seq = %s"
             " WHERE entry_id = %s",
-            (version, seq, found.entry_id),
+            (version, await self.seq(), entry_id),
         )
-        # A save folded into the head is still the file's last save.
-        await retention.keep(self, [found.entry_id], saved=True)
-        return await self.wrote(found.entry_id)
+        await retention.keep(self, [entry_id], saved=True)
+        return await self.wrote(entry_id)
 
     async def wrote(self, entry_id: str) -> Entry:
         """The file as it now stands, noted in ``written``."""
@@ -468,6 +528,14 @@ class Tx:
 
     # --- changes -----------------------------------------------------------
 
+    async def check_parent(self, path: str, expected_id: str) -> None:
+        # A Finder create must never recreate a moved parent or land in
+        # its replacement. Check under the space lock before any mutation.
+        parent, _ = split_path(path)
+        folder = await self.live(parent) if parent else None
+        if folder is None or folder.kind != "folder" or folder.entry_id != expected_id:
+            raise DriveError("changed", "This path no longer names the folder you opened")
+
     async def save(
         self,
         path: str,
@@ -476,13 +544,21 @@ class Tx:
         *,
         data: bytes | None = None,
         blob_user_id: str | None = None,
+        expected_entry_id: str | None = None,
+        expected_parent_id: str | None = None,
         if_match: str | None = None,
         if_none_match: bool = False,
         note: str | None = None,
     ) -> Entry:
         """Save newly supplied bytes (``data``, or a blob ``blob_user_id``
         holds) as the file at ``path``."""
+        if expected_parent_id is not None:
+            await self.check_parent(path, expected_parent_id)
         found = await self.live(path)
+        # A move can leave an identical copy at the old path. Check identity
+        # under the same space lock as the content precondition.
+        if expected_entry_id is not None and (found is None or found.entry_id != expected_entry_id):
+            raise DriveError("changed", "This path no longer names the file you edited")
         refuse_conflict(found, if_match, if_none_match)
         if found is None and await aside.reclaim(self, path, actor):
             found = await self.live(path)
@@ -491,7 +567,9 @@ class Tx:
         await self.retain(content, data=data, blob_user_id=blob_user_id)
         return await self.write(found, path, content, actor, note=note)
 
-    async def mkdir(self, path: str) -> Entry:
+    async def mkdir(self, path: str, *, expected_parent_id: str | None = None) -> Entry:
+        if expected_parent_id is not None:
+            await self.check_parent(path, expected_parent_id)
         found = await self.live(path)
         if found is not None:
             if found.kind != "folder":
@@ -531,12 +609,9 @@ class Tx:
                 " AND starts_with(path, %(src)s || '/')",
                 {"space": self.space_id, "src": src},
             )
-            if deepest["bytes"] and (
-                deepest["bytes"] - path_bytes(src) + path_bytes(dst) > MAX_PATH_BYTES
-                or deepest["depth"] - path_depth(src) + path_depth(dst) > MAX_DEPTH
-            ):
-                raise DriveError(
-                    "invalid_path", "A path under the folder would grow past the limit"
+            if deepest["bytes"]:
+                check_under(
+                    dst, deepest["bytes"] - path_bytes(src), deepest["depth"] - path_depth(src)
                 )
         await self.relocate(found.entry_id, src, dst)
         return await self.entry(found.entry_id)
@@ -581,6 +656,7 @@ class Tx:
         head = await self.stored(found.entry_id, found.head_seq)
         assert head is not None  # a live file's head version always exists
         target = await self.write(taken, taken.path, head, actor)
+        await retention.carry_origin(self, [target.entry_id], [found.entry_id])
         # The head lives on as the target's version; earlier versions of the
         # source, or its record as a memo, would end with a notice nobody
         # can restore, so a source with either goes to the trash instead,
@@ -648,18 +724,33 @@ async def trial(space_id: str, limits: Limits, change: Callable[[Tx], Awaitable[
     raises what the commit would. A caller about to move a file's bytes asks
     this first, so it learns the commit's answer from the commit's code."""
     try:
-        async with locked(space_id, limits, trial=True) as tx:
+        async with locked(space_id, limits) as tx:
+            tx.trial = True
             await change(tx)
-    except _Trial:
+    except Trial:
         pass
 
 
 @asynccontextmanager
-async def locked(space_id: str, limits: Limits, *, trial: bool = False) -> AsyncIterator[Tx]:
+async def locked(space_id: str, limits: Limits) -> AsyncIterator[Tx]:
     """A change to the space: refused at commit if it took counted bytes
     past the allowance (``retention.settle``)."""
-    async with _locked(space_id, limits, trial=trial, allowance=True) as tx:
-        yield tx
+    async with _locked({space_id: limits}, allowance=True) as txs:
+        yield txs[space_id]
+
+
+@asynccontextmanager
+async def locked_all(
+    spaces: Mapping[str, Limits], *, pooled: bool = False
+) -> AsyncIterator[dict[str, Tx]]:
+    """A change across ``spaces`` (each id and its limits) as one
+    transaction under every lock, so what leaves one and what lands in
+    another commit together or not at all. Each is checked at commit as
+    ``locked`` checks one, in the order given. ``pooled``: they count
+    against one allowance, so the bytes the change took out of one are room
+    in those checked after it."""
+    async with _locked(spaces, allowance=True, pooled=pooled) as txs:
+        yield txs
 
 
 @asynccontextmanager
@@ -667,32 +758,52 @@ async def upkeep(space_id: str, limits: Limits) -> AsyncIterator[Tx]:
     """The sweep's work on a space (a recount, purges, trims, frees): none
     of it adds bytes, so none of it is ever refused for room, whatever the
     counts say once it is done; the trash's bound still applies."""
-    async with _locked(space_id, limits, trial=False, allowance=False) as tx:
-        yield tx
+    async with _locked({space_id: limits}, allowance=False) as txs:
+        yield txs[space_id]
 
 
 @asynccontextmanager
 async def _locked(
-    space_id: str, limits: Limits, *, trial: bool, allowance: bool
-) -> AsyncIterator[Tx]:
+    spaces: Mapping[str, Limits], *, allowance: bool, pooled: bool = False
+) -> AsyncIterator[dict[str, Tx]]:
     async with get_db_connection() as conn, conn.transaction():
         async with conn.cursor(row_factory=dict_row) as cur:
+            # In the order of their ids, whatever order the caller names
+            # them in, so two changes across the same spaces never hold one
+            # lock each and wait for the other's.
             await cur.execute(
-                "SELECT 1 FROM drive_spaces WHERE space_id = %s FOR UPDATE", (space_id,)
+                "SELECT space_id::text AS space_id, folder FROM drive_spaces"
+                " WHERE space_id = ANY(%s::uuid[]) ORDER BY space_id FOR UPDATE",
+                (list(spaces),),
             )
-            if await cur.fetchone() is None:
+            folders = {row["space_id"]: row["folder"] for row in await cur.fetchall()}
+            if len(folders) != len(spaces):
                 raise DriveError("not_found", "No such space")
-            tx = Tx(cur, space_id, limits)
-            live_before = await retention.opening(tx) if allowance else None
+            # Looked up as the database spells an id, however the caller did.
+            txs = {
+                space_id: Tx(cur, space_id, limits, folders[str(uuid.UUID(space_id))])
+                for space_id, limits in spaces.items()
+            }
+            before = {
+                space_id: await retention.opening(tx) if allowance else None
+                for space_id, tx in txs.items()
+            }
             try:
-                yield tx
-                await tx._read_heads()
-                # The allowance and the trash's bound are checked once, on what
-                # the whole change left, whatever path it took there.
-                seen = await retention.settle(tx, live_before, allowance=allowance)
-                await trash.bound(tx, seen)
-                if trial:
-                    raise _Trial()
+                yield txs
+                freed = 0
+                for space_id, tx in txs.items():
+                    await tx._read_heads()
+                    # The allowance and the trash's bound are checked once, on
+                    # what the whole change left, whatever path it took there.
+                    live_before = before[space_id]
+                    seen = await retention.settle(
+                        tx, live_before, allowance=allowance, freed=freed
+                    )
+                    await trash.bound(tx, seen)
+                    if pooled and live_before is not None:
+                        freed += max(0, live_before - seen["live"])
+                if any(tx.trial for tx in txs.values()):
+                    raise Trial()
             except psycopg.errors.UniqueViolation:
                 # The lock makes this unreachable; kept as the answer it would be.
                 raise DriveError("exists", "Something already has that name") from None

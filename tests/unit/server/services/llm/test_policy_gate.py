@@ -7,9 +7,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
-from ptc_agent.agent.middleware.compaction.compact import _summary_fallback
-from ptc_agent.config.agent import AgentConfig, CredentialSource, LLMConfig
-from ptc_agent.config.core import (
+from harness.agent.middleware.compaction.compact import _summary_fallback
+from harness.config.agent import AgentConfig, CredentialSource, LLMConfig
+from harness.config.core import (
     DaytonaConfig,
     FilesystemConfig,
     LoggingConfig,
@@ -120,7 +120,7 @@ async def test_every_role_of_a_turn_falls_to_an_allowed_model():
 async def test_the_summary_fallback_built_by_name_reaches_only_an_allowed_model():
     config = await _resolve(_policy(models={"allowed": ["default"]}))
     with patch(
-        "ptc_agent.agent.middleware.compaction.compact._at_summary_level"
+        "harness.agent.middleware.compaction.compact._at_summary_level"
     ) as by_name:
         config.credential_source = CredentialSource.PLATFORM
         assert _summary_fallback(config) is None

@@ -13,7 +13,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from ptc_agent.core.sandbox.livefs_runtime.protocol import MountError
+from harness.core.sandbox.livefs_runtime.protocol import MountError
 
 if TYPE_CHECKING:
     from src.server.services.livefs.drive_mount import DriveMount

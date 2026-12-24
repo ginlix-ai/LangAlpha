@@ -13,7 +13,10 @@ const nothingOwnToConnect = (policy: AccountPolicy | null) =>
 // own setup, a switch made where no auth reset runs (the hosted console, which
 // reloads the app) included. Named apart from the unscoped key it replaces,
 // which the first account to read it would otherwise adopt.
-const SKIP_KEY = 'ginlix_setup_exited';
+const SKIP_KEY = 'langalpha_setup_exited';
+// The same flag under the name an earlier build wrote, moved on first read so an
+// exit pressed before the rename still holds for the rest of the session.
+const FORMER_SKIP_KEY = 'ginlix_setup_exited';
 
 /**
  * Mark setup as skipped for this browser session.
@@ -23,11 +26,18 @@ export function skipSetup(): void {
   userSessionStorage.setItem(SKIP_KEY, '1');
 }
 
-registerAuthReset(() => userSessionStorage.removeItem(SKIP_KEY));
+registerAuthReset(() => {
+  userSessionStorage.removeItem(SKIP_KEY);
+  userSessionStorage.removeItem(FORMER_SKIP_KEY);
+});
 
 /** Whether this account pressed "Exit setup" this browser session. */
 export function setupSkipped(): boolean {
-  return Boolean(userSessionStorage.getItem(SKIP_KEY));
+  if (userSessionStorage.getItem(SKIP_KEY)) return true;
+  if (!userSessionStorage.getItem(FORMER_SKIP_KEY)) return false;
+  // A full store refuses the move, and the former key is then the only copy.
+  if (userSessionStorage.setItem(SKIP_KEY, '1')) userSessionStorage.removeItem(FORMER_SKIP_KEY);
+  return true;
 }
 
 /**

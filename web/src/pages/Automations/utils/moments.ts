@@ -2,14 +2,12 @@ import {
   type CalendarDate,
   type Disambiguation,
   fromAbsolute,
-  isWeekend,
   Time,
   toCalendarDate,
   toCalendarDateTime,
   toZoned,
 } from '@internationalized/date';
-import { US_MARKET_TZ } from '@/lib/bars/exchanges';
-import { MORNING, SLOT_MINUTES, type TimeOfDay } from './timeOfDay';
+import { SLOT_MINUTES, type TimeOfDay } from './timeOfDay';
 
 /** The first quarter hour at least `leadMinutes` from now. */
 export function nextSlot(now: Date, leadMinutes = SLOT_MINUTES): Date {
@@ -46,38 +44,4 @@ export const nextOnDay = (day: CalendarDate, t: TimeOfDay, tz: string, now: Date
  *  2:15 PM in Tokyo, the way a calendar treats an event's changed zone. */
 export function rezone(at: Date, from: string, to: string): Date {
   return instantAt(dayIn(at, from), timeIn(at, from), to);
-}
-
-/** The next weekday on which the US market's clock reaches `t` after `now`.
- *  Exchange holidays are not known here; the pick shows its date, so a
- *  closed day is visible before it is chosen. */
-export function nextMarketDayAt(now: Date, t: TimeOfDay, tz = US_MARKET_TZ): Date {
-  for (let day = dayIn(now, tz); ; day = day.add({ days: 1 })) {
-    const at = instantAt(day, t, tz);
-    // The US market's weekend, not the reader's: `isWeekend` reads it off
-    // the locale's region, and in some regions it starts on Friday.
-    if (at > now && !isWeekend(day, 'en-US')) return at;
-  }
-}
-
-export type QuickPickId = 'inAnHour' | 'tomorrowMorning' | 'beforeOpen' | 'afterClose';
-
-/** Half an hour before the 9:30 open, and a quarter hour after the 4:00
- *  close, once closing prints have settled. */
-const BEFORE_OPEN: TimeOfDay = { hour: 9, minute: 0 };
-const AFTER_CLOSE: TimeOfDay = { hour: 16, minute: 15 };
-
-/** The one-click moments a one-time run is most often set for. A generic
- *  pick that lands on the same instant as a market one (a reader in New York
- *  asking for tomorrow at nine) gives way to it. */
-export function quickPicks(now: Date, tz: string): { id: QuickPickId; at: Date }[] {
-  const picks: { id: QuickPickId; at: Date }[] = [
-    { id: 'inAnHour', at: nextSlot(now, 60) },
-    { id: 'tomorrowMorning', at: instantAt(dayIn(now, tz).add({ days: 1 }), MORNING, tz) },
-    { id: 'beforeOpen', at: nextMarketDayAt(now, BEFORE_OPEN) },
-    { id: 'afterClose', at: nextMarketDayAt(now, AFTER_CLOSE) },
-  ];
-  return picks.filter(
-    (p, i) => !picks.some((q, j) => j > i && q.at.getTime() === p.at.getTime()),
-  );
 }

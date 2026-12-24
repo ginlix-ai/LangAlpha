@@ -10,6 +10,7 @@ restored entry set beside a taken one).
 
 from __future__ import annotations
 
+import posixpath
 import unicodedata
 
 from src.server.database.drive.records import DriveError
@@ -25,6 +26,19 @@ def split_path(path: str) -> tuple[str, str]:
     """``path``'s parent folder and its name."""
     parent, _, name = path.rpartition("/")
     return parent, name
+
+
+def path_from(file: str, path: str) -> str:
+    """``path`` as a page at ``file`` would name it (``../data/x.json``), or
+    ``.`` for the page itself, so it holds when either is renamed or the folder
+    both are in moves."""
+    return "." if path == file else posixpath.relpath(f"/{path}", f"/{split_path(file)[0]}")
+
+
+def path_at(file: str, relative: str) -> str:
+    """The path ``relative`` (``path_from``) names from ``file``. One that
+    climbs past the top folder starts with ``..``, which names no file."""
+    return file if relative == "." else posixpath.normpath(posixpath.join(split_path(file)[0], relative))
 
 
 def path_depth(path: str) -> int:
@@ -45,6 +59,12 @@ def path_key(path: str) -> str:
     ``lower()`` keeps apart. Folded a segment at a time, so the key of a
     path under a folder starts with the folder's key and a slash."""
     return "/".join(_fold(s) for s in path.split("/")) if path else ""
+
+
+def at_or_below(path: str, top: str) -> bool:
+    """Whether ``path`` is the entry at ``top`` or under it, by the names a
+    case-insensitive disk would take them for; everything is under ``''``."""
+    return not top or f"{path_key(path)}/".startswith(f"{path_key(top)}/")
 
 
 def _invalid(message: str) -> DriveError:
@@ -75,6 +95,13 @@ def check(path: str) -> None:
             raise _invalid("A name cannot start or end with a space")
         if any(unicodedata.category(ch) == "Cc" for ch in segment):
             raise _invalid("A name cannot hold control characters")
+
+
+def check_under(top: str, below: int, deeper: int) -> None:
+    """Raise ``invalid_path`` unless a folder at ``top`` keeps the limits
+    with ``below`` more bytes and ``deeper`` more levels under it."""
+    if path_bytes(top) + below > MAX_PATH_BYTES or path_depth(top) + deeper > MAX_DEPTH:
+        raise _invalid("A path under the folder would grow past the limit")
 
 
 def normalize(path: str, *, root: bool = False) -> str:

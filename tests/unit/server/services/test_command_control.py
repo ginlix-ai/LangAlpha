@@ -10,8 +10,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.jobs import JobState, Outbox
-from ptc_agent.core.sandbox.runtime import RuntimeState
+from harness.core.sandbox.jobs.protocol import JobState, Outbox
+from harness.core.sandbox.runtime import RuntimeState
 from src.server.database.runs.command_runs import Outcome
 from src.server.services.commands import control, settle
 
@@ -474,11 +474,13 @@ async def test_a_thread_delete_reads_its_jobs_in_the_fence_and_ends_them_after_t
     computer, every job marked so one still launching never starts."""
     rows = [_job_row("bg-000000000001", "c1"), _job_row("bg-000000000002", "c1"),
             _job_row("bg-000000000003", "c2")]
-    with _Delete(rows) as d:
+    with _Delete(rows) as d, patch.object(control, "forget_jobs", new=AsyncMock()) as forget:
         await control.delete_thread_ending_commands("t")
         assert d.order == ["fence", ("read", "fenced"), ("delete", "fenced"), "fence released"]
         await asyncio.gather(*control._ending)
     assert d.order[4:] == ["end", "end"]
+    # No settle ends their rows, so their progress goes here, at once.
+    forget.assert_awaited_once_with(rows)
     assert sorted(d.ended) == [
         ("c1", "/r/.system/jobs", ["bg-000000000001", "bg-000000000002"], True),
         ("c2", "/r/.system/jobs", ["bg-000000000003"], True),
@@ -540,7 +542,7 @@ async def test_a_stopped_computer_on_an_own_machine_is_read_from_the_machine(
             return_value=manager,
         ),
         patch(
-            "src.server.services.ssh_computers.computer_unreachable",
+            "src.server.services.ssh_tunnel_reach.computer_unreachable",
             new=AsyncMock(return_value=False),
         ),
     ):
@@ -560,7 +562,7 @@ async def test_an_own_machine_that_is_away_is_never_dialed(status):
             return_value=manager,
         ),
         patch(
-            "src.server.services.ssh_computers.computer_unreachable",
+            "src.server.services.ssh_tunnel_reach.computer_unreachable",
             new=AsyncMock(return_value=True),
         ),
         pytest.raises(control.ComputerAway),

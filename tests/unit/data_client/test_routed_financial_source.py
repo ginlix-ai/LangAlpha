@@ -15,7 +15,7 @@ from src.data_client.financial_data_provider import (
     RoutedFinancialSource,
     RoutedMarketIntelSource,
 )
-from src.data_client.ginlix_data.cn_financial import has_cjk, is_cn_option, screens_cn
+from src.data_client.langalpha_data.cn_financial import has_cjk, is_cn_option, screens_cn
 
 
 class _StubSource:
@@ -275,9 +275,9 @@ def test_routed_method_names_exist_on_the_cn_sources():
     explicitly routed ones, must be a real method on the concrete class.
     """
     from src.data_client.financial_data_provider import _BySymbol, _DefaultOnly
-    from src.data_client.ginlix_data.cn_financial import (
-        GinlixDataCnFinancialSource,
-        GinlixDataCnIntelSource,
+    from src.data_client.langalpha_data.cn_financial import (
+        LangAlphaDataCnFinancialSource,
+        LangAlphaDataCnIntelSource,
     )
 
     def routed(cls, *explicit):
@@ -291,9 +291,9 @@ def test_routed_method_names_exist_on_the_cn_sources():
     intel = routed(RoutedMarketIntelSource, "get_options_ohlcv")
     assert "get_key_metrics" in fin and "get_float_shares" in intel
     for name in fin:
-        assert callable(getattr(GinlixDataCnFinancialSource, name, None)), name
+        assert callable(getattr(LangAlphaDataCnFinancialSource, name, None)), name
     for name in intel:
-        assert callable(getattr(GinlixDataCnIntelSource, name, None)), name
+        assert callable(getattr(LangAlphaDataCnIntelSource, name, None)), name
 
 
 @pytest.mark.asyncio
@@ -341,7 +341,7 @@ async def test_options_ohlcv_falls_back_when_the_cn_source_is_empty():
 
 @pytest.mark.asyncio
 async def test_cn_segments_pass_the_period_and_drop_rollup_rows():
-    from src.data_client.ginlix_data.cn_financial import GinlixDataCnFinancialSource
+    from src.data_client.langalpha_data.cn_financial import LangAlphaDataCnFinancialSource
 
     calls: list[dict] = []
 
@@ -353,7 +353,7 @@ async def test_cn_segments_pass_the_period_and_drop_rollup_rows():
                 "合计特别调整": 1.5, "分部间抵消": -2.0, "小计": 90.0,
             }}]
 
-    source = GinlixDataCnFinancialSource(_Client())
+    source = LangAlphaDataCnFinancialSource(_Client())
     rows = await source.get_revenue_by_segment("600000.SH", segment_type="product", period="annual")
     assert calls == [{"kind": "segments_product", "period": "annual"}]
     assert rows == [{"2025-12-31": {"Liquor": 60.0, "Series B": 30.0, "其他业务": 10.0}}]
@@ -362,7 +362,7 @@ async def test_cn_segments_pass_the_period_and_drop_rollup_rows():
 @pytest.mark.asyncio
 async def test_cn_segments_drop_a_period_left_with_no_segment():
     # ``{date: {}}`` would read as an answer and keep the default from being asked.
-    from src.data_client.ginlix_data.cn_financial import GinlixDataCnFinancialSource
+    from src.data_client.langalpha_data.cn_financial import LangAlphaDataCnFinancialSource
 
     class _Client:
         async def get_fundamentals_v2(self, key, kind, **params):
@@ -370,7 +370,7 @@ async def test_cn_segments_drop_a_period_left_with_no_segment():
 
     default = _StubSource("default", result=_tag("default"))
     routed = RoutedFinancialSource(
-        default=default, by_market=_cn(GinlixDataCnFinancialSource(_Client()))
+        default=default, by_market=_cn(LangAlphaDataCnFinancialSource(_Client()))
     )
 
     assert await routed.get_revenue_by_segment("600000.SH") == _tag("default")
@@ -379,7 +379,7 @@ async def test_cn_segments_drop_a_period_left_with_no_segment():
 @pytest.mark.asyncio
 async def test_search_directory_failure_with_nothing_found_raises():
     # The caller caches an empty search as "no match"; a blip must not be one.
-    from src.data_client.ginlix_data.cn_financial import GinlixDataCnFinancialSource
+    from src.data_client.langalpha_data.cn_financial import LangAlphaDataCnFinancialSource
 
     class _Client:
         async def search_v2(self, query, *, market, limit):
@@ -389,7 +389,7 @@ async def test_search_directory_failure_with_nothing_found_raises():
 
     default = _StubSource("default", result=[])
     routed = RoutedFinancialSource(
-        default=default, by_market=_cn(GinlixDataCnFinancialSource(_Client()))
+        default=default, by_market=_cn(LangAlphaDataCnFinancialSource(_Client()))
     )
 
     with pytest.raises(httpx.ConnectError):
@@ -401,7 +401,7 @@ async def test_search_fallback_directory_failure_after_a_default_no_match_is_par
     # The default answered "no match" for an ASCII query; only the directory
     # asked as a fallback failed, so the answer stands but must not be cached.
     from src.data_client.financial_data_provider import PartialSearch
-    from src.data_client.ginlix_data.cn_financial import GinlixDataCnFinancialSource
+    from src.data_client.langalpha_data.cn_financial import LangAlphaDataCnFinancialSource
 
     class _Client:
         async def search_v2(self, query, *, market, limit):
@@ -409,7 +409,7 @@ async def test_search_fallback_directory_failure_after_a_default_no_match_is_par
 
     default = _StubSource("default", result=[])
     routed = RoutedFinancialSource(
-        default=default, by_market=_cn(GinlixDataCnFinancialSource(_Client()))
+        default=default, by_market=_cn(LangAlphaDataCnFinancialSource(_Client()))
     )
 
     with pytest.raises(PartialSearch) as partial:
@@ -447,7 +447,7 @@ async def test_routed_fallback_logs_neither_the_arguments_nor_a_traceback(caplog
 async def test_cn_search_row_without_names_is_named_by_its_symbol():
     # Both names are optional on the wire; a nameless row would fail the
     # search response model and take the whole merged search down.
-    from src.data_client.ginlix_data.cn_financial import GinlixDataCnFinancialSource
+    from src.data_client.langalpha_data.cn_financial import LangAlphaDataCnFinancialSource
 
     class _Client:
         async def search_v2(self, query, *, market, limit):
@@ -456,7 +456,7 @@ async def test_cn_search_row_without_names_is_named_by_its_symbol():
             return [{"instrument_key": "600519.XSHG", "mic": "XSHG",
                      "name": None, "name_local": None}]
 
-    (row,) = await GinlixDataCnFinancialSource(_Client()).search_stocks("600519")
+    (row,) = await LangAlphaDataCnFinancialSource(_Client()).search_stocks("600519")
 
     assert row["name"] == "600519.SH"
 
@@ -466,7 +466,7 @@ async def test_cn_search_with_one_directory_down_is_partial():
     # The endpoint caches a search for minutes; one directory's names cached as
     # the whole answer would hide the other's that long.
     from src.data_client.financial_data_provider import PartialSearch
-    from src.data_client.ginlix_data.cn_financial import GinlixDataCnFinancialSource
+    from src.data_client.langalpha_data.cn_financial import LangAlphaDataCnFinancialSource
 
     class _Client:
         async def search_v2(self, query, *, market, limit):
@@ -475,7 +475,7 @@ async def test_cn_search_with_one_directory_down_is_partial():
             return [{"instrument_key": "600519.XSHG", "mic": "XSHG", "name_local": "贵州茅台"}]
 
     with pytest.raises(PartialSearch) as partial:
-        await GinlixDataCnFinancialSource(_Client()).search_stocks("茅台")
+        await LangAlphaDataCnFinancialSource(_Client()).search_stocks("茅台")
 
     assert [r["symbol"] for r in partial.value.rows] == ["600519.SH"]
 
@@ -485,7 +485,7 @@ async def test_a_fallback_directory_answering_partially_reaches_the_caller_as_pa
     # A pinyin abbreviation the default cannot place: the CN names found while
     # the HK directory is down are the answer, still marked partial.
     from src.data_client.financial_data_provider import PartialSearch
-    from src.data_client.ginlix_data.cn_financial import GinlixDataCnFinancialSource
+    from src.data_client.langalpha_data.cn_financial import LangAlphaDataCnFinancialSource
 
     class _Client:
         async def search_v2(self, query, *, market, limit):
@@ -495,7 +495,7 @@ async def test_a_fallback_directory_answering_partially_reaches_the_caller_as_pa
 
     routed = RoutedFinancialSource(
         default=_StubSource("default", result=[]),
-        by_market=_cn(GinlixDataCnFinancialSource(_Client())),
+        by_market=_cn(LangAlphaDataCnFinancialSource(_Client())),
     )
 
     with pytest.raises(PartialSearch) as partial:
@@ -507,13 +507,13 @@ async def test_a_fallback_directory_answering_partially_reaches_the_caller_as_pa
 @pytest.mark.asyncio
 async def test_cn_executives_carry_every_key_the_tool_promises():
     # CN filings name no gender, birth year or tenure; agent code indexes them anyway.
-    from src.data_client.ginlix_data.cn_financial import GinlixDataCnFinancialSource
+    from src.data_client.langalpha_data.cn_financial import LangAlphaDataCnFinancialSource
 
     class _Client:
         async def get_fundamentals_v2(self, key, kind, **params):
             return [{"name": "张三", "title": "董事长", "pay": 1200000, "currencyPay": "CNY"}]
 
-    rows = await GinlixDataCnFinancialSource(_Client()).get_key_executives("600519.SH")
+    rows = await LangAlphaDataCnFinancialSource(_Client()).get_key_executives("600519.SH")
     assert rows[0]["gender"] is None and rows[0]["yearBorn"] is None
     assert rows[0]["titleSince"] is None
     assert (rows[0]["name"], rows[0]["currencyPay"]) == ("张三", "CNY")

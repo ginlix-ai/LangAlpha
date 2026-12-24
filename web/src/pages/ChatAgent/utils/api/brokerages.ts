@@ -1,6 +1,3 @@
-import { api } from '@/api/client';
-import type { CatalogServer } from './mcp';
-
 /**
  * One shipped brokerage connector, as the backend describes it.
  *
@@ -57,26 +54,14 @@ export interface CapabilityGroup {
    */
   rung?: boolean;
   /**
+   * Whether a first connect opens with it ticked. Absent on a backend that
+   * predates it, where only a `danger` group starts off.
+   */
+  default_on?: boolean;
+  /**
    * Other groups this one needs granted to be in force. The consent dialog
    * links its switches by it, so no vendor's rule is restated in this build.
    * Absent on a backend that predates it, which links nothing.
    */
   requires?: string[];
-}
-
-export async function getBrokerages(): Promise<Brokerage[]> {
-  const { data } = await api.get<{ brokerages: Brokerage[] }>('/api/v1/mcp/brokerages');
-  return data.brokerages ?? [];
-}
-
-/** Turn one on or off; the backend creates its catalog row the first time. */
-export async function setBrokerageEnabled(
-  name: string,
-  enabled: boolean,
-): Promise<CatalogServer> {
-  const { data } = await api.patch<CatalogServer>(
-    `/api/v1/mcp/brokerages/${name}/enabled`,
-    { enabled },
-  );
-  return data;
 }

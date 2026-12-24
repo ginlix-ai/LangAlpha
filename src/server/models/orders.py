@@ -18,13 +18,14 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from ptc_agent.agent.middleware.order_governance import RECEIPT_KEY
+from src.packs.finance.order_governance import RECEIPT_KEY
 from src.server.services.brokerage_orders import Failure
 
 # The summary's fields, in the order a reader meets them. Anything the ledger
 # carries and this tuple does not name (``raw``, ``extras``, and the vendor,
 # mode and account already answered by their own columns) stays behind.
 _SUMMARY_FIELDS = (
+    "broker_label",
     "asset_class",
     "target_ref",
     "instrument",
@@ -57,6 +58,7 @@ class OrderFees(BaseModel):
 class OrderSummary(BaseModel):
     """The normalized order, flattened. Decimals travel as strings, as stored."""
 
+    broker_label: str | None = None
     asset_class: str | None = None
     # The vendor order this call acts on: a cancel, a replace, a confirm and an
     # unstage all name one, and it is what makes them readable as a pair with
@@ -75,9 +77,19 @@ class OrderSummary(BaseModel):
     note: str | None = None
 
 
+class OrderAmendment(BaseModel):
+    """A later call on an order that the broker took."""
+
+    attempt_id: str
+    action: str
+    order: OrderSummary | None = None
+    dispatched_at: datetime | None = None
+
+
 class OrderAttempt(BaseModel):
     attempt_id: str
     thread_id: str | None = None
+    turn_index: int | None = None
     workspace_id: str | None = None
     conversation_response_id: str | None = None
     vendor: str
@@ -92,7 +104,10 @@ class OrderAttempt(BaseModel):
     approval_required: bool = False
     decided_at: datetime | None = None
     decision_message: str | None = None
+    # ``executed_at`` spends the approval; only ``dispatched_at`` says the call
+    # left for the broker.
     executed_at: datetime | None = None
+    dispatched_at: datetime | None = None
     completed_at: datetime | None = None
     vendor_order_id: str | None = None
     route: dict[str, Any] | None = None
@@ -104,6 +119,15 @@ class OrderAttempt(BaseModel):
     fees: OrderFees | None = None
     failure: OrderFailure | None = None
     parent_attempt_id: str | None = None
+    # The order this call acts on. A cancel or a confirm names only an id, and
+    # this is what that order was in words a reader knows.
+    target_order: OrderSummary | None = None
+    # What was asked of this order since, oldest first. Asked, not done: a
+    # broker that answers an amend with nothing leaves the ledger knowing only
+    # that the order is still there.
+    amendments: list[OrderAmendment] = []
+    # Whether it can still move, as the list is ordered and filtered by.
+    is_open: bool = False
     created_at: datetime | None = None
     updated_at: datetime | None = None
     # When a complete vendor listing first lacked this order. An end the
@@ -116,6 +140,15 @@ class OrderAttempt(BaseModel):
 class OrderAttemptList(BaseModel):
     items: list[OrderAttempt]
     next_cursor: str | None = None
+
+
+class OrderFacets(BaseModel):
+    """The values each filter of the list takes for this user."""
+
+    vendors: list[str]
+    modes: list[str]
+    asset_classes: list[str]
+    handed_off: bool
 
 
 def _summary(order: Any) -> OrderSummary | None:
@@ -151,6 +184,7 @@ def attempt_row_to_response(row: dict[str, Any]) -> OrderAttempt:
     return OrderAttempt(
         attempt_id=str(row["attempt_id"]),
         thread_id=_opt_str(row.get("thread_id")),
+        turn_index=row.get("turn_index"),
         workspace_id=_opt_str(row.get("workspace_id")),
         conversation_response_id=_opt_str(row.get("conversation_response_id")),
         vendor=str(row.get("vendor") or ""),
@@ -166,6 +200,7 @@ def attempt_row_to_response(row: dict[str, Any]) -> OrderAttempt:
         decided_at=row.get("decided_at"),
         decision_message=row.get("decision_message"),
         executed_at=row.get("executed_at"),
+        dispatched_at=row.get("dispatched_at"),
         completed_at=row.get("completed_at"),
         vendor_order_id=row.get("vendor_order_id"),
         route=row.get("route") if isinstance(row.get("route"), dict) else None,
@@ -175,6 +210,17 @@ def attempt_row_to_response(row: dict[str, Any]) -> OrderAttempt:
         fees=_fees(row.get("fees")),
         failure=_failure(row.get("failure")),
         parent_attempt_id=_opt_str(row.get("parent_attempt_id")),
+        target_order=_summary(row.get("target_order_json")),
+        amendments=[
+            OrderAmendment(
+                attempt_id=a["attempt_id"],
+                action=a["action"],
+                order=_summary(a["order_json"]),
+                dispatched_at=a["dispatched_at"],
+            )
+            for a in row.get("amendments") or ()
+        ],
+        is_open=bool(row.get("is_open")),
         created_at=row.get("created_at"),
         updated_at=row.get("updated_at"),
         unlisted_at=row.get("unlisted_at"),

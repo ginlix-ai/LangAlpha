@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@/config/brand';
 import type { CSSProperties, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, Copy, ExternalLink, FileDown, Link2, Lock, X } from 'lucide-react';
@@ -26,7 +27,7 @@ function href(path: string): string {
 const sm = 'text-[7px] leading-none';
 const xs = 'text-[6px] leading-none';
 
-/** The app's switch (`ToggleSwitch`): the accent with its knob at the right
+/** The app's switch (`ToggleSwitch`): graphite with its knob at the right
     once on; off, `offFill` (the popover's own switch sits on the muted
     border, the dialog's on the raised page). */
 function Switch({ on, offFill }: { on: boolean; offFill: string }) {
@@ -34,19 +35,19 @@ function Switch({ on, offFill }: { on: boolean; offFill: string }) {
     <span
       className="relative inline-flex h-[10.5px] w-[19px] shrink-0 rounded-full border transition-colors duration-quick"
       style={{
-        background: on ? 'var(--color-accent-primary)' : offFill,
+        background: on ? 'var(--color-graphite)' : offFill,
         borderColor: on ? 'transparent' : 'var(--color-border-muted)',
       }}
     >
       <span
         className="absolute left-[0.75px] top-[0.75px] h-[8px] w-[8px] rounded-full bg-white shadow-sm transition-transform duration-quick"
-        style={{ transform: on ? 'translateX(8.5px)' : undefined }}
+        style={{ backgroundColor: on ? 'var(--color-bg-page)' : undefined, transform: on ? 'translateX(8.5px)' : undefined }}
       />
     </span>
   );
 }
 
-/** A checkbox as the browser draws one, ticked in the accent. */
+/** A checkbox as the browser draws one, ticked in graphite. */
 function CheckBox({ on }: { on: boolean }) {
   return (
     <span
@@ -54,13 +55,13 @@ function CheckBox({ on }: { on: boolean }) {
       style={
         on
           ? {
-              background: 'var(--color-accent-primary)',
-              borderColor: 'var(--color-accent-primary)',
+              background: 'var(--color-graphite)',
+              borderColor: 'var(--color-graphite)',
             }
           : { borderColor: 'var(--color-text-tertiary)' }
       }
     >
-      {on && <Check className="h-[5px] w-[5px] text-white" strokeWidth={4} />}
+      {on && <Check className="h-[5px] w-[5px] text-(--color-bg-page)" strokeWidth={4} />}
     </span>
   );
 }
@@ -145,7 +146,7 @@ export function SharePopover({
             <Lock className="h-2 w-2" style={{ color: 'var(--color-text-tertiary)' }} />
           )}
           <span className={cn(sm, 'font-medium')} style={{ color: 'var(--color-text-primary)' }}>
-            {shared ? tr('share.publicLinkEnabled') : tr('share.shareConversation')}
+            {shared ? tr('filePanel:share.publicLinkEnabled') : tr('filePanel:share.shareConversation')}
           </span>
         </span>
         <Switch on={shared} offFill="var(--color-border-muted)" />
@@ -164,18 +165,18 @@ export function SharePopover({
         {/* what a visitor may do with its files */}
         <div className="flex flex-col gap-[4px] pt-[2px]">
           <span className={xs} style={{ color: 'var(--color-text-tertiary)' }}>
-            {tr('share.permissions')}
+            {tr('filePanel:share.permissions')}
           </span>
           <span className="flex items-center gap-[4px]">
             <CheckBox on={browse} />
             <span className={xs} style={{ color: 'var(--color-text-secondary)' }}>
-              {tr('share.allowFileBrowsing')}
+              {tr('filePanel:share.allowFileBrowsing')}
             </span>
           </span>
           <Appear at={files} className="ml-[8px] flex items-center gap-[4px]">
             <CheckBox on={false} />
             <span className={xs} style={{ color: 'var(--color-text-secondary)' }}>
-              {tr('share.allowFileDownload')}
+              {tr('filePanel:share.allowFileDownload')}
             </span>
           </Appear>
         </div>
@@ -183,7 +184,7 @@ export function SharePopover({
           className={cn('pt-[2px]', xs, 'leading-[1.35]')}
           style={{ color: 'var(--color-text-tertiary)' }}
         >
-          {tr('share.anyoneWithLink')}
+          {tr('filePanel:share.anyoneWithLink')}
         </span>
       </Appear>
     </div>
@@ -431,7 +432,7 @@ export function SharedFileBar({ name }: { name: string }) {
         className={cn('title-font shrink-0 font-semibold', sm)}
         style={{ color: 'var(--color-text-primary)' }}
       >
-        LangAlpha
+        {BRAND_NAME}
       </span>
       <span className={cn('shrink-0', sm)} style={{ color: 'var(--color-text-quaternary)' }}>
         /

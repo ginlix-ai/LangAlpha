@@ -35,10 +35,10 @@ vi.mock('../../utils/api', async (importOriginal) => ({
   streamWorkspaceEvents: vi.fn(async () => {}),
 }));
 
-vi.mock('@/pages/Dashboard/utils/api', () => ({ getCurrentUser: vi.fn(async () => ({})) }));
+vi.mock('@/api/user', () => ({ getCurrentUser: vi.fn(async () => ({})) }));
 
 import { getComputers, getWorkspaceQuota, setComputerSpec } from '../../utils/api';
-import { getCurrentUser } from '@/pages/Dashboard/utils/api';
+import { getCurrentUser } from '@/api/user';
 import { closeComputerSpec, closeComputersPanel, useComputersPanel } from '../../hooks/computerPanelStore';
 import ComputersDialogHost from '../ComputersDialogHost';
 

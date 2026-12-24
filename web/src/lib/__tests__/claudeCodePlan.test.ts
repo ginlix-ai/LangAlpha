@@ -81,15 +81,32 @@ describe('a turn a plan limit ended', () => {
   it('says a stopped turn stopped, and adds what was billed to usage credits', () => {
     const stopped = readPlanRefusal(frame({ reason: 'plan_stopped', window: 'five_hour', until: TODAY, credits_billed: false }))!;
     expect(planRefusalText(en, stopped, NY)).toBe(
-      "Your Claude plan's 5-hour limit is used up, so this turn stopped. It resets at 3:40 PM. Nothing ran on another model.",
+      "Your Claude plan's 5-hour limit is used up, so this turn stopped. It resets at 3:40 PM.",
     );
     const billed = readPlanRefusal(frame({ reason: 'plan_stopped', window: 'five_hour', until: TODAY, credits_billed: true }))!;
     expect(planRefusalText(en, billed, NY)).toBe(
-      "Your Claude plan's 5-hour limit is used up, so this turn stopped. It resets at 3:40 PM. Nothing ran on another model. "
+      "Your Claude plan's 5-hour limit is used up, so this turn stopped. It resets at 3:40 PM. "
       + 'Requests already under way were billed to your usage credits.',
     );
     expect(planRefusalText(zh, billed, NY_ZH)).toBe(
-      'Claude 套餐的 5 小时限额已用完，本轮已停止，将于 15:40 重置。没有改用其他模型运行。已在进行中的请求计入了你的额外用量。',
+      'Claude 套餐的 5 小时限额已用完，本轮已停止，将于 15:40 重置。已在进行中的请求计入了你的额外用量。',
+    );
+  });
+
+  it('says when the limit reset once a stopped turn is behind it, and never of a refused send', () => {
+    const after: PlanClock = { ...NY, now: Date.parse('2026-11-06T21:00:00Z') };
+    const stopped = readPlanRefusal(frame({ reason: 'plan_stopped', window: 'five_hour', until: TODAY, credits_billed: false }))!;
+    expect(planRefusalText(en, stopped, after)).toBe(
+      "This turn stopped at your Claude plan's 5-hour limit, which reset at 3:40 PM.",
+    );
+    expect(planRefusalText(zh, stopped, { ...after, locale: 'zh-CN' })).toBe(
+      '本轮因 Claude 套餐的 5 小时限额用完而停止，该限额已于 15:40 重置。',
+    );
+    const refused = readPlanRefusal(frame({ reason: 'plan_limited', window: 'five_hour', until: TODAY }))!;
+    // A refused send is the server saying the limit holds now, whatever this
+    // clock says of the reset.
+    expect(planRefusalText(en, refused, after)).toBe(
+      "Your Claude plan's 5-hour limit is used up until 3:40 PM. Pick another model, or send this again after it resets.",
     );
   });
 
@@ -112,16 +129,16 @@ describe('a turn a plan limit ended', () => {
   it('says a turn stopped or refused where Claude said no reset, naming no time', () => {
     const stopped = readPlanRefusal(frame({ reason: 'plan_stopped', credits_billed: false }))!;
     expect(planRefusalText(en, stopped, NY)).toBe(
-      "Your Claude plan's limit is used up, so this turn stopped. Nothing ran on another model.",
+      "Your Claude plan's limit is used up, so this turn stopped.",
     );
-    expect(planRefusalText(zh, stopped, NY_ZH)).toBe('Claude 套餐的限额已用完，本轮已停止。没有改用其他模型运行。');
+    expect(planRefusalText(zh, stopped, NY_ZH)).toBe('Claude 套餐的限额已用完，本轮已停止。');
     const billed = readPlanRefusal(frame({ reason: 'plan_stopped', credits_billed: true }))!;
     expect(planRefusalText(en, billed, NY)).toBe(
-      "Your Claude plan's limit is used up, so this turn stopped. Nothing ran on another model. "
+      "Your Claude plan's limit is used up, so this turn stopped. "
       + 'Requests already under way were billed to your usage credits.',
     );
     expect(planRefusalText(zh, billed, NY_ZH)).toBe(
-      'Claude 套餐的限额已用完，本轮已停止。没有改用其他模型运行。已在进行中的请求计入了你的额外用量。',
+      'Claude 套餐的限额已用完，本轮已停止。已在进行中的请求计入了你的额外用量。',
     );
     const refused = readPlanRefusal(frame({ reason: 'plan_limited' }))!;
     expect(planRefusalText(en, refused, NY)).toBe(

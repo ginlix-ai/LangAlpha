@@ -1,0 +1,11 @@
+{
+  "name": "Price",
+  "arrangement": "stack",
+  "sessions": 63,
+  "panes": [
+    {
+      "study": "price",
+      "symbol": "$symbol"
+    }
+  ]
+}

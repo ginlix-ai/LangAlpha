@@ -12,7 +12,8 @@ everyone stops the next event on every worker, with nothing held in process
 memory between connections. An event about a thread its starter keeps
 private names them when published, and goes to them alone. Redis carries the
 events; the snapshot each connection reads every 30 seconds is the truth a
-missed one falls back to.
+missed one falls back to. A ``command_progress`` event, which can come
+every second, reads the reach at most every ``PROGRESS_REACH_S``.
 
 A connection whose account stops reaching a workspace says so once
 (``shared_access_ended``), naming only that workspace, which the account
@@ -23,6 +24,7 @@ reached it, whether its event or a reach read finds it gone first.
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -30,7 +32,7 @@ from src.server.database import shared_workspaces as db
 from src.server.services import account
 from src.server.services.shared_workspaces import access
 from src.server.services.shared_workspaces.viewer import as_seen_by
-from src.server.services.thread_lifecycle_feed import (
+from src.server.ports.thread_lifecycle_feed import (
     EVENT_VERSION,
     PRIVATE_TO_KEY,
     SENDER_KEY,
@@ -56,12 +58,21 @@ COMMENT_EVENT = "artifact_comment"
 #: client reads its shared workspaces again (what it gained, a role in a
 #: team that now manages one).
 REACH_EVENT = "shared_reach"
+#: A command's live progress, many a minute per command.
+PROGRESS_EVENT = "command_progress"
+#: How stale a reach a progress event may be passed on by: a removal still
+#: stops a member's progress within this.
+PROGRESS_REACH_S = 5.0
+#: How old a reach read each kind of event may be passed on by; any other
+#: event reads the reach again.
+_REACH_MAX_AGE_S = {PROGRESS_EVENT: PROGRESS_REACH_S}
 
 
 @dataclass(frozen=True)
 class Reach:
     org_id: str
     workspace_ids: frozenset[str]
+    team_ids: tuple[str, ...] = ()
 
 
 async def reach_of(user_id: str, *, unknown_raises: bool = False) -> Optional[Reach]:
@@ -84,7 +95,7 @@ async def reach_of(user_id: str, *, unknown_raises: bool = False) -> Optional[Re
     if seat is None:
         return None
     rows = await db.list_for_member(user_id, seat.org_id, seat.team_ids)
-    return Reach(seat.org_id, frozenset(shared.workspace_id for shared, _ in rows))
+    return Reach(seat.org_id, frozenset(shared.workspace_id for shared, _ in rows), tuple(sorted(seat.team_ids)))
 
 
 async def _deleted(workspace_id: str, user_id: str) -> bool:
@@ -135,6 +146,9 @@ class SharedFeed:
         #: there: this feed listens to the one it was opened in, so the
         #: connection replaces it (``moved_on``).
         self._moved: Optional[Reach] = None
+        #: When the reach was last read (monotonic), for the events that may
+        #: pass on an older read. This connection's own execution context.
+        self._read_at: Optional[float] = None
 
     def moved_on(self) -> Optional["SharedFeed"]:
         """The feed to listen with from now on, when the account has moved
@@ -158,33 +172,37 @@ class SharedFeed:
     def workspace_ids(self) -> list[str]:
         return sorted(self.reach.workspace_ids)
 
-    async def _refresh(self) -> Optional[frozenset[str]]:
-        """The reach read again, or None when the read failed (nothing is
-        passed on until one succeeds). An account that cannot be read just
-        now is such a failure: taken for a loss, an outage would tell every
-        open page its access had ended. Another organization than the one
-        this connection listens to reaches nothing on it."""
+    async def _refresh(self, max_age_s: float = 0.0) -> Optional[Reach]:
+        """The reach read again, or as last read when that was under
+        ``max_age_s`` ago; None when the read failed (nothing is passed on
+        until one succeeds). An account that cannot be read just now is such
+        a failure: taken for a loss, an outage would tell every open page its
+        access had ended. Another organization than the one this connection
+        listens to reaches nothing on it."""
+        if self._read_at is not None and time.monotonic() - self._read_at < max_age_s:
+            return self.reach
         try:
             reach = await reach_of(self.user_id, unknown_raises=True)
         except Exception:
             logger.warning("[shared-feed] reach read failed user=%s", self.user_id, exc_info=True)
             return None
+        self._read_at = time.monotonic()
         if reach is None:
-            return frozenset()
+            return Reach(self.reach.org_id, frozenset())
         if reach.org_id != self.reach.org_id:
             self._moved = reach
-            return frozenset()
-        return reach.workspace_ids
+            return Reach(self.reach.org_id, frozenset())
+        return reach
 
     async def _settle(
-        self, now: frozenset[str], *, told: frozenset[str] = frozenset()
+        self, now: Reach, *, told: frozenset[str] = frozenset()
     ) -> list[dict]:
         """Take ``now`` as the reach; the workspaces it lost, as frames. A
         lost workspace that was deleted is told as deleted: the reach can be
         read between the delete and its event, which then finds nothing left
         to tell."""
-        lost = self.reach.workspace_ids - now - told
-        self.reach = Reach(self.reach.org_id, now)
+        lost = self.reach.workspace_ids - now.workspace_ids - told
+        self.reach = now
         frames = []
         for w in sorted(lost):
             if await _deleted(w, self.user_id):
@@ -218,12 +236,13 @@ class SharedFeed:
 
     async def on_event(self, event: dict) -> list[dict]:
         """The frames an event on the organization's channel gives this
-        connection: none unless its account reaches the workspace now."""
+        connection: none unless its account reaches the workspace now, as of
+        a read at most ``_REACH_MAX_AGE_S`` old for its kind."""
         workspace_id = event.get("workspace_id")
         if not isinstance(workspace_id, str):
             return []
         before = self.reach.workspace_ids
-        now = await self._refresh()
+        now = await self._refresh(_REACH_MAX_AGE_S.get(event.get("type"), 0.0))
         if now is None:
             return []
         if event.get("type") == WORKSPACE_EVENT and event.get("change") == "deleted":
@@ -237,7 +256,7 @@ class SharedFeed:
             frames = [self._for_viewer(event)] if told else []
             return frames + await self._settle(now, told=told)
         frames = await self._settle(now)
-        shown = self._thread_view(event) if workspace_id in now else None
+        shown = self._thread_view(event) if workspace_id in now.workspace_ids else None
         if shown is not None:
             frames.append(self._for_viewer(shown))
         return frames

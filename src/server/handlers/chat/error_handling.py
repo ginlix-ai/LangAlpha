@@ -18,16 +18,21 @@ from typing import TYPE_CHECKING
 
 import psycopg
 from fastapi import HTTPException
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.sandbox.runtime import (
     SandboxGoneError,
     SandboxHostUnavailableError,
     SandboxTransientError,
 )
 
 from src.config.settings import get_max_workflow_retries
-from src.server.services.computer_errors import ComputerUnavailableError
+from src.llms.provider_errors import is_terminal_refusal
+from src.server.contracts.computer_errors import ComputerUnavailableError
 from src.server.database import conversation as qr_db
-from src.server.services.runs.stream_errors import unreachable_failure, unreachable_kind
+from src.server.services.runs.stream_errors import (
+    classify_stream_exception,
+    unreachable_failure,
+    unreachable_kind,
+)
 from src.server.services.runs.pending_input import (
     can_retry,
     needs_resend,
@@ -36,7 +41,7 @@ from src.server.services.runs.pending_input import (
 from .admission_gate import ADMISSION_CONFLICT_CODES, admission_conflict_detail
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.middleware.runtime_context import TurnContext
+    from harness.agent.middleware.runtime_context import TurnContext
     from src.server.models.chat import ChatRequest
     from src.server.services.runs.admission import RunScope
 
@@ -150,18 +155,18 @@ def classify_error(e: Exception) -> dict:
         "internal server error",
         "api_error",
         "system error",
-        "error code: 500",
-        "error code: 502",
-        "error code: 503",
-        "error code: 429",
         "rate limit",
         "service unavailable",
         "bad gateway",
         "gateway timeout",
     ]
 
+    # By status: the model SDKs do not all print it, or print it alike.
+    upstream = classify_stream_exception(e)
+
     is_api_error = (
-        any(indicator in error_str for indicator in api_error_indicators)
+        (upstream["kind"] == "upstream" and upstream["status_code"] in (429, 500, 502, 503))
+        or any(indicator in error_str for indicator in api_error_indicators)
         or "internal" in error_type_name
         or "api" in error_type_name
         or "server" in error_type_name
@@ -173,7 +178,7 @@ def classify_error(e: Exception) -> dict:
         or is_timeout
         or is_network_issue
         or is_api_error
-    ) and not is_non_recoverable
+    ) and not is_non_recoverable and not is_terminal_refusal(e)
 
     # Determine specific error_type label
     if is_recoverable:
@@ -249,7 +254,7 @@ async def _run_named_by_key(request: ChatRequest, thread_id: str):
         return await run_named_by_key(thread_id, request_key)
     except Exception:
         logger.warning(
-            "[PTC_CHAT] request_key recheck failed; keeping the refusal",
+            "[AGENT_CHAT] request_key recheck failed; keeping the refusal",
             exc_info=True,
         )
         return None
@@ -288,6 +293,7 @@ async def handle_workflow_error(
     again.
     """
     from src.server.database.runs.subagent_runs import TaskRunSlotBusyError
+    from src.server.database.thread_fork import SideChatClosedError
     from src.server.database.workspace import WorkspaceMovingError
     from src.server.services.runs.coordinator import (
         AttemptConflictError,
@@ -305,7 +311,7 @@ async def handle_workflow_error(
     # still running; ending the stream bare sends the client to reconnect.
     if scope.handed_off:
         logger.warning(
-            f"[PTC_CHAT] Stream reader failed after handoff, leaving the "
+            f"[AGENT_CHAT] Stream reader failed after handoff, leaving the "
             f"run to its executor: thread_id={thread_id} "
             f"{type(e).__name__}: {str(e)[:100]}"
         )
@@ -314,6 +320,11 @@ async def handle_workflow_error(
     # Captured before any release below flips ownership — the finalize
     # branches must see the run this scope owned at error time.
     run_handle = scope.owned_run_handle
+    # Setup can fail after START but before metadata reaches the client.
+    run_named = (
+        {"run_id": run_handle.run_id, "turn_index": run_handle.turn_index}
+        if run_handle is not None else {}
+    )
     # Only a run this scope still owns is finalized here, and that is a run
     # the graph never started, so its message is in no checkpoint yet.
     pending_stamp = pending_input_stamp(request)
@@ -328,7 +339,7 @@ async def handle_workflow_error(
     persist_metadata = {"is_byok": is_byok}
     if workspace_id is not None:
         persist_metadata["workspace_id"] = workspace_id
-    # Prefer request.workspace_id when available (PTC sets it on the request)
+    # Prefer request.workspace_id when available (the agent's run sets it on the request)
     if hasattr(request, "workspace_id") and request.workspace_id:
         persist_metadata["workspace_id"] = request.workspace_id
     if hasattr(request, "locale") and request.locale:
@@ -375,7 +386,7 @@ async def handle_workflow_error(
             )
         except Exception:
             logger.critical(
-                f"[PTC_CHAT] FINALIZE FAILED for run={run_handle.run_id}: "
+                f"[AGENT_CHAT] FINALIZE FAILED for run={run_handle.run_id}: "
                 f"row remains in_progress for recovery",
                 exc_info=True,
             )
@@ -452,10 +463,13 @@ async def handle_workflow_error(
         # for the composer to say who.
         if isinstance(detail.get("member"), dict):
             error_payload["member"] = detail["member"]
+        # A stale retry names the run that replaced it, as the route's 409 does.
+        for key in ("latest_run_id", "latest_status"):
+            if key in detail:
+                error_payload[key] = detail[key]
         # The run it cancelled stays the thread's latest attempt, which the
         # client names on its next edit, so the frame names it too.
-        if run_handle is not None:
-            error_payload["run_id"] = run_handle.run_id
+        error_payload.update(run_named)
         yield _emit_sse_error(handler, error_payload)
         return
 
@@ -494,6 +508,7 @@ async def handle_workflow_error(
             error_payload.update(
                 run_id=str(existing.get("conversation_response_id") or ""),
                 run_status=existing.get("status"),
+                turn_index=existing.get("turn_index"),
                 run_thread_id=ex_thread,
                 retryable=can_retry(existing),
             )
@@ -523,6 +538,7 @@ async def handle_workflow_error(
             StaleForkError,
             qr_db.QueryConflictError,
             WorkspaceMovingError,
+            SideChatClosedError,
         ),
     ):
         await scope.release_slot()
@@ -536,6 +552,11 @@ async def handle_workflow_error(
             detail = await another_member_detail(running_sender)
         elif isinstance(e, (RunSlotBusyError, TaskRunSlotBusyError)):
             detail = admission_conflict_detail("running")
+        elif isinstance(e, SideChatClosedError):
+            detail = {
+                "code": "side_chat_closed",
+                "message": "This side chat closed when its parent was deleted.",
+            }
         elif isinstance(e, WorkspaceMovingError):
             detail = admission_conflict_detail("workspace_moving")
         elif isinstance(e, StaleForkError):
@@ -618,7 +639,7 @@ async def handle_workflow_error(
     # one, as the protocol refusals above do.
     from src.server.services.account import ACCOUNT_SUSPENDED
     from src.server.services.policy import POLICY_DENIED, PolicyDenied
-    from src.server.services.refusals import Refusal
+    from src.server.contracts.refusals import Refusal
 
     if isinstance(e, Refusal):
         await scope.release_slot()
@@ -647,8 +668,7 @@ async def handle_workflow_error(
             **{k: v for k, v in fields.items() if k != "error_type"},
             **shown,
         }
-        if run_handle is not None:
-            error_payload["run_id"] = run_handle.run_id
+        error_payload.update(run_named)
         yield _emit_sse_error(handler, error_payload)
         return
 
@@ -662,7 +682,6 @@ async def handle_workflow_error(
     is_recoverable = classification["is_recoverable"]
     # A START that committed left this run as the thread's latest attempt,
     # which the client names on its next edit; a refused one left nothing.
-    run_named = {"run_id": run_handle.run_id} if run_handle is not None else {}
     error_type = classification["error_type"]
 
     if is_recoverable:
@@ -674,7 +693,7 @@ async def handle_workflow_error(
 
         if retry_count > MAX_RETRIES:
             logger.error(
-                f"[PTC_CHAT] Max retries exceeded ({retry_count}/{MAX_RETRIES}) for "
+                f"[AGENT_CHAT] Max retries exceeded ({retry_count}/{MAX_RETRIES}) for "
                 f"thread_id={thread_id}: {type(e).__name__}: {str(e)[:100]}"
             )
 
@@ -705,7 +724,7 @@ async def handle_workflow_error(
             yield f"event: error\ndata: {json.dumps(error_data)}\n\n"
         else:
             logger.warning(
-                f"[PTC_CHAT] Recoverable error ({error_type}) for thread_id={thread_id} "
+                f"[AGENT_CHAT] Recoverable error ({error_type}) for thread_id={thread_id} "
                 f"(retry {retry_count}/{MAX_RETRIES}): "
                 f"{type(e).__name__}: {str(e)[:100]}"
             )
@@ -742,7 +761,7 @@ async def handle_workflow_error(
 
     else:
         # Non-recoverable error
-        logger.exception(f"[PTC_ERROR] thread_id={thread_id}: {e}")
+        logger.exception(f"[AGENT_ERROR] thread_id={thread_id}: {e}")
 
         error_type_label = _classify_non_recoverable_error_type(_classified(e))
         # The user's own machine not answering is worded by the client in the

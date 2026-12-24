@@ -7,6 +7,7 @@ const THEME_VARS = [
   '--color-border-muted', '--color-border-default',
   '--color-text-primary', '--color-text-secondary', '--color-text-tertiary', '--color-text-muted',
   '--color-accent-primary', '--color-up', '--color-down', '--color-up-soft', '--color-down-soft',
+  '--color-chart-1', '--color-focus-ring',
   '--color-success', '--color-warning', '--color-loss',
   '--font-ui', '--font-content', '--font-mono',
 ];
@@ -36,7 +37,16 @@ function flatten(node: unknown, prefix: string, out: KitStrings): KitStrings {
   return out;
 }
 
-/** The kit's own words in a language: the `kit` block of the catalog as dotted keys. */
+/**
+ * The kit's own words in a language: the `kit` block of the catalog as dotted
+ * keys. They leave raw, since the kit fills its own `{{name}}` placeholders,
+ * so the ones i18n fills for every string (`{{brand}}`) are filled here.
+ */
 export function kitStrings(i18n: I18n, locale: string): KitStrings {
-  return flatten(i18n.getResource(locale, 'translation', 'kit'), '', {});
+  const strings = flatten(i18n.getResource(locale, 'translation', 'kit'), '', {});
+  const filled = Object.entries(i18n.options.interpolation?.defaultVariables ?? {});
+  for (const [key, text] of Object.entries(strings)) {
+    strings[key] = filled.reduce((out, [name, value]) => out.replaceAll(`{{${name}}}`, String(value)), text);
+  }
+  return strings;
 }

@@ -11,12 +11,15 @@ from src.server.contracts.turn_kinds import RUN_ORIGIN_META, classify_origin, ru
         ({}, "follow_up", "turn"),
         ({}, None, "turn"),
         ({"automation_id": "a-1"}, "follow_up", "automation"),
+        ({"report_back_analyst_thread_id": "ptc-1"}, None, "report"),
+        # A row stamped before the run origin was, by a build that named the
+        # pair only under the earlier key.
         ({"report_back_ptc_thread_id": "ptc-1"}, None, "report"),
-        ({"report_back_ptc_thread_id": "ptc-1"}, "system", "report"),
+        ({"report_back_analyst_thread_id": "ptc-1"}, "system", "report"),
         # A message, or an answer, past an interrupted summary carries its
         # pair (``carried_pair``) but is the user's own turn.
-        ({"report_back_ptc_thread_id": "ptc-1"}, "initial", "turn"),
-        ({"report_back_ptc_thread_id": "ptc-1"}, "resume_feedback", "turn"),
+        ({"report_back_analyst_thread_id": "ptc-1"}, "initial", "turn"),
+        ({"report_back_analyst_thread_id": "ptc-1"}, "resume_feedback", "turn"),
         ({}, "system", "report"),
         ({}, "wakeup", "wakeup"),
         ({}, "market_target", "market_target"),

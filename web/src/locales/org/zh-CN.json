@@ -1,0 +1,67 @@
+{
+  "organization": {
+    "suspended": {
+      "turnStopped": "已停止：此账户在 {{organization}} 的访问权限已结束",
+      "turnStoppedUnnamed": "已停止：此账户通过所在组织获得的访问权限已结束"
+    },
+    "picker": {
+      "foot": {
+        "allowList": "{{who}}决定你可以使用哪些模型。",
+        "ownApiKeys": "{{who}}不允许通过你自己的 API 密钥使用模型。",
+        "ownSubscriptions": "{{who}}不允许通过你自己的订阅使用模型。"
+      }
+    },
+    "connectors": {
+      "title": "组织",
+      "setUpBy": "由{{organization}}设置",
+      "setUpByUnnamed": "由你所在的组织设置",
+      "offIn_other": "在 {{count}} 个工作区中已关闭",
+      "shared": "共享访问",
+      "yourSignIn": "你的登录",
+      "signInLine": "使用你自己的 {{name}} 账号登录",
+      "signInStopped": "登录已失效",
+      "notAnswering": "没有响应，暂时无法列出它的工具",
+      "signIn": "登录",
+      "signInAgain": "重新登录",
+      "signOut": "退出登录",
+      "signInFailed": "无法开始登录",
+      "signOutFailed": "无法退出登录",
+      "unreadable": "暂时无法读取你所在组织的连接器。",
+      "heldBack": "已暂停",
+      "ownOff": "{{who}}不允许使用你自己的连接器。它们会保留，规则放开后即可再次使用。",
+      "heldBackReason": "{{who}}不允许使用你自己的连接器。规则放开后，插件下次更新时会安装它。"
+    },
+    "share": {
+      "paused": "公开链接已暂停",
+      "cantShare": "{{who}}不允许无需登录即可打开的链接，因此无法分享此对话。",
+      "pausedBody": "在{{whoMid}}不允许公开链接期间，访客无法打开此链接。关闭它即可彻底停止分享。",
+      "pausedShort": "在{{whoMid}}不允许公开链接期间，访客无法打开此链接。",
+      "publishOff": "无法发布：{{whoMid}}不允许无需登录即可打开的链接。",
+      "audienceLabel": "谁可以打开",
+      "audienceAnyone": "任何拥有链接的人",
+      "audienceMembers": "{{organization}}的成员",
+      "audienceMembersUnnamed": "你所在组织的成员",
+      "membersLinkEnabled": "成员链接已启用",
+      "membersInstead": "{{who}}不允许无需登录即可打开的链接。你仍可以把此对话分享给所在组织的成员。",
+      "membersCanView": "{{organization}}的成员登录后，可以通过此链接查看对话。",
+      "membersCanViewUnnamed": "你所在组织的成员登录后，可以通过此链接查看对话。",
+      "fileMembersHint": "{{organization}}的成员登录后可以打开此文件。",
+      "fileMembersHintUnnamed": "你所在组织的成员登录后可以打开此文件。",
+      "publishMembersInstead": "无法向所有人发布：{{whoMid}}不允许无需登录即可打开的链接。选择所在组织的成员即可发布此文件。",
+      "audienceTeam": "{{team}}的成员",
+      "audienceOtherTeam": "你不在其中的团队",
+      "fileTeamHint": "{{team}}的成员登录后可以打开此文件。",
+      "fileOtherTeamHint": "只有一个你不在其中的团队可以打开此文件。"
+    },
+    "features": {
+      "on": "开启",
+      "off": "关闭",
+      "keptOn": "{{who}}保持开启此功能。",
+      "turnedOff": "{{who}}关闭了此功能。"
+    },
+    "unknown": {
+      "notSent": "这条消息未发送",
+      "notSentBody": "暂时无法读取你所在组织的设置。问题在我们这边，请几分钟后再试。"
+    }
+  }
+}

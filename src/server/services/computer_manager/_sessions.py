@@ -10,7 +10,7 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
 
-from ptc_agent.core.session import Session, SessionManager
+from harness.core.session import Session, SessionManager
 
 from src.observability import (
     safe_add,
@@ -30,14 +30,16 @@ from src.server.database.workspace import (
     get_workspace_identity as db_get_workspace_identity,
 )
 
-from src.server.services.computer_errors import MachineLockTimeout
+from src.server.contracts.computer_errors import (
+    MachineLockTimeout,
+    WorkspaceNotOnComputer,
+)
 from src.server.services.computer_manager._providers import HostOutageClock
 from src.server.services.computer_manager._types import (
     ComputerBinding,
     MachineState,
     MachineTarget,
     SessionMetadata,
-    WorkspaceNotOnComputer,
     WorkspaceToolView,
     _WORKSPACE_TOOL_VIEWS_CAP,
     row_facts,
@@ -205,7 +207,10 @@ class SessionCacheMixin:
             f"Workspace {workspace_id} has no tool configuration of its own on "
             f"computer {computer_id}; the turn runs with the built-in servers only"
         )
-        return WorkspaceToolView.builtin_only(workspace_id, session)
+        machine = self._machine_if_known(computer_id)
+        return WorkspaceToolView.builtin_only(
+            workspace_id, session, machine.owner_id if machine is not None else None
+        )
 
     def _drop_session(self, computer_id: str) -> None:
         machine = self._machines.get(computer_id)
@@ -259,9 +264,16 @@ class SessionCacheMixin:
 
     @asynccontextmanager
     async def _acquire_machine_lock(self, computer_id: str, timeout: float = 60.0):
+        """A ``timeout`` of 0 takes the lock only if it is free now: a free
+        lock is taken without yielding to the loop, so nothing takes it in
+        between, and a held one raises at once."""
         lock = self._machine_lock(computer_id)
         try:
-            await asyncio.wait_for(lock.acquire(), timeout=timeout)
+            if timeout > 0:
+                await asyncio.wait_for(lock.acquire(), timeout=timeout)
+            else:
+                async with asyncio.timeout(0):
+                    await lock.acquire()
         except asyncio.TimeoutError:
             raise MachineLockTimeout(
                 f"Timeout acquiring lock for computer {computer_id} after {timeout}s"
@@ -272,10 +284,12 @@ class SessionCacheMixin:
             lock.release()
 
     @asynccontextmanager
-    async def _observed_lock(self, computer_id: str, span_name: str, **extra_attrs):
+    async def _observed_lock(
+        self, computer_id: str, span_name: str, *, timeout: float = 60.0, **extra_attrs
+    ):
         attrs = {"computer_id": _obs_hash_id(computer_id), **extra_attrs}
         async with safe_aspan(span_name, attrs):
-            async with self._acquire_machine_lock(computer_id):
+            async with self._acquire_machine_lock(computer_id, timeout):
                 yield
 
     def _sync_cooldown_ok(
@@ -343,6 +357,7 @@ class SessionCacheMixin:
             machine.cancel_bring_up(
                 self._session_sandbox_id(evict_session or machine.session)
             )
+        torn_down = evict_session.sandbox if evict_session is not None else None
         try:
             await SessionManager.cleanup_session(computer_id)
         except Exception as e:
@@ -350,7 +365,12 @@ class SessionCacheMixin:
                 "Error during session cleanup (continuing)",
                 extra={"computer_id": computer_id, "error": str(e)},
             )
-        if evict_session is None or self._cached_session(computer_id) is evict_session:
+        # A stop and restart on this worker can reuse the session itself and
+        # put a newer sandbox on it during the cleanup: that one stays.
+        if evict_session is None or (
+            self._cached_session(computer_id) is evict_session
+            and (evict_session.sandbox is None or evict_session.sandbox is torn_down)
+        ):
             self._drop_session(computer_id)
 
     async def _take_valid_cached_session(
@@ -432,7 +452,7 @@ class SessionCacheMixin:
         """Evict both caches without closing resources still held by active work.
 
         Leaving SessionManager populated makes reattach skip initialization and
-        reuse the stale handle. PTCSandbox.close() closes the shared SDK HTTP client,
+        reuse the stale handle. Sandbox.close() closes the shared SDK HTTP client,
         so resources must survive until the last graph or subagent holder drops them."""
         self._cancel_mcp_discovery(computer_id)
         if self._cached_session(computer_id) is session:
@@ -448,6 +468,42 @@ class SessionCacheMixin:
                 "sandbox_id": self._session_sandbox_id(session),
             },
         )
+
+    async def _retire_stuck_session(self, computer_id: str, *, reason: str) -> None:
+        """Drop the cached session a stop gave up on (it timed out, or its
+        machine did not answer), and the reconnect or init it may still be
+        running.
+
+        Those are shielded from the callers that gave up on them, so the stop's
+        deadline does not end them; kept, the next call on this worker that
+        meets a transient error would join the one that never answered. A
+        deadline inside ``session.stop()`` has already dropped this worker's
+        cache but not ``SessionManager``'s, which would hand the half-stopped
+        session to the next acquire."""
+        session = self._cached_session(
+            computer_id
+        ) or SessionManager.get_cached_session(computer_id)
+        if session is None:
+            return
+        await self._retire_session_and_tasks(computer_id, session, reason=reason)
+
+    async def _retire_session_and_tasks(
+        self, computer_id: str, session: "Session", *, reason: str
+    ) -> None:
+        """Retire *session* and end the reconnect or init it still runs in the
+        background, leaving its sandbox where it is."""
+        await self._retire_session(computer_id, session, reason=reason)
+        if session.sandbox is None:
+            return
+        try:
+            async with asyncio.timeout(10):
+                await session.sandbox.cancel_background_tasks()
+        except Exception:
+            logger.warning(
+                "Could not end the background tasks of computer %s's retired session",
+                computer_id,
+                exc_info=True,
+            )
 
     @staticmethod
     def _session_sandbox_id(session: "Session | None") -> str | None:
@@ -509,8 +565,12 @@ class SessionCacheMixin:
         built = getattr(getattr(config, "sandbox", None), "ssh", None)
         if built is None or not hasattr(type(built), "model_fields"):
             return None
-        for key, value in (target.provider_config or {}).items():
-            if (getattr(built, key, None) or None) != (value or None):
+        # Compare JSON to JSON. SSHConfig holds options as a tuple, while
+        # the durable binding stores a list or omits an empty selection.
+        expected = target.provider_config or {}
+        actual = built.model_dump(mode="json", include=set(expected) | {"runtime_options"})
+        for key in expected.keys() | {"runtime_options"}:
+            if (actual.get(key) or None) != (expected.get(key) or None):
                 return f"machine target moved ({key})"
         return None
 

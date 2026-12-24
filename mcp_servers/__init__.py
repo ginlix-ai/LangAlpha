@@ -1,1 +1,1 @@
-"""Custom MCP servers for Open PTC Agent."""
+"""Custom MCP servers for the agent."""

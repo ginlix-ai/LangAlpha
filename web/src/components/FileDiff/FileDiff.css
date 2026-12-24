@@ -1,0 +1,56 @@
+/* One file of a comparison: the skill page's version compare and the
+   approval dialog's catalog change. */
+.file-diff {
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.file-diff > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+  list-style: none;
+}
+.file-diff > summary::-webkit-details-marker { display: none; }
+.file-diff > summary code { min-width: 0; font-family: var(--font-mono); color: var(--color-text-primary); overflow-wrap: anywhere; }
+.file-diff-chevron {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  margin-left: -2px;
+  color: var(--color-text-quaternary);
+  transition: transform var(--motion-quick) var(--ease-out);
+}
+.file-diff[open] > summary .file-diff-chevron { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .file-diff-chevron { transition: none; } }
+.file-diff-kind { flex-shrink: 0; min-width: 56px; font-size: 0.6875rem; color: var(--color-text-tertiary); }
+.file-diff-mode { flex-shrink: 0; margin-left: auto; font-size: 0.6875rem; color: var(--color-text-tertiary); }
+.file-diff-note {
+  margin: 0;
+  padding: 0 12px 10px 32px;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--color-text-quaternary);
+}
+.file-diff-text {
+  margin: 0;
+  padding: 6px 0;
+  max-height: 420px;
+  overflow: auto;
+  border-top: 1px solid var(--color-border-subtle);
+  font-family: var(--font-mono);
+  font-size: 0.71875rem;
+  line-height: 1.55;
+  color: var(--color-text-secondary);
+}
+.file-diff-line { display: block; padding: 0 12px; white-space: pre; }
+.file-diff-line.is-add { background: var(--color-success-soft); color: var(--color-text-primary); }
+.file-diff-line.is-del { background: var(--color-danger-soft); color: var(--color-text-primary); }
+.file-diff-line.is-hunk { color: var(--color-text-quaternary); }
+/* Wrapped, the list around it scrolls instead: one scroll, not one per file. */
+.file-diff.is-wrapped .file-diff-text { max-height: none; overflow: visible; }
+.file-diff.is-wrapped .file-diff-line { white-space: pre-wrap; overflow-wrap: anywhere; }

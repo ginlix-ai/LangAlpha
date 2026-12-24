@@ -37,23 +37,24 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 
-from ptc_agent.agent.middleware.compaction import IdleCompact, IdleSkipped
-from ptc_agent.agent.middleware.compaction.compact import NoOwnSummary
-from ptc_agent.agent.middleware.compaction.idle import FEATURE, IDLE_DEADLINE_MARGIN_S
-from ptc_agent.agent.middleware.compaction.measure import measured_tokens
-from ptc_agent.agent.middleware.compaction.rebuild import LAST_ANSWER_KEY, forced_under_threshold
-from ptc_agent.agent.middleware.runtime_context.state import as_dict
-from ptc_agent.core.sandbox.attach_only import SandboxNotRunning
+from harness.agent.middleware.compaction import IdleCompact, IdleSkipped
+from harness.agent.middleware.compaction.compact import NoOwnSummary
+from harness.agent.middleware.compaction.idle import FEATURE, IDLE_DEADLINE_MARGIN_S
+from harness.agent.middleware.compaction.measure import measured_tokens
+from harness.agent.middleware.compaction.rebuild import LAST_ANSWER_KEY, forced_under_threshold
+from harness.agent.middleware.runtime_context.state import as_dict
+from harness.core.sandbox.attach_only import SandboxNotRunning
 from src.llms.claude_code import SLOTS_FULL, ClaudeCodeTarget, ClaudeTurnFailed
 from src.server.services.computer_manager import attach_only
 from src.server.services.features import user_feature_enabled
 from src.server.services.computer_usage.causes import computer_cause
+from src.server.services.agent_profiles import EVERY_PART, TurnScope
 from src.server.services.idle_compaction import Kind, can_use_computer, log_idle, starts_computer
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.claude_code.launcher import Launcher
-    from ptc_agent.agent.transcript.pointer import ReachOnly
-    from ptc_agent.config.agent import CompactionConfig
+    from harness.agent.claude_code.launcher import Launcher
+    from harness.agent.transcript.pointer import ReachOnly
+    from harness.config.agent import CompactionConfig
     from src.server.handlers.thread_maintenance import SummaryWrite, ThreadAgent
 
 logger = logging.getLogger(__name__)
@@ -72,6 +73,9 @@ class _Thread:
     #: for a Chief of Staff thread while it runs there).
     computer: dict[str, Any] | None
     runs_in: str
+    #: The scope the thread's turns run with (a bot's profile and switches),
+    #: which a check of the session's pin reads, as its turn start does.
+    scope: TurnScope = EVERY_PART
 
 
 class _Skip(Exception):
@@ -122,11 +126,14 @@ async def _precheck(row: dict[str, Any]) -> _Thread:
     """What drops a claim before anything is built: the user turned the
     feature off since the arm, the thread moved off the turn's checkpoint, a
     run started since the one that armed it, the thread archived, a step
-    waits on the user, a rebuild that no deploy or urgent prompt made due
-    (``forced_under_threshold``, on the turn's own ``floor_tokens``), or
-    something set to report back before the entry expires."""
+    waits on the user, a rebuild that no deploy, urgent prompt or change of
+    configuration made due (``forced_under_threshold``, on the turn's own
+    ``floor_tokens``, in the thread's scope), or something set to report
+    back before the entry expires."""
     from src.server.database.computer import get_computer_for_workspace
     from src.server.database.conversation import get_thread_by_id, threads_read
+    from src.server.models.bot import conversation_bot_id
+    from src.server.services.agent_profiles import read_turn_scope
     from src.server.services.home_placement import runs_in
     from src.server.services.thread_agent import thread_route
     from src.server.utils.checkpoint_helpers import build_checkpoint_config, get_checkpointer, interrupt_records
@@ -147,12 +154,15 @@ async def _precheck(row: dict[str, Any]) -> _Thread:
     if interrupt_records(saved.pending_writes):
         raise _Skip("skip", "waiting_on_user")
     values = saved.checkpoint.get("channel_values") or {}
-    floor = as_dict(values.get(LAST_ANSWER_KEY)).get("floor_tokens") or 0
+    meta, route = await thread_route(thread_id, row["user_id"])
+    scope = await read_turn_scope(conversation_bot_id(meta), user_id=route.owner_id)
     if row["kind"] == "I1":
-        forced, _ = forced_under_threshold(values, measured_tokens(values) or 0, floor, claude=True, cold=True)
+        floor = as_dict(values.get(LAST_ANSWER_KEY)).get("floor_tokens") or 0
+        # In the thread's scope: its pin is compared with the configuration its turns run with.
+        with scope.bound():
+            forced, _ = forced_under_threshold(values, measured_tokens(values) or 0, floor, claude=True, cold=True)
         if not forced:
             raise _Skip("skip", "not_due")
-    meta, route = await thread_route(thread_id, row["user_id"])
     pending = await pending_work(
         thread_id, row["user_id"], analysts=route.role == "chief_of_staff", before=_expiry(row)
     )
@@ -161,7 +171,7 @@ async def _precheck(row: dict[str, Any]) -> _Thread:
     # The computer the summary would use: for Home while its machine can't
     # be reached, the stand-in already placed (none is placed for this).
     workspace_id = await runs_in(row["user_id"], str(meta["workspace_id"]), make=False)
-    return _Thread(meta, route, await get_computer_for_workspace(workspace_id), workspace_id)
+    return _Thread(meta, route, await get_computer_for_workspace(workspace_id), workspace_id, scope)
 
 
 async def _turn_config(row: dict[str, Any], thread: _Thread) -> Any:
@@ -198,7 +208,7 @@ async def _summary_agent(row: dict[str, Any], thread: _Thread, config: Any) -> A
     from src.server.handlers.thread_maintenance import _thread_agent
 
     if row["kind"] == "CC":
-        await _session_due(row, config)
+        await _session_due(row, config, scope=thread.scope)
         # Only a Claude Code thread loads the SDK.
         from src.server.services.claude_code.launchers import off_computer_launcher
 
@@ -235,7 +245,7 @@ async def _hold_computer(row: dict[str, Any], thread: _Thread, settings: Compact
     idle timeout, past any summary's budget, and stops it after by its own
     rules, which see every other use of it. Any other is used only while it
     runs."""
-    from src.server.services.ssh_computers import computer_unreachable
+    from src.server.services.ssh_tunnel_reach import computer_unreachable
     from src.server.services.workspace_manager import WorkspaceManager
 
     computer = thread.computer
@@ -280,21 +290,25 @@ async def _detached_agent(row: dict[str, Any], thread: _Thread, config: Any, lau
     (``RuntimeSpec.detached``), by the rules the turn's build reads, and its
     summaries point at the transcript the workspace's computer serves, so the
     request sends the prefix the turn cached."""
-    from ptc_agent.agent.claude_code.agent import ClaudeCodeGraph
-    from ptc_agent.agent.claude_code.cli import RuntimeSpec
-    from ptc_agent.agent.claude_code.compaction import CompactionRules
-    from ptc_agent.agent.claude_code.runtime import BETWEEN_TURNS_NODE, ClaudeTurn, session_graph
+    from harness.agent.claude_code.agent import ClaudeCodeGraph
+    from harness.agent.claude_code.cli import RuntimeSpec
+    from harness.agent.claude_code.compaction import CompactionRules
+    from harness.agent.claude_code.runtime import BETWEEN_TURNS_NODE, ClaudeTurn, session_graph
     from src.server.handlers.thread_maintenance import ThreadAgent, _previous_run
+    from src.server.models.bot import conversation_bot_id
+    from src.server.services.agent_profiles import read_turn_scope
     from src.server.services.shared_workspaces.turn import TurnIdentity
     from src.server.utils.checkpoint_helpers import build_checkpoint_config, get_checkpointer
 
     thread_id, user_id = row["thread_id"], row["user_id"]
     graph = session_graph(get_checkpointer())
-    state, transcripts, previous, identity = await asyncio.gather(
+    state, transcripts, previous, identity, scope = await asyncio.gather(
         asyncio.wait_for(graph.aget_state(build_checkpoint_config(thread_id, row["base_checkpoint_id"])), timeout=10.0),
         _transcripts(thread_id, thread.computer),
         _previous_run(thread_id),
         TurnIdentity.of(user_id, thread.route.owner_id),
+        # A bot's conversation compacts with the parts its turns run with.
+        read_turn_scope(conversation_bot_id(thread.meta), user_id=thread.route.owner_id),
     )
     messages = (state.values or {}).get("messages") or []
     if not messages:
@@ -313,6 +327,8 @@ async def _detached_agent(row: dict[str, Any], thread: _Thread, config: Any, lau
         workspace_id=str(thread.meta["workspace_id"]),
         backend=None,
         project=None,
+        parts_scope=scope.parts,
+        ceiling=scope.ceiling,
         claude_code=True,
         recorded_as=identity.recorded_as,
         writes_as=BETWEEN_TURNS_NODE,
@@ -323,8 +339,8 @@ async def _transcripts(thread_id: str, computer: dict[str, Any] | None) -> Reach
     """Where the thread's transcripts reach the tools of the workspace's
     computer (``computer``), as its turn's backend reaches them, a fork's
     naming the chats it borrows from; nowhere without a computer."""
-    from ptc_agent.agent.transcript.pointer import ReachOnly
-    from ptc_agent.core.sandbox.livefs_mount import TranscriptReach
+    from harness.agent.transcript.pointer import ReachOnly
+    from harness.core.sandbox.livefs_mount import TranscriptReach
     from src.server.database.conversation.threads_read import get_thread_metadata
     from src.server.services.forks.model import ForkLineage
     from src.server.services.forks.start import ThreadStart
@@ -335,14 +351,15 @@ async def _transcripts(thread_id: str, computer: dict[str, Any] | None) -> Reach
     lineage, history = await asyncio.gather(
         get_thread_metadata(thread_id), computer_history(str(computer["computer_id"]))
     )
-    return ReachOnly(TranscriptReach(history, shell=False, borrowed=ThreadStart.of(ForkLineage.of(lineage)).borrowed))
+    start = ThreadStart.of(ForkLineage.of(lineage))
+    return ReachOnly(TranscriptReach(history, shell=False, origin=start.origin))
 
 
 async def _announce(row: dict[str, Any], thread: _Thread, write: SummaryWrite) -> None:
     """Tell the user's open tabs the summary landed, as a manual /compact's
     answer tells the tab that asked."""
     from src.server.services.shared_workspaces.access import shared_org_of
-    from src.server.services.thread_lifecycle_feed import publish_thread_compacted
+    from src.server.services.idle_compaction import publish_thread_compacted
 
     workspace_id = str(thread.meta["workspace_id"]) if thread.meta.get("workspace_id") else None
     try:
@@ -372,22 +389,23 @@ async def _agent_summary(agent: Any, row: dict[str, Any]) -> tuple[SummaryWrite,
     return await compaction_write(agent, compaction), "I2" if compaction.preserved else "I1"
 
 
-async def _session_due(row: dict[str, Any], config: Any) -> None:
+async def _session_due(row: dict[str, Any], config: Any, *, scope: TurnScope = EVERY_PART) -> None:
     """Drop a Claude Code firing its checkpoint already shows not due, before
     any computer is touched: the session's records must still show it due by
     the user's settings now (``CompactionRules.idle_plan``), since a deploy
     since the arm can take the move it was due away, and a setting turned off
     since, the compaction. Whether the turn's send kept the full context is
-    that send's, which no setting changes.
+    that send's, which no setting changes. Judged in the thread's ``scope``,
+    whose configuration its pin is compared with.
 
     Only on the model and effort the turn ran on (``ClaudeTurn.reading``),
     which the next turn's target must still name: the cache is keyed by
     both, and a choice changed since writes no checkpoint. Not with a call
     Claude Code deferred waiting on the user, which the compaction's CLI
     would hold for its whole budget."""
-    from ptc_agent.agent.claude_code.compaction import CompactionRules
-    from ptc_agent.agent.claude_code.runtime import session_graph
-    from ptc_agent.agent.claude_code.session import RULES_KEY, awaiting_user
+    from harness.agent.claude_code.compaction import CompactionRules
+    from harness.agent.claude_code.runtime import session_graph
+    from harness.agent.claude_code.session import RULES_KEY, awaiting_user
     from src.server.utils.checkpoint_helpers import build_checkpoint_config, get_checkpointer
 
     state = await asyncio.wait_for(
@@ -401,7 +419,8 @@ async def _session_due(row: dict[str, Any], config: Any) -> None:
     if awaiting_user(values.get("claude_session"), values.get("messages") or []):
         raise _Skip("skip", "waiting_on_user")
     judged = replace(CompactionRules.of(config.compaction, None), keep_full_context=bool(rules.get("keep_full_context")))
-    due, reason = judged.idle_plan(values.get("claude_session") or {})
+    with scope.bound():
+        due, reason = judged.idle_plan(values.get("claude_session") or {})
     if not due:
         raise _Skip("skip", reason)
 

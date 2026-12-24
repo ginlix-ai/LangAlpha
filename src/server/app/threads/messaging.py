@@ -10,12 +10,13 @@ import asyncio
 from fastapi import Depends, Header, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from ptc_agent.config.agent import RunModel
+from harness.config.agent import RunModel
 from src.config.settings import get_sse_keepalive_interval
 from src.server.services.llm.subagents import run_effort
 from src.server.utils.api import (
     CurrentUserId,
     database_unavailable,
+    is_server_request,
     service_token_matches,
 )
 from src.server.models.chat import ChatRequest
@@ -27,12 +28,14 @@ from src.server.database.conversation import (
     lookup_thread_by_external_id,
     get_replay_thread_data,
 )
+from src.server.contracts.group_chat import refuse_turn as refuse_group_chat_turn
 from src.server.contracts.run_times import run_completed_at
 from src.server.contracts.status import to_public
 from src.server.contracts.turn_kinds import ANNOUNCED_KEYS
 from src.server.database.pool import DATABASE_UNAVAILABLE
-from src.server.services.report_back.handoff.keys import ORIGIN_THREAD_META
-from src.server.services.shared_workspaces.access import ThreadWatch, thread_access
+from src.server.contracts.handoff_keys import ORIGIN_THREAD_META, report_back_meta
+from src.server.services.prompt_suggestion import store as prompt_suggestion_store
+from src.server.services.shared_workspaces.access import ThreadWatch, thread_access, turn_access
 from src.server.services.shared_workspaces.turn import TurnIdentity
 from src.server.services.shared_workspaces.viewer import name_steer_senders
 from src.server.database.shared_workspaces import is_holder
@@ -61,10 +64,18 @@ from src.observability import (
     sse_reconnects,
 )
 
-# Import setup module to access initialized globals
-from src.server.app import setup
+# The process handles the lifespan sets at startup
+from src.server import runtime
+from src.utils.refusals import refused
 
-from ._deps import SSE_HEADERS, _get_service_token, _track_task, logger, router
+from ._deps import (
+    SSE_HEADERS,
+    _get_service_token,
+    _get_service_rollover_token,
+    _track_task,
+    logger,
+    router,
+)
 
 
 def _automation_configurable(request: ChatRequest) -> Optional[dict]:
@@ -222,7 +233,7 @@ async def _admit(
     *,
     from_path: bool = False,
 ) -> AdmittedTurn:
-    body = _client_body(body, raw_request)
+    body = _client_body(body, raw_request, user_id=principal.user_id)
     checked = await cli_approval.admit_turn(
         raw_request, principal, body, thread_id, from_path=from_path
     )
@@ -242,6 +253,8 @@ async def _admit_new_thread(
     """A new thread's first turn; an external id + platform already known
     resolves to that thread."""
     thread_id = None
+    # Cleared before the lookup too: only a channel gateway names an external id.
+    request = _client_body(request, raw_request, user_id=principal.user_id)
     if request.external_thread_id and request.platform:
         thread_id = await lookup_thread_by_external_id(
             request.platform, request.external_thread_id, principal.user_id
@@ -287,53 +300,66 @@ async def send_thread_message(
     return await _handle_send_message(turn.body, turn.auth, turn.thread_id, raw_request)
 
 
-def _is_service_request(raw_request: Request | None) -> bool:
-    """Whether the server sent ``raw_request`` itself: it carries the service
-    token, or oss mode has no token configured to check, which trusts the
-    self-dispatch, from anything the owner fallback would answer
-    (``owner_requests``)."""
-    from src.config.settings import HOST_MODE
-    from src.server.auth.owner_requests import is_owner
-
-    token = _get_service_token()
-    sent = raw_request.headers.get("X-Service-Token", "") if raw_request else ""
-    trusted = HOST_MODE == "oss" and not token and (raw_request is None or is_owner(raw_request.scope))
-    return service_token_matches(sent, token) or trusted
-
-
 # Fields only the server's own requests set. A user's copy would post a system
 # message, label their message as a report-back or a wakeup (whose turn may end
 # without a reply) or as file comments it does not carry, forge a report-back
 # watch's cleanup, or settle a parked steer as its own turn; ``surface_rules``
 # is a channel gateway's, whose text rides the operator role on providers with
-# a native channel.
+# a native channel. ``set_aside_card_of`` sets aside a card the user has not
+# answered, which only a report-back's turn decides. ``external_thread_id`` is
+# a channel gateway's too: a ``(platform, external_id)`` pair is unique across
+# every user, so only a channel gateway stamps it.
 _SERVER_ONLY_FIELDS = (
     "query_type",
+    "set_aside_card_of",
     *ANNOUNCED_KEYS,
-    "report_back_ptc_thread_id",
+    # Either name a client sends fills this one field
+    # (``ChatRequest.report_back_analyst_thread_id``), so clearing it here
+    # clears both.
+    "report_back_analyst_thread_id",
     ORIGIN_THREAD_META,
     "origin_dispatch_gen",
     "automation_delivery",
     "automation_earlier_runs",
     "disable_subagents",
     "surface_rules",
+    "external_thread_id",
     "steer_job_id",
     "artifact_comments",
     "checked_computer_id",
 )
 
 
-def _client_body(request: ChatRequest, raw_request: Request) -> ChatRequest:
+def _client_body(
+    request: ChatRequest, raw_request: Request, *, user_id: str | None = None
+) -> ChatRequest:
     """``request`` with the server-only fields cleared, unless the server sent it.
 
     Cleared as the body enters, before the route settles anything: a
     regenerate of a turn that never started takes the type the turn's row
     stored, a report-back's ``system``, which a strip after it would clear.
     """
-    if _is_service_request(raw_request):
+    if is_server_request(raw_request):
         return request
     cleared = {name: None for name in _SERVER_ONLY_FIELDS if getattr(request, name)}
+    if cleared:
+        route = getattr((getattr(raw_request, "scope", None) or {}).get("route"), "path", "?")
+        refused(
+            logger,
+            "chat.server_only_fields",
+            "chat request from user %s on %s: dropped %s, which only the server's "
+            "own requests (X-Service-Token) may set",
+            user_id,
+            route,
+            ", ".join(sorted(cleared)),
+            key=(user_id, route),
+        )
     return request.model_copy(update=cleared) if cleared else request
+
+
+# What /retry's validation answers when the thread's latest attempt is not the
+# failed run it names: also what a retransmit's own first copy looks like.
+_RETRY_VALIDATION_CODES = frozenset({"stale_retry", "running", "not_retryable"})
 
 
 async def _reject_duplicate_request(
@@ -382,6 +408,7 @@ async def _reject_duplicate_request(
             thread_id=existing_thread,
             run_id=str(existing["conversation_response_id"]),
             run_status=existing["status"],
+            turn_index=existing.get("turn_index"),
             retryable=can_retry(existing),
         )
         # A steer's run is another message's turn, not one to retry or adopt.
@@ -447,7 +474,7 @@ async def _handle_send_message(
     /retry route passes it. Whatever the public body carried is overwritten
     — a forged value could chain a new attempt onto an arbitrary failed run.
     """
-    from src.server.handlers.chat import astream_ptc_workflow
+    from src.server.handlers.chat import astream_agent_workflow
     from src.server.handlers.chat.image_intake import inline_image_urls
     from src.server.handlers.chat.error_handling import end_after_failure_frame
     from src.server.handlers.chat.setup_keepalive import SetupKeepaliveResponse
@@ -538,7 +565,8 @@ async def _handle_send_message(
         # always the server's own, so ``is_dispatch`` alone says so below.
         _req_token = (raw_request.headers.get("X-Service-Token", "") if raw_request else "")
         _svc_token = _get_service_token()
-        is_internal = _is_service_request(raw_request)
+        _svc_rollover = _get_service_rollover_token()
+        is_internal = is_server_request(raw_request)
         is_dispatch = bool(
             raw_request and raw_request.headers.get("X-Dispatch") == "background"
         )
@@ -561,6 +589,12 @@ async def _handle_send_message(
         if owner_id is not None and owner_id != user_id:
             # A shared workspace's member sends into any of its threads.
             await thread_access(thread_id, user_id, meta=thread_meta)
+        # No turn of any kind (a message, a steer, an edit, an answer, a
+        # retry) runs in a group chat: refused before the send touches it.
+        refuse_group_chat_turn(thread_meta)
+
+        if request.require_side_chat and not (thread_meta and thread_meta.get("is_side_chat")):
+            raise HTTPException(status_code=404, detail="Side chat no longer available.")
 
         # A fork deletes rows from the turn it replaces, and that turn is the
         # one its checkpoint forks, not the number the client counted. Every
@@ -581,10 +615,10 @@ async def _handle_send_message(
         workspace_id = named_workspace_id(workspace_id, thread_meta)
 
         # Validate that agent_config is initialized
-        if not hasattr(setup, "agent_config") or setup.agent_config is None:
+        if not hasattr(runtime, "agent_config") or runtime.agent_config is None:
             raise HTTPException(
                 status_code=503,
-                detail="PTC Agent not initialized. Check server startup logs.",
+                detail="Agent not initialized. Check server startup logs.",
             )
 
         # A turn naming Home's id, or any turn on a thread in Home, runs in
@@ -602,28 +636,30 @@ async def _handle_send_message(
         user_input = request.message_text()
 
         logger.info(
-            f"[PTC_CHAT] New request: "
+            f"[AGENT_CHAT] New request: "
             f"workspace_id={workspace_id} thread_id={thread_id} user_id={user_id} "
             f"role={route.role}"
         )
 
         # Resolve LLM config eagerly — credit check must happen before SSE stream starts
+        from src.server.handlers.chat.thread_picks import ThreadPicks
         from src.server.services.llm import thread_model
         from src.server.services.thread_agent import thread_resolver
+        from src.server.services.agent_profiles import TurnBot
+        from src.server.models.bot import conversation_bot_id
         from src.server.dependencies.usage_limits import enforce_credit_limit
-        from ptc_agent.config.agent import CredentialSource
+        from harness.config.agent import CredentialSource
 
         # A turn naming no model runs the thread's own, the last one a client
         # named for it. Read here rather than in the resolver so automation
         # turns, which never pass through this route, keep their own model.
         requested_model = request.llm_model or None
         held_model = thread_meta.get("llm_model") if thread_meta else None
-        named_model = (
-            thread_model.NamedModel(requested_model, seen=held_model)
-            if requested_model
-            else None
-        )
+        thread_picks = ThreadPicks.for_send(request, thread_meta, dispatched=is_dispatch)
 
+        # The bot whose own conversation it is, read once for the turn: its
+        # config is resolved under the scope its agent is built and run with.
+        turn_bot = await TurnBot.read(conversation_bot_id(thread_meta), user_id=identity.owner)
         # Likewise a turn naming no effort or fast mode runs the thread's own
         # (``thread_resolver`` says when the row decides).
         resolve = thread_resolver(
@@ -636,13 +672,19 @@ async def _handle_send_message(
             reasoning_effort=getattr(request, "reasoning_effort", None),
             fast_mode=getattr(request, "fast_mode", None),
             enabled_subagents=request.subagents_enabled,
+            bot=turn_bot,
         )
 
         # A report-back or a channel message has nobody at a client to
         # reconnect an account, and a refusal would drop it. A person's send
         # names no model while its client has not read the thread yet, and
         # gets the refusal rather than an answer from a model it never chose.
-        from_service = service_token_matches(_req_token, _svc_token) or is_dispatch
+        from_service = (
+            service_token_matches(
+                _req_token, _svc_token, _svc_rollover, request=raw_request
+            )
+            or is_dispatch
+        )
         config = await thread_model.resolve_turn_config(
             user_id,
             thread_id,
@@ -650,6 +692,10 @@ async def _handle_send_message(
             held=held_model,
             fall_back=from_service,
             resolve=resolve,
+        )
+
+        await thread_model.refuse_late_hosted_persistent(
+            thread_id, config, fall_back=from_service
         )
 
         # is_byok is True only when the stamped credential_source confirms the user
@@ -689,7 +735,7 @@ async def _handle_send_message(
     }
 
     setup_over = asyncio.Event()
-    gen = astream_ptc_workflow(
+    gen = astream_agent_workflow(
         request=request,
         thread_id=thread_id,
         run_id=run_id,
@@ -701,19 +747,21 @@ async def _handle_send_message(
         config=config,
         dispatched=is_dispatch,
         from_server=is_internal,
-        named_model=named_model,
+        thread_picks=thread_picks,
         # A report-back summary owes its pair's watch clear, so its finalize
-        # must see the pair.
+        # must see the pair, under both spellings: the build before this one
+        # reads the earlier one, and may finalize this run.
         run_metadata=(
             {
-                "report_back_ptc_thread_id": request.report_back_ptc_thread_id,
+                **report_back_meta(request.report_back_analyst_thread_id),
                 "origin_dispatch_gen": request.origin_dispatch_gen,
             }
-            if request.report_back_ptc_thread_id
+            if request.report_back_analyst_thread_id
             else None
         ),
         extra_configurable=_automation_configurable(request),
         setup_over=setup_over,
+        bot=turn_bot,
     )
 
     if not is_dispatch:
@@ -778,18 +826,18 @@ async def _prime_dispatch(
 
     # Report-back idempotency: a lost-response retry of the drainer's POST
     # must NOT start a second summary run. The claim CM SET-NXs the
-    # per-(dispatcher, ptc) run pointer (atomic on its own — no outer lock needed);
+    # per-(dispatcher, analyst) run pointer (atomic on its own, no outer lock needed);
     # a prior admission's incumbent run_id is returned instead, and a
     # non-consummated exit (e.g. a priming failure below) releases the claim.
-    # No-op unless report_back_ptc_thread_id is set.
-    rb_ptc = request.report_back_ptc_thread_id
+    # No-op unless report_back_analyst_thread_id is set.
+    rb_analyst = request.report_back_analyst_thread_id
     rb_cache = None
-    if rb_ptc:
+    if rb_analyst:
         from src.utils.cache.redis_cache import get_cache_client
         rb_cache = get_cache_client()
-    # A dispatch generation is gated on the PTC thread it starts;
+    # A dispatch generation is gated on the analyst's thread it starts;
     # a report-back summary carries its pair's generation for the claim above.
-    gated_gen = request.origin_dispatch_gen if not rb_ptc else None
+    gated_gen = request.origin_dispatch_gen if not rb_analyst else None
 
     async def steered(
         target_run_id: str, steer_id: str | None = None
@@ -801,7 +849,7 @@ async def _prime_dispatch(
         if gated_gen:
             await reserve.retract_dispatch_gen(thread_id, gated_gen, run_id)
         logger.info(
-            f"[PTC_DISPATCH] Hand-off steered into running run {target_run_id} "
+            f"[HANDOFF_DISPATCH] Hand-off steered into running run {target_run_id} "
             f"on thread {thread_id}"
         )
         body = {
@@ -817,15 +865,15 @@ async def _prime_dispatch(
         return JSONResponse(body)
 
     async with pointer.claim(
-        rb_cache, thread_id, rb_ptc, run_id,
+        rb_cache, thread_id, rb_analyst, run_id,
         request.origin_dispatch_gen,
         request.request_key,
     ) as rb_claim:
         if rb_claim.incumbent is not None:
             await scope.release_slot()
             logger.info(
-                "[PTC_DISPATCH] Idempotent report-back: returning "
-                f"in-flight run {rb_claim.incumbent} for ptc={rb_ptc} on "
+                "[HANDOFF_DISPATCH] Idempotent report-back: returning "
+                f"in-flight run {rb_claim.incumbent} for analyst={rb_analyst} on "
                 f"thread {thread_id} (no second run)"
             )
             return JSONResponse({
@@ -837,7 +885,7 @@ async def _prime_dispatch(
         if rb_claim.pair_gone:
             await scope.release_slot()
             logger.warning(
-                f"[PTC_DISPATCH] Report-back pair for ptc={rb_ptc} on "
+                f"[HANDOFF_DISPATCH] Report-back pair for analyst={rb_analyst} on "
                 f"thread {thread_id} was already settled; refusing "
                 "to schedule an orphan summary"
             )
@@ -854,7 +902,7 @@ async def _prime_dispatch(
         if rb_claim.in_flight:
             await scope.release_slot()
             logger.info(
-                f"[PTC_DISPATCH] Report-back for ptc={rb_ptc} on "
+                f"[HANDOFF_DISPATCH] Report-back for analyst={rb_analyst} on "
                 f"thread {thread_id} has a rowless incumbent "
                 "inside its priming lease; deferring (503 retriable)"
             )
@@ -906,7 +954,7 @@ async def _prime_dispatch(
                 return await steered(existing)
             await scope.release_slot()
             logger.info(
-                f"[PTC_DISPATCH] Retransmit adopted existing run {existing} "
+                f"[HANDOFF_DISPATCH] Retransmit adopted existing run {existing} "
                 f"for thread {thread_id}"
             )
             return JSONResponse({
@@ -924,9 +972,12 @@ async def _prime_dispatch(
             await scope.release_slot()
             if gated_gen:
                 await reserve.retract_dispatch_gen(thread_id, gated_gen, run_id)
+            logger.error(
+                f"Dispatch could not start durably: thread_id={thread_id} run_id={run_id}: {e}"
+            )
             raise HTTPException(
                 status_code=503,
-                detail=f"Dispatch could not start durably: {e}",
+                detail="Dispatch could not start durably",
             )
         if isinstance(first, HandOffSteered):
             await gen.aclose()
@@ -942,16 +993,16 @@ async def _prime_dispatch(
 
     _track_task(asyncio.create_task(
         observe_background_chat_turn(
-            _consume_background_gen(gen, "PTC_DISPATCH", thread_id, run_id),
+            _consume_background_gen(gen, "HANDOFF_DISPATCH", thread_id, run_id),
             model=model,
             user_id=user_id,
             workspace_id=workspace_id,
             thread_id=thread_id,
         ),
-        name=f"ptc-dispatch-{thread_id}-{run_id[:8]}",
+        name=f"handoff-dispatch-{thread_id}-{run_id[:8]}",
     ))
     logger.info(
-        "[PTC_DISPATCH] Started background workflow: "
+        "[HANDOFF_DISPATCH] Started background workflow: "
         f"thread_id={thread_id} run_id={run_id} workspace_id={workspace_id}"
     )
     return JSONResponse({
@@ -1006,8 +1057,9 @@ async def reconnect_to_stream(
                     return
                 yield event
         except Exception as e:
-            logger.error(f"[PTC_RECONNECT] Error: {e}", exc_info=True)
-            yield f'event: error\ndata: {{"error": "Reconnection failed: {str(e)}"}}\n\n'
+            logger.error(f"[AGENT_RECONNECT] Error: {e}", exc_info=True)
+            payload = json.dumps({"error": "Reconnection failed"})
+            yield f"event: error\ndata: {payload}\n\n"
 
     return StreamingResponse(
         stream_reconnection(),
@@ -1024,10 +1076,10 @@ async def watch_thread(thread_id: str, x_user_id: ReadUserId):
 
     Opens a lightweight SSE connection that emits a ``workflow_started`` event
     each time a new workflow begins on this thread (e.g. a report-back
-    after a PTC completes). The connection stays open across the whole chain so
-    N concurrent PTCs' report-backs are all delivered on one subscription; the
-    client reconnects via ``/messages/stream`` per event and closes the watch
-    when ``/status`` reports no more pending report-backs.
+    after an analyst's run completes). The connection stays open across the
+    whole chain so N concurrent analysts' report-backs are all delivered on one
+    subscription; the client reconnects via ``/messages/stream`` per event and
+    closes the watch when ``/status`` reports no more pending report-backs.
 
     Sends keepalive pings every 45 seconds.  Auto-closes after 30 minutes
     to prevent leaked connections from abandoned browser tabs.
@@ -1134,7 +1186,7 @@ async def replay_thread_messages(
             # A member of a shared workspace reads every thread in it.
             await thread_access(thread_id, x_user_id)
 
-        from src.server.services.history.replay import (
+        from src.server.services.history.replay.pages import (
             CheckpointReplayUnavailable,
             PageBudget,
         )
@@ -1234,9 +1286,7 @@ async def replay_thread_messages(
         raise
     except Exception as e:
         logger.exception(f"Error replaying thread {thread_id}: {e}")
-        raise HTTPException(
-            status_code=500, detail=f"Failed to replay thread: {str(e)}"
-        )
+        raise HTTPException(status_code=500, detail="Failed to replay thread")
 
 
 # =============================================================================
@@ -1273,7 +1323,7 @@ async def get_thread_status(
 
         return await read_report_back_slice(thread_id, user_id=meta["user_id"])
 
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
     from src.server.services.thread_status import read_thread_runtime_status
 
     status = await read_thread_runtime_status(
@@ -1286,10 +1336,12 @@ async def get_thread_status(
     # until it does.
     if is_holder(meta["user_id"]):
         status["pending_steers"] = await name_steer_senders(
-            await outbox_db.list_pending_steers(thread_id, with_sender=True)
+            await steers_db.list_pending_steers(thread_id, with_sender=True)
         )
     else:
-        status["pending_steers"] = await outbox_db.list_pending_steers(thread_id)
+        status["pending_steers"] = await steers_db.list_pending_steers(thread_id)
+    # The caller's own: a suggestion is written in one person's voice.
+    status["prompt_suggestion"] = await prompt_suggestion_store.read(thread_id, x_user_id)
     return status
 
 
@@ -1346,6 +1398,10 @@ async def get_dispatches_liveness(
         "",
         description="Comma-separated steer ids to resolve to the run that took each.",
     ),
+    messages: str = Query(
+        "",
+        description="Comma-separated message_agent message ids to read.",
+    ),
 ):
     """Batched, client-keyed dispatch liveness — N cards in one round-trip.
 
@@ -1372,25 +1428,39 @@ async def get_dispatches_liveness(
     that it is omitted, as unowned and unknown ones are, and the client
     falls back to the run it was steered into. A reported hand-off keeps its
     link through its report's ``steer_ids``.
+
+    ``messages`` reads ``message_agent`` sends by their ``message_id``: the
+    thread each went to and ``as_report``, true once the message closed the
+    report-back of the hand-off its sender was working on (it was the
+    sender's last step). Known while the message's outbox row lives, as a
+    steer is; unknown and foreign ids are omitted.
     """
     thread_ids = _liveness_ids(ids, "ids", x_user_id)
     run_ids = _liveness_ids(runs, "runs", x_user_id)
     steer_ids = _liveness_ids(steers, "steers", x_user_id)
+    message_ids = _liveness_ids(messages, "messages", x_user_id)
 
-    if not thread_ids and not run_ids and not steer_ids:
-        return {"liveness": [], "runs": [], "steers": []}
+    if not thread_ids and not run_ids and not steer_ids and not message_ids:
+        return {"liveness": [], "runs": [], "steers": [], "messages": []}
 
+    from src.server.database import agent_messages as messages_db
     from src.server.database.runs import handoff_liveness
     from src.server.database.runs import lifecycle as tl_db
 
     async def _read(fetch, wanted: list[str]) -> dict:
         return await fetch(wanted, x_user_id) if wanted else {}
 
+    async def _messages() -> list:
+        if not message_ids:
+            return []
+        return await messages_db.get_owned_messages(message_ids, x_user_id)
+
     # Independent reads, each on its own pooled connection.
-    rows, run_rows, steer_rows = await asyncio.gather(
+    rows, run_rows, steer_rows, message_rows = await asyncio.gather(
         _read(tl_db.get_latest_attempts_for_threads, thread_ids),
         _read(handoff_liveness.get_owned_runs, run_ids),
         _read(handoff_liveness.get_owned_steers, steer_ids),
+        _messages(),
     )
 
     liveness = []
@@ -1413,6 +1483,8 @@ async def get_dispatches_liveness(
                 "title": row["title"],
                 # Current, where a hand-off recorded the name at the time.
                 "workspace_name": row["workspace_name"],
+                # Null until the thread has a handle, as ``title`` is.
+                "handle": row.get("handle"),
             }
         )
 
@@ -1441,7 +1513,12 @@ async def get_dispatches_liveness(
         for sid, steer in steer_rows.items()
     ]
 
-    return {"liveness": liveness, "runs": pinned, "steers": resolved}
+    return {
+        "liveness": liveness,
+        "runs": pinned,
+        "steers": resolved,
+        "messages": message_rows,
+    }
 
 
 @router.post("/{thread_id}/cancel", status_code=200)
@@ -1482,7 +1559,7 @@ async def send_steer_now(
     """Send a queued message now: a command the agent waits on moves to the
     background, however busy it is, and nothing is stopped. ``sent_now`` is
     false once the message was read or settled, which leaves nothing to do."""
-    await thread_access(thread_id, x_user_id)
+    await turn_access(thread_id, x_user_id)
     from src.server.services.runs.admission import send_steer_now as mark_send_now
 
     return {"sent_now": await mark_send_now(thread_id, request_key, x_user_id)}
@@ -1500,7 +1577,7 @@ async def summarize_thread(
     Endpoint path ``/summarize`` and function name preserved for REST contract
     compatibility — clients may call the older URL.
     """
-    await thread_access(thread_id, x_user_id)
+    await turn_access(thread_id, x_user_id)
     from src.server.handlers.thread_maintenance import trigger_compaction
 
     return await trigger_compaction(thread_id, user_id=x_user_id)
@@ -1509,7 +1586,7 @@ async def summarize_thread(
 @router.post("/{thread_id}/offload", status_code=200)
 async def offload_thread(thread_id: str, x_user_id: CurrentUserId):
     """Hide large tool arguments and stale Read results from the model (Tier 1 only)."""
-    await thread_access(thread_id, x_user_id)
+    await turn_access(thread_id, x_user_id)
     from src.server.handlers.thread_maintenance import trigger_offload
 
     return await trigger_offload(thread_id, user_id=x_user_id)
@@ -1517,8 +1594,8 @@ async def offload_thread(thread_id: str, x_user_id: CurrentUserId):
 
 @router.get("/{thread_id}/context")
 async def get_thread_context(thread_id: str, x_user_id: ReadUserId):
-    """What the thread's next model call sends ahead of its messages, in
-    tokens by part. Counted on request, for the composer's context panel."""
+    """Tokens ahead of the conversation, by part. An active Claude Code
+    session reports the prefix it holds. Other calls use the next launch."""
     await thread_access(thread_id, x_user_id)
     from src.server.handlers.thread_context import read_context_parts
 
@@ -1570,8 +1647,10 @@ async def retry_thread(
 
     The path holds a computer's token to the send guard as a send's does,
     and a retry on another computer waits for the user's OK here, before the
-    admission. Its origin is not stamped: the retry runs the stored turn
-    again, whoever sent that.
+    admission. Its origin is not stamped but read off the turn's query row:
+    the retry runs the stored turn again as whoever sent it, so an
+    automation's or another agent's turn keeps its reach and is not read as
+    the user writing.
     """
     from src.server.database.runs import lifecycle as tl_db
     from src.server.handlers.chat.admission_gate import admission_conflict_detail
@@ -1581,7 +1660,7 @@ async def retry_thread(
         can_retry,
         input_rerun_request,
         read_pending_input,
-        retried_wake_fields,
+        retried_replay_fields,
     )
 
     checked = await cli_approval.admit_retry(raw_request, principal, thread_id, body)
@@ -1589,7 +1668,7 @@ async def retry_thread(
     scope = RunScope(user_id=auth.user_id, burst_slot_id=auth.burst_slot_id)
 
     try:
-        access = await thread_access(thread_id, auth.user_id)
+        access = await turn_access(thread_id, auth.user_id)
 
         # I6: refuse before any durable row when the event transport is down.
         await _assert_stream_transport_ready()
@@ -1675,18 +1754,30 @@ async def retry_thread(
                 reasoning_effort=(body.reasoning_effort if body else None),
                 fast_mode=(body.fast_mode if body else None),
                 keep_full_context=bool(body and body.keep_full_context),
-                **await retried_wake_fields(thread_id, latest["turn_index"]),
+                **await retried_replay_fields(thread_id, latest["turn_index"]),
             )
-    except BaseException:
+    except BaseException as refused:
         # The admission above acquired a burst slot; every
         # early exit above bypasses _handle_send_message, whose own guard
         # normally releases it — without this, repeated stale retries
         # exhaust the user's burst allowance until TTL expiry.
         await scope.release_slot()
+        # A retransmit whose first copy started after the probe above finds
+        # that copy as the latest attempt, so it is answered as the copy.
+        if (
+            body
+            and body.request_key
+            and isinstance(refused, HTTPException)
+            and isinstance(refused.detail, dict)
+            and refused.detail.get("code") in _RETRY_VALIDATION_CODES
+        ):
+            await _reject_duplicate_request(thread_id, body.request_key, auth.user_id)
         raise
 
     if checked is not None:
         request = request.model_copy(update={"checked_computer_id": checked})
+    if body and body.require_side_chat:
+        request = request.model_copy(update={"require_side_chat": True})
     # Retry provenance travels as a route-internal parameter, never in the
     # body.
     return await _handle_send_message(

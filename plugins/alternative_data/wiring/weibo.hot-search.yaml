@@ -1,0 +1,4 @@
+provider: tikhub
+endpoint: /api/v1/weibo/web_v2/fetch_hot_search
+max_cost_usd: 0.0025
+records: realtime

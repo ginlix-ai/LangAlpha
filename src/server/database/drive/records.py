@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
-    from ptc_agent.core.sandbox.livefs_mount import CallContext
+    from harness.core.sandbox.livefs_mount import CallContext
 
 ActorKind = Literal["person", "agent", "system"]
 Via = Literal["app", "cli", "tool", "mount", "api", "import"]
@@ -36,6 +36,9 @@ ErrorCode = Literal[
     "not_memo",
     "not_text",
     "invalid",
+    "read_only",
+    "not_ready",
+    "source_moved",
 ]
 
 #: How long the source of a rename over a file is kept as a delete notice.
@@ -51,7 +54,8 @@ EXPIRED_SQL = (
 
 
 #: A space's bytes by what keeps them. ``live``: content any live entry's
-#: versions reference, which the allowance counts. ``trash``: content only
+#: versions reference, or a file withdrawn from a knowledge base entry
+#: (``COUNTED_SQL``), which the allowance counts. ``trash``: content only
 #: trashed entries reference, which it does not. Content both reference is
 #: counted once, as live. ``released``: replaced copies no version keeps,
 #: waiting to be freed (``released_at``; a row is released exactly while no
@@ -63,11 +67,44 @@ EXPIRED_SQL = (
 #: A space's counts (migration 150's ``COUNTERS``): ``live`` bytes a live
 #: file's version holds, ``trash`` bytes only deleted entries hold,
 #: ``released`` copies awaiting their free, and every entry row.
-COUNTS_SQL = """
-    SELECT held_bytes - released_bytes - gone_bytes AS live, gone_bytes AS trash,
+LIVE_SQL = "held_bytes - released_bytes - gone_bytes"
+#: Whether the entry ``e`` counts its versions' bytes as live (migration
+#: 167's counters): live, or withdrawn from a knowledge base entry, whose
+#: history it is. Its trash, tombstones and purged rows count as gone.
+COUNTED_SQL = "(e.deleted_at IS NULL OR e.ended = 'withdrawn')"
+#: The entries whose versions' bytes count as gone: in the trash, a
+#: tombstone. Never a withdrawn file, which a purge must not take.
+GONE_SQL = f"NOT {COUNTED_SQL}"
+COUNTS_SQL = f"""
+    SELECT {LIVE_SQL} AS live, gone_bytes AS trash,
            released_bytes AS released, entry_count AS entries
       FROM drive_spaces WHERE space_id = %(space)s
 """
+
+
+def kb_read_only(folder: str) -> str:
+    """Why a change to the knowledge base ``folder`` was refused."""
+    return f"{folder} is a knowledge base, which changes only by publishing to it."
+
+
+def kb_publish_how_to(folder: str) -> str:
+    """How an agent changes an entry of the knowledge base ``folder``, which
+    every client that refuses such a change says as it is."""
+    return (
+        "Change it only when the user asks: copy it into `personal/`, change it there, "
+        f"then `la knowledge publish <drive path> --to {folder}`, with `--update <entry>` for "
+        f"an entry `la knowledge ls {folder}` already lists."
+    )
+
+
+def read_only(space: Space) -> DriveError:
+    """A change to a knowledge base other than a publish, with how one is
+    made."""
+    if space.purpose == "files":
+        return DriveError("read_only", f"{space.folder} is read-only in this workspace.")
+    return DriveError(
+        "read_only", f"{kb_read_only(space.folder)} {kb_publish_how_to(space.folder)}"
+    )
 
 
 def over_quota() -> DriveError:
@@ -152,13 +189,73 @@ class DriveBusy(DriveError):
         super().__init__("unavailable", "Too many saves at once; retry shortly")
 
 
+SpaceKind = Literal["personal", "team", "org"]
+#: ``files``: the Drive every member edits. ``knowledge``: an organization's
+#: or team's knowledge base, which changes only by publishing (migration 167).
+SpacePurpose = Literal["files", "knowledge"]
+
+#: ``drive_spaces.kind IN`` the knowledge bases' stored kinds (migration
+#: 167), as SQL; ``spaces`` maps a stored kind to a ``Space``'s.
+KB_KINDS_SQL = "('kb_org', 'kb_team')"
+
+#: The folder of an organization's space, and the start of every team's.
+ORG_FOLDER = "org"
+TEAM_FOLDER_PREFIX = "team-"
+#: The same for their knowledge bases.
+KB_ORG_FOLDER = "kb-org"
+KB_TEAM_FOLDER_PREFIX = "kb-team-"
+
+#: The ``bytes_owner`` of a team's or organization's space is this and its id.
+SHARED_BYTES_PREFIX = "drive-space-"
+
+
+def is_space_owner(user_id: object) -> bool:
+    """Whether an id is a team's or organization's space standing where a
+    person's would (``Space.bytes_owner``)."""
+    return isinstance(user_id, str) and user_id.startswith(SHARED_BYTES_PREFIX)
+
+
 @dataclass(frozen=True)
 class Space:
     space_id: str
-    kind: Literal["personal", "team", "org"]
+    kind: SpaceKind
     #: The owner of a personal space.
     user_id: str | None
     created_at: datetime
+    #: The organization of a team's or organization's space, as the account
+    #: names it.
+    org_id: str | None = None
+    #: The team of a team's space.
+    team_id: str | None = None
+    #: The team's or organization's name as a member's account last showed
+    #: it; None for a personal space.
+    name: str | None = None
+    #: The one path segment the space appears as under ``.agents/drive/``,
+    #: and a name that opens it: ``personal``, ``org`` or ``team-<slug>``.
+    folder: str = "personal"
+    #: Whether the caller it was reached for may delete here for good:
+    #: false on a row read for no caller (the sweep, ``get_space``).
+    manager: bool = False
+    purpose: SpacePurpose = "files"
+    # A workspace's grant, never inherited by the members' own Drives.
+    grant_workspace_id: str | None = None
+    grantor: str | None = None
+    read_only: bool = False
+
+    @property
+    def writable(self) -> bool:
+        """Knowledge bases require publishing. Workspace grants can limit files to reads."""
+        return self.purpose == "files" and not self.read_only
+
+    @property
+    def bytes_owner(self) -> str:
+        """The id object storage and the blob registry key the space's bytes
+        under. A shared space's are its own, not any member's, so they stay
+        when the person who saved them leaves."""
+        if self.kind == "personal":
+            assert self.user_id is not None
+            return self.user_id
+        return f"{SHARED_BYTES_PREFIX}{self.space_id}"
 
 
 @dataclass(frozen=True)
@@ -284,6 +381,10 @@ class Usage:
     max_file_bytes: int
     #: The largest file an upload in parts may carry.
     max_upload_bytes: int
+    #: Live bytes across the organization's spaces, this one's included, for
+    #: a team's or organization's space whose allowance is the
+    #: organization's (``max_bytes``); None for a space with its own.
+    pool_bytes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -407,18 +508,25 @@ class HistoryRule:
 
 @dataclass(frozen=True)
 class Limits:
-    #: None: no cap on bytes.
+    #: What the space may keep live: its allowance, less what the other
+    #: spaces sharing it keep. None: no cap on bytes.
     max_space_bytes: int | None
     max_entries: int
-    #: Bytes the trash alone may keep before its oldest items are purged;
-    #: None with no cap on bytes, when only the trash's days bound it.
-    #: Released copies waiting out their grace count toward it too.
+    #: Bytes the space's own trash may keep before its oldest items are
+    #: purged; None with no cap on bytes, when only the trash's days bound
+    #: it. Released copies waiting out their grace count toward it too.
     max_trash_bytes: int | None
     #: The largest file the space takes, by any route.
     max_file_bytes: int
     #: The most one request carries whole in a worker's memory.
     max_request_bytes: int
+    #: The allowance the space counts against, its organization's for a
+    #: space that shares one; None: no cap on bytes.
+    allowance_bytes: int | None
     history: HistoryRule = HistoryRule()
+    #: Live bytes the other spaces sharing the allowance kept as the limits
+    #: were read; None for a space that shares it with none.
+    others_live_bytes: int | None = None
 
     def too_large(self, size: int, cap: int | None = None) -> None:
         """Refuse ``size`` past ``cap`` (``max_file_bytes`` unless given)."""
@@ -428,7 +536,7 @@ class Limits:
 
 
 #: ``Actor`` fields and the ``drive_versions`` columns that hold them.
-_ACTOR_COLUMNS = {
+ACTOR_COLUMNS = {
     "kind": "actor_kind",
     "user_id": "actor_user_id",
     "via": "via",
@@ -439,7 +547,7 @@ _ACTOR_COLUMNS = {
     "computer_id": "computer_id",
     "sitting": "sitting",
 }
-_BY = ", ".join(f"v.{col} AS by_{name}" for name, col in _ACTOR_COLUMNS.items())
+_BY = ", ".join(f"v.{col} AS by_{name}" for name, col in ACTOR_COLUMNS.items())
 
 #: Columns named as ``Entry``'s fields; what the head holds and who wrote it
 #: come from the head version.
@@ -472,13 +580,13 @@ EVENT_COLUMNS = (
     " v.status_after, v.tickers_before, v.tickers_after, v.final_seq, v.cleared, "
     + ", ".join(
         "NULL AS by_sitting" if name == "sitting" else f"v.{col} AS by_{name}"
-        for name, col in _ACTOR_COLUMNS.items()
+        for name, col in ACTOR_COLUMNS.items()
     )
 )
 
 
 def _actor(row: dict[str, Any]) -> Actor | None:
-    by = {name: row.pop(f"by_{name}") for name in _ACTOR_COLUMNS}
+    by = {name: row.pop(f"by_{name}") for name in ACTOR_COLUMNS}
     return Actor(**by) if by["kind"] is not None else None
 
 

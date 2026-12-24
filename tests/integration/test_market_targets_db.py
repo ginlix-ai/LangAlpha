@@ -58,7 +58,7 @@ async def thread(patched_get_db_connection, test_db_pool):
 
 
 async def _arm(thread, market: str, value: float):
-    from src.server.database.market_targets import arm_target
+    from src.packs.finance.database.market_targets import arm_target
 
     now = datetime.now(timezone.utc)
     return await arm_target(
@@ -79,7 +79,7 @@ async def test_one_kind_on_both_listings_of_a_symbol_stays_armed(thread):
 
 
 async def test_a_cancel_by_listing_leaves_the_other_listing_armed(thread):
-    from src.server.database.market_targets import cancel_targets
+    from src.packs.finance.database.market_targets import cancel_targets
 
     await _arm(thread, "stock", 13.0)
     await _arm(thread, "index", 21000.0)
@@ -91,7 +91,7 @@ async def test_a_cancel_by_listing_leaves_the_other_listing_armed(thread):
 
 
 async def _arm_on(thread, symbol: str, *, expires_in: timedelta = timedelta(hours=6)):
-    from src.server.database.market_targets import arm_target
+    from src.packs.finance.database.market_targets import arm_target
 
     now = datetime.now(timezone.utc)
     row = await arm_target(
@@ -123,7 +123,7 @@ async def test_two_workers_claiming_the_same_hits_each_win_a_target_once(thread,
     order each listed them in."""
     import asyncio
 
-    from src.server.database.market_targets import fire_targets
+    from src.packs.finance.database.market_targets import fire_targets
 
     symbols = ["AAA", "BBB", "CCC", "DDD", "EEE"]
     rounds = 3
@@ -159,7 +159,7 @@ async def test_two_workers_claiming_the_same_hits_each_win_a_target_once(thread,
 
 
 async def test_a_claim_skips_a_target_no_longer_armed(thread, test_db_pool):
-    from src.server.database.market_targets import cancel_targets, fire_targets
+    from src.packs.finance.database.market_targets import cancel_targets, fire_targets
 
     armed = await _arm_on(thread, "AAA")
     cancelled = await _arm_on(thread, "BBB")
@@ -178,7 +178,7 @@ async def test_a_claim_skips_a_target_no_longer_armed(thread, test_db_pool):
 
 
 async def test_a_thread_reload_reads_that_threads_armed_targets_only(thread):
-    from src.server.database.market_targets import cancel_targets, list_armed_targets
+    from src.packs.finance.database.market_targets import cancel_targets, list_armed_targets
 
     armed = await _arm_on(thread, "AAA")
     cancelled = await _arm_on(thread, "BBB")
@@ -190,7 +190,7 @@ async def test_a_thread_reload_reads_that_threads_armed_targets_only(thread):
 
 async def test_a_workspace_cancel_ends_its_threads_targets_and_no_others(thread, test_db_pool):
     from src.server.database.conversation import create_thread
-    from src.server.database.market_targets import (
+    from src.packs.finance.database.market_targets import (
         cancel_workspace_targets,
         list_armed_targets,
     )

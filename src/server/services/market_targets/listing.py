@@ -12,7 +12,7 @@ from typing import Any, Mapping, NamedTuple, Optional, Tuple
 
 from market_protocol import AssetClass, InstrumentRef, to_legacy_api
 
-from src.data_client.ginlix_data.data_source import index_ticker
+from src.data_client.langalpha_data.data_source import index_ticker
 from src.server.models.automation import (
     MarketType,
     bare_alert_listing,

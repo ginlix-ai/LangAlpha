@@ -40,7 +40,7 @@ import logging
 import os
 from typing import Any, Optional
 
-from .private_query import drop_span_query
+from .private_query import drop_span_query, redact_client_span, redact_client_span_async
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +52,18 @@ _runtime_installed: bool = False
 # Provider handles held for shutdown.
 _tracer_provider = None
 _meter_provider = None
+
+# How the server's requests are traced, for the class patch and the app alike.
+# The ASGI layer otherwise opens a span for every message a request sends or
+# receives: one per event of an SSE stream or WebSocket, all children of the
+# request's own span, which already holds its status and duration. A replay
+# yields its events back to back, thousands on a long thread, faster than
+# the batch processor drains its queue (2048), and a full queue drops its
+# oldest spans, which are other requests' database and HTTP spans.
+FASTAPI_INSTRUMENT_KWARGS: dict[str, Any] = {
+    "server_request_hook": drop_span_query,
+    "exclude_spans": ["receive", "send"],
+}
 
 
 def _is_enabled() -> bool:
@@ -72,7 +84,7 @@ def _install_classpatches() -> None:
     try:
         from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 
-        FastAPIInstrumentor().instrument(server_request_hook=drop_span_query)
+        FastAPIInstrumentor().instrument(**FASTAPI_INSTRUMENT_KWARGS)
     except Exception as exc:  # noqa: BLE001
         logger.warning("OTel FastAPI instrumentor failed: %s", exc)
 
@@ -195,9 +207,20 @@ def _instrumentor_installers() -> dict[str, callable]:
     """
 
     def _httpx() -> None:
-        from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+        from opentelemetry.instrumentation.httpx import (
+            HTTPX2ClientInstrumentor,
+            HTTPXClientInstrumentor,
+        )
 
-        HTTPXClientInstrumentor().instrument()
+        # The OpenAI and Anthropic SDKs send on httpx2, and each instrumentor
+        # sees only its own library's clients.
+        for instrumentor in (HTTPXClientInstrumentor, HTTPX2ClientInstrumentor):
+            instrumentor().instrument(
+                request_hook=redact_client_span, async_request_hook=redact_client_span_async
+            )
+        # The Anthropic SDK opens a span of its own around each call by default,
+        # a second one over the request's. A deployment's own setting wins.
+        os.environ.setdefault("ANTHROPIC_OPEN_TELEMETRY", "false")
 
     def _psycopg() -> None:
         from opentelemetry.instrumentation.psycopg import PsycopgInstrumentor

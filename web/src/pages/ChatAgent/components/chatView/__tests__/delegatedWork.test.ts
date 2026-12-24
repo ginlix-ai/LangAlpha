@@ -6,7 +6,7 @@
  * never age it.
  */
 import { describe, it, expect } from 'vitest';
-import type { ChatMessage, MessageProvenance, PTCAgentProposalState } from '@/types/chat';
+import type { ChatMessage, MessageProvenance, AnalystProposalState } from '@/types/chat';
 import {
   ROSTER_IDLE_TURNS,
   analystCandidates,
@@ -21,10 +21,10 @@ function user(at: number, extra: { provenance?: MessageProvenance; steering?: bo
   };
 }
 
-function assistant(at: number, ptcAgentProposals?: Record<string, PTCAgentProposalState>): ChatMessage {
+function assistant(at: number, analystProposals?: Record<string, AnalystProposalState>): ChatMessage {
   return {
     id: `a${at}`, role: 'assistant', content: '', contentType: 'text', timestamp: new Date(at), isStreaming: false,
-    contentSegments: [], reasoningProcesses: {}, toolCallProcesses: {}, ptcAgentProposals,
+    contentSegments: [], reasoningProcesses: {}, toolCallProcesses: {}, analystProposals,
   };
 }
 

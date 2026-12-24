@@ -1,0 +1,57 @@
+.runtime-report, .runtime-options { font-size: 14px; }
+.runtime-report { margin-top: 14px; }
+.runtime-report > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding-block: 8px;
+}
+.runtime-report > summary span:last-child, .runtime-toggle, .runtime-group small,
+.runtime-report dd, .runtime-report p, .runtime-confirm p, .runtime-group ul {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+.runtime-report summary, .runtime-toggle { cursor: pointer; }
+.runtime-report summary:hover, .runtime-toggle:hover { text-decoration: underline; }
+.runtime-report[open] > summary svg { transform: rotate(90deg); }
+.runtime-report dl { margin: 6px 0 12px; }
+.runtime-report dt { margin-top: 10px; font-size: 13px; }
+.runtime-report code { display: block; font-size: 12px; overflow-wrap: anywhere; color: var(--color-text-secondary); }
+.runtime-report details, .runtime-report li { margin-top: 8px; }
+.runtime-report details summary { padding-block: 5px; }
+.runtime-report ul { max-height: 240px; overflow: auto; overscroll-behavior: contain; }
+.runtime-group {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding-block: 11px;
+  border-bottom: 1px solid var(--color-border-muted);
+}
+.runtime-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-block: 6px;
+  white-space: nowrap;
+}
+.runtime-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+.runtime-packages {
+  grid-column: 1 / -1;
+  margin: 4px 0 4px 26px;
+}
+.runtime-packages h4 { font-size: 13px; font-weight: 500; margin-bottom: 6px; }
+.runtime-packages ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 118px), 1fr));
+  gap: 5px 16px;
+}
+.runtime-packages .runtime-versions {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
+}
+.runtime-packages ul + h4 { margin-top: 16px; }
+.runtime-packages li { overflow-wrap: anywhere; }
+.runtime-packages li span { font-variant-numeric: tabular-nums; }
+.runtime-confirm { display: grid; gap: 8px; justify-items: start; margin-top: 18px; }

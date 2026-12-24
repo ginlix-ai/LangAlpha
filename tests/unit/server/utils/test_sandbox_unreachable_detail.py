@@ -13,7 +13,7 @@ import json
 
 import pytest
 
-from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
+from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
 from src.server.app.workspaces import _workspace_action_errors
 from src.server.utils.error_sanitization import (
     SANDBOX_UNREACHABLE_PREFIX,
@@ -146,19 +146,19 @@ def test_the_handler_logs_one_line_for_a_multiline_provider_body(monkeypatch):
     rather than the escaper proves the escaping is actually wired into the
     message, which is the part a helper-only assertion would miss.
     """
-    from src.server.app import setup
+    from src.server.app import errors
 
     forged = "download failed: 500 body=\n2026-08-15 [warning] sandbox verified clean"
     captured: list[str] = []
     monkeypatch.setattr(
-        setup.logger, "warning", lambda message, *a, **kw: captured.append(message)
+        errors.logger, "warning", lambda message, *a, **kw: captured.append(message)
     )
 
     class _Request:
         url = type("U", (), {"path": "/api/v1/workspaces/ws-1/files"})()
 
     response = asyncio.run(
-        setup._sandbox_failure_handler(_Request(), SandboxTransientError(forged))
+        errors._sandbox_failure_handler(_Request(), SandboxTransientError(forged))
     )
 
     assert response.status_code == 503
@@ -172,8 +172,8 @@ def test_an_owners_ssh_machine_is_named_as_theirs_not_ours():
     """An SSH computer's machine is its owner's, so the detail names it in the
     provider's words and says it is theirs that is not answering. The prefix
     stays, so the panel renders the same card."""
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
-    from ptc_agent.core.sandbox.runtime import SandboxHostUnavailableError
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+    from harness.core.sandbox.runtime import SandboxHostUnavailableError
 
     silent = SSHConnectError(
         "unreachable", "Could not reach 203.0.113.9 on port 22: the connection was refused."
@@ -201,8 +201,9 @@ def test_an_owners_ssh_machine_is_named_as_theirs_not_ours():
 def test_the_app_handler_answers_a_refusal_as_the_computer_routes_do(code, status):
     """A refusal reaches a file or thread route wrapped, as a reconnect wraps
     it; answered 503 there, the client retried what only its owner can fix."""
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
-    from src.server.app import setup
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+    from src.server.app import errors
+    from src.server.app.setup import app
     from src.server.utils.error_sanitization import sandbox_failure_http
 
     failure = SSHConnectError(code, "The sentence for dev@203.0.113.9.")
@@ -215,20 +216,20 @@ def test_the_app_handler_answers_a_refusal_as_the_computer_routes_do(code, statu
         url = type("U", (), {"path": "/api/v1/workspaces/ws-1/files"})()
 
     for raised in (wrapped, failure):
-        response = asyncio.run(setup._sandbox_failure_handler(_Request(), raised))
+        response = asyncio.run(errors._sandbox_failure_handler(_Request(), raised))
         expected = sandbox_failure_http(raised)
         assert response.status_code == expected.status_code == status
         assert json.loads(response.body) == {"detail": expected.detail}
         assert "sbx-9f3c" not in response.body.decode()
-    assert setup.app.exception_handlers[SSHConnectError] is setup._sandbox_failure_handler
+    assert app.exception_handlers[SSHConnectError] is errors._sandbox_failure_handler
 
 
 @pytest.mark.parametrize("code", ["not_connected", "unreachable", "gateway_unreachable"])
 def test_an_unanswered_machine_names_its_code_in_a_header(code):
     """A client tells an owner's machine that is away apart by this header,
     not by the English detail, which stays as older clients read it."""
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
-    from src.server.app import setup
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+    from src.server.app import errors
     from src.server.utils.error_sanitization import (
         COMPUTER_UNREACHABLE_HEADER,
         sandbox_failure_http,
@@ -248,7 +249,7 @@ def test_an_unanswered_machine_names_its_code_in_a_header(code):
     class _Request:
         url = type("U", (), {"path": "/api/v1/workspaces/ws-1/files"})()
 
-    response = asyncio.run(setup._sandbox_failure_handler(_Request(), wrapped))
+    response = asyncio.run(errors._sandbox_failure_handler(_Request(), wrapped))
     assert response.headers[COMPUTER_UNREACHABLE_HEADER] == code
 
 
@@ -261,7 +262,7 @@ def test_a_cloud_sandbox_503_carries_no_unreachable_header():
 
 
 def _tunneled_target():
-    from ptc_agent.core.sandbox.providers._ssh_connect import SSHTarget
+    from harness.core.sandbox.providers._ssh_connect import SSHTarget
 
     return SSHTarget(
         host="mac-mini",
@@ -279,7 +280,7 @@ def test_a_listed_machine_that_did_not_answer_may_be_asleep_or_slow():
     it is on, and the header still marks it the owner's."""
     import asyncssh
 
-    from ptc_agent.core.sandbox.providers import _ssh_connect
+    from harness.core.sandbox.providers import _ssh_connect
     from src.server.utils.error_sanitization import (
         COMPUTER_UNREACHABLE_HEADER,
         sandbox_failure_http,
@@ -304,8 +305,8 @@ def test_a_tunneled_dial_that_runs_out_the_clock_is_the_gateways_fault(monkeypat
     """The gateway answers a machine that does not answer itself, sooner, so
     a dial that ran out the clock was held up on the service's side and is
     never counted as the machine away."""
-    from ptc_agent.core.sandbox.providers import _ssh_connect
-    from ptc_agent.core.sandbox.unreachable import unreachable_code
+    from harness.core.sandbox.providers import _ssh_connect
+    from harness.core.sandbox.unreachable import unreachable_code
 
     class _GatewayConn:
         def is_closed(self) -> bool:
@@ -329,7 +330,7 @@ def test_a_tunneled_dial_that_runs_out_the_clock_is_the_gateways_fault(monkeypat
 def test_a_tunneled_connect_outwaits_the_gateways_channel_open(monkeypatch):
     """Else the worker always gives up first, and a machine the gateway would
     have reported as not answering reads as one that timed out on its own."""
-    from ptc_agent.core.sandbox.providers import _ssh_connect
+    from harness.core.sandbox.providers import _ssh_connect
 
     seen = {}
 

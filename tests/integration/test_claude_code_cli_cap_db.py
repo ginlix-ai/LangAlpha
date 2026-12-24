@@ -32,14 +32,14 @@ async def _threads(user_id: str, *names: str) -> tuple[str, list[str]]:
         workspace = await create_workspace_on_computer(user_id, computer_id=computer_id, name=name)
         thread_id = str(uuid.uuid4())
         await create_thread(conversation_thread_id=thread_id, workspace_id=str(workspace["workspace_id"]),
-                            current_status="in_progress", msg_type="ptc")
+                            current_status="in_progress", msg_type="agent")
         threads.append(thread_id)
     return computer_id, threads
 
 
 async def _turn(thread_id: str, user_id: str, stamp: dict) -> None:
     await start_run(run_id=str(uuid.uuid4()), thread_id=thread_id, request_key=str(uuid.uuid4()), turn_index=1,
-                    metadata={"msg_type": "ptc", "user_id": user_id, **stamp})
+                    metadata={"msg_type": "agent", "user_id": user_id, **stamp})
 
 
 async def _task(thread_id: str, task_id: str, cap: tuple[str, int] | None, *, claude_code: bool = True,
@@ -167,7 +167,7 @@ async def test_an_own_computer_admits_as_many_clis_as_its_owner_set_and_only_its
     workspace = await create_workspace_on_computer(user, computer_id=studio_id, name="Desk")
     thread = str(uuid.uuid4())
     await create_thread(conversation_thread_id=thread, workspace_id=str(workspace["workspace_id"]),
-                        current_status="in_progress", msg_type="ptc")
+                        current_status="in_progress", msg_type="agent")
     assert cli_cap(await get_computer(studio_id)) == 4
 
     assert not await set_computer_setting(studio_id, "someone-else", CLIS_KEY, 2)

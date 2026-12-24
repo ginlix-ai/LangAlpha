@@ -14,8 +14,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ptc_agent.agent.limits import is_pending_read
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.limits import is_pending_read
+from harness.agent.middleware.background_subagent.registry import (
     BackgroundTaskRegistry,
 )
 from src.server.services.commands.control import StopResult
@@ -201,6 +201,17 @@ class TestTheListing:
 
         done = await _call(tool, id="00000000-0000-4000-8000-0000000000a2")
         assert done.content.startswith("No 00000000-0000-4000-8000-0000000000a2 in this conversation.")
+
+    @pytest.mark.asyncio
+    async def test_an_analyst_with_a_handle_is_shown_by_it(self, db):
+        analyst = "00000000-0000-4000-8000-0000000000a1"
+        db.read_owed_analysts.return_value = [
+            {"thread_id": analyst, "workspace_name": "Semis", "title": "NVDA margins", "handle": "nvda-margins"}
+        ]
+
+        listed = await _call(_tool(analysts=True))
+
+        assert "nvda-margins" in listed.content and analyst not in listed.content
 
     @pytest.mark.asyncio
     async def test_an_analyst_detail_whose_registry_cannot_be_read_says_so(self, db):
@@ -454,7 +465,8 @@ class TestStop:
         message = await _call(stop="bg-000000000001")
 
         assert message.content == (
-            "ERROR: Could not stop bg-000000000001, so it may still be running: no route"
+            "ERROR: Could not stop bg-000000000001, so it may still be running. Call stop "
+            "again in a moment; if it fails again, tell the user."
         )
 
     @pytest.mark.asyncio

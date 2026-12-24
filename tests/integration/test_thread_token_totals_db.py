@@ -47,7 +47,7 @@ async def thread(seed_workspace, patched_get_db_connection):
         conversation_thread_id=thread_id,
         workspace_id=str(seed_workspace["workspace_id"]),
         current_status="completed",
-        msg_type="ptc",
+        msg_type="agent",
     )
     return thread_id, str(seed_workspace["workspace_id"]), seed_workspace["user_id"]
 

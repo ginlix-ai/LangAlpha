@@ -1,22 +1,6 @@
-/**
- * The machines behind the workspace gallery, and the one place to add and
- * manage them.
- *
- * Deliberately a dialog rather than a page: a computer is infrastructure a
- * user visits to manage, not a place they work. Tier, name and storage all
- * belong to the machine, so they live here rather than on any one workspace's
- * menu, where changing them would silently change its siblings.
- *
- * Each machine is a card on a rail, drawn as the machine it is, and the
- * reader clicks through them one at a time; the last card adds another. A
- * card's Details takes the rail's place with the rest of that machine.
- *
- * The dialogs it opens (New computer, Change spec, Make primary, Remove,
- * Reinstall, Reconnect, a Claude Code token's) take its place rather than
- * piling on top: while one is open this panel steps back, and the page stays
- * dimmed exactly as much as with this panel alone.
- */
-import { Suspense, useEffect, useId, useRef, useState } from 'react';
+/** Shared computer actions and confirmations for the Settings page and the
+ * dialog accessed from chat. Only the dialog needs the rail and backdrop. */
+import { Suspense, useEffect, useId, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { AnimatePresence } from '@/lib/framer';
@@ -24,6 +8,10 @@ import { AnimatePresence } from '@/lib/framer';
 import { SwapCell } from '@/components/ui/crossfade';
 import { ModalShell } from '@/components/ui/ModalShell';
 import { Loader } from '@/components/ui/loader';
+import { useWorkspaceCapabilities } from '@/hooks/useSharedWorkspaces';
+import { useQuery } from '@tanstack/react-query';
+import { workspaceDetailQuery } from '../utils/workspaceQueries';
+import { Button } from '@/components/ui/button';
 import { useHomeWorkspaceId } from '@/hooks/useHomeWorkspace';
 import { CLAUDE_CODE_CONNECTION } from '@/lib/claudeCode';
 import { lazyWithMotion } from '@/lib/lazyWithMotion';
@@ -37,6 +25,7 @@ import { useReleaseRefusedRemoteControl, useThisMac, useThisMacAvailability } fr
 import { openComputerSpec, type ComputersPanelView, type ComputersReturn } from '../hooks/computerPanelStore';
 import {
   deletedBeforeRefusal,
+  pendingFor,
   primaryName,
   removalEndedMessage,
   removeRefusalMessage,
@@ -53,6 +42,7 @@ import { ComputerRail, type RailStart } from './computerRail';
 import type { MachineActions } from './computerParts';
 import './computerCards.css';
 import FilesBackupOffDialog from './FilesBackupOffDialog';
+import KeepAwakeDialog from './KeepAwakeDialog';
 import RemoveComputerDialog from './RemoveComputerDialog';
 import ReinstallDialog from './ReinstallDialog';
 import MakePrimaryDialog, { type MakePrimaryChoice } from './MakePrimaryDialog';
@@ -73,8 +63,7 @@ import { apiErrorObject, apiErrorReason, apiErrorStatus } from '../utils/api';
 import { denialMessage } from '../utils/denialMessage';
 import { folderMarkedOwner } from '../utils/sshLimit';
 import { computerNameTakenMessage } from '../utils/computerName';
-import { liveComputers, tunnelDown } from '../utils/computerStatus';
-import { pairedElsewhere } from './startFailure';
+import { liveComputers, ownConnection, ownMachineOffline } from '../utils/computerStatus';
 import { withCopy } from '@/i18n';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -118,32 +107,31 @@ type CreateForm = 'closed' | 'fromRail' | 'awaitingRoom' | 'destination';
 /** A machine's Claude Code token dialog: the sheet, for what it does, or the removal. */
 type ClaudeCodeDialog = { computerId: string; action: SheetAction | 'remove' };
 
-/** True while `mutation` is running for the machine `computerId`. */
-function pendingFor(mutation: { isPending: boolean; variables?: { computerId: string } }, computerId: string): boolean {
-  return mutation.isPending && mutation.variables?.computerId === computerId;
+export function ComputerSettings({ computerId, onClose }: { computerId: string; onClose: () => void }) {
+  return <ComputersPanel inline opened={{ view: 'details', computerId, returnTo: 'settings' }} onClose={onClose} />;
 }
 
 function ComputersPanel({
+  inline = false,
   opened,
   onClose,
   covered = false,
   currentWorkspaceId = null,
   stacked = false,
-}: Omit<ComputersDialogProps, 'panel' | 'opening'> & { opened: ComputersPanelView }) {
+}: Omit<ComputersDialogProps, 'panel' | 'opening'> & { opened: ComputersPanelView; inline?: boolean }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const titleId = useId();
   const capNoteId = useId();
   const [createForm, setCreateForm] = useState<CreateForm>(opened.view === 'create' ? 'awaitingRoom' : 'closed');
-  // Opened from a place that lists the machines (Settings, Claude Code's
-  // view), which stands in for the rail: the rail never shows, and leaving the
-  // details or the form closes the panel onto that place.
+  // A direct opening closes back onto the caller without visiting the rail.
   const returnTo = opened.returnTo ?? null;
+  const workspace = typeof returnTo === 'object' ? returnTo : null;
   // The machine whose details have taken the rail's place.
   const [detailId, setDetailId] = useState<string | null>(opened.view === 'details' ? opened.computerId : null);
-  // The details take the rail's height, so the dialog keeps its size both ways.
-  const railViewRef = useRef<HTMLDivElement>(null);
-  const [viewHeight, setViewHeight] = useState<number | null>(null);
+  // The setting the opening's details land on, used once: opening a machine
+  // from the list later starts on the way back, as any plain open does.
+  const [landsOn, setLandsOn] = useState(opened.view === 'details' ? opened.focus : undefined);
   // Where the rail starts each time it mounts: the card it was opened onto,
   // or the one whose details it comes back from, with focus on its Details.
   const [railStart, setRailStart] = useState<RailStart>({
@@ -155,19 +143,28 @@ function ComputersPanel({
   // The machine this panel just created, brought to the middle of the rail
   // until the rail is left.
   const [arrivingId, setArrivingId] = useState<string | null>(null);
-  const [removeTargetId, setRemoveTargetId] = useState<string | null>(null);
-  const [primaryTargetId, setPrimaryTargetId] = useState<string | null>(null);
-  const [backupOffTargetId, setBackupOffTargetId] = useState<string | null>(null);
-  const [reinstallTargetId, setReinstallTargetId] = useState<string | null>(null);
-  const [reconnectTargetId, setReconnectTargetId] = useState<string | null>(null);
-  const [reconnectAfterStopId, setReconnectAfterStopId] = useState<string | null>(null);
+  const [target, setTarget] = useState<{
+    action: 'remove' | 'primary' | 'backupOff' | 'keepAwake' | 'reinstall' | 'reconnect';
+    id: string;
+  } | null>(null);
   // The machine whose Claude Code token a sheet adds or replaces, or a
   // confirmation removes.
   const [claudeCodeDialog, setClaudeCodeDialog] = useState<ClaudeCodeDialog | null>(null);
   // The source the Add dialog opens on when a reconnect sends the user there.
   const [createPick, setCreatePick] = useState<string | null>(null);
 
-  const { data, isLoading, refetch: refetchComputers } = useComputers();
+  const { data, isLoading, isError, refetch: refetchComputers } = useComputers();
+  const binding = useQuery({
+    ...workspaceDetailQuery(workspace?.workspaceId ?? ''),
+    enabled: !!workspace,
+    staleTime: 0,
+    retry: false,
+  });
+  const { machineSettings } = useWorkspaceCapabilities(workspace?.workspaceId);
+  const moved = !!workspace && (!machineSettings || (binding.isSuccess && binding.data.computer_id !== detailId));
+  useEffect(() => {
+    if (moved) onClose();
+  }, [moved, onClose]);
   const computers = data?.computers ?? [];
   // Read off the live list, so a row that leaves it (removed elsewhere, or by
   // this dialog) closes its confirmation rather than leaving a stale copy.
@@ -177,29 +174,24 @@ function ComputersPanel({
   // can be ahead of it (Claude Code's view polls its own rows), so the list is
   // read once more; still missing (removed here or elsewhere), there is no
   // rail to fall back to, so the panel goes.
-  const detailMissing = !!returnTo && detailId !== null && !detail && !isLoading;
+  const missingTarget = !!returnTo && detailId !== null && !detail;
+  const detailMissing = missingTarget && !isLoading && !isError;
   useEffect(() => {
     if (!detailMissing) return;
     let current = true;
     void refetchComputers().then((result) => {
-      if (current && !result.data?.computers.some((c) => c.computer_id === detailId)) onClose();
+      if (current && result.isSuccess && !result.data?.computers.some((c) => c.computer_id === detailId)) onClose();
     });
     return () => {
       current = false;
     };
   }, [detailMissing, detailId, refetchComputers, onClose]);
-  const removeTarget = find(removeTargetId);
-  const primaryTarget = find(primaryTargetId);
-  const backupOffTarget = find(backupOffTargetId);
-  const reinstallTarget = find(reinstallTargetId);
-  const reconnectTarget = find(reconnectTargetId);
-  // A stop another caller already holds answers stopping. Reconnect opens
-  // once the row reads stopped, and gives up on any other status.
-  const stoppingForReconnect = find(reconnectAfterStopId);
-  if (reconnectAfterStopId && stoppingForReconnect?.status !== 'stopping') {
-    if (stoppingForReconnect?.status === 'stopped') setReconnectTargetId(reconnectAfterStopId);
-    setReconnectAfterStopId(null);
-  }
+  const removeTarget = find(target?.action === 'remove' ? target.id : null);
+  const primaryTarget = find(target?.action === 'primary' ? target.id : null);
+  const backupOffTarget = find(target?.action === 'backupOff' ? target.id : null);
+  const keepAwakeTarget = find(target?.action === 'keepAwake' ? target.id : null);
+  const reinstallTarget = find(target?.action === 'reinstall' ? target.id : null);
+  const reconnectTarget = find(target?.action === 'reconnect' ? target.id : null);
   const claudeCodeComputer = find(claudeCodeDialog?.computerId ?? null);
   const claudeCodeTarget = claudeCodeComputer && computerTokenTarget(claudeCodeComputer);
   const { data: providerData, isLoading: providersLoading } = useComputerProviders({ enabled: true });
@@ -278,9 +270,9 @@ function ComputersPanel({
     : null;
   // A machine that can't be reached can't hand its files over, so Home comes
   // from its last backup. Home's placement says so as of its last read; the
-  // row's tunnel flag is only as fresh as the list.
+  // row's status is only as fresh as the list.
   const homeFromBackup = !!removeTarget && (
-    placement?.computer_id === removeTarget.computer_id ? placement.unreachable : tunnelDown(removeTarget)
+    placement?.computer_id === removeTarget.computer_id ? placement.unreachable : ownMachineOffline(removeTarget)
   );
 
   const actionsFor = (computer: Computer): MachineActions => {
@@ -299,39 +291,28 @@ function ComputersPanel({
       // it could only come back as it was then.
       setFilesBackup: (enabled) => {
         if (enabled) setFilesBackup.mutate({ computerId, enabled });
-        else setBackupOffTargetId(computerId);
+        else setTarget({ action: 'backupOff', id: computerId });
       },
       remove: () => {
         remove.reset();
-        setRemoveTargetId(computerId);
+        setTarget({ action: 'remove', id: computerId });
       },
       reinstall: () => {
         reinstall.reset();
-        setReinstallTargetId(computerId);
+        setTarget({ action: 'reinstall', id: computerId });
       },
+      // A machine that paired with another account has lost its connection,
+      // which the server reads as disconnected, so the dialog opens at once.
       reconnect: () => {
         reconnect.reset();
-        // A computer whose machine paired with another account runs on
-        // nothing. The reconnect takes only a stopped one, so the dialog
-        // opens once it stopped, and a stop that failed says so here.
-        if (computer.status !== 'running' || !pairedElsewhere(computer)) {
-          setReconnectTargetId(computerId);
-          return;
-        }
-        power.mutate(
-          { computerId, action: 'stop' },
-          {
-            onSuccess: (res) =>
-              res.status === 'stopped' ? setReconnectTargetId(computerId) : setReconnectAfterStopId(computerId),
-          },
-        );
+        setTarget({ action: 'reconnect', id: computerId });
       },
       movingHome: homeMoving?.target_computer_id === computerId,
       // One move at a time per user, and Home's is the one this button starts.
       makePrimaryHeld: !!homeMoving || makePrimary.isPending,
       makePrimary: () => {
         makePrimary.reset();
-        setPrimaryTargetId(computerId);
+        setTarget({ action: 'primary', id: computerId });
       },
       claudeCodeToken: (action) => setClaudeCodeDialog({ computerId, action }),
       removeClaudeCodeToken: () => setClaudeCodeDialog({ computerId, action: 'remove' }),
@@ -340,9 +321,9 @@ function ComputersPanel({
 
   // Leaving the rail ends an arrival, so coming back never draws it again.
   const openDetails = (computer: Computer) => {
-    setViewHeight(shownHeight(railViewRef.current));
     setRailStart((last) => ({ id: computer.computer_id, index: 0, focus: true, visit: last.visit + 1 }));
     setArrivingId(null);
+    setLandsOn(undefined);
     setDetailId(computer.computer_id);
   };
 
@@ -354,9 +335,14 @@ function ComputersPanel({
   const submitCreate = (body: ComputerCreate) => {
     create.mutate(body, {
       onSuccess: (row) => {
-        // The place it returns to shows the new machine, preparing, as its own row.
+        // This Mac, just paired: asked once whether it stays awake.
+        const asks = ownConnection(row)?.keepAwake === 'unasked';
+        if (asks) setTarget({ action: 'keepAwake', id: row.computer_id });
+        // The place it returns to shows the new machine, preparing, as its
+        // own row; a question still to ask keeps the panel until it is answered.
         if (returnTo) {
-          onClose();
+          if (!asks) onClose();
+          else setCreateForm('closed');
           return;
         }
         setCreateForm('closed');
@@ -387,7 +373,7 @@ function ComputersPanel({
       onSuccess: ({ workspaces_deleted: deleted, kept }) => {
         // Kept, the row's removal says why, here.
         if (kept) return;
-        setRemoveTargetId(null);
+        setTarget(null);
         if (currentWorkspaceId && deleted.includes(currentWorkspaceId)) navigate('/chat');
       },
       onError: (err) => {
@@ -403,7 +389,7 @@ function ComputersPanel({
     if (!reinstallTarget || reinstall.isPending) return;
     reinstall.mutate(
       { computerId: reinstallTarget.computer_id, body },
-      { onSuccess: () => setReinstallTargetId(null) },
+      { onSuccess: () => setTarget(null) },
     );
   };
 
@@ -411,7 +397,7 @@ function ComputersPanel({
     if (!reconnectTarget || reconnect.isPending) return;
     reconnect.mutate(
       { computerId: reconnectTarget.computer_id, ...vars },
-      { onSuccess: () => setReconnectTargetId(null) },
+      { onSuccess: () => setTarget(null) },
     );
   };
 
@@ -422,100 +408,120 @@ function ComputersPanel({
 
   const confirmFilesBackupOff = () => {
     if (backupOffTarget) setFilesBackup.mutate({ computerId: backupOffTarget.computer_id, enabled: false });
-    setBackupOffTargetId(null);
+    setTarget(null);
   };
 
   // Backup goes on first where it was off, in the same request.
   const confirmMakePrimary = ({ turnOnBackup, fromBackup }: MakePrimaryChoice) => {
     if (!primaryTarget || makePrimary.isPending) return;
     const { computer_id: computerId, name } = primaryTarget;
-    makePrimary.mutate({ computerId, name, fromBackup, turnOnBackup }, { onSuccess: () => setPrimaryTargetId(null) });
+    makePrimary.mutate({ computerId, name, fromBackup, turnOnBackup }, { onSuccess: () => setTarget(null) });
   };
+
+  const content = (
+    <>
+      {(isError && (!data || missingTarget)) || (workspace && binding.isError) ? (
+        <div role="alert" className="flex items-center justify-center gap-3 py-6 text-sm">
+          {t('computer.options.computerFailed')}
+          <Button variant="outline" size="sm" onClick={() => {
+            void refetchComputers();
+            if (workspace) void binding.refetch();
+          }}>{t('computers:computer.page.retryBrowser')}</Button>
+        </div>
+      ) : isLoading || moved || (workspace && !binding.isFetchedAfterMount) ? (
+        <div className="flex items-center gap-2 py-6 justify-center" style={{ color: 'var(--color-text-tertiary)' }}>
+          <Loader size={14} style={{ color: 'var(--color-accent-primary)' }} />
+          <span className="text-sm">{t('computers:computer.loading', 'Loading computers')}</span>
+        </div>
+      ) : (
+        <SwapCell swapKey={detail ? `details:${detail.computer_id}` : `rail:${railStart.visit}`} as="div" enterDuration={DURATION.enter} sizeToIncoming>
+          {detail ? (
+            <ComputerDetails
+              computer={detail}
+              index={inline ? undefined : computers.indexOf(detail) + 1}
+              total={computers.length}
+              onBack={returnTo ? onClose : () => setDetailId(null)}
+              backLabel={!inline && returnTo ? returnLabel(t, returnTo) : undefined}
+              workspaceId={workspace?.workspaceId}
+              thisMac={thisMac.of(detail)}
+              showProvider={showProvider}
+              actions={actionsFor(detail)}
+              focus={landsOn}
+            />
+          ) : returnTo ? null : (
+            <ComputerRail
+              computers={computers}
+              start={railStart}
+              arrivingId={arrivingId}
+              card={(computer, place) => (
+                <ComputerCard
+                  computer={computer}
+                  place={place}
+                  thisMac={thisMac.of(computer)}
+                  showProvider={showProvider}
+                  actions={actionsFor(computer)}
+                  onOpenDetails={() => openDetails(computer)}
+                />
+              )}
+              onCreate={openCreate}
+              newNote={newComputerNote(t, providerData?.providers)}
+              held={createHeld}
+              heldNoteId={capNoteId}
+            />
+          )}
+        </SwapCell>
+      )}
+
+      {!detail && createHeld && (
+        <div className="flex flex-col gap-1">
+          <p id={capNoteId} className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+            {t('computers:computer.capReached', 'You have as many computers as your plan allows. Remove one to add another.')}
+          </p>
+          <PlanUpgradeHint
+            lead={t('computers:computer.capPlanLimited', 'Need more computers than your plan includes?')}
+            testId="computers-cap-plan-cta"
+          />
+        </div>
+      )}
+
+      {error && (
+        <p className="text-sm" role="alert" style={{ color: 'var(--color-icon-danger)' }}>
+          {error}
+        </p>
+      )}
+    </>
+  );
 
   return (
     <>
-      <ModalShell
-        labelId={titleId}
-        title={t('computer.computers', 'Computers')}
-        subtitle={t('computer.computersDesc', 'Your workspaces are folders on these machines. Starting or stopping one affects every workspace it holds.')}
-        onClose={onClose}
-        width="wide"
-        density="form"
-        stacked={stacked}
-        covered={
-          covered ||
-          createForm !== 'closed' ||
-          !!removeTarget ||
-          !!primaryTarget ||
-          !!backupOffTarget ||
-          !!reinstallTarget ||
-          !!reconnectTarget ||
-          !!claudeCodeComputer
-        }
-      >
-        {isLoading ? (
-          <div className="flex items-center gap-2 py-6 justify-center" style={{ color: 'var(--color-text-tertiary)' }}>
-            <Loader size={14} style={{ color: 'var(--color-accent-primary)' }} />
-            <span className="text-sm">{t('computer.loading', 'Loading computers')}</span>
-          </div>
-        ) : (
-          <SwapCell swapKey={detail ? `details:${detail.computer_id}` : `rail:${railStart.visit}`} as="div" enterDuration={DURATION.enter} sizeToIncoming>
-            {detail ? (
-              <ComputerDetails
-                computer={detail}
-                index={computers.indexOf(detail) + 1}
-                total={computers.length}
-                height={viewHeight}
-                onBack={returnTo ? onClose : () => setDetailId(null)}
-                backLabel={returnTo ? returnLabel(t, returnTo) : undefined}
-                thisMac={thisMac.of(detail)}
-                showProvider={showProvider}
-                actions={actionsFor(detail)}
-              />
-            ) : returnTo ? null : (
-              <div ref={railViewRef}>
-                <ComputerRail
-                  computers={computers}
-                  start={railStart}
-                  arrivingId={arrivingId}
-                  card={(computer, place) => (
-                    <ComputerCard
-                      computer={computer}
-                      place={place}
-                      thisMac={thisMac.of(computer)}
-                      showProvider={showProvider}
-                      actions={actionsFor(computer)}
-                      onOpenDetails={() => openDetails(computer)}
-                    />
-                  )}
-                  onCreate={openCreate}
-                  newNote={newComputerNote(t, providerData?.providers)}
-                  held={createHeld}
-                  heldNoteId={capNoteId}
-                />
-              </div>
-            )}
-          </SwapCell>
-        )}
-
-        {createHeld && (
-          <div className="flex flex-col gap-1">
-            <p id={capNoteId} className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-              {t('computer.capReached', 'You have as many computers as your plan allows. Remove one to add another.')}
-            </p>
-            <PlanUpgradeHint
-              lead={t('computer.capPlanLimited', 'Need more computers than your plan includes?')}
-              testId="computers-cap-plan-cta"
-            />
-          </div>
-        )}
-
-        {error && (
-          <p className="text-sm" role="alert" style={{ color: 'var(--color-icon-danger)' }}>
-            {error}
-          </p>
-        )}
-      </ModalShell>
+      {inline ? content : (
+        <ModalShell
+          labelId={titleId}
+          title={workspace ? t('chatView:chat.computerSettings') : t('computers:computer.computers', 'Computers')}
+          subtitle={!returnTo && !detail && t('computers:computer.computersDesc', 'Your workspaces are folders on these machines. Starting or stopping one affects every workspace it holds.')}
+          onClose={onClose}
+          width="wide"
+          density="form"
+          // The details change height as a machine changes state; held from the
+          // top, the panel grows and shrinks below its header rather than
+          // sliding up and down to stay centred.
+          anchor="top"
+          stacked={stacked}
+          covered={
+            covered ||
+            createForm !== 'closed' ||
+            !!removeTarget ||
+            !!primaryTarget ||
+            !!backupOffTarget ||
+            !!keepAwakeTarget ||
+            !!reinstallTarget ||
+            !!reconnectTarget ||
+            !!claudeCodeComputer
+          }
+        >
+          {content}
+        </ModalShell>
+      )}
       {/* Each leaves with the panel, as well as on its own. */}
       <AnimatePresence propagate>
         {createOpen && (
@@ -562,10 +568,10 @@ function ComputersPanel({
             }
             movingHome={homeLeaving}
             onAddComputer={() => {
-              setRemoveTargetId(null);
+              setTarget(null);
               openCreate();
             }}
-            onClose={() => { if (!remove.isPending && !homeLeaving) setRemoveTargetId(null); }}
+            onClose={() => { if (!remove.isPending && !homeLeaving) setTarget(null); }}
             onConfirm={confirmRemove}
             busy={remove.isPending || homeLeaving}
             error={removeError}
@@ -577,7 +583,7 @@ function ComputersPanel({
         {reinstallTarget && (
           <ReinstallDialog
             computer={reinstallTarget}
-            onClose={() => { if (!reinstall.isPending) setReinstallTargetId(null); }}
+            onClose={() => { if (!reinstall.isPending) setTarget(null); }}
             onSubmit={submitReinstall}
             busy={reinstall.isPending}
             error={reinstall.error}
@@ -590,13 +596,13 @@ function ComputersPanel({
             <ReconnectDialog
               computer={reconnectTarget}
               thisMacIs={thisMacIsOther(reconnectTarget)}
-              onClose={() => { if (!reconnect.isPending) setReconnectTargetId(null); }}
+              onClose={() => { if (!reconnect.isPending) setTarget(null); }}
               onSubmit={submitReconnect}
               busy={reconnect.isPending}
               error={reconnect.error}
               onAddInstead={(pick) => {
                 reconnect.reset();
-                setReconnectTargetId(null);
+                setTarget(null);
                 setCreatePick(pick);
                 setCreateForm('fromRail');
               }}
@@ -605,10 +611,21 @@ function ComputersPanel({
         )}
       </AnimatePresence>
       <AnimatePresence propagate>
+        {keepAwakeTarget && (
+          <KeepAwakeDialog
+            computerId={keepAwakeTarget.computer_id}
+            onClose={() => {
+              setTarget(null);
+              if (returnTo) onClose();
+            }}
+          />
+        )}
+      </AnimatePresence>
+      <AnimatePresence propagate>
         {backupOffTarget && (
           <FilesBackupOffDialog
             name={backupOffTarget.name}
-            onClose={() => setBackupOffTargetId(null)}
+            onClose={() => setTarget(null)}
             onConfirm={confirmFilesBackupOff}
           />
         )}
@@ -625,7 +642,7 @@ function ComputersPanel({
           <MakePrimaryDialog
             computer={primaryTarget}
             placement={placement}
-            onClose={() => { if (!makePrimary.isPending) setPrimaryTargetId(null); }}
+            onClose={() => { if (!makePrimary.isPending) setTarget(null); }}
             onConfirm={confirmMakePrimary}
             busy={makePrimary.isPending}
             error={makePrimary.error}
@@ -638,25 +655,14 @@ function ComputersPanel({
 
 /** The way back's name, for the place the panel closes onto. */
 function returnLabel(t: Translate, place: ComputersReturn): string {
+  if (typeof place === 'object') return place.name;
   return place === 'settings' ? t('sidebar.settings', 'Settings') : CLAUDE_CODE_CONNECTION.display_name;
 }
 
 /** A refused remove request: a 409 the route names, in this app's words, else the server's sentence. */
 function removeErrorMessage(err: unknown, t: Translate, placement: HomePlacement | undefined): string {
   const code = apiErrorStatus(err) === 409 ? apiErrorObject(err)?.code : undefined;
-  return removeRefusalMessage(typeof code === 'string' ? code : undefined, apiErrorReason(err), t, placement?.computer_name);
+  return removeRefusalMessage(typeof code === 'string' ? code : undefined, apiErrorReason(err, t), t, placement?.computer_name);
 }
 
 export default ComputersDialog;
-
-/**
- * How tall *el* shows in the box that scrolls it: its height, less what that
- * box had to scroll to fit it in a short window. Taken whole, a view that
- * scrolls inside itself would scroll twice.
- */
-function shownHeight(el: HTMLElement | null): number | null {
-  if (!el) return null;
-  let box = el.parentElement;
-  while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
-  return el.offsetHeight - (box ? box.scrollHeight - box.clientHeight : 0);
-}

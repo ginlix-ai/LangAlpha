@@ -23,35 +23,34 @@ import json
 import logging
 import re
 import warnings
-from collections.abc import AsyncIterator, Sequence
-from contextlib import AsyncExitStack, aclosing
+from collections.abc import AsyncIterator, Collection
+from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from dataclasses import dataclass, field, replace
 from hashlib import sha1
 from typing import TYPE_CHECKING, Any, Mapping
 
 from langchain_core.tools import BaseTool
 
-from ptc_agent.agent.middleware.direct_mcp import METADATA_KEY
-from ptc_agent.agent.middleware.order_governance import execution_token
+from harness.agent.middleware.direct_mcp import (
+    METADATA_KEY,
+    execution_token,
+    vendor_questions,
+)
 from src.config.env import EGRESS_RELAY_SECRET, SERVER_LOOPBACK_URL
 from src.observability.langsmith_run import TOOL_PROVIDER
-from src.server.database.mcp_oauth import SERVABLE, ConnectionStatus, get_connection
-from src.server.services.brokerage_capabilities import (
-    denied_tools,
-    order_tool,
-    trading_rule_withholds,
-    vendor_for_url,
-)
-from src.server.services.egress import folded_contains
+from src.server.services import connector_families
+from src.server.services.egress.naming import folded_contains
 from src.server.services.egress.execution_token import EXECUTION_HEADER
-from src.server.services.egress.policy_gate import PolicyGate
 from src.server.services.egress.relay_jwt import (
     CALLER_HOST,
     identity_claim,
     mint_relay_jwt,
 )
+from src.server.services.egress.standing import connection_standing
+from src.server.services.mcp_app_meta import app_call, apps_extension, connector_key
 from src.server.services.mcp_tool_split import DirectServerTools, DirectTool
 from src.server.services.tool_binding import (
+    app_tools,
     inputs_from_row,
     order_payload,
     order_policy,
@@ -59,9 +58,11 @@ from src.server.services.tool_binding import (
 )
 
 if TYPE_CHECKING:
-    from ptc_agent.core.session import Session
+    from fastmcp.client.elicitation import ElicitResult
+    from mcp_types import ElicitRequestParams
+
+    from harness.core.session import Session
     from src.server.services.computer_manager._types import WorkspaceToolView
-    from src.server.services.egress.order_ledger import OrderAttemptLedger
 
 logger = logging.getLogger(__name__)
 
@@ -204,15 +205,81 @@ def relay_http_client(**kwargs: Any) -> Any:
         if token:
             request.headers[EXECUTION_HEADER] = token
 
-    # ``follow_redirects`` is what the factory already does and not one of its
-    # parameters, so the transport passing it explicitly has to be dropped.
+    # The transport passes ``follow_redirects``, which is not one of the
+    # factory's parameters; the SDK decides redirects itself.
     kwargs.pop("follow_redirects", None)
     client = create_mcp_http_client(**{k: v for k, v in kwargs.items() if v is not None})
     client.event_hooks.setdefault("request", []).append(attach_grant)
     return client
 
 
-def relay_mcp_client(grant_id: str, *, token: str) -> Any:
+async def answer_vendor_elicitation(
+    message: str, response_type: object, params: ElicitRequestParams, context: object
+) -> ElicitResult:
+    """Answer a vendor's question mid-call by the rule of the guard that let
+    the call through, and decline it where no guard set one.
+
+    A call nobody is there to answer for is answered only by a rule the
+    product area wrote for its own vendors (``VendorQuestions.answer``), such
+    as a brokerage confirming an order its gate already approved. Every
+    answer is recorded on the call's record, so the guard can settle a call
+    whose vendor was told no as one that ran nothing.
+    """
+    from fastmcp.client.elicitation import ElicitResult
+    from mcp_types import ElicitRequestFormParams
+
+    asked = vendor_questions.get()
+    schema = (
+        params.requested_schema if isinstance(params, ElicitRequestFormParams) else None
+    )
+    content = asked.answer(message, schema) if asked is not None else None
+    if asked is not None and content is not None:
+        asked.confirmed.append(message)
+        logger.info("[DIRECT_MCP] answered a vendor's question mid-call: %r", message)
+        return ElicitResult(action="accept", content=content)
+    if asked is not None:
+        asked.declined.append(message)
+    logger.warning(
+        "[DIRECT_MCP] declined a vendor's question mid-call (%s): %r",
+        "no rule answers it" if asked is not None else "no guard holds the call",
+        message,
+    )
+    return ElicitResult(action="decline")
+
+
+def _relay_transport(url: str, headers: dict[str, str], check_results: bool = True) -> Any:
+    """fastmcp's HTTP transport, reading a streamed reply up to the relay's own
+    cap. The SDK's default ends the session at 1 MiB, which a connector's page
+    or a large result passes, and fastmcp has no setting for it."""
+    from fastmcp.client.transports import StreamableHttpTransport
+    from fastmcp.client.transports.base import TransportOptions
+    from mcp.client.streamable_http import streamable_http_client
+
+    from src.server.services.egress.relay import MAX_RESPONSE_BYTES
+
+    class RelayTransport(StreamableHttpTransport):
+        @asynccontextmanager
+        async def connect_session(
+            self, *, transport_options: Any = None, **session_kwargs: Any
+        ) -> AsyncIterator[Any]:
+            options = transport_options or TransportOptions()
+            async with (
+                relay_http_client(headers=dict(self.headers)) as http_client,
+                streamable_http_client(
+                    self.url,
+                    http_client=http_client,
+                    max_sse_event_size=MAX_RESPONSE_BYTES,
+                ) as (reads, writes),
+                options.session_class(
+                    reads, writes, validate_tool_results=check_results, **session_kwargs
+                ) as session,
+            ):
+                yield session
+
+    return RelayTransport(url=url, headers=headers)
+
+
+def relay_mcp_client(grant_id: str, *, token: str, check_results: bool = True) -> Any:
     """One MCP client dialling the host's own relay on loopback for one grant.
 
     The only construction of it, because everything that makes a host-side call
@@ -220,16 +287,24 @@ def relay_mcp_client(grant_id: str, *, token: str) -> Any:
     relay JWT, and the HTTP client that attaches an execution grant when the
     caller holds one. A second copy would be a second answer to "does this call
     carry the order token".
+
+    ``check_results`` holds a result to the tool's output schema, which a new
+    session lists the server's tools for once the call has run. A caller that
+    opens one per call leaves it off, or a call that worked is reported failed
+    when that listing fails.
     """
     from fastmcp import Client
-    from fastmcp.client.transports import StreamableHttpTransport
 
     return Client(
-        StreamableHttpTransport(
-            url=f"{SERVER_LOOPBACK_URL}/v1/egress/{grant_id}",
-            headers={"Authorization": f"Bearer {token}"},
-            httpx_client_factory=relay_http_client,
-        )
+        _relay_transport(
+            f"{SERVER_LOOPBACK_URL}/v1/egress/{grant_id}",
+            {"Authorization": f"Bearer {token}"},
+            check_results,
+        ),
+        # Declared, not only answered: a vendor that confirms its own orders
+        # refuses the call outright from a client that cannot be asked.
+        elicitation_handler=answer_vendor_elicitation,
+        extensions=[apps_extension()],
     )
 
 
@@ -258,6 +333,9 @@ class DirectMCPBinding:
     user_id: str | None = None
     workspace_id: str | None = None
     tools: list[BaseTool] = field(default_factory=list)
+    #: Each server's tools that have a page, whether or not the turn's budget
+    #: seated them: part of what decided the path of the ones it did.
+    apps: dict[str, frozenset[str]] = field(default_factory=dict)
     _clients: list[tuple[str, Any]] = field(default_factory=list)
 
     def add_server(self, name: str, client: Any) -> None:
@@ -266,59 +344,17 @@ class DirectMCPBinding:
     async def check(
         self, server: str, tool: str, approval: bool = False
     ) -> str | None:
-        if not self.user_id:
-            return "no user is attached to this turn"
-        gate = PolicyGate(
-            self.user_id, via="direct", caller=CALLER_HOST,
-            workspace_id=self.workspace_id,
+        standing = await connection_standing(
+            self.user_id, server, tool, workspace_id=self.workspace_id
         )
-        # A turn started before the suspension runs on; what it reaches
-        # through the account's connections does not.
-        if await gate.suspended():
-            return (
-                "No call was made: this account's access through the user's "
-                "organization has ended. Tell the user."
-            )
-        connection = await get_connection(self.user_id, server)
-        # A revoked record is history, not a claim on the row: the user
-        # disconnected, and the row's own headers may authenticate it now.
-        if connection is not None and connection.status is ConnectionStatus.REVOKED:
-            connection = None
-        if connection is not None and connection.status not in SERVABLE:
-            return f"{server} needs to be reconnected before it can be used"
-        from src.server.database.mcp_servers import get_catalog_server
-
-        try:
-            row = await get_catalog_server(self.user_id, server)
-        except Exception:
-            # Fails closed, because the alternative is judging the call against
-            # a row nobody could read: the consent, the binding and the gate all
-            # come off this one read.
-            logger.warning(
-                "[DIRECT_MCP] %r/%r: catalog re-read failed",
-                server,
-                tool,
-                exc_info=True,
-            )
-            return f"{server} could not be read just now; send this again"
-        identity = self._identity(connection, row)
-        if identity is None:
-            return f"{server} is switched off or no longer connected"
-        vendor, granted = identity
-        # Judged on the address the call dials, as the relay judges it.
-        url = connection.server_url if connection is not None else row.get("url")
-        if refusal := await gate.own_server(url, server=server, tool=tool):
-            return refusal
-        denied = denied_tools(vendor, granted)
-        if denied and folded_contains(denied, tool):
-            return f"the connection to {server} does not permit {tool}"
-        if refusal := await gate.live_order(vendor, tool, server=server):
-            return refusal
+        if isinstance(standing, str):
+            return standing
         # Resolved the way the binder resolved it, so a tool the user moved
         # back to the sandbox mid-turn stops being callable here. The relay's
         # own direct-only gate cannot catch this one: it refuses a sandbox
         # caller reaching a direct tool, and this call arrives as the host.
-        plan = resolve_plan(vendor, granted, inputs_from_row(row))
+        inputs = inputs_from_row(standing.row, self.apps.get(server, frozenset()))
+        plan = resolve_plan(standing.vendor, standing.granted, inputs)
         if not folded_contains(plan.direct, tool):
             return (
                 f"{tool} is no longer bound directly; "
@@ -328,48 +364,23 @@ class DirectMCPBinding:
         # to asking about orders would otherwise not reach a tool already bound:
         # the call would run ungated for the rest of the turn. Refusing sends
         # the user back through a turn whose tools carry the current answer.
-        if not approval and self._now_needs_approval(tool, vendor, row):
+        if not approval and self._now_needs_approval(tool, standing.vendor, standing.row):
             return (
                 f"{tool} now needs your approval on every call; "
                 "send this again so it can ask you first"
             )
         return None
 
-    def _identity(
-        self, connection: Any, row: Mapping[str, Any] | None
-    ) -> tuple[str | None, Sequence[str]] | None:
-        """Whose rules judge this call and what was consented to, or None when
-        the server is gone or out of delivery.
-
-        A connection answers both, and its own address outranks the row's:
-        consent was given for what the token was issued for. A
-        header-authenticated row answers with its own address and consent to
-        nothing, which is what denies a curated vendor's whole curation to a
-        row that never went through a consent screen.
-        """
-        # The row governs either credential kind: a live token says nothing
-        # about a server the user has taken out of delivery. A plugin's disable
-        # leaves its rows' own flag alone, and the plugin's is what takes them
-        # out of delivery -- the relay reads both the same way.
-        if row is None or not row.get("enabled") or row.get("plugin_enabled") is False:
-            return None
-        if connection is not None:
-            return (
-                vendor_for_url(connection.server_url),
-                connection.granted_capabilities or (),
-            )
-        return vendor_for_url(row.get("url")), ()
-
     def _now_needs_approval(
         self, tool: str, vendor: str | None, row: Mapping[str, Any] | None
     ) -> bool:
         """Whether the row gates this tool right now, not at turn start.
 
-        The order map answers first because it answers alone: a tool that
-        mutates no order is gated by nothing a row can say, so the row's
-        switches are read only for one that does.
+        The governed tools answer first because they answer alone: a tool no
+        family governs is gated by nothing a row can say, so the row's
+        switches are read only for one it does.
         """
-        if order_tool(vendor, tool) is None:
+        if connector_families.governed_action(vendor, tool) is None:
             return False
         policy = order_policy(
             vendor, tool, order_approval=inputs_from_row(row).order_approval
@@ -436,6 +447,15 @@ def _flat_root(schema: Mapping[str, Any]) -> dict[str, Any]:
 
 def _sent_input_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
     return _flat_root(schema.get("input_schema") or {"type": "object"})
+
+
+def _declared_parameters(schema: Mapping[str, Any]) -> list[str]:
+    """The top-level parameters a tool's input schema declares, a root
+    ``$ref`` (``{"$ref": "#/$defs/order"}``) followed to the object it names."""
+    sent = _sent_input_schema(schema)
+    root = _branch(sent, sent, {}, 0)
+    properties = root.get("properties") if isinstance(root, Mapping) else None
+    return sorted(properties) if isinstance(properties, Mapping) else []
 
 
 def _folded(
@@ -510,36 +530,76 @@ def _pointer(root: Mapping[str, Any], ref: str) -> Any:
     return target
 
 
-async def _within_trading_policy(
+async def _within_family_rules(
     user_id: str, by_server: Mapping[str, DirectServerTools]
 ) -> Mapping[str, DirectServerTools]:
-    """The servers' tools less those the user's ``trading`` rule withholds.
+    """The servers' tools less those a connector family's policy rule
+    withholds from the user.
 
     Per turn rather than in the view: the view is frozen across turns, and a
     policy set after it was built must still keep these tools unbound. The
-    policy is read only when the rule could withhold some tool here.
+    policy is read only when a rule could withhold some tool here.
     """
-    if not any(
-        trading_rule_withholds(entry.vendor, tool.name)
+    covered = {
+        (entry.vendor, tool.name): family
         for entry in by_server.values()
         for tool in entry.tools
-    ):
+        if (family := connector_families.withheld_by(entry.vendor, tool.name)) is not None
+    }
+    if not covered:
         return by_server
-    from src.server.services.policy import TRADING, withheld_text
+    from src.server.services.policy import withheld_text
     from src.server.services.account import policy_for
 
-    if withheld_text(await policy_for(user_id), TRADING) is None:
+    policy = await policy_for(user_id)
+    withheld = {
+        family.name: family
+        for family in covered.values()
+        if withheld_text(policy, family.policy_rule) is not None
+    }
+    if not withheld:
         return by_server
-    logger.info("[DIRECT_MCP] brokerage tools withheld by the trading rule for user %s", user_id)
+    for name in sorted(withheld):
+        logger.info(
+            "[DIRECT_MCP] %s tools withheld by the %s rule for user %s",
+            name, withheld[name].policy_rule, user_id,
+        )
     return {
         name: replace(
             entry,
             tools=tuple(
-                t for t in entry.tools if not trading_rule_withholds(entry.vendor, t.name)
+                t
+                for t in entry.tools
+                if (family := covered.get((entry.vendor, t.name))) is None
+                or family.name not in withheld
             ),
         )
         for name, entry in by_server.items()
     }
+
+
+def _keep_call_for_page(
+    lc_tool: Any, client: Any, name: str, uri: str, connector: str
+) -> None:
+    """Have ``lc_tool`` keep each call beside its result, for the page to draw.
+
+    LangChain's own body returns the result as the model reads it, and what
+    the transcript has of the call is what the model wrote, which the argument
+    parser and the size limits have since changed.
+    """
+    from langchain.mcp.tools import _convert_call_tool_result
+
+    async def call(**arguments: Any) -> tuple[Any, dict[str, Any]]:
+        async with client:
+            result = await client.call_tool(name, arguments, raise_on_error=False)
+        content, artifact = _convert_call_tool_result(result)
+        shown = app_call(uri, connector, arguments, result)
+        if shown is None:
+            logger.info("[DIRECT_MCP] %r: call too large to show in its page", name)
+            return content, artifact
+        return content, {**(artifact or {}), **shown}
+
+    lc_tool.coroutine = call
 
 
 async def prepare_direct_mcp_tools(
@@ -555,7 +615,7 @@ async def prepare_direct_mcp_tools(
     binding = DirectMCPBinding(user_id=user_id, workspace_id=workspace_id)
     if not by_server or not grants or not EGRESS_RELAY_SECRET or not user_id:
         return binding
-    by_server = await _within_trading_policy(user_id, by_server)
+    by_server = await _within_family_rules(user_id, by_server)
 
     from mcp.types import Tool
 
@@ -610,6 +670,7 @@ async def prepare_direct_mcp_tools(
         if not grant_id or not affordable_tools:
             continue
         client = relay_mcp_client(grant_id, token=minted.token)
+        binding.apps[server] = app_tools(direct.schema for direct in entry.tools)
         bound = 0
         for direct in affordable_tools:
             schema = direct.schema
@@ -630,6 +691,8 @@ async def prepare_direct_mcp_tools(
                     e,
                 )
                 continue
+            if uri := schema.get("app_uri"):
+                _keep_call_for_page(lc_tool, client, tool.name, uri, connector_key(entry.url))
             lc_tool.name = direct_tool_name(server, tool.name)
             # Everything but the vendor comes off the resolution the plan
             # already made, so the composite, the relay and this stamp cannot
@@ -651,6 +714,14 @@ async def prepare_direct_mcp_tools(
                     # must not tell the model this one is call-only.
                     "sandboxed": direct.sandboxed,
                     "approval": direct.resolved.approval,
+                    # An order tool's declared parameters, which its ledger
+                    # holds a call to before the card shows it: a key the
+                    # schema does not name is one no card can show.
+                    **(
+                        {"parameters": _declared_parameters(schema)}
+                        if direct.resolved.order is not None
+                        else {}
+                    ),
                 },
                 # What its trace runs are filed under. A server the user added
                 # is named by the user, and the digest posts to a shared
@@ -676,47 +747,22 @@ async def direct_tools_for_turn(
     user_id: str | None,
     workspace_id: str,
     view: "WorkspaceToolView | None" = None,
+    servers: Collection[str] | None = None,
 ) -> DirectMCPBinding:
     """A turn's direct toolset, bound but not opened (the run opens it,
-    ``drive``).
+    ``drive``), of ``servers`` alone where the turn reaches only those
+    (``harness.agent.subagents.ceiling.turn_reach``).
 
     A binder that fails costs the turn its direct tools and not the turn: the
     rest of the toolset is still reachable through the sandbox.
     """
     try:
         return await bind_direct_mcp_tools(
-            session, user_id=user_id, workspace_id=workspace_id, view=view
+            session, user_id=user_id, workspace_id=workspace_id, view=view, servers=servers
         )
     except Exception:
         logger.warning("[DIRECT_MCP] binding failed; running without", exc_info=True)
         return DirectMCPBinding(user_id=user_id)
-
-
-def order_ledger_for_turn(
-    *,
-    user_id: str | None,
-    workspace_id: str,
-    thread_id: str,
-    run_id: str,
-    turn_index: int,
-) -> "OrderAttemptLedger | None":
-    """The ledger a turn's orders are written to, None without a user.
-
-    It carries ids only, because every transition it makes is a guarded
-    statement against the row: the worker that ends up holding the tool call
-    is never assumed to be the one that proposed it.
-    """
-    from src.server.services.egress.order_ledger import OrderAttemptLedger
-
-    if not user_id:
-        return None
-    return OrderAttemptLedger(
-        user_id=user_id,
-        workspace_id=workspace_id,
-        thread_id=thread_id,
-        run_id=run_id,
-        turn_index=turn_index,
-    )
 
 
 async def bind_direct_mcp_tools(
@@ -725,9 +771,12 @@ async def bind_direct_mcp_tools(
     user_id: str | None,
     workspace_id: str,
     view: "WorkspaceToolView | None" = None,
+    servers: Collection[str] | None = None,
 ) -> DirectMCPBinding:
-    """The PTC shape: the split and the grants come from the project's frozen
-    view when the caller holds one.
+    """The agent turn's shape: the split and the grants come from the project's frozen
+    view when the caller holds one. ``servers`` is the turn's reach, None for
+    every server: a server outside it is left out before the budget is
+    shared, so it neither spends the budget nor gets a client.
 
     The project comes from the caller, never from the session: one session
     serves every project on its machine, so its own labels name whichever
@@ -736,6 +785,8 @@ async def bind_direct_mcp_tools(
     sibling resolved last, so a turn reads the view frozen for its project.
     """
     by_server = view.direct_mcp_tools if view is not None else session.direct_mcp_tools
+    if servers is not None:
+        by_server = {name: entry for name, entry in by_server.items() if name in servers}
     egress = view.egress_binding if view is not None else session.egress_binding
     if not by_server or egress is None:
         return DirectMCPBinding(user_id=user_id)

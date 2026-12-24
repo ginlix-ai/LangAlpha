@@ -14,10 +14,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.project_context import ProjectContext
+from harness.core.paths import SandboxLayout
+from harness.core.project_context import ProjectContext
 from src.server.services.user_skills import reconcile as R
-from src.server.services.workspace_layout import WorkspaceLayoutUnavailable
+from src.server.ports.workspace_layout import WorkspaceLayoutUnavailable
 
 ROOT = "/home/workspace"
 WS = "ws-1"
@@ -186,12 +186,13 @@ def linker(monkeypatch):
     """Capture the link call the pass makes, with a settled empty result."""
     calls: list[dict] = []
 
-    async def _link(sandbox, *, base, user_base, disabled=(), own=()):
+    async def _link(sandbox, *, base, user_base, disabled=(), withheld=(), own=()):
         calls.append(
             {
                 "base": base,
                 "user_base": user_base,
                 "disabled": list(disabled),
+                "withheld": sorted(withheld),
                 "own": sorted(own),
             }
         )
@@ -211,7 +212,7 @@ def linker(monkeypatch):
 def disables(monkeypatch):
     def _set(names):
         monkeypatch.setattr(
-            R, "list_workspace_skill_disables", AsyncMock(return_value=names)
+            R, "workspace_skill_exclusions", AsyncMock(return_value=(set(names), frozenset()))
         )
 
     return _set
@@ -231,6 +232,7 @@ class TestLinkShared:
                 "base": f"{ROOT}/acme-ab12/.agents/skills",
                 "user_base": f"{ROOT}/.agents/skills",
                 "disabled": [],
+                "withheld": [],
                 "own": [],
             }
         ]
@@ -244,6 +246,18 @@ class TestLinkShared:
         await R._link_shared(_ctx(sandbox, f"{ROOT}/acme-ab12/.agents/skills"))
 
         assert linker[0]["disabled"] == ["xlsx"]
+
+    @pytest.mark.asyncio
+    async def test_server_exclusions_are_separate_from_explicit_disables(
+        self, sandbox, linker, monkeypatch
+    ):
+        monkeypatch.setattr(
+            R, "workspace_skill_exclusions",
+            AsyncMock(return_value=({"notes"}, frozenset({"lookup"}))),
+        )
+        await R._link_shared(_ctx(sandbox, f"{ROOT}/acme-ab12/.agents/skills"))
+        assert linker[0]["disabled"] == ["notes"]
+        assert linker[0]["withheld"] == ["lookup"]
 
     @pytest.mark.asyncio
     async def test_the_workspaces_own_rows_are_never_handed_back(
@@ -273,7 +287,7 @@ class TestLinkShared:
     async def test_link_counts_reach_the_stats(self, sandbox, monkeypatch, disables):
         disables([])
 
-        async def _link(sandbox, *, base, user_base, disabled=(), own=()):
+        async def _link(sandbox, *, base, user_base, disabled=(), withheld=(), own=()):
             return {
                 "linked": ["pdf"],
                 "relinked": ["xlsx"],
@@ -425,8 +439,9 @@ class TestHomeStandIn:
             }
         }
         monkeypatch.setattr(
-            R.skill_sync, "report", AsyncMock(return_value=report)
+            R.skill_sync, "scan", AsyncMock(return_value=R.skill_sync.TierReport(report, 0))
         )
+        monkeypatch.setattr(R.skill_sync, "skills_base", lambda sandbox: "/w/.agents/skills")
         monkeypatch.setattr(R.skill_sync, "apply_actions", AsyncMock(return_value=[]))
         monkeypatch.setattr(R, "list_user_skills", _rows)
         monkeypatch.setattr(R, "create_user_skill", _create)
@@ -453,8 +468,8 @@ class TestHomeStandIn:
         self, sandbox, linker, ids, monkeypatch
     ):
         stand_in, home = ids
-        read = AsyncMock(return_value=[])
-        monkeypatch.setattr(R, "list_workspace_skill_disables", read)
+        read = AsyncMock(return_value=(set(), frozenset()))
+        monkeypatch.setattr(R, "workspace_skill_exclusions", read)
         ctx = _ctx(sandbox, f"{ROOT}/acme-ab12/.agents/skills")
         ctx.workspace_id, ctx.scope_id = stand_in, home
 

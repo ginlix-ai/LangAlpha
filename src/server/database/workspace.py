@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from psycopg.rows import dict_row
 
-from ptc_agent.core.sandbox.runtime import SandboxTransientError
+from harness.core.sandbox.runtime import SandboxTransientError
 from src.server.database.computer import (
     COMPUTER_STATUSES,
     get_computer,
@@ -36,9 +36,12 @@ from src.server.database.sql_fences import (
     FENCE_LIVE_WORKSPACE,
     FENCE_NOT_DELETED,
     FENCE_TAKES_WORKSPACES,
+    StartClaim,
     shadowed_write,
+    start_claim_fence,
     workspace_move_fences,
 )
+from src.server.database.thread_fork import ATTACHED_PARENT_SQL, lock_side_chat_parent
 from src.server.database.user_lock import lock_user_writes
 from src.server.database.workspace_folders import (
     MOVING_DIR,
@@ -59,7 +62,7 @@ from src.server.database.workspace_names import (
     workspace_folder_name,
     workspace_name_key,
 )
-from src.server.services.workspace_status_pubsub import publish_status_change
+from src.server.ports.workspace_status_pubsub import publish_status_change
 from src.server.utils.pg_sanitize import normalize_uuid
 
 logger = logging.getLogger(__name__)
@@ -91,6 +94,8 @@ _WS_COLUMNS: tuple[str, ...] = (
     "mcp_config_version",
     "files_restore_offered_at",
     "files_backed_up_at",
+    "files_backup_failed_at",
+    "files_backup_error",
 )
 
 # The restore flag is read as a boolean, never as its column: the timestamp is
@@ -284,6 +289,7 @@ async def workspace_status(workspace_id: str) -> Optional[str]:
 _WORKSPACE_READ = f"""
     SELECT {_ws_cols("w")}, c.root_dir AS computer_root_dir,
            c.name AS computer_name,
+           c.files_backup AS computer_files_backup,
            c.kind AS computer_kind,
            c.provider_config AS computer_provider_config
     FROM workspaces w
@@ -1160,10 +1166,12 @@ async def get_workspaces_for_user(
             # ambiguous.
             await cur.execute(
                 f"""
-                SELECT {_WS_COLS}, c.computer_root_dir, c.computer_name
+                SELECT {_WS_COLS}, c.computer_root_dir, c.computer_name,
+                       c.computer_files_backup
                 FROM workspaces
                 LEFT JOIN LATERAL (
-                    SELECT root_dir AS computer_root_dir, name AS computer_name
+                    SELECT root_dir AS computer_root_dir, name AS computer_name,
+                           files_backup AS computer_files_backup
                     FROM computers
                     WHERE computers.computer_id = workspaces.computer_id
                 ) c ON TRUE
@@ -1297,12 +1305,15 @@ async def update_workspace_status(
     status: str,
     *,
     expected_computer_always_on: Optional[bool] = None,
+    start_claim: Optional[StartClaim] = None,
     conn=None,
 ) -> Optional[Dict[str, Any]]:
     """Only the provider-ref CAS may change the durable sandbox binding.
 
     Deleted rows retain sandbox_id; the tombstone guard prevents a racing reaper
-    from reviving and handing out that sandbox.
+    from reviving and handing out that sandbox. A start promoting its machine
+    passes its ``start_claim``, as ``update_computer_status`` takes it, and the
+    workspace is then written only with its computer.
     """
     try:
         now = datetime.now(timezone.utc)
@@ -1316,22 +1327,29 @@ async def update_workspace_status(
                 if status == "running"
                 else ""
             )
-            always_on_guard = (
+            claim_clause = "" if status == "starting" else ", start_claim_id = NULL"
+            computer_guard = (
                 "\n                  AND c.is_always_on = %(expected_always_on)s"
                 if expected_computer_always_on is not None
                 else ""
             )
+            if start_claim is not None:
+                computer_guard += f"\n                  AND {start_claim_fence('c')}"
+            # A guarded machine write that missed leaves its projects alone.
             shadow_guard = (
                 "\n                  AND (SELECT count(*) FROM comp) > 0"
-                if expected_computer_always_on is not None
+                if computer_guard
                 else ""
             )
             query = shadowed_write(
                 authority="workspace",
-                computer_set=f"status = %(status)s{stopped_at_clause}{running_clause}",
+                computer_set=(
+                    f"status = %(status)s{stopped_at_clause}{running_clause}"
+                    f"{claim_clause}"
+                ),
                 workspace_set=f"status = %(status)s{stopped_at_clause}",
                 workspace_fence=FENCE_NOT_DELETED,
-                computer_guard=always_on_guard,
+                computer_guard=computer_guard,
                 workspace_guard=shadow_guard,
                 computer_returning="c.computer_id AS mirrored_computer_id",
                 workspace_returning=_WS_COLS,
@@ -1351,6 +1369,7 @@ async def update_workspace_status(
             "now": now,
             "workspace_id": workspace_id,
             "expected_always_on": expected_computer_always_on,
+            "start_claim": start_claim,
         }
 
         async with _ws_cursor(conn) as cur:
@@ -1437,36 +1456,43 @@ async def flag_sibling_restores_pending(
     *,
     except_workspace_id: str,
     expected_provider_ref: Optional[str],
+    start_claim: Optional[StartClaim] = None,
 ) -> int:
     """Raise the completeness flag on every other project of a machine being recreated.
 
     A recreate restores only the project that asked for it; the rest rejoin
     lazily, and until then an empty or stray folder of theirs on the new
-    sandbox reads to a sync as the user having deleted everything. Fenced by
-    the machine's ref, which is the identity the recreate replaces, so a
-    provisioner that already lost the race flags nothing.
+    sandbox reads to a sync as the user having deleted everything. Fenced as
+    the recreate's bind is: on the machine's ref, the identity the recreate
+    replaces, and on the start's claim, so a provisioner that already lost the
+    race, or a start the reaper took over, flags nothing. A rebuild that holds
+    no claim fences on the ref alone: its bind takes any running row with that
+    ref, and a start that defers hands the row back running on it.
     """
+    claim_guard = start_claim_fence("c") if start_claim is not None else "TRUE"
     async with _ws_cursor() as cur:
         await cur.execute(
-            """
+            f"""
             UPDATE workspaces w
-            SET files_restore_incomplete_at = %s
-            WHERE w.computer_id = %s
-              AND w.workspace_id <> %s
+            SET files_restore_incomplete_at = %(now)s
+            WHERE w.computer_id = %(computer_id)s
+              AND w.workspace_id <> %(except_workspace_id)s
               AND w.status <> 'deleted'
               AND w.files_restore_incomplete_at IS NULL
               AND EXISTS (
                   SELECT 1 FROM computers c
                   WHERE c.computer_id = w.computer_id
-                    AND c.provider_ref IS NOT DISTINCT FROM %s
+                    AND c.provider_ref IS NOT DISTINCT FROM %(expected_provider_ref)s
+                    AND {claim_guard}
               )
             """,
-            (
-                datetime.now(timezone.utc),
-                normalize_uuid(computer_id),
-                normalize_uuid(except_workspace_id),
-                expected_provider_ref,
-            ),
+            {
+                "now": datetime.now(timezone.utc),
+                "computer_id": normalize_uuid(computer_id),
+                "except_workspace_id": normalize_uuid(except_workspace_id),
+                "expected_provider_ref": expected_provider_ref,
+                "start_claim": start_claim,
+            },
         )
         return cur.rowcount
 
@@ -1655,11 +1681,18 @@ async def workspace_has_active_work(workspace_id: str) -> bool:
 
 
 async def lock_run_workspace(conn, thread_id: str) -> None:
-    """Serialize admission with deletion and moves across workers until START commits."""
+    """Serialize admission with deletion and moves across workers until START
+    commits. A group chat is refused here, whatever the route checked: no
+    path may leave it a run, and a thread never becomes one once made."""
+    from src.server.contracts.group_chat import turn_refusal
+    from src.server.database.conversation._sql import group_chat
+
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
-            """
-            SELECT w.workspace_id, w.status FROM workspaces w
+            f"""
+            SELECT w.workspace_id, w.status, {group_chat('t')} AS group_chat,
+                   {ATTACHED_PARENT_SQL} AS side_parent
+            FROM workspaces w
             JOIN conversation_threads t ON t.workspace_id = w.workspace_id
             WHERE t.conversation_thread_id = %s
             FOR SHARE OF w
@@ -1671,6 +1704,10 @@ async def lock_run_workspace(conn, thread_id: str) -> None:
             return
         if workspace["status"] == "deleted":
             raise ValueError("Cannot start work in a deleted workspace")
+        if workspace["group_chat"]:
+            raise turn_refusal()
+        if parent := workspace["side_parent"]:
+            await lock_side_chat_parent(cur, thread_id, parent)
     # Its own statement: one that waited on a move's claim for the row lock
     # would still read the move table as it stood before the claim.
     if await workspace_is_moving(workspace["workspace_id"], conn=conn):
@@ -1718,6 +1755,7 @@ async def delete_workspace(
     *,
     bound_to: Optional[str] = None,
     keep_folder: bool = False,
+    retired_bots: Optional[List[Dict[str, Any]]] = None,
 ) -> bool:
     """Project deletion must leave the shared computer alone.
 
@@ -1730,6 +1768,10 @@ async def delete_workspace(
     with ``folder_kept`` and nothing queues its removal. That choice depends on
     the computer, so ``bound_to`` names the one it was made for, and a row a
     move has bound elsewhere since is refused rather than decided wrongly.
+
+    ``retired_bots``, when given, receives the bots the delete retired
+    (``bots.retire_for_workspace``), so the caller can drop their photos once
+    the delete has committed.
     """
     from src.server.database.egress_grants import (
         lock_user_egress_state,
@@ -1798,6 +1840,28 @@ async def delete_workspace(
                     # No worker may serve the folder as linked once the
                     # tombstone is visible: a settle clears it.
                     await drop_workspace_links(cur, workspace_id)
+                    # Its threads' public links end with it. The share
+                    # lookup also refuses a deleted workspace; this keeps
+                    # no thread marked shared that nothing can open.
+                    await cur.execute(
+                        "UPDATE conversation_threads SET is_shared = FALSE"
+                        " WHERE workspace_id = %s AND is_shared",
+                        (workspace_id,),
+                    )
+                    # A shared workspace leaves nothing of it published:
+                    # owed with the tombstone, under its row's lock.
+                    from src.server.database.drive.publications import (
+                        owe_takedown_of_workspace,
+                    )
+
+                    await owe_takedown_of_workspace(
+                        owned, workspace_id, by=owner["user_id"], reason="workspace_deleted"
+                    )
+                    from src.server.database.bots import retire_for_workspace
+
+                    retired = await retire_for_workspace(cur, workspace_id)
+                    if retired_bots is not None:
+                        retired_bots.extend(retired)
 
         if result:
             logger.info(f"Deleted workspace: {workspace_id}")

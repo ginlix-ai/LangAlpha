@@ -56,9 +56,9 @@ class TestClaudeCodeInTheSandbox:
     async def test_a_turn_calls_a_tool_here_and_the_next_resumes_with_nothing_left_there(self, cloud_computer, timed):
         from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-        from ptc_agent.agent.claude_code.launcher import Credential
-        from ptc_agent.agent.claude_code.sandbox_launcher import sandbox_launcher
-        from tests.unit.ptc_agent.agent.claude_code.harness import new_graph, run_turn, spec
+        from harness.agent.claude_code.launcher import Credential
+        from harness.agent.claude_code.sandbox_launcher import sandbox_launcher
+        from tests.unit.harness.agent.claude_code.harness import new_graph, run_turn, spec
 
         store = Store(Credential(TOKEN))
         graph, thread, sp = new_graph(), "t" + uuid.uuid4().hex[:8], spec(MODEL)

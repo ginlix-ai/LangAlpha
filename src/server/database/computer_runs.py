@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 import psycopg.pq
 from psycopg.rows import dict_row
 
-from ptc_agent.core.sandbox.runtime import RuntimeState, SandboxAllocation
+from harness.core.sandbox.runtime import RuntimeState, SandboxAllocation
 
 from src.server.database.pool import get_db_connection
 

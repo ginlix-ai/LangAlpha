@@ -8,7 +8,7 @@ transaction or not at all. Every end is told but a stop by the agent itself,
 or by an archive or a delete, which leave no turn to tell. A notice due now is a ``command_report_back``
 on the thread's own chain, posted as a turn of its own when no live turn
 takes it in; one for the thread's next turn is a ``command_notice``, an
-alert that never wakes the thread (``outbox._ALERTS``). Whether either is
+alert that never wakes the thread (``alerts.BASE_ALERTS``). Whether either is
 still owed is read against this row (``COMMAND_OWED_SQL``, ``read_notice``):
 the job carries pointers, never the outcome's text.
 
@@ -32,17 +32,21 @@ from typing import (
     Optional,
     Sequence,
     Tuple,
+    TYPE_CHECKING,
     get_args,
 )
 
+from psycopg.pq import TransactionStatus
 from psycopg.rows import dict_row
 
 from src.server.database import pool
 from src.server.database.runs.thread_activity import TURN_END_SQL
 from src.server.database.shared_workspaces import former_member_sql
-from src.server.models.chart_layer import CommandOutbox
 from src.server.models.command import CommandStatus, FailureReason, StopMark
 from src.server.utils.pg_sanitize import SafeJson, normalize_uuid, strip_pg_nul_str
+
+if TYPE_CHECKING:
+    from src.server.services.commands.outbox import JoinedOutbox, OutboxStore, StagedOutbox
 
 logger = logging.getLogger(__name__)
 
@@ -297,13 +301,14 @@ async def claim_due(*, limit: int = 200, interval_s: float = 15) -> List[Dict[st
 
 async def schedule_next_check(
     leases: Sequence[Tuple[str, datetime]], in_s: float
-) -> None:
+) -> List[Dict[str, Any]]:
     """Move each claimed row's next check to ``in_s`` from now, where it
     still holds the lease its claim set (``leases``: id and that
-    ``next_check_at``). A row a stop marked since keeps the stop's grace, and
+    ``next_check_at``); the rows moved, as they now read, which a holder of
+    the lease renews by. A row a stop marked since keeps the stop's grace, and
     one that ended has no check. Its computer was read, so none of that
     computer's commands is away any more (``away_since``)."""
-    await _schedule(leases, in_s, away=False)
+    return await _schedule(leases, in_s, away=False)
 
 
 async def schedule_away_check(
@@ -317,9 +322,9 @@ async def schedule_away_check(
 
 async def _schedule(
     leases: Sequence[Tuple[str, datetime]], in_s: float, *, away: bool
-) -> None:
+) -> List[Dict[str, Any]]:
     if not leases:
-        return
+        return []
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
@@ -332,11 +337,12 @@ async def _schedule(
                 WHERE c.command_id = t.command_id
                   AND c.status = 'running'
                   AND c.next_check_at = t.lease
-                RETURNING c.computer_id
+                RETURNING c.*
                 """,
                 (float(in_s), away, [c for c, _ in leases], [lease for _, lease in leases]),
             )
-            held = {row["computer_id"] for row in await cur.fetchall()}
+            moved = [dict(row) for row in await cur.fetchall()]
+            held = {row["computer_id"] for row in moved}
             if not away and held:
                 # The read answered for the whole machine: a command on it
                 # not due this pass would otherwise keep an old stamp and give
@@ -351,6 +357,9 @@ async def _schedule(
                     """,
                     (list(held),),
                 )
+                for row in moved:
+                    row["away_since"] = None
+            return moved
 
 
 async def finalize(
@@ -359,7 +368,7 @@ async def finalize(
     *,
     tail: Optional[str] = None,
     trace: Optional[List[Dict[str, Any]]] = None,
-    outbox: Optional[CommandOutbox] = None,
+    outbox: Optional[JoinedOutbox] = None,
     oom_kill_on: Optional[Tuple[str, str]] = None,
 ) -> Optional[Dict[str, Any]]:
     """The one move from ``running`` to ``outcome``; None when the row is
@@ -377,23 +386,24 @@ async def finalize(
     in and never starts one of its own.
 
     ``trace`` follows what the call's earlier attempts recorded at hand-off;
-    none keeps the row's. ``outbox`` is the chart layers the job published:
-    their rows are stored here, inside the move, so only the finalize that
-    wins stores them, once, and a retried or losing one stores nothing (a
-    layer the user deleted meanwhile stays deleted). The row keeps their
-    read-back, which the notice carries, and their entries, which its caption
-    draws as the chat's chart-layer card; a store that fails leaves the end
-    to commit with the read-back saying so and no entries. ``oom_kill_on``
+    none keeps the row's. ``outbox`` is what the job published
+    (``services.commands.outbox``): it is stored here, inside the move, so
+    only the finalize that wins stores it, once, and a retried or losing one
+    stores nothing (what the user deleted meanwhile stays deleted). The
+    row keeps its report, which the notice carries, and its entries, which
+    its caption draws. Each part of it is prepared and stored on its own: one
+    that fails leaves the end and the other parts to commit, its own part of
+    the report saying so, and what was saved goes to the live stream once
+    the move has committed. ``oom_kill_on``
     names the computer's (provider kind, sandbox id) for a job that exited
     137: the kill is counted against
     that sandbox's open usage run inside the move, so a retried finalize,
     which moves nothing, never counts it twice."""
-    from src.server.database.chart_annotation import encode_layers
-
     command_id = str(judged["command_id"])
     mark = judged.get("stopped_by")
-    # Encoded before the row is locked: it can take a while.
-    layer_rows = await encode_layers(outbox.rows) if outbox is not None and outbox.rows else []
+    # Prepared before the row is locked: it can take a while.
+    prepared = [await _prepare(command_id, part) for part in (outbox.parts if outbox else ())]
+    saved = [ok for ok, _ in prepared]
     async with pool.get_db_connection() as conn:
         async with conn.transaction():
             async with conn.cursor(row_factory=dict_row) as cur:
@@ -420,8 +430,8 @@ async def finalize(
                         outcome.exit_code,
                         outcome.failure_reason,
                         _tail(tail),
-                        strip_pg_nul_str(outbox.report if outbox else None),
-                        SafeJson(list(outbox.layers)) if outbox and outbox.layers else None,
+                        strip_pg_nul_str(outbox.report(saved) if outbox else None),
+                        _entries(outbox, saved),
                         SafeJson(trace) if trace is not None else None,
                         SafeJson(trace) if trace is not None else None,
                         outcome.stopped_by,
@@ -437,8 +447,8 @@ async def finalize(
                 )
                 return None
             row = dict(row)
-            if layer_rows:
-                await _store_layers(conn, row, outbox, layer_rows)
+            if outbox is not None:
+                await _store_outbox(conn, row, outbox, prepared, saved)
             if oom_kill_on is not None:
                 await _count_oom_kill(conn, oom_kill_on, command_id)
             if outcome.report != "none":
@@ -448,37 +458,81 @@ async def finalize(
         f"reason={outcome.failure_reason} exit={outcome.exit_code} "
         f"report={outcome.report}"
     )
+    if outbox is not None:
+        outbox.emit(saved)
     return row
 
 
-async def _store_layers(
-    conn, row: Dict[str, Any], outbox: CommandOutbox, layer_rows: List[Tuple[Any, ...]]
-) -> None:
-    """Store the job's chart layers on the finalize transaction, in a
-    savepoint of their own: a failed store never holds back the command's
-    end, which then commits with the read-back that says the layers were not
-    saved (and ``row`` is changed to match)."""
-    from src.server.database.chart_annotation import insert_layers
-
+async def _prepare(
+    command_id: str, part: StagedOutbox
+) -> Tuple[bool, Optional[OutboxStore]]:
+    """Whether ``part`` prepared, and its store (None for nothing to store).
+    One whose prepare raises leaves its own records unsaved."""
     try:
-        async with conn.transaction():
-            await insert_layers(conn, layer_rows)
-        return
+        return True, await part.prepare()
     except Exception:
         logger.warning(
-            f"[command_runs] storing the chart layers of {row['command_id']} failed",
+            f"[command_runs] preparing the {part.label} of {command_id} failed",
             exc_info=True,
         )
-    row["outbox_report"] = outbox.unsaved_report
-    row["outbox_layers"] = None
+        return False, None
+
+
+def _entries(outbox: Optional[JoinedOutbox], saved: List[bool]) -> Optional[SafeJson]:
+    entries = outbox.entries(saved) if outbox is not None else None
+    return SafeJson(entries) if entries else None
+
+
+async def _store_outbox(
+    conn,
+    row: Dict[str, Any],
+    outbox: JoinedOutbox,
+    prepared: List[Tuple[bool, Optional[OutboxStore]]],
+    saved: List[bool],
+) -> None:
+    """Store each prepared part of what the job published on the finalize
+    transaction, each in a savepoint of its own: a failed store never holds
+    back the command's end or the other parts, and the end commits with the
+    report saying which were not saved (``saved`` and ``row`` changed to
+    match)."""
+    failed = False
+    for i, (part, (ok, store)) in enumerate(zip(outbox.parts, prepared, strict=True)):
+        if ok and store is not None and not await _stored(conn, row["command_id"], part, store):
+            saved[i] = False
+            failed = True
+    if not failed:
+        return
+    row["outbox_report"] = strip_pg_nul_str(outbox.report(saved))
+    entries = _entries(outbox, saved)
+    if entries is None:
+        row["outbox_layers"] = None
     async with conn.cursor() as cur:
         await cur.execute(
             """
-            UPDATE command_runs SET outbox_report = %s, outbox_layers = NULL
+            UPDATE command_runs SET outbox_report = %s, outbox_layers = %s::jsonb
             WHERE command_id = %s
             """,
-            (strip_pg_nul_str(outbox.unsaved_report), row["command_id"]),
+            (row["outbox_report"], entries, row["command_id"]),
         )
+
+
+async def _stored(conn, command_id: str, part: StagedOutbox, store: OutboxStore) -> bool:
+    """Whether ``store`` ran to its end in a savepoint of its own. A store
+    that caught a database error and returned would leave the savepoint
+    released on an aborted transaction, failing every write after it and
+    the end with them, so it is rolled back as one that raised."""
+    try:
+        async with conn.transaction():
+            await store(conn)
+            if conn.info.transaction_status == TransactionStatus.INERROR:
+                raise RuntimeError("the store returned with its transaction failed")
+        return True
+    except Exception:
+        logger.warning(
+            f"[command_runs] storing the {part.label} of {command_id} failed",
+            exc_info=True,
+        )
+        return False
 
 
 async def _count_oom_kill(conn, oom_kill_on: Tuple[str, str], command_id: str) -> None:
@@ -506,11 +560,11 @@ async def _enqueue_report_back_job(conn, row: Dict[str, Any], report: Report) ->
     launching turn may be gone (an edit drops it, and the outbox's foreign
     key would fail the finalize), and the command is owed to its thread
     either way."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import notification_parking as parking_db
 
     thread_id = str(row["conversation_thread_id"])
     next_turn = report == "next_turn"
-    await outbox_db.enqueue_compensation_job(
+    await parking_db.enqueue_compensation_job(
         run_id=None,
         thread_id=thread_id,
         hook_type=NOTICE_HOOK_TYPE if next_turn else HOOK_TYPE,
@@ -695,11 +749,11 @@ async def read_notice(command_id: str) -> Optional[Dict[str, Any]]:
     row is gone (its thread went with it).
 
     ``owed``: ``COMMAND_OWED_SQL``. ``no_turn``: no turn will come to its
-    thread (``outbox.NO_TURN_SQL``). ``thread_workspace_id``: the workspace
+    thread (``outbox_alerts.NO_TURN_SQL``). ``thread_workspace_id``: the workspace
     its thread is in now, which a notice turn posts to. ``outbox_report``:
     what the job's outbox came to, which the notice carries, and
     ``outbox_layers`` the layers it stored, which its caption draws."""
-    from src.server.database.runs.outbox import NO_TURN_SQL
+    from src.server.database.runs.outbox_alerts import NO_TURN_SQL
 
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -864,7 +918,7 @@ async def request_stops(
 
 
 async def request_former_member_stops(
-    workspace_id: str, user_id: Optional[str]
+    workspace_id: str, user_id: Optional[str], *, revision: int | None = None,
 ) -> List[str]:
     """Mark as ``removed`` the running commands in a shared workspace of
     ``user_id``, or with None of anyone not listed on it now, that nobody
@@ -875,11 +929,13 @@ async def request_former_member_stops(
         return []
     one = user_id is not None
     who = former_member_sql(
-        "command_runs.user_id", "command_runs.workspace_id", "%s" if one else None
+        "command_runs.user_id", "command_runs.workspace_id", "%s" if one else None,
+        "%s" if revision is not None else None,
     )
+    params = (workspace_id,) + ((revision,) if revision is not None else ())
     rows = await _mark_stops(
         f"workspace_id = %s AND stopped_by IS NULL AND {who}",
-        (workspace_id, user_id) if one else (workspace_id,),
+        (*params, user_id) if one else params,
         by="removed",
         grace_s=0.0,
     )

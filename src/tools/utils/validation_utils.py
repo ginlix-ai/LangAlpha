@@ -7,52 +7,32 @@ Provides common validation functions for URLs, data formats, and other inputs.
 import asyncio
 import io
 import logging
-import re
-from datetime import datetime
 from typing import Optional
 
 import httpx
 from PIL import Image
 
-logger = logging.getLogger(__name__)
-
-
-def validate_date_format(date_str: Optional[str]) -> Optional[str]:
-    """Validate a YYYY-MM-DD date string, returning it unchanged (None passes)."""
-    if date_str is None:
-        return None
-    if not re.match(r'^\d{4}-\d{2}-\d{2}$', date_str):
-        raise ValueError(f"Date must be in YYYY-MM-DD format, got: {date_str}")
-    try:
-        datetime.strptime(date_str, '%Y-%m-%d')
-    except ValueError as e:
-        raise ValueError(f"Invalid date: {date_str}. {str(e)}")
-    return date_str
-
-
-_ISO_8601 = re.compile(
-    r"^\d{4}(-\d{2}(-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}(:?\d{2})?)?)?)?)?$"
+from src.utils.guarded_fetch import (
+    IDENTITY_ENCODING,
+    GuardedAsyncTransport,
+    OverCap,
+    UnexpectedEncoding,
+    final_response,
+    read_uncompressed,
 )
 
+logger = logging.getLogger(__name__)
 
-def validate_iso_8601(value: Optional[str]) -> Optional[str]:
-    """Validate an ISO 8601 date or datetime, returning it unchanged (None passes).
+#: The largest image body read, the most a vision API takes in one image.
+_MAX_IMAGE_BYTES = 20 * 1024 * 1024
 
-    For an API that takes any ISO 8601 form, where ``validate_date_format``
-    would refuse a datetime or a year-month it accepts.
-    """
-    if value is None:
-        return None
-    if not _ISO_8601.match(value):
-        raise ValueError(
-            f"Date must be ISO 8601 (e.g. 2025-01-31 or 2025-01-31T00:00:00Z), got: {value}"
-        )
-    padded = {4: f"{value}-01-01", 7: f"{value}-01"}.get(len(value), value)
-    try:
-        datetime.fromisoformat(padded)
-    except ValueError as e:
-        raise ValueError(f"Invalid date: {value}. {str(e)}")
-    return value
+
+def _image_client(timeout: int) -> httpx.AsyncClient:
+    """Client for an image URL a search result named: it runs in the backend,
+    so every hop, redirects included, must reach public addresses only."""
+    return httpx.AsyncClient(
+        transport=GuardedAsyncTransport(http2=True), timeout=float(timeout)
+    )
 
 
 # OpenAI Vision API supported image formats
@@ -80,15 +60,18 @@ async def _check_url_accessible_quick(url: str, timeout: int) -> bool:
         True if accessible with image content type, False otherwise
     """
     try:
-        async with httpx.AsyncClient(http2=True, timeout=float(timeout)) as client:
-            response = await client.head(url, follow_redirects=True)
-            if response.status_code == 200:
-                content_type = response.headers.get('Content-Type', '').lower()
-                # For lenient mode, accept any image/* content type
-                return content_type.startswith('image/')
-            else:
-                logger.debug(f"HEAD request failed with status {response.status_code} for {url}")
-            return False
+        async with _image_client(timeout) as client:
+            # Only the headers are read: a body sent with any hop goes unread.
+            async with final_response(
+                client, client.build_request("HEAD", url)
+            ) as response:
+                if response.status_code == 200:
+                    content_type = response.headers.get('Content-Type', '').lower()
+                    # For lenient mode, accept any image/* content type
+                    return content_type.startswith('image/')
+                else:
+                    logger.debug(f"HEAD request failed with status {response.status_code} for {url}")
+                return False
     except httpx.TimeoutException:
         logger.debug(f"Timeout during HEAD request for {url}")
         return False
@@ -129,24 +112,33 @@ async def _check_url_downloadable(url: str, timeout: int, retry: bool = True) ->
     async def _attempt_validation() -> bool:
         """Single validation attempt."""
         try:
-            async with httpx.AsyncClient(http2=True, timeout=float(timeout)) as client:
-                response = await client.get(url, follow_redirects=True)
+            async with _image_client(timeout) as client:
+                request = client.build_request("GET", url, headers=IDENTITY_ENCODING)
+                async with final_response(client, request) as response:
+                    if response.status_code != 200:
+                        logger.debug(f"GET request failed with status {response.status_code} for {url}")
+                        return False
 
-                if response.status_code != 200:
-                    logger.debug(f"GET request failed with status {response.status_code} for {url}")
-                    return False
+                    # Warn about missing Content-Length header (required by some LLM providers like Qwen)
+                    # Don't reject - rely on retry logic to filter failing images at runtime
+                    content_length = response.headers.get('Content-Length')
+                    if not content_length:
+                        logger.warning(
+                            f"Missing Content-Length header for {url}. "
+                            f"Some multimodal APIs (e.g., Qwen) may reject this image."
+                        )
 
-                # Warn about missing Content-Length header (required by some LLM providers like Qwen)
-                # Don't reject - rely on retry logic to filter failing images at runtime
-                content_length = response.headers.get('Content-Length')
-                if not content_length:
-                    logger.warning(
-                        f"Missing Content-Length header for {url}. "
-                        f"Some multimodal APIs (e.g., Qwen) may reject this image."
-                    )
-
-                # Get the image data
-                image_data = response.content
+                    # Get the image data: asked uncompressed and refused
+                    # compressed, since decoding a chunk is unbounded.
+                    try:
+                        image_data = await read_uncompressed(
+                            response, lambda _body: _MAX_IMAGE_BYTES
+                        )
+                    except (OverCap, UnexpectedEncoding) as e:
+                        logger.debug(
+                            f"Image body refused for {url}: {type(e).__name__}: {e}"
+                        )
+                        return False
 
                 if not image_data:
                     logger.debug(f"Empty image data received from {url}")

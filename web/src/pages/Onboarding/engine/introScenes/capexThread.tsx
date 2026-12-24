@@ -51,7 +51,7 @@ function readAgents(start: number): FlowAgent[] {
     will run, the workflow reading the calls eight at a time, then building
     the dashboard as the file panel shows it written and checking it; the
     dashboard's META filter clicked; then the Analyst's answer and files. */
-export const PTC = {
+export const ANALYST = {
   task: 100,
   plan: 300,
   flow: 800,
@@ -71,41 +71,41 @@ export const PTC = {
     figures and quotes against the sources. */
 const CAPEX_FLOW = {
   phases: [
-    { name: 'Read', at: PTC.read },
-    { name: 'Build', at: PTC.build },
-    { name: 'Check', at: PTC.check },
+    { name: 'Read', at: ANALYST.read },
+    { name: 'Build', at: ANALYST.build },
+    { name: 'Check', at: ANALYST.check },
   ],
   agents: [
-    ...readAgents(PTC.read),
+    ...readAgents(ANALYST.read),
     {
       label: 'Build capex-tracker.html',
-      at: PTC.build,
-      done: PTC.dash + DASH_BUILD,
+      at: ANALYST.build,
+      done: ANALYST.dash + DASH_BUILD,
       took: '3m 12s',
     },
     {
       label: 'Check figures and quotes',
-      at: PTC.check + 50,
-      done: PTC.flowDone - 100,
+      at: ANALYST.check + 50,
+      done: ANALYST.flowDone - 100,
       took: '58.4s',
     },
   ] satisfies FlowAgent[],
   logs: [
-    { text: 'reading 32 calls, 8 at a time', at: PTC.read },
-    { text: 'writing capex-tracker.html', at: PTC.build },
-    { text: 'checking 96 figures and 14 quotes', at: PTC.check + 50 },
+    { text: 'reading 32 calls, 8 at a time', at: ANALYST.read },
+    { text: 'writing capex-tracker.html', at: ANALYST.build },
+    { text: 'checking 96 figures and 14 quotes', at: ANALYST.check + 50 },
   ],
 };
 
 /** The chat's width (px) once the file panel opens beside it and takes the
     rest of the page, wider than the chat, as a file preview opens. */
-export const PTC_CHAT = 176;
+export const ANALYST_CHAT = 176;
 
 /** The chat's width (px) before the panel opens: what the resting camera
     shows. At this width the app's centred column (max-w-3xl) fills the chat,
     so the transcript runs edge to edge in it and the agent's cards start at
     its left; the panel then slides in from the frame's right edge. */
-const PTC_CHAT_START = VIEW.width / REST;
+const ANALYST_CHAT_START = VIEW.width / REST;
 
 /** The Analyst's thread on the capex tracker: the chat, and the file panel
     that opens beside it on the dashboard, filtered to META at `filterAt`.
@@ -123,50 +123,50 @@ export function CapexThread({
 }) {
   const names = useAgentNames();
   const now = useSceneTime();
-  const open = ease(now, PTC.panel, 450);
+  const open = ease(now, ANALYST.panel, 450);
   return (
     <div className="flex" style={VIEW}>
       {/* the chat: header, the transcript, the composer; it gives way to
             the file panel when the dashboard opens */}
       <div
         className="flex shrink-0 flex-col"
-        style={{ width: PTC_CHAT_START - (PTC_CHAT_START - PTC_CHAT) * open }}
+        style={{ width: ANALYST_CHAT_START - (ANALYST_CHAT_START - ANALYST_CHAT) * open }}
       >
         {/* the header's share and panel toggle at its right; the toggle
               moves to the panel's corner once the panel is open */}
         <ThreadHeader title="Capex tracker" agent={names.worker}>
-          <ChatHeaderButtons panelOpen={now >= PTC.panel} sharing={sharing} shared={shared} />
+          <ChatHeaderButtons panelOpen={now >= ANALYST.panel} sharing={sharing} shared={shared} />
         </ThreadHeader>
         <div className="flex min-h-0 w-full flex-1 flex-col gap-1.5 p-2.5">
           <Transcript>
-            <UserBubble at={PTC.task} caption={<FromChiefOfStaff />}>
+            <UserBubble at={ANALYST.task} caption={<FromChiefOfStaff />}>
               Build a capex tracker from the hyperscaler calls.
             </UserBubble>
             {/* the Analyst's turn opens with a line saying what it will run,
                   so the run card reads as part of that turn */}
             <Reply
               text="I'll read all 32 calls, eight at a time, then build the tracker."
-              at={PTC.plan}
+              at={ANALYST.plan}
             />
             <WorkflowCard
               name="capex-tracker"
               title="Hyperscaler capex, 32 earnings calls"
               {...CAPEX_FLOW}
-              at={PTC.flow}
-              done={PTC.flowDone}
+              at={ANALYST.flow}
+              done={ANALYST.flowDone}
               took="14m 22s"
               tokens={1_340_000}
             />
             {/* the long answer, then the files */}
             <Reply
               text="**Capex hit $149bn last quarter, up 55% on a year ago.** All four raised their outlook in July; 2026 guidance now sums to about $610bn, with GOOGL up most, to $140bn. Every figure checks against the filings."
-              at={PTC.say}
+              at={ANALYST.say}
             />
             <FileStack
               top={{ name: 'capex-tracker.html', kind: 'page', icon: Globe }}
               under={{ name: 'capex-calls.csv', kind: 'spreadsheet', icon: FileSpreadsheet }}
-              at={PTC.files[0]}
-              next={PTC.files[1]}
+              at={ANALYST.files[0]}
+              next={ANALYST.files[1]}
             />
           </Transcript>
           <InputDock delay={0.6} />
@@ -174,13 +174,13 @@ export function CapexThread({
       </div>
       {/* file panel previewing the dashboard, written as the workflow runs;
             it slides in at its full width, so the page never reflows */}
-      {now >= PTC.panel && (
+      {now >= ANALYST.panel && (
         <div
           className="flex min-w-0 flex-1 overflow-hidden border-l"
           style={{ background: 'var(--color-bg-page)', borderColor: 'var(--color-border-muted)' }}
         >
-          <div className="flex shrink-0" style={{ width: VIEW.width - PTC_CHAT }}>
-            <DashboardPanel at={PTC.dash} filterAt={filterAt} />
+          <div className="flex shrink-0" style={{ width: VIEW.width - ANALYST_CHAT }}>
+            <DashboardPanel at={ANALYST.dash} filterAt={filterAt} />
           </div>
         </div>
       )}

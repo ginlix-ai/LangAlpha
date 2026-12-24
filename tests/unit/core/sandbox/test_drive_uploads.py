@@ -13,10 +13,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from ptc_agent.core.sandbox.livefs_runtime import drive_saves, drive_uploads
-from ptc_agent.core.sandbox.livefs_runtime.drive_client import Refused
-from ptc_agent.core.sandbox.livefs_runtime.drive_uploads import Abandoned, Changed, Restart, Stuck, Upload, Uploads
-from ptc_agent.core.sandbox.livefs_runtime.drive_writes import Pending
+from harness.core.sandbox.livefs_runtime import drive_saves, drive_uploads
+from harness.core.sandbox.livefs_runtime.drive_client import Refused
+from harness.core.sandbox.livefs_runtime.drive_uploads import Abandoned, Changed, Restart, Stuck, Upload, Uploads
+from harness.core.sandbox.livefs_runtime.drive_writes import Pending
 
 PART = 1024
 
@@ -260,6 +260,8 @@ def test_refusals_are_only_the_drive_refusing_the_bytes():
     assert drive_saves._unanswered(_refused(503, "unavailable"))
     assert drive_saves._unanswered(_refused(409, "too_many_uploads"))
     assert drive_saves._unanswered(_refused(409, "changed")) is None
+    # A knowledge base the daemon's listing did not yet mark read-only.
+    assert drive_saves._unanswered(_refused(403, "read_only")) is None
     for code in drive_saves.REFUSED:
         assert drive_saves._unanswered(_refused(409, code)) is None
 
@@ -316,7 +318,7 @@ def test_a_begin_that_finds_its_upload_read_back_sends_nothing(tmp_path):
 def test_a_code_that_is_not_a_string_is_no_drive_code(body):
     """A proxy's JSON with a non-string ``code`` is no handler's answer: an
     unanswered save, sent again, never a crash past the saver."""
-    from ptc_agent.core.sandbox.livefs_runtime import drive_protocol
+    from harness.core.sandbox.livefs_runtime import drive_protocol
 
     refused = Refused(502, body)
     assert refused.code is None and drive_protocol.errno_for(502, body) == errno.EIO
@@ -342,7 +344,7 @@ def test_signing_that_is_down_sends_the_parts_through_the_server(tmp_path, monke
 def test_a_frame_with_a_bad_length_or_end_ends_the_stream(head):
     import io
 
-    from ptc_agent.core.sandbox.livefs_runtime import drive_protocol
+    from harness.core.sandbox.livefs_runtime import drive_protocol
 
     good = drive_protocol.encode_frame("e2", "bb", b"later")
     assert list(drive_protocol.read_frames(io.BytesIO(head + good))) == []
@@ -352,7 +354,7 @@ def test_a_bulk_text_stream_cut_mid_chunk_just_ends(monkeypatch):
     import contextlib
     import http.client
 
-    from ptc_agent.core.sandbox.livefs_runtime import drive_client
+    from harness.core.sandbox.livefs_runtime import drive_client
 
     def frames(resp):
         yield "e1", "aa", b"first"
@@ -366,9 +368,23 @@ def test_a_bulk_text_stream_cut_mid_chunk_just_ends(monkeypatch):
 
 @pytest.mark.parametrize("body", [b"[]", b"{}", b'{"spaces": 3}'])
 def test_a_reply_not_shaped_as_one_is_an_io_error(body):
-    from ptc_agent.core.sandbox.livefs_runtime import drive_client
+    from harness.core.sandbox.livefs_runtime import drive_client
 
     client = object.__new__(drive_client.DriveClient)
     client.quick = SimpleNamespace(request=lambda *a, **k: (200, {}, body))
     with pytest.raises(OSError):
         client.spaces()
+
+
+@pytest.mark.parametrize(
+    "code, expected",
+    [("read_only", errno.EROFS), ("not_ready", errno.EBUSY), ("invalid", errno.EINVAL)],
+)
+def test_a_knowledge_base_refusal_reaches_the_program_as_its_errno(code, expected):
+    """The codes a knowledge base answers with are the Drive's own, each
+    its errno, never the EIO of an answer no handler gave."""
+    from harness.core.sandbox.livefs_runtime import drive_protocol
+
+    body = json.dumps({"code": code, "message": code}).encode()
+    assert Refused(403, body).code == code
+    assert drive_protocol.errno_for(403, body) == expected

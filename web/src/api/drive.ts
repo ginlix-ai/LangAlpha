@@ -2,6 +2,7 @@ import { api, ApiError, delay, type TransferProgress } from '@/api/client';
 import { apiErrorDetailMessage, apiErrorObject, apiErrorStatus } from '@/api/errors';
 import { DriveUploadFailed, getContentLink } from '@/api/driveUploads';
 import { authSessionCheck } from '@/lib/authResets';
+import { clickDownload, downloadBlob, imageUrl } from '@/lib/inertUrl';
 import {
   DRIVE_ERROR_TYPES,
   type DriveAttribution,
@@ -10,6 +11,7 @@ import {
   type DriveCommentCounts,
   type DriveEntry,
   type DriveErrorType,
+  type DriveLinks,
   type DriveMemoPage,
   type DriveMemoQuery,
   type DriveMemoStatus,
@@ -18,10 +20,12 @@ import {
   type DriveRecordVersion,
   type DriveSpace,
   type DriveTrashPage,
+  type DriveUsage,
   type DriveVersion,
   type DriveVersions,
   type DriveVersionText,
 } from '@/types/drive';
+import type { FileGrant } from '@/types/api';
 
 const BASE = '/api/v1/drive';
 
@@ -52,9 +56,32 @@ export function isChangedRefusal(err: unknown): boolean {
   return apiErrorStatus(err) === 412;
 }
 
+/** A space as a server from before shared spaces may list it. */
+type ListedSpace = Omit<DriveSpace, 'folder' | 'manager' | 'usage' | 'purpose' | 'can_publish' | 'team_id'> & {
+  folder?: string;
+  manager?: boolean;
+  purpose?: DriveSpace['purpose'];
+  can_publish?: boolean;
+  team_id?: string | null;
+  usage: Omit<DriveUsage, 'pool_bytes'> & { pool_bytes?: number | null };
+};
+
+/**
+ * Every space, the knowledge bases included, filled in where the server
+ * lists only personal ones: there a space's folder is its kind, the caller
+ * manages it, its bytes are its own, and it holds files, not published entries.
+ */
 export async function getSpaces(): Promise<DriveSpace[]> {
-  const { data } = await api.get<{ spaces: DriveSpace[] }>(`${BASE}/spaces`);
-  return data.spaces;
+  const { data } = await api.get<{ spaces: ListedSpace[] }>(`${BASE}/spaces`, { params: { purpose: 'all' } });
+  return data.spaces.map((s) => ({
+    ...s,
+    folder: s.folder ?? s.kind,
+    manager: s.manager ?? true,
+    purpose: s.purpose ?? 'files',
+    can_publish: s.can_publish ?? false,
+    team_id: s.team_id ?? null,
+    usage: { ...s.usage, pool_bytes: s.usage.pool_bytes ?? null },
+  }));
 }
 
 export async function listEntries(space: string, path: string, recursive = false): Promise<DriveEntry[]> {
@@ -103,24 +130,25 @@ export async function readBytes(space: string, entryId: string, seq?: number | n
   return { buffer: res.data, sha: etagValue(res.headers.etag) };
 }
 
-/**
- * Which page bridge an HTML file is read with: `comments` for the comment
- * layer over its page, `view` for a page shown read only.
- */
-export type DrivePageBridge = 'comments' | 'view';
+/** The prefix an HTML file is framed under, by its path in the space, with the files it names. */
+export async function createPageGrant(space: string, entryId: string): Promise<FileGrant> {
+  const { data } = await api.post<FileGrant>(at(space, 'page-grant'), undefined, { params: { id: entryId } });
+  return data;
+}
 
-/**
- * An HTML file's text with the page bridge first in its head, for a frame
- * drawn from it (`srcDoc`). The server answers any other file's bytes as they
- * are.
- */
-export async function readPage(space: string, entryId: string, inject: DrivePageBridge, seq?: number | null): Promise<string> {
-  const res = await api.get<string>(contentUrl(space), {
-    params: { ...contentParams(entryId, seq), inject },
-    responseType: 'text',
-    cache: 'no-store',
-  });
-  return res.data;
+/** Whether a framed page's address answers with a page: its grant is the whole of the credential, so no session goes with it. */
+export async function pageAnswers(url: string): Promise<boolean> {
+  try {
+    return (await fetch(url, { method: 'HEAD' })).ok;
+  } catch {
+    return false;
+  }
+}
+
+/** The space's files shared by link now. */
+export async function getDriveLinks(space: string): Promise<DriveLinks> {
+  const { data } = await api.get<{ links: DriveLinks }>(at(space, 'links'));
+  return data.links;
 }
 
 /** Open comments and unread answers per file, only for files with one of the two. */
@@ -129,10 +157,14 @@ export async function getCommentCounts(space: string): Promise<DriveCommentCount
   return data.entries ?? {};
 }
 
-/** A file by its path, as an object URL: an image a Markdown file in the Drive embeds. */
+/**
+ * A file by its path, as a URL an `<img>` shows it through: an image a
+ * Markdown file in the Drive embeds, never run as a page on the app's origin
+ * (`lib/inertUrl`).
+ */
 export async function objectUrlAt(space: string, path: string): Promise<string> {
   const res = await api.get<Blob>(contentUrl(space), { params: { path }, responseType: 'blob' });
-  return URL.createObjectURL(res.data);
+  return imageUrl(res.data);
 }
 
 export function etagValue(header: string | undefined): string | null {
@@ -205,8 +237,27 @@ export async function makeFolder(space: string, path: string): Promise<DriveEntr
   return data;
 }
 
-export async function moveEntry(space: string, from: string, to: string): Promise<DriveEntry> {
-  const { data } = await api.post<DriveEntry>(at(space, 'move'), { from, to });
+/**
+ * Moves or renames an entry; `to` is its full new path. A move to another
+ * space (`toSpace`) lands a copy there and puts the original in this
+ * space's trash. It has a route of its own: a server without it refuses,
+ * where `move` would ignore the space and rename in place.
+ */
+export async function moveEntry(space: string, from: string, to: string, opts: { toSpace?: string } = {}): Promise<DriveEntry> {
+  const { data } = opts.toSpace
+    ? await api.post<DriveEntry>(at(space, 'move-between'), { from, to, to_space: opts.toSpace })
+    : await api.post<DriveEntry>(at(space, 'move'), { from, to });
+  return data;
+}
+
+/** Copies an entry, and all under a folder, to the full path `to`; `keepBoth` lands it beside a taken name as `name (2)`. */
+export async function copyEntry(space: string, from: string, to: string, opts: { toSpace?: string; keepBoth?: boolean } = {}): Promise<DriveEntry> {
+  const { data } = await api.post<DriveEntry>(at(space, 'copy'), {
+    from,
+    to,
+    ...(opts.toSpace ? { to_space: opts.toSpace } : {}),
+    ...(opts.keepBoth ? { keep_both: true } : {}),
+  });
   return data;
 }
 
@@ -373,15 +424,6 @@ export async function getChanges(space: string, since: number, limit = 1000): Pr
   return data;
 }
 
-function clickDownload(href: string, name: string): void {
-  const a = document.createElement('a');
-  a.href = href;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-}
-
 /**
  * Save a file (or one version of it) to the person's machine under its own
  * name. A file the store holds downloads from its signed address, so the
@@ -399,8 +441,6 @@ export async function downloadFile(space: string, entry: DriveEntry, seq?: numbe
     params: { ...contentParams(entry.id, seq), download: true },
     responseType: 'blob',
   });
-  const url = URL.createObjectURL(res.data);
-  clickDownload(url, entry.name);
   // Revoked after the click has handed the URL to the download.
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadBlob(res.data, entry.name, 1000);
 }

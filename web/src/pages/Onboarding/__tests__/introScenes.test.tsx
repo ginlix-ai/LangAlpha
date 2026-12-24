@@ -12,10 +12,10 @@ vi.mock('../engine/introScenes/chat', async (load) => (imported.add('chat'), loa
 vi.mock('../engine/introScenes/share', async (load) => (imported.add('share'), load()));
 vi.mock('../engine/introScenes/workspaces', async (load) => (imported.add('workspaces'), load()));
 vi.mock('../engine/introScenes/threadFiles', async (load) => (imported.add('threadFiles'), load()));
-vi.mock('../engine/introScenes/threadChart', async (load) => (imported.add('threadChart'), load()));
+vi.mock('@/packs/finance/introScenes/threadChart', async (load) => (imported.add('threadChart'), load()));
 vi.mock('../engine/introScenes/thread', async (load) => (imported.add('thread'), load()));
-vi.mock('../engine/introScenes/dashboard', async (load) => (imported.add('dashboard'), load()));
-vi.mock('../engine/introScenes/market', async (load) => (imported.add('market'), load()));
+vi.mock('@/packs/finance/introScenes/dashboard', async (load) => (imported.add('dashboard'), load()));
+vi.mock('@/packs/finance/introScenes/market', async (load) => (imported.add('market'), load()));
 vi.mock('../engine/introScenes/automations', async (load) => (imported.add('automations'), load()));
 
 const byId = (id: string) => PAGE_INTROS.find((i) => i.id === id)!;

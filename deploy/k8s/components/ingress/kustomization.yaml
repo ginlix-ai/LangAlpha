@@ -1,0 +1,15 @@
+# The app's host through an Ingress: every path to the web Service, which
+# serves the app's files and passes the backend's paths on (deploy/web/
+# Caddyfile). The rule has no host until an overlay adds one.
+#
+# Anyone who reaches this host acts as the deployment's owner (HOST_MODE=oss
+# has no sign-in), so use it only with a controller that is itself reachable
+# from your private network alone (README.md, "Sign-in and exposure").
+#
+# The hosts sandboxes and previews need are components of their own, beside
+# this one: ./sandbox and ./preview.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - app.yaml

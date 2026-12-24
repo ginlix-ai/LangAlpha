@@ -17,7 +17,6 @@ from typing import Any
 
 from market_protocol import (
     AssetClass,
-    InstrumentRef,
     MarketPhase,
     display_spelling,
     market_home,
@@ -35,9 +34,9 @@ from market_protocol.routing import (
     Surface,
 )
 
-from .base import FetchResult, IntervalNotSupported, MarketDataSource
+from .base import FetchResult, IntervalNotSupported, MarketDataSource, SeriesFetch
 from .fallbacks import Fallback, error_label, record, surfaced
-from .normalize import declared_venue, snapshot_tier
+from .normalize import declared_venue, route_ref as _route_ref, snapshot_tier
 
 # Fills names onto snapshot rows in place (the CN/HK local and English names).
 NameRows = Callable[[Iterable[dict[str, Any]]], Awaitable[None]]
@@ -60,7 +59,7 @@ def symbol_market(symbol: str) -> str:
       because the chain's legacy providers do not read MIC spellings.
 
     The routing ruleset is read with the canonical market instead
-    (:func:`_route_ref`), since ginlix-data keys the same ruleset by
+    (:func:`_route_ref`), since LangAlpha Data keys the same ruleset by
     ``market_of``.
     """
     # Folded as to_canonical folds it, so a full-width 600519．SH is the
@@ -93,17 +92,12 @@ def snapshot_key(symbol: Any) -> str:
 _ROUTED_SURFACES = frozenset({Surface.INTRADAY, Surface.DAILY, Surface.SNAPSHOT})
 
 
-def _route_ref(symbol: str, is_index: bool) -> InstrumentRef | None:
-    """The instrument a chain request names, or None when the protocol cannot read it.
-
-    Index symbols travel caret-free through the chain, so the endpoint's idea
-    of the symbol rides as a hint; the protocol still overrules it on the asset
-    class, so a CN ETF asked for through an equity endpoint is a fund.
-    """
-    try:
-        return to_canonical(symbol, asset_class=AssetClass.INDEX if is_index else AssetClass.EQUITY)
-    except ValueError:
-        return None
+def _series_fetch(result: Any, source: str) -> SeriesFetch:
+    """A source's answer as the chain hands it on, with what the series stated."""
+    if isinstance(result, FetchResult):
+        # Either fact leaves the series short of its window.
+        return SeriesFetch(result.bars, source, result.truncated or result.incomplete, result.lineage)
+    return SeriesFetch(result, source, False)
 
 
 _CHAIN_READS = {"get_daily": "daily bars", "get_intraday": "intraday bars"}
@@ -152,7 +146,7 @@ def calendar_market_status(market: str) -> dict[str, Any]:
     }
 
 
-def _market_matches(markets: set[str], market: str) -> bool:
+def market_matches(markets: set[str], market: str) -> bool:
     """True if a provider's market set covers *market*.
 
     ``"all"`` matches everything; ``"non-us"`` matches any market except
@@ -236,7 +230,7 @@ class MarketDataProvider:
         intraday), never to a market: a CN-only source that answers a US canary
         is serving someone else's feed under its own name.
         """
-        return any(e.name == name and _market_matches(e.scope, market) for e in self.entries)
+        return any(e.name == name and market_matches(e.scope, market) for e in self.entries)
 
     @functools.cached_property
     def _verdicts(self) -> RoutingTable:
@@ -349,7 +343,7 @@ class MarketDataProvider:
         candidates = []
         seen: set[str] = set()
         for e in self.entries:
-            if e.name not in seen and _market_matches(e.markets_for(capability), market):
+            if e.name not in seen and market_matches(e.markets_for(capability), market):
                 candidates.append(e)
                 seen.add(e.name)
         routed = self._routed_names(symbol, capability, candidates, interval, is_index)
@@ -403,17 +397,14 @@ class MarketDataProvider:
                 failures.append((entry.name, exc))
                 first_miss = first_miss or exc
                 continue
-            if isinstance(result, FetchResult):
-                bars, truncated = result.bars, result.truncated
-            else:
-                bars, truncated = result, False
-            if bars:
+            fetched = _series_fetch(result, entry.name)
+            if fetched[0]:
                 _record_failures(symbol, _CHAIN_READS[method], failures, served_by=entry.name)
-                return bars, entry.name, truncated
+                return fetched
             # Empty is a soft miss — a source may cover the market but not this
             # symbol/window (e.g. lookback caps). Try the rest of the chain
             # before accepting it.
-            first_miss = first_miss or (bars, entry.name, truncated)
+            first_miss = first_miss or fetched
             logger.info(
                 "market_data.empty_fallthrough | source=%s symbol=%s",
                 entry.name,
@@ -436,9 +427,7 @@ class MarketDataProvider:
         for entry in self.entries:
             if entry.name == source_name:
                 result = await getattr(entry.source, method)(symbol=symbol, **kwargs)
-                if isinstance(result, FetchResult):
-                    return result.bars, entry.name, result.truncated
-                return result, entry.name, False
+                return _series_fetch(result, entry.name)
         raise RuntimeError(f"No data source named {source_name!r}")
 
     async def get_intraday_from(
@@ -690,7 +679,7 @@ class MarketDataProvider:
             fn = getattr(entry.source, "get_market_status", None)
             if fn is None or entry.name in tried:
                 continue
-            if not _market_matches(entry.markets_for(None), market):
+            if not market_matches(entry.markets_for(None), market):
                 continue
             tried.add(entry.name)
             try:
@@ -719,7 +708,7 @@ class MarketDataProvider:
 
     def source_names_for_market(self, market: str) -> list[str]:
         """Provider names configured for *market* under any capability, in chain order."""
-        covering = {e.name for e in self.entries if _market_matches(e.scope, market)}
+        covering = {e.name for e in self.entries if market_matches(e.scope, market)}
         return [name for name in self.source_names if name in covering]
 
     def source_names_for(

@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.core.paths import SandboxLayout, WorkspaceLayout
+from harness.core.paths import SandboxLayout, WorkspaceLayout
 from src.server.database.conversation import ThreadPrefixes
 from src.server.database.workspace_file import WorkspaceSyncBusy
 from src.server.database.workspace_folders import WorkspaceFolderMoving
@@ -529,6 +529,9 @@ async def test_one_exec_lists_the_thread_dirs_and_probes_the_deferred_dir(tmp_pa
     layout = SandboxLayout.for_root(str(tmp_path)).for_workspace("My Workspace")
     Path(layout.join(WorkspaceLayout.THREADS_DIR, "abcd1234")).mkdir(parents=True)
     Path(layout.join(WorkspaceLayout.scratchpad_subdir("abcd1234", "note"))).mkdir(parents=True)
+    Path(layout.join(WorkspaceLayout.tool_results_subdir("abcd1234"), "monid")).mkdir(
+        parents=True
+    )
     marker = Path(layout.join(_bringup.restore.DEFERRED_MARKER))
     marker.parent.mkdir(parents=True)
     marker.write_text("done")
@@ -544,6 +547,7 @@ async def test_one_exec_lists_the_thread_dirs_and_probes_the_deferred_dir(tmp_pa
         WorkspaceLayout.THREADS_DIR: {"abcd1234"},
         WorkspaceLayout.LARGE_TOOL_RESULTS_DIR: set(),
         WorkspaceLayout.SCRATCHPAD_DIR: {"abcd1234"},
+        WorkspaceLayout.TOOL_RESULTS_DIR: {"abcd1234"},
     }
     assert inventory.present is None
 

@@ -4,7 +4,8 @@
  * chip, so it never gets the mark (the rule DetailPanel's header follows).
  */
 import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
+import { renderWithProviders } from '@/test/utils';
 import { TabStrip } from '../TabStrip';
 import type { FileTab } from '../useFileTabs';
 import type { ToolCallProcessRecord } from '../../ToolCallDetailView';
@@ -42,7 +43,7 @@ const strip = (activeId: string) => (
 
 describe('TabStrip failed tool tabs', () => {
   it('marks the failed call on its tab, in front or not, and no other', () => {
-    const { rerender } = render(strip('b'));
+    const { rerender } = renderWithProviders(strip('b'));
     const marks = screen.getAllByRole('img', { name: 'Tool call failed' });
     expect(marks).toHaveLength(1);
     expect(marks[0].closest('[role="tab"]')).toHaveAttribute('data-tab-id', 'a');

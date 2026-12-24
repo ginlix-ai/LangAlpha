@@ -13,9 +13,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from ptc_agent.core.sandbox.providers import ssh_runtime
-from ptc_agent.core.sandbox.providers._ssh_transport import HostFacts, Link
-from ptc_agent.core.sandbox.providers.ssh_runtime import SSHRuntime
+from harness.core.sandbox.providers import ssh_runtime
+from harness.core.sandbox.providers._ssh_transport import HostFacts, Link
+from harness.core.sandbox.providers.ssh_runtime import SSHRuntime
 
 
 class _File:

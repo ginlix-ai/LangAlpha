@@ -62,14 +62,23 @@ async def _prepare(grant):
             resolve.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    "destination",
+    [
+        # A server of no pack's, which every deployment relays to.
+        "https://mcp.example.test/mcp",
+        # A brokerage's, which only a deployment running finance relays to.
+        pytest.param("https://mcp.moomoo.com/mcp", marks=pytest.mark.pack("finance")),
+    ],
+)
 @pytest.mark.parametrize("kind", ["oauth_mcp", "header_mcp", "org_mcp"])
-async def test_every_frame_for_a_suspended_account_is_refused_at_the_relay(kind):
-    from src.server.services.egress import RelayError, RelayRejection
+async def test_every_frame_for_a_suspended_account_is_refused_at_the_relay(kind, destination):
+    from src.server.services.egress.errors import RelayError, RelayRejection
     from tests.unit.server.services.test_egress_order_gate import _grant
 
     stack, _ = _account(SUSPENDED)
     with stack, pytest.raises(RelayRejection) as refused:
-        await _prepare(_grant(kind=kind))
+        await _prepare(_grant(kind=kind, destination_url=destination))
     assert (refused.value.status, refused.value.code) == (403, RelayError.ACCOUNT_SUSPENDED)
 
 
@@ -107,7 +116,7 @@ async def test_a_direct_call_for_a_suspended_account_is_refused_before_anything_
     connection = AsyncMock()
     stack, _ = _account(SUSPENDED)
     with stack, patch(
-        "src.server.services.egress.direct_tools.get_connection", connection
+        "src.server.services.egress.standing.get_connection", connection
     ):
         refusal = await DirectMCPBinding(user_id="u").check("crm", "search")
     assert refusal == (

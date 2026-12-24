@@ -12,9 +12,10 @@ import mimetypes
 from dataclasses import dataclass
 from typing import Any
 
-from ptc_agent.core.paths import WorkspaceLayout
+from harness.core.paths import WorkspaceLayout
 from src.server.database.blob_keys import (
     BLOB_CONTENT_TYPE,
+    INLINE_MAX_BYTES,
     RELAY_MAX_BYTES,
     blob_key,
 )
@@ -64,6 +65,9 @@ from src.utils.storage import (
 # unboundedly; INPROCESS_MAX_INFLIGHT_BYTES bounds what those files weigh, which
 # is the bound that matters now that the direct path caps no file.
 RELAY_CONCURRENCY = 8
+# How long a failed pack waits to remove the chunks it staged; the next pack
+# op sweeps them by age.
+_CHUNK_UNLINK_WAIT_S = 30.0
 
 
 def _entry_abs_path(entry: ScanEntry, layout: Layout) -> str:
@@ -569,8 +573,10 @@ async def _relay_blobs(
             return
         async with budget.hold(entry.size):
             try:
-                content = await sandbox.adownload_file_bytes(
-                    _entry_abs_path(entry, layout)
+                # No more than the scan's size, which is what the budget holds:
+                # the file can grow after its scan, past any bound checked on it.
+                content = await sandbox.adownload_file_bytes_capped(
+                    _entry_abs_path(entry, layout), lambda _: entry.size
                 )
                 if content is None:
                     changed.add(sha)
@@ -719,8 +725,20 @@ async def _persist_packed(
         except (Exception, asyncio.CancelledError):
             # No later pack will release this run's chunks, or the previous
             # run's when this pack failed before releasing them. A client
-            # dropping or a shutdown cancels a backup the same way.
-            await asyncio.shield(_unlink_chunks(sandbox, staged, workspace_id, machine))
+            # dropping or a shutdown cancels a backup the same way. Waited on
+            # only briefly: a sandbox that does not answer would hold a cut
+            # backup, and the stop behind it, past its own deadline, and the
+            # pack's age sweep takes what is left.
+            try:
+                async with asyncio.timeout(_CHUNK_UNLINK_WAIT_S):
+                    await asyncio.shield(
+                        _unlink_chunks(sandbox, staged, workspace_id, machine)
+                    )
+            except TimeoutError:
+                logger.warning(
+                    f"Left staged pack chunks for workspace {workspace_id}: "
+                    f"the sandbox did not answer within {_CHUNK_UNLINK_WAIT_S:g}s"
+                )
             raise
         available = {r["blob_sha256"] for r in chunk_rows}
         stranded = [c["path"] for c in chunks if c["sha256"] not in available]
@@ -827,8 +845,10 @@ async def _persist_inline(
 
     async def _one(entry: ScanEntry) -> dict[str, Any] | UnsavedFile:
         try:
-            content = await sandbox.adownload_file_bytes(
-                _entry_abs_path(entry, layout)
+            # The scan held the file to INLINE_MAX_BYTES, but it can grow
+            # after the scan.
+            content = await sandbox.adownload_file_bytes_capped(
+                _entry_abs_path(entry, layout), lambda _: INLINE_MAX_BYTES
             )
             if content is None:
                 return UnsavedFile(entry.path, "changed", entry.size)

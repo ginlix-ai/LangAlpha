@@ -1,6 +1,8 @@
 import pytest
 
-from ptc_agent.core.sandbox.providers._ssh_authorized_key import authorized_key_line
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+
+from harness.core.sandbox.providers._ssh_authorized_key import authorized_key_line
 
 from src.server.services.ssh_computers import (
     computer_sharing_folder,
@@ -117,6 +119,22 @@ def test_a_folder_another_computer_uses_is_passed_over():
     )
 
 
+def test_a_folder_another_computers_mark_holds_is_passed_over():
+    """A computer of another account or another server marked it: no row the
+    suggestion reads has it, so only the probe's look at the machine does."""
+    assert (
+        suggested_root_dir(
+            [_ssh("/home/ubuntu/langalpha-2")],
+            home="/home/ubuntu",
+            host_key=_KEY,
+            host="203.0.113.10",
+            port=22,
+            held=["/home/ubuntu/langalpha"],
+        )
+        == "/home/ubuntu/langalpha-3"
+    )
+
+
 def test_a_leading_double_slash_names_the_same_folder():
     # normpath keeps "//", which the nesting check would read as another tree.
     from src.server.models.computer import ComputerSSHSpec
@@ -200,7 +218,7 @@ def test_a_tunneled_machine_counts_by_its_tunnel_not_its_name():
 async def test_the_limit_counts_live_ssh_computers(monkeypatch, limit, held, refused):
     from unittest.mock import AsyncMock
 
-    from ptc_agent.config.core import SSHConfig
+    from harness.config.core import SSHConfig
     from src.server.services import ssh_computers
 
     count = AsyncMock(return_value=held)
@@ -235,7 +253,7 @@ def test_the_key_command_adds_one_line_whatever_the_file_holds(tmp_path, existin
     glued onto that line, and neither key would work."""
     import subprocess
 
-    from src.server.services.ssh_computers import authorized_keys_command
+    from src.server.services.ssh_key_install import authorized_keys_command
 
     key = authorized_key_line(f"{_KEY} langalpha")
     keys = tmp_path / ".ssh" / "authorized_keys"
@@ -262,7 +280,7 @@ def test_the_key_command_writes_the_line_as_is_from_any_login_shell(
     import shutil
     import subprocess
 
-    from src.server.services.ssh_computers import authorized_keys_command
+    from src.server.services.ssh_key_install import authorized_keys_command
 
     path = shutil.which(shell)
     if path is None:
@@ -285,8 +303,8 @@ async def test_a_host_key_that_does_not_parse_is_refused_before_dialing(monkeypa
     none of the hour's dials is spent."""
     from unittest.mock import AsyncMock
 
-    from ptc_agent.config.core import SSHConfig
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+    from harness.config.core import SSHConfig
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
     from src.server.models.computer import ComputerSSHSpec
     from src.server.services import ssh_computers
 
@@ -314,8 +332,8 @@ async def test_a_host_key_that_does_not_parse_is_refused_before_dialing(monkeypa
 def test_a_listing_fingerprints_a_key_as_the_provider_does():
     """The listing works it out without the provider's key parser, so the two
     must not drift: the dialog compares one with the other."""
-    from ptc_agent.core.sandbox.providers import ssh
-    from src.server.services.ssh_computers import host_key_fingerprint
+    from harness.core.sandbox.providers import ssh
+    from src.server.services.ssh_computer_info import host_key_fingerprint
 
     minted = ssh.generate_client_key("langalpha").public_key
     for line in (_KEY, f"{_KEY} root@box", minted):
@@ -326,7 +344,7 @@ def test_a_listing_fingerprints_a_key_as_the_provider_does():
 @pytest.mark.parametrize(("stored", "helper"), [(True, True), (None, False)])
 def test_a_listing_says_whether_the_helper_answers_for_the_machine(stored, helper):
     """A computer added before the helper existed has no such key."""
-    from src.server.services.ssh_computers import ssh_info
+    from src.server.services.ssh_computer_info import ssh_info
 
     computer = _ssh("/home/ubuntu/langalpha")
     if stored is not None:
@@ -347,7 +365,7 @@ def test_a_listing_says_whether_the_helper_answers_for_the_machine(stored, helpe
     ],
 )
 def test_a_listing_says_when_the_machine_paired_elsewhere(state, connected, elsewhere):
-    from src.server.services.ssh_computers import ssh_info
+    from src.server.services.ssh_computer_info import ssh_info
 
     tunnel_id = "0f8fad5b-d9cb-469f-a165-70867728950e"
     computer = _ssh("/Users/alex/langalpha", host="mac")
@@ -356,6 +374,150 @@ def test_a_listing_says_when_the_machine_paired_elsewhere(state, connected, else
     info = ssh_info(computer, {tunnel_id: {"state": state}})
     assert info.tunnel_connected is connected
     assert info.paired_elsewhere is elsewhere
+
+
+def test_a_listing_names_the_port_a_tunneled_machine_connects_out_to(monkeypatch):
+    """The port the deployment hands out in pairings, not the default one."""
+    from src.server.services.ssh_computer_info import ssh_info
+
+    monkeypatch.delenv("SSH_GATEWAY_PUBLIC_ADDRESS", raising=False)
+    monkeypatch.setenv("SSH_GATEWAY_ADDRESS", "gateway.example.com:2762")
+    computer = _ssh("/home/ubuntu/langalpha")
+    assert ssh_info(computer).gateway_port is None
+
+    computer["provider_config"]["tunnel"] = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    assert ssh_info(computer).gateway_port == 2762
+    monkeypatch.setenv("SSH_GATEWAY_PUBLIC_ADDRESS", "tunnel.example.com:443")
+    assert ssh_info(computer).gateway_port == 443
+
+
+def test_a_listing_survives_a_gateway_address_with_no_port_number(monkeypatch, caplog):
+    """A misset display address costs the port, not the computer list."""
+    from src.server.services.ssh_computer_info import ssh_info
+
+    monkeypatch.setenv("SSH_GATEWAY_ADDRESS", "gateway.example.com:2762")
+    monkeypatch.setenv("SSH_GATEWAY_PUBLIC_ADDRESS", "tunnel.example.com:notaport")
+    computer = _ssh("/home/ubuntu/langalpha")
+    computer["provider_config"]["tunnel"] = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    with caplog.at_level("WARNING"):
+        info = ssh_info(computer)
+        ssh_info(computer)
+    assert info.tunnel is True
+    assert info.gateway_port is None
+    assert sum("Gateway address unreadable" in r.message for r in caplog.records) <= 1
+
+
+def _asleep_row(tunnel_id: str, since, **fields) -> dict:
+    return {
+        "tunnel_id": tunnel_id,
+        "state": "down",
+        "live": False,
+        "health": "asleep",
+        "health_since": since,
+        "health_detail": {"cause": "system sleep"},
+        "helper_version": "0.2.0",
+        "disconnected_at": since,
+        **fields,
+    }
+
+
+def test_a_listing_says_why_the_machine_is_away_as_its_helper_said():
+    from datetime import datetime, timedelta, timezone
+
+    from src.server.services.ssh_computer_info import ssh_info
+
+    tunnel_id = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    computer = _ssh("/Users/alex/langalpha", host="mac")
+    computer["provider_config"]["tunnel"] = tunnel_id
+    since = datetime.now(timezone.utc) - timedelta(minutes=3)
+    row = _asleep_row(tunnel_id, since, keep_awake=False)
+
+    info = ssh_info(computer, {tunnel_id: row})
+    assert info.health.model_dump(exclude_none=True) == {
+        "reason": "asleep",
+        "since": since,
+        "detail": {"cause": "system sleep"},
+        "helper_version": "0.2.0",
+        "crashes_24h": 0,
+    }
+    assert info.keep_awake is False
+    # Unknown with no tunnel rows read, as whether it is up is.
+    assert ssh_info(computer).health is None
+    assert ssh_info(computer).keep_awake is None
+
+
+@pytest.mark.parametrize("helper", [True, False])
+def test_a_helper_connected_a_while_without_a_hello_is_outdated(helper):
+    """Only the app's helper is asked to update; a pairing script's tunnel
+    never says hello."""
+    from datetime import datetime, timedelta, timezone
+
+    from src.server.services.ssh_computer_info import ssh_info
+
+    tunnel_id = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    computer = _ssh("/Users/alex/langalpha", host="mac")
+    computer["provider_config"].update(tunnel=tunnel_id, helper=helper)
+    row = {
+        "tunnel_id": tunnel_id,
+        "state": "live",
+        "live": True,
+        "connected_at": datetime.now(timezone.utc) - timedelta(minutes=5),
+    }
+
+    assert ssh_info(computer, {tunnel_id: row}).helper_outdated is helper
+    assert ssh_info(computer).helper_outdated is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("row", "says"),
+    [
+        (None, "The machine is not connected."),
+        ("asleep", "The machine has been asleep since"),
+        ("silent-helper", "with Remote control on."),
+        ("silent-script", "check that it has internet; it reconnects by itself."),
+    ],
+)
+async def test_a_tunnel_down_says_why_from_one_read_of_its_row(monkeypatch, row, says):
+    """The not-connected error every caller gets is worded from the same row
+    the down check reads, and names the helper only where one runs."""
+    from datetime import datetime, timedelta, timezone
+
+    import src.server.services.ssh_tunnel_reach as module
+
+    tunnel_id = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    lost = datetime.now(timezone.utc) - timedelta(hours=1)
+    rows = {
+        None: None,
+        "asleep": _asleep_row(tunnel_id, lost),
+        "silent-helper": _asleep_row(tunnel_id, lost, health=None),
+        "silent-script": _asleep_row(tunnel_id, lost, health=None, helper_version=None),
+    }
+    reads = []
+
+    async def computer_tunnel(computer_id, tunnel):
+        reads.append((computer_id, tunnel))
+        return True, rows[row]
+
+    monkeypatch.setattr(module, "computer_tunnel", computer_tunnel)
+    with pytest.raises(SSHConnectError) as raised:
+        await module.refuse_if_tunnel_down("c1", "ssh", {"tunnel": tunnel_id})
+
+    assert reads == [("c1", tunnel_id)]
+    assert raised.value.code == "not_connected"
+    assert says in str(raised.value)
+
+
+@pytest.mark.asyncio
+async def test_a_tunnel_that_is_not_down_is_dialed(monkeypatch):
+    import src.server.services.ssh_tunnel_reach as module
+
+    async def computer_tunnel(computer_id, tunnel):
+        return False, None
+
+    monkeypatch.setattr(module, "computer_tunnel", computer_tunnel)
+    assert await module.tunnel_not_connected("c1", "t1") is None
+    await module.refuse_if_tunnel_down("c1", "ssh", {"tunnel": "t1"})
 
 
 @pytest.mark.parametrize(("settled", "connected"), [(True, False), (False, None)])
@@ -367,7 +529,7 @@ async def test_a_tunnel_no_longer_there_is_down_only_once_the_gateway_settled(
     machines back has not found any of them gone."""
     from unittest.mock import AsyncMock
 
-    import src.server.services.ssh_computers as module
+    import src.server.services.ssh_computer_info as module
 
     tunnel_id = "0f8fad5b-d9cb-469f-a165-70867728950e"
     computer = _ssh("/Users/alex/langalpha", host="mac")
@@ -404,10 +566,10 @@ async def test_a_macs_model_builds_a_provider_and_reaches_the_listing(
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
-    from ptc_agent.config.core import SSHConfig
-    from ptc_agent.core.sandbox.providers.ssh import SSHProbe
+    from harness.config.core import SSHConfig
+    from harness.core.sandbox.providers.ssh import SSHProbe
     from src.server.models.computer import ComputerSSHSpec
-    from src.server.services import ssh_computers
+    from src.server.services import ssh_computer_info, ssh_computers
     from src.server.services.computer_manager._providers import ProviderMixin
 
     found = SSHProbe(
@@ -460,7 +622,45 @@ async def test_a_macs_model_builds_a_provider_and_reaches_the_listing(
         "provider_config": kwargs["provider_config"],
         "config": kwargs["config"],
     }
-    assert ssh_computers.ssh_info(row).model == (model or None)
+    assert ssh_computer_info.ssh_info(row).model == (model or None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("note", ["Its line cannot hold the addresses.", None])
+async def test_what_a_start_says_of_the_key_line_reaches_the_computer(
+    monkeypatch, note
+):
+    """A start tells the server, which keeps it on every computer of that
+    login there, and each shows it in its details."""
+    kept = []
+
+    async def record(user_id, **where):
+        kept.append((user_id, where))
+        return 1
+
+    from types import SimpleNamespace
+
+    from src.server.services import ssh_computer_info, ssh_computers
+
+    monkeypatch.setattr(ssh_computers, "record_key_line_note", record)
+    target = SimpleNamespace(
+        key_owner="user-1", host="box", port=22, username="dev", tunnel=None
+    )
+
+    await ssh_computers._record_key_line_note(target, note)
+
+    assert kept == [
+        (
+            "user-1",
+            {"host": "box", "port": 22, "username": "dev", "tunnel": "", "note": note},
+        )
+    ]
+    row = {
+        "kind": "ssh",
+        "provider_config": {"host": "box", "port": 22, "username": "dev"},
+        "config": {"key_line_note": note},
+    }
+    assert ssh_computer_info.ssh_info(row).key_line_note == note
 
 
 # -- Taking over a folder another computer marked ---------------------------
@@ -510,7 +710,7 @@ async def test_a_take_over_leaves_the_computer_it_names_until_the_create_is_deci
     the insert holds, is what stops and clears that computer."""
     from unittest.mock import AsyncMock
 
-    from ptc_agent.config.core import SSHConfig
+    from harness.config.core import SSHConfig
     from src.server.services import ssh_computers
 
     probe = AsyncMock(side_effect=RuntimeError("stop"))
@@ -545,8 +745,8 @@ async def test_a_take_over_finding_the_callers_own_mark_says_it_is_theirs(monkey
     """Marked meanwhile by one of the caller's own computers: never offered."""
     from unittest.mock import AsyncMock
 
-    from ptc_agent.config.core import SSHConfig
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHFolderMarked
+    from harness.config.core import SSHConfig
+    from harness.core.sandbox.providers.ssh_errors import SSHFolderMarked
     from src.server.services import ssh_computers
 
     _plan_create_against(monkeypatch, computers=[_theirs()], probe=AsyncMock())
@@ -572,7 +772,7 @@ async def test_a_take_over_finding_the_callers_own_mark_says_it_is_theirs(monkey
 async def test_a_refused_take_over_create_never_clears_the_computer(monkeypatch):
     from unittest.mock import AsyncMock
 
-    from ptc_agent.config.core import SSHConfig
+    from harness.config.core import SSHConfig
     from src.server.services import ssh_computers
 
     probe = AsyncMock()
@@ -604,7 +804,7 @@ async def test_a_live_computer_of_the_callers_is_never_taken_over(monkeypatch):
     is how its folder frees."""
     from unittest.mock import AsyncMock
 
-    from ptc_agent.config.core import SSHConfig
+    from harness.config.core import SSHConfig
     from src.server.services import ssh_computers
 
     probe = AsyncMock()
@@ -624,8 +824,8 @@ async def test_a_mark_of_the_callers_own_computer_is_not_offered_to_take_over(
 ):
     from unittest.mock import AsyncMock
 
-    from ptc_agent.config.core import SSHConfig
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHFolderMarked
+    from harness.config.core import SSHConfig
+    from harness.core.sandbox.providers.ssh_errors import SSHFolderMarked
     from src.server.services import ssh_computers
 
     probe = AsyncMock(side_effect=SSHFolderMarked("marked", _MARKED))
@@ -639,8 +839,8 @@ async def test_a_mark_of_the_callers_own_computer_is_not_offered_to_take_over(
 async def test_a_mark_of_a_computer_the_caller_does_not_have_is_offered(monkeypatch):
     from unittest.mock import AsyncMock
 
-    from ptc_agent.config.core import SSHConfig
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHFolderMarked
+    from harness.config.core import SSHConfig
+    from harness.core.sandbox.providers.ssh_errors import SSHFolderMarked
     from src.server.services import ssh_computers
 
     probe = AsyncMock(side_effect=SSHFolderMarked("marked", _MARKED))
@@ -689,7 +889,7 @@ _TUNNEL = "00000000-0000-0000-0000-0000000000aa"
 async def test_only_a_tunneled_machine_whose_tunnel_is_down_is_unreachable(
     monkeypatch, computer, tunnels, unreachable
 ):
-    import src.server.services.ssh_computers as module
+    import src.server.services.ssh_tunnel_reach as module
 
     async def computer_tunnel_down(computer_id, *, conn=None):
         assert computer_id == "c1"
@@ -703,7 +903,7 @@ async def test_only_a_tunneled_machine_whose_tunnel_is_down_is_unreachable(
 
 @pytest.mark.asyncio
 async def test_a_workspace_is_away_only_while_its_computer_cannot_be_reached(monkeypatch):
-    import src.server.services.ssh_computers as module
+    import src.server.services.ssh_tunnel_reach as module
 
     computer = {"computer_id": "c1", "kind": "ssh", "provider_config": {"tunnel": _TUNNEL}}
     live = {"value": False}
@@ -719,3 +919,181 @@ async def test_a_workspace_is_away_only_while_its_computer_cannot_be_reached(mon
     assert (await module.computer_away("w1"))["computer_id"] == "c1"
     live["value"] = True
     assert await module.computer_away("w1") is None
+
+
+@pytest.mark.asyncio
+async def test_a_create_naming_no_folder_lands_beside_another_computers(monkeypatch):
+    """What a This Mac pairing sends: the default folder another account's
+    computer marked is passed over, never offered to take over, and one the
+    caller's own removed computer still marks is the caller's to reclaim."""
+    from dataclasses import replace
+    from unittest.mock import AsyncMock
+
+    from harness.config.core import SSHConfig
+    from harness.core.sandbox.providers.ssh import SSHProbe
+    from src.server.models.computer import ComputerSSHSpec
+    from src.server.services import ssh_computers
+
+    removed = "0f0ce0f31bf24f099e563c7a01b9d470"
+    found = SSHProbe(
+        host_key=_KEY,
+        fingerprint="SHA256:x",
+        os="Darwin",
+        arch="arm64",
+        distro="macOS 26.1",
+        home="/Users/dev",
+        shell="/bin/zsh",
+        is_root=False,
+        has_sudo=False,
+        disk_free_bytes=None,
+        supported=True,
+        root_marks={
+            "/Users/dev/langalpha": _MARKED,
+            "/Users/dev/langalpha-2": removed,
+        },
+    )
+
+    async def probe(*_args, root_dir=None, **_kwargs):
+        return replace(found, root_dir=root_dir or "")
+
+    gone = {
+        **_ssh("/Users/dev/elsewhere", host="198.51.100.7"),
+        "status": "deleted",
+        "provider_ref": removed,
+    }
+    _plan_create_against(monkeypatch, computers=[gone], probe=AsyncMock(side_effect=probe))
+    spec = ComputerSSHSpec(host="203.0.113.10", port=22, username="dev", host_key=_KEY)
+
+    plan = await ssh_computers.plan_create("user-1", spec, settings=SSHConfig())
+
+    assert plan.root_dir == "/Users/dev/langalpha-2"
+    assert ssh_computers.probe.await_args.kwargs["reclaim"] == [removed]
+    assert ssh_computers.probe.await_args.kwargs["taking_over"] is None
+
+
+def _refusing(monkeypatch, server_version):
+    """``probe`` against a machine whose sshd refused the key."""
+    from unittest.mock import AsyncMock
+
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+    from src.server.services import ssh_computers
+
+    monkeypatch.setattr(
+        ssh_computers.ssh_provider,
+        "probe_ssh_target",
+        AsyncMock(
+            side_effect=SSHConnectError(
+                "auth_failed", "refused", server_version=server_version
+            )
+        ),
+    )
+
+
+async def _probe(login_from=()):
+    import asyncssh
+
+    from harness.config.core import SSHConfig
+    from src.server.services.ssh_computers import probe
+
+    key = asyncssh.generate_private_key("ecdsa-sha2-nistp384", comment="langalpha")
+    settings = SSHConfig(login_from=list(login_from))
+    await probe(
+        key.export_private_key().decode(),
+        settings=settings,
+        host="nas.example",
+        port=22,
+        username="admin",
+    )
+    raise AssertionError("the probe was refused")  # pragma: no cover
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "server_version",
+    ["SSH-2.0-OpenSSH_6.6.1p1 Ubuntu-2ubuntu2", "SSH-2.0-dropbear_2022.83"],
+    ids=["openssh-6.6", "dropbear"],
+)
+@pytest.mark.parametrize("login_from", [[], ["203.0.113.7"]])
+async def test_a_key_refused_by_an_sshd_older_than_its_line_says_so(
+    monkeypatch, tmp_path, server_version, login_from
+):
+    """An sshd that predates ``restrict`` drops the whole line the install
+    wrote, so the refusal names that and offers the line such a server takes,
+    the one a start would converge it to, except where it would drop the
+    deployment's ``from=``, which Dropbear does not know."""
+    import subprocess
+
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+
+    _refusing(monkeypatch, server_version)
+
+    with pytest.raises(SSHConnectError) as caught:
+        await _probe(login_from)
+
+    failure = caught.value
+    message = str(failure)
+    assert failure.code == "key_line_refused"
+    assert failure.answered
+    assert message.startswith("admin@nas.example did not accept our key.")
+    assert "OpenSSH 7.2 or later" in message
+    dropbear = "dropbear" in server_version
+    assert ("is Dropbear" in message) is dropbear
+    if dropbear and login_from:
+        assert "sh -c" not in message
+        assert "cannot limit the addresses" in message
+        return
+    command = message[message.index("sh -c") :]
+    subprocess.run(["sh", "-c", command], env={"HOME": str(tmp_path)}, check=True)
+    [line] = (tmp_path / ".ssh" / "authorized_keys").read_text().splitlines()
+    public = line.split(" ", 1)[1]  # past the options, which hold no space
+    assert line == authorized_key_line(public, login_from, restrict=False)
+    assert not line.startswith("restrict") and ",restrict" not in line
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "server_version",
+    ["SSH-2.0-OpenSSH_9.6p1", "SSH-2.0-OpenSSH_7.2", "SSH-2.0-LangAlphaHelper_1.4", ""],
+    ids=["current", "first-with-restrict", "helper", "unknown"],
+)
+async def test_any_other_refused_key_stays_auth_failed(monkeypatch, server_version):
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+
+    _refusing(monkeypatch, server_version)
+
+    with pytest.raises(SSHConnectError) as caught:
+        await _probe()
+
+    assert caught.value.code == "auth_failed"
+    assert str(caught.value) == "refused"
+
+
+@pytest.mark.asyncio
+async def test_linux_profile_requires_a_release_and_survives_create(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from harness.config.core import SSHConfig
+    from harness.core.sandbox.providers.ssh import SSHProbe
+    from src.server.models.computer import ComputerSSHSpec
+    from src.server.services import ssh_computers
+
+    found = SSHProbe(
+        host_key=_KEY, fingerprint="SHA256:x", os="Linux", arch="x86_64",
+        distro="Ubuntu", home="/home/dev", shell="/bin/bash", is_root=False,
+        has_sudo=False, disk_free_bytes=None, supported=True, root_dir="/home/dev/la",
+    )
+    _plan_create_against(monkeypatch, computers=[], probe=AsyncMock(return_value=found))
+    spec = ComputerSSHSpec(
+        host="203.0.113.10", username="dev", host_key=_KEY, root_dir=found.root_dir,
+    )
+    monkeypatch.delenv("SSH_RELEASE_DIR", raising=False)
+    assert spec.runtime_profile == "full" and not spec.reuse_dependencies
+    plan = await ssh_computers.plan_create("user-1", spec, settings=SSHConfig())
+    assert "runtime_profile" not in plan.provider_config
+    choice = spec.model_copy(update={"runtime_profile": "minimal", "reuse_dependencies": True})
+    with pytest.raises(SSHConnectError, match="unavailable"):
+        await ssh_computers.plan_create("user-1", choice, settings=SSHConfig())
+    monkeypatch.setattr(ssh_computers, "profiles_available", lambda os, arch: True)
+    plan = await ssh_computers.plan_create("user-1", choice, settings=SSHConfig())
+    assert plan.provider_config["runtime_profile"] == "minimal"
+    assert plan.provider_config["reuse_dependencies"] is True

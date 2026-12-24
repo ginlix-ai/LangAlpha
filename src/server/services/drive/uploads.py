@@ -29,6 +29,8 @@ from typing import Any
 
 from src.server.database.blob_keys import BlobError, upload_key
 from src.server.database.drive import reads
+from src.server.database.drive import spaces as space_rows
+from src.server.database.shared_workspaces import is_holder
 from src.server.database.drive import uploads as rows
 from src.server.database.drive.keys import normalize, path_key
 from src.server.database.drive.writes import ContentGone, ContentRef
@@ -38,7 +40,7 @@ from src.server.database.workspace_file_blobs import (
     release_blob,
     store_blob_by_copy,
 )
-from src.server.services import drive
+from src.server.services.drive import service as drive
 from src.server.services.background_starts import schedule_start
 from src.server.models.drive import UploadIn
 from src.server.services.drive import content_bytes as _bytes
@@ -177,6 +179,7 @@ def _ended(state: str | None = None) -> drive.DriveError:
 
 
 async def _open_row(space: drive.Space, upload_id: str) -> dict[str, Any]:
+    drive.refuse_read_only(space)
     row = await owned(space, upload_id)
     touched = await rows.touch(row["upload_id"])
     if touched is None:
@@ -188,16 +191,16 @@ async def _open_row(space: drive.Space, upload_id: str) -> dict[str, Any]:
 
 
 async def _held(space: drive.Space, sha: str, size: int) -> tuple[bool, str | None] | None:
-    """Whether the person already holds ``sha`` at ``size``: ``(is_text,
-    blob owner)`` when they do, the owner None for bytes the space holds."""
+    """Whether the space, or the store under its ``bytes_owner``, already
+    holds ``sha`` at ``size``: ``(is_text, blob owner)`` when it does, the
+    owner None for bytes the space holds."""
     found = await reads.content_by_sha(space.space_id, sha)
     if found is not None:
         return (found.is_text, None) if found.size == size else None
     if not is_storage_enabled() or size <= drive.TEXT_MAX_BYTES:
         # A small blob might be text, which only its bytes can tell.
         return None
-    owner = space.user_id
-    assert owner is not None
+    owner = space.bytes_owner
     if not await _bytes.registered(owner, sha):
         return None
     return (False, owner) if await blob_size(owner, sha) == size else None
@@ -230,6 +233,7 @@ async def begin(
     where the save's outcome is filed once it ends (``computer_id`` and
     ``call_id``, with the ``path`` the command sees).
     """
+    drive.refuse_read_only(space)
     bounds = await drive.limits(space)
     path = normalize(req.path)
     bounds.too_large(req.size)
@@ -293,8 +297,7 @@ async def begin(
         if found is not None:
             return {**await status(found), "resumed": True}
 
-    owner = space.user_id
-    assert owner is not None
+    owner = space.bytes_owner
     upload_id = str(uuid.uuid4())
     try:
         key = upload_key(owner, upload_id)
@@ -438,12 +441,15 @@ async def relay_part(
     return {"part_number": number, "size": size, "md5": digest.hex()}
 
 
-async def cancel(space: drive.Space, upload_id: str) -> dict[str, Any]:
+async def cancel(space: drive.Space, upload_id: str, *, caller: str) -> dict[str, Any]:
     """End an upload that has not recorded its version, while it is sent or
     read back: the worker reading it loses its lease, so the version it was
     about to record is never committed. The status, ``aborted``; refused
     ``upload_ended`` (with its ``state``) once it has ended, done or not."""
+    # Aborting one's own upload removes staged parts and writes no files.
     row = await owned(space, upload_id)
+    if row["user_id"] != caller:
+        drive.refuse_read_only(space)
     ended = await rows.end(row["upload_id"], "aborted", from_states=("uploading", "verifying"))
     if ended is None:
         again = await rows.get(row["upload_id"]) or row
@@ -459,6 +465,9 @@ async def complete(space: drive.Space, upload_id: str) -> dict[str, Any]:
     """Assemble the parts the store holds and start filing the file; the
     upload's status. Parts still owed hand it back to its sender."""
     row = await owned(space, upload_id)
+    if row["state"] not in ("uploading", "verifying"):
+        return await status(row)
+    drive.refuse_read_only(space)
     if row["state"] != "uploading":
         return await poll(row)
     claimed = await rows.claim_verify(row["upload_id"], VERIFY_LEASE)
@@ -706,8 +715,19 @@ async def _finish(row: dict[str, Any]) -> None:
             if row["sha256"] is not None and row["sha256"] != sha:
                 await _fail(row, "mismatch", "The file that arrived is not the one begun")
                 return
-            space = await reads.get_space(row["space_id"])
-            if space is None or space.user_id is None:
+            # A workspace may have lost write access while the parts were in flight.
+            if is_holder(row.get("user_id")):
+                try:
+                    space = await drive.open(row["user_id"], row["space_id"])
+                    drive.refuse_read_only(space)
+                except drive.DriveError as exc:
+                    if exc.code == "unavailable":
+                        raise
+                    await _fail(row, exc.code, exc.message)
+                    return
+            else:
+                space = await space_rows.get_space(row["space_id"])
+            if space is None:
                 await _fail(row, "not_found", "No such space")
                 return
             await _record(lease, space, sha, copied)
@@ -739,8 +759,7 @@ async def _record(
     """Record the version; ``copied`` gains the registration this made, for
     the caller to take back if the version is not recorded."""
     row = lease.row
-    owner = space.user_id
-    assert owner is not None
+    owner = space.bytes_owner
     ref = ContentRef(sha, row["size"], False, row["content_type"])
     actor = drive.Actor(**rows.actor_of(row))
 
@@ -788,7 +807,7 @@ async def _record(
     if ended is not None:
         outcome: dict[str, Any] = {"ok": True, "size": row["size"]}
         shown = (rows.report_of(ended) or {}).get("path")
-        line = await memo.unchecked(entry, shown, actor)
+        line = await memo.unchecked(entry, shown, actor, folder=space.folder)
         if line is not None:
             outcome["report"] = line
         await _report(ended, outcome)

@@ -13,13 +13,13 @@ from typing import Any, Mapping, Optional
 
 from market_protocol import InstrumentRef
 
+from src.packs.finance.wakeups.notices import Quote, quote_price
 from src.server.database.wakeups.contract import as_datetime, as_float
 from src.server.services.market_targets.listing import (
     PCT_FROM_TOOL,
     listing_ref,
     shown_symbol,
 )
-from src.server.services.wakeups.message import Quote, quote_price
 from src.tools.market_data.display import pct_text, price_text, venue_local_time, zone_label
 
 ALERT_OPEN = "<market-alert>"

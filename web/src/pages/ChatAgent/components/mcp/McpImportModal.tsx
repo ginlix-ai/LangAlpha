@@ -184,7 +184,7 @@ export function McpImportModal({
       setSent(normalizeMcpServers(filled).servers);
       setResult(await onImport(filled));
     } catch (err) {
-      setError(formatApiErrorDetail(err));
+      setError(formatApiErrorDetail(err, t));
     } finally {
       setImporting(false);
     }
@@ -381,7 +381,7 @@ function ImportResultView({
       setEnableState((s) => ({ ...s, [name]: 'on' }));
     } catch (err) {
       setEnableState((s) => ({ ...s, [name]: 'failed' }));
-      setEnableReason((r) => ({ ...r, [name]: formatApiErrorDetail(err) }));
+      setEnableReason((r) => ({ ...r, [name]: formatApiErrorDetail(err, t) }));
     }
   }
 

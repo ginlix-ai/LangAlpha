@@ -49,7 +49,7 @@ describe('Drive paths', () => {
   });
 
   it('reads any Drive page link as the place it names, and no other page', () => {
-    const loc = (over: object) => ({ space: null, dir: '', file: null, trash: false, memos: false, version: null, tab: null, against: null, ask: null, ...over });
+    const loc = (over: object) => ({ space: null, dir: '', file: null, trash: false, memos: false, shared: false, link: null, pane: false, version: null, tab: null, against: null, section: null, ask: null, ...over });
     expect(driveRouteLocation('/drive?file=research%2FQ3+notes.md')).toEqual(loc({ file: 'research/Q3 notes.md' }));
     // A link to one of a file's comments opens the file at it.
     expect(driveRouteLocation('/drive?file=plan.md&comment=c-1')).toEqual(loc({ file: 'plan.md', ask: { comment: 'c-1' } }));
@@ -58,6 +58,7 @@ describe('Drive paths', () => {
     expect(driveRouteLocation('/drive?dir=research')).toEqual(loc({ dir: 'research' }));
     expect(driveRouteLocation('/drive?memos=1')).toEqual(loc({ memos: true }));
     expect(driveRouteLocation('/drive?trash=1')).toEqual(loc({ trash: true }));
+    expect(driveRouteLocation('/drive?shared=1&link=TnVftlXfU0nN')).toEqual(loc({ shared: true, link: 'TnVftlXfU0nN' }));
     expect(driveRouteLocation('/drive')).toEqual(loc({}));
     expect(driveRouteLocation('/chat?file=a.md')).toBeNull();
   });

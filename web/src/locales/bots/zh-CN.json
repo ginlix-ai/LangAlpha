@@ -1,0 +1,573 @@
+{
+  "chat": {
+    "pat": "摸摸 {{name}}",
+    "recall": "让 {{name}} 回到顶部",
+    "placeholder": "给 {{name}} 发消息",
+    "placeholderLoading": "可以继续给 {{name}} 发消息，消息会排队发送...",
+    "emptyHint": "打个招呼，或者请 {{name}} 帮你做点什么。",
+    "emptyLearns": "直接开始吧。{{name}} 会从你最初的几条消息里弄清楚自己要做什么。",
+    "wroteDescription": "{{name}} 写下了自己要做的事",
+    "review": "查看"
+  },
+  "create": {
+    "title": "新建 Bot",
+    "description": "说说这个 Bot 要做什么，再给它挑个名字。",
+    "whatLabel": "你想让它帮你做什么？",
+    "whatPlaceholder": "每天早上告诉我，我关注的项目有哪些变化，原因是什么。",
+    "whatHint": "几句话就够了，之后还能修改。",
+    "suggesting": "正在想名字…",
+    "continue": "继续",
+    "editDescription": "修改",
+    "pickName": "选一个名字",
+    "newNames": "换一批",
+    "nameOptions": "选个风格或提个要求",
+    "styleLabel": "风格",
+    "styles": {
+      "person": "人名",
+      "role": "职能",
+      "playful": "俏皮",
+      "mythic": "神话"
+    },
+    "noteLabel": "你想要什么样的名字",
+    "notePlaceholder": "还有别的要求？比如中文名",
+    "noteSend": "按这个要求换一批",
+    "newNamesFailed": "没换成，再试一次。",
+    "newNamesRanOut": "这一类的名字都看过了，换个风格或提个要求试试。",
+    "handleTaken": "@{{handle}} 已被占用，换一个试试。",
+    "startsIntro": "它一开始是这样工作的。之后都可以在它的设置里修改。",
+    "startsHandsTo": "较深入的工作交给 {{workspace}} 里的对话",
+    "startsHandsToAny": "较深入的工作交给你某个工作区里的对话",
+    "startsReplies": "用简短的消息回复",
+    "submit": "创建 Bot",
+    "creating": "正在创建…",
+    "failed": "创建失败，请重试。",
+    "optionsFailed": "无法加载机器人的可选设置，请重试。",
+    "learnChoice": "还没想好，让它在聊天中慢慢弄清楚。",
+    "learnNote": "聊过几条消息后，它会写下自己要做什么，并随时更新。你可以在它的设置里查看或修改。",
+    "learnsSummary": "还没有描述。聊过几条消息后，它会自己写一段。",
+    "writeOne": "自己写",
+    "optionsIntro": "这些之后都可以在它的设置里修改。",
+    "customize": "自定义",
+    "startsInChat": "深入的工作直接在聊天里完成",
+    "startsInChatTo": "深入的工作直接在聊天里完成；交出去的工作放在 {{workspace}}",
+    "startsAuto": "每次由它决定是否把深入的工作交给一个对话",
+    "startsAutoTo": "每次由它决定是否把深入的工作交给 {{workspace}} 里的对话",
+    "startsOneAnswer": "做完后回复一次",
+    "whereLabel": "工作范围",
+    "whereAll": "所有工作区",
+    "shortNote": "工作范围创建后无法更改。它交出去的工作使用你的默认模型。",
+    "shortNoteInWorkspace": "工作范围创建后无法更改。",
+    "whereAllHint": "可以使用你所有的工作区，把工作交给最合适的那个。",
+    "presetsLabel": "从这里开始",
+    "presets": {
+      "general": {
+        "label": "通用助理",
+        "starter": "帮我安排好这一周：整理收件箱、起草回复、规划行程。回答简短，发送任何内容前先问我。"
+      },
+      "writer": {
+        "label": "写作伙伴",
+        "starter": "帮我写作和修改：初稿、改写和直接的反馈，保持我自己的语气。"
+      },
+      "researcher": {
+        "label": "研究员",
+        "starter": "深入研究问题：找到可靠来源，读完后写出它们的要点，并附上链接。"
+      }
+    },
+    "lookLabel": "形象",
+    "changeLook": "更换形象",
+    "lookFor": "{{name}} 的形象",
+    "doneLook": "完成",
+    "startsProfile": "使用{{profile}}配置",
+    "startsTone": "以{{tone}}的语气回复",
+    "startsTools": "只使用{{tools}}",
+    "startsNoTools": "除文件外不使用工具",
+    "profileLabel": "配置",
+    "toneLabel": "语气"
+  },
+  "fields": {
+    "name": "名称",
+    "namePlaceholder": "给它起个名字",
+    "handle": "用户名",
+    "handleRule": "2 到 24 个字符，只能用小写字母、数字和连字符，并以字母或数字开头。",
+    "description": "它做什么"
+  },
+  "model": {
+    "label": "模型",
+    "default": "你的默认",
+    "settingsDesc": "只用于它自己的聊天，和它聊天框里的模型是同一个设置。它交出去的工作使用你的默认设置。",
+    "settingsDescInWorkspace": "只用于它自己的聊天，和它聊天框里的模型是同一个设置。"
+  },
+  "reach": {
+    "all": "所有工作区",
+    "allHandsTo": "所有工作区 · 工作交给 {{workspace}}",
+    "inWorkspace": "在 {{workspace}} 中工作"
+  },
+  "settings": {
+    "open": "Bot 设置",
+    "backToChat": "返回 {{name}}",
+    "about": "基本信息",
+    "handleDesc": "你提到它时用的名字。",
+    "descriptionDesc": "它为你做的事，它会照此工作。",
+    "where": "工作范围",
+    "reach": "范围",
+    "reachDesc": "创建时设定，之后无法更改。",
+    "reachAll": "你所有的工作区",
+    "reachWorkspace": "一个工作区",
+    "handsTo": "工作交给",
+    "handsToDesc": "需要深入处理时，它在哪里新建对话。",
+    "handsToAny": "哪个合适用哪个",
+    "handsToCurrent": "它当前的工作区",
+    "experiments": "实验功能",
+    "experimentsDesc": "仍在调整中，之后可能会变。",
+    "workStyle": {
+      "label": "工作方式",
+      "desc": "遇到需要真正动手的请求时，它怎么做。",
+      "handOff": "深入的工作另开对话",
+      "handOffDesc": "简单的问题直接回答，更大的任务新建一个对话来做。",
+      "inChat": "在聊天里完成",
+      "inChatDesc": "就在这个对话里把事情做完。",
+      "auto": "由它决定",
+      "autoDesc": "每个请求由它自己选择。"
+    },
+    "replyStyle": {
+      "label": "回复方式",
+      "desc": "它在聊天里怎么和你说话。",
+      "messages": "边做边发消息",
+      "messagesDesc": "先说一声在做什么，做完再发结果，每条都是单独的消息。",
+      "oneAnswer": "一次回复",
+      "oneAnswerDesc": "安静做完，最后回复一次。"
+    },
+    "delete": "删除 Bot",
+    "deleteDesc": "删除这个 Bot 和它的聊天。",
+    "deleteTitle": "删除 {{name}}？",
+    "deleteMessage": "它的聊天会被删除。它交出去的对话仍留在各自的工作区里。",
+    "deleteFailed": "删除失败，请重试。",
+    "saveFailed": "没能保存，已恢复为原来的值。",
+    "notFound": "这个 Bot 已不存在。",
+    "loadFailed": "无法加载这个 Bot。",
+    "reachIn": "在 {{workspace}} 中",
+    "runs": "运行方式",
+    "descriptionKept": "{{name}} 会根据你们的聊天随时更新这段内容。",
+    "descriptionEmpty": "还没有内容。聊过几条消息后，{{name}} 会写下来。",
+    "descriptionTakeOver": "保存后这段内容由你来写，{{name}} 不会再改动它。",
+    "keepsLabel": "让 {{name}} 随时更新",
+    "keepsDesc": "随着它更了解你的需要，它会根据聊天重写这段内容。",
+    "valueBack": "已恢复为原来的值。",
+    "seats": {
+      "label": "共享工作区",
+      "desc": "你可以在这些工作区的群聊中用 @ 调用这个 Bot，其他成员能看到它的回复。",
+      "remove": "从 {{workspace}} 移出",
+      "inChats_other": "已加入 {{count}} 个群聊",
+      "add": "加入共享工作区",
+      "noneToAdd": "还没有共享工作区",
+      "noneAllow": "还没有共享工作区允许成员带入 Bot",
+      "failed": "没能修改这个 Bot 所在的工作区，请重试。"
+    },
+    "look": "形象",
+    "photoFailed": "无法更改照片，请重试。",
+    "photoType": "请使用 JPEG、PNG、GIF 或 WebP 图片。",
+    "photoTooLarge": "照片最大为 {{size}} MB。",
+    "brief": "设定",
+    "briefDesc": "它由什么构成，以及说话的方式。",
+    "profile": {
+      "label": "配置",
+      "desc": "构成它的提示词、工具和技能。",
+      "rebuildNote": "更改后，它的对话提示词会在下一轮重建一次。"
+    },
+    "tone": {
+      "label": "语气",
+      "desc": "它回复的风格。",
+      "default": "默认",
+      "defaultDesc": "不设语气，按它的描述来。",
+      "brief": "简洁",
+      "briefDesc": "回复简短，先给答案。",
+      "warm": "亲切",
+      "warmDesc": "友好、有人情味，像熟悉你的同事。",
+      "formal": "正式",
+      "formalDesc": "措辞稳重完整，不用口语。"
+    },
+    "tools": "工具",
+    "toolsDesc": "它能使用的工具。关闭后它不能用，它启动的子 Agent 也不能用。交给工作区的工作，使用该工作区的工具。"
+  },
+  "deliverables": {
+    "files": {
+      "updated": "已更新",
+      "more_other": "还有 {{count}} 个文件",
+      "fewer": "收起",
+      "actions": "{{name}} 的更多操作"
+    },
+    "widget": {
+      "untitled": "组件",
+      "expand": "展开",
+      "expandLabel": "展开 {{title}}"
+    },
+    "thread": {
+      "starting": "正在启动",
+      "working": "工作中",
+      "needsAnswer": "等待你回答",
+      "done": "已完成",
+      "doneIn": "已完成，用时 {{duration}}",
+      "couldntFinish": "未能完成",
+      "stopped": "已停止",
+      "stoppedAfter": "已停止，用时 {{duration}}",
+      "couldntStart": "未能启动"
+    },
+    "handOff": {
+      "title": "交给<ws> {{name}} 中的</ws>新对话",
+      "titleAny": "交给一个新对话",
+      "moreAnswers": "更多选项"
+    }
+  },
+  "live": {
+    "working": "处理中",
+    "waiting": "等你确认",
+    "planToggle": "计划，第 {{current}}/{{total}} 步：{{step}}",
+    "activity": {
+      "think": "正在思考",
+      "search": "正在搜索",
+      "fetch": "正在读取网页",
+      "fetchSite": "正在读取 {{site}}",
+      "files": "正在查找文件",
+      "read": "正在读取文件",
+      "edit": "正在更新文件",
+      "code": "正在运行代码",
+      "compose": "正在编写代码",
+      "memory": "正在查看记忆",
+      "remember": "正在保存记忆",
+      "skill": "正在读取技能",
+      "wait": "正在等待结果",
+      "message": "正在写消息",
+      "generic": "处理中"
+    },
+    "steps": {
+      "thinking": "正在思考",
+      "thought": "已思考",
+      "thoughtFor": "思考了 {{seconds}} 秒",
+      "results_one": "{{count}} 条结果",
+      "results_other": "{{count}} 条结果",
+      "seconds": "{{seconds}} 秒",
+      "earlier_one": "前面 {{count}} 步",
+      "earlier_other": "前面 {{count}} 步",
+      "now": "当前",
+      "openInPanel": "在面板中打开",
+      "more_one": "还有 {{count}} 条",
+      "more_other": "还有 {{count}} 条",
+      "toggle": "{{label}}，查看步骤",
+      "none": "暂无步骤",
+      "failed": "失败",
+      "search": {
+        "running": "正在搜索",
+        "done": "已搜索",
+        "failed": "网页搜索失败"
+      },
+      "fetch": {
+        "running": "正在读取",
+        "done": "已读取",
+        "failed": "读取失败"
+      },
+      "files": {
+        "running": "正在查找文件",
+        "done": "已查找文件",
+        "failed": "查找文件失败"
+      },
+      "read": {
+        "running": "正在读取",
+        "done": "已读取",
+        "failed": "读取失败"
+      },
+      "edit": {
+        "running": "正在更新",
+        "done": "已更新",
+        "failed": "更新失败"
+      },
+      "code": {
+        "running": "正在运行代码",
+        "done": "已运行代码",
+        "failed": "代码运行失败"
+      },
+      "compose": {
+        "running": "正在编写代码",
+        "done": "已编写代码",
+        "failed": "编写代码失败"
+      },
+      "memory": {
+        "running": "正在查看记忆",
+        "done": "已查看记忆",
+        "failed": "查看记忆失败"
+      },
+      "remember": {
+        "running": "正在保存记忆",
+        "done": "已保存记忆",
+        "failed": "保存到记忆失败"
+      },
+      "skill": {
+        "running": "正在读取技能",
+        "done": "已读取技能",
+        "failed": "读取技能失败"
+      },
+      "wait": {
+        "running": "正在等待结果",
+        "done": "已获得结果",
+        "failed": "获取结果失败"
+      }
+    }
+  },
+  "turn": {
+    "steps_one": "{{count}} 步",
+    "steps_other": "{{count}} 步",
+    "sources_one": "{{count}} 个来源",
+    "sources_other": "{{count}} 个来源",
+    "seeWork": "查看过程",
+    "hideWork": "收起过程",
+    "retry": "重试",
+    "yesterday": "昨天"
+  },
+  "postFiles": {
+    "open": "打开 {{name}}",
+    "openFailed": "{{name}} 打不开，请再试一次。",
+    "namesMore": "{{names}} 等 {{total}} 个文件",
+    "save": "存到工作区",
+    "download": "下载",
+    "saved": "已存到 {{path}}",
+    "openAction": "打开",
+    "openSaved": "在工作区打开 {{name}}",
+    "placed": "已在工作区",
+    "openPlaced": "在工作区中打开 {{path}}",
+    "saveTitle": "立即保存到工作区。工作区运行后，这里发送的文件会自动保存。",
+    "saveFailed": "{{name}} 没能存到工作区。",
+    "onMessage": "来自 {{name}} 的消息",
+    "onYourMessage": "来自你的消息",
+    "onSomeoneMessage": "来自一条消息",
+    "onComment": "来自 {{name}} 的评论",
+    "onYourComment": "来自你的评论",
+    "onSomeoneComment": "来自一条评论",
+    "onAt": "{{on}}，{{time}}",
+    "openMessage": "打开这条消息和它的评论"
+  },
+  "threadPost": {
+    "sentTo": "已发给 {{name}}",
+    "sentToThread": "已发到 {{workspace}}，{{thread}}",
+    "aBot": "一个 Bot",
+    "failed": "没能发给 {{name}}，消息已放回输入框。",
+    "aThread": "一个群聊",
+    "mentionFrom": "来自 {{workspace}}，{{thread}}",
+    "mentionFromThread": "来自 {{thread}}",
+    "postedTo": "已发到 {{thread}}",
+    "ownersBot": "{{owner}} 的 Bot",
+    "yourBot": "你的 Bot",
+    "sentToOwned": "已发给 {{owner}} 的 {{name}}",
+    "noAnswer": "{{name}} 没有回答",
+    "noAnswerOwned": "{{owner}} 的 {{name}} 没有回答",
+    "waitingFor": "正在等 {{owner}}",
+    "chipOwner": "{{owner}} 的",
+    "card": {
+      "onlyOwner": "只有 {{owner}} 能调用它",
+      "inThisChat": "在此群聊中",
+      "inWorkspace": "在所有群聊中",
+      "notHere": "已不在此群聊中",
+      "deleted": "此 Bot 已删除",
+      "openChat": "打开它的聊天"
+    }
+  },
+  "groupChat": {
+    "sectionTitle": "群聊",
+    "archivedTitle": "已归档的群聊",
+    "new": "新建群聊",
+    "none": "还没有群聊。",
+    "untitled": "未命名群聊",
+    "you": "你",
+    "lastPost": "{{name}}：{{text}}",
+    "noMessages": "还没有消息",
+    "botCount_other": "{{count}} 个 Bot",
+    "rename": "重命名群聊",
+    "delete": "删除群聊",
+    "menu": "群聊选项",
+    "everyone": "{{workspace}} 里的每个人都能看到并参与讨论。",
+    "name": "名称",
+    "namePlaceholder": "发布周",
+    "yourBots": "你的 Bot",
+    "optional": "（可选）",
+    "addBot": "添加你的 Bot",
+    "addBotLabel": "把你的 Bot 加入群聊",
+    "removeBot": "移除 {{name}}",
+    "allPicked": "你的 Bot 都已选上。",
+    "alreadyHere_other": "{{names}} 在此工作区的所有群聊中，也会出现在这个群聊里。",
+    "botOf": "{{name}}（{{owner}}）",
+    "moreBots_other": "另外 {{count}} 个",
+    "create": "创建",
+    "creating": "正在创建…",
+    "createFailed": "群聊没建成，请重试。",
+    "botsNotAdded_other": "没能把 {{names}} 加入群聊。",
+    "botsNotAddedHint": "群聊已建好，可以在它的 Bot 面板里再添加。",
+    "placeholder": "发消息给大家",
+    "placeholderBots": "发消息给大家，输入 @ 调用 Bot",
+    "messageLabel": "发给群聊的消息",
+    "messagesLabel": "{{name}} 中的消息",
+    "empty": "还没有消息，先跟大家说点什么吧。",
+    "emptyBots": "还没有消息。跟大家说点什么，或者 @ 你的 Bot 提问。",
+    "loadFailed": "群聊加载失败。",
+    "loadingOlder": "正在加载更早的消息",
+    "olderFailed": "更早的消息没加载出来，点此重试",
+    "sendFailed": "消息没发出去，已放回输入框。",
+    "lastComment": "{{name}} 评论：{{text}}",
+    "quoteBot": "{{name}}，{{owner}} 的 Bot",
+    "quoteGone": "已删除的消息",
+    "quoteGoTo": "查看引用的 {{name}} 的原消息",
+    "quoting": "引用 {{name}}",
+    "quoteRemove": "移除引用",
+    "commentLabel": "评论这条消息",
+    "commentPlaceholder": "写评论",
+    "commentPlaceholderBots": "写评论，输入 @ 调用 Bot",
+    "answerPlaceholder": "回复 {{name}}",
+    "goesTo": "会发给 {{name}}",
+    "goesToNobody": "不会发给 {{name}}",
+    "sendToBot": "发给 {{name}}",
+    "commentOnly": "只评论",
+    "actions": {
+      "label": "消息操作",
+      "selected": "所选文字",
+      "quote": "引用",
+      "comment": "评论"
+    },
+    "comments": {
+      "label": "这条消息的评论",
+      "count_other": "{{count}} 条评论",
+      "none": "还没有评论",
+      "last": "最新 {{time}}",
+      "new_other": "{{count}} 条新评论",
+      "loadFailed": "评论加载失败。",
+      "loadingOlder": "正在加载更早的评论",
+      "olderFailed": "更早的评论没加载出来，点此重试",
+      "unavailable": "这条消息的评论要从它所在的群聊打开。"
+    },
+    "spot": {
+      "on": "在 {{file}}：{{words}}",
+      "commentedOn": "评论了",
+      "youCommentedOn": "你评论了",
+      "open": "打开 {{file}}，定位到：{{words}}",
+      "onFile": "在 {{file}}"
+    }
+  },
+  "profiles": {
+    "general": {
+      "label": "通用",
+      "desc": "什么都能做：网络、代码和文件，不带任何专门领域的工具和措辞。"
+    },
+    "all": {
+      "label": "全部",
+      "desc": "本部署运行的所有领域：它们的全部工具、技能和措辞。"
+    }
+  },
+  "tools": {
+    "words": {
+      "web": {
+        "label": "网络搜索与抓取",
+        "desc": "搜索网络并读取网页。"
+      },
+      "code": {
+        "label": "代码与文件",
+        "desc": "在它的计算机上运行 Python。"
+      },
+      "shell": {
+        "label": "Shell",
+        "desc": "在它的计算机上运行命令。"
+      }
+    },
+    "switches": {
+      "connectors": {
+        "label": "连接器",
+        "desc": "你连接的应用和数据服务。"
+      }
+    }
+  },
+  "studio": {
+    "state": "状态",
+    "states": {
+      "idle": "空闲",
+      "thinking": "思考中",
+      "working": "工作中",
+      "waiting": "等你回复",
+      "done": "完成",
+      "listening": "倾听",
+      "speaking": "说话",
+      "sleeping": "休眠",
+      "blocked": "受阻"
+    },
+    "stateHints": {
+      "idle": "呼吸、眨眼，时不时四处看看，节奏不会明显重复。",
+      "thinking": "抬眼慢慢摇晃：它在阅读或拿主意，还没动手。",
+      "working": "眯着眼上下轻晃，一颗小球绕着它转：工具正在运行。",
+      "waiting": "歪着头抬眼看你，不时跳一下：它需要你的回复。",
+      "done": "开心地跳一下，然后安静下来，回复也到了。",
+      "listening": "你打字时，它低头看向输入框。",
+      "speaking": "随着说话的节奏轻轻弹动。",
+      "sleeping": "闭眼慢慢呼吸，飘着一个 z：它的电脑已停止。你的下一条消息会唤醒它。",
+      "blocked": "眼睛眯成一条线，身子一沉：出了问题，它自己没法继续。"
+    },
+    "shuffle": "随机",
+    "describe": "描述一下",
+    "describePlaceholder": "戴眼镜的蓝色豆子，眼神平静",
+    "apply": "应用",
+    "describeNoMatch": "没有匹配到部件。试试颜色、形状或配饰，比如蓝、豆子、眼镜。",
+    "describeSame": "当前外观已经符合。",
+    "body": "身体",
+    "color": "颜色",
+    "eyes": "眼睛",
+    "accessory": "配饰",
+    "face": "脸",
+    "faceOn": "有脸",
+    "faceOff": "无脸",
+    "kit": "套件",
+    "kits": {
+      "standard": "标准",
+      "panda": "熊猫"
+    },
+    "shapes": {
+      "pebble": "鹅卵石",
+      "bean": "豆子",
+      "drop": "水滴",
+      "capsule": "胶囊",
+      "block": "方块",
+      "cloud": "云朵",
+      "gem": "宝石",
+      "tri": "三角"
+    },
+    "hues": {
+      "teal": "青绿",
+      "blue": "蓝",
+      "violet": "紫",
+      "rose": "玫瑰",
+      "clay": "陶土",
+      "ochre": "赭黄",
+      "moss": "苔绿",
+      "graphite": "石墨",
+      "snow": "雪白",
+      "ink": "墨黑"
+    },
+    "eyeKinds": {
+      "dots": "圆点",
+      "strokes": "竖线",
+      "ovals": "大眼",
+      "calm": "平静"
+    },
+    "accessories": {
+      "none": "无",
+      "glasses": "眼镜",
+      "headphones": "耳机",
+      "antenna": "天线",
+      "sprout": "嫩芽",
+      "beanie": "毛线帽",
+      "santa": "圣诞帽",
+      "cap": "鸭舌帽",
+      "bowtie": "领结",
+      "spark": "闪光",
+      "bamboo": "竹子"
+    },
+    "photo": "照片",
+    "uploadPhoto": "上传照片",
+    "changePhoto": "更换照片",
+    "useCharacter": "改用角色",
+    "photoHint": "这张照片会出现在机器人出现的每个地方。改用角色即可重新用部件拼一个。",
+    "uploading": "正在上传…"
+  }
+}

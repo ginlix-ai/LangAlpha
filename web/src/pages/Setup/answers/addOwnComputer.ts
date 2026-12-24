@@ -18,7 +18,7 @@ import { useComputerActions } from '@/pages/ChatAgent/hooks/useComputerActions';
 import { CREATE_COMPUTER_MUTATION_KEY, fetchComputerList } from '@/pages/ChatAgent/hooks/useComputers';
 import { startWorkspace } from '@/pages/ChatAgent/utils/api';
 import { isNeedsComputer, needsBackupOf } from '@/pages/ChatAgent/utils/needsComputer';
-import { updateCurrentUser } from '@/pages/Dashboard/utils/api';
+import { updateCurrentUser } from '@/api/user';
 import type { Computer, ComputerCreate } from '@/types/api';
 
 /**

@@ -9,7 +9,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { AUTOMATION_TEMPLATES, type TemplateId } from '../utils/templates';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import { templatesFor, type TemplateId } from '../utils/templates';
 
 /**
  * The page's one primary action. Templates are starting points for the form,
@@ -18,7 +19,7 @@ import { AUTOMATION_TEMPLATES, type TemplateId } from '../utils/templates';
  */
 export function NewAutomationMenu({ onPick }: { onPick: (id: TemplateId) => void }) {
   const { t } = useTranslation();
-  const templates = AUTOMATION_TEMPLATES.filter((tpl) => tpl.id !== 'custom');
+  const templates = templatesFor(useServerPacks()).all.filter((tpl) => tpl.id !== 'custom');
   return (
     <DropdownMenu modal={false}>
       {/* The Plugins and Orders headers' primary action. It takes the ref the
@@ -39,8 +40,12 @@ export function NewAutomationMenu({ onPick }: { onPick: (id: TemplateId) => void
             </span>
           </span>
         </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <div className="automations-kicker px-2.5 pb-1 pt-1.5">{t('automation:fromTemplate')}</div>
+        {templates.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <div className="automations-kicker px-2.5 pb-1 pt-1.5">{t('automation:fromTemplate')}</div>
+          </>
+        )}
         {templates.map((tpl) => {
           const Icon = tpl.icon;
           return (

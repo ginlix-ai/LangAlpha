@@ -44,7 +44,7 @@ export function MemoChanges({ entry, version, against, onPick }: {
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const { space } = useDriveContext();
+  const { here: { ref: space } } = useDriveContext();
   const listing = useDriveVersions(space, entry.id);
   const versions = listing.data?.versions ?? [];
   const shownSeq = version ?? entry.version ?? null;

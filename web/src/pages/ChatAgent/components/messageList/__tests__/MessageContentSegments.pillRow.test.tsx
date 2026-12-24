@@ -10,6 +10,7 @@ import { projectMessageContent } from '../contentProjection';
 import { TranscriptDisplayContext } from '@/lib/transcriptDisplay';
 import type { ContentSegmentRecord, MessageRecord } from '../types';
 
+vi.mock('@/hooks/useFeatures', () => ({ useFeatureEnabled: () => false }));
 vi.mock('@/hooks/useUser', () => ({ useUser: () => ({ user: null }) }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'light' }) }));
 vi.mock('react-i18next', () => ({
@@ -54,9 +55,7 @@ function renderItems(items: Item[]) {
   return render(
     <TranscriptDisplayContext.Provider value={{ turnDisplay: 'lean', streamingMode: 'paragraph' }}>
       <MessageContentSegments
-        segments={segments}
         contentProjection={projectMessageContent(message)}
-        reasoningProcesses={{}}
         toolCallProcesses={toolCallProcesses as never}
         subagentTasks={{}}
       />

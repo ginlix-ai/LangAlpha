@@ -1,6 +1,6 @@
 """MarketDataSource implementation backed by yfinance.
 
-Free fallback provider — requires no API key. Used when both ginlix-data
+Free fallback provider — requires no API key. Used when both LangAlpha Data
 and FMP are unavailable (e.g. OSS / self-hosted deployments).
 """
 
@@ -19,17 +19,20 @@ from src.data_client.base import IntervalNotSupported
 from src.data_client.normalize import (
     build_series,
     change_from,
+    declared_venue,
     minor_unit_places,
+    route_ref,
     scale_snapshot_prices,
     symbol_timezone,
 )
 from market_protocol import InstrumentRef, Series, to_canonical, to_major_units
 from market_protocol.calendars import get_calendar, session_bounds
-from market_protocol.enums import AssetClass
+from market_protocol.enums import AssetClass, MarketPhase
 from market_protocol.symbology import ALWAYS_24_7, FUTURES_MIC, WEEKDAYS_24_5
-from src.utils.market_hours import interval_seconds
+from src.packs.finance.market_hours import interval_seconds, is_pre_market_print
 
-from .yahoo import yahoo_symbol, yahoo_ticker
+from .units import major_currency, price_places
+from .yahoo import yahoo_quotes, yahoo_symbol, yahoo_ticker
 
 logger = logging.getLogger(__name__)
 
@@ -88,9 +91,11 @@ def _finite(v: Any) -> float | None:
     None (not 0.0): a missing price coerced to zero reads as a real $0.00
     quote downstream, while None lets callers drop or omit the field.
     """
+    if isinstance(v, bool):
+        return None
     try:
         f = float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return f if math.isfinite(f) else None
 
@@ -162,12 +167,26 @@ def _fetch_history(
     if df is None or df.empty:
         return []
 
+    try:
+        currency = ticker.history_metadata.get("currency")
+    except Exception:
+        currency = None
+    places = price_places(currency, places)
+
     # A NaN-priced row (halted session, yfinance gap padding) would propagate
     # NaN into the cache and render as "nan" downstream — drop it here.
     df = df.copy().dropna(subset=["Open", "High", "Low", "Close"])
     if day_tz is not None:
         df.index = [datetime.combine(i.date(), time(), day_tz) for i in df.index]
-    return [_normalize_bar(idx, row, places) for idx, row in df.iterrows()]
+    # Bars can be sliced or cached independently before supplying a closing quote.
+    code = major_currency(currency)
+    bars = []
+    for idx, row in df.iterrows():
+        bar = _normalize_bar(idx, row, places)
+        if code:
+            bar["currency"] = code
+        bars.append(bar)
+    return bars
 
 
 def _place_in_sessions(
@@ -202,16 +221,75 @@ def _place_in_sessions(
     return placed
 
 
-def _print_time_ms(meta: dict[str, Any]) -> int | None:
-    """The quote's print time, from the chart metadata the quote came with.
-    Without it a row printed in the previous session cannot be told from
-    today's."""
-    t = meta.get("regularMarketTime")
-    if isinstance(t, datetime):  # yfinance formats it as a pandas Timestamp
+def _print_time_ms(t: Any) -> int | None:
+    """Yahoo quotes use epoch seconds; yfinance may format them as timestamps."""
+    if isinstance(t, datetime):
         return int(t.timestamp() * 1000)
-    if isinstance(t, (int, float)) and not isinstance(t, bool) and t > 0:
+    if isinstance(t, (int, float)) and not isinstance(t, bool) and 0 < t < math.inf:
         return int(t) * 1000
     return None
+
+
+async def _pre_market_quotes(symbols: list[str]) -> dict[str, dict[str, Any]]:
+    if not symbols or get_calendar("XNYS").phase_at(datetime.now(_ET)) is not MarketPhase.PRE:
+        return {}
+    return await asyncio.to_thread(yahoo_quotes, list(dict.fromkeys(symbols)))
+
+
+def _pre_market_snapshot(
+    chart: dict[str, Any], quote: dict[str, Any], now: datetime,
+) -> dict[str, Any]:
+    """Both prices must belong to the same pre-market and preceding regular session."""
+    cal = get_calendar("XNYS")
+    if cal.phase_at(now) is not MarketPhase.PRE:
+        return chart
+    early = _finite(quote.get("preMarketPrice"))
+    close = _finite(quote.get("regularMarketPrice"))
+    if early is None or early <= 0 or close is None or close <= 0:
+        return chart
+    traded = _print_time_ms(quote.get("preMarketTime"))
+    regular = _print_time_ms(quote.get("regularMarketTime"))
+    if traded is None or regular is None or regular >= traded or not is_pre_market_print(traded, now):
+        return chart
+    session = cal.expected_latest_daily_date(now)
+    opened = cal.session_open_ms(session)
+    if opened is None or regular < opened or datetime.fromtimestamp(regular / 1000, _ET).date() != session:
+        return chart
+
+    # Prefer the chart's official daily bar. A stale chart must not supply
+    # either the anchor or the daily figures for the quote's newer session.
+    stamp = chart.get("as_of")
+    previous = _finite(quote.get("regularMarketPreviousClose"))
+    if stamp and opened <= stamp < traded and datetime.fromtimestamp(stamp / 1000, _ET).date() == session:
+        previous = chart.get("previous_close") or previous
+    else:
+        volume = _finite(quote.get("regularMarketVolume"))
+        chart = {
+            **chart,
+            "open": _finite(quote.get("regularMarketOpen")),
+            "high": _finite(quote.get("regularMarketDayHigh")),
+            "low": _finite(quote.get("regularMarketDayLow")),
+            "volume": int(volume) if volume is not None else 0,
+        }
+    change, pct = change_from(close, previous)
+    early_change, early_pct = change_from(early, close)
+    return {
+        **chart,
+        "price": close,
+        "previous_close": previous,
+        "change": change,
+        "change_percent": pct,
+        "market_status": "early_trading",
+        "regular_only": False,
+        "regular_close": close,
+        "regular_trading_change": change,
+        "regular_trading_change_percent": pct,
+        "early_trading_change": early_change,
+        "early_trading_change_percent": early_pct,
+        "last_trade_price": early,
+        "last_trade_at": traded,
+        "as_of": traded,
+    }
 
 
 def _bar_field(bar: Any, field: str) -> float | None:
@@ -250,7 +328,7 @@ def _quoted_info_previous_close(ticker: Any) -> float | None:
         return None
 
 
-def _fetch_single_snapshot(sym: str) -> dict[str, Any] | None:
+def _fetch_single_snapshot(sym: str, ref: InstrumentRef | None) -> dict[str, Any] | None:
     """Fetch snapshot for a single symbol. Returns None on failure.
 
     The previous close is the daily bar of the session before the quote's:
@@ -263,10 +341,6 @@ def _fetch_single_snapshot(sym: str) -> dict[str, Any] | None:
     sub-cent coin). yfinance's ``fast_info`` takes the last hourly bar,
     extended hours included, of the previous calendar day: no session's close.
     """
-    try:
-        ref = to_canonical(sym)
-    except ValueError:
-        ref = None  # a spelling the protocol refuses still gets to ask Yahoo
     continuous = ref is not None and ref.calendar_id in (ALWAYS_24_7, WEEKDAYS_24_5)
     # Yahoo's running volume for an A-share index reads 2x to 10x low through
     # the day, and its intraday bars double-count the afternoon reopen, so no
@@ -280,6 +354,7 @@ def _fetch_single_snapshot(sym: str) -> dict[str, Any] | None:
         # A live view that the next history() call replaces, and copying it
         # would fetch its lazy tradingPeriods: read what the quote needs now.
         meta = ticker.history_metadata
+        currency = meta.get("currency")
         # NaN is truthy, so `nan or 0` stays NaN — route every numeric field
         # through _finite() so a snapshot can never carry non-finite floats.
         # No finite last price means no quote: a None snapshot beats a $0.00
@@ -290,7 +365,7 @@ def _fetch_single_snapshot(sym: str) -> dict[str, Any] | None:
             # failure; either can be an outage, so it stays a warning.
             logger.warning("yfinance.snapshot.no_chart | symbol=%s", sym)
             return None
-        printed = _print_time_ms(meta)
+        printed = _print_time_ms(meta.get("regularMarketTime"))
         if continuous:
             bar = days.iloc[-1] if not days.empty else None
             prev = _finite(meta.get("chartPreviousClose"))
@@ -316,6 +391,7 @@ def _fetch_single_snapshot(sym: str) -> dict[str, Any] | None:
         change, change_pct = change_from(price, prev)
         return {
             "symbol": sym,
+            "currency": currency,
             "name": None,
             "price": price,
             "change": change,
@@ -328,8 +404,8 @@ def _fetch_single_snapshot(sym: str) -> dict[str, Any] | None:
             "market_status": None,
             "early_trading_change_percent": None,
             "late_trading_change_percent": None,
-            # regularMarketTime: the regular session's last print, which
-            # stands through the extended hours that follow.
+            "overnight_trading_change_percent": None,
+            # The chart alone carries the regular session's last print.
             "as_of": printed,
             "regular_only": True,
         }
@@ -386,11 +462,12 @@ class YFinanceDataSource:
         asset_type: str = "stocks",
         user_id: str | None = None,
     ) -> list[dict[str, Any]]:
-        prepared: list[tuple[str, str]] = []  # (as requested, as Yahoo spells it)
+        is_index = asset_type == "indices"
+        prepared: list[tuple[str, str, InstrumentRef | None]] = []
         refused: ValueError | None = None
         for s in symbols:
             try:
-                prepared.append((s, self._api_symbol(s, is_index=(asset_type == "indices"))))
+                prepared.append((s, self._api_symbol(s, is_index), route_ref(s, is_index)))
             except ValueError as exc:
                 # A symbol Yahoo cannot be asked for is a miss like any other,
                 # not a failure of the whole batch.
@@ -399,21 +476,31 @@ class YFinanceDataSource:
             if refused is not None:
                 raise refused
             return []
-        results = await asyncio.gather(
-            *(asyncio.to_thread(_fetch_single_snapshot, api) for _, api in prepared)
+        eligible = [
+            api for _, api, ref in prepared
+            if ref is not None and ref.asset_class is not AssetClass.INDEX and declared_venue(ref) == "XNYS"
+        ]
+        quotes, *results = await asyncio.gather(
+            _pre_market_quotes(eligible),
+            *(asyncio.to_thread(_fetch_single_snapshot, api, ref) for _, api, ref in prepared),
         )
+        now = datetime.now(_ET)
         # gather preserves order, so results[i] maps back to prepared[i]. Restore
         # the originally-requested (bare) symbol — the caret was only for the
         # Yahoo query — so the provider chain matches on the requested ticker
         # instead of dropping "^GSPC" as unrequested. Keeps yfinance consistent
-        # with FMP/ginlix-data, which already return bare index symbols.
+        # with FMP/LangAlpha Data, which already return bare index symbols.
         out: list[dict[str, Any]] = []
-        for (original, _), snap in zip(prepared, results):
+        for (original, api, _), snap in zip(prepared, results):
             if snap is None:
                 continue
+            if api in quotes:
+                snap = _pre_market_snapshot(snap, quotes[api], now)
             snap["symbol"] = original
-            # Scale price-like fields per the requested symbol (GBX → pounds).
-            scale_snapshot_prices(snap, minor_unit_places(original))
+            currency = snap.pop("currency", None)
+            scale_snapshot_prices(snap, price_places(currency, minor_unit_places(original)))
+            if not is_index and (code := major_currency(currency)):
+                snap["currency"] = code
             out.append(snap)
         return out
 
@@ -421,20 +508,9 @@ class YFinanceDataSource:
         self,
         user_id: str | None = None,
     ) -> dict[str, Any]:
-        from src.utils.market_hours import current_market_phase
+        from src.packs.finance.market_hours import us_market_status
 
-        phase = current_market_phase()
-        return {
-            "market": (
-                "open"
-                if phase == "open"
-                else ("extended-hours" if phase in ("pre", "post") else "closed")
-            ),
-            "afterHours": phase == "post",
-            "earlyHours": phase == "pre",
-            "serverTime": datetime.now(_ET).isoformat(),
-            "exchanges": None,
-        }
+        return us_market_status()
 
     async def close(self) -> None:
         pass

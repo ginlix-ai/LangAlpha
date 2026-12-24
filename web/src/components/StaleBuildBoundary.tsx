@@ -1,8 +1,9 @@
 import React from 'react';
+import { QueryClientContext } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { isStaleBuildError, reportStaleBuild } from '@/lib/staleBuild';
+import { isStaleBuildError, reloadBlockedView, reportStaleBuild } from '@/lib/staleBuild';
 
 /**
  * Catches a lazy route whose chunk a deploy deleted, and rethrows everything
@@ -78,7 +79,21 @@ interface State {
 }
 
 export class StaleBuildBoundary extends React.Component<Props, State> {
+  // Read only for its pending mutations, which hold a reload as they hold a
+  // section switch's. Absent above a provider, which holds nothing then.
+  static override contextType = QueryClientContext;
+  declare context: React.ContextType<typeof QueryClientContext>;
+
   override state: State = { caught: false, error: null, stale: false };
+  private mounted = false;
+
+  override componentDidMount(): void {
+    this.mounted = true;
+  }
+
+  override componentWillUnmount(): void {
+    this.mounted = false;
+  }
 
   static getDerivedStateFromError(error: unknown): State {
     return { caught: true, error, stale: isStaleBuildError(error) };
@@ -97,7 +112,18 @@ export class StaleBuildBoundary extends React.Component<Props, State> {
     // The call still takes the once-only latch, so a later signal cannot stack
     // a toast on top of the card. A `toast` boundary renders no card, so the
     // toast is the notice.
-    if (isStaleBuildError(error)) reportStaleBuild('chunk', { silent: this.props.variant !== 'toast' });
+    if (!isStaleBuildError(error)) return;
+    reportStaleBuild('chunk', { silent: this.props.variant !== 'toast' });
+    // The card stands in for a view that never opened, so the new build is
+    // taken in its place when the server confirms one. A `toast` boundary
+    // leaves the page it sits in mounted, and that page's work is the user's
+    // to keep: the toast offers the reload instead.
+    if (this.props.variant !== 'toast') {
+      reloadBlockedView({
+        blocked: () => this.mounted,
+        idle: () => (this.context?.isMutating() ?? 0) === 0,
+      });
+    }
   }
 
   override render(): React.ReactNode {

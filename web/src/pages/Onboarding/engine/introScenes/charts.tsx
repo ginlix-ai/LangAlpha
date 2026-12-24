@@ -1,6 +1,8 @@
+import type { ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
-import { TickerLabel } from '@/components/TickerLogo';
+import markParts from 'virtual:packs/introMarks';
 import { cn } from '@/lib/utils';
+import { KeyOwners } from '@/packs/merge';
 import { ease, useSceneTime } from './clock';
 import { signColor, useSvgId } from './kit';
 
@@ -9,6 +11,22 @@ import { signColor, useSvgId } from './kit';
    chart an agent puts in a report or a reply, its own name in the accent
    among grey peers, as the README's figures draw them. Both trace in on the
    scene clock. */
+
+function PlainTicker({ symbol }: { symbol: string }) {
+  return <>{symbol}</>;
+}
+
+/** How a scene marks a symbol: a pack's mark, else the symbol alone. */
+const TickerMark: ComponentType<{ symbol: string }> = (() => {
+  const owners = new KeyOwners('intro marks');
+  let mark: ComponentType<{ symbol: string }> = PlainTicker;
+  for (const { pack, part } of markParts) {
+    if (!part.Ticker) continue;
+    owners.claim('ticker', pack);
+    mark = part.Ticker;
+  }
+  return mark;
+})();
 
 /** `series` across a 100×`h` box, high values up, as a smooth path (the
     monotone curve the app's charts take, here a Catmull-Rom spline). */
@@ -131,7 +149,7 @@ export function StockPriceCard({
           its own line, flush right */}
       <div className="flex flex-wrap items-baseline gap-x-1 gap-y-0.5 leading-none">
         <span className="text-[8px] font-bold" style={{ color: 'var(--color-text-primary)' }}>
-          <TickerLabel symbol={sym} />
+          <TickerMark symbol={sym} />
         </span>
         <span className="text-[8px] font-semibold" style={{ color: 'var(--color-text-primary)' }}>
           {price}

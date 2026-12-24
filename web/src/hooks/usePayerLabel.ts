@@ -16,7 +16,7 @@ export function usePayerLabel(): (payer: Payer, options?: { markLegacy?: boolean
   return useCallback(
     (payer: Payer, { markLegacy = true }: { markLegacy?: boolean } = {}) => {
       const label = payerLabel(t, payer, (provider) => entryFor(provider)?.display_name);
-      return markLegacy && legacy && payer === CLAUDE_SIGN_IN ? t('modelAccess.claude.legacyName', { name: label }) : label;
+      return markLegacy && legacy && payer === CLAUDE_SIGN_IN ? t('models:modelAccess.claude.legacyName', { name: label }) : label;
     },
     [t, entryFor, legacy],
   );

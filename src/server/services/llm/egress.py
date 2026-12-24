@@ -40,12 +40,13 @@ import openai
 from fastapi import HTTPException
 
 from src.llms.llm import CONNECTION_PARAM_KEYS, ENDPOINT_PARAM_KEYS, param_levels
-from src.server.utils.egress_guard import (
+from src.utils.egress_guard import (
     EgressBlockedError,
     EgressResolutionError,
     resolve_public_ips,
     resolve_public_ips_sync,
 )
+from src.utils.hosts import canonical_host
 
 PRIVATE_ADDRESS = "it points to a private or reserved address. Use a public URL."
 UNRESOLVED = "its host could not be resolved. Check the URL."
@@ -107,7 +108,7 @@ _SETTINGS_LINK = {"url": "/settings?tab=model", "label": "Open Settings"}
 def enforced() -> bool:
     from src.config import settings
 
-    return settings.HOST_MODE == "platform"
+    return settings.multi_user()
 
 
 def is_operator_endpoint(url: str) -> bool:
@@ -214,7 +215,8 @@ async def endpoint_refusal(url: str, *, require_resolution: bool = True) -> str 
         return NOT_HTTP
     if parts.scheme not in ("http", "https") or not host:
         return NOT_HTTP
-    if host.rstrip(".") == "localhost" or host.rstrip(".").endswith(".localhost"):
+    name = canonical_host(host) or host
+    if name == "localhost" or name.endswith(".localhost"):
         return PRIVATE_ADDRESS
     if not require_resolution and _CHECK_RESOLVER.full() and not _is_address(host):
         return None
@@ -448,8 +450,8 @@ def _race_sync(hc, host, port, ips, timeout, local_address, socket_options) -> s
 
 def _held_transport_class(hx: Any, hc: Any) -> type:
     """The held transport for one httpx line and the httpcore under it (the
-    OpenAI and google-genai SDKs are on httpx2 and httpcore2, the others on
-    httpx and httpcore). One object serves a sync and an async client, as
+    OpenAI, Anthropic and google-genai SDKs are on httpx2 and httpcore2, the
+    others on httpx and httpcore). One object serves a sync and an async client, as
     each SDK hands the same one to both."""
     # httpcore exports no way to wrap a socket it did not open, and the sync
     # race opens its own; this is the stream its own sync backend returns.
@@ -597,7 +599,7 @@ def sdk_transport(family: str):
     if family == "openai":
         return _HeldHttpx2(_OpenAIEndpointRefused, shared=True)
     if family == "anthropic":
-        return _HeldHttpx(_AnthropicEndpointRefused, shared=True)
+        return _HeldHttpx2(_AnthropicEndpointRefused, shared=True)
     if family == "gemini":
         # google-genai builds its client on the httpx line of the transport it
         # is handed, unless GOOGLE_GENAI_HTTP_CLIENT names one first, and a

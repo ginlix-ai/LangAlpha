@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
 import { searchStocks, fetchMarketStatus, marketPhase, normalizeSymbolInput, readMarkedTicker, readTypedTicker, sessionQuote } from '../marketUtils';
+import { sessionFields } from '../quotes/quoteAdapters';
 
 // Mock the api client
 vi.mock('@/api/client', () => ({
@@ -14,9 +15,12 @@ import { api } from '@/api/client';
 
 const mockGet = api.get as Mock;
 
+/** A row written as the snapshot sends it (snake_case) reaches the split through `sessionFields`, as in the app. */
+const fields = (row: Record<string, number>) => (Object.keys(row).some((k) => k.includes('_')) ? sessionFields(row) : row);
+
 describe('sessionQuote extended-hours rules', () => {
   const split = (status: Parameters<typeof sessionQuote>[0], session: Record<string, number>, opts: Parameters<typeof sessionQuote>[2] = {}) =>
-    sessionQuote(status, { price: 1, change: 0, changePercent: 0, session }, opts);
+    sessionQuote(status, { price: 1, change: 0, changePercent: 0, session: fields(session) }, opts);
   const pre = { market: 'open', afterHours: false, earlyHours: true };
   const closed = { market: 'closed', afterHours: false, earlyHours: false };
 
@@ -117,15 +121,17 @@ describe('sessionQuote extended-hours rules', () => {
     expect(ext!.pct).toBeCloseTo(2.07, 2);
   });
 
-  it('anchors the pre-market move on the previous close even when regular_trading_change is present', () => {
+  it('reads a pre-market row that still carries regular_trading_change as unrolled: its regular close leads, the move off it', () => {
+    // The vendor has not rolled the row: its previous close is the close
+    // before last, and the last official close is previous + the day's change.
     const { headline, ext } = split(pre, { earlyTradingChangePercent: 2.0, previousClose: 100, regularTradingChange: -5 });
 
-    expect(headline.price).toBe(100);
-    expect(ext!.price).toBe(102);
-    expect(ext!.change).toBe(2);
+    expect(headline).toEqual({ price: 95, change: -5, pct: -5 });
+    expect(ext!.price).toBeCloseTo(96.9, 6);
+    expect(ext!.change).toBeCloseTo(1.9, 6);
   });
 
-  it('handles snake_case field names (raw snapshot data)', () => {
+  it('reads a raw snapshot row through sessionFields', () => {
     const { headline, ext } = split(pre, { early_trading_change_percent: 3.0, previous_close: 50 });
 
     expect(ext).toMatchObject({ pct: 3.0, label: 'Pre-Market' });
@@ -243,9 +249,10 @@ describe('sessionQuote', () => {
   };
   const blended = { price: 331.9, change: -7.91, changePercent: -2.34 };
   const afterHours = { market: 'extended-hours', afterHours: true, earlyHours: false };
+  const closedStatus = { market: 'closed', afterHours: false, earlyHours: false };
 
   it('after hours, headlines the regular close and its change, with the move off it apart', () => {
-    const { headline, ext } = sessionQuote(afterHours, { ...blended, session: ahRow });
+    const { headline, ext } = sessionQuote(afterHours, { ...blended, session: fields(ahRow) });
     expect(headline.price).toBe(331.9);
     expect(headline.change).toBeCloseTo(-6.42, 6);
     expect(headline.pct).toBeCloseTo((-6.42 / 338.32) * 100, 6);
@@ -254,7 +261,7 @@ describe('sessionQuote', () => {
   });
 
   it('a live print stands in for the extended price, measured off the same close', () => {
-    const { headline, ext } = sessionQuote(afterHours, { ...blended, session: ahRow }, { livePrice: 330.27 });
+    const { headline, ext } = sessionQuote(afterHours, { ...blended, session: fields(ahRow) }, { livePrice: 330.27 });
     expect(headline.price).toBe(331.9);
     expect(ext!.price).toBe(330.27);
     expect(ext!.pct).toBeCloseTo(((330.27 - 331.9) / 331.9) * 100, 6);
@@ -263,21 +270,73 @@ describe('sessionQuote', () => {
   it('before the open, headlines the previous close with no change yet', () => {
     const pre = { market: 'extended-hours', afterHours: false, earlyHours: true };
     const row = { previous_close: 100, early_trading_change_percent: 2, last_minute_close: 102 };
-    const { headline, ext } = sessionQuote(pre, { price: 102, change: 2, changePercent: 2, session: row });
+    const { headline, ext } = sessionQuote(pre, { price: 102, change: 2, changePercent: 2, session: fields(row) });
     expect(headline).toEqual({ price: 100, change: null, pct: null });
     expect(ext).toMatchObject({ type: 'pre', price: 102 });
   });
 
   it('splits nothing while the session is unknown, or before the open without an early move', () => {
     const asIs = { headline: { price: 331.9, change: -7.91, pct: -2.34 }, ext: null };
-    expect(sessionQuote(null, { ...blended, session: ahRow })).toEqual(asIs);
+    expect(sessionQuote(null, { ...blended, session: fields(ahRow) })).toEqual(asIs);
     const pre = { market: 'extended-hours', afterHours: false, earlyHours: true };
-    expect(sessionQuote(pre, { ...blended, session: ahRow })).toEqual(asIs);
+    expect(sessionQuote(pre, { ...blended, session: fields(ahRow) })).toEqual(asIs);
   });
 
   it('in the regular session, keeps the row figures as they are', () => {
     const open = { market: 'open', afterHours: false, earlyHours: false };
-    expect(sessionQuote(open, { ...blended, session: ahRow })).toEqual({ headline: { price: 331.9, change: -7.91, pct: -2.34 }, ext: null });
+    expect(sessionQuote(open, { ...blended, session: fields(ahRow) })).toEqual({ headline: { price: 331.9, change: -7.91, pct: -2.34 }, ext: null });
+  });
+
+  describe('overnight', () => {
+    const overnight = { market: 'extended-hours', overnight: true, afterHours: false, earlyHours: false };
+
+    it('labels it ON among short labels', () => {
+      const row = { previousClose: 100, overnightTradingChangePercent: -2 };
+      expect(sessionQuote(overnight, { price: 98, change: -2, changePercent: -2, session: row }, { shortLabels: true }).ext!.label).toBe('ON');
+    });
+
+    it('wins over after-hours and pre-market flags set beside it', () => {
+      const status = { ...overnight, afterHours: true, earlyHours: true };
+      const row = { previous_close: 100, overnight_trading_change_percent: 1, late_trading_change_percent: 5, early_trading_change_percent: 7 };
+      expect(sessionQuote(status, { price: 101, change: 1, changePercent: 1, session: fields(row) }).ext).toMatchObject({ type: 'overnight', pct: 1 });
+    });
+  });
+
+  it('reads a status naming no market as after-hours when the row carries an after-hours move, and splits nothing on a tick alone', () => {
+    // A failed status read answers `{}`: marketPhase calls it unknown.
+    expect(sessionQuote({}, { ...blended, session: fields(ahRow) }).ext).toMatchObject({ type: 'post', price: 330.4 });
+    const noLateMove = { previousClose: 338.32, regularClose: 331.9 };
+    expect(sessionQuote({}, { ...blended, session: noLateMove }, { livePrice: 332 })).toEqual({ headline: { price: 331.9, change: -7.91, pct: -2.34 }, ext: null });
+  });
+
+  describe('a live tick alone', () => {
+    const pre = { market: 'extended-hours', afterHours: false, earlyHours: true };
+    const overnight = { market: 'extended-hours', overnight: true, afterHours: false, earlyHours: false };
+    const row = { price: 6000.05, change: 10, changePercent: 0.17 };
+    const asIs = { headline: { price: 6000.05, change: 10, pct: 0.17 }, ext: null };
+
+    it('makes no pre-market move before the row carries one: the tick may be the night\'s', () => {
+      expect(sessionQuote(pre, { ...row, symbol: 'ACME', session: { previousClose: 100 } }, { livePrice: 102 })).toEqual(asIs);
+    });
+
+    it('makes no after-hours move just after the close: the tick may be the last regular print', () => {
+      // 16:00:05, no after-hours trade yet: the retained tick is 15:59:59's.
+      const session = { previousClose: 5990.05, regularClose: 6000.12, regularTradingChange: 10.07 };
+      expect(sessionQuote(afterHours, { ...row, symbol: 'ACME', session }, { livePrice: 6000.05 })).toEqual(asIs);
+    });
+
+    it('gives an index no extended pair, after the close or overnight', () => {
+      const session = { previousClose: 5990.05, regularClose: 6000.12, regularTradingChange: 10.07 };
+      for (const status of [afterHours, closedStatus, overnight, pre]) {
+        expect(sessionQuote(status, { ...row, symbol: '^GSPC', session }, { livePrice: 6000.05 })).toEqual(asIs);
+      }
+    });
+
+    it('still makes an overnight move for a stock with no overnight figures yet', () => {
+      const { headline, ext } = sessionQuote(overnight, { ...row, symbol: 'ACME', session: { previousClose: 100, regularClose: 100 } }, { livePrice: 101 });
+      expect(headline).toEqual({ price: 100, change: null, pct: null });
+      expect(ext).toMatchObject({ type: 'overnight', label: 'Overnight', price: 101, change: 1, pct: 1 });
+    });
   });
 });
 
@@ -289,5 +348,11 @@ describe('marketPhase', () => {
     expect(marketPhase({ market: 'extended-hours', earlyHours: true })).toBe('pre');
     expect(marketPhase({ market: 'extended-hours', afterHours: true })).toBe('after');
     expect(marketPhase({ market: 'closed' })).toBe('closed');
+  });
+
+  it('reads overnight first, whatever the other flags say', () => {
+    expect(marketPhase({ market: 'extended-hours', overnight: true })).toBe('overnight');
+    expect(marketPhase({ market: 'extended-hours', overnight: true, afterHours: true, earlyHours: true })).toBe('overnight');
+    expect(marketPhase({ market: 'extended-hours', overnight: false, earlyHours: true })).toBe('pre');
   });
 });

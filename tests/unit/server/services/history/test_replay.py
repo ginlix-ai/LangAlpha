@@ -8,10 +8,10 @@ import psycopg
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from ptc_agent.agent.middleware.image_capture import CAPTURED_IMAGES_KEY
+from harness.agent.middleware.image_capture import CAPTURED_IMAGES_KEY
 
 from src.server.services.history.reader import TaskHistory
-from src.server.services.history.replay import (
+from src.server.services.history.replay.pages import (
     CheckpointReplayUnavailable,
     build_replay_page,
     stub_page,
@@ -126,7 +126,7 @@ async def test_summarization_event_reemitted_at_turn_head(monkeypatch):
     # Compaction's summary message lives in _summarization_event state, never
     # the messages channel — the reader surfaces the turn it landed in and
     # replay re-emits summarize/complete before the turn's model output.
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
 
     summary_message = build_summary_message(
         "earlier turns condensed", None, original_message_count=30
@@ -192,7 +192,7 @@ async def test_manual_compact_and_offload_close_the_turn_they_followed(monkeypat
     # beside a ui record each. The turn shows the records where the live
     # client showed them, after everything it streamed, and not the state
     # they changed as compaction at its head.
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
 
     summary_message = build_summary_message(
         "earlier turns condensed", None, original_message_count=9
@@ -238,7 +238,7 @@ async def test_manual_offload_leaves_the_turns_own_compaction_at_its_head(monkey
     # The turn compacted and offloaded on its own before the user offloaded
     # more after it: the turn's own signals stay at its head, net of the ids
     # the manual offload added.
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
 
     own_summary = build_summary_message("the turn's own", None, original_message_count=30)
     offload, _ = _manual_markers(own_summary)
@@ -270,7 +270,7 @@ async def test_a_compact_right_after_the_turn_keeps_the_summary_the_turn_wrote(
     # it, so the turn's span ends on the user's summary. The agent's still
     # shows at the turn's head, off the compact's record, and the compact
     # closes the turn as before.
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
     from src.server.services.history.projector import context_window_record
 
     own_summary = build_summary_message("the turn's own", None, original_message_count=30)
@@ -303,7 +303,7 @@ async def test_a_compact_right_after_the_turn_keeps_the_summary_the_turn_wrote(
 async def test_a_second_compact_does_not_show_the_first_as_the_turns_own(monkeypatch):
     # Both compacts followed the same turn, so its span ends on the second's
     # summary; the first's text comes off the second's record.
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
     from src.server.services.history.projector import context_window_record
 
     first = build_summary_message("first", None, original_message_count=9)
@@ -336,7 +336,7 @@ async def test_a_second_compact_does_not_show_the_first_as_the_turns_own(monkeyp
 def _compacted(message, summary):
     """``message`` as the response to a call that compacted to ``summary``,
     stamped as the compaction middleware stamps it."""
-    from ptc_agent.agent.middleware.compaction.utils import stamp_compaction_summary
+    from harness.agent.middleware.compaction.utils import stamp_compaction_summary
     from src.server.services.history.projector import summarize_payload
 
     fields = summarize_payload(summary)
@@ -359,7 +359,7 @@ def _signals(items, turn_index=0):
 async def test_a_mid_turn_compaction_replays_between_the_calls_it_fell_between(
     monkeypatch,
 ):
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
 
     summary = build_summary_message("condensed", None, original_message_count=30)
     turn = _turn(
@@ -392,7 +392,7 @@ async def test_a_mid_turn_compaction_replays_between_the_calls_it_fell_between(
 
 async def test_every_compaction_in_a_turn_replays_where_it_fired(monkeypatch):
     # The state diff sees only the last summary; each response keeps its own.
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
 
     first = build_summary_message("first", None, original_message_count=30)
     second = build_summary_message("second", None, original_message_count=12)
@@ -424,7 +424,7 @@ async def test_every_compaction_in_a_turn_replays_where_it_fired(monkeypatch):
 async def test_a_compact_after_the_turn_keeps_its_inline_summary_once(monkeypatch):
     # The compact's record keeps the summary the agent wrote during the turn,
     # which its response already replays where it fired.
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
     from src.server.services.history.projector import context_window_record
 
     own_summary = build_summary_message("the turn's own", None, original_message_count=30)
@@ -462,7 +462,7 @@ async def test_a_subagents_first_run_keeps_its_compaction_notice(monkeypatch):
     # A notice at the head of a task's first run comes before any assistant
     # message the client could hang it on; a stamped one follows the run's
     # earlier responses, where it fired.
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
 
     task_artifact = {"task_id": "tsk1", "action": "init", "description": "d", "prompt": "p"}
     turn_msgs = [
@@ -576,6 +576,13 @@ async def test_user_message_run_id_stamped_only_when_terminal(monkeypatch):
         if i["event"] == "user_message"
     }
     assert stamps == {0: "resp-0", 1: "resp-1", 2: "resp-2", 3: None}
+
+
+async def test_open_turn_can_be_identified_without_marking_it_rendered():
+    stub = await stub_page(thread_rows([_query(0)], {}, open_runs={0: "replacement"}))
+    (user,) = [line.item()["data"] for line in stub.lines if line.event == "user_message"]
+    assert user["open_run_id"] == "replacement"
+    assert "run_id" not in user
 
 
 async def test_report_back_names_its_run_before_it_ends(monkeypatch):
@@ -693,6 +700,43 @@ async def test_no_turns_unavailable(monkeypatch):
     _mock_reader(monkeypatch, ThreadHistory(thread_id=THREAD))
     with pytest.raises(CheckpointReplayUnavailable, match="no checkpoint turns"):
         await build_checkpoint_replay_items(thread_rows([_query(0)], {}))
+
+
+async def test_replay_uses_the_settled_attempts_model_and_effort(monkeypatch):
+    history = ThreadHistory(
+        thread_id=THREAD, turns=[_turn(0, [AIMessage(content="answer", id="ai-1")])]
+    )
+    _mock_reader(monkeypatch, history)
+    query = {**_query(0), "metadata": {"llm_model": "first", "workspace_id": "w"}}
+    response = {
+        **_response(0),
+        "metadata": {"llm_model": "retry", "reasoning_effort": "high", "private": True},
+    }
+    items = await build_checkpoint_replay_items(thread_rows([query], {0: response}))
+    assert items[0]["data"]["metadata"] == {"llm_model": "first", "workspace_id": "w"}
+    assert items[0]["data"]["reply_model"] == {"id": "retry", "effort": "high"}
+
+
+@pytest.mark.parametrize(
+    "stamp,expected",
+    [
+        ({}, ("primary", "high")),
+        ({"model_fallback": "fallback"}, ("fallback", None)),
+        ({"catalog_model": "fallback"}, ("fallback", None)),
+        ({"catalog_model": "fallback", "catalog_effort": "low"}, ("fallback", "low")),
+        ({"catalog_model": "primary"}, ("primary", "high")),
+    ],
+)
+async def test_replay_names_the_final_writer_after_fallback(monkeypatch, stamp, expected):
+    messages = [
+        AIMessage("Working", id="step", response_metadata={"catalog_model": "fallback"}),
+        AIMessage("Answer", id="final", response_metadata=stamp),
+    ]
+    _mock_reader(monkeypatch, ThreadHistory(thread_id=THREAD, turns=[_turn(0, messages)]))
+    response = {**_response(0), "metadata": {"llm_model": "primary", "reasoning_effort": "high"}}
+    items = await build_checkpoint_replay_items(thread_rows([_query(0)], {0: response}))
+    model = items[0]["data"]["reply_model"]
+    assert (model["id"], model.get("effort")) == expected
 
 
 async def test_basic_turn_projection_and_enrichment(monkeypatch):
@@ -945,7 +989,7 @@ async def test_subagent_transcript_projected_once_with_image_map(monkeypatch):
 
 
 async def test_subagent_private_state_and_ui_are_checkpoint_projected(monkeypatch):
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
 
     task_artifact = {
         "task_id": "tsk1",
@@ -1241,7 +1285,7 @@ async def test_the_newest_page_raises_its_turns_error_before_its_interrupts(
 
 
 async def test_system_query_tagged_and_synthetic_human_dropped(monkeypatch):
-    # Report-back (the Chief of Staff dispatches PTC, the PTC completion is
+    # Report-back (the Chief of Staff hands work to an analyst, the analyst's completion is
     # injected as a new Chief of Staff turn): the turn's boundary input is a <system>-wrapped HumanMessage
     # and its query row is type="system". Checkpoint replay reads that raw
     # HumanMessage from checkpoint state, so it must (a) tag the user_message
@@ -1467,7 +1511,7 @@ async def test_credit_usage_ignores_later_subagent_usage_rows(monkeypatch):
     )
     main = {
         "conversation_response_id": "resp-0",
-        "msg_type": "ptc",
+        "msg_type": "agent",
         "token_usage": {
             "by_model": {
                 "main": {
@@ -1673,19 +1717,19 @@ async def test_model_fallback_projected_from_ui_records(monkeypatch):
 
 
 async def test_a_turn_that_opened_on_a_brief_replays_its_mark_ahead_of_the_reply(monkeypatch):
-    from ptc_agent.agent.middleware.compaction.brief import BRIEF_PREFIX, handoff_mark
+    from harness.agent.middleware.compaction.brief import BRIEF_PREFIX, handoff_mark
 
     brief = {"text": BRIEF_PREFIX + "BRIEF BODY", "through": "other-1", "source": "model", "from_model": "deepseek-flash"}
     turn = _turn(
         0,
         [AIMessage(content="picking up", id="ai-1")],
-        new_ui_records=[handoff_mark(brief, to="claude-sonnet-5-5-code")],
+        new_ui_records=[handoff_mark(brief, to="claude-sonnet-5-6-code")],
     )
     _mock_reader(monkeypatch, ThreadHistory(thread_id=THREAD, turns=[turn]))
     items = await build_checkpoint_replay_items(thread_rows([_query(0)], {0: _response(0)}))
     assert [i["event"] for i in items] == ["user_message", "context_window", "message_chunk"]
     data = items[1]["data"]
-    assert (data["action"], data["from_model"], data["to_model"]) == ("brief", "deepseek-flash", "claude-sonnet-5-5-code")
+    assert (data["action"], data["from_model"], data["to_model"]) == ("brief", "deepseek-flash", "claude-sonnet-5-6-code")
     assert data["summary_text"] == "BRIEF BODY" and data["turn_index"] == 0
 
 
@@ -1693,7 +1737,7 @@ async def test_a_turn_that_waited_for_a_claude_code_cli_replays_each_wait_where_
     """One at the turn's start follows its hand-off, which came first; one a
     CLI started mid-turn sits after the message that CLI went on from, as
     each showed live."""
-    from ptc_agent.agent.middleware.compaction.brief import handoff_mark
+    from harness.agent.middleware.compaction.brief import handoff_mark
     from src.llms.claude_code import CliWait
 
     fields = {"computer_id": "c", "name": "Mac", "running": 4, "cap": 4, "settable": True, "max": 8}
@@ -1702,7 +1746,7 @@ async def test_a_turn_that_waited_for_a_claude_code_cli_replays_each_wait_where_
     turn = _turn(
         0,
         [AIMessage(content="first", id="ai-1"), AIMessage(content="done", id="ai-2")],
-        new_ui_records=[handoff_mark(brief, to="claude-opus-5-5-code"), opening.mark(329, "human-0"),
+        new_ui_records=[handoff_mark(brief, to="claude-opus-5-6-code"), opening.mark(329, "human-0"),
                         later.mark(12, "ai-1")],
     )
     _mock_reader(monkeypatch, ThreadHistory(thread_id=THREAD, turns=[turn]))
@@ -1855,7 +1899,7 @@ async def test_namespace_signals_ride_the_first_run_only(monkeypatch):
     # task with two claimed segments still emits one set, ahead of both. This
     # bounds what the shared message-to-SSE conversion may cover — pulling the
     # signal projections into it would repeat them once per segment.
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
 
     def launch(ordinal, action, prompt):
         return [

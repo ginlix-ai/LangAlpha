@@ -8,11 +8,11 @@ from unittest.mock import MagicMock
 import pytest
 from langchain_core.messages import ToolMessage
 
-from ptc_agent.agent.middleware.background_subagent import subagent as sa
-from ptc_agent.agent.middleware.background_subagent.middleware import (
+from harness.agent.middleware.background_subagent import subagent as sa
+from harness.agent.middleware.background_subagent.middleware import (
     current_background_tool_call_id,
 )
-from ptc_agent.config.agent import TaskModel
+from harness.config.agent import TaskModel
 
 
 def _graphs() -> dict[str, MagicMock]:

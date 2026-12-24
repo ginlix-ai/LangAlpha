@@ -1,0 +1,47 @@
+/* A group chat's quotes, over the line every quote draws (quoteLine.css). */
+
+/* Words from a file are quoted, not replied to: a short | before them, inside
+   the line and not its edge. */
+.post-quote--words::before {
+  flex-shrink: 0;
+  align-self: center;
+  width: 2px;
+  height: 0.875rem;
+  border-radius: 1px;
+  background-color: var(--color-icon-muted);
+  content: '';
+}
+
+/* In the composer, as wide as the box and filled: an outline inside the
+   box's own would read as a second field. Doubled so it outranks the base
+   line (quoteLine.css) whichever sheet loads last. */
+.post-quote.post-quote--composer {
+  max-width: none;
+  align-items: center;
+  margin: 8px 8px 0;
+  border-color: transparent;
+  border-radius: calc(var(--cs-radius-box, 0.75rem) - 4px);
+  padding: 2px 4px 2px 10px;
+  background-color: var(--color-bg-hover);
+}
+
+/* The original a quote was pressed to: marked briefly, all round. */
+[data-post-flash] :is(.pf-bubble, .bot-bubble, [data-post-body]) {
+  /* motion-exempt: how long the mark stays to be seen, FLASH_MS in PostsPane */
+  animation: post-flash 1.6s var(--ease-out);
+}
+
+@keyframes post-flash {
+  0%, 40% {
+    box-shadow: 0 0 0 2px var(--color-border-strong);
+  }
+  100% {
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-post-flash] :is(.pf-bubble, .bot-bubble, [data-post-body]) {
+    animation-timing-function: steps(1, end);
+  }
+}

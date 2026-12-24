@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.agent import (
+from harness.config.agent import (
     AgentConfig,
     CredentialSource,
     LLMConfig,
@@ -298,8 +298,8 @@ async def test_is_byok_none_self_resolves():
 
 
 def _roster(**models):
-    from ptc_agent.agent.subagents.definition import SubagentDefinition
-    from ptc_agent.agent.subagents.merge import ResolvedSubagents
+    from harness.agent.subagents.definition import SubagentDefinition
+    from harness.agent.subagents.merge import ResolvedSubagents
 
     return ResolvedSubagents(
         definitions={

@@ -1,5 +1,5 @@
 import type { UploadFailure } from '@/lib/partUpload';
-import type { WidgetContextSnapshot } from '@/pages/Dashboard/widgets/framework/contextSnapshot';
+import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 
 /** Where a composer file's upload stands. */
 export type TileUpload =
@@ -54,6 +54,7 @@ export interface QuoteMention extends QuoteContext {
  */
 export type ChipContext = { kind: 'chip'; label: string; snippet: string } & (
   | { source: 'paste' | 'chart'; path?: never; locator?: never }
+  | { source: 'side-chat'; parentId: string; sideId: string; bookmark: string; throughTurn: number; after: string | null; branch?: number; reset?: boolean; resetPrefixes?: string[]; returnedKey?: string; path?: never; locator?: never }
   | { source: 'range'; path: string; locator: string }
 );
 
@@ -95,7 +96,7 @@ export interface ModelOptions {
   /** Per-message market-watch toggle — stamps live prices for tracked tickers. */
   marketWatch?: boolean;
   /** The Subagents pick of a composer with no thread host, for the thread its
-   *  PTC send starts; absent leaves the user's default to the server. */
+   *  send starts; absent leaves the user's default to the server. */
   subagentsAllowed?: boolean;
   /** The effort and fast-mode picks of a composer with no thread host, which
    *  the thread its send starts keeps as its own; absent follows Settings.
@@ -142,6 +143,13 @@ export interface ComposerDraft {
   files: ReadyAttachment[];
   mentions: MentionedFile[];
   commands: SlashCommand[];
+  /** The cards in its deck. */
+  widgetSnapshots?: WidgetContextSnapshot[];
+}
+
+/** A draft on its way back to the box, whose files may have to upload again. */
+export interface ReturnedDraft extends Omit<ComposerDraft, 'files'> {
+  files: HeldFile[];
 }
 
 /**

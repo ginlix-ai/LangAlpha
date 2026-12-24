@@ -182,6 +182,12 @@ describe('resolveCurrency', () => {
 });
 
 describe('quotePlaces', () => {
+  it('matches the protocol precision of FX and crypto quotes above one unit', () => {
+    expect(quotePlaces('EURUSD', { assetClass: 'fx', currency: 'USD', price: 1.0733 })).toBe(4);
+    expect(quotePlaces('USDJPY', { assetClass: 'fx', currency: 'JPY', price: 147.42 })).toBe(2);
+    expect(quotePlaces('BTC-USD', { assetClass: 'crypto', currency: 'USD', price: 45000 })).toBe(8);
+  });
+
   it('keeps cents for a priced stock and four places under one unit', () => {
     expect(quotePlaces('AAPL', { currency: 'USD', price: 331.9 })).toBe(2);
     expect(quotePlaces('XXII', { currency: 'USD', price: 0.0483 })).toBe(4);

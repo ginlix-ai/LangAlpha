@@ -15,6 +15,7 @@ from src.server.services.brokerage_orders.base import (
     StatusReadError,
     VendorOrder,
     adapter_for,
+    argument_problem,
     body_parts,
     pre_vendor_outcome,
 )
@@ -80,6 +81,7 @@ __all__ = [
     "VendorOrder",
     "WebullOrderAdapter",
     "adapter_for",
+    "argument_problem",
     "body_parts",
     "instrument_from_json",
     "instrument_to_json",

@@ -10,7 +10,7 @@ import pytest
 
 from src.llms import LLM
 from src.llms.preferences import COMPACTION_PROFILE_BANDS, COMPACTION_PROFILE_NAMES
-from ptc_agent.config.agent import COMPACTION_PROFILES
+from harness.config.agent import COMPACTION_PROFILES
 
 
 @pytest.fixture(scope="module")
@@ -21,7 +21,7 @@ def config():
 class TestBandTable:
     def test_every_band_names_a_real_preset(self):
         """The bands live in ``src.llms.preferences`` and the bundles in
-        ``ptc_agent`` — that module boundary is deliberate, so nothing but this
+        ``harness`` — that module boundary is deliberate, so nothing but this
         checks that a derived name can actually be looked up."""
         for _, profile in COMPACTION_PROFILE_BANDS:
             assert profile in COMPACTION_PROFILES

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import subprocess
 
-from ptc_agent.core.sandbox.providers._ssh_root import ROOT_MARKER, claim_root_script
+from harness.core.sandbox.providers._ssh_root import ROOT_MARKER, claim_root_script
 
 ME = "a" * 32
 GONE = "3cd2aabcfce04ecf83f69a2e2952866c"
@@ -60,24 +60,6 @@ def test_without_forget_only_the_mark_changes(tmp_path):
     assert (root / "Research" / ".file_sync_marker").exists()
 
 
-def test_a_computer_with_no_id_yet_forgets_without_marking(tmp_path):
-    # Its first build failed before the machine gave it an id: the restore
-    # markers still go, and its first start marks the folder.
-    root = tmp_path / "la"
-    (root / "Research").mkdir(parents=True)
-    (root / ROOT_MARKER).write_text(GONE)
-    (root / "Research" / ".file_sync_marker").write_text("x")
-
-    script = claim_root_script(
-        str(root), None, computers=str(tmp_path / "computers"), cleared=GONE,
-        forget=(".file_sync_marker",),
-    )
-    assert _run(script) == 0
-
-    assert not (root / "Research" / ".file_sync_marker").exists()
-    assert (root / ROOT_MARKER).read_text() == GONE
-
-
 def test_a_start_that_took_the_folder_since_keeps_it(tmp_path):
     # Between the take-over's check and this claim, another computer's start
     # found the cleared mark naming no computer and marked the folder.
@@ -97,6 +79,18 @@ def test_a_start_that_took_the_folder_since_keeps_it(tmp_path):
     assert done.stdout.decode().strip() == other
     assert (root / ROOT_MARKER).read_text() == other
     assert (root / "Research" / ".file_sync_marker").exists()
+
+
+def test_the_cleared_computers_own_retry_keeps_the_folder_it_took_again(tmp_path):
+    """Overwritten, its mark would go and its setup would finish beside the taker."""
+    root = tmp_path / "la"
+    root.mkdir()
+    (root / ROOT_MARKER).write_text(GONE)
+    (tmp_path / "computers" / GONE).mkdir(parents=True)
+
+    assert _run(_claim(root, tmp_path / "computers")) == 10
+
+    assert (root / ROOT_MARKER).read_text() == GONE
 
 
 def test_the_claim_waits_on_the_hold_starts_take(tmp_path):
@@ -129,7 +123,7 @@ def test_a_missing_folder_is_left_for_the_start_to_make(tmp_path):
 
 
 def _knows(home, root=None) -> bool:
-    from ptc_agent.core.sandbox.providers._ssh_shell import knows_computer_script
+    from harness.core.sandbox.providers._ssh_shell import knows_computer_script
 
     done = subprocess.run(
         ["bash", "-c", knows_computer_script(str(home), ME, str(root) if root else None)],

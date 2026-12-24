@@ -4,8 +4,10 @@ import { computeExtendedHoursRegions, getExtendedHoursType } from '../chartConst
 
 // Timestamps use the "ET stored as UTC" convention of getExtendedHoursType:
 // seconds are interpreted as if the UTC wall clock were ET wall clock.
+//   mins < 240  (< 04:00)  → 'overnight'
 //   mins < 570  (< 09:30)  → 'pre'
 //   mins >= 960 (>= 16:00) → 'post'
+//   mins >= 1200 (>= 20:00) → 'overnight'
 const DAY1_00_00 = 1704153600; // 2024-01-02 00:00:00 UTC
 const DAY2_00_00 = DAY1_00_00 + 86400;
 
@@ -122,6 +124,38 @@ describe('computeExtendedHoursRegions', () => {
     expect(computeExtendedHoursRegions(data)).toHaveLength(2);
   });
 
+  it('shades the night as one overnight region from 21:00 to 04:00, across midnight, apart from after-hours and pre-market', () => {
+    const data = [
+      { time: preAt(DAY1_00_00, 18, 0) },  // post
+      { time: preAt(DAY1_00_00, 19, 59) }, // post
+      // 20:00-21:00 is dark: no bars
+      { time: preAt(DAY1_00_00, 21, 0) },  // overnight
+      { time: preAt(DAY1_00_00, 23, 0) },
+      { time: preAt(DAY2_00_00, 0, 0) },
+      { time: preAt(DAY2_00_00, 2, 0) },
+      { time: preAt(DAY2_00_00, 3, 59) },
+      { time: preAt(DAY2_00_00, 4, 0) },   // pre
+      { time: preAt(DAY2_00_00, 5, 0) },
+    ];
+    expect(computeExtendedHoursRegions(data)).toEqual([
+      { start: preAt(DAY1_00_00, 18, 0), end: preAt(DAY1_00_00, 19, 59), type: 'post' },
+      { start: preAt(DAY1_00_00, 21, 0), end: preAt(DAY2_00_00, 3, 59), type: 'overnight' },
+      { start: preAt(DAY2_00_00, 4, 0), end: preAt(DAY2_00_00, 5, 0), type: 'pre' },
+    ]);
+  });
+
+  it('keeps a thin name\'s sparse night in one region past the 2h gap, but not across nights', () => {
+    const data = [
+      { time: preAt(DAY1_00_00, 21, 5) },
+      { time: preAt(DAY2_00_00, 2, 40) },  // 5.5h later, same night
+      { time: preAt(DAY2_00_00, 21, 10) }, // the next night
+    ];
+    expect(computeExtendedHoursRegions(data)).toEqual([
+      { start: preAt(DAY1_00_00, 21, 5), end: preAt(DAY2_00_00, 2, 40), type: 'overnight' },
+      { start: preAt(DAY2_00_00, 21, 10), end: preAt(DAY2_00_00, 21, 10), type: 'overnight' },
+    ]);
+  });
+
   it('preserves region when gap is exactly 2h (boundary is exclusive)', () => {
     // Pins the contract that the threshold is `>`, not `>=`. Flipping the
     // operator would split real sparse pre-market data with a single 2h gap.
@@ -140,9 +174,17 @@ describe('getExtendedHoursType', () => {
     expect(getExtendedHoursType(preAt(DAY1_00_00, 9, 29))).toBe('pre');
   });
 
-  it('classifies post-market (>= 16:00)', () => {
+  it('classifies post-market (16:00 to 20:00)', () => {
     expect(getExtendedHoursType(preAt(DAY1_00_00, 16, 0))).toBe('post');
-    expect(getExtendedHoursType(preAt(DAY1_00_00, 20, 0))).toBe('post');
+    expect(getExtendedHoursType(preAt(DAY1_00_00, 19, 59))).toBe('post');
+  });
+
+  it('classifies overnight (20:00 to 04:00, across midnight)', () => {
+    expect(getExtendedHoursType(preAt(DAY1_00_00, 20, 0))).toBe('overnight');
+    expect(getExtendedHoursType(preAt(DAY1_00_00, 23, 59))).toBe('overnight');
+    expect(getExtendedHoursType(preAt(DAY2_00_00, 0, 0))).toBe('overnight');
+    expect(getExtendedHoursType(preAt(DAY2_00_00, 3, 59))).toBe('overnight');
+    expect(getExtendedHoursType(preAt(DAY2_00_00, 4, 0))).toBe('pre');
   });
 
   it('returns null during regular session', () => {

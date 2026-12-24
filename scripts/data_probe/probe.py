@@ -512,11 +512,14 @@ def series_price_treatment(
     """``PriceTreatment`` of the bars *provider* just returned.
 
     Same path the REST boundary takes (``_series_meta`` in
-    ``src/server/app/market_data.py``): the CMDP series header when the source
-    returned one, otherwise the publisher's declared lineage for this asset
+    ``src/server/app/market_data.py``): what the series stated, through the
+    lineage a source read from its header or the CMDP header itself, otherwise the publisher's declared lineage for this asset
     class — which is where the per-class split lives (Tushare equities are qfq,
     its indices and funds raw).
     """
+    stated = getattr(result, "lineage", None)
+    if stated is not None and stated.treatment is not None:
+        return stated.treatment
     header = getattr(result, "header", None)
     if header is not None:
         value = (
@@ -630,6 +633,9 @@ async def probe_provider(
     widest_page = 0
     answered = refused = 0
     last_refusal = ""
+    # A series stating its tier is judged by it where no lag is measured,
+    # not by what its chain name declares.
+    stated_tiers: list[Tier] = []
 
     for symbol in symbols:
         if key.surface is Surface.INTRADAY:
@@ -662,6 +668,8 @@ async def probe_provider(
         widest_page = max(widest_page, len(bars))
         if probed.price_treatment is None:
             probed.price_treatment = series_price_treatment(name, result, key.asset_class, symbol)
+        if (lineage := getattr(result, "lineage", None)) is not None and lineage.tier is not None:
+            stated_tiers.append(lineage.tier)
 
         view = market_view(symbol, is_index=is_index, interval=key.interval, now=clock())
         if key.surface is Surface.INTRADAY:
@@ -696,12 +704,19 @@ async def probe_provider(
     if lags:
         probed.lag_s = max(lags)  # the worst canary is the one a chart notices
     probed.cost_calls = estimate_cost_calls(name, widest_page)
+    # One source can carry several publishers' series: with no lag measured
+    # it is as fresh as the stalest one it answered with.
+    stated_tier = max(stated_tiers, key=_FRESHNESS.index) if stated_tiers else None
     probed.tier = (
         classify_lag(probed.lag_s) if probed.lag_s is not None
-        else declared_tier(name, surface=key.surface, asset_class=key.asset_class,
+        else stated_tier or declared_tier(name, surface=key.surface, asset_class=key.asset_class,
                            symbol=symbols[0] if symbols else None)
     )
     return probed
+
+
+# Tiers, freshest first.
+_FRESHNESS = (Tier.REALTIME, Tier.DELAYED_15M, Tier.EOD)
 
 
 def _throttled_blind(probed: ProbedProvider, kind: str) -> bool:

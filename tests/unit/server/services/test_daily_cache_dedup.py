@@ -17,11 +17,12 @@ import pytest
 
 from src.server.services.cache import daily_cache_service as dcs
 from src.server.services.cache.daily_cache_service import DailyCacheService
+from tests.unit.server.services.fenced_store import FencedStore
 
 _WATERMARK_MS = 1_700_000_000_000  # arbitrary fixed epoch-ms for the stub bar
 
 
-class _StubCache:
+class _StubCache(FencedStore):
     """In-memory cache: async get/set over a dict, matching RedisCacheClient."""
 
     def __init__(self) -> None:

@@ -13,19 +13,21 @@ import enum
 import json
 import logging
 import shlex
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 from urllib.parse import urlsplit, urlunsplit
 
-from ptc_agent.core.sandbox.browser_runtime import protocol
-from ptc_agent.core.sandbox.browser_runtime.protocol import (
+from harness.core.sandbox.browser_runtime import protocol
+from harness.core.sandbox.browser_runtime.protocol import (
     HoldAction,
     InstallRefusal,
     NavigateAction,
+    NavigateArgument,
     NavigateRefusal,
+    XvfbInstaller,
 )
-from ptc_agent.core.sandbox.runtime import RuntimeState
+from harness.core.sandbox.runtime import BrowserArtifactProvider, RuntimeState
 from src.server.services import data_token_sweep, toolset
 from src.server.services.preview_base import preview_base
 from src.server.services.preview_capabilities import proxied, publish
@@ -35,10 +37,12 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "NOT_RUNNING",
     "BrowserView",
+    "Navigation",
     "ViewState",
     "ask_running",
     "ask_runtime",
     "browser_control",
+    "browser_installation",
     "browser_navigate",
     "browser_view",
     "install",
@@ -59,6 +63,7 @@ _NAVIGATE_TIMEOUT_S = 45
 _CLOSE_TIMEOUT_S = 70
 # A first install downloads the engine, about 18 MB.
 _INSTALL_TIMEOUT_S = 180
+_CHROME_STAGE_TIMEOUT_S = 30
 # The one install refusal the person can act on: by installing a Chrome-family
 # browser, or asking for Chrome for Testing.
 _NO_CHROME: Final[InstallRefusal] = "no_chrome"
@@ -99,13 +104,19 @@ class BrowserView:
     stream without the round trip through the server: on a machine of the
     person's own, whose bridge listens on its loopback, for its owner only.
     ``native`` is a browser the desktop app on that machine hosts, which the
-    app shows its owner in place of the stream, also for its owner only."""
+    app shows its owner in place of the stream, also for its owner only.
+    ``video_url`` is the same page as H.264 video, on the same link, where the
+    machine can send it so (``protocol.VIDEO_SUFFIX``). ``no_xvfb`` is a Linux
+    machine of the person's own without Xvfb, whose browser runs headless until
+    they install it, by what would: for its owner only, who can."""
 
     state: ViewState
     url: str | None = None
     expires_in: int | None = None
     local_url: str | None = None
     native: bool = False
+    video_url: str | None = None
+    no_xvfb: XvfbInstaller | None = None
 
 
 async def browser_view(
@@ -162,8 +173,10 @@ async def browser_view(
         )
     if status.low_memory:
         return BrowserView("low_memory")
+    owner_on_own_machine = sandbox.installs_browser and viewer_id is None
+    no_xvfb = status.no_xvfb if owner_on_own_machine else None
     if not status.running or status.token is None:
-        return BrowserView("idle")
+        return BrowserView("idle", no_xvfb=no_xvfb)
     # Only a machine that sets its browser up itself picks its ports. A cloud
     # image's are fixed, and a port its agent reports otherwise is not one a
     # preview link, which members may hold, should open.
@@ -176,10 +189,15 @@ async def browser_view(
         if not await _stopped(sandbox):
             raise
         return BrowserView("stopped")
-    owner_on_own_machine = sandbox.installs_browser and viewer_id is None
     local = _local_url(port, status.token) if owner_on_own_machine else None
     return BrowserView(
-        "running", url, VIEW_LIFETIME_S, local, native=owner_on_own_machine and status.host == "desktop"
+        "running",
+        url,
+        VIEW_LIFETIME_S,
+        local,
+        native=owner_on_own_machine and status.host == "desktop",
+        video_url=_video_url(url) if status.video else None,
+        no_xvfb=no_xvfb,
     )
 
 
@@ -208,6 +226,12 @@ async def _updating(
     return computer_id is not None and toolset.converge_soon(sandbox, computer_id, seen.version)
 
 
+def _video_url(url: str) -> str:
+    """*url*'s video, on the same link: the provider's query stays on it."""
+    parts = urlsplit(url)
+    return urlunsplit(parts._replace(path=parts.path + protocol.VIDEO_SUFFIX))
+
+
 def _local_url(port: int, token: str) -> str:
     """The stream on the machine's own loopback, where its bridge listens."""
     return f"http://127.0.0.1:{port}{protocol.PATH_PREFIX}{token}"
@@ -216,8 +240,40 @@ def _local_url(port: int, token: str) -> str:
 async def install(runtime: Any, internal_src: str, *command: str) -> dict[str, Any] | None:
     """What a machine that sets the browser up itself answers ``install``
     with, or None from one that did not."""
-    answer = await ask_runtime(runtime, internal_src, "install", *command, timeout=_INSTALL_TIMEOUT_S)
+    # Chrome detaches on the computer. Leave room in the two-minute
+    # request for that command even when the mirror stalls.
+    chrome = command == ("chrome",)
+    if isinstance(runtime, BrowserArtifactProvider):
+        try:
+            async with asyncio.timeout(_CHROME_STAGE_TIMEOUT_S if chrome else None):
+                needs = await ask_runtime(runtime, internal_src, "install", "requirements", *command, timeout=15)
+                if isinstance(needs, dict) and needs:
+                    await runtime.prepare_browser(needs)
+        except Exception:
+            # An older release or unavailable mirror can still use the pinned upstream.
+            logger.warning("[browser] Could not stage browser downloads", exc_info=True)
+    answer = await ask_runtime(runtime, internal_src, "install", *command, timeout=60 if chrome else _INSTALL_TIMEOUT_S)
     return answer if isinstance(answer, dict) else None
+
+
+InstallationState = Literal["missing", "installing", "ready", "unusable", "unavailable"]
+
+
+async def browser_installation(computer: dict, *, start: bool) -> InstallationState:
+    """Leave the download and its lock on the machine, across requests and workers."""
+    if computer.get("status") != "running" or not computer.get("provider_ref"):
+        return "unavailable"
+    async with data_token_sweep.running_machine(computer) as machine:
+        if machine is None:
+            return "unavailable"
+        runtime, internal_src = machine
+        if start:
+            answer = await install(runtime, internal_src, "chrome")
+            return "installing" if answer and answer.get("done") is True else "unavailable"
+        answer = await ask_runtime(runtime, internal_src, "install", "status", timeout=_STATUS_TIMEOUT_S)
+        if isinstance(answer, dict) and answer.get("state") in ("missing", "installing", "ready", "unusable"):
+            return answer["state"]
+        return "unavailable"
 
 
 def install_soon(sandbox: Any) -> None:
@@ -331,25 +387,60 @@ async def browser_fit(
     return None
 
 
+@dataclass(frozen=True)
+class Navigation:
+    """What a person's navigation did: ``done``, with ``tab`` the tab a
+    ``new_tab`` opened, or why nothing was done."""
+
+    done: bool
+    reason: NavigateRefusal | None = None
+    tab: str | None = None
+
+
+def _named_tab(tab: str) -> str | None:
+    return tab if protocol.valid_tab(tab) else None
+
+
+#: How the server reads what each kind of argument names, and what a reading
+#: that fails answers.
+_ARGUMENT_READS: dict[NavigateArgument, tuple[Callable[[str], str | None], NavigateRefusal]] = {
+    "address": (protocol.typed_address, "bad_address"),
+    "tab": (_named_tab, "failed"),
+}
+
+
 async def browser_navigate(
-    sandbox: Any, *, holder: str, action: NavigateAction, address: str | None
-) -> NavigateRefusal | None:
-    """Take the page where *holder*, who holds it, asked; why nothing was done,
-    or None once it was."""
-    if action == "open":
-        address = protocol.typed_address(address or "")
-        if address is None:
-            return "bad_address"
-    command = ("navigate", holder, action, *([address] if action == "open" else []))
+    sandbox: Any,
+    *,
+    holder: str,
+    action: NavigateAction,
+    argument: str | None = None,
+) -> Navigation:
+    """Take the page where *holder*, who holds it, asked, with *argument*
+    what the action names (``protocol.NAVIGATE_ARGUMENT``)."""
+    takes = protocol.NAVIGATE_ARGUMENT[action]
+    if takes is None:
+        if argument is not None:
+            return Navigation(False, "failed")
+        named: tuple[str, ...] = ()
+    else:
+        read, refusal = _ARGUMENT_READS[takes]
+        value = read(argument or "")
+        if value is None:
+            return Navigation(False, refusal)
+        named = (value,)
     try:
-        answer = await _ask(sandbox, *command, timeout=_NAVIGATE_TIMEOUT_S)
+        answer = await _ask(sandbox, "navigate", holder, action, *named, timeout=_NAVIGATE_TIMEOUT_S)
     except Exception as e:
         logger.debug("Browser navigation did not answer: %s", type(e).__name__)
-        return "failed"
-    if isinstance(answer, dict) and answer.get("done") is True:
-        return None
-    reason = answer.get("reason") if isinstance(answer, dict) else None
-    return reason if reason in protocol.NAVIGATE_REFUSALS else "failed"
+        return Navigation(False, "failed")
+    if not isinstance(answer, dict):
+        return Navigation(False, "failed")
+    if answer.get("done") is True:
+        tab = answer.get("tab")
+        return Navigation(True, tab=tab if action == "new_tab" and protocol.valid_tab(tab) else None)
+    reason = answer.get("reason")
+    return Navigation(False, reason if reason in protocol.NAVIGATE_REFUSALS else "failed")
 
 
 async def ask_runtime(runtime: Any, internal_src: str, *command: str, timeout: float) -> object:

@@ -1,7 +1,10 @@
-"""A thread's output: the text each of its latest runs committed, one labeled block per run.
+"""A thread's output: the reply each of its latest runs committed, one labeled block per run.
 
 ``GET /api/v1/threads/{id}/output`` serves it, which ``la threads output``
-prints; the Chief of Staff reads its analysts' threads that way. Relative file
+prints; the Chief of Staff reads its analysts' threads that way. A run's
+reply is its text, except a bot's turn that posted messages, which replies
+with them as the chat shows it (``committed.reply_text``), live or settled,
+and one the chat draws nothing of, which has none. Relative file
 links are qualified with their workspace, so the reader resolves them in the
 right folder from anywhere. A fork made from a snapshot of another thread
 holds no runs before its own, so a read that reaches past them says where
@@ -12,21 +15,28 @@ import functools
 import json
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone as dt_timezone
 from typing import Any, NamedTuple
 from urllib.parse import quote, unquote
 
-from ptc_agent.core.paths import computer_roots
+from harness.core.paths import WSREF_PREFIX, computer_roots
 from src.llms.model_identity import model_label
 from src.server.database.computer import get_computer_for_workspace
 from src.server.database.conversation.responses import get_recent_responses_for_thread
 from src.server.database.conversation.threads_read import get_thread_by_id
 from src.server.database.runs import lifecycle as tl_db
 from src.server.services.forks.model import ForkLineage
-from src.server.services.history.committed import committed_texts
+from src.server.services.history.committed import (
+    posted_messages,
+    read_committed_texts,
+    reply_text,
+)
 from src.server.services.runs.stream_writer import stream_key
-from src.tools.wakeups.clock import Zone, user_zone_of
+from src.server.services.thread_handles import shown
+from src.server.contracts.handoff_keys import report_back_thread_of
+from src.server.contracts.status import drew_nothing
+from src.server.contracts.wakeup_clock import Zone, user_zone_of
 from src.utils.cache.redis_cache import get_cache_client
 
 logger = logging.getLogger(__name__)
@@ -73,10 +83,6 @@ _FILE_EXTS = (
     r"mp3|wav|mp4|mov|webm|"
     r"zip|tar|tgz|gz|bz2|xz|7z|rar"
 )
-
-# Workspace-qualified path prefix: __wsref__/{workspace_id}/relative/path
-# Uses a path-based encoding instead of ws:// protocol to survive HTML sanitizers.
-_WSREF_PREFIX = "__wsref__"
 
 # A markdown link or image and its destination, bare or in angle brackets.
 # A bare destination carries one level of balanced parens, as CommonMark says and
@@ -282,7 +288,7 @@ def _qualify_file_paths(
             path = path[2:]
         if (
             not path
-            or path.startswith(("/", "#", f"{_WSREF_PREFIX}/"))
+            or path.startswith(("/", "#", f"{WSREF_PREFIX}/"))
             or _SCHEME_RE.match(path)
             # A destination that climbs out of the working directory names no
             # workspace file, and `file_refs.clean_path` refuses one, so
@@ -295,7 +301,7 @@ def _qualify_file_paths(
             or not _FILE_NAME_RE.search(path)
         ):
             return m.group(0)
-        qualified = f"{_WSREF_PREFIX}/{workspace_id}/{path}{tail}"
+        qualified = f"{WSREF_PREFIX}/{workspace_id}/{path}{tail}"
         if bracketed or any(c.isspace() for c in qualified):
             qualified = f"<{qualified}>"
         return f"{prefix}{qualified}{suffix}"
@@ -451,20 +457,25 @@ async def extract_text_from_thread(
         text = await _extract_from_redis(
             thread_id, str(active_run["conversation_response_id"])
         )
+        handles = await _handles([active_run], None)
         text = _truncate_single(
             _run_block(
                 active_run,
                 _qualify_file_paths(text, workspace_id, *where),
                 zone,
+                handles,
             )
         )
     else:
         runs = await _runs_to_read(thread_id, turns)
+        lineage = ForkLineage.of(thread.get("metadata"))
+        handles = await _handles(runs, lineage)
         blocks = [
             _run_block(
                 run,
                 _qualify_file_paths(run["main_text"], workspace_id, *where),
                 zone,
+                handles,
             )
             for run in runs
         ]
@@ -475,9 +486,8 @@ async def extract_text_from_thread(
             room = MAX_OUTPUT_CHARS - len(blocks[1]) - len(_TURN_SEPARATOR)
             blocks[0] = _truncate_within(blocks[0], room)
         text = _join_recent_turns(blocks)
-        lineage = ForkLineage.of(thread.get("metadata"))
         if lineage is not None and _reaches_borrowed(lineage, runs):
-            line = _forked_from_line(lineage)
+            line = _forked_from_line(lineage, handles)
             text = f"{line}\n\n{text}" if text else line
 
     return ThreadOutput(workspace_id=workspace_id or None, status=status, text=text)
@@ -492,22 +502,38 @@ def _reaches_borrowed(lineage: ForkLineage, runs: list[dict[str, Any]]) -> bool:
     return not runs or (runs[0].get("turn_index") or 0) <= borrow.turn_base
 
 
-def _forked_from_line(lineage: ForkLineage) -> str:
+async def _handles(runs: list[dict[str, Any]], lineage: ForkLineage | None) -> dict[str, str]:
+    """The handles of the threads the output names: a fork's source and
+    the analysts its runs report on."""
+    from src.server.services.thread_handles import handles
+
+    ids = [str(lineage.thread_id)] if lineage is not None else []
+    for run in runs:
+        metadata = run.get("metadata")
+        if isinstance(metadata, dict) and (analyst := report_back_thread_of(metadata)):
+            ids.append(str(analyst))
+    return await handles(ids) if ids else {}
+
+
+def _forked_from_line(lineage: ForkLineage, handles: Mapping[str, str] | None = None) -> str:
     """Where a snapshot fork's turns before its own are: the first
     ``turn_base`` turns of the thread it was forked from. The cut, not the
     fork's time, bounds them: that chat's later turns may predate the fork."""
     assert lineage.borrow is not None
     kept = lineage.borrow.turn_base
+    source = shown(lineage.thread_id, handles or {})
     return (
         f"[This chat carries on from the first {kept} turns of chat "
-        f"{lineage.thread_id}, which it was forked from, and holds only its own "
-        f"turns after them. `la threads output {lineage.thread_id} --turns N` "
+        f"{source}, which it was forked from, and holds only its own "
+        f"turns after them. `la threads output {source} --turns N` "
         f"prints that chat's newest N turns; any after its first {kept} are not "
         "part of this one.]"
     )
 
 
-def _run_block(run: dict[str, Any], text: str, zone: Zone) -> str:
+def _run_block(
+    run: dict[str, Any], text: str, zone: Zone, handles: Mapping[str, str] | None = None
+) -> str:
     """One run's text under a line saying which run it is and how it ended.
 
     Without the line, the text of an earlier run reads as the newest run's, a
@@ -532,9 +558,9 @@ def _run_block(run: dict[str, Any], text: str, zone: Zone) -> str:
     if (attempt := run.get("attempt_no") or 1) > 1:
         parts.append(f"attempt {attempt} of the same request")
     if isinstance(metadata, dict) and (
-        analyst := metadata.get("report_back_ptc_thread_id")
+        analyst := report_back_thread_of(metadata)
     ):
-        parts.append(f"a report-back on analyst thread {analyst}")
+        parts.append(f"a report-back on analyst thread {shown(analyst, handles or {})}")
     if not text:
         parts.append("no text yet" if status == "in_progress" else "no text")
     label = "[" + ", ".join(parts) + "]"
@@ -542,7 +568,8 @@ def _run_block(run: dict[str, Any], text: str, zone: Zone) -> str:
 
 
 async def _extract_from_redis(thread_id: str, run_id: str) -> str:
-    """Extract text content from Redis SSE event buffer.
+    """Extract the live run's reply from Redis SSE event buffer: the
+    messages it has posted so far, else its text.
 
     Reads the tail of the per-run Redis Stream
     (``workflow:stream:{tid}:{run_id}``) for the caller-resolved *run_id*
@@ -562,6 +589,7 @@ async def _extract_from_redis(thread_id: str, run_id: str) -> str:
         return ""
 
     chunks: list[str] = []
+    events: list[dict[str, Any]] = []
     # XREVRANGE returns newest first; reverse so chunks concatenate in order.
     for _entry_id, fields in reversed(entries or []):
         raw = fields.get(b"event")
@@ -575,7 +603,9 @@ async def _extract_from_redis(thread_id: str, run_id: str) -> str:
         if parsed is None:
             continue
         event_type, data = parsed
-        if (
+        if event_type in ("tool_calls", "tool_call_result"):
+            events.append({"event": event_type, "data": data})
+        elif (
             event_type == "message_chunk"
             and isinstance(data, dict)
             and data.get("content_type") == "text"
@@ -584,20 +614,24 @@ async def _extract_from_redis(thread_id: str, run_id: str) -> str:
             if content:
                 chunks.append(content)
 
-    return "".join(chunks)
+    return reply_text(posted_messages(events), "".join(chunks))
 
 
 async def _with_main_text(
     thread_id: str, runs: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Copies of ``runs`` each carrying ``main_text``, what the turn committed
-    (``committed_texts``). A run with no committed text to read has none."""
+    """Copies of ``runs`` each carrying ``main_text``, the reply the turn
+    committed (``CommittedTexts.replies``). A run with no committed text to
+    read has none."""
     if not runs:
         return []
-    texts = await committed_texts(
-        thread_id,
-        {str(run["conversation_response_id"]): run.get("turn_index") for run in runs},
-    )
+    # A turn the chat draws nothing of has no reply, whatever prose it wrote.
+    told = {
+        str(run["conversation_response_id"]): run.get("turn_index")
+        for run in runs
+        if not drew_nothing(run)
+    }
+    texts = (await read_committed_texts(thread_id, told)).replies if told else {}
     return [
         {**run, "main_text": texts.get(str(run["conversation_response_id"]), "")}
         for run in runs

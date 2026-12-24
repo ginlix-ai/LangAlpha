@@ -6,6 +6,7 @@ from typing import Optional, List, Dict, Any, Tuple
 
 from psycopg.rows import dict_row
 
+from src.server.contracts.turn_kinds import KNOWN_QUERY_TYPES
 from src.server.database import pool
 from src.server.database.conversation import errors
 from src.server.utils.pg_sanitize import SafeJson, normalize_uuid, strip_pg_nul_str
@@ -129,6 +130,10 @@ async def create_query(
         conn: Optional database connection to reuse
         idempotent: If True, use ON CONFLICT DO UPDATE for safe retries
     """
+    # The column checks only the shape of a type, so what this server writes
+    # is held to what it can draw back.
+    if query_type not in KNOWN_QUERY_TYPES:
+        raise ValueError(f"query type {query_type!r} is not one this server writes")
     if created_at is None:
         created_at = datetime.now(timezone.utc)
 

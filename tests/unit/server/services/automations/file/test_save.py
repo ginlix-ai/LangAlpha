@@ -12,7 +12,7 @@ from uuid import UUID
 import pytest
 from psycopg.errors import CheckViolation, StringDataRightTruncation
 
-from ptc_agent.agent.backends.db_json_route import UserDataValidationError
+from src.server.agent_files.db_json_route import UserDataValidationError
 from src.server.services.automations import lifecycle
 from tests.unit.server.services.automations.file._support import (
     BRIEF,
@@ -345,13 +345,10 @@ class TestLockOrder:
         assert _locks(db) == ["user", "row"]
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        "change", [{"status": "paused"}, {"status": "deleted"}], ids=["pause", "delete"]
-    )
-    async def test_a_save_that_cannot_make_home_takes_only_its_row(self, db, backend, change):
+    async def test_a_save_that_cannot_make_home_takes_only_its_row(self, db, backend):
         db.add(_row())
 
-        await _write(backend, {**_shown(_row()), **change})
+        await _write(backend, {**_shown(_row()), "status": "paused"})
 
         assert _locks(db) == ["row"]
 

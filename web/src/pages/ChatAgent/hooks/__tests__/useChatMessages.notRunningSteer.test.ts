@@ -62,6 +62,7 @@ vi.mock('../../utils/api', async () => (await import('./chatHookHarness')).apiMo
 }));
 
 import { sendChatMessageStream, cancelWorkflow, createThreadWithTitle } from '../../utils/api';
+import { needsOwnTurn } from '../../utils/fileUpload';
 import { useChatMessages } from '../useChatMessages';
 import type { UserMessage, AssistantMessage } from '@/types/chat';
 
@@ -578,6 +579,20 @@ describe('useChatMessages: a refused steer after the user stopped', () => {
     expect(posts).toHaveLength(2);
   });
 
+  it.each(['not_running', 'stopping'])('restores the chip when Stop beats a %s refusal', async (code) => {
+    const { hook, posts } = await startTurn();
+    const draft = { text: 'More', files: [], commands: [], mentions: [{
+      kind: 'chip' as const, source: 'side-chat' as const, parentId: 'th-1', sideId: 'aside',
+      label: 'Aside', snippet: 'Read turn 1', after: null, bookmark: 'one', throughTurn: 1,
+    }] };
+    let sent: Promise<unknown> | undefined;
+    await settle(() => { sent = hook.result.current.handleSendMessage('serialized chip', null, null, { draft }); });
+    await settle(() => hook.result.current.stopWorkflow());
+    await settle(() => { posts[1].refuse(code); return sent; });
+    expect(hook.result.current.returnedDraft).toEqual(draft);
+    expect(hook.result.current.returnedSteering).toBeNull();
+  });
+
   it('gives back the steers still waiting to go out', async () => {
     const { hook, posts } = await startTurn();
     const one = await steer(hook, 'steer one');
@@ -638,7 +653,7 @@ describe('useChatMessages: refused steers belong to their view, not to a thread 
     });
 
     await settle(() =>
-      created.resolve({ thread_id: 'thread-pc', workspace_id: 'ws-pc', thread_index: 0, msg_type: 'ptc', title: null }),
+      created.resolve({ thread_id: 'thread-pc', workspace_id: 'ws-pc', thread_index: 0, msg_type: 'agent', title: null }),
     );
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[1].message).toBe('first turn');
@@ -741,6 +756,35 @@ describe('useChatMessages: a send naming staged files while a turn runs', () => 
     expect(posts[2].message).toBe('and then this');
   });
 
+  it('holds a picture sent inline the same way', async () => {
+    const { hook, posts } = await startTurn();
+    const PICTURE = [{ type: 'image', data: 'data:image/jpeg;base64,AA==', description: 'NVDA' }];
+    await settle(() => hook.result.current.handleSendMessage('What is this?', PICTURE));
+    expect(posts).toHaveLength(1);
+    await settle(() => posts[0].end());
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect((posts[1].opts as SendOpts & { additionalContext?: unknown }).additionalContext).toEqual(PICTURE);
+  });
+
+  it('sends a widget card into the running turn', async () => {
+    const { hook, posts } = await startTurn();
+    const CARD = [{ type: 'widget', widget_type: 'chat.mcp_app', widget_id: 'mcp-app:v1', label: 'Draw', text: 'note', data: {} }];
+    // The steer's POST is never answered here, so its send is not waited for.
+    await settle(() => { void hook.result.current.handleSendMessage('Compare them', CARD); });
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1].opts.steerOnly).toBe(true);
+    expect((posts[1].opts as SendOpts & { additionalContext?: unknown }).additionalContext).toEqual(CARD);
+  });
+
+  it('holds a card whose message picked a skill or subagents, not one the page attached', () => {
+    const card = { type: 'widget', text: 'note' };
+    const page = { type: 'skills', name: 'chart-annotation', instruction: 'The user is viewing NVDA.' };
+    expect(needsOwnTurn([page, card])).toBe(false);
+    expect(needsOwnTurn([page, card, { type: 'skills', name: 'dcf-model' }])).toBe(true);
+    expect(needsOwnTurn([card, { type: 'directive', content: 'Use subagents.' }])).toBe(true);
+    expect(needsOwnTurn([{ type: 'skills', name: 'dcf-model' }])).toBe(false);
+  });
+
   it('goes back to the composer with its files on a stop', async () => {
     const { hook, posts } = await startTurn();
     await sendFiles(hook, 'read this');
@@ -751,6 +795,22 @@ describe('useChatMessages: a send naming staged files while a turn runs', () => 
     expect(userBubbles(hook, 'read this')).toEqual([]);
     await settle(() => {});
     expect(posts).toHaveLength(1);
+  });
+
+  it('goes back with a picture sent inline as a file to upload, on a stop', async () => {
+    const { hook } = await startTurn();
+    const dataUrl = `data:image/jpeg;base64,${btoa('pixels')}`;
+    await settle(() => hook.result.current.handleSendMessage(
+      'What is this?', [{ type: 'image', data: dataUrl, description: 'NVDA' }],
+      [{ name: 'NVDA Daily', type: 'image', size: 0, dataUrl }],
+      { draft: { text: 'What is this?', files: [], mentions: [], commands: [] } },
+    ));
+    await settle(() => hook.result.current.stopWorkflow());
+
+    const [picture] = hook.result.current.returnedDraft!.files;
+    expect(picture).toMatchObject({ type: 'image/jpeg', file: { name: 'NVDA Daily.jpeg' } });
+    expect(picture.attachmentId).toBeUndefined();
+    expect(await picture.file.text()).toBe('pixels');
   });
 
   it('keeps its files on the Retry when the server refuses it as running', async () => {

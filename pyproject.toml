@@ -19,11 +19,15 @@ dependencies = [
     "langchain[mcp]>=1.4.0",
     # >=1.6.11: src/observability/langsmith_tracer.py builds its tracer from
     # tracers.context._get_tracer_kwargs, which replaced _get_tracer_project there.
-    "langchain-core>=1.6.11",
-    "langchain-openai>=1.8.1",
+    # 1.9 sends a chain's inputs again at its close only if it got them there.
+    "langchain-core>=1.9.6",
+    "langchain-openai>=1.8.11",
     # Declared directly because src/llms/vendor/langchain_zai imports it; the 3.x floor is the HTTPX2 client migration.
-    "openai>=3.8.0",
-    "langchain-anthropic>=1.0.0",
+    "openai>=3.74.1",
+    "langchain-anthropic>=1.9.3",
+    # Ceiling: src/llms/patches.py keeps the API key in ``X-Api-Key`` through a
+    # private property of the SDK's client.
+    "anthropic>=2.25.0,<3",
     "langchain_google_genai>=4.5.1",
     "langchain-deepseek>=0.1.4",
     "langchain-openrouter>=0.2.9",
@@ -33,7 +37,7 @@ dependencies = [
     # >=1.2.2 brings upstream id-stamping for DeltaChannel writes (ensure_message_ids
     # in pregel/_messages.py), which stamps id-less BaseMessage/dict/list writes
     # before persistence — the mechanism that keeps reconstruction deterministic
-    # paired with the non-minting reducer in ptc_agent.agent.state.
+    # paired with the non-minting reducer in harness.agent.state.
     # >=1.2.16 is the release verified without our old shims: 1.2.13 snapshots a
     # new branch's delta channels (a run or update from an older checkpoint no
     # longer replays the writes it dropped), and 1.2.15 stamps ids on
@@ -48,7 +52,7 @@ dependencies = [
     # (writes_sort_key, from the langgraph-checkpoint>=4.3 it requires).
     "langgraph-checkpoint-postgres>=3.2.0,<4",
     # Other dependencies
-    "python-dotenv>=1.0.1",
+    "python-dotenv>=1.2.0",
     # Pinned: we import from scrapling.engines._browsers._controllers /
     # ._stealth (private modules) for shielded session teardown. The leading
     # underscore means scrapling can rename/move these without a semver bump,
@@ -75,11 +79,11 @@ dependencies = [
     "numpy>=1.24,<3.0",
     "json-repair>=0.7.0",
     "jinja2>=3.1.3",
-    "mcp==2.0.0",
+    "mcp==2.4.0",
     "psycopg[binary,pool]>=3.2.9",
     "alembic>=1.15.0",
     "sqlalchemy>=2.0.0",
-    "yfinance>=1.8.0",
+    "yfinance>=1.9.0",
     "matplotlib",
     "mplfinance==0.12.10b0",
     "tabulate",
@@ -98,7 +102,7 @@ dependencies = [
     "langsmith-fetch>=0.3.1",
     "structlog",
     # Floor at 0.6.11: that release made the messages delta reducer non-minting
-    # (our vendored copy in ptc_agent.agent.state matches it — see the parity test)
+    # (our vendored copy in harness.agent.state matches it — see the parity test)
     # and switched PatchToolCallsMiddleware off the id-less `Overwrite` write, so
     # langgraph's ensure_message_ids covers every id-less messages write and no
     # app-side id-stamping shim is needed.
@@ -109,7 +113,6 @@ dependencies = [
     "deepagents>=0.6.11,<0.8",
     "daytona>=0.210.0",
     "boto3>=1.42.28",
-    "tavily-python>=0.7.18",
     "PyJWT[crypto]>=2.13",
     "langalpha-market-protocol",
     "langalpha-chartkit",
@@ -174,7 +177,7 @@ observability = [
     "opentelemetry-sdk>=1.41.1",
     "opentelemetry-exporter-otlp>=1.41.1",
     "opentelemetry-instrumentation-fastapi>=0.62b1",
-    "opentelemetry-instrumentation-httpx>=0.62b1",
+    "opentelemetry-instrumentation-httpx>=0.66b3",
     "opentelemetry-instrumentation-psycopg>=0.62b1",
     "opentelemetry-instrumentation-redis>=0.62b1",
     "opentelemetry-instrumentation-logging>=0.62b1",
@@ -183,40 +186,48 @@ observability = [
 # `uv run playwright install chromium` to enable the `?format=pdf` routes;
 # without it the endpoints return 501 (lazy import, graceful no-op).
 pdf = ["playwright>=1.49"]
-# The Claude Code runtime (src/ptc_agent/agent/claude_code): the Agent SDK and
+# The Claude Code runtime (src/harness/agent/claude_code): the Agent SDK and
 # the claude CLI it bundles, about 290 MB installed. An extra so images that
 # never run a Claude Code turn do not carry the CLI; the package is imported
 # only by that runtime. Pinned exactly: the runtime subclasses the SDK's
 # subprocess transport, which is internal API.
-claude-code = ["claude-agent-sdk==0.2.180"]
+claude-code = ["claude-agent-sdk==0.2.201"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/ptc_agent"]
+packages = ["src/harness", "src/ptc_agent"]
 
 [tool.uv]
 required-version = ">=0.6.15"
 
 [tool.ruff]
-extend-exclude = ["src/llms/vendor", "src/ptc_agent/core/sandbox/livefs_runtime/mfusepy.py"]
+extend-exclude = ["src/llms/vendor", "src/harness/core/sandbox/livefs_runtime/mfusepy.py"]
 # The packages support 3.11; a [tool.ruff] table of its own would make it the
 # config root and drop the rules below.
-per-file-target-version = { "libs/market-protocol/**" = "py311", "libs/chartkit/**" = "py311", "libs/edgar-engine/**" = "py311", "src/ptc_agent/core/sandbox/browser_runtime/**" = "py39" }
+per-file-target-version = { "libs/market-protocol/**" = "py311", "libs/chartkit/**" = "py311", "libs/edgar-engine/**" = "py311", "src/harness/core/sandbox/browser_runtime/**" = "py39", "src/harness/core/sandbox/jobs/job_outbox/**" = "py39" }
 
 [tool.ruff.lint]
 ignore = ["E741"]  # allow short names like l, O, I (common in OHLCV code)
 extend-select = ["TID251"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
-# ptc_agent has ONE module identity: the bare package. A src.-prefixed import
+# harness has ONE module identity: the bare package. A src.-prefixed import
 # creates a second copy of every module (separate singletons, unpatched twins).
-"src.ptc_agent".msg = "import ptc_agent bare — src.ptc_agent creates a duplicate module identity"
+"src.harness".msg = "import harness bare: src.harness creates a duplicate module identity"
+# The package's old name, which resolves to the same modules for one release.
+"ptc_agent".msg = "ptc_agent is renamed harness: import harness"
 # market_protocol is the libs/market-protocol package; src/ no longer holds a copy.
 "src.market_protocol".msg = "import market_protocol, the libs/market-protocol package"
+# src/ is on the path, so a bare import would load a second Pack class and a
+# second pack list beside the one the server reads.
+"packs".msg = "import src.packs: a bare packs import is a second copy of the pack contract"
 
 [tool.ruff.lint.per-file-ignores]
-# Relative imports inside ptc_agent statically resolve to src.ptc_agent in
-# ruff's view but bind to the package's load identity at runtime — exempt.
-"src/ptc_agent/**" = ["TID251"]
+# Relative imports inside harness statically resolve to src.harness in
+# ruff's view but bind to the package's load identity at runtime: exempt.
+"src/harness/**" = ["TID251"]
+# The old name's alias and the test that holds it to the new one.
+"src/ptc_agent/__init__.py" = ["TID251"]
+"tests/unit/test_ptc_agent_alias.py" = ["TID251"]
 "src/server/app/setup.py" = ["E402"]  # router imports intentionally placed after app creation
 "src/llms/__init__.py" = ["E402"]  # patch must be applied before importing modules that use langchain_anthropic
 
@@ -231,18 +242,20 @@ markers = [
     "provider_daytona: tests requiring Daytona API key",
     "provider_e2b: tests requiring E2B API key",
     "provider_ssh: tests requiring an SSH machine (see tests/integration/sandbox/ssh_target)",
+    "provider_local: tests requiring bash on this machine (a computer in a temporary home)",
     "regression: locks live market-data API behavior against a running server + live providers — opt-in",
     "macos_scripts: the scripts Claude Code runs on a user's own computer; the claude-code-scripts-macos CI job runs them on a real Mac",
+    "pack(name, ...): needs these packs; skipped in a session that does not run them (LANGALPHA_TEST_PACKS, tests/unit/packs/deployment.py)",
+    "needs_host(capability, ...): needs the machine to allow loopback, unix_socket, ps, boot_id or setuid; skipped in a sandbox that forbids one (tests/conftest.py)",
 ]
 addopts = "-m 'not integration and not slow and not regression'"
 
 [dependency-groups]
 dev = [
-    "pytest>=9.0.1",
-    "pytest-asyncio>=1.3.0",
-    "pytest-socket>=0.7.0",
-    "pytest-xdist>=3.8.0",
-    # Ceiling: tests/integration/conftest.py turns its last rerun of a Daytona
-    # outage into a skip, which leans on how it reports reruns.
-    "pytest-rerunfailures>=16.7,<17",
+    # What a plain `uv sync` or `uv run` installs, so a checkout runs the suite
+    # CI runs: the test tools and the Claude Code SDK the unit tests import.
+    # Images build with --no-dev and name the extra themselves.
+    "langalpha-core[test,claude-code]",
+    # In the group the tests install, so the unit job and `make lint` find it.
+    "ruff",
 ]

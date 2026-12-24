@@ -75,16 +75,16 @@ function CreditStopNotice({ reason }: { reason: string }): React.ReactElement {
       style={{ border: '1px solid var(--color-border-muted)' }}
     >
       <div className="flex items-center gap-2">
-        <PauseCircle className="h-4 w-4 shrink-0" style={{ color: 'var(--color-accent-light)' }} />
+        <PauseCircle className="h-4 w-4 shrink-0" style={{ color: 'var(--color-graphite)' }} />
         <span className="text-[0.9375rem] font-medium" style={{ color: 'var(--color-text-primary)' }}>
-          {t('chat.creditStop.title')}
+          {t('chatView:chat.creditStop.title')}
         </span>
       </div>
       <div className="text-sm wrap-break-word" style={{ color: 'var(--color-text-secondary)' }}>
         {clampReason(reason)}
       </div>
       {links && links.length > 0 && (
-        <div className="flex items-center gap-4 text-sm" style={{ color: 'var(--color-accent-light)' }}>
+        <div className="flex items-center gap-4 text-sm" style={{ color: 'var(--color-graphite)' }}>
           {links.map((l) => (
             <ErrorLink key={`${l.url}|${l.label}`} {...l} />
           ))}

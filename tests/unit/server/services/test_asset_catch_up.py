@@ -11,10 +11,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.asset_gate import AssetGate
-from ptc_agent.core.sandbox.livefs_runtime.protocol import MountError
-from ptc_agent.core.sandbox.migration import CURRENT_LAYOUT_VERSION
-from ptc_agent.core.sandbox.runtime import SandboxGoneError
+from harness.core.sandbox.asset_gate import AssetGate
+from harness.core.sandbox.livefs_runtime.protocol import MountError
+from harness.core.sandbox.migration import CURRENT_LAYOUT_VERSION
+from harness.core.sandbox.runtime import SandboxGoneError
 from src.server.services.computer_manager import _catch_up
 from src.server.services.computer_manager._types import MachineState
 from src.server.services.livefs.mount import MountState
@@ -318,24 +318,23 @@ class TestAnAcquireThatWaitedOrRetriedIsStillItsTurns(_Base):
     """A turn that met another caller's start or stop comes back through the
     same acquire, which hands its sync over as the first try would have."""
 
-    async def test_after_another_callers_start_the_attach_keeps_the_turns_flag(self):
+    async def test_after_another_callers_start_the_acquire_keeps_the_turns_flag(self):
         manager = _make_manager()
         session = _session()
         manager._wait_for_start_completion = AsyncMock(return_value={"status": "running"})
-        manager._attach_running_session = AsyncMock(return_value=(session, True))
+        manager._acquire_session = AsyncMock(return_value=session)
 
         got = await manager._await_in_flight_start(
             _current_binding(),
             user_id="user-1",
             workspace_user_id="user-1",
             on_state_observed=None,
-            mark=lambda _phase: None,
             attempt=0,
             assets_later=True,
         )
 
         assert got is session
-        assert manager._attach_running_session.await_args.kwargs["assets_later"] is True
+        assert manager._acquire_session.await_args.kwargs["assets_later"] is True
 
     async def test_after_a_start_that_failed_the_retry_keeps_the_turns_flag(self):
         manager = _make_manager()
@@ -348,13 +347,55 @@ class TestAnAcquireThatWaitedOrRetriedIsStillItsTurns(_Base):
             user_id="user-1",
             workspace_user_id="user-1",
             on_state_observed=None,
-            mark=lambda _phase: None,
             attempt=0,
             assets_later=True,
         )
 
         assert got is session
         assert manager._acquire_session.await_args.kwargs["assets_later"] is True
+
+    async def test_a_joiner_of_a_start_waits_for_its_owner_past_the_plain_wait(self):
+        """The owner of a start's second phase may promote at any point in the
+        start's deadline, which the caller's bound already holds the joiner
+        to: the plain wait for a sync would have it give up on a start still
+        within it."""
+        manager = _make_manager()
+        manager.start_wait_timeout = 0.05
+        session = _turn_session()
+        owner_done = asyncio.Event()
+        asyncio.get_running_loop().call_later(0.3, owner_done.set)
+
+        async def row(_workspace_id):
+            status = "running" if owner_done.is_set() else "starting"
+            return {"status": status, "mcp_config_version": 1}
+
+        patches = (
+            ("_apply_session_mcp", AsyncMock(return_value=None)),
+            ("_freeze_tool_view", MagicMock()),
+            ("_cached_session", MagicMock(return_value=session)),
+            ("_record_sync", MagicMock()),
+        )
+        with ExitStack() as stack:
+            for name, new in patches:
+                stack.enter_context(patch.object(manager, name, new=new))
+            stack.enter_context(
+                patch(f"{_LIFECYCLE}.db_get_workspace", AsyncMock(side_effect=row))
+            )
+            got = await asyncio.wait_for(
+                manager._complete_phase2_sync(
+                    _current_binding(),
+                    session,
+                    workspace_user_id="user-1",
+                    needs_sync=True,
+                    needs_deferred_sync=True,
+                    phase2_owner=False,
+                    phase2_event=owner_done,
+                    mark=lambda _phase: None,
+                ),
+                5,
+            )
+
+        assert got is session
 
     @pytest.mark.parametrize("asked", [True, False])
     async def test_after_another_callers_phase_two_the_sync_is_the_turns_to_hand_over(
@@ -667,13 +708,13 @@ class TestTheSyncLinkAndStamp(_Base):
 
     KEY = ("ws-a", "sandbox-abc")
 
-    async def _run(self, manager, *, synced, later=True, attach_key=None, **kwargs):
+    async def _run(self, manager, *, synced, linked=True, later=True, attach_key=None, **kwargs):
         kwargs.setdefault("owed", object())
         session = SimpleNamespace(sandbox=MagicMock(), skills_signature="old")
         sync = AsyncMock(return_value=synced)
         with (
             patch.object(manager, "_sync_sandbox_assets", sync),
-            patch.object(manager, "_reconcile_skills", AsyncMock(return_value=True)) as links,
+            patch.object(manager, "_reconcile_skills", AsyncMock(return_value=linked)) as links,
         ):
             finished = await manager._sync_and_link(
                 _current_binding(),
@@ -698,6 +739,29 @@ class TestTheSyncLinkAndStamp(_Base):
         assert seen.session.skills_signature == "new"
         assert "ws-a" not in manager._machine("comp-1").sync_owed
         seen.links.assert_not_awaited()
+
+    @pytest.mark.parametrize("later", [True, False])
+    async def test_failed_workspace_links_stay_owed_after_a_successful_upload(self, later):
+        manager = _make_manager()
+        records = manager._machine("comp-1").sync_owed
+        records["ws-a"] = owed = object()
+
+        failed = await self._run(
+            manager, synced=SimpleNamespace(), linked=False, later=later,
+            link_source="warm_mcp_changed", owed=owed,
+        )
+
+        assert failed.finished is False
+        assert failed.session.skills_signature == "new"
+        assert records["ws-a"] is owed
+        assert manager._sync_owed("comp-1", "ws-a")
+
+        records["ws-a"] = retry = object()
+        finished = await self._run(
+            manager, synced=SimpleNamespace(), later=later, link_source="warm_retry", owed=retry
+        )
+        assert finished.finished is True
+        assert "ws-a" not in records
 
     async def test_a_sync_that_ran_to_its_end_leaves_one_taken_on_since_owed(self):
         """The later one may be for connectors resolved after this one began."""
@@ -1010,7 +1074,7 @@ class TestAStartOrAWarmSessionOnATurn(_Base):
 
     async def _phase2(self, manager, session, *, lazy, later=True, restored=True, mcp=None):
         @asynccontextmanager
-        async def heartbeat(_computer_id):
+        async def heartbeat(_computer_id, _start_claim):
             yield
 
         released = asyncio.Event()
@@ -1078,6 +1142,25 @@ class TestAStartOrAWarmSessionOnATurn(_Base):
             "mark": _catch_up._no_mark,
         }
 
+    @pytest.mark.parametrize("lazy", [True, False])
+    async def test_a_start_waits_on_its_reconnect_for_as_long_as_its_deadline(
+        self, lazy
+    ):
+        """An archived restore has 300 s of its own after the calls ahead of it,
+        so the usual readiness wait can end while it still boots, and the
+        revert that follows invites a second start. A start's Phase 2 leaves
+        the bound to the start's deadline; a warm sync keeps the usual wait."""
+        from harness.core.sandbox.runtime import READY_WAIT_S
+
+        manager = _make_manager()
+        session = _turn_session()
+
+        await self._phase2(manager, session, lazy=lazy)
+
+        assert session.sandbox.ensure_sandbox_ready.await_args.kwargs == {
+            "timeout": None if lazy else READY_WAIT_S
+        }
+
     async def test_a_start_whose_restore_is_unfinished_records_no_attach(self):
         manager = _make_manager()
 
@@ -1102,7 +1185,7 @@ class TestAStartOrAWarmSessionOnATurn(_Base):
             "mark": _catch_up._no_mark,
         }
 
-    async def test_a_warm_session_with_only_its_connectors_changed_lays_no_links(self):
+    async def test_a_warm_connector_change_relinks_before_tools_run(self):
         manager = _make_manager()
         session = _turn_session()
         session.skills_signature = "new"
@@ -1110,7 +1193,7 @@ class TestAStartOrAWarmSessionOnATurn(_Base):
         seen = await self._phase2(manager, session, lazy=False, mcp=object())
 
         assert seen.returned_ahead
-        assert seen.unit.await_args.kwargs["link_source"] is None
+        assert seen.unit.await_args.kwargs["link_source"] == "warm_mcp_changed"
 
     async def test_a_sync_this_worker_did_not_see_finish_is_handed_over_again(self):
         """Nothing the acquire compares changed: the connectors' version was
@@ -1123,7 +1206,7 @@ class TestAStartOrAWarmSessionOnATurn(_Base):
         seen = await self._phase2(manager, session, lazy=False)
 
         assert seen.returned_ahead
-        assert seen.unit.await_args.kwargs["link_source"] is None
+        assert seen.unit.await_args.kwargs["link_source"] == "warm_retry"
 
     async def test_a_sync_still_queued_from_an_earlier_turn_is_not_handed_over_twice(self):
         manager = _make_manager()
@@ -1142,7 +1225,7 @@ class TestAStartOrAWarmSessionOnATurn(_Base):
 
     async def test_a_start_cut_short_before_its_hand_over_records_no_attach(self):
         manager = _make_manager()
-        manager._machine("comp-1").pending_lazy_sync = True
+        manager._machine("comp-1").lazy_start_claim = "claim-1"
 
         with (
             patch.object(
@@ -1174,7 +1257,7 @@ class TestAStartOrAWarmSessionOnATurn(_Base):
         unit = AsyncMock(return_value=True)
 
         @asynccontextmanager
-        async def heartbeat(_computer_id):
+        async def heartbeat(_computer_id, _start_claim):
             yield
 
         def mark(_phase):

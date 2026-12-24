@@ -11,13 +11,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.agent.subagents.merge import (
+from harness.agent.subagents.merge import (
     add_plugin_bases,
     base_subagents,
     merge_subagents,
 )
-from ptc_agent.config import plugins as bundle_reader
-from ptc_agent.config.agent import SubagentsConfig
+from harness.config import plugins as bundle_reader
+from harness.config.agent import SubagentsConfig
 from src.server.database.account_disables import AccountDisables
 from src.server.database.plugin_subagents import (
     MAX_PLUGIN_SUBAGENTS_PER_USER,
@@ -195,7 +195,7 @@ def test_reserved_names_are_every_deployment_subagent_and_every_bundles():
     deployment = SimpleNamespace(subagents=SubagentsConfig(enabled=["general-purpose"]))
     bundle_plan = read_agent("market-brief", _md())
     with (
-        patch("src.server.app.setup.agent_config", deployment),
+        patch("src.server.runtime.agent_config", deployment),
         patch.object(bundled, "bundled_agent_plans", return_value=[("house", bundle_plan)]),
     ):
         reserved = reserved_subagent_names()
@@ -336,10 +336,9 @@ async def test_a_bundles_subagents_reach_every_user_unless_their_account_switche
     (agents / "broken.md").write_bytes(_md(None))
     (agents / "notes.txt").write_text("not a subagent")
     monkeypatch.setattr(bundle_reader, "BUNDLES_DIR", root)
-    monkeypatch.setattr(bundled, "BUNDLES_DIR", root)
     # Read once per process, so this tree is read fresh and forgotten after.
-    bundled.bundled_agent_plans.cache_clear()
-    request.addfinalizer(bundled.bundled_agent_plans.cache_clear)
+    bundled._bundled_agent_plans.cache_clear()
+    request.addfinalizer(bundled._bundled_agent_plans.cache_clear)
 
     # Named by the manifest, which is the name the API answers to; the
     # directory is only where the files sit.

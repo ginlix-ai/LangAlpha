@@ -59,8 +59,35 @@ class TestEnsureThread:
             conversation_thread_id="t-1",
             user_id="u-1",
             initial_query="hello",
-            initial_status="in_progress",
         )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "created, query, issued", [(True, "", True), (True, "hello", False), (False, "", False)]
+    )
+    async def test_a_thread_made_with_no_words_to_title_it_gets_a_placeholder(
+        self, created, query, issued
+    ):
+        """No title call follows, so its handle is written where it is made."""
+        from src.server.handlers.chat.request_prep import ensure_thread
+
+        request = MagicMock()
+        request.external_thread_id = None
+        request.platform = None
+        request.origin = None
+        request.subagents_allowed = None
+
+        with (
+            patch(f"{PREP}.qr_db.ensure_thread_exists", new_callable=AsyncMock, return_value=created),
+            patch("src.server.services.thread_title.schedule_title_generation"),
+            patch("src.server.services.thread_handles.issue_new", new_callable=AsyncMock) as issue,
+        ):
+            await ensure_thread(request, "t-1", "ws-1", "u-1", initial_query=query)
+
+        if issued:
+            issue.assert_awaited_once_with("t-1", None)
+        else:
+            issue.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_with_external_thread(self):
@@ -555,8 +582,9 @@ class TestEnsureThread:
         assert prior.last_turn_at is None
 
     @pytest.mark.asyncio
-    async def test_failed_prior_read_still_starts_the_turn(self):
-        """Context, not correctness: a read failure degrades to no prior."""
+    async def test_failed_attempt_read_still_starts_the_turn(self):
+        """Context, not correctness: a failed attempt read degrades to no prior
+        attempt, and keeps what the row said."""
         from src.server.handlers.chat.request_prep import ensure_thread
 
         request = MagicMock()
@@ -569,6 +597,11 @@ class TestEnsureThread:
             patch(
                 f"{PREP}.qr_db.get_thread_by_id",
                 new_callable=AsyncMock,
+                return_value={"title": "t", "handle": "bright-owl"},
+            ),
+            patch(
+                f"{PREP}.tl_db.get_latest_attempt",
+                new_callable=AsyncMock,
                 side_effect=RuntimeError("pool down"),
             ),
             patch(
@@ -579,16 +612,78 @@ class TestEnsureThread:
                 request, "t-1", "ws-1", "u-1", initial_query="hi"
             )
 
-        assert prior == PriorThread()
+        assert prior == PriorThread(title="t", handle="bright-owl")
         mock_db.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_failed_attempt_read_keeps_the_bot_that_answers(self):
+        """A bot's conversation stays the bot's when only the attempt read
+        fails, rather than running as an ordinary agent."""
+        from src.server.handlers.chat.request_prep import ensure_thread
+
+        request = MagicMock()
+        request.external_thread_id = None
+        request.platform = None
+        request.origin = None
+        request.subagents_allowed = None
+
+        with (
+            patch(
+                f"{PREP}.qr_db.get_thread_by_id",
+                new_callable=AsyncMock,
+                return_value={
+                    "title": "Scout",
+                    "bot_id": "b-1",
+                    "bot_role": "conversation",
+                },
+            ),
+            patch(
+                f"{PREP}.tl_db.get_latest_attempt",
+                new_callable=AsyncMock,
+                side_effect=RuntimeError("pool down"),
+            ),
+            patch(f"{PREP}.qr_db.ensure_thread_exists", new_callable=AsyncMock),
+        ):
+            prior = await ensure_thread(
+                request, "t-1", "ws-1", "u-1", initial_query="hi"
+            )
+
+        assert prior.bot_id == "b-1"
+        assert prior.last_turn_at is None
+        assert prior.last_run_settled_at is None
+
+    @pytest.mark.asyncio
+    async def test_failed_thread_read_refuses_the_turn(self):
+        """The row says whether a bot answers, so a turn that cannot read it
+        is refused rather than run as the wrong agent."""
+        from src.server.handlers.chat.request_prep import ensure_thread
+
+        request = MagicMock()
+        request.origin = None
+
+        with (
+            patch(
+                f"{PREP}.qr_db.get_thread_by_id",
+                new_callable=AsyncMock,
+                side_effect=RuntimeError("pool down"),
+            ),
+            patch(f"{PREP}.tl_db.get_latest_attempt", new_callable=AsyncMock),
+            patch(
+                f"{PREP}.qr_db.ensure_thread_exists", new_callable=AsyncMock
+            ) as mock_db,
+            pytest.raises(RuntimeError),
+        ):
+            await ensure_thread(request, "t-1", "ws-1", "u-1", initial_query="hi")
+
+        mock_db.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_no_title_generation_without_llm_service(self):
         """The scheduler owns llm_service resolution, so neither creation door
-        carries a `getattr(setup, ...)` locator that could drift."""
+        carries a `getattr(runtime, ...)` locator that could drift."""
         from src.server.services.thread_title import schedule_title_generation
 
-        with patch("src.server.app.setup") as mock_setup:
+        with patch("src.server.runtime") as mock_setup:
             mock_setup.llm_service = None
             assert (
                 schedule_title_generation(
@@ -627,7 +722,30 @@ class TestBuildTurnContext:
         )
 
         # The display-only keys never reach the model's context.
-        assert ctx.origin == "agent"
+        assert (ctx.origin.kind, ctx.origin.agent, ctx.origin.thread_id) == (
+            "agent",
+            "chief_of_staff",
+            "home-t-1",
+        )
+        # No report-back was reserved for it.
+        assert ctx.origin.reports_back is None
+
+    def test_a_wired_hand_off_says_its_thread_is_told_where_message_agent_is_bound(self):
+        from src.server.models.chat import ThreadOrigin
+        from src.server.services.turn_origin import REPORTS_BACK_CLAUSE
+
+        request = self._request(
+            origin=ThreadOrigin(type="agent", id="home-t-1", agent="chief_of_staff")
+        )
+        request.origin_home_thread_id = "home-t-1"
+
+        bound = build_turn_context(request, PriorThread(), user_profile=None)
+        shared = build_turn_context(
+            request, PriorThread(), user_profile=None, own_data=False
+        )
+
+        assert bound.origin.reports_back == REPORTS_BACK_CLAUSE
+        assert shared.origin.reports_back is None
 
     def test_the_send_carries_its_skip_and_when_the_server_received_it(self):
         """The cold summary a send can skip is judged at its arrival, ahead of

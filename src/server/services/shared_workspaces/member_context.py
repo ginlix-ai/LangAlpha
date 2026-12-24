@@ -23,9 +23,9 @@ import logging
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Optional
 
-from ptc_agent.agent.middleware.member_context import MemberContext
+from harness.agent.middleware.member_context import MemberContext
 from src.config.features import is_feature_enabled_system
-from ptc_agent.agent.transcript.sender import MemberSender
+from harness.agent.transcript.sender import MemberSender
 from src.server.database.conversation.senders import (
     resumed_turn_typed,
     run_turn_typed,

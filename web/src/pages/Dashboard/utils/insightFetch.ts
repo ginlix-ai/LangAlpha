@@ -8,12 +8,12 @@
  * inside the detail modal.
  */
 
-import type { WidgetContextSnapshot } from '../widgets/framework/contextSnapshot';
+import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import {
   serializeInsightToMarkdown,
-  wrapWidgetContext,
   type InsightDetail,
 } from '../widgets/framework/snapshotSerializers';
+import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import { getInsightDetail } from './api';
 
 interface RawInsight {

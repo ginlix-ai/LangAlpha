@@ -1,0 +1,10 @@
+provider: surf
+endpoint: /exchange/long-short-ratio
+max_cost_usd: 0.015
+places:
+  pair: query
+  exchange: query
+  interval: query
+  limit: query
+  from: query
+records: data

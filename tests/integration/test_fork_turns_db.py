@@ -25,132 +25,16 @@ import pytest_asyncio
 from fastapi import HTTPException
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from langgraph.graph import START, StateGraph
 
-from ptc_agent.agent.state import DeltaAgentState
+from tests.integration.fork_fixtures import (
+    DEAD_TURN,
+    reply_graph as _graph,
+    run_turn as _run,
+    start_turn as _start,
+    checkpointed_thread,  # noqa: F401
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
-
-DEAD_TURN = 1
-
-
-def _graph(saver):
-    def reply(state):
-        n = len(state["messages"])
-        return {"messages": [AIMessage(content=f"reply {n}", id=f"ai-{uuid.uuid4()}")]}
-
-    return (
-        StateGraph(DeltaAgentState)
-        .add_node("reply", reply)
-        .add_edge(START, "reply")
-        .compile(checkpointer=saver)
-    )
-
-
-async def _start(
-    thread_id,
-    text,
-    *,
-    fork=None,
-    turn_index=None,
-    query=True,
-    query_type="initial",
-    request_key=None,
-    conn=None,
-):
-    from src.server.database.runs.lifecycle import QuerySpec, start_run
-
-    run_id = str(uuid.uuid4())
-    row = await start_run(
-        run_id=run_id,
-        thread_id=thread_id,
-        request_key=request_key or str(uuid.uuid4()),
-        turn_index=turn_index,
-        query=(
-            QuerySpec(query_id=str(uuid.uuid4()), content=text, query_type=query_type)
-            if query
-            else None
-        ),
-        fork=fork,
-        metadata={"msg_type": "ptc"},
-        conn=conn,
-    )
-    return run_id, row["turn_index"]
-
-
-async def _run(
-    graph, thread_id, run_id, turn_index, text, *, checkpoint_id=None, conn=None
-):
-    """The graph half of a turn: stamped the way ``build_graph_config`` stamps
-    a run, then committed the way the finalize commits it."""
-    from src.server.database.runs.lifecycle import RunOutcome, finalize_run
-    from src.server.utils.checkpoint_helpers import newest_checkpoint
-
-    configurable = {"thread_id": thread_id}
-    if checkpoint_id:
-        configurable["checkpoint_id"] = checkpoint_id
-    config = {
-        "configurable": configurable,
-        "metadata": {"run_id": run_id, "turn_index": turn_index},
-    }
-    payload = {"messages": [HumanMessage(content=text)]} if text else None
-    await graph.ainvoke(payload, config)
-    await finalize_run(
-        run_id=run_id,
-        thread_id=thread_id,
-        outcome=RunOutcome(status="completed"),
-        newest=await newest_checkpoint(graph.checkpointer, thread_id),
-        conn=conn,
-    )
-
-
-@pytest_asyncio.fixture(loop_scope="session")
-async def thread(seed_workspace, test_db_pool, patched_get_db_connection):
-    """Turns 0, 2 and 3 ran; turn 1's run failed before the graph wrote
-    anything. Turn 2's slice is stored, as the turn finalize stores it."""
-    from src.server.database.conversation import create_thread
-    from src.server.database.conversation import turn_slices as slices_db
-    from src.server.database.runs.lifecycle import RunOutcome, finalize_run
-
-    saver = AsyncPostgresSaver(test_db_pool)
-    graph = _graph(saver)
-    thread_id = str(uuid.uuid4())
-    await create_thread(
-        conversation_thread_id=thread_id,
-        workspace_id=str(seed_workspace["workspace_id"]),
-        current_status="completed",
-        msg_type="ptc",
-    )
-    runs = {}
-    for text in ("q0", "q1", "q2", "q3"):
-        run_id, turn_index = await _start(thread_id, text)
-        runs[turn_index] = run_id
-        if turn_index == DEAD_TURN:
-            await finalize_run(
-                run_id=run_id, thread_id=thread_id, outcome=RunOutcome(status="error")
-            )
-        else:
-            await _run(graph, thread_id, run_id, turn_index, text)
-    await slices_db.upsert_turn_slices(
-        [
-            slices_db.TurnRow(
-                runs[2],
-                thread_id,
-                slices_db.StoredSlice("in-2", "tail-2", "k", "msgpack", b"\x80"),
-            )
-        ]
-    )
-    from src.server.app import setup
-
-    with (
-        patch(
-            "src.server.handlers.checkpoint_handler.get_checkpointer",
-            return_value=saver,
-        ),
-        patch.object(setup, "checkpointer", saver),
-    ):
-        yield SimpleNamespace(id=thread_id, graph=graph, saver=saver, runs=runs)
-    await saver.adelete_thread(thread_id)
 
 
 async def _turns(thread_id):
@@ -256,6 +140,36 @@ async def test_regenerating_the_latest_turn_keeps_its_question(thread, db_conn):
     assert await _rows(db_conn, "conversation_responses", thread.id) == [0, 1, 2, 3]
     assert await _rows(db_conn, "conversation_queries", thread.id) == [0, 1, 2, 3]
     assert await _slices(db_conn, thread.id) == [2]
+
+
+@pytest.mark.parametrize("regenerate", [False, True])
+async def test_a_fork_takes_what_it_rewinds_out_of_a_bots_own_chat(thread, db_conn, regenerate):
+    """In the transaction that cuts the turns: an edit takes the whole turn
+    out, a regenerate keeps the message it opened on."""
+    # Written as the chat numbers them (``number_messages``, ``post``), whose
+    # positional reads this file's dict rows would not serve; read back alike.
+    await db_conn.execute(
+        "INSERT INTO bot_chat_messages (thread_id, number, kind, source_key, text, turn_index)"
+        " VALUES (%(t)s, 1, 'opener', 'send:q2', 'q2', 2), (%(t)s, 2, 'opener', 'send:q3', 'q3', 3),"
+        " (%(t)s, 3, 'post', 'call:p3', 'reply', 3)",
+        {"t": thread.id},
+    )
+    latest = (await _turns(thread.id))[-1]
+    checkpoint = (
+        latest.regenerate_checkpoint_id if regenerate else latest.edit_checkpoint_id
+    )
+    fork = await _fork(thread.id, checkpoint, latest.turn_index, regenerate=regenerate)
+    await _start(
+        thread.id, "" if regenerate else "q3 edited", fork=fork,
+        turn_index=fork.from_turn if regenerate else None, query=not regenerate,
+    )
+
+    cur = await db_conn.execute(
+        "SELECT number, gone FROM bot_chat_messages WHERE thread_id = %s ORDER BY number",
+        (thread.id,),
+    )
+    gone = {r["number"]: r["gone"] for r in await cur.fetchall()}
+    assert gone == {1: False, 2: not regenerate, 3: True}
 
 
 async def test_a_client_count_cannot_move_the_fork(thread, db_conn):
@@ -448,7 +362,7 @@ async def _settle(
 ):
     """The owner's finalize, which reads the checkpoint it commits itself.
     ``pending_input`` is what START handed the run's handle."""
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.services.runs.coordinator import (
         RunCoordinator,
         RunHandle,
@@ -470,7 +384,7 @@ async def _settle(
         attempt_no=1,
         pending_input=pending_input or {},
     )
-    with patch.object(setup, "checkpointer", thread.saver):
+    with patch.object(runtime, "checkpointer", thread.saver):
         result = await coordinator.finalize_run(
             handle, RunOutcome(status=status, metadata=metadata or {})
         )
@@ -513,7 +427,7 @@ async def test_an_edit_that_failed_before_its_first_step_keeps_its_fork(
 async def _recover(thread, run_id):
     """The recovery scanner's settle of a run whose worker died, which a
     sibling worker makes from the run's row alone."""
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.database.runs.lifecycle import ProducerRecord, list_open_runs
     from src.server.services.runs.coordinator import RunCoordinator
     from src.server.services.runs.recovery import RecoveryScanner
@@ -534,7 +448,7 @@ async def _recover(thread, run_id):
         r for r in await list_open_runs() if str(r["conversation_response_id"]) == run_id
     ]
     with (
-        patch.object(setup, "checkpointer", thread.saver),
+        patch.object(runtime, "checkpointer", thread.saver),
         patch(
             "src.server.services.runs.coordinator.RunCoordinator.get_instance",
             return_value=coordinator,
@@ -556,7 +470,7 @@ async def test_a_recovered_run_commits_the_checkpoint_its_step_wrote(thread, db_
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
         query=QuerySpec(query_id=str(uuid.uuid4()), content="q4", query_type="initial"),
-        metadata={"msg_type": "ptc"},
+        metadata={"msg_type": "agent"},
     )
     await thread.graph.ainvoke(
         {"messages": [HumanMessage(content="q4")]},
@@ -586,7 +500,7 @@ async def test_a_recovered_edit_that_wrote_nothing_keeps_its_fork(thread, db_con
             query_id=str(uuid.uuid4()), content="q3 edited", query_type="initial"
         ),
         fork=fork,
-        metadata={"msg_type": "ptc"},
+        metadata={"msg_type": "agent"},
     )
 
     await _recover(thread, run_id)
@@ -1040,6 +954,19 @@ async def test_a_fork_whose_finalize_missed_its_steps_keeps_them(thread, db_conn
     assert await _humans(thread) == ["q0", "q2", "q3 edited"]
 
 
+@pytest.fixture(autouse=True)
+def _pause_waits(monkeypatch):
+    """The graph here never asks, so the newest checkpoint stands in for the
+    pause an answer resumes; these tests are about the branch it resumes, and
+    which cards still wait is ``test_waiting_interrupts``'s."""
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(
+        "src.server.handlers.checkpoint_handler.waiting_interrupt_ids",
+        AsyncMock(return_value={"pause"}),
+    )
+
+
 async def _answer(thread, named):
     """A HITL answer, naming the checkpoint it resumes (an API client may) or
     resuming the newest, which is the paused turn's own checkpoint."""
@@ -1119,7 +1046,7 @@ async def test_an_answer_whose_pause_an_edit_replaced_after_the_check_is_refused
             thread_id=thread.id,
             request_key=str(uuid.uuid4()),
             run_horizon=answer.resume_run_horizon,
-            metadata={"msg_type": "ptc"},
+            metadata={"msg_type": "agent"},
         )
     assert await _rows(db_conn, "conversation_responses", thread.id) == responses
 
@@ -1137,7 +1064,7 @@ async def test_an_answer_no_run_followed_starts(thread, db_conn, named):
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
         run_horizon=answer.resume_run_horizon,
-        metadata={"msg_type": "ptc"},
+        metadata={"msg_type": "agent"},
     )
     assert row["status"] == "in_progress"
 
@@ -1178,7 +1105,7 @@ async def test_an_answer_naming_its_pause_after_a_turn_that_wrote_nothing_starts
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
         run_horizon=answer.resume_run_horizon,
-        metadata={"msg_type": "ptc"},
+        metadata={"msg_type": "agent"},
     )
     assert row["status"] == "in_progress"
 
@@ -1250,7 +1177,7 @@ async def test_an_answer_retransmit_that_waited_on_its_first_copy_reconnects(
             thread_id=thread.id,
             request_key=key,
             run_horizon=answer.resume_run_horizon,
-            metadata={"msg_type": "ptc"},
+            metadata={"msg_type": "agent"},
             conn=conn,
         )
 
@@ -1412,7 +1339,7 @@ async def _start_owned(thread, text, request, fork=None):
             new=AsyncMock(),
         ),
         patch(
-            "src.server.services.thread_lifecycle_feed.publish_run_started",
+            "src.server.services.runs.user_feed.publish_run_started",
             new=AsyncMock(),
         ),
     ):
@@ -1523,7 +1450,7 @@ async def test_a_run_that_reached_the_graph_is_retried_from_its_checkpoint(
 async def _reconcile(thread, run_id):
     """The dispatch consumer's last-resort settle of a run its generator left
     open, which knows the thread and the run and nothing of the request."""
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.services.runs.coordinator import RunCoordinator
 
     coordinator = RunCoordinator()
@@ -1535,7 +1462,7 @@ async def _reconcile(thread, run_id):
     ):
         setattr(coordinator, tail, MagicMock())
     with (
-        patch.object(setup, "checkpointer", thread.saver),
+        patch.object(runtime, "checkpointer", thread.saver),
         patch(
             "src.server.services.runs.executor.LocalRunExecutor.get_instance",
             return_value=SimpleNamespace(append_run_end_event=AsyncMock()),
@@ -1906,7 +1833,7 @@ async def test_a_first_message_edit_that_fails_in_start_writes_no_root(
 
     with (
         patch(
-            "src.server.database.order_attempts.refuse_attempts_on_fork",
+            "src.packs.finance.database.order_attempts.refuse_attempts_on_fork",
             AsyncMock(side_effect=RuntimeError("down")),
         ),
         pytest.raises(RuntimeError),
@@ -2092,7 +2019,7 @@ async def unstarted(request, seed_workspace, test_db_pool, patched_get_db_connec
     """A new thread whose first send failed before the graph took it: one
     turn of rows, stamped, and no checkpoint. The send's query type is the
     fixture's parameter, ``initial`` by default."""
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.database.conversation import create_thread
     from src.server.models.chat import ChatRequest
     from src.server.services.runs.pending_input import pending_input_stamp
@@ -2103,14 +2030,14 @@ async def unstarted(request, seed_workspace, test_db_pool, patched_get_db_connec
         conversation_thread_id=thread_id,
         workspace_id=str(seed_workspace["workspace_id"]),
         current_status="completed",
-        msg_type="ptc",
+        msg_type="agent",
     )
     with (
         patch(
             "src.server.handlers.checkpoint_handler.get_checkpointer",
             return_value=saver,
         ),
-        patch.object(setup, "checkpointer", saver),
+        patch.object(runtime, "checkpointer", saver),
     ):
         thread = SimpleNamespace(id=thread_id, graph=_graph(saver), saver=saver)
         run_id, turn_index = await _start(
@@ -2194,7 +2121,7 @@ async def test_a_regenerated_system_turn_that_never_ran_stays_a_system_turn(
 @pytest_asyncio.fixture(loop_scope="session")
 async def new_thread(seed_workspace, test_db_pool, patched_get_db_connection):
     """A thread with no turn yet, and so no checkpoint."""
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.database.conversation import create_thread
 
     saver = AsyncPostgresSaver(test_db_pool)
@@ -2203,14 +2130,14 @@ async def new_thread(seed_workspace, test_db_pool, patched_get_db_connection):
         conversation_thread_id=thread_id,
         workspace_id=str(seed_workspace["workspace_id"]),
         current_status="completed",
-        msg_type="ptc",
+        msg_type="agent",
     )
     with (
         patch(
             "src.server.handlers.checkpoint_handler.get_checkpointer",
             return_value=saver,
         ),
-        patch.object(setup, "checkpointer", saver),
+        patch.object(runtime, "checkpointer", saver),
     ):
         yield SimpleNamespace(id=thread_id, graph=_graph(saver), saver=saver)
     await saver.adelete_thread(thread_id)

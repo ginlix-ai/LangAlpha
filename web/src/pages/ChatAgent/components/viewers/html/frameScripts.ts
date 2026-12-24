@@ -1,12 +1,14 @@
+import opaqueSource from './frameScripts/opaque.js?raw';
 import earlySource from './frameScripts/early.js?raw';
+import pageSource from './frameScripts/page.js?raw';
 import bridgeSource from './frameScripts/bridge.js?raw';
 import streamSource from './frameScripts/stream.js?raw';
 
 /**
- * The programs a widget document carries, as it carries them. Each file keeps
+ * The programs a framed document carries, as it carries them. Each file keeps
  * its notes and lint directives above the program, which starts at the first
  * line opening `(function`: an uncalled function expression the template calls
- * with its arguments. Only what follows goes into every widget.
+ * with its arguments. Only what follows goes into the document.
  */
 function program(source: string, name: string): string {
   const at = source.search(/^\(function/m);
@@ -17,7 +19,13 @@ function program(source: string, name: string): string {
   return code;
 }
 
-/** Runs first in a widget document: `(SEED, BASE)`, the storage seed and the base. */
+/** Runs first in every document framed with an opaque origin, a connector's page included: `(SEED)`, the storage seed. */
+export const OPAQUE_SCRIPT = program(opaqueSource, 'opaque');
+
+/** Runs next in a connector's page, called with no arguments. */
+export const PAGE_SCRIPT = program(pageSource, 'page');
+
+/** Runs next in a widget document: `(BASE)`, the base. */
 export const EARLY_SCRIPT = program(earlySource, 'early');
 
 /** The parent's side of every widget document: `(MAX)`, the prompt data cap in bytes. */

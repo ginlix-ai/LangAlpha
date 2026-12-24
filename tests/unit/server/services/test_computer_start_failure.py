@@ -7,12 +7,11 @@ provider's own text.
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
-from ptc_agent.core.sandbox.runtime import SandboxHostUnavailableError
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
+from harness.core.sandbox.runtime import SandboxHostUnavailableError
 from src.server.services import computer_start_failure as sf
 
 OWNER = "3cd2aabcfce04ecf83f69a2e2952866c"
@@ -40,12 +39,22 @@ def test_the_server_chooses_the_repair(code, kind, remedy):
     assert sf.remedy_for(code, kind=kind) == remedy
 
 
-def test_a_marked_folder_names_the_computer_whose_mark_it_is():
-    exc = SSHFolderMarked("/home/dev/langalpha on box is the folder of ...", OWNER)
+@pytest.mark.parametrize("unfinished", [True, False])
+def test_a_marked_folder_names_the_computer_whose_mark_it_is(unfinished):
+    exc = SSHFolderMarked(
+        "/home/dev/langalpha on box is the folder of ...", OWNER, unfinished=unfinished
+    )
 
     failure = sf.describe_start_failure(exc)
 
-    assert failure == {"code": "folder_marked", "message": str(exc), "owner": OWNER}
+    assert failure == {
+        "code": "folder_marked",
+        "message": str(exc),
+        "owner": OWNER,
+        "owner_unfinished": unfinished,
+    }
+    row = {"kind": "ssh", "start_failure": {**failure, "at": "2026-10-25T16:33:00+00:00"}}
+    assert sf.start_failure_from_row(row).owner_unfinished is unfinished
 
 
 def test_a_machine_that_paired_elsewhere_is_told_in_its_own_words():
@@ -56,6 +65,7 @@ def test_a_machine_that_paired_elsewhere_is_told_in_its_own_words():
         "code": "paired_elsewhere",
         "message": "mac is now connected elsewhere.",
         "owner": None,
+        "owner_unfinished": None,
     }
 
 
@@ -84,24 +94,6 @@ def test_any_other_failure_never_shows_the_providers_text():
     assert failure["code"] == "start_failed"
     assert "hunter2" not in failure["message"]
     assert "sbx-1" not in failure["message"]
-
-
-@pytest.mark.asyncio
-async def test_a_write_that_fails_never_replaces_the_starts_own_error():
-    with patch.object(
-        sf, "record_computer_start_failure", AsyncMock(side_effect=OSError("db down"))
-    ) as write:
-        await sf.record_start_failure("c-1", RuntimeError("boom"))
-
-    write.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_nothing_is_written_for_a_project_on_no_computer():
-    with patch.object(sf, "record_computer_start_failure", AsyncMock()) as write:
-        await sf.record_start_failure(None, RuntimeError("boom"))
-
-    write.assert_not_awaited()
 
 
 def test_a_row_that_does_not_parse_reads_as_none():

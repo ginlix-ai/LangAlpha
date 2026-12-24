@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     CoreConfig,
     DaytonaConfig,
     E2BConfig,
@@ -19,14 +19,14 @@ from ptc_agent.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from ptc_agent.core.sandbox.platform_secrets import (
+from harness.core.sandbox.platform_secrets import (
     PlatformSecretConfigurationError,
     PlatformSecretReconciliationError,
     PlatformSecretReplacementRequired,
     ReconciledPlatformSecret,
     resolve_platform_secrets,
 )
-from ptc_agent.core.sandbox.runtime import ExecResult, RuntimeState
+from harness.core.sandbox.runtime import ExecResult, RuntimeState
 from src.server.services.platform_secret_rollout import (
     PlatformSecretReadinessError,
     PlatformSecretRollout,
@@ -42,7 +42,7 @@ from src.server.services.platform_secret_rollout import (
 PLACEHOLDER = "dtn_secret_opaque"
 
 _MODULE = "src.server.services.platform_secret_rollout"
-_BUILD_PROVIDER = "ptc_agent.core.sandbox.providers.build_provider"
+_BUILD_PROVIDER = "harness.core.sandbox.providers.build_provider"
 _LIVE_KINDS = "src.server.database.computer.get_live_computer_kinds"
 
 

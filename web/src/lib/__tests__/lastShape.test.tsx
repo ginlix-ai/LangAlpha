@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { useLastHeight, useLastShape } from '../lastShape';
+import { useLastShape } from '../lastShape';
 import { setStorageUser, userLocalStorage } from '../userStorage';
 
 // A platform build, where shapes are kept per signed-in user.
@@ -68,34 +68,5 @@ describe('accounts', () => {
     expect(result.current).toBe(8);
     act(() => setStorageUser('b'));
     expect(result.current).toBe(2);
-  });
-});
-
-describe('useLastHeight', () => {
-  beforeEach(() => localStorage.clear());
-  afterEach(() => vi.unstubAllGlobals());
-
-  it('keeps no height taken while not recording, even as recording resumes', () => {
-    const observers: Array<() => void> = [];
-    vi.stubGlobal('ResizeObserver', class {
-      constructor(private report: () => void) {}
-      observe() { observers.push(this.report); }
-      disconnect() { observers.splice(observers.indexOf(this.report), 1); }
-    });
-    const el = document.createElement('div');
-    let offsetHeight = 500;
-    Object.defineProperty(el, 'offsetHeight', { get: () => offsetHeight });
-    const { result, rerender } = renderHook(({ record }) => useLastHeight('brief', record), {
-      initialProps: { record: false },
-    });
-    act(() => result.current.ref(el));
-    // The drawer open: measured, not kept.
-    act(() => observers.forEach((report) => report()));
-    rerender({ record: true });
-    expect(userLocalStorage.getItem('lastShape.brief')).toBeNull();
-    // The drawer closed: the layout it returns to is the one kept.
-    offsetHeight = 300;
-    act(() => observers.forEach((report) => report()));
-    expect(userLocalStorage.getItem('lastShape.brief')).toBe('300');
   });
 });

@@ -178,6 +178,7 @@ contextBridge.exposeInMainWorld('langalphaDesktop', {
    * old to know it. Only the app's own pages are answered; anything else gets
    * null.
    */
+  finder: (request) => ipcRenderer.invoke('shell:finder', request),
   getRemoteControl: () => ipcRenderer.invoke('shell:remote-control-status'),
 
   /**
@@ -303,8 +304,20 @@ contextBridge.exposeInMainWorld('langalphaDesktop', {
    */
   onBrowserActive: (callback) => subscribe('shell:browser-active', callback),
 
-  /** Shift+Esc in the shown tab: the person hands the page back. Answers the way to stop listening. */
-  onBrowserHandBack: (callback) => subscribe('shell:browser-hand-back', callback),
+  /**
+   * A key in the shown tab that is the Browser tab's, by what it does:
+   * `hand-back` (Shift+Esc) or `new-tab` (Cmd+T, Ctrl+T off a Mac). Answers
+   * the way to stop listening.
+   */
+  onBrowserKey: (callback) => subscribe('shell:browser-key', callback),
+
+  /**
+   * Shift+Esc alone, as `onBrowserKey`'s `hand-back`: what a web from before
+   * `onBrowserKey` listens to, so a server's older web still hands the page
+   * back in this shell.
+   */
+  onBrowserHandBack: (callback) =>
+    typeof callback === 'function' ? subscribe('shell:browser-key', (key) => key === 'hand-back' && callback()) : () => {},
 
   /** The browser as it is now, the same shape `onBrowserPage` pushes; null with no browser here. */
   getBrowserPage: () => ipcRenderer.invoke('shell:browser-page-now'),
@@ -318,6 +331,13 @@ contextBridge.exposeInMainWorld('langalphaDesktop', {
   openChromeSignin: () => ipcRenderer.invoke('shell:browser-chrome-signin'),
 
   // --- Any window showing the app.
+
+  /**
+   * The packs this page offers, by name, once the server's features have said:
+   * the menus list a pack's items (Go › Market, Market Glance) only while its
+   * pack is here. A shell never told keeps every item.
+   */
+  setPacks: (packs) => ipcRenderer.send('shell:set-packs', packs),
 
   /**
    * The desktop settings, with what this platform supports (`support`) and,

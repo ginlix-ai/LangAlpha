@@ -1,0 +1,6 @@
+provider: litescrape
+endpoint: /google-play/apps
+max_cost_usd: 0.0005
+places: {q: query, gl: query, hl: query, next_page_token: query}
+records: organic_results.*.items
+next: litescrape_pagination.next_page_token

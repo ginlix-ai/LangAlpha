@@ -15,7 +15,7 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
-from ptc_agent.agent.provenance.trace import RelayBatch, RelayedSource, relayed_call
+from harness.agent.provenance.trace import RelayBatch, RelayedSource, relayed_call
 from src.server.database.pool import get_db_connection
 from src.server.utils.pg_sanitize import SafeJson, strip_pg_nul_str
 

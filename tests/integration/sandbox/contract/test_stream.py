@@ -59,8 +59,6 @@ async def _until_running(runtime, pattern: str, timeout: float = 30) -> None:
 
 @pytest_asyncio.fixture(scope="class", loop_scope="class")
 async def stream_runtime(shared_runtime, provider_name):
-    if provider_name == "ssh":
-        pytest.skip("an SSH computer streams over its own Link")
     if (await shared_runtime.exec("command -v bash")).exit_code != 0:
         pytest.fail(
             f"{provider_name}'s sandbox image has no bash, which open_stream needs to start a "
@@ -264,6 +262,8 @@ class TestRuntimeStream:
     async def test_a_cancelled_close_ends_readers_a_process_outside_it_holds_open(
         self, stream_runtime
     ):
+        if (await stream_runtime.exec("command -v setsid")).exit_code != 0:
+            pytest.skip("no setsid here to start a process outside the group")
         holder = f"sleep {_SLEEP_S + random.randint(100_000, 199_999)}"
         stream = await stream_runtime.open_stream(f"setsid {holder} & {_LOOP}")
         try:

@@ -40,27 +40,27 @@ const WORKFLOW_CHILD_UI: Record<
   { labelKey: string; color: string; Icon?: LucideIcon; live?: boolean }
 > = {
   running: {
-    labelKey: 'chat.workflowRun.childRunning',
+    labelKey: 'chatView:chat.workflowRun.childRunning',
     color: 'var(--color-warning)',
     live: true,
   },
-  ok: { labelKey: 'chat.workflowRun.childDone', color: 'var(--color-success)', Icon: Check },
+  ok: { labelKey: 'chatView:chat.workflowRun.childDone', color: 'var(--color-success)', Icon: Check },
   invalid_schema: {
-    labelKey: 'chat.workflowRun.childInvalid',
+    labelKey: 'chatView:chat.workflowRun.childInvalid',
     color: 'var(--color-warning)',
     Icon: AlertCircle,
   },
   cancelled: {
-    labelKey: 'chat.workflowRun.childStopped',
+    labelKey: 'chatView:chat.workflowRun.childStopped',
     color: 'var(--color-text-tertiary)',
     Icon: StopCircle,
   },
   timeout: {
-    labelKey: 'chat.workflowRun.childTimedOut',
+    labelKey: 'chatView:chat.workflowRun.childTimedOut',
     color: 'var(--color-icon-danger)',
     Icon: AlertCircle,
   },
-  error: { labelKey: 'chat.workflowRun.childFailed', color: 'var(--color-icon-danger)', Icon: AlertCircle },
+  error: { labelKey: 'chatView:chat.workflowRun.childFailed', color: 'var(--color-icon-danger)', Icon: AlertCircle },
 };
 
 /** i18n key for a child's status word — the row label and the icon's name. */
@@ -218,18 +218,7 @@ export function WorkflowChildRow({
             }
           : undefined
       }
-      onMouseEnter={
-        onOpen
-          ? (e: React.MouseEvent<HTMLDivElement>) =>
-              (e.currentTarget.style.background = 'var(--color-bg-elevated)')
-          : undefined
-      }
-      onMouseLeave={
-        onOpen
-          ? (e: React.MouseEvent<HTMLDivElement>) =>
-              (e.currentTarget.style.background = 'transparent')
-          : undefined
-      }
+      className={onOpen ? 'hover:bg-(--color-bg-elevated)' : undefined}
       style={onOpen ? { ...ui.row, cursor: 'pointer' } : ui.row}
     >
       <WorkflowChildStatusIcon status={child.status} size={ui.iconSize} />
@@ -243,7 +232,7 @@ export function WorkflowChildRow({
           flex: '1 1 auto',
         }}
       >
-        {child.label || t('chat.workflowRun.childFallbackLabel', { n: child.seq + 1 })}
+        {child.label || t('chatView:chat.workflowRun.childFallbackLabel', { n: child.seq + 1 })}
       </span>
       {meta && (
         <span

@@ -3,7 +3,7 @@ Skill context utilities for the chat endpoint.
 
 Pure request-parsing helpers: extract ``SkillContext`` items from a request's
 ``additional_context`` and detect ``/command`` prefixes in the message text.
-Body loading + inline injection live in ``ptc_agent`` (``SkillsMiddleware``);
+Body loading + inline injection live in ``harness`` (``SkillsMiddleware``);
 the server only resolves *which* skills the turn requested.
 """
 
@@ -12,7 +12,7 @@ import re
 from typing import Any, List, Optional
 
 from src.server.models.additional_context import SkillContext
-from ptc_agent.agent.middleware.skills import get_command_to_skill_map
+from harness.agent.middleware.skills import get_command_to_skill_map
 
 logger = logging.getLogger(__name__)
 

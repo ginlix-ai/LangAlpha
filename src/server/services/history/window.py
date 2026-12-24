@@ -29,7 +29,7 @@ from typing import Any
 
 from langchain_core.messages import AnyMessage
 
-from ptc_agent.agent.transcript import Window
+from harness.agent.transcript import Window
 from src.server.database.conversation import turn_slices as slices_db
 from src.server.database.conversation.turn_slices import StoredSlice
 from src.server.database.conversation.threads_read import get_thread_checkpoint_id

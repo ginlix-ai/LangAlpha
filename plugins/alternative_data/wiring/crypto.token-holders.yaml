@@ -1,0 +1,9 @@
+provider: surf
+endpoint: /token/holders
+max_cost_usd: 0.03
+places:
+  address: query
+  chain: query
+  limit: query
+  offset: query
+records: data

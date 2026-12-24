@@ -11,14 +11,21 @@ import { TermPanel } from './charts/TermPanel';
 import { hostOf, readWebSearch, text } from './charts/cardReaders';
 import { artifactPanel } from './charts/panelArtifacts';
 import Markdown, { CodeBlock } from './Markdown';
+import WorkspaceImage from './WorkspaceImage';
 import { TaskStatusChip, taskCardStatusKind } from './taskStatusUi';
 import iconRobo from '../../../assets/img/icon-robo.png';
 import iconRoboSing from '../../../assets/img/icon-robo-sing.png';
 import { parseDisplayableResults, buildRichResultMap, resolveSnippet } from './webSearchUtils';
 import { isDirectToolName } from '../utils/directTools';
+import { ranElsewhere } from '../utils/agentPaths';
+import { webHref } from '@/lib/webHref';
 import { DirectToolDetail } from './mcp/DirectToolDetail';
 import { ToolCallCommandState } from './commands/CommandState';
+import { ToolCallProgress } from '@/components/jobProgress/JobProgressSlots';
 import { isCommandTool } from './commands/commandWords';
+import { filePathOf } from './messageList/groupFileToolRuns';
+import { AgentMessageDetail } from './agentMessages/AgentMessageDetail';
+import { MESSAGE_AGENT_TOOL } from './agentMessages/messageCall';
 
 // --- Public types ---
 
@@ -45,6 +52,8 @@ export interface ToolCallProcessRecord {
   isComplete?: boolean;
   isFailed?: boolean;
   _subagentStatus?: string | null;
+  /** The lane of the subagent transcript the record was found in (`task:<id>`); absent for the main transcript's. */
+  _agent?: string;
   [key: string]: unknown;
 }
 
@@ -95,7 +104,9 @@ export default function ToolCallDetailView({
         ref={scrollContainerRef}
         className={cn('term-panel-scroller px-4 py-4 overflow-x-hidden', !isMobile && 'flex-1 min-h-0 overflow-y-auto')}
       >
-        {isTask ? (
+        {toolName === MESSAGE_AGENT_TOOL ? (
+          <AgentMessageDetail proc={toolCallProcess} />
+        ) : isTask ? (
           <TaskToolContent
             description={subagentDescription}
             type={subagentType}
@@ -131,7 +142,7 @@ function FetchedUrlBar({ url }: { url: string }): React.ReactElement {
   const { scheme, host, rest } = splitUrl(url);
   const domain = hostOf(url);
   return (
-    <a href={url} target="_blank" rel="noopener noreferrer" className="term-fetch-url" title={url}>
+    <a href={webHref(url)} target="_blank" rel="noopener noreferrer" className="term-fetch-url" title={url}>
       {domain && <FaviconImg domain={domain} size={12} />}
       <span className="term-fetch-url-text">
         <span className="term-t3">{scheme}</span>
@@ -294,8 +305,10 @@ function CodeToolDisplay({ toolName, toolCallProcess, rawContent }: CodeToolDisp
   return (
     <div className="space-y-4">
       {/* The output of a call that moved to the background says only that
-          it did; where its command stands now leads the card. */}
+          it did; where its command stands now leads the card, with its job's
+          live progress under it. */}
       {isCommandTool(toolName) && toolCallId && <ToolCallCommandState toolCallId={toolCallId} className="px-1" />}
+      {isCommandTool(toolName) && <ToolCallProgress toolCallId={toolCallId} agent={toolCallProcess._agent ?? 'main'} density="regular" className="px-1" />}
       {input && (
         <div>
           <button
@@ -352,6 +365,9 @@ function ArtifactOrMarkdown(props: ArtifactOrMarkdownProps): React.ReactElement 
   const panel = panelBody(props, t);
   if (panel) return <TermPanel>{panel}</TermPanel>;
 
+  const thumbnail = toolName === 'Read' && !toolCallProcess.isFailed ? props.artifact?.read_thumbnail : null;
+  if (typeof thumbnail === 'string') return <ReadImage call={toolCallProcess} thumbnail={thumbnail} />;
+
   const rawContent = typeof content === 'string' ? content : content ? String(content) : '';
   const truncated = parseTruncatedResult(rawContent);
   if (truncated.isTruncated) {
@@ -376,6 +392,21 @@ function ArtifactOrMarkdown(props: ArtifactOrMarkdownProps): React.ReactElement 
 
   const displayContent = stripLineNumbers(rawContent || t('toolArtifact:noResultContent'));
   return <Markdown variant="panel" content={displayContent || ''} className="text-sm" />;
+}
+
+/**
+ * The image a Read looked at, whose text says only that it was attached. The
+ * file is drawn at full size, as it is now; the small copy taken at the read
+ * stands in while it loads, and where it is gone or on another computer.
+ */
+function ReadImage({ call, thumbnail }: { call: ToolCallProcessRecord; thumbnail: string }): React.ReactElement {
+  const snapshot = `data:image/webp;base64,${thumbnail}`;
+  const path = filePathOf(call) ?? '';
+  // WorkspaceImage reads a markdown destination, which it decodes once.
+  const file = /^https?:\/\//i.test(path) ? path : path.split('/').map(encodeURIComponent).join('/');
+  return (
+    <WorkspaceImage src={path && !ranElsewhere(call.toolCall?.args) ? file : snapshot} alt={path.split('/').pop()} standIn={snapshot} zoomButton />
+  );
 }
 
 /**
@@ -494,7 +525,7 @@ function WebSearchPanel({ data }: { data: WebSearchData }): React.ReactElement {
                   </>
                 )}
               </div>
-              <a className="term-prose term-web-title" href={item.url} target="_blank" rel="noopener noreferrer">
+              <a className="term-prose term-web-title" href={webHref(item.url)} target="_blank" rel="noopener noreferrer">
                 {item.title}
                 <ArrowUpRight className="term-link-mark" aria-hidden="true" />
               </a>

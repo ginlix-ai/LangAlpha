@@ -12,7 +12,7 @@ import { builtinServerMark } from '../utils/pluginSurface';
 import { settledGrant, type Brokerage } from '../brokerages';
 import { serverKeyRefs } from '@/hooks/useSecretUsage';
 import type { BuiltinMcpServer, CatalogServer } from '@/pages/ChatAgent/utils/api';
-import { connectorState, switchOnBlock } from '../utils/connectorState';
+import { canRefreshTools, connectorState, switchOnBlock } from '../utils/connectorState';
 import { isPluginOwned } from '../utils/provenance';
 import { useSectionNav } from '../hooks/useSectionNav';
 import { useVendorOf } from '../hooks/useVendorOf';
@@ -404,9 +404,8 @@ export function ServerDetail({
         granted={granted}
         signInFirst={block === 'connect'}
         writes={writes}
-        // Offered where the row menu offers it: a live sign-in is what the
-        // refresh dials with.
-        onRefresh={catalog?.oauth_status === 'connected' ? onRefreshTools : undefined}
+        // Offered where the row menu offers it.
+        onRefresh={catalog && canRefreshTools(catalog) ? onRefreshTools : undefined}
         refreshing={refreshingTools}
       />
 

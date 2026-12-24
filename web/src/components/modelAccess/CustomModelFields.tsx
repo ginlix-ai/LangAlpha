@@ -118,12 +118,12 @@ export function CustomModelFields({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
-        <label htmlFor={idId} className={labelClass} style={labelStyle}>{t('modelAccess.customModel.idLabel')}</label>
+        <label htmlFor={idId} className={labelClass} style={labelStyle}>{t('models:modelAccess.customModel.idLabel')}</label>
         <Input
           id={idId}
           value={draft.id}
           onChange={(e) => setId(e.target.value)}
-          placeholder={t('modelAccess.customModel.idPlaceholder')}
+          placeholder={t('models:modelAccess.customModel.idPlaceholder')}
           list={suggestions.length > 0 ? listId : undefined}
           className="font-mono text-xs"
           autoComplete="off"
@@ -139,12 +139,12 @@ export function CustomModelFields({
       </div>
 
       <div className="flex flex-col gap-1">
-        <label htmlFor={nameId} className={labelClass} style={labelStyle}>{t('modelAccess.customModel.nameLabel')}</label>
+        <label htmlFor={nameId} className={labelClass} style={labelStyle}>{t('models:modelAccess.customModel.nameLabel')}</label>
         <Input
           id={nameId}
           value={draft.name}
           onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
-          placeholder={t('modelAccess.customModel.namePlaceholder')}
+          placeholder={t('models:modelAccess.customModel.namePlaceholder')}
           autoComplete="off"
           spellCheck={false}
           onKeyDown={enter}
@@ -155,13 +155,13 @@ export function CustomModelFields({
       </div>
 
       <div className="flex flex-col gap-1">
-        <label htmlFor={contextId} className={labelClass} style={labelStyle}>{t('modelAccess.customModel.contextLabel')}</label>
+        <label htmlFor={contextId} className={labelClass} style={labelStyle}>{t('models:modelAccess.customModel.contextLabel')}</label>
         <div className="flex flex-wrap items-center gap-2">
           <Input
             id={contextId}
             value={draft.context}
             onChange={(e) => setContext(e.target.value)}
-            placeholder={t('modelAccess.customModel.contextPlaceholder')}
+            placeholder={t('models:modelAccess.customModel.contextPlaceholder')}
             aria-invalid={contextBad || undefined}
             aria-describedby={contextHintId}
             className="w-36 font-mono text-xs"
@@ -169,7 +169,7 @@ export function CustomModelFields({
             spellCheck={false}
             onKeyDown={enter}
           />
-          <div role="group" aria-label={t('modelAccess.customModel.contextPresets')} className="flex flex-wrap gap-1">
+          <div role="group" aria-label={t('models:modelAccess.customModel.contextPresets')} className="flex flex-wrap gap-1">
             {CONTEXT_PRESETS.map(([label, value]) => {
               const on = contextValue === value;
               return (
@@ -193,18 +193,18 @@ export function CustomModelFields({
         </div>
         <p id={contextHintId} className="text-xs" style={{ color: contextBad ? 'var(--color-loss)' : 'var(--color-text-tertiary)' }}>
           {contextBad
-            ? t('modelAccess.customModel.contextInvalid')
-            : draft.contextFromList ? t('modelAccess.customModel.contextFromList') : t('modelAccess.customModel.contextHint')}
+            ? t('models:modelAccess.customModel.contextInvalid')
+            : draft.contextFromList ? t('models:modelAccess.customModel.contextFromList') : t('models:modelAccess.customModel.contextHint')}
         </p>
       </div>
 
       <div className="flex flex-col gap-1">
-        <label htmlFor={maxId} className={labelClass} style={labelStyle}>{t('modelAccess.customModel.maxOutputLabel')}</label>
+        <label htmlFor={maxId} className={labelClass} style={labelStyle}>{t('models:modelAccess.customModel.maxOutputLabel')}</label>
         <Input
           id={maxId}
           value={draft.maxOutput}
           onChange={(e) => setDraft((prev) => ({ ...prev, maxOutput: e.target.value }))}
-          placeholder={t('modelAccess.customModel.maxOutputPlaceholder')}
+          placeholder={t('models:modelAccess.customModel.maxOutputPlaceholder')}
           aria-invalid={maxBad || undefined}
           className="w-36 font-mono text-xs"
           autoComplete="off"
@@ -212,7 +212,7 @@ export function CustomModelFields({
           onKeyDown={enter}
         />
         <p className="text-xs" style={{ color: maxBad ? 'var(--color-loss)' : 'var(--color-text-tertiary)' }}>
-          {maxBad ? t('modelAccess.customModel.maxOutputInvalid') : t('modelAccess.customModel.maxOutputHint')}
+          {maxBad ? t('models:modelAccess.customModel.maxOutputInvalid') : t('models:modelAccess.customModel.maxOutputHint')}
         </p>
       </div>
 

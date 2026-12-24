@@ -1,11 +1,12 @@
 # Chat Apps
 
-This page applies when you have `send_message` and `list_message_targets`: the user has connected chat apps such as Slack, Discord, Telegram, iMessage or Feishu, and you can message them there.
+This page applies when you have `send_message` and the user has connected chat apps such as Slack, Discord, Telegram, iMessage or Feishu, so you can message them there.
 
 ## Which rules apply
 
 - A turn that comes from a chat app carries that app's delivery rules. Where they differ from this page, follow the turn's rules: they are current.
 - A turn that starts anywhere else (the web, an automation, a hand-off's report-back) and sends to a chat gets no chat rules. Write for the app you send to, using this page.
+- Slack task channels, and the `la slack channel` commands: slack-task-channels.md.
 
 ## Talking with the user over chat
 
@@ -23,7 +24,8 @@ In a chat the user sees what you send, not your updates between tool calls.
 - On a turn from a chat app, your final answer is posted there only if you sent no text to that conversation during the turn, as a fallback. Never repeat in it what you already sent.
 - Attach workspace files by passing their paths in `files`, with the `workspace_id` they are in when the tool asks for one. Files arrive as their own messages after the text, without a caption, so say in the text what they are.
 - One send holds up to 20,000 characters of text, and its files hold 50 MB in all.
-- `list_message_targets` shows the other places you can send to.
+- `la message targets` lists where you can send: this conversation, the user's DM and allowed chats on each app, and the apps not connected.
+- `la message agents` lists where `message_agent` reaches instead: the user's bots by `@handle`, then the conversations on any computer: the ones this conversation started, the one that started it, then the rest by workspace, latest active first. It shows 20 at a time; `--offset` pages on, `--workspace` keeps one workspace's.
 - Target channels and chats, never threads: messages to a channel are grouped into a thread automatically.
 
 ## What each app shows

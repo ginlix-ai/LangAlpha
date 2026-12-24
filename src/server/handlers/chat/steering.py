@@ -8,13 +8,24 @@ A steer into a background subagent task is one too, on the task's chain
 
 import logging
 import time
-from typing import Any
+from collections.abc import Sequence
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 
-from ptc_agent.agent.middleware.runtime_context.surface import is_chat_app
-from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
+from harness.agent.middleware.runtime_context.surface import is_chat_app
+from harness.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
+from src.server.models.additional_context import (
+    MultimodalContext,
+    SkillContext,
+    WidgetContext,
+)
 from src.server.models.chat import ShownSend
+
+if TYPE_CHECKING:
+    from src.server.contracts.message_refs import OwnChat
+    from src.server.models.chat import ChatRequest
 
 # Same hard-coded logger name request_prep uses — existing log routing keys off it.
 logger = logging.getLogger("src.server.handlers.chat_handler")
@@ -39,21 +50,22 @@ def fresh_input_message_id(request, input_state) -> str | None:
 
 
 async def open_with_steers_ahead(
-    thread_id: str, run_id: str, request, input_state
+    thread_id: str, run_id: str, request, input_state, chat: "OwnChat | None" = None
 ) -> str | None:
     """Put the steers sent before this fresh turn ahead of its input, and
     return the input's id (None for a turn with no input of its own).
 
     In the input itself, so the turn's input checkpoint holds them: a
     regenerate starts over from that checkpoint, and would otherwise lose
-    what the model read ahead of the input."""
+    what the model read ahead of the input. ``chat`` is the bot's own chat
+    the turn is in, whose steers are numbered."""
     input_id = fresh_input_message_id(request, input_state)
     if not input_id:
         return None
-    from ptc_agent.agent.middleware.steering import steers_ahead_message
+    from harness.agent.middleware.steering import steers_ahead_message
     from src.server.services.report_back.steer import take_steers_ahead
 
-    steers = await take_steers_ahead(thread_id, run_id)
+    steers = await take_steers_ahead(thread_id, run_id, chat)
     if steers:
         messages = input_state["messages"]
         at = next(
@@ -63,6 +75,71 @@ async def open_with_steers_ahead(
         )
         messages.insert(at, steers_ahead_message(steers, run_id))
     return input_id
+
+
+async def opening_message_ref(
+    request: "ChatRequest",
+    chat: "OwnChat | None",
+    run_id: str,
+    text: str,
+    file_names: Sequence[str],
+    *,
+    again: bool,
+) -> str | None:
+    """What its bot may call the message a turn opened on, in the bot's own
+    chat (``services/bots/own_chat.py``). Only a message its user wrote has
+    an id: not a report or a wake the server posted, work an automation or an
+    agent sent, or the answer to a pause. ``again`` is a turn run over on the
+    message it holds (a retry, a regenerate), whose request carries none."""
+    if chat is None or request.origin is not None or request.hitl_response:
+        return None
+    from src.server.contracts.turn_kinds import posted_by_server
+    from src.server.database.bot_chat_messages import steer_key
+    from src.server.services.bots.own_chat import opener_ref, user_message
+    from src.server.services.report_back.steer import number_opening
+
+    if again:
+        return await opener_ref(chat)
+    if posted_by_server(request.query_type, request.platform):
+        return None
+    shown = request.artifact_comments
+    if request.steer_job_id:
+        # A steer no turn read, opening one of its own: the number a turn
+        # that held it gave it stays its number.
+        key = steer_key(request.steer_job_id)
+    else:
+        # A send with no key of its own is this run's alone.
+        key = f"send:{request.request_key or run_id}"
+    opener = user_message(
+        key, "opener", text, shown=shown.model_dump(mode="json") if shown else None
+    )
+    if not opener.text:
+        opener = replace(opener, text=", ".join(file_names))
+    return await number_opening(chat, run_id, opener)
+
+
+def needs_own_turn(request: "ChatRequest") -> bool:
+    """A steer carries text, its cards' included, so a file or a picture sent
+    with it would never reach the agent. The web app asks the same
+    (``needsOwnTurn``) of a turn it knows is running. A chat app's picture
+    comes inline, and its message steers without it.
+
+    A card waits too beside anything a steer would drop, such as a skill or
+    subagents the user picked. Only a skill the page attaches to every send,
+    which has an instruction, may be dropped: it goes with the next one."""
+    contexts = request.additional_context or ()
+    inline_waits = not is_chat_app(request.platform)
+    if any(
+        isinstance(ctx, MultimodalContext)
+        and (inline_waits or ctx.attachment_id is not None)
+        for ctx in contexts
+    ):
+        return True
+    return any(isinstance(ctx, WidgetContext) and ctx.text for ctx in contexts) and any(
+        not isinstance(ctx, WidgetContext)
+        and not (isinstance(ctx, SkillContext) and ctx.instruction)
+        for ctx in contexts
+    )
 
 
 #: The steer payload key naming the member a shared thread's steer is for.
@@ -80,6 +157,7 @@ def steer_payload(
     request_key: str | None = None,
     origin: dict | None = None,
     artifact_comments: ShownSend | None = None,
+    widget_contexts: list[dict[str, Any]] | None = None,
     member: str | None = None,
     written_by: MemberSender | None = None,
     checked_computer_id: str | None = None,
@@ -88,9 +166,12 @@ def steer_payload(
     """A main-thread steer job's payload, before any lifecycle key.
 
     ``artifact_comments`` is what a reader is shown for a send carrying file
-    comments, kept with it whichever turn reads it. ``member`` is the sender
+    comments, kept with it whichever turn reads it. ``widget_contexts`` is
+    the cards sent with it, as the query row keeps a turn's: whichever turn
+    reads the steer reads them after its words, and a reader is shown them
+    beside it. ``member`` is the sender
     of a steer in a shared workspace's thread: only a turn of theirs takes it
-    in (``outbox._TAKEABLE_STEER_SQL``), so a message one member queued never
+    in (``_outbox_sql._TAKEABLE_STEER_SQL``), so a message one member queued never
     becomes another member's words. ``written_by`` is that member as the
     model reads them, fixed when they sent it (``TurnIdentity.message_sender``),
     so the turn that takes the steer tags it as their messages are.
@@ -120,6 +201,8 @@ def steer_payload(
     }
     if artifact_comments is not None:
         payload["artifact_comments"] = artifact_comments.model_dump(mode="json")
+    if widget_contexts:
+        payload["widget_contexts"] = widget_contexts
     if member is not None:
         payload[MEMBER_KEY] = member
     if written_by is not None:

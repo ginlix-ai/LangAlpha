@@ -8,4 +8,4 @@ import { withCopy } from '@/i18n';
  * seam, so the layer's motion reaches framer with the reader's
  * reduced-motion setting.
  */
-export const LazyCommentLayer = lazyWithMotion(withCopy(() => import('./CommentLayer'), ['filePanel', 'pageViewer']));
+export const LazyCommentLayer = lazyWithMotion(withCopy(() => import('./CommentLayer'), ['chatView', 'filePanel', 'pageViewer']));

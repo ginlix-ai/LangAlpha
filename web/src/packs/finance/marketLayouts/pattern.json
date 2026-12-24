@@ -1,0 +1,7 @@
+{
+  "name": "Pattern explorer",
+  "arrangement": "grid",
+  "sessions": 126,
+  "panes": [{ "study": "price", "symbol": "$symbol" }],
+  "panels": ["similar-periods", "monthly-returns"]
+}

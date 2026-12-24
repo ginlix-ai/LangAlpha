@@ -157,7 +157,7 @@ async def test_an_open_stream_or_socket_ends_once_its_owner_is_suspended():
 
 @pytest.mark.asyncio
 async def test_a_new_capability_keeps_its_owner_only_with_the_flag_on():
-    from ptc_agent.core.sandbox.runtime import PreviewInfo
+    from harness.core.sandbox.runtime import PreviewInfo
 
     info = PreviewInfo(url="https://8080-sb-1.e2b.app", token=None, browser_ready=False)
     for door, owner in ((True, "u"), (False, None)):

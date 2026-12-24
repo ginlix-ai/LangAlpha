@@ -104,10 +104,14 @@ from src.server.utils.api import CurrentUserId, handle_api_exceptions
 from src.server.utils.uploads import json_form_field, read_capped
 from src.server.services.plugins.bundled import (
     bundled_names,
+    disabled_servers_for_listing,
     BundleOwnershipUnavailable,
     enforcement_owners,
     list_bundled,
 )
+from src.server.services.mcp_audience import declared_builtins, withheld_for
+from src.server.services.mcp_config import BuiltinAccess
+from src.server.services.user_skills import computer_withheld_skills, skill_audience
 from src.server.services.plugins.icons import plugin_mark
 
 logger = logging.getLogger(__name__)
@@ -263,11 +267,29 @@ async def list_plugins_endpoint(user_id: CurrentUserId) -> PluginListResponse:
     rows = await list_plugins(user_id)
     components = await _components_by_plugin(user_id)
     withheld = await _withheld_by_plugin(user_id, rows, components)
+    disables, gone_without = await asyncio.gather(
+        list_account_disables(user_id), withheld_for(user_id)
+    )
+    declared = declared_builtins()
+    access = BuiltinAccess(
+        tuple(s for s in declared if s.enabled),
+        disabled_servers_for_listing(disables),
+        gone_without,
+    )
+    audience = await skill_audience(user_id, access=access)
+    # Account switches stay visible so the user can turn them back on.
+    deployment_disabled = {s.name for s in declared if not s.enabled}
     # Bundles ship with the app rather than being installed, so they lead the
     # list and are not counted against the user's slots.
     return PluginListResponse(
         plugins=[
-            *await list_bundled((await list_account_disables(user_id)).bundles),
+            *await list_bundled(
+                disables.bundles,
+                {
+                    "mcp": gone_without.names | deployment_disabled,
+                    "skill": computer_withheld_skills(audience),
+                },
+            ),
             *[
                 plugin_row_to_info(
                     r,

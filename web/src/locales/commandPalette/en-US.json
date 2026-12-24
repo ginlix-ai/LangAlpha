@@ -1,0 +1,159 @@
+{
+  "palette": {
+    "title": "Search and commands",
+    "label": "Search threads, files, settings, or ask anything",
+    "placeholder": "Search threads, files, settings, or ask anything",
+    "actionsFor": "Actions for {{name}}",
+    "group": {
+      "recent": "Recent",
+      "actions": "Actions",
+      "topHit": "Top hit",
+      "threads": "Threads",
+      "workspaces": "Workspaces",
+      "skills": "Skills",
+      "places": "Pages and settings",
+      "ask": "Ask",
+      "turns": "In conversations",
+      "files": "Files",
+      "link": "Shared link"
+    },
+    "kind": {
+      "workspace": "Workspace",
+      "page": "Page",
+      "bot": "Bot"
+    },
+    "do": {
+      "newThreadIn": "New thread in {{workspace}}",
+      "openInPlugins": "Open in Plugins",
+      "useSkill": "Use in new thread",
+      "run": "Run",
+      "back": "Back",
+      "move": "Move",
+      "close": "Close",
+      "actions": "Actions",
+      "searchIn": "Search in",
+      "openAtMatch": "Open at the match",
+      "ask": "Ask",
+      "copyLink": "Copy link",
+      "copyPath": "Copy path",
+      "open": "Open",
+      "openAtTurn": "Open at this turn",
+      "openInNewTab": "Open in new tab",
+      "openThread": "Open thread",
+      "openInDrive": "Open in Drive",
+      "openInWorkspace": "Open in workspace",
+      "saveCopy": "Save a copy"
+    },
+    "action": {
+      "newThread": "New thread",
+      "newWorkspace": "New workspace",
+      "newAutomation": "New automation",
+      "lightTheme": "Switch to light theme",
+      "darkTheme": "Switch to dark theme",
+      "find": "Find in this thread"
+    },
+    "keywords": {
+      "newThread": "chat conversation start ask agent",
+      "newWorkspace": "create folder project",
+      "newAutomation": "schedule alert recurring briefing",
+      "theme": "appearance dark light mode color",
+      "find": "search look for text word match"
+    },
+    "busy": "Too many searches at once. Try again in a moment.",
+    "searchFailed": "Couldn't search your conversations.",
+    "kindFailed": {
+      "threads": "Couldn't search your thread titles right now.",
+      "turns": "Couldn't search what was said in your conversations right now.",
+      "files": "Couldn't search your files right now."
+    },
+    "noMatches": "No matches",
+    "showAll": {
+      "threads": "Show all threads",
+      "turns": "Show all conversation matches",
+      "files": "Show all files"
+    },
+    "preview": {
+      "missing": "Nothing to preview yet.",
+      "failed": "Couldn't load the preview."
+    },
+    "scope": {
+      "label": "Search in {{scope}}",
+      "leave": "Stop searching here",
+      "workspacePlaceholder": "Search these threads and files, or ask the agent",
+      "threadPlaceholder": "Search this thread, or write to it",
+      "threadHint": "Search in this thread",
+      "noThreads": "No threads here yet.",
+      "kinds": {
+        "files": "Files",
+        "threads": "Threads",
+        "turns": "Conversations",
+        "workspaces": "Workspaces",
+        "actions": "Actions"
+      },
+      "placeholders": {
+        "files": "Search files by name or path",
+        "threads": "Search thread titles",
+        "turns": "Search what was said in your conversations",
+        "workspaces": "Search workspaces",
+        "actions": "Search actions, pages and settings"
+      },
+      "kindIn": "Search {{kind}} in {{place}}",
+      "filesHint": "Type part of a file's name or path.",
+      "turnsHint": "Type words you or the agent said."
+    },
+    "keys": {
+      "enter": "Enter: {{action}}.",
+      "actions": "Right arrow: more actions.",
+      "askMac": "Command Enter: ask the agent.",
+      "askOther": "Control Enter: ask the agent.",
+      "back": "Left arrow or Escape: back.",
+      "scope": "Tab: search in it.",
+      "leave": "Backspace or Escape: stop searching in {{scope}}.",
+      "editBack": "Escape, or Backspace in the empty field: back."
+    },
+    "prefixes": {
+      "label": "Type one of these first to search one kind:",
+      "files": "files",
+      "threads": "threads",
+      "turns": "conversations",
+      "workspaces": "workspaces",
+      "actions": "actions",
+      "dates": "dates"
+    },
+    "editLabel": "{{action}}: {{name}}",
+    "subagent": "Subagent",
+    "sideChat": "Side chat",
+    "unarchived": "Thread unarchived",
+    "unarchiveFailed": "Failed to unarchive thread. Please try again.",
+    "corrected": "No matches for “{{query}}”. Showing results for “{{corrected}}”.",
+    "dates": {
+      "since": "Since {{since}}.",
+      "until": "Up to {{until}}.",
+      "between": "{{since}} to {{until}}.",
+      "wordsNeeded": "Add words to search everything in these dates."
+    },
+    "askTitle": "Ask “{{query}}”",
+    "copyFailed": "Couldn't copy to the clipboard",
+    "inThisThread": "{{agent}}, in this thread",
+    "pinned": "Pinned",
+    "rename": {
+      "placeholder": "New title"
+    },
+    "unpinned": "Unpinned",
+    "untitledThread": "Untitled thread",
+    "link": {
+      "anyone": "Anyone with the link",
+      "organization": "Everyone in your organization",
+      "sharedBy": "Shared by {{by}}",
+      "sharedByWith": "Shared by {{by}} with {{named}}",
+      "sharedWith": "Shared with {{named}}",
+      "viewOnly": "View only",
+      "canEdit": "Can edit",
+      "drive": "{{name}} Drive",
+      "yourDrive": "Your Drive",
+      "conversation": "Conversation",
+      "app": "App",
+      "unavailable": "This link isn't available to you. It may have been stopped, or shared with other people."
+    }
+  }
+}

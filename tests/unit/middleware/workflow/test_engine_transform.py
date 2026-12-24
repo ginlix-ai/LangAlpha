@@ -6,7 +6,7 @@ import uuid
 
 import pytest
 
-from ptc_agent.agent.middleware.background_subagent.workflow.engine import (
+from harness.agent.middleware.background_subagent.workflow.engine import (
     WorkflowScriptError,
     compile_check,
 )
@@ -169,7 +169,7 @@ def test_meta_cpu_burn_is_a_validation_error(
 ) -> None:
     """A CPU-burning meta initializer maps to WorkflowScriptError instead of
     leaking quickjs TimeoutError as a server exception."""
-    from ptc_agent.agent.middleware.background_subagent.workflow import engine
+    from harness.agent.middleware.background_subagent.workflow import engine
 
     monkeypatch.setattr(engine, "_COMPILE_TIMEOUT", 0.1)
     with pytest.raises(WorkflowScriptError, match="compile CPU budget"):
@@ -183,7 +183,7 @@ def test_meta_cpu_burn_is_a_validation_error(
 async def test_acompile_check_memoizes_by_content(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from ptc_agent.agent.middleware.background_subagent.workflow import engine
+    from harness.agent.middleware.background_subagent.workflow import engine
 
     calls = 0
     real = engine.compile_check

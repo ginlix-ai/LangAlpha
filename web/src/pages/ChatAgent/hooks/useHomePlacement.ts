@@ -24,14 +24,14 @@ const NAMED_FILES = 3;
 
 /** The machine as a line names it, when the server could not. */
 export function machineName(t: TFunction, name: string | null | undefined): string {
-  return name?.trim() || t('homePlacement.homeComputer');
+  return name?.trim() || t('computers:homePlacement.homeComputer');
 }
 
 /** The first few paths, then how many more. */
 export function namedFiles(t: TFunction, paths: readonly string[], locale: string): string {
   const shown = paths.slice(0, NAMED_FILES);
   const more = paths.length - shown.length;
-  return formatList(more > 0 ? [...shown, t('homePlacement.andMore', { count: more })] : shown, locale);
+  return formatList(more > 0 ? [...shown, t('computers:homePlacement.andMore', { count: more })] : shown, locale);
 }
 
 /** How often to read the placement again, or false to leave it. */

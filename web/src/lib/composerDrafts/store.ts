@@ -3,7 +3,7 @@ import type { MentionedFile, SlashCommand } from '@/components/ui/chat-input.typ
 import { registerAuthReset } from '../authResets';
 import { getAuthHeaders } from '../authToken';
 import { removeUserLocalItem, storageUser, subscribeStorageUser, userLocalStorage } from '../userStorage';
-import type { DraftContent, DraftFileMeta } from './types';
+import type { DraftContent, DraftFileMeta, DraftPostQuote } from './types';
 
 /**
  * What composers held and did not send, kept per user on this device as one
@@ -23,6 +23,10 @@ const STORAGE_KEY = 'composerDrafts';
 
 export const draftKeys = {
   thread: (threadId: string) => `thread:${threadId}`,
+  /** A comment under a group chat's message. */
+  comments: (threadId: string, postId: string) => `comments:${threadId}:${postId}`,
+  /** A reply in a spot's chain on a group chat's file, by the comment that opened it. */
+  spot: (threadId: string, rootId: string) => `spot:${threadId}:${rootId}`,
   /** A message that will start a thread in a workspace, Home included. */
   newThread: (workspaceId: string) => `new:${workspaceId}`,
   /** The Dashboard's composer, floating or in its widget, whichever is shown. */
@@ -55,6 +59,12 @@ const mentionSchema = z.union([
   z.object({ kind: z.literal('file'), path: str }),
   z.object({ kind: z.literal('quote'), snippet: str, reply: z.optional(str), from: quoteOrigin, token: str }),
   z.object({ kind: z.literal('chip'), label: str, snippet: str, source: z.enum(['paste', 'chart']) }),
+  z.object({
+    kind: z.literal('chip'), source: z.literal('side-chat'), label: str, snippet: str,
+    parentId: str, sideId: str, bookmark: str, throughTurn: z.number(), after: z.nullable(str),
+    branch: z.optional(z.number()), reset: z.optional(z.boolean()), resetPrefixes: z.optional(z.array(str)),
+    returnedKey: z.optional(str),
+  }),
   z.object({ kind: z.literal('chip'), label: str, snippet: str, source: z.literal('range'), path: str, locator: str }),
 ]);
 const commandSchema = z.object({
@@ -74,7 +84,23 @@ const fileSchema = z.object({
   attachmentId: z.optional(str),
   readyAt: z.optional(z.number()),
 });
-const draftSchema = z.object({ text: str, mentions: list, commands: list, files: list, savedAt: z.number() });
+const nullableStr = z.optional(z.nullable(str));
+const postQuoteSchema = z.object({
+  post_id: str,
+  text: str,
+  whole: z.boolean(),
+  author: z.object({
+    kind: z.enum(['member', 'bot']),
+    user_id: str,
+    name: z.nullable(str),
+    bot_id: nullableStr,
+    bot_name: nullableStr,
+    bot_handle: nullableStr,
+    owner_name: nullableStr,
+  }),
+  file_names: z.optional(z.array(str)),
+});
+const draftSchema = z.object({ text: str, mentions: list, commands: list, files: list, quote: z.optional(z.unknown()), savedAt: z.number() });
 const storeSchema = z.object({ v: z.literal(2), drafts: z.record(str, z.unknown()) });
 
 function itemsOf<T>(schema: z.ZodMiniType<T>, items: unknown[]): T[] {
@@ -87,13 +113,15 @@ function itemsOf<T>(schema: z.ZodMiniType<T>, items: unknown[]): T[] {
 function parseDraft(raw: unknown): StoredDraft | null {
   const parsed = draftSchema.safeParse(raw);
   if (!parsed.success) return null;
-  const { text, savedAt, mentions, commands, files } = parsed.data;
+  const { text, savedAt, mentions, commands, files, quote } = parsed.data;
+  const postQuote = quote === undefined ? null : postQuoteSchema.safeParse(quote);
   return {
     text,
     savedAt,
     mentions: itemsOf<MentionedFile>(mentionSchema, mentions),
     commands: itemsOf<SlashCommand>(commandSchema, commands),
     files: itemsOf<DraftFileMeta>(fileSchema, files),
+    ...(postQuote?.success ? { quote: postQuote.data as DraftPostQuote } : {}),
   };
 }
 
@@ -222,8 +250,8 @@ function scheduleSweep(): void {
 const pending = new Map<string, { user: string; draft: DraftContent | null }>();
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
-const isEmpty = (d: DraftContent) => !d.text.trim() && !d.mentions.length && !d.commands.length && !d.files.length;
-const contentOf = (d: DraftContent) => JSON.stringify([d.text, d.mentions, d.commands, d.files]);
+const isEmpty = (d: DraftContent) => !d.text.trim() && !d.mentions.length && !d.commands.length && !d.files.length && !d.quote;
+const contentOf = (d: DraftContent) => JSON.stringify([d.text, d.mentions, d.commands, d.files, d.quote ?? null]);
 
 /** The draft under `key`, a save still waiting first. */
 export function readDraft(key: string): DraftContent | null {
@@ -237,7 +265,10 @@ export function readDraft(key: string): DraftContent | null {
 export function scheduleDraftSave(key: string, draft: DraftContent): void {
   const user = storageUser();
   if (!user) return;
-  pending.set(key, { user, draft: isEmpty(draft) ? null : draft });
+  const content = isEmpty(draft) ? null : draft;
+  pending.set(key, { user, draft: content });
+  const local = open.get(key);
+  if (local?.user === user) local.snapshot = { editing: content };
   if (!saveTimer) saveTimer = setTimeout(flushDrafts, SAVE_DELAY_MS);
 }
 
@@ -266,7 +297,9 @@ export function flushDrafts(): void {
     }
     touched.push(key);
   }
-  if (touched.length === 0) return;
+  // The composer can have caught up with another tab's write. Its preview
+  // still changed, even though there is nothing left to write.
+  if (touched.length === 0) return changed();
   // Past the cap, the drafts touched longest ago go, never one on screen; their
   // server copies only once the store no longer names them.
   const over = Object.keys(next).length - MAX_DRAFTS;
@@ -292,16 +325,23 @@ export function moveDraft(from: string, to: string): void {
   write({ ...without(all, from), [to]: { ...draft, savedAt: Date.now() } }, [from, to]);
 }
 
-/** A deleted thread's draft has nowhere to go, nor have its files' server
- *  copies, those in its open composer too: its view goes with it. */
+/** A deleted thread's drafts have nowhere to go, a group chat's comments and
+ *  spots included, nor have their files' server copies, those in open
+ *  composers too: its view goes with it. */
 export function forgetThreadDraft(threadId: string): void {
-  const key = draftKeys.thread(threadId);
-  const waiting = pending.get(key)?.draft?.files ?? [];
-  pending.delete(key);
+  const prefixes = [draftKeys.comments(threadId, ''), draftKeys.spot(threadId, '')];
+  const its = (k: string) => k === draftKeys.thread(threadId) || prefixes.some((p) => k.startsWith(p));
+  const files: DraftFileMeta[] = [];
+  for (const [k, { draft }] of pending) {
+    if (!its(k)) continue;
+    files.push(...(draft?.files ?? []));
+    pending.delete(k);
+  }
   const all = latestDrafts();
-  const draft = all[key];
-  discardUploads([...waiting, ...(draft?.files ?? [])], true);
-  if (draft) write(without(all, key), [key]);
+  const gone = Object.keys(all).filter(its);
+  for (const k of gone) files.push(...all[k].files);
+  discardUploads(files, true);
+  if (gone.length) write(Object.fromEntries(Object.entries(all).filter(([k]) => !its(k))), gone);
 }
 
 /** What clears every draft of the signed-in user at a sign-out they asked
@@ -321,6 +361,7 @@ export async function composerDraftsClearer(): Promise<() => void> {
   const headers = await getAuthHeaders();
   return () => {
     pending.clear();
+    open.clear();
     cached = null;
     removeUserLocalItem(user, STORAGE_KEY);
     if (ids.length > 0) {
@@ -336,9 +377,10 @@ export async function composerDraftsClearer(): Promise<() => void> {
 
 // --- Which drafts wait, for the lists that point at them ---
 
-/** How many mounted composers show each draft: one on screen shows it, so a
- *  list need not point at it. */
-const open = new Map<string, number>();
+// A storage event changes the saved draft, but the composer still shows its
+// own words. Keep that reference until the last composer closes.
+type ComposerSnapshot = { editing: DraftContent | null };
+const open = new Map<string, { user: string; count: number; snapshot: ComposerSnapshot }>();
 const listeners = new Set<() => void>();
 
 function changed(): void {
@@ -347,12 +389,17 @@ function changed(): void {
 
 /** A composer on screen shows the draft under `key` until the returned close. */
 export function openDraft(key: string): () => void {
-  open.set(key, (open.get(key) ?? 0) + 1);
+  const user = storageUser();
+  if (!user) return () => {};
+  const current = open.get(key);
+  const local = current?.user === user ? current : { user, count: 0, snapshot: { editing: readDraft(key) } };
+  local.count++;
+  open.set(key, local);
   changed();
   return () => {
-    const left = (open.get(key) ?? 1) - 1;
-    if (left > 0) open.set(key, left);
-    else open.delete(key);
+    local.count--;
+    if (local.count > 0 || open.get(key) !== local) return;
+    open.delete(key);
     changed();
   };
 }
@@ -362,14 +409,21 @@ export function subscribeDrafts(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-/** The start of the draft under `key` while no composer on screen shows it:
- *  its first line, else its files' names, else empty. Null when there is none
- *  to point at. */
-export function waitingDraft(key: string): string | null {
-  const draft = drafts()[key];
-  if (!draft || open.has(key)) return null;
+/** The first line, else the files' names, else empty for a pills-only draft. */
+export function preview(draft: DraftContent | null): string | null {
+  if (!draft) return null;
   const line = draft.text.split('\n').map((l) => l.trim()).find(Boolean);
   return (line ?? draft.files.map((f) => f.name).join(', ')).slice(0, 160);
+}
+
+// Opening or closing changes the snapshot even if the words stay the same.
+export function draftForRow(key: string): ComposerSnapshot | string | null {
+  const local = open.get(key);
+  return local?.user === storageUser() ? local.snapshot : preview(readDraft(key));
+}
+
+export function waitingDraft(key: string): string | null {
+  return open.has(key) ? null : preview(drafts()[key]);
 }
 
 // --- Page lifecycle ---
@@ -394,6 +448,7 @@ subscribeStorageUser(changed);
 
 registerAuthReset(() => {
   pending.clear();
+  open.clear();
   cached = null;
   changed();
 });

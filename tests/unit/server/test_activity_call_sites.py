@@ -74,6 +74,7 @@ def _thread_share():
         patch("src.server.services.account.policy_for", new_callable=AsyncMock,
               return_value=ALLOW_ALL),
         patch("src.server.services.shared_workspaces.access.thread_access", new_callable=AsyncMock, side_effect=_as_owner),
+        patch("src.server.services.shared_workspaces.access.turn_access", new_callable=AsyncMock, side_effect=_as_owner),
         patch("src.server.app.threads.sharing.get_thread_by_id", read),
         patch("src.server.app.threads.sharing.update_thread_sharing", update),
     ):
@@ -133,6 +134,7 @@ async def test_with_the_teams_flag_off_a_call_site_reads_and_writes_nothing(inse
         patch("src.server.services.account.deployment_policy", return_value=None),
         patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache),
         patch("src.server.services.shared_workspaces.access.thread_access", new_callable=AsyncMock, side_effect=_as_owner),
+        patch("src.server.services.shared_workspaces.access.turn_access", new_callable=AsyncMock, side_effect=_as_owner),
         patch("src.server.app.threads.sharing.get_thread_by_id", new_callable=AsyncMock,
               return_value={"share_permissions": {}}),
         patch("src.server.app.threads.sharing.update_thread_sharing", new_callable=AsyncMock,
@@ -170,7 +172,7 @@ async def test_a_brokerage_sign_in_records_its_consented_groups_never_its_token(
         granted_capabilities=["trading", "account"],
     )
     with (
-        patch.object(connect, "brokerage_for_url", return_value=SimpleNamespace(name="moomoo")),
+        patch.object(connect.connector_families, "member_for_url", return_value="moomoo"),
     ):
         connect._record_sign_in(record, "moomoo", org=False)
     signed_in, consent = await _rows(insert)

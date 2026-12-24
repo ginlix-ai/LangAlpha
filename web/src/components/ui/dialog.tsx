@@ -54,18 +54,35 @@ const DIALOG_CENTERED_CLASSES =
 const DIALOG_COMMAND_CLASSES =
   "fixed inset-x-0 mx-auto top-[min(14vh,7.5rem)] z-1030 flex flex-col w-[calc(100vw-1.5rem)] max-w-[620px] max-h-[min(36rem,calc(100dvh-8rem))] overflow-hidden border bg-background shadow-lg rounded-xl pop-in-top *:min-w-0";
 
+// The drawer keeps the same DOM across breakpoints so resizing preserves the draft.
+const DIALOG_DRAWER_CLASSES =
+  "fixed inset-y-0 right-0 z-1030 flex h-dvh w-full flex-col overflow-hidden rounded-none bg-background shadow-lg md:max-w-[32.5rem] md:border-l drawer-in *:min-w-0";
+
+// The whole window, dark in both themes, and its own backdrop: an image's lightbox.
+const DIALOG_LIGHTBOX_CLASSES =
+  "fixed inset-0 z-1030 flex items-center justify-center bg-black/90 outline-hidden scrim-in";
+
 function DialogContent({
   className,
   children,
   variant = 'default',
+  closeDisabled = false,
   onFocusCapture,
   onCloseAutoFocus,
   ref,
+  overlayRef,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
-  /** 'default' = bottom-sheet on mobile, centered on desktop. 'centered' = always centered.
-   *  'command' = pinned near the top on every screen, with no close button: Escape closes it. */
-  variant?: 'default' | 'centered' | 'command';
+  /** 'drawer' = right side on desktop, full screen on mobile.
+   *  'default' = bottom-sheet on mobile, centered on desktop. 'centered' = always centered.
+   *  'command' = pinned near the top on every screen, with no close button: Escape closes it.
+   *  'lightbox' = the whole window, bringing its own close button and backdrop click. */
+  variant?: 'default' | 'centered' | 'command' | 'drawer' | 'lightbox';
+  /** Disable the close button and swipe while the owner refuses dismissal.
+   * A completed swipe would otherwise leave the still-open sheet offscreen. */
+  closeDisabled?: boolean;
+  /** The backdrop, for a dialog that animates it itself. */
+  overlayRef?: React.Ref<HTMLDivElement>;
 }) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
@@ -122,7 +139,7 @@ function DialogContent({
   if (swipeEnabled) {
     return (
       <DialogPortal>
-        <DialogOverlay />
+        <DialogOverlay ref={overlayRef} />
         <DialogPrimitive.Content
           data-slot="dialog"
           data-sheet=""
@@ -158,29 +175,33 @@ function DialogContent({
           {/* Hidden close button for swipe dismiss */}
           <DialogPrimitive.Close ref={closeRef} className="hidden" aria-hidden />
           {/* Content renders only while open, so this loads on first open. */}
-          <React.Suspense fallback={null}>
-            <DialogSwipe
-              container={containerNode}
-              content={contentNode}
-              handle={handleNode}
-              onDismiss={dismiss}
-            />
-          </React.Suspense>
+          {!closeDisabled && (
+            <React.Suspense fallback={null}>
+              <DialogSwipe
+                container={containerNode}
+                content={contentNode}
+                handle={handleNode}
+                onDismiss={dismiss}
+              />
+            </React.Suspense>
+          )}
         </DialogPrimitive.Content>
       </DialogPortal>
     );
   }
 
-  // Desktop bottom-sheet, centered or command: single-element, native scroll
+  // A drawer keeps its own header and actions outside the scroll area.
   return (
     <DialogPortal>
-      <DialogOverlay />
+      {variant !== 'lightbox' && <DialogOverlay ref={overlayRef} className={variant === 'drawer' ? "bg-(--color-bg-overlay)" : undefined} />}
       <DialogPrimitive.Content
-        data-slot="dialog"
+        data-slot={variant === 'lightbox' ? 'lightbox' : 'dialog'}
         aria-describedby={undefined}
         ref={ref}
         className={cn(
-          variant === 'command' ? DIALOG_COMMAND_CLASSES : DIALOG_CENTERED_CLASSES,
+          variant === 'drawer' ? DIALOG_DRAWER_CLASSES
+            : variant === 'command' ? DIALOG_COMMAND_CLASSES
+              : variant === 'lightbox' ? DIALOG_LIGHTBOX_CLASSES : DIALOG_CENTERED_CLASSES,
           className
         )}
         onFocusCapture={handleFocusCapture}
@@ -188,8 +209,11 @@ function DialogContent({
         {...props}>
         {children}
         <ModalOverlay />
-        {variant !== 'command' && <DialogPrimitive.Close
-          className="absolute right-4 top-4 rounded-sm opacity-70 transition-opacity hover:opacity-100 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground">
+        {variant !== 'command' && variant !== 'lightbox' && <DialogPrimitive.Close disabled={closeDisabled}
+          className={cn(
+            "absolute right-4 top-4 rounded-sm opacity-70 transition-opacity hover:opacity-100 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground",
+            variant === 'drawer' && "tap-target top-[calc(0.75rem+env(safe-area-inset-top))] md:top-[calc(1rem+env(safe-area-inset-top))] inline-flex size-8 items-center justify-center rounded-md hover:bg-(--color-bg-hover)"
+          )}>
           <X className="h-4 w-4" />
           <span className="sr-only">{t('common.close')}</span>
         </DialogPrimitive.Close>}

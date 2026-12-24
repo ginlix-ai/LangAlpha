@@ -14,6 +14,19 @@ html.desktop-mac .share-page {
   top: 38px;
 }
 
+/* In the app (/shared/<code>) the shell sizes the column and holds the window
+   buttons, so the page fills what it is given. */
+.share-in-app {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+}
+html .share-in-app .share-page {
+  position: relative;
+  top: 0;
+  height: 100%;
+}
+
 .share-topbar {
   display: flex;
   align-items: center;

@@ -9,7 +9,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import START, StateGraph
 from langgraph.graph.ui import ui_message_reducer
 
-from ptc_agent.agent.state import DeltaAgentState
+from harness.agent.state import DeltaAgentState
 from src.server.services.history.reader import CheckpointHistoryReader
 
 from tests.unit.server.services.history.reader_graphs import (
@@ -30,7 +30,7 @@ async def test_task_ui_snapshot_readable_through_reader():
     # root-ns append there forks a dead branch — so the writer must (a)
     # surface via aget_task_history, (b) upsert by record id, and (c) leave
     # the root chain untouched.
-    from ptc_agent.agent.middleware.background_subagent.workflow.ui_snapshot import (
+    from harness.agent.middleware.background_subagent.workflow.ui_snapshot import (
         persist_task_ui_record,
     )
 

@@ -1,4 +1,4 @@
-import type { WidgetDraft } from '@/types/chat';
+import type { CallDraft, WidgetDraft } from '@/types/chat';
 import { WIDGET_TOOL } from '../../session/stream/toolCallChunks';
 import { callIdOfWidgetSegment, widgetSegmentId } from '../../session/stream/widgetIds';
 import type { HtmlWidgetRenderBlock } from './buildRenderBlocks';
@@ -29,8 +29,9 @@ export function widgetSegmentBlock(segment: ContentSegmentRecord): HtmlWidgetRen
 export function placeWidgets(
   groupedSegments: ContentSegmentRecord[],
   toolCallProcesses: Record<string, ToolCallProcessRecord>,
-  drafts: Record<string, WidgetDraft> | undefined,
+  drafts: Record<string, CallDraft> | undefined,
 ): WidgetPlacement {
+  const widgetDraft = (draft: CallDraft | undefined): WidgetDraft | undefined => (draft?.tool === WIDGET_TOOL ? draft : undefined);
   const atCall = new Map<string, HtmlWidgetRenderBlock>();
   const absorbed = new Set<string>();
   // By the call that drew each: the artifact is named after its call.
@@ -43,14 +44,15 @@ export function placeWidgets(
     if (s.type !== 'tool_call' || !s.toolCallId || toolCallProcesses[s.toolCallId]?.toolName !== WIDGET_TOOL) continue;
     const widgetId = widgetSegmentId(s.toolCallId);
     const widget = segments.get(s.toolCallId);
-    const preview = drafts?.[s.toolCallId];
+    const preview = widgetDraft(drafts?.[s.toolCallId]);
     if (!widget && !preview) continue;
     if (widget) absorbed.add(widgetId);
     atCall.set(s.toolCallId, { type: 'html_widget', key: widgetId, widgetId, ...(widget ? { widget } : { preview }) });
   }
   const trailing: HtmlWidgetRenderBlock[] = [];
-  for (const [key, preview] of Object.entries(drafts ?? {})) {
-    if (toolCallProcesses[key]) continue;
+  for (const [key, draft] of Object.entries(drafts ?? {})) {
+    const preview = widgetDraft(draft);
+    if (!preview || toolCallProcesses[key]) continue;
     const widgetId = widgetSegmentId(key);
     trailing.push({ type: 'html_widget', key: widgetId, widgetId, preview });
   }

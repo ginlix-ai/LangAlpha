@@ -12,6 +12,7 @@ import { useSetupStatus } from '@/hooks/useServerSetup';
 import { formatBytes } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { providerLabel } from '@/pages/ChatAgent/components/providerUi';
+import { LA_AGENT_COMMAND } from '@/pages/ChatAgent/utils/laGrammar.generated';
 import { AnswerOption, AnswerTile } from '../answers/parts';
 import type { SandboxDraft } from '../hooks/useSetupDrafts';
 import { CLOUD_KINDS, cardAvailable, optionOf, selectedGroupsSize, shownCards, type CloudKind, type SandboxCard } from '../utils/sandboxChoice';
@@ -228,7 +229,7 @@ export function SandboxChoice({ status, draft, labelledBy }: SandboxChoiceProps)
         detail={
           <>
             {t('setup:computer.cloudDesc')}
-            <span className={NOTE}>{t('setup:computer.cloudReach')}</span>
+            <span className={NOTE}>{t('setup:computer.cloudReach', { cli: LA_AGENT_COMMAND })}</span>
           </>
         }
         panel={

@@ -45,6 +45,16 @@ describe('useTickerNews (React Query)', () => {
     expect(mockGetNews).toHaveBeenCalledTimes(3);
   });
 
+  it('caps at 50 distinct symbols, so one held in two accounts costs no other symbol its news', async () => {
+    const syms = Array.from({ length: 50 }, (_, i) => `T${i}`);
+    renderHook(() => useTickerNews(rowsFor('T0', ...syms), 'portfolio', 'tickertick'), {
+      wrapper: makeWrapper(),
+    });
+
+    await waitFor(() => expect(mockGetNews).toHaveBeenCalledTimes(1));
+    expect(mockGetNews.mock.calls[0][0].tickers).toEqual(syms);
+  });
+
   it('does not fetch when there are no tickers', async () => {
     const { result } = renderHook(() => useTickerNews([], 'portfolio', 'tickertick'), {
       wrapper: makeWrapper(),

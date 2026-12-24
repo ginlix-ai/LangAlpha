@@ -490,6 +490,25 @@ describe('SecretsManager via the user vault adapter — reveal', () => {
     expect(mockRevealUserVaultSecret).toHaveBeenCalledTimes(1);
   });
 
+  it('drops a revealed value once the list shows the secret saved again elsewhere', async () => {
+    userVaultData = { secrets: [userSecret('SHOW_TOKEN')], remaining_slots: 19 };
+    mockRevealUserVaultSecret.mockResolvedValue('placeholder-plaintext');
+    const { rerender } = renderWithProviders(<PluginSecrets />);
+
+    fireEvent.click(screen.getByTitle('Reveal value'));
+    await waitFor(() => expect(screen.getByText('placeholder-plaintext')).toBeInTheDocument());
+
+    // Another tab, an import or a computer's request answered in the app.
+    userVaultData = {
+      secrets: [userSecret('SHOW_TOKEN', { updated_at: '2026-02-01T00:00:00Z' })],
+      remaining_slots: 19,
+    };
+    rerender(<PluginSecrets />);
+
+    await waitFor(() => expect(screen.queryByText('placeholder-plaintext')).not.toBeInTheDocument());
+    expect(screen.getByText('sk-…abcd')).toBeInTheDocument();
+  });
+
   it('surfaces a rejected reveal and keeps the value masked', async () => {
     userVaultData = { secrets: [userSecret('SHOW_TOKEN')], remaining_slots: 19 };
     mockRevealUserVaultSecret.mockRejectedValue({ response: { data: { detail: 'decrypt failed' } } });

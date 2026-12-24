@@ -49,7 +49,7 @@ jobs:
       version: ${{ steps.pick.outputs.version }}
       build: ${{ steps.pick.outputs.build }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: desktop/scripts
@@ -174,7 +174,7 @@ jobs:
     steps:
       # This workflow's own commit, for the scripts that publish; the builds are
       # of the picked one.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -193,7 +193,7 @@ jobs:
             *) echo "::error::stable $stable was released while $VERSION built; the next nightly builds on it"; exit 1 ;;
           esac
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
 
@@ -210,7 +210,7 @@ jobs:
           node desktop/scripts/release-notes.mjs index "$TAG" nightly > notes.md
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: vars.DESKTOP_UPDATE_FEED != ''
         with:
           python-version: '3.13'
@@ -249,6 +249,12 @@ jobs:
             echo "::error::no installers matched"
             exit 1
           fi
+          # Their SHA-256s, attached beside them as SHA256SUMS, for
+          # `sha256sum -c --ignore-missing SHA256SUMS` after a download.
+          for asset in "${assets[@]}"; do
+            (cd "$(dirname "$asset")" && sha256sum -- "$(basename "$asset")")
+          done > SHA256SUMS
+          assets+=(SHA256SUMS)
           refs () { bash desktop/scripts/nightly-refs.sh "$@"; }
           # Never back: a rerun of an older night's job would otherwise move the
           # tag behind a nightly people already downloaded. The same commit is a

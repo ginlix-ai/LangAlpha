@@ -217,14 +217,14 @@ async def test_a_silent_stream_is_a_stall(monkeypatch):
 
 @pytest.mark.parametrize("provider, tuned", [("openrouter", True), ("openai", False)])
 def test_a_known_pick_saved_under_openrouters_id_is_tuned_as_its_match(provider, tuned):
-    # The list calls ``anthropic/claude-sonnet-5.5`` known as ``claude-sonnet-5-5``
+    # The list calls ``anthropic/claude-sonnet-5.6`` known as ``claude-sonnet-5-6``
     # (``manifest_slug_index``); the entry saved from it keeps OpenRouter's id
     # as its name, and still runs with that model's prompting and compaction.
     from src.llms.llm import LLM
     from src.llms.model_spec import shadowed_model
 
     mc = LLM.get_model_config()
-    entry = {"name": "anthropic/claude-sonnet-5.5", "model_id": "anthropic/claude-sonnet-5.5", "provider": provider}
+    entry = {"name": "anthropic/claude-sonnet-5.6", "model_id": "anthropic/claude-sonnet-5.6", "provider": provider}
     shadow = shadowed_model(entry, mc)
-    assert (shadow == mc.get_model_config("claude-sonnet-5-5")) is tuned
+    assert (shadow == mc.get_model_config("claude-sonnet-5-6")) is tuned
     assert (shadow is None) is not tuned

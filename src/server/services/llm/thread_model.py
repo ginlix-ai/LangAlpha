@@ -11,16 +11,21 @@ without a flag the resolver would have to trust.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from typing import TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 from fastapi import HTTPException
 
-from src.server.database.conversation import threads_read, threads_write
+from src.llms.reasoning import PERSISTENT
+from src.server.database.conversation import thread_settings, threads_read
+from src.server.database.runs.persistent_lineage import InheritedSpan, Run, newest_run, runs_in
 
 from . import logger, user_models
 from .availability import model_resolves, raise_model_unavailable
 from .config import _SLOT_MODEL_MAP, saved_default_model, system_default_models
+
+if TYPE_CHECKING:
+    from harness.config import AgentConfig
+    from src.server.services.forks.model import ForkLineage
 
 #: Values of ``model_preference.default_model_scope``: what a change of the
 #: account default does to existing threads.
@@ -31,16 +36,6 @@ DEFAULT_MODEL_KEYS = (
     *(pref_key for _field, pref_key in _SLOT_MODEL_MAP.values()),
     "background_follows",
 )
-
-
-@dataclass(frozen=True)
-class NamedModel:
-    """A model a send named for its thread, with the model the thread held
-    when the send read it. The send keeps its model only while the thread
-    still holds that one, so a pick saved while the turn was starting wins."""
-
-    name: str
-    seen: str | None
 
 
 async def turn_model(
@@ -76,7 +71,7 @@ async def turn_model(
         return model
     if not clear_dead:
         return named
-    if await threads_write.clear_thread_llm_model(thread_id, model):
+    if await thread_settings.clear_thread_llm_model(thread_id, model):
         logger.info(
             f"[CHAT] Cleared thread {thread_id}'s model {model!r}: no longer available"
         )
@@ -157,6 +152,108 @@ async def resolve_turn_config(
         return await resolve(None)
 
 
+
+async def refuse_late_hosted_persistent(
+    thread_id: str, config: "AgentConfig | None", *, fall_back: bool = False
+) -> int | None:
+    """Refuse persistent reasoning on a hosted route once the thread has run
+    any other way: the provider refuses that request on every shape
+    (``persistent_lineage``), and a 409 here says why before a turn starts.
+
+    A turn nobody waits on (``fall_back``: a report-back, a hand-off, a
+    channel message) would be dropped by a refusal, so it runs at the steady
+    level instead: the thread's history already rules persistent out, so the
+    turn closes nothing that was open.
+
+    Returns, for a hosted persistent turn the history allows, the newest run
+    it was judged on. Its START passes it as ``run_horizon``, so a turn that
+    started in between, on another worker, refuses this one there.
+    """
+    from src.llms.llm import LLM
+    from src.llms.model_identity import client_effort
+
+    if config is None:
+        # An automation's turn resolves its own model later, on a level its
+        # settings hold, which persistent never is.
+        return None
+    client = config.llm_client
+    name = config.llm.name if config.llm else None
+    if not name or client is None or (client.metadata or {}).get("reasoning_effort") != PERSISTENT:
+        return None
+    if LLM.get_model_config().get_persistent_mode(name) != "hosted":
+        return None
+    # Read first: a run that lands after it is past the horizon either way.
+    horizon = await newest_run(thread_id)
+    ran = await runs_in([InheritedSpan(thread_id)], own=thread_id) | await inherited_runs(thread_id)
+    if all(run == (name, PERSISTENT) for run in ran):
+        return horizon
+    steady = config.steady_llm_client
+    if fall_back and steady is not None:
+        config.llm_client = steady
+        config.steady_llm_client = None
+        if isinstance(config.runs_on, dict):
+            config.runs_on = {**config.runs_on, "effort": client_effort(steady)}
+        logger.info(f"[persistent] thread {thread_id}: service turn runs at the steady level")
+        return None
+    raise HTTPException(
+        status_code=409,
+        detail={
+            "code": "persistent_needs_new_thread",
+            "message": "Persistent mode on this model can only start a new "
+            "thread. Start a new thread to use it.",
+        },
+    )
+
+
+async def inherited_runs(thread_id: str, seen: set[str] | None = None) -> frozenset[Run]:
+    """What the turns a fork or side chat inherited ran, as kept when it was
+    made (``ForkLineage.inherited_runs``), or read now for one made before.
+    ``seen`` holds the threads a read of a chain has already visited."""
+    from src.server.services.forks.model import ForkLineage
+
+    lineage = ForkLineage.of(await threads_read.get_thread_metadata(thread_id))
+    if lineage is None:
+        return frozenset()
+    if lineage.inherited_runs is not None:
+        return frozenset(lineage.inherited_runs)
+    seen = seen if seen is not None else set()
+    seen.add(thread_id)
+    return await runs_inherited_by(lineage, seen)
+
+
+async def runs_inherited_by(lineage: "ForkLineage", seen: set[str] | None = None) -> frozenset[Run]:
+    """What the turns ``lineage`` holds in its input ran, read from its
+    sources now, which a fork keeps from its making on.
+
+    A snapshot fork names each thread it shows turns from, with the turns and
+    the newest run it read. A side chat shows none of its parent's turns but
+    holds them all, up to the parent's latest when it opened, and so does a
+    fork made by copying. A thread it came from that is itself a side chat or
+    a fork adds what it inherited. Summaries carried from elsewhere are text
+    the model reads, not output it wrote, and the provider's rule is about
+    output.
+    """
+    from src.server.services.forks.model import SIDE_CHAT
+
+    if lineage.checkpoint_id is None:
+        return frozenset()
+    seen = seen if seen is not None else set()
+    borrow = lineage.borrow
+    ancestors = borrow.ancestors if borrow else ()
+    spans = [
+        InheritedSpan(a.thread_id, a.first_turn, a.through_turn, a.run_horizon)
+        for a in ancestors
+    ]
+    if borrow is None or lineage.kind == SIDE_CHAT.name:
+        spans.append(InheritedSpan(lineage.thread_id, through_turn=lineage.turn_index))
+    ran = await runs_in(spans)
+    for source in dict.fromkeys([lineage.thread_id, *(a.thread_id for a in ancestors)]):
+        if source not in seen:
+            seen.add(source)
+            ran |= await inherited_runs(source, seen)
+    return ran
+
+
 async def require_selectable_model(user_id: str, name: str) -> None:
     """Refuse a name that resolves to no model before a thread keeps it, so
     the failure lands on the pick rather than on every later turn.
@@ -205,7 +302,7 @@ async def carry_default_change(
     # (``brief_for_turn``).
     if not old or old == new:
         return 0
-    moved = await threads_write.reassign_thread_llm_models(user_id, old, new, conn=conn)
+    moved = await thread_settings.reassign_thread_llm_models(user_id, old, new, conn=conn)
     logger.info(
         f"[PREFS] Moved {moved} thread(s) to the new default for user={user_id}: "
         f"{old} -> {new}"

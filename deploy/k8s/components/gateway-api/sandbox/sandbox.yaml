@@ -1,0 +1,29 @@
+# Straight to the backend Service. Add no path here without checking that
+# every route under it authenticates its caller with a token of its own.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: langalpha-sandbox
+  labels:
+    app.kubernetes.io/component: router
+spec:
+  parentRefs:
+    # A Gateway reachable from where the sandboxes run, which serves
+    # no route of the app's host.
+    - name: langalpha-public
+  # An overlay replaces this with its own sandbox-facing host.
+  hostnames:
+    - sandbox.example.com
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/v1/livefs
+        - path:
+            type: PathPrefix
+            value: /v1/egress
+      backendRefs:
+        - name: backend
+          port: 8000
+      timeouts:
+        request: 0s

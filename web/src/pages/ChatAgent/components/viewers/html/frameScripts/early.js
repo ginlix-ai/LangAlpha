@@ -1,6 +1,7 @@
 /* eslint-disable no-empty, no-unused-vars -- a stand-in that fails, or a call the browser refuses, is meant to pass in silence */
-// The widget document's first script, run before any widget code as one
-// function called with the storage seed and the base (buildHtmlSrcDoc.ts):
+// The widget document's own first script, run after the stand-ins an opaque
+// origin needs (opaque.js) and before any widget code, as one function called
+// with the base (buildHtmlSrcDoc.ts):
 //
 // 1. JSON.parse takes NaN/Infinity from Python's json.dumps (not valid JSON).
 //    Quoted strings are left untouched: a flat token scan with a per-parse
@@ -8,20 +9,10 @@
 //    backtrack over and a very long string cannot exhaust its stack. Text
 //    with neither spelling skips the scan: the patch is global to the frame,
 //    so every other parse (chart libraries included) would pay for it.
-// 2. Stand-ins for what an opaque origin is refused, as the served-HTML
-//    bridge gives a report (`src/server/preview_proxy/bridge/opaque.js`, which
-//    `web/` cannot import, so this mirrors it): storage that lasts the
-//    document, IndexedDB reading as absent so a library keeps to localStorage,
-//    a cookie jar, and a Worker started from a blob of the document's own
-//    that loads the real script. Unlike a report's, localStorage writes reach
-//    the parent, which keeps them per widget, and a write another frame of the
-//    same widget made (the inline one and its fullscreen copy) comes back as
-//    `widget:storageSync`, applied without being sent again and announced
-//    with a `storage` event, as a write from another tab would be.
-// 3. Diagnostics to the parent (`widget:diag`): script errors, console.error,
+// 2. Diagnostics to the parent (`widget:diag`): script errors, console.error,
 //    policy refusals and elements that failed to load; script errors also
 //    draw the inline overlay with its Fix button.
-// 4. Clicks: `data-zoom` asks the parent for its lightbox; a link opens a real
+// 3. Clicks: `data-zoom` asks the parent for its lightbox; a link opens a real
 //    tab with noopener, since a plain <a href> would navigate the FRAME, where
 //    a site has no cookies and its bot checks fail. A `#fragment` link
 //    scrolls to its element here: under the base it resolves to the base's
@@ -31,10 +22,10 @@
 //    a report's own file, and a blob or data: download, or a mail or phone
 //    hand-off, is left to the browser. Any other scheme would replace the
 //    widget in its frame, so it is cancelled.
-// 5. A form submit nothing handled would navigate the frame away from the
+// 4. A form submit nothing handled would navigate the frame away from the
 //    widget to a blank page, so it is cancelled unless it targets a new tab
 //    or only closes a dialog (`method="dialog"`).
-// 6. Chart.js (v3 and later) follows the theme: `window.Chart` is an accessor,
+// 5. Chart.js (v3 and later) follows the theme: `window.Chart` is an accessor,
 //    so the UMD build assigning it hands the library over before any chart is
 //    made. Its text, grid and font defaults come from the theme variables, and
 //    a plugin gives each dataset with no colour of its own `--color-chart-N`
@@ -43,15 +34,20 @@
 //    again, and only what this set (a default the widget has not changed since,
 //    a dataset still wearing the colour this gave it) is repainted. An ESM
 //    import never assigns the global, so it keeps the library's defaults.
+//    The charts also redraw for a new pixel ratio, as when the frame is
+//    enlarged into the expanded view and back: the browser fires `resize`
+//    then, but a chart keeps the ratio it resolved into its options, so it
+//    is resolved again (an update with no animation) before the resize.
 //
 // Everything from the first line opening `(function` on is the program the
 // document carries, byte for byte (frameScripts.ts), so these notes stay out of
 // every widget. ES5 apart from what every browser the app supports runs.
-(function(SEED,BASE){
+(function(BASE){
   var W=window,embedded=false;
   try{embedded=W.parent!==W;}catch(e){}
   function post(m){if(!embedded)return;try{W.parent.postMessage(m,'*');}catch(e){}}
   function clip(s){return String(s==null?'':s).slice(0,500);}
+  function standIn(f){try{f();}catch(e){}}
   var _p=JSON.parse;
   JSON.parse=function(t,r){
     if(typeof t==='string'&&(t.indexOf('NaN')!==-1||t.indexOf('Infinity')!==-1)){
@@ -63,114 +59,6 @@
     }
     return _p.call(this,t,r);
   };
-  function standIn(f){try{f();}catch(e){}}
-  function memoryStorage(items,initial,persist){
-    if(initial)Object.keys(initial).forEach(function(k){items.set(k,String(initial[k]));});
-    function put(key,value){key=String(key);value=String(value);items.set(key,value);if(persist)post({type:'widget:storage',key:key,value:value});}
-    // A delete or clear is sent even when nothing here changes: the other
-    // frame's write of the key can be kept by the parent and still on its way.
-    function drop(key){key=String(key);items.delete(key);if(persist)post({type:'widget:storage',key:key,value:null});}
-    var methods={
-      getItem:function(key){var v=items.get(String(key));return v===undefined?null:v;},
-      setItem:put,
-      removeItem:drop,
-      clear:function(){items.clear();if(persist)post({type:'widget:storage',clear:true});},
-      key:function(i){var k=Array.from(items.keys())[i];return k===undefined?null:k;}
-    };
-    return new Proxy(methods,{
-      get:function(t,key){if(key==='length')return items.size;if(key in t)return t[key];return typeof key==='string'?items.get(key):undefined;},
-      set:function(t,key,value){put(key,value);return true;},
-      has:function(t,key){return key in t||items.has(String(key));},
-      deleteProperty:function(t,key){drop(key);return true;},
-      ownKeys:function(){return Array.from(items.keys());},
-      getOwnPropertyDescriptor:function(t,key){var v=items.get(String(key));return v===undefined?undefined:{value:v,enumerable:true,configurable:true,writable:true};}
-    });
-  }
-  var refused=false;
-  try{W.localStorage.getItem('');}catch(e){refused=true;}
-  if(refused){
-    var kept=new Map(),local=null;
-    standIn(function(){local=memoryStorage(kept,SEED,true);Object.defineProperty(W,'localStorage',{configurable:true,value:local});});
-    standIn(function(){Object.defineProperty(W,'sessionStorage',{configurable:true,value:memoryStorage(new Map(),null,false)});});
-    standIn(function(){Object.defineProperty(W,'indexedDB',{configurable:true,value:undefined});});
-    W.addEventListener('message',function(e){
-      var d=e.data;
-      if(e.source!==W.parent||!d||d.type!=='widget:storageSync'||!d.write)return;
-      var w=d.write,key=null,was=null,now=null;
-      if(w.clear===true){if(!kept.size)return;kept.clear();}
-      else if(typeof w.key==='string'&&(typeof w.value==='string'||w.value===null)){
-        key=w.key;was=kept.has(key)?kept.get(key):null;now=w.value;
-        if(was===now)return;
-        if(now===null)kept.delete(key);else kept.set(key,now);
-      }else return;
-      try{
-        var ev=new StorageEvent('storage',{key:key,oldValue:was,newValue:now});
-        // The init dictionary takes only a native Storage.
-        try{Object.defineProperty(ev,'storageArea',{value:local});}catch(err){}
-        W.dispatchEvent(ev);
-      }catch(err){}
-    });
-  }
-  // When a cookie's attributes end it, or null for one that lasts the document.
-  function cookieEnd(attrs){
-    var maxAge=null,expires=null;
-    for(var i=0;i<attrs.length;i++){
-      var at=attrs[i].indexOf('='),key=(at<0?attrs[i]:attrs[i].slice(0,at)).trim().toLowerCase(),val=at<0?'':attrs[i].slice(at+1).trim();
-      if(key==='max-age'&&/^-?[0-9]+$/.test(val))maxAge=Number(val);
-      else if(key==='expires'&&!isNaN(Date.parse(val)))expires=Date.parse(val);
-    }
-    return maxAge!==null?Date.now()+maxAge*1000:expires;
-  }
-  function cookiesKept(){
-    try{document.cookie='__widget_cookie_check=1';var kept=document.cookie.indexOf('__widget_cookie_check=1')>=0;document.cookie='__widget_cookie_check=; max-age=0';return kept;}catch(e){return false;}
-  }
-  if(!cookiesKept())standIn(function(){
-    var jar=new Map();
-    function ended(c){return c.end!==null&&c.end<=Date.now();}
-    Object.defineProperty(document,'cookie',{configurable:true,
-      get:function(){
-        jar.forEach(function(c,name){if(ended(c))jar.delete(name);});
-        return Array.from(jar,function(p){return p[0]+'='+p[1].value;}).join('; ');
-      },
-      set:function(value){
-        var parts=String(value).split(';'),at=parts[0].indexOf('='),name=(at<0?'':parts[0].slice(0,at)).trim();
-        var c={value:parts[0].slice(at+1).trim(),end:cookieEnd(parts.slice(1))};
-        if(ended(c))jar.delete(name);else jar.set(name,c);
-      }
-    });
-  });
-  if(W.origin==='null'&&typeof W.Worker==='function')standIn(function(){
-    var Native=W.Worker;
-    function prelude(script,module){
-      function resolve(u){try{return new URL(String(u),script).href;}catch(e){return u;}}
-      var f=self.fetch;
-      if(f)self.fetch=function(input,init){return f.call(self,typeof input==='string'||input instanceof URL?resolve(input):input,init);};
-      var imp=self.importScripts;
-      self.importScripts=function(){return imp.apply(self,Array.prototype.map.call(arguments,resolve));};
-      if(!module)return imp(script);
-      // A message posted before the module has run finds no handler and is
-      // lost: hold each one, ahead of any listener, until it has.
-      var held=[];
-      function hold(e){e.stopImmediatePropagation();held.push(e);}
-      self.addEventListener('message',hold);
-      import(script).then(function(){
-        self.removeEventListener('message',hold);
-        held.forEach(function(e){self.dispatchEvent(new MessageEvent('message',{data:e.data,ports:e.ports}));});
-      },function(e){self.removeEventListener('message',hold);setTimeout(function(){throw e;});});
-    }
-    function Worker(script,options){
-      var url=new URL(String(script),document.baseURI);
-      if(url.protocol==='blob:'||url.protocol==='data:')return new Native(script,options);
-      var o=Object.assign({},options),module=o.type==='module';
-      o.type='classic';
-      var source='('+String(prelude)+')('+JSON.stringify(url.href)+','+module+');';
-      // The worker holds its script from construction, so the URL can go.
-      var blob=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
-      try{return new Native(blob,o);}finally{URL.revokeObjectURL(blob);}
-    }
-    Worker.prototype=Native.prototype;
-    W.Worker=Worker;
-  });
   var seen={},sent=0;
   function diag(m,key){if(seen[key]||sent>=20)return;seen[key]=1;sent++;m.type='widget:diag';post(m);}
   function scriptError(message,source,line){
@@ -383,6 +271,20 @@
         else if(v&&typeof v==='object'&&!Array.isArray(v))recolor(v,swap,depth+1);
       });
     }
+    function watchRatio(){
+      var mq;
+      try{mq=W.matchMedia('(resolution: '+W.devicePixelRatio+'dppx)');}catch(e){return;}
+      if(!mq||typeof mq.addEventListener!=='function')return;
+      mq.addEventListener('change',function(){
+        watchRatio();
+        var all=lib&&lib.instances||{};
+        Object.keys(all).forEach(function(k){try{
+          var c=all[k];
+          if(c.options&&c.options.responsive!==false){c.update('none');c.resize();}
+        }catch(e){}});
+      },{once:true});
+    }
+    watchRatio();
     W.addEventListener('themechange',function(){
       pal=null;
       try{

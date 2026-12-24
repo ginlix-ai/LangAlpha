@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.paths import SandboxLayout
+from harness.core.paths import SandboxLayout
 from src.server.services.persistence.sync_result import SyncResult
 from src.server.services.persistence import backup, restore, transfer
 
@@ -239,7 +239,7 @@ def test_a_row_that_names_no_folder_is_refused_rather_than_widened(row):
 
     from src.server.app.workspace_files import _shared
     from src.server.services.workspace_files import owner_work_dir
-    from src.server.services.workspace_layout import WorkspaceLayoutUnavailable
+    from src.server.ports.workspace_layout import WorkspaceLayoutUnavailable
 
     unplaced = {"workspace_id": "ws-1", **row}
     with pytest.raises(WorkspaceLayoutUnavailable):

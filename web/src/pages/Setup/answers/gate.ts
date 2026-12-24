@@ -2,12 +2,12 @@
  * Where onboarding stands for an account, as one decision every consumer
  * reads (`onboardingRoute`), and what two consumers make of it: the app
  * shell, which forces a visit elsewhere only for setup this surface owns
- * (`shellTarget`), and an explicit visit to /setup, which always goes on to
- * the step setup resumes on (`setupStartTarget`). Pure, so each case is read
+ * (`shellTarget`), and an explicit visit to /setup, which first offers to
+ * take over setup running elsewhere (`setupStartTarget`). Pure, so each case is read
  * in one place.
  */
-import type { OnboardingSetupOn as SetupOn } from '@/api/onboarding';
-import { nextSetupPath, type SetupStep } from './setupSteps';
+import type { OnboardingProgress, OnboardingSetupOn as SetupOn } from '@/api/onboarding';
+import { nextSetupPath, setupFinished, type SetupStep } from './setupSteps';
 
 export interface OnboardingRouteInput {
   platform: boolean;
@@ -77,29 +77,32 @@ export function shellTarget(
   if (desktop && canPair && (route.kind === 'questions' || route.kind === 'answers') && route.unpaired) {
     return { kind: 'path', to: '/setup/this-mac' };
   }
-  if (route.kind === 'questions') return { kind: 'path', to: '/setup/use' };
-  if (route.kind === 'provider') return { kind: 'path', to: '/setup/method' };
-  if (route.kind !== 'answers') return null;
-  if (desktop) {
-    if (route.owner === 'app') return { kind: 'path', to: route.nextPath };
-    if (route.owner === 'mac_pending') return { kind: 'path', to: '/setup/continue' };
-    return null;
-  }
-  if (route.owner === 'app' || route.owner === 'mac_pending') return { kind: 'path', to: '/setup/mac' };
-  return { kind: 'path', to: route.nextPath };
+  if (route.kind === 'loading' || route.kind === 'done') return null;
+  // Opening the app normally must respect "I'll finish in the browser".
+  if (desktop && route.kind === 'answers' && (route.owner === 'browser' || route.owner === null)) return null;
+  return setupStartTarget(route, desktop);
 }
 
-/**
- * An explicit visit to /setup (a hand-off from the hosted onboarding, the questions'
- * submit, Settings) goes where onboarding stands on any surface: the step
- * setup resumes on, whoever claimed it; the ways to connect a provider for
- * an account with no model; with nothing left to do, the app, which opens
- * /welcome itself on a new account's first visit.
- */
-export function setupStartTarget(route: Exclude<OnboardingRoute, { kind: 'loading' }>): ShellTarget {
+/** Pairing a computer does not transfer setup. Only the user's choice on
+ * one of these pages does. An unclaimed step claims itself on mount. */
+export function setupHandoff(owner: SetupOn | null, desktop: boolean) {
+  if (!owner || owner === (desktop ? 'app' : 'browser')) return null;
+  return desktop ? '/setup/continue' : '/setup/mac';
+}
+
+/** Recheck an open step as well as a deep link. Completion takes priority
+ * over ownership, including on accounts which kept the old owner. */
+export function setupStepRedirect(progress: OnboardingProgress | null, desktop: boolean) {
+  if (setupFinished(progress)) return '/';
+  return setupHandoff(progress?.setup_on ?? null, desktop);
+}
+
+/** An explicit visit to /setup offers to take over even when a normal
+ * app launch would leave the user at home. */
+export function setupStartTarget(route: Exclude<OnboardingRoute, { kind: 'loading' }>, desktop: boolean): NonNullable<ShellTarget> {
   if (route.kind === 'platform') return { kind: 'platform' };
   if (route.kind === 'questions') return { kind: 'path', to: '/setup/use' };
-  if (route.kind === 'answers') return { kind: 'path', to: route.nextPath };
+  if (route.kind === 'answers') return { kind: 'path', to: setupHandoff(route.owner, desktop) ?? route.nextPath };
   if (route.kind === 'provider') return { kind: 'path', to: '/setup/method' };
   return { kind: 'path', to: '/' };
 }

@@ -26,7 +26,7 @@ async def _thread(workspace_id: str) -> str:
     thread_id = str(uuid.uuid4())
     await create_thread(
         conversation_thread_id=thread_id, workspace_id=workspace_id,
-        current_status="in_progress", msg_type="ptc",
+        current_status="in_progress", msg_type="agent",
     )
     return thread_id
 
@@ -35,7 +35,7 @@ async def _turn(thread_id: str, user_id: str | None) -> str:
     run_id = str(uuid.uuid4())
     await start_run(
         run_id=run_id, thread_id=thread_id, request_key=str(uuid.uuid4()), turn_index=1,
-        metadata={"msg_type": "ptc"}, user_id=user_id,
+        metadata={"msg_type": "agent"}, user_id=user_id,
     )
     return run_id
 

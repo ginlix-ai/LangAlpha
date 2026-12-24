@@ -1,0 +1,8 @@
+provider: surf
+endpoint: /onchain/bridge/ranking
+max_cost_usd: 0.03
+places:
+  time_range: query
+  limit: query
+  offset: query
+records: data

@@ -1,6 +1,6 @@
 """Tests for the price-data server's CN daily branch.
 
-Locks the branch contract: CN daily requests are served from ginlix-data's
+Locks the branch contract: CN daily requests are served from LangAlpha Data's
 protocol route with source="tushare" (the upstream vendor); CN intraday skips
 it; an empty result falls through the existing chain unchanged, and an erroring
 one falls through but is named: the chain's rows carry `fallback_from`, and
@@ -28,7 +28,7 @@ def _ms(y: int, m: int, d: int) -> int:
     return int(datetime(y, m, d, 9, 30, tzinfo=_CN_TZ).timestamp() * 1000)
 
 
-# Legacy chart bars as GinlixDataCnSource.get_daily carries them (ascending).
+# Legacy chart bars as LangAlphaDataCnSource.get_daily carries them (ascending).
 _CN_BARS = [
     {"time": _ms(2025, 1, 2), "open": 100.0, "high": 105.0, "low": 99.0, "close": 103.0, "volume": 1000},
     {"time": _ms(2025, 1, 3), "open": 103.0, "high": 108.0, "low": 102.0, "close": 107.0, "volume": 1200},
@@ -41,7 +41,7 @@ _RAW_FMP_ROWS = [
 
 
 def _force_fmp_path(mod):
-    return patch.object(mod._ginlix, "fetch_stock_data", new=AsyncMock(return_value=None))
+    return patch.object(mod._langalpha_data, "fetch_stock_data", new=AsyncMock(return_value=None))
 
 
 @pytest.fixture(autouse=True)
@@ -56,7 +56,7 @@ def _stub_cn_display_name():
 
 class TestCnDailyBranch:
     @pytest.mark.asyncio
-    async def test_cn_daily_served_from_ginlix_data(self):
+    async def test_cn_daily_served_from_langalpha_data(self):
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 
         with patch.object(mod._cn, "get_daily", return_value=FetchResult(bars=_CN_BARS)) as daily:
@@ -72,11 +72,27 @@ class TestCnDailyBranch:
         daily.assert_awaited_once()
 
     @pytest.mark.asyncio
+    async def test_cn_daily_is_labelled_as_its_series_states(self):
+        # Served under tushare's name, an unadjusted series reads unadjusted;
+        # one stating nothing keeps tushare's qfq declaration.
+        import plugins.langalpha_market_data.price_data_mcp_server as mod
+        from src.data_client.normalize import stated_lineage
+
+        stated = stated_lineage({"price_treatment": "raw", "tier": "eod", "feed_scope": "venue"})
+        for lineage, treatment in ((stated, "raw"), (None, "dividend_adjusted")):
+            fetched = FetchResult(bars=_CN_BARS, lineage=lineage)
+            with patch.object(mod._cn, "get_daily", return_value=fetched):
+                result = await mod.get_stock_data("600519.SS", interval="1day")
+            assert_ok_envelope(result, source="tushare", count=2)
+            assert result["price_treatment"] == treatment
+            assert "_stated" not in result
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("gap", [True, False])
     async def test_sessions_missing_inside_the_window_say_incomplete_not_truncated(self, gap):
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 
-        fetched = FetchResult(bars=_CN_BARS, truncated=gap)
+        fetched = FetchResult(bars=_CN_BARS, incomplete=gap)
         with patch.object(mod._cn, "get_daily", return_value=fetched):
             result = await mod.get_stock_data("600519.SS", interval="1day")
 
@@ -125,10 +141,10 @@ class TestCnDailyBranch:
     async def test_us_envelope_has_no_name_key(self):
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 
-        ginlix_rows = [
+        langalpha_data_rows = [
             {"date": "2025-01-02", "open": 100, "high": 105, "low": 99, "close": 103, "volume": 1000},
         ]
-        with patch.object(mod._ginlix, "fetch_stock_data", new=AsyncMock(return_value=FetchResult(ginlix_rows))):
+        with patch.object(mod._langalpha_data, "fetch_stock_data", new=AsyncMock(return_value=FetchResult(langalpha_data_rows))):
             result = await mod.get_stock_data("AAPL", interval="1day")
 
         assert "name" not in result
@@ -180,7 +196,7 @@ class TestCnDailyBranch:
         assert_ok_envelope(result, source="fmp")
         assert result["fallback_from"] == "tushare"
         # A failed read leaves a trace, as the fundamentals CN branch does.
-        assert "ginlix-data CN daily failed for 600519.SH" in caplog.text
+        assert "LangAlpha Data CN daily failed for 600519.SH" in caplog.text
 
     @pytest.mark.asyncio
     async def test_cn_daily_error_then_no_chain_rows_is_an_error(self):
@@ -218,7 +234,7 @@ class TestCnDailyBranch:
 
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 
-        request = httpx.Request("GET", "http://ginlix-data.test/bars")
+        request = httpx.Request("GET", "http://langalpha-data.test/bars")
         miss = httpx.HTTPStatusError(
             "unavailable", request=request, response=httpx.Response(503, request=request)
         )
@@ -233,7 +249,7 @@ class TestCnDailyBranch:
         assert_ok_envelope(result, source="fmp")
         [record] = [r for r in caplog.records if r.name == _MOD]
         assert record.getMessage() == (
-            "ginlix-data CN daily unavailable for 600519.SH: HTTPStatusError 503"
+            "LangAlpha Data CN daily unavailable for 600519.SH: HTTPStatusError 503"
         )
         assert record.exc_info is None
 
@@ -241,7 +257,7 @@ class TestCnDailyBranch:
     @pytest.mark.parametrize(
         "start, end, detail",
         [
-            ("2025-01-31", "2025-01-01", "start is after end"),
+            ("2025-01-31", "2025-01-01", "start_date is after end_date"),
             ("01/01/2025", None, "start_date must be YYYY-MM-DD, not '01/01/2025'"),
         ],
     )
@@ -260,12 +276,12 @@ class TestCnDailyBranch:
     async def test_us_symbol_skips_the_cn_daily_route(self):
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 
-        ginlix_rows = [
+        langalpha_data_rows = [
             {"date": "2025-01-03", "open": 103, "high": 108, "low": 102, "close": 107, "volume": 1200},
             {"date": "2025-01-02", "open": 100, "high": 105, "low": 99, "close": 103, "volume": 1000},
         ]
         with patch.object(mod._cn, "get_daily", return_value=FetchResult(bars=_CN_BARS)) as daily, \
-                patch.object(mod._ginlix, "fetch_stock_data", new=AsyncMock(return_value=FetchResult(ginlix_rows))):
+                patch.object(mod._langalpha_data, "fetch_stock_data", new=AsyncMock(return_value=FetchResult(langalpha_data_rows))):
             result = await mod.get_stock_data("AAPL", interval="1day")
 
         assert_ok_envelope(result, symbol="AAPL", source="langalpha-data", count=2)

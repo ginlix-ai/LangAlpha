@@ -5,7 +5,7 @@
  */
 import type { TFunction } from 'i18next';
 import type { PlanSnapshot, PlanStep } from '@/types/chat';
-import { isReportRow, opensTurn, type MessageLike } from './messagePredicates';
+import { opensTurn, reportShape, type MessageLike } from './messagePredicates';
 
 /** What the plans are read from: a message's turn role and its snapshots. */
 export type PlanMessage = MessageLike & {
@@ -15,13 +15,19 @@ export type PlanMessage = MessageLike & {
   planSnapshots?: readonly PlanSnapshot[];
 };
 
+/** Whether a message asks for work of its own: one the user sent, or
+ *  another agent's message that began a turn (a `box`). A report-back's
+ *  row, or a message a running turn took in, carries the request on. */
+function startsRequest(message: PlanMessage): boolean {
+  return opensTurn(message) && reportShape(message) !== 'line';
+}
+
 /** When the newest request began (epoch ms): the time of the message that
- *  asked for it, null where that message is not loaded. A report-back's row
- *  carries the request on rather than starting one. */
+ *  asked for it, null where that message is not loaded. */
 export function requestBegan(messages: readonly PlanMessage[]): number | null {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i];
-    if (!opensTurn(message) || isReportRow(message)) continue;
+    if (!startsRequest(message)) continue;
     return message.timestamp instanceof Date ? message.timestamp.getTime() : null;
   }
   return null;
@@ -58,7 +64,7 @@ interface RequestPlan {
 
 /**
  * Each request's plan, newest snapshot wins: a request runs from a message
- * the user sent until the next one, through every turn between, report-back
+ * that asked for work (`startsRequest`) until the next one, through every turn between, report-back
  * turns included, since they carry the same work on. Every request has an
  * entry, empty steps for one that set no plan, in thread order, so the last
  * is the request being worked now. The loaded history can start inside a
@@ -69,7 +75,7 @@ function plansByRequest(messages: readonly PlanMessage[]): RequestPlan[] {
   let current: RequestPlan = { openerId: null, steps: [] };
   const plans: RequestPlan[] = [current];
   for (const message of messages) {
-    if (opensTurn(message) && !isReportRow(message)) {
+    if (startsRequest(message)) {
       current = { openerId: typeof message.id === 'string' ? message.id : null, steps: [] };
       plans.push(current);
       continue;
@@ -80,6 +86,8 @@ function plansByRequest(messages: readonly PlanMessage[]): RequestPlan[] {
   }
   return plans;
 }
+
+const NO_STEPS: readonly PlanStep[] = [];
 
 function hasStepLeft(steps: readonly PlanStep[]): boolean {
   return steps.some((step) => step.status !== 'completed');
@@ -97,6 +105,9 @@ export interface ThreadPlans {
   /** The plans drawn under the messages that asked for them, by message id:
    *  all but the one in the tray, and one whose message is not loaded. */
   underMessages: ReadonlyMap<string, ShownPlan>;
+  /** The steps of the request being worked now, empty when it set none,
+   *  whatever its state: a bot's live bubble follows these. */
+  current: readonly PlanStep[];
 }
 
 /**
@@ -117,7 +128,7 @@ export function threadPlans(messages: readonly PlanMessage[], isLoading: boolean
     latest = shown;
     if (plan !== tray && plan.openerId !== null) underMessages.set(plan.openerId, shown);
   }
-  return { tray: tray?.steps ?? null, latest, underMessages };
+  return { tray: tray?.steps ?? null, latest, underMessages, current: last?.steps.length ? last.steps : NO_STEPS };
 }
 
 /** How far along a plan is: steps done, steps in all, and the step being
@@ -136,8 +147,8 @@ export function planProgress(steps: readonly PlanStep[]): { done: number; total:
 export function planHeading(steps: readonly PlanStep[], state: PlanState, t: TFunction): string {
   const { done, total, current } = planProgress(steps);
   return state === 'live' && current >= 0
-    ? t('chat.plan.headingRunning', { current: current + 1, total })
-    : t('chat.plan.headingSettled', { done, total });
+    ? t('chatView:chat.plan.headingRunning', { current: current + 1, total })
+    : t('chatView:chat.plan.headingSettled', { done, total });
 }
 
 export function stepTitle(step: PlanStep, index: number): string {

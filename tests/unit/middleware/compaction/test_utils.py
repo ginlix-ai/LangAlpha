@@ -15,10 +15,10 @@ import itertools
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from ptc_agent.agent.middleware.compaction import measure, utils
-from ptc_agent.agent.middleware.compaction.measure import Estimate
-from ptc_agent.agent.middleware.compaction.types import CompactionEvent
-from ptc_agent.agent.middleware.compaction.utils import (
+from harness.agent.middleware.compaction import measure, utils
+from harness.agent.middleware.compaction.measure import Estimate
+from harness.agent.middleware.compaction.types import CompactionEvent
+from harness.agent.middleware.compaction.utils import (
     build_compaction_event,
     declared_tool_call_ids,
     find_group_safe_cutoff,
@@ -859,7 +859,7 @@ class TestWithSummaryText:
     NOTES = "\n\nYour notes are in .agents/scratchpad/abc/note/."
 
     def _opaque(self) -> HumanMessage:
-        from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+        from harness.agent.middleware.compaction.utils import build_summary_message
 
         return build_summary_message(
             "a digest",
@@ -873,8 +873,8 @@ class TestWithSummaryText:
         )
 
     def test_the_text_replaces_the_summary_and_the_note_stays_after_it(self):
-        from ptc_agent.agent.middleware.compaction.types import CONTEXT_SUMMARY_PREFIX
-        from ptc_agent.agent.middleware.compaction.utils import (
+        from harness.agent.middleware.compaction.types import CONTEXT_SUMMARY_PREFIX
+        from harness.agent.middleware.compaction.utils import (
             parse_summary_message,
             with_summary_text,
         )
@@ -891,7 +891,7 @@ class TestWithSummaryText:
     def test_it_is_the_same_summary_handed_off(self):
         """The id is kept, so the marker that names the summary still finds
         it; the provider is sent its sidecar, which stays as it was."""
-        from ptc_agent.agent.middleware.compaction.utils import handed_off, with_summary_text
+        from harness.agent.middleware.compaction.utils import handed_off, with_summary_text
         from src.llms.provider_compaction import SIDECAR_KEY
 
         opaque = self._opaque()
@@ -913,6 +913,6 @@ class TestWithSummaryText:
         assert "Goal" not in opaque.content
 
     def test_a_message_not_built_as_a_summary_is_none(self):
-        from ptc_agent.agent.middleware.compaction.utils import with_summary_text
+        from harness.agent.middleware.compaction.utils import with_summary_text
 
         assert with_summary_text(HumanMessage("plain"), "text") is None

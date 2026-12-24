@@ -397,13 +397,13 @@ describe('FileHeaderActions', () => {
 
   it('offers no Publish unless the panel is the owner\'s', () => {
     render(<FileHeaderActions {...defaultProps} />);
-    expect(screen.queryByTitle('artifact.publish')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('filePanel:artifact.publish')).not.toBeInTheDocument();
   });
 
   it("opens the panel's Publish dialog", () => {
     const openPublish = vi.fn();
     render(<FileHeaderActions {...defaultProps} selectedFile="results/data.csv" openPublish={openPublish} />);
-    fireEvent.click(screen.getByTitle('artifact.publish'));
+    fireEvent.click(screen.getByTitle('filePanel:artifact.publish'));
     expect(openPublish).toHaveBeenCalledWith('results/data.csv');
   });
 
@@ -414,7 +414,7 @@ describe('FileHeaderActions', () => {
     render(besideChat(<FileHeaderActions {...defaultProps} selectedFile="results/report.html" openPublish={openPublish} />));
     fireEvent.click(screen.getByRole('button', { name: /artifact\.publishEllipsis/ }));
     expect(openPublish).toHaveBeenCalledWith('results/report.html');
-    expect(screen.getByText('artifact.commentsGoNew')).toBeInTheDocument();
+    expect(screen.getByText('filePanel:artifact.commentsGoNew')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /pageViewer:comments\.bindHere/ }));
     expect(bindMutate).toHaveBeenCalledWith(
@@ -429,7 +429,7 @@ describe('FileHeaderActions', () => {
     artifactRecord = { artifact_id: 'art-1', shared: true, bound_thread_id: 'th-1' };
     destinations = answerFor(true);
     render(besideChat(<FileHeaderActions {...defaultProps} selectedFile="results/report.html" openPublish={vi.fn()} />));
-    expect(screen.getByText('artifact.commentsGoHere')).toBeInTheDocument();
+    expect(screen.getByText('filePanel:artifact.commentsGoHere')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /pageViewer:comments\.bindHere/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /artifact\.unbind/ }));
     expect(unbindMutate).toHaveBeenCalledWith('art-1', expect.anything());
@@ -516,27 +516,6 @@ describe('FileHeaderActions', () => {
       '_blank',
       'noopener,noreferrer',
     );
-    open.mockRestore();
-  });
-
-  // A read-only look at a sibling's files changes nothing there, a record
-  // included: it reads one the file already has and offers its page, and
-  // offers none for a file never recorded.
-  it('makes no record for a read-only look, and opens one the file already has', () => {
-    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
-    ownedAsks.length = 0;
-    artifactRecord = null;
-    const props = { ...defaultProps, selectedFile: 'results/report.html', fileMime: 'text/html', access: { kind: 'readOnly' } as PanelAccess };
-    const { rerender } = render(<FileHeaderActions {...props} />);
-    expect(ownedAsks.every((ws) => ws === null)).toBe(true);
-    expect(screen.queryByRole('button', { name: 'filePanel:openInNewTab' })).not.toBeInTheDocument();
-
-    artifactRecord = { artifact_id: 'art-3', shared: false, bound_thread_id: null, url: '/a/sibling00001' };
-    rerender(<FileHeaderActions {...props} fileContent="<p>again</p>" />);
-    fireEvent.click(screen.getByRole('button', { name: 'filePanel:openInNewTab' }));
-    expect(open).toHaveBeenCalledWith('/a/sibling00001', '_blank', 'noopener,noreferrer');
-    expect(ownedAsks.every((ws) => ws === null)).toBe(true);
-    artifactRecord = null;
     open.mockRestore();
   });
 

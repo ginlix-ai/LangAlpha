@@ -7,13 +7,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.agent.middleware.compaction import NoCompaction, Parts
-from ptc_agent.core.project_context import ProjectContext
-from ptc_agent.core.sandbox.attach_only import SandboxNotRunning, attaching_only
+from harness.agent.middleware.compaction import NoCompaction, Parts
+from harness.core.project_context import ProjectContext
+from harness.core.sandbox.attach_only import SandboxNotRunning, attaching_only
 from src.server.services.turn_runtime import TurnRoute
 
 HANDLER = "src.server.handlers.thread_maintenance"
-ASK = "ptc_agent.agent.middleware.compaction.ask_between_turns"
+ASK = "harness.agent.middleware.compaction.ask_between_turns"
 PARTS = {"system": 10_000, "tools": 9_000, "skills": 2_000}
 
 
@@ -27,7 +27,7 @@ def _thread(*, build=None, ask=None):
         built.attach_only = attaching_only()
         built.kwargs = kwargs
         state = MagicMock(values={"messages": []})
-        return ThreadAgent(thread_id, MagicMock(), state, [], "ws-1", None, ProjectContext("ws-1", "Macro"))
+        return ThreadAgent(thread_id, MagicMock(), state, [], "ws-1", None, ProjectContext("ws-1", "Macro"), None)
 
     built.attach_only = None
     resolved = AsyncMock(
@@ -82,7 +82,7 @@ def _claude_code_thread(parts):
         graph = MagicMock(turn=MagicMock(return_value=turn))
         built.turn = turn
         return ThreadAgent(
-            thread_id, graph, MagicMock(values={"messages": []}), [], "ws-1", None, None, claude_code=True
+            thread_id, graph, MagicMock(values={"messages": []}), [], "ws-1", None, None, None, claude_code=True
         )
 
     return built
@@ -127,9 +127,12 @@ def test_a_pin_is_counted_as_claude_counts_its_prompt_and_tools(monkeypatch):
 
     from langchain_core.messages import SystemMessage
 
-    from ptc_agent.agent.claude_code.runtime import ClaudeTurn
-    from ptc_agent.agent.middleware.compaction import utils
-    from ptc_agent.agent.middleware.compaction.utils import count_tokens_claude, count_tokens_tiktoken
+    from harness.agent.claude_code.cli import RuntimeSpec
+    from harness.agent.claude_code.launcher import LocalLauncher
+    from harness.agent.claude_code.runtime import ClaudeTurn
+    from harness.agent.middleware.compaction import utils
+    from harness.agent.middleware.compaction.measure import tool_schemas
+    from harness.agent.middleware.compaction.utils import count_tokens_claude, count_tokens_tiktoken
 
     # tiktoken fetches its encoding over the network on first use.
     fake = SimpleNamespace(encode=lambda text, **_: [0] * (len(text) // 4 + 1))
@@ -137,17 +140,21 @@ def test_a_pin_is_counted_as_claude_counts_its_prompt_and_tools(monkeypatch):
 
     prompt = "You research equities and keep the deliverables in the workspace. " * 40
     tools = [{"name": "Bash", "description": "Run a command.", "input_schema": {"type": "object"}, "read_only": False}]
-    turn = object.__new__(ClaudeTurn)
+    turn = ClaudeTurn(RuntimeSpec(system_prompt=prompt, model="m", tools=[], billing={}), LocalLauncher(),
+                      identity="u", thread_key="t")
     turn.current_pin = lambda: {"system_prompt": prompt, "tools": tools}
 
     parts = asyncio.run(turn.ahead_parts({}))
 
-    assert list(parts) == ["system", "tools"]
-    # Claude's count, which tiktoken's falls about a third short of on prose.
-    assert parts["system"] == count_tokens_claude([SystemMessage(prompt)])
+    assert parts["mcp"] == parts["skills"] == parts["memory"] == parts["environment"] == 0
+    # The panel calibrates the pin after the general Claude estimate.
+    assert parts["system"] == round(0.93 * count_tokens_claude([SystemMessage(prompt)]))
+    assert parts["tools"] == round(0.93 * count_tokens_claude([tool_schemas(tools)]))
     assert parts["system"] > 1.4 * count_tokens_tiktoken([SystemMessage(prompt)])
 
     # A session on another build's pin launches on its own.
     kept = {"system_prompt": "kept", "tools": []}
     state = {"claude_session": {"session_id": "s-1", "pinned": kept}}
-    assert list(asyncio.run(turn.ahead_parts(state))) == ["system"]
+    kept_parts = asyncio.run(turn.ahead_parts(state))
+    assert kept_parts["system"] > 0
+    assert kept_parts["tools"] == 0

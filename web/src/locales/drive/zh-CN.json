@@ -9,10 +9,17 @@
   "dropHere": "松开即可上传到 {{folder}}",
   "backToRoot": "回到 Drive",
   "backToDrive": "返回 Drive",
+  "backToKnowledge": "返回知识库",
   "loadMore": "显示更多",
   "backToFolder": "返回文件夹",
   "backToMemos": "返回备忘录",
   "openInDrive": "在 Drive 中打开",
+  "pane": {
+    "label": "文件",
+    "empty": "选择一个文件，在这里查看。",
+    "close": "关闭面板",
+    "closeFile": "关闭文件"
+  },
   "retrying": "服务器繁忙，正在重试",
   "columns": {
     "modified": "修改时间",
@@ -25,7 +32,10 @@
     "subagent": "子 Agent {{name}}",
     "system": "系统",
     "inThread": "<who/>，来自对话 <thread/>",
-    "aThread": "一个对话"
+    "aThread": "一个对话",
+    "someone": "某位成员",
+    "agentOf": "{{owner}}的 Agent",
+    "subagentOf": "{{owner}}的子 Agent {{name}}"
   },
   "actions": {
     "newFolder": "新建文件夹",
@@ -34,14 +44,18 @@
     "uploadFolder": "上传文件夹",
     "edit": "编辑",
     "rename": "重命名",
-    "move": "移动到文件夹",
+    "move": "移动到…",
+    "publish": "发布到知识库",
+    "copy": "复制到…",
     "download": "下载",
     "trash": "移到回收站",
     "more": "{{name}} 的更多操作",
     "restore": "恢复",
     "markMemo": "标为备忘录",
     "unmarkMemo": "取消备忘录标记",
-    "record": "记录"
+    "record": "记录",
+    "share": "通过链接分享",
+    "shareShort": "分享"
   },
   "file": {
     "version": "v{{seq}}",
@@ -213,10 +227,56 @@
     "label": "Drive 视图",
     "files": "文件"
   },
+  "shared": {
+    "title": "与我共享",
+    "back": "返回与我共享",
+    "none": "还没有文件。分享给你所在团队的文件会显示在这里，你打开过的分享链接也会。",
+    "new": "尚未打开",
+    "publicLink": "公开链接",
+    "anyone": "任何人",
+    "viewOnly": "仅可查看",
+    "by": "{{by}} 分享",
+    "byWith": "{{by}} 分享给 {{named}}",
+    "with": "分享给 {{named}}",
+    "columns": {
+      "by": "分享者",
+      "with": "分享范围",
+      "changed": "最近更改"
+    },
+    "saveCopyAsk": "保存副本…",
+    "copyLink": "复制链接",
+    "remove": "从此列表移除",
+    "removed": "已将 {{name}} 从此列表移除",
+    "undo": "撤销",
+    "removeFailed": "无法更改列表",
+    "gone": "你已无法打开此链接。它可能已停止分享，或分享给了其他人。",
+    "truncated_other": "仅显示最近的 {{count}} 个文件。",
+    "short": "共享",
+    "elsewhere": "此内容会在自己的页面中打开。"
+  },
+  "spaces": {
+    "label": "Drive 空间",
+    "personal": "个人",
+    "organization": "组织",
+    "everyoneAt": "{{org}} 的所有成员",
+    "knowledgeBases": "知识库",
+    "trashOf": "回收站 · {{space}}",
+    "lost": "你已无权访问 {{space}}。",
+    "unavailable": "你无法访问这个 Drive 空间。"
+  },
+  "knowledge": {
+    "empty": "这里还没有发布任何内容。",
+    "emptyFolder": "这个文件夹是空的。",
+    "title": "{{name}}知识库"
+  },
   "trash": {
     "title": "回收站",
+    "adminsOnly": "只有团队管理员可以在这里彻底删除。",
+    "expiresOnly": "这里的项目会在回收站保留期结束后彻底删除。",
     "description_other": "删除的文件会在这里保留 {{count}} 天，之后彻底删除。",
+    "descriptionKnowledge_other": "取消发布的内容会在这里保留 {{count}} 天，之后彻底删除。只有知识库管理员能看到这些内容，也可以提前彻底删除。要恢复某个条目，请重新发布。",
     "descriptionHolding_other": "删除的文件会在这里保留 {{count}} 天，之后彻底删除。回收站里有 {{size}}，不占 Drive 空间。回收站超过 Drive 总空间时，最早删除的会提前清掉。",
+    "descriptionHolding_shared_other": "删除的文件会在这里保留 {{count}} 天，之后彻底删除。回收站里有 {{size}}，不占 {{org}} 共用的空间。回收站超过这份共用空间时，最早删除的会提前清掉。",
     "moved": "已将 {{name}} 移到回收站",
     "undo": "撤销",
     "restored": "已恢复 {{name}}",
@@ -231,13 +291,13 @@
     "emptied": "回收站已清空",
     "none_other": "回收站是空的。删除的文件会在这里保留 {{count}} 天。",
     "from": "原位置：{{folder}}",
-    "fromRoot": "原位置：Drive",
     "items_other": "共 {{count}} 项",
     "andMore_other": "同时删除的还有 {{count}} 项",
     "deleted": "{{when}}删除",
     "removedIn_other": "{{count}} 天后彻底删除",
     "removedSoon": "今天彻底删除",
-    "newestOnly": "只显示最近的 {{count}} 项。恢复或删除一些后可查看其余内容。"
+    "newestOnly": "只显示最近的 {{count}} 项。恢复或删除一些后可查看其余内容。",
+    "deletedBy": "{{who}} {{when}}删除"
   },
   "newFolder": {
     "description": "在当前文件夹里新建。",
@@ -253,7 +313,50 @@
     "folders": "文件夹",
     "here": "当前位置",
     "submit": "移到这里",
-    "moving": "正在移动…"
+    "moving": "正在移动…",
+    "done": "已移动到 {{place}}"
+  },
+  "copy": {
+    "title": "复制 {{name}}",
+    "description": "选一个文件夹来放副本。",
+    "submit": "复制到这里",
+    "copying": "正在复制…",
+    "done": "已复制到 {{place}}"
+  },
+  "place": {
+    "space": "空间",
+    "team": "{{name}} 的所有成员都能在那里打开和修改它。",
+    "org": "{{name}} 的所有成员都能在那里打开和修改它。",
+    "personal": "在那里只有你能打开它。",
+    "toTrash": "原文件会连同之前的版本一起移到 {{from}} 的回收站。",
+    "open": "打开",
+    "within": "{{space}} 的 {{folder}}",
+    "anyLinkStops": "指向它的分享链接将失效。",
+    "linkStops_other": "其中 {{count}} 个分享链接将失效。"
+  },
+  "saveCopy": {
+    "title": "将 {{name}} 保存到 Drive",
+    "description": "选一个文件夹来保存副本。",
+    "submit": "保存到这里",
+    "saving": "正在将 {{name}} 保存到 Drive",
+    "reading": "正在读取文件",
+    "saved": "已将 {{name}} 保存到 {{folder}}",
+    "open": "打开",
+    "failed": "没能将 {{name}} 保存到 Drive"
+  },
+  "saveShared": {
+    "title": "保存 {{name}} 的副本",
+    "description": "原文件之后的更改不会同步到你的副本。",
+    "descriptionWithFiles": "它用到的图片和数据会一并保存。原文件之后的更改不会同步到你的副本。",
+    "where": "保存位置",
+    "workspaces": "工作区",
+    "starts": "它的计算机已关闭，会先启动。",
+    "submit": "保存副本",
+    "saving": "正在保存 {{name}} 的副本",
+    "starting": "正在启动计算机",
+    "copying": "正在复制文件",
+    "saved": "已将 {{name}} 保存到 {{where}}",
+    "failed": "无法保存 {{name}} 的副本"
   },
   "upload": {
     "title": "上传",
@@ -286,22 +389,28 @@
     "discard": "放弃",
     "discardOne": "放弃上传 {{name}}",
     "notSameFile": "{{chosen}} 不是这次上传的原文件。请选择 {{name}}（{{size}}），且上传开始后没有改动过。",
-    "replacesUnkept": "会替换现有的 {{name}}，原文件不会保留：这么大的文件不保留历史版本。"
+    "replacesUnkept": "会替换现有的 {{name}}，原文件不会保留：这么大的文件不保留历史版本。",
+    "full_shared": "组织的 Drive 空间已满，删掉一些文件就能腾出空间。"
   },
   "usage": {
     "used": "已用 {{used}}，共 {{max}}",
     "usedNoCap": "已用 {{used}}",
-    "entries_other": "{{count}} 项，上限 {{max}}"
+    "entries_other": "{{count}} 项，上限 {{max}}",
+    "used_shared": "已用 {{used}}，{{org}} 共用 {{max}}",
+    "usedNoCap_shared": "{{org}} 已用 {{used}}"
   },
   "errors": {
     "blocked": "被服务器前的防火墙拦下，多半是因为其中的内容。",
     "loadFailed": "加载失败，请检查网络后重试。",
     "notLoaded": "没能加载。",
+    "readOnly": "知识库只能通过发布来更改。",
     "slash": "名称里不能有 /。",
     "gone": "它已经不在原处，可能被移动或删除了。",
     "trashFailed": "无法移到回收站",
     "restoreFailed": "无法恢复 {{name}}",
     "moveFailed": "移动失败",
+    "moveUnsaved": "它有未保存的修改。请先保存或放弃修改，再移动。",
+    "copyFailed": "复制失败",
     "folderFailed": "无法新建文件夹",
     "purgeFailed": "无法彻底删除",
     "downloadFailed": "下载失败",
@@ -312,7 +421,9 @@
     "noRoomFile": "{{name}} 需要 {{size}}，可 {{max}} 的空间只剩 {{left}}。先删掉一些文件腾出空间。",
     "noRoom": "{{name}} 放不下：{{max}} 的空间只剩 {{left}}。先删掉一些文件腾出空间。",
     "changed": "你上次查看后 {{name}} 又有了改动。请重新看一下再试。",
-    "notMemo": "{{name}} 已不再是备忘录。"
+    "notMemo": "{{name}} 已不再是备忘录。",
+    "noRoomFile_shared": "{{name}} 需要 {{size}}，可组织共用的 {{max}} 空间只剩 {{left}}。先删掉一些文件腾出空间。",
+    "noRoom_shared": "{{name}} 放不下：组织共用的 {{max}} 空间只剩 {{left}}。先删掉一些文件腾出空间。"
   },
   "comments": {
     "open_other": "{{count}} 条未解决的评论",
@@ -321,5 +432,10 @@
     "onVersion": "v{{seq}} 上",
     "onVersionTitle": "在版本 {{seq}} 上留下的评论，仅供查看",
     "seeOnVersion": "在 v{{seq}} 上查看"
+  },
+  "link": {
+    "sharedPublic": "已通过链接分享给所有人",
+    "sharedOrganization": "已通过链接分享给组织",
+    "sharedTeam": "已通过链接分享给一个团队"
   }
 }

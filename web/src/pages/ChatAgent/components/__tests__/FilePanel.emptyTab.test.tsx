@@ -35,15 +35,6 @@ vi.mock('@/pages/ChatAgent/hooks/useComputers', async (importOriginal) => ({
   useComputer: (id: string | null) => ({ data: id ? { computer_id: id, kind: 'docker', name: 'box', status: 'running' } : null }),
 }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'dark' }) }));
-vi.mock('@/pages/ChatAgent/components/FilePanelMemo', () => ({
-  memoMimeForName: () => null,
-  useAddToMemo: () => vi.fn(),
-  useWorkspaceMemoIndex: () => new Map(),
-  useMemoStaleCheck: () => ({ status: null, sandboxText: null, refresh: () => {} }),
-  MemoStaleBanner: () => null,
-  MemoDiffModal: () => null,
-}));
-vi.mock('@/pages/ChatAgent/components/SandboxSettingsPanel', () => ({ SandboxSettingsContent: () => null }));
 vi.mock('@/pages/MarketView/components/MarketChartSurface', () => ({
   MarketChartSurface: (props: { symbol: string }) => <div data-testid="chart-surface" data-symbol={props.symbol} />,
 }));
@@ -109,7 +100,8 @@ describe('FilePanel new tab menu', () => {
 
     await screen.findByTestId('chart-surface');
     expect(tabNames()).toHaveLength(2);
-    expect(document.querySelector('.file-panel-tree')).toBeNull();
+    // The chart can mount before the tree's exit animation finishes.
+    await waitFor(() => expect(document.querySelector('.file-panel-tree')).toBeNull());
   });
 
   it("opens the thread's Status once, however often it is picked", async () => {

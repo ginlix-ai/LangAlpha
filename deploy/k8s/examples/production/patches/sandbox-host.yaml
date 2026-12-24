@@ -1,0 +1,16 @@
+# The sandbox-facing host (SERVER_SANDBOX_URL), its certificate, and a
+# controller the sandboxes can reach. That controller must serve no route of
+# the app's host: a request naming the app's host on this entry point must
+# find nothing (README.md, "Sign-in and exposure").
+- op: add
+  path: /spec/ingressClassName
+  value: public
+- op: replace
+  path: /spec/rules/0/host
+  value: sandbox.langalpha.example.com
+- op: add
+  path: /spec/tls
+  value:
+    - hosts:
+        - sandbox.langalpha.example.com
+      secretName: langalpha-sandbox-tls

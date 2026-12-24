@@ -23,9 +23,13 @@ import os
 import signal
 import threading
 import time
+from collections.abc import Awaitable, Callable
 from typing import Optional
 
 logger = logging.getLogger(__name__)
+
+#: Each loop that can start a turn, named, with the function that stops it.
+TurnStarters = tuple[tuple[str, Callable[[], Awaitable[None]]], ...]
 
 #: /health advertises this while the process can drain and resume.
 CAPABILITY = "restart_resume_v1"
@@ -37,6 +41,7 @@ _STARTED_AT = time.time()
 _draining = False
 _drain_task: Optional[asyncio.Task] = None
 _watch_task: Optional[asyncio.Task] = None
+_turn_starters: TurnStarters = ()
 
 
 class Draining(RuntimeError):
@@ -69,10 +74,18 @@ def begin(reason: str) -> asyncio.Task:
     return _drain_task
 
 
-def start(loop: asyncio.AbstractEventLoop) -> None:
+def start(
+    loop: asyncio.AbstractEventLoop,
+    *,
+    turn_starters: TurnStarters,
+) -> None:
     """Watch for ``DRAIN_FILE``, and drain on SIGTERM ahead of the server's
-    own shutdown, which waits out open streams before the lifespan runs."""
-    global _watch_task
+    own shutdown, which waits out open streams before the lifespan runs.
+
+    ``turn_starters`` names each loop that can start a turn here, in the order
+    a drain stops them, with the function that stops it."""
+    global _watch_task, _turn_starters
+    _turn_starters = turn_starters
     if _watch_task is None:
         _watch_task = loop.create_task(_watch(), name="restart-drain-watch")
     if threading.current_thread() is not threading.main_thread():
@@ -104,7 +117,7 @@ async def _watch() -> None:
 
 
 async def _drain(reason: str) -> None:
-    from ptc_agent.agent.middleware.background_subagent.registry import (
+    from harness.agent.middleware.background_subagent.registry import (
         CANCEL_UNWIND_TIMEOUT,
     )
     from src.server.database.runs.restart_resume import enqueue_for_stopped_tasks
@@ -112,7 +125,7 @@ async def _drain(reason: str) -> None:
     from src.server.services.runs.executor import LocalRunExecutor
 
     logger.warning(f"[RestartDrain] Draining ({reason}): stopping work for the next process to resume")
-    starters = asyncio.create_task(_stop_turn_starters())
+    starters = asyncio.create_task(_stop_turn_starters(_turn_starters))
     # Subagents first, and settled before their turns are cancelled: a turn's
     # own stop would otherwise kill them as the user's stop.
     threads: set[str] = set()
@@ -146,18 +159,10 @@ async def _drain(reason: str) -> None:
     await starters
 
 
-async def _stop_turn_starters() -> None:
+async def _stop_turn_starters(turn_starters: TurnStarters) -> None:
     """Stop the loops that start turns here, so new ones start on a process
     that is not draining; one that slips through is cancelled as it starts."""
-    from src.server.services.automation_scheduler import AutomationScheduler
-    from src.server.services.hook_outbox import HookOutboxDrainer
-    from src.server.services.price_monitor import PriceMonitorService
-
-    for name, stop_loop in (
-        ("HookOutboxDrainer", HookOutboxDrainer.get_instance().stop),
-        ("AutomationScheduler", AutomationScheduler.get_instance().shutdown),
-        ("PriceMonitorService", PriceMonitorService.get_instance().stop),
-    ):
+    for name, stop_loop in turn_starters:
         try:
             await stop_loop()
         except Exception:

@@ -11,7 +11,7 @@ import {
   EarningsSurpriseChart,
   CashFlowChart,
   RevenueBreakdownChart,
-} from '../../ChatAgent/components/charts/CompanyCharts';
+} from '@/packs/finance/chat/CompanyCharts';
 import { TickerLogo } from '@/components/TickerLogo';
 import { formatMoney } from '@/lib/bars';
 import { compactNumberFixed2, fixed2, signedFixed2 } from '@/lib/format';

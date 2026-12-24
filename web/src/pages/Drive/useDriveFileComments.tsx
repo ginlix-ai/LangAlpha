@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useArtifactComments, useArtifactRecord } from '@/hooks/useArtifact';
 import { useHomeWorkspaceId } from '@/hooks/useHomeWorkspace';
 import { useStableHandler } from '@/hooks/useStableHandler';
-import { COMMENTS_SPACE } from '@/hooks/useDriveComments';
+import { spaceTakesComments } from '@/hooks/useDriveComments';
 import type { ViewerCommentsTarget } from '@/pages/ChatAgent/components/viewers/comments/ViewerComments';
 import { CommentTools } from '@/pages/ChatAgent/components/viewers/html/comments/CommentTools';
 import type { CommentSurface } from '@/pages/ChatAgent/components/viewers/html/comments/commentSurface';
@@ -67,7 +67,7 @@ export function commentScope({ space, entry, view, shown, editing }: {
   shown: Pick<ShownDocument, 'docVersion' | 'viewed' | 'sha'>;
   editing: boolean;
 }): CommentScope {
-  if (space !== COMMENTS_SPACE || !entry || entry.kind !== 'file' || entry.deleted_at || editing || view !== 'document') return null;
+  if (!spaceTakesComments(space) || !entry || entry.kind !== 'file' || entry.deleted_at || editing || view !== 'document') return null;
   if (shown.docVersion === null) return { kind: 'head', sha: shown.sha };
   return shown.viewed ? { kind: 'version', seq: shown.viewed.seq, sha: shown.viewed.sha256 } : null;
 }

@@ -17,14 +17,14 @@ const BUBBLE = 'history-assistant-0';
 const pendingCard = (workspace: string) => ({ status: 'pending', question: `Job for ${workspace}`, workspace_name: workspace });
 
 const pendingEntry = (proposalId: string, toolCallId: string): HistoryInterruptInfo => ({
-  type: 'ptc_agent', assistantMessageId: BUBBLE, proposalId, interruptId: proposalId, toolCallId,
+  type: 'delegate_to_analyst', assistantMessageId: BUBBLE, proposalId, interruptId: proposalId, toolCallId,
 });
 
 function setup() {
   let messages: ChatMessage[] = [{
     id: BUBBLE,
     role: 'assistant',
-    ptcAgentProposals: { 'int-a': pendingCard('ws-a'), 'int-b': pendingCard('ws-b') },
+    analystProposals: { 'int-a': pendingCard('ws-a'), 'int-b': pendingCard('ws-b') },
   } as unknown as ChatMessage];
   const setMessages = (updater: (prev: ChatMessage[]) => ChatMessage[]) => {
     messages = updater(messages);
@@ -36,7 +36,7 @@ function setup() {
     updateSubagentCard: vi.fn(),
     lastEventIdRef: { current: null },
     threadIdRef: { current: 'thread-1' },
-    pendingPTCBackfillRef: { current: new Map() },
+    pendingAnalystBackfillRef: { current: new Map() },
     subagentHistory: { toolCalls: new Map() },
   };
   const deps = { clearModelStatus: () => {}, armReportBack: vi.fn(), refreshWorkspaces: vi.fn() };
@@ -65,7 +65,7 @@ function setup() {
     } as SSEEvent);
   const cards = () =>
     (messages.find((m) => m.id === BUBBLE) as unknown as AssistantMessage)
-      .ptcAgentProposals as unknown as Record<string, Record<string, unknown>>;
+      .analystProposals as unknown as Record<string, Record<string, unknown>>;
   return { dispatched, cards, unresolved };
 }
 

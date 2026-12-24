@@ -229,7 +229,7 @@ def _skill_columns(prefix: str = "") -> str:
 # hands back the owner's display fields too rather than a row on which
 # plugin_name is None means either "no owner" or "this row came from a
 # writer". One shape for every row this module returns is what lets
-# _user_row_to_info read the three provenance fields the same way whatever
+# listing.user_row_info read the three provenance fields the same way whatever
 # produced the row; the alternative was a re-read per writer, which the two
 # DELETE writers cannot do at all. Correlated on the target table by name,
 # which is why no writer here may alias it.
@@ -1203,6 +1203,26 @@ async def delete_user_skill_cas(
                     user_id, user_skill_id, row["name"],
                 )
             return row
+
+
+async def workspace_skill_switches(workspace_id: str) -> tuple[set[str], set[str]]:
+    """Explicit skill and built-in server disables in one workspace snapshot."""
+    async with get_db_connection() as db:
+        async with db.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                SELECT name, false AS server FROM workspace_skill_disables WHERE workspace_id = %s
+                UNION ALL
+                SELECT name, true AS server FROM workspace_mcp_servers
+                WHERE workspace_id = %s AND source = 'builtin' AND NOT enabled
+                """,
+                (workspace_id, workspace_id),
+            )
+            rows = await cur.fetchall()
+            return (
+                {r["name"] for r in rows if not r["server"]},
+                {r["name"] for r in rows if r["server"]},
+            )
 
 
 async def list_workspace_skill_disables(workspace_id: str, *, conn=None) -> set[str]:

@@ -658,7 +658,7 @@ describe('ChatAgent API utilities', () => {
     });
 
     it('keeps reading and delivers EVERY wake on one persistent connection (no cancel mid-stream)', async () => {
-      // A Chief of Staff thread can dispatch N PTCs whose report-backs arrive as
+      // A Chief of Staff thread can hand off to N analysts whose report-backs arrive as
       // separate runs. The watch must forward every wake on a single connection:
       // the old one-shot behavior (cancel + return after wake #1) dropped wake #2+, so
       // only the first report-back streamed and the rest needed a page refresh.

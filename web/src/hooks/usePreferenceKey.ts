@@ -3,7 +3,7 @@ import { otherPreferencePatch, readOtherPreference } from '@/lib/otherPreference
 import { preferenceWriteLock } from '@/lib/preferenceLock';
 import { announcePreferencesChanged } from '@/lib/preferencesChannel';
 import { queryKeys } from '@/lib/queryKeys';
-import { getPreferences } from '@/pages/Dashboard/utils/api';
+import { getPreferences } from '@/api/user';
 import type { UserPreferences } from '@/types/api';
 import { usePreferences } from './usePreferences';
 import { PREFERENCE_MUTATION_KEY, useUpdatePreferences } from './useUpdatePreferences';

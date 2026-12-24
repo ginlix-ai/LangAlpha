@@ -26,13 +26,18 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from ptc_agent.core.sandbox.attach_only import for_every_acquire
-from ptc_agent.core.sandbox.migration import CURRENT_LAYOUT_VERSION
-from ptc_agent.core.sandbox.runtime import SandboxGoneError
+from harness.core.sandbox.attach_only import for_every_acquire
+from harness.core.sandbox.migration import CURRENT_LAYOUT_VERSION
+from harness.core.sandbox.runtime import SandboxGoneError
 
 from src.server.services.computer_manager._types import ComputerBinding
 
 logger = logging.getLogger(__name__)
+
+# How long a stop or delete waits for cancelled catch-ups to let go of the
+# machine. One that ignores its cancel is left behind rather than holding the
+# stop, and the machine lock under it, without end.
+_STOP_CATCH_UP_WAIT_S = 30
 
 #: How long one catch-up may run before it is stopped and its gate opened.
 #: Several times the slowest sync seen (85 s, on a machine of a user's own).
@@ -161,10 +166,8 @@ class CatchUpMixin:
         mark: Callable[[str], None] = _no_mark,
     ) -> bool:
         """The asset sync, the skill pass when ``link_source`` names it, and
-        the stamp of the skills that sync delivered. Says whether the sync
-        ran to its end, which settles the workspace's owed record when
-        ``owed`` is still the one it holds: a sync taken on since is owed
-        until its own run ends.
+        the stamp of the skills that sync delivered. Only a completed upload
+        and any requested links together settle this workspace's retry.
 
         ``later`` is a catch-up's run (``_sync_sandbox_assets``).
         ``attach_key`` is an attach that stands on the sync and the pass: the
@@ -174,11 +177,9 @@ class CatchUpMixin:
             binding, user_id, session.sandbox, reusing_sandbox=True, later=later
         )
         mark("asset_sync")
-        records = self._machine(binding.computer_id).sync_owed
-        if synced is not None and records.get(binding.workspace_id) is owed:
-            del records[binding.workspace_id]
+        linked = True
         if link_source is not None:
-            await self._reconcile_skills(
+            linked = await self._reconcile_skills(
                 binding.workspace_id,
                 user_id,
                 session.sandbox,
@@ -186,13 +187,16 @@ class CatchUpMixin:
                 attach_key=attach_key,
             )
             mark("skill_reconcile")
-        # Only a sync that ran to its end: a failed one leaves the signature
-        # for the next acquire to try again instead of trusting the cooldown.
-        # The pass is not asked, since a workspace it cannot finish for would
-        # then sync on every acquire.
-        if skills_signature is not None and synced is not None:
+        if synced is None:
+            return False
+        # The signature describes the shared upload. A failed workspace link
+        # pass stays owed without bypassing the cooldown on every acquire.
+        if skills_signature is not None:
             session.skills_signature = skills_signature
-        return synced is not None
+        records = self._machine(binding.computer_id).sync_owed
+        if linked and records.get(binding.workspace_id) is owed:
+            del records[binding.workspace_id]
+        return linked
 
     async def _restore_and_claim(
         self, binding: ComputerBinding, session: Any
@@ -367,4 +371,12 @@ class CatchUpMixin:
         for task in tasks:
             task.cancel()
         if tasks:
-            await asyncio.wait(tasks)
+            _done, pending = await asyncio.wait(tasks, timeout=_STOP_CATCH_UP_WAIT_S)
+            if pending:
+                logger.warning(
+                    "%d catch-up(s) on computer %s did not end within %ds of being "
+                    "cancelled; going on while they may still write to its folders",
+                    len(pending),
+                    computer_id,
+                    _STOP_CATCH_UP_WAIT_S,
+                )

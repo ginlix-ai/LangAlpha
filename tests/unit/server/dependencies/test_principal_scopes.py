@@ -14,7 +14,7 @@ import pytest_asyncio
 from fastapi import Depends, FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from ptc_agent.core.sandbox.livefs_mount import CallContext
+from harness.core.sandbox.livefs_mount import CallContext
 from src.server.auth import computer_token_core
 from src.server.auth.pats import PatPrincipal
 from src.server.database.home_workspace import get_home_workspace_id

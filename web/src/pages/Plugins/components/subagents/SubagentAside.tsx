@@ -28,8 +28,9 @@ import type {
   SubagentTool,
   SubagentView,
 } from '@/pages/ChatAgent/utils/api';
+import { CONNECTIONS_HREF } from '../../utils/detailParam';
 import { DetailAsideBlock } from '../DetailPage';
-import { SwitchRow } from '../ToolAccess';
+import { SwitchRow } from '../SwitchRow';
 import {
   AUDIENCES,
   PRESETS,
@@ -479,7 +480,7 @@ export function BrokeragesBlock({ view, write }: Pick<AsideProps, 'view' | 'writ
             codeOn ? (
               <Trans
                 i18nKey="plugins:subagents.accessDesc"
-                components={{ brokerages: <Link to="/plugins?tab=brokerages" className="sa-link" /> }}
+                components={{ brokerages: <Link to={CONNECTIONS_HREF} className="sa-link" /> }}
               />
             ) : (
               t('plugins:subagents.needsCode')

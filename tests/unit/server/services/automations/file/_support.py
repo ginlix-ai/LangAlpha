@@ -12,9 +12,9 @@ from uuid import UUID
 
 import pytest
 
-from ptc_agent.agent.backends.automations import AutomationsBackend
-from ptc_agent.agent.backends.db_json_route import UserDataValidationError
-from ptc_agent.core.sandbox.livefs_mount import CallContext
+from src.server.agent_files.automations import AutomationsBackend
+from src.server.agent_files.db_json_route import UserDataValidationError
+from harness.core.sandbox.livefs_mount import CallContext
 from src.server.database.home_workspace import get_home_workspace_id
 from src.server.services.automations.file import AutomationFile
 from tests.unit.server.services.automations._fake_db import FakeAutomationsDb
@@ -34,6 +34,11 @@ BRIEF = "00000000-0000-4000-8000-000000000001"
 OTHER = "00000000-0000-4000-8000-000000000002"
 CREATED = "00000000-0000-4000-8000-0000000000ff"
 CREATED_NEXT = "00000000-0000-4000-8000-0000000000fe"
+# The computer the agent writes from, where its workspace and Home run, and
+# another of the user's, where ``ELSEWHERE`` runs.
+COMPUTER = "00000000-0000-4000-8000-00000000c001"
+OTHER_COMPUTER = "00000000-0000-4000-8000-00000000c002"
+ELSEWHERE = "00000000-0000-4000-8000-00000000eeee"
 
 ROOT = "/home/workspace/.agents/user/automations"
 PATH = f"{ROOT}/{FILE_NAME}"

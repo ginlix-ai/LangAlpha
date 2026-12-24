@@ -59,7 +59,7 @@ async def _turn_model(catalog, *, named=None, held=None, pref=None, cleared=True
     with (
         patch("src.llms.llm.LLM.get_model_config", return_value=_catalog(catalog)),
         patch(f"{_MOD}.user_models.get_model_preference", get_pref),
-        patch(f"{_MOD}.threads_write.clear_thread_llm_model", clear),
+        patch(f"{_MOD}.thread_settings.clear_thread_llm_model", clear),
         patch(
             f"{_MOD}.threads_read.get_thread_auth_meta",
             AsyncMock(return_value={"llm_model": now}),
@@ -201,7 +201,7 @@ async def _carry(after, apply_to, before=None, system=SYSTEM):
     reassign = AsyncMock(return_value=3)
     with (
         patch(f"{_MOD}.system_default_models", return_value=system),
-        patch(f"{_MOD}.threads_write.reassign_thread_llm_models", reassign),
+        patch(f"{_MOD}.thread_settings.reassign_thread_llm_models", reassign),
     ):
         moved = await thread_model.carry_default_change(
             "user-1",
@@ -234,10 +234,10 @@ async def test_only_existing_threads_scope_moves_anything(saved_scope, apply_to)
 @pytest.mark.asyncio
 async def test_threads_move_onto_a_claude_code_default_too():
     """Each opens its next turn on the brief its old model writes."""
-    after = {"preferred_model": "claude-sonnet-5-5-code", "default_model_scope": "existing_threads"}
+    after = {"preferred_model": "claude-sonnet-5-6-code", "default_model_scope": "existing_threads"}
     moved, reassign = await _carry(after, None)
     assert moved == 3
-    reassign.assert_awaited_once_with("user-1", "m-a", "claude-sonnet-5-5-code", conn=None)
+    reassign.assert_awaited_once_with("user-1", "m-a", "claude-sonnet-5-6-code", conn=None)
 
 
 @pytest.mark.asyncio

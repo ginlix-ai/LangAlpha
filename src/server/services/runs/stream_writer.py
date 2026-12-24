@@ -10,6 +10,7 @@ import json
 import logging
 from typing import Any, Dict, Optional, Sequence
 
+from src.server.services.answer_model import ReplyModel
 from src.server.services.thread_status import UNREAD
 from src.utils.cache.redis_cache import get_cache_client
 from src.utils.cache.stream_append import (
@@ -153,10 +154,10 @@ async def steering_returned_frame(thread_id: str, run_id: str) -> str | None:
     server starts. Every other steer a run missed stays on the thread for
     the next one.
     """
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
     try:
-        returned = await outbox_db.list_returned_platform_steers(run_id)
+        returned = await steers_db.list_returned_platform_steers(run_id)
     except Exception:
         logger.exception(f"Failed to read returned steers for run {run_id}")
         return None
@@ -181,6 +182,8 @@ async def append_run_end_event(
     token_totals: Optional[Dict[str, int]] = None,
     next_summary: Optional[Dict[str, Any]] | object = UNREAD,
     images: Optional[Dict[str, str]] = None,
+    posted_nothing: Optional[bool] = None,
+    reply_model: ReplyModel | None | object = UNREAD,
     closing_frames: Sequence[str] = (),
     stopped_by: Optional[str] = None,
     redis_event_ttl: int,
@@ -271,6 +274,13 @@ async def append_run_end_event(
         # live view swaps them in, as a reload of the turn would show it.
         if images:
             frame_data["images"] = images
+        if reply_model is not UNREAD:
+            frame_data["reply_model"] = reply_model
+        # Whether the chat draws nothing of the run, said either way as a
+        # replay's ``user_message`` says it, so the view it ended in draws
+        # what a reload will.
+        if posted_nothing is not None:
+            frame_data["posted_nothing"] = posted_nothing
         # Who stopped a cancelled run when it was not its user: a reader
         # shows the account's suspension as that, not as a stop they made.
         if stopped_by:

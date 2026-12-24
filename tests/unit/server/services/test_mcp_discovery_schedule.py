@@ -27,6 +27,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from src.server.services import mcp_probe
+from src.server.services.mcp_discovery import relist_due
 from src.server.services.mcp_oauth import discovery
 
 
@@ -52,12 +53,16 @@ def passes(monkeypatch):
     """
     calls: list[tuple[str, str, str]] = []
     stamps: list[datetime | None] = []
+    relists: list[bool] = []
     started = asyncio.Event()
     release = asyncio.Event()
 
-    async def _pass(user_id: str, name: str, reason: str, *, claimed_at=None) -> None:
+    async def _pass(
+        user_id: str, name: str, reason: str, *, claimed_at=None, relist=False
+    ) -> None:
         calls.append((user_id, name, reason))
         stamps.append(claimed_at)
+        relists.append(relist)
         if len(calls) == 1:
             started.set()
             await release.wait()
@@ -66,7 +71,10 @@ def passes(monkeypatch):
     return type(
         "Passes",
         (),
-        {"calls": calls, "stamps": stamps, "started": started, "release": release},
+        {
+            "calls": calls, "stamps": stamps, "relists": relists,
+            "started": started, "release": release,
+        },
     )()
 
 
@@ -412,6 +420,106 @@ def _writer_stub():
             return None
 
     return _Writer
+
+
+@pytest.mark.asyncio
+async def test_a_relist_is_claimed_once_a_day_and_an_edit_outranks_it(passes, claim):
+    """The edit queued behind it is a first look at a new configuration, so its
+    pass is neither held to the day nor allowed to hide a failure."""
+    discovery.schedule_catalog_discovery("u1", "authy", reason="relist", relist=True)
+    await passes.started.wait()
+    discovery.schedule_catalog_discovery("u1", "authy", reason="relist", relist=True)
+    discovery.schedule_catalog_discovery("u1", "authy", reason="edit")
+    passes.release.set()
+    await _settle(("u1", "authy"))
+
+    assert claim.await_args_list[0].kwargs == {"throttle_s": discovery.RELIST_AFTER_S}
+    assert claim.await_args_list[-1].kwargs == {"throttle_s": None}
+    assert passes.relists == [True, False]
+
+
+@pytest.mark.parametrize("during_claim", [False, True])
+@pytest.mark.asyncio
+async def test_an_edit_behind_a_refused_relist_still_gets_its_probe(
+    during_claim, passes, monkeypatch
+):
+    """The day's claim is another worker's, so the relist has nothing to do;
+    the edit queued behind it does, whenever it arrived."""
+    def edit():
+        discovery.schedule_catalog_discovery("u1", "authy", reason="edit")
+
+    async def _claim(user_id, name, *, throttle_s):
+        if throttle_s is None:
+            return datetime.now(timezone.utc)
+        if during_claim:
+            edit()
+        return None
+
+    monkeypatch.setattr(discovery, "claim_probe_kick", _claim)
+    passes.release.set()
+    discovery.schedule_catalog_discovery("u1", "authy", reason="relist", relist=True)
+    if not during_claim:
+        edit()
+    await _settle(("u1", "authy"))
+
+    assert passes.relists == [False]
+
+
+@pytest.mark.asyncio
+async def test_a_relist_that_found_the_same_tools_tells_nobody(monkeypatch):
+    """Its row would send every running workspace through another sync."""
+    outcome = mcp_probe.ProbeOutcome(ok=True, auth="none", tools=[])
+    digest = discovery.schema_digest([])
+
+    async def settled(replaced_digest):
+        write = discovery.SchemaWrite(
+            {"status": "ok"}, replaced_digest=replaced_digest, replaced_verdict="ok"
+        )
+        monkeypatch.setattr(discovery._SnapshotWriter, "write", AsyncMock(return_value=write))
+        writer = discovery._SnapshotWriter("u1", "authy", "fp", None, replaces="then")
+        return await writer.settle(outcome)
+
+    assert await settled(digest) is None
+    assert await settled("other") == {"status": "ok"}
+
+
+@pytest.mark.parametrize("relist,written", [(True, 0), (False, 1)])
+@pytest.mark.asyncio
+async def test_a_failed_relist_writes_nothing(relist, written, monkeypatch):
+    """Nobody asked for it, and what it had still works: landing the failure
+    would take a working server's direct tools away over a passing outage."""
+    write = AsyncMock(return_value=discovery.SchemaWrite({"status": "ok"}))
+    monkeypatch.setattr(discovery._SnapshotWriter, "write", write)
+    writer = discovery._SnapshotWriter(
+        "u1", "authy", "fp", None, replaces="then" if relist else None
+    )
+    failed = mcp_probe.ProbeOutcome(ok=False, auth="unknown", error="connection refused")
+
+    row = await writer.settle(failed)
+
+    assert write.await_count == written
+    assert (row is None) is relist
+
+
+@pytest.mark.parametrize(
+    "status,age_h,due",
+    [("ok", 24, True), ("ok", 22, False), ("error", 24, False), ("pending", 24, False)],
+)
+def test_only_a_day_old_list_that_works_is_due(status, age_h, due):
+    listed = datetime.now(timezone.utc) - timedelta(hours=age_h)
+    assert relist_due({"status": status, "discovered_at": listed.isoformat()}) is due
+    assert relist_due(None) is False
+
+
+def test_a_server_that_did_not_answer_waits_its_turn_again():
+    now = datetime.now(timezone.utc)
+    row = {
+        "status": "ok", "discovered_at": (now - timedelta(days=9)).isoformat(),
+        "last_probe": {"probed_at": (now - timedelta(hours=1)).isoformat()},
+    }
+    assert relist_due(row) is False
+    row["last_probe"]["probed_at"] = (now - timedelta(hours=24)).isoformat()
+    assert relist_due(row) is True
 
 
 class TestTheSwitchDecidesWhatIsDialled:

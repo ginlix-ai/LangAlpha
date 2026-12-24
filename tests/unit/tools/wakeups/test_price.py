@@ -11,8 +11,11 @@ import pytest
 from src.server.services.price_monitor import target_hit
 from src.server.models.automation import MarketType
 from src.server.services.wakeups.price_reading import last_and_base
-from src.tools.wakeups.price import already_met, plan_price, price_spec
-from src.tools.wakeups.schedule import PriceAsk, Refused, check_trigger
+from src.tools.wakeups.price import PriceAsk, already_met, plan_price, price_spec
+from src.tools.wakeups.schedule import Refused, check_trigger
+
+#: A price wakeup, its monitor and its readings are finance's.
+pytestmark = pytest.mark.pack("finance")
 
 NY = ZoneInfo("America/New_York")
 IN_SESSION = datetime(2026, 10, 6, 11, 0, tzinfo=NY)
@@ -78,6 +81,18 @@ def test_a_percent_fall_from_the_previous_close_is_met_in_session():
         == "NVDA is already down 4.00% from the previous close (last 96.00)"
     )
     assert already_met(plan, 99.0, 100.0, IN_SESSION) is None
+
+
+def test_a_percent_move_overnight_is_met_but_not_in_the_dark_hour():
+    """Overnight the previous close is the one the session measures from, so a
+    move made in it counts; 20:00 to 21:00 ET is closed."""
+    plan = _plan("pct_down", 3.0, "previous_close")
+    overnight = datetime(2026, 12, 7, 22, 0, tzinfo=NY)
+    assert (
+        already_met(plan, 96.0, 100.0, overnight)
+        == "NVDA is already down 4.00% from the previous close (last 96.00)"
+    )
+    assert already_met(plan, 96.0, 100.0, datetime(2026, 12, 7, 20, 30, tzinfo=NY)) is None
 
 
 def test_a_move_made_after_the_close_is_met_against_the_close_just_made():

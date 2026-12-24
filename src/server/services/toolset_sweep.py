@@ -12,7 +12,9 @@ lock only to see that nothing (a delete, a move, a scrub) is deciding about the
 machine as it begins, never across the converge: a download can take minutes,
 and those decisions wait at most half a minute for the lock before giving up.
 The sweep and the acquire path take one Redis lease per computer and wait out
-a failure on one shared clock (``toolset.RetryClock``); the machine's own lock
+a failure on one shared clock (``toolset.RetryClock``), which holds a machine
+that cannot converge for a reason of its own files (``toolset.Outcome.STUCK``)
+off for a week; the machine's own lock
 would make a second converge a no-op anyway, so the lease only saves the
 duplicate work.
 """
@@ -87,7 +89,7 @@ class ToolsetSweeper(JitteredSweeper):
         last_activity = row.get("last_activity_at") or row.get("updated_at")
         if not await keeps_running({**row, "last_activity": last_activity}):
             return True
-        async with clock.claim(computer_id) as claim:
+        async with clock.claim(computer_id, str(row["provider_ref"])) as claim:
             if claim.verdict is toolset.Verdict.NO_REDIS:
                 return False
             # Otherwise not due yet, or another holder is converging it.
@@ -124,5 +126,10 @@ class ToolsetSweeper(JitteredSweeper):
         wait = await claim.settle(outcome) or 0.0
         if outcome is toolset.Outcome.BEHIND:
             logger.warning(f"[{self.name}] computer {computer_id} retrying in {wait / 60:.0f} min")
+        elif outcome is toolset.Outcome.STUCK:
+            logger.warning(
+                f"[{self.name}] computer {computer_id} cannot converge under this toolset; "
+                f"retrying in {wait / 86400:.0f} days or under another one"
+            )
         elif outcome is toolset.Outcome.CURRENT:
             logger.info(f"[{self.name}] converged computer {computer_id} to {toolset.target()}")

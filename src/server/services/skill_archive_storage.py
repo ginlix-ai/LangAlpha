@@ -1,13 +1,12 @@
 """Object-storage adapter for user-skill archives (canonical zip bytes).
 
-Same shape as ``memo_binary_storage``: a thin wrapper over ``src.utils.storage``
-that routes archives to the configured object storage when one exists, and
-otherwise signals the caller to fall back to an inline blob on the row.
+A thin wrapper over ``src.utils.storage`` that routes archives to the
+configured object storage when one exists, and otherwise signals the caller to
+fall back to an inline blob on the row.
 
-Keys are content-addressed rather than UUID-based (the one deliberate
-difference from the memo adapter): the canonical re-zip makes identical skill
-content produce identical bytes, so re-uploading an unchanged skill resolves to
-the same key and the PUT is idempotent.
+Keys are content-addressed rather than UUID-based: the canonical re-zip makes
+identical skill content produce identical bytes, so re-uploading an unchanged
+skill resolves to the same key and the PUT is idempotent.
 """
 
 from __future__ import annotations
@@ -62,29 +61,30 @@ def build_storage_key(user_id: str, content_hash: str) -> str:
     return f"user-skills/{user_id}/{content_hash.removeprefix('sha256:')}.zip"
 
 
-def build_library_key(org_id: str, content_hash: str) -> str:
-    """The ``org-library/{org_id}/{hash}.zip`` key of a skill an organization's
-    library holds: its own copy, so a publisher deleting or replacing their
-    skill never takes the library's with it."""
+def build_catalog_key(org_id: str, content_hash: str) -> str:
+    """The ``org-catalog/{org_id}/{hash}.zip`` key of a version an
+    organization's catalog holds: its own copy, so a publisher deleting or
+    replacing their skill never takes a version with it. Versions moved from
+    the organization library keep their ``org-library/`` keys."""
     if not _USER_ID_RE.match(org_id):
         msg = f"Refusing to build storage key for unsafe org_id: {org_id!r}"
         raise SkillArchiveStorageError(msg)
     if not _CONTENT_HASH_RE.match(content_hash):
         msg = f"Refusing to build storage key for unsafe content_hash: {content_hash!r}"
         raise SkillArchiveStorageError(msg)
-    return f"org-library/{org_id}/{content_hash.removeprefix('sha256:')}.zip"
+    return f"org-catalog/{org_id}/{content_hash.removeprefix('sha256:')}.zip"
 
 
-async def store_library_archive(*, org_id: str, content: bytes, content_hash: str) -> str | None:
-    """:func:`store_archive` under the organization library's prefix."""
+async def store_catalog_archive(*, org_id: str, content: bytes, content_hash: str) -> str | None:
+    """:func:`store_archive` under the organization catalog's prefix."""
     if not is_configured():
         return None
-    storage_key = build_library_key(org_id, content_hash)
+    storage_key = build_catalog_key(org_id, content_hash)
     success = await asyncio.to_thread(
         _storage_upload_bytes, storage_key, content, _ARCHIVE_CONTENT_TYPE
     )
     if not success:
-        logger.error("Failed to upload a library skill archive (key=%s)", storage_key)
+        logger.error("Failed to upload a catalog skill archive (key=%s)", storage_key)
         raise SkillArchiveUploadError("Could not store the skill archive. Please retry.")
     return storage_key
 
@@ -100,7 +100,7 @@ async def store_archive(*, user_id: str, content: bytes, content_hash: str) -> s
 
     storage_key = build_storage_key(user_id, content_hash)
     # upload_bytes is a synchronous boto3 call; off-load so we don't block the
-    # event loop (same pattern as memo_binary_storage).
+    # event loop.
     success = await asyncio.to_thread(
         _storage_upload_bytes, storage_key, content, _ARCHIVE_CONTENT_TYPE
     )

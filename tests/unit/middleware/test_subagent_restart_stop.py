@@ -12,17 +12,17 @@ import asyncio
 
 import pytest
 
-from ptc_agent.agent.middleware.background_subagent import run_executor
-from ptc_agent.agent.middleware.background_subagent.outcomes import (
+from harness.agent.middleware.background_subagent import run_executor
+from harness.agent.middleware.background_subagent.outcomes import (
     Outcome,
     is_restart_stop,
 )
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent.registry import (
     RESTART_CANCEL,
     TIME_LIMIT_CANCEL,
     BackgroundTaskRegistry,
 )
-from src.server.contracts.status import RESTART_STOP_ERROR_TYPE
+from harness.agent.wire import RESTART_STOP_ERROR_TYPE
 from src.utils.tracking.per_call_token_tracker import PerCallTokenTracker
 
 
@@ -140,6 +140,6 @@ async def test_a_restart_stop_keeps_its_steers_for_the_resume(failure, returned)
         "cancel_requested_at": datetime.now(timezone.utc),
         "failure": failure,
     }
-    with patch("src.server.database.runs.outbox.settle_task_run_steers", settle):
+    with patch("src.server.database.runs.task_steers.settle_task_run_steers", settle):
         await subagent_runs._settle_steers(MagicMock(), run)
     assert settle.await_args.kwargs["cancelled"] is returned

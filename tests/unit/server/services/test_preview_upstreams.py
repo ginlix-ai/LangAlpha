@@ -15,7 +15,7 @@ from typing import Any
 import httpx
 import pytest
 
-from ptc_agent.core.sandbox.runtime import PreviewInfo
+from harness.core.sandbox.runtime import PreviewInfo
 from src.server.preview_proxy import app as proxy_app
 from src.server.preview_proxy.app import PreviewProxy
 from src.server.services import preview_upstreams

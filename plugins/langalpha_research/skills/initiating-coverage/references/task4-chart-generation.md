@@ -194,7 +194,7 @@ Understanding where each chart's data comes from:
 
 ### From External Sources - 2 charts
 - chart_01: Stock Price Performance → `get_stock_data` (price-data MCP server), `data` bars `{date, open, high, low, close, volume}` oldest first; the index series the same way for the benchmark ticker
-- chart_34: Historical Valuation Multiples → `get_financial_ratios` (`priceToEarningsRatio` from `ratios`, `evToEBITDA` from `key_metrics`)
+- chart_34: Historical Valuation Multiples → `get_financial_ratios` (`price_to_earnings_ratio` from `ratios`, `ev_to_ebitda` from `key_metrics`)
 
 **IMPORTANT**: Require ALL three tasks (1, 2, 3) complete PLUS external data access to create all 25 required charts.
 

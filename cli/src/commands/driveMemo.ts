@@ -1,8 +1,9 @@
+import { CLI_NAME } from "../name.js";
 import { usage } from "../errors.js";
 import type { Flag } from "../args.js";
 import { print, table } from "../output.js";
 import type { Command, Ctx, Row } from "./command.js";
-import { base, by, driveCommand, type Entry, NOTE, noteOf, paged, reword, sh, SPACE, type Version, versionNote, type Who, when } from "./driveApi.js";
+import { base, by, driveCommand, type Entry, NOTE, noteOf, paged, reword, sh, SPACE, spaceFlag, threadOf, type Version, versionNote, type Who, when } from "./driveApi.js";
 
 type Status = "draft" | "final";
 const STATUSES = ["draft", "final"] as const;
@@ -48,10 +49,6 @@ function choice<T extends string>(flag: string, text: string | undefined, allowe
   if (!(allowed as readonly string[]).includes(text)) throw usage(`--${flag} takes ${allowed.join(", ")}`);
   return text as T;
 }
-
-/** `A, b` as `["A", "b"]`; an empty string is an empty list, which clears them. */
-const tickers = (text: string | undefined): string[] | undefined =>
-  text === undefined ? undefined : text.split(",").map((t) => t.trim()).filter(Boolean);
 
 async function setMemo(
   ctx: Pick<Ctx, "api" | "args">,
@@ -131,7 +128,7 @@ export const driveMemo: Command[] = [
     async run(ctx) {
       const path = ctx.args.op("path");
       const st = choice("status", ctx.args.str("status"), STATUSES);
-      const entry = await setMemo(ctx, path, { memo: true, status: st, tickers: tickers(ctx.args.str("tickers")) });
+      const entry = await setMemo(ctx, path, { memo: true, status: st, tickers: ctx.args.list("tickers") });
       print(ctx.json, entry, () => {
         const m = entry.memo;
         const parts = [m?.status ? `status ${m.status}` : "", m?.tickers?.length ? `tickers ${tickerText(m.tickers)}` : ""].filter(Boolean);
@@ -164,10 +161,10 @@ export const driveMemo: Command[] = [
       const { args } = ctx;
       const given = choice("status", args.str("status"), [...STATUSES, "none"] as const);
       const st = given === "none" ? null : given;
-      const list = tickers(args.str("tickers"));
+      const list = args.list("tickers");
       if (st === undefined && list === undefined) throw usage("Pass --status or --tickers");
       const path = args.op("path");
-      const entry = await setMemo(ctx, path, { status: st, tickers: list }, `${path} is not a memo. Mark it first: la drive memo mark ${sh(path)}`);
+      const entry = await setMemo(ctx, path, { status: st, tickers: list }, `${path} is not a memo. Mark it first: ${CLI_NAME} drive memo mark ${sh(path)}${spaceFlag(ctx)}`);
       print(ctx.json, entry, () => {
         const m = entry.memo;
         const lines: string[] = [];
@@ -215,7 +212,7 @@ export const driveMemo: Command[] = [
           tickers: m?.tickers?.length ? tickerText(m.tickers) : "-",
           revised: when(e.modified_at),
           by: by(e.modified_by),
-          thread: e.modified_by?.thread_id,
+          thread: threadOf(e.modified_by),
           versions,
         };
       });
@@ -243,7 +240,7 @@ export const driveMemo: Command[] = [
       for (let n = 0; n < items.length; n++) {
         const i = items[n]!;
         if (i.type !== "version") {
-          rows.push({ version: "--", when: when(i.created_at), who: by(i.actor), thread: i.actor.thread_id, change: eventText(i), note: i.note });
+          rows.push({ version: "--", when: when(i.created_at), who: by(i.actor), thread: threadOf(i.actor), change: eventText(i), note: i.note });
           continue;
         }
         // Consecutive versions of one change are one entry, its versions listed under it.
@@ -251,7 +248,7 @@ export const driveMemo: Command[] = [
         while (i.change_id && end < items.length && (items[end] as VersionItem).type === "version" && (items[end] as VersionItem).change_id === i.change_id) end++;
         const group = items.slice(n, end) as VersionItem[];
         if (group.length === 1) {
-          rows.push({ version: `v${i.seq}`, when: when(i.created_at), who: by(i.actor), thread: i.actor.thread_id, change: lines(i), note: versionNote(i) });
+          rows.push({ version: `v${i.seq}`, when: when(i.created_at), who: by(i.actor), thread: threadOf(i.actor), change: lines(i), note: versionNote(i) });
           continue;
         }
         const oldest = group[group.length - 1]!;
@@ -261,7 +258,7 @@ export const driveMemo: Command[] = [
           version: `v${oldest.seq} to v${i.seq}`,
           when: day(oldest) === day(i) ? when(i.created_at) : `${when(oldest.created_at)} to ${when(i.created_at)}`,
           who: by(i.actor),
-          thread: i.actor.thread_id,
+          thread: threadOf(i.actor),
           // A total is of the whole change: none where a version lacks its counts or older ones were not read.
           change: known.length === group.length && !(cut && end === items.length) ? `+${known.reduce((x, v) => x + v.added!, 0)} -${known.reduce((x, v) => x + v.removed!, 0)}` : "-",
           note: i.note,
@@ -273,7 +270,7 @@ export const driveMemo: Command[] = [
             version: `  v${v.seq}`,
             when: when(v.created_at),
             who: by(v.actor) === by(i.actor) ? "" : by(v.actor),
-            thread: v.actor.thread_id === i.actor.thread_id ? "" : v.actor.thread_id,
+            thread: v.actor.thread_id === i.actor.thread_id ? "" : threadOf(v.actor),
             change: lines(v),
             note: versionNote({ note: null, restored_from: v.restored_from }),
           });
@@ -292,7 +289,8 @@ export const driveMemo: Command[] = [
       const path = ctx.args.op("path");
       const text = ctx.args.opt("reason");
       const carry = ctx.args.has("continue");
-      const forms = `la drive checkout ${sh(path)} '<what you are changing and why>'  or  la drive checkout ${sh(path)} --continue`;
+      const there = spaceFlag(ctx);
+      const forms = `${CLI_NAME} drive checkout ${sh(path)} '<what you are changing and why>'${there}  or  ${CLI_NAME} drive checkout ${sh(path)} --continue${there}`;
       if (text && carry) throw usage(`Pass a reason or --continue, not both: ${forms}`);
       if (!text && !carry) throw usage(`Say what you are changing and why, or pass --continue: ${forms}`);
       const done = await ctx.api.json<Change>("POST", `${base(ctx)}/memo/checkout`, {
@@ -302,7 +300,7 @@ export const driveMemo: Command[] = [
         // Either form adopts a save the chat made through the mount with no check-out.
         const adopted = done.adopted_seq != null ? `v${done.adopted_seq}, the save already made, now has this reason.\n` : "";
         if (carry) return `${adopted}Carrying on: "${done.reason}". Edits to the memo are saved under it.`;
-        return `${adopted}Checked out. Edit the memo where it is; each edit is saved to it under this reason. Later edits that are part of this change need no new check-out, and a different change to the memo gets its own. The check-out ends once this conversation has been quiet for an hour; la drive checkout ${sh(path)} --continue then carries the same change on.`;
+        return `${adopted}Checked out. Edit the memo where it is; each edit is saved to it under this reason. Later edits that are part of this change need no new check-out, and a different change to the memo gets its own. The check-out ends once this conversation has been quiet for an hour; ${CLI_NAME} drive checkout ${sh(path)} --continue${there} then carries the same change on.`;
       });
     },
   }),

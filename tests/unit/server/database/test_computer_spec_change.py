@@ -71,7 +71,7 @@ class TestRecordKeys:
         assert (
             set(claim)
             | set(outcome)
-            | {"from_tier", "started_at", "heartbeat_at", "took_over"}
+            | {"from_tier", "from_ref", "started_at", "heartbeat_at", "took_over"}
             == fields
         )
 
@@ -93,14 +93,16 @@ class TestClaim:
         self, cursor, db
     ):
         """The dead worker persisted its target tier before it died, so the row
-        reads a size the machine may never have reached. The claim puts the
-        tier back where that change started, in the same statement, and names
-        that tier as its from_tier, so the change it becomes is a real one."""
+        reads a size the machine may never have reached. Unless its sandbox
+        was rebuilt, the claim puts the tier back where that change started,
+        in the same statement, and names that tier as its from_tier, so the
+        change it becomes is a real one."""
         await S.claim_computer_spec_change(COMPUTER_ID, target_tier="performance")
         sql = _sql(cursor)
         comp, _, shadow = sql.partition("shadow AS")
+        unsettled = f"({spec_change_stale('c.')} AND NOT {S._REBUILT})"
         revert = (
-            f"CASE WHEN {spec_change_stale('c.')} THEN"
+            f"CASE WHEN {unsettled} THEN"
             " CASE WHEN c.resource_tier = c.spec_change->>'target_tier'"
             " THEN COALESCE(c.spec_change->>'from_tier', c.resource_tier)"
             " ELSE c.resource_tier END"
@@ -108,6 +110,10 @@ class TestClaim:
         )
         assert f"resource_tier = {revert}" in comp
         assert f"'from_tier', COALESCE({revert}, 'standard')" in comp
+        # Only a takeover that cannot tell the machine's size rebuilds blind.
+        assert f"'took_over', to_jsonb({unsettled})" in comp
+        # The baseline comes from the change's tier write, not the claim.
+        assert "jsonb_build_object('from_ref'" not in comp
         # A fresh claim over a finished change leaves the tier as it is: the
         # CASE only fires on a stale record still reading its target.
         assert "ELSE c.resource_tier END" in comp
@@ -171,9 +177,13 @@ class TestSettle:
         ) in update
 
     async def test_failure_leaves_the_owners_mark_alone(self, cursor, db):
+        """Only a failure the rebuild got past, which settles as reached."""
         error = {"code": "unknown", "message": "m", "files": []}
         await S.settle_computer_spec_change(COMPUTER_ID, claim_id="c-1", error=error)
-        assert "sized_by_owner" not in _sql(cursor)
+        assert (
+            f"config = CASE WHEN {S._REBUILT} THEN COALESCE(c.config, '{{}}'::jsonb)"
+            " || jsonb_build_object('sized_by_owner', true) ELSE c.config END"
+        ) in _sql(cursor)
 
     async def test_failure_writes_outcome_and_revert_in_one_statement(
         self, cursor, db
@@ -184,12 +194,25 @@ class TestSettle:
         sql = _sql(cursor)
         comp, _, shadow = sql.partition("shadow AS")
         # The outcome and the revert are the same UPDATE of computers.
-        assert "spec_change = c.spec_change ||" in comp
         assert (
-            "resource_tier = CASE WHEN c.resource_tier = c.spec_change->>'target_tier'"
-            " THEN COALESCE(c.spec_change->>'from_tier', c.resource_tier)"
-            " ELSE c.resource_tier END"
+            f"spec_change = c.spec_change || CASE WHEN {S._REBUILT}"
+            " THEN %(reached)s::jsonb ELSE %(outcome)s::jsonb END"
         ) in comp
+        assert (
+            f"resource_tier = CASE WHEN {S._REBUILT} THEN c.resource_tier ELSE"
+            " CASE WHEN c.resource_tier = c.spec_change->>'target_tier'"
+            " THEN COALESCE(c.spec_change->>'from_tier', c.resource_tier)"
+            " ELSE c.resource_tier END END"
+        ) in comp
+        # Reached only when another sandbox than the one it started on is
+        # bound, built at the target; a record with no from_ref settles failed.
+        assert S._REBUILT == (
+            "COALESCE(c.spec_change ? 'from_ref'"
+            " AND c.provider_ref IS NOT NULL"
+            " AND c.provider_ref IS DISTINCT FROM c.spec_change->>'from_ref'"
+            " AND c.spec_change->>'bound_tier' = c.spec_change->>'target_tier', FALSE)"
+        )
+        assert _params(cursor)["reached"].obj == {"state": "succeeded", "error": None}
         assert "c.spec_change->>'claim_id' = %(claim_id)s" in comp
         # ...and the workspace shadows follow the tier it lands on.
         assert "resource_tier = comp.resource_tier" in shadow

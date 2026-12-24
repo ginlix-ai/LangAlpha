@@ -3,12 +3,9 @@
 Pure functions and a temporary directory: no Docker, no provider, no network.
 The four contracts it pins are the ones a warm sandbox silently depends on --
 the symlink targets, the union ledger, the wrapper preamble, and the layout
-names transcribed into the uploaded client. The ledger's merge runs inside the
-sandbox now, so it is compiled out of the reconcile script and driven over a
-real root rather than called as a host-side function.
+names transcribed into the uploaded client.
 """
 
-import ast
 import hashlib
 import json
 import os
@@ -19,21 +16,21 @@ import sys
 
 import pytest
 
-from ptc_agent.agent.middleware.tool.code_validation import CodeValidationMiddleware
-from ptc_agent.config.core import MCPServerConfig
-from ptc_agent.core import tool_generator as tg
-from ptc_agent.core.mcp_schema import MCPToolInfo
-from ptc_agent.core.paths import SandboxLayout, WorkspaceLayout
-from ptc_agent.core.project_context import ROOT_CLAIM, ProjectContext
-from ptc_agent.core.sandbox import mcp_client_runtime as runtime
-from ptc_agent.core.sandbox.tool_overlay import (
-    _SCRIPT,
-    _build_command,
+from harness.agent.middleware.tool.code_validation import CodeValidationMiddleware
+from harness.config.core import MCPServerConfig
+from harness.core import tool_generator as tg
+from harness.core.mcp_schema import MCPToolInfo
+from harness.core.paths import SandboxLayout, WorkspaceLayout
+from harness.core.project_context import ROOT_CLAIM, ProjectContext
+from harness.core.sandbox import mcp_client_runtime as runtime
+from harness.core.sandbox._tool_reconcile import merge_ledger
+from harness.core.sandbox.asset_installer import RECONCILE
+from harness.core.sandbox.tool_overlay import (
     _relative_link_target,
     overlay_link_plan,
 )
-from ptc_agent.core.sandbox.vault_helper import VAULT_MODULE_SOURCE
-from ptc_agent.core.tool_generator import (
+from harness.core.sandbox.vault_helper import VAULT_MODULE_SOURCE
+from harness.core.tool_generator import (
     MCP_CLIENT_CODEGEN_VERSION,
     ToolFunctionGenerator,
 )
@@ -131,31 +128,11 @@ _HTTP_ENTRY = {
 class _Union:
     """The reconcile's own merge, over a real computer root.
 
-    The merge lives in the sandbox now, under the union's flock, so there is no
-    host-side copy left to import; the functions are compiled out of the script
-    source so these assertions land on the code that actually runs rather than
-    on a transcription of it. The root is a real directory because a claim's
-    liveness is its folder being there, which is the one thing the merge asks
-    the filesystem.
+    The workspace folders determine which claims survive the merge.
     """
 
     def __init__(self, root: str):
         self._root = root
-        module = ast.parse(_SCRIPT)
-        wanted = {"dead_claims", "merge_ledger"}
-        fns = [
-            node
-            for node in module.body
-            if isinstance(node, ast.FunctionDef) and node.name in wanted
-        ]
-        assert {fn.name for fn in fns} == wanted
-        # The script reads its inputs as module globals, filled from the args
-        # file the host uploads beside the wrappers.
-        self._ns: dict = {"os": os, "ROOT": root, "HELD": set()}
-        exec(
-            compile(ast.Module(body=fns, type_ignores=[]), "<tool_overlay>", "exec"),
-            self._ns,
-        )
 
     @staticmethod
     def dir_name(claim: str) -> str:
@@ -165,8 +142,10 @@ class _Union:
         """One workspace's reconcile pass. Its folder exists by then: the sync
         that runs this is the same one that created it."""
         os.makedirs(os.path.join(self._root, self.dir_name(claim)), exist_ok=True)
-        self._ns.update(CLAIM=claim, DIR_NAME=self.dir_name(claim), SERVERS=servers)
-        return self._ns["merge_ledger"](ledger)
+        return merge_ledger(
+            ledger, root=self._root, claim=claim, dir_name=self.dir_name(claim),
+            servers=servers, held=set(),
+        )
 
     def delete_workspace(self, claim: str) -> None:
         os.rmdir(os.path.join(self._root, self.dir_name(claim)))
@@ -513,14 +492,15 @@ class _Computer:
                 project.workspace_id, project.dir_name or "", names
             ),
             "expectedDocs": {name: [] for name in names},
+            "readOnlyHints": {name: [] for name in names},
+            "renderedHints": {name: [] for name in names},
             "links": [list(pair) for pair in overlay_link_plan(self.layout, ws, names)],
             "legacyClient": f"{self.layout.tools}/mcp_client.py",
         }
-        args_path = f"{self.layout.internal}/.union_args.json"
-        with open(args_path, "w", encoding="utf-8") as fh:
-            json.dump(args, fh)
+        source = RECONCILE + "\nprint(json.dumps(reconcile(json.load(sys.stdin))))"
         out = subprocess.run(
-            _build_command(args_path), shell=True, capture_output=True, text=True
+            [sys.executable, "-I", "-c", source],
+            input=json.dumps(args), capture_output=True, text=True,
         )
         assert out.returncode == 0, out.stdout + out.stderr
         return json.loads(out.stdout.strip().splitlines()[-1])
@@ -543,6 +523,15 @@ def computer(tmp_path) -> _Computer:
 
 
 class TestWorkspacesShareOneUnion:
+    @pytest.mark.parametrize("damaged", ["[]", '{"claims":'])
+    def test_reconciliation_does_not_overwrite_a_damaged_ledger(self, computer, damaged):
+        with open(computer.layout.union_ledger, "w", encoding="utf-8") as fh:
+            fh.write(damaged)
+        with pytest.raises(AssertionError, match="Invalid tool ledger|JSONDecodeError"):
+            computer.sync(B, [])
+        with open(computer.layout.union_ledger, encoding="utf-8") as fh:
+            assert fh.read() == damaged
+
     def test_failed_link_does_not_publish_install_version(self, computer, monkeypatch):
         server = _user_server("sec", "https://s")
         computer.sync(A, [server], tool_version="installed")

@@ -21,9 +21,10 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog';
-import { provenanceDisplayKey, countDedupedSources, type ProvenanceRecord } from '@/types/chat';
+import { buildGroups, domainFromUrl, queryText, type SourceRowData, type SourceGroup } from '../utils/sourceGroups';
+import { countDedupedSources, type ProvenanceRecord } from '@/types/chat';
 import type { ProvenanceSourceType } from '@/types/sse';
-import { createFormatter, formatBytes, formatTimestamp } from '@/lib/format';
+import { formatBytes, formatCredits, formatTimestamp } from '@/lib/format';
 import { useLocale } from '@/hooks/useLocale';
 import { AnimatedTabs } from '@/components/ui/animated-tabs';
 import { workspaceRelativePath } from '@/pages/ChatAgent/utils/agentPaths';
@@ -38,18 +39,6 @@ const URL_SOURCE_TYPES = new Set<ProvenanceSourceType>(['web_search', 'web_fetch
 
 /** Source types that resolve to an agent file path (routed via onOpenFile). */
 const FILE_SOURCE_TYPES = new Set<ProvenanceSourceType>(['file_read', 'memo_read', 'memory_read']);
-
-/** Stable display order of source-type groups. */
-const GROUP_ORDER: ProvenanceSourceType[] = [
-  'web_search',
-  'web_fetch',
-  'sec_filing',
-  'market_data',
-  'mcp_tool',
-  'file_read',
-  'memo_read',
-  'memory_read',
-];
 
 /** Shallower than the widget-context deck on purpose: a provenance deck can
  *  hold many results, so collapsed it only hints "there's more behind" with a
@@ -72,8 +61,6 @@ const CARD_CHROME =
   'border-[color:var(--color-shell-edge,var(--color-border-muted))] bg-[color:var(--color-shell-float,var(--color-bg-card))] ' +
   'hover:border-[color:var(--color-shell-edge-hover,var(--color-border-default))] hover:bg-[color:var(--color-shell-float,var(--color-bg-elevated))] ' +
   'focus-visible:ring-2 focus-visible:ring-ring';
-
-const formatCredits = createFormatter({ maximumFractionDigits: 2 });
 
 const TERTIARY = { color: 'var(--color-text-tertiary)' as const };
 
@@ -129,15 +116,6 @@ function SourceThumb({
       )}
     </span>
   );
-}
-
-/** hostname (sans leading www.) for URL identifiers; '' when unparseable. */
-function domainFromUrl(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, '');
-  } catch {
-    return '';
-  }
 }
 
 /** pathname + query of a URL — the part after the origin, used to label a page
@@ -216,97 +194,11 @@ export interface SourcesPanelProps {
   onOpenFile?: (path: string, workspaceId?: string) => void;
 }
 
-interface SourceRowData {
-  /** Stable key for React (representative record_id, or dedup key fallback). */
-  key: string;
-  /** Representative record (the first seen) — drives the row label/icon. */
-  record: ProvenanceRecord;
-  /** Every record sharing this row's (source_type, identifier), in arrival
-   *  order. A single ticker can collect several data products here; the row
-   *  becomes a deck of one card per distinct access. */
-  records: ProvenanceRecord[];
-}
-
-interface SourceGroup {
-  type: ProvenanceSourceType;
-  rows: SourceRowData[];
-}
-
-/** The search query captured on a web_search record (its `args.query`), if any. */
-function queryText(record: ProvenanceRecord): string {
-  const q = record.args?.query;
-  return typeof q === 'string' ? q : '';
-}
-
-/**
- * Row-grouping key. Two source types collapse beyond plain identifier dedup:
- *  - `web_search`: results from one query share a `tool_call_id`, so a whole
- *    search (20 links) becomes one row labeled by the query.
- *  - `web_fetch`: pages from the same origin collapse into one row labeled by
- *    the domain, so reading several pages off one site doesn't spread into a
- *    wall of rows. A lone page from a domain stays a single (leaf) row.
- * Both fall back to the `(source_type, identifier)` dedup when there's nothing
- * to group under (no tool_call_id/query; an unparseable URL). Note this
- * intentionally diverges from the Sources pill's {@link countDedupedSources}:
- * the pill still counts distinct URLs (how many pages were read), while the
- * panel groups them by search / by site.
- */
-function rowKey(record: ProvenanceRecord): string {
-  if (record.source_type === 'web_search') {
-    const search = record.tool_call_id || queryText(record) || record.identifier;
-    return `web_search:${search}`;
-  }
-  if (record.source_type === 'web_fetch') {
-    const domain = domainFromUrl(record.identifier);
-    if (domain) return `web_fetch@${domain}`;
-  }
-  return provenanceDisplayKey(record);
-}
-
-/**
- * Group records by `source_type` in {@link GROUP_ORDER}, then collapse to one
- * row per {@link rowKey} (one row per ticker; one row per web search). Records
- * that share a key are NOT dropped — they're collected on the row so it can
- * become a deck of the distinct accesses/results behind it. Unrecognized types
- * are appended so nothing is silently dropped.
- */
-function buildGroups(records?: Record<string, ProvenanceRecord>): SourceGroup[] {
-  const all = Object.values(records || {});
-  const byType = new Map<ProvenanceSourceType, SourceRowData[]>();
-  const rowByKey = new Map<string, SourceRowData>();
-  for (const record of all) {
-    const dedupKey = rowKey(record);
-    const existing = rowByKey.get(dedupKey);
-    if (existing) {
-      existing.records.push(record);
-      continue;
-    }
-    const row: SourceRowData = {
-      key: record.record_id || dedupKey,
-      record,
-      records: [record],
-    };
-    rowByKey.set(dedupKey, row);
-    const arr = byType.get(record.source_type);
-    if (arr) arr.push(row);
-    else byType.set(record.source_type, [row]);
-  }
-  const ordered: SourceGroup[] = [];
-  for (const type of GROUP_ORDER) {
-    const rows = byType.get(type);
-    if (rows && rows.length > 0) ordered.push({ type, rows });
-  }
-  for (const [type, rows] of byType) {
-    if (!GROUP_ORDER.includes(type)) ordered.push({ type, rows });
-  }
-  return ordered;
-}
-
 /** i18n label for a data-kind slug (e.g. "company_overview" -> "Company
  *  overview"), falling back to a humanized slug. Empty when no slug. */
 function kindLabel(t: TFunction, slug?: string): string {
   if (!slug) return '';
-  return t(`chat.sources.kind.${slug}`, { defaultValue: humanizeType(slug) });
+  return t(`chatView:chat.sources.kind.${slug}`, { defaultValue: humanizeType(slug) });
 }
 
 /** Distinct records, preserving arrival order. `byIdentifier` picks what
@@ -346,9 +238,9 @@ function recordTitle(t: TFunction, record: ProvenanceRecord, root?: string | nul
   // keeps the full path.
   if (FILE_SOURCE_TYPES.has(record.source_type) && !record.title && record.identifier) {
     const rel = workspaceRelativePath(record.identifier, root);
-    return rel || t('chat.sources.workspaceRoot');
+    return rel || t('chatView:chat.sources.workspaceRoot');
   }
-  return record.title || record.identifier || t('chat.sources.unknownSource');
+  return record.title || record.identifier || t('chatView:chat.sources.unknownSource');
 }
 
 /**
@@ -407,8 +299,8 @@ export default function SourcesPanel({
     <div className="shrink-0 px-3 pt-3">
       <AnimatedTabs
         tabs={[
-          { id: 'turn', label: `${t('chat.sources.scope.turn')} (${turnCount})` },
-          { id: 'thread', label: `${t('chat.sources.scope.thread')} (${threadCount})` },
+          { id: 'turn', label: `${t('chatView:chat.sources.scope.turn')} (${turnCount})` },
+          { id: 'thread', label: `${t('chatView:chat.sources.scope.thread')} (${threadCount})` },
         ]}
         value={effectiveScope}
         onChange={(id) => {
@@ -427,7 +319,7 @@ export default function SourcesPanel({
         {scopeSwitch}
         <div className="flex flex-1 items-center justify-center px-6">
           <p className="text-sm" style={TERTIARY}>
-            {t(effectiveScope === 'thread' ? 'chat.sources.emptyThread' : 'chat.sources.empty')}
+            {t(effectiveScope === 'thread' ? 'chatView:chat.sources.emptyThread' : 'chatView:chat.sources.empty')}
           </p>
         </div>
       </div>
@@ -439,7 +331,7 @@ export default function SourcesPanel({
       {scopeSwitch}
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
         {groups.map((group) => {
-          const groupLabel = t(`chat.sources.groups.${group.type}`, { defaultValue: humanizeType(group.type) });
+          const groupLabel = t(`chatView:chat.sources.groups.${group.type}`, { defaultValue: humanizeType(group.type) });
           const collapsed = collapsedGroups.has(group.type);
           return (
             <div key={group.type} className="mb-4">
@@ -447,7 +339,7 @@ export default function SourcesPanel({
                 type="button"
                 onClick={() => toggleGroup(group.type)}
                 aria-expanded={!collapsed}
-                aria-label={`${groupLabel} — ${t(collapsed ? 'chat.sources.expand' : 'chat.sources.collapse')}`}
+                aria-label={`${groupLabel} — ${t(collapsed ? 'chatView:chat.sources.expand' : 'chatView:chat.sources.collapse')}`}
                 className="pf-sources-group-head mb-1.5 flex w-full items-center gap-2 rounded-md px-1 py-0.5 text-left outline-hidden transition-colors hover:bg-(--color-bg-subtle) focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {collapsed ? (
@@ -494,22 +386,29 @@ export default function SourcesPanel({
   );
 }
 
+function SubagentBadge({ record }: { record: ProvenanceRecord }): React.ReactElement | null {
+  const { t } = useTranslation();
+  if (!isTaskAgentId(record.agent)) return null;
+  return (
+    <span className="inline-flex shrink-0 items-center rounded-full bg-(--color-graphite-soft) px-1.5 py-0.5 text-[0.625rem] font-medium text-(--color-graphite)">
+      {t('chatView:chat.sources.subagent')}
+    </span>
+  );
+}
+
 /** The card's inner content: thumb, title/subtitle, optional subagent chip, and
  *  a trailing affordance. Shared by leaf cards and deck cards. */
 function SourceCardBody({
   record,
   title,
   subtitle,
-  subagent,
   trailing,
 }: {
   record: ProvenanceRecord;
   title: string;
   subtitle?: string;
-  subagent?: boolean;
   trailing: React.ReactNode;
 }): React.ReactElement {
-  const { t } = useTranslation();
   return (
     <>
       <SourceThumb record={record} />
@@ -523,14 +422,7 @@ function SourceCardBody({
           </span>
         )}
       </span>
-      {subagent && (
-        <span
-          className="inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[0.625rem] font-medium"
-          style={{ backgroundColor: 'var(--color-accent-soft)', color: 'var(--color-accent-primary)' }}
-        >
-          {t('chat.sources.subagent')}
-        </span>
-      )}
+      <SubagentBadge record={record} />
       {trailing}
     </>
   );
@@ -593,7 +485,7 @@ function SourceRow({
       <button
         type="button"
         onClick={() => onOpenRecord(record)}
-        aria-label={`${title} — ${t('chat.sources.viewDetails')}`}
+        aria-label={`${title} — ${t('chatView:chat.sources.viewDetails')}`}
         className={`group relative ${CARD_CHROME}`}
         style={{ height: GEOMETRY.cardHeight, boxShadow: 'var(--cs-frame-shadow, 0 1px 2px rgba(20, 20, 23, 0.05))' }}
       >
@@ -601,7 +493,6 @@ function SourceRow({
           record={record}
           title={title}
           subtitle={subtitle}
-          subagent={isTaskAgentId(record.agent)}
           trailing={<ViewChevron />}
         />
       </button>
@@ -614,7 +505,7 @@ function SourceRow({
   //  - 'entity' (default, e.g. a ticker): labeled by the entity; cards share it.
   const variant = isWebSearch ? 'query' : isWebFetch ? 'domain' : 'entity';
   const frontLabel = isWebSearch
-    ? queryText(record) || t('chat.sources.groups.web_search')
+    ? queryText(record) || t('chatView:chat.sources.groups.web_search')
     : isWebFetch
       ? domainFromUrl(record.identifier) || title
       : title;
@@ -687,10 +578,10 @@ function SourceDeck({
   // it once here rather than per card in the map below.
   const countKey =
     variant === 'query'
-      ? 'chat.sources.resultCount'
+      ? 'chatView:chat.sources.resultCount'
       : variant === 'domain'
-        ? 'chat.sources.pageCount'
-        : 'chat.sources.sourceCount';
+        ? 'chatView:chat.sources.pageCount'
+        : 'chatView:chat.sources.sourceCount';
 
   return (
     <div
@@ -728,10 +619,10 @@ function SourceDeck({
         // countKey above); fanned, each card shows its own label.
         const subtitle = collapsedFront ? t(countKey, { count: n }) : cardLabel;
         const ariaLabel = collapsedFront
-          ? `${frontLabel} — ${t('chat.sources.expand')}`
+          ? `${frontLabel} — ${t('chatView:chat.sources.expand')}`
           : !isEntity
-            ? `${cardTitle} — ${t('chat.sources.viewDetails')}`
-            : `${frontLabel}${kind ? ` · ${kind}` : ''} — ${t('chat.sources.viewDetails')}`;
+            ? `${cardTitle} — ${t('chatView:chat.sources.viewDetails')}`
+            : `${frontLabel}${kind ? ` · ${kind}` : ''} — ${t('chatView:chat.sources.viewDetails')}`;
         const trailing =
           !fanned && isTop ? (
             <span className="inline-flex shrink-0 items-center gap-1">
@@ -780,7 +671,6 @@ function SourceDeck({
                 record={r}
                 title={collapsedFront ? frontLabel : cardTitle}
                 subtitle={subtitle}
-                subagent={isTaskAgentId(r.agent)}
                 trailing={trailing}
               />
             )}
@@ -829,7 +719,7 @@ function SourceDetailDialog({
   const isFile = record ? FILE_SOURCE_TYPES.has(record.source_type) : false;
   const title = record ? recordTitle(t, record, root) : '';
   const typeLabel = record
-    ? t(`chat.sources.groups.${record.source_type}`, { defaultValue: humanizeType(record.source_type) })
+    ? t(`chatView:chat.sources.groups.${record.source_type}`, { defaultValue: humanizeType(record.source_type) })
     : '';
 
   // Subtitle under the title: the identifier when it adds info beyond the title,
@@ -878,14 +768,7 @@ function SourceDetailDialog({
                 >
                   {typeLabel}
                 </span>
-                {record && isTaskAgentId(record.agent) && (
-                  <span
-                    className="inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[0.625rem] font-medium"
-                    style={{ backgroundColor: 'var(--color-accent-soft)', color: 'var(--color-accent-primary)' }}
-                  >
-                    {t('chat.sources.subagent')}
-                  </span>
-                )}
+                {record && <SubagentBadge record={record} />}
               </div>
               <DialogTitle
                 className="truncate text-base leading-tight"
@@ -914,7 +797,7 @@ function SourceDetailDialog({
             }}
           >
             {canOpenLink ? <ExternalLink className="h-3.5 w-3.5" /> : <FileText className="h-3.5 w-3.5" />}
-            {canOpenLink ? t('chat.sources.actions.openLink') : t('chat.sources.actions.openFile')}
+            {canOpenLink ? t('chatView:chat.sources.actions.openLink') : t('chatView:chat.sources.actions.openFile')}
           </button>
         )}
 
@@ -933,17 +816,17 @@ function FingerprintRows({ record }: { record: ProvenanceRecord }): React.ReactE
   const { t } = useTranslation();
   const locale = useLocale();
   const meta: { label: string; value: string; mono?: boolean; icon?: React.ReactNode }[] = [];
-  if (record.provider) meta.push({ label: t('chat.sources.fingerprint.provider'), value: record.provider });
-  if (record.agent) meta.push({ label: t('chat.sources.fingerprint.agent'), value: record.agent, mono: true });
-  if (record.timestamp) meta.push({ label: t('chat.sources.fingerprint.timestamp'), value: formatTimestamp(record.timestamp, locale) });
+  if (record.provider) meta.push({ label: t('chatView:chat.sources.fingerprint.provider'), value: record.provider });
+  if (record.agent) meta.push({ label: t('chatView:chat.sources.fingerprint.agent'), value: record.agent, mono: true });
+  if (record.timestamp) meta.push({ label: t('chatView:chat.sources.fingerprint.timestamp'), value: formatTimestamp(record.timestamp, locale) });
   if (record.result_sha256)
     meta.push({
-      label: t('chat.sources.fingerprint.checksum'),
+      label: t('chatView:chat.sources.fingerprint.checksum'),
       value: shortSha(record.result_sha256),
       mono: true,
       icon: <Fingerprint className="h-3 w-3 shrink-0" style={TERTIARY} />,
     });
-  if (record.result_size != null) meta.push({ label: t('chat.sources.fingerprint.size'), value: formatBytes(record.result_size, locale), mono: true });
+  if (record.result_size != null) meta.push({ label: t('chatView:chat.sources.fingerprint.size'), value: formatBytes(record.result_size, locale), mono: true });
 
   const cost = record.cost_credits ?? 0;
   const argEntries = record.args ? Object.entries(record.args) : [];
@@ -978,12 +861,12 @@ function FingerprintRows({ record }: { record: ProvenanceRecord }): React.ReactE
       )}
       {cost > 0 && (
         <p className="-mt-2 px-1 text-xs" style={TERTIARY}>
-          {t('chat.sources.cost', { count: formatCredits(cost, locale) })}
+          {t('chatView:chat.sources.cost', { count: formatCredits(cost, locale) })}
         </p>
       )}
       {argEntries.length > 0 && (
         <section>
-          <SectionLabel>{t('chat.sources.fingerprint.arguments')}</SectionLabel>
+          <SectionLabel>{t('chatView:chat.sources.fingerprint.arguments')}</SectionLabel>
           <dl className="flex flex-col gap-1.5">
             {argEntries.map(([key, value]) => {
               const isRedacted = value === REDACTED;
@@ -1007,7 +890,7 @@ function FingerprintRows({ record }: { record: ProvenanceRecord }): React.ReactE
       )}
       {record.result_snippet && (
         <section>
-          <SectionLabel>{t('chat.sources.fingerprint.snippet')}</SectionLabel>
+          <SectionLabel>{t('chatView:chat.sources.fingerprint.snippet')}</SectionLabel>
           <div
             className="max-h-64 overflow-y-auto whitespace-pre-wrap wrap-break-word rounded-lg px-3 py-2.5 font-mono text-xs leading-relaxed"
             style={{

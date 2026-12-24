@@ -19,7 +19,7 @@ import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { cn } from '@/lib/utils';
-import ConfirmDialog from '@/pages/Dashboard/components/ConfirmDialog';
+import ConfirmDialog from '@/components/ui/confirm-dialog';
 
 import { useComputers } from '../hooks/useComputers';
 import { useFilesRestoreChoice } from '../hooks/useFilesRestoreChoice';
@@ -43,7 +43,7 @@ export function RestoreOffer({ workspaceId, variant, className }: RestoreOfferPr
   const offeredAt = workspace?.files_restore_offered_at;
   const { data: computerData } = useComputers({ enabled: !!offeredAt });
   const now = useNow(60_000, !!offeredAt);
-  const choice = useFilesRestoreChoice(workspaceId, t('workspace.restoreOffer.failed', "Couldn't restore the files"));
+  const choice = useFilesRestoreChoice(workspaceId, t('workspaces:workspace.restoreOffer.failed', "Couldn't restore the files"));
   const [confirmingKeep, setConfirmingKeep] = useState(false);
 
   if (!offeredAt) return null;
@@ -53,26 +53,26 @@ export function RestoreOffer({ workspaceId, variant, className }: RestoreOfferPr
   const notice = variant === 'notice';
 
   const missing = computerName
-    ? t('workspace.restoreOffer.missing', "This workspace's folder is missing on {{computer}}.", { computer: computerName })
-    : t('workspace.restoreOffer.missingUnnamed', "This workspace's folder is missing.");
+    ? t('workspaces:workspace.restoreOffer.missing', "This workspace's folder is missing on {{computer}}.", { computer: computerName })
+    : t('workspaces:workspace.restoreOffer.missingUnnamed', "This workspace's folder is missing.");
   const prompt = backupTime
-    ? t('workspace.restoreOffer.prompt', 'Restore it from the backup taken {{time}}?', { time: backupTime })
-    : t('workspace.restoreOffer.promptUndated', 'Restore it from its backup?');
+    ? t('workspaces:workspace.restoreOffer.prompt', 'Restore it from the backup taken {{time}}?', { time: backupTime })
+    : t('workspaces:workspace.restoreOffer.promptUndated', 'Restore it from its backup?');
 
   const actions = choice.pending !== null ? (
     <span className="flex items-center gap-1.5 text-xs" role="status" style={{ color: 'var(--color-text-secondary)' }}>
       <Loader size={12} className="text-(--color-accent-primary)" />
       {choice.pending
-        ? t('workspace.restoreOffer.restoring', 'Restoring files…')
-        : t('workspace.restoreOffer.keeping', 'Keeping the folder empty…')}
+        ? t('workspaces:workspace.restoreOffer.restoring', 'Restoring files…')
+        : t('workspaces:workspace.restoreOffer.keeping', 'Keeping the folder empty…')}
     </span>
   ) : (
     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
       <Button size="sm" variant="ghost" className={ACTION_CLASS} onClick={() => setConfirmingKeep(true)}>
-        {t('workspace.restoreOffer.keepEmpty', 'Keep it empty')}
+        {t('workspaces:workspace.restoreOffer.keepEmpty', 'Keep it empty')}
       </Button>
       <Button size="sm" className={ACTION_CLASS} onClick={() => choice.choose(true)}>
-        {t('workspace.restoreOffer.restore', 'Restore files')}
+        {t('workspaces:workspace.restoreOffer.restore', 'Restore files')}
       </Button>
     </div>
   );
@@ -112,12 +112,12 @@ export function RestoreOffer({ workspaceId, variant, className }: RestoreOfferPr
       <ConfirmDialog
         open={confirmingKeep}
         onOpenChange={setConfirmingKeep}
-        title={t('workspace.restoreOffer.keepEmptyTitle', 'Keep the folder empty?')}
+        title={t('workspaces:workspace.restoreOffer.keepEmptyTitle', 'Keep the folder empty?')}
         message={t(
-          'workspace.restoreOffer.keepEmptyBody',
+          'workspaces:workspace.restoreOffer.keepEmptyBody',
           "The backup then follows the folder as it is now, so the files in it can't be restored afterwards.",
         )}
-        confirmLabel={t('workspace.restoreOffer.keepEmptyConfirm', 'Keep it empty')}
+        confirmLabel={t('workspaces:workspace.restoreOffer.keepEmptyConfirm', 'Keep it empty')}
         onConfirm={() => choice.choose(false)}
       />
     </div>

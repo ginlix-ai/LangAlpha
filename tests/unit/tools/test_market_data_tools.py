@@ -8,10 +8,11 @@ from zoneinfo import ZoneInfo
 
 import pytest
 import pytz
-from market_protocol import InvalidSymbol
+from market_protocol import InvalidSymbol, MarketPhase
 
 from src.tools.market_data._shared import _normalize_market_bars
-from src.tools.market_data.company import _quote_heading, fetch_company_overview
+from src.tools.market_data.company import fetch_company_overview
+from src.tools.market_data.company_quote import _quote_heading
 from src.tools.market_data.display import resolve_ref
 from src.tools.market_data.market_overview import (
     fetch_market_overview,
@@ -345,6 +346,40 @@ class TestFormatPriceSummary:
 
 class TestFetchDailyPrices:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("days, chart_currency, expected_interval", [
+        (5, "USD", "5min"), (20, "USD", "1hour"), (5, "GBP", "daily"),
+    ])
+    async def test_london_dollar_bars_label_table_summary_and_chart(self, days, chart_currency, expected_interval):
+        start = int(datetime(2025, 1, 3, 8, tzinfo=timezone.utc).timestamp() * 1000)
+        step_ms = (5 if days == 5 else 60) * 60_000
+        intraday = [
+            dict(bar, currency=chart_currency, time=start + i * step_ms)
+            for i, bar in enumerate(_make_provider_bars(6, base_price=160))
+        ]
+        provider = _make_fake_market_provider(
+            daily_bars=[dict(bar, currency="USD") for bar in _make_provider_bars(days)],
+            intraday_bars=intraday,
+            source="yfinance",
+        )
+        provider.get_snapshots.return_value = []
+        with patch(f"{_PRICES_MOD}.get_market_data_provider", return_value=provider):
+            content, artifact = await fetch_daily_prices("CSPX.L", limit=days)
+        assert "$150.00" in content and "£" not in content
+        assert artifact["price_currency"] == "USD"
+        assert artifact["chart_interval"] == expected_interval
+        chart = artifact["chart_ohlcv"]
+        if expected_interval == "daily":
+            assert chart == artifact["ohlcv"]
+            assert [row["date"] for row in chart] == [f"2025-01-{day:02d}" for day in range(1, days + 1)]
+            assert [row["close"] for row in chart] == [151 + i * 0.5 for i in range(days)]
+        else:
+            assert [row["date"] for row in chart] == [
+                datetime.fromtimestamp(bar["time"] / 1000, ZoneInfo("Europe/London")).strftime("%Y-%m-%d %H:%M:%S")
+                for bar in intraday
+            ]
+            assert [row["close"] for row in chart] == [161 + i * 0.5 for i in range(6)]
+
+    @pytest.mark.asyncio
     async def test_side_reads_record_no_fallback_the_answer_did_not_take(self):
         # The live stamp and the intraday chart are extras to the daily table:
         # their misses are not the answer's, so they stay out of its note.
@@ -570,7 +605,7 @@ class TestDailyPricesOutcome:
 
         source = AsyncMock()
         source.get_daily = AsyncMock(side_effect=raised, return_value=[])
-        provider = MarketDataProvider([ProviderEntry("ginlix", source, markets)])
+        provider = MarketDataProvider([ProviderEntry("us-feed", source, markets)])
         client = _RecordingClient()
 
         with patch(f"{_PRICES_MOD}.get_market_data_provider", return_value=provider):
@@ -705,6 +740,39 @@ class TestChartSeriesProvenance:
                 content, _ = await fetch_daily_prices("600519.SS", limit=5)
             assert f"**Prices:** {words}, from {source}" in content
 
+    @pytest.mark.asyncio
+    async def test_the_daily_rows_name_the_treatment_their_series_stated(self):
+        # A series reads as what it says it is: tushare's stating another
+        # treatment than its row's qfq, or that of a publisher no table lists,
+        # whose row would read split-adjusted.
+        from src.data_client.base import SeriesFetch
+        from src.data_client.normalize import stated_lineage
+
+        raw_eod = stated_lineage({"price_treatment": "raw", "tier": "eod"})
+        for symbol, source in (("600519.SS", "tushare"), ("AAPL", "acme")):
+            provider = _make_fake_market_provider(daily_bars=_make_provider_bars(5), source=source)
+            provider.get_daily_with_source.return_value = SeriesFetch(
+                _make_provider_bars(5), source, False, raw_eod,
+            )
+            with patch(f"{_PRICES_MOD}.get_market_data_provider", return_value=provider):
+                content, _ = await fetch_daily_prices(symbol, limit=5)
+            assert f"**Prices:** unadjusted, from {source}" in content
+
+
+    @pytest.mark.asyncio
+    async def test_the_rows_are_credited_to_the_publisher_their_series_stated(self):
+        from src.data_client.base import SeriesFetch
+        from src.data_client.normalize import StatedLineage
+
+        provider = _make_fake_market_provider(daily_bars=_make_provider_bars(5), source="carrier")
+        provider.get_daily_with_source.return_value = SeriesFetch(
+            _make_provider_bars(5), "carrier", False, StatedLineage(publisher="acme"),
+        )
+        with patch(f"{_PRICES_MOD}.get_market_data_provider", return_value=provider):
+            content, artifact = await fetch_daily_prices("AAPL", limit=5)
+        assert "from acme" in content and "carrier" not in content
+        assert artifact["source"] == "acme"
+
 
 class TestFreshnessStamp:
     @pytest.mark.asyncio
@@ -719,6 +787,7 @@ class TestFreshnessStamp:
         with patch(f"{_PRICES_MOD}.get_market_data_provider", return_value=provider), \
              patch("src.tools.market_data.quote_format.get_market_session",
                    return_value=("REGULAR_HOURS", _FIXED_ET)), \
+             patch("src.tools.market_data.quote_format.venue_phase", return_value=MarketPhase.REGULAR), \
              patch("src.data_client.freshness._now", side_effect=lambda now: now or _FIXED_ET):
             content, _ = await fetch_daily_prices("AAPL", limit=5)
         assert content.startswith("[Live: AAPL $211.50")
@@ -755,6 +824,22 @@ class TestFreshnessStamp:
 # ---------------------------------------------------------------------------
 
 class TestFetchCompanyOverview:
+    @pytest.mark.asyncio
+    async def test_dollar_quoted_london_listing_uses_dollars_for_price_and_target(self):
+        financial = _make_fake_financial_source(
+            profile_data=[{"price": 40, "currency": "USD", "exchange": "LSE"}],
+            price_target_consensus=[{"targetMedian": 50, "targetConsensus": 50}],
+        )
+        with (
+            patch(f"{_COMPANY_MOD}.get_financial_data_provider", return_value=_make_fake_financial_provider(financial)),
+            patch(f"{_COMPANY_MOD}._snapshot", return_value=None),
+            patch(f"{_COMPANY_MOD}._fmp_request", return_value=[]),
+        ):
+            content, artifact = await fetch_company_overview("CSPX.L")
+        assert artifact["currency"] == "USD"
+        assert "Current Price: $40.00" in content
+        assert "$50.00 (+25.0% from current)" in content
+
     @pytest.fixture
     def full_profile(self):
         return [{
@@ -901,11 +986,11 @@ class TestFetchCompanyOverview:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("stable", [False, True], ids=["legacy", "stable"])
     async def test_cn_metrics_render_through_the_cn_source(self, stable):
-        """ginlix-data's CN snapshot rows carry no TTM suffix; the cn source
+        """LangAlpha Data's CN snapshot rows carry no TTM suffix; the cn source
         renames them to FMP's keys, so the table fills from the same reads,
         whether the rows use FMP's legacy spellings or its stable ones."""
         from src.data_client.financial_data_provider import MarketRoute, RoutedFinancialSource
-        from src.data_client.ginlix_data.cn_financial import GinlixDataCnFinancialSource
+        from src.data_client.langalpha_data.cn_financial import LangAlphaDataCnFinancialSource
 
         pe, de = ("priceToEarningsRatio", "debtToEquityRatio") if stable else ("peRatio", "debtToEquity")
         rows = {
@@ -940,7 +1025,7 @@ class TestFetchCompanyOverview:
         client.get_fundamentals_v2 = AsyncMock(side_effect=lambda key, kind, **_: rows.get(kind, []))
         financial = RoutedFinancialSource(
             default=_make_fake_financial_source(profile_data=[]),
-            by_market={"cn": MarketRoute(GinlixDataCnFinancialSource(client))},
+            by_market={"cn": MarketRoute(LangAlphaDataCnFinancialSource(client))},
         )
         provider = _make_fake_financial_provider(financial=financial)
         market = MagicMock()
@@ -1118,6 +1203,8 @@ class TestFetchCompanyOverview:
             patch(f"{_COMPANY_MOD}._fmp_request", return_value=[]),
             patch("src.tools.market_data.quote_format.get_market_session",
                   return_value=("REGULAR_HOURS", _FIXED_ET)),
+            # The row's own venue clock too, which a run at night reads as overnight.
+            patch("src.tools.market_data.quote_format.venue_phase", return_value=MarketPhase.REGULAR),
             patch("src.data_client.freshness._now", side_effect=lambda now: now or _FIXED_ET),
         ):
             content, artifact = await fetch_company_overview("AAPL")
@@ -1509,6 +1596,35 @@ class TestFetchSectorPerformance:
         assert artifact["in_progress"] is forming
 
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("tier", "forming"), [(None, False), ("delayed_15m", True)])
+    async def test_a_fund_series_settles_on_the_tier_it_states(self, tier, forming):
+        # 16:10 ET: a realtime series has settled at the close; one stating a
+        # 15-minute delay has not shown the close yet.
+        from src.data_client.base import SeriesFetch
+        from src.data_client.normalize import stated_lineage
+
+        bars = _fund_bars([("2026-11-03", 100.0), ("2026-11-04", 101.0)])
+        moment = datetime(2026, 11, 4, 16, 10, tzinfo=ZoneInfo("America/New_York"))
+
+        class _AfterClose(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return moment.astimezone(tz)
+
+        async def daily(symbol, **kwargs):
+            stated = stated_lineage({"tier": tier}) if tier else None
+            return SeriesFetch(bars if symbol == "XLK" else [], "acme", False, stated)
+
+        provider = AsyncMock()
+        provider.get_daily_with_source = AsyncMock(side_effect=daily)
+        with patch(f"{_MKT_MOD}.datetime", _AfterClose), \
+             patch("src.data_client.normalize.datetime", _AfterClose), \
+             patch(f"{_MKT_MOD}.get_market_data_provider", return_value=provider):
+            _, artifact = await fetch_sector_performance()
+        assert artifact["in_progress"] is forming
+
+
 # ---------------------------------------------------------------------------
 # fetch_market_overview
 # ---------------------------------------------------------------------------
@@ -1604,7 +1720,7 @@ class TestFetchMarketOverview:
 
         source = AsyncMock()
         source.get_daily = AsyncMock(side_effect=raised, return_value=[])
-        provider = MarketDataProvider([ProviderEntry("ginlix", source, markets)])
+        provider = MarketDataProvider([ProviderEntry("us-feed", source, markets)])
         client = _RecordingClient()
 
         with patch(f"{_MKT_MOD}.get_market_data_provider", return_value=provider):
@@ -2396,7 +2512,7 @@ class TestFetchMarketMovers:
     async def test_vendor_row_is_priced_at_its_last_trade(self):
         """The vendor's row has no price or name field: the last trade is the
         price its change was measured at, the day bar's close stands in."""
-        from src.data_client.ginlix_data.market_intel_source import GinlixMarketIntelSource
+        from src.data_client.langalpha_data.market_intel_source import LangAlphaDataMarketIntelSource
 
         movers = [
             {"ticker": "ZZZZ", "change": 1.5, "change_percent": 50.0,
@@ -2406,7 +2522,7 @@ class TestFetchMarketMovers:
         # The vendor row reaches the tool through the source that shapes it.
         client = AsyncMock()
         client.get_movers = AsyncMock(return_value=movers)
-        provider = _make_fake_financial_provider(intel=GinlixMarketIntelSource(client))
+        provider = _make_fake_financial_provider(intel=LangAlphaDataMarketIntelSource(client))
 
         with patch(f"{_QUOTES_MOD}.get_financial_data_provider", return_value=provider):
             content, artifact = await fetch_market_movers(direction="gainers")
@@ -2478,6 +2594,23 @@ class TestFetchMarketMovers:
         assert "**Prices:** each stock's latest trade on 2026-11-03 (ET)" in content
         assert "| +262.40% | 19:59 Extended Hours |" in content
         assert "| +40.00% | 13:11 Regular Hours |" in content
+
+    @pytest.mark.asyncio
+    async def test_an_overnight_trade_names_its_session(self):
+        # Monday 2026-12-07 22:00 ET and Tuesday 02:00 ET: the overnight session.
+        evening = int(datetime(2026, 12, 8, 3, 0, tzinfo=timezone.utc).timestamp() * 1000)
+        night = int(datetime(2026, 12, 8, 7, 0, tzinfo=timezone.utc).timestamp() * 1000)
+        movers = [
+            _mover("NITE", price=5.0, change_percent=30.0, traded_at=night),
+            _mover("EVEN", price=2.0, change_percent=20.0, traded_at=evening),
+        ]
+        provider = _make_fake_financial_provider(intel=_make_fake_intel_source(movers=movers))
+
+        with patch(f"{_QUOTES_MOD}.get_financial_data_provider", return_value=provider):
+            content, _ = await fetch_market_movers(direction="gainers")
+
+        assert "| +30.00% | 02:00 Overnight |" in content
+        assert "| +20.00% | 2026-12-07 22:00 Overnight |" in content
 
     @pytest.mark.asyncio
     async def test_the_closing_cross_and_an_older_trade_read_as_what_they_are(self):
@@ -2829,6 +2962,17 @@ class TestFetchQuote:
             yield
 
     @pytest.mark.asyncio
+    async def test_different_quote_currencies_on_one_venue(self):
+        provider = _make_fake_snapshot_provider([
+            {"symbol": "CSPX.L", "price": 792.91, "currency": "USD"},
+            {"symbol": "VOD.L", "price": 1.25, "currency": "GBP"},
+        ])
+        with patch(f"{_QCS_MOD}.get_market_data_provider", return_value=provider):
+            content, artifact = await fetch_quote(["CSPX.L", "VOD.L"])
+        assert "$792.91" in content and "£1.25" in content
+        assert [row["currency"] for row in artifact["quotes"]] == ["USD", "GBP"]
+
+    @pytest.mark.asyncio
     async def test_multi_symbol_quotes(self):
         snaps = [
             {"symbol": "NVDA", "price": 231.0, "change_percent": 2.31,
@@ -3081,6 +3225,16 @@ class TestFetchQuote:
         content, artifact = await fetch_quote([])
         assert "No symbols" in content
         assert artifact["quotes"] == []
+
+    @pytest.mark.asyncio
+    async def test_more_than_twenty_symbols_are_refused_not_cut(self):
+        provider = _make_fake_snapshot_provider([])
+        symbols = [f"S{i:02d}" for i in range(21)] + ["S00"]
+        with patch(f"{_QCS_MOD}.get_market_data_provider", return_value=provider):
+            content, artifact = await fetch_quote(symbols)
+        assert "21 given, up to 20 per call" in content
+        assert artifact["quotes"] == []
+        provider.get_snapshots.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_asset_type_coerced_to_known_values(self):
@@ -3449,7 +3603,7 @@ class TestOverviewOneArtifact:
         # Each call stamps its own instant: freshness, and as_of_local when the
         # quote carries no print time and the retrieval clock stands in.
         quote = {k: v for k, v in artifact["quote"].items()
-                 if k not in ("freshness", "as_of_local")}
+                 if k not in ("freshness", "as_of_local", "asOfTs")}
         return {**artifact, "quote": quote}
 
     @pytest.mark.asyncio
@@ -3465,6 +3619,25 @@ class TestOverviewOneArtifact:
         assert rest["currency"] == "HKD" and rest["reportedCurrency"] == "CNY"
         # A CN-style quote carries no P/E; the TTM ratio stands in.
         assert rest["quote"]["pe"] == 22.0
+
+    @pytest.mark.asyncio
+    async def test_a_snapshot_block_says_when_its_last_trade_printed(self):
+        """Overnight a reader may show the last trade as the night's print only
+        when it printed tonight, so the block carries the trade's time, its own
+        clock and the night's move."""
+        row = {"symbol": "0001.HK", "price": 500.0, "previous_close": 495.0,
+               "last_trade_price": 501.0, "last_trade_at": 1_797_000_000_000,
+               "overnight_trading_change": -1.0, "overnight_trading_change_percent": -0.2}
+        p1, p2, p3 = self._patches()
+        with p1, p2 as mdp_factory, p3:
+            mdp_factory.return_value.get_snapshots = AsyncMock(return_value=[row])
+            before = int(datetime.now(timezone.utc).timestamp() * 1000)
+            _, artifact = await fetch_company_overview("0001.HK")
+        quote = artifact["quote"]
+
+        assert quote["lastTradePrice"] == 501.0 and quote["lastTradeAt"] == 1_797_000_000_000
+        assert (quote["overnightTradingChange"], quote["overnightTradingChangePct"]) == (-1.0, -0.2)
+        assert before <= quote["asOfTs"] <= before + 60_000
 
     @pytest.mark.asyncio
     async def test_agent_text_prints_earnings_in_the_listings_currency(self):

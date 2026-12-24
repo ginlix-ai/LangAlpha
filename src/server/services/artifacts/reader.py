@@ -5,13 +5,14 @@ computer, or the copy stored for one that is not, as its ``ReadMode`` allows.
 from __future__ import annotations
 
 import shlex
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Protocol
 
-from ptc_agent.core.sandbox.runtime import SandboxTransientError
+from harness.core.sandbox.runtime import SandboxTransientError
+from src.server.database.drive.records import Entry
 from src.server.services.persistence.file import FilePersistenceService
 from src.server.services.persistence.transfer import EXCLUDE_DIR_NAMES
 from src.server.services.served_paths import may_be_artifact
@@ -191,6 +192,11 @@ class Reader:
     files: FileSource
     work_dir: str
     previous_dirs: tuple[str, ...]
+    #: Where a Markdown file's relative references start: its own folder, as
+    #: the Drive reads them, or the top of the workspace, as the file panel does.
+    markdown_beside: bool = False
+    #: The Drive file found at each path so far; a workspace's has none.
+    entries: Mapping[str, Entry] = field(default_factory=dict)
 
 
 @asynccontextmanager

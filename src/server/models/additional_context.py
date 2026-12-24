@@ -8,6 +8,7 @@ Contexts are fetched, formatted, and appended to user messages before processing
 from datetime import datetime
 from uuid import UUID
 from typing import Annotated, Any, Literal, Optional, List, Union
+from chartkit.schema import Timeframe
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -17,8 +18,6 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-
-from src.tools.chart_annotation.schemas import Timeframe
 
 
 class AdditionalContextBase(BaseModel):
@@ -73,6 +72,9 @@ class DirectiveContext(AdditionalContextBase):
 #: (ShowWidget's ``sendPrompt(text, data)``), which the web app spells the same
 #: (``SHOW_WIDGET_CONTEXT_TYPE``).
 SENT_BY_WIDGET_TYPE = "chat.show_widget"
+
+#: The ``widget_type`` of what the user did in a connector's page in the chat.
+MCP_APP_TYPE = "chat.mcp_app"
 
 
 class WidgetContext(AdditionalContextBase):

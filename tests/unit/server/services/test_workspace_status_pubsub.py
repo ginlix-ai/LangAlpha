@@ -8,13 +8,14 @@ Focus on the contract callers depend on:
 - Redis-disabled paths are no-ops / return None so callers fall back cleanly
 """
 
+import asyncio
 import json
+from datetime import datetime, timezone
 
 import pytest
 
-from src.config.settings import get_redis_socket_connect_timeout
-from src.server.services import workspace_status_pubsub
-from src.server.services.workspace_status_pubsub import (
+from src.server.ports import workspace_status_pubsub
+from src.server.ports.workspace_status_pubsub import (
     publish_computer_status_change,
     publish_status_change,
     status_channel,
@@ -80,7 +81,7 @@ def _install_cache(monkeypatch, cache):
         return cache.client
 
     monkeypatch.setattr(
-        workspace_status_pubsub, "_get_pubsub_client", _fake_pubsub_client
+        workspace_status_pubsub, "pubsub_client", _fake_pubsub_client
     )
 
 
@@ -150,6 +151,42 @@ async def test_computer_publish_names_only_the_machine(monkeypatch):
     channel, payload = client.published[0]
     assert channel == status_channel("comp-1")
     assert json.loads(payload) == {"computer_id": "comp-1", "status": "stopped"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stopped_at", "sent"),
+    [
+        (datetime(2026, 12, 8, 7, 0, tzinfo=timezone.utc), "2026-12-08T07:00:00+00:00"),
+        (None, None),
+    ],
+)
+async def test_the_owners_feed_hears_the_change_with_when_it_stopped(
+    monkeypatch, stopped_at, sent
+):
+    """The web shows an own machine that went away by when it went, without
+    a read of the row."""
+    from unittest.mock import AsyncMock
+
+    from src.server.ports import thread_lifecycle_feed
+
+    _install_cache(monkeypatch, _FakeCache(enabled=True, client=_FakeRedisClient()))
+    feed = AsyncMock()
+    monkeypatch.setattr(thread_lifecycle_feed, "publish_user_event", feed)
+
+    await publish_computer_status_change(
+        "comp-1", "stopped", owner="user-1", stopped_at=stopped_at
+    )
+
+    feed.assert_awaited_once_with(
+        "user-1",
+        {
+            "type": "computer_status",
+            "computer_id": "comp-1",
+            "status": "stopped",
+            "stopped_at": sent,
+        },
+    )
 
 
 @pytest.mark.asyncio
@@ -237,62 +274,10 @@ async def test_subscribe_yields_none_when_the_dedicated_pool_is_unavailable(
     async def _no_pool(_cache):
         return None
 
-    monkeypatch.setattr(workspace_status_pubsub, "_get_pubsub_client", _no_pool)
+    monkeypatch.setattr(workspace_status_pubsub, "pubsub_client", _no_pool)
 
     async with subscribe_to_status("ws-1") as wait:
         assert wait is None
-
-
-@pytest.mark.asyncio
-async def test_pool_build_failure_returns_none_and_backs_off(monkeypatch):
-    monkeypatch.setattr(workspace_status_pubsub, "_pubsub_client", None)
-    monkeypatch.setattr(workspace_status_pubsub, "_pubsub_retry_after", 0.0)
-    calls = {"n": 0}
-
-    def _boom(*_args, **_kwargs):
-        calls["n"] += 1
-        raise ValueError("unparseable url")
-
-    monkeypatch.setattr(
-        workspace_status_pubsub.ConnectionPool, "from_url", staticmethod(_boom)
-    )
-
-    cache = _FakeCache(enabled=True, client=_FakeRedisClient())
-    assert await workspace_status_pubsub._get_pubsub_client(cache) is None
-    # Second call inside the cooldown must not retry a build that can't work.
-    assert await workspace_status_pubsub._get_pubsub_client(cache) is None
-    assert calls["n"] == 1
-
-
-@pytest.mark.asyncio
-async def test_pubsub_pool_bounds_connect_but_leaves_reads_blocking(monkeypatch):
-    """Pins the deliberate timeout asymmetry on the dedicated pubsub pool.
-
-    redis-py aliases socket_connect_timeout to socket_timeout when it is unset,
-    so omitting both left every fresh connection — including the AUTH handshake
-    read that a password-bearing URL forces — on the OS SYN timeout (~75-130s).
-    socket_timeout stays None on purpose: subscribers park on blocking reads and
-    every reader passes its own explicit get_message timeout.
-    """
-    monkeypatch.setattr(workspace_status_pubsub, "_pubsub_client", None)
-    monkeypatch.setattr(workspace_status_pubsub, "_pubsub_pool", None)
-    monkeypatch.setattr(workspace_status_pubsub, "_pubsub_retry_after", 0.0)
-
-    cache = _FakeCache(
-        enabled=True,
-        client=_FakeRedisClient(),
-        url="redis://:pw@localhost:6379/0",
-    )
-    assert await workspace_status_pubsub._get_pubsub_client(cache) is not None
-
-    pool = workspace_status_pubsub.peek_status_pubsub_pool()
-    assert pool is not None
-    # from_url only parses the URL and make_connection performs no I/O, so this
-    # reads the real post-aliasing values off a genuine redis-py connection.
-    conn = pool.make_connection()
-    assert conn.socket_connect_timeout == get_redis_socket_connect_timeout()
-    assert conn.socket_connect_timeout > 0
-    assert conn.socket_timeout is None
 
 
 @pytest.mark.asyncio
@@ -395,7 +380,7 @@ async def test_wait_reports_error_without_pacing(monkeypatch):
     async def _fake_sleep(delay):
         slept.append(delay)
 
-    monkeypatch.setattr(workspace_status_pubsub.asyncio, "sleep", _fake_sleep)
+    monkeypatch.setattr(asyncio, "sleep", _fake_sleep)
 
     async with subscribe_to_status("ws-1") as wait:
         assert await wait(0.1) == ("error", None)

@@ -4,9 +4,11 @@
  * Login Items, pairing), then this Mac as a computer. The page around it
  * owns the title and the footer, so the computer step can show it too.
  */
+import { BRAND_NAME } from '@/config/brand';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Check, Laptop } from 'lucide-react';
 import { CreateRefusal } from '@/pages/ChatAgent/components/addComputer';
+import { KeepAwakeQuestion } from '@/pages/ChatAgent/components/keepAwakeUi';
 import { ArtFrame } from '@/pages/ChatAgent/components/machineArt/ArtFrame';
 import { MachineArt } from '@/pages/ChatAgent/components/machineArt/MachineArt';
 import { Group, ROW_CARD } from '@/components/modelAccess/parts';
@@ -72,7 +74,7 @@ export function ThisMacPairingBody({ pairing, account }: { pairing: ThisMacPairi
           <Group>
             <AccessRow
               icon={<Laptop />}
-              name="LangAlpha"
+              name={BRAND_NAME}
               detail={t(`${T}.step.loginItemsPath`)}
               wrapDetail
               action={<RowButton onClick={pairing.retry}>{t(`${T}.openLoginItems`)}</RowButton>}
@@ -100,6 +102,7 @@ export function ThisMacPairingBody({ pairing, account }: { pairing: ThisMacPairi
               status="connected"
             />
           </Group>
+          {stage === 'paired' && <KeepAwakeQuestion computer={computer} className="mt-4" />}
         </div>
       )}
     </div>

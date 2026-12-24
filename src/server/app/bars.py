@@ -13,7 +13,7 @@ three access modes over the same envelope-v4 cache the legacy router uses:
 """
 
 import logging
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Query
@@ -26,6 +26,7 @@ from market_protocol import (
     OhlcvBar,
     Series,
     SeriesHeader,
+    Tier,
     served_display_decimals,
     served_display_unit,
     to_canonical,
@@ -34,9 +35,11 @@ from market_protocol import (
 from market_protocol.intervals import is_intraday_schema, legacy_for_schema
 from src.data_client.freshness import measure_bars, measure_daily
 from src.data_client.instrument_clock import clock_for
+from src.server.services.cache._ohlcv_envelope import series_publisher
 from src.server.services.cache.daily_cache_service import DailyCacheService
 from src.server.services.cache.intraday_cache_service import IntradayCacheService
 from src.server.dependencies.principal import DataReadUserId
+from src.server.utils.api import upstream_failure
 
 logger = logging.getLogger(__name__)
 
@@ -81,11 +84,6 @@ def _bar_time(bar: dict[str, Any]) -> int:
     return bar.get("ts_event") or bar.get("time") or 0
 
 
-def _local_date(ms: int, tz) -> str:
-    """ISO date of a Unix-ms instant in the instrument's calendar tz."""
-    return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).astimezone(tz).date().isoformat()
-
-
 def _period_start(right_edge: date, schema: str) -> date:
     """Aligned start of the period containing ``right_edge`` for this schema."""
     if schema in _WEEK_SCHEMAS:
@@ -113,14 +111,18 @@ def _paging_window(cursor: str, schema: str) -> tuple[str, str]:
     return period_start.isoformat(), right_edge.isoformat()
 
 
-def _shape_records(bars: list[dict[str, Any]], phase: str, live: bool) -> list[OhlcvBar]:
+def _shape_records(
+    bars: list[dict[str, Any]], phase: str, live: bool, tier: Tier,
+) -> list[OhlcvBar]:
     """Bars → protocol ``OhlcvBar`` records, stamping ``is_final``: settled
-    everywhere except the live forming bar at the watermark. ``OhlcvBar`` surfaces
-    ``ts_event`` + the legacy ``time`` alias; the router only owns is_final."""
+    everywhere except the live forming bar at the watermark. A series of
+    *tier* end of day has no forming bar. ``OhlcvBar`` surfaces ``ts_event``
+    + the legacy ``time`` alias; the router only owns is_final."""
     n = len(bars)
+    forming = live and tier is not Tier.EOD
     out: list[OhlcvBar] = []
     for i, bar in enumerate(bars):
-        is_final = (phase == "closed") if (live and i == n - 1) else True
+        is_final = (phase == "closed") if (forming and i == n - 1) else True
         out.append(OhlcvBar.model_validate({**bar, "is_final": is_final}))
     return out
 
@@ -141,12 +143,12 @@ def _series_header(ref, schema: str, env_header: dict[str, Any], result) -> Seri
     ``display_unit`` and ``display_decimals`` describe the served (major-unit)
     values, as ``build_series`` stamps them.
     """
-    treatment, tier = series_lineage(env_header.get("publisher"), ref)
+    treatment, tier = series_lineage(series_publisher(env_header), ref)
     return SeriesHeader(
         instrument_key=ref.instrument_key,
         schema_id=schema,
         price_treatment=env_header.get("price_treatment") or treatment,
-        publisher=env_header.get("publisher"),
+        publisher=series_publisher(env_header),
         tier=env_header.get("tier") or tier,
         feed_scope=env_header.get("feed_scope", "composite"),
         price_currency=listing_currency(ref),
@@ -262,7 +264,10 @@ async def get_bars(
         mode = "after" if after is not None else "default"
 
     if result.error:
-        raise HTTPException(status_code=500, detail=result.error)
+        # The fetch's own error text can name the upstream URL and its key, so
+        # it goes to the log and the client gets a fixed message.
+        logger.error("Bars fetch failed for %s: %s", legacy_symbol, result.error)
+        raise upstream_failure("bars")
 
     # The clock is the phase authority when the cache result doesn't carry one
     # (windowed fetches) — the old `or "closed"` default could stamp a closed
@@ -276,11 +281,10 @@ async def get_bars(
         # since — a strictly-greater filter would never re-deliver those
         # updates. Clients merge by timestamp, so the overlap is idempotent.
         bars = [b for b in bars if _bar_time(b) >= after]
-    records = _shape_records(bars, phase, live=(mode != "before"))
-
     # Header lineage rides on the fetch result — no second cache read.
     env_header = result.header or {}
     header = _series_header(ref, schema, env_header, result)
+    records = _shape_records(bars, phase, live=(mode != "before"), tier=header.tier)
     series = Series(header=header, records=records).model_dump(
         by_alias=True, mode="json", exclude=_WIRE_EXCLUDE,
     )
@@ -288,13 +292,18 @@ async def get_bars(
     # --- paging block ---
     # next_cursor is the oldest date this response covers (its inclusive left
     # edge); the client passes it back as `before=` to page strictly older.
+    # It is the oldest bar's trading date, not its local date: a US overnight
+    # bar opens the evening before its trading date, and a page ending the day
+    # before its local date would skip the trading date it belongs to.
     if mode == "before":
-        has_more = len(result.data or []) > 0
+        # A fetch with only the cursor's own bars can still have older
+        # history. The service records when it trimmed those bars away.
+        has_more = bool(result.data) or result.end_trimmed
         page = {"next_cursor": next_cursor if has_more else None, "has_more": has_more}
     elif mode == "after":
         page = {"next_cursor": None, "has_more": False}
     elif bars:
-        page = {"next_cursor": _local_date(_bar_time(bars[0]), tz=clock.tz), "has_more": True}
+        page = {"next_cursor": clock.trading_date_of(_bar_time(bars[0])), "has_more": True}
     else:
         page = {"next_cursor": None, "has_more": False}
 
@@ -303,7 +312,7 @@ async def get_bars(
     # history page says nothing about how current the chart is, so it has none.
     freshness = None
     if mode != "before":
-        source = env_header.get("publisher") or None
+        source = series_publisher(env_header) or None
         measured = (
             measure_bars(
                 legacy_symbol, interval, result.data or [], is_index=is_index,

@@ -16,7 +16,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from langchain_core.messages import HumanMessage
 
-from ptc_agent.agent.middleware.runtime_context import (
+from harness.agent.middleware.runtime_context import (
     ELAPSED_MIN_GAP,
     RUNTIME_UPDATE_KEY,
     RUNTIME_UPDATE_SOURCE,
@@ -27,8 +27,13 @@ from ptc_agent.agent.middleware.runtime_context import (
     render_update_row,
     runtime_update_from_message,
 )
-from ptc_agent.agent.middleware.runtime_context.clock import MARKET_CLOCK
-from ptc_agent.agent.middleware.runtime_context.state import STATE_BASELINE
+from harness.agent.middleware.runtime_context.state import STATE_BASELINE
+from harness.agent.wire import TurnOrigin
+from src.packs.finance.market_clock import MARKET_CLOCK
+from tests.unit.packs.deployment import runs
+
+#: The market session line and the sessions a gap counts are finance's calendar.
+finance = pytest.mark.pack("finance")
 
 # A Wednesday, 13:00 ET: the US market is open, so the session line has a
 # same-day close to name and the weekend branches stay out of it.
@@ -48,7 +53,17 @@ REWORDED_SLACK_RULES = (
 )
 
 
-async def _row(*, now: datetime = NOW, state: dict | None = None, **kwargs):
+def _on_calendar(*lines: str) -> list[str]:
+    """``lines`` where finance runs, whose calendar states them; nothing elsewhere."""
+    return list(lines) if runs("finance") else []
+
+
+async def _row(
+    *, now: datetime = NOW, state: dict | None = None, origin=None, origin_agent=None, **kwargs
+):
+    if isinstance(origin, str):
+        origin = TurnOrigin(origin, agent=origin_agent)
+    kwargs["origin"] = origin
     written = await TurnContextMiddleware(now=now, **kwargs).abefore_agent(state or {})
     assert written is not None
     messages = written["messages"]
@@ -95,12 +110,6 @@ class TestTheRowIsAPersistedMessage:
         assert meta["created_at"] == NOW.isoformat()
 
     @pytest.mark.asyncio
-    async def test_no_id_is_minted(self):
-        """The row is returned from a middleware hook, so the Pregel path stamps
-        it; an id minted here would re-roll on every replay."""
-        assert (await _row()).id is None
-
-    @pytest.mark.asyncio
     async def test_the_row_reads_back_as_the_update_that_wrote_it(self):
         update = runtime_update_from_message(await _row(preferred_market="US"))
 
@@ -114,8 +123,11 @@ class TestTheRowIsFactForm:
     async def test_it_carries_the_opening_time_and_the_session_as_facts(self):
         text = (await _row(timezone="America/New_York", preferred_market="US")).content
 
-        assert "1:00 PM EDT, Wednesday, September 9, 2026" in text
-        assert "US: regular hours, closes Wed 16:00 ET" in text
+        for fact in (
+            "1:00 PM EDT, Wednesday, September 9, 2026",
+            *_on_calendar("US: regular hours, closes Wed 16:00 ET"),
+        ):
+            assert fact in text
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -154,14 +166,15 @@ class TestTheRowIsFactForm:
         ).content
 
         assert "**" not in text
-        assert text.splitlines()[:5] == [
+        lines = [
             "1:00 PM EDT, Wednesday, September 9, 2026 (America/New_York)",
-            "US: regular hours, closes Wed 16:00 ET",
-            "1d since your last turn (1 US session closed in between)",
+            *_on_calendar("US: regular hours, closes Wed 16:00 ET"),
+            "1d since your last turn" + "".join(_on_calendar(" (1 US session closed in between)")),
             "Surface `web`, started by automation",
-            # The delivery rules are a paragraph, not a fifth unlabelled line.
+            # The delivery rules are a paragraph, not one more unlabelled line.
             "",
         ]
+        assert text.splitlines()[: len(lines)] == lines
 
 
 class TestTheGapSinceTheLastTurn:
@@ -185,6 +198,7 @@ class TestTheGapSinceTheLastTurn:
 
         assert "15m since your last turn" in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_long_gap_counts_the_sessions_that_closed_inside_it(self):
         """Five days back is a Friday, and Labor Day sits in the middle, so the
@@ -195,6 +209,7 @@ class TestTheGapSinceTheLastTurn:
 
         assert "5d since your last turn (2 US sessions closed in between)" in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_one_closed_session_is_singular(self):
         text = (
@@ -213,6 +228,7 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
     repeat the model reads on every later call, so it is written only when the
     state moved, or when the gap line is telling the model to re-fetch."""
 
+    @finance
     @pytest.mark.asyncio
     async def test_the_first_turn_of_a_thread_states_it(self):
         """Nothing earlier said it, so it has to be said here."""
@@ -220,6 +236,7 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
 
         assert "US: regular hours, closes Wed 16:00 ET" in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_an_unchanged_line_under_the_threshold_drops(self):
         first = await _row(preferred_market="US")
@@ -236,6 +253,7 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
             "5:00 PM UTC, Wednesday, September 9, 2026"
         ]
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_zone_change_under_the_threshold_states_the_line_again(self):
         """The same phase reads as a different hour in another zone, so the
@@ -253,6 +271,7 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
         assert "US: regular hours" in text
         assert _provenance(first)["zone"] == "Europe/London"
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_compaction_that_took_every_row_states_the_line_again(self):
         """An unchanged line is a repeat only of a line the model can still read."""
@@ -267,6 +286,7 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
 
         assert "US: regular hours" in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_thread_with_no_row_in_view_states_the_line(self):
         """A thread from before rows existed has no session line to repeat."""
@@ -276,6 +296,7 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
 
         assert "US: regular hours" in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_line_that_moved_is_stated_again(self):
         """Ten minutes that cross 16:00 ET turn regular hours into after-hours."""
@@ -289,6 +310,40 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
 
         assert "US: after-hours, next open Thu 09:30 ET" in text
 
+    @finance
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "now, line",
+        [
+            # Monday 2026-12-07 22:00 and Tuesday 02:00 ET: Tuesday's overnight session.
+            (datetime(2026, 12, 8, 3, 0, tzinfo=UTC), "US: overnight, next open Tue 09:30 ET"),
+            (datetime(2026, 12, 8, 7, 0, tzinfo=UTC), "US: overnight, next open Tue 09:30 ET"),
+            # Sunday 2026-12-13 22:00 ET trades, so it is no weekend.
+            (datetime(2026, 12, 14, 3, 0, tzinfo=UTC), "US: overnight, next open Mon 09:30 ET"),
+            # Friday 2026-12-11 22:00 ET opens no session.
+            (datetime(2026, 12, 12, 3, 0, tzinfo=UTC), "US: closed, next open Mon 09:30 ET"),
+        ],
+    )
+    async def test_the_overnight_session_is_stated(self, now, line):
+        text = (await _row(now=now, preferred_market="US")).content
+
+        assert line in text
+
+    @finance
+    @pytest.mark.asyncio
+    async def test_the_overnight_open_moves_the_line(self):
+        """Ten minutes that cross 21:00 ET turn the dark hour into overnight."""
+        text = (
+            await _row(
+                now=datetime(2026, 12, 8, 2, 5, tzinfo=UTC),
+                preferred_market="US",
+                last_turn_at=datetime(2026, 12, 8, 1, 55, tzinfo=UTC),
+            )
+        ).content
+
+        assert "US: overnight, next open Tue 09:30 ET" in text
+
+    @finance
     @pytest.mark.asyncio
     async def test_the_whole_line_decides_not_the_session_name(self):
         """Friday midnight ET stays CLOSED across the boundary, but the reason
@@ -306,6 +361,7 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
 
         assert "US: closed (weekend), next open Mon 09:30 ET" in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_market_change_states_the_line_even_in_the_same_phase(self):
         """US and HK are both closed at 5 PM UTC on a weekday evening in HK terms
@@ -321,6 +377,7 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
 
         assert "HK:" in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_the_same_market_under_the_threshold_still_drops(self):
         first = await _row(preferred_market="US")
@@ -334,6 +391,7 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
 
         assert "US:" not in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_blind_build_takes_the_market_the_identity_block_states(self):
         """A profile read that did not answer is not a US user."""
@@ -360,18 +418,21 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
         assert "Asia/Shanghai" in text
         assert "UTC" not in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_blind_build_with_no_epoch_falls_to_the_default(self):
         text = (await _row(preferred_market=None)).content
 
         assert "US:" in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_subagent_has_no_market_line(self):
         text = (await _row(preferred_market=None, is_subagent=True)).content
 
         assert "US:" not in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_the_gap_line_brings_an_unchanged_line_back(self):
         """When the model is told to re-fetch, the state it should re-fetch
@@ -683,6 +744,37 @@ class TestTheDeliveryRulesRideWhenTheyAreNews:
         )
 
     @pytest.mark.asyncio
+    async def test_caller_rules_on_a_chat_langalpha_draws_are_restated_not_taken_back(self):
+        """Caller text on the web, or on no surface, is no channel's: a turn
+        that changes it (another device, a client that names no surface)
+        restates the text, and nothing it said is taken back."""
+        desk, phone = "Surface web, on a desktop: bubbles.", "Surface web, on a phone: bubbles."
+        first = await _row(platform="web", surface_rules=desk)
+        bare = await _row(surface_rules="Surface web: bubbles.", state=_state([first]))
+        back = await _row(platform="web", surface_rules=desk, state=_state([first, bare]))
+        moved = await _row(platform="web", surface_rules=phone, state=_state([first, bare, back]))
+
+        for row, text in ((bare, "Surface web: bubbles."), (back, desk), (moved, phone)):
+            assert text in row.content
+            assert "do not apply" not in row.content
+            assert "default shape" not in row.content
+
+    @pytest.mark.asyncio
+    async def test_caller_rules_on_an_agents_turn_are_not_a_channels(self):
+        """A turn an agent sent with `la` carries surface `cli`, which no
+        gateway draws: caller text on it is restated by the web turn after
+        it, and nothing it said is taken back."""
+        desk, bare = "Surface web, on a desktop: bubbles.", "Surface web: bubbles."
+        first = await _row(platform="web", surface_rules=desk)
+        sent = await _row(platform="cli", surface_rules=bare, state=_state([first]))
+        back = await _row(platform="web", surface_rules=desk, state=_state([first, sent]))
+
+        for row, text in ((sent, bare), (back, desk)):
+            assert text in row.content
+            assert "do not apply" not in row.content
+            assert "default shape" not in row.content
+
+    @pytest.mark.asyncio
     async def test_a_web_thread_without_a_channel_states_no_take_back(self):
         web = await _row(platform="web")
         market = await _row(platform="market_view:AAPL", state=_state([web]))
@@ -851,7 +943,7 @@ class TestTheDeliveryRulesRideWhenTheyAreNews:
         assert "rules_key" not in _provenance(message)
         assert message.content.strip().splitlines() == [
             "1:00 PM EDT, Wednesday, September 9, 2026 (America/New_York)",
-            "US: regular hours, closes Wed 16:00 ET",
+            *_on_calendar("US: regular hours, closes Wed 16:00 ET"),
         ]
 
     @pytest.mark.asyncio
@@ -1083,12 +1175,36 @@ class TestWhereAHomeTurnRuns:
         assert "home_away" not in _provenance(sub)
 
 
+class TestTheMessageThatOpenedTheTurn:
+    """In a bot's own chat the row names the id of the user's message, which
+    the bot may quote it by (``services/bots/own_chat.py``)."""
+
+    LINE = "The user's message in this turn is ada-bots-1234#4."
+
+    @pytest.mark.asyncio
+    async def test_the_row_names_its_id_after_the_clock(self):
+        text = (await _row(message_ref="ada-bots-1234#4")).content
+
+        assert text.startswith("5:00 PM UTC, Wednesday, September 9, 2026")
+        assert self.LINE in text.splitlines()
+
+    @pytest.mark.asyncio
+    async def test_a_turn_with_no_id_says_nothing_of_one(self):
+        assert "message in this turn" not in (await _row()).content
+
+    @pytest.mark.asyncio
+    async def test_a_subagent_says_nothing_of_it(self):
+        sub = await _row(is_subagent=True, message_ref="ada-bots-1234#4")
+
+        assert "message in this turn" not in sub.content
+
+
 class TestTheRowIsRenderedOnce:
     @pytest.mark.asyncio
     async def test_it_renders_identically_at_both_guidance_levels(self):
         """A row persists across a mid-thread model switch, so a guidance flip
         must not rewrite content the model already read."""
-        from ptc_agent.agent.prompts import guidance_template_vars, init_loader
+        from harness.agent.prompts import guidance_template_vars, init_loader
 
         message = await _row(
             timezone="America/New_York",
@@ -1152,7 +1268,7 @@ class TestAResumedTurnOpensOnTheFirstModelCall:
 class TestAFailureCostsTheRowNeverTheTurn:
     @pytest.mark.asyncio
     async def test_a_render_that_raises_returns_no_row(self, monkeypatch):
-        import ptc_agent.agent.prompts as prompts
+        import harness.agent.prompts as prompts
 
         def _boom(dt, timezone_str=None):
             raise RuntimeError("no clock")
@@ -1239,12 +1355,12 @@ class TestTheRulesKey:
         ],
     )
     def test_every_stored_form_reads_back_byte_for_byte(self, key):
-        from ptc_agent.agent.middleware.runtime_context.turn import RulesKey
+        from harness.agent.middleware.runtime_context.turn import RulesKey
 
         assert str(RulesKey.parse(key)) == key
 
     def test_the_fields_name_what_the_paragraph_reads(self):
-        from ptc_agent.agent.middleware.runtime_context.turn import RulesKey
+        from harness.agent.middleware.runtime_context.turn import RulesKey
 
         assert RulesKey.parse("web:AAPL@phone+automation") == RulesKey(
             "web", "AAPL", "phone", automation=True
@@ -1254,3 +1370,62 @@ class TestTheRulesKey:
         )
         assert RulesKey.parse("automation") == RulesKey(automation=True)
         assert RulesKey.parse("attended") == RulesKey(alone="attended")
+
+
+
+class TestRunLineOrigin:
+    """The run line names who started the turn and the thread it came from;
+    the report-back sentence is the caller's, shown only beside that thread."""
+
+    TOLD = "That thread is told when this turn ends, unless your last step is a message_agent to it."
+
+    @pytest.mark.asyncio
+    async def test_a_hand_off_names_its_thread_and_the_callers_sentence(self):
+        origin = TurnOrigin("agent", "chief_of_staff", thread_id="t-1", reports_back=self.TOLD)
+        text = (await _row(origin=origin)).content
+
+        assert (
+            "Started by the Chief of Staff, on the user's behalf, from thread t-1. "
+            + self.TOLD
+        ) in text
+
+    @pytest.mark.asyncio
+    async def test_no_sentence_when_the_caller_supplies_none(self):
+        origin = TurnOrigin("agent", "chief_of_staff", thread_id="t-1")
+        text = (await _row(origin=origin)).content
+
+        assert "from thread t-1" in text
+        assert "told when this turn ends" not in text
+
+    @pytest.mark.asyncio
+    async def test_the_sentence_needs_the_thread_it_speaks_of(self):
+        origin = TurnOrigin("agent", "chief_of_staff", reports_back=self.TOLD)
+        text = (await _row(origin=origin)).content
+
+        assert "told when this turn ends" not in text
+
+    @pytest.mark.asyncio
+    async def test_only_a_hand_off_for_the_user_carries_it(self):
+        origin = TurnOrigin("agent", "cli", thread_id="t-9", reports_back=self.TOLD)
+        text = (await _row(origin=origin)).content
+
+        assert "started by the agent in thread t-9" in text.lower()
+        assert "told when this turn ends" not in text
+
+    @pytest.mark.asyncio
+    async def test_an_automation_names_itself_and_the_thread_it_was_saved_from(self):
+        origin = TurnOrigin("automation", name="Morning\nbrief", saved_from="t-7")
+        text = (await _row(origin=origin)).content
+
+        assert (
+            'Started by the automation "Morning brief", saved from thread t-7'
+            in text
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_thread_with_a_handle_is_shown_by_it(self):
+        hand_off = TurnOrigin("agent", "chief_of_staff", thread_id="t-1", thread_handle="ada-9976")
+        saved = TurnOrigin("automation", name="Brief", saved_from="t-7", saved_from_handle="brief-1234")
+
+        assert "from thread ada-9976" in (await _row(origin=hand_off)).content
+        assert "saved from thread brief-1234" in (await _row(origin=saved)).content

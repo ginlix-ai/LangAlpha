@@ -312,6 +312,13 @@ export function chatTime(ms: number, locale: string, now: number): string {
     : fullMonthDayClockTime(ms, locale);
 }
 
+/** A time against `now` as briefly as it reads: the clock alone today
+ *  ("3:12 PM"), the date this year ("Nov 29"), the full date before that. */
+export function clockOrDate(ms: number, locale: string, now: number): string {
+  if (localDayStart(ms) === localDayStart(now)) return clockTime(ms, locale);
+  return new Date(ms).getFullYear() === new Date(now).getFullYear() ? shortMonthDay(ms, locale) : mediumDate(ms, locale);
+}
+
 const usdWhole = createFormatter({ style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 const usdCents = createFormatter({ style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -332,4 +339,23 @@ export function formatTokenPrice(value: number, locale: string): string {
     return format(value, locale);
   }
   return (value < 1 || !Number.isInteger(value) ? usdCents : usdWhole)(value, locale);
+}
+
+const twoDecimals = createFormatter({ maximumFractionDigits: 2 });
+
+/** A spend in USD, in cents. Under a cent it reads "<$0.01" rather than a
+ *  zero, which would say the work was free. */
+export function formatSpendUsd(value: number, locale: string): string {
+  if (value > 0 && value < 0.01) return `<${usdCents(0.01, locale)}`;
+  return usdCents(value, locale);
+}
+
+/** A count of credits: decimals only while they are a visible share of it,
+ *  compact once the digits stop being read one by one. Under a hundredth it
+ *  reads "<0.01" rather than a zero, as a spend does. */
+export function formatCredits(value: number, locale: string): string {
+  if (value >= 10_000) return compactNumber(value, locale);
+  if (value >= 10) return integer(value, locale);
+  if (value > 0 && value < 0.01) return `<${twoDecimals(0.01, locale)}`;
+  return twoDecimals(value, locale);
 }

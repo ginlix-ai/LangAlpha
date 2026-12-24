@@ -11,8 +11,8 @@ from typing import Optional
 
 from fastapi import HTTPException
 
+from harness.agent.wire import AGENT_STOP_ERROR_TYPE
 from src.server.contracts.status import (
-    AGENT_STOP_ERROR_TYPE,
     Stopper,
     TaskStopOutcome,
     chases_hand_offs,
@@ -165,9 +165,9 @@ async def cancel_workflow(
             elif returns and intent_state in ("already_requested", "already_terminal"):
                 # The stamp that returned them may be an earlier call's whose
                 # answer was lost.
-                from src.server.database.runs import outbox as outbox_db
+                from src.server.database.runs import steers as steers_db
 
-                returned = await outbox_db.list_returned_steers(target_run_id)
+                returned = await steers_db.list_returned_steers(target_run_id)
 
         # Local execution signal. Signal the SAME run the intent was stamped
         # on: if the resolved run finalizes and a newer one starts between
@@ -216,8 +216,8 @@ async def cancel_workflow(
             # The stamp left the steers the run holds to its ending: the
             # model call reading them may be confirming them right now. The
             # ending gives back the ones its checkpoint never read.
-            from src.server.database.runs import outbox as outbox_db
-            from src.server.services.report_back.steer import (
+            from src.server.database.runs import steers as steers_db
+            from src.server.services.runs.settled import (
                 RUN_SETTLE_WAIT_S,
                 wait_run_settled,
             )
@@ -228,13 +228,13 @@ async def cancel_workflow(
                     f"after {RUN_SETTLE_WAIT_S}s; keeping them for the "
                     f"user's next move"
                 )
-                await outbox_db.keep_unanswered_steers(thread_id, target_run_id)
-            returned = await outbox_db.list_returned_steers(target_run_id)
+                await steers_db.keep_unanswered_steers(thread_id, target_run_id)
+            returned = await steers_db.list_returned_steers(target_run_id)
 
         if intent_state == "already_terminal" and chases_hand_offs(by):
-            from src.server.database.runs import outbox as outbox_db
+            from src.server.database.runs import steers as steers_db
 
-            taken = await outbox_db.stop_hand_off_steers(thread_id, target_run_id)
+            taken = await steers_db.stop_hand_off_steers(thread_id, target_run_id)
             stopped = [await cancel_workflow(thread_id, later, by=by) for later in taken]
             if any(o.get("cancelled") for o in stopped):
                 return _cancel_outcome(
@@ -304,14 +304,14 @@ async def cancel_workflow(
 async def _task_returned_steers(thread_id: str, task_id: str) -> list:
     """The user's messages the task's latest run gave back, which its cancel
     stamp settles: ``[{content, input_id, timestamp}]``."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import task_steers as task_steers_db
     from src.server.database.runs import subagent_runs as sr_db
 
     task = await sr_db.get_task(thread_id, task_id)
     latest = (task or {}).get("latest_run_id")
     if not latest:
         return []
-    return await outbox_db.list_returned_task_steers(thread_id, task_id, str(latest))
+    return await task_steers_db.list_returned_task_steers(thread_id, task_id, str(latest))
 
 
 async def _await_task_holds(thread_id: str, task_id: str) -> None:
@@ -319,9 +319,9 @@ async def _await_task_holds(thread_id: str, task_id: str) -> None:
     messages: its stamp left them to the model call reading them, or to its
     ending, which gives back the ones its checkpoint never read."""
     from src.server.database.pool import get_db_connection
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
     from src.server.database.runs import subagent_runs as sr_db
-    from src.server.services.report_back.steer import (
+    from src.server.services.runs.settled import (
         RUN_SETTLE_WAIT_S,
         wait_run_settled,
     )
@@ -331,9 +331,9 @@ async def _await_task_holds(thread_id: str, task_id: str) -> None:
     if not latest:
         return
     async with get_db_connection() as conn:
-        held = await outbox_db.count_held_user_steers(
+        held = await steers_db.count_held_user_steers(
             conn,
-            ordering_key=outbox_db.steer_ordering_key(thread_id, task_id),
+            ordering_key=steers_db.steer_ordering_key(thread_id, task_id),
             owner_id=str(latest),
         )
     if held and not await wait_run_settled(str(latest), task=True):
@@ -385,7 +385,7 @@ async def stop_subagent_task_for_agent(
     the run leaves @@@@in_progress@@@@. Raises on a ledger or transport failure.
     """
     from src.server.database.runs import subagent_runs as sr_db
-    from src.server.services.report_back.steer import wait_run_settled
+    from src.server.services.runs.settled import wait_run_settled
 
     active = await sr_db.get_active_task_run(thread_id, task_id)
     if active is None:

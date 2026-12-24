@@ -23,19 +23,19 @@ import shlex
 from dataclasses import dataclass, field
 from typing import Any, Dict, Mapping, Optional
 
-from ptc_agent.config.core import SSHConfig
-from ptc_agent.core.paths import (
+from harness.config.core import SSHConfig
+from harness.core.paths import (
     CLAUDE_CODE_TOKEN_DIR,
     LEFTOVERS_TRASH_PREFIX,
     workspace_root,
 )
-from ptc_agent.core.sandbox.providers import ssh as ssh_provider
-from ptc_agent.core.sandbox.providers._ssh_authorized_key import remove_script
-from ptc_agent.core.sandbox.providers._ssh_shell import (
+from harness.core.sandbox.providers import ssh as ssh_provider
+from harness.core.sandbox.providers._ssh_authorized_key import remove_script
+from harness.core.sandbox.providers._ssh_shell import (
     home_shared_script,
     uninstall_script,
 )
-from ptc_agent.core.sandbox.providers._ssh_transport import TRANSPORT_ERRORS, Link
+from harness.core.sandbox.providers._ssh_transport import TRANSPORT_ERRORS, Link
 from src.server.database import claude_code_plan
 from src.server.database.computer import get_computers_for_user
 from src.server.database.ssh_keys import get_user_ssh_public_key
@@ -57,8 +57,9 @@ from src.server.models.computer import (
 from src.server.services.ssh_computers import (
     computer_sharing_login,
     key_line_logins,
-    tunnel_of,
+    machine_id,
 )
+from src.server.services.ssh_tunnel_reach import tunnel_of
 from src.server.services.ssh_tunnel_sweep import Ahead, release_tunnel
 
 logger = logging.getLogger(__name__)
@@ -228,10 +229,9 @@ async def _remove_files(
     with its delete; a machine that delete could not reach keeps them all."""
     computer_id = computer.get("computer_id")
     root = computer.get("root_dir") or ""
-    sandbox_id = computer.get("provider_ref") or ""
     if link is None:
         return ComputerFilesRemoval(outcome="unreached")
-    if not root or not sandbox_id:
+    if not root:
         logger.warning("No root to delete files from for removed computer %s", computer_id)
         return ComputerFilesRemoval(outcome="failed")
     # Link.run, split where the script goes out: a failure before is a
@@ -240,7 +240,7 @@ async def _remove_files(
     try:
         async with link.in_use(), asyncio.timeout(_FILES_TIMEOUT_S):
             run = await link.start(
-                uninstall_script(root, sandbox_id), slot=link.control_slot
+                uninstall_script(root, machine_id(computer)), slot=link.control_slot
             )
             sent = True
             try:
@@ -352,9 +352,7 @@ async def _key_line(
     # Hosts that mount one home read one authorized_keys, so a computer on
     # another host can log in through the line too; only its folder there says so.
     homes = {
-        str(c["provider_ref"]): c.get("name")
-        for c in key_line_logins(computers, computer)
-        if c.get("provider_ref")
+        machine_id(c): c.get("name") for c in key_line_logins(computers, computer)
     }
     try:
         script = home_shared_script(homes) + remove_script(public_key)

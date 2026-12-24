@@ -15,18 +15,20 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from src.server.contracts import handoff_keys as keys
 from src.server.services.report_back.handoff import executor as rb_executor
 from src.tools.secretary.chief_of_staff import delegate_to_analyst
 
 USER_ID = "user-1"
 DISPATCHER_THREAD_ID = "cos-thread-1"
-PTC_THREAD_ID = "ptc-thread-1"
+ANALYST_THREAD_ID = "ptc-thread-1"
 WORKSPACE_ID = "22222222-2222-2222-2222-222222222222"
 
 _ORIGIN = {
     "user_id": USER_ID,
     "home_workspace_id": "ws-cos",
-    "ptc_workspace_id": "ws-ptc",
+    keys.ANALYST_WORKSPACE_FIELD: "ws-ptc",
+    keys.EARLIER_ANALYST_WORKSPACE_FIELD: "ws-ptc",
 }
 
 
@@ -34,7 +36,7 @@ def _owed() -> rb_executor.OwedAnalystReport:
     return rb_executor.OwedAnalystReport(
         origin=_ORIGIN,
         dispatcher_thread_id=DISPATCHER_THREAD_ID,
-        ptc_thread_id=PTC_THREAD_ID,
+        analyst_thread_id=ANALYST_THREAD_ID,
         final_status="completed",
     )
 

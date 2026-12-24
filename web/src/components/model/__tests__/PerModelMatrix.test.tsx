@@ -12,7 +12,7 @@ import type { ModelMetadataEntry } from '@/hooks/useFilteredModels';
  * outranks it, and the fail-safe when neither declares one.
  */
 
-vi.mock('@/pages/Dashboard/utils/api', () => ({
+vi.mock('@/api/user', () => ({
   getPreferences: vi.fn(async () => ({})),
   updatePreferences: vi.fn(async () => ({})),
 }));
@@ -57,9 +57,9 @@ function renderMatrix(
   queryClient.setQueryData(queryKeys.user.preferences(), {
     model_preference: { ...account, profiles: { ...PROFILES, ...over.profiles } },
   });
-  queryClient.setQueryData(queryKeys.features.list(), [
+  queryClient.setQueryData(queryKeys.features.list(), { features: [
     { key: 'provider_compaction', enabled: over.providerCompaction ?? true },
-  ]);
+  ] });
   return render(
     <QueryClientProvider client={queryClient}>
       <PerModelMatrix

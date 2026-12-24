@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import lru_cache
 
-from ptc_agent.config.core import KEYED_KINDS, DaytonaConfig, E2BConfig
+from harness.config.core import KEYED_KINDS, DaytonaConfig, E2BConfig
 from src.tools.web.manifest import CAPABILITY_SEARCH, get_web_providers
 
 #: The saved sandbox choice, exported under the name config already reads.
@@ -23,6 +23,7 @@ SANDBOX_NAMESPACES = {
 }
 
 FMP_KEY = "FMP_API_KEY"
+MONID_KEY = "MONID_API_KEY"
 
 
 @dataclass(frozen=True)
@@ -53,7 +54,12 @@ def key_specs() -> tuple[KeySpec, ...]:
         KeySpec(name=key, group="sandbox", provider=kind)
         for kind, key in SANDBOX_KEYS.items()
     )
-    return (KeySpec(name=FMP_KEY, group="data", provider="fmp"), *web, *sandbox)
+    return (
+        KeySpec(name=FMP_KEY, group="data", provider="fmp"),
+        KeySpec(name=MONID_KEY, group="data", provider="monid"),
+        *web,
+        *sandbox,
+    )
 
 
 def key_names() -> frozenset[str]:

@@ -1,0 +1,16 @@
+# The app's host through a Gateway API HTTPRoute: every path to the web
+# Service, which serves the app's files and passes the backend's paths on.
+# The same as ../ingress, for a cluster with a Gateway API implementation;
+# use one or the other. The Gateway is the cluster's: an overlay points
+# parentRefs at it and sets hostnames.
+#
+# Anyone who reaches this host acts as the deployment's owner (HOST_MODE=oss
+# has no sign-in): attach it only to a Gateway listener reachable from your
+# private network alone (README.md, "Sign-in and exposure").
+#
+# The sandbox-facing and preview hosts are ./sandbox and ./preview.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - app.yaml

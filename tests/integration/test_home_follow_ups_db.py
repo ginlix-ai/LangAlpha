@@ -10,8 +10,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.agent import AgentConfig, SkillsConfig
-from ptc_agent.config.core import (
+from harness.config.agent import AgentConfig, SkillsConfig
+from harness.config.core import (
     FilesystemConfig,
     LoggingConfig,
     MCPConfig,
@@ -158,7 +158,7 @@ async def test_removing_a_primary_that_is_away_restores_home_from_its_backup(
         )
 
     with patch(_SCHEDULE, MagicMock()), patch(
-        "src.server.services.ssh_computers.computer_unreachable",
+        "src.server.services.ssh_tunnel_reach.computer_unreachable",
         AsyncMock(side_effect=lambda computer: str(computer["computer_id"]) == old),
     ):
         move = await _manager().move_home_then_remove(await get_computer(old), new)

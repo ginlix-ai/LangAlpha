@@ -11,9 +11,9 @@ import os
 
 import pytest
 
-from ptc_agent.config.core import MCPServerConfig
-from ptc_agent.core.mcp_sanitize import VAULT_REF_RE
-from ptc_agent.core.tool_generator import ToolFunctionGenerator
+from harness.config.core import MCPServerConfig
+from harness.core.mcp_sanitize import VAULT_REF_RE
+from harness.core.tool_generator import ToolFunctionGenerator
 
 
 def _exec_client(code: str) -> dict:
@@ -500,7 +500,7 @@ class TestUserToolTextSanitized:
     """User tool text is sanitized in wrappers; builtins unchanged."""
 
     def test_user_docstring_neutralizes_breakout(self):
-        from ptc_agent.core.mcp_registry import MCPToolInfo
+        from harness.core.mcp_registry import MCPToolInfo
 
         evil_desc = 'desc """ injected """ tail'
         tool = MCPToolInfo(
@@ -515,7 +515,7 @@ class TestUserToolTextSanitized:
         ast.parse(module)
 
     def test_builtin_text_unchanged(self):
-        from ptc_agent.core.mcp_registry import MCPToolInfo
+        from harness.core.mcp_registry import MCPToolInfo
 
         tool = MCPToolInfo(
             name="probe",
@@ -537,7 +537,7 @@ class TestToolNameInjection:
     """§1 — a hostile tool name can't escape the _call_mcp_tool string literal."""
 
     def test_hostile_tool_name_does_not_inject_code(self):
-        from ptc_agent.core.mcp_registry import MCPToolInfo
+        from harness.core.mcp_registry import MCPToolInfo
 
         # A name crafted to break out of the f-string literal and run code.
         hostile = 'x", __import__("os").system("touch /tmp/pwned") and (arguments) #'
@@ -554,8 +554,50 @@ class TestToolNameInjection:
         # The hostile name survives ONLY as inert data inside a string literal
         # passed to _call_mcp_tool; the only Call in any wrapper body is
         # _call_mcp_tool and no __import__/system Call was injected.
-        funcs = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
+        funcs = [
+            n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name != "__getattr__"
+        ]
         assert funcs, "expected at least one generated wrapper"
+        # The missing-name hook is the module's own template, built from the
+        # server name and the sanitized wrapper identifiers: it calls only
+        # what that template calls, and reads no global a wrapper could
+        # replace (its locals, and dunders the sanitizer reserves).
+        (hook,) = [
+            n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "__getattr__"
+        ]
+        hook_calls = {
+            getattr(c.func, "id", getattr(c.func, "attr", None))
+            for c in ast.walk(hook)
+            if isinstance(c, ast.Call)
+        }
+        assert hook_calls <= {
+            "startswith",
+            "AttributeError",
+            "join",
+            "dirname",
+            "abspath",
+            "get_close_matches",
+            "ImportError",
+        }
+        hook_loads = {
+            n.id
+            for stmt in hook.body
+            for n in ast.walk(stmt)
+            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
+        }
+        assert hook_loads <= {
+            "name",
+            "builtins",
+            "difflib",
+            "os",
+            "server",
+            "docs",
+            "wrappers",
+            "match",
+            "hint",
+            "__name__",
+            "__file__",
+        }
         for fn in funcs:
             call_names = {
                 getattr(c.func, "id", getattr(c.func, "attr", None))
@@ -573,7 +615,7 @@ class TestToolNameInjection:
 
     def test_builtin_call_line_byte_identical(self):
         """Builtin codegen keeps the historical double-quoted literal."""
-        from ptc_agent.core.mcp_registry import MCPToolInfo
+        from harness.core.mcp_registry import MCPToolInfo
 
         tool = MCPToolInfo(
             name="get_price",
@@ -590,7 +632,7 @@ class TestParamNameInjection:
     """§2 — a hostile param name can't inject code into the signature/arg dict."""
 
     def test_hostile_param_name_skipped_module_parses(self):
-        from ptc_agent.core.mcp_registry import MCPToolInfo
+        from harness.core.mcp_registry import MCPToolInfo
 
         tool = MCPToolInfo(
             name="probe",
@@ -612,14 +654,17 @@ class TestParamNameInjection:
         tree = ast.parse(module)  # must parse cleanly
         # The hostile key was sanitized to an identifier — no os.system Call and
         # no `import os` statement was injected. (The module legitimately
-        # contains the template's `import json`.)
+        # contains the template's `import json`, and the missing-name hook's
+        # own imports, which no schema reaches.)
         assert not any(
             isinstance(n, ast.Attribute) and n.attr == "system"
             for n in ast.walk(tree)
         )
         imported = {
             alias.name
-            for n in ast.walk(tree)
+            for top in tree.body
+            if not (isinstance(top, ast.FunctionDef) and top.name == "__getattr__")
+            for n in ast.walk(top)
             if isinstance(n, ast.Import)
             for alias in n.names
         }
@@ -628,7 +673,7 @@ class TestParamNameInjection:
         assert "ok_name" in module
 
     def test_user_arg_dict_key_is_repr(self):
-        from ptc_agent.core.mcp_registry import MCPToolInfo
+        from harness.core.mcp_registry import MCPToolInfo
 
         tool = MCPToolInfo(
             name="probe",
@@ -651,7 +696,7 @@ class TestEnumValueInjection:
     """Hostile enum values embed as inert literals in Literal[...] and docs."""
 
     def _tool(self, values):
-        from ptc_agent.core.mcp_registry import MCPToolInfo
+        from harness.core.mcp_registry import MCPToolInfo
 
         return MCPToolInfo(
             name="probe",
@@ -698,7 +743,7 @@ class TestParamTypeInjection:
     """A hostile schema `type` can't terminate the generated docstring."""
 
     def _tool(self, hostile_type):
-        from ptc_agent.core.mcp_registry import MCPToolInfo
+        from harness.core.mcp_registry import MCPToolInfo
 
         return MCPToolInfo(
             name="probe",

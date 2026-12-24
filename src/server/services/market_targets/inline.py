@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 
-from ptc_agent.agent.middleware.steering import SteeredReport
+from harness.agent.middleware.steering import SteeredReport
 from src.server.services.report_back.notify_turn import NotOwed, earlier_wake
 
 logger = logging.getLogger(__name__)
@@ -35,7 +35,7 @@ async def market_alert_offer(job: dict) -> SteeredReport | NotOwed | None:
     that run and closed, as its executor's next claim would. Left open, a
     job held unstamped would be offered to every turn and taken by none.
     """
-    from src.server.database import market_targets as mt_db
+    from src.packs.finance.database import market_targets as mt_db
     from src.server.services.features import user_feature_enabled
     from src.server.services.market_targets.delivery import (
         NOTICES,
@@ -94,7 +94,7 @@ async def stamp_held_alerts(jobs: list[dict], run_id: str) -> None:
     is in the checkpointed message, and leaving the job open would show it
     again as a wake.
     """
-    from src.server.database import market_targets as mt_db
+    from src.packs.finance.database import market_targets as mt_db
 
     for job in jobs:
         payload = job.get("payload") or {}

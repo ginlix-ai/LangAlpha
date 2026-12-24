@@ -16,12 +16,12 @@ import sys
 
 import pytest
 
-from ptc_agent.core import claude_code_managed
-from ptc_agent.core.claude_code_managed import claude_code_managed_sh
-from ptc_agent.core.sandbox.providers.ssh import (
+from harness.core import claude_code_managed
+from harness.core.claude_code_managed import claude_code_managed_sh
+from harness.core.sandbox.providers.ssh import (
     _PROBE_SCRIPT,
     IS_MUSL_SH,
-    MUSL_UNSUPPORTED,
+    musl_unsupported,
     _mac_model,
     _probe_result,
     read_machine,
@@ -95,13 +95,13 @@ _LIBC_LINE = next(line for line in _PROBE_SCRIPT.splitlines() if "libc=musl" in 
 def test_a_musl_machine_is_refused_with_a_sentence_for_its_owner():
     probe = _probe_result("key", "fp", {**_LINUX_FACTS, "libc": "musl"}, True)
     assert not probe.supported
-    assert probe.problems == [MUSL_UNSUPPORTED]
+    assert probe.problems == [musl_unsupported()]
 
 
 def test_a_glibc_machine_is_supported():
     probe = _probe_result("key", "fp", _LINUX_FACTS, True)
     assert probe.supported
-    assert MUSL_UNSUPPORTED not in probe.problems
+    assert musl_unsupported() not in probe.problems
 
 
 @pytest.mark.skipif(platform.libc_ver()[0] != "glibc", reason="reads this machine's libc, which must be glibc")

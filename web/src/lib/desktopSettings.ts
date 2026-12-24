@@ -4,7 +4,7 @@
  * hook both the Settings section and the menu bar panel draw from.
  */
 import { useEffect, useState } from 'react';
-import { isIndexFamilySpelling } from '@/lib/bars/exchanges';
+import desktopSettingsParts from 'virtual:packs/desktopSettings';
 import {
   getDesktopSettings,
   onDesktopSettings,
@@ -14,24 +14,22 @@ import {
   type DesktopSettingsView,
   type MenubarItem,
   type PanelSectionId,
-  type QuoteRef,
 } from '@/lib/desktop';
-import { indexName, isBareIndex } from '@/lib/indices';
-import { normalizeIndexKey } from '@/lib/marketUtils';
+import { KeyOwners } from '@/packs/merge';
+import { BASE_OWNER } from '@/packs/types';
+import { BUILD_PACKS, ownerOffered, type OfferedPacks } from '@/packs/offered';
 
 export type MenubarSettings = DesktopSettings['menubar'];
 export type PanelSettings = DesktopSettings['panel'];
 
-/** The most the shell keeps beside the icon. */
-export const MAX_MENUBAR_ITEMS = 8;
-export const MAX_PANEL_TILES = 4;
-/** The shell clamps to 2..30 and 1..10; offered as choices so a pick is never clamped behind the user's back. */
+/** The shell clamps to 2..30; offered as choices so a pick is never clamped behind the user's back. */
 export const ROTATE_SECONDS = [2, 3, 4, 5, 6, 8, 10, 15, 20, 30] as const;
-export const WATCHLIST_ROWS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
 
+/** Every section the shell keeps, in its default order. */
 export const SECTION_IDS: readonly PanelSectionId[] = ['market', 'portfolio', 'watchlist', 'agent'];
 
-export const DEFAULT_MENUBAR: MenubarSettings = {
+/** Base's values show nothing beside the icon and no tiles; a pack's defaults fill them. */
+const BASE_MENUBAR: MenubarSettings = {
   enabled: true,
   items: [],
   style: 'rotate',
@@ -41,30 +39,49 @@ export const DEFAULT_MENUBAR: MenubarSettings = {
   logo: true,
 };
 
-export const DEFAULT_PANEL: PanelSettings = {
+const BASE_PANEL: PanelSettings = {
   sections: SECTION_IDS.map((id) => ({ id, visible: true })),
-  tiles: [
-    { symbol: 'GSPC', kind: 'index' },
-    { symbol: 'IXIC', kind: 'index' },
-    { symbol: 'DJI', kind: 'index' },
-    { symbol: 'VIX', kind: 'index' },
-  ],
+  tiles: [],
   watchlistId: null,
   watchlistRows: 5,
 };
 
-export const PORTFOLIO_ITEM: MenubarItem = { kind: 'portfolio' };
+/** Base's defaults with each pack's over them; two packs setting one field clash. */
+function withPackDefaults<T extends object>(group: 'menubar' | 'panel', base: T): T {
+  const owners = new KeyOwners(`desktop ${group} defaults`);
+  const merged = { ...base } as Record<string, unknown>;
+  for (const { pack, part } of desktopSettingsParts) {
+    for (const [key, value] of Object.entries(part.defaults?.[group] ?? {})) {
+      owners.claim(key, pack);
+      merged[key] = value;
+    }
+  }
+  return merged as T;
+}
+
+export const DEFAULT_MENUBAR: MenubarSettings = withPackDefaults('menubar', BASE_MENUBAR);
+export const DEFAULT_PANEL: PanelSettings = withPackDefaults('panel', BASE_PANEL);
+
+const SECTION_LABELS: Readonly<Record<string, { labelKey: string; pack?: string }>> = (() => {
+  const owners = new KeyOwners('desktop panel sections');
+  const labels: Record<string, { labelKey: string; pack?: string }> = { agent: { labelKey: 'settings:desktop.section.agent' } };
+  owners.claim('agent', BASE_OWNER);
+  for (const { pack, part } of desktopSettingsParts) {
+    for (const [id, { labelKey }] of Object.entries(part.sections ?? {})) {
+      owners.claim(id, pack);
+      labels[id] = { labelKey, pack };
+    }
+  }
+  return labels;
+})();
 
 /**
- * A symbol as the quote API asks for it: uppercase, an index bare (`^GSPC`
- * is `GSPC`). Without a `kind`, a caret spelling or one of the bare US
- * families reads as an index and anything else as a stock.
+ * The label key Settings names a panel section by, or null for one nothing
+ * draws, which is also a pack's section where the server does not run it.
  */
-export function quoteRef(symbol: string, kind?: QuoteRef['kind']): QuoteRef {
-  const spelled = symbol.trim().toUpperCase();
-  const bare = normalizeIndexKey(spelled);
-  const resolved = kind ?? (isIndexFamilySpelling(spelled) || isBareIndex(bare) ? 'index' : 'stock');
-  return { symbol: resolved === 'index' ? bare : spelled, kind: resolved };
+export function sectionLabelKey(id: string, offered: OfferedPacks = BUILD_PACKS): string | null {
+  const label = Object.hasOwn(SECTION_LABELS, id) ? SECTION_LABELS[id] : null;
+  return label && ownerOffered(label.pack, offered) ? label.labelKey : null;
 }
 
 /** One key per thing, so a list holds each once and a drag can name what it moved. */
@@ -81,13 +98,6 @@ export function hasItem(items: readonly MenubarItem[], item: MenubarItem): boole
 export function withItem<T extends MenubarItem>(items: readonly T[], item: T, max: number): T[] {
   if (items.length >= max || hasItem(items, item)) return [...items];
   return [...items, item];
-}
-
-/** The name a Settings chip shows: the portfolio, an index's long name (else its caret spelling), or the ticker. */
-export function itemLabel(item: MenubarItem, t: (key: string) => string): string {
-  if (!('symbol' in item)) return t('settings:desktop.itemPortfolio');
-  if (item.kind === 'index') return indexName(item.symbol, 'long', t) ?? `^${item.symbol}`;
-  return item.symbol;
 }
 
 /** The given choices, plus the current value where the shell holds one they leave out. */

@@ -4,7 +4,7 @@
  * jump to it; a chip that names one jumps straight there, unless its list is
  * where a control lives (a wakeup's Cancel, a command's Stop).
  */
-import type { ComponentProps, ComponentType, ReactNode } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowUpRight } from 'lucide-react';
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -15,28 +15,34 @@ import { AgentPlan } from '../messageList/AgentPlan';
 import { planHeading } from '../messageList/requestPlans';
 import { RunGlyph } from '../messageList/runCard';
 import { WakeupListRows } from '../wakeups/WakeupList';
+import { LinkedItemRow } from './LinkedSection';
+import { linkedItemKey } from './linkedThreads';
 import { AnalystRow, InTrayList, TaskRow } from './statusRows';
+import { useOpenLinkedItem } from './useOpenLinkedItem';
 import { useThreadStatus, workSection, type StatusSectionId, type ThreadStatus } from './threadStatus';
 import type { TrayDensity } from './trayDensity';
-import { CHIP, chipFace, openStatusFace, type ChipFace, type FaceContext } from './trayFaces';
+import { CHIP } from './chipStyle';
+import { FaceButton } from './FaceButton';
+import { chipFace, openStatusFace, packChipControl, type BaseFaceContext, type ChipFace, type FaceContext } from './trayFaces';
 import type { RosterAnalyst } from './useAnalystRoster';
-import type { TrayChipId, TrayContents, TrayEntry } from './useTrayContents';
+import type { PackChipId, TrayChipId, TrayContents, TrayEntry } from './useTrayContents';
 
-interface ChipProps<K extends TrayChipId> {
+/** What a chip's control is handed: its entry, its face, and the thread's status. */
+export interface ChipProps<K extends TrayChipId> {
   value: NonNullable<TrayContents[K]>;
   face: ChipFace;
   status: ThreadStatus;
   ctx: FaceContext;
 }
 
-/** Each chip's control. The owed report has none: its face only ever says what runs. */
-const CHIPS: { [K in TrayChipId]?: ComponentType<ChipProps<K>> } = {
+/** Each base chip's control. The owed report has none: its face only ever says what runs. */
+const CHIPS: { [K in Exclude<TrayChipId, PackChipId>]?: ComponentType<ChipProps<K>> } = {
   plan: PlanChip,
-  watch: WatchChip,
   wakeups: WakeupsChip,
   commands: CommandsChip,
   tasks: TasksChip,
   analysts: AnalystsChip,
+  linked: LinkedChip,
 };
 
 /** One of the tray's chips, at the row's density: the control its face asks for (`ChipFace.kind`). */
@@ -44,21 +50,12 @@ export function TrayChip<K extends TrayChipId>({ entry, density, status, ctx }: 
   entry: TrayEntry<K>;
   density: TrayDensity;
   status: ThreadStatus;
-  ctx: FaceContext;
+  ctx: BaseFaceContext;
 }) {
   const face = chipFace(entry.id, entry.value, density, ctx);
-  const Chip: ComponentType<ChipProps<K>> | undefined = CHIPS[entry.id];
+  const Chip = (packChipControl(entry.id) ?? CHIPS[entry.id as Exclude<TrayChipId, PackChipId>]) as ComponentType<ChipProps<K>> | undefined;
   if (face.kind === 'status' || !Chip) return <StatusChip face={face} />;
   return <Chip value={entry.value} face={face} status={status} ctx={ctx} />;
-}
-
-/** A face drawn as the chip's button. */
-function FaceButton({ face, ...props }: { face: ChipFace } & ComponentProps<'button'>) {
-  return (
-    <button type="button" className={face.className} title={face.title} aria-label={face.name} {...props}>
-      {face.content}
-    </button>
-  );
 }
 
 /**
@@ -86,7 +83,7 @@ export function ReconnectingChip() {
   return (
     <div className={cn(CHIP, 'absolute bottom-full left-4 -translate-y-2')} role="status" aria-live="polite">
       <RunGlyph kind="live" />
-      {t('chat.reconnecting', 'Reconnecting…')}
+      {t('chatView:chat.reconnecting', 'Reconnecting…')}
     </div>
   );
 }
@@ -136,16 +133,11 @@ function PlanChip({ value: steps, face }: ChipProps<'plan'>) {
         <FaceButton face={face} />
       </PopoverTrigger>
       {/* The chip stands only while the turn runs, so its plan is live. */}
-      <TrayList heading={t('chat.plan.heading', { progress: planHeading(steps, 'live', t) })} section="plan" list={false}>
+      <TrayList heading={t('chatView:chat.plan.heading', { progress: planHeading(steps, 'live', t) })} section="plan" list={false}>
         <AgentPlan steps={steps} state="live" dense />
       </TrayList>
     </Popover>
   );
-}
-
-/** The tickers the agent is live-stamping, opening their live prices in the Status panel. */
-function WatchChip({ face, status }: ChipProps<'watch'>) {
-  return <FaceButton face={face} onClick={() => status.onOpenStatus('watch')} />;
 }
 
 /**
@@ -155,7 +147,7 @@ function WatchChip({ face, status }: ChipProps<'watch'>) {
  */
 function WakeupsChip({ value: list, face, status, ctx }: ChipProps<'wakeups'>) {
   return (
-    <ListChip face={face} heading={ctx.t('chat.wakeups.panelTitle')} section="wakeups">
+    <ListChip face={face} heading={ctx.t('chatView:chat.wakeups.panelTitle')} section="wakeups">
       <WakeupListRows threadId={status.threadId} wakeups={list.items} now={ctx.now} userTimezone={list.userTimezone} />
     </ListChip>
   );
@@ -166,7 +158,7 @@ function WakeupsChip({ value: list, face, status, ctx }: ChipProps<'wakeups'>) {
 function CommandsChip({ value: rows, face, status }: ChipProps<'commands'>) {
   const { t } = useTranslation();
   return (
-    <ListChip face={face} heading={t('chat.tray.commandsHeading')} section="working">
+    <ListChip face={face} heading={t('chatView:chat.tray.commandsHeading')} section="working">
       <CommandListRows rows={rows} onOpen={status.onOpenCommand} />
     </ListChip>
   );
@@ -178,7 +170,7 @@ function TasksChip({ value: { rows }, face, status }: ChipProps<'tasks'>) {
   if (face.kind === 'button') return <FaceButton face={face} onClick={() => status.onOpenTask(rows[0].id)} />;
   const section = workSection(status.work, 'tasks');
   return (
-    <ListChip face={face} heading={t('chat.tray.tasksHeading')} section={section}>
+    <ListChip face={face} heading={t('chatView:chat.tray.tasksHeading')} section={section}>
       {rows.map((row) => (
         <li key={row.id}>
           <TaskRow row={row} onOpen={status.onOpenTask} />
@@ -200,6 +192,24 @@ function AnalystsChip({ value: threads, face, status }: ChipProps<'analysts'>) {
       {threads.map((thread) => (
         <li key={thread.threadId}>
           <AnalystRow thread={thread} onOpen={() => openThread(thread)} />
+        </li>
+      ))}
+    </ListChip>
+  );
+}
+
+/** The threads and automations this one is tied to. Last in the row, since
+ *  it is only a way to them. */
+function LinkedChip({ value: items, face }: ChipProps<'linked'>) {
+  const { t } = useTranslation();
+  const open = useOpenLinkedItem();
+  // The face names a lone link.
+  if (face.kind === 'button') return <FaceButton face={face} onClick={() => open(items[0])} />;
+  return (
+    <ListChip face={face} heading={t('chatView:chat.status.linked')} section="linked">
+      {items.map((item) => (
+        <li key={linkedItemKey(item)}>
+          <LinkedItemRow item={item} />
         </li>
       ))}
     </ListChip>
@@ -248,7 +258,7 @@ function TrayList({ heading, section, list = true, children }: {
             className="mt-0.5 flex w-full cursor-pointer items-center gap-1.5 rounded-none border-t border-(--color-border-muted) px-2 pt-1.5 pb-1 text-left text-xs text-(--color-text-tertiary) outline-hidden transition-colors hover:text-(--color-text-secondary) focus-visible:text-(--color-text-secondary)"
             onClick={() => status.onOpenStatus(section)}
           >
-            {t('chat.status.openInPanel')}
+            {t('chatView:chat.status.openInPanel')}
             <ArrowUpRight aria-hidden="true" className="h-3 w-3 shrink-0" />
           </button>
         </PopoverClose>

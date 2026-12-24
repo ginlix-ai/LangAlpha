@@ -3,9 +3,13 @@ import { useTranslation } from 'react-i18next';
 import { cssEase, DURATION, EASE_COLLAPSE, EASE_OUT } from '@/lib/motion';
 import { isPageUnseen } from '@/lib/pageVisibility';
 import { prefersReducedMotion } from '@/lib/reducedMotion';
+import { useUnclip } from './useUnclip';
 
 /** Fades the content itself, so it works on whatever background the host has. */
 const FADE = 'linear-gradient(to bottom, black 70%, transparent)';
+
+/** Collapsed bound for long user messages (~10 lines of chat text). */
+export const USER_MESSAGE_COLLAPSE_PX = 240;
 
 interface OverflowCollapseProps {
   /** Render children unwrapped when false — no extra DOM, zero behavior change. */
@@ -49,6 +53,9 @@ export function OverflowCollapse({ enabled, maxHeight, children }: OverflowColla
     observer.observe(el);
     return () => observer.disconnect();
   }, [enabled, maxHeight]);
+
+  // A jump to words the bound may hide opens it, with no tween to chase.
+  useUnclip(clipRef, enabled, setExpanded);
 
   // The toggle moves the bound between two measured heights rather than
   // snapping it, from wherever the box stands, so a second click mid-way turns
@@ -94,7 +101,7 @@ export function OverflowCollapse({ enabled, maxHeight, children }: OverflowColla
           className="press self-start mt-2 text-xs text-(--color-text-quaternary) hover:text-(--color-text-tertiary)"
           style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
         >
-          {expanded ? t('chat.collapseResult') : t('chat.expandResult')}
+          {expanded ? t('chatView:chat.collapseResult') : t('chatView:chat.expandResult')}
         </button>
       )}
     </div>

@@ -56,7 +56,7 @@ function render(computers: ClaudeCodeComputer[], account = status()) {
   (getClaudeCodeStatus as Mock).mockResolvedValue(account);
   (getClaudeCodeComputers as Mock).mockResolvedValue({ computers });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } });
-  queryClient.setQueryData(queryKeys.features.list(), [{ key: 'claude_code_runtime', enabled: true, gate: 'opt_in' }]);
+  queryClient.setQueryData(queryKeys.features.list(), { features: [{ key: 'claude_code_runtime', enabled: true, gate: 'opt_in' }] });
   return renderWithProviders(<ModelAccessSection />, { queryClient });
 }
 

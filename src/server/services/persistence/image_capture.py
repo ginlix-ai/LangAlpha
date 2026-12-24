@@ -12,9 +12,9 @@ No-op when storage is disabled (storage.provider = "none").
 
 import logging
 
-from ptc_agent.core.project_context import ProjectContext
+from harness.core.project_context import ProjectContext
 
-from ptc_agent.agent.middleware.image_capture import (
+from harness.agent.middleware.image_capture import (
     IMAGE_MD_RE,
     capture_sandbox_images,
     is_sandbox_image_path,
@@ -83,7 +83,7 @@ async def _capture_from_held_folder(
         is_top_level,
         workspace_folder_in_use,
     )
-    from src.server.services.workspace_layout import resolve_project_placement
+    from src.server.ports.workspace_layout import resolve_project_placement
 
     try:
         async with workspace_folder_in_use(workspace_id):

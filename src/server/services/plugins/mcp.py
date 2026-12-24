@@ -20,7 +20,7 @@ from typing import Any, ClassVar
 from jsonschema.validators import validator_for
 from referencing import Registry
 
-from ptc_agent.core.mcp_sanitize import VAULT_REF_RE
+from harness.core.mcp_sanitize import VAULT_REF_RE
 from src.server.models.mcp_server import coerce_mcp_name
 from src.server.models.plugin import Diagnostic
 from src.server.services.plugins.manifest import SPEC_URL, check_schema_version
@@ -126,10 +126,20 @@ async def withhold_own_connectors(user_id: str, plans: list[McpEntryPlan]) -> No
     plugin (its skills, its subagents) still lands. A brokerage is the
     ``trading`` rule's; nothing is read when no plan is governed, or with no
     policy configured and the ``teams`` flag off. An unknown policy withholds.
+    A server at a host whose pack does not run here is skipped first, whatever
+    the policy.
     """
     from src.server.services.policy import governed_by_user_connectors
     from src.server.services.account import policy_for
+    from src.server.services.connector_families import (
+        UNSERVED,
+        UNSERVED_REASON,
+        unserved,
+    )
 
+    for plan in plans:
+        if plan.skip_code is None and unserved(plan.config.get("url")):
+            _skip(plan, UNSERVED, UNSERVED_REASON)
     governed = [
         p for p in plans
         if p.skip_code is None and governed_by_user_connectors(p.config.get("url"))

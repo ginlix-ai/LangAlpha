@@ -60,3 +60,22 @@ test('a keyboard user tabbing into the row keeps its actions in view', async ({ 
   expect(await rowHoldsFocus(page)).toBe(true);
   await expect.poll(() => actionsOpacity(page)).toBe('1');
 });
+
+test("the highlight fades as one stripe, its buttons' end with the rest", async ({ page }) => {
+  await header(page).hover();
+  await expect.poll(() => actionsOpacity(page)).toBe('1');
+  await page.mouse.move(AWAY.x, AWAY.y);
+  // Held partway, where the overlay's own ground once was already gone.
+  const [row, overlay, rest] = await header(page).evaluate((el) => {
+    const running = el.getAnimations({ subtree: true });
+    for (const a of running) { a.pause(); a.currentTime = 20; }
+    const drawn = [
+      getComputedStyle(el).backgroundColor,
+      getComputedStyle(el.querySelector('.nav-panel-row-actions')).getPropertyValue('--nav-row-fill'),
+    ];
+    for (const a of running) a.finish();
+    return [...drawn, getComputedStyle(el).backgroundColor];
+  });
+  expect(row).not.toBe(rest);
+  expect(overlay).toBe(row);
+});

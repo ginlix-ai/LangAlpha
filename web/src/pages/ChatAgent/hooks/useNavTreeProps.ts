@@ -17,21 +17,11 @@ import { useNavPrefs } from '../utils/navPrefs';
 import { useLocale } from '@/hooks/useLocale';
 import type { SharedWorkspaceEntry } from '@/types/sharedWorkspaces';
 import { useRemoveThread } from './useRemoveThread';
-import type { SidebarAgentRow } from '../session/subagents/subagentStatus';
-
-/** Subagent tree slice — ChatView holds it locally, AppSidebar reads it off sidebarAgentsBridge. */
-export interface NavTreeAgents {
-  agents?: SidebarAgentRow[];
-  activeAgentId?: string | null;
-  onSelectAgent: (agentId: string) => void;
-  onRemoveAgent?: (agentId: string) => void;
-}
+import { useBotChatLookup } from '../components/bots/useBotChat';
 
 export interface UseNavTreePropsOptions {
   currentWorkspaceId?: string | null;
   currentThreadId?: string | null;
-  /** Null when no ChatView is publishing a slice for this thread — the tree then renders no agent rows. */
-  agents?: NavTreeAgents | null;
   /**
    * REQUIRED per surface: the hosts deliberately diverge (desktop opens the
    * workspace home, mobile opens a fresh default thread), so neither inherits
@@ -65,18 +55,21 @@ function useSharedOrder(entries: SharedWorkspaceEntry[] | undefined): SharedWork
   }, [entries, orderBy, locale]);
 }
 
-// Stable fallback while no ChatView is publishing (agents undefined → no tree).
-const noopSelectAgent = () => {};
-
 export function useNavTreeProps({
-  currentWorkspaceId,
+  currentWorkspaceId: routeWorkspaceId,
   currentThreadId,
-  agents,
   onNewThread: openNewThread,
   fallbackWorkspaceName,
 }: UseNavTreePropsOptions) {
   const queryClient = useQueryClient();
   const { t } = useTranslation();
+  // A bot's conversation is the bot's row (the sidebar's Bots section), not
+  // its workspace's: while one is open no workspace row is current, so Home,
+  // where an all-workspaces bot's conversation lives, neither opens itself
+  // nor reads as selected. The workspace waits until that is known, since a
+  // folder the panel opens stays open.
+  const botLookup = useBotChatLookup(currentThreadId);
+  const currentWorkspaceId = botLookup.chat || !botLookup.settled ? null : routeWorkspaceId;
   const {
     workspaces,
     workspaceThreads,
@@ -137,10 +130,6 @@ export function useNavTreeProps({
     workspaceThreads,
     currentWorkspaceId,
     currentThreadId,
-    agents: agents?.agents,
-    activeAgentId: agents?.activeAgentId,
-    onSelectAgent: agents?.onSelectAgent ?? noopSelectAgent,
-    onRemoveAgent: agents?.onRemoveAgent,
     expandWorkspace,
     onNavigateThread,
     hasMore,
@@ -158,7 +147,7 @@ export function useNavTreeProps({
     onDeleteThread,
     sharedWorkspaces,
   }), [
-    workspaces, workspaceThreads, currentWorkspaceId, currentThreadId, agents, sharedWorkspaces,
+    workspaces, workspaceThreads, currentWorkspaceId, currentThreadId, sharedWorkspaces,
     expandWorkspace, onNavigateThread, hasMore, loadAll, loadMoreThreads,
     canReorderWorkspaces, reorderWorkspace, pinWorkspace, renameWorkspace,
     onNewThread, onPinThread, onArchiveThread, onRenameThread, onDeleteThread,

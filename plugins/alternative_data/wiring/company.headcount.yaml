@@ -1,0 +1,6 @@
+provider: akta
+endpoint: /v1/company/headcount-trends
+max_cost_usd: 0.25
+places: {company: query}
+records: data
+single: true

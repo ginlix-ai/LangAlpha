@@ -9,14 +9,17 @@ scope (the shared user tier, or one workspace's own rows) because GC removes
 siblings: without the namespace, turns alternating between two workspaces
 would tear down each other's views every sync. Concurrent workers racing to
 build the same view converge via ``os.replace`` (the pattern
-assets.py/ptc_sandbox.py already use).
+assets.py/sandbox.py already use).
 
 ``load_user_skill_bundle`` is the single entry point every caller uses: one
-indexed query + one (Redis-cached) prefs read + the fast-path stat, plus two
-concurrent scope reads when a ``workspace_id`` is given. With a
-``workspace_id`` it resolves the workspace-effective set: workspace rows
-shadow same-named user rows by name whatever their enabled state, and the
-workspace's disables drop inherited skills. Both shape the effective set
+indexed query + one (Redis-cached) prefs read + the fast-path stat, the
+organization catalog's skills for the user (one more indexed query), plus two
+concurrent scope reads when a ``workspace_id`` is given. A catalog skill
+joins the user tier and takes its name from the user's own skills, account
+and workspace alike (``CatalogDelivery.take``). With a ``workspace_id`` it
+resolves the workspace-effective set: workspace rows shadow same-named user
+rows by name whatever their enabled state, and the workspace's disables drop
+inherited skills. Both shape the effective set
 only; the delivery directory stays the whole enabled user tier, one view
 shared by every workspace on the computer. There is deliberately no extra
 caching layer — a per-process TTL cache would be module-level state consulted
@@ -38,23 +41,30 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
-from ptc_agent.config.plugins import skills_needing_own_data
+from harness.core.sandbox import SkillDelivery
+
 from src.server.database.account_disables import list_account_disables
 from src.server.database.home_workspace import acting_for
-from src.server.database.shared_workspaces import is_holder
 from src.server.database.user_skills import (
     archive_key_unused_guard,
     get_user_skill_archive_blob,
     list_enabled_user_skills,
     list_user_skills,
-    list_workspace_skill_disables,
 )
 from src.server.services import skill_archive_storage
 from src.server.services.features import (
     get_disabled_builtin_skills,
     get_skill_command_overrides,
 )
-from src.server.services.user_skills.commands import effective_trigger
+from src.server.services.org_catalog.archive import version_archive
+from src.server.services.org_catalog.delivery import catalog_delivery
+from src.server.services.org_catalog.errors import CatalogRefusal
+from src.server.services.user_skills.audience import (
+    computer_withheld_skills,
+    skill_audience,
+    workspace_skill_exclusions,
+)
+from src.server.services.user_skills.commands import effective_trigger, free_overrides
 from src.server.services.user_skills.validate import safe_extract_archive
 
 logger = logging.getLogger(__name__)
@@ -104,6 +114,11 @@ class UserSkillBundle:
     # absent link in the workspace's own view, never as a pruned upload.
     workspace_disabled_builtins: frozenset[str] = frozenset()
 
+    disabled_servers: frozenset[str] = frozenset()
+    workspace_withheld: frozenset[str] = frozenset()
+    #: The organization catalog's skills in ``dir``, delivered read-only.
+    catalog_names: frozenset[str] = frozenset()
+
     @property
     def disabled_builtins(self) -> frozenset[str]:
         return self.account_disabled_builtins | self.workspace_disabled_builtins
@@ -139,8 +154,11 @@ def _own_scope_key(workspace_id: str | None) -> str:
 
 
 def _view_hash(rows: list[dict[str, Any]]) -> str:
+    # A catalog skill is marked: one published from a user's own skill has
+    # its content hash, and is delivered read-only where the own one is not,
+    # so the view (and the delivery signature it feeds) must move with it.
     key = "\n".join(
-        f"{r['name']}:{r['content_hash']}"
+        f"{r['name']}:{r['content_hash']}" + (":catalog" if r.get("catalog_item_id") else "")
         for r in sorted(rows, key=lambda r: r["name"])
     )
     return sha256(key.encode()).hexdigest()[:32]
@@ -150,6 +168,13 @@ async def fetch_skill_archive(user_id: str, row: dict[str, Any]) -> bytes:
     """The canonical archive bytes for a row, from object storage or inline."""
     if row.get("archive_key"):
         return await skill_archive_storage.fetch_archive(row["archive_key"])
+    if row.get("catalog_item_id"):
+        try:
+            return await version_archive(row["catalog_item_id"], row["catalog_version"])
+        except CatalogRefusal as exc:
+            raise skill_archive_storage.SkillArchiveFetchError(
+                f"catalog skill {row['name']!r}: {exc.message}"
+            ) from exc
     blob = await get_user_skill_archive_blob(user_id, row["user_skill_id"])
     if blob is None:
         raise skill_archive_storage.SkillArchiveFetchError(
@@ -337,25 +362,33 @@ async def load_user_skill_bundle(
     registry), which need every effective skill's body regardless of who
     delivers it. ``skills`` spans the effective union, where shadowing and
     the workspace's disables do apply.
+
+    The organization catalog's skills for the user join the user tier, so
+    they ride the shared directory and its content-addressed view: a
+    rollback or an audience change moves the view hash and a warm computer
+    converges on its next turn. One takes its name from the user's own
+    skills, account and workspace rows alike, which leave both views; a
+    workspace's disable of the name still switches it off there. It keeps
+    its name as its trigger too: an own alias or a platform rename it holds
+    falls back to the default (``effective_trigger``'s ``held``).
     """
-    rows = await list_enabled_user_skills(user_id, workspace_id=workspace_id)
+    rows, catalog = await asyncio.gather(
+        list_enabled_user_skills(user_id, workspace_id=workspace_id),
+        catalog_delivery(user_id),
+    )
+    kept, _ = catalog.take(rows)
+    rows = [*kept, *catalog.rows]
     account_disabled = await get_disabled_builtin_skills(user_id)
-    command_overrides = await get_skill_command_overrides(user_id)
+    # A catalog skill keeps its name as its trigger: a rename of a platform
+    # skill, or an own skill's alias, that it holds drops out below.
+    command_overrides = free_overrides(
+        await get_skill_command_overrides(user_id), catalog.names
+    )
 
-    # A switched-off bundle subtracts the skills it ships, by name, into the
-    # same set a per-skill disable writes to. Nothing downstream learns about
-    # bundles: the registry, the sandbox upload and the delivery signature all
-    # already key on this set, so the toggle re-syncs a warm sandbox for free.
-    if bundle_names := (await list_account_disables(user_id)).bundles:
-        # Local: services.plugins imports this module for the export path.
-        # Enforcement, not a listing: this subtracts skills, so it has to read
-        # the map taken when the running set was composed. A live re-read lets
-        # a bundle renamed after boot answer for nothing, which hands the user
-        # back skills they switched off while the registry still carries them.
-        from src.server.services.plugins.bundled import enforcement_owners
+    from src.server.services.plugins.bundled import disabled_components
 
-        _, owned = enforcement_owners().owned_by(bundle_names)
-        account_disabled = account_disabled | owned
+    off = disabled_components(await list_account_disables(user_id))
+    account_disabled |= off.skills
 
     own: list[dict[str, Any]] = []
     if workspace_id is not None:
@@ -365,12 +398,15 @@ async def load_user_skill_bundle(
         # is what the management list already shows. Reading the unfiltered
         # scope is a second query, so it rides alongside the disables read
         # rather than after it.
-        ws_disabled, all_ws_rows = await asyncio.gather(
-            list_workspace_skill_disables(acting_for(user_id, workspace_id)),
+        (ws_disabled, withheld), all_ws_rows = await asyncio.gather(
+            workspace_skill_exclusions(acting_for(user_id, workspace_id)),
             list_user_skills(user_id, workspace_id=workspace_id),
         )
         workspace_disabled = frozenset(ws_disabled)
-        ws_names = {r["name"] for r in all_ws_rows}
+        # A workspace row the catalog takes shadows nothing: the name is the
+        # catalog skill's, which rides the user tier.
+        ws_kept, _ = catalog.take(all_ws_rows)
+        ws_names = {r["name"] for r in ws_kept}
         effective = [
             r
             for r in rows
@@ -380,6 +416,7 @@ async def load_user_skill_bundle(
         own = [r for r in effective if r["workspace_id"]]
     else:
         workspace_disabled = frozenset()
+        withheld = frozenset()
         effective = rows
     # Deliberately ``rows`` and not ``effective``: the delivery view is the
     # whole enabled user tier, one view for every workspace on the computer.
@@ -407,43 +444,29 @@ async def load_user_skill_bundle(
             UserSkillSpec(
                 name=r["name"],
                 description=r["description"],
-                command=effective_trigger(r),
+                command=effective_trigger(r, catalog.names),
                 workspace_scoped=bool(r["workspace_id"]),
             )
             for r in spec_rows
         ),
         account_disabled_builtins=account_disabled,
+        disabled_servers=off.servers,
+        workspace_withheld=withheld,
         command_overrides=command_overrides,
+        catalog_names=frozenset(r["name"] for r in ok_rows if r.get("catalog_item_id")),
     )
 
 
-def shared_computer_withheld(owner_id: str | None) -> frozenset[str]:
-    """Skills a shared workspace's computer does not carry, since no turn
-    there may use the data they work on (``skills_needing_own_data``) or the
-    built-in servers they teach (``holder_withheld_skills``); a person's
-    computer carries every one. The one place the rule is decided: a turn
-    reads it off its config (``withheld_skills``), the computer's sync from
-    its owner here."""
-    if not is_holder(owner_id):
-        return frozenset()
-    from src.server.services.shared_workspaces.holder import holder_withheld_skills
-
-    return skills_needing_own_data() | holder_withheld_skills()
-
-
 def skills_delivery_signature(
-    user_skill_dir: str | None, disabled_skills: frozenset[str] | set[str]
+    user_skill_dir: str | None,
+    disabled_skills: frozenset[str] | set[str],
+    withheld_skills: frozenset[str] = frozenset(),
 ) -> str:
-    """One value that moves iff the sandbox's skill delivery inputs move.
-
-    ``user_skill_dir`` is already content-addressed (the view hash is in the
-    path), so the pair (dir, disabled names) covers everything the asset sync
-    consumes for skills. The chat handlers compute this from the turn's
-    already-loaded bundle and pass it into the session acquire, which compares
-    it against ``Session.skills_signature`` and re-syncs on mismatch — the
-    warm-path convergence trigger, costing zero extra reads.
-    """
-    payload = f"{user_skill_dir or ''}\n{','.join(sorted(disabled_skills))}"
+    """Fingerprint the shared upload. A hard exclusion must still move the
+    signature when a soft disable of that name was overridden by ``requires``."""
+    payload = "\n".join((
+        user_skill_dir or "", ",".join(sorted(disabled_skills)), ",".join(sorted(withheld_skills))
+    ))
     return sha256(payload.encode()).hexdigest()
 
 
@@ -451,19 +474,26 @@ async def sandbox_skill_sync_params(
     user_id: str | None,
     workspace_id: str | None = None,
 ) -> dict[str, Any]:
-    """Per-user kwargs for ``sync_sandbox_assets`` (``user_skill_dir`` +
-    ``disabled_skills``), empty for anonymous callers so sites can splat it
+    """Per-user kwargs for ``sync_sandbox_assets`` (``skills``, the user's
+    part of the delivery), empty for anonymous callers so sites can splat it
     unconditionally."""
     if not user_id:
         return {}
     bundle = await load_user_skill_bundle(user_id, workspace_id)
-    params: dict[str, Any] = {}
     # Account-level disables only. A workspace's own disables are applied to
     # its link view by the reconciler; pruning them from the shared directory
     # would take the skill from every sibling workspace on the computer.
-    disabled = bundle.account_disabled_builtins | shared_computer_withheld(user_id)
-    if disabled:
-        params["disabled_skills"] = disabled
-    if bundle.dir:
-        params["user_skill_dir"] = bundle.dir
-    return params
+    withheld = computer_withheld_skills(
+        await skill_audience(user_id, disabled_servers=bundle.disabled_servers)
+    )
+    return {
+        "skills": SkillDelivery(
+            dir=bundle.dir,
+            disabled=frozenset(bundle.account_disabled_builtins),
+            withheld=frozenset(withheld),
+            # The organization's skills are its maintainers' to change: a
+            # write through the link fails at once rather than being
+            # replaced unsaid.
+            readonly=bundle.catalog_names,
+        )
+    }

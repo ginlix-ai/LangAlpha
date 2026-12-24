@@ -16,7 +16,7 @@ import pytest
 import pytest_asyncio
 
 # Imported before the fixture patches each loaded module's connection.
-from src.server.database import order_reconciliation
+from src.packs.finance.database import order_reconciliation
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -121,7 +121,7 @@ async def test_the_cap_leaves_out_the_specs_past_it(thread):
 async def test_a_series_fires_once_while_unread_and_its_last_slot_always_arrives(
     thread, db_conn
 ):
-    from src.server.database.wakeups.fire import fire_due_slots
+    from src.server.database.wakeups.fire import fire_due_slots, mark_delivered
 
     row = await _cron(thread, 4)
 
@@ -144,6 +144,9 @@ async def test_a_series_fires_once_while_unread_and_its_last_slot_always_arrives
     assert final["next_fire_at"] is None
     # Two notices, not four.
     assert [p["seq"] for p in await _notices(db_conn, row["wakeup_id"])] == [1, 4]
+    for seq in (1, 4):
+        assert await mark_delivered(row["wakeup_id"], "fire", seq, None)
+    assert (await _row(db_conn, row["wakeup_id"]))["delivered_seq"] == 4
 
 
 async def test_a_slot_is_not_consumed_twice(thread):
@@ -259,6 +262,7 @@ async def test_a_wake_post_with_no_answer_keeps_its_notices_past_recall(
     # The head's wake POST may yet be admitted carrying both notices, after a
     # refusal held the head and its rider, so a cancel cannot call them back.
     from src.server.database.runs import outbox
+    from src.server.database.runs import outbox_alerts
     from src.server.database.wakeups.cancel import cancel_wakeups
     from src.server.database.wakeups.fire import fire_due_slots
     from src.server.database.wakeups.riders import gather_wakeup_riders
@@ -275,7 +279,7 @@ async def test_a_wake_post_with_no_answer_keeps_its_notices_past_recall(
     assert len(await gather_wakeup_riders(head_id, attempts=head["attempts"])) == 1
     if unanswered:
         await outbox.merge_job_payload(head_id, {"unanswered": True})
-    assert await outbox.exhaust_alert(head_id, attempts=head["attempts"])
+    assert await outbox_alerts.exhaust_alert(head_id, attempts=head["attempts"])
 
     outcomes = await cancel_wakeups(thread.id, None, by="user")
 
@@ -297,6 +301,7 @@ async def test_the_close_sweep_leaves_an_owed_wakeup_notice_to_its_executor(
     # commit; when that fails the notice's executor is the one left to end
     # the wakeup, so the sweep makes a waiting one due rather than close it.
     from src.server.database.runs import outbox
+    from src.server.database.runs import outbox_alerts
     from src.server.database.wakeups.cancel import cancel_open
     from src.server.database.wakeups.fire import fire_due_slots, mark_delivered
 
@@ -310,7 +315,7 @@ async def test_the_close_sweep_leaves_an_owed_wakeup_notice_to_its_executor(
             for r in await outbox.claim_outbox_jobs(limit=50, max_attempts=5)
             if str(r["conversation_thread_id"]) == thread.id
         ]
-        assert await outbox.exhaust_alert(str(job["hook_outbox_id"]), attempts=job["attempts"])
+        assert await outbox_alerts.exhaust_alert(str(job["hook_outbox_id"]), attempts=job["attempts"])
         jobs[job["payload"]["wakeup_id"]] = job
     assert await mark_delivered(str(delivered["wakeup_id"]), "fire", 1, None)
     if gone == "archive":
@@ -325,7 +330,7 @@ async def test_the_close_sweep_leaves_an_owed_wakeup_notice_to_its_executor(
             (thread.workspace_id,),
         )
 
-    closed = await outbox.close_unowed_waiting_alerts()
+    closed = await outbox_alerts.close_unowed_waiting_alerts()
 
     assert [c["hook_outbox_id"] for c in closed if str(c["conversation_thread_id"]) == thread.id] == [
         jobs[str(delivered["wakeup_id"])]["hook_outbox_id"]
@@ -348,6 +353,9 @@ async def test_a_wake_the_claude_plan_refused_waits_for_the_reset_then_comes_due
     # hold: no turn's ending makes it due before then, a live turn may still
     # take it in, and the listing reads when the plan resets.
     from src.server.database.runs import outbox
+    from src.server.database.runs import notification_parking
+    from src.server.database.runs import outbox_alerts
+    from src.server.database.runs import report_holds
     from src.server.database.wakeups.fire import fire_due_slots
     from src.server.database.wakeups.read import list_thread_wakeups
     from src.server.database.wakeups.riders import gather_wakeup_riders
@@ -365,8 +373,8 @@ async def test_a_wake_the_claude_plan_refused_waits_for_the_reset_then_comes_due
     reset = (datetime.now(timezone.utc) + timedelta(hours=2)).replace(microsecond=0)
     hold = {"reset_at": reset.isoformat(), "window": "five_hour"}
 
-    assert not await outbox.hold_alert_for_plan(head_id, attempts=attempts + 1, plan_hold=hold)
-    assert await outbox.hold_alert_for_plan(head_id, attempts=attempts, plan_hold=hold)
+    assert not await outbox_alerts.hold_alert_for_plan(head_id, attempts=attempts + 1, plan_hold=hold)
+    assert await outbox_alerts.hold_alert_for_plan(head_id, attempts=attempts, plan_hold=hold)
 
     async def jobs():
         cur = await db_conn.execute(
@@ -384,9 +392,9 @@ async def test_a_wake_the_claude_plan_refused_waits_for_the_reset_then_comes_due
         for r in await outbox.claim_outbox_jobs(limit=50, max_attempts=5)
         if str(r["conversation_thread_id"]) == thread.id
     ]
-    await outbox.release_deferred_notifications(db_conn, thread.id)
+    await notification_parking.release_deferred_notifications(db_conn, thread.id)
     assert [j["next_retry_at"] for j in await jobs()] == [reset + timedelta(minutes=1)] * 2
-    steerable = await outbox.list_steerable_report_jobs(thread.id)
+    steerable = await report_holds.list_steerable_report_jobs(thread.id)
     assert {str(j["hook_outbox_id"]) for j in steerable} == {str(j["hook_outbox_id"]) for j in held}
     listed = await list_thread_wakeups(thread.id, ended_since=datetime.now(timezone.utc) - timedelta(days=1))
     assert [(w["notice_waiting"], w["notice_plan_hold"]) for w in listed] == [(True, hold)] * 2
@@ -405,8 +413,8 @@ async def test_a_wake_the_claude_plan_refused_waits_for_the_reset_then_comes_due
     assert due["payload"]["plan_hold"] == hold
     # The claim ends the hold: an ordinary job from here, the hold kept for
     # the wake to name, and the listing no longer says it waits.
-    assert not await outbox.end_plan_hold(head_id, attempts=due["attempts"] + 1)
-    assert await outbox.end_plan_hold(head_id, attempts=due["attempts"])
+    assert not await outbox_alerts.end_plan_hold(head_id, attempts=due["attempts"] + 1)
+    assert await outbox_alerts.end_plan_hold(head_id, attempts=due["attempts"])
     [ended] = [j for j in await jobs() if str(j["hook_outbox_id"]) == head_id]
     assert ("plan_hold" in ended["payload"], "exhausted" in ended["payload"], ended["payload"]["plan_waited"]) == (
         False, False, hold,
@@ -420,6 +428,7 @@ async def test_a_wake_the_claude_plan_refused_waits_for_the_reset_then_comes_due
 
 async def test_a_wake_with_no_room_for_a_claude_code_turn_asks_again_by_the_clock_unspent(thread, db_conn):
     from src.server.database.runs import outbox
+    from src.server.database.runs import outbox_alerts
     from src.server.database.wakeups.fire import fire_due_slots
 
     await _arm(thread, kind="at", timezone="UTC", schedule=_slots(1))
@@ -434,8 +443,8 @@ async def test_a_wake_with_no_room_for_a_claude_code_turn_asks_again_by_the_cloc
         return str(job["hook_outbox_id"]), job["attempts"]
 
     head_id, attempts = await claim()
-    assert not await outbox.wait_for_room(head_id, attempts=attempts + 1, wait_s=60)
-    assert await outbox.wait_for_room(head_id, attempts=attempts, wait_s=60)
+    assert not await outbox_alerts.wait_for_room(head_id, attempts=attempts + 1, wait_s=60)
+    assert await outbox_alerts.wait_for_room(head_id, attempts=attempts, wait_s=60)
     cur = await db_conn.execute(
         "SELECT status, next_retry_at - NOW() AS wait, payload FROM hook_outbox WHERE hook_outbox_id = %s",
         (head_id,),
@@ -456,6 +465,7 @@ async def test_a_wake_with_no_room_for_a_claude_code_turn_asks_again_by_the_cloc
 async def test_the_close_sweep_makes_a_wake_held_for_the_plan_due_on_an_archived_thread(thread, db_conn):
     # Its executor ends the wakeup now, rather than at a reset days away.
     from src.server.database.runs import outbox
+    from src.server.database.runs import outbox_alerts
     from src.server.database.wakeups.fire import fire_due_slots
 
     await _arm(thread, kind="at", timezone="UTC", schedule=_slots(1))
@@ -467,13 +477,13 @@ async def test_the_close_sweep_makes_a_wake_held_for_the_plan_due_on_an_archived
     ]
     reset = datetime.now(timezone.utc) + timedelta(days=3)
     hold = {"reset_at": reset.isoformat(), "window": "seven_day", "known": True}
-    assert await outbox.hold_alert_for_plan(str(head["hook_outbox_id"]), attempts=head["attempts"], plan_hold=hold)
+    assert await outbox_alerts.hold_alert_for_plan(str(head["hook_outbox_id"]), attempts=head["attempts"], plan_hold=hold)
     await db_conn.execute(
         "UPDATE conversation_threads SET archived_at = NOW() WHERE conversation_thread_id = %s",
         (thread.id,),
     )
 
-    await outbox.close_unowed_waiting_alerts()
+    await outbox_alerts.close_unowed_waiting_alerts()
 
     [due] = [
         r
@@ -508,6 +518,25 @@ async def test_cancel_open_by_scope_closes_every_open_wakeup_in_it(thread, scope
 
     assert {o.wakeup_id for o in done[thread.id]} == {str(r["wakeup_id"]) for r in rows}
     assert {o.outcome for o in done[thread.id]} == {"cancelled"}
+
+
+async def test_switching_wakeups_off_cancels_without_a_post_commit_read(
+    thread, db_conn, monkeypatch
+):
+    from src.server.services import features
+    from src.server.services.wakeups import cancel
+
+    wakeup = await _cron(thread, 2)
+    monkeypatch.setitem(features._FEATURE_OFF_HOOKS, "wakeups", [cancel.setting_off])
+    reread = AsyncMock(side_effect=ConnectionError("preference read unavailable"))
+    monkeypatch.setattr(features, "read_feature_overrides", reread)
+
+    states = await features.set_feature_override(thread.user_id, "wakeups", False)
+    assert not next(s for s in states if s.key == "wakeups").enabled
+    await features.set_feature_override(thread.user_id, "wakeups", True)
+    reread.assert_not_awaited()
+    row = await _row(db_conn, wakeup["wakeup_id"])
+    assert (row["status"], row["cancelled_by"]) == ("cancelled", "setting_off")
 
 
 # --- the order backstop -----------------------------------------------------
@@ -550,8 +579,169 @@ async def _watch(thread, attempt_id: str, baseline: float):
     )
 
 
+async def test_submission_watch_follows_partial_fills_to_completion(thread, db_conn, monkeypatch):
+    from src.config import env
+    from src.packs.finance.wakeups.fire import fire_order_wakeups
+    from src.server.database.wakeups.contract import event_row
+    from src.server.services.wakeups.message import notice_payload
+
+    monkeypatch.setattr(env, "APNS_ENABLED", True)
+    attempt = await _attempt(db_conn, thread, status="submitted", filled=None)
+    await db_conn.execute(
+        "UPDATE order_attempts SET vendor_order_id = NULL, conversation_response_id = %s, "
+        "action = 'place', order_json = order_json || jsonb_build_object('submission_id', 'exact') "
+        "WHERE attempt_id = %s", (uuid.uuid4(), attempt),
+    )
+    watch = await _arm(
+        thread, kind="order", attempt_id=attempt,
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+    assert not await fire_order_wakeups([attempt])
+    await db_conn.execute(
+        "UPDATE order_attempts SET vendor_order_id = 'late', status = 'partially_filled', "
+        "filled_qty = 2 WHERE attempt_id = %s", (attempt,),
+    )
+    [partial] = await fire_order_wakeups([attempt])
+    assert partial["status"] == "armed" and partial["vendor_order_id"] == "late"
+    assert partial["baseline_filled_qty"] == 2
+    assert not await fire_order_wakeups([attempt])
+    await db_conn.execute(
+        "UPDATE order_attempts SET status = 'filled', filled_qty = 100 WHERE attempt_id = %s",
+        (attempt,),
+    )
+    # Even a parked partial must not block a terminal alert.
+    [final] = await fire_order_wakeups(None)
+    assert final["status"] == "fired" and final["last_fired_seq"] == 2
+    assert final["order_outcome"]["outcome"] == "filled"
+    assert not await fire_order_wakeups(None)
+    notices = await _notices(db_conn, watch["wakeup_id"])
+    assert sorted(r["seq"] for r in notices) == [1, 1, 2, 2]
+    first = next(r for r in notices if r["seq"] == 1 and "wake_body" not in r)
+    delivered = notice_payload(event_row(final, first), "fire", 1)
+    assert delivered.detail.filled_qty == 2 and not delivered.last
+    assert delivered.detail.continuing
+    assert delivered.fired_at == partial["last_fired_at"]
+    assert all("fire_snapshot" not in r for r in notices if "wake_body" in r)
+    assert [r["wake_body"] for r in notices if "wake_body" in r] == [
+        "Order partially filled", "Order filled",
+    ]
+
+
+async def _submission(thread, db_conn, *, order_id="late"):
+    attempt = await _attempt(db_conn, thread, status="submitted", filled=None)
+    await db_conn.execute(
+        "UPDATE order_attempts SET action = 'place', vendor_order_id = %s, "
+        "order_json = order_json || jsonb_build_object('submission_id', 'exact') "
+        "WHERE attempt_id = %s", (order_id, attempt),
+    )
+    watch = await _arm(
+        thread, kind="order", attempt_id=attempt, vendor_order_id=order_id,
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+    return attempt, watch["wakeup_id"]
+
+
+async def _fill(db_conn, attempt, qty, *, final=False):
+    from src.packs.finance.wakeups.fire import fire_order_wakeups
+
+    await db_conn.execute(
+        "UPDATE order_attempts SET status = %s, filled_qty = %s WHERE attempt_id = %s",
+        ("filled" if final else "partially_filled", qty, attempt),
+    )
+    assert len(await fire_order_wakeups([attempt])) == 1
+
+
+async def _claim_notice(thread):
+    from src.server.database.runs import outbox
+
+    [job] = [
+        r for r in await outbox.claim_outbox_jobs(limit=50, max_attempts=5)
+        if str(r["conversation_thread_id"]) == thread.id and r["hook_type"] == "wakeup"
+    ]
+    return job
+
+
+async def test_inline_delivery_cannot_acknowledge_an_earlier_claimed_fill(thread, db_conn, test_db_uri):
+    from src.packs.migrate import BASE_CHAIN, Postgres
+    from src.server.database.runs.report_holds import list_steerable_report_jobs
+    from src.server.database.wakeups.fire import job_owed, mark_delivered
+    from src.server.services.wakeups.inline import stamp_held_wakeups
+
+    pg = Postgres(test_db_uri.replace("postgresql://", "postgresql+psycopg://", 1))
+
+    attempt, wid = await _submission(thread, db_conn)
+    await _fill(db_conn, attempt, 1)
+    first = await _claim_notice(thread)
+    await _fill(db_conn, attempt, 100, final=True)
+    [later] = await list_steerable_report_jobs(thread.id)
+    assert later["payload"]["seq"] == 2
+    await stamp_held_wakeups([later], str(uuid.uuid4()))
+    assert not await job_owed(str(later["hook_outbox_id"]))
+    [(revision, reason)] = pg.refusals(BASE_CHAIN, ["176"])
+    assert revision == "176" and "delivery" in reason
+    assert not await mark_delivered(wid, "fire", 2, None)
+    assert await job_owed(str(first["hook_outbox_id"]))
+    assert (await _row(db_conn, wid))["delivered_seq"] == 0
+    assert await mark_delivered(wid, "fire", 1, str(uuid.uuid4()))
+    assert not await job_owed(str(first["hook_outbox_id"]))
+    assert (await _row(db_conn, wid))["delivered_seq"] == 2
+    assert pg.refusals(BASE_CHAIN, ["176"]) == []
+
+
+async def test_a_full_rider_batch_leaves_the_excluded_fill_owed(thread, db_conn):
+    from src.server.database.runs import outbox_alerts
+    from src.server.database.wakeups.fire import job_owed
+    from src.server.database.wakeups.read import list_thread_wakeups
+    from src.server.database.wakeups.riders import gather_wakeup_riders
+    from src.server.services.wakeups.delivery import stamp
+
+    attempt, wid = await _submission(thread, db_conn)
+    for qty in range(1, 22):
+        await _fill(db_conn, attempt, qty)
+    head = await _claim_notice(thread)
+    head_id, attempts = str(head["hook_outbox_id"]), head["attempts"]
+    riders = await gather_wakeup_riders(head_id, attempts=attempts)
+    assert len(riders) == 20
+    excluded = riders[-1]
+    reset = datetime.now(timezone.utc) + timedelta(hours=2)
+    hold = {"reset_at": reset.isoformat(), "window": "five_hour"}
+    assert await outbox_alerts.hold_alert_for_plan(head_id, attempts=attempts, plan_hold=hold)
+
+    await _fill(db_conn, attempt, 100, final=True)
+    fresh = await _claim_notice(thread)
+    assert fresh["payload"]["seq"] == 22
+    batch = await gather_wakeup_riders(str(fresh["hook_outbox_id"]), attempts=fresh["attempts"])
+    assert [r["payload"]["seq"] for r in batch] == list(range(1, 21))
+    run = str(uuid.uuid4())
+    for job in [fresh, *batch]:
+        assert await stamp(job, run)
+    assert await job_owed(str(excluded["hook_outbox_id"]))
+    assert not await job_owed(str(fresh["hook_outbox_id"]))
+    [pending] = await list_thread_wakeups(thread.id, ended_since=None)
+    assert pending["delivered_seq"] == 20 and pending["notice_plan_hold"] == hold
+    assert not pending["notice_too_late"]
+    assert await stamp(excluded, str(uuid.uuid4()))
+    assert (await _row(db_conn, wid))["delivered_seq"] == 22
+    assert await list_thread_wakeups(thread.id, ended_since=None) == []
+
+
+async def test_downgrade_refuses_even_a_cancelled_watch_without_an_id(thread, db_conn, test_db_uri):
+    from src.packs.migrate import BASE_CHAIN, Postgres
+
+    pg = Postgres(test_db_uri.replace("postgresql://", "postgresql+psycopg://", 1))
+    _, wid = await _submission(thread, db_conn, order_id=None)
+    await db_conn.execute(
+        "UPDATE wakeups SET status = 'cancelled', cancelled_by = 'user', cancelled_at = NOW() "
+        "WHERE wakeup_id = %s", (wid,),
+    )
+    [(revision, reason)] = pg.refusals(BASE_CHAIN, ["176"])
+    assert revision == "176" and "vendor_order_id" in reason
+    await db_conn.execute("UPDATE wakeups SET vendor_order_id = 'late' WHERE wakeup_id = %s", (wid,))
+    assert pg.refusals(BASE_CHAIN, ["176"]) == []
+
+
 async def test_the_backstop_fires_a_wakeup_whose_order_filled_or_ended(thread, db_conn):
-    from src.server.database.wakeups.fire import fire_order_wakeups
+    from src.packs.finance.wakeups.fire import fire_order_wakeups
 
     untouched = await _watch(
         thread, await _attempt(db_conn, thread, status="working", filled=0), 0
@@ -567,6 +757,7 @@ async def test_the_backstop_fires_a_wakeup_whose_order_filled_or_ended(thread, d
 
     assert str(untouched["wakeup_id"]) not in fired
     assert fired[str(moved["wakeup_id"])]["order_outcome"]["outcome"] == "partial"
+    assert fired[str(moved["wakeup_id"])]["status"] == "fired"
     assert fired[str(ended["wakeup_id"])]["order_outcome"]["outcome"] == "cancelled"
     assert (await _row(db_conn, untouched["wakeup_id"]))["status"] == "armed"
 
@@ -590,7 +781,7 @@ async def test_the_backstop_fires_a_wakeup_whose_order_filled_or_ended(thread, d
 async def test_the_backstop_names_how_an_order_ended(
     thread, db_conn, status, filled, unlisted, outcome
 ):
-    from src.server.database.wakeups.fire import fire_order_wakeups
+    from src.packs.finance.wakeups.fire import fire_order_wakeups
 
     row = await _watch(
         thread,
@@ -608,7 +799,7 @@ async def test_the_backstop_names_how_an_order_ended(
 async def test_a_fill_already_there_when_the_wakeup_was_set_does_not_fire_it(
     thread, db_conn
 ):
-    from src.server.database.wakeups.fire import fire_order_wakeups
+    from src.packs.finance.wakeups.fire import fire_order_wakeups
 
     row = await _watch(
         thread, await _attempt(db_conn, thread, status="working", filled=40), 40
@@ -670,7 +861,7 @@ async def test_setting_an_order_wakeup_again_moves_its_lapse_out(thread, db_conn
 
 
 async def test_a_fired_order_wakeup_leaves_room_to_watch_the_rest(thread, db_conn):
-    from src.server.database.wakeups.fire import fire_order_wakeups
+    from src.packs.finance.wakeups.fire import fire_order_wakeups
 
     attempt = await _attempt(db_conn, thread, status="working", filled=0)
     first = await _watch(thread, attempt, 0)
@@ -686,8 +877,9 @@ async def test_a_fired_order_wakeup_leaves_room_to_watch_the_rest(thread, db_con
     assert str(again["wakeup_id"]) != str(first["wakeup_id"])
 
 
+@pytest.mark.parametrize("settings_available", [True, False])
 async def test_placing_an_order_sets_the_wakeup_its_result_names(
-    thread, db_conn, monkeypatch
+    thread, db_conn, monkeypatch, settings_available
 ):
     """The whole placement path on a real row: settle, arm, and the note."""
     import json
@@ -695,12 +887,15 @@ async def test_placing_an_order_sets_the_wakeup_its_result_names(
     from langchain_core.messages import ToolMessage
 
     from src.server.services.brokerage_orders import adapter_for
+    from src.server.models.orders import RECEIPT_KEY
+    from src.server.services import features
+    from src.server.services.account_contract import NO_ORG
     from src.server.services.egress.order_ledger import (
         ORDER_WAKEUP_KEY,
         OrderAttemptLedger,
     )
-    from src.server.services.wakeups import placed
     from src.tools.wakeups import orders as order_wakeups
+    from src.tools.wakeups.wording import PLACED_WATCH
 
     args = {
         "acc_id": "1234567",
@@ -735,7 +930,10 @@ async def test_placing_an_order_sets_the_wakeup_its_result_names(
     )
     attempt_id = (await cur.fetchone())["id"]
     monkeypatch.setattr(order_wakeups, "readback_on", lambda: True)
-    monkeypatch.setattr(placed, "user_feature_enabled_or", AsyncMock(return_value=True))
+    monkeypatch.setattr(features, "_platform_context", AsyncMock(return_value=(NO_ORG, None)))
+
+    if not settings_available:
+        monkeypatch.setattr(features, "read_feature_overrides", AsyncMock(side_effect=ConnectionError))
 
     ledger = OrderAttemptLedger(user_id=thread.user_id, thread_id=thread.id)
     settled = await ledger.complete(
@@ -745,6 +943,14 @@ async def test_placing_an_order_sets_the_wakeup_its_result_names(
             tool_call_id="call-1",
         ),
     )
+
+    assert settled.receipt[RECEIPT_KEY]["outcome"]["vendor_order_id"] == "900101"
+    if not settings_available:
+        assert ORDER_WAKEUP_KEY not in settled.receipt
+        assert settled.note.endswith(PLACED_WATCH["settings_unavailable"])
+        cur = await db_conn.execute("SELECT 1 FROM wakeups WHERE attempt_id = %s", (attempt_id,))
+        assert await cur.fetchone() is None
+        return
 
     short_id = settled.receipt[ORDER_WAKEUP_KEY]["short_id"]
     assert settled.note.startswith(
@@ -769,7 +975,7 @@ async def test_placing_an_order_sets_the_wakeup_its_result_names(
 async def test_an_order_watched_twice_in_a_thread_is_one_row(thread):
     """A watch is keyed by the order, not by a call, and takes its thread's
     workspace, since no call names one."""
-    from src.server.database.order_attempts import insert_watch
+    from src.packs.finance.database.order_attempts import insert_watch
     from src.server.services.brokerage_orders import AttemptStatus, OrderOutcome
 
     async def watch():
@@ -798,8 +1004,8 @@ async def test_an_order_watched_twice_in_a_thread_is_one_row(thread):
 
 async def test_a_watch_is_read_only_while_a_wakeup_waits_on_it(thread, db_conn):
     """A watch made no order: once nothing waits on it, the sweep leaves it."""
-    from src.server.database.order_attempts import insert_watch
-    from src.server.database.order_reconciliation import list_stale_attempts
+    from src.packs.finance.database.order_attempts import insert_watch
+    from src.packs.finance.database.order_reconciliation import list_stale_attempts
     from src.server.services.brokerage_orders import AttemptStatus, OrderOutcome
 
     watch = await insert_watch(
@@ -843,7 +1049,7 @@ async def test_a_watch_is_read_only_while_a_wakeup_waits_on_it(thread, db_conn):
 async def test_a_watch_lookup_finds_its_account_under_a_shared_order_id(thread):
     """An id is unique within an account only: the newer row elsewhere must not
     hide the one at the named account."""
-    from src.server.database.order_attempts import find_open_thread_order, insert_watch
+    from src.packs.finance.database.order_attempts import find_open_thread_order, insert_watch
     from src.server.services.brokerage_orders import AttemptStatus, OrderOutcome
 
     async def watch(account):
@@ -874,7 +1080,7 @@ async def test_a_watch_lookup_finds_its_account_under_a_shared_order_id(thread):
 
 async def test_a_watch_claims_its_order_from_when_it_began(thread):
     """A placement owns its id outright; a watch only from when it began."""
-    from src.server.database.order_attempts import insert_watch
+    from src.packs.finance.database.order_attempts import insert_watch
     from src.server.services.brokerage_orders import AttemptStatus, OrderOutcome
 
     row = await insert_watch(

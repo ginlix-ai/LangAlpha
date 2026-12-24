@@ -14,10 +14,8 @@ import pytest
 from langchain_core.messages import ToolMessage
 from langgraph.types import Interrupt
 
-from src.server.contracts.status import (
-    INTERRUPT_REASON_CREDIT_PAUSE,
-    classify_interrupts,
-)
+from harness.agent.wire import INTERRUPT_REASON_CREDIT_PAUSE
+from src.server.contracts.status import classify_interrupts
 from src.server.database.runs.lifecycle import ProducerRecord
 from src.server.services.automation_outcomes import run_failure_message
 from src.server.services.runs.finalization import (
@@ -199,7 +197,7 @@ async def _recovered_outcome(*requests, salvaged=None):
         return_value=(salvaged or ProducerRecord(provenance=[]), "salvaged")
     )
     with (
-        patch("src.server.app.setup.checkpointer", saver),
+        patch("src.server.runtime.checkpointer", saver),
         patch(
             "src.server.services.runs.coordinator.RunCoordinator.get_instance",
             return_value=coordinator,

@@ -3,12 +3,13 @@ Centralized configuration access.
 
 Credentials come from environment variables (.env). Infrastructure settings
 come from config.yaml via InfrastructureConfig. Agent/tool settings come from
-agent_config.yaml via AgentConfig (ptc_agent.config).
+agent_config.yaml via AgentConfig (harness.config).
 """
 
 import logging
 import math
 import os
+import re
 from datetime import timedelta
 from typing import Any, Dict, List, Optional
 
@@ -41,6 +42,14 @@ from src.config.env import (  # noqa: F401
 logger = logging.getLogger(__name__)
 
 
+def multi_user() -> bool:
+    """Whether this server holds more than one user's data: every deployment
+    but one explicitly self-hosted (``HOST_MODE=oss``). What guards one user
+    from another, or the server's network from a user, asks this, so a mode it
+    does not know is guarded."""
+    return HOST_MODE != "oss"
+
+
 def background_dispatch_requires_token() -> bool:
     """True when auth is enabled but no INTERNAL_SERVICE_TOKEN is configured.
 
@@ -48,6 +57,45 @@ def background_dispatch_requires_token() -> bool:
     must not fire one. In oss mode the self-dispatch is trusted without a token.
     """
     return HOST_MODE != "oss" and not os.environ.get("INTERNAL_SERVICE_TOKEN", "").strip()
+
+
+def ssh_gateway_wss_listen_enabled() -> bool:
+    """Bind the loopback WebSocket listener behind the deployment's TLS proxy."""
+    return os.getenv("SSH_GATEWAY_WSS_LISTEN") == "1"
+
+
+def ssh_gateway_wss_offer() -> tuple[str, str] | None:
+    """The WebSocket route machines are told, as the word and value both a
+    pairing's answer and the gateway's ``settings`` say it with. Offer only one
+    route. Old helpers ignore a separate HTTPS host."""
+    if os.getenv("SSH_GATEWAY_WSS") != "1":
+        return None
+    host = os.getenv("SSH_GATEWAY_WSS_HOST", "").strip()
+    if not host:
+        return "gateway_wss", "1"
+    if (
+        len(host) > 253
+        or not re.search("[a-zA-Z]", host.rpartition(".")[2])
+        or not all(
+            re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
+            for label in host.split(".")
+        )
+    ):
+        logger.error("Invalid SSH_GATEWAY_WSS_HOST, offering direct SSH only")
+        return None
+    return "gateway_wss_host", host
+
+
+def channel_gateway_configured() -> bool:
+    """Whether a channel gateway is configured to deliver through: its URL and
+    the service token it is called with.
+
+    Read per call, so what depends on it follows the deployment's
+    configuration rather than anything a request says.
+    """
+    from src.config import env
+
+    return bool(env.CHANNEL_GATEWAY_URL and os.getenv("INTERNAL_SERVICE_TOKEN", "").strip())
 
 
 # =============================================================================
@@ -418,16 +466,6 @@ def get_redis_ttl_market_watch() -> int:
     return get_infrastructure_config().redis.ttl.market_watch
 
 
-def get_redis_ttl_memo_metadata_inflight() -> int:
-    """Cross-worker visibility key TTL for in-flight memo metadata tasks (seconds)."""
-    return get_infrastructure_config().redis.ttl.memo_metadata_inflight
-
-
-def get_redis_ttl_memo_metadata_cancel() -> int:
-    """Cooperative cross-worker memo metadata cancel flag TTL (seconds)."""
-    return get_infrastructure_config().redis.ttl.memo_metadata_cancel
-
-
 # Fallback TTLs matching config.yaml defaults (interval_seconds × 1.5)
 _DEFAULT_OHLCV_TTLS: Dict[str, int] = {
     "1min": 90,
@@ -625,3 +663,21 @@ def get_langsmith_metadata(
         metadata["platform"] = platform
 
     return metadata
+
+
+RENDER_BROWSER_SANDBOX_ENV = "LANGALPHA_RENDER_BROWSER_SANDBOX"
+
+
+def render_browser_sandbox_mode() -> str:
+    """How the render browser treats Chromium's own sandbox: ``auto``, ``required`` or ``off``.
+
+    Unset (or blank) is ``auto``: launch with the sandbox, and where it cannot
+    start on this host launch without it and say so in the log once.
+    ``LANGALPHA_RENDER_BROWSER_SANDBOX=1`` (or any other value but ``0``) is
+    ``required``: a sandbox that cannot start fails the render. ``0`` is
+    ``off``: no sandbox, for a host that cannot give it one.
+    """
+    value = os.getenv(RENDER_BROWSER_SANDBOX_ENV, "").strip()
+    if not value:
+        return "auto"
+    return "off" if value == "0" else "required"

@@ -97,11 +97,12 @@ async function handle({ scenarios, requestLog, gates }, req, res) {
 
   // Log request
   const reqBody = ['POST', 'PUT', 'PATCH'].includes(req.method) ? await readBody(req) : null;
-  requestLog.push({
+  const entry = {
     method: req.method,
     url: req.url,
     body: reqBody ? tryParseJSON(reqBody) : null,
-  });
+  };
+  requestLog.push(entry);
 
   if (!scenario) {
     res.writeHead(404, { 'Access-Control-Allow-Origin': '*' });
@@ -156,6 +157,7 @@ async function handle({ scenarios, requestLog, gates }, req, res) {
     lines.push(`data: ${JSON.stringify(ev.data)}`);
     lines.push('', '');
     res.write(lines.join('\n'));
+    if (ev.event === 'metadata') entry.admitted = true;
 
     // An event may carry its own `delayAfter` (ms) to shape timing around
     // a single gap without slowing the whole stream.

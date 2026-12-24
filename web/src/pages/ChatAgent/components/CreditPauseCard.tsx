@@ -39,9 +39,9 @@ function CreditPauseCard({ pauseData, onResume }: CreditPauseCardProps) {
   // --- Resolved (resumed) ---
   const settled = (
     <div className="flex items-center gap-2 py-1">
-      <Check className="h-4 w-4 shrink-0" style={{ color: 'var(--color-accent-light)' }} />
+      <Check className="h-4 w-4 shrink-0" style={{ color: 'var(--color-graphite)' }} />
       <span className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
-        {t('chat.creditPause.resumedLabel')}
+        {t('chatView:chat.creditPause.resumedLabel')}
       </span>
     </div>
   );
@@ -51,9 +51,9 @@ function CreditPauseCard({ pauseData, onResume }: CreditPauseCardProps) {
     <ResolveSwap resolved={pauseData.status === 'resumed'} settled={settled}>
       {/* Header */}
       <div className="flex items-center gap-2 pb-3">
-        <PauseCircle className="h-4 w-4 shrink-0" style={{ color: 'var(--color-accent-light)' }} />
+        <PauseCircle className="h-4 w-4 shrink-0" style={{ color: 'var(--color-graphite)' }} />
         <span className="text-[0.9375rem] font-medium" style={{ color: 'var(--color-text-primary)' }}>
-          {t('chat.creditPause.title')}
+          {t('chatView:chat.creditPause.title')}
         </span>
       </div>
 
@@ -71,7 +71,7 @@ function CreditPauseCard({ pauseData, onResume }: CreditPauseCardProps) {
           </div>
         )}
         {pauseData.links && pauseData.links.length > 0 && (
-          <div className="flex items-center gap-4 text-sm" style={{ color: 'var(--color-accent-light)' }}>
+          <div className="flex items-center gap-4 text-sm" style={{ color: 'var(--color-graphite)' }}>
             {pauseData.links.map((l) => (
               <ErrorLink key={`${l.url}|${l.label}`} {...l} />
             ))}
@@ -91,7 +91,7 @@ function CreditPauseCard({ pauseData, onResume }: CreditPauseCardProps) {
             {isResuming
               ? <Loader size={14} className="shrink-0" style={{ color: 'inherit' }} />
               : <Play className="h-3.5 w-3.5 stroke-[2.5]" />}
-            {isResuming ? t('chat.creditPause.resuming') : t('chat.creditPause.resume')}
+            {isResuming ? t('chatView:chat.creditPause.resuming') : t('chatView:chat.creditPause.resume')}
           </button>
         </div>
       )}

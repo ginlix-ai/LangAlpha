@@ -4,6 +4,7 @@ import {
   FRAME_PROMPT_GAP_MS,
   resetFrameActivation,
   retryAfterRefusal,
+  SOLE_FRAME_ATTR,
   userActedInFrame,
   watchFrameActivation,
   WIDGET_FRAME_ATTR,
@@ -58,6 +59,18 @@ describe('userActedInFrame', () => {
     pointerOnto(composer);
     focusEnters();
     expect(userActedInFrame(frame)).toBe(false);
+  });
+
+  it('is yes for a key in a frame over the whole window, once no gesture here can explain it', () => {
+    frame.removeAttribute(WIDGET_FRAME_ATTR);
+    frame.setAttribute(SOLE_FRAME_ATTR, '');
+    pointerOnto(composer);
+    parentKey('Enter');
+    focusEnters();
+    expect(userActedInFrame(frame)).toBe(false);
+    vi.advanceTimersByTime(5100);
+    expect(document.activeElement).toBe(frame);
+    expect(userActedInFrame(frame)).toBe(true);
   });
 
   it('is no while a gesture of the page itself could be what made it active', () => {

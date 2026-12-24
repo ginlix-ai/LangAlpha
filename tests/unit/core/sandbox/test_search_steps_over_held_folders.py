@@ -11,39 +11,51 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ptc_agent.core.paths import CLAUDE_CODE_TOKEN_DIR
-from ptc_agent.core.project_context import MachinePaths, ProjectContext, project_bound
-from ptc_agent.core.sandbox.files import aglob_files, agrep_content
+from harness.core.paths import CLAUDE_CODE_TOKEN_DIR
+from harness.core.project_context import MachinePaths, ProjectContext, project_bound
+from harness.core.sandbox import files
+from tests.unit.sandbox_call_fakes import with_call_helpers
 
 CID = "0b9e6a7c-3f0e-4c47-9a53-2f4b1d1c8e21"
 SECRET = "sk-ant-oat01-not-a-real-token"
+
+
+async def aglob_files(*args, **kwargs) -> list[str]:
+    return (await files.aglob_files(*args, **kwargs)).paths
+
+
+async def agrep_content(*args, **kwargs) -> list:
+    return (await files.agrep_content(*args, **kwargs)).entries
 
 
 class _LocalRuntime:
     def __init__(self, cwd: Path) -> None:
         self.cwd = cwd
 
-    async def exec(self, command: str, timeout: int = 60):
+    async def exec_read(self, command: str, timeout: int = 60):
         command = command.replace("python3", sys.executable, 1)
         done = subprocess.run(["/bin/sh", "-c", command], capture_output=True, text=True, cwd=self.cwd)
         return SimpleNamespace(stdout=done.stdout + done.stderr, stderr="", exit_code=done.returncode)
 
+    def exec_deadline_s(self, timeout: float) -> float:
+        return 2 * timeout + 60
+
 
 def _sandbox(home: Path, folder: Path) -> SimpleNamespace:
-    async def _call(fn, *args, retry_policy=None, **kwargs):
+    async def _call(fn, *args, retry_policy=None, total_timeout=None, **kwargs):
         return await fn(*args, **kwargs)
 
     def _normalize_search_path(path: str) -> str:
         return str(folder) if path == "." else path
 
-    return SimpleNamespace(
+    return with_call_helpers(SimpleNamespace(
         _wait_ready=AsyncMock(),
         config=SimpleNamespace(filesystem=SimpleNamespace(enable_path_validation=False)),
         _work_dir=str(home),
         _normalize_search_path=_normalize_search_path,
         runtime=_LocalRuntime(home),
         _runtime_call=_call,
-    )
+    ))
 
 
 def _home(base: Path, config: str) -> tuple[Path, Path]:

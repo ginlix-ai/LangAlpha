@@ -1,12 +1,21 @@
-import { Suspense, createContext, lazy, useCallback, useContext, useState, type ReactNode } from 'react';
+import { Suspense, createContext, lazy, useCallback, useContext, useState, type ComponentProps, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { useCreateWorkspace } from '@/pages/ChatAgent/hooks/useCreateWorkspace';
 import type { Workspace } from '@/types/api';
 import { withCopy } from '@/i18n';
 
 const CreateWorkspaceModal = lazy(withCopy(() => import('@/pages/ChatAgent/components/CreateWorkspaceModal'), [
-  'filePanel',
+  'chatView', 'computers', 'filePanel', 'workspaces',
 ]));
+
+/** Keep the opening form visible while the workspace dialog and its copy load. */
+export function CreateWorkspaceDialog(props: ComponentProps<typeof CreateWorkspaceModal>) {
+  return (
+    <Suspense fallback={null}>
+      <CreateWorkspaceModal {...props} />
+    </Suspense>
+  );
+}
 
 const OpenCreateWorkspace = createContext<(() => void) | null>(null);
 
@@ -29,9 +38,7 @@ export function CreateWorkspaceHost({ children }: { children: ReactNode }) {
     <OpenCreateWorkspace.Provider value={openDialog}>
       {children}
       {open && (
-        <Suspense fallback={null}>
-          <CreateWorkspaceModal isOpen onClose={() => setOpen(false)} onCreate={createWorkspace} onComplete={openCreated} />
-        </Suspense>
+        <CreateWorkspaceDialog isOpen onClose={() => setOpen(false)} onCreate={createWorkspace} onComplete={openCreated} />
       )}
     </OpenCreateWorkspace.Provider>
   );

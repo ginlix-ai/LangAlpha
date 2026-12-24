@@ -52,6 +52,11 @@ const metadata = {
   local: { display_name: 'Local Llama', provider: 'ollama', task_cost_estimate: 0.3 },
   // Selected only, never listed: a ladder of levels with unusual names.
   wide: { display_name: 'Claude Wide', provider: 'anthropic', reasoning_efforts: ['none', 'xhigh', 'max'], reasoning_effort_default: 'xhigh' },
+  // Selected only: a model that offers persistent reasoning beside its ladder.
+  astra: {
+    display_name: 'GPT Astra', provider: 'openai', reasoning_efforts: ['low', 'medium', 'high'],
+    reasoning_effort_default: 'medium', reasoning_persistent: 'hosted' as const,
+  },
 };
 const payers: Record<string, Payer> = {
   sonnet: 'credits', 'sonnet-plan': 'subscription:claude-oauth', haiku: 'credits', luna: 'own_key', local: 'server_key',
@@ -76,6 +81,7 @@ function tuningFor(over: Partial<ModelTuning> = {}): ModelTuning {
     onReasoningEffortChange,
     fastMode: false,
     onFastModeChange,
+    persistent: {},
     ...over,
   };
 }
@@ -224,6 +230,49 @@ describe('the pane', () => {
   });
 });
 
+describe('persistent', () => {
+  const persistentRow = () =>
+    within(pane()).getAllByRole('menuitemradio').find((el) => el.textContent?.startsWith('Persistent'));
+
+  it('is offered only on a model that declares it', () => {
+    open();
+    expect(persistentRow()).toBeUndefined();
+  });
+
+  it('sits apart from the levels and writes the level "persistent"', () => {
+    open({ selectedModel: 'astra', tuning: tuningFor({ reasoningEffort: 'medium' }) });
+    expect(within(pane()).getAllByRole('menuitemradio').map((el) => el.textContent)).toEqual(
+      ['Low', 'MediumDefault', 'High', 'PersistentUp to 24 h'],
+    );
+    fireEvent.click(persistentRow()!);
+    expect(onReasoningEffortChange).toHaveBeenLastCalledWith('persistent');
+  });
+
+  it('is checked when the thread runs persistent', () => {
+    open({ selectedModel: 'astra', tuning: tuningFor({ reasoningEffort: 'persistent' }) });
+    expect(persistentRow()).toHaveAttribute('aria-checked', 'true');
+    expect(within(pill()).getByText('Persistent')).toBeInTheDocument();
+  });
+
+  it('is not offered on a surface that does not ask for it, such as a bot', () => {
+    open({ selectedModel: 'astra', tuning: tuningFor({ reasoningEffort: 'medium', persistent: undefined }) });
+    expect(persistentRow()).toBeUndefined();
+  });
+
+  it('is not offered where credits pay', () => {
+    open({ selectedModel: 'astra', payers: { ...payers, astra: 'credits' }, tuning: tuningFor({ reasoningEffort: 'medium' }) });
+    expect(persistentRow()).toBeUndefined();
+  });
+
+  it('when blocked, says why and cannot be picked', () => {
+    open({ selectedModel: 'astra', tuning: tuningFor({ reasoningEffort: 'medium', persistent: { blocked: 'Start a new thread' } }) });
+    expect(persistentRow()).toHaveAttribute('aria-disabled', 'true');
+    expect(within(persistentRow()!).getByText('Start a new thread')).toBeInTheDocument();
+    fireEvent.click(persistentRow()!);
+    expect(onReasoningEffortChange).not.toHaveBeenCalled();
+  });
+});
+
 describe('a model pick', () => {
   it('keeps the picker open for a model with something to tune', () => {
     open();
@@ -303,6 +352,25 @@ describe('the strip, where the composer has no room for the pane', () => {
     fireEvent.click(segment('Low'));
     expect(onReasoningEffortChange).toHaveBeenLastCalledWith('low');
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('toggles persistent, and off goes back to the default level', () => {
+    open({ selectedModel: 'astra', tuning: tuningFor({ reasoningEffort: 'medium' }) });
+    const toggle = screen.getByRole('button', { name: 'Persistent' });
+    fireEvent.click(toggle);
+    expect(onReasoningEffortChange).toHaveBeenLastCalledWith('persistent');
+  });
+
+  it('turns persistent off to the default level, with no Settings level too', () => {
+    open({ selectedModel: 'astra', tuning: tuningFor({ reasoningEffort: 'persistent', defaultEffort: null }) });
+    fireEvent.click(screen.getByRole('button', { name: 'Persistent' }));
+    expect(onReasoningEffortChange).toHaveBeenLastCalledWith(null);
+  });
+
+  it('keeps persistent off with the reason when blocked', () => {
+    open({ selectedModel: 'astra', tuning: tuningFor({ reasoningEffort: 'medium', persistent: { blocked: 'Start a new thread' } }) });
+    expect(screen.getByRole('button', { name: 'Persistent' })).toBeDisabled();
+    expect(screen.getByText('Start a new thread')).toBeInTheDocument();
   });
 
   it('adds the speeds on a Codex model', () => {

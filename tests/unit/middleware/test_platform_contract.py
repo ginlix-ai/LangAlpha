@@ -18,11 +18,12 @@ from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
 import pytest
+from harness.agent.wire import TurnOrigin
 from langchain.agents.middleware.types import ModelRequest
 from langchain_anthropic.chat_models import ChatAnthropic
 from langchain_core.messages import HumanMessage
 
-from ptc_agent.agent.middleware.runtime_context import (
+from harness.agent.middleware.runtime_context import (
     KNOWN_SURFACES,
     Surface,
     RowCarrierMiddleware,
@@ -53,6 +54,8 @@ def _flatten(content) -> str:
 
 async def _rendered_request(**kwargs) -> str:
     """Everything the model would read on one call, the turn's row included."""
+    if isinstance(kwargs.get("origin"), str):
+        kwargs["origin"] = TurnOrigin(kwargs["origin"])
     written = await TurnContextMiddleware(now=NOW, **kwargs).abefore_agent({})
     rows = (written or {}).get("messages") or []
     captured: dict = {}
@@ -162,7 +165,7 @@ def _rules(
     symbol: str | None = None,
     level: str = "lean",
 ) -> str:
-    from ptc_agent.agent.prompts import guidance_template_vars, init_loader
+    from harness.agent.prompts import guidance_template_vars, init_loader
 
     return init_loader().render(
         "envelope/surface_rules.md.j2",
@@ -227,15 +230,18 @@ WEB_LINES = {
         "HTML reports and file deliverables are all available. The chat column "
         "is about 350 px wide, so shape tables, widgets and charts for a phone "
         "first."
+        " Link a conversation you name as [its title](/chat/t/<handle or thread_id>), which opens it in the app."
     ),
     "desktop": (
         "Surface web, on a desktop: full markdown, no length cap; widgets, "
         "charts, HTML reports and file deliverables are all available. The chat "
         "column is up to 768 px wide."
+        " Link a conversation you name as [its title](/chat/t/<handle or thread_id>), which opens it in the app."
     ),
     None: (
         "Surface web: full markdown, no length cap; widgets, charts, HTML "
         "reports and file deliverables are all available."
+        " Link a conversation you name as [its title](/chat/t/<handle or thread_id>), which opens it in the app."
     ),
 }
 

@@ -611,6 +611,27 @@ async def forget_membership(
     return epoch
 
 
+async def membership_epochs(user_ids: tuple[str, ...]) -> tuple[int, ...]:
+    """One ordered snapshot of account notices. A miss is epoch zero,
+    but a failed read cannot establish that membership stayed unchanged."""
+    from src.utils.cache.redis_cache import get_cache_client
+
+    if not user_ids:
+        return ()
+    cache = get_cache_client()
+    if not cache.enabled or cache.client is None:
+        raise RuntimeError("Membership notice counters unavailable")
+    # Keep existing counters alive across the account read and save. Without
+    # renewal a counter at 1 could expire and the next notice recreate it at 1.
+    keys = [_membership_epoch_key(uid) for uid in user_ids]
+    async with cache.client.pipeline(transaction=True) as pipe:
+        pipe.mget(keys)
+        for key in keys:
+            pipe.expire(key, _PLATFORM_MEMBERSHIP_EPOCH_TTL)
+        values, *_ = await pipe.execute()
+    return tuple(int(value) if value is not None else 0 for value in values)
+
+
 async def membership_epoch(user_id: str) -> Optional[int]:
     """How many change notices the user's membership has had, as
     :func:`forget_membership` counts them; None when there is no

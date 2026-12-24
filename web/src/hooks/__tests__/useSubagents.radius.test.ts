@@ -3,7 +3,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { waitFor } from '@testing-library/react';
 import { queryKeys } from '@/lib/queryKeys';
 import { renderHookWithProviders } from '@/test/utils';
-import { invalidateMcpFanout } from '../useMcpServers';
+import { invalidateMcpFanout } from '../mcpFanout';
 import { invalidateSkillFanout } from '../useSkills';
 import { useSubagents } from '../useSubagents';
 

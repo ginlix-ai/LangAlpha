@@ -31,13 +31,13 @@ export function PaletteFooter({ keys, describedId }: { keys: KeysOffered; descri
   const { t } = useTranslation();
   const mac = clientOs() === 'mac';
   const said = [
-    keys.enter && t('palette.keys.enter', { action: keys.enter }),
-    keys.actions && t('palette.keys.actions'),
-    keys.ask && (mac ? t('palette.keys.askMac') : t('palette.keys.askOther')),
-    keys.scope && t('palette.keys.scope'),
-    keys.back && t('palette.keys.back'),
-    keys.leave && t('palette.keys.leave', { scope: keys.leave }),
-    keys.edit && t('palette.keys.editBack'),
+    keys.enter && t('commandPalette:palette.keys.enter', { action: keys.enter }),
+    keys.actions && t('commandPalette:palette.keys.actions'),
+    keys.ask && (mac ? t('commandPalette:palette.keys.askMac') : t('commandPalette:palette.keys.askOther')),
+    keys.scope && t('commandPalette:palette.keys.scope'),
+    keys.back && t('commandPalette:palette.keys.back'),
+    keys.leave && t('commandPalette:palette.keys.leave', { scope: keys.leave }),
+    keys.edit && t('commandPalette:palette.keys.editBack'),
   ].filter(Boolean);
   return (
     <>
@@ -45,15 +45,15 @@ export function PaletteFooter({ keys, describedId }: { keys: KeysOffered; descri
         {said.join(' ')}
       </span>
       <div className="command-palette-footer" aria-hidden>
-        {keys.move && <span><kbd>↑↓</kbd>{t('palette.do.move')}</span>}
+        {keys.move && <span><kbd>↑↓</kbd>{t('commandPalette:palette.do.move')}</span>}
         {keys.enter && <span><kbd>↵</kbd>{keys.enter}</span>}
-        {keys.ask && <span><kbd>{mac ? '⌘↵' : 'Ctrl ↵'}</kbd>{t('palette.do.ask')}</span>}
-        {keys.actions && <span><kbd>→</kbd>{t('palette.do.actions')}</span>}
-        {keys.scope && <span><kbd>tab</kbd>{t('palette.do.searchIn')}</span>}
-        {keys.back && <span><kbd>←</kbd>{t('palette.do.back')}</span>}
+        {keys.ask && <span><kbd>{mac ? '⌘↵' : 'Ctrl ↵'}</kbd>{t('commandPalette:palette.do.ask')}</span>}
+        {keys.actions && <span><kbd>→</kbd>{t('commandPalette:palette.do.actions')}</span>}
+        {keys.scope && <span><kbd>tab</kbd>{t('commandPalette:palette.do.searchIn')}</span>}
+        {keys.back && <span><kbd>←</kbd>{t('commandPalette:palette.do.back')}</span>}
         <span className="command-palette-footer-end">
           <kbd>esc</kbd>
-          {keys.back || keys.leave || keys.edit ? t('palette.do.back') : t('palette.do.close')}
+          {keys.back || keys.leave || keys.edit ? t('commandPalette:palette.do.back') : t('commandPalette:palette.do.close')}
         </span>
       </div>
     </>

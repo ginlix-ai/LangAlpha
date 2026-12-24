@@ -31,6 +31,7 @@ import {
   TARGET_BAR_SPACING,
   computeExtendedHoursRegions,
   getExtendedHoursType,
+  extBgColors,
 } from '@/pages/MarketView/utils/chartConstants';
 import { ExtendedHoursBgPrimitive } from '@/pages/MarketView/utils/extendedHoursBg';
 import {
@@ -50,20 +51,21 @@ import {
   timezoneForSymbol,
   useCurrencyDisplay,
   useLiveBars,
+  symbolTradeDate,
+  symbolTradeDateOfChartSec,
 } from '@/lib/bars';
-import { chartSecToDateStr, dateStrInTz } from '@/lib/utils';
 import { createValueStore, type ValueStore } from '@/lib/valueStore';
 import { useMarketDataWSContext } from '@/pages/MarketView/contexts/MarketDataWSContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import { createDateFormatter, createFormatter, grouped2, integer } from '@/lib/format';
 import { useLocale } from '@/hooks/useLocale';
 import type { WidgetRenderProps, WidgetSettingsProps } from '../types';
-import { useWidgetContextExport } from '../framework/contextSnapshot';
+import { useWidgetContextExport } from '@/lib/chatContext/contextSnapshot';
 import {
   serializeOhlcvToMarkdown,
   summarizeOhlcv,
-  wrapWidgetContext,
 } from '../framework/snapshotSerializers';
+import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 
 // Compact volumes ("1.23B", "1.23M", "1.2K"). Intl.NumberFormat with
 // notation: 'compact' produces locale-appropriate scale suffixes — `1.23亿`
@@ -116,7 +118,7 @@ type Bar = {
   high: number;
   low: number;
   close: number;
-  volume: number;
+  volume: number | null;
 };
 
 // Hover timestamps are stored as venue-wall-clock-as-UTC (same 'Z' trick the
@@ -183,18 +185,6 @@ const HoverReadout = memo(function HoverReadout({
   );
 });
 
-// Return the ET calendar date (YYYY-MM-DD) of a bar. Bar timestamps are stored
-// as ET-wall-clock-as-UTC (the 'Z' trick used across the chart), so UTC getters
-// read back the ET-local values. Used to group bars by trading day for the
-// header's intraday-change summary.
-function etDateOfBar(timeSec: number): string {
-  const d = new Date(timeSec * 1000);
-  const y = d.getUTCFullYear();
-  const m = d.getUTCMonth() + 1;
-  const dd = d.getUTCDate();
-  return `${y}-${String(m).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
-}
-
 function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>) {
   const { t } = useTranslation();
   const locale = useLocale();
@@ -215,9 +205,9 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
   const ctRef = useRef(ct);
   ctRef.current = ct;
 
-  // Shared WS provided by the Dashboard page. When ginlix-data is disabled
+  // Shared WS provided by the Dashboard page. When the market data service is disabled
   // the hook returns an empty `prices` map and `subscribe` is a no-op.
-  const { prices, subscribe, unsubscribe, ginlixDataEnabled } = useMarketDataWSContext();
+  const { prices, subscribe, unsubscribe, langalphaDataEnabled } = useMarketDataWSContext();
 
   // --- Refs mirroring MarketChart's data-loading machinery ---
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -256,7 +246,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
         high: b.high,
         low: b.low,
         close: b.close,
-        volume: b.volume,
+        volume: b.volume ?? undefined,
       }));
       const tableBody = serializeOhlcvToMarkdown(ohlcv);
       const summary = summarizeOhlcv(ohlcv);
@@ -368,7 +358,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
       volumeRef.current.setData(
         bars.map((r) => ({
           time: r.time as UTCTimestamp,
-          value: r.volume,
+          value: r.volume ?? 0,
           color: r.close >= r.open ? theme.volumeUp : theme.volumeDown,
         })),
       );
@@ -378,7 +368,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
       // view). We clamp to the 95th percentile so a single opening-auction
       // spike doesn't dominate either — extreme bars simply clip.
       const vols: number[] = [];
-      for (const r of bars) if (r.volume > 0) vols.push(r.volume);
+      for (const r of bars) if (r.volume != null && r.volume > 0) vols.push(r.volume);
       if (vols.length > 0) {
         vols.sort((a, b) => a - b);
         const p95 = vols[Math.min(vols.length - 1, Math.floor(vols.length * 0.95))];
@@ -400,7 +390,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
     if (extHoursBgRef.current) {
       const ivOk = EXTENDED_HOURS_INTERVALS.has(intervalRef.current);
       const usEquity = isUSEquity(symbolRef.current);
-      extHoursBgRef.current.setColors({ pre: theme.extBgPre, post: theme.extBgPost });
+      extHoursBgRef.current.setColors(extBgColors(theme));
       if (ivOk && usEquity) {
         extHoursBgRef.current.setRegions(computeExtendedHoursRegions(bars));
       } else {
@@ -417,11 +407,16 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
     // consistent across intervals (1min and 1day both show "today's move"),
     // and — critically — doesn't drift into "last N days" territory when
     // scroll-load pulls more history into view.
+    // A day is the venue's trade date: a US listing's opens overnight at 21:00
+    // the evening before, so one night is never split at midnight. A future,
+    // pair or index only clocked in New York keeps its calendar date.
+    const sym = symbolRef.current;
+    const dayOf = (t: number) => symbolTradeDateOfChartSec(t, sym);
     const lastBar = bars[bars.length - 1];
-    const sessionKey = etDateOfBar(lastBar.time);
+    const sessionKey = dayOf(lastBar.time);
     let sessionStartIdx = bars.length - 1;
     for (let i = bars.length - 1; i >= 0; i--) {
-      if (etDateOfBar(bars[i].time) === sessionKey) sessionStartIdx = i;
+      if (dayOf(bars[i].time) === sessionKey) sessionStartIdx = i;
       else break;
     }
     const first = bars[sessionStartIdx].open;
@@ -479,7 +474,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
     if (!oldestDateRef.current || days <= 0) return;
     const sym = symbolRef.current;
     const iv = intervalRef.current;
-    const { fromStr, toStr } = rangeBeforeOldest(oldestDateRef.current, days);
+    const { fromStr, toStr } = rangeBeforeOldest(oldestDateRef.current, days, timezoneForSymbol(sym));
     try {
       const res = await fetchStockData(sym, iv, fromStr, toStr);
       if (symbolRef.current !== sym || intervalRef.current !== iv) return; // stale
@@ -866,6 +861,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
             const { fromStr: bfFrom, toStr: bfTo } = rangeBeforeOldest(
               oldestDateRef.current,
               backfillDays,
+              timezoneForSymbol(capturedSym),
             );
             try {
               const backfill = await fetchStockData(
@@ -907,7 +903,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
   // 1day doesn't, so subscribing there is waste.
   // ============================================================
   useEffect(() => {
-    if (!ginlixDataEnabled) return;
+    if (!langalphaDataEnabled) return;
     if (config.interval !== '1min' && !WS_FOLD_INTERVALS.has(config.interval)) return;
     const upper = config.symbol.toUpperCase();
     if (!upper) return;
@@ -915,7 +911,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
     return () => {
       unsubscribe([upper]);
     };
-  }, [config.symbol, config.interval, ginlixDataEnabled, subscribe, unsubscribe]);
+  }, [config.symbol, config.interval, langalphaDataEnabled, subscribe, unsubscribe]);
 
   // ============================================================
   // Effect 6: WS live-tick apply — 1min aggregates second-ticks into its own
@@ -979,7 +975,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
       }
       vol.update({
         time: head.time as UTCTimestamp,
-        value: head.volume,
+        value: head.volume ?? 0,
         color: headExt
           ? headUp ? theme.extVolumeUp : theme.extVolumeDown
           : headUp ? theme.volumeUp : theme.volumeDown,
@@ -1003,11 +999,11 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
           gapFillInProgressRef.current = true;
           const sym = symbolRef.current;
           const iv = intervalRef.current;
-          // lastDataTime is a chart time (venue wall clock as fake UTC) —
-          // decode its date by reading it in UTC. "Today" is the venue's
-          // trading date, not UTC's (which straddles midnight late in the day).
-          const fromStr = chartSecToDateStr(lastDataTime);
-          const toStr = dateStrInTz(new Date(), timezoneForSymbol(sym));
+          // lastDataTime is a chart time (venue wall clock as fake UTC);
+          // requests select by trade date, which for a New York bar after
+          // 20:00 is the next day. "Today" is the venue's trading date too.
+          const fromStr = symbolTradeDateOfChartSec(lastDataTime, sym);
+          const toStr = symbolTradeDate(Date.now(), sym);
           (async () => {
             try {
               const res = await fetchStockData(sym, iv, fromStr, toStr);
@@ -1045,7 +1041,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
       last.high = Math.max(last.high, b.high);
       last.low = Math.min(last.low, b.low);
       last.close = b.close;
-      last.volume += b.volume ?? 0;
+      if (last.volume != null) last.volume += b.volume ?? 0;
       bar = last;
     } else {
       // Start a new bucket.
@@ -1081,7 +1077,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
     }
     vol.update({
       time: bar.time as UTCTimestamp,
-      value: bar.volume,
+      value: bar.volume ?? 0,
       color: ext
         ? up ? theme.extVolumeUp : theme.extVolumeDown
         : up ? theme.volumeUp : theme.volumeDown,
@@ -1245,14 +1241,8 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
                       e.preventDefault();
                       selectSymbol(hit.symbol);
                     }}
-                    className="w-full text-left px-2.5 py-1.5 flex items-baseline gap-2 transition-colors"
+                    className="w-full text-left px-2.5 py-1.5 flex items-baseline gap-2 transition-colors hover:bg-(--color-bg-hover)"
                     style={{ color: 'var(--color-text-primary)' }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.backgroundColor = 'var(--color-bg-hover)';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.backgroundColor = 'transparent';
-                    }}
                   >
                     <TickerLogo symbol={hit.symbol} />
                     <span className="text-xs font-semibold tabular-nums">{hit.symbol}</span>
@@ -1353,16 +1343,7 @@ function ToolbarIconBtn({
       title={title}
       aria-label={title}
       onClick={onClick}
-      className="w-5 h-5 flex items-center justify-center rounded transition-colors"
-      style={{ color: 'var(--color-text-tertiary)' }}
-      onMouseEnter={(e) => {
-        e.currentTarget.style.color = 'var(--color-text-primary)';
-        e.currentTarget.style.backgroundColor = 'var(--color-bg-hover)';
-      }}
-      onMouseLeave={(e) => {
-        e.currentTarget.style.color = 'var(--color-text-tertiary)';
-        e.currentTarget.style.backgroundColor = 'transparent';
-      }}
+      className="w-5 h-5 flex items-center justify-center rounded transition-colors hover:bg-(--color-bg-hover) text-(--color-text-tertiary) hover:text-(--color-text-primary)"
     >
       {children}
     </button>

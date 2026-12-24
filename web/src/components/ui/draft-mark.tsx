@@ -29,9 +29,11 @@ export function DraftMark({ prefix = false }: { prefix?: boolean }) {
 /** The pencil alone, where a draft waits under a name with no room for the
  *  word: a closed workspace, Dashboard, Market View. Nothing while none does. */
 export function DraftPencil({ draftKey }: { draftKey: string }) {
+  return useWaitingDraft(draftKey) === null ? null : <DraftPencilIcon />;
+}
+
+export function DraftPencilIcon() {
   const { t } = useTranslation();
-  const preview = useWaitingDraft(draftKey);
-  if (preview === null) return null;
   return (
     <span role="img" aria-label={t('nav.draftWaiting')} className="inline-flex shrink-0 items-center">
       <PencilLine className={PENCIL} strokeWidth={2.2} style={{ color: 'var(--color-accent-primary)' }} aria-hidden />

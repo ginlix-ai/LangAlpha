@@ -37,6 +37,7 @@ import { SectionLink, SurfaceGrid, SurfaceSection } from './surface/Surface';
 import { CatalogDetail } from './discover/CatalogDetail';
 import { CATEGORY_KEYS } from './discover/entryKeys';
 import { FeaturedRow } from './discover/FeaturedRow';
+import { OrganizationSection } from './orgCatalog/OrganizationSection';
 import { CatalogInstallDialogs, useCatalogInstall } from './discover/useCatalogInstall';
 import './discover/discover.css';
 
@@ -114,12 +115,16 @@ export function Discover({ scope = 'plugins' }: { scope?: DiscoverScope }) {
   if (!data) {
     if (isLoading || !error) return <ListSkeleton />;
     return (
-      <ListError>
-        {t('plugins:discover.loadFailed')} {formatApiErrorDetail(error)}{' '}
-        <button type="button" onClick={() => void refetch()} className="underline underline-offset-2">
-          {t('common.retry')}
-        </button>
-      </ListError>
+      <>
+        <ListError>
+          {t('plugins:discover.loadFailed')} {formatApiErrorDetail(error, t)}{' '}
+          <button type="button" onClick={() => void refetch()} className="underline underline-offset-2">
+            {t('common.retry')}
+          </button>
+        </ListError>
+        {/* The organization's skills do not come from the catalog. */}
+        {scope === 'skills' && <OrganizationSection />}
+      </>
     );
   }
   // Not reached: on a server with no catalog the page shows Yours instead.
@@ -315,6 +320,8 @@ export function Discover({ scope = 'plugins' }: { scope?: DiscoverScope }) {
             onManage={() => setParam(VIEW_PARAM, null)}
           />
         )}
+
+        {scope === 'skills' && !narrowed && <OrganizationSection />}
 
         {content}
 

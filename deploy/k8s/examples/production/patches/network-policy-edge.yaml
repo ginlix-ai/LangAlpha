@@ -1,0 +1,34 @@
+# The network-policy component's edge patch point, for this example:
+# README.md, "Network policies", says what it holds and what fails without
+# it. Every value in <angle brackets>, here and in network-policy-data.yaml
+# and network-policy-redis.yaml, is a placeholder that the API server refuses
+# (not a valid namespace name or CIDR): `kubectl apply` names each policy
+# still holding one and applies the rest, so the kit's other policies hold
+# and the site stays down until they are filled in. Before applying, this prints nothing:
+#   kubectl kustomize . | grep -nE '<[a-z0-9-]+>'
+# One policy per file: the kustomize in kubectl before 1.31 reads one patch
+# from each file.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: langalpha-from-edge
+spec:
+  # The private controller (the app's host, and the preview host if you add
+  # it) reaches the web and the backend, the public one (the sandbox host) the
+  # backend alone. Behind a load balancer that sends to pod addresses itself
+  # (an AWS ALB in IP target mode), each peer is its subnet instead:
+  #   - ipBlock: {cidr: "<private-load-balancer-subnet-cidr>"}
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: "<private-ingress-namespace>"
+      ports:
+        - {protocol: TCP, port: 8080}
+        - {protocol: TCP, port: 8000}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: "<public-ingress-namespace>"
+      ports:
+        - {protocol: TCP, port: 8000}

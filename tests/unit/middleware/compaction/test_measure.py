@@ -13,13 +13,13 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 
-from ptc_agent.agent.middleware.compaction import measure, utils
-from ptc_agent.agent.middleware.compaction import middleware as middleware_module
-from ptc_agent.agent.middleware.compaction.compact import Compaction
-from ptc_agent.agent.middleware.compaction.measure import Estimate, keep_cutoff
-from ptc_agent.agent.middleware.compaction.middleware import CompactionMiddleware
-from ptc_agent.agent.middleware.compaction.summarize import Summary
-from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+from harness.agent.middleware.compaction import measure, utils
+from harness.agent.middleware.compaction import middleware as middleware_module
+from harness.agent.middleware.compaction.compact import Compaction
+from harness.agent.middleware.compaction.measure import Estimate, keep_cutoff
+from harness.agent.middleware.compaction.middleware import CompactionMiddleware
+from harness.agent.middleware.compaction.summarize import Summary
+from harness.agent.middleware.compaction.utils import build_summary_message
 
 
 def _call(tool_call_id: str) -> dict:
@@ -160,11 +160,11 @@ class TestClaude:
         model = lambda name: SimpleNamespace(model_name=name)  # noqa: E731
 
         assert mw._cutoff(history, model("deepseek-flash")) == 6
-        assert mw._cutoff(history, model("us.anthropic.claude-opus-5-5")) == 4
+        assert mw._cutoff(history, model("us.anthropic.claude-opus-5-6")) == 4
 
 
 def test_no_tail_takes_more_than_a_third_of_the_threshold():
-    claude = SimpleNamespace(model_name="claude-sonnet-5-5")
+    claude = SimpleNamespace(model_name="claude-sonnet-5-6")
     other = SimpleNamespace(model_name="deepseek-flash")
 
     assert measure.keep_tokens_for(claude, 20_000, 32_000, 120_000) == 32_000

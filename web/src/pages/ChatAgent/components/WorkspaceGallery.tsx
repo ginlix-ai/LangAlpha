@@ -41,6 +41,8 @@ import { GALLERY_SORT_KEY, readGallerySort, type GallerySort } from './workspace
 import { CardGrid } from './workspaceGallery/CardGrid';
 import { GALLERY_COLUMN, GALLERY_FRAME, GALLERY_GRID, GALLERY_PAGE } from './workspaceGallery/layout';
 import { useGalleryReorder } from './workspaceGallery/useGalleryReorder';
+import { useSharedWorkspaces } from '@/hooks/useSharedWorkspaces';
+import { CreateSharedWorkspaceDialog } from '@/components/sharedWorkspaces/CreateSharedWorkspaceDialog';
 import { SharedSection } from './workspaceGallery/SharedSection';
 import { SharedGoneNotice } from '@/components/sharedWorkspaces/SharedGoneNotice';
 import { WorkspaceCard, WorkspaceCardSkeleton } from './workspaceGallery/WorkspaceCard';
@@ -72,7 +74,11 @@ function WorkspaceGallery({ onWorkspaceSelect, prefetchThreads }: WorkspaceGalle
   const label = useWorkspaceLabel();
   const queryClient = useQueryClient();
   const now = useNow();
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [creating, setCreating] = useState<'personal' | 'shared' | null>(null);
+  const sharedQuery = useSharedWorkspaces();
+  const shared = sharedQuery.enabled ? sharedQuery.data : undefined;
+  const onNewWorkspace = () => setCreating('personal');
+  const onNewSharedWorkspace = shared?.can_create ? () => setCreating('shared') : undefined;
   const [searchQuery, setSearchQuery] = useState('');
   const [computerFilter, setComputerFilter] = useState<string>(ALL_COMPUTERS);
   // Most recent first until the user picks another order, and then theirs on
@@ -203,6 +209,7 @@ function WorkspaceGallery({ onWorkspaceSelect, prefetchThreads }: WorkspaceGalle
   // counts: a failed read is not an empty one.
   const lastCount = useLastShape('gallery.workspaces', wsData ? userRows.length : null);
   const showSkeleton = isWsLoading && lastCount !== 0;
+  const showBothStarts = !showSkeleton && !hasUserWorkspaces && shared?.workspaces.length === 0 && shared.can_create;
 
   // Server handles sort order; the client only narrows by search and machine
   // and enforces the ordering rule shared with the nav tree: the pinned block
@@ -272,7 +279,7 @@ function WorkspaceGallery({ onWorkspaceSelect, prefetchThreads }: WorkspaceGalle
         <div className="flex-1 min-h-0 flex items-center justify-center">
           <div className="flex flex-col items-center gap-4 max-w-md text-center px-4">
             <p className="text-sm" style={{ color: 'var(--color-loss)' }}>
-              {t('workspace.failedLoadWorkspaces')}
+              {t('workspaces:workspace.failedLoadWorkspaces')}
             </p>
             <button
               onClick={() => queryClient.invalidateQueries({ queryKey: queryKeys.workspaces.lists() })}
@@ -294,7 +301,12 @@ function WorkspaceGallery({ onWorkspaceSelect, prefetchThreads }: WorkspaceGalle
     // A user with nothing but Home is welcomed, not shown a search box.
     if (!hasUserWorkspaces) {
       return (
-        <GalleryEmptyState isFiltered={false} onNewWorkspace={() => setIsModalOpen(true)} />
+        <GalleryEmptyState
+          isFiltered={false}
+          onNewWorkspace={onNewWorkspace}
+          personal={showBothStarts || !!shared?.workspaces.length}
+          onNewSharedWorkspace={showBothStarts ? onNewSharedWorkspace : undefined}
+        />
       );
     }
     if (visibleWorkspaces.length === 0) {
@@ -304,7 +316,7 @@ function WorkspaceGallery({ onWorkspaceSelect, prefetchThreads }: WorkspaceGalle
             isFiltered
             query={searchQuery.trim()}
             onClearSearch={() => setSearchQuery('')}
-            onNewWorkspace={() => setIsModalOpen(true)}
+            onNewWorkspace={onNewWorkspace}
           />
         </div>
       );
@@ -361,21 +373,21 @@ function WorkspaceGallery({ onWorkspaceSelect, prefetchThreads }: WorkspaceGalle
             className={`hidden md:flex items-start pb-2 ${GALLERY_COLUMN}`}
             style={{ paddingTop: 'calc(var(--page-top) - 4px)' }}
           >
-            <div className="flex w-full items-center justify-between gap-4" style={{ minHeight: 36 }}>
+            <div className="@container flex w-full flex-wrap items-center justify-between gap-4" style={{ minHeight: 36 }}>
               <div className="flex items-center gap-3 min-w-0">
                 <SidebarReveal />
                 <h1 className="title-font text-[length:var(--cs-text-title,1.5rem)] leading-8 font-semibold tracking-[var(--cs-title-track,-0.01em)]" style={{ color: 'var(--color-text-primary)' }}>
                   {t('workspace.workspaces')}
                 </h1>
               </div>
-              <GalleryActions onNewWorkspace={() => setIsModalOpen(true)} />
+              <GalleryActions onNewWorkspace={onNewWorkspace} onNewSharedWorkspace={onNewSharedWorkspace} />
             </div>
           </header>
 
           <div className={`mt-4 ${GALLERY_COLUMN}`}>
             {/* Below a laptop's width the labeled action does not fit beside
                 the title, so it takes the row beneath it. */}
-            <div className="flex flex-col gap-3 mb-4 md:hidden">
+            <div className="@container flex flex-col gap-3 mb-4 md:hidden">
               <div className="flex items-center justify-between gap-3">
                 <h1 className="title-font text-[length:var(--cs-text-title,1.25rem)] leading-7 font-semibold tracking-[var(--cs-title-track,-0.01em)]" style={{ color: 'var(--color-text-primary)' }}>
                   {t('workspace.workspaces')}
@@ -383,7 +395,7 @@ function WorkspaceGallery({ onWorkspaceSelect, prefetchThreads }: WorkspaceGalle
                 {/* -mr-2: the icon, not the button's pad, lines up with the column's edge. */}
                 <PaletteSearchButton className="-my-1 -mr-2" />
               </div>
-              <GalleryActions stacked onNewWorkspace={() => setIsModalOpen(true)} />
+              <GalleryActions stacked onNewWorkspace={onNewWorkspace} onNewSharedWorkspace={onNewSharedWorkspace} />
             </div>
 
             <SharedGoneNotice className="mb-4" />
@@ -451,7 +463,7 @@ function WorkspaceGallery({ onWorkspaceSelect, prefetchThreads }: WorkspaceGalle
               <SwapCell as="div" swapKey={showSkeleton ? 'loading' : 'list'}>
                 {showSkeleton ? (
                   <div className={GALLERY_GRID} aria-busy="true">
-                    <span className="sr-only">{t('workspace.loadingWorkspaces')}</span>
+                    <span className="sr-only">{t('workspaces:workspace.loadingWorkspaces')}</span>
                     {Array.from({ length: Math.min(lastCount ?? SKELETON_CARDS, MAX_SKELETON_CARDS) }, (_, i) => <WorkspaceCardSkeleton key={i} index={i} />)}
                   </div>
                 ) : (
@@ -459,18 +471,38 @@ function WorkspaceGallery({ onWorkspaceSelect, prefetchThreads }: WorkspaceGalle
                 )}
               </SwapCell>
             </div>
-            <SharedSection now={now} query={searchQuery} onWorkspaceSelect={onWorkspaceSelect} />
+            {shared && !showBothStarts && (
+              <SharedSection
+                data={shared}
+                now={now}
+                query={hasUserWorkspaces ? searchQuery : ''}
+                onWorkspaceSelect={onWorkspaceSelect}
+                onNewSharedWorkspace={onNewSharedWorkspace}
+              />
+            )}
           </div>
         </div>
       </div>
 
       {/* Create Workspace Modal */}
       <CreateWorkspaceModal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
+        isOpen={creating === 'personal'}
+        onClose={() => setCreating(null)}
         onCreate={createWorkspace}
         onComplete={(ws) => onWorkspaceSelect(ws.workspace_id, ws.name)}
       />
+
+      {(onNewSharedWorkspace || creating === 'shared') && (
+        <CreateSharedWorkspaceDialog
+          open={creating === 'shared'}
+          allowed={!!onNewSharedWorkspace}
+          onClose={() => setCreating(null)}
+          onCreated={({ workspace }) => {
+            setCreating(null);
+            onWorkspaceSelect(workspace.workspace_id, workspace.name, workspace.status);
+          }}
+        />
+      )}
 
       {/* Rename Dialog — the gallery's own flow; the rest live in wsActions.dialogs */}
       <RenameWorkspaceDialog

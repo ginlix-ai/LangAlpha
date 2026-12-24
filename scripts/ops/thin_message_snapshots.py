@@ -265,7 +265,7 @@ async def preconditions(
     if not coverage:
         return Candidate(tip)
 
-    from src.server.services.history.replay import (
+    from src.server.services.history.replay.pages import (
         CheckpointReplayUnavailable,
         load_thread_inputs,
         unserved_turns,
@@ -535,10 +535,13 @@ async def run(args: argparse.Namespace, conninfo: str) -> int:
             await app_pool.open()
             # Stored lines are keyed by the config the server reads (the
             # compaction threshold), so coverage is judged under it too.
-            from ptc_agent.config import ConfigContext, load_from_files
-            from src.server.app import setup
+            from harness.config import ConfigContext, load_from_files
+            from src.server import runtime
+            from src.server.agent_runtime import install_agent_runtime
 
-            setup.agent_config = await load_from_files(context=ConfigContext.SDK)
+            # The server's config names the subagents its packs add.
+            install_agent_runtime()
+            runtime.agent_config = await load_from_files(context=ConfigContext.SDK)
         async with await psycopg.AsyncConnection.connect(conninfo, autocommit=True) as conn:
             await conn.execute(
                 "SELECT set_config('statement_timeout', %s, false)",

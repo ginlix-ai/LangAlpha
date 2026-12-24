@@ -25,10 +25,12 @@ from dataclasses import replace
 from typing import Any
 from urllib.parse import urlencode, urlparse
 
-from ptc_agent.agent.provenance.types import redact_args
-from src.server.services.egress import RelayError, RelayRejection, firecrawl_catalog
+from harness.agent.provenance.types import redact_args
+from src.server.services.egress import firecrawl_catalog
+from src.server.services.egress.errors import RelayError, RelayRejection
 from src.server.services.egress.firecrawl_catalog import Capability, Provider
 from src.server.services.egress.metering import Charge, MeteredSource
+from src.utils.hosts import canonical_host
 
 _PROVIDER = "firecrawl"
 # Per-page prices Firecrawl publishes (docs.firecrawl.dev/billing, read
@@ -155,12 +157,13 @@ def _search_sources(listed: Any) -> int:
 
 
 def _host(url: Any) -> str:
-    """``url``'s host, or "" for one that does not parse: the vendor refuses
-    such a URL itself, free, so pricing it as an ordinary page is enough."""
+    """``url``'s host as the vendor's fetcher looks it up, or "" for one that
+    does not parse: the vendor refuses such a URL itself, free, so pricing it
+    as an ordinary page is enough."""
     if not isinstance(url, str):
         return ""
     try:
-        return (urlparse(url).hostname or "").removeprefix("www.")
+        return (canonical_host(urlparse(url).hostname) or "").removeprefix("www.")
     except ValueError:
         return ""
 
@@ -559,13 +562,17 @@ class FirecrawlMeter:
     vendor = "firecrawl"
     tracking = "FirecrawlCredits"
     label = "Firecrawl"
+    unit = "Firecrawl credits"
     # Spend not yet on any usage row (calls in flight, and calls with no
     # thread known, which wait for the user's next turn), in Firecrawl
     # credits. With no balance to check, it bounds that spend with the call
     # being admitted counted, so it is the most the deployment can be out if
-    # that turn never comes. With a balance, the balance bounds each call and
-    # this only pauses paid calls once that spend reaches it.
+    # that turn never comes. With a balance, the balance alone bounds each
+    # call.
     owed_cap = 1000
+    # Firecrawl takes no ceiling per call, so a call is held at its whole
+    # estimate or refused.
+    ceiling_header = None
 
     @staticmethod
     def _call(tool: str, arguments: Mapping[str, Any]) -> _Call:

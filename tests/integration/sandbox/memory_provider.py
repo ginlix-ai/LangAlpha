@@ -4,7 +4,7 @@ This module provides a fully functional sandbox backend that operates entirely
 in-process using an in-memory filesystem and subprocess-based Python execution.
 It implements the exact same SandboxRuntime/SandboxProvider contracts that
 DaytonaRuntime/DaytonaProvider implement, allowing integration tests to exercise
-the full PTCSandbox lifecycle without any external infrastructure.
+the full Sandbox lifecycle without any external infrastructure.
 
 Design principles:
 - Every SandboxRuntime abstract method is implemented with real behavior
@@ -25,7 +25,7 @@ import tempfile
 import uuid
 from typing import Any
 
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.sandbox.runtime import (
     ExecResult,
     RuntimeState,
     SandboxProvider,
@@ -196,7 +196,7 @@ class MemoryRuntime(SandboxRuntime):
         except Exception as e:
             return ExecResult(stdout="", stderr=str(e), exit_code=-1)
 
-    async def open_stream(self, command: str) -> StreamProcess:
+    async def open_stream(self, command: str, *, keep_awake: bool = True) -> StreamProcess:
         self._check_running()
         proc = await asyncio.create_subprocess_exec(
             "bash",

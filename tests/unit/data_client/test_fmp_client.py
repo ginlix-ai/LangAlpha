@@ -211,6 +211,50 @@ class TestEconomicIndicatorWindowWalk:
         return [q for q in quarters if q <= newest]
 
     @pytest.mark.asyncio
+    async def test_monthly_limit_is_not_the_start_of_history(self, monkeypatch):
+        from datetime import date
+        from plugins.langalpha_market_data import macro_mcp_server as macro
+        import src.data_client.fmp.fmp_client as fmp_client
+
+        monkeypatch.setattr(fmp_client, "_today_utc", lambda: date(2026, 10, 19))
+        months = [date(y, m, 1) for y in range(1990, 2027) for m in range(1, 13)]
+        _, client = self._client(lambda lo, hi: [
+            {"date": d.isoformat(), "value": 1} for d in months if lo <= d <= hi
+        ])
+        monkeypatch.setattr(macro, "get_fmp_client", AsyncMock(return_value=client))
+        try:
+            result = await macro.get_economic_indicator("CPI", limit=200)
+            assert result["data"][0]["date"] == "2010-03-01"
+            assert result["data"][-1]["date"] == "2026-10-01"
+            assert result["limit_reached"] and "truncated" not in result
+            older = await macro.get_economic_indicator(
+                "CPI", start_date="2000-01-01", end_date="2010-02-28", limit=200
+            )
+            assert older["count"] == 122 and older["data"][0]["date"] == "2000-01-01"
+            assert "truncated" not in older and "limit_reached" not in older
+            bad = await macro.get_economic_indicator(
+                "CPI", start_date="2010-02-01", end_date="2010-01-01"
+            )
+            assert bad["error"] == "invalid_argument"
+        finally:
+            await client.close()
+
+    @pytest.mark.asyncio
+    async def test_indicator_reaching_start_on_last_window_is_complete(self, monkeypatch):
+        from src.data_client.fmp import walk
+
+        monkeypatch.setattr(walk, "INDICATOR_MAX_WINDOWS", 2)
+        get_mock, client = self._client(lambda lo, hi: [{"date": hi.isoformat(), "value": 1}])
+        try:
+            rows = await client.get_economic_indicators(
+                "CPI", limit=10, from_date="2020-01-01", to_date="2020-01-15"
+            )
+            assert not rows.truncated and get_mock.await_count == 2
+            assert all(c.kwargs["params"]["from"] == "2020-01-01" for c in get_mock.await_args_list)
+        finally:
+            await client.close()
+
+    @pytest.mark.asyncio
     async def test_the_window_is_the_span_the_first_answer_held(self, monkeypatch):
         from datetime import date
 
@@ -365,6 +409,18 @@ class TestRangeWalk:
         return get_mock, _client_with_mocked_http(get_mock)
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(("start", "calls"), [("2016-01-01", 41), ("1996-01-01", 122)])
+    async def test_long_treasury_range_is_complete_and_cached(self, start, calls):
+        get_mock, client = self._client(lambda p: [{"date": p["to"]}, {"date": p["from"]}])
+        try:
+            rates = await client.get_treasury_rates(start, "2025-12-31")
+            assert not rates.truncated and rates[-1]["date"] == start
+            assert await client.get_treasury_rates(start, "2025-12-31") == rates
+            assert get_mock.await_count == calls
+        finally:
+            await client.close()
+
+    @pytest.mark.asyncio
     async def test_earnings_are_read_in_fortnights_oldest_first_and_a_row_read_twice_is_kept_once(
         self, monkeypatch
     ):
@@ -415,14 +471,15 @@ class TestRangeWalk:
 
         get_mock, client = self._client(lambda p: [{"date": p["to"]}, {"date": p["from"]}])
         try:
-            rates = await client.get_treasury_rates("2020-01-01", "2026-10-16")
+            rates = await client.get_treasury_rates("1980-01-01", "2026-10-16")
             # A calendar is read for its nearest dates, so it keeps its start.
             events = await client.get_economic_calendar("2020-01-01", "2026-10-16")
         finally:
             await client.close()
 
-        assert get_mock.await_count == 2 * walk.RANGE_MAX_CALLS
+        assert get_mock.await_count == walk.TREASURY_MAX_WINDOWS + walk.RANGE_MAX_CALLS
         assert rates.truncated and rates[0]["date"] == "2026-10-16"
+        assert rates[-1]["date"] == "1995-04-03"
         dates = [r["date"] for r in events]
         assert events.truncated and dates == sorted(dates) and dates[0] == "2020-01-01"
 
@@ -469,7 +526,7 @@ class TestRangeWalk:
             # The newest window answers and the next is refused: ``truncated``
             # means a size cap, so the read fails rather than coming back cut.
             with pytest.raises(FMPRequestError):
-                await client.get_treasury_rates("2026-01-01", "2026-10-16")
+                await client.get_treasury_rates("2026-07-01", "2026-10-16")
         finally:
             await client.close()
 

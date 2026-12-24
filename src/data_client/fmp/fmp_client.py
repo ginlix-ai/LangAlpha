@@ -2,16 +2,15 @@
 
 import asyncio
 import json
-import math
 import os
 from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
-from email.utils import parsedate_to_datetime
 from typing import Any, Dict, List, NamedTuple, Optional, Union
 
 import httpx
 from market_protocol import display_spelling, vendor_spelling
 
+from ..retry import retry_after
 from . import walk
 from .walk import Walk
 
@@ -19,7 +18,7 @@ _CACHE_MAX_SIZE = 512
 # A dropped connection or a 5xx is retried on a fresh attempt, a refusal never:
 # a walk makes up to 64 calls, and one transient failure fails the read. A
 # timeout is not retried, so a hung FMP still fails a call in one timeout.
-# ginlix-data's FMP client retries a dropped connection and a 5xx the same
+# LangAlpha Data's FMP client retries a dropped connection and a 5xx the same
 # number of times, and a timeout too.
 _RETRIES = 2
 _BACKOFF_S = 0.25
@@ -79,23 +78,6 @@ class FMPRequestError(Exception):
         super().__init__(message)
         self.status_code = status_code
         self.retry_after = retry_after
-
-
-def _retry_after(value: Optional[str]) -> Optional[float]:
-    """Seconds a ``Retry-After`` header asks for, in either of its forms."""
-    if not value:
-        return None
-    try:
-        seconds = float(value)
-    except ValueError:
-        try:
-            when = parsedate_to_datetime(value)
-        except (TypeError, ValueError):
-            return None
-        if when.tzinfo is None:
-            when = when.replace(tzinfo=timezone.utc)
-        seconds = (when - datetime.now(timezone.utc)).total_seconds()
-    return max(seconds, 0.0) if math.isfinite(seconds) else None
 
 
 def _today_utc() -> date:
@@ -242,7 +224,7 @@ class FMPClient:
             raise FMPRequestError(
                 f"FMP API request failed ({e.response.status_code})",
                 status_code=e.response.status_code,
-                retry_after=_retry_after(e.response.headers.get("Retry-After")),
+                retry_after=retry_after(e.response.headers.get("Retry-After")),
             )
         except httpx.TimeoutException:
             raise FMPRequestError("FMP API request timed out")
@@ -934,10 +916,13 @@ class FMPClient:
     # Macro & Economic Data
     # =====================================================================
 
-    async def get_economic_indicators(self, name: str, limit: int = 50) -> List[Dict]:
-        """The newest ``limit`` observations of an indicator, newest first, read
-        back from today in UTC (:func:`walk.read_indicator`)."""
-        return await walk.read_indicator(self._make_request, name, limit, _today_utc())
+    async def get_economic_indicators(
+        self, name: str, limit: int = 50, *, from_date: str | None = None, to_date: str | None = None
+    ) -> List[Dict]:
+        """Newest observations within inclusive bounds, ending today in UTC by default."""
+        start = date.fromisoformat(from_date) if from_date else None
+        end = date.fromisoformat(to_date) if to_date else _today_utc()
+        return await walk.read_indicator(self._make_request, name, limit, end, start)
 
     async def _range(
         self, endpoint: str, from_date: str, to_date: str, **walk_kwargs: Any
@@ -959,7 +944,7 @@ class FMPClient:
         """
         if from_date and to_date:
             return await self._range(
-                "economic-calendar", from_date, to_date, from_start=True
+                "economic-calendar", from_date, to_date
             )
         params: Dict[str, Any] = {}
         if from_date:
@@ -978,7 +963,7 @@ class FMPClient:
         """
         if from_date:
             to_date = to_date or _today_utc().isoformat()
-            return await self._range("treasury-rates", from_date, to_date)
+            return await walk.read_rates(self._make_request, from_date, to_date)
         params: Dict[str, Any] = {}
         if to_date:
             params["to"] = to_date
@@ -1001,7 +986,6 @@ class FMPClient:
                 to_date,
                 page_rows=walk.EARNINGS_PAGE_ROWS,
                 window_days=walk.EARNINGS_WINDOW_DAYS,
-                from_start=True,
             )
         params: Dict[str, Any] = {}
         if from_date:

@@ -22,6 +22,7 @@ from src.server.services.llm.config import deployment_key, deployment_local_prov
 from src.server.services.llm.egress import EndpointRefused
 from src.server.services.llm.provider_catalog import key_candidates, provider_catalog
 from src.server.utils.api import CurrentUserId
+from src.server.utils.secret_mask import visible_ends
 from src.utils.cache.throttle import throttle
 from src.server.database.api_keys import (
     get_user_api_keys,
@@ -85,10 +86,11 @@ def _get_provider_info_map() -> dict[str, dict]:
 
 
 def _mask_key(key: str) -> str:
-    """Mask an API key: show first 3 + last 4 chars."""
-    if not key or len(key) < 8:
+    """Mask an API key, showing its ends only when it is long enough to spare them."""
+    ends = visible_ends(key) if key else None
+    if ends is None:
         return "****"
-    return f"{key[:3]}...{key[-4:]}"
+    return f"{ends[0]}...{ends[1]}"
 
 
 def _format_response(
@@ -236,14 +238,14 @@ class UpdateApiKeysRequest(BaseModel):
     def validate_api_keys(cls, v):
         if v is None:
             return v
-        from src.config.settings import HOST_MODE
+        from src.config.settings import multi_user
         for provider, key in v.items():
             if key is not None:
                 if len(key) > 4096:
                     raise ValueError(f"API key for {provider} must be under 4096 chars")
                 if key and not key.isascii():
                     raise ValueError(f"API key for {provider} must be ASCII")
-                if HOST_MODE == "platform" and key and len(key) < 8:
+                if multi_user() and key and len(key) < 8:
                     raise ValueError(f"API key for {provider} must be at least 8 chars")
         return v
 
@@ -660,7 +662,7 @@ async def list_models():
     from src.llms.gateway_names import gateway_index
     from src.llms.llm import get_configured_llm_models, LLM
     from src.llms.task_costs import task_cost_baseline
-    from src.server.app import setup
+    from src.server import runtime
     from src.tools.web.manifest import (
         CAPABILITY_SEARCH,
         providers_with_capability,
@@ -669,10 +671,10 @@ async def list_models():
 
     models = get_configured_llm_models()
     config = LLM.get_model_config()
-    from ptc_agent.config.agent import COMPACTION_PROFILES
+    from harness.config.agent import COMPACTION_PROFILES
     from src.server.services.llm.config import system_default_models
 
-    llm_cfg = setup.agent_config.llm if setup.agent_config and setup.agent_config.llm else None
+    llm_cfg = runtime.agent_config.llm if runtime.agent_config and runtime.agent_config.llm else None
     # Tiers are pre-resolved (env floor folded in) so clients never need to
     # know about SEARCH_PROVIDER_MIN_TIER; native_params stay server-side.
     search_providers = {

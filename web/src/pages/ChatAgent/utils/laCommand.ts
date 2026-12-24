@@ -8,19 +8,21 @@
  * the step keeps the generic rendering it always had.
  */
 import {
-  bind, LA_COMMANDS, LA_GLOBAL_FLAGS, parse, select, workspaceRef, type Parsed, type WorkspaceRef,
+  bind, LA_COMMANDS, LA_GLOBAL_FLAGS, LA_PROGRAMS, parse, select, workspaceRef, type Parsed, type WorkspaceRef,
 } from './laGrammar.generated';
 
 export type LaStepKind =
   | 'listWorkspaces' | 'createWorkspace' | 'archiveComputer' | 'deleteWorkspace'
   | 'listThreads' | 'showThread' | 'readThread' | 'startThread' | 'sendToThread'
   | 'followThread' | 'retryThread' | 'cancelThread' | 'archiveThread' | 'deleteThread'
-  | 'listComputers' | 'listModels' | 'listAutomations';
+  | 'listComputers' | 'listModels' | 'listAutomations'
+  | 'listGroupChats' | 'readGroupChat' | 'getGroupChatFiles' | 'listMessageTargets';
 
 /** What the step acted on, as far as the command itself says. */
 export type LaTarget =
   | { type: 'workspace'; ref: WorkspaceRef }
-  | { type: 'thread'; id: string };
+  | { type: 'thread'; id: string }
+  | { type: 'groupChat'; handle: string };
 
 export interface LaStep {
   kind: LaStepKind;
@@ -32,7 +34,7 @@ export interface LaStep {
 export interface LaStepLabel {
   kind: LaStepKind;
   /** Which operand or flag names the step's object. */
-  target?: { type: 'workspace' | 'thread' | 'workspaceName'; from: string };
+  target?: { type: 'workspace' | 'thread' | 'workspaceName' | 'groupChat'; from: string };
 }
 
 /** The commands an agent runs to manage its workspaces and threads, by their
@@ -56,10 +58,16 @@ export const LA_STEP_LABELS: Readonly<Record<string, LaStepLabel>> = {
   'computers list': { kind: 'listComputers' },
   'models list': { kind: 'listModels' },
   'automations list': { kind: 'listAutomations' },
+  'groups list': { kind: 'listGroupChats' },
+  'groups read': { kind: 'readGroupChat', target: { type: 'groupChat', from: 'chat' } },
+  'groups get': { kind: 'getGroupChatFiles', target: { type: 'groupChat', from: 'message' } },
+  'message targets': { kind: 'listMessageTargets' },
 };
 
 /** The binary by name, or by a plain path to it. */
-const PROGRAM = /^(?:[A-Za-z0-9._/-]*\/)?(?:la|langalpha)$/;
+function isProgram(word: string): boolean {
+  return /^[A-Za-z0-9._/-]+$/.test(word) && LA_PROGRAMS.includes(word.slice(word.lastIndexOf('/') + 1));
+}
 
 /**
  * Splits a command into words under POSIX quoting, or null when anything in
@@ -137,7 +145,7 @@ export function shellWords(command: string): string[] | null {
 /** The `la` step a Bash command runs, or null when it is anything else. */
 export function parseLaCommand(command: string): LaStep | null {
   const words = shellWords(command.trim());
-  if (!words || words.length === 0 || !PROGRAM.test(words[0]!)) return null;
+  if (!words || words.length === 0 || !isProgram(words[0]!)) return null;
   try {
     const { command: spec, rest } = select(LA_COMMANDS, LA_GLOBAL_FLAGS, words.slice(1));
     const label = spec && LA_STEP_LABELS[spec.words.join(' ')];
@@ -159,12 +167,121 @@ function targetOf(label: LaStepLabel, operands: Map<string, string>, values: Par
   const raw = operands.get(label.target.from) ?? values.get(label.target.from);
   if (typeof raw !== 'string' || raw === '') return null;
   if (label.target.type === 'thread') return { type: 'thread', id: raw };
+  if (label.target.type === 'groupChat') {
+    // A message is `<handle>#<n>`.
+    const handle = raw.trim().replace(/^group:/i, '').replace(/#\d+$/, '').trim();
+    return handle ? { type: 'groupChat', handle } : null;
+  }
   // A new workspace's name is only ever a name, whatever it looks like.
   if (label.target.type === 'workspaceName') return { type: 'workspace', ref: { name: raw } };
   return { type: 'workspace', ref: workspaceRef(raw) };
 }
 
-/** A tool call's `la` step: only a Bash call whose `command` is one. */
+/** The messaging apps with an `la <app>` command, as the CLI's `APPS` lists them. */
+export const LA_APPS: readonly string[] = ['slack', 'feishu'];
+
+/** An `la <app>` command: the app, and the words that name what it runs. */
+export interface AppCommand {
+  app: string;
+  /** The leading words after `la <app>`, up to the first option: `channel open`. */
+  words: string[];
+}
+
+const APP_SPECS = LA_APPS.map((app) => ({ words: [app] }));
+
+/** `command` split at its first shell operator outside quotes: the plain
+ *  invocation it starts with, and the rest, from that operator on. */
+function splitAtOperator(command: string): [string, string] {
+  let quote: string | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!;
+    if (quote) {
+      if (c === quote) quote = null;
+      else if (c === '\\' && quote === '"') i++;
+    } else if (c === '\\') {
+      i++;
+    } else if (c === "'" || c === '"') {
+      quote = c;
+    } else if ('|&;<>()\n\r'.includes(c)) {
+      return [command.slice(0, i), command.slice(i)];
+    }
+  }
+  return [command, ''];
+}
+
+/** Whether `rest` is one plain word and nothing else. */
+function oneWord(rest: string): boolean {
+  const words = shellWords(rest.trim());
+  return words?.length === 1 && words[0] !== '';
+}
+
+/** Whether `rest`, from just after `<<`, is one heredoc and nothing after it:
+ *  a delimiter alone on its line, a body that expands nothing, and its
+ *  closing line last. */
+function heredocOnly(rest: string): boolean {
+  const strip = rest.startsWith('-');
+  const text = strip ? rest.slice(1) : rest;
+  const newline = text.indexOf('\n');
+  if (newline === -1) return false;
+  const opener = text.slice(0, newline);
+  if (!oneWord(opener)) return false;
+  const delimiter = shellWords(opener.trim())![0]!;
+  const lines = text.slice(newline + 1).split('\n');
+  const close = lines.findIndex((line) => (strip ? line.replace(/^\t+/, '') : line) === delimiter);
+  if (close === -1 || lines.slice(close + 1).join('\n').trim() !== '') return false;
+  // An unquoted delimiter expands its body, so a `$(…)` in it would run.
+  const quoted = /['"\\]/.test(opener);
+  return quoted || !/[$`]/.test(lines.slice(0, close).join('\n'));
+}
+
+/** Whether `rest`, what follows the invocation, only feeds its stdin: one
+ *  heredoc, here-string or `< file`, and nothing after it. */
+function feedsStdinOnly(rest: string): boolean {
+  if (rest === '') return true;
+  if (rest.startsWith('<<<')) return oneWord(rest.slice(3));
+  if (rest.startsWith('<<')) return heredocOnly(rest.slice(2));
+  if (rest.startsWith('<') && !/^<[&>(]/.test(rest)) return oneWord(rest.slice(1));
+  return false;
+}
+
+/**
+ * The `la <app>` command a Bash command runs, or null. Its words are the
+ * app's own, read by the server and not by the CLI's grammar, so this takes
+ * only the app and the words that lead it. The command must be that one
+ * invocation, with at most a heredoc, here-string or file feeding its stdin:
+ * anything else after it (a pipe, `;`, `&&`, another line) is more than the
+ * app's command. One asking for help, or naming no words, runs nothing.
+ */
+export function parseAppCommand(command: string): AppCommand | null {
+  const [head, tail] = splitAtOperator(command.trim());
+  if (!feedsStdinOnly(tail)) return null;
+  const words = shellWords(head);
+  if (!words || words.length === 0 || !isProgram(words[0]!)) return null;
+  // Global options may come before the app, as the CLI reads them. Help, the
+  // version or an option the CLI refuses there ends the call before the app.
+  const after = select(APP_SPECS, LA_GLOBAL_FLAGS, words.slice(1)).words;
+  const app = after[0];
+  if (!app || !LA_APPS.includes(app)) return null;
+  let globals: Parsed;
+  try {
+    globals = parse(words.slice(1, words.length - after.length), LA_GLOBAL_FLAGS);
+  } catch {
+    return null;
+  }
+  if (globals.values.has('help') || globals.values.has('version')) return null;
+  const rest = after.slice(1);
+  if (rest.includes('--help') || rest.includes('-h')) return null;
+  const end = rest.findIndex((w) => w.startsWith('-'));
+  const leading = end === -1 ? rest : rest.slice(0, end);
+  return leading.length ? { app, words: leading } : null;
+}
+
+/** A tool call's `la <app>` command: only a Bash call whose `command` is one. */
+export function appCommandOf(toolName: string | undefined, args: Readonly<Record<string, unknown>> | null | undefined): AppCommand | null {
+  if (toolName !== 'Bash' || typeof args?.command !== 'string') return null;
+  return parseAppCommand(args.command);
+}
+
 /**
  * Whether a Bash call's result is a command that failed. Bash's result always
  * carries an artifact, so the stream never marks one failed; its `ERROR:`
@@ -174,6 +291,7 @@ export function bashFailed(content: unknown): boolean {
   return typeof content === 'string' && /^error:/i.test(content.trimStart());
 }
 
+/** A tool call's `la` step: only a Bash call whose `command` is one. */
 export function laStepOf(toolName: string | undefined, args: Readonly<Record<string, unknown>> | null | undefined): LaStep | null {
   if (toolName !== 'Bash' || typeof args?.command !== 'string') return null;
   return parseLaCommand(args.command);
@@ -190,5 +308,6 @@ export function laLookupId(step: LaStep | null): LaLookup | null {
   const target = step?.target;
   if (!target) return null;
   if (target.type === 'thread') return { type: 'thread', id: target.id };
+  if (target.type === 'groupChat') return null;
   return 'id' in target.ref ? { type: 'workspace', id: target.ref.id } : null;
 }

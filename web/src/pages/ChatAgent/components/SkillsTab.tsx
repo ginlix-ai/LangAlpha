@@ -14,7 +14,7 @@ import {
 import { LoadFailed } from '@/pages/Plugins/components/LoadFailed';
 import { SkillUploadModal } from '@/pages/Plugins/components/SkillUploadModal';
 import { detailHref } from '@/pages/Plugins/utils/detailParam';
-import { skillScopeId, skillSections } from '@/pages/Plugins/utils/provenance';
+import { skillScope, skillScopeParam, skillSections } from '@/pages/Plugins/utils/provenance';
 import {
   ConfirmStrip,
   HeaderButton,
@@ -27,7 +27,7 @@ import type { SkillInfo } from '../utils/api';
 import { SkillRow } from './SkillRow';
 
 /**
- * Sandbox settings → Skills tab: this workspace's own skills (upload, toggle,
+ * Workspace skills: this workspace's own skills (upload, toggle,
  * remove; they shadow same-named account skills here) above the inherited
  * ones, grouped as the Plugins page groups them: added by you, one group per
  * plugin, built in. On those the toggle records a workspace-level disable. A skill
@@ -56,20 +56,15 @@ export function SkillsTab({ workspaceId }: { workspaceId: string }) {
   const workspaceSkills = sections.workspace;
   const inheritedGroups = [
     { key: 'yours', title: t('plugins:skillsPage.addedByYou'), rows: sections.own },
+    { key: 'org', title: t('plugins:skillsPage.organization'), rows: sections.org },
     ...sections.plugins.map((group) => ({ key: `plugin:${group.name}`, title: group.name, rows: group.rows })),
     { key: 'builtIn', title: t('plugins:skillsPage.builtIn'), rows: sections.builtIn },
   ].filter((group) => group.rows.length > 0);
 
   function openSkill(skill: SkillInfo) {
-    // The Plugins page resolves the ref against its every-scope list, where
-    // only a workspace's own row carries a workspace id.
-    navigate(
-      detailHref({
-        kind: 'skill',
-        name: skill.name,
-        workspaceId: skillScopeId(skill),
-      }),
-    );
+    // The Plugins page resolves the ref against its every-scope list by the
+    // row's scope: an organization skill and the user's own may share a name.
+    navigate(detailHref({ kind: 'skill', name: skill.name, workspaceId: skillScopeParam(skillScope(skill)) }));
   }
 
   async function handleToggle(skill: SkillInfo, enabled: boolean) {
@@ -82,7 +77,7 @@ export function SkillsTab({ workspaceId }: { workspaceId: string }) {
       toast({
         variant: 'destructive',
         title: t('plugins:skills.toggleFailed'),
-        description: formatApiErrorDetail(err),
+        description: formatApiErrorDetail(err, t),
       });
     } finally {
       setTogglingName(null);
@@ -99,7 +94,7 @@ export function SkillsTab({ workspaceId }: { workspaceId: string }) {
       toast({
         variant: 'destructive',
         title: t('plugins:skills.deleteFailed'),
-        description: formatApiErrorDetail(err),
+        description: formatApiErrorDetail(err, t),
       });
     }
   }

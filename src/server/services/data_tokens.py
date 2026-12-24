@@ -1,4 +1,4 @@
-"""The market-data token each computer's sandbox holds.
+"""The data token each computer's sandbox holds.
 
 The server mints from the platform a short-lived token bound to the computer,
 with no way to refresh it, and writes it into the sandbox, whose data client
@@ -8,8 +8,8 @@ token the computer was given, so one taken out of the sandbox stops working
 within the hour, or as soon as the computer stops. A revocation the platform
 does not confirm stays owed in Postgres, and the sweep sends it again.
 
-Nothing here raises: without a token the market-data tools answer that they
-are not configured, which costs data, never a turn or a start.
+Nothing here raises: without a token the tools that need one answer that
+they are not configured, which costs data, never a turn or a start.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ REFRESH_BELOW = timedelta(minutes=30)
 _TIMEOUT_S = 5.0
 _REVOKE_ATTEMPTS = 3
 
-# A sandbox holding no live token fails every market-data call until one
+# A sandbox holding no live token fails every data call until one
 # arrives, so its mint keeps trying this long: the platform deploys in place
 # and refuses connections for a few seconds. A refresh of a token with time
 # left takes one try, so a healthy turn never waits on the platform.
@@ -165,26 +165,33 @@ async def push(
     return True
 
 
-async def revoke(computer_id: Any, *, member: str | None = None) -> None:
+async def revoke(
+    computer_id: Any, *, member: str | None = None, workspace_revision: tuple[str, int] | None = None,
+) -> bool:
     """End every token the computer was given, at a stop or delete, rather
     than when the last one would have run out. Best effort: never fails the
-    stop, and one the platform does not confirm stays owed for the sweep.
+    stop. False if the database write failed; one the platform does not
+    confirm stays owed for the data-token sweep.
     ``member`` is forgotten as the account its next token mints as
     (``db.revoke``)."""
     if not configured():
-        return
+        return True
     computer_id = str(computer_id)
     try:
-        revocation = await db.revoke(computer_id, **({"member": member} if member else {}))
+        if workspace_revision is not None:
+            revocation = await db.revoke(computer_id, member=member, workspace_revision=workspace_revision)
+        else:
+            revocation = await db.revoke(computer_id, **({"member": member} if member else {}))
     except Exception as e:
         logger.warning(
             "Market-data token row not revoked for computer %s (%s)",
             computer_id,
             type(e).__name__,
         )
-        return
+        return False
     if revocation is not None:
         await settle(revocation)
+    return True
 
 
 async def settle(revocation: db.Revocation) -> RevokeAnswer:
@@ -251,6 +258,9 @@ def _payload(minted: Minted) -> dict[str, Any]:
             "%Y-%m-%dT%H:%M:%SZ"
         ),
         # Sandboxes are remote, so they reach LangAlpha Data at its sandbox address.
+        "langalpha_data_url": LANGALPHA_DATA_SANDBOX_URL,
+        # The same under its former key, for a sandbox still running a data
+        # client synced before the rename, until its next acquire syncs it.
         "ginlix_data_url": LANGALPHA_DATA_SANDBOX_URL,
     }
 

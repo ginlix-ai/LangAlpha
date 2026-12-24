@@ -29,7 +29,7 @@ from typing import Any
 
 import yaml
 
-from ptc_agent.config.file_utils import AGENT_CONFIG_FILE, load_agent_config
+from harness.config.file_utils import AGENT_CONFIG_FILE, load_agent_config
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +102,7 @@ def get_blob_transfer_mode(sandbox_provider: str | None) -> str:
         return "relay"
     if mode != "auto":
         return mode
-    from ptc_agent.core.sandbox.providers import provider_runs_remote
+    from harness.core.sandbox.providers import provider_runs_remote
 
     return "direct" if provider_runs_remote(sandbox_provider) else "relay"
 
@@ -210,8 +210,12 @@ if STORAGE_PROVIDER == "none":
         logger.info("Storage is disabled (STORAGE_PROVIDER=none)")
         return True
 
+    def copy_object(src: str, dst: str, size: int) -> bool:
+        return False
+
 elif STORAGE_PROVIDER == "oss":
     from src.utils.storage.oss_uploader import (
+        copy_object,
         get_signed_upload_url,
         delete_object,
         does_object_exist,
@@ -305,9 +309,6 @@ if STORAGE_PROVIDER in ("none", "oss"):
         key: str, upload_id: str, *, part_number: int, data: bytes, content_md5: str
     ) -> str | None:
         return None
-
-    def copy_object(src: str, dst: str, size: int) -> bool:
-        return False
 
     def list_uploaded_parts(key: str, upload_id: str) -> list[dict[str, Any]] | None:
         return None

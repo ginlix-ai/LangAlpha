@@ -102,20 +102,30 @@ _PRIVATE_THREADS_SQL = """
 """
 
 
+def downgrade_refusal(bind) -> str | None:
+    """Why the database cannot go below 146, or None. ``python -m
+    src.packs.migrate`` asks it before any revision of a downgrade runs, and
+    the downgrade again under its lock."""
+    threads, workspaces = bind.execute(text(_PRIVATE_THREADS_SQL)).one()
+    if not threads or os.environ.get(ALLOW_ENV) == "1":
+        return None
+    return (
+        f"{threads} thread(s) in {workspaces} shared workspace(s) are private to "
+        "the person who started them. Downgrading below 146 drops the columns "
+        "that keep them so, and every member of those workspaces would see "
+        "them. Have their starters share or delete them first, or set "
+        f"{ALLOW_ENV}=1 to downgrade anyway."
+    )
+
+
 def downgrade() -> None:
     bind = op.get_bind()
     bind.execute(text("SET LOCAL lock_timeout = '5s'"))
     # Held through the drop, so no thread is made private after the count.
     bind.execute(text("LOCK TABLE conversation_threads IN ACCESS EXCLUSIVE MODE"))
-    threads, workspaces = bind.execute(text(_PRIVATE_THREADS_SQL)).one()
-    if threads and os.environ.get(ALLOW_ENV) != "1":
-        raise RuntimeError(
-            f"{threads} thread(s) in {workspaces} shared workspace(s) are private to "
-            "the person who started them. Downgrading below 146 drops the columns "
-            "that keep them so, and every member of those workspaces would see "
-            "them. Have their starters share or delete them first, or set "
-            f"{ALLOW_ENV}=1 to downgrade anyway."
-        )
+    refusal = downgrade_refusal(bind)
+    if refusal:
+        raise RuntimeError(refusal)
     # A catalog change under the lock already held: no scan.
     op.execute(
         "ALTER TABLE conversation_threads "

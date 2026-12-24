@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from ptc_agent.agent.claude_code.runtime import TOKEN_CHECK_TIMEOUT_S
+from harness.agent.claude_code.runtime import TOKEN_CHECK_TIMEOUT_S
 from src.server.services.claude_code import checks
 from tests.unit.server.services.claude_code.fakes import Cache, serving
 

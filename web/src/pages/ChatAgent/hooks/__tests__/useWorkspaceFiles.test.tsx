@@ -44,6 +44,18 @@ describe('useWorkspaceFiles', () => {
     expect(mockListFiles).toHaveBeenCalledWith('ws-1', '.', { autoStart: false, includeSystem: false });
   });
 
+  it('exposes whether the listing was cut', async () => {
+    mockListFiles.mockResolvedValue({ files: ['a.md'], truncated: true });
+    const cut = renderHookWithProviders(() => useWorkspaceFiles('ws-1'));
+    await waitFor(() => expect(cut.result.current.loading).toBe(false));
+    expect(cut.result.current.truncated).toBe(true);
+
+    mockListFiles.mockResolvedValue({ files: ['a.md'] });
+    const whole = renderHookWithProviders(() => useWorkspaceFiles('ws-2'));
+    await waitFor(() => expect(whole.result.current.loading).toBe(false));
+    expect(whole.result.current.truncated).toBe(false);
+  });
+
   it('refresh calls listWorkspaceFiles with autoStart: true', async () => {
     mockListFiles.mockResolvedValue({ files: ['file1.txt'] });
 
@@ -228,18 +240,18 @@ describe('useWorkspaceFiles', () => {
   });
 
   it.each([
-    ['the backup of a computer that did not answer', { kind: 'backup', unreachable: 'not_connected' }, { code: 'not_connected', backup: true }],
-    // A stopped workspace's listing is the backup too, and says so its own way.
-    ["a stopped workspace's backup", { kind: 'backup', unreachable: null }, null],
-    ['a live listing', { kind: 'live' }, null],
-  ])('says when it lists %s', async (_label, from, away) => {
+    ['the backup of a computer that did not answer', { kind: 'backup', unreachable: 'not_connected' }],
+    // A stopped workspace's listing is the backup too, with no code.
+    ["a stopped workspace's backup", { kind: 'backup', unreachable: null }],
+    ['a live listing', { kind: 'live' }],
+  ])('says when it lists %s', async (_label, from) => {
     mockListFiles.mockResolvedValue({ files: ['notes.md'], from });
 
     const { result } = renderHookWithProviders(() => useWorkspaceFiles('ws-1'));
 
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.files).toEqual(['notes.md']);
-    expect(result.current.away).toEqual(away);
+    expect(result.current.source).toEqual(from);
   });
 
   it('says the computer did not answer when no backup stood in, and asks again until it does', async () => {
@@ -255,14 +267,14 @@ describe('useWorkspaceFiles', () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(7_000);
       });
-      expect(result.current.away).toEqual({ code: 'timeout', backup: false });
+      expect(result.current.source).toEqual({ kind: 'failed', unreachable: 'timeout' });
 
       mockListFiles.mockResolvedValue({ files: ['back.md'] });
       await act(async () => {
         await vi.advanceTimersByTimeAsync(15_000);
       });
       expect(result.current.files).toEqual(['back.md']);
-      expect(result.current.away).toBeNull();
+      expect(result.current.source).toBeNull();
       // Never by starting the computer: that is a user's refresh.
       expect(mockListFiles).not.toHaveBeenCalledWith('ws-1', '.', { autoStart: true, includeSystem: false });
     } finally {
@@ -293,7 +305,7 @@ describe('useWorkspaceFiles', () => {
         await vi.advanceTimersByTimeAsync(1_000);
       });
       expect(result.current.files).toEqual(['live.md']);
-      expect(result.current.away).toBeNull();
+      expect(result.current.source).toEqual({ kind: 'live' });
     } finally {
       vi.useRealTimers();
     }

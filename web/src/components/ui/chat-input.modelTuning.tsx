@@ -6,7 +6,8 @@ import {
   Header, Menu, MenuItem, MenuSection, ToggleButton, ToggleButtonGroup, type Selection,
 } from 'react-aria-components';
 import { MENU_ROW, MENU_SECTION, useFocusCheckedRow } from './chat-input.composerPopover';
-import { EFFORT_LABELS, isCodexModel, tuningMenuLevels } from '@/lib/modelTuning';
+import { EFFORT_LABELS, isCodexModel, offersPersistent, tuningMenuLevels } from '@/lib/modelTuning';
+import { PERSISTENT } from '@/lib/effortLabels';
 import type { ModelMetadataEntry, TaskCost } from '@/hooks/useFilteredModels';
 import type { Payer } from '@/lib/modelPayer';
 import { NameTag } from '@/components/model/PayerBadge';
@@ -31,45 +32,66 @@ export interface ModelTuning {
    *  value. */
   defaultEffort: string | null;
   onReasoningEffortChange: (effort: string | null) => void;
+  /** A handoff can inherit an unknown thread setting, or explicitly pin
+   *  even the level that happens to be the account default today. */
+  inheritLabel?: string;
   /** Null while the thread's own value is not known, which checks neither. */
   fastMode: boolean | null;
-  onFastModeChange: (fast: boolean) => void;
+  /** Absent where no speed is kept, such as a bot or a hand-off. */
+  onFastModeChange?: (fast: boolean) => void;
+  /** The Persistent row, offered only for the person's own thread turn: a
+   *  bot or a hand-off names a level for turns nobody is there to watch.
+   *  ``blocked`` says why it shows but cannot be picked. */
+  persistent?: { blocked?: string };
 }
+
+const INHERIT = 'inherit';
 
 /** What the pane and the strip both list: each level the model offers with
  *  its "Default" tag and costs, and, on a Codex model, the two speeds. */
 function tuningRows(
-  { defaultEffort, onReasoningEffortChange, fastMode }: ModelTuning,
+  { defaultEffort, onReasoningEffortChange, fastMode, onFastModeChange, reasoningEffort, inheritLabel, persistent: offered }: ModelTuning,
   meta: ModelMetadataEntry | undefined,
+  payer: Payer | undefined,
   t: TFunction,
 ) {
   const levels = tuningMenuLevels(meta?.reasoning_efforts ?? []);
+  const persistent = offered && offersPersistent(meta, payer)
+    ? {
+      label: t(EFFORT_LABELS[PERSISTENT]),
+      hint: t('chatView:chat.modelSelector.persistentHint'),
+      blocked: offered.blocked,
+    }
+    : null;
+  // An explicit pick can still be cleared on a model with no known levels.
+  if (inheritLabel && (levels.length || reasoningEffort)) levels.unshift(INHERIT);
+  const resetLevel = inheritLabel ? INHERIT : defaultEffort;
   const taskCost = meta?.task_cost;
   // The figure printed is a multiple of the level marked "Default", so it
   // compares this model's levels and nothing else; the bar is drawn from
   // the cross-model figure, so a short bar is cheap against every model.
   const relative = costsRelativeTo(taskCost, defaultEffort);
-  const speeds = isCodexModel(meta)
+  const speeds = isCodexModel(meta) && onFastModeChange
     ? [
-      { id: 'standard', fast: false, label: t('chat.modelSelector.speedStandard'), hint: undefined },
-      { id: 'fast', fast: true, label: t('chat.modelSelector.speedFast'), hint: t('chat.modelSelector.speedFastHint') },
+      { id: 'standard', fast: false, label: t('chatView:chat.modelSelector.speedStandard'), hint: undefined },
+      { id: 'fast', fast: true, label: t('chatView:chat.modelSelector.speedFast'), hint: t('chatView:chat.modelSelector.speedFastHint') },
     ]
     : [];
   return {
+    selectedLevel: reasoningEffort ?? (inheritLabel ? INHERIT : null),
     levels: levels.map((level) => ({
       level,
-      label: t(EFFORT_LABELS[level]),
-      isDefault: level === defaultEffort,
+      label: level === INHERIT && inheritLabel ? inheritLabel : t(EFFORT_LABELS[level]),
+      isDefault: !inheritLabel && level === defaultEffort,
       relative: relative[level],
       absolute: taskCost?.[level],
     })),
     showCosts: levels.some((level) => relative[level] || taskCost?.[level]),
+    persistent,
     speeds,
     /** The checked speed's id, none while the thread's is not known. */
     speed: speeds.find((row) => row.fast === fastMode)?.id ?? null,
-    // Picking the level Settings gives clears the thread's own instead of
-    // pinning today's default as a permanent choice.
-    pick: (level: string) => onReasoningEffortChange(level === defaultEffort ? null : level),
+    pick: (level: string) => onReasoningEffortChange(level === resetLevel ? null : level),
   };
 }
 
@@ -100,6 +122,11 @@ function CostBar({ cost, range }: { cost: TaskCost | undefined; range: [number, 
 const EFFORT = 'effort:';
 const SPEED = 'speed:';
 
+// Rows are disabled one by one (`isDisabled`): a section with a selection of
+// its own keeps its own disabled set, so the menu's `disabledKeys` never
+// reaches them.
+const ROW = cn(MENU_ROW, 'data-disabled:opacity-50');
+
 /**
  * The pane beside the model list: the current model's levels with what a
  * task costs at each, its speeds on a Codex model, and its API price where
@@ -122,18 +149,18 @@ export function TuningPane({ tuning, meta, payer, range, disabled = false }: {
   const locale = useLocale();
   const menuRef = useRef<HTMLDivElement>(null);
   const noteId = useId();
-  const { levels, showCosts, speeds, speed, pick } = tuningRows(tuning, meta, t);
+  const { selectedLevel, levels, showCosts, persistent, speeds, speed, pick } = tuningRows(tuning, meta, payer, t);
   const hasMenu = levels.length + speeds.length > 0;
   // Keyed on the menu being there: a pick can turn "Nothing to tune" into a
   // menu while the picker stays open, and the ref alone never changes.
   useFocusCheckedRow(menuRef, hasMenu);
-  const { reasoningEffort, onFastModeChange } = tuning;
+  const { onFastModeChange } = tuning;
   const price = paysPerToken(payer) ? meta?.pricing : undefined;
 
   const onSpeed = (keys: Selection) => {
     const [key] = keys === 'all' ? [] : [...keys];
     const row = speeds.find((s) => `${SPEED}${s.id}` === key);
-    if (row) onFastModeChange(row.fast);
+    if (row) onFastModeChange?.(row.fast);
   };
 
   return (
@@ -144,22 +171,21 @@ export function TuningPane({ tuning, meta, payer, range, disabled = false }: {
       {hasMenu ? (
         <Menu
           ref={menuRef}
-          aria-label={t('chat.modelSelector.reasoning')}
+          aria-label={t('chatView:chat.modelSelector.reasoning')}
           aria-describedby={showCosts ? noteId : undefined}
-          disabledKeys={disabled ? [...levels.map((r) => `${EFFORT}${r.level}`), ...speeds.map((r) => `${SPEED}${r.id}`)] : []}
           className="min-h-0 flex-1 overflow-y-auto p-1 outline-hidden"
         >
           {levels.length > 0 && (
             <MenuSection
               selectionMode="single"
               disallowEmptySelection
-              selectedKeys={reasoningEffort ? [`${EFFORT}${reasoningEffort}`] : []}
+              selectedKeys={selectedLevel ? [`${EFFORT}${selectedLevel}`] : []}
               className={MENU_SECTION}
             >
               <Header className={cn(SECTION_HEADER, 'flex items-center justify-between gap-2')}>
-                {t('chat.modelSelector.reasoning')}
+                {t('chatView:chat.modelSelector.reasoning')}
                 {/* Over the figures, which end each row at its edge. */}
-                {showCosts && <TaskCostHeading note={t('chat.modelSelector.taskCostNote')} />}
+                {showCosts && <TaskCostHeading note={t('chatView:chat.modelSelector.taskCostNote')} />}
               </Header>
               {/* An action, not a selection change: a thread pinned to the level
                   that has since become the default shows it checked, and picking
@@ -170,7 +196,8 @@ export function TuningPane({ tuning, meta, payer, range, disabled = false }: {
                   id={`${EFFORT}${row.level}`}
                   textValue={row.label}
                   onAction={() => pick(row.level)}
-                  className={MENU_ROW}
+                  isDisabled={disabled}
+                  className={ROW}
                 >
                   {({ isSelected }) => (
                     <>
@@ -180,7 +207,7 @@ export function TuningPane({ tuning, meta, payer, range, disabled = false }: {
                       <span className="flex min-w-0 flex-1 items-center gap-1.5">
                         <span className="truncate">{row.label}</span>
                         {isSelected && <ChosenCheck />}
-                        {row.isDefault && <NameTag>{t('chat.modelSelector.defaultBadge')}</NameTag>}
+                        {row.isDefault && <NameTag>{t('chatView:chat.modelSelector.defaultBadge')}</NameTag>}
                       </span>
                       {showCosts && <CostBar cost={row.absolute} range={range} />}
                       {showCosts && <TaskCostFigure cost={row.relative ?? null} className="min-w-7 text-right" />}
@@ -188,6 +215,29 @@ export function TuningPane({ tuning, meta, payer, range, disabled = false }: {
                   )}
                 </MenuItem>
               ))}
+              {/* Beside the ladder rather than on it: it replaces a level. */}
+              {persistent && (
+                <MenuItem
+                  id={`${EFFORT}${PERSISTENT}`}
+                  textValue={persistent.label}
+                  onAction={() => pick(PERSISTENT)}
+                  isDisabled={disabled || !!persistent.blocked}
+                  className={cn(ROW, 'rule-t mt-1 pt-1.5')}
+                >
+                  {({ isSelected }) => (
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate">{persistent.label}</span>
+                        {isSelected && <ChosenCheck />}
+                        <span className="ml-auto flex-none text-xs text-(--color-text-tertiary)">{persistent.hint}</span>
+                      </span>
+                      {persistent.blocked && (
+                        <span className="text-xs text-(--color-text-tertiary)">{persistent.blocked}</span>
+                      )}
+                    </span>
+                  )}
+                </MenuItem>
+              )}
             </MenuSection>
           )}
           {/* Speed (Codex only: priority service tier) */}
@@ -199,13 +249,14 @@ export function TuningPane({ tuning, meta, payer, range, disabled = false }: {
               onSelectionChange={onSpeed}
               className={MENU_SECTION}
             >
-              <Header className={SECTION_HEADER}>{t('chat.modelSelector.speed')}</Header>
+              <Header className={SECTION_HEADER}>{t('chatView:chat.modelSelector.speed')}</Header>
               {speeds.map((row) => (
                 <MenuItem
                   key={row.id}
                   id={`${SPEED}${row.id}`}
                   textValue={row.label}
-                  className={MENU_ROW}
+                  isDisabled={disabled}
+                  className={ROW}
                 >
                   {({ isSelected }) => (
                     <>
@@ -222,14 +273,14 @@ export function TuningPane({ tuning, meta, payer, range, disabled = false }: {
           )}
         </Menu>
       ) : (
-        <p className="flex-1 px-3 py-3 text-xs text-(--color-text-tertiary)">{t('chat.modelSelector.nothingToTune')}</p>
+        <p className="flex-1 px-3 py-3 text-xs text-(--color-text-tertiary)">{t('chatView:chat.modelSelector.nothingToTune')}</p>
       )}
-      {showCosts && <span id={noteId} hidden>{t('chat.modelSelector.taskCostNote')}</span>}
+      {showCosts && <span id={noteId} hidden>{t('chatView:chat.modelSelector.taskCostNote')}</span>}
       {price && (
         <div className="rule-t flex flex-none flex-col gap-0.5 px-3 py-2 text-xs">
-          <span className="text-(--color-text-tertiary)">{t('chat.modelSelector.apiPrice')}</span>
+          <span className="text-(--color-text-tertiary)">{t('chatView:chat.modelSelector.apiPrice')}</span>
           <span className="tabular-nums text-(--color-text-secondary)">
-            {t('chat.modelSelector.apiPriceValue', { input: formatTokenPrice(price.input, locale), output: formatTokenPrice(price.output, locale) })}
+            {t('chatView:chat.modelSelector.apiPriceValue', { input: formatTokenPrice(price.input, locale), output: formatTokenPrice(price.output, locale) })}
           </span>
         </div>
       )}
@@ -262,20 +313,22 @@ const SEGMENT = cn(
  * A level's cost goes in its tooltip and its description, as the segments
  * have no room to print it.
  */
-export function TuningStrip({ tuning, meta, disabled = false }: {
+export function TuningStrip({ tuning, meta, payer, disabled = false }: {
   tuning: ModelTuning;
   meta: ModelMetadataEntry | undefined;
+  payer: Payer | undefined;
   disabled?: boolean;
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
   const ids = useId();
-  const { levels, speeds, speed, pick } = tuningRows(tuning, meta, t);
-  const { reasoningEffort, onFastModeChange } = tuning;
+  const { selectedLevel, levels, persistent, speeds, speed, pick } = tuningRows(tuning, meta, payer, t);
+  const { onFastModeChange, onReasoningEffortChange } = tuning;
   if (levels.length + speeds.length === 0) return null;
+  const persistentOn = selectedLevel === PERSISTENT;
   const defaultLabel = levels.find((row) => row.isDefault)?.label;
   const costLine = (cost: TaskCost | undefined) => cost && t(
-    cost.measured ? 'chat.modelSelector.taskCostVsDefault' : 'chat.modelSelector.taskCostVsDefaultAtMost',
+    cost.measured ? 'chatView:chat.modelSelector.taskCostVsDefault' : 'chatView:chat.modelSelector.taskCostVsDefaultAtMost',
     { value: formatCostMultiple(cost.value, locale) },
   );
 
@@ -284,19 +337,19 @@ export function TuningStrip({ tuning, meta, disabled = false }: {
       {levels.length > 0 && (
         <>
           <div className="flex items-center justify-between gap-2 text-xs text-(--color-text-tertiary)">
-            <span>{t('chat.modelSelector.reasoning')}</span>
-            {defaultLabel && <span className="truncate">{t('chat.modelSelector.defaultLevel', { level: defaultLabel })}</span>}
+            <span>{t('chatView:chat.modelSelector.reasoning')}</span>
+            {defaultLabel && <span className="truncate">{t('chatView:chat.modelSelector.defaultLevel', { level: defaultLabel })}</span>}
           </div>
           {/* The group takes no focus handler of its own. */}
           <div className="contents" onFocus={toCheckedSegment}>
           <ToggleButtonGroup
-            aria-label={t('chat.modelSelector.reasoning')}
+            aria-label={t('chatView:chat.modelSelector.reasoning')}
             selectionMode="single"
             disallowEmptySelection
-            selectedKeys={reasoningEffort ? [reasoningEffort] : []}
+            selectedKeys={selectedLevel ? [selectedLevel] : []}
             isDisabled={disabled}
             data-slot="segmented"
-            className={SEGMENTS}
+            className={cn(SEGMENTS, tuning.inheritLabel && levels.length > 5 && 'grid auto-rows-[2rem] grid-cols-4')}
           >
             {levels.map((row) => {
               const line = costLine(row.relative);
@@ -319,19 +372,36 @@ export function TuningStrip({ tuning, meta, disabled = false }: {
           </div>
         </>
       )}
+      {persistent && (
+        <div className="flex items-center justify-between gap-2">
+          <span className="min-w-0 text-xs text-(--color-text-tertiary)">
+            {persistent.blocked ?? persistent.hint}
+          </span>
+          <ToggleButton
+            id={PERSISTENT}
+            isSelected={persistentOn}
+            // Off returns the thread to the default level.
+            onChange={(on) => (on ? pick(PERSISTENT) : onReasoningEffortChange(null))}
+            isDisabled={disabled || (!!persistent.blocked && !persistentOn)}
+            className={cn(SEGMENTS, SEGMENT, 'w-auto flex-none px-2')}
+          >
+            {persistent.label}
+          </ToggleButton>
+        </div>
+      )}
       {speeds.length > 0 && (
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs text-(--color-text-tertiary)">{t('chat.modelSelector.speed')}</span>
+          <span className="text-xs text-(--color-text-tertiary)">{t('chatView:chat.modelSelector.speed')}</span>
           <div className="contents" onFocus={toCheckedSegment}>
           <ToggleButtonGroup
-            aria-label={t('chat.modelSelector.speed')}
+            aria-label={t('chatView:chat.modelSelector.speed')}
             selectionMode="single"
             disallowEmptySelection
             selectedKeys={speed === null ? [] : [speed]}
             onSelectionChange={(keys) => {
               const [key] = keys;
               const row = speeds.find((s) => s.id === key);
-              if (row) onFastModeChange(row.fast);
+              if (row) onFastModeChange?.(row.fast);
             }}
             isDisabled={disabled}
             data-slot="segmented"

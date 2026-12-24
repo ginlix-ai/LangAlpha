@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     CoreConfig,
     DaytonaConfig,
     DockerConfig,
@@ -19,7 +19,7 @@ from ptc_agent.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from ptc_agent.core.sandbox.platform_secrets import (
+from harness.core.sandbox.platform_secrets import (
     PlatformSecretConfigurationError,
     build_platform_secret_bindings,
     platform_secrets_active,
@@ -207,16 +207,8 @@ def test_active_gate_is_host_agnostic():
 
 
 def test_required_gate_is_the_hosted_fail_closed_guard():
-    assert platform_secrets_required(_config(), host_mode="platform")
-    assert not platform_secrets_required(_config(), host_mode="oss")
-    assert not platform_secrets_required(
-        _config(provider="docker"), host_mode="platform"
-    )
-    # Required is capability-only — an empty catalog is still "required" so the
-    # hosted deploy fails closed rather than silently running on plaintext.
-    assert platform_secrets_required(
-        _config(platform_secrets=()), host_mode="platform"
-    )
+    assert platform_secrets_required(host_mode="platform")
+    assert not platform_secrets_required(host_mode="oss")
 
 
 def _hash(value: str) -> str:
@@ -229,7 +221,7 @@ class _FakeRuntime:
     updates_env = True
 
     def __init__(self, *, env_value: str, post_scrub_value: str = "dtn_secret_new"):
-        from ptc_agent.core.sandbox.runtime import RuntimeState
+        from harness.core.sandbox.runtime import RuntimeState
 
         self.env_value = env_value
         self.post_scrub_value = post_scrub_value
@@ -241,7 +233,7 @@ class _FakeRuntime:
         return self.env_value
 
     async def exec(self, command, timeout=60):
-        from ptc_agent.core.sandbox.runtime import ExecResult
+        from harness.core.sandbox.runtime import ExecResult
 
         self.calls.append(("exec", command))
         names = re.findall(r'"([A-Za-z_][A-Za-z0-9_]*)"', command)
@@ -276,7 +268,7 @@ class _FakeRuntime:
 
 @pytest.mark.asyncio
 async def test_probe_hashes_the_whole_set_in_one_exec():
-    from ptc_agent.core.sandbox.platform_secrets import (
+    from harness.core.sandbox.platform_secrets import (
         probe_runtime_platform_secrets,
     )
 
@@ -297,7 +289,7 @@ async def test_probe_hashes_the_whole_set_in_one_exec():
 
 @pytest.mark.asyncio
 async def test_probe_rejects_invalid_env_var_name():
-    from ptc_agent.core.sandbox.platform_secrets import (
+    from harness.core.sandbox.platform_secrets import (
         probe_runtime_platform_secrets,
     )
 
@@ -309,11 +301,11 @@ async def test_probe_rejects_invalid_env_var_name():
 
 @pytest.mark.asyncio
 async def test_probe_raises_on_nonzero_exit():
-    from ptc_agent.core.sandbox.platform_secrets import (
+    from harness.core.sandbox.platform_secrets import (
         PlatformSecretVerificationError,
         probe_runtime_platform_secrets,
     )
-    from ptc_agent.core.sandbox.runtime import ExecResult
+    from harness.core.sandbox.runtime import ExecResult
 
     class _BrokenExecRuntime(_FakeRuntime):
         async def exec(self, command, timeout=60):
@@ -327,11 +319,11 @@ async def test_probe_raises_on_nonzero_exit():
 
 @pytest.mark.asyncio
 async def test_probe_rejects_malformed_output():
-    from ptc_agent.core.sandbox.platform_secrets import (
+    from harness.core.sandbox.platform_secrets import (
         PlatformSecretVerificationError,
         probe_runtime_platform_secrets,
     )
-    from ptc_agent.core.sandbox.runtime import ExecResult
+    from harness.core.sandbox.runtime import ExecResult
 
     class _GarbageRuntime(_FakeRuntime):
         async def exec(self, command, timeout=60):
@@ -345,8 +337,8 @@ async def test_probe_rejects_malformed_output():
 
 @pytest.mark.asyncio
 async def test_wait_for_state_times_out_and_rejects_error_state():
-    from ptc_agent.core.sandbox.platform_secrets import _wait_for_state
-    from ptc_agent.core.sandbox.runtime import RuntimeState
+    from harness.core.sandbox.platform_secrets import _wait_for_state
+    from harness.core.sandbox.runtime import RuntimeState
 
     stuck = _FakeRuntime(env_value="x")
     stuck._state = RuntimeState.STARTING
@@ -361,7 +353,7 @@ async def test_wait_for_state_times_out_and_rejects_error_state():
 
 @pytest.mark.asyncio
 async def test_ensure_running_swallows_start_error_when_state_recovers():
-    from ptc_agent.core.sandbox.platform_secrets import _ensure_running
+    from harness.core.sandbox.platform_secrets import _ensure_running
 
     class _AmbiguousStartRuntime(_FakeRuntime):
         async def start(self, timeout=120):
@@ -378,7 +370,7 @@ async def test_ensure_running_swallows_start_error_when_state_recovers():
 
 @pytest.mark.asyncio
 async def test_converge_scrubs_unconditionally_in_order():
-    from ptc_agent.core.sandbox.platform_secrets import (
+    from harness.core.sandbox.platform_secrets import (
         converge_sandbox_platform_secrets,
     )
 
@@ -408,7 +400,7 @@ async def test_converge_scrubs_unconditionally_in_order():
 
 @pytest.mark.asyncio
 async def test_converge_raises_when_verification_fails():
-    from ptc_agent.core.sandbox.platform_secrets import (
+    from harness.core.sandbox.platform_secrets import (
         PlatformSecretVerificationError,
         converge_sandbox_platform_secrets,
     )
@@ -424,7 +416,7 @@ async def test_converge_raises_when_verification_fails():
 
 @pytest.mark.asyncio
 async def test_capability_absent_defaults_raise():
-    from ptc_agent.core.sandbox.runtime import SandboxProvider, SandboxRuntime
+    from harness.core.sandbox.runtime import SandboxProvider, SandboxRuntime
 
     class _Stub:
         pass
@@ -438,15 +430,15 @@ async def test_capability_absent_defaults_raise():
 
 
 def test_hosted_daytona_env_excludes_plaintext_and_mounts_secret(monkeypatch):
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
     monkeypatch.setattr("src.config.env.HOST_MODE", "platform")
     monkeypatch.setenv("FMP_API_KEY", "real-fmp-value")
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=fake_provider(),
     ):
-        sandbox = PTCSandbox(_config())
+        sandbox = Sandbox(_config())
 
     bindings = build_platform_secret_bindings(sandbox.config)
     env_vars = sandbox._build_sandbox_env_vars(bindings)
@@ -462,28 +454,30 @@ def test_hosted_daytona_env_excludes_plaintext_and_mounts_secret(monkeypatch):
         ("CLIENT_SECRET", True),
         ("AWS_SECRET_ACCESS_KEY", True),
         ("GITHUB_TOKEN", True),
+        ("INTERNAL_SERVICE_TOKEN", True),
+        ("INTERNAL_SERVICE_ROLLOVER_TOKEN", True),
         ("DB_PASSWORD", True),
         ("LANGALPHA_DATA_URL", False),
-        ("GINLIX_TOKEN_FILE", False),
+        ("LANGALPHA_DATA_TOKEN_FILE", False),
         ("MAX_TOKENS", False),
         ("PUBLIC_KEY_PATH", False),
     ],
 )
 def test_credential_env_name(name, credential):
-    from ptc_agent.core.sandbox.platform_secrets import is_credential_env_name
+    from harness.core.sandbox.platform_secrets import is_credential_env_name
 
     assert is_credential_env_name(name) is credential
 
 
 def _hosted_sandbox(monkeypatch, config: CoreConfig):
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
     monkeypatch.setattr("src.config.env.HOST_MODE", "platform")
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=fake_provider(),
     ):
-        return PTCSandbox(config)
+        return Sandbox(config)
 
 
 def test_hosted_env_withholds_an_unbound_credential(monkeypatch):
@@ -556,15 +550,15 @@ def test_hosted_env_withholds_a_credential_under_another_name(monkeypatch, value
 def test_ungated_modes_keep_current_plaintext_behavior(
     monkeypatch, host_mode, provider, platform_secrets
 ):
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
     monkeypatch.setattr("src.config.env.HOST_MODE", host_mode)
     monkeypatch.setenv("FMP_API_KEY", "real-fmp-value")
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=fake_provider("docker" if provider == "memory" else provider),
     ):
-        sandbox = PTCSandbox(
+        sandbox = Sandbox(
             _config(provider=provider, namespace="", platform_secrets=platform_secrets)
         )
 
@@ -575,24 +569,71 @@ def test_ungated_modes_keep_current_plaintext_behavior(
     assert env_vars["FMP_API_KEY"] == "real-fmp-value"
 
 
+@pytest.mark.parametrize(
+    "name", ["INTERNAL_SERVICE_TOKEN", "INTERNAL_SERVICE_ROLLOVER_TOKEN"]
+)
+def test_hosted_env_withholds_the_service_token_under_an_allowed_name(
+    monkeypatch, name
+):
+    """A built-in server passing the service token's value, or its rollover's,
+    under a name a hosted sandbox may receive still does not deliver it."""
+    monkeypatch.setenv(name, "svc-token-value")
+    config = _config(platform_secrets=())
+    config.mcp.servers[0].env = {"LANGALPHA_DATA_URL": f"${{{name}}}"}
+    sandbox = _hosted_sandbox(monkeypatch, config)
+
+    env_vars = sandbox._build_sandbox_env_vars(
+        build_platform_secret_bindings(sandbox.config)
+    )
+
+    assert "LANGALPHA_DATA_URL" not in env_vars
+    assert "svc-token-value" not in env_vars.values()
+
+
+def test_the_service_token_never_reaches_a_sandbox(monkeypatch):
+    """Neither the service token nor its rollover is passed into a sandbox,
+    even where a built-in server's env names them."""
+    from harness.core.sandbox.sandbox import Sandbox
+
+    monkeypatch.setattr("src.config.env.HOST_MODE", "oss")
+    config = _config(provider="docker", namespace="", platform_secrets=())
+    config.mcp.servers[0].env = {
+        "FMP_API_KEY": "real-fmp-value",
+        "INTERNAL_SERVICE_TOKEN": "svc-token-value",
+        "INTERNAL_SERVICE_ROLLOVER_TOKEN": "svc-next-value",
+    }
+    with patch(
+        "harness.core.sandbox.sandbox.create_provider",
+        return_value=fake_provider("docker"),
+    ):
+        sandbox = Sandbox(config)
+
+    env_vars = sandbox._build_sandbox_env_vars({})
+
+    assert env_vars["FMP_API_KEY"] == "real-fmp-value"
+    assert "INTERNAL_SERVICE_TOKEN" not in env_vars
+    assert "INTERNAL_SERVICE_ROLLOVER_TOKEN" not in env_vars
+    assert not {"svc-token-value", "svc-next-value"} & set(env_vars.values())
+
+
 @pytest.mark.parametrize("trusted", [False, True])
 def test_an_ssh_machine_gets_server_env_only_when_the_deployment_trusts_it(
     monkeypatch, trusted
 ):
     # Config load replaces ${FMP_API_KEY} with the host's value, so the server
     # env arrives here as a literal no placeholder check can tell from a constant.
-    from ptc_agent.core.sandbox.providers.ssh import SSHProvider
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.providers.ssh import SSHProvider
+    from harness.core.sandbox.sandbox import Sandbox
 
     monkeypatch.setattr("src.config.env.HOST_MODE", "oss")
     config = _config(namespace="", platform_secrets=())
     config.sandbox.ssh.trusted_host = trusted
     config.mcp.servers[0].env = {"FMP_API_KEY": "real-fmp-value"}
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=SSHProvider.__new__(SSHProvider),
     ):
-        sandbox = PTCSandbox(config)
+        sandbox = Sandbox(config)
 
     env_vars = sandbox._build_sandbox_env_vars({})
 
@@ -641,7 +682,7 @@ class _FixedEnvRuntime(_FakeRuntime):
 
 @pytest.mark.asyncio
 async def test_remount_on_a_fixed_env_runtime_sends_only_the_bindings():
-    from ptc_agent.core.sandbox.platform_secrets import (
+    from harness.core.sandbox.platform_secrets import (
         remount_platform_secret_bindings,
     )
 
@@ -673,7 +714,7 @@ async def test_remount_on_a_fixed_env_runtime_sends_only_the_bindings():
 async def test_verify_requires_the_marker_and_a_fixed_env_a_new_sandbox(
     runtime_cls, env_value, passes
 ):
-    from ptc_agent.core.sandbox.platform_secrets import (
+    from harness.core.sandbox.platform_secrets import (
         PlatformSecretReplacementRequired,
         PlatformSecretVerificationError,
         verify_runtime_platform_secrets,
@@ -690,3 +731,129 @@ async def test_verify_requires_the_marker_and_a_fixed_env_a_new_sandbox(
     assert isinstance(raised.value, PlatformSecretReplacementRequired) is (
         runtime_cls is _FixedEnvRuntime
     )
+
+
+def _computer_sandbox(monkeypatch, config: CoreConfig, kind: str, **facts):
+    """A sandbox for one computer, built as the server builds it: the config's
+    ``sandbox.provider`` is the computer's own kind."""
+    from harness.core.sandbox.sandbox import Sandbox
+
+    monkeypatch.setattr("src.config.env.HOST_MODE", "platform")
+    with patch(
+        "harness.core.sandbox.sandbox.create_provider",
+        return_value=fake_provider(kind, **facts),
+    ):
+        return Sandbox(config)
+
+
+@pytest.mark.parametrize(
+    ("kind", "facts"), [("docker", {}), ("ssh", {"trusted_host": True})]
+)
+@pytest.mark.parametrize("config_provider", ["daytona", "own kind"])
+def test_multi_user_computers_that_cannot_hold_secrets_get_no_vendor_key(
+    monkeypatch, kind, facts, config_provider
+):
+    # A Docker or trusted SSH computer in a deployment that also runs Daytona:
+    # whichever provider the config names, the key is not sent as plaintext.
+    monkeypatch.setenv("FMP_API_KEY", "real-fmp-value")
+    config = _config(platform_secrets=())
+    if config_provider == "own kind":
+        config.sandbox.provider = kind
+    config.sandbox.ssh.trusted_host = True
+    config.mcp.servers[0].env = {
+        "FMP_API_KEY": "real-fmp-value",
+        # Not named like a credential, nor equal to the host's own key.
+        "VENDOR_AUTH": "literal-vendor-value",
+    }
+    sandbox = _computer_sandbox(monkeypatch, config, kind, **facts)
+
+    env_vars = sandbox._build_sandbox_env_vars(
+        build_platform_secret_bindings(sandbox.config)
+    )
+
+    assert "FMP_API_KEY" not in env_vars
+    assert "VENDOR_AUTH" not in env_vars
+    assert "real-fmp-value" not in env_vars.values()
+    assert "literal-vendor-value" not in env_vars.values()
+
+
+@pytest.mark.parametrize("host_mode", ["platform", "hosted", "Platform", ""])
+def test_any_host_mode_but_oss_withholds(monkeypatch, host_mode):
+    assert platform_secrets_required(host_mode=host_mode)
+    monkeypatch.setattr("src.config.env.HOST_MODE", host_mode)
+    assert platform_secrets_required()
+
+
+@pytest.mark.parametrize("host_mode", ["hosted", "Platform", ""])
+def test_any_host_mode_but_oss_refuses_a_catalog_kind_without_secrets(host_mode):
+    with pytest.raises(
+        PlatformSecretConfigurationError, match="docker cannot hold platform Secrets"
+    ):
+        require_platform_secret_capable(_config(), ("docker",), host_mode=host_mode)
+
+
+@pytest.mark.parametrize("provider", ["daytona", "docker"])
+def test_multi_user_env_lets_only_allowed_names_through(monkeypatch, provider):
+    monkeypatch.setenv("LANGALPHA_DATA_URL", "http://data.test")
+    config = _config(provider=provider, platform_secrets=())
+    config.mcp.servers[0].env = {
+        "LANGALPHA_DATA_URL": "${LANGALPHA_DATA_URL}",
+        "REGION": "eu",
+        "VENDOR_BEARER": "opaque-value",
+    }
+    sandbox = _computer_sandbox(monkeypatch, config, provider)
+
+    env_vars = sandbox._build_sandbox_env_vars({})
+
+    assert env_vars["LANGALPHA_DATA_URL"] == "http://data.test"
+    assert "REGION" not in env_vars
+    assert "VENDOR_BEARER" not in env_vars
+
+
+def test_oss_env_keeps_every_builtin_name(monkeypatch):
+    # Self-hosted, the operator's server env reaches their own sandbox as set.
+    config = _config(provider="docker", platform_secrets=())
+    config.mcp.servers[0].env = {"REGION": "eu", "VENDOR_BEARER": "opaque-value"}
+    sandbox = _computer_sandbox(monkeypatch, config, "docker")
+    monkeypatch.setattr("src.config.env.HOST_MODE", "oss")
+
+    env_vars = sandbox._build_sandbox_env_vars({})
+
+    assert env_vars["REGION"] == "eu"
+    assert env_vars["VENDOR_BEARER"] == "opaque-value"
+
+
+def test_withheld_env_is_one_guard_line_of_names(monkeypatch):
+    import logging
+
+    from structlog.testing import capture_logs
+
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    monkeypatch.setenv("FMP_API_KEY", "real-fmp-value")
+    sandbox = _hosted_sandbox(monkeypatch, _config(platform_secrets=()))
+    bindings = build_platform_secret_bindings(sandbox.config)
+
+    with capture_logs() as logs:
+        sandbox._build_sandbox_env_vars(bindings)
+        sandbox._build_sandbox_env_vars(bindings)
+
+    (line,) = [e for e in logs if e["event"].startswith("[guard:sandbox.env_withheld]")]
+    assert line["log_level"] == logging.getLevelName(logging.ERROR).lower()
+    assert "FMP_API_KEY" in line["event"]
+    assert "SANDBOX_ENV_ALLOWED" in line["event"]
+    assert "real-fmp-value" not in line["event"]
+
+
+def test_a_catalog_kind_without_secrets_is_a_guard_line(monkeypatch):
+    from structlog.testing import capture_logs
+
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    with capture_logs() as logs, pytest.raises(PlatformSecretConfigurationError):
+        require_platform_secret_capable(_config(), ("docker",), host_mode="platform")
+    (line,) = [
+        e
+        for e in logs
+        if e["event"].startswith("[guard:sandbox.platform_secret_kind]")
+    ]
+    assert "docker" in line["event"]
+    assert "sandbox.platform_secrets" in line["event"]

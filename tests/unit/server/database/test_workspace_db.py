@@ -508,6 +508,52 @@ async def test_delete_workspace_soft(ws_mock_db, mock_cursor):
     assert "folder_cleanup_pending" in sql
 
 
+@pytest.mark.asyncio
+async def test_a_delete_takes_its_bots_with_it_under_the_rows_lock(ws_mock_db, mock_cursor):
+    """A deleted workspace is never restored, so a bot living there could never
+    be opened again, and one handing work there would hand it nowhere. Both
+    are settled in the tombstone's transaction, after the row is locked."""
+    from src.server.database.workspace import delete_workspace
+
+    mock_cursor.fetchone.return_value = {
+        "workspace_id": "ws-1", "user_id": "user-1", "busy": False, "moving": False,
+    }
+
+    assert await delete_workspace("ws-1") is True
+
+    sqls = [call.args for call in mock_cursor.execute.call_args_list]
+    tombstone = next(i for i, (sql, *_) in enumerate(sqls) if "status = 'deleted'" in sql)
+    locked = next(i for i, (sql, *_) in enumerate(sqls) if "FROM bots" in sql)
+    unmarked = next(i for i, (sql, *_) in enumerate(sqls) if "bot_role = NULL" in sql)
+    removed = next(i for i, (sql, *_) in enumerate(sqls) if "DELETE FROM bots" in sql)
+    cleared = next(i for i, (sql, *_) in enumerate(sqls) if "UPDATE bots" in sql)
+    # Their threads lose both marks before the bots go, under the bots' locks.
+    assert tombstone < locked < unmarked < removed < cleared
+    assert "FOR UPDATE" in sqls[locked][0]
+    for step in (locked, unmarked, removed):
+        assert "reach = 'workspace'" in sqls[step][0] and sqls[step][1] == ("ws-1",)
+    assert "workspace_id = NULL" in sqls[cleared][0] and "reach = 'all'" in sqls[cleared][0]
+    assert sqls[cleared][1] == ("ws-1",)
+
+
+@pytest.mark.asyncio
+async def test_a_delete_hands_back_the_bots_it_retired(ws_mock_db, mock_cursor):
+    """The caller drops their photos once the delete has committed; the
+    database layer reaches no service to do it."""
+    from src.server.database.workspace import delete_workspace
+
+    mock_cursor.fetchone.return_value = {
+        "workspace_id": "ws-1", "user_id": "user-1", "busy": False, "moving": False,
+    }
+    removed = [{"bot_id": "b-1", "avatar": {"kind": "photo", "url": "u"}}]
+    retired: list = []
+    with patch(
+        "src.server.database.bots.retire_for_workspace", AsyncMock(return_value=removed)
+    ):
+        assert await delete_workspace("ws-1", retired_bots=retired) is True
+    assert retired == removed
+
+
 def _delete_update(mock_cursor):
     return next(
         call.args for call in mock_cursor.execute.call_args_list
@@ -595,6 +641,51 @@ async def test_pending_folder_cleanup_only_selects_running_computers(
     assert "JOIN computers c ON c.computer_id = w.computer_id" in sql
     assert "c.status = 'running'" in sql
     assert "c.provider_ref IS NOT NULL" in sql
+
+
+def _thread_unshares(mock_cursor):
+    return [
+        call.args for call in mock_cursor.execute.call_args_list
+        if "UPDATE conversation_threads SET is_shared" in call.args[0]
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_delete_turns_off_its_threads_public_links(ws_mock_db, mock_cursor):
+    """A thread's link must not outlive its workspace: the tombstone and the
+    unshare commit together, so no thread of a deleted workspace stays
+    marked shared."""
+    from src.server.database.workspace import delete_workspace
+
+    mock_cursor.fetchone.return_value = {
+        "workspace_id": "ws-1", "user_id": "user-1", "busy": False, "moving": False,
+    }
+
+    assert await delete_workspace("ws-1")
+
+    [(sql, params)] = _thread_unshares(mock_cursor)
+    assert "SET is_shared = FALSE" in sql
+    assert "WHERE workspace_id = %s" in sql
+    assert params == ("ws-1",)
+    statements = [call.args[0] for call in mock_cursor.execute.call_args_list]
+    tombstone = next(i for i, s in enumerate(statements) if "UPDATE workspaces" in s)
+    unshare = next(i for i, s in enumerate(statements) if "SET is_shared = FALSE" in s)
+    assert unshare > tombstone
+
+
+@pytest.mark.asyncio
+async def test_a_refused_delete_leaves_its_threads_links_alone(ws_mock_db, mock_cursor):
+    from src.server.database.workspace import WorkspaceBusyError, delete_workspace
+
+    mock_cursor.fetchone.return_value = {
+        "workspace_id": "ws-1", "user_id": "user-1", "computer_id": "comp-b",
+        "busy": False, "moving": False,
+    }
+
+    with pytest.raises(WorkspaceBusyError):
+        await delete_workspace("ws-1", bound_to="comp-a")
+
+    assert _thread_unshares(mock_cursor) == []
 
 
 @pytest.mark.asyncio

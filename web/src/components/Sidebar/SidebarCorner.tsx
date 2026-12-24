@@ -1,13 +1,19 @@
+import { BRAND_NAME } from '@/config/brand';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, ArrowRight, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
-import logoLight from '../../assets/img/logo.svg';
-import logoDark from '../../assets/img/logo-dark.svg';
+import { logoOnDark, logoOnLight } from '@/config/brandAssets';
 import { useTheme } from '../../contexts/ThemeContext';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { NAV_ITEMS } from '@/components/nav/navItems';
+import { openingPathFor } from '@/lib/appRoutes';
+import { useServerPacks } from '@/hooks/useServerPacks';
 import type { SidebarPeek } from './useSidebarPeek';
 import { toggleKeyShortcuts, toggleShortcutLabel } from './sidebarShortcut';
+
+/** The brand goes to the opening page, so it is named as that page's nav item is. */
+const openingLabel = (opening: string) => NAV_ITEMS.find((item) => item.key === opening)?.labelKey;
 
 interface NavigationLike {
   canGoBack: boolean;
@@ -92,6 +98,8 @@ export function SidebarCorner({ hidden, onToggleHidden, peek, cornerRef }: {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { theme } = useTheme();
+  const opening = openingPathFor(useServerPacks());
+  const label = openingLabel(opening);
   return (
     <div
       ref={cornerRef}
@@ -105,11 +113,11 @@ export function SidebarCorner({ hidden, onToggleHidden, peek, cornerRef }: {
         <button
           type="button"
           className="sidebar-brand"
-          onClick={() => navigate('/dashboard')}
-          aria-label={t('sidebar.dashboard')}
+          onClick={() => navigate(opening)}
+          aria-label={label ? t(label) : undefined}
         >
-          <img src={theme === 'light' ? logoDark : logoLight} alt="" style={{ width: '22px', height: '22px', objectFit: 'contain' }} />
-          <span className="sidebar-wordmark title-font">LangAlpha</span>
+          <img src={theme === 'light' ? logoOnLight : logoOnDark} alt="" style={{ width: '22px', height: '22px', objectFit: 'contain' }} />
+          <span className="sidebar-wordmark title-font">{BRAND_NAME}</span>
         </button>
       )}
       <SidebarToggle hidden={hidden} onToggle={onToggleHidden} hover={peek.toggleHover} />

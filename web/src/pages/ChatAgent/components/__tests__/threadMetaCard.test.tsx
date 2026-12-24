@@ -7,8 +7,9 @@
  * one opened the card after the pointer had gone.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import { ThreadTreeRow } from '../NavigationRows';
+import { renderWithProviders } from '@/test/utils';
+import { act, fireEvent, screen } from '@testing-library/react';
+import { ThreadTreeRow } from '../navThreadRow';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -25,17 +26,14 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function renderRow() {
-  render(
+function renderRow(modelFields = {}) {
+  renderWithProviders(
     <ThreadTreeRow
       wsId="ws-1"
-      thread={{ thread_id: 'thread-1', title: 'Test thread' }}
+      thread={{ thread_id: 'thread-1', title: 'Test thread', ...modelFields }}
       isCurrentThread={false}
-      isExpanded={false}
       isMobile={false}
-      onToggleThread={vi.fn()}
       onNavigateThread={vi.fn()}
-      onSelectAgent={vi.fn()}
       onPinThread={vi.fn()}
       onArchiveThread={vi.fn()}
     />,
@@ -59,6 +57,13 @@ describe('thread row meta card', () => {
     wait(OPEN_DELAY + 100);
 
     expect(row).toHaveAttribute('data-state', 'open');
+  });
+
+  it('names the last run without the effort or next pick', async () => {
+    vi.useRealTimers();
+    const { row } = renderRow({ latest_run_model: 'claude-sonnet-4-6', llm_model: 'other', reasoning_effort: 'high' });
+    fireEvent.pointerEnter(row);
+    expect(await screen.findByText('Sonnet 4.6', {}, { timeout: OPEN_DELAY + 1500 })).toBeVisible();
   });
 
   it('stays closed when the pointer leaves after focusing a button inside the row', () => {

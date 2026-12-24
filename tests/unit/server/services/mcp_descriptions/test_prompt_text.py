@@ -14,22 +14,27 @@ from src.server.services.mcp_descriptions.prompt_text import effective_descripti
 
 WEBULL = brokerage_by_name("webull")
 PROFILE = {"description": "Generated description."}
+#: A brokerage's shipped text is finance's.
+finance = pytest.mark.pack("finance")
 
 
 def _row(url, description=""):
     return {"url": url, "description": description}
 
 
+@finance
 def test_a_brokerage_row_holding_the_shipped_text_reads_the_profile():
     assert effective_description(_row(WEBULL.url, WEBULL.description), PROFILE) == (
         PROFILE["description"]
     )
 
 
+@finance
 def test_with_no_profile_a_brokerage_reads_the_current_shipped_text():
     assert effective_description(_row(WEBULL.url, ""), None) == WEBULL.description
 
 
+@finance
 def test_another_brokerages_shipped_text_on_a_repointed_row_is_nobodys_edit():
     row = _row("https://mcp.example.com/mcp", brokerage_by_name("robinhood").description)
     assert effective_description(row, PROFILE) == PROFILE["description"]

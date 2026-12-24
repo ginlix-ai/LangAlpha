@@ -5,7 +5,7 @@ import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { relativeTime } from '@/lib/format';
 import { readAutomations, type Automation, type InlineCardProps } from './cardReaders';
-import { scheduleLabel, triggerKind } from './cardWords';
+import { scheduleLabel, triggerNoun } from './cardWords';
 import { TermCard, TermKV, TermStatus, type TermTone } from './TermCard';
 import { useCardNarrow } from './termContext';
 import { TermTable } from './TermTable';
@@ -131,7 +131,7 @@ function OneCard({
   return (
     <TermCard
       title={automation.name}
-      sub={narrow ? undefined : triggerKind(automation, t)}
+      sub={narrow ? undefined : triggerNoun(automation, t)}
       meta={
         created
           ? <TermStatus tone="profit">{t('toolArtifact:automationStatus.created')}</TermStatus>

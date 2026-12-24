@@ -117,7 +117,7 @@ async def test_a_server_without_a_grant_does_not_spend_the_budget(monkeypatch):
     skipped moments later. Charging it first would displace tools from a
     healthy connection and leave the capacity spent on nothing.
     """
-    monkeypatch.setattr(direct_tools, "EGRESS_RELAY_SECRET", "s")
+    monkeypatch.setattr(direct_tools, "EGRESS_RELAY_SECRET", "s" * 32)
     seen: dict = {}
 
     def _spy(by_server):
@@ -135,6 +135,32 @@ async def test_a_server_without_a_grant_does_not_spend_the_budget(monkeypatch):
     )
 
     assert seen["names"] == ["live"]
+
+
+@pytest.mark.asyncio
+async def test_a_server_outside_the_turns_reach_does_not_spend_the_budget(monkeypatch):
+    """A bot's ceiling takes servers out of the turn's reach before the
+    budget is shared, so they displace no tool and get no client."""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(direct_tools, "EGRESS_RELAY_SECRET", "s" * 32)
+    seen: dict = {}
+
+    def _spy(by_server):
+        seen["names"] = sorted(by_server)
+        return {name: [] for name in by_server}, []
+
+    monkeypatch.setattr(direct_tools, "admit_within_budget", _spy)
+    view = SimpleNamespace(
+        direct_mcp_tools={"kept": _entry(*_reads("kept", 2)), "cut": _entry(*_reads("cut", 99))},
+        egress_binding=SimpleNamespace(grants={"kept": "grant-1", "cut": "grant-2"}),
+    )
+
+    await direct_tools.bind_direct_mcp_tools(
+        SimpleNamespace(sandbox=None), user_id="u", workspace_id="w", view=view, servers={"kept"}
+    )
+
+    assert seen["names"] == ["kept"]
 
 
 MOOMOO_ORDERS = ("trading_order_place", "sim_trade_input_order")
@@ -183,7 +209,7 @@ async def test_a_starved_order_tool_takes_the_whole_server_with_it(monkeypatch, 
     """Binding the reads and not the orders is the failure that looks healthy:
     the model composes an order out of what is left and the user never learns
     the order tool was not there."""
-    monkeypatch.setattr(direct_tools, "EGRESS_RELAY_SECRET", "s")
+    monkeypatch.setattr(direct_tools, "EGRESS_RELAY_SECRET", "s" * 32)
     seen: dict = {}
 
     def _spy(by_server):
@@ -221,7 +247,7 @@ async def test_a_bound_tool_names_its_provider_never_the_users_label(
 ):
     """Every trace run of the tool carries its metadata, and the monitoring
     digest posts the provider to a shared channel."""
-    monkeypatch.setattr(direct_tools, "EGRESS_RELAY_SECRET", "s")
+    monkeypatch.setattr(direct_tools, "EGRESS_RELAY_SECRET", "s" * 32)
     binding = await direct_tools.prepare_direct_mcp_tools(
         user_id="u",
         workspace_id="w",

@@ -4,13 +4,13 @@ import pytest
 from langchain.agents.middleware.types import ModelResponse
 from langchain_core.messages import AIMessage
 
-from ptc_agent.agent.middleware.model_resilience import (
+from harness.agent.middleware.model_resilience import (
     FALLBACK_KEY,
     RESILIENCE_TRACE_ATTR,
     ModelResilienceMiddleware,
     build_fallback_pairs,
 )
-from src.llms.model_identity import CATALOG_MODEL_KEY
+from src.llms.model_identity import CATALOG_EFFORT_KEY, CATALOG_MODEL_KEY
 
 
 class _FakeModel:
@@ -177,26 +177,28 @@ class TestRetryBehavior:
     @pytest.mark.asyncio
     async def test_a_fallback_attempt_is_marked_for_the_middleware_inside(self, events):
         """What the primary's reasoning is bound to stays put while a fallback answers."""
-        from ptc_agent.agent.middleware.model_resilience import answering_as_fallback
+        from harness.agent.middleware.model_resilience import answering_as_fallback, answering_for
 
         client = _FakeModel("primary-model")
         mw = _make_middleware(client, fallbacks=[("fallback-a", _FakeModel("fallback-a"))])
         seen = []
 
         async def handler(req):
-            seen.append((req.model is client, answering_as_fallback()))
+            seen.append((req.model is client, answering_as_fallback(), answering_for()))
             if req.model is client:
                 raise _status_error("Error code: 404 - model not found", status=404)
             return ModelResponse(result=[AIMessage("ok")])
 
         await mw.awrap_model_call(_FakeRequest(client), handler)
-        assert seen == [(True, False), (False, True)]
+        # A fallback names the primary it answers for, whose pin it may write.
+        assert seen == [(True, False, None), (False, True, client)]
         assert answering_as_fallback() is False
 
     @pytest.mark.asyncio
     async def test_an_answer_a_fallback_wrote_names_it(self, events):
         client = _FakeModel("primary-model")
         fallback_client = _FakeModel("fallback-a")
+        fallback_client.metadata = {"reasoning_effort": "low"}
         mw = _make_middleware(client, fallbacks=[("fallback-a", fallback_client)])
         down = True
 
@@ -211,6 +213,7 @@ class TestRetryBehavior:
 
         assert by_fallback.result[0].response_metadata == {
             "model_name": "x", FALLBACK_KEY: "fallback-a", CATALOG_MODEL_KEY: "fallback-a",
+            CATALOG_EFFORT_KEY: "low",
         }
         assert by_primary.result[0].response_metadata == {
             "model_name": "x", CATALOG_MODEL_KEY: "primary-model",
@@ -695,7 +698,7 @@ class TestFallbackChain:
     def _built(compaction_enabled: bool, client, fallback):
         from types import SimpleNamespace
 
-        from ptc_agent.agent.turn import TurnModel, build_model_resilience_middleware
+        from harness.agent.turn import TurnModel, build_model_resilience_middleware
 
         cfg = SimpleNamespace(
             fallback_llm_clients=[fallback],
@@ -903,7 +906,7 @@ class TestAsSent:
 
     @pytest.mark.asyncio
     async def test_only_the_primary_is_tried(self, events):
-        from ptc_agent.agent.middleware.model_resilience import as_sent
+        from harness.agent.middleware.model_resilience import as_sent
 
         client = _FakeModel("primary-model")
         mw = _make_middleware(client, fallbacks=[("fallback-a", _FakeModel("fallback-a"))])
@@ -923,7 +926,7 @@ class TestAsSent:
 
     @pytest.mark.asyncio
     async def test_a_transient_error_is_still_retried(self, events):
-        from ptc_agent.agent.middleware.model_resilience import as_sent
+        from harness.agent.middleware.model_resilience import as_sent
 
         client = _FakeModel("primary-model")
         mw = _make_middleware(client, fallbacks=[("fallback-a", _FakeModel("fallback-a"))])
@@ -944,7 +947,7 @@ class TestAsSent:
     async def test_a_400_is_not_sent_again_without_reasoning(self, events):
         from langchain_core.messages import AIMessage, HumanMessage
 
-        from ptc_agent.agent.middleware.model_resilience import as_sent
+        from harness.agent.middleware.model_resilience import as_sent
 
         client = _FakeModel("primary-model", thinking={"type": "enabled"})
         mw = _make_middleware(client)
@@ -965,7 +968,7 @@ class TestAsSent:
         assert events == []
 
     def test_the_fallbacks_are_back_after_the_block(self):
-        from ptc_agent.agent.middleware.model_resilience import as_sent
+        from harness.agent.middleware.model_resilience import as_sent
 
         client = _FakeModel("primary-model")
         mw = _make_middleware(client, fallbacks=[("fallback-a", _FakeModel("fallback-a"))])
@@ -1079,7 +1082,7 @@ class TestReasoningPayloadEscalation:
     def _history(self):
         from langchain_core.messages import AIMessage, HumanMessage
 
-        return [HumanMessage("q"), AIMessage(content=[self.THINKING, self.TEXT])]
+        return [HumanMessage("q"), AIMessage(content=[self.THINKING, self.TEXT], id=None)]
 
     @staticmethod
     def _block_types(req):
@@ -1334,6 +1337,22 @@ class TestUnfinishedReply:
         assert len(calls) == 2
 
     @pytest.mark.asyncio
+    async def test_a_cut_langchain_reports_itself_gets_one_retry_too(self, events):
+        from langchain_core.exceptions import IncompleteStreamError
+
+        client = _FakeModel("primary-model")
+        mw = _make_middleware(client)
+        calls = []
+
+        async def handler(req):
+            calls.append(req)
+            raise IncompleteStreamError("stream ended without a finish signal")
+
+        with pytest.raises(IncompleteStreamError):
+            await mw.awrap_model_call(_FakeRequest(client), handler)
+        assert len(calls) == 2
+
+    @pytest.mark.asyncio
     async def test_a_finished_reply_passes_untouched(self, events):
         client = _FakeModel("primary-model")
         mw = _make_middleware(client)
@@ -1543,7 +1562,7 @@ class TestDroppedThinkingReport:
 
         stamps = []
         monkeypatch.setattr(
-            "ptc_agent.agent.middleware.model_resilience.stamp_run",
+            "harness.agent.middleware.model_resilience.stamp_run",
             lambda **fields: stamps.append(fields),
         )
         client = _FakeModel("primary-model")
@@ -1573,7 +1592,7 @@ class TestDroppedThinkingReport:
 
         stamps = []
         monkeypatch.setattr(
-            "ptc_agent.agent.middleware.model_resilience.stamp_run",
+            "harness.agent.middleware.model_resilience.stamp_run",
             lambda **fields: stamps.append(fields),
         )
         client = _FakeModel("primary-model")

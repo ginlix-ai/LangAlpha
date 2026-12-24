@@ -25,6 +25,7 @@ import {
 } from '../../utils/tokenUsage';
 import {
   DEFAULT_SUBAGENT_TYPE,
+  WORKFLOW_TASK_TYPE,
   applyWorkflowLifecycle,
   deriveChildIdentity,
   isWorkflowRunTerminal,
@@ -179,7 +180,7 @@ export function projectSubagentHistory(
         const returned = returnedTaskInstruction(event);
         if (returned) {
           returnTaskInstruction(
-            tempSubagentStateRefs[taskId], returned, rt.t('chat.taskSteeringReturnedNotification'),
+            tempSubagentStateRefs[taskId], returned, rt.t('chatView:chat.taskSteeringReturnedNotification'),
           );
         }
       } else if (eventType === 'context_window') {
@@ -191,14 +192,14 @@ export function projectSubagentHistory(
           let text;
           let detail: string | undefined;
           if (action === 'summarize' && event.signal === 'complete') {
-            text = rt.t('chat.compactedNotification', { from: event.original_message_count });
+            text = rt.t('chatView:chat.compactedNotification', { from: event.original_message_count });
             detail = (event.summary_text as string | undefined) || undefined;
           } else if (action === 'offload' && event.signal === 'complete') {
             const args = event.offloaded_args || 0;
             const reads = event.offloaded_reads || 0;
-            if (args > 0 && reads > 0) text = rt.t('chat.offloadedNotification', { args, reads });
-            else if (reads > 0) text = rt.t('chat.offloadedReadsNotification', { count: reads });
-            else if (args > 0) text = rt.t('chat.offloadedArgsNotification', { count: args });
+            if (args > 0 && reads > 0) text = rt.t('chatView:chat.offloadedNotification', { args, reads });
+            else if (reads > 0) text = rt.t('chatView:chat.offloadedReadsNotification', { count: reads });
+            else if (args > 0) text = rt.t('chatView:chat.offloadedArgsNotification', { count: args });
           }
           if (text) {
             const taskRefsLocal = tempSubagentStateRefs[taskId];
@@ -260,6 +261,8 @@ export function projectSubagentHistory(
 
     // Get task metadata from stored history
     const taskMetadata = subagentHistoryByTaskId.get(taskId);
+    // A child-only replay omits the run that originally named its owner.
+    const ownerTaskId = taskMetadata?.ownerTaskId ?? rt.subagentHistory.get().entries[taskId]?.ownerTaskId;
 
     // Stored so it can be used when the user explicitly opens the subagent
     // card from the main chat view. We do NOT create the floating card here.
@@ -267,7 +270,7 @@ export function projectSubagentHistory(
       taskId,
       description: taskMetadata?.description || '',
       prompt: taskMetadata?.prompt || taskMetadata?.description || '',
-      type: taskMetadata?.type || DEFAULT_SUBAGENT_TYPE,
+      type: workflowRun ? WORKFLOW_TASK_TYPE : taskMetadata?.type || DEFAULT_SUBAGENT_TYPE,
       messages: finalMessages,
       // Prefer the backend-stamped real status. Absent metadata must
       // NOT read as settled — closure is positive-only, so fall back
@@ -281,7 +284,7 @@ export function projectSubagentHistory(
       projectedRunStartedMs: taskMetadata?.projectedRunStartedMs,
       lastActivityMs: taskMetadata?.lastActivityMs,
       ...(workflowRun ? { workflowRun } : {}),
-      ...(taskMetadata?.ownerTaskId ? { ownerTaskId: taskMetadata.ownerTaskId } : {}),
+      ...(ownerTaskId ? { ownerTaskId } : {}),
     };
 
     // Seed persistent subagent state refs from history so that
@@ -297,8 +300,7 @@ export function projectSubagentHistory(
   }
 
   // Backfill child identity from the reduced workflow runs: label as the
-  // description, the dispatched subagent type, and the owning run's id (the
-  // sidebar hides owner-children; the detail drill-in shows the label).
+  // description, the dispatched subagent type, and the owning run's id.
   // Also settle the child's status — a child's own lane carries no lifecycle
   // events, so without this a replayed child reads 'running' forever.
   for (const [wfTaskId, run] of workflowRunsByTaskId.entries()) {

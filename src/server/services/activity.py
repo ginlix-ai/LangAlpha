@@ -12,6 +12,9 @@ a write that fails or overruns is logged at error level, at most
 :data:`_MAX_PENDING` writes wait on each process, and a process that dies with
 writes pending loses them (shutdown waits :data:`SHUTDOWN_DRAIN_S` for them).
 
+A row recorded while serving a computer's request for the same user carries
+where it came from in ``detail`` (:func:`request_origin`).
+
 ``detail`` is checked here so no call site can put a credential in the log:
 it is a flat mapping of at most :data:`_MAX_KEYS` entries whose keys never
 name a secret (:data:`_SECRET_KEY`), and whose values are JSON scalars, strings
@@ -61,12 +64,41 @@ class Action(StrEnum):
     #: Who a file's link opens to changed: anyone, or members of the organization.
     FILE_AUDIENCE_CHANGED = "sharing.file_audience_changed"
 
-    #: A thread, file or skill was published to the organization library.
+    #: A skill was published to the organization library (rows written before
+    #: the knowledge base also name threads and files).
     LIBRARY_PUBLISHED = "library.item_published"
     #: A library item's title or summary changed, or a skill was published anew.
     LIBRARY_UPDATED = "library.item_updated"
     #: A library item was removed, by its publisher or from the console.
     LIBRARY_REMOVED = "library.item_removed"
+    #: A skill was published to the organization catalog as a new item.
+    CATALOG_PUBLISHED = "catalog.published"
+    #: A new version of a catalog item was published live.
+    CATALOG_VERSION_PUBLISHED = "catalog.version_published"
+    #: A new version of a catalog item was published as its draft.
+    CATALOG_DRAFT_PUBLISHED = "catalog.draft_published"
+    #: A version of a catalog item was made live: a draft promoted or a rollback.
+    CATALOG_MADE_LIVE = "catalog.made_live"
+    #: A catalog item's live version was taken down, by a maintainer or from the console.
+    CATALOG_UNPUBLISHED = "catalog.unpublished"
+    #: A catalog item's draft was discarded, by a maintainer or from the console.
+    CATALOG_DRAFT_DISCARDED = "catalog.draft_discarded"
+    #: Who a catalog item reaches changed.
+    CATALOG_AUDIENCE_CHANGED = "catalog.audience_changed"
+    #: A maintainer was added to a catalog item.
+    CATALOG_MAINTAINER_ADDED = "catalog.maintainer_added"
+    #: A maintainer was removed from a catalog item.
+    CATALOG_MAINTAINER_REMOVED = "catalog.maintainer_removed"
+    #: A maintainer asked the deployers for a wider audience.
+    CATALOG_AUDIENCE_REQUESTED = "catalog.audience_requested"
+    #: A deployer dismissed a request for an audience.
+    CATALOG_REQUEST_DISMISSED = "catalog.request_dismissed"
+    #: A file, folder, memo or thread was published to a knowledge base as a new entry.
+    KNOWLEDGE_PUBLISHED = "knowledge.entry_published"
+    #: A knowledge base entry was published again from its source.
+    KNOWLEDGE_UPDATED = "knowledge.entry_updated"
+    #: A knowledge base entry was unpublished, by its publisher, a manager or from the console.
+    KNOWLEDGE_UNPUBLISHED = "knowledge.entry_unpublished"
 
     #: One of the member's own MCP servers was added.
     CONNECTOR_ADDED = "connector.added"
@@ -157,7 +189,7 @@ _pending: set[asyncio.Task] = set()
 
 _MAX_KEYS = 16
 _MAX_TEXT = 256
-_MAX_LIST = 32
+MAX_DETAIL_LIST = 32
 #: A key whose name says it holds a credential; such an entry is never kept.
 _SECRET_KEY = re.compile(
     r"secret|token|passw|credential|api_?key|authoriz|bearer|cookie|private|"
@@ -178,7 +210,7 @@ def _allowed(key: Any, value: Any) -> bool:
     if not isinstance(key, str) or not key or _SECRET_KEY.search(key):
         return False
     if isinstance(value, (list, tuple)):
-        return len(value) <= _MAX_LIST and all(_scalar(v) for v in value)
+        return len(value) <= MAX_DETAIL_LIST and all(_scalar(v) for v in value)
     return _scalar(value)
 
 
@@ -203,6 +235,22 @@ _REQUEST: ContextVar[Scope | None] = ContextVar("activity_request", default=None
 def bind_request(scope: Scope) -> None:
     """Make ``scope`` the request records made in this context belong to."""
     _REQUEST.set(scope)
+
+
+def request_origin(user_id: str) -> dict[str, str]:
+    """Where the request being served came from, when a computer's command
+    made it for ``user_id``: the computer, the thread the command reported
+    running in, and the approval it took (``cli_calls.origin``). Empty for
+    any other request, or another user's. Every row it records carries it
+    in ``detail``."""
+    scope = _REQUEST.get()
+    if scope is None:
+        return {}
+    # Here, not at the top: what reads a computer's call imports the services
+    # that import this module.
+    from src.server.services import cli_calls
+
+    return cli_calls.origin(scope, user_id)
 
 
 def _from_request(user_id: str) -> dict[str, Any]:
@@ -339,7 +387,9 @@ def record(
             raise TypeError(f"not an activity action: {action!r}")
         if not membership.teams_door_open():
             return
-        kept, refused = clean_detail(detail)
+        # The act's own entry wins a key both name: a computer it acted on
+        # is its subject.
+        kept, refused = clean_detail({**request_origin(user_id), **(detail or {})})
         if refused:
             logger.error(
                 "[activity] left out of %s detail, not a name, id or flag: %s",

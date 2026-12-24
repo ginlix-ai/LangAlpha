@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from langgraph.store.memory import InMemoryStore
 
-from ptc_agent.agent.backends import (
+from harness.agent.backends import (
     StoreBackend,
     WorkflowsBackend,
     prebuilt_workflow_backend,

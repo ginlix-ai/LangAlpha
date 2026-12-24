@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ptc_agent.core.sandbox.runtime import ExecResult
+from harness.core.sandbox.runtime import ExecResult
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 

@@ -1,0 +1,3 @@
+# A filled-in Secret env file, copied from secret.env.example.
+secret.env
+*.secret.env

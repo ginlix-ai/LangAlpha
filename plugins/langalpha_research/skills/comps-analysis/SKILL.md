@@ -76,7 +76,7 @@ State the method and the window on the table. A peer whose quarterly detail does
 
 ## Step 4: Pull the data, with an as-of on every row
 
-- fundamentals MCP: `get_financial_statements(symbol, 'all', 'annual', 5)` for the statements, `get_financial_ratios(symbol)` for ratios and the enterprise-value history (`enterpriseValue` and the EV multiples in `key_metrics`), `get_growth_metrics(symbol)` for growth. A CN A share's `get_financial_ratios` rows (`source` `"tushare"`) carry no price-based field: its EV is `model-derived` from the `get_company_overview` market cap, plus debt (`debtToEquityRatio` in `ratios` times the same period's `totalStockholdersEquity`), minus `cashAndCashEquivalents`; its EV multiples divide that EV by the statements' lines, and its EV history is an evidence gap. For a bank, insurer or broker, record EV and the EV multiples as not applicable: its deposits and other funding are operating liabilities, not debt
+- fundamentals MCP: `get_financial_statements(symbol, 'all', 'annual', 5)` for the statements, `get_financial_ratios(symbol)` for ratios and the enterprise-value history (`enterprise_value` and the EV multiples in `key_metrics`), `get_growth_metrics(symbol)` for growth. A CN A share's `get_financial_ratios` rows (`source` `"tushare"`) carry no price-based field: its EV is `model-derived` from the `get_company_overview` tool's market cap, plus debt (`debt_to_equity_ratio` in `ratios` times the same period's `total_stockholders_equity`), minus `cash_and_cash_equivalents`; its EV multiples divide that EV by the statements' lines, and its EV history is an evidence gap. For a bank, insurer or broker, record EV and the EV multiples as not applicable: its deposits and other funding are operating liabilities, not debt
 - `get_company_overview` for market cap, consensus, price targets and rating distribution
 - `get_sec_filing` where the tool figure and the filing disagree, and the filing settles it
 
@@ -152,7 +152,7 @@ Add by sector, and only what changes a conclusion:
 
 **Three sheets**: `Cover` first, then the comps table, then `Checks`. The cover's tiles are formulas linking to the selected statistic, the implied enterprise value, the implied equity value and the per-share value, and it is written once those cells are locked.
 
-Present each stage as you finish it rather than delivering the sheet complete. A PTC turn is not chat-interactive at every step, so this is not a blocking question: present the block, say what you are building next, and carry on unless the user objects. A bad peer or a mismatched period surfaces before the statistics and the implied value are built on top of it.
+Present each stage as you finish it rather than delivering the sheet complete. A turn is not chat-interactive at every step, so this is not a blocking question: present the block, say what you are building next, and carry on unless the user objects. A bad peer or a mismatched period surfaces before the statistics and the implied value are built on top of it.
 
 1. **Peer set and structure** - the names, their roles and tiers, why each is comparable, and the column layout
 2. **Basis** - currency, scale, reported or adjusted, FX and calendarisation conventions

@@ -13,11 +13,11 @@ import asyncio
 import pytest
 from langchain_core.messages import ToolMessage
 
-from ptc_agent.agent.middleware.background_subagent.run_executor import (
+from harness.agent.middleware.background_subagent.run_executor import (
     _run_background_task,
 )
-from ptc_agent.agent.middleware.background_subagent.registry import BackgroundTask
-from src.tools.decorators import (
+from harness.agent.middleware.background_subagent.registry import BackgroundTask
+from src.utils.tracking.tool_usage import (
     ToolUsageTracker,
     _tool_usage_context,
     get_tool_tracker,

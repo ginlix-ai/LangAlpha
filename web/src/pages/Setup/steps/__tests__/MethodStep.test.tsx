@@ -17,8 +17,8 @@ const { post, getCurrentUser, configured } = vi.hoisted(() => ({
 }));
 
 vi.mock('@/api/client', () => ({ api: { post, defaults: { baseURL: '' } } }));
+vi.mock('@/api/user', () => ({ getCurrentUser }));
 vi.mock('@/pages/Dashboard/utils/api', () => ({
-  getCurrentUser,
   deleteUserApiKey: vi.fn(),
   disconnectCodexOAuth: vi.fn(),
   disconnectClaudeOAuth: vi.fn(),

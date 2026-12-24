@@ -1,0 +1,5 @@
+provider: tikhub
+endpoint: /api/v1/weibo/web_v2/fetch_post_detail
+max_cost_usd: 0.0025
+places: {id: query}
+single: true

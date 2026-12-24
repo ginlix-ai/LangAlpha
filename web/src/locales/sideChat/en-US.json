@@ -1,0 +1,17 @@
+{
+  "add": "Add to chat",
+  "attachment": "{{title}} · Turn {{turns}}",
+  "range": "{{title}} · Turns {{turns}}",
+  "more": "Send these turns, then use Add to chat again for the rest.",
+  "noNew": "All saved turns have already been shared.",
+  "quoted": "The draft includes the quoted messages. Anyone who can read the main chat will see them when you send.",
+  "tooLong": "Too much text to attach. Copy the relevant messages instead.",
+  "attachError": "Couldn’t attach the conversation. Try again in a moment.",
+  "send": "Send message",
+  "notice": "Same workspace · Saved under this chat",
+  "delete": "Delete side chat",
+  "busy": "Stop the side chat before deleting it.",
+  "placeholder": "Ask a side question…",
+  "failure": "Couldn’t start the side chat. Your question is still here.",
+  "empty": "Ask a question about the conversation so far."
+}

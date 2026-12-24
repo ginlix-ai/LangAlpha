@@ -1,73 +1,78 @@
-import React, { useEffect, useMemo, useRef, useState, useImperativeHandle, useCallback, useLayoutEffect } from 'react';
+import { useCandleProfiles } from '@/packs/finance/marketLayouts/useCandleProfiles';
+import { PROFILE_SPACING } from '@/packs/finance/marketLayouts/candleProfiles';
+import React, { useEffect, useEffectEvent, useMemo, useRef, useState, useImperativeHandle, useCallback, useLayoutEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { createChart, createTextWatermark, ColorType, CrosshairMode, PriceScaleMode, LineType, LineStyle, AreaSeries, BaselineSeries, CandlestickSeries, HistogramSeries, LineSeries } from 'lightweight-charts';
-import type { AreaData, IChartApi, ISeriesApi, ITextWatermarkPluginApi, LogicalRange, MouseEventParams, Time, UTCTimestamp } from 'lightweight-charts';
+import { createChart, createTextWatermark, ColorType, CrosshairMode, PriceScaleMode, LineType, LineStyle, AreaSeries, BaselineSeries, LineSeries } from 'lightweight-charts';
+import { createPricePane } from '@/packs/finance/marketLayouts/pricePane';
+import { type PriceDisplay, displayStyle, pricePaint } from '@/packs/finance/marketLayouts/priceDisplay';
+import { PriceStylePicker } from '@/packs/finance/marketLayouts/PriceStylePicker';
+import * as z from 'zod/mini';
+import { candleTypes, volumeTypes, type PriceStyle } from '@/packs/finance/marketLayouts/model.mjs';
+import { removeChartAfterCleanups } from '@/packs/finance/chartTeardown';
+import type { CandlestickData, HistogramData, IChartApi, ITextWatermarkPluginApi, MouseEventParams, Time, UTCTimestamp } from 'lightweight-charts';
 import html2canvas from 'html2canvas';
 import './MarketChart.css';
-import { fetchStockData } from '../utils/api';
 import {
   defaultBarsView,
   type DefaultBarsView,
-  computeInitialLoadRange,
-  dedupeMergeByTime,
-  rangeBeforeOldest,
+  fetchInitialBars,
 } from '../utils/chartDataLoaders';
-import { applyQuoteToDailyBar, chartPriceFormat, deriveMarketSession, foldMinuteBar, useCurrencyDisplay, useLiveBars } from '@/lib/bars';
+import { dailyCandle, dailySource, type DailySource } from '@/lib/bars/dailyCandle';
+import { chartPriceFormat, deriveMarketSession, onUTCTradeCalendar, useCurrencyDisplay, useLiveBars } from '@/lib/bars';
 import { isIndexFamilySpelling, timezoneForSymbol } from '@/lib/bars/exchanges';
 import { RANGE_PRESETS, rangeStartChartSec } from '@/lib/bars/rangePresets';
 import type { RangePreset } from '@/lib/bars/rangePresets';
-import { chartSecToDateStr, cn, dateStrInTz } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 import VenueClock from './VenueClock';
 import { useQuote } from '@/lib/quotes';
-import { calculateMA, calculateRSI, updateRSIIncremental } from '../utils/chartHelpers';
-import type { RSIState, OHLCDataPoint } from '../utils/chartHelpers';
+import { ChartIndicators, formatAverages } from '../utils/chartIndicators';
+import { IndicatorReadouts } from './IndicatorReadouts';
 import {
-  getChartTheme,
-  INTERVALS, PRIMARY_INTERVAL_KEYS, SCROLL_CHUNK_DAYS,
-  SCROLL_LOAD_THRESHOLD, RANGE_CHANGE_DEBOUNCE_MS,
-  STAGE2_BACKFILL_DAYS,
-  MA_CONFIGS, DEFAULT_ENABLED_MA, RSI_PERIODS, BARS_PER_DAY, TARGET_BAR_SPACING,
-  INTERVAL_SECONDS, WS_FOLD_INTERVALS,
+  useChartTheme,
+  INTERVALS, PRIMARY_INTERVAL_KEYS,
+  MA_CONFIGS, DEFAULT_ENABLED_MA, RSI_PERIODS, TARGET_BAR_SPACING,
+  WS_FOLD_INTERVALS,
   OVERLAY_COLORS, OVERLAY_LABELS,
   EXTENDED_HOURS_INTERVALS, getExtendedHoursType, computeExtendedHoursRegions,
-  EXT_COLOR_PRE, EXT_COLOR_POST, CLOSE_LINE_COLOR,
+  CLOSE_LINE_COLOR, extBgColors,
   isUSEquity,
 } from '../utils/chartConstants';
-import type { ChartDataPoint as ChartConstDataPoint } from '../utils/chartConstants';
+import type { ChartThemeColors } from '../utils/chartConstants';
 import { ExtendedHoursBgPrimitive } from '../utils/extendedHoursBg';
+import { PRICE_LINE_RESET, sessionPresentation } from '../utils/sessionPresentation';
 import { PaneLabelPrimitive } from '../utils/paneLabelPrimitive';
 import { selectToolbarTier, type ToolbarTier } from '../utils/toolbarTiers';
 import { useTheme } from '@/contexts/ThemeContext';
-import { Loader } from '@/components/ui/loader';
+import { HistoryStart } from '@/packs/finance/marketLayouts/HistoryStart';
+import { watchChartHistory, type HistoryStatus } from '../utils/watchChartHistory';
+import { fullHistoryView, setHistoryPadding, shortHistoryView } from '@/packs/finance/marketLayouts/shortHistory';
+import { HistoryLoading } from '@/packs/finance/marketLayouts/HistoryLoading';
 import { TextShimmer } from '@/components/ui/text-shimmer';
 import { CrosshairTooltipLayer, type CrosshairTooltipState } from './CrosshairTooltip';
 import { createValueStore, type ValueStore } from '@/lib/valueStore';
 import TradingViewWidget from './TradingViewWidget';
+import { useFeatureEnabled } from '@/hooks/useFeatures';
 import { TradingViewAttribution } from '@/pages/Dashboard/widgets/framework/TradingViewAttribution';
 import { useChartAnnotations } from '../hooks/useChartAnnotations';
 import { useChartOverlays } from '../hooks/useChartOverlays';
 import { useChartLayerDrawing, useChartLayerIntegration } from '../hooks/useChartLayerIntegration';
-import type { ChartView } from '../types/chartView';
+import type { SingleChartView } from '../types/chartView';
 import type { LayerFrameReporter } from '../utils/chartLayer/layerReport';
 import { chartIdFor, chartKeyFor } from '@/lib/bars/chartId';
-import type { ChartCommentsHost } from '@/pages/ChatAgent/components/viewers/comments/chart/ChartComments';
+import type { ChartCommentsHost } from '@/packs/finance/chartComments/ChartComments';
 import { useChartComments } from '../hooks/useChartComments';
-import { SlidersHorizontal, Settings2, Maximize2, Minimize2, ChevronDown, Plus, Minus, RotateCcw, Menu } from 'lucide-react';
+import { Eye, EyeOff, SlidersHorizontal, Settings2, Maximize2, Minimize2, ChevronDown, Plus, Minus, RotateCcw, Menu } from 'lucide-react';
 
 import { loadPref, savePref } from '../utils/prefs';
 import type { Freshness, SnapshotData } from '@/types/market';
 import type { BarData } from '../hooks/useMarketDataWS';
 import { useOnClickOutside } from '@/hooks/useOnClickOutside';
+import type { ChartBar as ChartDataBar } from '@/lib/bars/marketProtocol';
 import { useIsMobile } from '@/hooks/useIsMobile';
 
-interface ChartDataBar {
-  time: number;
-  open: number;
-  high: number;
-  low: number;
-  close: number;
-  volume: number;
-}
+const MAX_BAR_SPACING = 50;
+
+type ToolbarMenu = 'intervals' | 'indicators' | 'tools' | 'view';
 
 interface OverlayVisibility {
   earnings: boolean;
@@ -111,7 +116,8 @@ interface MarketChartProps {
    * host such as a side panel. Policy in `defaultBarsView`.
    */
   defaultView?: DefaultBarsView;
-  /** Offer the Light / Advanced (TradingView) switch. Off forces the light chart. */
+  /** Offer the switch to the TradingView chart, to a user who turned it on in
+   *  Experiments (`tradingview_chart`). Off keeps to our own chart. */
   modeSwitcher?: boolean;
   /**
    * Called with the layer renderer's report after each painted frame (null
@@ -152,10 +158,10 @@ export interface MarketChartHandle {
   getChartMetadata: () => Record<string, unknown> | null;
   /**
    * What the chart shows right now, as the chart view a chat message carries
-   * (`chart_views`). Null in the Advanced (TradingView) mode, before bars load, and
+   * (`chart_views`). Null in TradingView mode, before bars load, and
    * while the chart has no size.
    */
-  getViewForContext: () => ChartView | null;
+  getViewForContext: () => SingleChartView | null;
   /**
    * Frame visible layers of the chart, named by their ids, by the shared
    * rule (`layerFrame`). False until they and the bars are there.
@@ -169,16 +175,32 @@ export interface MarketChartHandle {
   showTimeRange: (from: string, to: string) => boolean;
 }
 
-const scrollWidthOf = (el: HTMLElement): number => el.scrollWidth;
+const NO_MAS: number[] = [];
 
-/**
- * Restore the series' default last-value styling. lightweight-charts'
- * applyOptions merge SKIPS undefined values, so the reset must pass '' —
- * priceLineColor's true default, which falls back to the last-bar color.
- * Passing undefined leaves the previous color stuck (a grey "Close" pill
- * surviving a symbol switch).
- */
-const PRICE_LINE_RESET = { priceLineColor: '', title: '' } as const;
+// Whitespace keeps the candle on the time scale without inventing a zero
+// for the crosshair. The same rule applies on refresh and theme changes.
+function volumePoints(data: ChartDataBar[], colors: ChartThemeColors, extended: boolean) {
+  return data.map((bar, i) => {
+    const time = bar.time as UTCTimestamp;
+    const { volume } = bar;
+    if (volume == null) return { time };
+    const up = i > 0 && bar.close >= data[i - 1].close;
+    const color = extended && getExtendedHoursType(time)
+      ? (up ? colors.extVolumeUp : colors.extVolumeDown)
+      : (up ? colors.volumeUp : colors.volumeDown);
+    return { time, value: volume, color };
+  });
+}
+
+// A drag on a price axis, or a jump to a chart comment off the bars, fixes
+// that axis's range until something asks for a fit again. A fresh load and
+// every button that frames the chart are such requests, so each pane's
+// prices refit to the new view.
+function autoScalePrices(chart: IChartApi | null) {
+  chart?.panes().forEach((_, i) => chart.priceScale('right', i).applyOptions({ autoScale: true }));
+}
+
+const scrollWidthOf = (el: HTMLElement): number => el.scrollWidth;
 
 /** Why the chart has no bars to show, each with its own copy. A failed read
  *  shows ours, never the transport's text ("Network Error", a status code). */
@@ -207,7 +229,7 @@ const MarketChart = React.memo(function MarketChart({
   snapshot,
   comments = null,
   defaultView = 'centered',
-  modeSwitcher = true,
+  modeSwitcher = false,
   onLayerFrame,
   toolbarLead,
   toolbarLeadKey,
@@ -218,7 +240,7 @@ const MarketChart = React.memo(function MarketChart({
 }: MarketChartProps & { ref?: React.Ref<MarketChartHandle> }) {
   const { t } = useTranslation();
   const { theme } = useTheme();
-  const ct = getChartTheme(theme as 'dark' | 'light');
+  const ct = useChartTheme(theme as 'dark' | 'light');
   const providers = Array.isArray(marketStatus?.providers) ? marketStatus.providers as string[] : [];
   const supports4hInterval = marketStatus == null || providers.some(p => p !== 'yfinance');
   const rootRef = useRef<HTMLDivElement>(null);
@@ -228,12 +250,10 @@ const MarketChart = React.memo(function MarketChart({
   // The same chart as state, for what subscribes to it from a child.
   const [chart, setChart] = useState<IChartApi | null>(null);
   const watermarkRef = useRef<ITextWatermarkPluginApi<Time> | null>(null);
-  const rsiLabelRef = useRef<PaneLabelPrimitive | null>(null);
+  const [indicators] = useState(() => new ChartIndicators());
   // TODO: type properly — lightweight-charts series types are complex generics
   const candlestickSeriesRef = useRef<any>(null);
-  const rsiSeriesRef = useRef<ISeriesApi<'Area'> | null>(null);
-  const volumeSeriesRef = useRef<any>(null);
-  const maSeriesRefs = useRef<Record<number, any>>({});
+  const volumeSeriesRef = useRef<ReturnType<typeof createPricePane>['volume'] | null>(null);
   const baselineSeriesRef = useRef<any>(null);
   const extHoursBgRef = useRef<ExtendedHoursBgPrimitive | null>(null);
   const extCloseLineRef = useRef<any>(null);
@@ -246,10 +266,10 @@ const MarketChart = React.memo(function MarketChart({
   const snapshotRef = useRef(snapshot);
 
   const [loading, setLoading] = useState<boolean>(true);
-  const [scrollLoading, setScrollLoading] = useState<boolean>(false);
+  const [historyPosition] = useState(() => createValueStore<number | null>(null));
+  const [historyStatus, setHistoryStatus] = useState<HistoryStatus>('idle');
+  const history = useRef<ReturnType<typeof watchChartHistory> | null>(null);
   const [error, setError] = useState<keyof typeof CHART_ERROR_COPY | null>(null);
-  const [_lastUpdateTime, setLastUpdateTime] = useState<Date | null>(null);
-  const [rsiValue, setRsiValue] = useState<string | null>(null);
 
   // Bottom-bar viewing-window preset (1D 5D … All). `activeRange` is the
   // highlighted button; `pendingRangeRef` carries a clicked preset across the
@@ -263,24 +283,40 @@ const MarketChart = React.memo(function MarketChart({
     pendingRangeRef.current = null;
   }, [symbol]);
 
-  // MA / RSI config state (persisted)
-  const [enabledMaPeriods, setEnabledMaPeriods] = useState<number[]>(() => loadPref('maPeriods', DEFAULT_ENABLED_MA));
+  // Keep the periods when a group is hidden. Older preferences used [] for no MAs.
+  const [maPeriods, setMaPeriods] = useState<number[]>(() => loadPref('maPeriods', DEFAULT_ENABLED_MA));
+  const [showMa, setShowMa] = useState(() => maPeriods.length > 0 && loadPref<boolean>('showMa', true) !== false);
   const [rsiPeriod, setRsiPeriod] = useState<number>(() => loadPref('rsiPeriod', 14));
-  const [maValues, setMaValues] = useState<Record<number, string>>({});
+  const [showRsi, setShowRsi] = useState(() => loadPref<boolean>('showRsi', true) !== false);
+  const enabledMaPeriods = showMa ? maPeriods : NO_MAS;
+  const activeRsiPeriod = showRsi ? rsiPeriod : null;
 
   // Chart mode: 'custom' (our lightweight-charts) or 'tradingview' (full TV widget) (persisted)
   const [chartMode, setChartMode] = useState<string>(() => loadPref('chartMode', 'custom'));
-  // Mobile only ever shows the Light chart — the Advanced (TradingView) embed is
-  // dropped on phones. `effectiveChartMode` is what every behavioural consumer
-  // reads so the light chart stays fully live on mobile, while the raw
-  // `chartMode` (and its toggle/pref) is preserved for the desktop switcher.
+  // The TradingView embed is opt-in, and never offered on phones.
+  // `effectiveChartMode` is what every behavioural consumer reads, so our chart
+  // stays fully live wherever the switch is absent, while the raw `chartMode`
+  // pref is kept for where it is offered.
   const isMobile = useIsMobile();
-  const showModeSwitch = !isMobile && modeSwitcher;
+  const offersModes = !isMobile && modeSwitcher;
+  const showModeSwitch = useFeatureEnabled('tradingview_chart', offersModes) && offersModes;
   const effectiveChartMode = showModeSwitch ? chartMode : 'custom';
 
   // Chart feature toggles (persisted)
   const [priceScaleMode, setPriceScaleMode] = useState<number>(() => loadPref('priceScaleMode', PriceScaleMode.Normal));
   const [magnetMode, setMagnetMode] = useState<boolean>(() => loadPref('magnetMode', false));
+  const [preferredStyle, setPriceStyle] = useState<PriceStyle>(() => {
+    const saved = z.object({
+      candle: z.catch(z.enum(candleTypes), 'standard'),
+      volumeOverlays: z.catch(z.array(z.enum(volumeTypes)).check(z.refine(v => new Set(v).size === v.length)), ['session']),
+    }).safeParse(loadPref('priceStyle', null));
+    return saved.success ? saved.data : { candle: 'standard', volumeOverlays: ['session'] };
+  });
+  // No finer source exists at 1m. Keep the preference for the next interval.
+  const priceStyle = useMemo(() => displayStyle(preferredStyle, interval), [interval, preferredStyle]);
+  const showVolume = priceStyle.volumeOverlays?.includes('session') ?? true;
+  const displayRef = useRef<PriceDisplay | null>(null);
+  const priceStyleRef = useRef(priceStyle);
   const [showBaseline, setShowBaseline] = useState<boolean>(false);
   const [annotationsVisible, setAnnotationsVisible] = useState<boolean>(() => loadPref('annotationsVisible', false));
   const [overlayVisibility, setOverlayVisibility] = useState<OverlayVisibility>(
@@ -340,24 +376,18 @@ const MarketChart = React.memo(function MarketChart({
   // changes that can move its width.
   const leadShape = toolbarLeadKey ?? toolbarLead;
   useLayoutEffect(() => { measureToolbar(); }, [measureToolbar, leadShape, toolbarTrail]);
-  // Close the overflow menu if the chart widens enough to unmount it.
-  useEffect(() => { if (toolbarLevel < 2) setViewOpen(false); }, [toolbarLevel]);
 
-  // Toolbar dropdown state
-  const [indicatorsOpen, setIndicatorsOpen] = useState<boolean>(false);
-  const [toolsOpen, setToolsOpen] = useState<boolean>(false);
-  const [intervalsOpen, setIntervalsOpen] = useState<boolean>(false);
-  const [viewOpen, setViewOpen] = useState<boolean>(false);
+  const [openMenu, setOpenMenu] = useState<ToolbarMenu | null>(null);
+  const openMenuRef = useRef<HTMLDivElement>(null);
+  useOnClickOutside(openMenuRef, () => setOpenMenu(null), openMenu !== null);
+  function toggleMenu(menu: ToolbarMenu) {
+    setOpenMenu((current) => current === menu ? null : menu);
+  }
+  // The overflow menu disappears when the chart widens.
+  if (toolbarLevel < 2 && openMenu === 'view') setOpenMenu(null);
+
   const [disabledTooltip, setDisabledTooltip] = useState<string | null>(null);
   const disabledTooltipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const indicatorsDropdownRef = useRef<HTMLDivElement>(null);
-  const toolsDropdownRef = useRef<HTMLDivElement>(null);
-  const intervalsDropdownRef = useRef<HTMLDivElement>(null);
-  const viewDropdownRef = useRef<HTMLDivElement>(null);
-  useOnClickOutside(indicatorsDropdownRef, () => setIndicatorsOpen(false), indicatorsOpen);
-  useOnClickOutside(toolsDropdownRef, () => setToolsOpen(false), toolsOpen);
-  useOnClickOutside(intervalsDropdownRef, () => setIntervalsOpen(false), intervalsOpen);
-  useOnClickOutside(viewDropdownRef, () => setViewOpen(false), viewOpen);
 
   // Crosshair tooltip state — external store, not useState: the crosshair
   // fires per raw mousemove, and a setState here re-renders this entire
@@ -367,8 +397,8 @@ const MarketChart = React.memo(function MarketChart({
   const tooltipStore = tooltipStoreRef.current;
 
   // Refs for stable callbacks (avoid stale closures)
-  const enabledMaPeriodsRef = useRef(DEFAULT_ENABLED_MA);
-  const rsiPeriodRef = useRef(14);
+  const enabledMaPeriodsRef = useRef(enabledMaPeriods);
+  const rsiPeriodRef = useRef(activeRsiPeriod);
 
   // Track current interval for use inside stable callbacks (avoids stale closures)
   const intervalRef = useRef(interval);
@@ -376,7 +406,7 @@ const MarketChart = React.memo(function MarketChart({
 
   // Keep refs synced with state
   useEffect(() => { enabledMaPeriodsRef.current = enabledMaPeriods; }, [enabledMaPeriods]);
-  useEffect(() => { rsiPeriodRef.current = rsiPeriod; }, [rsiPeriod]);
+  useEffect(() => { rsiPeriodRef.current = activeRsiPeriod; }, [activeRsiPeriod]);
   useEffect(() => { intervalRef.current = interval; }, [interval]);
   useEffect(() => { defaultViewRef.current = defaultView; }, [defaultView]);
   useEffect(() => { snapshotRef.current = snapshot; }, [snapshot]);
@@ -384,7 +414,9 @@ const MarketChart = React.memo(function MarketChart({
   useEffect(() => { symbolRef.current = symbol; }, [symbol]);
 
   // Persist user preferences to localStorage
-  useEffect(() => { savePref('maPeriods', enabledMaPeriods); }, [enabledMaPeriods]);
+  useEffect(() => { savePref('maPeriods', maPeriods); }, [maPeriods]);
+  useEffect(() => { savePref('showMa', showMa); }, [showMa]);
+  useEffect(() => { savePref('showRsi', showRsi); }, [showRsi]);
   useEffect(() => { savePref('rsiPeriod', rsiPeriod); }, [rsiPeriod]);
   useEffect(() => { savePref('chartMode', chartMode); }, [chartMode]);
   useEffect(() => { savePref('overlayVisibility', overlayVisibility); }, [overlayVisibility]);
@@ -396,34 +428,21 @@ const MarketChart = React.memo(function MarketChart({
   const ctRef = useRef(ct);
   useEffect(() => { ctRef.current = ct; }, [ct]);
 
-  // RSI incremental-update refs
-  const rsiSmoothingRef = useRef<RSIState | null>(null);          // Wilder state { avgGain, avgLoss, lastClose, period }
-  const prevBarSmoothingRef = useRef<RSIState | null>(null);       // State *before* current bar (for same-bar re-updates)
-  const rsiDataMapRef = useRef<Map<number, number>>(new Map());        // time->rsiValue for O(1) crosshair lookup
 
-  // Track when the last WS live tick was applied (for REST polling fallback)
+  // Clock shared with the polling controller.
   const lastLiveTickTimeRef = useRef<number>(0);
-  const gapFillDoneRef = useRef<boolean>(false);  // gap fill between REST data and first WS tick
-  const gapFillRetryRef = useRef<number>(0);    // retry count for gap fill attempts
-  const gapFillInProgressRef = useRef<boolean>(false);  // prevent concurrent gap fill fetches
-  // Aggregation buffer for building 1m candles from second-level WS ticks
-  const minuteAggRef = useRef<ChartDataBar>({ time: 0, open: 0, high: 0, low: 0, close: 0, volume: 0 });
 
   // Currency-aware price labels — the hook owns the {state + mirrored ref} pair,
   // the symbol-reset, and the protocol-meta upgrade. `priceFormatRef` feeds the
   // chart's (creation-time) price formatter so the axis follows the currency
   // without re-creating the series.
   const { displayCurrency, priceFormatRef, onCurrencyMeta } = useCurrencyDisplay(symbol);
+  // A daily UTC candle represents a date. Shifting midnight into New York
+  // would put the crosshair, axis and chart context on the preceding day.
+  const chartTz = interval === '1day' && onUTCTradeCalendar(symbol) ? 'UTC' : undefined;
 
   // Refs for scroll-based loading
   const allDataRef = useRef<ChartDataBar[]>([]);
-  const oldestDateRef = useRef<number | null>(null);
-  const fetchingRef = useRef<boolean>(false);
-  const rangeChangeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const rangeUnsubRef = useRef<(() => void) | null>(null);
-
-  // Ref for the staged (stage 2) background backfill
-  const stage2AbortRef = useRef<AbortController | null>(null);
 
   // Chart data state for hooks
   const [chartDataForHooks, setChartDataForHooks] = useState<ChartDataBar[]>([]);
@@ -436,14 +455,44 @@ const MarketChart = React.memo(function MarketChart({
   const priceTargetsForAnnotations = overlayVisibility.priceTargets ? (overlayData?.priceTargets as any) : null;
   useChartAnnotations(candlestickSeriesRef, stockMeta, quoteData, priceTargetsForAnnotations, annotationsVisible, symbol);
 
+  // Mount the RSI pane before layers reconcile. A layer may already occupy
+  // index 1, so append a new pane and move it ahead of the layer panes.
+  useEffect(() => {
+    if (!chart || !showRsi) return;
+    const colors = ctRef.current;
+    const series = chart.addSeries(AreaSeries, {
+      lineColor: colors.rsiLine,
+      topColor: colors.rsiTop,
+      bottomColor: colors.rsiBottom,
+      lineWidth: 2,
+      lastValueVisible: true,
+      priceLineVisible: false,
+      priceFormat: { type: 'price', precision: 0, minMove: 1 },
+    }, chart.panes().length);
+    series.priceScale().applyOptions({ scaleMargins: { top: 0.15, bottom: 0.15 }, entireTextOnly: true });
+    const pane = series.getPane();
+    pane.moveTo(1);
+    pane.setStretchFactor(0.5);
+    const label = new PaneLabelPrimitive('', colors.text, `12px ${getComputedStyle(chart.chartElement()).fontFamily || 'sans-serif'}`);
+    pane.attachPrimitive(label);
+    indicators.rsi = series;
+    indicators.label = label;
+    return () => {
+      pane.detachPrimitive(label);
+      chart.removeSeries(series);
+      indicators.rsi = undefined;
+      indicators.label = undefined;
+    };
+  }, [chart, showRsi, indicators]);
+
   // --- Agent chart layers: drawn here, before the load effect, as the other overlays are ---
   const isCustom = effectiveChartMode === 'custom';
   const layerChartKey = chartKeyFor(workspaceId, symbol, interval);
-  // Comments are kept on the chart its layers are drawn on, and only the Light chart draws them.
+  // Comments are kept on the chart its layers are drawn on, and only our chart draws them.
   const chartId = chartIdFor(symbol, interval);
   const chartComments = useChartComments(comments, isCustom, { workspaceId, chartId });
   // What the chart plots itself, so a layer's copy of it is not drawn twice.
-  const layerBuiltins = useMemo(() => ({ rsiPeriod, maPeriods: enabledMaPeriods, volume: true }), [rsiPeriod, enabledMaPeriods]);
+  const layerBuiltins = useMemo(() => ({ rsiPeriod: activeRsiPeriod, maPeriods: enabledMaPeriods, volume: showVolume }), [activeRsiPeriod, enabledMaPeriods, showVolume]);
   const layerDrawing = useChartLayerDrawing({
     chartRef,
     seriesRef: candlestickSeriesRef,
@@ -462,11 +511,12 @@ const MarketChart = React.memo(function MarketChart({
 
   // --- Session presentation (the one writer) ---
   // deriveMarketSession (lib/bars/marketSession) makes every "what does the
-  // price on screen represent" decision; this callback is the only writer of
-  // the series' last-value line styling and the after-hours official-close
-  // reference line. Idempotent via appliedSessionRef, so state-driven effects
-  // and the imperative data paths can all call it freely.
-  const applySessionPresentation = useCallback((lastBarTime: number | null) => {
+  // price on screen represent" decision and sessionPresentation (utils) words
+  // it; this callback is the only writer of the series' last-value line
+  // styling and the official-close reference line. Idempotent via
+  // appliedSessionRef, so state-driven effects and the imperative data paths
+  // can all call it freely.
+  const applySessionPresentation = useCallback((head: Pick<ChartDataBar, 'time' | 'tradeDay'>) => {
     const series = candlestickSeriesRef.current;
     if (!series) return;
 
@@ -474,45 +524,15 @@ const MarketChart = React.memo(function MarketChart({
       symbol: symbolRef.current,
       interval: intervalRef.current,
       phase: marketPhaseRef.current,
-      headBarTime: lastBarTime,
+      headBarTime: head.time, headTradeDay: head.tradeDay,
     });
-
-    // Official-close reference line while the head bar is after-hours (live
-    // or settled): the provider-exact regular_close, falling back to
-    // previous_close + regular_trading_change (1dp-rounded, cents off).
-    // Pre-market shows no line — the "Prev Close" annotation already marks
-    // the same value.
-    const snap = snapshotRef.current;
-    const prevClose = snap?.previous_close;
-    const regChange = snap?.regular_trading_change as number | undefined;
-    const regularClose = (snap?.regular_close as number | undefined)
-      ?? (prevClose != null && regChange != null ? (prevClose as number) + regChange : undefined);
-    const closePrice = session.showRegularCloseLine && regularClose != null ? regularClose : null;
-
-    const signature = `${session.priceMark}|${closePrice ?? ''}`;
+    const { line, closePrice, signature } = sessionPresentation(session, marketPhaseRef.current, snapshotRef.current);
     if (signature === appliedSessionRef.current) return;
     appliedSessionRef.current = signature;
-
-    if (session.priceMark === 'ext-pre' || session.priceMark === 'ext-post') {
-      const pre = session.priceMark === 'ext-pre';
-      series.applyOptions({
-        priceLineColor: pre ? EXT_COLOR_PRE : EXT_COLOR_POST,
-        title: pre ? 'Pre' : 'After',
-      });
-    } else if (
-      session.priceMark === 'settled-close'
-      || session.priceMark === 'settled-ext-pre'
-      || session.priceMark === 'settled-ext-post'
-    ) {
-      // A settled ext-hours head bar is NOT the official close — say which
-      // tape ended here, and let the reference line carry the real close.
-      const title = session.priceMark === 'settled-ext-post' ? 'AH Close'
-        : session.priceMark === 'settled-ext-pre' ? 'PM Close'
-          : 'Close';
-      series.applyOptions({ priceLineColor: CLOSE_LINE_COLOR, title });
-    } else {
-      series.applyOptions(PRICE_LINE_RESET);
-    }
+    // The native candle color is transparent while a custom glyph is drawn.
+    const kind = priceStyleRef.current.candle;
+    series.applyOptions(kind && kind !== 'standard' && !line.priceLineColor
+      ? { ...line, priceLineColor: CLOSE_LINE_COLOR } : line);
 
     if (extCloseLineRef.current) {
       try { series.removePriceLine(extCloseLineRef.current); } catch (_) { /* ok */ }
@@ -530,218 +550,29 @@ const MarketChart = React.memo(function MarketChart({
     }
   }, []);
 
-  // --- Live tick updates from WS (custom/Light mode only) ---
-  // 1min aggregates the second-level WS ticks into its forming bar natively;
-  // 5min–4hour fold the finer WS aggregate into the coarser forming bucket.
-  // 1day uses the quote layer (a separate effect below). Everything else has
-  // no live feed.
-  useEffect(() => {
-    if (!liveTick || !candlestickSeriesRef.current) return;
-    if (effectiveChartMode !== 'custom') return;
-    const isFoldInterval = WS_FOLD_INTERVALS.has(interval);
-    if (interval !== '1min' && !isFoldInterval) return;
-
-    const { time, open, high, low, close, volume } = liveTick;
-    if (!time || close == null) return;
-
-    const data = allDataRef.current;
-
-    // Track when WS last delivered a usable tick (used by REST polling fallback)
-    lastLiveTickTimeRef.current = Date.now();
-
-    // Coarser intervals (5min–4hour): fold the finer WS aggregate into the
-    // forming bucket rather than appending it natively. foldMinuteBar returns a
-    // NEW array only when the forming bar actually changed (in-bucket OHLCV
-    // update, or a rollover append); a late/out-of-order tick returns the same
-    // ref → no-op. We drive the forming bar with a surgical series.update() so
-    // zoom is preserved; MA/RSI/extended-hours on the forming bar refresh on
-    // bucket rollover and on the periodic reconcile poll (≤60s), which also
-    // corrects any fold drift.
-    if (isFoldInterval) {
-      const folded = foldMinuteBar(data, { time, open, high, low, close, volume }, INTERVAL_SECONDS[interval]);
-      if (folded !== data) {
-        allDataRef.current = folded;
-        if (folded.length !== data.length) {
-          // Bucket rollover — the previous bar just finalized. Full redraw so
-          // MA/RSI/ext-hours extend past it; while WS stays healthy the REST
-          // poll runs only as the ≤60s reconcile, so nothing else recomputes
-          // them promptly. Once per bucket (5–240 min) and updateSeriesData
-          // never touches the zoom.
-          updateSeriesData(folded);
-          return;
-        }
-        const head = folded[folded.length - 1];
-        candlestickSeriesRef.current.update({
-          time: head.time, open: head.open, high: head.high, low: head.low, close: head.close,
-        });
-        const was = data[data.length - 1];
-        if (!was || was.high !== head.high || was.low !== head.low) setLayerBars(folded);
-        if (volumeSeriesRef.current) {
-          const ct = ctRef.current;
-          const ext = isUSEquity(symbolRef.current) && EXTENDED_HOURS_INTERVALS.has(interval) && getExtendedHoursType(head.time);
-          const up = head.close >= head.open;
-          volumeSeriesRef.current.update({
-            time: head.time,
-            value: head.volume,
-            color: ext ? (up ? ct.extVolumeUp : ct.extVolumeDown) : (up ? ct.upColor : ct.downColor),
-          });
-        }
-      }
-      return;
-    }
-
-    // Gap fill: if there's a gap between REST data and first WS tick,
-    // fetch REST data to fill it.  Retries up to 3 times with concurrency guard.
-    if (!gapFillDoneRef.current && !gapFillInProgressRef.current && data.length > 0) {
-      const lastDataTime = data[data.length - 1].time;
-      const gapSec = time - lastDataTime;
-      const gapThreshold = 120;
-      if (gapSec > gapThreshold) {
-        gapFillRetryRef.current += 1;
-        if (gapFillRetryRef.current > 3) {
-          gapFillDoneRef.current = true;  // give up after 3 attempts
-        } else {
-          gapFillInProgressRef.current = true;
-          (async () => {
-            try {
-              // lastDataTime is a chart time (venue wall clock as fake UTC) —
-              // decode its date by reading it in UTC, never via a real tz.
-              const fromDate = chartSecToDateStr(lastDataTime);
-              const toDate = dateStrInTz(new Date(), timezoneForSymbol(symbol));
-              const sym = symbol;
-              const iv = interval;
-              const result = await fetchStockData(sym, iv, fromDate, toDate);
-              // symbol OR interval changed mid-flight — bars from another
-              // granularity must not merge into the current series
-              if (symbolRef.current !== sym || intervalRef.current !== iv) return;
-              const fillData = result?.data;
-              if (Array.isArray(fillData) && fillData.length > 0) {
-                // Merge: insert bars that fill the gap (between old last bar and current last bar)
-                const existingTimes = new Set(allDataRef.current.map(b => b.time));
-                const newBars = fillData.filter(b => !existingTimes.has(b.time));
-                if (newBars.length > 0) {
-                  const merged = [...allDataRef.current, ...newBars].sort((a, b) => a.time - b.time);
-                  // Deduplicate by time (keep last occurrence)
-                  const deduped = [];
-                  const seen = new Set();
-                  for (let i = merged.length - 1; i >= 0; i--) {
-                    if (!seen.has(merged[i].time)) {
-                      seen.add(merged[i].time);
-                      deduped.push(merged[i]);
-                    }
-                  }
-                  deduped.reverse();
-                  allDataRef.current = deduped;
-                  updateSeriesData(deduped);
-                  // Only mark done if we actually bridged the gap
-                  const lastFilled = deduped[deduped.length - 1]?.time || 0;
-                  if (lastFilled >= time - gapThreshold) {
-                    gapFillDoneRef.current = true;
-                  }
-                  // else: leave false → retry on next tick
-                }
-              }
-            } catch (err) {
-              console.debug('Gap fill attempt', gapFillRetryRef.current, 'failed:', err);
-            } finally {
-              gapFillInProgressRef.current = false;
-            }
-          })();
-        }
-      } else {
-        gapFillDoneRef.current = true;  // no gap, mark as done
-      }
-    }
-
-    // Aggregate second-level WS ticks into the forming 1-minute candle. 1min
-    // is the only interval that reaches here (coarser intervals folded above;
-    // 1day uses the quote layer).
-    const minuteTime = Math.floor(time / 60) * 60;
-    const agg = minuteAggRef.current;
-    if (minuteTime === agg.time) {
-      agg.high = Math.max(agg.high, high);
-      agg.low = Math.min(agg.low, low);
-      agg.close = close;
-      agg.volume += volume;
-    } else {
-      agg.time = minuteTime;
-      agg.open = open;
-      agg.high = high;
-      agg.low = low;
-      agg.close = close;
-      agg.volume = volume;
-    }
-    const barTime = agg.time;
-    const barOpen = agg.open;
-    const barHigh = agg.high;
-    const barLow = agg.low;
-    const barClose = agg.close;
-    const barVolume = agg.volume;
-
-    // Skip out-of-order ticks — series.update() only accepts time >= last bar.
-    // Guard uses barTime (post-aggregation) rather than raw time to prevent
-    // crashes when minute-flooring produces a time older than the last bar
-    // (e.g. right after an interval switch).
-    if (data.length > 0 && barTime < data[data.length - 1].time) return;
-
-    // Update candlestick series in-place (same time = update, newer = append)
-    candlestickSeriesRef.current.update({ time: barTime, open: barOpen, high: barHigh, low: barLow, close: barClose });
-
-    const ext = isUSEquity(symbolRef.current) && EXTENDED_HOURS_INTERVALS.has(interval) && getExtendedHoursType(barTime);
-    const up = barClose >= barOpen;
+  // A socket append and a revision both touch only the last plotted point.
+  // Overlays also need the new timeline when a bucket opens.
+  const updateHead = useCallback((data: ChartDataBar[], previous: ChartDataBar) => {
+    const head = data[data.length - 1];
+    const { time, open, high, low, close } = head;
+    candlestickSeriesRef.current?.update({ time, open, high, low, close });
+    baselineSeriesRef.current?.update({ time, value: close });
     const ct = ctRef.current;
-    if (volumeSeriesRef.current) {
-      volumeSeriesRef.current.update({
-        time: barTime,
-        value: barVolume,
-        color: ext
-          ? (up ? ct.extVolumeUp : ct.extVolumeDown)
-          : (up ? ct.upColor : ct.downColor),
-      });
-    }
-
-    // Keep allDataRef in sync (data already declared above for the time guard)
-    const isSameBar = data.length > 0 && data[data.length - 1].time === barTime;
-    const was = isSameBar ? data[data.length - 1] : null;
-    if (isSameBar) {
-      data[data.length - 1] = { time: barTime, open: barOpen, high: barHigh, low: barLow, close: barClose, volume: barVolume };
-    } else if (!data.length || barTime > data[data.length - 1].time) {
-      data.push({ time: barTime, open: barOpen, high: barHigh, low: barLow, close: barClose, volume: barVolume });
-    }
-    // The layers read their bars by identity, and this array is edited in
-    // place, so hand them a copy when the forming bar's range moves.
-    if (!was || was.high !== barHigh || was.low !== barLow) setLayerBars(data.slice());
-
-    // Keep extended-hours background in sync with live bars
-    if (ext && extHoursBgRef.current) {
-      extHoursBgRef.current.setRegions(computeExtendedHoursRegions(data as unknown as ChartConstDataPoint[]));
-    }
-
-    // Keep the session presentation in sync with live bars
-    applySessionPresentation(barTime);
-
-    // Incremental RSI update
-    if (rsiSmoothingRef.current && rsiSeriesRef.current) {
-      if (isSameBar) {
-        // Same bar updated — recalculate from state *before* this bar was first applied
-        if (prevBarSmoothingRef.current) {
-          const { value, state } = updateRSIIncremental(prevBarSmoothingRef.current, barClose);
-          rsiSmoothingRef.current = state;
-          rsiSeriesRef.current.update({ time: barTime as UTCTimestamp, value });
-          rsiDataMapRef.current.set(barTime, value);
-          setRsiValue(value.toFixed(0));
-        }
-      } else {
-        // New bar — advance smoothing state
-        prevBarSmoothingRef.current = rsiSmoothingRef.current;
-        const { value, state } = updateRSIIncremental(rsiSmoothingRef.current, barClose);
-        rsiSmoothingRef.current = state;
-        rsiSeriesRef.current.update({ time: barTime as UTCTimestamp, value });
-        rsiDataMapRef.current.set(barTime, value);
-        setRsiValue(value.toFixed(0));
+    const extended = isUSEquity(symbolRef.current) && EXTENDED_HOURS_INTERVALS.has(intervalRef.current);
+    volumeSeriesRef.current?.update(volumePoints(data.slice(-2), ct, extended).at(-1)!);
+    const appended = previous.time !== time;
+    if (appended) {
+      setChartDataForHooks(data);
+      if (extended && (getExtendedHoursType(previous.time) || getExtendedHoursType(time))) {
+        extHoursBgRef.current?.setRegions(computeExtendedHoursRegions(data));
       }
     }
-  }, [liveTick, interval, effectiveChartMode, applySessionPresentation]);
+    if (appended || previous.high !== high || previous.low !== low) setLayerBars(data);
+    applySessionPresentation(head);
+    if (!appended && previous.close === close) return;
+
+    indicators.updateHead(data, enabledMaPeriodsRef.current, rsiPeriodRef.current, appended);
+  }, [applySessionPresentation, indicators]);
 
   // --- Venue market phase (server calendar authority) ---
   // Seeded by the initial load, refreshed by every delta poll (plus the
@@ -755,13 +586,14 @@ const MarketChart = React.memo(function MarketChart({
   }, [symbol]);
   useEffect(() => { onMarketPhase?.(marketPhase); }, [marketPhase, onMarketPhase]);
 
+  const daily = useRef<DailySource | undefined>(undefined);
   // --- Live quote fold for the 1day interval ---
   // Daily bars have no WS aggregate feed, so the head daily bar is kept live by
   // folding the shared snapshot quote (close/high/low/volume) into it. The quote
   // cache is itself kept live by WS write-through, so this fires sub-minute. Bar
   // creation stays REST-owned — update-only via a surgical series.update so zoom
   // is preserved. Deliberately does NOT touch lastLiveTickTimeRef, so the 60s
-  // REST poll still runs as the authoritative correction (MA/RSI + drift).
+  // REST poll still runs as the authoritative correction.
   const { quote: dayQuote } = useQuote(symbol, {
     isIndex: isIndexFamilySpelling(symbol),
     enabled: interval === '1day' && effectiveChartMode === 'custom',
@@ -771,36 +603,17 @@ const MarketChart = React.memo(function MarketChart({
     if (!dayQuote || !candlestickSeriesRef.current) return;
     const prev = allDataRef.current;
     if (!prev.length) return;
-    // The session model gates the fold: only while the venue is actually
-    // trading. A settled head bar (pre-market, weekends) must not absorb a
-    // live quote — it corrupts the settled candle and fights the 60s poll in
-    // a visible oscillation — and after the close the quote tracks the
-    // after-hours tape, which must not enter the daily candle either (its
-    // close stays the official close).
-    const session = deriveMarketSession({
-      symbol: symbolRef.current,
-      interval,
-      phase: marketPhase,
-      headBarTime: prev[prev.length - 1].time,
-    });
-    if (!session.foldDailyQuote) return;
-    const folded = applyQuoteToDailyBar(prev, dayQuote);
-    if (folded === prev) return; // no price / empty series → no-op
+    const source = daily.current;
+    if (!source || source.head.time !== prev.at(-1)?.time) return;
+    const head = dailyCandle(symbolRef.current, { ...source, phase: marketPhase }, dayQuote, undefined,
+      { source, bar: prev[prev.length - 1] });
+    if (head === source.head) return;
+    const folded = [...prev.slice(0, -1), head];
     allDataRef.current = folded;
-    const head = folded[folded.length - 1];
-    candlestickSeriesRef.current.update({
-      time: head.time, open: head.open, high: head.high, low: head.low, close: head.close,
-    });
-    const was = prev[prev.length - 1];
-    if (!was || was.high !== head.high || was.low !== head.low) setLayerBars(folded);
-    if (volumeSeriesRef.current) {
-      const ct = ctRef.current;
-      const up = head.close >= head.open;
-      volumeSeriesRef.current.update({ time: head.time, value: head.volume, color: up ? ct.upColor : ct.downColor });
-    }
-  }, [dayQuote, interval, marketPhase, effectiveChartMode]);
+    updateHead(folded, prev[prev.length - 1]);
+  }, [dayQuote, interval, marketPhase, effectiveChartMode, updateHead]);
 
-  // Temporarily reveal the hidden Light chart for capture, then restore.
+  // Temporarily reveal our hidden chart for capture, then restore.
   // Since it's behind the TV widget (z-index: -1), no visual flash occurs.
   const revealForCapture = useCallback(async <T,>(fn: () => Promise<T>): Promise<T> => {
     const wrapper = lightWrapperRef.current;
@@ -817,7 +630,7 @@ const MarketChart = React.memo(function MarketChart({
   // carries the close-line price, so an unchanged snapshot is a no-op.
   useEffect(() => {
     const data = allDataRef.current;
-    if (data.length > 0) applySessionPresentation(data[data.length - 1].time);
+    if (data.length > 0) applySessionPresentation(data[data.length - 1]);
   }, [snapshot?.previous_close, snapshot?.regular_trading_change, applySessionPresentation]);
 
   // State-driven re-derivation: phase updates (delta/boundary polls), REST
@@ -827,7 +640,7 @@ const MarketChart = React.memo(function MarketChart({
   useEffect(() => {
     if (effectiveChartMode !== 'custom') return;
     const data = allDataRef.current;
-    if (data.length > 0) applySessionPresentation(data[data.length - 1].time);
+    if (data.length > 0) applySessionPresentation(data[data.length - 1]);
   }, [chartDataForHooks, dayQuote, marketPhase, interval, symbol, effectiveChartMode, applySessionPresentation]);
 
   // --- Update series data helper (used by both initial load and scroll load) ---
@@ -838,28 +651,19 @@ const MarketChart = React.memo(function MarketChart({
     // Candlestick
     if (candlestickSeriesRef.current) {
       candlestickSeriesRef.current.setData(data);
+      baselineSeriesRef.current?.setData(data.map(d => ({ time: d.time, value: d.close })));
     }
 
     // Volume histogram — dim extended-hours bars
     if (volumeSeriesRef.current) {
-      volumeSeriesRef.current.setData(data.map((d, i) => {
-        const up = i > 0 && d.close >= data[i - 1].close;
-        const ext = applyExt && getExtendedHoursType(d.time);
-        return {
-          time: d.time,
-          value: d.volume || 0,
-          color: ext
-            ? (up ? ct.extVolumeUp : ct.extVolumeDown)
-            : (up ? ct.volumeUp : ct.volumeDown),
-        };
-      }));
+      volumeSeriesRef.current.setData(volumePoints(data, ct, applyExt));
     }
 
     // Extended-hours background shading
     if (extHoursBgRef.current) {
       if (applyExt) {
-        extHoursBgRef.current.setRegions(computeExtendedHoursRegions(data as unknown as ChartConstDataPoint[]));
-        extHoursBgRef.current.setColors({ pre: ct.extBgPre, post: ct.extBgPost });
+        extHoursBgRef.current.setRegions(computeExtendedHoursRegions(data));
+        extHoursBgRef.current.setColors(extBgColors(ct));
       } else {
         extHoursBgRef.current.setRegions([]);
       }
@@ -867,58 +671,24 @@ const MarketChart = React.memo(function MarketChart({
 
     // Session presentation (last-value line + after-hours close line)
     if (data.length > 0) {
-      applySessionPresentation(data[data.length - 1].time);
+      applySessionPresentation(data[data.length - 1]);
     }
 
-    // All MAs — compute all enabled, clear disabled
-    const enabled = enabledMaPeriodsRef.current;
-    const newMaValues: Record<number, string> = {};
-    MA_CONFIGS.forEach(({ period }) => {
-      const series = maSeriesRefs.current[period];
-      if (!series) return;
-      if (enabled.includes(period)) {
-        const maData = calculateMA(data as unknown as OHLCDataPoint[], period);
-        series.setData(maData);
-        const last = maData[maData.length - 1]?.value;
-        if (last != null) newMaValues[period] = last.toFixed(2);
-      } else {
-        series.setData([]);
-      }
-    });
-    setMaValues(newMaValues);
-
-    // RSI — compute and store smoothing state for incremental updates
-    const currentRsiPeriod = rsiPeriodRef.current;
-    const { data: rsiData, state: rsiState } = calculateRSI(data as unknown as OHLCDataPoint[], currentRsiPeriod);
-
-    // Always update smoothing state and lookup map regardless of series readiness
-    rsiSmoothingRef.current = rsiState;
-    prevBarSmoothingRef.current = rsiState; // reset: full recalc, no "previous bar" distinction
-    const map = new Map();
-    for (const pt of rsiData) map.set(pt.time, pt.value);
-    rsiDataMapRef.current = map;
-
-    // Too few bars for the period clears the line rather than leaving the
-    // previous period's under the new caption.
-    const lastRsi = rsiData[rsiData.length - 1]?.value;
-    setRsiValue(lastRsi != null ? lastRsi.toFixed(0) : null);
-    rsiSeriesRef.current?.setData(rsiData as AreaData<Time>[]);
+    indicators.setData(data, enabledMaPeriodsRef.current, rsiPeriodRef.current);
 
     // Update chart data state for overlay hooks
     setChartDataForHooks(data);
     setLayerBars(data);
-  }, [applySessionPresentation]);
+  }, [applySessionPresentation, indicators]);
 
   // --- Live forming-bar delta-poll (shared controller) ---
-  // The hook owns the watermark + reconcile cursors; the component owns bar
-  // storage (allDataRef) and the WS tick clock (lastLiveTickTimeRef, written by
-  // the fold effect above). Runs only in the custom (Light) chart mode. See
-  // useLiveBars for the reconcile/skip invariants. `seedMeta` seeds the
+  // A new basis needs a full seed so the timeline and indicators stay consistent. `seedMeta` seeds the
   // watermark + currency from the initial loader's metadata. A series rebuilt
   // server-side re-runs that loader (`historyEpoch`), never a splice.
   const [historyEpoch, setHistoryEpoch] = useState(0);
-  const { seedMeta, loadFailed } = useLiveBars(symbol, interval, {
+  const { seedMeta, loadFailed, beginLoad, applyTick } = useLiveBars(symbol, interval, {
     enabled: effectiveChartMode === 'custom',
+    chartTz,
     dataRef: allDataRef,
     lastWsTickRef: lastLiveTickTimeRef,
     onMeta: onCurrencyMeta,
@@ -930,96 +700,44 @@ const MarketChart = React.memo(function MarketChart({
       marketPhaseRef.current = phase;
       setMarketPhase(phase);
     },
+    reconcileDaily: (head, phase, started) => {
+      const source = daily.current;
+      const bar = allDataRef.current.at(-1);
+      daily.current = dailySource(source, head, phase ?? marketPhaseRef.current, started);
+      return dailyCandle(symbol, daily.current, dayQuote, undefined, source && bar ? { source, bar } : undefined);
+    },
     onBars: (merged) => {
       updateSeriesData(merged);
       // Don't re-zoom on poll updates — preserve the user's scroll/zoom.
-      setLastUpdateTime(new Date());
       setError(null);
     },
   });
 
-  // --- Merge prepended data helper (shared by scroll-load & MA backfill) ---
-  const mergePrependedData = (newData: ChartDataBar[] | null | undefined) => {
-    if (!newData?.length) return;
-    const { merged, prependedCount } = dedupeMergeByTime(allDataRef.current, newData);
-    if (prependedCount === 0 && merged === allDataRef.current) return;
-    allDataRef.current = merged;
-    oldestDateRef.current = merged[0].time;
-    const ts = chartRef.current?.timeScale();
-    const savedRange = ts?.getVisibleLogicalRange();
-    updateSeriesData(merged);
-    if (ts && savedRange && prependedCount > 0) {
-      ts.setVisibleLogicalRange({ from: savedRange.from + prependedCount, to: savedRange.to + prependedCount });
-    }
-  };
-
-  // --- Fetch older bars before current oldest and merge into series ---
-  const fetchAndPrepend = async (days: number) => {
-    if (!oldestDateRef.current) return;
-    const sym = symbol;
-    const { fromStr, toStr } = rangeBeforeOldest(oldestDateRef.current, days);
-
-    const iv = interval;
-    const result = await fetchStockData(sym, iv, fromStr, toStr);
-    // symbol OR interval changed mid-flight — discard cross-granularity bars
-    if (symbolRef.current !== sym || intervalRef.current !== iv) return;
-    const newData = result?.data;
-    if (newData && Array.isArray(newData) && newData.length > 0) {
-      mergePrependedData(newData);
-    }
-  };
-
-  // --- Scroll-based lazy loading ---
-  const handleScrollLoadMore = useCallback(async () => {
-    if (fetchingRef.current || !oldestDateRef.current) return;
-    fetchingRef.current = true;
-    setScrollLoading(true);
-    try {
-      await fetchAndPrepend(SCROLL_CHUNK_DAYS[interval] || 0);
-    } catch (err) {
-      console.warn('Scroll-load fetch failed:', err);
-    } finally {
-      fetchingRef.current = false;
-      setScrollLoading(false);
-    }
-  }, [symbol, interval, updateSeriesData]);
-
-  // --- Backfill older data when a newly-enabled MA needs more bars ---
-  const backfillForMaPeriod = useCallback(async (period: number) => {
-    const currentLen = allDataRef.current.length;
-    if (currentLen >= period || fetchingRef.current || !oldestDateRef.current) return;
-    fetchingRef.current = true;
-    try {
-      const deficit = period - currentLen;
-      const extraDays = Math.ceil((deficit / (BARS_PER_DAY[interval] || 1)) * 1.5);
-      await fetchAndPrepend(extraDays);
-    } catch (err) {
-      console.warn('MA backfill fetch failed:', err);
-    } finally {
-      fetchingRef.current = false;
-    }
-  }, [symbol, interval, updateSeriesData]);
-
   // --- Toggle handlers ---
-  const handleToggleMa = useCallback((period: number) => {
-    const isCurrentlyEnabled = enabledMaPeriodsRef.current.includes(period);
-    if (!isCurrentlyEnabled && allDataRef.current.length < period) {
-      backfillForMaPeriod(period);
+  function toggleMaGroup() {
+    if (!showMa) {
+      const periods = maPeriods.length ? maPeriods : DEFAULT_ENABLED_MA;
+      setMaPeriods(periods);
     }
-    setEnabledMaPeriods(prev =>
-      prev.includes(period) ? prev.filter(p => p !== period) : [...prev, period]
-    );
-  }, [backfillForMaPeriod]);
+    setShowMa(!showMa);
+  }
 
-  const handleChangeRsiPeriod = useCallback((period: number) => {
-    setRsiPeriod(period);
-  }, []);
+  function handleToggleMa(period: number) {
+    if (!enabledMaPeriods.includes(period)) {
+      setMaPeriods([...enabledMaPeriods, period]);
+      setShowMa(true);
+    } else if (enabledMaPeriods.length === 1) {
+      setShowMa(false);
+    } else {
+      setMaPeriods(enabledMaPeriods.filter(p => p !== period));
+    }
+  }
 
   // --- Effect 1: Chart creation (mount only) ---
   useEffect(() => {
     if (!chartContainerRef.current) return;
 
-    const t0 = getChartTheme(theme);
+    const t0 = ctRef.current;
     const chart = createChart(chartContainerRef.current, {
       layout: {
         background: { type: ColorType.Solid, color: t0.bg },
@@ -1038,6 +756,8 @@ const MarketChart = React.memo(function MarketChart({
       },
       timeScale: {
         borderColor: t0.grid,
+        // Only very short daily histories need space before the first bar.
+        fixLeftEdge: true,
         timeVisible: true,
         secondsVisible: false,
       },
@@ -1051,74 +771,53 @@ const MarketChart = React.memo(function MarketChart({
     chartRef.current = chart;
     setChart(chart);
 
+    // At the left limit a resize keeps the first candle fixed and can push
+    // the latest off screen when chat reopens. Preserve a full-history view.
+    const scale = chart.timeScale();
+    const keepHistoryVisible = () => {
+      const range = scale.getVisibleLogicalRange();
+      const count = allDataRef.current.length;
+      if (!count || !range || range.to < count - 1) return;
+      if (range.from > 0 && scale.options().fixLeftEdge) return;
+      if (intervalRef.current === '1day' && priceStyleRef.current.candle !== 'volume-profile') {
+        const short = shortHistoryView(scale.width(), count);
+        const padded = !scale.options().fixLeftEdge;
+        if (short || padded) {
+          setHistoryPadding(scale, !!short);
+          scale.setVisibleLogicalRange(short ?? fullHistoryView(count));
+          return;
+        }
+      }
+      scale.setVisibleLogicalRange(range);
+    };
+    scale.subscribeSizeChange(keepHistoryVisible);
+
     watermarkRef.current = createTextWatermark(chart.panes()[0], {
       horzAlign: 'center',
       vertAlign: 'center',
       lines: [{ text: symbolRef.current, color: t0.watermark, fontSize: 48 }],
     });
 
-    candlestickSeriesRef.current = chart.addSeries(CandlestickSeries, {
-      upColor: t0.upColor,
-      downColor: t0.downColor,
-      borderVisible: false,
-      wickUpColor: t0.upColor,
-      wickDownColor: t0.downColor,
-      // Currency-aware price axis + native crosshair label. Scoped to this
-      // series so the volume histogram keeps its `type: 'volume'` format; the
-      // formatter reads the ref so the currency follows `displayCurrency`
-      // without re-creating the series.
-      priceFormat: chartPriceFormat(priceFormatRef),
+    const pane = createPricePane(chart, t0, {
+      priceFormat: chartPriceFormat(priceFormatRef), volumeTop: 0.8, showVolumeLabel: true,
     });
-
-    // Extended-hours background shading primitive
+    candlestickSeriesRef.current = pane.price;
+    displayRef.current = pane.display;
+    volumeSeriesRef.current = pane.volume;
     extHoursBgRef.current = new ExtendedHoursBgPrimitive();
-    candlestickSeriesRef.current.attachPrimitive(extHoursBgRef.current);
-
-    // Volume histogram series
-    volumeSeriesRef.current = chart.addSeries(HistogramSeries, {
-      priceFormat: { type: 'volume' },
-      priceScaleId: 'volume',
-    });
-    chart.priceScale('volume').applyOptions({
-      scaleMargins: { top: 0.8, bottom: 0 },
-    });
+    pane.price.attachPrimitive(extHoursBgRef.current);
 
     // All MA line series (curved)
     MA_CONFIGS.forEach(({ period, color }) => {
-      maSeriesRefs.current[period] = chart.addSeries(LineSeries, {
+      indicators.averages.set(period, chart.addSeries(LineSeries, {
         color,
-        lineWidth: 1.5 as any,
+        lineWidth: 1,
         lineType: LineType.Curved,
         title: '',
         lastValueVisible: false,
         priceLineVisible: false,
-      });
+      }));
     });
-
-    // RSI lives in a second pane of the same chart, so it shares the time
-    // scale (no range sync, no bar-offset arithmetic) and the screenshot.
-    // Pane heights are stretch factors: the default pane weighs 2, so 0.5
-    // gives RSI a fifth of the chart. The pane is user-resizable.
-    const rsiSeries = chart.addSeries(AreaSeries, {
-      lineColor: t0.rsiLine,
-      topColor: t0.rsiTop,
-      bottomColor: t0.rsiBottom,
-      lineWidth: 2,
-      lastValueVisible: true,
-      priceLineVisible: false,
-      priceFormat: { type: 'price', precision: 0, minMove: 1 },
-    }, 1);
-    rsiSeries.priceScale().applyOptions({ scaleMargins: { top: 0.15, bottom: 0.15 }, entireTextOnly: true });
-    rsiSeriesRef.current = rsiSeries;
-    const rsiPane = chart.panes()[1];
-    rsiPane.setStretchFactor(0.5);
-    const rsiLabel = new PaneLabelPrimitive(
-      `RSI (${rsiPeriodRef.current})`,
-      t0.text,
-      `12px ${getComputedStyle(chartContainerRef.current).fontFamily || 'sans-serif'}`,
-    );
-    rsiPane.attachPrimitive(rsiLabel);
-    rsiLabelRef.current = rsiLabel;
 
     // Subscribe to crosshair move for tooltip
     chart.subscribeCrosshairMove((param: MouseEventParams) => {
@@ -1128,7 +827,7 @@ const MarketChart = React.memo(function MarketChart({
         if (tooltipStore.get().visible) tooltipStore.set({ visible: false, x: 0, y: 0, data: null });
         return;
       }
-      const candleData = param.seriesData.get(candlestickSeriesRef.current) as any;
+      const candleData = param.seriesData.get(pane.price) as CandlestickData | undefined;
       if (!candleData) {
         if (tooltipStore.get().visible) tooltipStore.set({ visible: false, x: 0, y: 0, data: null });
         return;
@@ -1139,15 +838,16 @@ const MarketChart = React.memo(function MarketChart({
       const enabled = enabledMaPeriodsRef.current;
       MA_CONFIGS.forEach(({ period }) => {
         if (!enabled.includes(period)) return;
-        const s = maSeriesRefs.current[period];
+        const s = indicators.averages.get(period);
         if (!s) return;
-        const val = param.seriesData.get(s) as any;
-        if (val && val.value != null) maVals[period] = val.value;
+        const val = param.seriesData.get(s);
+        if (val && 'value' in val && val.value != null) maVals[period] = val.value;
       });
 
-      // Gather RSI value via lookup map (Bug 3 fix — rsiSeries is on a separate chart instance)
       const candleTime = (candleData.time ?? param.time) as number;
-      const rsiVal = rsiDataMapRef.current.get(candleTime) ?? null;
+      const volumeData = param.seriesData.get(pane.volume) as HistogramData | undefined;
+      const rsi = indicators.rsi && param.seriesData.get(indicators.rsi);
+      const rsiVal = rsi && 'value' in rsi ? rsi.value : null;
 
       tooltipStore.set({
         visible: true,
@@ -1159,7 +859,7 @@ const MarketChart = React.memo(function MarketChart({
           high: candleData.high,
           low: candleData.low,
           close: candleData.close,
-          volume: candleData.volume,
+          volume: volumeData?.value,
           maValues: maVals,
           rsiValue: rsiVal,
         },
@@ -1168,26 +868,21 @@ const MarketChart = React.memo(function MarketChart({
 
 
     return () => {
-      // Unsubscribe scroll-load listener
-      if (rangeUnsubRef.current) {
-        rangeUnsubRef.current();
-        rangeUnsubRef.current = null;
-      }
-      if (rangeChangeTimerRef.current) clearTimeout(rangeChangeTimerRef.current);
-
+      scale.unsubscribeSizeChange(keepHistoryVisible);
+      displayRef.current = null;
       extHoursBgRef.current = null;
       extCloseLineRef.current = null;
       appliedSessionRef.current = null;
       candlestickSeriesRef.current = null;
       volumeSeriesRef.current = null;
       baselineSeriesRef.current = null;
-      Object.keys(maSeriesRefs.current).forEach(k => { maSeriesRefs.current[Number(k)] = null; });
-      rsiSeriesRef.current = null;
-      rsiLabelRef.current = null;
+      indicators.averages.clear();
       watermarkRef.current = null;
 
       if (chartRef.current) {
-        chartRef.current.remove();
+        // Not removed here: the layer hooks below and the overlays this
+        // renders still detach from it in their own cleanups.
+        removeChartAfterCleanups(chartRef.current);
         chartRef.current = null;
         setChart(null);
       }
@@ -1195,7 +890,7 @@ const MarketChart = React.memo(function MarketChart({
     // priceFormatRef is a stable ref (from useCurrencyDisplay) — listed so
     // exhaustive-deps sees the formatter's read; its identity never changes, so
     // this stays a mount-only chart-creation effect.
-  }, [priceFormatRef]); // Mount only
+  }, [priceFormatRef, indicators, tooltipStore]); // Mount only
 
   // The price step is fixed when applied, and the served decimals land after
   // the series exists (first protocol header, symbol change).
@@ -1224,12 +919,6 @@ const MarketChart = React.memo(function MarketChart({
         rightPriceScale: { borderColor: ct.grid },
         timeScale: { borderColor: ct.grid },
       });
-      if (candlestickSeriesRef.current) {
-        candlestickSeriesRef.current.applyOptions({
-          upColor: ct.upColor, downColor: ct.downColor,
-          wickUpColor: ct.upColor, wickDownColor: ct.downColor,
-        });
-      }
       if (baselineSeriesRef.current) {
         baselineSeriesRef.current.applyOptions({
           topLineColor: ct.baselineUp, topFillColor1: ct.baselineUpFill1, topFillColor2: ct.baselineUpFill2,
@@ -1240,35 +929,31 @@ const MarketChart = React.memo(function MarketChart({
       if (volumeSeriesRef.current && allDataRef.current.length > 0) {
         const data = allDataRef.current;
         const applyExt = isUSEquity(symbolRef.current) && EXTENDED_HOURS_INTERVALS.has(intervalRef.current);
-        volumeSeriesRef.current.setData(data.map((d, i) => {
-          const up = i > 0 && d.close >= data[i - 1].close;
-          const ext = applyExt && getExtendedHoursType(d.time);
-          return {
-            time: d.time, value: d.volume || 0,
-            color: ext
-              ? (up ? ct.extVolumeUp : ct.extVolumeDown)
-              : (up ? ct.volumeUp : ct.volumeDown),
-          };
-        }));
+        volumeSeriesRef.current.setData(volumePoints(data, ct, applyExt));
       }
       // Update extended-hours background color on theme change
       if (extHoursBgRef.current) {
-        extHoursBgRef.current.setColors({ pre: ct.extBgPre, post: ct.extBgPost });
+        extHoursBgRef.current.setColors(extBgColors(ct));
       }
     }
-    if (rsiSeriesRef.current) {
-      rsiSeriesRef.current.applyOptions({
+    if (indicators.rsi) {
+      indicators.rsi.applyOptions({
         lineColor: ct.rsiLine, topColor: ct.rsiTop, bottomColor: ct.rsiBottom,
       });
     }
-    rsiLabelRef.current?.setColor(ct.text);
-  }, [ct]);
+    indicators.label?.setColor(ct.text);
+  }, [ct, indicators]);
 
-  // --- Effect: RSI pane caption follows the period and the latest value ---
-  const rsiCaption = `RSI (${rsiPeriod}): ${rsiValue ?? '\u2014'}`;
   useEffect(() => {
-    rsiLabelRef.current?.setText(rsiCaption);
-  }, [rsiCaption]);
+    priceStyleRef.current = priceStyle;
+    candlestickSeriesRef.current?.applyOptions(pricePaint(ct, priceStyle));
+    displayRef.current?.configure(showBaseline ? undefined : {
+      colors: ct, style: priceStyle, bars: () => allDataRef.current,
+    });
+    appliedSessionRef.current = null;
+    const last = allDataRef.current.at(-1);
+    if (last) applySessionPresentation(last);
+  }, [ct, priceStyle, showBaseline, applySessionPresentation]);
 
   // --- Effect: Price scale mode ---
   useEffect(() => {
@@ -1301,7 +986,7 @@ const MarketChart = React.memo(function MarketChart({
       }
       // Hide MAs too
       MA_CONFIGS.forEach(({ period }) => {
-        const s = maSeriesRefs.current[period];
+        const s = indicators.averages.get(period);
         if (s) s.applyOptions({ visible: false });
       });
 
@@ -1336,10 +1021,10 @@ const MarketChart = React.memo(function MarketChart({
         candlestickSeriesRef.current.applyOptions({ visible: true });
       }
       if (volumeSeriesRef.current) {
-        volumeSeriesRef.current.applyOptions({ visible: true });
+        volumeSeriesRef.current.applyOptions({ visible: showVolume });
       }
       MA_CONFIGS.forEach(({ period }) => {
-        const s = maSeriesRefs.current[period];
+        const s = indicators.averages.get(period);
         if (s) s.applyOptions({ visible: true });
       });
 
@@ -1348,32 +1033,36 @@ const MarketChart = React.memo(function MarketChart({
         baselineSeriesRef.current = null;
       }
     }
-  }, [showBaseline, quoteData]);
+  }, [showBaseline, quoteData, showVolume, ct, indicators]);
+
+  const currentTickTime = useEffectEvent(() => liveTick?.time);
+  const downgradeInterval = useEffectEvent(() => {
+    if (interval !== '4hour' || supports4hInterval || !onIntervalChange) return false;
+    onIntervalChange('1hour');
+    return true;
+  });
+  const frameLoadedBars = useEffectEvent(() => {
+    if (pendingRangeRef.current) {
+      applyRangeView(pendingRangeRef.current);
+      pendingRangeRef.current = null;
+    } else {
+      applyDefaultView();
+    }
+  });
 
   // --- Effect 2: Data loading (on symbol or interval change) ---
   useEffect(() => {
     const abortController = new AbortController();
 
     // Reset scroll-load state
+    daily.current = undefined;
     allDataRef.current = [];
-    oldestDateRef.current = null;
-    fetchingRef.current = false;
-    gapFillDoneRef.current = false;
-    gapFillRetryRef.current = 0;
-    gapFillInProgressRef.current = false;
-    minuteAggRef.current = { time: 0, open: 0, high: 0, low: 0, close: 0, volume: 0 };
-
-    // Cancel any in-flight stage 2 backfill from previous symbol/interval
-    stage2AbortRef.current?.abort();
-
-    // Unsubscribe previous scroll listener
-    if (rangeUnsubRef.current) {
-      rangeUnsubRef.current();
-      rangeUnsubRef.current = null;
-    }
+    setHistoryStatus('idle');
+    historyPosition.set(null);
+    beginLoad(currentTickTime());
 
     // Reset baseline on symbol/interval change
-    if (showBaseline) setShowBaseline(false);
+    setShowBaseline(false);
 
     // Reset the session presentation on symbol/interval change
     if (extCloseLineRef.current && candlestickSeriesRef.current) {
@@ -1392,18 +1081,9 @@ const MarketChart = React.memo(function MarketChart({
     const clearChartSeries = () => {
       if (candlestickSeriesRef.current) candlestickSeriesRef.current.setData([]);
       if (volumeSeriesRef.current) volumeSeriesRef.current.setData([]);
-      if (rsiSeriesRef.current) rsiSeriesRef.current.setData([]);
-      MA_CONFIGS.forEach(({ period }) => {
-        const s = maSeriesRefs.current[period];
-        if (s) s.setData([]);
-      });
+      indicators.setData([], [], null);
       setChartDataForHooks([]);
       setLayerBars([]);
-      // Reset RSI incremental state on symbol/interval change
-      rsiSmoothingRef.current = null;
-      prevBarSmoothingRef.current = null;
-      rsiDataMapRef.current = new Map();
-      setRsiValue(null);
     };
 
     // Immediately clear stale data so the price scale resets for the new symbol
@@ -1414,108 +1094,51 @@ const MarketChart = React.memo(function MarketChart({
 
       try {
         const maxMaPeriod = Math.max(...enabledMaPeriodsRef.current, 0);
-        const { fromStr: fromDate, toStr: toDate } = computeInitialLoadRange(interval, {
-          maxMaPeriod, tz: timezoneForSymbol(symbol),
-        });
-
-        const result = await fetchStockData(symbol, interval, fromDate, toDate, { signal: abortController.signal });
+        const started = Date.now();
+        const result = await fetchInitialBars(symbol, interval, { maxMaPeriod, signal: abortController.signal, chartTz });
 
         if (abortController.signal.aborted) return;
 
         const data = result?.data || [];
 
         if (Array.isArray(data) && data.length > 0) {
+          if (interval === '1day') daily.current = dailySource(undefined, data.at(-1)!, result.meta?.marketPhase ?? null, started);
           allDataRef.current = data;
-          oldestDateRef.current = data[0].time;
 
           // Surface loader metadata: seed the delta-poll watermark + currency
           // through the shared controller (watermark) and the currency hook.
-          seedMeta(result?.meta);
+          seedMeta(result.meta);
 
-          updateSeriesData(data);
+          updateSeriesData(allDataRef.current);
 
-          // Apply the view: a pending bottom-bar preset wins (this load IS the
-          // preset's interval switch); otherwise default view (auto-fit
-          // barSpacing + latest bar centered).
-          if (pendingRangeRef.current) {
-            applyRangeView(pendingRangeRef.current);
-            pendingRangeRef.current = null;
-          } else {
-            applyDefaultView();
-          }
-          if (chartRef.current) {
-            chartRef.current.priceScale('right').applyOptions({ autoScale: true });
-          }
-          setLastUpdateTime(new Date());
+          frameLoadedBars();
+          autoScalePrices(chartRef.current);
           setError(null);
 
-          // Subscribe to visible range changes for scroll-based loading (debounced)
           if (chartRef.current) {
-            const timeScale = chartRef.current.timeScale();
-            const onRange = (range: LogicalRange | null) => {
-              if (rangeChangeTimerRef.current) clearTimeout(rangeChangeTimerRef.current);
-              rangeChangeTimerRef.current = setTimeout(() => {
-                if (!range) return;
-                // Scroll-load: merge when near edge (20 bars from left)
-                if (range.from <= SCROLL_LOAD_THRESHOLD) {
-                  handleScrollLoadMore();
-                }
-              }, RANGE_CHANGE_DEBOUNCE_MS);
-            };
-            timeScale.subscribeVisibleLogicalRangeChange(onRange);
-            rangeUnsubRef.current = () => timeScale.unsubscribeVisibleLogicalRangeChange(onRange);
+            history.current = watchChartHistory({
+              symbol, interval, chartTz, priceTreatment: result.meta?.priceTreatment,
+              signal: abortController.signal, scale: chartRef.current.timeScale(), position: historyPosition,
+              bars: () => allDataRef.current,
+              prepend: merged => {
+                allDataRef.current = merged;
+                updateSeriesData(merged);
+              },
+              maxPeriod: () => Math.max(0, ...enabledMaPeriodsRef.current),
+              onStatus: setHistoryStatus,
+            });
           }
-
-          // --- Stage 2: background backfill ---
-          const backfillDays = STAGE2_BACKFILL_DAYS[interval];
-          if (backfillDays > 0 && oldestDateRef.current) {
-            const stage2Abort = new AbortController();
-            stage2AbortRef.current = stage2Abort;
-            const capturedSym = symbol;
-
-            // Yield to rendering before starting background fetch
-            setTimeout(async () => {
-              if (stage2Abort.signal.aborted || symbolRef.current !== capturedSym) return;
-
-              // --- Backwards backfill: fetch prior days (+ MA lookback overhead) ---
-              const maxMaPeriod = Math.max(...enabledMaPeriodsRef.current, 0);
-              const maOverhead = Math.ceil((maxMaPeriod / (BARS_PER_DAY[interval] || 1)) * 1.5);
-              const { fromStr, toStr } = rangeBeforeOldest(oldestDateRef.current!, backfillDays + maOverhead);
-
-              try {
-                const result = await fetchStockData(capturedSym, interval, fromStr, toStr, { signal: stage2Abort.signal });
-                if (stage2Abort.signal.aborted || symbolRef.current !== capturedSym) return;
-                if (result?.data?.length > 0) {
-                  mergePrependedData(result.data);
-                }
-              } catch (err: unknown) {
-                if (err instanceof Error && err.name !== 'AbortError' && err.name !== 'CanceledError') {
-                  console.warn('Stage 2 backfill failed:', err);
-                }
-              }
-            }, 50);
-          }
-
         } else {
-          // Silently downgrade 4H → 1H when provider doesn't support it
-          if (interval === '4hour' && !supports4hInterval) {
-            onIntervalChange?.('1hour');
-            return;
-          }
-          // No bars, from an error or an empty answer: a reload a rebuild
-          // asked for is sent again on the next poll tick.
-          loadFailed();
+          loadFailed(result?.error ? 'error' : 'empty');
+          if (downgradeInterval()) return;
           clearChartSeries();
           setError(result?.error ? 'load' : interval !== '1day' ? 'intraday' : 'notFound');
           if (typeof onStockMeta === 'function') onStockMeta(null);
         }
       } catch (err: unknown) {
         if (abortController.signal.aborted) return;
-        // Silently downgrade 4H → 1H when provider doesn't support it
-        if (interval === '4hour' && !supports4hInterval) {
-          onIntervalChange?.('1hour');
-          return;
-        }
+        loadFailed('error');
+        if (downgradeInterval()) return;
         console.error('Failed to load stock data:', err);
         clearChartSeries();
         setError('load');
@@ -1530,9 +1153,20 @@ const MarketChart = React.memo(function MarketChart({
 
     return () => {
       abortController.abort();
-      stage2AbortRef.current?.abort();
+      history.current?.dispose();
+      history.current = null;
     };
-  }, [symbol, interval, historyEpoch, onStockMeta, updateSeriesData, handleScrollLoadMore, seedMeta, loadFailed]);
+  }, [symbol, interval, chartTz, historyEpoch, historyPosition, onStockMeta, updateSeriesData, seedMeta, loadFailed, beginLoad, indicators]);
+
+  // Fold each second into the current REST-seeded bucket, including 1min.
+  useEffect(() => {
+    if (!liveTick || !candlestickSeriesRef.current || effectiveChartMode !== 'custom') return;
+    if (interval !== '1min' && !WS_FOLD_INTERVALS.has(interval)) return;
+    const data = allDataRef.current;
+    const folded = applyTick(liveTick);
+    if (folded === data) return;
+    updateHead(folded, data[data.length - 1]);
+  }, [liveTick, interval, applyTick, effectiveChartMode, updateHead]);
 
   // --- Effect 3: TimeScale options per interval ---
   useEffect(() => {
@@ -1616,9 +1250,11 @@ const MarketChart = React.memo(function MarketChart({
 
       const firstTime = data[0].time;
       const lastTime = data[data.length - 1].time;
-      // Chart timestamps are already ET-shifted, so UTC interpretation gives the ET date
+      // Chart times encode the displayed date in their UTC fields.
       const formatDate = (ts: number) => new Date(ts * 1000).toISOString().split('T')[0];
 
+      const { prices, rsiValue } = indicators.values.get();
+      const maValues = formatAverages(prices, displayCurrency.decimals);
       const enabledMAs = enabledMaPeriodsRef.current;
       const maInfo = enabledMAs
         .filter((p) => maValues[p] != null)
@@ -1626,8 +1262,13 @@ const MarketChart = React.memo(function MarketChart({
 
       const lastCandle = data[data.length - 1];
 
+      const style = showBaseline ? 'Baseline' :
+        [priceStyle.candle ?? 'standard', ...(priceStyle.volumeOverlays ?? [])].join(' · ');
+
       return {
-        chartMode: effectiveChartMode === 'tradingview' ? 'Advanced (TradingView)' : 'Light',
+        // The capture and every figure here are our chart's, in TradingView mode too:
+        // the embed is an iframe that can be neither captured nor read.
+        chartMode: effectiveChartMode === 'tradingview' ? `${style} (the app's built-in chart; the user has the TradingView chart open, which cannot be captured)` : style,
         dateRange: { from: formatDate(firstTime), to: formatDate(lastTime) },
         dataPoints: data.length,
         enabledMAs,
@@ -1636,7 +1277,7 @@ const MarketChart = React.memo(function MarketChart({
         ),
         maDescription: maInfo.length > 0 ? maInfo.join(', ') : null,
         rsiPeriod: rsiPeriodRef.current,
-        rsiValue: rsiValue,
+        rsiValue: showRsi ? rsiValue : null,
         lastCandle: {
           open: lastCandle.open,
           high: lastCandle.high,
@@ -1656,21 +1297,47 @@ const MarketChart = React.memo(function MarketChart({
     if (allDataRef.current.length > 0) {
       updateSeriesData(allDataRef.current);
     }
-  }, [enabledMaPeriods, rsiPeriod, updateSeriesData]);
+  }, [chart, enabledMaPeriods, activeRsiPeriod, updateSeriesData]);
+
+  useEffect(() => {
+    history.current?.checkMa();
+  }, [enabledMaPeriods]);
+
+  const frameShortHistory = useCallback(() => {
+    const scale = chartRef.current?.timeScale();
+    if (!scale) return false;
+    const short = intervalRef.current === '1day' && priceStyleRef.current.candle !== 'volume-profile'
+      ? shortHistoryView(scale.width(), allDataRef.current.length) : null;
+    setHistoryPadding(scale, !!short);
+    if (short) scale.setVisibleLogicalRange(short);
+    return !!short;
+  }, []);
 
   // --- Default view: auto-fit barSpacing + latest bar centered ---
   const applyDefaultView = useCallback(() => {
     if (!chartRef.current) return;
     const ts = chartRef.current.timeScale();
-    const target = TARGET_BAR_SPACING[intervalRef.current] || 8;
+    const profiles = priceStyleRef.current.candle === 'volume-profile';
+    const target = profiles ? PROFILE_SPACING : TARGET_BAR_SPACING[intervalRef.current] || 8;
     ts.applyOptions({ barSpacing: target });
     const dataLen = allDataRef.current.length;
     if (dataLen === 0) { ts.scrollToRealTime(); return; }
+    if (frameShortHistory()) return;
     const chartWidth = chartRef.current.options().width || chartContainerRef.current?.clientWidth || 800;
-    ts.setVisibleLogicalRange(defaultBarsView({
-      defaultView: defaultViewRef.current, chartWidth, barSpacing: target, dataLen,
-    }));
-  }, []);
+    const view = defaultBarsView({
+      defaultView: profiles ? 'fill' : defaultViewRef.current, chartWidth, barSpacing: target, dataLen,
+    });
+    // Keep the daily gutter as history grows past the spacing cap. Other
+    // intervals retain their own zoom and right margin.
+    if (view.from < 0 && intervalRef.current === '1day' && !profiles) {
+      ts.setVisibleLogicalRange(fullHistoryView(dataLen));
+    } else if (view.from < 0) {
+      const span = (view.to - view.from) * dataLen / (dataLen - view.from);
+      ts.setVisibleLogicalRange({ from: 0, to: Math.max(span, chartWidth / MAX_BAR_SPACING) });
+    } else {
+      ts.setVisibleLogicalRange(view);
+    }
+  }, [frameShortHistory]);
 
   // Fit the visible window to a bottom-bar range preset: from the preset's
   // left edge (venue-date arithmetic on chart times) to just past the last
@@ -1681,19 +1348,21 @@ const MarketChart = React.memo(function MarketChart({
     if (data.length === 0) return;
     const ts = chartRef.current.timeScale();
     const start = rangeStartChartSec(rangeKey, data[data.length - 1].time);
+    const firstIdx = start == null ? 0 : data.findIndex((b) => b.time >= start);
+    if (firstIdx === 0 && frameShortHistory()) return;
     if (start == null) { ts.fitContent(); return; }
-    const firstIdx = data.findIndex((b) => b.time >= start);
     ts.setVisibleLogicalRange({
       from: Math.max(firstIdx, 0) - 0.5,
       to: data.length + 1.5, // small future gutter, TradingView-style
     });
-  }, []);
+  }, [frameShortHistory]);
 
   const handleRangeSelect = useCallback((preset: RangePreset) => {
     const target = preset.interval === '4hour' && !supports4hInterval
       ? (preset.fallback ?? '1day')
       : preset.interval;
     setActiveRange(preset.key);
+    autoScalePrices(chartRef.current);
     if (target === intervalRef.current) {
       applyRangeView(preset.key);
       return;
@@ -1709,7 +1378,7 @@ const MarketChart = React.memo(function MarketChart({
     if (!chartRef.current) return;
     const ts = chartRef.current.timeScale();
     const current = ts.options().barSpacing;
-    ts.applyOptions({ barSpacing: Math.min(current * 1.5, 50) });
+    ts.applyOptions({ barSpacing: Math.min(current * 1.5, MAX_BAR_SPACING) });
   }, []);
 
   const handleZoomOut = useCallback(() => {
@@ -1719,18 +1388,32 @@ const MarketChart = React.memo(function MarketChart({
     ts.applyOptions({ barSpacing: Math.max(current / 1.5, 1) });
   }, []);
 
-  const handleScrollToRealTime = useCallback(() => applyDefaultView(), [applyDefaultView]);
+  const profile = useCandleProfiles(chartRef, displayRef, chartDataForHooks, symbol, interval,
+    isCustom && !showBaseline && preferredStyle.candle === 'volume-profile', chart);
+  const profileMode = priceStyle.candle === 'volume-profile';
+  const previousProfile = useRef(profileMode);
+  useEffect(() => {
+    if (previousProfile.current !== profileMode && !activeRange) applyDefaultView();
+    previousProfile.current = profileMode;
+  }, [profileMode, activeRange, applyDefaultView]);
+
+  const handleScrollToRealTime = useCallback(() => {
+    autoScalePrices(chartRef.current);
+    applyDefaultView();
+  }, [applyDefaultView]);
 
   const handleAutoNormalize = useCallback(() => {
     if (!chartRef.current) return;
+    autoScalePrices(chartRef.current);
     const ts = chartRef.current.timeScale();
     // Reset zoom to comfortable bar size, keeping current scroll position
-    ts.applyOptions({ barSpacing: TARGET_BAR_SPACING[intervalRef.current] || 8 });
+    ts.applyOptions({ barSpacing: priceStyleRef.current.candle === 'volume-profile' ? PROFILE_SPACING : TARGET_BAR_SPACING[intervalRef.current] || 8 });
   }, []);
 
   const handleFitAll = useCallback(() => {
-    if (chartRef.current) chartRef.current.timeScale().fitContent();
-  }, []);
+    autoScalePrices(chartRef.current);
+    if (!frameShortHistory()) chartRef.current?.timeScale().fitContent();
+  }, [frameShortHistory]);
 
   const handleToggleAnnotations = useCallback(() => {
     setAnnotationsVisible((prev) => !prev);
@@ -1758,7 +1441,8 @@ const MarketChart = React.memo(function MarketChart({
       return;
     }
     setActiveRange(null); pendingRangeRef.current = null;
-    onIntervalChange?.(key); setIntervalsOpen(false); setIndicatorsOpen(false); setToolsOpen(false); setViewOpen(false);
+    onIntervalChange?.(key);
+    setOpenMenu(null);
   };
 
   // --- Toolbar render helpers (shared between wide & compact layouts) ---
@@ -1766,7 +1450,11 @@ const MarketChart = React.memo(function MarketChart({
   const renderIndicatorsContent = () => (
     <>
       <div className="dropdown-section">
-        <span className="indicator-toggles-label">MA</span>
+        <button type="button" className="indicator-toggles-label indicator-visibility tap-target"
+          title={showMa ? t('marketView:chart.hideMa') : t('marketView:chart.showMa')}
+          aria-label={t('marketView:chart.movingAverages')} aria-pressed={showMa} onClick={toggleMaGroup}>
+          {showMa ? <Eye size={14} /> : <EyeOff size={14} />} MA
+        </button>
         <div className="indicator-toggles">
           {MA_CONFIGS.map(({ period, color }) => (
             <button
@@ -1774,6 +1462,8 @@ const MarketChart = React.memo(function MarketChart({
               type="button"
               className={`indicator-toggle-btn${enabledMaPeriods.includes(period) ? ' indicator-toggle-active' : ''}`}
               style={enabledMaPeriods.includes(period) ? { color, borderColor: color } : undefined}
+              aria-label={`MA${period}`}
+              aria-pressed={enabledMaPeriods.includes(period)}
               onClick={() => handleToggleMa(period)}
             >
               {period}
@@ -1782,15 +1472,21 @@ const MarketChart = React.memo(function MarketChart({
         </div>
       </div>
       <div className="dropdown-section">
-        <span className="indicator-toggles-label">RSI</span>
+        <button type="button" className="indicator-toggles-label indicator-visibility tap-target"
+          title={showRsi ? t('marketView:chart.hideRsi') : t('marketView:chart.showRsi')}
+          aria-pressed={showRsi} onClick={() => setShowRsi(!showRsi)}>
+          {showRsi ? <Eye size={14} /> : <EyeOff size={14} />} RSI
+        </button>
         <div className="indicator-toggles">
           {RSI_PERIODS.map((p) => (
             <button
               key={p}
               type="button"
-              className={`indicator-toggle-btn${rsiPeriod === p ? ' indicator-toggle-active' : ''}`}
-              style={rsiPeriod === p ? { color: 'var(--color-accent-primary)', borderColor: 'var(--color-accent-primary)' } : undefined}
-              onClick={() => handleChangeRsiPeriod(p)}
+              className={`indicator-toggle-btn${activeRsiPeriod === p ? ' indicator-toggle-active' : ''}`}
+              style={activeRsiPeriod === p ? { color: 'var(--color-accent-primary)', borderColor: 'var(--color-accent-primary)' } : undefined}
+              aria-label={`RSI (${p})`}
+              aria-pressed={activeRsiPeriod === p}
+              onClick={() => { setRsiPeriod(p); setShowRsi(true); }}
             >
               {p}
             </button>
@@ -1854,7 +1550,7 @@ const MarketChart = React.memo(function MarketChart({
   );
 
 
-  // Light / Advanced (custom vs TradingView) mode toggle. Inline by default;
+  // Built-in / TradingView mode toggle. Inline by default;
   // tucked into the overflow menu at the narrowest tier (phone widths).
   const renderModeButtons = () => (
     <div className="interval-selector">
@@ -1862,35 +1558,26 @@ const MarketChart = React.memo(function MarketChart({
         type="button"
         data-bracket="chip"
         className={`interval-btn open-style:control-voice${!isTV ? ' interval-btn-active' : ''}`}
-        onClick={() => { setChartMode('custom'); setIndicatorsOpen(false); setToolsOpen(false); setViewOpen(false); }}
+        onClick={() => { setChartMode('custom'); setOpenMenu(null); }}
       >
-        {t('marketView:chart.light')}
+        {t('marketView:chart.builtIn')}
       </button>
       <button
         type="button"
         data-bracket="chip"
         className={`interval-btn open-style:control-voice${isTV ? ' interval-btn-active' : ''}`}
-        onClick={() => { setChartMode('tradingview'); setIndicatorsOpen(false); setToolsOpen(false); setViewOpen(false); }}
+        onClick={() => { setChartMode('tradingview'); setOpenMenu(null); }}
       >
-        {t('marketView:chart.advanced')}
+        {t('marketView:chart.tradingView')}
       </button>
     </div>
   );
 
-  const renderIndicatorReadouts = () => (
-    <>
-      {MA_CONFIGS.filter(({ period }) => enabledMaPeriods.includes(period)).map(({ period, color, label }) => (
-        <span className="indicator-item" key={period}>
-          <span className="indicator-color" style={{ backgroundColor: color }} />
-          {label}: {maValues[period] ?? '\u2014'}
-        </span>
-      ))}
-      <span className="indicator-item">
-        <span className="indicator-color" style={{ backgroundColor: 'var(--color-accent-primary)' }} />
-        {rsiCaption}
-      </span>
-    </>
-  );
+  const indicatorTrigger = useRef<HTMLButtonElement>(null);
+  const hasIndicators = showRsi || showMa;
+  const readouts = <IndicatorReadouts indicators={indicators} decimals={displayCurrency.decimals}
+    periods={enabledMaPeriods} period={activeRsiPeriod} trigger={indicatorTrigger}
+    hideMa={handleToggleMa} hideRsi={() => setShowRsi(false)} />;
 
   const renderViewButtons = () => (
     <>
@@ -1951,19 +1638,19 @@ const MarketChart = React.memo(function MarketChart({
             })}
             {/* "More" dropdown for secondary intervals; at the tightest tier
                 it is the whole picker and reads the current interval. */}
-            <div className="toolbar-dropdown" ref={intervalsDropdownRef} style={{ display: 'inline-flex' }}>
+            <div className="toolbar-dropdown" ref={openMenu === 'intervals' ? openMenuRef : undefined} style={{ display: 'inline-flex' }}>
               <button
                 type="button"
                 data-bracket="chip"
-                className={`interval-btn open-style:control-voice${(intervalsCollapsed || !PRIMARY_INTERVAL_KEYS.has(interval) || intervalsOpen) ? ' interval-btn-active' : ''}`}
-                onClick={() => { setIntervalsOpen((v) => !v); setIndicatorsOpen(false); setToolsOpen(false); setViewOpen(false); }}
+                className={`interval-btn open-style:control-voice${(intervalsCollapsed || !PRIMARY_INTERVAL_KEYS.has(interval) || openMenu === 'intervals') ? ' interval-btn-active' : ''}`}
+                onClick={() => toggleMenu('intervals')}
               >
                 {intervalsCollapsed || !PRIMARY_INTERVAL_KEYS.has(interval)
                   ? INTERVALS.find(({ key }) => key === interval)?.label
                   : t('marketView:chart.more')}
                 <ChevronDown size={10} style={{ marginLeft: 2, opacity: 0.6 }} />
               </button>
-              {intervalsOpen && (
+              {openMenu === 'intervals' && (
                 <div className="toolbar-dropdown-panel interval-dropdown-panel">
                   {INTERVALS.filter(({ key }) => intervalsCollapsed || !PRIMARY_INTERVAL_KEYS.has(key)).map(({ key, label }) => {
                     const isDisabled = isIntervalDisabled(key);
@@ -1988,27 +1675,33 @@ const MarketChart = React.memo(function MarketChart({
           </div>
           {!isTV && (
             <>
+              <PriceStylePicker style={preferredStyle} allowProfile={interval !== '1min'} onChange={next => {
+                setShowBaseline(false);
+                setPriceStyle(next);
+                savePref('priceStyle', next);
+              }} />
               {/* Indicators dropdown — inline until tier 3, then into the menu */}
-              <div className="toolbar-dropdown toolbar-item--indicators" ref={indicatorsDropdownRef}>
+              <div className="toolbar-dropdown toolbar-item--indicators" ref={openMenu === 'indicators' ? openMenuRef : undefined}>
                 <button
                   type="button"
-                  className={`chart-tool-btn${indicatorsOpen ? ' chart-tool-btn-active' : ''}`}
-                  onClick={() => { setIndicatorsOpen((v) => !v); setToolsOpen(false); setViewOpen(false); }}
+                  className={`chart-tool-btn${openMenu === 'indicators' ? ' chart-tool-btn-active' : ''}`}
+                  ref={toolbarLevel < 3 ? indicatorTrigger : undefined}
+                  onClick={() => toggleMenu('indicators')}
                   title={t('marketView:chart.indicators')}
                 >
                   <SlidersHorizontal size={14} />
                 </button>
-                {indicatorsOpen && (
+                {openMenu === 'indicators' && (
                   <div className="toolbar-dropdown-panel">
                     {renderIndicatorsContent()}
                   </div>
                 )}
               </div>
-              {/* Indicator values — read-only readouts; dropped first (tier 1).
+              {/* Indicator shortcuts drop first (tier 1).
                   Beside a host's subrow they ride that row instead. */}
-              {!toolbarSubrow && (
+              {!toolbarSubrow && hasIndicators && (
                 <div className="chart-indicators toolbar-item--values">
-                  {renderIndicatorReadouts()}
+                  {readouts}
                 </div>
               )}
             </>
@@ -2017,20 +1710,20 @@ const MarketChart = React.memo(function MarketChart({
         <div className="chart-tools-right">
           {!isTV && (
             <>
-              {/* Comments on the Light chart, inline at every width, as the
+              {/* Comments on our chart, inline at every width, as the
                   other viewers keep their comment mode one click away. */}
               {chartComments.tools}
               {/* Tools dropdown — inline until tier 3, then into the menu */}
-              <div className="toolbar-dropdown toolbar-item--tools" ref={toolsDropdownRef}>
+              <div className="toolbar-dropdown toolbar-item--tools" ref={openMenu === 'tools' ? openMenuRef : undefined}>
                 <button
                   type="button"
-                  className={`chart-tool-btn${toolsOpen ? ' chart-tool-btn-active' : ''}`}
-                  onClick={() => { setToolsOpen((v) => !v); setIndicatorsOpen(false); setViewOpen(false); }}
+                  className={`chart-tool-btn${openMenu === 'tools' ? ' chart-tool-btn-active' : ''}`}
+                  onClick={() => toggleMenu('tools')}
                   title={t('marketView:chart.chartTools')}
                 >
                   <Settings2 size={14} />
                 </button>
-                {toolsOpen && (
+                {openMenu === 'tools' && (
                   <div className="toolbar-dropdown-panel toolbar-dropdown-panel--right">
                     <div className="dropdown-tool-grid">
                       {renderToolsContent()}
@@ -2046,16 +1739,17 @@ const MarketChart = React.memo(function MarketChart({
                   (tier 2+). Holds only what's been pulled off the row: View at
                   tier 2; + Indicators + Tools at tier 3; + Mode at tier 4. */}
               {toolbarLevel >= 2 && (
-                <div className="toolbar-dropdown toolbar-item--menu" ref={viewDropdownRef}>
+                <div className="toolbar-dropdown toolbar-item--menu" ref={openMenu === 'view' ? openMenuRef : undefined}>
                   <button
                     type="button"
-                    className={`chart-tool-btn${viewOpen ? ' chart-tool-btn-active' : ''}`}
-                    onClick={() => { setViewOpen((v) => !v); setIndicatorsOpen(false); setToolsOpen(false); }}
+                    className={`chart-tool-btn${openMenu === 'view' ? ' chart-tool-btn-active' : ''}`}
+                    ref={toolbarLevel >= 3 ? indicatorTrigger : undefined}
+                    onClick={() => toggleMenu('view')}
                     title={t('marketView:chart.chartSettings')}
                   >
                     <Menu size={14} />
                   </button>
-                  {viewOpen && (
+                  {openMenu === 'view' && (
                     <div className="toolbar-dropdown-panel toolbar-dropdown-panel--right compact-menu-panel">
                       {toolbarLevel >= 4 && showModeSwitch && (
                         <>
@@ -2090,15 +1784,14 @@ const MarketChart = React.memo(function MarketChart({
               )}
             </>
           )}
-          {/* Mode switch. Hidden entirely on mobile — phones only ever show the
-              Light chart. On desktop, Light (custom) mode tucks it into the
-              overflow menu at tier 4 to save room; Advanced (TV) mode keeps it
+          {/* Mode switch, for a user who opted in. Our chart tucks it into the
+              overflow menu at tier 4 to save room; TradingView mode keeps it
               inline so the required TV attribution is never hidden. */}
           {showModeSwitch && (
             <div className={`chart-mode-switcher${!isTV ? ' toolbar-item--mode' : ''}`}>
               {/* TV embed-terms attribution. Sibling of the pill so the pill's
-                  own background stays symmetric. Only shown when Advanced is
-                  active — anchors the attribution to the mode that actually
+                  own background stays symmetric. Only shown in TradingView
+                  mode — anchors the attribution to the mode that actually
                   renders TV content. */}
               {isTV && <TradingViewAttribution />}
               {renderModeButtons()}
@@ -2112,14 +1805,14 @@ const MarketChart = React.memo(function MarketChart({
       {toolbarSubrow && (
         <div className="chart-subrow rule-b">
           {toolbarSubrow}
-          {!isTV && <div className="chart-indicators chart-subrow-readouts">{renderIndicatorReadouts()}</div>}
+          {!isTV && hasIndicators && <div className="chart-indicators chart-subrow-readouts">{readouts}</div>}
         </div>
       )}
 
       {/* ---- Charts area: shared flex container for both modes ---- */}
       <div style={{ flex: 1, position: 'relative', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-        {/* Light chart: always in DOM with layout preserved for screenshot capture.
-            When Advanced is active, positioned absolutely behind TV widget (invisible). */}
+        {/* Our chart: always in DOM with layout preserved for screenshot capture.
+            In TradingView mode, positioned absolutely behind the TV widget (invisible). */}
         <div
           ref={lightWrapperRef}
           className={isTV ? 'light-chart-hidden' : 'light-chart-visible'}
@@ -2134,6 +1827,10 @@ const MarketChart = React.memo(function MarketChart({
               ref={chartContainerRef}
               className="chart-wrapper"
             >
+              {profile && <span className="ha-caption" data-profile={profile.status}>{profile.label}</span>}
+              {priceStyle.candle === 'heikin-ashi' && !showBaseline && (
+                <span className="ha-caption">{t('marketView:priceStyle.actual')}</span>
+              )}
               <CrosshairTooltipLayer
                 store={tooltipStore}
                 containerRef={chartContainerRef}
@@ -2149,10 +1846,14 @@ const MarketChart = React.memo(function MarketChart({
                 drawing: layerDrawing,
                 interval,
               })}
-              {scrollLoading && (
-                <div className="chart-scroll-loading">
-                  <Loader size={16} label={t('marketView:chart.loadingHistory')} style={{ color: 'var(--color-text-secondary)' }} />
-                </div>
+              {historyStatus === 'settled' && interval === '1day' && chartDataForHooks[0] &&
+                <HistoryStart position={historyPosition} time={chartDataForHooks[0].tradeDay ?? chartDataForHooks[0].time} />}
+              {historyStatus === 'loading' && <HistoryLoading className={profile || priceStyle.candle === 'heikin-ashi' ? 'bottom-8' : undefined} />}
+              {(historyStatus === 'failed' || historyStatus === 'rebuild') && (
+                <button type="button" data-html2canvas-ignore="true" onClick={() => historyStatus === 'rebuild' ? setHistoryEpoch(n => n + 1) : history.current?.retry()}
+                  className="tap-target absolute bottom-8 left-2 z-5 rounded-full bg-(--color-bg-elevated) px-3 py-1 text-xs text-(--color-accent-primary) shadow-(--shadow-card)">
+                  {t('marketView:layouts.retryOlder')}
+                </button>
               )}
             </div>
           </div>
@@ -2171,6 +1872,10 @@ const MarketChart = React.memo(function MarketChart({
             <div className="chart-error">
               <div className="chart-error-title">{t('marketView:chart.errorTitle')}</div>
               <div>{t(CHART_ERROR_COPY[error])}</div>
+              <button type="button" className="tap-target mt-3 text-sm font-medium text-(--color-accent-primary) hover:underline"
+                onClick={() => setHistoryEpoch(n => n + 1)}>
+                {t('common.retry')}
+              </button>
             </div>
           )}
 

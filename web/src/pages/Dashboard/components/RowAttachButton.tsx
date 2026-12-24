@@ -3,7 +3,7 @@ import { Paperclip } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Loader } from '@/components/ui/loader';
 import { ContextBus } from '@/lib/contextBus';
-import { getWidgetContextSnapshot } from '../widgets/framework/contextSnapshot';
+import { getWidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import { useToast } from '@/components/ui/use-toast';
 import './RowAttachButton.css';
 

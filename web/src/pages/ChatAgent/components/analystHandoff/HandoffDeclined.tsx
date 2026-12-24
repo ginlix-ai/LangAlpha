@@ -13,6 +13,9 @@ import {
   RunFoldChevron,
   RunStatus,
 } from '../messageList/runCard';
+import { useBotChatMode } from '@/lib/transcriptDisplay';
+import '../bots/botSurface.css';
+import '../bots/BotAttachment.css';
 import { AnalystMark } from './AnalystMark';
 import { plainBrief, type ProposalData } from './handoffModel';
 import { HandoffMetaLine } from './HandoffParts';
@@ -30,9 +33,11 @@ export function HandoffDeclined({ proposal }: { proposal: ProposalData }) {
   const [open, setOpen] = useState(false);
   const statusId = useId();
   const taskId = useId();
+  // In a bot's chat the row sits in an attachment block at a bubble's width.
+  const { bot } = useBotChatMode();
 
   return (
-    <div data-handoff-declined className="@container">
+    <div data-handoff-declined className={cn('@container', bot && 'bot-att py-1')}>
       <RunDisclosure
         open={open}
         onToggle={() => setOpen((v) => !v)}
@@ -46,15 +51,16 @@ export function HandoffDeclined({ proposal }: { proposal: ProposalData }) {
                 {plainBrief(proposal.question)}
               </span>
               <HandoffMetaLine
-                status={<RunStatus id={statusId} glyph={X} words={t('chat.ptcCard.declined')} />}
+                status={<RunStatus id={statusId} glyph={X} words={t('chatView:chat.analystCard.declined')} />}
                 workspaceName={proposal.workspace_name?.trim()}
+                namesAnalyst={!bot}
                 className="text-(--color-text-tertiary)"
               />
             </span>
             {/* The toggle's state is aria-expanded; these words only show it.
                 Narrow, the chevron alone says it. */}
             <span aria-hidden className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-medium text-(--color-text-secondary)">
-              <span className="@max-md:hidden">{open ? t('chat.ptcCard.briefLess') : t('chat.ptcCard.briefMore')}</span>
+              <span className="@max-md:hidden">{open ? t('chatView:chat.analystCard.briefLess') : t('chatView:chat.analystCard.briefMore')}</span>
               <RunFoldChevron open={open} />
             </span>
           </>

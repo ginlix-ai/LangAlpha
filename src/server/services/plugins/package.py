@@ -48,8 +48,8 @@ from src.server.services.plugins.manifest import (
 from src.server.services.plugins.mcp import McpEntryPlan, validate_mcp_document
 from src.server.services.plugins.skills import SkillPlan, collect_skills
 
-from ptc_agent.config.core import VaultBlueprint
-from ptc_agent.core.mcp_sanitize import (
+from harness.config.core import VaultBlueprint
+from harness.core.mcp_sanitize import (
     VAULT_REF_RE,
     iter_arg_flag_pairs,
     looks_like_secret,

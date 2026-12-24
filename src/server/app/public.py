@@ -1,5 +1,6 @@
 """
-Public Share Router — Unauthenticated endpoints for shared thread access.
+Public Router — Unauthenticated endpoints: shared thread access, and the
+packs this server runs, for pages a signed-out visitor sees.
 
 All endpoints use an opaque share_token instead of thread/workspace IDs.
 No auth required. workspace_id is resolved server-side and never exposed.
@@ -23,6 +24,7 @@ Endpoints:
 - GET /api/v1/public/shared/{share_token}/files/read     — Read file content (requires allow_files)
 - GET /api/v1/public/shared/{share_token}/files/serve/{path} — Serve file inline with sandboxed CSP (requires allow_files)
 - GET /api/v1/public/shared/{share_token}/files/download — Download raw file (requires allow_download)
+- GET /api/v1/public/packs                           — The packs this server runs
 """
 
 import json
@@ -31,12 +33,16 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
 from src.observability import observe_replay_stream
+from src.packs import load_packs
 
 from src.server.app.share_access import (
     LINK_NOT_FOUND,
+    DriveAt,
     LinkAccess,
+    WorkspaceAt,
     get_permissions,
     get_shared_thread,
     resolve_link,
@@ -57,7 +63,7 @@ from src.server.database import artifacts as artifacts_db
 from src.server.database.artifacts import Artifact, Version
 from src.server.database.conversation.replay_rows import get_replay_thread_data
 from src.server.database.pool import DATABASE_UNAVAILABLE
-from src.server.database.share_links import KIND_APP
+from src.server.database.share_links import KIND_APP, KIND_DRIVE
 from src.server.services.artifacts import grants as artifact_grants
 from src.server.services.file_grants import grant_prefix, mint_file_grant, seconds_left
 from src.server.services.artifacts.snapshot import (
@@ -68,7 +74,7 @@ from src.server.services.artifacts.snapshot import (
 from src.server.services.preview_base import artifact_base
 from src.server.services.preview_links import signed_url_expires_at
 from src.server.utils.api import PageViewer, Viewer, database_unavailable
-from src.server.utils.error_sanitization import single_line
+from src.utils.error_text import single_line
 from src.server.services.share_redaction import ShareRedaction
 
 logger = logging.getLogger(__name__)
@@ -79,11 +85,35 @@ router = APIRouter(prefix="/api/v1/public", tags=["Public Sharing"])
 router.include_router(share_files_router)
 
 # =============================================================================
+# PACKS
+# =============================================================================
+
+
+class PublicPacksResponse(BaseModel):
+    # The list ``/api/v1/features`` gives a signed-in app, for a page that
+    # renders signed out: it offers only what this server runs.
+    packs: list[str]
+
+
+@router.get("/packs", response_model=PublicPacksResponse)
+async def get_public_packs(response: Response) -> PublicPacksResponse:
+    """The packs this server runs, by name, in the order it runs them. Not
+    stored by any cache in front of the server, so a deploy that changes
+    them is seen at once."""
+    response.headers["Cache-Control"] = "no-store"
+    return PublicPacksResponse(packs=[pack.name for pack in load_packs()])
+
+
+# =============================================================================
 # METADATA
 # =============================================================================
 
 
-async def _latest_shared_version(artifact: Artifact | None) -> tuple[Artifact, Version]:
+def _audience(artifact: Artifact) -> tuple[str | None, str | None]:
+    return artifact.audience, artifact.audience_team_id
+
+
+async def latest_shared_version(artifact: Artifact | None) -> tuple[Artifact, Version]:
     """The record behind a shared file link and the version its visitors see.
 
     A link shared before versions has none until this first asks, which cuts
@@ -95,17 +125,20 @@ async def _latest_shared_version(artifact: Artifact | None) -> tuple[Artifact, V
     if artifact is None or not artifact.shared:
         raise HTTPException(status_code=404, detail=LINK_NOT_FOUND)
     if artifact.shared_seq == 0:
+        admitted = _audience(artifact)
         try:
             artifact = await legacy_snapshot(artifact)
         except LegacyRefused:
             raise HTTPException(status_code=404, detail=LINK_NOT_FOUND) from None
         except SnapshotUnavailable as e:
             logger.warning(
-                f"First version of shared link {artifact.code} unavailable: "
+                f"First version of artifact {artifact.artifact_id} unavailable: "
                 f"{single_line(str(e))}"
             )
             raise HTTPException(status_code=503, detail="File unavailable") from None
-        if not artifact.shared:
+        # The row is read again here: opened to others since, it is not the link
+        # the caller was let in by.
+        if not artifact.shared or _audience(artifact) != admitted:
             raise HTTPException(status_code=404, detail=LINK_NOT_FOUND)
     # The revision and the seq come from one read of the row, so the grant
     # minted from them names a version the row named at that revision. Never
@@ -121,11 +154,22 @@ async def _file_metadata(access: LinkAccess, viewer_id: str | None) -> dict[str,
     else.
 
     The owner reads and comments on the file as it is now, framed through the
-    workspace file grant. A visitor gets a grant for one version at the link's
-    current revision, which each of its files is checked against, so an
-    unshare or the next Update ends it and the page asks here again.
+    workspace file grant; whoever else reads it live is sent to it where they
+    have it (``LinkAccess.place``), which shows the file with everything it
+    does there. A visitor gets a grant for one version at the link's current
+    revision, which each of its files is checked against, so an unshare or
+    the next Update ends it and the page asks here again.
     """
     link = access.link
+    place: dict[str, Any] = {}
+    match access.place:
+        case DriveAt(folder, path):
+            place = {"drive": {"space": folder, "path": path}}
+        case WorkspaceAt(workspace_id, path):
+            place = {"workspace": {"id": workspace_id, "path": path}}
+    if access.owner and place:
+        [kind] = place
+        return {"kind": kind, "name": link.display_title, **place}
     if access.owner:
         grant = await mint_file_grant(link.workspace_id)
         return {
@@ -142,7 +186,7 @@ async def _file_metadata(access: LinkAccess, viewer_id: str | None) -> dict[str,
             "expires_in": seconds_left(grant.expires_at),
         }
 
-    artifact, latest = await _latest_shared_version(link.artifact)
+    artifact, latest = await latest_shared_version(link.artifact)
     seq = latest.seq
     if access.member:
         # Bound to this member, and judged again on every frame request.
@@ -172,6 +216,10 @@ async def _file_metadata(access: LinkAccess, viewer_id: str | None) -> dict[str,
         ),
         "isolated": base is not None,
         "expires_in": seconds_left(visitor.expires_at),
+        # A Drive file's Markdown reads its images from its own folder, and
+        # those it names from the Drive's top without the folders left out.
+        **({"folders_dropped": latest.folders_dropped} if link.kind == KIND_DRIVE else {}),
+        **place,
     }
 
 
@@ -279,13 +327,13 @@ async def get_shared_thread_metadata(
     }
 
 
-async def _shared_thread_for(
+async def shared_thread_link(
     share_token: str, viewer_id: str | None
-) -> tuple[dict[str, Any], member_grants.ThreadGrant | None]:
-    """The thread a token opens for this viewer, with the grant a member's
-    page carries to the replay and file routes. A link that opens to anyone
-    answers as ``get_shared_thread`` does; a members-only one asks a
-    signed-out visitor to sign in and is not found by a non-member."""
+) -> tuple[dict[str, Any], bool]:
+    """The thread a token opens for this viewer, and whether as a member. A
+    link that opens to anyone answers as ``get_shared_thread`` does; a
+    members-only one asks a signed-out visitor to sign in and is not found by
+    a non-member."""
     thread = await get_thread_by_share_token(share_token)
     if not thread:
         raise HTTPException(status_code=404, detail=LINK_NOT_FOUND)
@@ -293,13 +341,24 @@ async def _shared_thread_for(
     if thread_audience(get_permissions(thread)) != ORGANIZATION:
         if not await serves_public_links(owner_id):
             raise HTTPException(status_code=404, detail=LINK_NOT_FOUND)
-        return thread, None
+        return thread, False
     if viewer_id is None:
         raise members_only()
     if not member_grants.can_hold(viewer_id) or not await admits_member(
         viewer_id, owner_id
     ):
         raise HTTPException(status_code=404, detail=LINK_NOT_FOUND)
+    return thread, True
+
+
+async def _shared_thread_for(
+    share_token: str, viewer_id: str | None
+) -> tuple[dict[str, Any], member_grants.ThreadGrant | None]:
+    """:func:`shared_thread_link`, with the grant a member's page carries to
+    the replay and file routes."""
+    thread, member = await shared_thread_link(share_token, viewer_id)
+    if not member or viewer_id is None:
+        return thread, None
     return thread, await member_grants.mint_thread_grant(share_token, viewer_id)
 
 
@@ -395,8 +454,7 @@ async def replay_shared_thread(share_token: str):
 def _shared_user_message(redaction: ShareRedaction, data: dict[str, Any]) -> dict[str, Any]:
     """A turn's user message as a viewer may read it.
 
-    The run ids stay out: they exist for the owner's report-back catch-up and
-    report rows, neither of which a public viewer has.
+    Only the owner needs run IDs for catch-up, reports and order links.
     """
     content, metadata = redaction.query(
         {
@@ -406,7 +464,7 @@ def _shared_user_message(redaction: ShareRedaction, data: dict[str, Any]) -> dic
         }
     )
     return {
-        **{k: v for k, v in data.items() if k not in ("run_id", "report_run_id")},
+        **{k: v for k, v in data.items() if k not in ("run_id", "open_run_id", "report_run_id")},
         "content": content,
         "metadata": metadata,
     }

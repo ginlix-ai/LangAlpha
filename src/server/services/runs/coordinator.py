@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Coroutine, Dict, Optional
 from uuid import uuid4
 
+from src.server.contracts.msg_types import AGENT_MSG_TYPE
 from src.server.contracts.status import run_end_stopper, unreachable_facts
 from src.server.contracts.turn_kinds import RUN_ORIGIN_META, classify_origin
 from src.server.database.runs import lifecycle as tl_db
@@ -35,7 +36,7 @@ from src.server.services.runs.pending_input import (
     untaken_input_metadata,
     untaken_input_stamp,
 )
-from src.server.utils.error_sanitization import sanitize_error_text
+from src.utils.error_text import sanitize_error_text
 
 __all__ = [
     "RunCoordinator",
@@ -136,9 +137,9 @@ class RunHandle:
         saver when fenced, else the global pooled saver."""
         if self.guard is not None:
             return self.guard.saver
-        from src.server.app import setup
+        from src.server import runtime
 
-        return setup.checkpointer
+        return runtime.checkpointer
 
 
 def _stamp_untaken_input(
@@ -215,7 +216,8 @@ class RunCoordinator:
         (idempotent retransmit — reconnect to the existing run, guard
         released first), AttemptConflictError, StaleForkError (409, the
         fork's branch moved after validation, or a run started after the
-        ``run_horizon`` a HITL answer was read at), or WriterGuardUnavailable
+        ``run_horizon`` a HITL answer was read at), StaleRetryError (a retry
+        whose predecessor is no longer the latest attempt), or WriterGuardUnavailable
         (503 — pinned-session budget/lock bounded refusal). A server-minted
         request_key is the legacy fallback only; callers should supply one
         for dedup to mean anything.
@@ -229,15 +231,15 @@ class RunCoordinator:
         from src.server.services import writer_guard as wg
 
         # START stamps the producer on the run and on its query row, so no
-        # caller names it: the full agent is the only one left.
+        # caller names it: every run is the agent's.
         metadata = {
-            "msg_type": "ptc",
+            "msg_type": AGENT_MSG_TYPE,
             **(run_metadata or {}),
             **untaken_input_metadata(pending_input or {}),
         }
         if query is not None:
             query = replace(
-                query, metadata={"msg_type": "ptc", **(query.metadata or {})}
+                query, metadata={"msg_type": AGENT_MSG_TYPE, **(query.metadata or {})}
             )
         # START-stamp identity onto the durable row: finalize/recovery paths
         # build the user-feed event from row metadata alone, with no in-process
@@ -311,9 +313,7 @@ class RunCoordinator:
             from src.server.services.thread_control_stream import (
                 announce_run_started,
             )
-            from src.server.services.thread_lifecycle_feed import (
-                publish_run_started,
-            )
+            from src.server.services.runs.user_feed import publish_run_started
 
             async def _feed_hint_bounded() -> None:
                 try:
@@ -632,13 +632,13 @@ class RunCoordinator:
         settles one. Without them a retry replays the turn before this one,
         or finds no checkpoint at all on a new thread. A failed read stamps
         nothing and moves no pointer, as on the owner's path."""
-        from src.server.app import setup
+        from src.server import runtime
         from src.server.services.runs.pending_input import read_untaken_input
         from src.server.utils.checkpoint_helpers import newest_checkpoint
 
         try:
             run = await tl_db.get_run(run_id)
-            saver = setup.checkpointer
+            saver = runtime.checkpointer
             newest = await newest_checkpoint(saver, thread_id) if saver else None
         except Exception:
             logger.warning(
@@ -765,9 +765,9 @@ class RunCoordinator:
         if guard is not None and guard.usable:
             saver = guard.saver
         else:
-            from src.server.app import setup
+            from src.server import runtime
 
-            saver = setup.checkpointer
+            saver = runtime.checkpointer
         if not saver:
             return None
         return await newest_checkpoint(saver, handle.thread_id)
@@ -788,15 +788,16 @@ class RunCoordinator:
         self._schedule_keep_updated(run)
         self._schedule_activity_stamp(run)
         self._schedule_archive_prune(thread_id)
+        self._schedule_bot_notes(thread_id, run)
         self._nudge_hook_drainer()
 
     def _nudge_hook_drainer(self) -> None:
         """Post-commit hint only — the drainer's poll is the delivery
         guarantee, so a failed nudge is never an error."""
         try:
-            from src.server.services.hook_outbox import HookOutboxDrainer
+            from src.server.ports.outbox import nudge
 
-            HookOutboxDrainer.get_instance().nudge()
+            nudge()
         except Exception:
             logger.warning("[RunCoordinator] hook drainer nudge failed", exc_info=True)
 
@@ -840,6 +841,29 @@ class RunCoordinator:
                 exc_info=True,
             )
 
+    def _schedule_bot_notes(self, thread_id: str, run: Optional[Dict[str, Any]]) -> None:
+        # Only a run on a bot's own conversation names its bot, so every
+        # other thread's ending reads nothing here.
+        from src.server.database.runs.hook_jobs import BOT_RUN_META, REPLY_PAYER_META
+        from src.server.services.bots.notes import keep_notes_current
+
+        meta = (run or {}).get("metadata") or {}
+        bot_id, user_id = meta.get(BOT_RUN_META), meta.get("user_id")
+        if not bot_id or not user_id:
+            return
+        try:
+            spawn_protected(
+                keep_notes_current(
+                    str(bot_id), str(user_id), thread_id, reply_payer=meta.get(REPLY_PAYER_META)
+                ),
+                f"bot-notes-{thread_id}",
+            )
+        except Exception:
+            logger.warning(
+                f"[RunCoordinator] bot notes scheduling failed for {thread_id}",
+                exc_info=True,
+            )
+
     def _schedule_keep_updated(self, run: Optional[Dict[str, Any]]) -> None:
         # From the row's START stamp, as the export's workspace is.
         meta = (run or {}).get("metadata") or {}
@@ -847,7 +871,7 @@ class RunCoordinator:
         if not workspace_id or not user_id:
             return
         try:
-            from src.server.services.artifacts.snapshot import keep_updated_after_turn
+            from src.server.services.artifacts.following import keep_updated_after_turn
 
             spawn_protected(
                 keep_updated_after_turn(

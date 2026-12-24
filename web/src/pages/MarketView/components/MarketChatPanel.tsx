@@ -21,14 +21,16 @@ import { MessageActionsProvider } from '../../ChatAgent/components/messageList/M
 import { useMessageActionBundles } from '../../ChatAgent/components/chatView/useMessageActionBundles';
 import { useWidgetPromptActions } from '../../ChatAgent/components/chatView/useWidgetPromptActions';
 import { newThreadCarry } from '../../ChatAgent/components/chatView/newThreadCarry';
+import { ThreadMessageContext, useThreadMessageAction } from '../../ChatAgent/contexts/ThreadMessageContext';
 import { usePublishFile } from '../../ChatAgent/components/chatView/usePublishFile';
 import { useComposerGiveBack } from '../../ChatAgent/components/chatView/useComposerGiveBack';
 import { SubagentTelemetryContext, useHistoryTelemetry } from '../../ChatAgent/components/SubagentTelemetryContext';
 import { CliQueueLine } from '../../ChatAgent/components/CliQueueNotice';
-import { ChartSurfaceContext, type ChartSurface } from '../../ChatAgent/contexts/ChartSurfaceContext';
+import { ChartSurfaceContext, type ChartSurface } from '@/packs/finance/chat/ChartSurfaceContext';
 import { WorkspaceProvider } from '../../ChatAgent/contexts/WorkspaceContext';
 import { computerFolders } from '../../ChatAgent/utils/agentPaths';
 import { useChatMessages } from '../../ChatAgent/hooks/useChatMessages';
+import { useSharedThreadView } from '../../ChatAgent/hooks/useSharedThreadView';
 import { useComputerRoots } from '../../ChatAgent/hooks/useComputers';
 import { useThreadModel } from '../../ChatAgent/hooks/useThreadModel';
 import { useThreadSubagents } from '../../ChatAgent/hooks/useThreadSubagents';
@@ -36,13 +38,13 @@ import { useThreadTuning } from '../../ChatAgent/hooks/useThreadTuning';
 import { RetiredModelNotice } from '../../ChatAgent/components/chatView/RetiredModelNotice';
 import { useComposerNotices } from '../../ChatAgent/components/chatView/useComposerNotices';
 import { useNextSummary } from '../../ChatAgent/hooks/useNextSummaryHint';
-import { DispatchStatusProvider } from '../../ChatAgent/hooks/usePTCDispatchStatus';
+import { DispatchStatusProvider } from '../../ChatAgent/hooks/useAnalystDispatchStatus';
 import { useStreamFollow } from '../../ChatAgent/components/chatView/transcriptFollow';
 import { useTranscriptFollow } from '../../ChatAgent/components/chatView/useTranscriptFollow';
 import { useActiveThreadPublisher } from '@/lib/threadLifecycle/useActiveThreadPublisher';
 import { appendPathSuffix, getPreviewUrl, previewFailure, summarizeThread, offloadThread, type NextSummary } from '../../ChatAgent/utils/api';
 import { attachmentSendParts, type AttachmentMeta } from '../../ChatAgent/utils/fileUpload';
-import type { WidgetSendParts } from '../../ChatAgent/utils/widgetPrompt';
+import { snapshotSendParts, type WidgetSendParts } from '../../ChatAgent/utils/widgetPrompt';
 import type { SendOptions } from '../../ChatAgent/session/types';
 import type { SubagentInfo } from '../../ChatAgent/components/ToolCallDetailView';
 import { useToolCallLookup } from '../../ChatAgent/components/chatView/toolCallLookup';
@@ -62,6 +64,7 @@ import type { ArtifactCommentRef } from '../../ChatAgent/components/artifactComm
 import { useMarketCommentSends } from '../hooks/useMarketCommentSends';
 import './MarketPanel.css';
 import { draftKeys } from '@/lib/composerDrafts';
+import { turnModelsOf } from '@/lib/modelTuning';
 
 /** Compact status banner shown above the input (interrupt, compaction, etc.). */
 function bannerStyle(background: string): React.CSSProperties {
@@ -77,18 +80,15 @@ function bannerStyle(background: string): React.CSSProperties {
   };
 }
 
-/** Slash-command shapes emitted by ChatInput (skill/subagent pills, action verbs). */
-interface SlashCommandLike {
-  type: string;
-  name: string;
-  skillName?: string;
-}
 interface ActionCommandLike {
   name: string;
   type?: string;
 }
 
 interface MarketChatPanelProps {
+  hidden?: boolean;
+  onShowChat?: () => void;
+  readLayout?: () => string | null | undefined;
   symbol: string;
   /** Current chart interval — tells the agent which timeframe to annotate. */
   interval: string;
@@ -103,6 +103,8 @@ interface MarketChatPanelProps {
    *  `selectedWorkspaceId` is held back as null until it is. */
   workspacePending?: boolean;
   onWorkspaceChange: (id: string) => void;
+  captureStatus?: React.ReactNode;
+  layoutActive?: boolean;
   chartImage: string | null;
   chartImageDesc: string | null;
   onCaptureChart: () => Promise<void> | void;
@@ -212,12 +214,17 @@ interface ChatBodyProps extends MarketChatPanelProps {
 function ChatBody(props: ChatBodyProps): React.ReactElement {
   const {
     symbol,
+    hidden,
+    onShowChat,
+    readLayout,
     interval,
     scope,
     onScopeChange,
     workspaces,
     selectedWorkspaceId,
     onWorkspaceChange,
+    captureStatus,
+    layoutActive,
     chartImage,
     chartImageDesc,
     onCaptureChart,
@@ -254,7 +261,10 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   // ChatInput handle — lets edit/regenerate/retry read the current model picker.
   const chatInputRef = useRef<ChatInputHandle>(null);
   // The chart's "ask about this layer" lands in this composer as a pill.
-  useChartAskHandler((req) => chatInputRef.current?.addContext(layerAskContext(req)));
+  useChartAskHandler((req) => {
+    onShowChat?.();
+    chatInputRef.current?.addContext(layerAskContext(req));
+  });
   const { collectViews } = useChartComposer();
   // Set when the user stops a running turn, so the input placeholder reflects it.
   const [wasStopped, setWasStopped] = useState(false);
@@ -275,7 +285,8 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   const chartSurface = useMemo<ChartSurface>(
     () => ({
       chartPresent: true,
-      activeSymbol: symbol ? symbol.toUpperCase() : undefined,
+      // Layouts don't paint annotation layers. Offer a jump even on the same ticker.
+      activeSymbol: layoutActive ? undefined : symbol?.toUpperCase(),
       // Raw interval, not normalized: the chip compares this against a
       // layer's timeframe to decide "shown vs jump". A view-only interval
       // like 1s (which collapses to 1day) must NOT read as active for a 1day
@@ -283,7 +294,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
       activeTimeframe: interval,
       onJumpToChart,
     }),
-    [symbol, interval, onJumpToChart],
+    [symbol, interval, layoutActive, onJumpToChart],
   );
 
   // Open the served-HTML preview. The SSE artifact carries only a port, so —
@@ -350,7 +361,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     stopWorkflow,
     getSubagentHistory,
     getTaskRuns,
-    // HITL handlers: ask-user questions, workspace/PTC/secretary proposals,
+    // HITL handlers: ask-user questions, workspace/hand-off/secretary proposals,
     // credit pauses and tool approvals. Without these wired into MessageList the
     // cards render but their Accept/Decline buttons are dead.
     handleAnswerQuestion,
@@ -359,8 +370,8 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     handleRejectCreateWorkspace,
     handleApproveStartQuestion,
     handleRejectStartQuestion,
-    handleApprovePTCAgent,
-    handleRejectPTCAgent,
+    handleApproveAnalyst,
+    handleRejectAnalyst,
     handleApproveSecretaryAction,
     handleRejectSecretaryAction,
     handleResumeCreditPause,
@@ -387,7 +398,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
 
   // The market panel's thread is what the user is looking at — same active
   // contract as ChatAgent (no unseen dot for watched finishes, seen on open).
-  useActiveThreadPublisher(threadId);
+  useActiveThreadPublisher(hidden ? null : threadId);
   // The thread once the server has named it; undefined for a new chat.
   const realThreadId = threadId && threadId !== '__default__' ? threadId : undefined;
 
@@ -439,13 +450,14 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     workspaceId: activeWorkspaceId,
     running: isLoading,
     watch: chat.watchCommentSends,
+    chatCovered: () => !!hidden,
     sendToChat: (artifactComments) => whenTaken((onTaken) => {
-      const market = buildMarketSendContexts(symbol, interval, collectViews());
-      return handleSendMessage('', [market.skill], null, {
+      const market = buildMarketSendContexts(symbol, interval, collectViews(), readLayout?.());
+      return handleSendMessage('', market.contexts, null, {
         ...readComposerOptions(),
         artifactComments,
         onTaken,
-        ...(market.chartViews.length > 0 ? { chartViews: market.chartViews } : {}),
+        ...(market.chartViews.length > 0 ? { packContext: { chart_views: market.chartViews } } : {}),
         subagentsAllowed: subagentsToSend,
         ...tuningToSend,
       });
@@ -458,29 +470,18 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   // Send: shape attachments + chart screenshot like ChatAgent does.
   const handleSend = useCallback(
     ({ message, files, commands, modelOptions }: ComposerSend) => {
-      const slashCommands = commands as SlashCommandLike[];
-      const send = buildMarketSendContexts(symbol, interval, collectViews());
-      const contexts: Record<string, unknown>[] = [send.skill];
-
-      // Skill contexts from typed slash commands (mirrors ChatView). Skip a
-      // second chart-annotation context — it's always injected above.
-      for (const cmd of slashCommands) {
-        if (cmd.type === 'skill' && cmd.skillName && cmd.skillName !== 'chart-annotation') {
-          contexts.push({ type: 'skills', name: cmd.skillName });
-        } else if (cmd.type === 'subagent') {
-          contexts.push({ type: 'directive', content: 'User wishes you to complete this task using subagents.' });
-        }
-      }
-
+      const send = buildMarketSendContexts(symbol, interval, collectViews(), readLayout?.(), commands);
+      const { contexts } = send;
       const metaItems: AttachmentMeta[] = [];
 
       if (chartImage) {
         contexts.push({ type: 'image', data: chartImage, description: chartImageDesc || undefined });
-        metaItems.push({ name: chartImageDesc || 'Chart', type: 'image', size: 0, dataUrl: chartImage });
+        metaItems.push({ name: chartImageDesc?.split('\n')[0] || 'Chart', type: 'image', size: 0, dataUrl: chartImage });
       }
       const attached = attachmentSendParts(files);
       contexts.push(...attached.contexts);
       metaItems.push(...attached.meta);
+      contexts.push(...snapshotSendParts(modelOptions.widgetSnapshots).contexts);
 
       const additionalContext = contexts.length > 0 ? contexts : null;
       const attachmentMeta = metaItems.length > 0 ? metaItems : null;
@@ -490,13 +491,13 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
       handleSendMessage(message, additionalContext, attachmentMeta, {
         ...modelOptions,
         ...(artifactComments ? { artifactComments } : {}),
-        ...(send.chartViews.length > 0 ? { chartViews: send.chartViews } : {}),
+        ...(send.chartViews.length > 0 ? { packContext: { chart_views: send.chartViews } } : {}),
         subagentsAllowed: subagentsToSend,
         ...tuningToSend,
       });
       onClearChartImage();
     },
-    [symbol, interval, chartImage, chartImageDesc, handleSendMessage, onClearChartImage, subagentsToSend, tuningToSend, collectViews, takeQueuedComments],
+    [symbol, interval, chartImage, chartImageDesc, handleSendMessage, onClearChartImage, subagentsToSend, tuningToSend, collectViews, readLayout, takeQueuedComments],
   );
 
   // Stop the running turn (the input's Stop button). Mirrors ChatView: the hook's
@@ -518,14 +519,14 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     if (!realThreadId) return;
     const thread = forThread(realThreadId);
 
-    const surfaceActionError = (err: unknown, fallbackKey: string, busyKey = 'chat.compactBusy') => {
+    const surfaceActionError = (err: unknown, fallbackKey: string, busyKey = 'chatView:chat.compactBusy') => {
       const resp = (err as { response?: { status?: number; data?: unknown } } | undefined)?.response;
       const detail = ((resp?.data ?? undefined) as { detail?: unknown } | undefined)?.detail;
       if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
         const obj = detail as { code?: string; message?: string };
         // A user Stop cancels the backend call; the shared cancellation wrapper
         // returns 409 {code: "request_cancelled"} — report a clean stop, not an error.
-        if (obj.code === 'request_cancelled') { thread.insertNotification(t('chat.compactionStopped'), 'info'); return; }
+        if (obj.code === 'request_cancelled') { thread.insertNotification(t('chatView:chat.compactionStopped'), 'info'); return; }
         if (obj.code === 'workflow_active') { thread.insertNotification(t(busyKey), 'warning'); return; }
         if (typeof obj.message === 'string' && obj.message.length > 0) { thread.insertNotification(obj.message, 'warning'); return; }
         thread.insertNotification(t(fallbackKey), 'warning');
@@ -541,25 +542,25 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
         .then((data: Record<string, unknown>) => {
           setIsCompacting?.(false);
           thread.landCompaction({
-            notice: t('chat.compactedNotification', { from: data.original_message_count }),
+            notice: t('chatView:chat.compactedNotification', { from: data.original_message_count }),
             detail: (data.summary_text as string | undefined) || undefined,
           });
         })
-        .catch((err: unknown) => { surfaceActionError(err, 'chat.compactionError'); setIsCompacting?.(false); });
+        .catch((err: unknown) => { surfaceActionError(err, 'chatView:chat.compactionError'); setIsCompacting?.(false); });
     } else if (cmd.name === 'offload') {
       setIsCompacting?.('offload');
       offloadThread(realThreadId)
         .then((data: Record<string, unknown>) => {
           setIsCompacting?.(false);
           thread.landCompaction({
-            notice: t('chat.offloadedNotification', {
+            notice: t('chatView:chat.offloadedNotification', {
               args: (data.offloaded_args as number) || 0,
               reads: (data.offloaded_reads as number) || 0,
             }),
             nextSummary: (data.next_summary as NextSummary | null | undefined) ?? null,
           });
         })
-        .catch((err: unknown) => { surfaceActionError(err, 'chat.compactionError', 'chat.offloadBusy'); setIsCompacting?.(false); });
+        .catch((err: unknown) => { surfaceActionError(err, 'chatView:chat.compactionError', 'chatView:chat.offloadBusy'); setIsCompacting?.(false); });
     }
   }, [realThreadId, setIsCompacting, forThread, t]);
 
@@ -587,13 +588,14 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   // A widget's prompt calls send as the box's send would, with the chart's
   // skill and views; a new chat opens in the panel, as its "new chat" does.
   const sendFromWidget = (text: string, parts: WidgetSendParts, options: SendOptions) => {
-    const market = buildMarketSendContexts(symbol, interval, collectViews());
-    return handleSendMessage(text, [market.skill, ...parts.contexts], null, {
-      ...options, ...parts.options, ...(market.chartViews.length > 0 ? { chartViews: market.chartViews } : {}),
+    const market = buildMarketSendContexts(symbol, interval, collectViews(), readLayout?.());
+    return handleSendMessage(text, [...market.contexts, ...parts.contexts], null, {
+      ...options, ...parts.options, ...(market.chartViews.length > 0 ? { packContext: { chart_views: market.chartViews } } : {}),
     });
   };
   const widgetPrompts = useWidgetPromptActions({
     chatInputRef,
+    sendHeld: isLoadingHistory || !!pendingInterrupt || !!captureStatus || !!isCompacting,
     send: (text, parts) => sendFromWidget(text, parts, { ...readComposerOptions(), subagentsAllowed: subagentsToSend, ...tuningToSend }),
     openThread: (text, parts, carry) => onStartThread({ text, parts, options: carry }),
     readCarry: () => newThreadCarry(readComposerOptions(), threadSubagents, threadTuning.tuning),
@@ -613,6 +615,15 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   }, [firstSend, sendFirst]);
 
   const { onPublishFile, dialog: publishDialog } = usePublishFile(activeWorkspaceId);
+  const { othersTurn } = useSharedThreadView(
+    publishDialog && isLoading ? activeWorkspaceId : null, messages, isLoading, pendingInterrupt,
+  );
+  const threadMessage = useThreadMessageAction({
+    workspaceId: othersTurn ? null : activeWorkspaceId,
+    chat,
+    handleSendMessage,
+    readOptions: () => ({ ...readComposerOptions(), subagentsAllowed: subagentsToSend, ...tuningToSend }),
+  });
   // The panel's transcript action surface, identity-stable across streamed
   // chunks: the chat engine rebuilds its handlers per render, and a fresh
   // value here would re-render every settled bubble in the panel.
@@ -626,8 +637,8 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     onRejectCreateWorkspace: handleRejectCreateWorkspace,
     onApproveStartQuestion: handleApproveStartQuestion,
     onRejectStartQuestion: handleRejectStartQuestion,
-    onApprovePTCAgent: handleApprovePTCAgent,
-    onRejectPTCAgent: handleRejectPTCAgent,
+    onApproveAnalyst: handleApproveAnalyst,
+    onRejectAnalyst: handleRejectAnalyst,
     onApproveSecretaryAction: handleApproveSecretaryAction,
     onRejectSecretaryAction: handleRejectSecretaryAction,
     onResumeCreditPause: handleResumeCreditPause,
@@ -648,7 +659,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     chatInputRef,
   });
 
-  // In the Chief of Staff, carry the source thread/workspace into a PTC-agent
+  // In the Chief of Staff, carry the source thread/workspace into a hand-off
   // proposal so its "open in chat" deep-link lands back here. Null in a
   // workspace, since only the Chief of Staff hands work off to the workspaces.
   // Memoized: a fresh object per render would defeat the memoized bubbles downstream.
@@ -657,6 +668,8 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     [scope, realThreadId, activeWorkspaceId],
   );
 
+  // What each turn on screen ran, for the composer's persistent rule.
+  const threadTurnModels = useMemo(() => turnModelsOf(messages), [messages]);
   const showQuickQueries = messages.length === 0 && !isLoading && !isLoadingHistory;
 
   // Continue the current conversation in the full ChatView page. `/chat/t/:id`
@@ -676,25 +689,13 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     gap: 5,
     flexShrink: 0,
     padding: '4px 10px',
-    background: 'transparent',
-    border: '1px solid var(--color-border-default)',
     borderRadius: 8,
-    color: 'var(--color-text-secondary)',
     fontSize: '0.75rem',
     fontWeight: 500,
     cursor: 'pointer',
     transition: 'background var(--motion-quick) var(--ease-out), border-color var(--motion-quick) var(--ease-out), color var(--motion-quick) var(--ease-out)',
   };
-  const headerBtnHover = (e: React.MouseEvent<HTMLButtonElement>) => {
-    e.currentTarget.style.background = 'var(--color-bg-hover)';
-    e.currentTarget.style.borderColor = 'var(--color-border-elevated)';
-    e.currentTarget.style.color = 'var(--color-text-primary)';
-  };
-  const headerBtnLeave = (e: React.MouseEvent<HTMLButtonElement>) => {
-    e.currentTarget.style.background = 'transparent';
-    e.currentTarget.style.borderColor = 'var(--color-border-default)';
-    e.currentTarget.style.color = 'var(--color-text-secondary)';
-  };
+  const headerBtnClass = 'border border-(--color-border-default) text-(--color-text-secondary) hover:bg-(--color-bg-hover) hover:border-(--color-border-elevated) hover:text-(--color-text-primary)';
 
   // Session title: first user message text (truncated) or fallback to "New chat".
   const newChatLabel = t('marketView:chatHistory.newChat');
@@ -737,9 +738,8 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
             type="button"
             onClick={handleOpenInChat}
             title={t('marketView:chatPanel.openInChat')}
+            className={headerBtnClass}
             style={headerBtnStyle}
-            onMouseEnter={headerBtnHover}
-            onMouseLeave={headerBtnLeave}
           >
             <MessageSquare style={{ width: 13, height: 13 }} />
             {t('marketView:chatPanel.openInChat')}
@@ -748,9 +748,8 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
           <button
             type="button"
             onClick={onReturnToChat}
+            className={headerBtnClass}
             style={headerBtnStyle}
-            onMouseEnter={headerBtnHover}
-            onMouseLeave={headerBtnLeave}
           >
             <ArrowLeft style={{ width: 13, height: 13 }} />
             {t('marketView:chatPanel.returnToChat')}
@@ -790,7 +789,9 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
                     />
                   </DispatchStatusProvider>
                 </MessageActionsProvider>
-                {publishDialog}
+                <ThreadMessageContext value={threadMessage}>
+                  {publishDialog}
+                </ThreadMessageContext>
               </SubagentTelemetryContext>
             </ChartSurfaceContext>
             {messageError && (
@@ -834,7 +835,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
                 <span style={{ position: 'absolute', display: 'inline-flex', height: '100%', width: '100%', borderRadius: '9999px', background: 'var(--color-accent-primary)', opacity: 0.6 }} className="animate-ping motion-reduce:animate-none" />
                 <span style={{ position: 'relative', display: 'inline-flex', borderRadius: '9999px', height: 8, width: 8, background: 'var(--color-accent-primary)' }} />
               </span>
-              <span>{t('chat.backgroundTasksRunning')}</span>
+              <span>{t('chatView:chat.backgroundTasksRunning')}</span>
             </div>
           )}
           {workspaceStarting && (
@@ -842,7 +843,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
               <span aria-hidden="true" style={{ flexShrink: 0 }}>
                 <Loader size={14} className="text-(--color-accent-primary)" />
               </span>
-              <span>{t(workspaceStarting === 'archived' ? 'chat.workspaceRestoring' : 'chat.workspaceStarting')}</span>
+              <span>{t(workspaceStarting === 'archived' ? 'chatView:chat.workspaceRestoring' : 'chatView:chat.workspaceStarting')}</span>
             </div>
           )}
           {cliQueue && <CliQueueLine wait={cliQueue} />}
@@ -851,10 +852,10 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
               <span aria-hidden="true" style={{ flexShrink: 0 }}>
                 <Loader size={14} className="text-(--color-accent-primary)" />
               </span>
-              <span>{t(isCompacting === 'offload' ? 'chat.offloading' : 'chat.compacting')}</span>
+              <span>{t(isCompacting === 'offload' ? 'chatView:chat.offloading' : 'chatView:chat.compacting')}</span>
               {isCompacting === 'summarize' && compactionTokens != null && (
                 <span className="tabular-nums" style={{ color: 'var(--color-text-quaternary)' }}>
-                  {t('chat.compactingTokens', { value: compactNumber(compactionTokens, locale) })}
+                  {t('chatView:chat.compactingTokens', { value: compactNumber(compactionTokens, locale) })}
                 </span>
               )}
             </div>
@@ -865,8 +866,10 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
         </div>
       )}
 
-      {/* Input */}
+      {captureStatus}
       <ChatInput
+        threadTurnModels={threadTurnModels}
+        sendHeld={!!captureStatus}
         ref={chatInputRef}
         onSend={handleSend}
         draftKey={threadId && threadId !== '__default__' ? draftKeys.thread(threadId) : draftKeys.market}
@@ -904,7 +907,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
         )}
         placeholder={
           wasStopped && !isLoading && !pendingInterrupt
-            ? t('chat.placeholderStopped')
+            ? t('chatView:chat.placeholderStopped')
             : (commentDeck.placeholder ?? placeholder ?? t('marketView:chatPanel.defaultPlaceholder'))
         }
         threadModels={threadModels}
@@ -914,7 +917,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
         notices={notices}
       />
 
-      <MarketDetailDialog payload={dialogPayload} onClose={handleCloseDialog} getToolCallProcess={getToolCallProcess} />
+      <MarketDetailDialog payload={hidden ? null : dialogPayload} onClose={handleCloseDialog} getToolCallProcess={getToolCallProcess} />
     </div>
   );
 }

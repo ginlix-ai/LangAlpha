@@ -15,7 +15,7 @@ import json
 import logging
 from typing import AsyncGenerator, Optional
 
-from ptc_agent.agent.middleware.background_subagent.redis_stream import (
+from harness.agent.middleware.background_subagent.redis_stream import (
     read_task_meta,
     run_stream_key,
 )

@@ -15,16 +15,16 @@ from unittest.mock import MagicMock, patch
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-from ptc_agent.agent.middleware.skills.content import (
+from harness.agent.middleware.skills.content import (
     SkillPrefixResult,
     loaded_skill_marker,
 )
-from ptc_agent.agent.middleware.skills.middleware import (
+from harness.agent.middleware.skills.middleware import (
     SkillsMiddleware,
     _append_body_to_last_human,
 )
 
-MW = "ptc_agent.agent.middleware.skills.middleware"
+MW = "harness.agent.middleware.skills.middleware"
 
 
 def _config(skill_contexts=None, skill_dirs=None):

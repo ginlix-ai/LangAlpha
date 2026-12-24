@@ -1,0 +1,15 @@
+#!/bin/sh
+# Run while building the backend images (deploy/Dockerfile.backend and
+# deploy/Dockerfile.dev), once OPENSSL_CONF names deploy/openssl.cnf. Fails the
+# build when the image's OpenSSL is older than 3.5, which lacks the key-exchange
+# groups that file asks for, or when OpenSSL cannot apply a line of the file,
+# which it otherwise skips silently: read with diagnostics on, such a line is
+# an error.
+set -eu
+
+python -c "import ssl, sys; ssl.OPENSSL_VERSION_INFO >= (3, 5) or sys.exit('OpenSSL 3.5 or later is required; this base has ' + ssl.OPENSSL_VERSION)"
+
+check=$(mktemp)
+trap 'rm -f "$check"' EXIT
+printf 'config_diagnostics = 1\n.include %s\n' "$OPENSSL_CONF" > "$check"
+OPENSSL_CONF="$check" python -c "import ssl; ssl.create_default_context()"

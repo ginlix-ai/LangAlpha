@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from src.packs.finance.wakeups import listing as finance_listing
 from src.server.services.wakeups import listing, price_reading
 from tests.unit.server.services.wakeups.rows import base_row
 
@@ -59,7 +60,7 @@ async def test_a_slow_vendor_lists_the_wakeups_without_prices(monkeypatch):
 
     monkeypatch.setattr(price_reading, "get_market_data_provider", provider)
     monkeypatch.setattr(price_reading, "listing_snapshots", stalls)
-    monkeypatch.setattr(listing, "PRICE_READ_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(listing, "READ_TIMEOUT_S", 0.05)
     rows = [{**_price(NOW), "is_open": True}]
 
     async def listed(*_, **__):
@@ -69,7 +70,7 @@ async def test_a_slow_vendor_lists_the_wakeups_without_prices(monkeypatch):
         return []
 
     monkeypatch.setattr(listing.wakeups_read, "list_thread_wakeups", listed)
-    monkeypatch.setattr(listing, "_legacy_targets", no_legacy)
+    monkeypatch.setattr(finance_listing, "_legacy_targets", no_legacy)
     started = time.monotonic()
     (listed_one,) = await listing.thread_wakeups("thread", "u_test")
     assert time.monotonic() - started < 5

@@ -257,6 +257,9 @@ export const reconnectToStream = async (
     for (const info of stripList) info.assistantMessageId = assistantMessageId;
   }
 
+  // Capture the stream's identity for both turn links and the idle gate.
+  // A replay stub at this position may belong to a run replaced by an edit.
+  const attachedRunId = runId ?? rt.currentRunIdRef.current;
   // The bubble a dropped stream left: the same run continues on the new one,
   // and so does the model call the drop cut off, finish included.
   const continuedId = runId === undefined ? rt.currentMessageRef.current : null;
@@ -264,6 +267,7 @@ export const reconnectToStream = async (
   // above all, finds the bubble that holds the turn (continuedBubbles.ts).
   const reconnectBubble = (turnIndex: number | undefined) => ({
     ...createAssistantMessage(assistantMessageId, turnIndex),
+    ...(attachedRunId && { replayRunId: attachedRunId }),
     ...(continuedId ? { continues: continuedId } : {}),
   });
   {
@@ -294,7 +298,11 @@ export const reconnectToStream = async (
           lastMsg.completedAt === undefined &&
           lastMsg.completionObservedAt === undefined
         ) {
-          return [...prev.slice(0, tail), reconnectBubble(turnOf(prev, lastMsg.id)), ...prev.slice(tail + 1)];
+          // Status and replay can straddle a change of run. Let stream
+          // metadata supply the turn unless the stub belongs to this run.
+          const sameRun = attachedRunId && lastMsg.replayRunId === attachedRunId;
+          const turn = sameRun ? turnOf(prev, lastMsg.id) : undefined;
+          return [...prev.slice(0, tail), reconnectBubble(turn), ...prev.slice(tail + 1)];
         }
       }
       // A run attached fresh (a report-back) starts unstamped: it is a turn the
@@ -372,9 +380,6 @@ export const reconnectToStream = async (
     });
   };
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
-  // The run this reconnect attached to, captured stably so the gate can tell
-  // "still our run, just slow" from "superseded" via /status.report_back_run_id.
-  const attachedRunId = runId ?? rt.currentRunIdRef.current;
   let idleRearms = 0;
   // Mark a clean idle-close and abort: the finally then finalizes the bubble
   // and runs teardown (release isStreamingRef, poke the watch) instead of bailing.
@@ -651,7 +656,7 @@ export const reconnectToStream = async (
       // a sign-in fixes; a firewall's 403 is not one.
       const edge = edgeBlockOf(err);
       const signedOut = !edge && (status === 401 || status === 403);
-      const key = edge ? `edgeBlock.${edge}` : signedOut ? 'chat.reconnectSignedOut' : 'chat.reconnectFailed';
+      const key = edge ? `edgeBlock.${edge}` : signedOut ? 'chatView:chat.reconnectSignedOut' : 'chatView:chat.reconnectFailed';
       rt.setMessageError({ message: rt.t(key), kind: 'notice' });
     }
   } finally {
@@ -1089,7 +1094,7 @@ export const cleanupAfterStreamEnd = (rt: RecoveryRuntime, deps: RecoveryDeps) =
   // report-back may already be queued.
   deps.reportBackWatch.onStreamEnd();
 
-  // Tail mode on a PTC thread: the main turn ended with subagent streams
+  // Tail mode on a thread: the main turn ended with subagent streams
   // still open. Each subagent that finishes unseen posts a notification
   // turn into THIS thread (task report-back); arm the watch NOW so its
   // dispatch wake attaches live. No poke: pendingness materializes only

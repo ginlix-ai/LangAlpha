@@ -17,9 +17,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.agent import AgentConfig, LLMConfig, SubagentConfig
-from ptc_agent.config.core import SandboxConfig
-from ptc_agent.config.core import (
+from harness.config.agent import AgentConfig, LLMConfig, SubagentConfig
+from harness.config.core import SandboxConfig
+from harness.config.core import (
     DaytonaConfig,
     FilesystemConfig,
     LoggingConfig,
@@ -74,6 +74,28 @@ def base_config():
 
 
 class TestModelPriority:
+    @pytest.mark.asyncio
+    async def test_turn_uses_committed_feature_choices(self, base_config):
+        from src.server.services.llm.config import resolve_llm_config
+
+        async def preferences(user_id, *, cached=True):
+            # The cache predates both opt-outs. Even a fresh row may contain
+            # an old model setting that conflicts with the server's Browser flag.
+            return {
+                "other_preference": {"feature_overrides": {"browser": cached, "bots": cached}},
+                "model_preference": {"feature_overrides": {"browser": True, "claude_oauth": True}},
+            }
+
+        with (
+            patch("src.server.database.user.get_user_preferences", preferences),
+            patch(f"{CLIENTS}.resolve_oauth_llm_client", new_callable=AsyncMock, return_value=None),
+            patch("src.llms.llm.LLM.get_model_config", return_value=_mock_model_config()),
+        ):
+            config = await resolve_llm_config(base_config, "user-1", None, False)
+        assert config.feature_enabled("browser") is False
+        assert config.feature_enabled("bots") is False
+        assert config.feature_enabled("claude_oauth") is False
+
     @pytest.mark.asyncio
     async def test_system_default_used(self, base_config):
         """No per-request or preference → system default."""
@@ -363,7 +385,7 @@ class TestOtherModelPreferences:
     @pytest.mark.asyncio
     async def test_compaction_profile_aggressive_applies_preset(self, base_config):
         from src.server.services.llm.config import resolve_llm_config
-        from ptc_agent.config.agent import COMPACTION_PROFILES
+        from harness.config.agent import COMPACTION_PROFILES
 
         mock_mc = _mock_model_config()
         with (
@@ -382,7 +404,7 @@ class TestOtherModelPreferences:
     @pytest.mark.asyncio
     async def test_compaction_profile_extended_applies_preset(self, base_config):
         from src.server.services.llm.config import resolve_llm_config
-        from ptc_agent.config.agent import COMPACTION_PROFILES
+        from harness.config.agent import COMPACTION_PROFILES
 
         mock_mc = _mock_model_config()
         with (
@@ -402,7 +424,7 @@ class TestOtherModelPreferences:
     async def test_compaction_profile_relaxed_applies_preset(self, base_config):
         """Relaxed profile targets 1M-context models with a 300k threshold."""
         from src.server.services.llm.config import resolve_llm_config
-        from ptc_agent.config.agent import COMPACTION_PROFILES
+        from harness.config.agent import COMPACTION_PROFILES
 
         mock_mc = _mock_model_config()
         with (
@@ -899,7 +921,7 @@ class TestCustomModelFallback:
         # Custom fallback dropped silently; no crash from create_llm().
         assert config.fallback_llm_clients == []
         assert config.fallback_llm_names == []
-        from ptc_agent.agent.middleware.model_resilience import build_fallback_pairs
+        from harness.agent.middleware.model_resilience import build_fallback_pairs
 
         with patch("src.llms.get_llm_by_type") as factory:
             assert build_fallback_pairs(config) == []
@@ -1149,7 +1171,7 @@ class TestResolveOneFallbackGuard:
         # No fallback clients resolved (the one model failed)
         assert config.fallback_llm_clients == []
         assert config.fallback_llm_names == []
-        from ptc_agent.agent.middleware.model_resilience import build_fallback_pairs
+        from harness.agent.middleware.model_resilience import build_fallback_pairs
 
         with patch("src.llms.get_llm_by_type") as factory:
             assert build_fallback_pairs(config) == []
@@ -1408,7 +1430,7 @@ class TestBlankFetchFollowsBackground:
         pin the deployment's background, or the user's background never reaches the role.
         ``compaction: ""`` follows the model the turn runs.
         """
-        from ptc_agent.config.loaders import load_from_dict
+        from harness.config.loaders import load_from_dict
 
         base = load_from_dict({
             "llm": {
@@ -1713,7 +1735,7 @@ class TestStaleModelPreference:
 
         call_count = {"n": 0}
 
-        async def prefs_sequence(_user_id):
+        async def prefs_sequence(_user_id, *, cached=True):
             """First call returns the stale snapshot (seen by resolve_llm_config).
             Second call (inside the scrub after cache-bust) returns the
             post-save fresh state."""

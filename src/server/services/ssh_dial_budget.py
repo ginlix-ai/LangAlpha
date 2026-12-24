@@ -16,7 +16,7 @@ import logging
 import math
 import time
 
-from ptc_agent.config.core import SSHConfig
+from harness.config.core import SSHConfig
 
 logger = logging.getLogger(__name__)
 

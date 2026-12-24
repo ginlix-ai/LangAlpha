@@ -30,11 +30,11 @@ describe('parseAppMessage', () => {
     expect(parseAppMessage('hello')).toBeNull();
   });
 
-  it('reads an open target as one of its three shapes, or not at all', () => {
+  it("reads an open target as a thread, a workspace or a pack's place, or not at all", () => {
     expect(parseAppMessage({ la: 1, type: 'open', target: { thread: 't1', workspace: 5 } }))
       .toEqual({ type: 'open', target: { thread: 't1' }, doc: null });
-    expect(parseAppMessage({ la: 1, type: 'open', target: { symbol: 'AAPL' } }))
-      .toEqual({ type: 'open', target: { symbol: 'AAPL' }, doc: null });
+    expect(parseAppMessage({ la: 1, type: 'open', target: { symbol: 'aapl' } }))
+      .toEqual({ type: 'open', target: { kind: 'symbol', to: '/market?symbol=AAPL' }, doc: null });
     expect(parseAppMessage({ la: 1, type: 'open', target: { symbol: 1 } })).toBeNull();
   });
 });

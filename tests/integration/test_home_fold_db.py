@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from src.server.database import workspace as workspaces
-from src.server.database.home_fold import MOVES, STAYS
+from src.server.database.home_fold import MOVES, STAYS, pack_folds
 from src.server.database.home_workspace import get_home_workspace_id
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
@@ -38,7 +38,7 @@ async def _thread(pool, workspace_id, index, created_at) -> str:
             "INSERT INTO conversation_threads "
             "(conversation_thread_id, workspace_id, msg_type, current_status, "
             " thread_index, created_at, updated_at) "
-            "VALUES (%s, %s, 'ptc', 'completed', %s, %s, %s)",
+            "VALUES (%s, %s, 'agent', 'completed', %s, %s, %s)",
             (thread_id, workspace_id, index, created_at, created_at),
         )
     return thread_id
@@ -52,7 +52,9 @@ async def _rows(pool, sql, *params) -> list[dict]:
 
 async def test_every_workspace_keyed_table_moves_or_stays(test_db_pool):
     """A new table keyed by workspace fails here until someone decides whether
-    the fold carries it into Home or leaves it on the retired row.
+    the fold carries it into Home or leaves it on the retired row: the server
+    for its own tables, the pack that owns one for the pack's. Every pack on
+    disk counts, running or not, since the schema holds its tables either way.
 
     Any column ending in workspace_id counts, not only workspace_id itself:
     computers.origin_workspace_id names a workspace just the same, so it needs
@@ -70,10 +72,14 @@ async def test_every_workspace_keyed_table_moves_or_stays(test_db_pool):
         )
     }
 
-    assert not set(MOVES) & set(STAYS)
-    assert found == set(MOVES) | set(STAYS), {
-        "unclassified": sorted(found - set(MOVES) - set(STAYS)),
-        "not in the schema": sorted((set(MOVES) | set(STAYS)) - found),
+    decided = [set(MOVES), set(STAYS)]
+    for _, fold in pack_folds():
+        decided += [set(fold.moves), set(fold.stays)]
+    accounted = set().union(*decided)
+    assert sum(map(len, decided)) == len(accounted), "a table decided twice"
+    assert found == accounted, {
+        "unclassified": sorted(found - accounted),
+        "not in the schema": sorted(accounted - found),
     }
 
 

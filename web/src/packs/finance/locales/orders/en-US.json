@@ -1,0 +1,135 @@
+{
+  "empty": {
+    "noOrders": "No orders yet. When the agent places one, it lands here.",
+    "noBrokerage": "No brokerage connected. Connect one and every order the agent places lands here.",
+    "noBrokerageAction": "Connect a brokerage"
+  },
+  "noMatches": "No orders match these filters.",
+  "loadFailed": "Could not load orders.",
+  "loadMoreFailed": "Could not load more orders.",
+  "loadMore": "Load more",
+  "loading": "Loading",
+  "hideValues": "Hide amounts",
+  "showValues": "Show amounts",
+  "state": {
+    "label": "Show",
+    "all": "All",
+    "open": "Open",
+    "filled": "Filled",
+    "unfilled": "Not filled",
+    "handedOff": "Handed off"
+  },
+  "filter": {
+    "vendor": "Broker",
+    "mode": "Order mode",
+    "assetClass": "Asset class",
+    "allVendors": "All brokers",
+    "allModes": "All modes",
+    "allAssetClasses": "All assets"
+  },
+  "openOrders": "Open",
+  "today": "Today",
+  "yesterday": "Yesterday",
+  "undated": "Undated",
+  "review": "Review",
+  "filledOf": "{{filled}} of {{total}} filled",
+  "filledQty": "{{filled}} filled",
+  "asOf": "as of {{time}}",
+  "at": "at {{price}}",
+  "stopAt": "stop {{price}}",
+  "amendTitle": "{{action}}: {{trade}}",
+  "amendment": {
+    "replace": "Change to {{terms}} sent",
+    "terms": "{{qty}} at {{price}}",
+    "cancel": "Cancellation sent"
+  },
+  "watched": "Placed elsewhere",
+  "action": {
+    "place": "Place",
+    "replace": "Replace",
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "stage": "Stage",
+    "unstage": "Unstage",
+    "exercise": "Exercise",
+    "cancel_exercise": "Cancel exercise",
+    "watch": "Watched"
+  },
+  "side": {
+    "buy": "Buy",
+    "sell": "Sell",
+    "sell_short": "Sell short",
+    "buy_to_cover": "Buy to cover"
+  },
+  "orderType": {
+    "market": "Market",
+    "limit": "Limit",
+    "stop": "Stop",
+    "stop_limit": "Stop limit",
+    "market_if_touched": "Market if touched",
+    "limit_if_touched": "Limit if touched",
+    "auction": "Auction",
+    "auction_limit": "Auction limit"
+  },
+  "timeInForce": {
+    "day": "Day order",
+    "gtc": "Good till cancelled",
+    "overnight": "Overnight",
+    "overnight_next_day": "Overnight into the next day",
+    "at_the_open": "At the open"
+  },
+  "session": {
+    "rth": "Regular hours",
+    "rth_plus_ext": "Regular and extended hours",
+    "overnight": "Overnight",
+    "all_day": "24 hours"
+  },
+  "assetClass": {
+    "equity": "Equity",
+    "option": "Option",
+    "option_combo": "Option combo",
+    "future": "Future",
+    "crypto": "Crypto",
+    "warrant": "Warrant",
+    "other": "Other"
+  },
+  "optionRight": {
+    "C": "Call",
+    "P": "Put"
+  },
+  "detail": {
+    "title": "Order",
+    "notFound": "This order is not available.",
+    "loadFailed": "This order could not be loaded. Retrying.",
+    "order": "Order",
+    "stop": "Stop price",
+    "filled": "Filled",
+    "filledAt": "{{qty}} at {{price}}",
+    "fees": "Fees",
+    "duration": "Duration",
+    "account": "Account",
+    "note": "Note",
+    "timeline": "Timeline",
+    "proposed": "Proposed",
+    "approved": "You approved it",
+    "declined": "You declined it",
+    "noApproval": "Sent without asking",
+    "sent": "Sent to {{vendor}}",
+    "waitingApproval": "Waiting for your approval",
+    "waitingBroker": "Waiting for {{vendor}}",
+    "openThread": "Open the conversation",
+    "reviewThread": "Review in the conversation",
+    "technical": "Technical details",
+    "failureKind": "Failure",
+    "failureCode": "Failure code",
+    "route": "Route: {{key}}",
+    "target": "Target order",
+    "assetClass": "Asset class",
+    "instrument": "Instrument",
+    "tool": "Tool",
+    "vendorOrderId": "Broker order",
+    "approvalId": "Approval ID",
+    "attemptId": "Attempt",
+    "parent": "Acts on attempt"
+  }
+}

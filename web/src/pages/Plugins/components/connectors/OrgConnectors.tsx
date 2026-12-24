@@ -57,7 +57,7 @@ export function OrgConnectorsSection() {
   if (query.isError && !query.data) {
     return (
       <div className="connector-notes">
-        <RetryNote text={t('organization.connectors.unreadable')} onRetry={() => void query.refetch()} />
+        <RetryNote text={t('org:organization.connectors.unreadable')} onRetry={() => void query.refetch()} />
       </div>
     );
   }
@@ -72,7 +72,7 @@ export function OrgConnectorsSection() {
       else setBusy(null);
     } catch (err) {
       setBusy(null);
-      toast({ variant: 'destructive', title: t('organization.connectors.signInFailed'), description: formatApiErrorDetail(err) });
+      toast({ variant: 'destructive', title: t('org:organization.connectors.signInFailed'), description: formatApiErrorDetail(err, t) });
     }
   };
   const signOut = async (c: OrgConnector) => {
@@ -81,7 +81,7 @@ export function OrgConnectorsSection() {
       await signOutOrgConnector(c.id);
       await queryClient.invalidateQueries({ queryKey: queryKeys.mcp.orgConnectors() });
     } catch (err) {
-      toast({ variant: 'destructive', title: t('organization.connectors.signOutFailed'), description: formatApiErrorDetail(err) });
+      toast({ variant: 'destructive', title: t('org:organization.connectors.signOutFailed'), description: formatApiErrorDetail(err, t) });
     } finally {
       setBusy(null);
     }
@@ -89,27 +89,27 @@ export function OrgConnectorsSection() {
 
   return (
     <SurfaceSection
-      title={t('organization.connectors.title')}
+      title={t('org:organization.connectors.title')}
       count={connectors.length}
-      note={orgT('organization.connectors.setUpBy')}
+      note={orgT('org:organization.connectors.setUpBy')}
     >
       <SurfaceGrid>
         {connectors.map((c) => {
           const state = orgCellState(c);
           const off = c.disabled_workspace_ids.length;
           const meta = off > 0
-            ? t('organization.connectors.offIn', { count: off })
+            ? t('org:organization.connectors.offIn', { count: off })
             : c.auth === 'shared'
-              ? t('organization.connectors.shared')
+              ? t('org:organization.connectors.shared')
               : state.kind !== 'sign_in' && state.kind !== 'sign_in_again'
-                ? t('organization.connectors.yourSignIn')
+                ? t('org:organization.connectors.yourSignIn')
                 : null;
           const tools = c.discovery === 'ok' && (c.tool_count ?? 0) > 0
             ? t('mcp:row.toolCount', { count: c.tool_count })
             : null;
-          const line = state.kind === 'sign_in' ? t('organization.connectors.signInLine', { name: c.name })
-            : state.kind === 'sign_in_again' ? t('organization.connectors.signInStopped')
-            : state.kind === 'not_answering' ? t('organization.connectors.notAnswering')
+          const line = state.kind === 'sign_in' ? t('org:organization.connectors.signInLine', { name: c.name })
+            : state.kind === 'sign_in_again' ? t('org:organization.connectors.signInStopped')
+            : state.kind === 'not_answering' ? t('org:organization.connectors.notAnswering')
             : c.description || tools;
           const trailing = state.kind === 'sign_in' || state.kind === 'sign_in_again' ? (
             <CellAction
@@ -117,10 +117,10 @@ export function OrgConnectorsSection() {
               disabled={busy === c.id}
               onClick={() => void signIn(c)}
             >
-              {state.kind === 'sign_in' ? t('organization.connectors.signIn') : t('organization.connectors.signInAgain')}
+              {state.kind === 'sign_in' ? t('org:organization.connectors.signIn') : t('org:organization.connectors.signInAgain')}
             </CellAction>
           ) : state.kind === 'not_answering' ? (
-            <CellState state="warn" label={t('organization.connectors.notAnswering')} />
+            <CellState state="warn" label={t('org:organization.connectors.notAnswering')} />
           ) : (
             <CellState state="on" />
           );
@@ -129,7 +129,7 @@ export function OrgConnectorsSection() {
             <CellMenu label={t('mcp:row.actionsAria', { name: c.name })}>
               <DropdownMenuItem disabled={busy === c.id} onSelect={() => void signOut(c)}>
                 <LogOut className="h-4 w-4" aria-hidden />
-                {t('organization.connectors.signOut')}
+                {t('org:organization.connectors.signOut')}
               </DropdownMenuItem>
             </CellMenu>
           ) : undefined;

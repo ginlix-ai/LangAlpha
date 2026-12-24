@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pencil, RefreshCw, X } from 'lucide-react';
+import { CloudOff, Pencil, RefreshCw, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
 import type { BackupResult, UnsavedFile } from './types';
@@ -25,6 +25,8 @@ interface PanelNoticesProps {
   filesRestoreIncomplete?: boolean;
   /** The files shown are the backup, the workspace's computer being away: says so. */
   backupNotice?: string | null;
+  /** Routine backups have not completed for a while: when since, and why. */
+  backupFailing?: string | null;
   onRefreshFiles?: () => void;
   /** A delete, a backup, or the last step of an upload is running; none reports a percentage. */
   busy: boolean;
@@ -46,7 +48,7 @@ interface PanelNoticesProps {
  * report that action ever makes.
  */
 export function PanelNotices({
-  uploadProgress, error, onDismissError, filesError = null, filesRestoreIncomplete = false, backupNotice = null, onRefreshFiles, busy, backupResult, onDismissBackupResult, editing,
+  uploadProgress, error, onDismissError, filesError = null, filesRestoreIncomplete = false, backupNotice = null, backupFailing = null, onRefreshFiles, busy, backupResult, onDismissBackupResult, editing,
   restoreOffer = null,
 }: PanelNoticesProps): React.ReactElement {
   const { t } = useTranslation();
@@ -61,6 +63,12 @@ export function PanelNotices({
       {backupNotice && (
         <p className="px-3 pt-2 pb-1.5 text-xs" role="status" style={{ color: 'var(--color-text-secondary)' }}>
           {backupNotice}
+        </p>
+      )}
+      {backupFailing && (
+        <p className="file-panel-backup-failing px-3 pt-2 pb-1.5 text-xs" data-testid="backup-failing" style={{ color: 'var(--color-text-tertiary)' }}>
+          <CloudOff aria-hidden="true" className="mr-1.5 inline-block h-3 w-3 align-[-2px]" />
+          {backupFailing}
         </p>
       )}
       {!filesError && filesRestoreIncomplete && (

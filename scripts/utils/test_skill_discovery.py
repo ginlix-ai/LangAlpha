@@ -8,7 +8,7 @@ Verifies:
 4. End-to-end flow: sandbox.skills_manifest -> SkillsMiddleware known_skills
 
 Usage:
-    uv run python scripts/test_skill_discovery.py
+    uv run python scripts/utils/test_skill_discovery.py
 """
 
 import asyncio
@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 # Add project root to path so we can import from src/
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
@@ -25,8 +25,11 @@ sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 
 async def load_config():
-    from ptc_agent.config.loaders import load_from_files
+    from harness.config.loaders import load_from_files
+    from src.server.agent_runtime import install_agent_runtime
 
+    # The config is the server's, so it names the subagents its packs add.
+    install_agent_runtime()
     return await load_from_files()
 
 
@@ -115,13 +118,13 @@ async def test_discover_all_known(sandbox, skill_dirs):
     """Test 3: adiscover_skills with all skills known → 0 downloads."""
     section("Test 3: adiscover_skills with known_skills (0 downloads expected)")
 
-    from ptc_agent.agent.backends.daytona import DaytonaBackend
-    from ptc_agent.agent.middleware.skills.discovery import (
+    from harness.agent.backends import SandboxBackend
+    from harness.agent.middleware.skills.discovery import (
         SkillMetadata,
         adiscover_skills,
     )
 
-    backend = DaytonaBackend(sandbox=sandbox)
+    backend = SandboxBackend(sandbox=sandbox)
 
     # Build known_skills from manifest
     manifest = sandbox.skills_manifest
@@ -173,10 +176,10 @@ async def test_discover_empty_known(sandbox, skill_dirs):
     """Test 4: adiscover_skills with no known skills → downloads all."""
     section("Test 4: adiscover_skills with empty known_skills (downloads expected)")
 
-    from ptc_agent.agent.backends.daytona import DaytonaBackend
-    from ptc_agent.agent.middleware.skills.discovery import adiscover_skills
+    from harness.agent.backends import SandboxBackend
+    from harness.agent.middleware.skills.discovery import adiscover_skills
 
-    backend = DaytonaBackend(sandbox=sandbox)
+    backend = SandboxBackend(sandbox=sandbox)
 
     # Wrap adownload_files to count calls
     original_download = backend.adownload_files
@@ -220,13 +223,13 @@ async def test_discover_partial_known(sandbox, skill_dirs):
     """Test 5: adiscover_skills with partial known → downloads only unknown."""
     section("Test 5: adiscover_skills with partial known_skills")
 
-    from ptc_agent.agent.backends.daytona import DaytonaBackend
-    from ptc_agent.agent.middleware.skills.discovery import (
+    from harness.agent.backends import SandboxBackend
+    from harness.agent.middleware.skills.discovery import (
         SkillMetadata,
         adiscover_skills,
     )
 
-    backend = DaytonaBackend(sandbox=sandbox)
+    backend = SandboxBackend(sandbox=sandbox)
     manifest = sandbox.skills_manifest
     assert manifest and manifest.get("skills")
 
@@ -277,9 +280,9 @@ async def test_middleware_integration(sandbox, skill_dirs):
     """Test 6: SkillsMiddleware receives known_skills from manifest."""
     section("Test 6: SkillsMiddleware integration with known_skills")
 
-    from ptc_agent.agent.backends.daytona import DaytonaBackend
-    from ptc_agent.agent.middleware.skills.discovery import SkillMetadata
-    from ptc_agent.agent.middleware.skills.middleware import SkillsMiddleware
+    from harness.agent.backends import SandboxBackend
+    from harness.agent.middleware.skills.discovery import SkillMetadata
+    from harness.agent.middleware.skills.middleware import SkillsMiddleware
 
     manifest = sandbox.skills_manifest
     assert manifest and manifest.get("skills")
@@ -288,7 +291,7 @@ async def test_middleware_integration(sandbox, skill_dirs):
         name: SkillMetadata(**meta) for name, meta in manifest["skills"].items()
     }
 
-    backend = DaytonaBackend(sandbox=sandbox)
+    backend = SandboxBackend(sandbox=sandbox)
 
     middleware = SkillsMiddleware(
         backend=backend,
@@ -332,9 +335,9 @@ async def main():
     config = await load_config()
     core_config = config.to_core_config()
 
-    from ptc_agent.core.sandbox import PTCSandbox
+    from harness.core.sandbox import Sandbox
 
-    sandbox = PTCSandbox(config=core_config)
+    sandbox = Sandbox(config=core_config)
 
     skill_dirs = config.skills.local_skill_dirs()
     info(f"Skill dirs: {skill_dirs}")

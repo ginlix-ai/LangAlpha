@@ -13,9 +13,12 @@ from __future__ import annotations
 import asyncio
 import re
 from datetime import datetime
+from html import escape
 
+from src.config.product import get_product
 from src.server.services.headless_browser import (
     BrowserError,
+    BrowserSandboxUnavailable,
     BrowserUnavailable,
     RequestGate,
     close_browser,
@@ -27,6 +30,7 @@ __all__ = [
     "PDF_SCALE_MAX",
     "PDF_SCALE_MIN",
     "PdfRenderError",
+    "PdfRenderSandboxUnavailable",
     "PdfRenderTimeout",
     "PdfRenderUnavailable",
     "close_browser",
@@ -39,6 +43,7 @@ __all__ = [
 # The browser's own failures, under the names this module's callers catch.
 PdfRenderError = BrowserError
 PdfRenderUnavailable = BrowserUnavailable
+PdfRenderSandboxUnavailable = BrowserSandboxUnavailable
 
 
 class PdfRenderTimeout(PdfRenderError):
@@ -233,8 +238,12 @@ _PDF_HEADER_TEMPLATE = "<span></span>"
 
 
 def _footer_template(branding: bool, page_numbers: bool, date_str: str) -> str:
-    """Footer HTML: branding ("LangAlpha · date") left, page count right."""
-    left = f"<span>LangAlpha · {date_str}</span>" if branding else "<span></span>"
+    """Footer HTML: branding (the product's name · date) left, page count right."""
+    left = (
+        f"<span>{escape(get_product().name)} · {date_str}</span>"
+        if branding
+        else "<span></span>"
+    )
     right = (
         '<span><span class="pageNumber"></span> / <span class="totalPages"></span></span>'
         if page_numbers
@@ -260,7 +269,7 @@ async def render_workspace_pdf(
 
     ``internal_url`` is the server's own loopback wsfiles URL; subresource
     requests pass the render gate (``headless_browser.RequestGate``). ``scale`` (clamped to 0.5 to 2.0) shrinks/enlarges the whole
-    rendering; ``branding`` (default on) stamps "LangAlpha · <date>" in the
+    rendering; ``branding`` (default on) stamps "<product name> · <date>" in the
     footer and ``page_numbers`` adds ``N / total`` beside it. Raises
     ``PdfRenderUnavailable`` / ``PdfRenderTimeout`` / ``PdfRenderError`` for
     the corresponding failure classes.

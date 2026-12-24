@@ -13,6 +13,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from src.server.contracts import handoff_keys as keys
+
 from src.server.app.threads.messaging import _consume_background_gen
 
 POINTER_MOD = "src.server.services.report_back.handoff.pointer"
@@ -78,7 +80,7 @@ async def test_crash_never_clears_report_back_off_chain():
             tl_db, "get_run", AsyncMock(side_effect=ConnectionError("db down"))
         ),
     ):
-        cache = _FakeCache({"ptc_origin:ptc-1": {"home_thread_id": "cos-1"}})
+        cache = _FakeCache({keys.origin_key("ptc-1"): {"home_thread_id": "cos-1"}})
         clear = AsyncMock()
         p1, p2, _default = _patched(cache, clear)
         finalize = patch.object(
@@ -96,7 +98,7 @@ async def test_crash_never_clears_report_back_off_chain():
             classmethod(lambda cls: fake_manager),
         ):
             ok = await _consume_background_gen(
-                _crashing_gen(), "PTC_DISPATCH", "ptc-1", "run-1"
+                _crashing_gen(), "HANDOFF_DISPATCH", "ptc-1", "run-1"
             )
         assert ok is False
         clear.assert_not_awaited()
@@ -120,7 +122,7 @@ def _row(status):
         "conversation_response_id": "run-1",
         "conversation_thread_id": "ptc-1",
         "status": status,
-        "metadata": {"msg_type": "ptc", "user_id": "u-1"},
+        "metadata": {"msg_type": "agent", "user_id": "u-1"},
     }
 
 
@@ -155,7 +157,7 @@ async def _run_crash(cache, finalize_result):
         classmethod(lambda cls: fake_manager),
     ):
         ok = await _consume_background_gen(
-            _crashing_gen(), "PTC_DISPATCH", "ptc-1", "run-1"
+            _crashing_gen(), "HANDOFF_DISPATCH", "ptc-1", "run-1"
         )
     assert ok is False
     # ALL frame emission goes through the run_end gate — the consumer path
@@ -280,7 +282,7 @@ async def test_live_btm_executor_blocks_last_resort_finalize():
         is_run_live = LocalRunExecutor.is_run_live
 
     fake_manager = _FakeManager()
-    cache = _FakeCache({"ptc_origin:ptc-1": {"home_thread_id": "cos-1"}})
+    cache = _FakeCache({keys.origin_key("ptc-1"): {"home_thread_id": "cos-1"}})
     finalize = AsyncMock()
     clear = AsyncMock()
     p1, p2, p0 = _patched(cache, clear)
@@ -292,7 +294,7 @@ async def test_live_btm_executor_blocks_last_resort_finalize():
         classmethod(lambda cls: fake_manager),
     ):
         ok = await _consume_background_gen(
-            _crashing_gen(), "PTC_DISPATCH", "ptc-1", "run-1"
+            _crashing_gen(), "HANDOFF_DISPATCH", "ptc-1", "run-1"
         )
 
     assert ok is False

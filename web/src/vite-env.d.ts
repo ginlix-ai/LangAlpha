@@ -17,6 +17,19 @@ interface ImportMetaEnv {
   readonly VITE_CONTACT_EMAILS?: string;
   readonly VITE_SUPPORT_CONTACT_ENABLED?: string;
   readonly VITE_PRIVACY_URL?: string;
+  readonly VITE_BRAND_NAME?: string;
+  readonly VITE_DOCS_URL?: string;
+  readonly VITE_DOWNLOAD_URL?: string;
+  readonly VITE_OPENING?: string;
+}
+
+/** A logo's outline, read from the SVG at build time (`scripts/vite-plugins/brand.ts`). */
+declare module '*.svg?mark' {
+  const mark: {
+    viewBox: string;
+    paths: readonly { d: string; linecap?: 'butt' | 'round' | 'square' }[];
+  };
+  export default mark;
 }
 
 /** The installed monaco-editor release, from `scripts/monaco-version.ts`. */

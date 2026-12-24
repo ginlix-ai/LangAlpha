@@ -50,7 +50,7 @@ _BIGINT_MAX = 2**63 - 1
 # Cap rows materialized per response. The in-sandbox MCP trace is LLM-authored,
 # so a pathological/poisoned turn could emit thousands of entries; bound the
 # delete-then-insert (and the SSE/render fan-out downstream) defensively.
-_MAX_RECORDS_PER_RESPONSE = 1000
+MAX_RECORDS_PER_RESPONSE = 1000
 
 # The columns a read returns: what ``provenance_row_to_event`` maps, plus the
 # turn, thread and arrival keys the REST and replay readers group and place by.
@@ -61,7 +61,7 @@ PROVENANCE_READ_COLUMNS = """provenance_record_id, conversation_response_id,
     emitted_at, created_at"""
 
 # Columns of one provenance_records row, in INSERT bind order. 19 columns; with
-# the _MAX_RECORDS_PER_RESPONSE cap that's 19 * 1000 = 19_000 binds per INSERT,
+# the MAX_RECORDS_PER_RESPONSE cap that's 19 * 1000 = 19_000 binds per INSERT,
 # well under Postgres's 65_535-parameter ceiling (would only break above ~4_095
 # rows). Keep in sync with _row_binds' tuple order.
 _INSERT_COLUMNS = (
@@ -265,11 +265,11 @@ def extract_provenance(
         seen[dedup_key] = (record, {event_id} if event_id else set())
         records.append(record)
 
-        if len(records) >= _MAX_RECORDS_PER_RESPONSE:
+        if len(records) >= MAX_RECORDS_PER_RESPONSE:
             logger.warning(
                 "[provenance] capped at %d records for one response; "
                 "remaining entries dropped",
-                _MAX_RECORDS_PER_RESPONSE,
+                MAX_RECORDS_PER_RESPONSE,
             )
             break
 

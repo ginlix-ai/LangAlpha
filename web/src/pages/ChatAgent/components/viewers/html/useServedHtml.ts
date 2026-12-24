@@ -1,4 +1,4 @@
-import { useArtifactRecord, useOwnedArtifact } from '@/hooks/useArtifact';
+import { useOwnedArtifact } from '@/hooks/useArtifact';
 import { targetFor } from '@/lib/artifactTarget';
 import { useWorkspaceFileGrant } from '@/hooks/useWorkspaceFileGrant';
 import { useWorkspaceFolders } from '../../../contexts/WorkspaceContext';
@@ -21,8 +21,6 @@ export interface ServedHtml {
  * The owner's ride the workspace's signed grant, and a new tab opens the
  * file's own `/a/` page instead, since the served URL carries the grant; that
  * page is the file's record, made here if it has none (`useOwnedArtifact`). A
- * read-only look at a sibling's file is served the same way but makes no
- * record, so it offers the page only for a file that already has one. A
  * share passes the prefix its page was handed, which is already scoped to
  * what it shares, so the served URL is what opens there. A null `filePath`
  * asks for nothing.
@@ -38,12 +36,10 @@ export function useServedHtml(
   const root = useWorkspaceFolders()?.rootDir;
   const target = filePath ? targetFor('file', filePath, root) : null;
   const owned = useOwnedArtifact(access.kind === 'owner' ? workspaceId : null, target);
-  const found = useArtifactRecord(access.kind === 'readOnly' ? workspaceId : null, target);
-  const record = owned.record ?? found.data ?? undefined;
 
   const prefix = sharePrefix ?? grant.data?.prefix;
   const plainUrl = prefix && filePath ? buildServeUrl(prefix, filePath, { root }) : undefined;
-  const openUrl = sharePrefix ? plainUrl : record?.url;
+  const openUrl = sharePrefix ? plainUrl : owned.record?.url;
 
   return {
     plainUrl,

@@ -1,24 +1,24 @@
 import type { ClaudeCodePlanLimit, PlanRefusal } from '@/api/model';
 import type { StructuredError } from '@/utils/rateLimitError';
-import { isPlanTime, isPlanWindow, planRefusalText, planTime, type PlanClock } from '@/lib/claudeCodePlan';
+import { isPlanTime, isPlanWindow, planRefusalText, planTime, refusalSettled, resetPassed, type PlanClock } from '@/lib/claudeCodePlan';
 
 /** The i18n key for each hint the server puts under an upstream failure
  *  (``_upstream_hints`` in ``stream_errors.py``). A hint not listed here is
  *  dropped off the wire rather than rendered as a raw key. */
 export const UPSTREAM_HINT_I18N_KEY = {
-  api_key: 'chat.errorHintApiKey',
-  model_access: 'chat.errorHintModelAccess',
-  provider_balance: 'chat.errorHintProviderBalance',
-  provider_quota: 'chat.errorHintProviderQuota',
-  provider_status: 'chat.errorHintProviderStatus',
-  provider_overloaded: 'chat.errorHintProviderOverloaded',
-  rate_limited: 'chat.errorHintRateLimited',
-  content_blocked: 'chat.errorHintContentBlocked',
-  try_another_model: 'chat.errorHintTryAnotherModel',
-  reconnect_account: 'chat.errorHintReconnectAccount',
-  retry_later: 'chat.errorHintRetryLater',
-  new_thread: 'chat.errorHintNewThread',
-  local_server: 'chat.errorHintLocalServer',
+  api_key: 'chatView:chat.errorHintApiKey',
+  model_access: 'chatView:chat.errorHintModelAccess',
+  provider_balance: 'chatView:chat.errorHintProviderBalance',
+  provider_quota: 'chatView:chat.errorHintProviderQuota',
+  provider_status: 'chatView:chat.errorHintProviderStatus',
+  provider_overloaded: 'chatView:chat.errorHintProviderOverloaded',
+  rate_limited: 'chatView:chat.errorHintRateLimited',
+  content_blocked: 'chatView:chat.errorHintContentBlocked',
+  try_another_model: 'chatView:chat.errorHintTryAnotherModel',
+  reconnect_account: 'chatView:chat.errorHintReconnectAccount',
+  retry_later: 'chatView:chat.errorHintRetryLater',
+  new_thread: 'chatView:chat.errorHintNewThread',
+  local_server: 'chatView:chat.errorHintLocalServer',
 } as const;
 
 export type UpstreamErrorHint = keyof typeof UPSTREAM_HINT_I18N_KEY;
@@ -93,22 +93,31 @@ export const isReportable = (err: StructuredError): boolean =>
 
 /**
  * A plan stop's headline and sentence, the reset in the reader's zone and
- * language. A subscription's sentence says as much as the provider did: the
- * window and the reset, the reset alone, or neither. Its window names are
- * this card's own, since Claude's name the Claude plan in Chinese.
+ * language, and whether that reset has come (`settled`): the card stays in
+ * the thread after it, so it then folds to a line saying when it reset. A
+ * subscription's sentence says as much as the provider did: the window and
+ * the reset, the reset alone, or neither. Its window names are this card's
+ * own, since Claude's name the Claude plan in Chinese.
  */
-export function planStopCopy(t: Translate, stop: PlanStop, clock: PlanClock): { title: string; text: string } {
+export function planStopCopy(t: Translate, stop: PlanStop, clock: PlanClock): { title: string; text: string; settled: boolean } {
   if (stop.kind === 'claude') {
-    return { title: t('claudeCodePlan.limitTitle'), text: planRefusalText(t, stop.refusal, clock) };
+    const { refusal } = stop;
+    return {
+      title: t('models:claudeCodePlan.limitTitle'),
+      text: planRefusalText(t, refusal, clock),
+      settled: refusalSettled(refusal, clock),
+    };
   }
   const { plan, window, until } = stop.limit;
-  const title = t('chat.planLimitTitle', { plan });
-  if (!until) return { title, text: t('chat.planLimitUnknown', { plan }) };
+  const title = t('chatView:chat.planLimitTitle', { plan });
+  if (!until) return { title, text: t('chatView:chat.planLimitUnknown', { plan }), settled: false };
   const time = planTime(until, clock);
+  const settled = resetPassed(until, clock);
+  const past = settled ? 'Past' : '';
   const text = window
-    ? t('chat.planLimitWindowReset', { plan, window: t(`chat.planLimitWindow.${window}`), time })
-    : t('chat.planLimitReset', { plan, time });
-  return { title, text };
+    ? t(`chatView:chat.planLimitWindowReset${past}`, { plan, window: t(`chatView:chat.planLimitWindow.${window}`), time })
+    : t(`chatView:chat.planLimitReset${past}`, { plan, time });
+  return { title, text, settled };
 }
 
 export interface UpstreamFailureCopy {
@@ -140,8 +149,8 @@ export function upstreamFailureCopy(
   const model = err.model ? modelName(err.model) : null;
   if (err.payer === 'credits') {
     return {
-      headline: model ? t('chat.errorPlatformHeadlineModel', { model }) : t('chat.errorPlatformHeadline'),
-      detail: t('chat.errorPlatformDetail'),
+      headline: model ? t('chatView:chat.errorPlatformHeadlineModel', { model }) : t('chatView:chat.errorPlatformHeadline'),
+      detail: t('chatView:chat.errorPlatformDetail'),
       source: null,
       providerWords: false,
     };
@@ -149,9 +158,9 @@ export function upstreamFailureCopy(
   const status = err.statusCode;
   const headline = model
     ? (status
-        ? t('chat.errorUpstreamHeadlineModelStatus', { model, status })
-        : t('chat.errorUpstreamHeadlineModel', { model }))
-    : (status ? t('chat.errorUpstreamHeadlineStatus', { status }) : t('chat.errorUpstreamHeadline'));
+        ? t('chatView:chat.errorUpstreamHeadlineModelStatus', { model, status })
+        : t('chatView:chat.errorUpstreamHeadlineModel', { model }))
+    : (status ? t('chatView:chat.errorUpstreamHeadlineStatus', { status }) : t('chatView:chat.errorUpstreamHeadline'));
   return { headline, detail: err.message || null, source: sourceLine(err, t), providerWords: true };
 }
 
@@ -159,13 +168,13 @@ function sourceLine(err: StructuredError, t: Translate): string | null {
   const account = err.account;
   switch (err.payer) {
     case 'own_key':
-      return account ? t('chat.errorSourceOwnKeyNamed', { account }) : t('chat.errorSourceOwnKey');
+      return account ? t('chatView:chat.errorSourceOwnKeyNamed', { account }) : t('chatView:chat.errorSourceOwnKey');
     case 'subscription':
-      return account ? t('chat.errorSourceSubscriptionNamed', { account }) : t('chat.errorSourceSubscription');
+      return account ? t('chatView:chat.errorSourceSubscriptionNamed', { account }) : t('chatView:chat.errorSourceSubscription');
     case 'local':
-      return t('chat.errorSourceLocal');
+      return t('chatView:chat.errorSourceLocal');
     case 'server_key':
-      return t('chat.errorSourceServerKey');
+      return t('chatView:chat.errorSourceServerKey');
     default:
       return null;
   }

@@ -1,6 +1,6 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../lib/queryKeys';
-import { getFeatures, setFeatureOverride } from '../api/features';
+import { getFeatures, setFeatureOverride, type FeaturesResponse } from '../api/features';
 import type { FeatureState } from '../types/api';
 import type { ClaudeCodeSetup } from '../api/model';
 
@@ -17,8 +17,12 @@ export const featuresQuery = queryOptions({
   staleTime: FEATURES_STALE_TIME_MS,
 });
 
-export function useFeatures() {
-  return useQuery(featuresQuery);
+const selectFeatures = (envelope: FeaturesResponse) => envelope.features;
+
+/** The flags; `read` false asks the server for none and gives what the
+ *  cache already holds, for a share's reader, who has no flags of their own. */
+export function useFeatures(read = true) {
+  return useQuery({ ...featuresQuery, select: selectFeatures, enabled: read });
 }
 
 /** Whether a flag is on in a read of the flags; no read yet means off. */
@@ -26,17 +30,25 @@ export function isFeatureEnabled(features: FeatureState[] | undefined, key: stri
   return features?.find((f) => f.key === key)?.enabled ?? false;
 }
 
+/** Whether the deployment has a flag on at all, whatever this person's own
+ *  value: the server lists only those (a switched-off one is left out, with
+ *  every surface it opens). No read yet means off. */
+export function isFeatureOffered(features: FeatureState[] | undefined, key: string): boolean {
+  return features?.some((f) => f.key === key) ?? false;
+}
+
 /**
  * Effective enabled state for one flag. Features fail CLOSED in the UI: this
  * returns false while the query is loading or errored, so a gated surface never
  * flashes on before the real value lands.
  */
-export function useFeatureEnabled(key: string): boolean {
-  return isFeatureEnabled(useFeatures().data, key);
+export function useFeatureEnabled(key: string, read = true): boolean {
+  return isFeatureEnabled(useFeatures(read).data, key);
 }
 
 /** Mutation for a user override; setQueryData propagates the returned list
- *  instantly, and whatever is read under the flag's own key is read again.
+ *  instantly, then the list and whatever is read under the flag's own key are
+ *  read again.
  *  Toggling Claude Code also reads its choice for cloud computers again,
  *  kept under the keys, and its status and computers, success or not:
  *  turning it off drops a stored token, choice too, even where a turn on it
@@ -47,7 +59,8 @@ export function useSetFeatureOverride() {
     mutationFn: ({ key, enabled }: { key: string; enabled: boolean | null }) =>
       setFeatureOverride(key, enabled),
     onSuccess: (features: FeatureState[], { key, enabled }) => {
-      queryClient.setQueryData(queryKeys.features.list(), features);
+      // The override's answer carries the flags alone; the packs stay as read.
+      queryClient.setQueryData<FeaturesResponse>(featuresQuery.queryKey, (envelope) => envelope && { ...envelope, features });
       // The setup answer says whether Claude Code is on; a reread that fails
       // must not leave it saying otherwise.
       if (key === 'claude_code_runtime' && enabled !== null) {
@@ -55,10 +68,10 @@ export function useSetFeatureOverride() {
       }
       queryClient.invalidateQueries({ queryKey: queryKeys.features.of(key) });
     },
-    onError: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.features.list() });
-    },
     onSettled: (_features, _error, { key }) => {
+      // Always read again: it replaces a read still in flight, which holds the
+      // flags as they were, and settles two overrides answered out of order.
+      queryClient.invalidateQueries({ queryKey: featuresQuery.queryKey });
       if (key === 'claude_code_runtime') {
         queryClient.invalidateQueries({ queryKey: queryKeys.user.claudeCodeCustody() });
         queryClient.invalidateQueries({ queryKey: queryKeys.features.claudeCode() });

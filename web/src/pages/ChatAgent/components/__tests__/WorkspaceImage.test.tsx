@@ -316,6 +316,38 @@ describe('WorkspaceImage shows the copy its reply was captured with', () => {
     expect(downloadWorkspaceFile).not.toHaveBeenCalled();
   });
 
+  it('keeps the original filename in an open lightbox as the capture arrives', async () => {
+    const image = (capture: Record<string, string> | null) => (
+      <WorkspaceProvider workspaceId="ws-1" downloadFile={null}>
+        <CapturedImagesContext.Provider value={capture}>
+          <WorkspaceImage src="charts/Q3%20%E5%9B%BE%E8%A1%A8.png" alt="chart" />
+        </CapturedImagesContext.Provider>
+      </WorkspaceProvider>
+    );
+    const { rerender } = render(image(null));
+    fireEvent.click(await screen.findByAltText('chart'));
+    expect(screen.getByText('Q3 图表.png')).toBeVisible();
+    rerender(image({ 'charts/Q3 图表.png': 'https://cdn.example/q3.png' }));
+    expect(screen.getByText('Q3 图表.png')).toBeVisible();
+    expect(screen.getAllByAltText('chart').map((img) => img.getAttribute('src'))).toEqual([
+      'https://cdn.example/q3.png', 'https://cdn.example/q3.png',
+    ]);
+    expect(downloadWorkspaceFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('recovers the filename from a replayed capture without displaying query parameters', () => {
+    render(<WorkspaceImage src="https://cdn.example/response-images/t/0123456789abcdef/Q3%20chart.png?token=abc" alt="chart" />);
+    fireEvent.click(screen.getByAltText('chart'));
+    expect(screen.getByText('Q3 chart.png')).toBeVisible();
+    expect(screen.queryByText(/token=/)).toBeNull();
+  });
+
+  it('does not invent a filename for an arbitrary external URL', () => {
+    render(<WorkspaceImage src="https://example.com/private-id.png" alt="chart" />);
+    fireEvent.click(screen.getByAltText('chart'));
+    expect(screen.queryByText('private-id.png')).toBeNull();
+  });
+
   // Another workspace's file at the same path is a different chart.
   it('keeps a capture to its own workspace', async () => {
     render(

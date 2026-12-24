@@ -1,4 +1,5 @@
-"""A thread's background commands as the web reads them: tool cards and the tray chip.
+"""A thread's background commands as the web reads them: tool cards and the
+tray chip, and the live progress of its running jobs.
 
 A tool card finds its command by ``tool_call_id``, the call that started it.
 Copy names a command by its ``description``, never its id.
@@ -11,6 +12,8 @@ from datetime import datetime
 from typing import Any, List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
+
+from harness.core.sandbox.jobs.protocol import ProgressRecord
 
 CommandStatus = Literal["running", "completed", "failed", "stopped"]
 
@@ -28,6 +31,17 @@ StopMark = Literal[
     "agent", "user", "archive", "delete", "workspace", "after_turn_limit", "suspended",
     "removed",
 ]
+
+
+class ProgressRecordOut(ProgressRecord):
+    """A slot's latest record: ``at`` when the server read the change it
+    holds (epoch seconds) and ``age_s`` how long before this answer, both by
+    server time, so a client tells a quiet slot by neither clock of its
+    own. A field the line did not give is left out of the answer
+    (``response_model_exclude_none``), never sent as null."""
+
+    at: float
+    age_s: float
 
 
 class CommandOut(BaseModel):
@@ -75,3 +89,20 @@ class CommandStopResponse(BaseModel):
     stopped: bool
     # The row after the stop.
     command: Optional[CommandOut] = None
+
+
+class JobProgressOut(BaseModel):
+    """A followed job's live progress, before its call hands it off and
+    after: each slot's latest record, in the order the slots first appeared;
+    none until a first slot is read."""
+
+    command_id: str
+    tool_call_id: Optional[str] = None
+    #: The lane its call ran on: ``main``, or ``task:<id>`` for a subagent's,
+    #: since a call id is unique only within its thread and lane.
+    agent: str = "main"
+    records: List[ProgressRecordOut] = Field(default_factory=list)
+
+
+class ThreadProgressResponse(BaseModel):
+    jobs: List[JobProgressOut] = Field(default_factory=list)

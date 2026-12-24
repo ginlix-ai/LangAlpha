@@ -62,7 +62,7 @@ function UnreadDot({ on }: { on: boolean }): React.ReactElement {
           key="dot"
           className="comment-unread-dot"
           role="img"
-          aria-label={t('chat.artifactComments.reply.unread')}
+          aria-label={t('chatView:chat.artifactComments.reply.unread')}
           initial={{ opacity: 0, scale: 0.6, width: 0, marginLeft: 0, marginRight: 0 }}
           animate={{ opacity: 1, scale: 1, width: DOT, marginLeft: DOT_GAP, marginRight: DOT_GAP }}
           exit={{ opacity: 0, scale: 0.6, width: 0, marginLeft: 0, marginRight: 0, transition: { ...TWEEN.exit, ...room } }}
@@ -182,7 +182,7 @@ function ReplyExcerpt({ reply, label, onOpen }: {
                 <Markdown variant="compact" content={reply.text} className="text-[13px] leading-5" />
                 {reply.clipped && onOpen && (
                   <button type="button" className={cn('mt-1', LINK_CLASS)} style={{ color: 'var(--color-text-primary)' }} onClick={onOpen}>
-                    {t('chat.artifactComments.reply.readRest', { context: reply.kind })}
+                    {t('chatView:chat.artifactComments.reply.readRest', { context: reply.kind })}
                   </button>
                 )}
               </>
@@ -199,7 +199,7 @@ function ReplyExcerpt({ reply, label, onOpen }: {
             aria-expanded={open}
             onClick={toggle}
           >
-            {t(open ? 'chat.artifactComments.reply.showLess' : 'chat.artifactComments.reply.showMore')}
+            {t(open ? 'chatView:chat.artifactComments.reply.showLess' : 'chatView:chat.artifactComments.reply.showMore')}
           </button>
         )}
       </div>
@@ -228,7 +228,7 @@ function ReplyLine({ group }: { group: readonly CommentReplyMember[] }): React.R
   // purged), there is no name to show but that it is a Drive file.
   const path = first.kind === 'drive' ? firstComment?.path ?? null : first.path;
   const title = path === null && !named?.trim()
-    ? t('chat.artifactComments.driveFile')
+    ? t('chatView:chat.artifactComments.driveFile')
     : commentFileTitle({ title: named, path: path ?? '', kind: first.kind });
   const openMember = onOpenArtifactComment
     ? (member: CommentReplyMember) => onOpenArtifactComment(member.reply)
@@ -252,7 +252,7 @@ function ReplyLine({ group }: { group: readonly CommentReplyMember[] }): React.R
             and so does the file's title arriving after the line was drawn. */}
         <SwapCell as="div" swapKey={`${group.length}:${resolved.length}:${title}`}>
           <Trans
-            i18nKey={`chat.artifactComments.reply.${sentence}`}
+            i18nKey={`chatView:chat.artifactComments.reply.${sentence}`}
             count={group.length}
             values={{ title }}
             components={{

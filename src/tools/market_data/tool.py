@@ -11,10 +11,13 @@ The actual business logic is implemented in implementations.py.
 # mcp_servers/AGENT_CONTRACT.md before editing; intentional changes must
 # regenerate agent_docstring_lock.json.
 
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Literal, Optional, Tuple, Union
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
+from pydantic import AliasChoices, BaseModel, Field, field_validator
+
+from src.data_client.market_units import market_output
 
 from ._shared import names_fallbacks
 from .implementations import (
@@ -28,7 +31,85 @@ from .implementations import (
 )
 
 
-@tool(response_format="content_and_artifact")
+def _overview_rows(card: dict) -> dict:
+    """Give every index the same paths in the unit map, regardless of the basket."""
+    indices = card.pop("indices", {}).get("indices", {})
+    rows = []
+    for symbol, fields in indices.items():
+        row = {**fields, "symbol": symbol}
+        if row.get("chart_ohlcv") is row.get("ohlcv"):
+            row.pop("chart_ohlcv", None)
+        rows.append(row)
+    sectors = card.pop("sectors", {})
+    if sectors:
+        if "error" in sectors:
+            card["sector_error"] = sectors["error"]
+        card["sector_date"] = sectors.get("date")
+        card["sectors_in_progress"] = sectors.get("in_progress", False)
+    return {"indices": rows, "sectors": sectors.get("sectors", [])}
+
+
+def _output(tool_name: str, artifact: dict) -> dict:
+    """Store histories once. Quote and company cards still read display fields."""
+    if not artifact or "error" in artifact:
+        return artifact
+    card = artifact.copy()
+    if tool_name == "get_daily_prices":
+        rows = {"ohlcv": card.pop("ohlcv", []), "stats": card.pop("stats", {})}
+        # Only a finer-grained chart has a separate time series.
+        if card.get("chart_ohlcv") is rows["ohlcv"]:
+            del card["chart_ohlcv"]
+        if card.get("price_currency"):
+            card["currency"] = card["price_currency"]
+    elif tool_name in {"get_options_chain", "screen_stocks", "get_market_movers"}:
+        rows = card.pop("results", [])
+        if tool_name == "get_options_chain":
+            rows = [{**row, "symbol": row["ticker"]} if row.get("ticker") else row for row in rows]
+    elif tool_name == "get_market_overview":
+        rows = _overview_rows(card)
+    elif tool_name == "get_quote":
+        rows = card.get("quotes", [])
+    else:
+        rows = artifact
+    if "assetClass" in card:
+        card["asset_class"] = card["assetClass"]
+    return market_output(tool_name, {**card, "data": rows})
+
+
+# The first spelling is the public schema. Old transcripts and callers can
+# replay a prior spelling, but competing values must never lose a filter.
+class DailyPricesArgs(BaseModel, extra="forbid"):
+    symbol: str = Field(validation_alias=AliasChoices("symbol", "ticker"))
+    start_date: str | None = Field(None, validation_alias=AliasChoices("start_date", "from_date"))
+    end_date: str | None = Field(None, validation_alias=AliasChoices("end_date", "to_date"))
+    limit: int | None = Field(None, ge=1)
+
+
+class QuoteArgs(BaseModel, extra="forbid"):
+    symbols: list[str] = Field(validation_alias=AliasChoices("symbols", "tickers"))
+    asset_class: Literal["stock", "index"] = Field("stock", validation_alias=AliasChoices("asset_class", "asset_type"))
+
+    @field_validator("asset_class", mode="before")
+    @classmethod
+    def _singular(cls, value):
+        return {"stocks": "stock", "indices": "index"}.get(value, value) if isinstance(value, str) else value
+
+
+class OptionsChainArgs(BaseModel, extra="forbid"):
+    symbol: str = Field(
+        validation_alias=AliasChoices("symbol", "underlying", "underlying_symbol", "underlying_ticker", "ticker")
+    )
+    contract_type: Literal["call", "put"] | None = Field(
+        None, validation_alias=AliasChoices("contract_type", "option_type")
+    )
+    expiration_date_gte: str | None = None
+    expiration_date_lte: str | None = None
+    strike_min: float | None = Field(None, validation_alias=AliasChoices("strike_min", "strike_price_gte", "min_strike"))
+    strike_max: float | None = Field(None, validation_alias=AliasChoices("strike_max", "strike_price_lte", "max_strike"))
+    limit: int = Field(20, ge=1, le=1000)
+
+
+@tool(args_schema=DailyPricesArgs, response_format="content_and_artifact")
 @names_fallbacks
 async def get_daily_prices(
     symbol: str,
@@ -50,7 +131,7 @@ async def get_daily_prices(
     content, artifact = await fetch_daily_prices(
         symbol, start_date, end_date, limit, config=config
     )
-    return content, artifact
+    return content, _output("get_daily_prices", artifact)
 
 
 @tool(response_format="content_and_artifact")
@@ -67,15 +148,15 @@ async def get_company_overview(
         symbol: US "AAPL", A-share "600519.SH", HK "0700.HK".
     """
     content, artifact = await fetch_company_overview(symbol, config=config)
-    return content, artifact
+    return content, _output("get_company_overview", artifact)
 
 
-@tool(response_format="content_and_artifact")
+@tool(args_schema=QuoteArgs, response_format="content_and_artifact")
 @names_fallbacks
 async def get_quote(
     symbols: List[str],
     config: RunnableConfig,
-    asset_type: str = "stocks",
+    asset_class: Literal["stock", "index"] = "stock",
 ) -> Tuple[str, Dict[str, Any]]:
     """
     Real-time quotes only — cheap and fast. Call it freely whenever you need the
@@ -83,10 +164,11 @@ async def get_quote(
 
     Args:
         symbols: Up to 20 tickers — US "NVDA", A-share "600519.SH", HK "0700.HK".
-        asset_type: "stocks" (default) or "indices" for index symbols like "^GSPC".
+        asset_class: "stock" (default) or "index" for index symbols like "^GSPC".
     """
+    asset_type = "indices" if asset_class == "index" else "stocks"
     content, artifact = await fetch_quote(symbols, asset_type=asset_type, config=config)
-    return content, artifact
+    return content, _output("get_quote", artifact)
 
 
 @tool(response_format="content_and_artifact")
@@ -112,7 +194,7 @@ async def get_market_overview(
     content, artifact = await fetch_market_overview(
         region=region, indices=indices, date=date, config=config
     )
-    return content, artifact
+    return content, _output("get_market_overview", artifact)
 
 
 @tool(response_format="content_and_artifact")
@@ -174,15 +256,15 @@ async def screen_stocks(
         is_actively_trading=is_actively_trading,
         limit=limit,
     )
-    return content, artifact
+    return content, _output("screen_stocks", artifact)
 
 
-@tool(response_format="content_and_artifact")
+@tool(args_schema=OptionsChainArgs, response_format="content_and_artifact")
 @names_fallbacks
 async def get_options_chain(
-    underlying: str,
+    symbol: str,
     config: RunnableConfig,
-    contract_type: Optional[str] = None,
+    contract_type: Optional[Literal["call", "put"]] = None,
     expiration_date_gte: Optional[str] = None,
     expiration_date_lte: Optional[str] = None,
     strike_min: Optional[float] = None,
@@ -195,19 +277,19 @@ async def get_options_chain(
     US-listed options only; not for non-US underlyings.
 
     Args:
-        underlying: Underlying ticker (e.g. "AAPL", "TSLA").
+        symbol: Underlying ticker (e.g. "AAPL", "TSLA").
         contract_type: "call" or "put" (default: both).
         expiration_date_gte: Min expiration "YYYY-MM-DD".
         expiration_date_lte: Max expiration "YYYY-MM-DD".
         strike_min: Min strike filter.
         strike_max: Max strike filter.
-        limit: Max contracts (default 20).
+        limit: Max contracts (default 20, max 1000).
     """
     content, artifact = await fetch_options_chain(
-        underlying, contract_type, expiration_date_gte, expiration_date_lte,
+        symbol, contract_type, expiration_date_gte, expiration_date_lte,
         strike_min, strike_max, limit, config=config,
     )
-    return content, artifact
+    return content, _output("get_options_chain", artifact)
 
 
 @tool(response_format="content_and_artifact")
@@ -223,4 +305,4 @@ async def get_market_movers(
         direction: "gainers" or "losers" (default "gainers").
     """
     content, artifact = await fetch_market_movers(direction, config=config)
-    return content, artifact
+    return content, _output("get_market_movers", artifact)

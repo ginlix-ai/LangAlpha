@@ -21,23 +21,30 @@ import asyncio
 import enum
 import logging
 import math
-import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
+from urllib.parse import urlencode
 
 import anyio
-from fastapi import HTTPException
-
-from ptc_agent.agent.provenance.trace import RelayedSource
-from src.server.database.metered_vendor_calls import mark_job, release, reserve
+from harness.agent.provenance.trace import RelayedSource, redact_args
+from harness.config.core import MAX_RELAY_TIMEOUT_S
+from src.server.database.metered_vendor_calls import (
+    Reservation,
+    confirm,
+    mark_job,
+    release,
+    reserve,
+)
 from src.server.database.relayed_sources import stage
 from src.server.dependencies.principal import CALL_HEADER
-from src.server.dependencies.usage_limits import spendable_credits
-from src.server.services.egress import Dispatch, RelayError, RelayRejection, header
+from src.server.services.egress.errors import Dispatch, RelayError, RelayRejection
+from src.server.services.egress.paid_balance import read_balance
+from src.server.services.egress.caller_identity import without_caller
+from src.server.services.egress.naming import header
 from src.server.services.egress.jsonrpc import is_tool_error, tool_result
 from src.server.services.livefs import outcomes
-from src.server.services.metered_charges import settle_call, user_credits
+from src.server.services.metered_charges import settle_call, unit_prices, user_credits
 
 if TYPE_CHECKING:
     from src.server.services.egress.relay import PreparedRelay
@@ -78,9 +85,27 @@ class MeteredSource:
             provider=self.provider,
             site=self.site,
             args=self.args,
-            cost_credits=None if cost is None else round(cost * per_unit, 2),
+            # To the usage rows' precision: a vendor unit can be priced well
+            # under a hundredth of a credit.
+            cost_credits=None if cost is None else round(cost * per_unit, 6),
             body=self.body,
         )
+
+
+def source_naming(
+    base: str, args: Mapping[str, Any], *, shown: int = 6
+) -> tuple[str, dict[str, Any] | None]:
+    """A source's identifier and ``args`` as the source keeps them, both
+    redacted: the identifier is stored and shown too. The identifier is
+    ``base`` with up to ``shown`` of the scalar arguments as its query, so
+    two runs of one capability (two tickers) stay two sources."""
+    redacted = redact_args(dict(args))
+    scalars = sorted(
+        (k, v)
+        for k, v in (redacted or {}).items()
+        if isinstance(v, (str, int, float)) and not isinstance(v, bool)
+    )[:shown]
+    return (f"{base}?{urlencode(scalars)}" if scalars else base), redacted
 
 
 class Meter(Protocol):
@@ -90,13 +115,24 @@ class Meter(Protocol):
     vendor: str
     #: The tracking name its credits are priced under (``auxiliary_tools``).
     tracking: str
-    #: What a command's result calls its credits.
+    #: The vendor's name where its usage is listed.
     label: str
-    #: The most a user's spend not yet on any usage row (calls in flight, and
-    #: calls waiting on the next turn) may reach, the call being admitted
-    #: included, when no balance bounds it; with one, it pauses paid calls
-    #: once reached, whatever is left.
+    #: What its units are called in a command's report of paid calls.
+    unit: str
+    #: The most a user's spend on this vendor not yet on any usage row (calls
+    #: in flight, and calls waiting on the next turn) may reach, in its
+    #: units, the call being admitted included, when no balance bounds it.
+    #: With a balance the balance alone bounds each call, checked across every
+    #: vendor, so a funded user is never paused by this.
     owed_cap: float
+    #: For a vendor that enforces a ceiling the relay sends it, the request
+    #: header carrying the most this call may cost, in the meter's units;
+    #: None for one that does not. With it a call is held at what the user
+    #: can still pay when that is under its estimate (``reserve``'s
+    #: ``shrink``), and the vendor holds the call to that hold, so a user
+    #: with some balance left is admitted rather than refused for a cap the
+    #: call may never reach.
+    ceiling_header: str | None
 
     def is_paid(self, tool: str) -> bool: ...
 
@@ -184,9 +220,19 @@ def _detach(work, tool: str) -> asyncio.Task:
 
 
 # Waits between retries of a failed release. A hold left in place is charged
-# at its estimate once stale (``metered_vendor_calls._STALE_HOLD``, 5
-# minutes), so the retries end well inside that.
+# at its estimate once stale (``STALE_HOLD_S``), which is sized past them.
 _RELEASE_RETRY_S = (0.5, 2.0, 8.0, 30.0)
+
+#: How old a hold is before a turn's start or the periodic sweep
+#: (``services/paid_call_sweep.py``) charges it at its estimate.
+#: It outlasts everything that may still settle or free it: the longest a call
+#: runs (the longest built-in limit, counted from before its hold is written),
+#: the route's wait for its recording, a free call's release retries, and a
+#: minute for the writes behind them, which run past the route's wait bounded
+#: only by the pool. Never under the five minutes it has been.
+STALE_HOLD_S = max(
+    300.0, MAX_RELAY_TIMEOUT_S + _FINISH_BUDGET_S + sum(_RELEASE_RETRY_S) + 60.0
+)
 
 
 async def _release_free(hold_id: int, tool: str) -> None:
@@ -244,7 +290,11 @@ class MeteredCall:
     catalog: Mapping[str, Any]
     #: What the call is held at, in vendor credits: its charge when no cost
     #: can be read.
-    estimate: float = 0.0
+    estimate: float
+    #: The meter's price per unit in our credits, and the rate the platform
+    #: returned at admission, which the hold stores and settle reuses.
+    price: float
+    rate: float = 1.0
     dispatch: Dispatch = field(default_factory=Dispatch)
     _chunks: list[bytes] = field(default_factory=list)
     _finished: bool = False
@@ -256,6 +306,15 @@ class MeteredCall:
     @property
     def arguments(self) -> Mapping[str, Any]:
         return self.prepared.canonical.arguments or {}
+
+    def ceiling_headers(self) -> dict[str, str]:
+        """The header telling a vendor that enforces a ceiling the most this
+        call may cost: its hold, in whole units. The relay sets it after the
+        caller's headers are filtered, so the sandbox cannot set its own."""
+        name = self.meter.ceiling_header
+        if name is None:
+            return {}
+        return {name.lower(): str(max(1, math.floor(self.estimate)))}
 
     def observe(self, chunk: bytes) -> None:
         """Keep a chunk of the reply; the relay's response cap bounds them.
@@ -280,6 +339,22 @@ class MeteredCall:
             )
         del body
         charge = self.meter.charge(self.tool, self.arguments, result)
+        if (
+            charge is not None
+            and charge.job_ref is None
+            and self.meter.ceiling_header is not None
+            and charge.credits > self.estimate
+        ):
+            # The vendor was sent the hold as its ceiling and the user was
+            # admitted for it, so a report above it is billed at the hold.
+            logger.error(
+                "[egress_meter] %s reported %s for a %s call held at %s; billed at the hold",
+                self.meter.vendor,
+                charge.credits,
+                self.tool,
+                self.estimate,
+            )
+            charge = Charge(self.estimate)
         # A kept estimate still names the job its reply reports on, so a
         # later poll of that job nets its running total against it.
         job_ref = (
@@ -297,8 +372,7 @@ class MeteredCall:
                 items, _ = self.meter.sources(
                     self.tool, self.arguments, result, catalog=self.catalog, call_cost=cost
                 )
-                per_unit = user_credits(self.meter, 1)
-                sources = tuple(item.priced(per_unit) for item in items)
+                sources = tuple(item.priced(self.price * self.rate) for item in items)
             except Exception:  # noqa: BLE001 - a lost source costs a Sources entry, never a charge
                 logger.warning(
                     "[egress_meter] could not read the sources of a %s call",
@@ -368,6 +442,7 @@ class MeteredCall:
             self.hold_id,
             credits=read.charge.credits if read.charge is not None else None,
             job_ref=read.job_ref,
+            price=self.price,
         )
 
     async def finish(self, status: int | None, *, complete: bool) -> None:
@@ -428,72 +503,97 @@ class MeteredCall:
 _UNAVAILABLE = "credit check unavailable"
 
 
-def _quota_refusal(e: HTTPException) -> RelayRejection:
-    """The relay's answer to a credit check that refused, carrying the auth
-    service's own message. A 429 is a denial, and only a credit limit is the
-    user being out of credits; the auth service's own outage (its
-    ``service_unavailable``) and any non-429 are a check to retry."""
-    detail = e.detail if isinstance(e.detail, Mapping) else {}
-    kind = str(detail.get("type") or "")
-    message = detail.get("message")
-    message = message.strip() if isinstance(message, str) else ""
-    if e.status_code != 429 or kind == "service_unavailable":
-        retry = detail.get("retry_after")
-        return RelayRejection(
-            503,
-            RelayError.CREDIT_CHECK_UNAVAILABLE,
-            _UNAVAILABLE,
-            retry_after=retry if isinstance(retry, int) and retry > 0 else 30,
-        )
-    if kind.endswith("credit_limit"):
-        return RelayRejection(
-            402,
-            RelayError.CREDITS_EXHAUSTED,
-            message or "the user has no credits left for paid calls",
-        )
-    # Any other denial (a failed payment, a surface the plan leaves out) is
-    # one the user has to clear, so the agent is told to tell them, with the
-    # auth service's reason.
-    return RelayRejection(
-        402,
-        RelayError.CREDITS_EXHAUSTED,
-        message or f"the user's account refuses paid calls ({kind or 'denied'})",
-    )
-
-
-async def spendable_for_paid_calls(user_id: str) -> float | None:
-    """What ``user_id`` may still spend in our credits, None for no limit, or
-    the relay's refusal when the auth service denies or cannot answer."""
-    try:
-        return await spendable_credits(user_id)
-    except HTTPException as e:
-        raise _quota_refusal(e) from e
-
-
-async def admit(prepared: PreparedRelay, headers: Mapping[str, str]) -> MeteredCall | None:
-    """Price a paid call before it is sent and hold that price while it runs;
-    None for any call that is not paid.
-
-    Admitted only if the price and everything the user has spent but not been
-    charged for fit what they can still spend: the turn's credit gate looks
-    only between model steps, the balance the auth service reports does not
-    count calls not charged yet, and one call can run ten catalog tools. The
-    hold is a ledger row, so calls made at once see each other's. Once this
-    returns a call, the route owns its hold and must ``finish`` it.
-    """
-    grant, canonical = prepared.grant, prepared.canonical
-    if prepared.platform is None or canonical.method != "tools/call":
+def paid_meter(prepared: PreparedRelay) -> Meter | None:
+    """The meter of a paid call, None for any call that is not one: a frame
+    other than a tool call, or a tool the account's meter does not charge
+    for. Raises the meter's refusal of a tool it will not run."""
+    account = prepared.platform.account if prepared.platform is not None else None
+    canonical = prepared.canonical
+    if account is None or canonical.method != "tools/call":
         return None
-    meter = prepared.platform.account.meter
+    meter = account.meter
     tool, arguments = canonical.tool_name or "", canonical.arguments or {}
     if not meter.is_paid(tool):
         return None
     refusal = meter.refusal(tool, arguments)
     if refusal is not None:
         raise refusal
+    return meter
+
+
+# A model turn can take credits after the balance a hold is checked against
+# was read and before the hold is written, and neither sees the other. A hold
+# that leaves this many credits is not checked again: that is more than
+# several turns at once take in the seconds a read is cached, though nothing
+# bounds what they take. Below it the hold is checked against a fresh read
+# (``_confirmed``), which costs one more read of the auth service per call.
+CONFIRM_BELOW_CREDITS = 5000.0
+
+
+async def _confirmed(
+    reservation: Reservation, *, user_id: str, meter: Meter, price: float
+) -> Reservation:
+    """``reservation``'s hold checked again against a balance read after it
+    was written (``confirm``): kept, shrunk to what is left, or dropped with
+    a refusal. The auth service counts the hold once it is written, so a
+    hold that does not fit is usually a denial, raised for the caller to
+    free the hold. With no verdict the hold stands on the read it was
+    admitted on."""
+    assert reservation.hold_id is not None
+    try:
+        balance = await read_balance(user_id, fresh=True)
+    except RelayRejection as e:
+        if e.code is not RelayError.CREDIT_CHECK_UNAVAILABLE:
+            raise
+        logger.warning(
+            "[egress_meter] no fresh balance for %s near its limit; the hold stands", user_id
+        )
+        return reservation
+    if balance.allowed is None or balance.read_at is None:
+        return reservation
+    return await confirm(
+        reservation.hold_id,
+        user_id=user_id,
+        vendor=meter.vendor,
+        allowed=balance.allowed,
+        price=price,
+        shrink=meter.ceiling_header is not None,
+        balance_read_at=balance.read_at,
+        legacy_prices=unit_prices(),
+    )
+
+
+async def admit(
+    prepared: PreparedRelay, headers: Mapping[str, str], meter: Meter | None
+) -> MeteredCall | None:
+    """Price a paid call before it is sent and hold that price while it runs;
+    None when ``meter`` is None, the call not being paid (``paid_meter``).
+
+    Admitted only if the price and everything the user has spent but not been
+    charged for, on any vendor, fit what they can still spend: the turn's
+    credit gate looks only between model steps, and one call can run ten
+    catalog tools. The balance is the auth service's figure with the paid
+    calls it counts added back (``Balance.allowed``), and the ledger's own
+    live sum of them is subtracted under the user's lock instead, so calls
+    made at once see each other's holds and none is counted twice. The price
+    is the meter's per unit times the rate the platform returned, which the
+    hold keeps for its settle. A meter whose vendor enforces a ceiling the
+    relay sends (``Meter.ceiling_header``) is held at what the balance has
+    left when that is under its estimate, and the hold becomes the call's
+    estimate and the ceiling the vendor is sent. A hold that leaves the user
+    under ``CONFIRM_BELOW_CREDITS`` is checked again against a fresh read
+    before the call is sent (``_confirmed``). Once this returns a call, the
+    route owns its hold and must ``finish`` it.
+    """
+    if meter is None:
+        return None
+    grant, canonical = prepared.grant, prepared.canonical
+    tool, arguments = canonical.tool_name or "", canonical.arguments or {}
     unavailable = RelayRejection(
         503, RelayError.CREDIT_CHECK_UNAVAILABLE, _UNAVAILABLE, retry_after=30
     )
+    # The catalog is kept for every user, so it is read naming no one.
+    catalog_headers = without_caller(prepared.platform.config, prepared.credential.headers)
     # Unpriced, every call would be charged nothing and the balance would
     # bound nothing, while the vendor bills the deployment for each.
     per_unit = user_credits(meter, 1)
@@ -502,20 +602,17 @@ async def admit(prepared: PreparedRelay, headers: Mapping[str, str]) -> MeteredC
             "[egress_meter] %s has no price per unit; paid calls are refused", meter.tracking
         )
         raise unavailable
-    # Before the read: a call charged after this instant may be missing from
-    # the balance read, so the ledger counts it against the balance as well.
-    balance_read_at = time.monotonic()
-    # Independent reads, run together. The balance's refusal still comes
-    # first, as it did when the catalog was read only after it.
-    spendable, catalog = await asyncio.gather(
-        spendable_for_paid_calls(grant["user_id"]),
+    # Independent reads, run together. The balance's refusal comes first: a
+    # user who cannot pay is told that, not that the call could not be priced.
+    balance, catalog = await asyncio.gather(
+        read_balance(grant["user_id"]),
         meter.load_catalog(
-            tool, arguments, url=grant["destination_url"], headers=prepared.credential.headers
+            tool, arguments, url=grant["destination_url"], headers=catalog_headers
         ),
         return_exceptions=True,
     )
-    if isinstance(spendable, BaseException):
-        raise spendable
+    if isinstance(balance, BaseException):
+        raise balance
     if isinstance(catalog, BaseException):
         if not isinstance(catalog, Exception):
             raise catalog
@@ -525,6 +622,7 @@ async def admit(prepared: PreparedRelay, headers: Mapping[str, str]) -> MeteredC
     if not (math.isfinite(estimate) and estimate >= 0):
         logger.error("[egress_meter] %s priced a %s call at %r", meter.vendor, tool, estimate)
         raise unavailable
+    allowed = balance.allowed
     call_id = outcomes.valid_call_id(header(headers, CALL_HEADER))
     thread_id = await _thread_of(prepared.claims.computer_id, call_id)
     # The hold's id as soon as it is written, so a cancellation that lands
@@ -532,7 +630,7 @@ async def admit(prepared: PreparedRelay, headers: Mapping[str, str]) -> MeteredC
     # it: nothing was sent.
     held: list[int] = []
     try:
-        verdict, hold_id = await reserve(
+        reservation = await reserve(
             user_id=grant["user_id"],
             computer_id=prepared.claims.computer_id,
             workspace_id=prepared.claims.workspace_id,
@@ -542,17 +640,32 @@ async def admit(prepared: PreparedRelay, headers: Mapping[str, str]) -> MeteredC
             tool=tool,
             estimate=estimate,
             owed_cap=meter.owed_cap,
-            allowed=spendable / per_unit if spendable is not None else None,
-            balance_read_at=balance_read_at if spendable is not None else None,
+            allowed=allowed,
+            price=per_unit,
+            rate=balance.rate,
+            shrink=meter.ceiling_header is not None,
+            balance_read_at=balance.read_at if allowed is not None else None,
+            legacy_prices=unit_prices(),
             on_hold=held.append,
         )
+        if (
+            reservation.left is not None
+            and reservation.left < CONFIRM_BELOW_CREDITS
+            and reservation.units > 0
+        ):
+            reservation = await _confirmed(
+                reservation, user_id=grant["user_id"], meter=meter, price=per_unit
+            )
     except BaseException as e:
         if held:
             with anyio.CancelScope(shield=True):
                 await _release_free(held[0], tool)
+        if isinstance(e, RelayRejection):
+            raise
         if isinstance(e, Exception):
             raise unavailable from e
         raise
+    verdict = reservation.verdict
     if verdict == "charges_pending":
         raise RelayRejection(
             402, RelayError.CHARGES_PENDING, "earlier paid calls are not charged yet"
@@ -561,26 +674,29 @@ async def admit(prepared: PreparedRelay, headers: Mapping[str, str]) -> MeteredC
         raise RelayRejection(
             402,
             RelayError.CREDITS_EXHAUSTED,
-            "the user's uncharged paid calls use up their remaining credits",
+            "the user's credits are used up, counting paid calls not charged yet",
         )
     if verdict == "exceeds":
+        cost = round(user_credits(meter, estimate) * balance.rate, 6)
         raise RelayRejection(
             402,
             RelayError.COST_EXCEEDS_BALANCE,
-            f"this call would cost about {user_credits(meter, estimate):g} credits,"
+            f"this call would cost about {cost:g} credits,"
             + (
                 " more than the user has left"
-                if spendable is not None
+                if allowed is not None
                 else " more than one call may run up before it is charged"
             ),
         )
-    assert hold_id is not None
+    assert reservation.hold_id is not None
     return MeteredCall(
         meter=meter,
         prepared=prepared,
-        hold_id=hold_id,
+        hold_id=reservation.hold_id,
         call_id=call_id,
         thread_id=thread_id,
         catalog=catalog,
-        estimate=estimate,
+        estimate=reservation.units,
+        price=per_unit,
+        rate=balance.rate,
     )

@@ -1,4 +1,4 @@
-"""PTC←background-subagent report-backs, mirroring Chief of Staff←PTC hand-offs.
+"""Agent←background-subagent report-backs, mirroring Chief of Staff←analyst hand-offs.
 
 A subagent run that reaches a reportable outcome (``REPORT_BACK_STATUSES``)
 bears a ``task_report_back`` outbox job in the same transaction as its
@@ -36,6 +36,10 @@ import uuid
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Optional
 
+from src.server.database.runs.alerts import (
+    THREAD_CHAIN_REPORT_KINDS,
+    THREAD_CHAIN_REPORT_TYPES,
+)
 from src.server.services.report_back.notify_turn import (
     NotOwed,
     ReportPipeline,
@@ -48,13 +52,6 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
-
-# The report-backs on a thread's own chain that the status slice counts: its
-# subagents' and its background commands'. Both post a notification turn and
-# drain in order on the thread's chain.
-_THREAD_REPORT_HOOKS = ("task_report_back", "command_report_back")
-# What each one is a report of, as ``owed_report_kinds`` names it.
-_REPORT_KINDS = {"task_report_back": "task", "command_report_back": "command"}
 
 async def publish_cleared_wake(thread_id: str) -> None:
     """Tell a thread's watchers to re-read its report-back status now.
@@ -81,11 +78,11 @@ async def publish_cleared_wake_if_no_open_job(thread_id: str) -> None:
     cleared) is the signal to wait for. Never raises.
     """
     try:
-        from src.server.database.runs import outbox as outbox_db
+        from src.server.database.runs import notification_parking as parking_db
         from src.server.services.report_back.handoff import wake
         from src.utils.cache.redis_cache import get_cache_client
 
-        open_jobs = await outbox_db.list_open_notification_jobs(
+        open_jobs = await parking_db.list_open_notification_jobs(
             thread_id, "task_report_back", limit=1
         )
         if not open_jobs:
@@ -99,7 +96,7 @@ async def publish_cleared_wake_if_no_open_job(thread_id: str) -> None:
 
 
 async def read_task_report_back_status(thread_id: str) -> dict:
-    """Report-back status slice for a PTC thread (same contract as hand-offs),
+    """Report-back status slice for an agent's thread (same contract as hand-offs),
     its subagents' and its background commands' reports together.
 
     A non-deferred outbox job is owed until the notification run it
@@ -112,10 +109,11 @@ async def read_task_report_back_status(thread_id: str) -> dict:
     construction (the ack that closes the job IS the ledger write) — plus
     the runs of open jobs that already ended, which are persisted and
     replayable before the ack lands. ``owed_report_kinds`` says whose reports
-    are owed (``task``, ``command``), so a client names what it waits on; None
+    are owed (``task``, ``command``, ``message``), so a client names what it waits on; None
     when the read failed.
     """
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import notification_parking as parking_db
+    from src.server.database.runs import report_holds as report_holds_db
     from src.server.services.report_back.handoff.status import ended_run_ids
 
     pending: bool | None = False
@@ -123,15 +121,15 @@ async def read_task_report_back_status(thread_id: str) -> dict:
     ended: list[str] = []
     kinds: list[str] | None = []
     try:
-        jobs = await outbox_db.list_open_notification_jobs(
-            thread_id, _THREAD_REPORT_HOOKS
+        jobs = await parking_db.list_open_notification_jobs(
+            thread_id, THREAD_CHAIN_REPORT_TYPES
         )
         runs = [(job.get("payload") or {}).get("dispatched_run_id") for job in jobs]
         ended = await ended_run_ids(runs)
         owed = [(job, r) for job, r in zip(jobs, runs) if r not in ended]
         pending = bool(owed)
         run_id = owed[0][1] if owed else None
-        kinds = sorted({_REPORT_KINDS[job["hook_type"]] for job, _ in owed})
+        kinds = sorted({THREAD_CHAIN_REPORT_KINDS[job["hook_type"]] for job, _ in owed})
     except Exception:
         logger.warning(
             f"Task report-back status read failed for {thread_id}; "
@@ -175,8 +173,8 @@ async def read_task_report_back_status(thread_id: str) -> dict:
             pending = None
     recent_run_ids: list[str] = []
     try:
-        recent_run_ids = await outbox_db.get_recent_notification_run_ids(
-            thread_id, _THREAD_REPORT_HOOKS
+        recent_run_ids = await report_holds_db.get_recent_notification_run_ids(
+            thread_id, THREAD_CHAIN_REPORT_TYPES
         )
     except Exception:
         logger.warning(
@@ -377,7 +375,7 @@ async def _on_subagent_report_back_closed(job: dict) -> None:
 
 
 def register_outbox_executors() -> None:
-    from src.server.services.hook_outbox import register_hook_executor
+    from src.server.ports.outbox import register_hook_executor
 
     register_hook_executor(
         "task_report_back",

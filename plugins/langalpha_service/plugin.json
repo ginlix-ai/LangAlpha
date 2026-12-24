@@ -8,7 +8,7 @@
     "url": "https://langalpha.ai"
   },
   "homepage": "https://langalpha.ai",
-  "repository": "https://github.com/ginlix/langalpha",
+  "repository": "https://github.com/ginlix-ai/langalpha",
   "license": "Apache-2.0",
   "keywords": [
     "automation",
@@ -20,7 +20,14 @@
   "extensions": {
     "ai.langalpha": {
       "skills": {
-        "onboarding": { "needs_own_data": true }
+        "onboarding": { "needs_own_data": true },
+        "knowledge-base": { "needs_features": ["org_library", "drive"] },
+        "org-catalog": { "needs_features": ["org_library"] },
+        "org-admin": {
+          "needs_features": ["org_library"],
+          "needs_roles": ["org_admin", "team_admin", "catalog_maintainer"],
+          "role_source": "org_catalog"
+        }
       }
     }
   }

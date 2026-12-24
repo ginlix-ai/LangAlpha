@@ -14,8 +14,9 @@ from fastapi import HTTPException
 
 
 async def read_context_parts(thread_id: str, *, user_id: str | None = None) -> dict:
-    """What the thread's next call sends ahead of its messages, in tokens by
-    part (``ThreadAgent.ahead_parts``), built as the next turn would build it.
+    """Tokens ahead of the conversation, by part (``ThreadAgent.ahead_parts``).
+    Empty parts are explicit zeros. A Claude Code session can still hold
+    an earlier baseline. Omit counts we cannot reconstruct.
 
     ``parts`` is None, with the ``reason``, where there is nothing to count
     now: the thread's config is refused (a refused login, a used-up plan, no
@@ -23,8 +24,8 @@ async def read_context_parts(thread_id: str, *, user_id: str | None = None) -> d
     is not running, which a panel does not start (``attach_only``); or the
     agent compacts nothing.
     """
-    from ptc_agent.agent.middleware.compaction import NoCompaction
-    from ptc_agent.core.sandbox.attach_only import SandboxNotRunning
+    from harness.agent.middleware.compaction import NoCompaction
+    from harness.core.sandbox.attach_only import SandboxNotRunning
     from src.server.handlers.thread_maintenance import _compaction_config, _thread_agent
     from src.server.services.computer_manager import attach_only
 

@@ -8,24 +8,33 @@ Covers:
 - Surfaces a ``subagent_history_truncated`` warning when the stream is shorter
   than ``captured_event_seq``
 - No-ops when Redis is disabled or the cache client raises
-- Write side: each collected batch is written until it lands, and the
-  capture streams retire only once nothing replayed is left unwritten
+- Write side: each run is written until it lands, whatever its siblings do,
+  and its capture streams retire only once the ledger marks it archived
 """
 
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent.registry import (
     BackgroundTaskRegistry,
 )
+from src.server.database.runs.subagent_captures import ArchivedRun
 from src.server.services.runs.subagent_archive import (
+    _WRITE_BATCH,
+    TASK_STREAM_RETENTION_SECONDS,
+    ArchiveBuffer,
+    LaneWrite,
+    RunCapture,
     SubagentArchiveReadError,
     iter_subagent_events_full,
+    retire_archived_streams,
 )
+from tests.unit.redis_mock_pipeline import attach_pipeline
 
 
 def _record(seq: int, agent_id: str, i: int) -> dict:
@@ -369,49 +378,31 @@ async def test_truncation_warning_spans_only_the_current_round(
 
 
 # ---------------------------------------------------------------------------
-# M6-D: collector retire stamps the run-scoped v2 key
+# Retirement
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_retire_stamps_the_run_scoped_v2_key():
-    """The v1 keys are task-scoped and need the Lua ownership guard; the v2
-    stream is keyed by the collected run's id, so its retention tightening
-    is unconditional — a stale collector can only ever touch its own run."""
-    from src.server.services.runs import subagent_collection
+async def test_retire_shortens_both_streams_of_a_run():
+    """The task-keyed stream only through the script, which checks in Redis
+    that the run was the last to end it; the run's own only has its length
+    guarded."""
+    client = MagicMock(
+        eval=AsyncMock(return_value=1), expire=AsyncMock(return_value=False)
+    )
+    attach_pipeline(client)
 
-    cache = MagicMock()
-    cache.enabled = True
-    cache.client = MagicMock()
-    cache.client.eval = AsyncMock(return_value=1)
-    cache.client.expire = AsyncMock(return_value=True)
-
-    await subagent_collection.delete_task_keys_if_owned(
-        cache, "t-1", "abc123", "resp-1", task_run_id="run-9"
+    moved = await retire_archived_streams(
+        client, [ArchivedRun("t-1", "abc123", "run-9")]
     )
 
-    cache.client.expire.assert_awaited_once_with(
-        "subagent:stream:t-1:run-9",
-        subagent_collection.TASK_STREAM_RETENTION_SECONDS,
+    client.expire.assert_awaited_once_with(
+        "subagent:stream:t-1:run-9", TASK_STREAM_RETENTION_SECONDS, lt=True
     )
-
-
-@pytest.mark.asyncio
-async def test_retire_without_a_run_id_stamps_nothing_extra():
-    """Pre-ledger tasks have no run-scoped stream to retire."""
-    from src.server.services.runs import subagent_collection
-
-    cache = MagicMock()
-    cache.enabled = True
-    cache.client = MagicMock()
-    cache.client.eval = AsyncMock(return_value=1)
-    cache.client.expire = AsyncMock()
-
-    await subagent_collection.delete_task_keys_if_owned(
-        cache, "t-1", "abc123", "resp-1"
+    assert client.eval.await_args.args[1:] == (
+        1, "subagent:stream:t-1:abc123", "run-9", TASK_STREAM_RETENTION_SECONDS,
     )
-
-    cache.client.expire.assert_not_awaited()
+    assert moved == 1
 
 
 # ---------------------------------------------------------------------------
@@ -421,7 +412,7 @@ async def test_retire_without_a_run_id_stamps_nothing_extra():
 
 @pytest.mark.asyncio
 async def test_persist_reports_a_write_that_never_lands(monkeypatch) -> None:
-    """Both attempts failing returns False, so callers keep the capture
+    """Both attempts failing is reported, so callers keep the capture
     streams: after a failed write they are the lanes' only copy."""
     from src.server.services.runs import subagent_archive
 
@@ -432,84 +423,176 @@ async def test_persist_reports_a_write_that_never_lands(monkeypatch) -> None:
     )
     monkeypatch.setattr(subagent_archive.asyncio, "sleep", AsyncMock())
 
-    ok = await subagent_archive.persist_collected_events(
+    outcome = await subagent_archive.persist_collected_events(
         [{"event": "message_chunk", "data": {"agent": "task:abc"}}],
         "resp-1", "t-x", "ws",
     )
 
-    assert ok is False
-
-
-def _batch(agent: str) -> list[dict]:
-    return [{"event": "message_chunk", "data": {"agent": agent}}]
+    assert outcome is LaneWrite.FAILED
 
 
 @pytest.mark.asyncio
-async def test_archive_buffer_writes_each_batch_until_it_lands(monkeypatch) -> None:
-    """A landed batch is never sent again and a failed one rides the next
-    write; once that write lands the buffer is complete again, since it
-    carried the failed batch too."""
+async def test_persist_reports_an_image_capture_that_raised(monkeypatch) -> None:
+    """The lanes' sources land all the same, but the images they name went
+    unrecorded, so the write is not the whole archive."""
     from src.server.services.runs import subagent_archive
 
-    sent: list[list[dict]] = []
-    outcomes = iter([True, False, True])
-
-    async def persist(events, *args, **kwargs):
-        sent.append(list(events))
-        return next(outcomes)
-
-    monkeypatch.setattr(subagent_archive, "persist_collected_events", persist)
-    buf = subagent_archive.ArchiveBuffer("resp-1", "t-x", "ws", "u", None)
-    a, b, c = _batch("task:a"), _batch("task:b"), _batch("task:c")
-
-    buf.unwritten.extend(a)
-    await buf.flush()
-    assert buf.complete
-
-    buf.unwritten.extend(b)
-    await buf.flush()
-    assert not buf.complete
-
-    buf.unwritten.extend(c)
-    await buf.flush()
-
-    assert sent == [a, b, b + c]
-    assert buf.unwritten == []
-    assert buf.complete
-
-
-@pytest.mark.asyncio
-async def test_archive_buffer_with_a_withheld_replay_never_completes(
-    monkeypatch,
-) -> None:
-    """A withheld replay never entered the buffer, so no later write covers
-    it: the capture streams stay its only copy."""
-    from src.server.services.runs import subagent_archive
-
+    replace = AsyncMock(return_value=True)
+    monkeypatch.setattr(subagent_archive, "replace_lane_provenance", replace)
     monkeypatch.setattr(
-        subagent_archive, "persist_collected_events", AsyncMock(return_value=True)
+        subagent_archive, "_capture_lane_images", AsyncMock(side_effect=OSError("gone"))
     )
-    buf = subagent_archive.ArchiveBuffer("resp-1", "t-x", "ws", "u", None)
-    buf.withheld = True
-    buf.unwritten.extend(_batch("task:a"))
 
-    await buf.flush()
+    outcome = await subagent_archive.persist_collected_events(
+        [{"event": "message_chunk", "data": {"agent": "task:abc"}}],
+        "resp-1", "t-x", "ws", sandbox=object(),
+    )
 
-    assert buf.unwritten == []
-    assert not buf.complete
+    assert outcome is LaneWrite.PARTIAL
+    replace.assert_awaited_once()
+
+
+def _capture(task_id: str) -> RunCapture:
+    return RunCapture(
+        task_id,
+        f"run-{task_id}",
+        [{"event": "message_chunk", "data": {"agent": f"task:{task_id}"}}],
+    )
+
+
+@pytest.fixture
+def archive(monkeypatch):
+    """A buffer over a fake store: ``refuse`` names the tasks whose writes
+    fail, ``partial`` those recorded short, ``unproven`` the runs the ledger
+    will not mark. ``retired`` collects the runs whose streams were shortened."""
+    from src.server.services.runs import subagent_archive
+
+    state = SimpleNamespace(
+        buf=ArchiveBuffer("resp-1", "t-x", "ws", "u", None),
+        writes=[], retired=[], refuse=set(), partial=set(), unproven=set(),
+        ledger_down=False, redis_down=False,
+    )
+
+    async def persist(events, *_args, **_kwargs):
+        lane = events[0]["data"]["agent"].removeprefix("task:")
+        state.writes.append(lane)
+        if lane in state.refuse:
+            return LaneWrite.FAILED
+        return LaneWrite.PARTIAL if lane in state.partial else LaneWrite.WHOLE
+
+    async def mark(thread_id, run_ids):
+        if state.ledger_down:
+            raise RuntimeError("pool closed")
+        return [
+            ArchivedRun(thread_id, r.removeprefix("run-"), r)
+            for r in run_ids
+            if r not in state.unproven
+        ]
+
+    async def retire(_client, runs):
+        if state.redis_down:
+            raise ConnectionError("redis down")
+        state.retired += [run.task_id for run in runs]
+
+    monkeypatch.setattr(subagent_archive, "persist_collected_events", persist)
+    monkeypatch.setattr(subagent_archive, "mark_captures_archived", mark)
+    monkeypatch.setattr(subagent_archive, "retire_archived_streams", retire)
+    monkeypatch.setattr(subagent_archive, "get_cache_client", MagicMock)
+    return state
 
 
 @pytest.mark.asyncio
-async def test_archive_buffer_with_nothing_to_write_skips_the_write(
-    monkeypatch,
+async def test_one_failing_run_holds_back_no_sibling(archive) -> None:
+    """Each run is written on its own: the siblings of one that fails are
+    retired and never sent again, and it rides the next flush."""
+    archive.refuse = {"b"}
+    for task_id in "abc":
+        await archive.buf.add(_capture(task_id))
+
+    await archive.buf.flush()
+    assert archive.retired == ["a", "c"]
+
+    archive.refuse = set()
+    archive.writes.clear()
+    await archive.buf.flush()
+
+    assert archive.writes == ["b"]
+    assert archive.retired == ["a", "c", "b"]
+    assert archive.buf.unwritten == []
+
+
+@pytest.mark.asyncio
+async def test_a_batch_that_all_fails_does_not_stop_the_ones_behind_it(archive) -> None:
+    archive.refuse = {f"bad{i}" for i in range(_WRITE_BATCH)}
+    for i in range(_WRITE_BATCH):
+        archive.buf.unwritten.append(_capture(f"bad{i}"))
+    archive.buf.unwritten.append(_capture("good"))
+
+    await archive.buf.flush()
+
+    assert archive.retired == ["good"]
+
+
+@pytest.mark.asyncio
+async def test_a_large_fan_out_is_written_as_it_is_replayed(archive) -> None:
+    """Runs that keep failing hold only themselves: no later arrival retries
+    them, and the ones behind them land as they come."""
+    archive.refuse = {f"bad{i}" for i in range(_WRITE_BATCH)}
+    for i in range(_WRITE_BATCH):
+        await archive.buf.add(_capture(f"bad{i}"))
+    for i in range(3 * _WRITE_BATCH):
+        await archive.buf.add(_capture(f"t{i}"))
+
+    assert len(archive.retired) == 3 * _WRITE_BATCH
+    assert len(archive.writes) == 4 * _WRITE_BATCH
+    assert {c.task_id for c in archive.buf.unwritten} == archive.refuse
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("why", ["partial", "unproven"])
+async def test_a_run_recorded_short_keeps_its_streams_and_is_not_retried(
+    archive, why
 ) -> None:
-    from src.server.services.runs import subagent_archive
+    """An image that never reached storage, or no checkpoint of its own:
+    writing it again on every sibling's settle would change nothing."""
+    archive.partial, archive.unproven = (
+        ({"a"}, set()) if why == "partial" else (set(), {"run-a"})
+    )
+    await archive.buf.add(_capture("a"))
+    await archive.buf.add(_capture("b"))
 
-    persist = AsyncMock(return_value=True)
-    monkeypatch.setattr(subagent_archive, "persist_collected_events", persist)
-    buf = subagent_archive.ArchiveBuffer("resp-1", "t-x", "ws", "u", None)
+    await archive.buf.flush()
+    await archive.buf.flush()
 
-    await buf.flush()
+    assert archive.retired == ["b"]
+    assert archive.writes == ["a", "b"]
 
-    persist.assert_not_awaited()
-    assert buf.complete
+
+@pytest.mark.asyncio
+async def test_a_ledger_that_cannot_be_asked_leaves_the_runs_for_the_next_flush(
+    archive,
+) -> None:
+    archive.ledger_down = True
+    await archive.buf.add(_capture("a"))
+    await archive.buf.flush()
+    assert archive.retired == []
+
+    archive.ledger_down = False
+    await archive.buf.flush()
+    assert archive.retired == ["a"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_retirement_is_left_to_the_sweep(archive) -> None:
+    archive.redis_down = True
+    await archive.buf.add(_capture("a"))
+    await archive.buf.flush()
+
+    assert archive.buf.unwritten == []
+
+
+@pytest.mark.asyncio
+async def test_archive_buffer_with_nothing_to_write_skips_the_write(archive) -> None:
+    await archive.buf.flush()
+
+    assert archive.writes == []

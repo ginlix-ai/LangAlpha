@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.agent import CredentialSource
+from harness.config.agent import CredentialSource
 
 HANDLER = "src.server.services.llm.config"
 USER_MODELS = "src.server.services.llm.user_models"

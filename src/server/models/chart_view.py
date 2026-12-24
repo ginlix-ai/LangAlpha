@@ -1,7 +1,7 @@
 """The charts a user is looking at as they send, a request's ``chart_views``.
 
 Never rendered into the prompt: the turn's sandbox jobs read them as
-``PTC_CHART_VIEWS`` (``src/server/utils/chart_view_context.py``), so a chart
+chartkit's ``CHART_VIEWS_ENV`` (``src/server/utils/chart_view_context.py``), so a chart
 snapshot the agent takes in that turn looks like what the user sees. They only
 shape the turn's snapshots, so an invalid one is dropped rather than failing
 the send.
@@ -11,7 +11,7 @@ import logging
 import re
 from typing import Annotated, Any, Literal, Optional
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from src.tools.chart_annotation.schemas import Timeframe
 
@@ -22,14 +22,43 @@ _VIEW_TIME = r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?$"
 _LOCALE = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})?")
 
 
+ViewDate = Annotated[str, Field(pattern=_VIEW_TIME)]
+
+
+class LayoutMatch(BaseModel):
+    time: int = Field(ge=-62135596800, le=253402300799)
+    length: Literal[10, 20, 40]
+
+
+class LayoutSelection(BaseModel):
+    panel: str = Field(min_length=1, max_length=40, pattern=r"^[a-z0-9-]+$")
+    from_: int = Field(alias="from", ge=-62135596800, le=253402300799)
+    to: int = Field(ge=-62135596800, le=253402300799)
+    match: LayoutMatch | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    model_config = ConfigDict(serialize_by_alias=True)
+
+
+class LayoutView(BaseModel):
+    """The originating tab and pane windows for layout previews."""
+
+    id: str = Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+    linked: bool
+    selection: LayoutSelection | None = Field(default=None, exclude_if=lambda v: v is None)
+    timeframes: list[Timeframe] = Field(default_factory=list, max_length=4, exclude_if=lambda v: not v)
+    manual: list[bool] = Field(default_factory=list, max_length=4, exclude_if=lambda v: not v)
+    windows: list[tuple[ViewDate, ViewDate] | None] = Field(min_length=1, max_length=4)
+    right: list[Annotated[float, Field(ge=0, le=20_000)]] = Field(default_factory=list, max_length=4, exclude_if=lambda v: not v)
+
+
 class ChartView(BaseModel):
     """One chart on screen: symbol, interval, theme, language, visible range and size."""
 
     symbol: str = Field(..., min_length=1, max_length=32)
     timeframe: Timeframe
     theme: Literal["dark", "light"]
-    from_: str = Field(..., alias="from", pattern=_VIEW_TIME)
-    to: str = Field(..., pattern=_VIEW_TIME)
+    from_: ViewDate | None = Field(alias="from")
+    to: ViewDate | None
     # Bounded so a crafted request cannot bloat every job's launch; chartkit
     # clamps to what it renders.
     width: int = Field(..., gt=0, le=20_000)
@@ -38,6 +67,15 @@ class ChartView(BaseModel):
     # client that sends none, or one that is not a language tag, leaves it to
     # the snapshot's default rather than losing the view.
     locale: Optional[str] = None
+    layout: LayoutView | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def _primary_window(self):
+        # A partial layout can still replay the other intervals.
+        if self.from_ is None or self.to is None:
+            if self.from_ != self.to or not self.layout or not any(self.layout.windows):
+                raise ValueError("Missing chart window")
+        return self
 
     @field_validator("locale", mode="before")
     @classmethod

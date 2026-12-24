@@ -7,18 +7,30 @@ import { useTranslation } from 'react-i18next';
 
 import { Loader } from '@/components/ui/loader';
 
-import { PREPARING_UI, computerStatusUi, isComputerStatusTransitional } from '../utils/computerStatus';
+import {
+  computerStatusUi,
+  isComputerStatusTransitional,
+  statusIsConnection,
+  type StatusSubject,
+} from '../utils/computerStatus';
 
 interface ComputerStatusIndicatorProps {
-  status: string | undefined | null;
-  /** The machine is being prepared ({@link isComputerPreparing}), which its status alone cannot say. */
-  preparing?: boolean;
+  /** The computer, not its status: its kind decides the words (Running or
+   *  Connected) and its row whether it is on its first build. */
+  computer: StatusSubject | null | undefined;
   /** Text after the label, such as the step a preparation is on. */
   detail?: string | null;
   /** Glyph size in px; the label follows the surrounding font size. */
   glyphSize?: number;
   /** Drop the words and keep the glyph, for a surface that names the state elsewhere. */
   glyphOnly?: boolean;
+  /**
+   * Another region on this surface already announces this machine's
+   * connection (its connection line, or another indicator of the same
+   * machine), so this one stays quiet for a machine whose status is its
+   * connection. A hosted machine is unaffected.
+   */
+  connectionSpokenElsewhere?: boolean;
   className?: string;
 }
 
@@ -27,21 +39,25 @@ interface ComputerStatusIndicatorProps {
  * their own, so the label is what a screen reader hears; a machine in flight
  * also gets `role="status"`, which announces the transition without stealing
  * focus. Only in flight: a gallery page of settled machines would otherwise be
- * eight live regions announcing nothing.
+ * eight live regions announcing nothing. A machine whose status is its
+ * connection keeps the region while settled too, since it connects and
+ * disconnects with nobody acting here.
  */
 export function ComputerStatusIndicator({
-  status,
-  preparing = false,
+  computer,
   detail = null,
   glyphSize = 11,
   glyphOnly = false,
+  connectionSpokenElsewhere = false,
   className,
 }: ComputerStatusIndicatorProps) {
   const { t } = useTranslation();
-  const ui = preparing ? PREPARING_UI : computerStatusUi(status);
+  const ui = computerStatusUi(computer);
   const label = t(ui.labelKey, ui.fallback);
   const Icon = ui.icon;
-  const announces = isComputerStatusTransitional(status);
+  const announces = computer && statusIsConnection(computer)
+    ? !connectionSpokenElsewhere
+    : isComputerStatusTransitional(computer?.status);
 
   let glyph: React.ReactNode;
   if (ui.shape === 'live') {
@@ -86,5 +102,30 @@ export function ComputerStatusIndicator({
         </span>
       )}
     </span>
+  );
+}
+
+/**
+ * One polite region per machine whose status is its connection, read as its
+ * name and state, for a surface where every indicator of it keeps quiet: a
+ * gallery of several machines repeats each on its cards and its menu rows.
+ */
+export function ConnectionAnnouncements({
+  computers,
+}: {
+  computers: ReadonlyArray<StatusSubject & { computer_id: string; name: string }>;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="sr-only" data-testid="connection-announcements">
+      {computers.filter(statusIsConnection).map((computer) => {
+        const ui = computerStatusUi(computer);
+        return (
+          <span key={computer.computer_id} role="status" aria-live="polite">
+            {`${computer.name}, ${t(ui.labelKey, ui.fallback)}`}
+          </span>
+        );
+      })}
+    </div>
   );
 }

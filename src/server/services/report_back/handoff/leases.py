@@ -6,6 +6,7 @@ route is still inside a lawful pre-START wait.
 """
 
 from src.config.settings import get_workflow_timeout
+from src.llms.reasoning import PERSISTENT_TURN_S
 
 
 def admission_hold_bound() -> float:
@@ -40,8 +41,8 @@ def admission_hold_bound() -> float:
 RB_ADMISSION_MARGIN_S = 60.0
 
 # Cap (seconds) on retrying a 409 (the thread busy with the user's own turn)
-# for one item; derived from the workflow timeout so a long user turn is
-# waited out, FLOORED so the budget structurally fits the priming lease plus
+# for one item; derived from the longest turn (the workflow timeout, or a
+# persistent turn's day) so a long user turn is waited out, FLOORED so the budget structurally fits the priming lease plus
 # one full post-takeover admission attempt (round-3 F1): the drop deadline
 # must never land while the route is still inside a legitimate pre-START hold
 # entered after takeover became legal — the admission holds derive from
@@ -49,6 +50,7 @@ RB_ADMISSION_MARGIN_S = 60.0
 # trusted to cover them.
 RB_BUSY_WAIT_CAP = max(
     float(get_workflow_timeout()),
+    float(PERSISTENT_TURN_S),
     2.0 * (admission_hold_bound() + RB_ADMISSION_MARGIN_S),
 )
 

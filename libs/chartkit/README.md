@@ -27,7 +27,9 @@ snapshots it as the user will see it before publishing.
 | `protocol` | Names shared with the server |
 | `_snapshot`, `_view`, `_bars_source`, `_renderer`, `_report` | Snapshots: the app's own chart in headless Chromium |
 
-The agent-facing guide is
+The `layout_snapshot` module backs `la layouts snapshot`. Its JSON input selects a layout, ticker and optional view. The renderer mounts MarketView's layout with one bar source per symbol and interval, including finer bars for volume profiles, waits for the chart canvases and HTML panels, and returns a PNG path and measurements. See `plugins/langalpha_deliverables/skills/chart-layout/SKILL.md` for the agent workflow.
+
+The agent-facing guide for chart layers is
 `plugins/langalpha_deliverables/skills/chart-annotation/references/chartkit.md`.
 
 ## The render page

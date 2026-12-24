@@ -171,6 +171,31 @@ describe('patchThreadRows', () => {
     expect(qc.getQueryData(finiteKey)).toEqual(finiteBefore);
     expect(qc.getQueryData(galleryKey)).toEqual(galleryBefore);
   });
+
+  it('leaves an entry read again since the patch, so the rollback never brings back older rows', () => {
+    const qc = seed();
+    const galleryBefore = qc.getQueryData(galleryKey);
+    const snapshot = patchThreadRows<Row>(qc, queryKeys.threads.byWorkspace(WS), drop('t-2'));
+    const fresh = { threads: [row('t-1'), row('t-2'), row('t-9')], total: 3 };
+    qc.setQueryData(finiteKey, fresh);
+
+    // Says so, for the caller to read the list again.
+    expect(rollbackThreadRows(qc, snapshot)).toBe(true);
+
+    expect(qc.getQueryData(finiteKey)).toEqual(fresh);
+    expect(qc.getQueryData(galleryKey)).toEqual(galleryBefore);
+  });
+
+  it('writes nothing back into a cache cleared meanwhile (a sign-out)', () => {
+    const qc = seed();
+    const snapshot = patchThreadRows<Row>(qc, queryKeys.threads.byWorkspace(WS), drop('t-2'));
+    qc.clear();
+
+    expect(rollbackThreadRows(qc, snapshot)).toBe(false);
+
+    expect(qc.getQueryData(finiteKey)).toBeUndefined();
+    expect(qc.getQueryData(galleryKey)).toBeUndefined();
+  });
 });
 
 // The store-side half of the contract: rows paged into the nav tree's shared
@@ -209,6 +234,50 @@ describe('patchThreadRows — nav Show-more store composition', () => {
     rollbackThreadRows(qc, snapshot);
     // Identity, not just equality: the snapshot holds the original entry.
     expect(getNavThreadsSnapshot()[WS]).toBe(before);
+  });
+
+  it('takes back only its own rows when a later patch changed the workspace since', () => {
+    const qc = new QueryClient();
+    seedStore();
+
+    const first = patchThreadRows<Row>(qc, queryKeys.threads.byWorkspace(WS), drop('t-2'));
+    patchThreadRows<Row>(qc, queryKeys.threads.byWorkspace(WS), drop('t-3'));
+    patchThreadRows<Row>(qc, queryKeys.threads.byWorkspace(WS), rename('t-1', 'Renamed'));
+
+    rollbackThreadRows(qc, first);
+
+    // t-2 is back where it was; the later removal and the rename both stand.
+    const entry = getNavThreadsSnapshot()[WS];
+    expect(entry.threads.map((r) => [r.thread_id, r.title])).toEqual([['t-1', 'Renamed'], ['t-2', 'Thread t-2']]);
+    expect(entry.total).toBe(4);
+  });
+
+  it('undoes a refused field of a row another field of which changed since', () => {
+    const qc = new QueryClient();
+    seedStore();
+    const pin = (rows: Row[]) => rows.map((r) => (r.thread_id === 't-3' ? { ...r, is_pinned: true } : r));
+
+    const pinning = patchThreadRows<Row>(qc, queryKeys.threads.byWorkspace(WS), pin);
+    patchThreadRows<Row>(qc, queryKeys.threads.byWorkspace(WS), rename('t-3', 'Retitled'));
+    rollbackThreadRows(qc, pinning);
+
+    const t3 = getNavThreadsSnapshot()[WS].threads.find((r) => r.thread_id === 't-3');
+    expect(t3?.is_pinned).toBeUndefined();
+    expect(t3?.title).toBe('Retitled');
+  });
+
+  it('puts back a rewrite of its own unless the field was set again since', () => {
+    const qc = new QueryClient();
+    seedStore();
+
+    const first = patchThreadRows<Row>(qc, queryKeys.threads.byWorkspace(WS), rename('t-2', 'Pending'));
+    const second = patchThreadRows<Row>(qc, queryKeys.threads.byWorkspace(WS), rename('t-3', 'Other'));
+    rollbackThreadRows(qc, first);
+    expect(getNavThreadsSnapshot()[WS].threads.map((r) => r.title)).toEqual(['Thread t-1', 'Thread t-2', 'Other']);
+
+    patchThreadRows<Row>(qc, queryKeys.threads.byWorkspace(WS), rename('t-3', 'Newer'));
+    rollbackThreadRows(qc, second);
+    expect(getNavThreadsSnapshot()[WS].threads.map((r) => r.title)).toEqual(['Thread t-1', 'Thread t-2', 'Newer']);
   });
 
   it('headOnly (prepend semantics) never touches the store', () => {

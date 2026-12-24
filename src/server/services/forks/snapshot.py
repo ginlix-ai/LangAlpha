@@ -15,19 +15,24 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
+from harness.agent.steps import complete_step_end
+
 from src.server.database import thread_fork
 from src.server.database.conversation import threads_read
-from src.server.services.history.branch import borrowing_of, branch_turns
 from src.server.services.forks.model import (
     FORK_BORROWED,
     BeforeTurn,
     Borrowing,
     Cut,
     ForkKind,
+    ForkLineage,
     ForkRefused,
+    LatestStep,
     ThroughTurn,
     stale_refusal,
 )
+from src.server.services.forks.start import ThreadStart
+from src.server.services.history.branch import branch_turns
 from src.server.utils.checkpoint_helpers import FORK_ROOT_CHECKPOINT_ID
 
 
@@ -54,13 +59,19 @@ class Snapshot:
     #: The source's standing when it is a snapshot fork, whose borrowed
     #: turns the fork borrows too.
     source_borrow: Optional[Borrowing] = None
+    private_context: bool = False
+    context_sources: tuple[str, ...] = ()
+    file_turns: tuple[int, ...] = ()
 
 
 async def take_snapshot(source_thread_id: str, cut: Cut, kind: ForkKind) -> Snapshot:
     if not isinstance(cut, kind.cuts):
         raise ForkRefused(400, "unsupported_cut", "This kind of copy can't start there.")
     branch = await threads_read.get_thread_branch_read(source_thread_id)
-    source_borrow = borrowing_of(branch)
+    if isinstance(cut, LatestStep):
+        return await _latest_step(source_thread_id, branch)
+    source = ForkLineage.parse(branch.fork)
+    source_borrow = source.borrow if source else None
     # Before the turns: a snapshot fork's branch lists only its own, so a
     # borrowed cut would read as stale there.
     if source_borrow is not None:
@@ -117,13 +128,69 @@ async def take_snapshot(source_thread_id: str, cut: Cut, kind: ForkKind) -> Snap
 
     if checkpoint_id == FORK_ROOT_CHECKPOINT_ID:
         checkpoint_id = None
+    retained = set(kept)
     return Snapshot(
         source_thread_id=source_thread_id,
         checkpoint_id=checkpoint_id,
         turn_indexes=kept if checkpoint_id else [],
+        file_turns=tuple(
+            t.turn_index for t in turns if t is not listing.unstarted and t.turn_index in retained
+        ),
         read_through=cut.turn_index,
         run_horizon=branch.run_horizon,
         tip_read=branch.checkpoint_id if from_tip else None,
         prefill=prefill,
         source_borrow=source_borrow,
+        private_context=bool(source and (source.kind == "side_chat" or source.private_context)),
+        context_sources=ThreadStart.of(source).history_sources,
+    )
+
+
+async def _latest_step(thread_id: str, branch: threads_read.ThreadBranchRead) -> Snapshot:
+    """A side chat borrows context only. Its visible turns start with the aside.
+
+    The branch pointer advances at finalize. During a turn look up its own
+    steps by run ID, never the newest checkpoint of a possibly replaced branch.
+    """
+    from src.server.database.runs.lifecycle import get_latest_attempt
+    from src.server.services.history.reader import CheckpointHistoryReader
+
+    if isinstance(branch.fork, dict) and branch.fork.get("kind") == "side_chat":
+        raise ForkRefused(400, "nested_side_chat", "Open a side chat from the main conversation.")
+    latest = await get_latest_attempt(thread_id)
+    if (latest["run_seq"] if latest else 0) != branch.run_horizon:
+        raise stale_refusal()
+    tip = branch.checkpoint_id
+    checkpoint_id = tip
+    if latest and latest["status"] in ("in_progress", "interrupted", "cancelled", "error"):
+        reader = CheckpointHistoryReader.get_instance()
+        state = None
+        if latest["status"] in ("in_progress", "interrupted"):
+            state = await reader.aget_run_state(thread_id, str(latest["conversation_response_id"]))
+        # Before the new run checkpoints, its predecessor may have been
+        # cancelled with an unanswered batch at the committed tip.
+        if state is None and tip:
+            state = await reader.aget_state(thread_id, tip)
+        checkpoint_id = None
+        # A provider cannot take a new user message between a tool call
+        # and its results. Keep the latest complete step before that batch.
+        while state is not None:
+            if complete_step_end(state.values.get("messages") or []) != 0:
+                checkpoint_id = state.config["configurable"]["checkpoint_id"]
+                break
+            if not state.parent_config:
+                break
+            previous = state.parent_config["configurable"]["checkpoint_id"]
+            state = await reader.aget_state(thread_id, previous)
+    if checkpoint_id == FORK_ROOT_CHECKPOINT_ID:
+        checkpoint_id = None
+    return Snapshot(
+        source_thread_id=thread_id,
+        checkpoint_id=checkpoint_id,
+        turn_indexes=[],
+        read_through=latest["turn_index"] if latest else 0,
+        run_horizon=branch.run_horizon,
+        tip_read=tip,
+        context_sources=ThreadStart.parse(branch.fork).history_sources,
+        prefill=None,
     )

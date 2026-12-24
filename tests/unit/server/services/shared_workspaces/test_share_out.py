@@ -15,6 +15,7 @@ import pytest
 from fastapi import HTTPException
 
 from src.server.database.shared_workspaces import SharedRow
+from src.server.models.shared_workspace import SharingUpdate
 from src.server.services import share_audience
 from src.server.services.account_contract import Org
 from src.server.services.shared_workspaces import share_out
@@ -145,17 +146,40 @@ async def test_a_change_is_recorded_and_told_to_the_workspace():
     before = _access("manager", "managers").shared
     after = _access("manager", "none").shared
     # The second save finds the row already changed, which is what decides.
-    stored = AsyncMock(side_effect=[before.row, after.row])
+    stored = AsyncMock(return_value=False)
     with (
-        patch("src.server.database.shared_workspaces.update_settings", stored),
+        patch.object(service.db, "get_shared_workspace", AsyncMock(return_value=after.row)),
+        patch.object(service, "_commit", stored),
         patch("src.server.services.activity.record", record),
         patch.object(service, "publish_workspace_changed", told),
     ):
-        await service.update_settings(before, sharing="none")
-        await service.update_settings(before, sharing="none")
+        await service.update_sharing(before, SharingUpdate(sharing="none"))
+        await service.update_sharing(after, SharingUpdate(sharing="none"))
+    stored.assert_awaited_once()
     record.assert_called_once()
     assert record.call_args.kwargs["detail"] == {"sharing": "none", "was": "managers"}
     told.assert_awaited_once_with("org-n", "ws-1", "updated")
+
+
+@pytest.mark.parametrize(("everyone", "takes_down"), [(False, True), (True, False)])
+async def test_combined_patch_uses_only_the_final_rule(everyone, takes_down):
+    from src.server.services.shared_workspaces import service
+
+    shared = _access("manager", "managers", everyone=not everyone).shared
+    with (
+        patch.object(service, "_commit", AsyncMock()) as stored,
+        patch("src.server.services.activity.record"),
+        patch.object(service, "publish_members_changed", AsyncMock()),
+        patch.object(service, "publish_workspace_changed", AsyncMock()),
+        patch.object(service, "finish_cleanup", AsyncMock()) as ended,
+        patch.object(service, "nudge") as woken,
+    ):
+        await service.update_sharing(shared, SharingUpdate(everyone=everyone, sharing="none"))
+    stored.assert_awaited_once()
+    edits = stored.await_args.args[1]
+    assert edits.everyone == everyone and edits.sharing == "none"
+    assert woken.call_count == int(takes_down)
+    assert ended.await_count == int(not everyone)
 
 
 @pytest.mark.parametrize(

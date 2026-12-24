@@ -14,8 +14,9 @@ import pytest
 from fastapi import Depends, FastAPI, HTTPException, WebSocketException
 from fastapi.routing import APIRoute, APIWebSocketRoute
 
+from tests.unit.packs.deployment import runs
 from src.server.auth.jwt_bearer import AuthInfo, get_current_auth_info
-from src.server.dependencies.principal import ReadPrincipal, get_principal
+from src.server.dependencies.principal import ReadPrincipal, _drive_principal, get_principal
 from src.server.services.account import ACCOUNT_SUSPENDED, Standing
 from src.server.services.account_contract import NO_ORG, Account, Org
 from src.server.utils import api
@@ -40,7 +41,7 @@ MESSAGE = (
 
 
 def _gated() -> set:
-    from src.server.app import drive_mount, livefs
+    from src.server.app import drive_mount, finder, livefs
 
     return {
         api.get_current_user_id,
@@ -49,7 +50,9 @@ def _gated() -> set:
         api.get_viewer,
         api.get_stamp_auth,
         get_principal,
+        _drive_principal,
         livefs._caller,
+        finder.caller,
         drive_mount._caller,
     }
 
@@ -68,6 +71,7 @@ OPEN_TO_A_SUSPENDED_ACCOUNT = {
     ("GET", "/api/v1/activity"),
     ("GET", "/api/v1/org-library/service"),
     ("DELETE", "/api/v1/org-library/service/{item_id}"),
+    ("DELETE", "/api/v1/knowledge/service/{publication_root}"),
     ("GET", "/api/v1/shared-workspaces/service"),
     ("GET", "/api/v1/shared-workspaces/service/{workspace_id}"),
     ("GET", "/api/v1/shared-workspaces/service/teams/{team_id}"),
@@ -79,6 +83,7 @@ OPEN_TO_A_SUSPENDED_ACCOUNT = {
 NO_USER_CREDENTIAL = {
     # Public: configuration, health, icons, a public filing proxy.
     ("GET", "/api/v1/auth/cli"),
+    ("GET", "/api/v1/public/packs"),
     ("GET", "/api/v1/models"),
     ("GET", "/api/v1/skills/limits"),
     ("GET", "/api/v1/sec-proxy/document"),
@@ -104,6 +109,10 @@ NO_USER_CREDENTIAL = {
     ("GET", "/api/v1/wsfiles/g/{grant}/{path:path}"),
     ("GET", "/api/v1/artifacts/g/{grant}/v/{seq}/{path:path}"),
     ("HEAD", "/api/v1/artifacts/g/{grant}/v/{seq}/{path:path}"),
+    # A Drive page's files, by a token that ends with its holder's account
+    # where they are served.
+    ("GET", "/api/v1/drive-pages/{grant}/{path:path}"),
+    ("HEAD", "/api/v1/drive-pages/{grant}/{path:path}"),
     # The relay refuses every frame for a suspended account itself.
     ("POST", "/v1/egress/{grant_id}"),
     # A connector sign-in's return, bound to a state its start minted.
@@ -117,9 +126,23 @@ NO_USER_CREDENTIAL = {
     ("POST", "/api/v1/setup/complete"),
     # A machine's side of pairing; only the owner's gated route adds it.
     ("GET", "/api/v1/computers/ssh/pairings/{token}/script"),
+    ("GET", "/api/v1/computers/ssh/pairings/{token}/linux-helper"),
+    ("GET", "/api/v1/computers/ssh/pairings/{token}/linux-helper/download"),
     ("GET", "/api/v1/computers/ssh/pairings/{token}/key"),
     ("POST", "/api/v1/computers/ssh/pairings/{token}/report"),
     ("POST", "/api/v1/computers/ssh/pairings/{token}/tunnel"),
+    # A machine's failure report, signed with its tunnel's key; it writes
+    # only that tunnel's health.
+    ("POST", "/api/v1/computers/ssh/tunnels/{tunnel_id}/report"),
+}
+
+
+#: Of those, finance's, mounted only where finance runs.
+FINANCE_NO_USER_CREDENTIAL = {
+    ("GET", "/api/v1/sec-proxy/document"),
+    ("GET", "/api/v1/mcp/brokerages/{name}/icon"),
+    ("GET", "/api/v1/market-data/logos/{symbol}"),
+    ("GET", "/ws/v1/market-data/status"),
 }
 
 
@@ -160,6 +183,7 @@ def test_every_route_naming_a_user_passes_the_gate():
     assert opened == OPEN_TO_A_SUSPENDED_ACCOUNT
     assert ungated <= NO_USER_CREDENTIAL, "classify each new route above"
     # Every entry is a route, but the ones only some deployments mount.
+    finance_runs = runs("finance")
     assert NO_USER_CREDENTIAL - ungated <= {
         ("WS", "/ws/v1/market-data/aggregates/{market}"),
         ("GET", "/api/v1/setup/status"),
@@ -167,7 +191,7 @@ def test_every_route_naming_a_user_passes_the_gate():
         ("POST", "/api/v1/setup/keys/test"),
         ("PUT", "/api/v1/setup/sandbox"),
         ("POST", "/api/v1/setup/complete"),
-    }
+    } | (set() if finance_runs else FINANCE_NO_USER_CREDENTIAL)
 
 
 def test_the_market_data_socket_authenticates_through_the_gated_helper():
@@ -233,6 +257,10 @@ def _app() -> FastAPI:
     async def viewer(viewer: PageViewer):
         return {"user": viewer.user_id}
 
+    @app.get("/drive-principal")
+    async def drive_principal(principal=Depends(_drive_principal)):
+        return {"user": principal.user_id}
+
     @app.get("/principal")
     async def principal(principal: ReadPrincipal):
         return {"user": principal.user_id}
@@ -278,6 +306,8 @@ def _refused(resp):
         ("/stamp", SERVICE),
         ("/principal", SESSION),
         ("/principal", SERVICE),
+        ("/drive-principal", SESSION),
+        ("/drive-principal", SERVICE),
     ],
 )
 async def test_every_resolver_refuses_a_suspended_account(path, headers):
@@ -372,19 +402,20 @@ async def test_with_the_flag_off_the_gate_reads_nothing():
 
 
 @pytest.mark.asyncio
-async def test_the_file_mount_closes_with_the_account():
-    from src.server.app import livefs
+@pytest.mark.parametrize("mac", [False, True])
+async def test_the_file_mount_closes_with_the_account(mac):
+    from src.server.app import finder, livefs
     from src.server.services.livefs.tokens import LivefsIdentity
 
     app = FastAPI()
 
     @app.get("/mount")
-    async def mount(identity=Depends(livefs._caller)):
+    async def mount(identity=Depends(finder.caller if mac else livefs._caller)):
         return {"user": identity.user_id}
 
     stack, _ = _deployment(SUSPENDED)
     with stack, patch(
-        "src.server.services.livefs.tokens.authenticate",
+        "src.server.services.finder.leases.authenticate" if mac else "src.server.services.livefs.tokens.authenticate",
         AsyncMock(return_value=LivefsIdentity("c-1", "u", "/root")),
     ):
         transport = httpx.ASGITransport(app=app)
@@ -476,7 +507,7 @@ def _cost_app() -> FastAPI:
     from src.server.services.account import require_policy
 
     app = FastAPI()
-    # As the app installs it (``app/setup.py``).
+    # As the app installs it (``app/middleware.py``).
     app.add_middleware(MembershipReadScope)
 
     @app.get("/reads-nothing")
@@ -502,8 +533,8 @@ async def _call(path):
 @pytest.mark.asyncio
 async def test_with_teams_on_a_request_pays_one_cached_read_at_most():
     keys = [
-        "platform_membership:v5:u",
-        "platform_membership:last_known:v5:u",
+        "platform_membership:v6:u",
+        "platform_membership:last_known:v6:u",
         "platform_membership:unreachable:u",
         "platform_membership:epoch:u",
         "platform_membership:suspended:u",

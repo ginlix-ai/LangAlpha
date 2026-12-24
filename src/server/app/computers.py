@@ -9,22 +9,24 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ValidationError
 
-from ptc_agent.core.sandbox.providers import provider_class
-from ptc_agent.core.sandbox.providers.local import NoFreeRootFolder
-from ptc_agent.core.sandbox.providers.ssh_errors import (
+from harness.core.sandbox.providers import provider_class
+from harness.core.sandbox.providers.local import NoFreeRootFolder
+from harness.core.sandbox.providers.ssh_errors import (
     SSHConnectError,
     SSHFolderMarked,
     connect_failure,
 )
-from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
+from harness.core.sandbox.runtime import RuntimeHealth, SandboxGoneError, SandboxTransientError
+from src.config.product import get_product
+from src.server.models.computer_ssh import RuntimeDetails, RuntimePreview, RuntimeSelection, SystemDependencies
 from src.server.services.persistence.sync_result import BackupIncomplete
-from src.server.services import activity, browser_settings
+from src.server.services import account, activity, browser_settings
 from src.server.services.activity import Action
 from src.server.services.background_starts import schedule_start
 from src.server.services.computer_usage.causes import computer_cause
@@ -44,7 +46,6 @@ from src.server.database.computer import (
     removal_held,
     rename_computer as db_rename_computer,
     set_computer_files_backup,
-    update_computer_status,
 )
 from src.server.database.computer_names import ComputerNameTaken, name_taken
 from src.server.database.home_stand_in import read_stand_in, stand_in_needed
@@ -80,6 +81,7 @@ from src.server.models.computer import (
     ComputerRemoveRequest,
     ComputerRemoveResponse,
     ComputerRenameRequest,
+    ComputerRuntimeChoice,
     ComputerResponse,
     ComputerSessionResponse,
     ComputerSpecRequest,
@@ -96,11 +98,9 @@ from src.server.services.computer_disk import (
     disk_from_row,
     storage_breakdown,
 )
-from src.server.services.computer_start_failure import (
-    record_start_failure,
-    start_failure_from_row,
-)
-from src.server.services.computer_errors import (
+from src.server.services import computer_start
+from src.server.services.computer_start_failure import start_failure_from_row
+from src.server.contracts.computer_errors import (
     ComputerBusyError,
     ComputerRemovalRefused,
     ComputerRepairRefused,
@@ -118,16 +118,18 @@ from src.server.services.spec_change import (
 )
 from src.server.services.ssh_computers import (
     SSH_KIND,
+    is_own_computer,
     SSHComputerLimit,
     SSHFolderTaken,
     SSHKeyMissing,
     SSHCreatePlan,
     SSHUnavailable,
     plan_create,
-    ssh_info,
-    tunnel_of,
-    tunnels_for,
 )
+from src.server.services.ssh_runtime_settings import RuntimeSettingsConflict, save_runtime_choice
+from src.server.services.ssh_tunnel_reach import tunnel_of
+from src.server.services.system_dependencies import system_dependencies
+from src.server.services.ssh_computer_info import ssh_info, tunnels_for
 from src.server.services.ssh_dial_budget import SSHDialBudgetExceeded
 from src.server.services.ssh_tunnel_sweep import release_tunnel
 from src.server.services.ssh_tunnels import tunnels_enabled
@@ -136,8 +138,7 @@ from src.server.services.workspace_move import (
     move_error_detail,
     move_from_row,
 )
-from src.server.services.workspace_status_pubsub import (
-    publish_computer_status_change,
+from src.server.ports.workspace_status_pubsub import (
     subscribe_to_computer_status,
 )
 from src.server.dependencies import cli_approval
@@ -153,6 +154,7 @@ from src.server.dependencies.principal import (
 from src.server.utils.api import CurrentUserId
 from src.server.utils.error_sanitization import sandbox_failure_http
 from src.server.services.shared_workspaces.access import computer_access
+from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +166,7 @@ _FILES_BACKUP_REQUIRED = (
     "File backup can only be turned off on a computer you brought yourself."
 )
 _PRIMARY_IN_THE_APP = "Choosing your primary computer is done in the app."
+_RENAME_IN_THE_APP = "Renaming a computer is done in the app."
 _PRIMARY_BACKUP_REQUIRED = (
     "File backup stays on for your primary computer, since Home lives on it. "
     "Make another computer primary first."
@@ -346,7 +349,9 @@ def computer_to_response(
     tunnels: Optional[Dict[str, Dict[str, Any]]] = None,
     stand_in_host: Optional[str] = None,
 ) -> ComputerResponse:
-    """Withhold provider_ref from non-owners because it addresses a real billed machine."""
+    """Withhold provider_ref and config from non-owners (a shared workspace's
+    members): the ref addresses a real billed machine, and config is the
+    owner's settings and intents."""
     return ComputerResponse(
         computer_id=str(computer["computer_id"]),
         user_id=computer["user_id"],
@@ -366,7 +371,8 @@ def computer_to_response(
         updated_at=computer["updated_at"],
         last_activity_at=computer.get("last_activity_at"),
         stopped_at=computer.get("stopped_at"),
-        config=computer.get("config"),
+        config=({k: v for k, v in computer["config"].items() if k != "runtime_upgrade"}
+                if owner and computer.get("config") is not None else None),
         disk=disk_from_row(computer),
         spec_change=spec_change_from_row(computer),
         ssh=ssh_info(computer, tunnels),
@@ -387,7 +393,9 @@ def _intent(computer: Dict[str, Any], key: str, model: type[BaseModel]) -> Any:
         return None
 
 
-async def _owned_computer(computer_id: str, user_id: str) -> Dict[str, Any]:
+async def owned_computer(computer_id: str, user_id: str) -> Dict[str, Any]:
+    """The user's own computer *computer_id*, as the routes only its owner
+    may use take it: 404 when there is none, 403 when it is another's."""
     computer = await get_computer(computer_id)
     require_computer_owner(computer, user_id=user_id)
     return computer  # type: ignore[return-value]
@@ -396,96 +404,48 @@ async def _owned_computer(computer_id: str, user_id: str) -> Dict[str, Any]:
 async def _reached_computer(
     computer_id: str, user_id: str, *, manage: bool = False
 ) -> Dict[str, Any]:
-    """:func:`_owned_computer`, or a shared workspace's computer for one of
+    """:func:`owned_computer`, or a shared workspace's computer for one of
     its members (a manager for ``manage``)."""
     computer = await get_computer(computer_id)
     await computer_access(computer, user_id, manage=manage)
     return computer  # type: ignore[return-value]
 
 
-async def _report_start_failure(computer_id: str, exc: Exception) -> None:
-    """A background start behind 202 must publish failure or subscribers wait until timeout.
+OWN_MACHINE = "own_machine"
 
-    Settle any surviving claim before publishing so clients re-reading on error
-    see the settled row; the start's own revert normally owns this cleanup. The
-    failure is on the row before the frame goes out, which carries it too: the
-    start records its own as it reverts, and a claim settled here is recorded
-    here.
+
+def _refuse_own_machine(computer: Dict[str, Any], done: str) -> None:
+    """A machine of the user's own is not started or stopped by asking.
+
+    Its status is its connection's: it runs while it is connected, or while
+    the server reaches it, and stops when it goes away, and work on it brings
+    it back as work on a stopped cloud computer starts it.
     """
-    recorded = None
-    try:
-        row = await get_computer(computer_id)
-        if row is not None and row.get("status") == "starting":
-            settled = await update_computer_status(
-                computer_id, "stopped", expected="starting"
-            )
-            if settled is not None:
-                await record_start_failure(computer_id, exc)
-            row = await get_computer(computer_id)
-        failure = start_failure_from_row(row) if row is not None else None
-        if failure is not None:
-            recorded = failure.model_dump(mode="json")
-    except Exception:
-        logger.exception(
-            "Could not settle computer %s after a failed start", computer_id
+    if is_own_computer(computer):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": OWN_MACHINE,
+                "message": (
+                    f"Your own machine can't be {done} here. It runs while it "
+                    "is on and connected, and stops when it goes away."
+                ),
+            },
         )
-    extra: Dict[str, Any] = {"error": sandbox_failure_http(exc).detail}
-    if recorded is not None:
-        extra["start_failure"] = recorded
-    await publish_computer_status_change(computer_id, "error", extra=extra)
 
 
-async def _run_computer_start(
-    manager: Any, computer_id: str, on_start_claimed: Callable[[], None] | None = None
-) -> None:
-    """Do not report shutdown cancellation as failure; the start already reverts its claim."""
-    try:
-        if on_start_claimed is None:
-            await manager.start_computer(computer_id)
-        else:
-            await manager.start_computer(computer_id, on_start_claimed=on_start_claimed)
-    except Exception as exc:
-        await _report_start_failure(computer_id, exc)
-        raise
-
-
-def schedule_computer_start(
-    computer_id: str, on_start_claimed: Callable[[], None] | None = None
-) -> asyncio.Task:
-    manager = _computer_manager()
-    return schedule_start(
-        f"computer:{computer_id}",
-        lambda: _run_computer_start(manager, computer_id, on_start_claimed),
-    )
+def schedule_computer_start(computer_id: str) -> asyncio.Task:
+    return computer_start.schedule(_computer_manager(), computer_id)
 
 
 async def _schedule_claimed_start(computer_id: str) -> str:
-    """Acknowledge only after the background owner has persisted its start claim."""
-    claimed = asyncio.Event()
-    task = schedule_computer_start(computer_id, claimed.set)
-    waiter = asyncio.create_task(claimed.wait())
+    manager = _computer_manager()
     try:
-        while True:
-            # A deduplicated task owns another request's callback. The durable
-            # row lets every waiter observe its claim, including other workers.
-            done, _ = await asyncio.wait(
-                (task, waiter), timeout=0.1, return_when=asyncio.FIRST_COMPLETED
-            )
-            if task in done:
-                try:
-                    await task
-                except HTTPException:
-                    raise
-                except Exception as exc:
-                    raise sandbox_failure_http(exc) from None
-            computer = await get_computer(computer_id)
-            if computer is None:
-                raise ValueError(f"Computer {computer_id} not found")
-            if done or computer["status"] not in CLAIMABLE_FOR_START:
-                return computer["status"]
-    finally:
-        waiter.cancel()
-        await asyncio.gather(waiter, return_exceptions=True)
+        return await computer_start.schedule_claimed(manager, computer_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise sandbox_failure_http(exc) from None
 
 
 @router.post("", response_model=ComputerResponse, status_code=201)
@@ -748,7 +708,9 @@ async def _stand_in_host(user_id: str) -> Optional[str]:
     return str(stand_in.computer["computer_id"])
 
 
-async def _counted_response(computer: Dict[str, Any]) -> ComputerResponse:
+async def _counted_response(
+    computer: Dict[str, Any], *, owner: bool = True
+) -> ComputerResponse:
     """A single machine's response with its live project count.
 
     Every route that answers with a whole machine carries the count, including
@@ -760,6 +722,7 @@ async def _counted_response(computer: Dict[str, Any]) -> ComputerResponse:
     counts = await count_live_workspaces_by_computer([computer_id])
     return computer_to_response(
         computer,
+        owner=owner,
         workspace_count=counts.get(computer_id, 0),
         tunnels=await tunnels_for(computer["user_id"], [computer]),
         stand_in_host=await _stand_in_host(str(computer["user_id"])),
@@ -768,19 +731,157 @@ async def _counted_response(computer: Dict[str, Any]) -> ComputerResponse:
 
 @router.get("/{computer_id}", response_model=ComputerResponse)
 async def get_computer_details(computer_id: str, x_user_id: ReadUserId):
-    return await _counted_response(await _reached_computer(computer_id, x_user_id))
+    computer = await _reached_computer(computer_id, x_user_id)
+    return await _counted_response(computer, owner=computer["user_id"] == x_user_id)
+
+
+@router.put("/{computer_id}/ssh/runtime", response_model=ComputerResponse)
+async def set_ssh_runtime(
+    computer_id: str, request: ComputerRuntimeChoice, principal: ComputerWritePrincipal
+):
+    """Change the next start's recipe only while no workspace is running."""
+    if not principal.unlimited:
+        raise HTTPException(status_code=403, detail="Change the runtime in the app.")
+    computer = await owned_computer(computer_id, principal.user_id)
+    try:
+        updated = await save_runtime_choice(computer, user_id=principal.user_id, choice=request)
+    except RuntimeSettingsConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return await _counted_response(updated)
+
+
+async def _owned_machine(computer_id: str, principal: ComputerWritePrincipal) -> dict:
+    if not principal.unlimited:
+        raise HTTPException(status_code=403, detail="Manage the runtime in the app.")
+    computer = await owned_computer(computer_id, principal.user_id)
+    await account.refuse_machine_use(computer["kind"], principal.user_id)
+    return computer
+
+
+async def _owned_runtime(computer_id: str, principal: ComputerWritePrincipal) -> dict:
+    computer = await _owned_machine(computer_id, principal)
+    info = ssh_info(computer)
+    if not info or not info.runtime_profile:
+        raise HTTPException(status_code=409, detail="A configurable Linux runtime is required.")
+    return computer
+
+
+@router.get("/{computer_id}/ssh/runtime/dependencies")
+async def ssh_system_dependencies(
+    computer_id: str, principal: ComputerWritePrincipal
+) -> SystemDependencies | None:
+    computer = await _owned_machine(computer_id, principal)
+    config = computer.get("provider_config") or {}
+    if (
+        computer["kind"] != "ssh"
+        or computer["status"] != "running"
+        or config.get("helper") is not True
+        or (config.get("os") or "").lower() != "linux"
+    ):
+        raise HTTPException(
+            status_code=409, detail="A running Linux helper is required."
+        )
+    async with _computer_action_errors("inspect system dependencies", computer_id):
+        with _repair_refusals():
+            return await system_dependencies(
+                computer, principal.user_id, _computer_manager()
+            )
+
+
+@router.get("/{computer_id}/ssh/runtime/details", response_model=RuntimeDetails)
+async def ssh_runtime_details(computer_id: str, principal: ComputerWritePrincipal):
+    computer = await _owned_runtime(computer_id, principal)
+    async with _computer_action_errors("inspect runtime", computer_id):
+        with _repair_refusals():
+            return await _computer_manager().ssh_runtime_details(computer)
+
+
+@router.post("/{computer_id}/ssh/runtime/preview", response_model=RuntimePreview)
+async def preview_ssh_runtime(computer_id: str, principal: ComputerWritePrincipal, request: RuntimeSelection):
+    computer = await _owned_runtime(computer_id, principal)
+    async with _computer_action_errors("preview runtime", computer_id):
+        with _repair_refusals():
+            return await _computer_manager().preview_ssh_runtime(computer, request.selection)
+
+
+@router.post("/{computer_id}/ssh/runtime/check")
+async def check_ssh_runtime(computer_id: str, principal: ComputerWritePrincipal) -> RuntimeHealth:
+    """Check the installation without starting the computer or changing files."""
+    computer = await _owned_runtime(computer_id, principal)
+    async with _computer_action_errors("check runtime", computer_id):
+        with _repair_refusals():
+            return await _computer_manager().check_ssh_runtime(computer)
+
+
+@router.post("/{computer_id}/ssh/runtime/repair", response_model=ComputerActionResponse, status_code=202)
+async def repair_ssh_runtime(computer_id: str, principal: ComputerWritePrincipal):
+    computer = await _owned_runtime(computer_id, principal)
+    async with _computer_action_errors("repair runtime", computer_id):
+        start = _RepairStart(computer_id)
+        with _repair_refusals(), computer_cause("repair"):
+            await _computer_manager().repair_ssh_runtime(computer, start=start)
+        return await start.accepted("Runtime repair requested")
+
+
+@router.post("/{computer_id}/ssh/runtime/upgrade", response_model=ComputerActionResponse, status_code=202)
+async def upgrade_ssh_runtime(computer_id: str, principal: ComputerWritePrincipal, request: RuntimeSelection | None = None):
+    """Only the owner can restart all workspaces with extra packages."""
+    computer = await _owned_runtime(computer_id, principal)
+    async with _computer_action_errors("upgrade", computer_id):
+        info = ssh_info(computer)
+        if not info or info.runtime_profile != "minimal":
+            raise HTTPException(status_code=409, detail="Minimal runtime required.")
+        from src.server.database import runtime_upgrade as jobs
+        from src.server.services.runtime_upgrade import schedule
+
+        options = request.selection if request else ()
+        if options and not set(info.runtime_options) < set(options):
+            raise HTTPException(status_code=409, detail="Refresh the current selection.")
+        if computer["status"] == "running":
+            manager = _computer_manager()
+            async with manager._machine_decision_lock(computer_id) as locked:
+                if not locked:
+                    raise HTTPException(status_code=409, detail="Computer busy.")
+                if not await jobs.enqueue(computer, options):
+                    current = jobs.pending(await get_computer(computer_id) or {})
+                    if not current or set(current["options"]) != set(options):
+                        raise HTTPException(status_code=409, detail="Runtime changed. Refresh and retry.")
+            schedule(computer_id)
+            return ComputerActionResponse(computer_id=computer_id, status="running", message="Preparing runtime")
+        if jobs.pending(computer):
+            raise HTTPException(status_code=409, detail="Runtime upgrade in progress.")
+        start = _RepairStart(computer_id)
+        with _repair_refusals(), computer_cause("repair"):
+            await _computer_manager().upgrade_ssh_runtime(computer, start=start, options=options)
+        return await start.accepted("Runtime upgrade requested")
 
 
 @router.patch("/{computer_id}", response_model=ComputerResponse)
 async def rename_computer(
     computer_id: str,
     request: ComputerRenameRequest,
-    x_user_id: ComputerWriteUserId,
+    principal: ComputerWritePrincipal,
 ):
     """A name another of the user's live computers has is a 409 ``name_taken``;
-    the computer's own name in another case is a rename like any other."""
+    the computer's own name in another case is a rename like any other.
+
+    Only a person renames a computer: its name is what the app shows the
+    user about which computer asks."""
+    if not principal.unlimited:
+        refused(
+            logger,
+            "computers.rename",
+            "Refused a rename of computer %s for user %s: it came with a %s "
+            "token, and only a signed-in session renames a computer",
+            computer_id,
+            principal.user_id,
+            principal.auth,
+            key=principal.user_id,
+        )
+        raise HTTPException(status_code=403, detail=_RENAME_IN_THE_APP)
+    x_user_id = principal.user_id
     async with _computer_action_errors("rename", computer_id):
-        await _owned_computer(computer_id, x_user_id)
+        await owned_computer(computer_id, x_user_id)
         # Under the lock a create holds from its last name check to its insert.
         async with computer_capacity_lock(x_user_id):
             updated = await db_rename_computer(
@@ -821,9 +922,11 @@ async def remove_computer(
     delete_files: bool = Query(
         False,
         description=(
-            "On an ssh computer, also delete LangAlpha's files from its machine: "
+            f"On an ssh computer, also delete {get_product().name}'s files from its machine: "
             "the folders of the workspaces deleted with it, its folders in the root, "
-            "and the runtime in ~/.langalpha when no other computer uses it"
+            "and the runtime it used in ~/.langalpha unless another computer uses it "
+            "(all of ~/.langalpha when no other computer is on the login). Left unset, "
+            "that runtime still goes, at the next runtime install on the login"
         ),
     ),
     body: Optional[ComputerRemoveRequest] = None,
@@ -857,7 +960,7 @@ async def remove_computer(
         raise HTTPException(status_code=403, detail=_PRIMARY_IN_THE_APP)
     named = list(dict.fromkeys([*delete_workspaces, *(body.delete_workspaces if body else ())]))
     async with _computer_action_errors("remove", computer_id):
-        computer = await _owned_computer(computer_id, x_user_id)
+        computer = await owned_computer(computer_id, x_user_id)
         manager = _computer_manager()
         home_leaves = bool(home_to) and bool(computer.get("is_primary"))
         # Read before anyone is asked, so the user never approves a removal
@@ -875,7 +978,7 @@ async def remove_computer(
             body=body,
         )
         if home_leaves:
-            await _owned_computer(home_to, x_user_id)
+            await owned_computer(home_to, x_user_id)
             with move_refusals():
                 move = await manager.move_home_then_remove(
                     computer,
@@ -933,7 +1036,7 @@ async def get_computer_storage(computer_id: str, x_user_id: ReadUserId):
     breakdown taken in the last minute is answered again: the panel asks on
     every open, and each measurement is a du over the whole root.
     """
-    computer = await _owned_computer(computer_id, x_user_id)
+    computer = await owned_computer(computer_id, x_user_id)
     try:
         manager = _computer_manager()
     except ComputerRuntimeUnavailable:
@@ -962,10 +1065,13 @@ async def get_computer_storage(computer_id: str, x_user_id: ReadUserId):
 async def get_computer_session(computer_id: str, x_user_id: ReadUserId):
     """Resolve sessions only when Postgres says running so this read cannot provision."""
     computer = await _reached_computer(computer_id, x_user_id)
+    # A shared workspace's member learns whether it is up, never which
+    # vendor machine it is (``computer_to_response``).
+    owner = computer["user_id"] == x_user_id
     response = ComputerSessionResponse(
         computer_id=str(computer["computer_id"]),
         status=computer["status"],
-        provider_ref=computer.get("provider_ref"),
+        provider_ref=computer.get("provider_ref") if owner else None,
     )
     if computer["status"] != "running":
         return response
@@ -982,7 +1088,7 @@ async def get_computer_session(computer_id: str, x_user_id: ReadUserId):
     return response.model_copy(
         update={
             "ready": getattr(sandbox, "runtime", None) is not None,
-            "session_provider_ref": ref if isinstance(ref, str) and ref else None,
+            "session_provider_ref": ref if owner and isinstance(ref, str) and ref else None,
         }
     )
 
@@ -997,6 +1103,7 @@ async def computer_status_events(computer_id: str, x_user_id: ReadUserId):
         error: str | None = None,
         stage: str | None = None,
         start_failure: dict | None = None,
+        runtime_progress: dict | None = None,
     ) -> str:
         return sse_status_event(
             {"computer_id": computer_id},
@@ -1005,6 +1112,7 @@ async def computer_status_events(computer_id: str, x_user_id: ReadUserId):
             error,
             stage,
             start_failure,
+            runtime_progress,
         )
 
     async def _read_status() -> str | None:
@@ -1039,6 +1147,7 @@ async def start_computer(
     async with _computer_action_errors("start", computer_id):
         manager = _computer_manager()
         computer = await _reached_computer(computer_id, x_user_id)
+        _refuse_own_machine(computer, "started")
         if computer["status"] == "stopping":
             await manager.reconcile_stopping_computer(computer_id)
             computer = await _reached_computer(computer_id, x_user_id)
@@ -1093,7 +1202,8 @@ async def start_computer(
 @router.post("/{computer_id}/stop", response_model=ComputerActionResponse)
 async def stop_computer(computer_id: str, x_user_id: ComputerEndUserId):
     async with _computer_action_errors("stop", computer_id):
-        await _reached_computer(computer_id, x_user_id, manage=True)
+        computer = await _reached_computer(computer_id, x_user_id, manage=True)
+        _refuse_own_machine(computer, "stopped")
         with computer_cause("user"):
             updated = await _computer_manager().stop_computer(computer_id)
         logger.info(f"Stopped computer {computer_id}")
@@ -1139,7 +1249,7 @@ async def set_computer_spec(
     count check so retries at quota remain valid, and answers 200 unchanged.
     """
     async with _computer_action_errors("set spec for", computer_id, spec=True):
-        computer = await _owned_computer(computer_id, x_user_id)
+        computer = await owned_computer(computer_id, x_user_id)
         running = spec_change_from_row(computer)
         if running is not None and running.state == "in_progress":
             # Ahead of the same-tier shortcut: a running change persists its
@@ -1205,7 +1315,7 @@ async def make_primary_computer(
     x_user_id = principal.user_id
     request = request or MakePrimaryRequest()
     async with _computer_action_errors("make primary", computer_id):
-        computer = await _owned_computer(computer_id, x_user_id)
+        computer = await owned_computer(computer_id, x_user_id)
         if request.turn_on_backup and not computer.get("files_backup", True):
             if await set_computer_files_backup(computer_id, True) is None:
                 raise HTTPException(status_code=404, detail="Computer not found")
@@ -1236,7 +1346,7 @@ async def set_computer_files_backup_route(
     date. Nothing on the machine changes, so it answers at once.
     """
     async with _computer_action_errors("set file backup for", computer_id):
-        computer = await _owned_computer(computer_id, x_user_id)
+        computer = await owned_computer(computer_id, x_user_id)
         if not request.enabled and provider_class(computer["kind"]).recreatable:
             raise HTTPException(status_code=409, detail=_FILES_BACKUP_REQUIRED)
         updated = await set_computer_files_backup(computer_id, request.enabled)
@@ -1269,7 +1379,7 @@ async def set_computer_always_on(
     Start stopped machines in the background because always-on takes effect immediately.
     """
     async with _computer_action_errors("set always-on for", computer_id):
-        await _owned_computer(computer_id, x_user_id)
+        await owned_computer(computer_id, x_user_id)
         with computer_cause("always_on"):
             updated = await _computer_manager().set_computer_always_on(
                 computer_id, request.enabled, user_id=x_user_id
@@ -1328,12 +1438,27 @@ def _repair_refusals():
         ) from None
 
 
-async def _accepted_repair_start(computer_id: str, message: str) -> ComputerActionResponse:
-    """Start the repaired computer as a lazy start does, answering once its
-    claim is on the row."""
-    with computer_cause("repair"):
-        status = await _schedule_claimed_start(computer_id)
-    return ComputerActionResponse(computer_id=computer_id, status=status, message=message)
+class _RepairStart:
+    """The repaired computer's start, scheduled as a lazy start is and handed
+    to the repair, which claims it before letting the machine's decision lock
+    go; ``status`` is the row's once the claim is on it."""
+
+    def __init__(self, computer_id: str) -> None:
+        self.computer_id = computer_id
+        self.status: Optional[str] = None
+
+    async def __call__(self) -> None:
+        self.status = await _schedule_claimed_start(self.computer_id)
+
+    async def accepted(self, message: str) -> ComputerActionResponse:
+        if self.status is None:
+            # A repair that returned without starting (none of its paths do
+            # today) still answers with a start.
+            with computer_cause("repair"):
+                await self()
+        return ComputerActionResponse(
+            computer_id=self.computer_id, status=self.status, message=message
+        )
 
 
 @router.post(
@@ -1344,26 +1469,31 @@ async def reinstall_computer(
     request: ComputerReinstallRequest,
     x_user_id: CurrentUserId,
 ):
-    """Give a stopped ssh computer a folder it may have, then start it.
+    """Give an ssh computer a folder it may have, then start it.
 
     For a start refused because the computer's folder is another computer's
     (``start_failure.remedy`` ``reinstall``). ``take_back`` clears that other
     computer, which ``take_over`` names as ``start_failure.owner`` did, from
     the machine, as its removal would have, under this computer's own login; a
-    mark of any other computer refuses with 409 ``folder_marked`` and its
-    ``owner``, one of the caller's own live computers is never cleared (409
+    mark of any other computer, or of that one once its setup finished where
+    ``take_over_unfinished`` said it had not, refuses with 409
+    ``folder_marked`` and its ``owner``, one of the caller's own live computers is never cleared (409
     ``folder_owned``), and a folder no other computer marks just starts.
     ``new`` moves this computer to ``root_dir``, which must be missing or empty
     (422 ``root_dir``) and no other computer's (409 ``folder_marked`` with its
     ``owner``, unless ``take_over`` names it, or ``folder_owned``); each
-    workspace's files are then restored there from its backup. Refused with 400
-    ``not_ssh``, 409 ``not_stopped``, ``spec_in_progress`` or ``busy``, and 503
-    when the machine does not answer. Accepted, the start is scheduled as a
-    lazy start is and its outcome lands on the row.
+    workspace's files are then restored there from its backup. A computer
+    found running or errored is stopped first, since its owner has no stop to
+    ask for. Refused with 400 ``not_ssh``, 409 ``not_stopped`` (starting,
+    stopping or being removed), ``spec_in_progress`` or ``busy`` (changed
+    meanwhile, or work still running on it), and 503 when the machine does not
+    answer. Accepted, the start is scheduled as a lazy start is and its outcome
+    lands on the row.
     """
     async with _computer_action_errors("reinstall", computer_id):
-        await _owned_computer(computer_id, x_user_id)
+        await owned_computer(computer_id, x_user_id)
         settings = _sandbox_config().settings_for(SSH_KIND)
+        start = _RepairStart(computer_id)
         with _repair_refusals():
             with computer_cause("repair"):
                 await _computer_manager().reinstall_computer(
@@ -1372,6 +1502,8 @@ async def reinstall_computer(
                     root_dir=request.root_dir,
                     settings=settings,
                     take_over=request.take_over,
+                    take_over_unfinished=request.take_over_unfinished,
+                    start=start,
                 )
         logger.info(
             "Reinstalled computer %s (%s) for user %s",
@@ -1379,7 +1511,7 @@ async def reinstall_computer(
             request.folder,
             x_user_id,
         )
-        return await _accepted_repair_start(computer_id, "Computer reinstalled; starting")
+        return await start.accepted("Computer reinstalled; starting")
 
 
 @router.post(
@@ -1390,7 +1522,7 @@ async def reconnect_computer(
     request: ComputerReconnectRequest,
     x_user_id: CurrentUserId,
 ):
-    """Point a stopped ssh computer at its machine as a pairing reached it again, then start it.
+    """Point an ssh computer at its machine as a pairing reached it again, then start it.
 
     For a start refused because the machine no longer answers as it was paired
     (``start_failure.remedy`` ``reconnect``). ``ssh`` is the ready pairing's
@@ -1408,12 +1540,13 @@ async def reconnect_computer(
     answer or a tunnel that is not the caller's.
     """
     async with _computer_action_errors("reconnect", computer_id):
-        await _owned_computer(computer_id, x_user_id)
+        await owned_computer(computer_id, x_user_id)
         settings = _sandbox_config().settings_for(SSH_KIND)
+        start = _RepairStart(computer_id)
         with _repair_refusals():
             with computer_cause("repair"):
                 updated, before = await _computer_manager().reconnect_computer(
-                    computer_id, request.ssh, settings=settings
+                    computer_id, request.ssh, settings=settings, start=start
                 )
         left = tunnel_of(before)
         if left and left != tunnel_of(updated):
@@ -1422,4 +1555,4 @@ async def reconnect_computer(
                 lambda: release_tunnel(x_user_id, before, settings=settings),
             )
         logger.info("Reconnected computer %s for user %s", computer_id, x_user_id)
-        return await _accepted_repair_start(computer_id, "Computer reconnected; starting")
+        return await start.accepted("Computer reconnected; starting")

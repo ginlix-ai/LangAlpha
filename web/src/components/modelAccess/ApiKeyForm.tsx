@@ -105,7 +105,7 @@ export function useApiKeyForm(option: KeyOption, configured: readonly Configured
     try {
       await updateApiKeys.mutateAsync(payload);
     } catch (err) {
-      setError(refusalText(err, t('modelAccess.apiKey.saveFailed')));
+      setError(refusalText(err, t('models:modelAccess.apiKey.saveFailed')));
       setSaving(false);
       return null;
     }
@@ -124,12 +124,12 @@ export function useApiKeyForm(option: KeyOption, configured: readonly Configured
     try {
       await refresh(option.provider);
     } catch (err) {
-      setError(refusalText(err, t('modelAccess.apiKey.saveFailed')));
+      setError(refusalText(err, t('models:modelAccess.apiKey.saveFailed')));
       setSaving(false);
       return null;
     }
     if (!moved) {
-      setError(t('modelAccess.models.saveFailed'));
+      setError(t('models:modelAccess.models.saveFailed'));
       setSaving(false);
       return null;
     }
@@ -235,12 +235,12 @@ export function ApiKeyFormFields({ form }: { form: ApiKeyFormState }) {
         />
         {ownKey && !local && (
           <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-            {t('modelAccess.apiKey.keepSaved')}
+            {t('models:modelAccess.apiKey.keepSaved')}
           </p>
         )}
         {replaces.length > 0 && (
           <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-            {t('modelAccess.apiKey.replacesRegion', {
+            {t('models:modelAccess.apiKey.replacesRegion', {
               plan: entry.display_name,
               region: replaces.map((o) => regionName(t, o.region)).join(', '),
             })}

@@ -22,9 +22,9 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any
 
-from ptc_agent.agent.transcript import transcript_subdir
-from ptc_agent.core.paths import THREAD_DIR_NAME, SandboxLayout, WorkspaceLayout
-from ptc_agent.core.sandbox.livefs_runtime.protocol import Refusal
+from harness.agent.transcript import transcript_subdir
+from harness.core.paths import THREAD_DIR_NAME, SandboxLayout, WorkspaceLayout
+from harness.core.sandbox.livefs_runtime.protocol import Refusal
 from src.server.database.thread_transcripts import ON_COMPUTER, Scope
 from src.server.services import transcripts
 from src.server.services.forks.start import ThreadStart
@@ -323,6 +323,9 @@ def index_content(root: str, rows: list[dict[str, Any]]) -> str:
         thread_id = str(row["conversation_thread_id"])
         entry = {
             "thread_id": thread_id,
+            # Only where the thread has one, so an index with no handles reads
+            # as it always did.
+            **({"handle": row["handle"]} if row.get("handle") else {}),
             "title": row.get("title"),
             "workspace": row.get("workspace_name"),
             "workspace_id": str(row["workspace_id"]),
@@ -359,6 +362,7 @@ def _index_shape() -> str:
     at = datetime(2000, 1, 1, tzinfo=UTC)
     probe = {
         "conversation_thread_id": "00000000-0000-0000-0000-000000000000",
+        "handle": "t-1000",
         "title": "t",
         "workspace_id": "00000000-0000-0000-0000-000000000001",
         "workspace_name": "w",

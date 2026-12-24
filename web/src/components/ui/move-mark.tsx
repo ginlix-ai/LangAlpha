@@ -1,4 +1,3 @@
-import type { ChangeDirection } from '@/lib/priceMove';
 import { cn } from '@/lib/utils';
 
 /**
@@ -6,7 +5,7 @@ import { cn } from '@/lib/utils';
  * color. Drawn rather than typed, so no fallback font can widen it. A screen
  * reader hears the sign or words beside it, never the mark.
  */
-export function MoveMark({ dir, className }: { dir: Exclude<ChangeDirection, 'flat'>; className?: string }) {
+export function MoveMark({ dir, className }: { dir: 'up' | 'down'; className?: string }) {
   return (
     <svg className={cn('h-[0.54em] w-[0.62em] shrink-0 self-center fill-current', className)} viewBox="0 0 10 9" aria-hidden="true">
       <path d={dir === 'up' ? 'M5 0 10 9H0Z' : 'M5 9 0 0h10Z'} />

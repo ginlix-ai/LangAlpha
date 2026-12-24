@@ -1,5 +1,8 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Maximize2 } from 'lucide-react';
 import { DURATION } from '@/lib/motion';
+import { cn } from '@/lib/utils';
 import type { WidgetDraft } from '@/types/chat';
 import type { WidgetPrompts } from '../../utils/widgetPrompt';
 import type { HtmlWidgetData } from '../../hooks/utils/types';
@@ -10,6 +13,9 @@ import { useWidgetBase } from './html/useWidgetBase';
 import { WIDGET_FRAME } from './html/sandbox';
 import { postToWidget } from './html/widgetProtocol';
 import InlineWidget from './InlineWidget';
+import { useBotChatMode } from '@/lib/transcriptDisplay';
+import '../bots/botSurface.css';
+import '../bots/BotAttachment.css';
 import './InlineWidget.css';
 
 /** At most one redraw of the preview this often: each parses all the markup so far. */
@@ -32,9 +38,14 @@ interface WidgetBlockProps {
  * preview's height and stays transparent until it has drawn, then fades in
  * over the preview, which goes once the fade is done. A widget that arrives
  * whole, as in a replayed thread, draws as it always has.
+ *
+ * In a bot's chat it is a bubble of its own, at a bubble's width, with a
+ * caption line naming it and a way into its full-screen view.
  */
 export default function WidgetBlock({ widget, preview, widgetId, prompts }: WidgetBlockProps) {
+  const { t } = useTranslation();
   const base = useWidgetBase();
+  const { bot } = useBotChatMode();
   // Whether this block began as a preview; one that began as the widget never draws one.
   const [previewed] = useState(() => preview !== undefined);
   const [previewHeight, setPreviewHeight] = useState<number | null>(null);
@@ -52,8 +63,29 @@ export default function WidgetBlock({ widget, preview, widgetId, prompts }: Widg
   // The preview's height while the widget takes its place over it.
   const handoff = widget && drawingPreview ? previewHeight : null;
 
+  const title = widget?.title || preview?.title || '';
+  // Named once something is drawn: until then the preparing line says it.
+  // The widget draws it under itself, with the way into its expanded view.
+  const caption = bot && (widget || previewHeight != null);
+  const captionLine = (expand?: () => void) => (
+    <div className="bot-media-caption">
+      <span title={title || undefined}>{title || t('bots:deliverables.widget.untitled')}</span>
+      {expand && (
+        <button
+          type="button"
+          className="bot-media-expand tap-target"
+          aria-label={t('bots:deliverables.widget.expandLabel', { title: title || t('bots:deliverables.widget.untitled') })}
+          onClick={expand}
+        >
+          <span aria-hidden>{t('bots:deliverables.widget.expand')}</span>
+          <Maximize2 aria-hidden className="h-3 w-3" />
+        </button>
+      )}
+    </div>
+  );
+
   return (
-    <div className="widget-block">
+    <div className={cn('widget-block', bot && 'bot-att bot-att-wide bot-media')} data-bot-media={bot ? '' : undefined}>
       {drawingPreview && base !== undefined && (
         <WidgetStreamFrame
           html={preview?.html ?? null}
@@ -78,8 +110,10 @@ export default function WidgetBlock({ widget, preview, widgetId, prompts }: Widg
           base={base}
           handoffHeight={handoff ?? undefined}
           onShown={handoff != null ? () => setHandedOver(true) : undefined}
+          caption={caption ? captionLine : undefined}
         />
       )}
+      {caption && !widget && captionLine()}
     </div>
   );
 }

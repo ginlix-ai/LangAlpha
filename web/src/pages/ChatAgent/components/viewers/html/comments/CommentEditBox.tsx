@@ -63,7 +63,7 @@ export function CommentEditBox({ initial, onSave, onCancel }: {
       {failed && (
         <p role="alert" className="text-xs" style={{ color: 'var(--color-icon-danger)' }}>
           {/* The server's reason where it gave one (the words reached the agent meanwhile). */}
-          {apiErrorDetailMessage(failed.error) ?? t('pageViewer:comments.editFailed')}
+          {apiErrorDetailMessage(failed.error, t) ?? t('pageViewer:comments.editFailed')}
         </p>
       )}
       <div className="flex items-center justify-end gap-1">

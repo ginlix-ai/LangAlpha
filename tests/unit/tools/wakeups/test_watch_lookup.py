@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.tools.wakeups import orders as order_wakeups
-from src.tools.wakeups.schedule import WatchAsk
+from src.tools.wakeups.orders import WatchAsk
 from tests.unit.tools.wakeups.conftest import NOW, THREAD
 
 

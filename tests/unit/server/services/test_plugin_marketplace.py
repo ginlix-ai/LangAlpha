@@ -654,7 +654,11 @@ class TestFieldNormalization:
             parse_catalog(HOME, {"README.md": b"hello"}, None)
 
 
-def _deep(depth):
+def _deep():
+    """A JSON array nested past where any interpreter's parser gives up: 3.13
+    stops at the recursion limit, but 3.14 bounds the C stack instead and reads
+    some 57,000 levels on a Mac's main thread."""
+    depth = 1_000_000
     return b"[" * depth + b"]" * depth
 
 
@@ -689,7 +693,7 @@ class TestDataThatBreaksAParser:
                     },
                 }
             ).encode(),
-            "plugins/nested/plugin.json": b'{"name": "nested", "x": ' + _deep(50_000) + b"}",
+            "plugins/nested/plugin.json": b'{"name": "nested", "x": ' + _deep() + b"}",
         }
 
         entries = {e.name: e for e in parse_catalog(HOME, files, None).entries}
@@ -706,7 +710,7 @@ class TestDataThatBreaksAParser:
     async def test_a_catalog_that_breaks_a_parser_is_remembered_as_broken(
         self, monkeypatch
     ):
-        archive = zip_package({"marketplace.json": b'{"plugins": ' + _deep(50_000) + b"}"})
+        archive = zip_package({"marketplace.json": b'{"plugins": ' + _deep() + b"}"})
         fetched = []
 
         async def _fetch(url, listed=False):

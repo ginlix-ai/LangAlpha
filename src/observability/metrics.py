@@ -76,7 +76,7 @@ workspace_fs_bytes = meter.create_histogram(
 
 sandbox_execute_duration_ms = meter.create_histogram(
     "langalpha.sandbox.execute.duration_ms",
-    description="PTC sandbox code-execution wall time.",
+    description="Sandbox code-execution wall time.",
     unit="ms",
 )
 
@@ -84,12 +84,6 @@ subagent_launches = meter.create_counter(
     "langalpha.subagent.launches",
     description="Subagent invocations by type.",
     unit="{launch}",
-)
-
-memo_uploaded = meter.create_counter(
-    "langalpha.memo.uploaded",
-    description="Memo uploads by normalized content_type.",
-    unit="{upload}",
 )
 
 automation_executions = meter.create_counter(
@@ -113,8 +107,8 @@ hot_path_first_chunk_duration_ms = meter.create_histogram(
     unit="ms",
 )
 
-# Per-phase breakdown of the chat-turn setup path (PTC_TIMING in
-# ptc_run.py). Phases: db_setup | pre_session | session | graph_build |
+# Per-phase breakdown of the chat-turn setup path (AGENT_TIMING in
+# agent_run.py). Phases: db_setup | pre_session | session | graph_build |
 # workflow_start. Reuses the existing _phase_times dict at the emit site.
 chat_turn_phase_duration_ms = meter.create_histogram(
     "langalpha.chat.turn.phase.duration_ms",
@@ -124,7 +118,7 @@ chat_turn_phase_duration_ms = meter.create_histogram(
 
 # Workspace session acquire — the chunk of `session` phase that's spent inside
 # WorkspaceManager.get_session_for_workspace. Sub-phases reused from the
-# existing SESSION_TIMING log: lock_and_init | sandbox_ready
+# existing SESSION_TIMING log: resolve | lock_wait | setup | sandbox_ready
 # (+ asset_sync, file_restore on the cold_resume path).
 session_acquire_phase_duration_ms = meter.create_histogram(
     "langalpha.workspace.session.phase.duration_ms",
@@ -147,12 +141,12 @@ session_path_counter = meter.create_counter(
     unit="{call}",
 )
 
-# Sandbox asset sync (PTCSandbox.sync_sandbox_assets). Phase labels mirror the
+# Sandbox asset sync (Sandbox.sync_sandbox_assets). Phase labels mirror the
 # existing _sync_phases dict in [ASSET_SYNC] log: manifest | uploads |
 # tool_modules | mcp_start | finalize.
 sandbox_asset_sync_phase_duration_ms = meter.create_histogram(
     "langalpha.sandbox.asset_sync.phase.duration_ms",
-    description="Per-phase wall time inside PTCSandbox.sync_sandbox_assets.",
+    description="Per-phase wall time inside Sandbox.sync_sandbox_assets.",
     unit="ms",
 )
 
@@ -293,25 +287,3 @@ redis_stream_writes_recovered = meter.create_counter(
     unit="{write}",
 )
 
-
-def normalize_content_type(content_type: str | None) -> str:
-    """Map a free-form MIME / extension to a bounded label set for memo_uploaded.
-
-    The memo upload endpoint accepts user-supplied content-types — emitting the
-    raw value as a metric label would blow up cardinality. We map to a small
-    fixed set: pdf | md | csv | json | txt | other.
-    """
-    if not content_type:
-        return "other"
-    ct = content_type.lower().strip()
-    if "pdf" in ct:
-        return "pdf"
-    if "markdown" in ct or ct.endswith("/md") or ct.endswith(".md"):
-        return "md"
-    if "csv" in ct:
-        return "csv"
-    if "json" in ct:
-        return "json"
-    if ct == "text/plain" or ct.endswith("/txt") or ct.endswith(".txt"):
-        return "txt"
-    return "other"

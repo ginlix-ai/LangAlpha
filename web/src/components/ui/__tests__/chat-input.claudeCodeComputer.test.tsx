@@ -10,6 +10,8 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
+import { renderHookWithProviders } from '@/test/utils';
+import { useModelPickerOptions } from '@/hooks/useModelPickerOptions';
 import { MemoryRouter, useLocation } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ChatInput, { type ChatInputProps } from '../chat-input';
@@ -59,6 +61,7 @@ vi.mock('@/hooks/useAllModels', () => ({
     models: { anthropic: { models: ['claude-x'] }, 'claude-code': { models: ['claude-x-code'] } },
     slotModels: { anthropic: { models: ['claude-x'] } },
     payers: { 'claude-x': 'credits', 'claude-x-code': 'subscription:claude-code' },
+    keylessModels: new Set(),
     validModelNames: new Set(['claude-x', 'claude-x-code']),
     metadata: {
       'claude-x': { provider: 'anthropic' },
@@ -257,5 +260,27 @@ describe("ChatInput: Claude Code rows by the workspace's computer", () => {
     renderInput();
     expect(screen.getByText(/^paid:/)).toHaveTextContent('paid:credits,subscription:claude-code');
     expect(screen.getByText(/^tab:/)).toHaveTextContent('tab:subscription:claude-code');
+  });
+});
+
+describe('Hand-off model rows', () => {
+  it('checks the destination plan and releases the hold at its reset', () => {
+    const now = Date.now();
+    const until = new Date(now + 60000).toISOString();
+    mocks.where = {
+      state: 'signed_in', computerId: 'cmp-analyst', known: true,
+      plan: {
+        five_hour: null, seven_day: null, observed_at: new Date(now).toISOString(), credits: 'off',
+        limits: [{ window: 'five_hour', family: null, until, reset_known: true }],
+      },
+    };
+    const { result } = renderHookWithProviders(() => useModelPickerOptions({
+      surface: 'handoff', workspaceId: 'analyst-ws', claudeCodeAllowed: true,
+    }));
+    expect(mocks.asked).toEqual([false, 'analyst-ws']);
+    const status = result.current.list.rowStatus;
+    expect(status('claude-x-code', now)).toHaveProperty('unavailable');
+    expect(status('claude-x-code', now + 61000)).not.toHaveProperty('unavailable');
+    expect(status('claude-x', now)).not.toHaveProperty('unavailable');
   });
 });

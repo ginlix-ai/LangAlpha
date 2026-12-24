@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The Drive mount harness. Every suite but ``races`` runs on the real
-kernel mount, inside a Linux container as root (``harness.py`` makes it):
+kernel mount, inside a Linux container as root (``run.py`` makes it):
 the livefs package shipped the way the host ships it, the Drive daemon
 started with ``drive-start`` against the fake server (or a real one).
 
@@ -54,7 +54,7 @@ REAL = {"writers", "feed", "live"}  # what needs no server-side knobs
 
 def kernel(a, suites: list[str], results: checks.Results, report: dict) -> int:
     if os.geteuid() != 0 or not os.path.exists("/dev/fuse"):
-        sys.exit("the kernel suites run as root with /dev/fuse (harness.py)")
+        sys.exit("the kernel suites run as root with /dev/fuse (run.py)")
     os.makedirs(a.workdir, exist_ok=True)
     corpus, exp = fixtures.ensure_corpus(a.workdir, a.files)
     report.update(files=exp["files"], total_bytes=exp["total_bytes"], text_files=exp["text_files"],

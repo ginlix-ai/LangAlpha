@@ -2,21 +2,34 @@
 
 Both change what a start reads (the machine's folder, the computer's root, or
 its target), so each runs only on a computer that is down, under its decision
-lock, re-read under that lock and fenced on what was decided. The route then
-starts it as a lazy start does.
+lock, re-read under that lock and fenced on what was decided. A machine found
+up is stopped first under that lock, since its owner has no stop to ask for.
+The route's start (``start``) is claimed under that lock too: the
+connection's status writes yield to it, so a machine whose tunnel is up is not
+brought back to running between the repair and the start that must run on it.
 """
 
 import logging
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
-from ptc_agent.config.core import SSHConfig
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
-from src.server.database.computer import clear_computer_start_failure, get_computer
+from harness.config.core import SSHConfig
+from harness.core.sandbox.runtime import RuntimeHealth
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+from src.server.database.runtime_upgrade import pending
+from src.server.database.computer import clear_computer_start_failure, get_computer, update_ssh_runtime
 from src.server.database.computer_root import move_computer_root, repoint_computer_machine
 from src.server.database.workspace_folders import workspace_folders_lock
-from src.server.models.computer import ComputerSSHReconnectTarget
-from src.server.services.computer_errors import ComputerRepairRefused
+from src.server.models.computer import (
+    CLAIMABLE_FOR_START,
+    ComputerSSHReconnectTarget,
+    ComputerStatus,
+)
+from src.server.contracts.computer_errors import ComputerRepairRefused
+from src.server.services.computer_manager._lifecycle import ComputerHasWork
+from src.server.services.computer_usage.causes import computer_cause
+from src.server.services.own_machine_status import mark_away
 from src.server.services.ssh_computer_repair import (
+    RepairWaitingForWork,
     check_new_root,
     check_repairable,
     folder_owner,
@@ -29,6 +42,9 @@ logger = logging.getLogger(__name__)
 
 _BUSY = "This computer changed while it was being repaired. Try again."
 
+#: The repaired computer's start, claimed before the decision lock is let go.
+RepairStart = Callable[[], Awaitable[Any]]
+
 
 def _same_machine_row(decided: Dict[str, Any], fresh: Dict[str, Any]) -> bool:
     return decided.get("root_dir") == fresh.get("root_dir") and (
@@ -37,13 +53,141 @@ def _same_machine_row(decided: Dict[str, Any], fresh: Dict[str, Any]) -> bool:
 
 
 class ComputerRepairMixin:
-    async def _repair_row(self, computer_id: str, decided: Dict[str, Any]) -> Dict[str, Any]:
-        """The row again under the decision lock, refused if it moved since
-        the dial was decided on it."""
+    async def _linux_runtime(self, computer: dict):
+        binding = self._binding_from_computer("", computer)
+        if binding.kind != "ssh" or not binding.provider_ref:
+            raise ComputerRepairRefused("not_stopped", "Start this SSH computer first.")
+        return await self._provider_for(binding).get(binding.provider_ref)
+
+    async def ssh_system_dependencies(self, computer: dict) -> bytes | None:
+        runtime = await self._linux_runtime(computer)
+        return await runtime.system_dependencies()
+
+    async def ssh_runtime_details(self, computer: dict) -> dict:
+        runtime = await self._linux_runtime(computer)
+        return await runtime.runtime_details()
+
+    async def preview_ssh_runtime(self, computer: dict, options: tuple) -> dict:
+        runtime = await self._linux_runtime(computer)
+        return await runtime.preview_install(options)
+
+    async def check_ssh_runtime(self, computer: dict) -> RuntimeHealth:
+        runtime = await self._linux_runtime(computer)
+        return await runtime.check_installation(self.config.to_core_config().config_file_dir)
+
+    async def repair_ssh_runtime(self, decided: dict, *, start: RepairStart) -> None:
+        """Restart in place with a fresh runtime and the same profile and consent."""
+        computer_id = str(decided["computer_id"])
+        async with self._machine_decision_lock(computer_id) as locked:
+            if not locked:
+                raise ComputerRepairRefused("busy", _BUSY)
+            if pending(decided):
+                raise ComputerRepairRefused("busy", _BUSY)
+            fresh = await self._repair_row(computer_id, decided)
+            try:
+                runtime = await self._linux_runtime(fresh)
+                await runtime.request_repair()
+                await self._forget_machine_handles(computer_id, "repairing Python environment")
+            except BaseException:
+                if decided["status"] == ComputerStatus.RUNNING:
+                    try:
+                        await start()
+                    except Exception:
+                        logger.exception("Could not restart %s after failed repair", computer_id)
+                raise
+            await start()
+
+    async def prepare_ssh_upgrade(self, row: dict, options: tuple, *, operation: str) -> None:
+        runtime = await self._linux_runtime(row)
+        await runtime.prepare_upgrade(options, operation=operation)
+
+    async def upgrade_ssh_runtime(self, decided: dict, *, start: RepairStart, options: tuple = ()) -> None:
+        """Switch to the prepared runtime under the same lock as a repair."""
+        computer_id = str(decided["computer_id"])
+        online = decided["status"] == ComputerStatus.RUNNING
+        before = (decided.get("provider_config") or {}).get("runtime_options", [])
+        choice = {"runtime_profile": "minimal" if options else "full"}
+        if before or options:
+            choice["runtime_options"] = list(options)
+        if options and ((not online and not pending(decided)) or not set(before) < set(options)):
+            raise ComputerRepairRefused("busy", "Refresh the running computer before adding packages.")
+        async with self._machine_decision_lock(computer_id) as locked:
+            if not locked:
+                raise ComputerRepairRefused("busy", _BUSY)
+            fresh = await self._repair_row(computer_id, decided, require_running=online, upgrade=True)
+            updated = await update_ssh_runtime(
+                computer_id,
+                user_id=str(decided["user_id"]),
+                expected=fresh["provider_config"],
+                choice=choice,
+                decision_locked=True,
+            )
+            if updated is None:
+                raise ComputerRepairRefused("busy", _BUSY)
+            try:
+                await self._forget_machine_handles(computer_id, "upgraded Python environment")
+                await start()
+            except BaseException:
+                # The worker owns retry and rollback for a durable switch.
+                # Cancellation leaves the marker for its successor.
+                if pending(decided):
+                    raise
+                # No claim may have been acquired. Once claimed, its owner
+                # alone settles the upgrade and this stopped-only CAS misses.
+                try:
+                    await update_ssh_runtime(
+                        computer_id, user_id=str(decided["user_id"]),
+                        expected=updated["provider_config"],
+                        choice={"runtime_profile": "minimal", "runtime_options": before},
+                        decision_locked=True,
+                    )
+                except Exception:
+                    logger.exception("Could not restore Minimal for computer %s", computer_id)
+                raise
+
+    async def _repair_row(self, computer_id: str, decided: Dict[str, Any], *, require_running: bool = False, upgrade: bool = False) -> Dict[str, Any]:
+        """The row again under the decision lock, stopped first when the
+        repair found the machine up, and refused if it moved since the dial
+        was decided on it or is still not down."""
         fresh = check_repairable(await get_computer(computer_id))
-        if not _same_machine_row(decided, fresh):
+        if pending(fresh) and not upgrade:
+            raise ComputerRepairRefused("busy", _BUSY)
+        if require_running and fresh["status"] != ComputerStatus.RUNNING:
+            raise ComputerRepairRefused("busy", _BUSY)
+        if not _same_machine_row(decided, fresh) or pending(decided) != pending(fresh):
+            raise ComputerRepairRefused("busy", _BUSY)
+        if fresh["status"] in CLAIMABLE_FOR_START:
+            # A machine its connection stopped is stopped with its turns still
+            # running, and they would go on in the folder this moves.
+            if await self._machine_has_active_tasks(computer_id):
+                raise RepairWaitingForWork()
+            return fresh
+        await self._stop_for_repair(computer_id, fresh["status"])
+        fresh = check_repairable(await get_computer(computer_id))
+        if fresh["status"] not in CLAIMABLE_FOR_START:
+            # The stop gained work, or a start won the row meanwhile.
+            raise RepairWaitingForWork()
+        if not _same_machine_row(decided, fresh) or pending(decided) != pending(fresh):
             raise ComputerRepairRefused("busy", _BUSY)
         return fresh
+
+    async def _stop_for_repair(self, computer_id: str, status: str) -> None:
+        """Stop a machine of the owner's that a repair found up, since nothing
+        else will: its owner has no stop, and its connection may keep it up.
+
+        Under the decision lock, which the connection's status writes yield
+        to, so the machine is not brought back before the repair lands.
+        """
+        with computer_cause("repair"):
+            if status == ComputerStatus.ERROR:
+                # Nothing runs on an errored computer to tear down; whatever
+                # a worker still holds of it is forgotten after the repair.
+                await mark_away(computer_id, expected=ComputerStatus.ERROR, cause="repair")
+                return
+            try:
+                await self.stop_computer(computer_id)
+            except ComputerHasWork as e:
+                raise RepairWaitingForWork() from e
 
     async def _forget_machine_handles(self, computer_id: str, reason: str) -> None:
         """Drop what this worker holds of the computer's old folder or target.
@@ -87,11 +231,14 @@ class ComputerRepairMixin:
         root_dir: Optional[str],
         settings: SSHConfig,
         take_over: Optional[str] = None,
+        take_over_unfinished: bool = False,
+        start: Optional[RepairStart] = None,
     ) -> Dict[str, Any]:
         """Give a computer a folder it may have, and answer its row.
 
         ``take_back`` clears the computer whose mark is on its folder from the
-        machine, which must be *take_over*, the one its owner was shown; a
+        machine, which must be *take_over*, the one its owner was shown, and
+        with *take_over_unfinished* still one whose setup never finished; a
         folder with no other mark is left as it is, for the start to claim.
         ``new`` moves it to *root_dir*, where each workspace's files are
         restored from its backup, then clears *take_over* from that folder
@@ -119,14 +266,21 @@ class ComputerRepairMixin:
                     raise ComputerRepairRefused("busy", _BUSY)
                 fresh = await self._repair_row(computer_id, decided)
                 if owner is not None:
-                    await take_back_folder(fresh, owner, settings=settings)
+                    await take_back_folder(
+                        fresh,
+                        owner,
+                        settings=settings,
+                        unfinished_only=take_over_unfinished,
+                    )
                     logger.info(
                         "Took the folder of computer %s back from computer %s",
                         computer_id,
                         owner,
                     )
                 await clear_computer_start_failure(computer_id)
-            await self._forget_machine_handles(computer_id, "reinstalled")
+                await self._forget_machine_handles(computer_id, "reinstalled")
+                if start is not None:
+                    await start()
             return await get_computer(computer_id) or fresh
 
         assert root_dir is not None
@@ -152,16 +306,18 @@ class ComputerRepairMixin:
                 await self._take_back_after_repair(
                     moved, checked.take_over, settings=settings, forget_restores=True
                 )
-        logger.info(
-            "Moved computer %s from %s to %s",
-            computer_id,
-            fresh["root_dir"],
-            new_root,
-        )
-        await self._forget_machine_handles(computer_id, "moved to a new folder")
-        # The mount names the old root; a stopped computer holds no token, but
-        # one a failed start left behind would serve files from there.
-        await self._revoke_livefs(computer_id)
+            logger.info(
+                "Moved computer %s from %s to %s",
+                computer_id,
+                fresh["root_dir"],
+                new_root,
+            )
+            await self._forget_machine_handles(computer_id, "moved to a new folder")
+            # The mount names the old root; a stopped computer holds no token,
+            # but one a failed start left behind would serve files from there.
+            await self._revoke_livefs(computer_id)
+            if start is not None:
+                await start()
         return moved
 
     async def reconnect_computer(
@@ -170,6 +326,7 @@ class ComputerRepairMixin:
         machine: ComputerSSHReconnectTarget,
         *,
         settings: SSHConfig,
+        start: Optional[RepairStart] = None,
     ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         """Point a computer at its machine as a pairing reached it again.
 
@@ -192,12 +349,15 @@ class ComputerRepairMixin:
             decided, machine, settings=settings, take_over=machine.take_over
         )
         updated: Optional[Dict[str, Any]] = None
+        forgotten = False
         try:
             async with self._machine_decision_lock(computer_id) as locked:
                 if not locked:
                     raise ComputerRepairRefused("busy", _BUSY)
                 fresh = await self._repair_row(computer_id, decided)
-                await renew_reconnect_tunnel(str(fresh["user_id"]), plan.tunnel_id)
+                await renew_reconnect_tunnel(
+                    str(fresh["user_id"]), plan.tunnel_id, computer_id=computer_id
+                )
                 updated = await repoint_computer_machine(
                     computer_id,
                     provider_config=plan.provider_config,
@@ -228,7 +388,11 @@ class ComputerRepairMixin:
                         settings=settings,
                         forget_restores=plan.moved,
                     )
+                await self._forget_machine_handles(computer_id, "reconnected")
+                forgotten = True
+                if start is not None:
+                    await start()
         finally:
-            if updated is not None:
+            if updated is not None and not forgotten:
                 await self._forget_machine_handles(computer_id, "reconnected")
         return updated, fresh

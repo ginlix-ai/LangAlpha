@@ -237,7 +237,18 @@ export type DesktopMenuCommand =
   | 'go-orders'
   | 'open';
 
+export type FinderStatus =
+  | { state: 'off'; fingerprint: string }
+  | { state: 'approval' | 'on'; fingerprint: string; computer: string; expires: number; failed?: boolean };
+
+export type FinderRequest = { account: string | null; origin: string } & (
+  | { action: 'account' | 'refresh' | 'disconnect' | 'open' }
+  | { action: 'authorize'; computer: string }
+  | { action: 'connect'; computer: string; fingerprint: string; token: string; expires: number }
+);
+
 export interface DesktopBridge {
+  finder?(request: FinderRequest): Promise<FinderStatus | null>;
   readonly version: string;
   /**
    * Which of the shell's windows this page is in. `menubar` is the hidden
@@ -257,6 +268,8 @@ export interface DesktopBridge {
   /** Declare which menu commands this page handles; the shell enables only those. */
   setMenuCommands?(commands: DesktopMenuCommand[]): void;
   onMenuCommand?(callback: (command: { command: DesktopMenuCommand; path?: string }) => void): () => void;
+  /** The packs this page offers; the shell's menus list a pack's items only while it is here. */
+  setPacks?(packs: string[]): void;
   getDesktopSettings?(): Promise<DesktopSettingsView>;
   setDesktopSettings?(patch: DesktopSettingsPatch): Promise<DesktopSettingsView>;
   onDesktopSettings?(callback: (settings: DesktopSettingsView) => void): () => void;
@@ -397,11 +410,17 @@ export interface DesktopBridge {
   onBrowserTouched?(callback: () => void): () => void;
   /** Heard every few seconds while the person uses the shown view. */
   onBrowserActive?(callback: () => void): () => void;
-  /** Shift+Esc in the shown view: the person hands the page back. */
+  /** A key in the shown view that is the Browser tab's, by what it does. */
+  onBrowserKey?(callback: (action: BrowserKey) => void): () => void;
+  /** Shift+Esc in the shown view, on a shell older than `onBrowserKey`. */
   onBrowserHandBack?(callback: () => void): () => void;
   /** Open the page in the real Chrome, where a Google sign-in is accepted. */
   openChromeSignin?(): Promise<{ ok: boolean; reason?: string }>;
 }
+
+/** The person's keys in the native view that are the Browser tab's, not the
+ *  page's: Shift+Esc hands the page back, Cmd+T (Ctrl+T off a Mac) opens a tab. */
+export type BrowserKey = 'hand-back' | 'new-tab';
 
 /** CSS pixels in the page's viewport; the shell scales them by the window's zoom. */
 export interface BrowserBounds {
@@ -414,7 +433,11 @@ export interface BrowserBounds {
 /** What the natively hosted browser is showing, as far as the page reads it. */
 export interface BrowserPage {
   url: string | null;
-  tabs: { id: string; url: string; active: boolean }[];
+  /** `title` and `loading` are absent on a shell before the row of tabs. */
+  tabs: { id: string; url: string; active: boolean; title?: string; loading?: boolean }[];
+  /** How many tabs the computer closed to make room in this run of the app;
+   *  absent on a shell that does not count them. */
+  closedForRoom?: number;
   /** A Google sign-in page refuses embedded browsers; offer the real Chrome window. */
   needsChrome: boolean;
   /** `'open'` while the person signs in in Chrome; a shell before it says nothing. */
@@ -720,6 +743,11 @@ export function onMenuCommand(callback: (command: { command: DesktopMenuCommand;
   return listen('onMenuCommand', callback);
 }
 
+/** Tell the shell which packs this page offers, so its menus leave out the pages of a pack the server lacks. */
+export function setDesktopPacks(packs: readonly string[]): void {
+  fire('setPacks', [...packs]);
+}
+
 /**
  * Whether Settings shows its Desktop app section. Reading and writing both: a
  * section that could show the values but not change them would only mislead.
@@ -815,8 +843,9 @@ export interface NativeBrowserHost {
    * not say, where a hold is handed back only by looking away.
    */
   onActive: ((listener: () => void) => () => void) | null;
-  /** Shift+Esc in the native page, which takes the keys itself. */
-  onHandBack: (listener: () => void) => () => void;
+  /** The Browser tab's keys in the native page, which takes the keys itself;
+   *  only `hand-back` on a shell older than `onBrowserKey`. */
+  onKey: (listener: (action: BrowserKey) => void) => () => void;
   /** Null on a shell that cannot open Chrome for a Google sign-in. */
   openChromeSignin: (() => Promise<{ ok: boolean; reason?: string }>) | null;
   /**
@@ -858,7 +887,9 @@ export function nativeBrowserHost(): NativeBrowserHost | null {
     onPage: (listener) => listen('onBrowserPage', listener),
     onTouched: (listener) => listen('onBrowserTouched', listener),
     onActive: has('onBrowserActive') ? (listener) => listen('onBrowserActive', listener) : null,
-    onHandBack: (listener) => listen('onBrowserHandBack', listener),
+    onKey: has('onBrowserKey')
+      ? (listener) => listen('onBrowserKey', listener)
+      : (listener) => listen('onBrowserHandBack', () => listener('hand-back')),
     openChromeSignin: has('openChromeSignin')
       ? async () => (await ask('openChromeSignin')) ?? { ok: false }
       : null,

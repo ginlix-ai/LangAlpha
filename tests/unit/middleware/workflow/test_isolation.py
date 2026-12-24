@@ -20,13 +20,13 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from ptc_agent.agent.middleware.background_subagent.orchestrator import (
+from harness.agent.middleware.background_subagent.orchestrator import (
     BackgroundSubagentOrchestrator,
 )
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent.registry import (
     BackgroundTaskRegistry,
 )
-from ptc_agent.agent.middleware.background_subagent.tools import (
+from harness.agent.middleware.background_subagent.tools import (
     create_task_output_tool,
 )
 

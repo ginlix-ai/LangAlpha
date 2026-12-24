@@ -27,8 +27,8 @@ body { margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'S
 :where(button, input[type=button], input[type=submit], input[type=reset]) { background: var(--color-bg-card); border: 1px solid var(--color-border-default); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
 :where(button, input[type=button], input[type=submit], input[type=reset]):where(:hover:not(:disabled)) { background: color-mix(in srgb, var(--color-bg-card), var(--color-text-primary) 8%); }
 :where(button, input[type=button], input[type=submit], input[type=reset]):where(:disabled) { opacity: .5; cursor: default; }
-:where(input[type=checkbox], input[type=radio], input[type=range], progress) { accent-color: var(--color-accent-primary); }
-:where(:focus-visible) { outline: 2px solid var(--color-accent-primary); outline-offset: 2px; }
+:where(input[type=checkbox], input[type=radio], input[type=range], progress) { accent-color: var(--color-text-primary); }
+:where(:focus-visible) { outline: 2px solid var(--color-text-primary); outline-offset: 2px; }
 :where(code, pre, kbd) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .92em; }
 :where(pre) { background: var(--color-bg-surface); padding: 10px 12px; border-radius: 6px; overflow-x: auto; }
 :where(hr) { border: 0; border-top: 1px solid var(--color-border-default); margin: 16px 0; }
@@ -41,28 +41,17 @@ body > :nth-child(1 of :not(style, script, link, meta, template, noscript)):not(
   margin: 0 auto !important;
 }
 
-::-webkit-scrollbar { width: 12px; height: 12px; }
+@media (forced-colors: none) {
+::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; margin: 4px; }
-::-webkit-scrollbar-thumb { background-color: var(--color-border-elevated); background-clip: padding-box; border: 3px solid transparent; border-radius: 6px; }
-::-webkit-scrollbar-thumb:hover { background-color: var(--color-text-tertiary); }
+::-webkit-scrollbar-thumb { background-color: var(--color-border-elevated); background-clip: padding-box; border: 3px solid transparent; border-radius: 5px; }
+::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background-color: var(--color-text-tertiary); }
+}
 </style>
 <script>
-(function(SEED,BASE){
-  var W=window,embedded=false;
-  try{embedded=W.parent!==W;}catch(e){}
-  function post(m){if(!embedded)return;try{W.parent.postMessage(m,'*');}catch(e){}}
-  function clip(s){return String(s==null?'':s).slice(0,500);}
-  var _p=JSON.parse;
-  JSON.parse=function(t,r){
-    if(typeof t==='string'&&(t.indexOf('NaN')!==-1||t.indexOf('Infinity')!==-1)){
-      var inString=false;
-      t=t.replace(/\\[\s\S]|"|(?<!\w)(?:NaN|-?Infinity)\b/g,function(token){
-        if(token==='"'){inString=!inString;return token;}
-        return inString||token.charAt(0)==='\\'?token:'null';
-      });
-    }
-    return _p.call(this,t,r);
-  };
+(function(SEED){
+  var W=window;
+  function post(m){try{if(W.parent!==W)W.parent.postMessage(m,'*');}catch(e){}}
   function standIn(f){try{f();}catch(e){}}
   function memoryStorage(items,initial,persist){
     if(initial)Object.keys(initial).forEach(function(k){items.set(k,String(initial[k]));});
@@ -171,6 +160,24 @@ body > :nth-child(1 of :not(style, script, link, meta, template, noscript)):not(
     Worker.prototype=Native.prototype;
     W.Worker=Worker;
   });
+})({});
+(function(BASE){
+  var W=window,embedded=false;
+  try{embedded=W.parent!==W;}catch(e){}
+  function post(m){if(!embedded)return;try{W.parent.postMessage(m,'*');}catch(e){}}
+  function clip(s){return String(s==null?'':s).slice(0,500);}
+  function standIn(f){try{f();}catch(e){}}
+  var _p=JSON.parse;
+  JSON.parse=function(t,r){
+    if(typeof t==='string'&&(t.indexOf('NaN')!==-1||t.indexOf('Infinity')!==-1)){
+      var inString=false;
+      t=t.replace(/\\[\s\S]|"|(?<!\w)(?:NaN|-?Infinity)\b/g,function(token){
+        if(token==='"'){inString=!inString;return token;}
+        return inString||token.charAt(0)==='\\'?token:'null';
+      });
+    }
+    return _p.call(this,t,r);
+  };
   var seen={},sent=0;
   function diag(m,key){if(seen[key]||sent>=20)return;seen[key]=1;sent++;m.type='widget:diag';post(m);}
   function scriptError(message,source,line){
@@ -383,6 +390,20 @@ body > :nth-child(1 of :not(style, script, link, meta, template, noscript)):not(
         else if(v&&typeof v==='object'&&!Array.isArray(v))recolor(v,swap,depth+1);
       });
     }
+    function watchRatio(){
+      var mq;
+      try{mq=W.matchMedia('(resolution: '+W.devicePixelRatio+'dppx)');}catch(e){return;}
+      if(!mq||typeof mq.addEventListener!=='function')return;
+      mq.addEventListener('change',function(){
+        watchRatio();
+        var all=lib&&lib.instances||{};
+        Object.keys(all).forEach(function(k){try{
+          var c=all[k];
+          if(c.options&&c.options.responsive!==false){c.update('none');c.resize();}
+        }catch(e){}});
+      },{once:true});
+    }
+    watchRatio();
     W.addEventListener('themechange',function(){
       pal=null;
       try{
@@ -403,7 +424,7 @@ body > :nth-child(1 of :not(style, script, link, meta, template, noscript)):not(
       }catch(e){}
     });
   });
-})({},"");
+})("");
 </script>
 <script>window.__WIDGET_DATA__ = {"a.json":"{\"x\":1}"};</script>
 <script>

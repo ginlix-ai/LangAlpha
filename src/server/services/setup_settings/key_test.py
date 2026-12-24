@@ -24,10 +24,16 @@ def _firecrawl_base() -> str:
     return os.getenv("FIRECRAWL_BASE_URL", "https://api.firecrawl.dev")
 
 
-def _sandbox():
-    from src.server.app import setup
+def _monid_base() -> str:
+    from src.config.env import MONID_API_BASE_URL
 
-    return setup.agent_config.sandbox if setup.agent_config else None
+    return MONID_API_BASE_URL
+
+
+def _sandbox():
+    from src.server import runtime
+
+    return runtime.agent_config.sandbox if runtime.agent_config else None
 
 
 def _daytona_base() -> str:
@@ -52,6 +58,8 @@ class _Probe:
     bearer: bool = False
     json: dict[str, Any] | None = None
     params: dict[str, Any] = field(default_factory=dict)
+    # Statuses this vendor sends for an exhausted balance rather than a bad key.
+    out_of_credit: frozenset[int] = frozenset()
 
     @property
     def url(self) -> str:
@@ -75,8 +83,8 @@ _PROBES: dict[str, _Probe] = {
         json={"q": _QUERY, "num": 1},
     ),
     "BOCHA_API_KEY": _Probe(
-        "POST", "https://api.bochaai.com", "/v1/web-search", "Authorization", bearer=True,
-        json={"query": _QUERY, "count": 1},
+        "POST", "https://api.bocha.cn", "/v1/web-search", "Authorization", bearer=True,
+        json={"query": _QUERY, "count": 1}, out_of_credit=frozenset({403}),
     ),
     "EXA_API_KEY": _Probe(
         "POST", "https://api.exa.ai", "/search", "x-api-key",
@@ -86,9 +94,16 @@ _PROBES: dict[str, _Probe] = {
         "POST", "https://api.parallel.ai", "/v1/search", "x-api-key",
         json={"search_queries": [_QUERY], "advanced_settings": {"max_results": 1}},
     ),
+    "PERPLEXITY_API_KEY": _Probe(
+        "POST", "https://api.perplexity.ai", "/search", "Authorization", bearer=True,
+        json={"query": _QUERY, "max_results": 1, "search_type": "fast"},
+    ),
     "FIRECRAWL_API_KEY": _Probe(
         "POST", _firecrawl_base, "/v2/map", "Authorization", bearer=True,
         json={"url": "https://example.com", "limit": 1},
+    ),
+    "MONID_API_KEY": _Probe(
+        "GET", _monid_base, "/v1/auth/whoami", "Authorization", bearer=True,
     ),
     "DAYTONA_API_KEY": _Probe(
         "GET", _daytona_base, "/sandbox", "Authorization", bearer=True,
@@ -100,12 +115,12 @@ _PROBES: dict[str, _Probe] = {
 }
 
 
-def _verdict(status: int) -> dict[str, Any]:
+def _verdict(status: int, probe: _Probe) -> dict[str, Any]:
     if status < 300:
         return {"ok": True}
-    if status in (401, 403):
+    if status in (401, 403) and status not in probe.out_of_credit:
         return {"ok": False, "error": "The key was refused"}
-    if status in (402, 432, 433):
+    if status in (402, 432, 433) or status in probe.out_of_credit:
         return {"ok": False, "error": "The key's plan has run out or does not include this"}
     if status == 429:
         return {"ok": False, "error": "Rate limited, so the key could not be checked yet"}
@@ -134,4 +149,4 @@ async def try_key(name: str, value: str) -> dict[str, Any]:
         logger.info("[SETUP] key test for %s failed: %s", name, type(exc).__name__)
         return {"ok": False, "error": "The vendor could not be reached"}
     logger.info("[SETUP] key test for %s answered %s", name, response.status_code)
-    return _verdict(response.status_code)
+    return _verdict(response.status_code, probe)

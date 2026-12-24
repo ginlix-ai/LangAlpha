@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
+from src.server.handlers.chat.steering import needs_own_turn
 from src.server.services.runs.admission import (
     BUSY_STATES,
     dedup_retransmit_or_raise,
@@ -25,7 +26,7 @@ from src.server.services.runs.admission import (
 )
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.transcript.sender import MemberSender
+    from harness.agent.transcript.sender import MemberSender
     from src.server.handlers.chat.request_prep import HandOffSteered
     from src.server.models.chat import ChatRequest, ShownSend
     from src.server.services.runs.executor import LocalRunExecutor
@@ -43,11 +44,10 @@ ADMISSION_CONFLICT_CODES = {
     *BUSY_STATES,
     "not_running",
     "request_cancelled",
-    # Retry-validation outcomes from ``resolve_retry_of``: protocol
-    # responses raised in-generator pre-START (run_handle is None, nothing
-    # was admitted). Without these codes they'd fall into the generic
-    # persist + mark_failed path — and a stale retry often coexists with a
-    # NEWER running turn whose tracker status mark_failed would clobber.
+    # Retry-validation outcomes from ``resolve_retry_of`` and START's
+    # ``StaleRetryError``: protocol responses, nothing admitted. Without
+    # these codes they'd reach the generic failure path, whose frame offers
+    # a retry or resend of a turn a newer one has replaced.
     "stale_retry",
     "not_retryable",
     # A START posted for a parked steer that a running turn read first.
@@ -58,6 +58,9 @@ ADMISSION_CONFLICT_CODES = {
     "comments_unavailable",
     # A shared workspace's thread whose running turn another member sent.
     "another_member",
+    # Hosted persistent on a thread whose history ran another way, found at
+    # admission after a turn settled since the route's own check.
+    "persistent_needs_new_thread",
 }
 
 
@@ -122,7 +125,7 @@ def steer_allowed(
     if dispatched:
         return (
             steerable
-            and _is_agent_hand_off(request)
+            and is_agent_hand_off(request, dispatched=dispatched)
             and request.reasoning_effort is None
         )
     is_fork = request.fork_from_turn is not None and bool(request.checkpoint_id)
@@ -130,7 +133,7 @@ def steer_allowed(
         steerable
         and request.retry_of_run_id is None
         and not is_fork
-        and not _names_uploaded_files(request)
+        and not needs_own_turn(request)
     )
 
 
@@ -138,25 +141,18 @@ def _run_model(row: dict) -> str | None:
     return (row.get("metadata") or {}).get("llm_model")
 
 
-def _names_uploaded_files(request: ChatRequest) -> bool:
-    """A steer carries its text alone, so files uploaded for the message would
-    never reach the agent; it waits for a turn of its own instead."""
-    return any(
-        getattr(ctx, "attachment_id", None) is not None
-        for ctx in request.additional_context or ()
-    )
-
-
-def _is_agent_hand_off(request: ChatRequest) -> bool:
+def is_agent_hand_off(request: ChatRequest, *, dispatched: bool) -> bool:
     """A dispatched message from the Chief of Staff, and nothing else: a
     report-back summary, a retry, a fork, an answer to a pause, or a
     turn the server posts for a parked steer is a turn of its own."""
+    if not dispatched:
+        return False
     origin = request.origin
     return bool(
         origin is not None
         and origin.type == "agent"
         and origin.agent == "chief_of_staff"
-        and not request.report_back_ptc_thread_id
+        and not request.report_back_analyst_thread_id
         and request.report_source is None
         and request.steer_job_id is None
         and request.retry_of_run_id is None
@@ -186,7 +182,7 @@ def agent_steer_of(
     report-back read the same identity. A hand-off without a report-back has
     no generation and is keyed by the run id minted for this request.
     """
-    if not dispatched or not _is_agent_hand_off(request):
+    if not is_agent_hand_off(request, dispatched=dispatched):
         return None
     home_thread_id = request.origin_home_thread_id
     gen = request.origin_dispatch_gen
@@ -224,6 +220,7 @@ async def wait_or_steer(
     steer_job_id: str | None = None,
     agent: AgentSteer | None = None,
     artifact_comments: ShownSend | None = None,
+    widget_contexts: list[dict] | None = None,
     shared: bool = False,
     written_by: MemberSender | None = None,
     checked_computer_id: str | None = None,
@@ -262,7 +259,8 @@ async def wait_or_steer(
     primer, which has no SSE reader, as does a copy of it that finds its
     steer still one; a run that reports to another Home thread is a 409.
     ``artifact_comments`` rides a steer of a send carrying file comments, for
-    the reader to be shown them rather than the message. ``shared`` marks a
+    the reader to be shown them rather than the message, and
+    ``widget_contexts`` one sent with cards. ``shared`` marks a
     shared workspace's thread, whose steer is taken in only by a turn of its
     sender's, and ``written_by`` that sender as the steer names them.
     ``on_model`` is the model a hand-off names: it steers only a run
@@ -279,7 +277,7 @@ async def wait_or_steer(
       steer landed sends admission round again.
     """
     from src.server.database.runs import lifecycle as tl_db
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
     from src.server.handlers.chat.steering import steer_payload
 
     for _lap in range(_STEER_ADMISSION_LAPS):
@@ -332,6 +330,7 @@ async def wait_or_steer(
             request_key=request_key,
             origin=agent.origin if agent else None,
             artifact_comments=artifact_comments,
+            widget_contexts=widget_contexts,
             member=user_id if shared else None,
             written_by=written_by,
             checked_computer_id=checked_computer_id,
@@ -343,7 +342,7 @@ async def wait_or_steer(
             idempotency_key = steer_idempotency_key(request_key)
         else:
             idempotency_key = f"steer:{uuid4()}"
-        result = await outbox_db.admit_steer(
+        result = await steers_db.admit_steer(
             thread_id=thread_id,
             run_id=active_run_id,
             payload=payload,
@@ -359,6 +358,7 @@ async def wait_or_steer(
                 "thread_id": thread_id,
                 "content": payload["content"],
                 "position": result["position"],
+                "turn_index": active_row.get("turn_index"),
             }
             if artifact_comments is not None:
                 accepted["artifact_comments"] = artifact_comments.model_dump(

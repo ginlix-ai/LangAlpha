@@ -113,7 +113,7 @@ def upload_bytes(
     ``max_size`` overrides ``STORAGE_MAX_UPLOAD_SIZE`` for this call only.
     Callers whose own domain cap is larger than the shared default (workspace
     file blobs, at 100MB) pass it rather than lifting the guard globally for
-    avatars, charts, and memo binaries.
+    avatars and charts.
     """
     cap = StorageConfig.MAX_UPLOAD_SIZE if max_size is None else max_size
     if len(data) > cap:

@@ -1,0 +1,37 @@
+# NetworkPolicies for the kit's pods: ingress denied except on the routes the
+# kit needs, and egress for the backend, the web app and the SSH gateway held
+# to what each one dials. Recommended for production (examples/production
+# includes it). Enforced only by a network plugin that implements
+# NetworkPolicy (Calico, Cilium, the AWS VPC CNI with its network policy
+# agent, k3s's built-in controller); others accept the objects and enforce
+# nothing.
+#
+# What may reach what:
+#   the edge (ingress, load balancer)   -> web 8080, backend 8000
+#   web                                 -> backend 8000
+#   backend                             -> backend 8000 (another replica)
+#   anyone                              -> ssh-gateway 2022 (users' machines)
+#   backend                             -> ssh-gateway 2023
+#   backend, ssh-gateway                -> postgres 5432, redis 6379 (backend
+#                                          only), in the cluster or outside it
+#   backend                             -> any pod in its own namespace
+#                                          (services beside it, any port)
+#   backend                             -> the public internet: model, data,
+#                                          sandbox and storage providers,
+#                                          users' SSH machines; never the
+#                                          cloud's metadata address or a
+#                                          private or cluster range, except
+#                                          what you open
+#   every pod of the kit                -> DNS (port 53)
+#
+# Four policies depend on your cluster and network: langalpha-from-edge,
+# langalpha-external-data, langalpha-external-redis and
+# langalpha-internet-egress, each marked PATCH POINT in policies.yaml.
+# README.md, "Network policies", says what each holds, how an overlay opens
+# what else the backend dials, and what fails, some of it silently, when a
+# policy leaves something out.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - policies.yaml

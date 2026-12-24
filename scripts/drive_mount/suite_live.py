@@ -1,5 +1,5 @@
 """The mount's large-file path against a real server, with a throwaway
-computer's mount token (``harness.py --server ... --token ... --suites live
+computer's mount token (``run.py --server ... --token ... --suites live
 --only <cases>``). The token's computer kind
 decides the read route: one that pulls from the store gets ``link``, one
 that does not gets ``api``.

@@ -10,6 +10,7 @@ their own.
 
 from src.server.services.computer_manager._attach_only import (
     ComputerNotRunning,
+    SandboxNotRunning,
     attach_only,
     attaching_only,
 )
@@ -22,6 +23,7 @@ from src.server.services.computer_manager.manager import ComputerManager
 
 __all__ = [
     "ComputerNotRunning",
+    "SandboxNotRunning",
     "attach_only",
     "attaching_only",
     "ComputerBinding",

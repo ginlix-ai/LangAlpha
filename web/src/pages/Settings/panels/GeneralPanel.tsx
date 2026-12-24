@@ -5,7 +5,7 @@ import { Select } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/use-toast';
 import TimezonePicker from '@/components/TimezonePicker';
-import { updateCurrentUser } from '@/pages/Dashboard/utils/api';
+import { updateCurrentUser } from '@/api/user';
 import { useUser } from '@/hooks/useUser';
 import { useLocale } from '@/hooks/useLocale';
 import { applyLocale } from '@/hooks/useLocaleChoice';
@@ -120,10 +120,10 @@ export function GeneralPanel() {
               size="sm"
               className="h-8"
               onClick={() => {
-                if (replayGuides()) toast({ description: t('onboarding.settings.replayDone') });
+                if (replayGuides()) toast({ description: t('welcome:onboarding.settings.replayDone') });
               }}
             >
-              {t('onboarding.settings.replayGuides')}
+              {t('welcome:onboarding.settings.replayGuides')}
             </Button>
             <Button
               type="button"
@@ -132,10 +132,10 @@ export function GeneralPanel() {
               className="h-8"
               style={{ color: 'var(--color-text-secondary)' }}
               onClick={() => {
-                if (resetOnboarding()) toast({ description: t('onboarding.settings.resetDone') });
+                if (resetOnboarding()) toast({ description: t('welcome:onboarding.settings.resetDone') });
               }}
             >
-              {t('onboarding.settings.reset')}
+              {t('welcome:onboarding.settings.reset')}
             </Button>
           </div>
         </SettingRow>

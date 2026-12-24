@@ -210,10 +210,9 @@ make up       # Postgres, Redis, backend and web app
 | --- | --- |
 | `FMP_API_KEY` | 基本面、财务报表、宏观和分析师数据（[有免费额度](https://site.financialmodelingprep.com/)） |
 | `DAYTONA_API_KEY` | 来自 [Daytona](https://www.daytona.io/) 的云端沙箱。没有它时，沙箱运行在本地 Docker 中 |
-| `R2_*`、`S3_*` 或 `OSS_*`，配合 `storage.provider` | Cloudflare R2、AWS S3、阿里云 OSS 或 MinIO 上的对象存储。用于保存工作区文件快照、备忘录、附件、技能归档、大型对话记录和对话小组件数据，并通过签名链接提供下载。没有存储桶时，这些数据保存在 Postgres 中，图表截图功能也会关闭 |
-| `TAVILY_API_KEY`、`SERPER_API_KEY`、`EXA_API_KEY`、`PARALLEL_API_KEY`、`BOCHA_API_KEY`、`DEEPSEEK_API_KEY` | 网页搜索。搜索引擎由 `agent_config.yaml` 中的 `search_api` 决定（默认 `tavily`），也可以由每个用户在设置中自行选择 |
+| `R2_*`、`S3_*` 或 `OSS_*`，配合 `storage.provider` | Cloudflare R2、AWS S3、阿里云 OSS 或 MinIO 上的对象存储。用于保存工作区文件快照、Drive 文件、附件、技能归档、大型对话记录和对话小组件数据，并通过签名链接提供下载。没有存储桶时，这些数据保存在 Postgres 中，图表截图功能也会关闭 |
+| `TAVILY_API_KEY`、`SERPER_API_KEY`、`EXA_API_KEY`、`PARALLEL_API_KEY`、`PERPLEXITY_API_KEY`、`BOCHA_API_KEY`、`DEEPSEEK_API_KEY` | 网页搜索。搜索引擎由 `agent_config.yaml` 中的 `search_api` 决定（默认 `tavily`），也可以由每个用户在设置中自行选择 |
 | `FIRECRAWL_API_KEY` | 增强的网页抓取和站点爬取。内置爬虫不需要 key |
-| `X_BEARER_TOKEN` | X 帖子搜索和推文串查询。在插件页面把它存入密钥库 |
 | `LANGSMITH_API_KEY`、`OTEL_EXPORTER_OTLP_ENDPOINT` | 追踪和指标 |
 
 即使不配置任何数据 key，你仍然可以使用 Yahoo Finance 的价格、基本面、分析师数据和选股，SEC EDGAR 文件，以及本地 Docker 沙箱。运行 `make help` 查看全部命令，或参阅 [CONTRIBUTING.md](CONTRIBUTING.md#quick-start) 在本机直接运行后端和 Web 应用。
@@ -240,7 +239,7 @@ make up       # Postgres, Redis, backend and web app
 | 用户资料 | 你的投资组合、自选股和偏好设置，以 JSON 文件形式供 Agent 读取和更新 |
 | 自动化 | 每个自动化对应一个 JSON 文件。Agent 通过写入文件来创建、编辑或暂停自动化；服务器会先校验每次保存再让它生效，被拒绝的保存会在工具结果中报告 |
 | 工作流 | 已保存的工作流脚本，Agent 可以按名称运行、编辑或新增 |
-| 备忘录 | 你上传的 PDF 和笔记，经过提取和索引，供 Agent 引用。对 Agent 只读 |
+| Drive | 你自己的文件，你和 Agent 在任何工作区都能读取和编辑。标为备忘录的文件会保留每个版本，并记下是谁改的、为什么改 |
 | 对话记录 | 以往的每段对话，均可搜索，Agent 能查到上周自己做了什么。只读 |
 
 ### 程序化工具调用
@@ -266,9 +265,9 @@ LangAlpha 从 2026 年 1 月首次发布起，就围绕程序化工具调用（p
 - **基本面与宏观**：财务报表和财务比率、分析师数据、内部人交易、财报日历和经济日历、宏观数据序列以及收益率曲线。
 - **披露文件与文本**：SEC 文件和财报电话会记录、X 帖子以及网页。
 
-LangAlpha 自己的数据 server 专为代码处理而设计：每个市场数据工具都返回同样的外层结构（`symbol`、`currency`、`timezone`、`count`、`data`、`source`），时间序列按从旧到新排列，失败时返回带类型的错误码，因此 Agent 代码直接按索引取用结果，不必解析文字。
+LangAlpha 的四个市场数据 server 成功时返回 `count`、`data`、`units` 和 `source`，并按需附带 `symbol`、`currency` 和 `timezone`。时间序列从旧到新排列。原生市场数据工具的结构化结果使用相同的[字段名和单位](mcp_servers/AGENT_CONTRACT.md#result-units)。利率和收益率用小数表示（0.05 = 5%），金额和数量用实际数值表示。失败时返回分类错误码。
 
-数据服务商按市场逐级回退：美股数据用 LangAlpha.ai 上的实时数据源，基本面和宏观用 FMP，Yahoo Finance 作为免费兜底。网页搜索支持 Tavily、Serper、Exa、Parallel、博查和 DeepSeek；网页抓取使用内置爬虫，可选择交给 Firecrawl 或 DeepSeek 处理，每个服务商都有各自的熔断器保护。
+数据服务商按市场逐级回退：美股数据用 LangAlpha.ai 上的实时数据源，基本面和宏观用 FMP，Yahoo Finance 作为免费兜底。网页搜索支持 Tavily、Serper、Exa、Parallel、Perplexity、博查和 DeepSeek；网页抓取使用内置爬虫，可选择交给 Firecrawl 或 DeepSeek 处理，每个服务商都有各自的熔断器保护。
 
 除了数据，Agent 还能使用以下工具：
 
@@ -281,7 +280,7 @@ LangAlpha 自己的数据 server 专为代码处理而设计：每个市场数�
 | 你的连接 | 通过 OAuth 或 header 认证接入的券商和远程 MCP server，以及 Agent Plugins |
 | 消息 | 在 LangAlpha.ai 上，通过已连接的渠道给你发消息，可附带文件 |
 
-**数据溯源**层在模型上下文之外，记录 Agent 接触过的每个来源：市场数据和 MCP 调用（无论是模型直接调用工具，还是 Agent 的 Python 或 Bash 在沙箱里调用），网页搜索和抓取的页面，SEC 文件，以及 Agent 读取的文件、备忘录和记忆。每条记录都包含服务商、脱敏后的参数、时间戳和结果指纹，保留不超过 64 KB 的结果本身，并关联到发起调用的那一轮和那个 Agent（主 Agent 或子 Agent）。数据来源面板按轮次列出这些记录，API 也返回同样的记录，因此每个回答都可以对照它所依据的材料来核查。
+**数据溯源**层在模型上下文之外，记录 Agent 接触过的每个来源：市场数据和 MCP 调用（无论是模型直接调用工具，还是 Agent 的 Python 或 Bash 在沙箱里调用），网页搜索和抓取的页面，SEC 文件，以及 Agent 读取的文件和记忆。每条记录都包含服务商、脱敏后的参数、时间戳和结果指纹，保留不超过 64 KB 的结果本身，并关联到发起调用的那一轮和那个 Agent（主 Agent 或子 Agent）。数据来源面板按轮次列出这些记录，API 也返回同样的记录，因此每个回答都可以对照它所依据的材料来核查。
 
 ### 子 Agent 与 Agent 团队
 
@@ -308,7 +307,7 @@ LangAlpha 自己的数据 server 专为代码处理而设计：每个市场数�
 </p>
 
 - **系统提示词**。只有一份模板，按当前所用模型的提示词档位渲染。
-- **对话基线**。在一轮开始时读取一次，随后冻结：工作区、你的偏好资料、MCP server 列表、技能清单、`agent.md`、两层记忆以及备忘录索引。之后其中任何一项发生变化，Agent 会收到一行简短的记录说明改了什么，基线本身保持逐字节不变。上下文压缩之后，或累积满 20 行记录时，基线会重建。
+- **对话基线**。在一轮开始时读取一次，随后冻结：工作区、你的偏好资料、MCP server 列表、技能清单、`agent.md` 以及两层记忆。之后其中任何一项发生变化，Agent 会收到一行简短的记录说明改了什么，基线本身保持逐字节不变。上下文压缩之后，或累积满 20 行记录时，基线会重建。
 - **运行时信息行**。每一轮开头都有一行信息，给出当前时间、市场交易时段（在它变化时）以及距上一轮过去了多久，按每家服务商期望的方式发送。
 - **引导**。Agent 工作期间你发送的消息，无论发给主 Agent 还是子 Agent，都会在它下一次调用模型之前送达。
 - **上下文压缩**。先裁剪旧的工具参数，原始内容保存为文件。接近模型上限时，较早的轮次会折叠成摘要，完整的对话记录另存下来，摘要会告诉 Agent 去哪里读取。
@@ -343,7 +342,7 @@ Key 和 OAuth token 都使用 pgcrypto 静态加密存储。
 
 - **技能按需加载**。提示词中每个技能只占一行清单条目，完整技能在使用斜杠命令或 Agent 读取其 `SKILL.md` 时才加载。技能自带的工具（例如自动化工具）在技能加载前保持隐藏。
 - **你的技能，你的命令**。把技能打包成 zip 上传，为它指定你想要的斜杠命令；也可以让 Agent 从 GitHub 安装技能到某个工作区。
-- **插件只有一个扩展块**。`mcp.json` 只接受该格式自身定义的字段。LangAlpha 增加的所有内容都放在 `plugin.json` 的 `extensions["ai.langalpha"]` 下，这是该格式唯一的扩展点：每个 server 的 `description` 和 `instruction`，会进入提示词；`tool_exposure_mode`，取值 `summary` 或 `detailed`，决定 Agent 预先能看到每个工具的多少信息；以及 `secrets`，列出 server 需要的每项凭据及其绑定位置。去掉这个扩展块，包仍然可以安装到任何 Agent Plugins 宿主中。详见 [`plugins/README.md`](plugins/README.md)。
+- **插件只有一个扩展块**。`mcp.json` 只接受该格式自身定义的字段。LangAlpha 增加的所有内容都放在 `plugin.json` 的 `extensions["ai.langalpha"]` 下，这是该格式唯一的扩展点：每个 server 的 `description` 和 `instruction`，会进入提示词；`tool_exposure_mode`，取值 `summary`、`compact` 或 `detailed`，决定 Agent 预先能看到每个工具的多少信息；以及 `secrets`，列出 server 需要的每项凭据及其绑定位置。去掉这个扩展块，包仍然可以安装到任何 Agent Plugins 宿主中。详见 [`plugins/README.md`](plugins/README.md)。
 - **第三方 server 隔离运行**。代码不归 LangAlpha 所有的 server 通过 `uvx` 或 `npx` 以固定版本启动，从不使用应用自身的环境，因此一侧的 SDK 升级不会影响另一侧。
 
 <p align="center">
@@ -359,7 +358,7 @@ Key 和 OAuth token 都使用 pgcrypto 静态加密存储。
 | 研究 | DCF 模型、可比公司分析、三表模型、模型更新与检查、首次覆盖、财报前瞻与分析、投资假设跟踪、交易推介、公司概况、竞争分析、板块概览、影响分析、催化剂日历、选股思路生成、晨报、盯盘、演示文稿检查、投资组合诊断、研究规范 |
 | 交付物 | Excel、Word、PowerPoint、PDF、HTML 报告、交互式仪表盘、内嵌小组件、图表标注、UI 设计 |
 | 服务 | 新手引导、工作流、产品帮助 |
-| 另类数据 | X 研究、网页抓取 |
+| 另类数据 | 社交情绪与另类数据频道、网页抓取 |
 
 致谢：部分研究技能改编自 [anthropics/financial-services-plugins](https://github.com/anthropics/financial-services-plugins)。
 

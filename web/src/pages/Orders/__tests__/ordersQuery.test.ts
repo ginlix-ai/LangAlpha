@@ -13,27 +13,15 @@ describe('ordersQueryParams', () => {
       ordersQueryParams({
         vendor: 'moomoo',
         mode: 'paper',
-        status: 'filled',
+        state: 'filled',
         asset_class: 'equity',
       }),
     ).toEqual({
       vendor: 'moomoo',
       mode: 'paper',
-      status: ['filled'],
+      state: 'filled',
       asset_class: 'equity',
     });
-  });
-
-  it('expands a status group into every ledger status it covers', () => {
-    expect(ordersQueryParams({ status: 'rejected' }).status).toEqual([
-      'rejected_by_user',
-      'refused',
-      'rejected_by_vendor',
-    ]);
-    // Unknown is open: the server still reconciles it, so a surface keeps polling.
-    expect(ordersQueryParams({ status: 'open' }).status).toContain('unknown');
-    expect(ordersQueryParams({ status: 'failed' }).status).toEqual(['failed']);
-    expect(ordersQueryParams({ status: 'handed_off' }).status).toEqual(['handed_off']);
   });
 
   it('drops an unset facet rather than sending it empty', () => {
@@ -43,7 +31,7 @@ describe('ordersQueryParams', () => {
   });
 
   it('reads an empty string as no filter at all', () => {
-    expect(ordersQueryParams({ vendor: '', status: undefined })).toEqual({});
+    expect(ordersQueryParams({ vendor: '', state: undefined })).toEqual({});
     expect(ordersQueryParams({})).toEqual({});
   });
 });

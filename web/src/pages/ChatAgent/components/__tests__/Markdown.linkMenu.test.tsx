@@ -18,7 +18,7 @@ import { LinkActionsContext, type LinkActions } from '../../contexts/LinkActions
 
 function show(content: string, opener: LinkActions['openInBrowser'], openShareLink: LinkActions['openShareLink'] = null) {
   render(
-    <LinkActionsContext value={{ openShareLink, openAppRoute: null, openInBrowser: opener, drive: true }}>
+    <LinkActionsContext value={{ openShareLink, openAppRoute: null, openInBrowser: opener, drive: true, openThread: null, threads: true }}>
       <Markdown variant="chat" content={content} onOpenFile={() => {}} />
     </LinkActionsContext>,
   );
@@ -56,7 +56,9 @@ describe('a web link in a reply', () => {
 });
 
 describe('a Drive link where the reader has no Drive', () => {
-  const drive = (on: boolean) => ({ openShareLink: null, openAppRoute: () => true, openInBrowser: null, drive: on });
+  const drive = (on: boolean): LinkActions => ({
+    openShareLink: null, openAppRoute: () => true, openInBrowser: null, drive: on, openThread: null, threads: true,
+  });
 
   it('is text, whether it names a Drive path or the Drive page', () => {
     render(
@@ -80,5 +82,29 @@ describe('a Drive link where the reader has no Drive', () => {
       </MemoryRouter>,
     );
     expect(screen.getAllByRole('link')).toHaveLength(2);
+  });
+
+  // An earlier chat's link to a memo names the memo store's folder; those memos are in the Drive now.
+  it("opens an earlier chat's memo link as the Drive's memo list, and as text without a Drive", () => {
+    const content = '[the thesis](.agents/user/memo/thesis.md)';
+    const { unmount } = render(
+      <MemoryRouter>
+        <LinkActionsContext value={drive(true)}>
+          <Markdown variant="chat" content={content} onOpenFile={() => {}} />
+        </LinkActionsContext>
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link', { name: 'the thesis' })).toHaveAttribute('href', '/drive?memos=1');
+    unmount();
+
+    render(
+      <MemoryRouter>
+        <LinkActionsContext value={drive(false)}>
+          <Markdown variant="chat" content={content} onOpenFile={() => {}} />
+        </LinkActionsContext>
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.getByText('the thesis')).toBeInTheDocument();
   });
 });

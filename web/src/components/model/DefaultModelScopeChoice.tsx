@@ -64,7 +64,7 @@ export function DefaultModelScopeChoice({
 
   return (
     <div
-      className={cn('flex flex-col gap-2', !bare && 'rounded-md px-3 py-2.5', className)}
+      className={cn('flex flex-col gap-2 wrap-anywhere', !bare && 'rounded-md px-3 py-2.5', className)}
       style={bare ? undefined : { backgroundColor: 'var(--color-bg-elevated)', border: '1px solid var(--color-border-default)' }}
     >
       <div id={`${id}-title`} className="text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>

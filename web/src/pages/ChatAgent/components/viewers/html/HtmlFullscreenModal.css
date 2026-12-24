@@ -1,4 +1,5 @@
 .html-fullscreen-body {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -12,7 +13,7 @@
   gap: 12px;
   /* Extra right padding clears the dialog's absolutely-positioned close (×),
      which floats at right: 16px over this toolbar. */
-  padding: 8px 44px 8px 12px;
+  padding: 0 44px 0 12px;
   border-bottom: 1px solid var(--color-border-muted);
   flex-shrink: 0;
 }
@@ -27,34 +28,99 @@
   min-width: 0;
 }
 
-/* Breathing room between the widget and the dialog edge. Host-side rather
-   than inside the document, so it stays a constant inset instead of scaling
-   with the magnification below. */
+/* The dialog's size is set from the widget (fullscreenSize.ts); a new height
+   reported while it is open eases in rather than jumping. Its width moves only
+   with the window, which needs no easing. */
+.html-fullscreen-modal {
+  transition: height var(--motion-fold) var(--ease-reveal);
+}
+
+/* The dialog's surface, its own layer so it can fade in around the frame
+   while the frame travels (expandMotion.ts); the dialog element itself draws
+   nothing. It covers the dialog's transparent border. */
+.html-fullscreen-surface {
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+}
+
+/* The widget's inset from the dialog edge, set inline with the size. Only a
+   widget taller than the dialog may be scrolls; otherwise the frame is clipped
+   while the dialog eases to a new height, which reads as the dialog opening
+   onto it rather than a scrollbar coming and going. The stage's auto margins
+   centre it in a dialog held wider or taller than the widget, and unlike
+   centring by alignment they never push an overflowing top out of reach. */
 .html-fullscreen-frame-pad {
   position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
-  padding: 16px 24px 24px;
+  overflow: hidden;
 }
 
-/* A widget is authored for the chat column, so the dialog magnifies it rather
-   than stretching it: at 1400px the extra width was dead space beside a 768px
-   layout. This is the whole mechanism — Chromium divides a child frame's layout
-   viewport by the zoom on its owner element, so the document lays out at about
-   the column width and renders larger, with no measurement and no script inside
-   it. It also cannot overflow: `flex: 1` resolves in this element's own
-   coordinate space, so the iframe box stays exactly as wide as the pad. */
-.html-fullscreen-frame-pad > .html-fullscreen-frame {
-  zoom: 1.15;
+.html-fullscreen-frame-pad[data-scrolls] {
+  overflow: auto;
 }
 
+/* A widget taller than the view scrolls, and the hint for a refused click
+   (FrameActionHint) keeps to the bottom of what shows rather than the bottom of
+   the whole frame. It is laid out after the frame, so past the widget's end it
+   takes room of its own and leaves the last lines uncovered. The pad's bottom
+   padding does not follow overflow, so the hint's margin carries it: in flow
+   at the end it already sits where sticking would put it. What holds the
+   frame and hint in the stage is a formatting root, so that margin counts
+   instead of collapsing through it. */
+.html-fullscreen-frame-pad[data-scrolls] .html-fullscreen-stage > * {
+  display: flow-root;
+}
+
+.html-fullscreen-frame-pad[data-scrolls] .frame-action-hint {
+  position: sticky;
+  left: auto;
+  bottom: 12px;
+  width: max-content;
+  margin: 24px auto calc(var(--frame-pad-bottom, 0px) + 12px);
+  transform: none;
+}
+
+/* Nothing clips the frame while it travels to or from the chat. */
+.html-fullscreen-modal[data-moving],
+.html-fullscreen-modal[data-moving] .html-fullscreen-frame-pad {
+  overflow: visible !important;
+}
+
+/* A fresh copy still drawing: nothing shows until it can grow in whole. */
+.html-fullscreen-modal[data-pending] {
+  opacity: 0;
+}
+
+/* The frame's box: what travels. Sized to the enlarged frame, scaled from its
+   top left corner. */
+.html-fullscreen-stage {
+  position: relative;
+  flex: none;
+  margin: auto;
+  transform-origin: 0 0;
+}
+
+.html-fullscreen-live,
+.html-fullscreen-live > * {
+  display: block;
+}
+
+/* A fresh copy, laid out at the widget's width in the chat and enlarged with
+   `zoom` (its width, height and zoom are inline). The live frame keeps its own
+   class and look. */
 .html-fullscreen-frame {
-  flex: 1;
-  min-height: 0;
-  width: 100%;
+  display: block;
   border: none;
   /* Theme-aware fallback shown before the themed report paints — a hardcoded
      white flashed against the dark surface during load. */
   background: var(--color-bg-page);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .html-fullscreen-modal {
+    transition: none;
+  }
 }

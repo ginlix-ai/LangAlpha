@@ -18,7 +18,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, NamedTuple
 
-from ptc_agent.agent.subagents.merge import BaseSubagent
+from harness.agent.subagents.merge import BaseSubagent
 
 from .context import SubagentContext, load_context, roster
 from .rules import (
@@ -180,7 +180,7 @@ async def _runnable_seed(ctx: SubagentContext, view: Mapping[str, Any]) -> tuple
 
 
 def _blank_custom(name: str) -> dict[str, Any]:
-    from ptc_agent.agent.subagents.merge import custom_definition
+    from harness.agent.subagents.merge import custom_definition
 
     return definition_values(custom_definition({"name": name, "fields": {}}), enabled=True)
 

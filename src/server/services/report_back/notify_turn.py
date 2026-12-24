@@ -1,8 +1,8 @@
 """Shared machinery for synthetic notification turns.
 
 Two dispatch relationships post system-authored turns into a watching
-thread when background work finishes: Chief of Staff←PTC report-backs and
-PTC←background-subagent task report-backs. Both need the same transport
+thread when background work finishes: Chief of Staff←analyst report-backs and
+agent←background-subagent task report-backs. Both need the same transport
 discipline: a park while the receiving thread is busy, an admission-aware
 POST defer loop bounded by the outbox lease, and a terminal wait that holds
 the job (and thus the per-thread ordering chain) open until the
@@ -12,6 +12,7 @@ only this turn machinery is shared.
 """
 
 import asyncio
+import contextlib
 import logging
 import os
 import uuid
@@ -72,36 +73,38 @@ async def waits_on_user(thread_id: str, latest: Mapping[str, Any]) -> bool:
     return await _card_waits(thread_id)
 
 
-async def _card_waits(thread_id: str) -> bool:
-    """Whether the step the thread's next turn starts from holds a pending
-    interrupt.
+async def card_to_set_aside(payload: Mapping[str, Any], thread_id: str) -> Optional[str]:
+    """The run of the card a report's turn sets aside rather than waits on,
+    or None: the idle-card sweep released the report past that card
+    (``release_reports_behind_idle_cards``), it is still the thread's latest
+    run, and it is not an order, which only the user decides."""
+    from src.server.database.runs import lifecycle as tl_db
+    from src.server.database.runs.notification_parking import CARD_RELEASED_FOR
+    from src.server.services import pending_work
 
-    That step is read where a turn starts (``turn_base_checkpoint_id``, so a
-    fork that pinned the branch back to a card counts) and beneath an update
-    on top that marked no node as run, as a stop's flush wrote one. An update
-    written as the waiting node (an agent change answering its calls) ended
-    the step, so nothing beneath it waits.
-    """
+    card_run = payload.get(CARD_RELEASED_FOR)
+    if not card_run:
+        return None
+    latest = await tl_db.get_latest_attempt(thread_id)
+    if card_run != str((latest or {}).get("conversation_response_id")):
+        return None
+    if await pending_work.awaits_app_answer(thread_id):
+        return None
+    return card_run
+
+async def _card_waits(thread_id: str) -> bool:
+    """Whether the thread's next turn would find a card waiting, read where a
+    turn starts (``turn_base_checkpoint_id``), so a fork that pinned the
+    branch back to a card counts."""
     from src.server.utils.checkpoint_helpers import (
-        build_checkpoint_config,
         get_checkpointer,
-        interrupt_records,
         turn_base_checkpoint_id,
+        waiting_interrupt_ids,
     )
 
     checkpointer = get_checkpointer()
     base = await turn_base_checkpoint_id(checkpointer, thread_id)
-    cp = await checkpointer.aget_tuple(build_checkpoint_config(thread_id, base))
-    while cp is not None and (cp.metadata or {}).get("source") == "update":
-        if cp.parent_config is None:
-            return False
-        parent = await checkpointer.aget_tuple(cp.parent_config)
-        if parent is None or (
-            parent.checkpoint["versions_seen"] != cp.checkpoint["versions_seen"]
-        ):
-            return False
-        cp = parent
-    return cp is not None and bool(interrupt_records(cp.pending_writes))
+    return bool(await waiting_interrupt_ids(checkpointer, thread_id, base))
 
 
 @dataclass(frozen=True)
@@ -186,6 +189,39 @@ def message_turn(owed: Owed, request_key: str) -> tuple[str, dict]:
     return "messages", body
 
 
+@dataclass
+class TakenIn:
+    """What a pipeline's ``take_in`` hands the POST of a report's own turn:
+    the report as that turn tells it, and how the POST went (``settle``),
+    which says whether anything set up for the turn is kept."""
+
+    owed: Any
+    #: A POST that got no definite answer: it may have been admitted.
+    unanswered: bool = False
+    outcome: Optional[str] = None
+    #: The run the POST dispatched, or adopted as one an earlier POST of the
+    #: same request key started.
+    run_id: Optional[str] = None
+
+    async def on_unanswered(self) -> None:
+        self.unanswered = True
+
+    def settle(self, outcome: str, run_id: Optional[str] = None) -> None:
+        self.outcome, self.run_id = outcome, run_id
+
+    @property
+    def admitted_maybe(self) -> bool:
+        """Whether the turn may have been admitted: it was (``dispatched``,
+        an earlier POST's run adopted included), or a POST got no definite
+        answer. Every other outcome answered that nothing started."""
+        return self.unanswered or self.outcome == "dispatched"
+
+
+@contextlib.asynccontextmanager
+async def _as_is(owed: Any):
+    yield TakenIn(owed)
+
+
 @dataclass(frozen=True)
 class ReportPipeline:
     """One kind of report-back on its thread's own chain: how its executor
@@ -209,6 +245,9 @@ class ReportPipeline:
     #: Ask the verdict again before each POST: for a report the agent may
     #: see some other way while the POST waits, which must then open no turn.
     recheck: bool = False
+    #: Asked before each POST in place of the whole verdict, where a cheaper
+    #: read says whether the report is still owed.
+    still_due: Optional[Callable[[Mapping[str, Any]], Awaitable[bool]]] = None
     #: Runs once the turn carrying the report was admitted, on a resume too.
     on_dispatched: Optional[Callable[[Mapping[str, Any]], Awaitable[None]]] = None
     #: Completes an owed report with the owner and workspace a turn of its own
@@ -217,6 +256,10 @@ class ReportPipeline:
     owner: Optional[Callable[[Mapping[str, Any], Any], Awaitable["Owed | NotOwed"]]] = None
     #: The thread route and body of the turn an owed report posts.
     turn: Callable[[Any, str], tuple[str, dict]] = message_turn
+    #: Around the POST of a report's own turn: sets up what the turn is to
+    #: carry (``TakenIn``), as the turn is admitted, and keeps it only if
+    #: the turn may have been. None posts the report as it is.
+    take_in: Optional[Callable[[Mapping[str, Any], Any], Any]] = None
     #: Park behind a thread that holds notifications, until a turn's ending
     #: releases the job. False for a kind the thread is held for, whose
     #: verdict decides when it may post: a refused POST asks again by the
@@ -241,8 +284,10 @@ async def run_report_back(job: dict, p: ReportPipeline) -> Optional[NotOwed]:
     of dropping it: the thread's next dead-turn finalize releases it.
     """
     from src.server.database.runs import lifecycle as tl_db
+    from src.server.database.runs import notification_parking as parking_db
     from src.server.database.runs import outbox as outbox_db
-    from src.server.services.hook_outbox import LEASE_SECONDS, MAX_ATTEMPTS
+    from src.server.database.runs import outbox_alerts as outbox_alerts_db
+    from src.server.ports.outbox import LEASE_SECONDS, MAX_ATTEMPTS
     from src.server.services.report_back.handoff import wake
     from src.server.services.report_back.subagent import publish_cleared_wake
     from src.utils.cache.redis_cache import get_cache_client
@@ -265,7 +310,7 @@ async def run_report_back(job: dict, p: ReportPipeline) -> Optional[NotOwed]:
         return await outbox_db.extend_job_lease(job_id, LEASE_SECONDS, attempts=attempts)
 
     async def _repark() -> str | None:
-        status = await outbox_db.defer_claimed_job(
+        status = await parking_db.defer_claimed_job(
             job_id, attempts=attempts, max_attempts=MAX_ATTEMPTS
         )
         logger.info(
@@ -284,7 +329,7 @@ async def run_report_back(job: dict, p: ReportPipeline) -> Optional[NotOwed]:
                 f"{log} Asking again in {verdict.wait_s}s for {subject} on thread "
                 f"{thread_id}: {verdict.reason}"
             )
-            await outbox_db.wait_for_room(job_id, attempts=attempts, wait_s=verdict.wait_s)
+            await outbox_alerts_db.wait_for_room(job_id, attempts=attempts, wait_s=verdict.wait_s)
             return None
         if p.owner is not None and not isinstance(verdict, NotOwed):
             verdict = await p.owner(job, verdict)
@@ -305,6 +350,7 @@ async def run_report_back(job: dict, p: ReportPipeline) -> Optional[NotOwed]:
         # claimed releases nothing for it, and this is how a capped wait
         # below tells that one ended meanwhile.
         at_claim = run_marker(await tl_db.get_latest_attempt(thread_id))
+        card_run = await card_to_set_aside(payload, thread_id)
 
         # A live turn takes the report in as a steer before its next model
         # call (``report_back.steer``).
@@ -315,37 +361,51 @@ async def run_report_back(job: dict, p: ReportPipeline) -> Optional[NotOwed]:
             workspace_id=verdict.workspace_id,
             log_prefix=log,
             subject=subject,
-            wait_for_thread=p.parks,
+            wait_for_thread=p.parks and card_run is None,
         ):
             return None
 
-        route, body = p.turn(verdict, p.request_key(job_id))
-
         async def _still_due() -> bool:
+            if p.still_due is not None:
+                return await p.still_due(job)
             return not isinstance(await p.verdict(job), NotOwed)
 
-        outcome, rb_run_id = await post_notification_turn(
-            thread_id=thread_id,
-            body=body,
-            user_id=verdict.user_id,
-            wait_cap=p.busy_cap,
-            heartbeat=_fence,
-            log_prefix=log,
-            subject=subject,
-            still_due=_still_due if p.recheck else None,
-            room_fails_fast=True,
-            route=route,
-        )
+        async with (p.take_in(job, verdict) if p.take_in else _as_is(verdict)) as taken:
+            route, body = p.turn(taken.owed, p.request_key(job_id))
+            if card_run is not None:
+                logger.info(
+                    f"{log} Setting aside the card of run {card_run} on thread "
+                    f"{thread_id} for {subject}: unanswered past "
+                    f"{parking_db.CARD_IDLE.total_seconds() / 60:.0f} min"
+                )
+                body = {**body, "set_aside_card_of": card_run}
+            outcome, rb_run_id = await post_notification_turn(
+                thread_id=thread_id,
+                body=body,
+                user_id=verdict.user_id,
+                wait_cap=p.busy_cap,
+                heartbeat=_fence,
+                log_prefix=log,
+                subject=subject,
+                still_due=_still_due if p.recheck or p.still_due else None,
+                # A pipeline's own check asks whether the report may still be
+                # delivered at all, which an unanswered POST does not settle.
+                recheck_unanswered=p.still_due is not None,
+                on_unanswered=taken.on_unanswered,
+                room_fails_fast=True,
+                route=route,
+            )
+            taken.settle(outcome, rb_run_id)
         if outcome == "lost":
             return None  # reclaimed: the live owner resumes; no teardown
         if outcome == "full":
-            await outbox_db.wait_for_room(job_id, attempts=attempts, wait_s=TURN_ROOM_WAIT_S)
+            await outbox_alerts_db.wait_for_room(job_id, attempts=attempts, wait_s=TURN_ROOM_WAIT_S)
             return None
         if outcome == "superseded":
             await publish_cleared_wake(thread_id)
             return NotOwed("a newer turn took its place", wake=False)
         if outcome == "cap" and not p.parks:
-            await outbox_db.wait_for_room(job_id, attempts=attempts, wait_s=TURN_ROOM_WAIT_S)
+            await outbox_alerts_db.wait_for_room(job_id, attempts=attempts, wait_s=TURN_ROOM_WAIT_S)
             return None
         if outcome == "cap":
             # Busy thread. Not a failure: park until the next dead-turn
@@ -487,13 +547,13 @@ async def park_while_thread_busy(
     stopping a few sends before answering must not run it dead.
     """
     from src.server.database.runs import lifecycle as tl_db
-    from src.server.database.runs import outbox as outbox_db
-    from src.server.services.hook_outbox import MAX_ATTEMPTS
+    from src.server.database.runs import notification_parking as parking_db
+    from src.server.ports.outbox import MAX_ATTEMPTS
 
     latest = await tl_db.get_latest_attempt(thread_id)
     if not await holds_notifications(thread_id, latest):
         return False
-    parked = await outbox_db.defer_claimed_job(
+    parked = await parking_db.defer_claimed_job(
         job_id,
         attempts=attempts,
         max_attempts=MAX_ATTEMPTS,
@@ -529,10 +589,10 @@ async def park_while_computer_away(
     wakeup's notice stays unread, so the slots its series reaches meanwhile
     are skipped and the machine's return brings one wake, not a burst. The
     drainer releases it once the computer's tunnel is live again
-    (``outbox.release_for_reachable_computers``).
+    (``notification_parking.release_for_reachable_computers``).
     """
-    from src.server.database.runs import outbox as outbox_db
-    from src.server.services.ssh_computers import computer_away
+    from src.server.database.runs import notification_parking as parking_db
+    from src.server.services.ssh_tunnel_reach import computer_away
 
     if not workspace_id:
         from src.server.database import conversation as conv_db
@@ -544,7 +604,7 @@ async def park_while_computer_away(
     away = await computer_away(str(workspace_id))
     if away is None:
         return False
-    parked = await outbox_db.park_for_computer(
+    parked = await parking_db.park_for_computer(
         job_id, attempts=attempts, computer_id=str(away["computer_id"])
     )
     logger.info(
@@ -560,13 +620,13 @@ async def release_parked_notifications(thread_id: str) -> None:
     finalize of a turn that ended would have, for a caller that held one
     while that finalize ran and so was skipped by its release."""
     from src.server.database.pool import get_db_connection
-    from src.server.database.runs import outbox as outbox_db
-    from src.server.services.hook_outbox import HookOutboxDrainer
+    from src.server.database.runs import notification_parking as parking_db
+    from src.server.ports.outbox import nudge
 
     async with get_db_connection() as conn:
-        await outbox_db.release_deferred_notifications(conn, thread_id)
+        await parking_db.release_deferred_notifications(conn, thread_id)
     try:
-        HookOutboxDrainer.get_instance().nudge()
+        nudge()
     except Exception:
         pass
 
@@ -633,6 +693,7 @@ async def post_notification_turn(
     log_prefix: str,
     subject: str = "",
     still_due=None,
+    recheck_unanswered: bool = False,
     busy_fails_fast: bool = False,
     refusal_fails_fast: bool = False,
     on_unanswered=None,
@@ -657,7 +718,9 @@ async def post_notification_turn(
     busy-wait can't outlive the caller's outbox lease. ``still_due`` (async
     -> bool) is asked before each POST until one gets no definite answer (a
     transport error or a 5xx): that POST may still be admitted, and only a
-    retry's request_key dedup can tell. ``on_unanswered`` (async) runs after
+    retry's request_key dedup can tell. With ``recheck_unanswered`` it is
+    asked after such a POST too, for a check that an admitted turn does not
+    change (whether the report may be delivered at all). ``on_unanswered`` (async) runs after
     each such POST, for a caller that must record it outlasting this call.
     ``busy_fails_fast`` returns ``"busy"`` on the first 409 that is not our
     own duplicate, for a caller with a better move than waiting out the
@@ -673,9 +736,9 @@ async def post_notification_turn(
     returns ``"plan_limited"``, for a caller that holds its message until then.
     ``room_fails_fast`` returns ``"full"`` on the first refusal for the
     user's Claude Code turns at once (``too_many_turns``), for a caller that
-    asks again by the clock (``outbox.wait_for_room``) rather than waiting
+    asks again by the clock (``outbox_alerts.wait_for_room``) rather than waiting
     here for turns on other threads to end.
-    ``subject`` is a short label for log lines (e.g. the source PTC thread
+    ``subject`` is a short label for log lines (e.g. the source analyst thread
     or task id). ``route`` is the thread route posted to: ``messages``, or
     ``retry`` with a retry body.
     """
@@ -711,7 +774,11 @@ async def post_notification_turn(
     answered = True
     async with aiohttp.ClientSession() as session:
         while True:
-            if still_due is not None and answered and not await still_due():
+            if (
+                still_due is not None
+                and (answered or recheck_unanswered)
+                and not await still_due()
+            ):
                 logger.info(
                     f"{log_prefix} Notification for {subject or thread_id} on "
                     f"thread {thread_id} is superseded; not posting"
@@ -957,7 +1024,7 @@ async def await_run_terminal(
     """
     from src.server.database.runs import outbox as outbox_db
     from src.server.database.runs import lifecycle as tl_db
-    from src.server.services.hook_outbox import LEASE_SECONDS
+    from src.server.ports.outbox import LEASE_SECONDS
 
     deadline = asyncio.get_running_loop().time() + wait_cap
     while True:

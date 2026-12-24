@@ -13,14 +13,14 @@ import { renderHookWithProviders } from '@/test/utils';
 import { queryKeys } from '@/lib/queryKeys';
 import { modelPrefs } from '@/lib/modelPreferences';
 
-vi.mock('@/pages/Dashboard/utils/api', () => ({
+vi.mock('@/api/user', () => ({
   updatePreferences: vi.fn(),
   clearPreferences: vi.fn(),
 }));
 
 vi.mock('@/lib/preferencesChannel', () => ({ announcePreferencesChanged: vi.fn() }));
 
-import { clearPreferences, updatePreferences } from '@/pages/Dashboard/utils/api';
+import { clearPreferences, updatePreferences } from '@/api/user';
 import { announcePreferencesChanged } from '@/lib/preferencesChannel';
 import { useClearPreferences, useUpdatePreferences } from '../useUpdatePreferences';
 

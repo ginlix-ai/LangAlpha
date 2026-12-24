@@ -14,10 +14,10 @@
  * its status counts live, and without that count leaves it under the count
  * the view had when it was sent.
  */
-import type { ChatMessage } from '@/types/chat';
+import type { ChatMessage, TurnModel } from '@/types/chat';
 import { opensTurn } from '../../components/messageList/messagePredicates';
 
-export function stampRunTurn(messages: ChatMessage[], assistantId: string, turnIndex: number, runId?: string): ChatMessage[] {
+export function stampRunTurn(messages: ChatMessage[], assistantId: string, turnIndex: number, runId?: string, turnModel?: TurnModel): ChatMessage[] {
   const at = messages.findIndex((m) => m.id === assistantId);
   const bubble = messages[at];
   if (!bubble || bubble.role !== 'assistant') return messages;
@@ -49,9 +49,13 @@ export function stampRunTurn(messages: ChatMessage[], assistantId: string, turnI
       if (m.role === 'user' && m.queued) return m;
       if (i !== at && m.turnIndex !== counted) return m;
     }
-    if (m.turnIndex === turnIndex) return m;
+    const modelChanged = i === at && m.role === 'assistant' && turnModel
+      && (m.turnModel?.id !== turnModel.id || m.turnModel.effort !== turnModel.effort);
+    // Only the live reply and its own opener take the stream's identity.
+    const identifiesRun = runId && !m.isHistory && (i === at || (i === from && m.role === 'user'));
+    if (m.turnIndex === turnIndex && !modelChanged && (!identifiesRun || m.replayRunId === runId)) return m;
     changed = true;
-    return { ...m, turnIndex };
+    return { ...m, turnIndex, ...(identifiesRun && { replayRunId: runId }), ...(modelChanged && { turnModel }) };
   });
   return changed ? next : messages;
 }

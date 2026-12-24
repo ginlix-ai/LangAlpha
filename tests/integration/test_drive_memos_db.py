@@ -941,7 +941,7 @@ async def test_a_bound_clear_of_a_file_from_before_memos_keeps_its_spares_at_the
 async def test_the_versions_listing_is_one_snapshot(space, monkeypatch):
     """The pin, the head and the count a clear is bound to are read
     together: a pin and a save landing between the reads are in none."""
-    from src.server.services import drive
+    from src.server.services.drive import service as drive
 
     await save_text(space, "snap.md", "1")
     await mark(space, "snap.md")

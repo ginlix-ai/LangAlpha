@@ -1,20 +1,25 @@
 """research-conventions is a shared layer: the research skills mandate reading
 it, so a user disable of it alone must not strand their first mandated read."""
 
+from unittest.mock import AsyncMock
+
 import pytest
 
-from ptc_agent.agent.middleware.skills.registry import (
-    SKILL_REGISTRY,
+from harness.agent.middleware.skills.registry import (
+    builtin_skills,
     build_effective_skill_registry,
     resolve_disabled_skills,
 )
-from ptc_agent.core.sandbox.assets import _collect_local_skill_names
+from harness.core.sandbox import SkillDelivery
+from tests.unit.core.sandbox.test_fresh_sync_manifest import _make_sandbox, _setup_manifest
 
 LAYER = "research-conventions"
+#: The layer, the skills that read it and dashboard-page are finance's.
+pytestmark = pytest.mark.pack("finance")
 
 
 def _dependents() -> list[str]:
-    return sorted(name for name, s in SKILL_REGISTRY.items() if LAYER in s.requires)
+    return sorted(name for name, s in builtin_skills().items() if LAYER in s.requires)
 
 
 def _shipped_dependents() -> list[str]:
@@ -24,14 +29,14 @@ def _shipped_dependents() -> list[str]:
     layer has to declare it there; scanning the bundles is what catches the
     next research skill that lands without the declaration.
     """
-    from ptc_agent.config.plugins import bundled_skill_dirs
+    from harness.config.plugins import bundled_skill_dirs
 
     found = set()
     for root in bundled_skill_dirs():
         for skill_dir in root.iterdir():
             if not skill_dir.is_dir() or skill_dir.name in (LAYER, ""):
                 continue
-            if skill_dir.name not in SKILL_REGISTRY:
+            if skill_dir.name not in builtin_skills():
                 continue
             for path in skill_dir.rglob("*.md"):
                 if f".agents/skills/{LAYER}/" in path.read_text(encoding="utf-8"):
@@ -42,7 +47,7 @@ def _shipped_dependents() -> list[str]:
 
 @pytest.mark.parametrize("name", _shipped_dependents())
 def test_skill_that_reads_the_layer_declares_it(name):
-    assert LAYER in SKILL_REGISTRY[name].requires
+    assert LAYER in builtin_skills()[name].requires
 
 
 def test_layer_survives_its_own_disable():
@@ -73,21 +78,24 @@ async def test_sandbox_sync_keeps_the_layer(tmp_path):
         (tmp_path / name).mkdir()
         (tmp_path / name / "SKILL.md").write_text("body", encoding="utf-8")
 
-    names = await _collect_local_skill_names(
-        [str(tmp_path)], disabled=frozenset({LAYER})
-    )
-    assert names == {LAYER, "comps-analysis"}
+    async def delivered(disabled, withheld=frozenset()):
+        sandbox = _make_sandbox()
+        sandbox._read_unified_manifest = AsyncMock(return_value=await _setup_manifest(sandbox))
+        await sandbox.sync_sandbox_assets(
+            skill_dirs=[str(tmp_path)],
+            skills=SkillDelivery(disabled=disabled, withheld=withheld),
+        )
+        return sandbox._prune_remote_skills.await_args.args[0]
 
-    names = await _collect_local_skill_names(
-        [str(tmp_path)], disabled=frozenset({LAYER, *_dependents()})
-    )
-    assert names == set()
+    assert await delivered(frozenset({LAYER})) == {LAYER, "comps-analysis"}
+    assert await delivered(frozenset({LAYER, *_dependents()})) == set()
+    assert await delivered(frozenset(), frozenset({LAYER})) == {"comps-analysis"}
 
 
 def test_dashboard_apps_keep_the_kit_they_read():
     """interactive-dashboard's apps read the LangAlpha kit from dashboard-page's
     references, so dashboard-page's disable alone does not take it away."""
-    assert "dashboard-page" in SKILL_REGISTRY["interactive-dashboard"].requires
+    assert "dashboard-page" in builtin_skills()["interactive-dashboard"].requires
     assert "dashboard-page" in build_effective_skill_registry(
         disabled_skills={"dashboard-page"}
     )

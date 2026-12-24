@@ -9,22 +9,65 @@ with a timer suggested instead.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Dict, Literal, Mapping, Optional, Protocol, Tuple
+from zoneinfo import ZoneInfo
 
 from src.config.env import EGRESS_RELAY_SECRET
 from src.config.settings import get_order_reconcile_config
-from src.server.database import order_attempts as attempts_db
+from src.packs.finance.database import order_attempts as attempts_db
 from src.server.database.wakeups.arm import WakeupSpec
 from src.server.services.brokerage_capabilities import OrderAction
 from src.server.services.brokerage_orders import BrokerOrder
 from src.server.services.brokerage_orders.base import adapter_for
 from src.server.services.brokerage_orders.view import order_view
 from src.server.services.orders.watch import WatchRefused, watch_order
-from src.tools.wakeups.schedule import HORIZON, OrderAsk, Refused, WatchAsk
+from src.server.contracts.wakeup_clock import zone_name
+from src.tools.wakeups.models import OrderTarget
+from src.tools.wakeups.schedule import HORIZON, Refused
 from src.tools.wakeups.wording import BUILD_TOOL_RESULTS, TEMPLATES
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class OrderAsk:
+    """An order entry as written, still owing the order lookup."""
+
+    label: Optional[str]
+    order_id: str
+    timezone: Optional[str]  # only when the entry named one
+
+
+@dataclass(frozen=True)
+class WatchAsk:
+    """An order entry naming where it was read, for an order placed elsewhere:
+    still owing the lookup, and a watch if this thread holds no such order."""
+
+    label: Optional[str]
+    order_id: str
+    timezone: Optional[str]  # only when the entry named one
+    brokerage: str
+    account: str
+
+
+def check_order(
+    order: str | OrderTarget, *, label: Optional[str], zone: ZoneInfo, own_zone: bool
+) -> OrderAsk | WatchAsk:
+    """An order entry as written (the kind's ``check``): its zone is kept
+    only when it named one, since an order's lapse reads on the clock it
+    trades on otherwise."""
+    timezone = zone_name(zone) if own_zone else None
+    if isinstance(order, OrderTarget):
+        return WatchAsk(
+            label=label,
+            order_id=order.id.strip(),
+            timezone=timezone,
+            brokerage=order.brokerage.strip(),
+            account=order.account.strip(),
+        )
+    return OrderAsk(label=label, order_id=order.strip(), timezone=timezone)
 
 
 def readback_on() -> bool:
@@ -79,10 +122,15 @@ def follow_spec(
         raise Unfollowable("staged", vendor)
     adapter = adapter_for(vendor)
     query = None
-    if adapter is not None and attempt.get("vendor_order_id"):
+    order = _order_of(attempt)
+    order_id = attempt.get("vendor_order_id")
+    # An exact submission lookup can follow a placement before it has an ID.
+    # Never arm on a fuzzy candidate from a list of open orders.
+    exact = bool(order and order.submission_id and attempt.get("action") == OrderAction.PLACE)
+    if adapter is not None and (order_id or exact):
         try:
             query = adapter.status_query(
-                _order_of(attempt),
+                order,
                 vendor_order_id=attempt.get("vendor_order_id"),
                 route=attempt.get("route") or {},
             )
@@ -98,7 +146,7 @@ def follow_spec(
         # Its lapse reads on the clock the order trades on.
         timezone=(view.timezone if view else None) or timezone,
         attempt_id=str(attempt["attempt_id"]),
-        vendor_order_id=str(attempt.get("vendor_order_id")),
+        vendor_order_id=str(order_id) if order_id else None,
         baseline_filled_qty=baseline_filled(attempt),
         expires_at=now + HORIZON,
     )

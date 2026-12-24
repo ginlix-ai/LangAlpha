@@ -5,8 +5,8 @@
  */
 import { createContext, useContext } from 'react';
 import type { ReportOutcome } from '@/types/api';
-import type { MessageProvenance, PTCAgentProposalState } from '@/types/chat';
-import type { DispatchPin } from '../../hooks/usePTCDispatchStatus';
+import type { MessageProvenance, AnalystProposalState } from '@/types/chat';
+import type { DispatchPin } from '../../hooks/useAnalystDispatchStatus';
 import { preapprovedCardOf, type ToolCallLike } from '../../utils/preapprovedCards';
 import { isReportRow } from '../messageList/messagePredicates';
 import type { MessageRecord } from '../messageList/types';
@@ -30,7 +30,7 @@ export interface HandoffPlace {
 
 /** A hand-off's identity for its whole life: the tool call that made it, or
  *  the approval request that carried it. */
-export function handoffKey(proposal: PTCAgentProposalState): string | undefined {
+export function handoffKey(proposal: AnalystProposalState): string | undefined {
   return proposal.tool_call_id || proposal.interruptId || undefined;
 }
 
@@ -57,22 +57,22 @@ interface Report {
 
 type HandoffMessage = MessageRecord & {
   contentSegments?: { type: string; proposalId?: string; toolCallId?: string }[];
-  ptcAgentProposals?: Record<string, PTCAgentProposalState>;
+  analystProposals?: Record<string, AnalystProposalState>;
   toolCallProcesses?: Record<string, ToolCallLike>;
 };
 
 /** The hand-offs a reply drew, in the order it drew them. */
-function handoffsOf(message: HandoffMessage): PTCAgentProposalState[] {
-  const proposals = message.ptcAgentProposals ?? {};
+function handoffsOf(message: HandoffMessage): AnalystProposalState[] {
+  const proposals = message.analystProposals ?? {};
   const processes = message.toolCallProcesses ?? {};
-  const out: PTCAgentProposalState[] = [];
+  const out: AnalystProposalState[] = [];
   for (const seg of message.contentSegments ?? []) {
-    if (seg.type === 'ptc_agent') {
+    if (seg.type === 'delegate_to_analyst') {
       const proposal = seg.proposalId ? proposals[seg.proposalId] : undefined;
       if (proposal) out.push(proposal);
     } else if (seg.type === 'tool_call' && seg.toolCallId) {
       const card = preapprovedCardOf(processes[seg.toolCallId]);
-      if (card?.type === 'ptc_agent') out.push(card.proposal);
+      if (card?.type === 'delegate_to_analyst') out.push(card.proposal);
     }
   }
   return out;
@@ -191,7 +191,7 @@ export function useHandoffPlaces(): ReadonlyMap<string, HandoffPlace> {
 
 const NOWHERE: HandoffPlace = {};
 
-export function placeOf(places: ReadonlyMap<string, HandoffPlace>, proposal: PTCAgentProposalState): HandoffPlace {
+export function placeOf(places: ReadonlyMap<string, HandoffPlace>, proposal: AnalystProposalState): HandoffPlace {
   const key = handoffKey(proposal);
   return (key && places.get(key)) || NOWHERE;
 }

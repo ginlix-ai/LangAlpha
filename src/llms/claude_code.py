@@ -5,7 +5,7 @@ langalpha never calls a ``claude-code`` row over an API. The factory builds a
 profile and copies every built client goes through still apply, that refuses
 to be called. A turn reads what to run off it (the model id, the effort, the
 billing stamps) and hands the turn to the runtime in
-``ptc_agent.agent.claude_code``, which this module never imports: the runtime's
+``harness.agent.claude_code``, which this module never imports: the runtime's
 SDK is an optional extra that only a Claude Code turn loads.
 """
 
@@ -350,7 +350,7 @@ def rows_available() -> bool:
     sandbox only where the backend does.
     """
     from src.config.features import is_feature_enabled_system
-    from src.server.database.encryption import encryption_configured
+    from src.config.encryption import encryption_configured
 
     return (
         is_feature_enabled_system(FEATURE)

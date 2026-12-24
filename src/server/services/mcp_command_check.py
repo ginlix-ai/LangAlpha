@@ -23,7 +23,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from ptc_agent.core.mcp_sanitize import (
+from harness.core.mcp_sanitize import (
     VAULT_REF_RE,
     iter_arg_credentials,
     looks_like_secret,

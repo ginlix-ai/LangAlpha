@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { summarizeCompletedItems } from '../activitySummary';
+import { summarizeCompletedItems, summaryFragments } from '../activitySummary';
 import type { ActivityItem } from '../activityTypes';
 
 const t = (key: string, opts?: Record<string, unknown>) =>
@@ -19,6 +19,14 @@ function call(toolName: string, id: string, failed = false): ActivityItem {
 }
 
 describe('summarizeCompletedItems', () => {
+  it('counts each SKILL.md read and counts references separately as files', () => {
+    const items = ['SKILL.md', 'references/drive.md', 'SKILL.md'].map((path, index) => ({
+      ...call('Read', String(index)),
+      toolCall: { args: { file_path: `.agents/skills/research/${path}` } },
+    }));
+    expect(summaryFragments(items)).toEqual([{ slot: 'skill', count: 2 }, { slot: 'fileRead', count: 1 }]);
+  });
+
   // After the failures, "and more" read as more calls having failed.
   it('ends the capped counts with "and more", before the failure count', () => {
     const items = [

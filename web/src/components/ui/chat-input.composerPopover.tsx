@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useEffectEvent, useRef, type ReactNode, type RefObject } from 'react';
 import { Dialog } from 'react-aria-components';
 import { Popover } from './aria-popover';
 import { useIsMobile } from '@/hooks/useIsMobile';
@@ -15,7 +15,7 @@ export const MENU_ROW = cn(
   // the row under the pointer is the only one that is lit. Focus lights a row
   // only from the keyboard: a pressed row keeps focus, and lit by it, it would
   // stay lit beside the hovered one after the pointer moved on.
-  'data-focus-visible:bg-accent/15 data-hovered:bg-accent/15',
+  'data-focus-visible:bg-(--color-bg-hover) data-hovered:bg-(--color-bg-hover)',
   'data-focus-visible:outline-current',
 );
 
@@ -24,6 +24,60 @@ export const MENU_ROW = cn(
  *  top. It runs edge to edge through the list's padding, as a menu separator
  *  does. */
 export const MENU_SECTION = '[&+&]:-mx-1 [&+&]:mt-1 [&+&]:border-t [&+&]:border-(--color-border-muted) [&+&]:px-1 [&+&]:pt-1';
+
+/**
+ * Where a composer popover opened inside a modal dialog draws: an element of
+ * the dialog's own, since the dialog keeps focus and presses inside itself
+ * and a panel in the body could take neither. Not a scrolling element, or it
+ * would clip the panel. Its width is the room a picker fits its panes to, and
+ * a panel in it hands focus back to its trigger as it closes.
+ */
+const PopoverHost = createContext<HTMLElement | null>(null);
+export const ComposerPopoverHost = PopoverHost.Provider;
+
+/** The dialog element composer popovers draw in, or null outside one. */
+export function useComposerPopoverHost(): HTMLElement | null {
+  return useContext(PopoverHost);
+}
+
+/** How many frames a closing panel's exit is waited out before focus is
+ *  handed back regardless. */
+const EXIT_FRAMES = 30;
+
+/**
+ * In a dialog, focus left in a panel as it closes falls to the dialog itself
+ * once the panel unmounts, since the dialog's focus trap takes it before the
+ * popover's own scope can give it back. So once the panel is gone, focus
+ * that landed on nothing or on the dialog goes back to the trigger. Focus the
+ * person moved elsewhere stays there.
+ */
+function useFocusBackInHost(
+  host: HTMLElement | null,
+  isOpen: boolean,
+  popoverRef: RefObject<HTMLElement | null>,
+  triggerRef: RefObject<HTMLElement | null>,
+) {
+  const wasOpen = useRef(isOpen);
+  useEffect(() => {
+    const closed = wasOpen.current && !isOpen;
+    wasOpen.current = isOpen;
+    if (!closed || !host) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && !popoverRef.current?.contains(active)) return;
+    let frames = 0;
+    let frame = 0;
+    const settle = () => {
+      if (popoverRef.current && frames++ < EXIT_FRAMES) {
+        frame = requestAnimationFrame(settle);
+        return;
+      }
+      const now = document.activeElement;
+      if (!now || now === document.body || now === host || now.getAttribute('role') === 'dialog') triggerRef.current?.focus();
+    };
+    frame = requestAnimationFrame(settle);
+    return () => cancelAnimationFrame(frame);
+  }, [host, isOpen, popoverRef, triggerRef]);
+}
 
 /**
  * The floating panel a composer pill opens.
@@ -53,7 +107,9 @@ export function ComposerPopover({
   children: ReactNode;
 }) {
   const isMobile = useIsMobile();
+  const host = useContext(PopoverHost);
   const popoverRef = useRef<HTMLElement>(null);
+  useFocusBackInHost(host, isOpen, popoverRef, triggerRef);
 
   const pressedOutside = useEffectEvent((target: Node) => {
     if (popoverRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
@@ -87,7 +143,7 @@ export function ComposerPopover({
       shouldCloseOnInteractOutside={(el) => !(lastInputWasPointer() && triggerRef.current?.contains(el))}
       placement={direction === 'down' ? `bottom ${align}` : `top ${align}`}
       offset={6}
-      UNSTABLE_portalContainer={isMobile && container ? container : undefined}
+      UNSTABLE_portalContainer={host ?? (isMobile && container ? container : undefined)}
       className={cn('flex max-w-[calc(100vw-32px)] flex-col overflow-hidden', className)}
     >
       {/* A click here still bubbles through the portal to the composer, which

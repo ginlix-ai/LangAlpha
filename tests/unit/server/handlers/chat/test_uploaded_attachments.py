@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from PIL import Image
 
-from ptc_agent.core.project_context import ProjectContext
+from harness.core.project_context import ProjectContext
 from src.server.handlers.chat.attachments import attach_request_files
 from src.server.models.chat import ChatRequest
 from src.server.models.chat_attachment import NATIVE_MAX_BYTES, MissingAttachment, TurnAttachments
@@ -372,11 +372,44 @@ async def test_a_steer_naming_uploaded_files_waits_for_a_turn_of_its_own():
     from src.server.handlers.chat.admission_gate import steer_allowed
 
     assert not steer_allowed(_request(("file", CSV_ID, "prices.csv")), dispatched=False, steerable=True)
-    inline = ChatRequest(
+
+
+@pytest.mark.parametrize("platform, steers", [("web", False), ("telegram", True)])
+async def test_a_picture_sent_inline_waits_except_from_a_chat_app(platform, steers):
+    """The app draws the picture on the message, so a turn that never saw it
+    must not answer it. A chat app's message has always steered without."""
+    from src.server.handlers.chat.admission_gate import steer_allowed
+
+    request = ChatRequest(
         messages=[{"role": "user", "content": "look"}],
+        platform=platform,
         additional_context=[{"type": "image", "data": "data:image/png;base64,AA==", "description": "x.png"}],
     )
-    assert steer_allowed(inline, dispatched=False, steerable=True)
+    assert steer_allowed(request, dispatched=False, steerable=True) is steers
+
+
+@pytest.mark.parametrize(
+    "beside, steers",
+    [
+        ({"type": "skills", "name": "chart-annotation", "instruction": "The user is viewing NVDA."}, True),
+        ({"type": "skills", "name": "dcf-model"}, False),
+        ({"type": "directive", "content": "Use subagents."}, False),
+        ({"type": "image", "data": "data:image/png;base64,AA=="}, False),
+        (
+            {"type": "chart_selection", "symbol": "NVDA", "timeframe": "1day", "selection_type": "price_level",
+             "price_low": 130, "price_high": 130},
+            False,
+        ),
+    ],
+)
+async def test_a_card_waits_beside_what_a_steer_would_drop(beside, steers):
+    from src.server.handlers.chat.admission_gate import steer_allowed
+
+    card = {"type": "widget", "widget_type": "chat.mcp_app", "widget_id": "w", "label": "Draw", "text": "Picked 2023."}
+    request = ChatRequest(
+        messages=[{"role": "user", "content": "look"}], platform="telegram", additional_context=[beside, card]
+    )
+    assert steer_allowed(request, dispatched=False, steerable=True) is steers
 
 
 async def test_a_history_link_keeps_a_name_with_url_characters_whole():
@@ -496,6 +529,38 @@ async def test_a_file_too_large_for_the_turns_computer_is_missing_with_the_reaso
     assert [(m.name, "256 MB" in m.why) for m in attachments.missing] == [("big.csv", True)]
 
 
+def _teammates(attachment_id: str, name: str, size: int, *, post_id: str | None = None):
+    """A stored file another member attached, as a group chat call brings it."""
+    from src.server.models.chat_attachment import StoredSource, TurnAttachment
+
+    return TurnAttachment(
+        name=name, mime_type="text/csv", size=size,
+        source=StoredSource(attachment_id, f"attachments/{attachment_id}/{name}",
+                            AsyncMock(), post_id=post_id),
+        attached_by="Bo (u-bo)",
+    )
+
+
+async def test_a_teammates_file_refused_as_too_large_is_still_said_to_be_theirs():
+    """The note that it is missing names who attached it, and tells its name
+    as theirs: dropped, the agent would hear the user attached it."""
+    attachments = TurnAttachments([_teammates(CSV_ID, "big.csv", 300 * 1024 * 1024)])
+    with patch.object(turns, "computer_takes_large", AsyncMock(return_value=False)):
+        await turns.refuse_too_large(attachments, USER, "ws-1")
+
+    assert attachments.files == []
+    assert [(m.name, m.attached_by) for m in attachments.missing] == [("big.csv", "Bo (u-bo)")]
+
+
+async def test_a_teammates_file_discarded_before_it_was_stamped_is_still_said_to_be_theirs():
+    attachments = TurnAttachments([_teammates(CSV_ID, "prices.csv", 4)])
+    with patch.object(turns.db, "mark_sent", AsyncMock(return_value=set())):
+        assert await turns.mark_sent(attachments, object()) is True
+
+    assert attachments.files == []
+    assert [(m.name, m.attached_by) for m in attachments.missing] == [("prices.csv", "Bo (u-bo)")]
+
+
 async def test_a_large_file_stays_for_a_computer_that_fetches_it_from_the_store():
     request = _request(("file", CSV_ID, "big.csv"))
     rows = [_row(CSV_ID, "big.csv", "text/csv", 300 * 1024 * 1024)]
@@ -533,7 +598,7 @@ async def test_a_relay_upload_starts_with_time_for_its_bytes_to_arrive():
 async def test_a_home_turn_in_a_cloud_stand_in_is_judged_by_the_stand_in_not_home():
     """Home is on ssh, which cannot pull a large file; the stand-in a Home turn
     runs in is on a cloud kind, which can. ``computer_takes_large`` reads the
-    row it is given, so ptc_run must hand it the workspace the turn runs in."""
+    row it is given, so agent_run must hand it the workspace the turn runs in."""
     from src.server.services import chat_attachments as svc
 
     rows = {

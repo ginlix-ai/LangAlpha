@@ -83,7 +83,7 @@ export function DeviceConnect({
   const run = useRef(0);
   useEffect(() => () => { run.current += 1; }, []);
 
-  const ns = `modelAccess.${subscriptionKey(provider)}`;
+  const ns = `models:modelAccess.${subscriptionKey(provider)}`;
   const now = useNow(1000, phase.kind === 'waiting');
 
   // Getting the code leaves the user here: they read it (already on their
@@ -174,7 +174,7 @@ export function DeviceConnect({
     const actions = (
       <>
         <Button type="button" size="sm" onClick={start}>
-          {t(transient ? 'modelAccess.tryAgain' : `${ns}.newCode`)}
+          {t(transient ? 'models:modelAccess.tryAgain' : `${ns}.newCode`)}
         </Button>
         {onCancel && (
           <Button type="button" size="sm" variant="ghost" onClick={cancel}>

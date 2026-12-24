@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, ArrowLeft, BookMarked, BookOpen, CandlestickChart, ChevronLeft, ChevronRight, Folder, FolderOpen, FolderTree, Globe, HardDrive, LayoutDashboard, Maximize2, Minimize2, PanelRight, Plus, ScrollText, Settings, Trash2, X, XCircle, type LucideIcon } from 'lucide-react';
+import { Activity, ArrowLeft, BookMarked, BookOpen, ChevronLeft, ChevronRight, Folder, FolderOpen, FolderTree, Globe, HardDrive, LayoutDashboard, Mail, Maximize2, MessageSquare, Minimize2, PanelRight, Plus, ScrollText, Trash2, Users, X, XCircle, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -8,11 +8,14 @@ import { fileGlyph } from './fileMeta';
 import { isHtmlFile } from '../../utils/filePaths';
 import { getCompletedRowTitle, getCompletedSummary, getToolIcon, isTaskTool } from '../toolDisplayConfig';
 import { isOnLoan, type FileTab } from './useFileTabs';
+import { packTabKind } from './tabKinds';
 import type { DriveTabSpec } from './types';
 import { fillLocation } from '@/lib/driveLinks';
 import { nameOf, parentOf } from '@/pages/Drive/drivePaths';
 import { isToolCallFailed } from './toolCallFailure';
 import type { ToolCallProcessRecord } from '../ToolCallDetailView';
+import { MESSAGE_AGENT_TOOL, readMessageCall } from '../agentMessages/messageCall';
+import { messageBotOf } from '../agentMessages/messageBot';
 import { appFaviconGlyph } from '../messaging/appGlyph';
 import { messagingAppName, platformOf, readMessageDelivery } from '../messaging/messageDelivery';
 import { countDedupedSources, type ProvenanceRecord } from '@/types/chat';
@@ -25,6 +28,10 @@ import { focusToggleWhenRendered } from './panelToggleFocus';
 import { lastInputWasPointer } from '@/lib/inputModality';
 import { useWorkspaceFolders, useWorkspaceId } from '../../contexts/WorkspaceContext';
 import { useLaNames } from '../../hooks/useLaNames';
+import { useLinkActions } from '../../contexts/LinkActionsContext';
+import { useBots } from '@/hooks/useBots';
+import { useSharedLinkNames } from '@/hooks/useSharedWithMe';
+import type { Bot } from '@/types/bots';
 import type { LaNames } from '../laStepLabels';
 import type { NewTabMenu, PanelLauncher } from './panelLaunchers';
 import './TabStrip.css';
@@ -49,10 +56,6 @@ interface TabStripProps {
   treeOpen: boolean;
   /** Null where the panel is locked to one file and has no tree to show. */
   onToggleTree: (() => void) | null;
-  /** The reader's stores, offered here only where the tree that pins them
-   *  never renders: a panel locked to one file has no other way to them. */
-  onOpenMemory?: (() => void) | null;
-  onOpenMemo?: (() => void) | null;
   /** Null where the host cannot lay the panel over what it sits beside. */
   onToggleExpanded?: (() => void) | null;
   expanded?: boolean;
@@ -65,11 +68,12 @@ interface TabStripProps {
   panelToggle?: boolean;
 }
 
-/** What a tool or sources tab is named from; the tab itself holds only an id. */
-type TabSource = ToolCallProcessRecord | Record<string, ProvenanceRecord> | undefined;
+/** What a tool, sources or shared file's tab is named from; the tab itself holds only an id. */
+type TabSource = ToolCallProcessRecord | Record<string, ProvenanceRecord> | string | undefined;
 
 function readTabSource(reader: TranscriptReader, tab: FileTab): TabSource {
-  if (tab.kind === 'tool') return reader.toolCall(tab.toolCallId);
+  if (tab.kind === 'chat') return tab.sideChat ? tab.title : reader.conversation(tab.chatId)?.agent.description.trim();
+  if (tab.kind === 'tool') return reader.toolCall(tab.toolCallId, tab.agentId);
   if (tab.kind === 'sources') return reader.sources(tab.messageId);
   return undefined;
 }
@@ -80,9 +84,9 @@ const TOOL_SUMMARY_MAX = 28;
 /**
  * How a tab reads on the strip. `name` is the pill; `detail` is what the pill
  * leaves out and the hover card gives back underneath in a quieter voice:
- * where the file lives, which port the app answers on, which interval the
- * chart is on. A running app with no title is named by its port, the only
- * thing that tells two of them apart; a chart is named by its ticker; a tool
+ * where the file lives, which port the app answers on, what a pack's kind
+ * adds. A running app with no title is named by its port, the only thing
+ * that tells two of them apart; a pack's tab as its kind names it; a tool
  * tab is named the way its row is, and a sources tab by its count. `failed`
  * is the one status a tab carries: the tool behind it did not succeed.
  */
@@ -95,13 +99,25 @@ interface TabReading {
 
 // A call's record is replaced, never edited, when the call changes, so a tool
 // tab's reading is kept per record rather than worked out on every render.
-const toolReadings = new WeakMap<ToolCallProcessRecord, { t: TFunction; root: string | null | undefined; names: LaNames | undefined; reading: TabReading }>();
+const toolReadings = new WeakMap<ToolCallProcessRecord, { t: TFunction; root: string | null | undefined; names: LaNames | undefined; bots: readonly Bot[] | undefined; reading: TabReading }>();
 
-function readToolCall(proc: ToolCallProcessRecord, t: TFunction, root: string | null | undefined, names: LaNames | undefined): TabReading {
+function readToolCall(proc: ToolCallProcessRecord, t: TFunction, root: string | null | undefined, names: LaNames | undefined, bots: readonly Bot[] | undefined): TabReading {
   const toolName = proc.toolName || '';
   const call = proc.toolCall ? { ...proc.toolCall } : undefined;
   const artifact = proc.toolCallResult?.artifact;
   const title = isTaskTool(toolName) ? t('toolArtifact:subagentTask') : getCompletedRowTitle(toolName, call, t, { record: proc, root });
+  if (toolName === MESSAGE_AGENT_TOOL) {
+    // Named as its slip is (`useMessageView`), a bot by its name as the list
+    // has it; the target's own title is the slip's to look up.
+    const sent = readMessageCall(proc);
+    const bot = messageBotOf(bots, sent.threadId, sent.bot);
+    return {
+      name: t('chatView:chat.messageSlip.to', { title: bot?.name ?? sent.title ?? t('chatView:chat.messageSlip.aConversation') }),
+      Glyph: Mail,
+      detail: null,
+      failed: sent.status === 'not_sent' && !proc.isInProgress,
+    };
+  }
   if (toolName === 'send_message') {
     // The app's favicon names where it went; its name moves to the hint. A
     // send that did not go is marked as a failed call is.
@@ -128,18 +144,29 @@ function readToolCall(proc: ToolCallProcessRecord, t: TFunction, root: string | 
 }
 
 /** A Drive tab is named for the place it is at, with the Drive and the folder it sits in as its detail. */
-function describeDrive({ loc }: DriveTabSpec, t: TFunction): TabReading {
-  const { file, trash, memos, dir } = fillLocation(loc);
+function describeDrive({ loc }: DriveTabSpec, t: TFunction, linkName: string | undefined): TabReading {
+  const { file, trash, memos, dir, shared, link } = fillLocation(loc);
   const drive = t('filePanel:tabs.drive');
   const inFolder = (folder: string) => (folder ? `${drive} · ${folder}` : drive);
   if (trash) return { name: t('filePanel:tabs.driveTrash'), Glyph: Trash2, detail: drive };
+  if (shared) {
+    const list = t('filePanel:tabs.driveShared');
+    if (link && linkName) return { name: linkName, Glyph: fileGlyph(linkName), detail: list };
+    return { name: list, Glyph: Users, detail: drive };
+  }
   if (file) return { name: nameOf(file), Glyph: fileGlyph(file), detail: inFolder(parentOf(file)) };
   if (memos) return { name: t('filePanel:tabs.driveMemos'), Glyph: ScrollText, detail: drive };
   if (!dir) return { name: drive, Glyph: HardDrive, detail: null };
   return { name: nameOf(dir), Glyph: Folder, detail: inFolder(parentOf(dir)) };
 }
 
-function describe(tab: FileTab, t: TFunction, source: TabSource, root: string | null | undefined, names: LaNames | undefined): TabReading {
+/** A group chat message's tab, named for whose it is: "Kit's message". */
+function postName({ byName, mine }: { byName: string | null; mine: boolean }, t: TFunction): string {
+  if (mine) return t('filePanel:tabs.postYours');
+  return byName ? t('filePanel:tabs.post', { name: byName }) : t('filePanel:tabs.postSomeone');
+}
+
+function describe(tab: FileTab, t: TFunction, source: TabSource, root: string | null | undefined, names: LaNames | undefined, bots: readonly Bot[] | undefined): TabReading {
   switch (tab.kind) {
     case 'empty':
       return { name: t('filePanel:emptyTab'), Glyph: FolderOpen, detail: null };
@@ -148,34 +175,40 @@ function describe(tab: FileTab, t: TFunction, source: TabSource, root: string | 
       return { name: tab.path.slice(slash + 1), Glyph: fileGlyph(tab.path), detail: slash > 0 ? tab.path.slice(0, slash) : null };
     }
     case 'drive':
-      return describeDrive(tab, t);
-    case 'settings':
-      return { name: t('chat.workspaceSettings'), Glyph: Settings, detail: null };
+      return describeDrive(tab, t, typeof source === 'string' ? source : undefined);
     case 'memory':
       return { name: t('filePanel:tabs.memory'), Glyph: BookMarked, detail: null };
-    case 'memo':
-      return { name: t('filePanel:tabs.memo'), Glyph: ScrollText, detail: null };
     case 'status':
       return { name: t('filePanel:tabs.status'), Glyph: Activity, detail: null };
     case 'browser':
       return { name: t('filePanel:browserTab'), Glyph: Globe, detail: null };
     case 'preview':
       return { name: tab.title || `:${tab.port}`, Glyph: LayoutDashboard, detail: [`:${tab.port}`, tab.previewPath].filter(Boolean).join(' ') };
-    case 'chart':
-      return { name: tab.symbol, Glyph: CandlestickChart, detail: `${t('filePanel:chartTab')} · ${tab.timeframe}` };
+    case 'pack': {
+      // A live tab of a kind nothing registers cannot be opened; it reads as the empty tab it draws.
+      const kind = packTabKind(tab.packKind);
+      if (!kind) return { name: t('filePanel:emptyTab'), Glyph: FolderOpen, detail: null };
+      return { ...kind.label(tab.spec, t), Glyph: kind.icon };
+    }
+    case 'chat':
+      return { name: typeof source === 'string' && source ? source : tab.title, Glyph: MessageSquare, detail: null };
     case 'tool': {
       // Named the way its row is, so the tab is found by what was clicked. A
       // record the transcript no longer holds leaves the tab with a plain name.
       const proc = source as ToolCallProcessRecord | undefined;
       if (!proc) return { name: t('toolArtifact:toolCall'), Glyph: getToolIcon('', undefined), detail: null };
       const kept = toolReadings.get(proc);
-      if (kept?.t === t && kept.root === root && kept.names === names) return kept.reading;
-      const reading = readToolCall(proc, t, root, names);
-      toolReadings.set(proc, { t, root, names, reading });
+      if (kept?.t === t && kept.root === root && kept.names === names && kept.bots === bots) return kept.reading;
+      const reading = readToolCall(proc, t, root, names, bots);
+      toolReadings.set(proc, { t, root, names, bots, reading });
       return reading;
     }
     case 'sources':
       return { name: t('filePanel:sourcesTab', { count: countDedupedSources(source as Record<string, ProvenanceRecord> | undefined) }), Glyph: BookOpen, detail: null };
+    case 'post':
+      return { name: postName(tab, t), Glyph: MessageSquare, detail: null };
+    case 'postFile':
+      return { name: tab.file.name, Glyph: fileGlyph(tab.file.name), detail: null };
   }
 }
 
@@ -397,8 +430,6 @@ export function TabStrip({
   transcript = null,
   treeOpen,
   onToggleTree,
-  onOpenMemory = null,
-  onOpenMemo = null,
   onToggleExpanded = null,
   expanded = false,
   onPanelClose,
@@ -409,6 +440,8 @@ export function TabStrip({
   // A tool tab is named the way its row is, and a row reads its paths under
   // the computer's root.
   const root = useWorkspaceFolders()?.rootDir;
+  // A sent message's tab names a bot as the list has it; a share's reader has no bots.
+  const { data: bots } = useBots({ read: useLinkActions().threads });
   const listRef = useRef<HTMLDivElement>(null);
   // A long press opens the new tab menu and its release still clicks the
   // button, so a click while the menu is open is that release, not a new tab.
@@ -419,6 +452,10 @@ export function TabStrip({
   // The row's width as it was before a close made with the pointer: see closeFrom.
   const [heldWidth, setHeldWidth] = useState<number | null>(null);
   const sources = useTranscriptReads(transcript, tabs, readTabSource);
+  const linked = tabs.flatMap((tab) => (tab.kind === 'drive' && tab.loc.shared && tab.loc.link ? [tab.loc.link] : []));
+  const linkNames = useSharedLinkNames(linked);
+  const sourceOf = (tab: FileTab, i: number): TabSource =>
+    (tab.kind === 'drive' && tab.loc.link ? linkNames[linked.indexOf(tab.loc.link)] : sources[i]);
   const laNames = useLaNames(
     tabs.flatMap((tab, i) => {
       const proc = tab.kind === 'tool' ? (sources[i] as ToolCallProcessRecord | undefined) : undefined;
@@ -507,7 +544,7 @@ export function TabStrip({
         data-more-end={overflow.end || undefined}
       >
         {tabs.map((tab, i) => {
-          const { name, Glyph, detail, failed } = describe(tab, t, sources[i], root, laNames);
+          const { name, Glyph, detail, failed } = describe(tab, t, sourceOf(tab, i), root, laNames, bots);
           const hasHint = detail != null || tab.kind === 'file';
           const active = tab.id === activeId;
           const onLoan = isOnLoan(tab);
@@ -598,16 +635,6 @@ export function TabStrip({
             </button>
           </>
         )}
-        {onOpenMemory && (
-          <button type="button" onClick={onOpenMemory} className="file-panel-icon-btn" title={t('filePanel:tabs.memory')} aria-label={t('filePanel:tabs.memory')}>
-            <BookMarked className="h-4 w-4" />
-          </button>
-        )}
-        {onOpenMemo && (
-          <button type="button" onClick={onOpenMemo} className="file-panel-icon-btn" title={t('filePanel:tabs.memo')} aria-label={t('filePanel:tabs.memo')}>
-            <ScrollText className="h-4 w-4" />
-          </button>
-        )}
         {onToggleExpanded && (
           <button
             type="button"
@@ -641,8 +668,8 @@ export function TabStrip({
             onClick={(event) => onPanelClose(event.detail === 0 ? () => focusToggleWhenRendered('header') : undefined)}
             aria-pressed
             className="file-panel-icon-btn"
-            title={t('chat.workspaceFiles')}
-            aria-label={t('chat.workspaceFiles')}
+            title={t('chatView:chat.workspaceFiles')}
+            aria-label={t('chatView:chat.workspaceFiles')}
           >
             <PanelRight className="h-4 w-4" />
           </button>

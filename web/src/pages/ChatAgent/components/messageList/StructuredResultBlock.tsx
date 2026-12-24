@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ChevronRight } from 'lucide-react';
 import Markdown from '../Markdown';
+import { useUnclip } from './useUnclip';
 import {
   humanizeKey,
   type StructuredResult,
@@ -54,7 +55,7 @@ function Overflow({
   const { t } = useTranslation();
   return (
     <div className="flex flex-col gap-1" data-testid="structured-result-overflow">
-      <div style={LABEL_STYLE}>{t('chat.resultMoreItems', { n: count })}</div>
+      <div style={LABEL_STYLE}>{t('chatView:chat.resultMoreItems', { n: count })}</div>
       <JsonDump value={value} />
     </div>
   );
@@ -182,6 +183,8 @@ function StructuredResultBlock({
   // valid once expanded — measuring the clipped wrapper would report no overflow
   // and drop the control that collapses it again.
   const contentRef = useRef<HTMLDivElement>(null);
+  const clipRef = useRef<HTMLDivElement>(null);
+  useUnclip(clipRef, collapsedMaxHeight != null, setExpanded);
 
   useEffect(() => {
     if (collapsedMaxHeight == null) return;
@@ -196,6 +199,7 @@ function StructuredResultBlock({
   return (
     <div className="flex flex-col gap-4" data-testid="structured-result">
       <div
+        ref={clipRef}
         style={
           bounded
             ? {
@@ -227,7 +231,7 @@ function StructuredResultBlock({
           style={{ color: 'var(--color-warning)' }}
         >
           <AlertTriangle className="h-3 w-3 shrink-0" />
-          {t('chat.resultTruncated')}
+          {t('chatView:chat.resultTruncated')}
         </div>
       )}
 
@@ -239,7 +243,7 @@ function StructuredResultBlock({
             className="text-xs transition-opacity hover:opacity-80"
             style={CONTROL_STYLE}
           >
-            {expanded ? t('chat.collapseResult') : t('chat.expandResult')}
+            {expanded ? t('chatView:chat.collapseResult') : t('chatView:chat.expandResult')}
           </button>
         )}
         <button
@@ -252,7 +256,7 @@ function StructuredResultBlock({
             className="h-3 w-3 transition-transform"
             style={{ transform: showRaw ? 'rotate(90deg)' : undefined }}
           />
-          {showRaw ? t('chat.hideRawJson') : t('chat.showRawJson')}
+          {showRaw ? t('chatView:chat.hideRawJson') : t('chatView:chat.showRawJson')}
         </button>
       </div>
       {showRaw && <Markdown variant="chat" content={`\`\`\`json\n${result.raw}\n\`\`\``} />}

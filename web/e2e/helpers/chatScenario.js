@@ -33,6 +33,25 @@ export function chatViewOverrides({ workspaces, threads, threadStatus } = {}) {
   };
 }
 
+/** A private file and the result of checking it in the Publish dialog. */
+export function publishOverrides(path, status) {
+  const id = '6f1c2a7e-3b4d-4e5f-8a9b-0c1d2e3f4a5b';
+  const artifact = {
+    artifact_id: id, code: 'localExample', workspace_id: WS, kind: 'file', path, name: path,
+    shared: false, latest_seq: 0, keep_updated: false, open_comments: 0, unread: 0, bound_thread_id: null,
+  };
+  return {
+    [`GET /workspaces/${WS}/artifacts`]: { artifact },
+    [`POST /workspaces/${WS}/artifacts`]: artifact,
+    [`POST /artifacts/${id}/status`]: {
+      latest_seq: 0, live_sha256: status.over_cap ? null : 'a'.repeat(64),
+      page_sha256: status.over_cap ? null : 'c'.repeat(64),
+      files: [{ path, size: 70656, reason: 'entry', optional: false }],
+      total_size: 70656, left_out: [], changed: null, drift: null, ...status,
+    },
+  };
+}
+
 /** Answers the thread's replay with nothing to catch up on, as a thread that
  *  is not running does when it opens. */
 export const replayNothing = () => configureSSE({

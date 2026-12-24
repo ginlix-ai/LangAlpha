@@ -16,6 +16,7 @@ from src.server.services.automation_delivery import Delivery, Target
 from src.server.services.report_back.handoff import executor, leases, requested_from
 
 _ORIGIN = {
+    "analyst_workspace_id": "ws-ptc",
     "ptc_workspace_id": "ws-ptc",
     "home_workspace_id": "ws-cos",
     "user_id": "u-1",
@@ -86,7 +87,7 @@ def _owed(
     return executor.OwedAnalystReport(
         origin=origin,
         dispatcher_thread_id="cos-1",
-        ptc_thread_id="ptc-1",
+        analyst_thread_id="ptc-1",
         final_status=final_status,
         run_id=run_id,
     )
@@ -161,6 +162,35 @@ async def test_request_key_rides_in_the_post_payload():
         [_FakeResp(200, json_data={"run_id": "rid-1"})], request_key="rk-1"
     )
     assert session.last_json["request_key"] == "rk-1"
+
+
+@pytest.mark.asyncio
+async def test_the_post_names_the_analyst_under_both_names():
+    """A worker of the build before this one may take the post, and it reads
+    only the earlier name; this build's ``ChatRequest`` reads either."""
+    from src.server.models.chat import ChatRequest
+
+    _, session = await _run([_FakeResp(200, json_data={"run_id": "rid-1"})])
+    body = session.last_json
+    assert body["report_back_analyst_thread_id"] == "ptc-1"
+    assert body["report_back_ptc_thread_id"] == "ptc-1"
+    for name in ("report_back_analyst_thread_id", "report_back_ptc_thread_id"):
+        request = ChatRequest.model_validate({"messages": [], name: "ptc-1"})
+        assert request.report_back_analyst_thread_id == "ptc-1"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "named",
+    [{"analyst_workspace_id": "ws-a"}, {"ptc_workspace_id": "ws-a"}],
+    ids=["this_build", "earlier_build"],
+)
+async def test_the_report_names_the_workspace_under_either_origin_name(named):
+    """An origin record the build before this one wrote names the analyst's
+    workspace only under the earlier key."""
+    origin = {"home_workspace_id": "ws-cos", "user_id": "u-1", **named}
+    _, session = await _run([_FakeResp(200, json_data={"run_id": "rid-1"})], origin=origin)
+    assert session.last_json["report_source"]["workspace_id"] == "ws-a"
 
 
 @pytest.mark.asyncio
@@ -369,7 +399,7 @@ async def test_the_summary_turn_is_told_how_the_run_ended(final_status, says, ne
 
 
 _CONTINUED_RUNS = "src.server.database.runs.lifecycle.get_continued_runs"
-_TAKEN_HAND_OFFS = "src.server.database.runs.outbox.list_taken_hand_offs"
+_TAKEN_HAND_OFFS = "src.server.database.runs.steers.list_taken_hand_offs"
 
 
 @pytest.fixture(autouse=True)

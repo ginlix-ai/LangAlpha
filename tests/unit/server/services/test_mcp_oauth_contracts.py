@@ -93,3 +93,41 @@ def test_the_web_app_claims_no_reason_this_app_cannot_send():
     one file: the old value keeps its sentence and the new one gets none."""
     stale = _understood_by_the_web_app() - {e.value for e in CallbackError}
     assert not stale, f"a sentence for reasons never sent: {sorted(stale)}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body, field",
+    [
+        ('{{"access_token": "{secret}", "token_type": "Bearer", "expires_in": "{secret}"}}', "expires_in"),
+        ('{{"access_token": "{secret}", "token_type": "Bearer"', "json_invalid"),
+    ],
+)
+async def test_a_malformed_token_response_never_quotes_its_body(body, field):
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from src.server.services.mcp_oauth import tokens
+
+    secret = "SECRETFRAGMENT"
+    response = MagicMock(status_code=200)
+    response.read = AsyncMock(return_value=b"")
+    response.text = body.replace("{{", "{").replace("}}", "}").replace("{secret}", secret)
+    response.aread = AsyncMock(return_value=response.text.encode())
+    response.content = response.text.encode()
+    with (
+        patch.object(tokens, "pinned_request", AsyncMock(return_value=response)),
+        patch.object(tokens, "oauth_http_client", MagicMock()),
+    ):
+        with pytest.raises(tokens.TokenExchangeError) as exc:
+            await tokens.exchange_token(
+                "https://as.example/token",
+                {"grant_type": "refresh_token", "refresh_token": secret},
+                client_info=tokens.OAuthClientInformationFull(
+                    client_id="c", redirect_uris=["https://app.example/cb"]
+                ),
+            )
+    assert exc.value.kind is tokens.TokenFailure.AMBIGUOUS
+    assert secret[:6] not in str(exc.value)  # pydantic quotes a truncated head of the body
+    assert "input_value" not in str(exc.value)
+    assert exc.value.__cause__ is None
+    assert field in str(exc.value)

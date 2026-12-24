@@ -80,12 +80,54 @@ describe('opening a chat link with a draft open', () => {
   const OTHER_WS = '0f1e2d3c-4b5a-4968-8776-655443322110';
   const MEMO = '.agents/user/memo/my-report.pdf';
 
-  it('opens a memo without asking', () => {
+  it('returns to the chat workspace for a conversation only after leaving the sibling strip', () => {
+    const result = open({ filePanelWorkspaceId: OTHER_WS });
+    const chat = { chatId: 'task:a', title: 'Review filings' };
+    answer(false);
+    act(() => result.current.handleOpenChat(chat));
+    expect(result.current.panelTarget).toBeNull();
+    answer(true);
+    act(() => result.current.handleOpenChat(chat));
+    expect(setFilePanelWorkspaceId).toHaveBeenLastCalledWith(null);
+    expect(result.current.panelTarget).toMatchObject({ kind: 'chat', ...chat });
+    act(() => result.current.handleTargetHandled(result.current.panelTarget?.seq));
+    expect(result.current.panelTarget).toBeNull();
+  });
+
+  it('only consumes a pending side question after a workspace change is accepted', () => {
+    const result = open({ filePanelWorkspaceId: OTHER_WS });
+    setFilePanelWorkspaceId.mockClear();
+    const take = vi.fn(() => ({ chatId: 'side:1', title: 'Why?' }));
+    answer(false);
+    act(() => result.current.handleOpenChat(take));
+    expect(take).not.toHaveBeenCalled();
+    expect(result.current.panelTarget).toBeNull();
+    answer(true);
+    act(() => result.current.handleOpenChat(() => null));
+    expect(setFilePanelWorkspaceId).not.toHaveBeenCalled();
+    act(() => result.current.handleOpenChat(take));
+    expect(take).toHaveBeenCalledTimes(1);
+    expect(result.current.panelTarget).toMatchObject({ kind: 'chat', chatId: 'side:1' });
+  });
+
+  it('guards a preview changing workspaces just like a file or task', () => {
+    const result = open();
+    const app = { workspaceId: OTHER_WS, url: '', port: 8050, loading: true };
+    answer(false);
+    act(() => result.current.handleOpenPreview(app));
+    expect(result.current.panelTarget).toBeNull();
+    answer(true);
+    act(() => result.current.handleOpenPreview(app));
+    expect(setFilePanelWorkspaceId).toHaveBeenLastCalledWith(OTHER_WS);
+    expect(result.current.panelTarget).toMatchObject({ kind: 'preview', port: app.port });
+  });
+
+  it("opens a memo path in the Drive's memo list without asking", () => {
     answer(false);
     const result = open();
     act(() => result.current.handleOpenFileFromChat(MEMO));
     expect(guard).not.toHaveBeenCalled();
-    expect(result.current.panelTarget).toMatchObject({ kind: 'memo', key: 'my-report.pdf' });
+    expect(result.current.panelTarget).toMatchObject({ kind: 'drive', loc: { memos: true } });
   });
 
   it('opens a file in the sibling the panel already shows without asking', () => {
@@ -105,13 +147,47 @@ describe('opening a chat link with a draft open', () => {
   });
 });
 
+// A search's hit lands in the chat, by a navigation of its own, while the
+// panel may lie over it.
+describe('uncovering the chat', () => {
+  it('closes a phone\'s panel without going back over the navigation, unless its draft is kept', () => {
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {});
+    answer(false);
+    const result = open({ isMobile: true });
+    expect(window.history.state).toMatchObject({ _panelSentinel: true });
+    expect(result.current.chatCovered).toBe(true);
+    window.history.pushState({ key: 'hit' }, '', '?find=margin&turn=3');
+    act(() => result.current.uncoverChat());
+    expect(result.current.rightPanelType).toBe('file');
+    answer(true);
+    act(() => result.current.uncoverChat());
+    expect([result.current.rightPanelType, result.current.chatCovered]).toEqual([null, false]);
+    expect(back).not.toHaveBeenCalled();
+    // With nothing on top, the entry the panel added goes with it.
+    act(() => result.current.handleToggleFilePanel());
+    act(() => result.current.uncoverChat());
+    expect(back).toHaveBeenCalledTimes(1);
+    back.mockRestore();
+  });
+
+  it('ends a desktop panel\'s expansion and leaves it open', () => {
+    const result = open();
+    expect(result.current.chatCovered).toBe(false);
+    act(() => result.current.handleTogglePanelExpanded());
+    expect([result.current.panelExpanded, result.current.chatCovered]).toEqual([true, true]);
+    act(() => result.current.uncoverChat());
+    expect([result.current.chatCovered, result.current.rightPanelType]).toEqual([false, 'file']);
+    expect(guard).not.toHaveBeenCalled();
+  });
+});
+
 // On mobile the back gesture closes the panel by popping the sentinel the
 // panel pushed, which is gone by the time the handler asks.
 describe('the mobile back gesture with a draft open', () => {
   let pushState: ReturnType<typeof vi.spyOn>;
   let back: ReturnType<typeof vi.spyOn>;
   beforeEach(() => {
-    pushState = vi.spyOn(window.history, 'pushState').mockImplementation(() => {});
+    pushState = vi.spyOn(window.history, 'pushState');
     back = vi.spyOn(window.history, 'back').mockImplementation(() => {});
   });
   afterEach(() => {

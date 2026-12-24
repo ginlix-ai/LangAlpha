@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
 import { runAuthResets } from '@/lib/authResets';
-import { dropThreadFromViews, holdThreadTitle, patchThreadTitle } from '@/lib/threadListCache';
+import type { Thread } from '@/types/api';
+import {
+  cachedThreadRow, cachedThreadTitle, dropThreadFromViews, holdThreadTitle, insertOptimisticThread, patchThreadHandle, patchThreadTitle, patchThreadTuning,
+} from '@/lib/threadListCache';
 
 describe('patchThreadTitle', () => {
   it('reaches the hand-off cards\' and the roster\'s liveness reads, which stop polling once a run settles', () => {
@@ -193,5 +196,139 @@ describe('dropThreadFromViews', () => {
 
     expect(ids(qc, page)).toEqual([]);
     expect(ids(qc, archived)).toEqual(['t-1']);
+  });
+});
+
+describe("the bots' conversations, which the bots list carries", () => {
+  const key = queryKeys.threads.botConversations();
+  const seeded = () => {
+    const qc = new QueryClient();
+    const conversation = { thread_id: 't-bot', workspace_id: 'ws-home', title: 'Ada', handle: 'ada-9976', llm_model: null, reasoning_effort: null };
+    const other = { thread_id: 't-pip', workspace_id: 'ws-home', title: 'Pip', handle: 'pip-1234', llm_model: null, reasoning_effort: null };
+    qc.setQueryData(key, { threads: [conversation, other] });
+    return qc;
+  };
+  const rowsOf = (qc: QueryClient) => (qc.getQueryData(key) as { threads: Array<Record<string, unknown>> }).threads;
+
+  it('is found by id and by handle, with its title', () => {
+    const qc = seeded();
+    expect(cachedThreadRow(qc, (r) => r.thread_id === 't-bot')?.handle).toBe('ada-9976');
+    expect(cachedThreadRow(qc, (r) => r.handle === 'ada-9976')?.thread_id).toBe('t-bot');
+    expect(cachedThreadTitle(qc, 't-bot')).toBe('Ada');
+  });
+
+  it('takes a handle and a saved tuning in place, leaving the other bots as they were', () => {
+    const qc = seeded();
+    const before = rowsOf(qc);
+    patchThreadHandle(qc, 't-bot', 'ada-ops-2210');
+    patchThreadTuning(qc, { thread_id: 't-bot', llm_model: 'deepseek-flash', reasoning_effort: 'low', fast_mode: null });
+    expect(rowsOf(qc)[0]).toMatchObject({ handle: 'ada-ops-2210', llm_model: 'deepseek-flash', reasoning_effort: 'low' });
+    expect(rowsOf(qc)[1]).toBe(before[1]);
+  });
+
+  it('is left alone by a patch on another thread', () => {
+    const qc = seeded();
+    const before = qc.getQueryData(key);
+    patchThreadTitle(qc, 't-other', 'Rates');
+    expect(qc.getQueryData(key)).toBe(before);
+  });
+});
+
+describe('insertOptimisticThread', () => {
+  const row = (id: string, groupChat: boolean) => ({ thread_id: id, workspace_id: 'ws-1', group_chat: groupChat }) as unknown as Thread;
+  const seed = () => {
+    const qc = new QueryClient();
+    const threadsKey = queryKeys.threads.page('ws-1', 20);
+    // A workspace's group chats sit in two entries: the sidebar's finite first
+    // page and the workspace page's paged list.
+    const chatsKey = queryKeys.threads.groupChats('ws-1', false);
+    const pagesKey = queryKeys.threads.groupChatPages('ws-1', false);
+    qc.setQueryData(threadsKey, { threads: [], total: 0 });
+    qc.setQueryData(chatsKey, { threads: [], total: 0 });
+    qc.setQueryData(pagesKey, { pages: [{ threads: [], total: 0 }], pageParams: [0] });
+    const ids = (key: readonly unknown[]) => {
+      const data = qc.getQueryData<{ threads?: Thread[]; pages?: { threads: Thread[] }[] }>(key);
+      return (data?.pages?.map((p) => p.threads) ?? [data?.threads ?? []]).map((rows) => rows.map((t) => t.thread_id));
+    };
+    return { qc, ids, threadsKey, chatsKey, pagesKey };
+  };
+
+  it('keeps a regular thread out of the group chat lists', () => {
+    const { qc, ids, threadsKey, chatsKey, pagesKey } = seed();
+    insertOptimisticThread(qc, row('t1', false));
+    expect(ids(threadsKey)).toEqual([['t1']]);
+    expect(ids(chatsKey)).toEqual([[]]);
+    expect(ids(pagesKey)).toEqual([[]]);
+  });
+
+  it('puts a group chat only in the group chat lists, both of them', () => {
+    const { qc, ids, threadsKey, chatsKey, pagesKey } = seed();
+    insertOptimisticThread(qc, row('g1', true));
+    expect(ids(chatsKey)).toEqual([['g1']]);
+    expect(ids(pagesKey)).toEqual([['g1']]);
+    expect(ids(threadsKey)).toEqual([[]]);
+  });
+
+  it('puts a new group chat on the first page of the paged list, counted on every page, and not in the archived one', () => {
+    const { qc, ids, pagesKey } = seed();
+    const archivedKey = queryKeys.threads.groupChatPages('ws-1', true);
+    qc.setQueryData(pagesKey, { pages: [{ threads: [row('g1', true)], total: 2 }, { threads: [row('g2', true)], total: 2 }], pageParams: [0, 1] });
+    qc.setQueryData(archivedKey, { pages: [{ threads: [], total: 0 }], pageParams: [0] });
+    insertOptimisticThread(qc, row('g0', true));
+    expect(ids(pagesKey)).toEqual([['g0', 'g1'], ['g2']]);
+    expect(qc.getQueryData<{ pages: { total: number }[] }>(pagesKey)?.pages.map((p) => p.total)).toEqual([3, 3]);
+    expect(ids(archivedKey)).toEqual([[]]);
+  });
+});
+
+describe('a group chat in both entries', () => {
+  const row = (id: string, title = id) => ({ thread_id: id, workspace_id: 'ws-1', group_chat: true, title }) as unknown as Thread;
+  type Page = { threads: Thread[]; total: number };
+  const seed = () => {
+    const qc = new QueryClient();
+    const chatsKey = queryKeys.threads.groupChats('ws-1', false);
+    const pagesKey = queryKeys.threads.groupChatPages('ws-1', false);
+    // g1 and g2 on the first page, which the sidebar holds too; g3 only on the paged list's second.
+    qc.setQueryData(chatsKey, { threads: [row('g1'), row('g2')], total: 3 });
+    qc.setQueryData(pagesKey, { pages: [{ threads: [row('g1'), row('g2')], total: 3 }, { threads: [row('g3')], total: 3 }], pageParams: [0, 2] });
+    const first = () => qc.getQueryData<Page>(chatsKey);
+    const pages = () => qc.getQueryData<{ pages: Page[] }>(pagesKey)?.pages;
+    return { qc, first, pages, chatsKey, pagesKey };
+  };
+
+  it('takes a rename in both, and on a later page', () => {
+    const { qc, first, pages } = seed();
+    patchThreadTitle(qc, 'g2', 'Renamed');
+    patchThreadTitle(qc, 'g3', 'Later');
+    expect(first()?.threads.map((t) => t.title)).toEqual(['g1', 'Renamed']);
+    expect(pages()?.map((p) => p.threads.map((t) => t.title))).toEqual([['g1', 'Renamed'], ['Later']]);
+  });
+
+  it('leaves both when archived or deleted, the counts dropping in each', () => {
+    const { qc, first, pages } = seed();
+    dropThreadFromViews(qc, 'g2', 'ws-1');
+    expect(first()).toMatchObject({ threads: [{ thread_id: 'g1' }], total: 2 });
+    expect(pages()?.map((p) => p.threads.map((t) => t.thread_id))).toEqual([['g1'], ['g3']]);
+    expect(pages()?.map((p) => p.total)).toEqual([2, 2]);
+  });
+
+  it('leaves the paged list from a later page, and leaves alone a first page that never held it', () => {
+    const { qc, first, pages } = seed();
+    const before = first();
+    dropThreadFromViews(qc, 'g3', 'ws-1');
+    expect(pages()?.map((p) => p.threads.map((t) => t.thread_id))).toEqual([['g1', 'g2'], []]);
+    expect(pages()?.map((p) => p.total)).toEqual([2, 2]);
+    // Its count is the server's to correct, when the lists are read again.
+    expect(first()).toBe(before);
+  });
+
+  it('is read again in both when the workspace\'s group chats are', async () => {
+    const { qc, chatsKey, pagesKey } = seed();
+    const threadsKey = queryKeys.threads.page('ws-1', 20);
+    qc.setQueryData(threadsKey, { threads: [], total: 0 });
+    await qc.invalidateQueries({ queryKey: queryKeys.threads.groupChatsIn('ws-1') });
+    expect(qc.getQueryState(chatsKey)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(pagesKey)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(threadsKey)?.isInvalidated).toBe(false);
   });
 });

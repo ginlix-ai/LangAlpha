@@ -13,24 +13,22 @@ import asyncio
 import logging
 from collections.abc import Collection, Mapping, Sequence
 from datetime import date, datetime, time, timezone as dt_timezone
-from decimal import Decimal
 from typing import Any
 
-from ptc_agent.agent.middleware.runtime_context.epoch import MACHINE_PHRASES
+from harness.agent.middleware.runtime_context.epoch import MACHINE_PHRASES
 from src.server.database.automation_executions import list_settled_since
 from src.server.database.conversation.threads_read import get_recent_threads_for_user
-from src.server.database.portfolio import get_user_portfolio
 from src.server.database.workspace import get_workspaces_for_user
-from src.server.services.thread_lifecycle import project_lifecycle
+from src.server.services import thread_handles, user_data_parts
+from src.server.contracts.thread_lifecycle import project_lifecycle
 from src.tools.secretary.utils import ComputerPlacement, PlacedComputer
-from src.tools.wakeups.clock import Zone, user_zone_of, zone_name
+from src.server.contracts.wakeup_clock import Zone, user_zone_of, zone_name
 
 logger = logging.getLogger(__name__)
 
 RECENT_WORKSPACES = 5
 RECENT_THREADS = 5
 AUTOMATION_RUNS = 10
-HOLDINGS = 20
 
 _EXCERPT_CHARS = 160
 _TITLE_CHARS = 80
@@ -102,7 +100,7 @@ async def read_activity(
     zone = user_zone_of(timezone)
     today = _now().astimezone(zone).date()
     try:
-        (workspaces, total), threads, runs, holdings = await asyncio.wait_for(
+        (workspaces, total), threads, runs, *sections = await asyncio.wait_for(
             asyncio.gather(
                 get_workspaces_for_user(
                     user_id, limit=RECENT_WORKSPACES, sort_by="recent"
@@ -115,16 +113,18 @@ async def read_activity(
                     datetime.combine(today, time(), zone),
                     limit=AUTOMATION_RUNS,
                 ),
-                get_user_portfolio(user_id),
+                *user_data_parts.activity_sections(user_id),
             ),
             timeout=_READ_TIMEOUT_S,
         )
+        handles = await _handles(threads, runs)
         return render_activity(
             workspaces=workspaces,
             workspace_total=total,
             threads=threads,
             runs=runs,
-            holdings=holdings,
+            handles=handles,
+            sections=sections,
             home_id=home_id,
             placement=ComputerPlacement.from_rows(computers),
             zone=zone,
@@ -135,30 +135,48 @@ async def read_activity(
         return None
 
 
+async def _handles(threads: list[dict[str, Any]], runs: list[dict[str, Any]]) -> dict[str, str]:
+    """The handles of the threads the block lists: a recent thread's from
+    its row, an automation run's thread's read here."""
+    found = {str(t["conversation_thread_id"]): t["handle"] for t in threads if t.get("handle")}
+    run_ids = [r["conversation_thread_id"] for r in runs if r.get("conversation_thread_id")]
+    return found | (await thread_handles.handles(run_ids) if run_ids else {})
+
+
+def _thread_ref(thread_id: Any, handles: Mapping[str, str]) -> str:
+    """A thread as the block shows it: by its handle, else its id."""
+    handle = handles.get(str(thread_id))
+    return f"thread `{handle}`" if handle else f"thread_id `{thread_id}`"
+
+
 def render_activity(
     *,
     workspaces: list[dict[str, Any]],
     workspace_total: int,
     threads: list[dict[str, Any]],
     runs: list[dict[str, Any]],
-    holdings: list[dict[str, Any]],
     home_id: str,
     zone: Zone,
     today: date,
     placement: ComputerPlacement = ComputerPlacement(),
+    sections: Sequence[str] = (),
+    handles: Mapping[str, str] | None = None,
 ) -> str:
     """The block's text: byte-identical for equal rows, and empty for none.
 
     Dates rather than times, except for today's runs, so the text moves when
     something happened rather than when the clock did. A workspace names its
     folder and its computer as ``placement`` has them, so with none it names
-    neither.
+    neither. ``sections`` are the running packs' own, in pack order, each
+    left out when empty. ``handles`` are the threads' handles, which show
+    them where they have one.
     """
-    sections: list[str] = []
+    handles = handles or {}
+    parts: list[str] = []
     if placement.computers:
-        sections.append(_computers_section(placement.computers.values()))
+        parts.append(_computers_section(placement.computers.values()))
     if workspaces:
-        sections.append(
+        parts.append(
             "\n".join(
                 [
                     "Recently active workspaces "
@@ -171,31 +189,25 @@ def render_activity(
             )
         )
     if threads:
-        sections.append(
+        parts.append(
             "\n".join(
                 [
                     "Recent threads, this one aside:",
-                    *(_thread_line(thread, home_id, zone) for thread in threads),
+                    *(_thread_line(thread, home_id, zone, handles) for thread in threads),
                 ]
             )
         )
     if runs:
-        sections.append(
+        parts.append(
             "\n".join(
                 [
                     f"Automation runs today, {today.isoformat()} ({zone_name(zone)}):",
-                    *(_run_line(run, zone) for run in runs),
+                    *(_run_line(run, zone, handles) for run in runs),
                 ]
             )
         )
-    if holdings:
-        largest = _largest_holdings(holdings)
-        sections.append(
-            "Holdings by currency, largest cost basis first "
-            f"({len(largest)} of {len(holdings)}): "
-            + "; ".join(_holding(h) for h in largest)
-        )
-    return "\n\n".join(sections)
+    parts.extend(section for section in sections if section)
+    return "\n\n".join(parts)
 
 
 def _computers_section(computers: Collection[PlacedComputer]) -> str:
@@ -233,20 +245,20 @@ def _computer_line(computer: PlacedComputer) -> str:
         facts.append("stopped")
     elif computer.state == "failed":
         facts.append("failed: the user repairs or rebuilds it in Computers")
-    return f'- "{_one_line(computer.name, _NAME_CHARS)}" ({", ".join(facts)})'
+    return f'- "{one_line(computer.name, _NAME_CHARS)}" ({", ".join(facts)})'
 
 
 def _workspace_line(
     ws: dict[str, Any], placement: ComputerPlacement, zone: Zone
 ) -> str:
-    name = _one_line(ws.get("name"), _TITLE_CHARS) or "Untitled"
-    described = _one_line(ws.get("description"), _EXCERPT_CHARS)
+    name = one_line(ws.get("name"), _TITLE_CHARS) or "Untitled"
+    described = one_line(ws.get("description"), _EXCERPT_CHARS)
     facts = []
     active = ws.get("last_activity_at") or ws.get("updated_at")
     if active:
         facts.append(f"last active {_date(active, zone)}")
     if computer := placement.computer(ws):
-        facts.append(f'computer "{_one_line(computer, _NAME_CHARS)}"')
+        facts.append(f'computer "{one_line(computer, _NAME_CHARS)}"')
     if machine := placement.machine(ws):
         facts.append(machine)
     if path := placement.path(ws):
@@ -257,89 +269,38 @@ def _workspace_line(
     return f"- {name}{f': {described}' if described else ''} ({', '.join(facts)})"
 
 
-def _thread_line(thread: dict[str, Any], home_id: str, zone: Zone) -> str:
+def _thread_line(
+    thread: dict[str, Any], home_id: str, zone: Zone, handles: Mapping[str, str]
+) -> str:
     where = (
         "Home"
         if str(thread["workspace_id"]) == home_id
-        else _one_line(thread.get("workspace_name"), _TITLE_CHARS)
+        else one_line(thread.get("workspace_name"), _TITLE_CHARS)
     )
-    title = _one_line(thread.get("title"), _TITLE_CHARS) or "Untitled"
+    title = one_line(thread.get("title"), _TITLE_CHARS) or "Untitled"
     status = _THREAD_STATUS[project_lifecycle(thread)["run_status"]]
     return (
         f'- "{title}" in {where}: {status}, '
         f"{_date(thread['updated_at'], zone)} "
-        f"(thread_id `{thread['conversation_thread_id']}`)"
+        f"({_thread_ref(thread['conversation_thread_id'], handles)})"
     )
 
 
-def _run_line(run: dict[str, Any], zone: Zone) -> str:
-    name = _one_line(run.get("automation_name"), _TITLE_CHARS) or "Untitled"
+def _run_line(run: dict[str, Any], zone: Zone, handles: Mapping[str, str]) -> str:
+    name = one_line(run.get("automation_name"), _TITLE_CHARS) or "Untitled"
     status = str(run["status"])
     said = (
-        _one_line(run.get("excerpt"), _EXCERPT_CHARS)
+        one_line(run.get("excerpt"), _EXCERPT_CHARS)
         if status == "completed"
         else _RUN_FAILURE.get(str(run.get("failure_reason")))
-        or _one_line(run.get("error_message"), _EXCERPT_CHARS)
+        or one_line(run.get("error_message"), _EXCERPT_CHARS)
     )
     line = (
         f"- {run['completed_at'].astimezone(zone):%H:%M} {name}, "
         f"{_RUN_STATUS.get(status, status)}{f': {said}' if said else ''}"
     )
     thread = run.get("conversation_thread_id")
-    return f"{line} (thread_id `{thread}`)" if thread else line
-
-
-def _largest_holdings(holdings: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Up to ``HOLDINGS`` positions, grouped by currency, largest basis first.
-
-    Bases in different currencies do not compare, so the cap takes each
-    currency's largest in turn rather than whichever currency sorts first,
-    which would drop a whole currency from a long portfolio.
-    """
-    ordered = sorted(holdings, key=_holding_order)
-    depth: dict[str, int] = {}
-    places = []  # (how many of its currency rank above it, its position)
-    for position, holding in enumerate(ordered):
-        currency = _currency(holding)
-        places.append((depth.get(currency, 0), position))
-        depth[currency] = depth.get(currency, 0) + 1
-    kept = sorted(position for _, position in sorted(places)[:HOLDINGS])
-    return [ordered[position] for position in kept]
-
-
-def _holding_order(holding: dict[str, Any]) -> tuple[str, Decimal, str]:
-    # The rendered text last: it leads with the symbol and settles any tie, so
-    # equal rows read the same whatever order the portfolio came back in.
-    basis = _decimal(holding.get("quantity")) * _decimal(holding.get("average_cost"))
-    return _currency(holding), -basis, _holding(holding)
-
-
-def _currency(holding: dict[str, Any]) -> str:
-    return str(holding.get("currency") or "")
-
-
-def _holding(holding: dict[str, Any]) -> str:
-    return f"{_one_line(holding.get('symbol'), 24)} {holding_position(holding)}"
-
-
-def holding_position(holding: dict[str, Any]) -> str:
-    """``qty @ cost CURRENCY``, the cost in the holding's own currency and left
-    out when none is on record. The insight prompt lists holdings this way too."""
-    text = _number(holding.get("quantity"))
-    cost = holding.get("average_cost")
-    if cost is not None:
-        text += f" @ {_number(cost)}"
-        if holding.get("currency"):
-            text += f" {_one_line(holding['currency'], 8)}"
-    return text
-
-
-def _decimal(value: Any) -> Decimal:
-    return Decimal(str(value)) if value is not None else Decimal(0)
-
-
-def _number(value: Any) -> str:
-    return format(_decimal(value).normalize(), "f")
+    return f"{line} ({_thread_ref(thread, handles)})" if thread else line
 
 
 def _date(value: datetime, zone: Zone) -> str:
@@ -358,7 +319,7 @@ def _path_text(value: Any) -> str:
     return text.replace("</", "&lt;/")
 
 
-def _one_line(value: Any, cap: int) -> str:
+def one_line(value: Any, cap: int) -> str:
     """Free text the user or an agent wrote, made safe to sit inside the block.
 
     Only the angle brackets are escaped: they are what could close the element

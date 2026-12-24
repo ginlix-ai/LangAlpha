@@ -11,8 +11,8 @@ export type ArtifactCommentRef = {
   workspaceId: string;
   commentId: string;
 } & (
-  /** A file by its workspace-relative path; a chart by its id. */
-  | { kind: 'file' | 'chart'; path: string }
+  /** A file by its workspace-relative path; a pack's kind of target by what it keys it by (a chart by its id). */
+  | { kind: Exclude<ArtifactKind, 'drive'>; path: string }
   /**
    * A Drive file by its entry id, which finds it wherever it has moved, and
    * the path it had where the payload names one. A payload with no entry id

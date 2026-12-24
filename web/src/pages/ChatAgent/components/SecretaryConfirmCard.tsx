@@ -29,26 +29,26 @@ const ACTION_CONFIG: Record<SecretaryActionType, {
 }> = {
   delete_workspace: {
     icon: Trash2,
-    titleKey: 'chat.secretaryConfirm.deleteWorkspace.title',
-    approvedKey: 'chat.secretaryConfirm.deleteWorkspace.approved',
-    rejectedKey: 'chat.secretaryConfirm.deleteWorkspace.rejected',
-    idLabelKey: 'chat.secretaryConfirm.workspaceLabel',
+    titleKey: 'chatView:chat.secretaryConfirm.deleteWorkspace.title',
+    approvedKey: 'chatView:chat.secretaryConfirm.deleteWorkspace.approved',
+    rejectedKey: 'chatView:chat.secretaryConfirm.deleteWorkspace.rejected',
+    idLabelKey: 'chatView:chat.secretaryConfirm.workspaceLabel',
     idField: 'workspace_id',
   },
   stop_workspace: {
     icon: Square,
-    titleKey: 'chat.secretaryConfirm.stopWorkspace.title',
-    approvedKey: 'chat.secretaryConfirm.stopWorkspace.approved',
-    rejectedKey: 'chat.secretaryConfirm.stopWorkspace.rejected',
-    idLabelKey: 'chat.secretaryConfirm.workspaceLabel',
+    titleKey: 'chatView:chat.secretaryConfirm.stopWorkspace.title',
+    approvedKey: 'chatView:chat.secretaryConfirm.stopWorkspace.approved',
+    rejectedKey: 'chatView:chat.secretaryConfirm.stopWorkspace.rejected',
+    idLabelKey: 'chatView:chat.secretaryConfirm.workspaceLabel',
     idField: 'workspace_id',
   },
   delete_thread: {
     icon: MessageSquareX,
-    titleKey: 'chat.secretaryConfirm.deleteThread.title',
-    approvedKey: 'chat.secretaryConfirm.deleteThread.approved',
-    rejectedKey: 'chat.secretaryConfirm.deleteThread.rejected',
-    idLabelKey: 'chat.secretaryConfirm.threadLabel',
+    titleKey: 'chatView:chat.secretaryConfirm.deleteThread.title',
+    approvedKey: 'chatView:chat.secretaryConfirm.deleteThread.approved',
+    rejectedKey: 'chatView:chat.secretaryConfirm.deleteThread.rejected',
+    idLabelKey: 'chatView:chat.secretaryConfirm.threadLabel',
     idField: 'thread_id',
   },
 };
@@ -72,7 +72,7 @@ function SecretaryConfirmCard({ proposalData, onApprove, onReject }: SecretaryCo
   const config = ACTION_CONFIG[actionType];
   if (!config) return null;
 
-  const targetId = proposalData[config.idField] || t('chat.secretaryConfirm.unknownId');
+  const targetId = proposalData[config.idField] || t('chatView:chat.secretaryConfirm.unknownId');
   const shortId = targetId.length > 12 ? `${targetId.slice(0, 8)}...` : targetId;
   const targetName = config.idField === 'workspace_id' ? proposalData.workspace_name : null;
   // The card has room only for the start of a bare id; the settled row opens
@@ -92,8 +92,8 @@ function SecretaryConfirmCard({ proposalData, onApprove, onReject }: SecretaryCo
       title={t(config.titleKey)}
       status={status}
       settledLabel={t(status === 'approved' ? config.approvedKey : config.rejectedKey)}
-      approveLabel={t('chat.secretaryConfirm.confirm')}
-      rejectLabel={t('chat.secretaryConfirm.decline')}
+      approveLabel={t('chatView:chat.secretaryConfirm.confirm')}
+      rejectLabel={t('chatView:chat.secretaryConfirm.decline')}
       onApprove={onApprove}
       onReject={onReject}
       settledDetail={target(targetId)}

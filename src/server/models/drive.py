@@ -14,16 +14,32 @@ class _Read(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class ModifiedByOut(_Read):
-    kind: Literal["person", "agent", "system"]
+class PersonOut(_Read):
     user_id: str
+    #: Whether the person is the caller, so a client says "You" without
+    #: knowing who it is signed in as.
+    yours: bool = False
+    #: Their name, null where none is known.
+    user_name: str | None = None
+
+
+class ModifiedByOut(PersonOut):
+    """The person is the one the agent acted for, for an agent's change."""
+
+    kind: Literal["person", "agent", "system"]
     agent: str | None
     via: str
+    #: Null on a colleague's change unless the caller may see the thread
+    #: (only answers that read titles tell, so folder listings and the
+    #: changes feed leave it null).
     thread_id: str | None
     #: The thread's title, where the caller may see the thread; null for a
     #: thread they may not, one gone, or none. Filled on a single entry, the
     #: memos list, versions and the record; null in folder listings.
     thread_title: str | None = None
+    #: The thread's handle, where ``thread_title`` is filled and the
+    #: thread has one.
+    thread_handle: str | None = None
 
 
 class MemoMarkOut(_Read):
@@ -62,6 +78,7 @@ class EntryOut(_Read):
 
 
 class VersionActorOut(ModifiedByOut):
+    #: This and ``workspace_id`` are null on a colleague's change.
     run_id: str | None
     workspace_id: str | None
 
@@ -97,11 +114,35 @@ class UsageOut(_Read):
     max_file_bytes: int
     #: The largest file an upload in parts carries.
     max_upload_bytes: int
+    #: A team's or organization's space: live bytes across the
+    #: organization's spaces, against ``max_bytes``, the organization's
+    #: allowance. Null for a space with an allowance of its own.
+    pool_bytes: int | None = None
 
 
 class SpaceOut(_Read):
     id: str
     kind: Literal["personal", "team", "org"]
+    #: ``knowledge`` for an organization's or team's knowledge base, which
+    #: changes only by publishing (``/api/v1/knowledge``).
+    purpose: Literal["files", "knowledge"] = "files"
+    #: Every change here is refused ``read_only``: a knowledge base.
+    read_only: bool = False
+    #: Whether the caller may publish here (``/api/v1/knowledge/{space}/publish``):
+    #: a knowledge base of a team they are in, or the organization's where its
+    #: rules let them; false for a files space.
+    can_publish: bool = False
+    #: The team's or organization's name; null for a personal space.
+    name: str | None
+    #: The team of a team's space.
+    team_id: str | None = None
+    #: The path segment the space appears as on a computer, and a name that
+    #: opens it in place of ``id``: ``personal``, ``org`` or ``team-<slug>``.
+    folder: str
+    #: Whether the caller may delete here for good (empty the trash, delete
+    #: one item from it, clear a file's earlier versions): their own space,
+    #: or a team they are an admin of.
+    manager: bool = False
     created_at: datetime
     usage: UsageOut
     #: The space's current change cursor, for ``changes?since=``.
@@ -124,6 +165,9 @@ class TrashItemOut(_Read):
     entries: int
     deleted_at: datetime
     deleted_by: str | None
+    #: Who deleted it, as ``modified_by`` names a person; null when
+    #: ``deleted_by`` is.
+    deleter: PersonOut | None = None
 
 
 class TrashOut(_Read):
@@ -170,6 +214,14 @@ class ChangesOut(_Read):
     resync: bool
 
 
+class PageGrantOut(BaseModel):
+    """Where the app frames an HTML page, and its files, for ``expires_in``
+    seconds more: the prefix its path in the space goes under."""
+
+    prefix: str
+    expires_in: int
+
+
 class PathIn(BaseModel):
     path: str = Field(min_length=1, max_length=2048)
 
@@ -179,6 +231,26 @@ class MoveIn(BaseModel):
 
     src: str = Field(alias="from", min_length=1, max_length=2048)
     dst: str = Field(alias="to", min_length=1, max_length=2048)
+
+
+class MoveBetweenIn(MoveIn):
+    #: The space ``to`` is in, another than the entry's, as any route names
+    #: one.
+    to_space: str = Field(min_length=1, max_length=255)
+
+
+class CopyIn(MoveIn):
+    #: The space ``to`` is in, as any route names one; the entry's own when
+    #: left out.
+    to_space: str | None = Field(None, min_length=1, max_length=255)
+    #: Put the copy beside a file or folder that has its name, under a
+    #: numbered one, where it is otherwise refused.
+    keep_both: bool = False
+
+
+class MovedOut(EntryOut):
+    #: The trash item the original went to, in the space it left.
+    trash_id: str | None = None
 
 
 class TrashIdIn(BaseModel):

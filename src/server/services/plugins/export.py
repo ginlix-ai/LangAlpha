@@ -16,6 +16,7 @@ import asyncio
 import io
 import json
 import logging
+import time
 import zipfile
 from typing import Any
 
@@ -23,7 +24,7 @@ from src.server.database.plugin_subagents import list_plugin_subagents
 from src.server.database.plugins import list_plugin_skill_names
 from src.server.services.user_skills.limits import MAX_CONCURRENT_ARCHIVE_OPS
 from src.server.services.user_skills.materialize import fetch_skill_archive
-from src.server.services.user_skills.validate import archive_file_pairs
+from src.server.services.user_skills.validate import archive_entries, zip_entry
 
 logger = logging.getLogger(__name__)
 
@@ -45,16 +46,21 @@ def _build_zip(
         for name, directory, raw in archives:
             try:
                 # Canonical archives are rooted at the skill name;
-                # archive_file_pairs strips that root with containment guards.
-                pairs = archive_file_pairs(raw)
+                # archive_entries strips that root with containment guards.
+                entries = archive_entries(raw)
             except Exception:
                 logger.warning(
                     "[plugins] export: archive unreadable for skill %r",
                     name, exc_info=True,
                 )
                 continue
-            for rel, data in pairs:
-                zf.writestr(f"skills/{directory}/{rel}", data)
+            for rel, data, executable in entries:
+                info = zip_entry(
+                    f"skills/{directory}/{rel}",
+                    executable=executable,
+                    date_time=time.localtime()[:6],
+                )
+                zf.writestr(info, data)
     return buf.getvalue()
 
 

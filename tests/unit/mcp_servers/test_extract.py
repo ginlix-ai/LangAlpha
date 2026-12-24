@@ -9,7 +9,6 @@ from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 from mcp_servers._extract import (
-    _MAX_FULL_PAGE_CHARS,
     _financial_figures,
     _try_full_page,
     to_markdown,
@@ -171,27 +170,21 @@ class TestHtmlToMarkdownDecision:
         with _mock_converters(traf_return="Good article $9 billion.", full_raises=True):
             assert to_markdown("<html>x</html>") == "Good article $9 billion."
 
-    def test_oversized_full_page_fallback_is_capped(self):
-        """A full-page fallback above the ceiling is truncated to protect context."""
-        full = "$1 billion. " * (_MAX_FULL_PAGE_CHARS // 5)  # ~960k chars, over cap
-        extracted = "Tiny stub."  # < 10% of a >5k page => stub guard returns full
-        with _mock_converters(traf_return=extracted, full_return=full):
-            result = to_markdown("<html>x</html>")
-        assert len(result) <= _MAX_FULL_PAGE_CHARS + 100  # cap + short marker
-        assert result.startswith("$1 billion.")
-        assert result.rstrip().endswith("~100K tokens ...]")
+    def test_only_the_crawler_caps_a_large_fallback(self):
+        from src.tools.web.inhouse.scrapling_crawler import _html_to_markdown, _MAX_FULL_PAGE_CHARS
 
-    def test_full_page_under_cap_is_not_truncated(self):
-        """A full page within the ceiling passes through untouched."""
-        full = "# Press Releases\n" + "\n".join(
-            f"[Item {i}](/n/{i})" for i in range(300)
-        )  # large stub-trigger, but well under the cap
-        assert len(full) < _MAX_FULL_PAGE_CHARS
-        extracted = "# Press Releases\nIntro blurb."
-        with _mock_converters(traf_return=extracted, full_return=full):
-            result = to_markdown("<html>x</html>")
-        assert result == full  # no truncation marker appended
+        full = "$1 billion. " * 40_000
+        with _mock_converters(traf_return="Tiny stub.", full_return=full):
+            assert to_markdown("<html>x</html>") == full
+            result = _html_to_markdown("<html>x</html>")
+        assert result == full[:_MAX_FULL_PAGE_CHARS] + "\n\n[... truncated: page exceeded ~100K tokens ...]"
 
+    def test_crawler_preserves_large_article(self):
+        from src.tools.web.inhouse.scrapling_crawler import _html_to_markdown
+
+        article = "Article text. " * 40_000
+        with _mock_converters(traf_return=article, full_return=article):
+            assert _html_to_markdown("<html>x</html>") == article
 
 
 class TestFullPageNoHeadMetaLeak:

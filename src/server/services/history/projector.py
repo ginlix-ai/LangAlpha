@@ -23,32 +23,37 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 
-from ptc_agent.agent.middleware.background_subagent.workflow.emitter import (
+from harness.agent.middleware.background_subagent.workflow.emitter import (
     WORKFLOW_FRAME_FIELDS,
 )
-from ptc_agent.agent.middleware.compaction.brief import HANDOFF_UI_NAME
-from ptc_agent.agent.middleware.compaction.utils import (
+from harness.agent.middleware.compaction.brief import HANDOFF_UI_NAME
+from harness.agent.middleware.compaction.utils import (
     compaction_summary,
     parse_summary_message,
 )
-from ptc_agent.agent.middleware.compaction.usage_event import token_usage_fields
-from ptc_agent.agent.middleware.plan_close_out import is_close_out_reply
-from ptc_agent.agent.middleware.tool.argument_parsing import parse_tool_args
-from ptc_agent.agent.tools.computer_reach import ran_elsewhere
-from ptc_agent.agent.tools.plan import (
+from harness.agent.middleware.compaction.usage_event import token_usage_fields
+from harness.agent.middleware.tool.argument_parsing import parse_tool_args
+from harness.agent.tools.computer_reach import ran_elsewhere
+from harness.agent.tools.plan import (
     PLAN_ARTIFACT_TYPE,
     PlanStepDict,
     plan_payload,
     settled,
 )
-from ptc_agent.agent.transcript.classify import STEERING_MARKERS, human_kind
-from src.llms.claude_code import PLAN_NOTICE_KEY, QUEUE_EVENT_TYPE
-from src.llms.content_utils import extract_content_with_type
-from src.server.utils.content_normalizer import normalize_text_content
-from src.server.utils.error_sanitization import (
-    sanitize_error_text as _sanitize_error_text,
+from harness.agent.transcript import (
+    STEERING_MARKERS,
+    MemberSender as MemberSender,
+    Written,
+    entry_sender as entry_sender,
+    human_kind,
+    opens_turn as opens_turn,
+    written,
 )
-from src.server.utils.text_phase import agreed_phase, block_phase
+from src.config.cli import CLI_CALLS_KEY
+from src.llms.claude_code import PLAN_NOTICE_KEY, QUEUE_EVENT_TYPE
+from src.llms.content_normalizer import normalize_text_content, tool_result_fields
+from src.utils.error_text import sanitize_error_text as _sanitize_error_text
+from src.server.utils.assistant_content import visible_ai_content
 
 if TYPE_CHECKING:
     from src.server.services.history.slices import SpanDelta
@@ -92,6 +97,18 @@ class HistoryEvent:
     agent: str
     message_id: str | None = None
     data: dict[str, Any] = field(default_factory=dict)
+
+
+#: The opening of a message the server posted (a report-back, a wake).
+NOTICE_OPEN = "<system>"
+
+
+def people_wrote(message: HumanMessage) -> list[Written]:
+    """What people wrote in ``message`` and which member each was, with
+    nothing of what the server posted. The text is empty for a message of
+    files alone."""
+    said = [Written(member, text.strip()) for member, text in written(message)]
+    return [w for w in said if w.member or not w.text.startswith(NOTICE_OPEN)]
 
 
 def messages_to_history_events(
@@ -317,11 +334,7 @@ def _project_ai_message(
     # A compaction before this call: live, its signal fires before the call
     # streams, so the notice sits between the calls it fell between.
     events.extend(_stamped_summary(message, agent))
-    text, reasoning, phase = split_content_blocks(message.content)
-    if is_close_out_reply(message):
-        # Live the plan's close-out is never streamed, and its reasoning is
-        # kept only for the provider: its plan calls alone are shown.
-        text = reasoning = None
+    text, reasoning, phase = visible_ai_content(message)
     tool_calls = _filter_tool_calls(message.tool_calls or [])
 
     if reasoning:
@@ -345,6 +358,14 @@ def _project_ai_message(
         events.append(HistoryEvent("text", agent, message_id, text_data))
 
     if tool_calls:
+        # Only the classification rides the replay line. The program name
+        # stays on the checkpoint for automation settlement.
+        programs = message.response_metadata.get(CLI_CALLS_KEY)
+        if isinstance(programs, dict):
+            tool_calls = [
+                {**call, "cli_call": True} if call.get("id") in programs else call
+                for call in tool_calls
+            ]
         for tool_call in tool_calls:
             if tool_call.get("id"):
                 tool_call_index[tool_call["id"]] = tool_call
@@ -415,26 +436,9 @@ def _project_tool_message(
             )
         )
 
-    content, content_type = normalize_text_content(message.content)
-    artifact = getattr(message, "artifact", None)
-    events.append(
-        HistoryEvent(
-            "tool-result",
-            agent,
-            message_id,
-            {
-                "tool_call_id": message.tool_call_id,
-                "content": content,
-                "content_type": content_type,
-                "artifact": artifact if artifact else None,
-                # The whole status travels, not just the failing one. An
-                # explicit success is what stops a client from reading prose
-                # that merely looks like a failure, so dropping it here would
-                # make the success case indistinguishable from no status.
-                "status": getattr(message, "status", None),
-            },
-        )
-    )
+    data = tool_result_fields(message)
+    data["content"], data["content_type"] = normalize_text_content(message.content)
+    events.append(HistoryEvent("tool-result", agent, message_id, data))
     return events
 
 
@@ -519,44 +523,6 @@ def todo_plan_payload(todos: Any) -> dict[str, Any] | None:
         if isinstance(t, dict)
     ]
     return plan_payload(settled(steps)) if steps else None
-
-
-def split_content_blocks(content: Any) -> tuple[str | None, str | None, str | None]:
-    """Split final-message content into (text, reasoning, phase) parts.
-
-    Unlike ``extract_content_with_type`` on a whole list (which merges every
-    block into one string), replay needs reasoning and text separated so they
-    render in their own channels. The joined text carries a ``phase`` only
-    when every text block agrees on one, since the join collapses them.
-    """
-    if content is None:
-        return None, None, None
-    if isinstance(content, str):
-        return (content or None), None, None
-    blocks = content if isinstance(content, list) else [content]
-    texts: list[str] = []
-    reasonings: list[str] = []
-    phases: list[str | None] = []
-    for block in blocks:
-        if isinstance(block, str):
-            if block:
-                texts.append(block)
-                phases.append(None)
-            continue
-        extracted, content_type = extract_content_with_type(block)
-        if not extracted:
-            continue
-        if content_type == "reasoning":
-            reasonings.append(extracted)
-        else:
-            texts.append(extracted)
-            phases.append(block_phase(block))
-    phase = agreed_phase(phases)
-    return (
-        ("".join(texts) or None),
-        ("\n\n".join(reasonings) or None),
-        phase,
-    )
 
 
 def _filter_tool_calls(tool_calls: list[dict[str, Any]]) -> list[dict[str, Any]]:

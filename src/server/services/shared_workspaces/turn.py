@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from fastapi import HTTPException
 
-from ptc_agent.agent.transcript.sender import MemberSender
+from harness.agent.transcript.sender import MemberSender
 from src.server.contracts.turn_kinds import posted_by_server
 from src.server.database import shared_workspaces as db
 from src.server.database.conversation.senders import stamp_thread_creator
@@ -172,6 +172,12 @@ def _member_sender(user_id: str, name: Optional[str]) -> MemberSender:
     # One line and bounded: the label rides every call of every member.
     shown = " ".join((name or "").split())[:NAME_MAX] or "Member"
     return MemberSender(user_id, f"{shown} ({short})")
+
+
+def member_label(user_id: str, name: Optional[str]) -> str:
+    """The label the model reads ``user_id`` by in a shared workspace,
+    wherever their words are quoted: their sender tag's name."""
+    return _member_sender(user_id, name).name
 
 
 #: The longest name a sender tag spells out.

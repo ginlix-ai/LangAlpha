@@ -22,7 +22,7 @@ from mcp.shared.auth import OAuthMetadata
 from src.server.app import mcp_oauth as mod
 from src.server.services.mcp_oauth import connect
 from src.server.services.mcp_oauth.connect import McpOAuthError, McpServerMoved
-from src.server.utils.egress_guard import PinnedTarget
+from src.utils.egress_guard import PinnedTarget
 
 
 def _request():
@@ -87,7 +87,10 @@ async def test_a_registration_the_server_refused_is_unprocessable_not_a_crash(
     monkeypatch.setattr(
         connect, "_discover", AsyncMock(return_value=(None, metadata, issuer, None))
     )
-    monkeypatch.setattr(connect, "get_connection", AsyncMock(return_value=None))
+    monkeypatch.setattr(connect, "get_refresh_bundle", AsyncMock(return_value=None))
+    # Both asked before the registration, which is what this test is about.
+    monkeypatch.setattr("src.utils.egress_guard.pin_public_url", AsyncMock())
+    monkeypatch.setattr(connect, "encryption_configured", lambda: True)
     monkeypatch.setattr(
         connect,
         "pinned_send",

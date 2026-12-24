@@ -16,7 +16,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from redis.exceptions import ResponseError
 
-from src.server.services.report_back.handoff import keys, retired_names
+from src.server.contracts import handoff_keys as keys
+from src.server.services.report_back.handoff import retired_names
 
 CACHE = "src.utils.cache.redis_cache.get_cache_client"
 

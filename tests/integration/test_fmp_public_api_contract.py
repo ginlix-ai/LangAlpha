@@ -307,6 +307,15 @@ class TestNewsDataSourceContract:
 # ---------------------------------------------------------------------------
 
 
+def _check_sections(result, *sections):
+    data = result["data"]
+    assert result["count"] == sum(map(len, data.values()))
+    for section in sections:
+        assert data[section], section
+        dates = [row["date"] for row in data[section]]
+        assert dates == sorted(dates), section
+
+
 @skip_no_fmp
 class TestFundamentalsMcpContract:
     async def test_get_financial_statements_income(self):
@@ -326,7 +335,7 @@ class TestFundamentalsMcpContract:
         assert "error" not in result, result.get("error")
         assert result["count"] > 0
         row = result["data"][0]
-        assert "totalAssets" in row
+        assert "total_assets" in row
 
     async def test_get_financial_statements_cash(self):
         from plugins.langalpha_market_data.fundamentals_mcp_server import get_financial_statements
@@ -335,35 +344,28 @@ class TestFundamentalsMcpContract:
         assert "error" not in result, result.get("error")
         assert result["count"] > 0
         row = result["data"][0]
-        assert has_any(row, "operatingCashFlow", "netCashProvidedByOperatingActivities")
+        assert has_any(row, "operating_cash_flow", "net_cash_provided_by_operating_activities")
 
     async def test_get_financial_statements_all(self):
         from plugins.langalpha_market_data.fundamentals_mcp_server import get_financial_statements
 
         result = await get_financial_statements(SYMBOL, statement_type="all", limit=1)
         assert "error" not in result, result.get("error")
-        assert result["count"]["income_statement"] >= 1
-        assert result["count"]["balance_sheet"] >= 1
-        assert result["count"]["cash_flow"] >= 1
+        _check_sections(result, "income_statement", "balance_sheet", "cash_flow")
 
     async def test_get_financial_ratios(self):
         from plugins.langalpha_market_data.fundamentals_mcp_server import get_financial_ratios
 
         result = await get_financial_ratios(SYMBOL, limit=2)
         assert "error" not in result, result.get("error")
-        assert result["count"]["key_metrics"] > 0
-        assert result["count"]["ratios"] > 0
+        _check_sections(result, "key_metrics", "ratios")
 
     async def test_get_growth_metrics(self):
         from plugins.langalpha_market_data.fundamentals_mcp_server import get_growth_metrics
 
         result = await get_growth_metrics(SYMBOL, limit=3)
         assert "error" not in result, result.get("error")
-        # The bug surfaces here today: financial-growth works on v3, but
-        # balance-sheet-growth / cash-flow-growth return [] on v3.
-        # Stable returns rich data for both.
-        assert result["count"]["financial_growth"] > 0
-        assert result["count"]["income_statement_growth"] > 0
+        _check_sections(result, "financial_growth", "income_statement_growth")
 
     async def test_get_insider_trades(self):
         from plugins.langalpha_market_data.fundamentals_mcp_server import get_insider_trades
@@ -377,9 +379,7 @@ class TestFundamentalsMcpContract:
 
         result = await get_dividends_and_splits(SYMBOL)
         assert "error" not in result, result.get("error")
-        assert "dividends" in result["data"]
-        assert "splits" in result["data"]
-        assert result["count"]["dividends"] > 0
+        _check_sections(result, "dividends", "splits")
 
     async def test_get_shares_float(self):
         from plugins.langalpha_market_data.fundamentals_mcp_server import get_shares_float
@@ -388,7 +388,7 @@ class TestFundamentalsMcpContract:
         assert "error" not in result, result.get("error")
         assert result["count"] > 0
         row = result["data"][0]
-        assert has_any(row, "floatShares", "outstandingShares", "freeFloat")
+        assert has_any(row, "float_shares", "outstanding_shares", "free_float_fraction")
 
     async def test_get_key_executives(self):
         from plugins.langalpha_market_data.fundamentals_mcp_server import get_key_executives
@@ -400,7 +400,7 @@ class TestFundamentalsMcpContract:
     async def test_get_technical_indicator_rsi(self):
         from plugins.langalpha_market_data.fundamentals_mcp_server import get_technical_indicator
 
-        result = await get_technical_indicator(SYMBOL, indicator="rsi", period=14)
+        result = await get_technical_indicator(SYMBOL, indicator="rsi", lookback=14)
         assert "error" not in result, result.get("error")
         assert result["count"] > 0
         row = result["data"][0]
@@ -429,7 +429,7 @@ class TestMacroMcpContract:
         from plugins.langalpha_market_data.macro_mcp_server import get_treasury_rates
 
         result = await get_treasury_rates(
-            from_date="2025-03-01", to_date="2025-03-05",
+            start_date="2025-03-01", end_date="2025-03-05",
         )
         assert "error" not in result, result.get("error")
         assert result["count"] > 0
@@ -438,7 +438,7 @@ class TestMacroMcpContract:
         from plugins.langalpha_market_data.macro_mcp_server import get_earnings_calendar
 
         result = await get_earnings_calendar(
-            from_date="2025-01-27", to_date="2025-01-31",
+            start_date="2025-01-27", end_date="2025-01-31",
         )
         assert "error" not in result, result.get("error")
         assert result["count"] > 0
@@ -453,7 +453,7 @@ class TestMacroMcpContract:
 
 @skip_no_fmp
 class TestPriceDataMcpContract:
-    """Cover FMP-fallback paths. ginlix-data is preferred when available;
+    """Cover FMP-fallback paths. LangAlpha Data is preferred when available;
     these tests pin the FMP-side contract.
     """
 
@@ -464,21 +464,21 @@ class TestPriceDataMcpContract:
         assert "error" not in result, result.get("error")
         assert result["symbol"] == SYMBOL
         assert result["count"] > 0
-        row = result["rows"][0]
+        row = result["data"][0]
         for key in ("date", "open", "high", "low", "close", "volume"):
             assert key in row
 
     async def test_get_asset_data_commodity(self):
         from plugins.langalpha_market_data.price_data_mcp_server import get_asset_data
 
-        result = await get_asset_data("GCUSD", asset_type="commodity")
+        result = await get_asset_data("GCUSD", asset_class="commodity")
         assert "error" not in result, result.get("error")
         assert result["count"] > 0
 
     async def test_get_asset_data_crypto(self):
         from plugins.langalpha_market_data.price_data_mcp_server import get_asset_data
 
-        result = await get_asset_data("BTCUSD", asset_type="crypto")
+        result = await get_asset_data("BTCUSD", asset_class="crypto")
         assert "error" not in result, result.get("error")
         assert result["count"] > 0
 

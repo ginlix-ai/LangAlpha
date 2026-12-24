@@ -1,10 +1,11 @@
-import { useEffect, useId, useState } from 'react';
-import { Navigate, useNavigate } from 'react-router';
+import { useId, useState } from 'react';
+import { Navigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { WizardStepHeader } from '@/components/ui/wizard';
 import { useOnboardingProgress } from '@/hooks/useOnboardingProgress';
-import { canAddThisMac, isDesktopShell } from '@/lib/desktop';
+import { canAddThisMac, desktop, isDesktopShell } from '@/lib/desktop';
 import { useThisMacAvailability } from '@/pages/ChatAgent/hooks/useRemoteControl';
+import { setupFinished } from '../answers/setupSteps';
 import { SetupFooter } from '../SetupFooter';
 import { SetupNote, StepError, StepKicker, StepLoadFailed, StepLoading } from '../answers/parts';
 import { useSetupFacts } from '../answers/useSetupFacts';
@@ -21,49 +22,59 @@ const T = 'setup:continueMac';
  * that could be paired and was never asked goes to the pair prompt first,
  * which comes back here.
  */
-export default function ContinueStep() {
+export default function ContinueStep({ inPlace = false }: { inPlace?: boolean }) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const headingId = useId();
   const setup = useSetupFacts();
   const { update, isUpdating } = useOnboardingProgress();
-  const shell = canAddThisMac();
+  // The pairing detour belongs to entry. Never navigate away from a draft.
+  const shell = !inPlace && canAddThisMac();
   const availability = useThisMacAvailability({ enabled: shell, poll: false });
   const [saveFailed, setSaveFailed] = useState(false);
+  const [choice, setChoice] = useState<'app' | 'browser' | null>(null);
   const progress = setup.progress;
 
-  const unasked = shell && !!progress && progress.this_mac === null && availability.offered && availability.added === false;
-  useEffect(() => {
-    if (unasked) navigate('/setup/this-mac', { replace: true });
-  }, [unasked, navigate]);
-
+  const done = setupFinished(progress) || setup.next === 'done';
+  const unasked = shell && !done && !!progress && progress.this_mac === null
+    && availability.offered && availability.added === false;
   // Only the Mac app takes setup over: a browser here (the pair prompt's
   // way on, or the address typed) goes where setup resumes instead.
+  if (done || choice === 'browser') return <Navigate to="/" replace />;
   if (!isDesktopShell()) return <Navigate to="/setup" replace />;
   if (setup.progressFailed && !progress) return <StepLoadFailed onRetry={setup.retryProgress} />;
   if (shell && availability.settled && availability.serverFailed) return <StepLoadFailed onRetry={availability.retryServer} />;
   if (setup.factsFailed) return <StepLoadFailed onRetry={setup.retryFacts} />;
-  if (setup.isLoading || !setup.answers || !setup.facts || !setup.next || (shell && !availability.settled) || unasked) {
+  if (progress && !setup.answers) return <Navigate to="/setup" replace />;
+  if (unasked) return <Navigate to="/setup/this-mac" replace />;
+  if (setup.isLoading || !setup.answers || !setup.facts || !setup.next || (shell && !availability.settled)) {
     return <StepLoading />;
   }
 
-  const paired = progress?.this_mac === 'paired' || availability.added === true;
-  const items = leftItems(setup.rail, setup.next, setup.answers, paired);
+  // An inline choice resumes through the parent's live record.
+  if (!inPlace && (progress?.setup_on === 'app' || choice === 'app')) {
+    return <Navigate to={setup.nextPath ?? '/setup'} replace />;
+  }
+  const mac = desktop?.platform === 'darwin';
+  const paired = mac && (progress?.this_mac === 'paired' || availability.added === true);
+  const items = leftItems(setup.rail, setup.next, setup.answers, { paired, hasWelcome: setup.hasWelcome });
   const choose = async (setupOn: 'app' | 'browser') => {
     setSaveFailed(false);
     try {
       await update({ setup_on: setupOn });
+      setChoice(setupOn);
     } catch {
       setSaveFailed(true);
-      return;
     }
-    navigate(setupOn === 'app' ? setup.nextPath ?? '/setup' : '/', { replace: true });
   };
 
   return (
     <div>
-      <StepKicker>{t(paired ? 'setup:thisMac.paired.title' : `${T}.kickerNotPaired`)}</StepKicker>
-      <WizardStepHeader titleId={headingId} title={t(`${T}.title`)} helper={t(paired ? `${T}.leadPaired` : `${T}.leadNotPaired`)} />
+      {mac && <StepKicker>{t(paired ? 'setup:thisMac.paired.title' : `${T}.kickerNotPaired`)}</StepKicker>}
+      <WizardStepHeader
+        titleId={headingId}
+        title={t(mac ? `${T}.title` : `${T}.appTitle`)}
+        helper={t(mac && !paired ? `${T}.leadNotPaired` : `${T}.leadPaired`)}
+      />
       <ProgressList testId="continue-left">
         {items.map((item, i) => (
           <li key={item} className="flex items-center gap-3 px-4 py-3 text-sm" style={{ borderColor: 'var(--color-border-muted)', color: 'var(--color-text-primary)' }}>
@@ -74,7 +85,7 @@ export default function ContinueStep() {
             >
               {i + 1}
             </span>
-            {t(`${T}.left.${item}`)}
+            {t(item === 'server' ? 'setup:server.title' : `${T}.left.${item}`)}
           </li>
         ))}
       </ProgressList>

@@ -26,7 +26,7 @@ async def thread_id(seed_workspace, patched_get_db_connection):
         conversation_thread_id=tid,
         workspace_id=str(seed_workspace["workspace_id"]),
         current_status="in_progress",
-        msg_type="ptc",
+        msg_type="agent",
     )
     return tid
 
@@ -40,7 +40,7 @@ async def _run(thread_id: str, user_id: str | None = None) -> str:
         thread_id=thread_id,
         request_key=str(uuid.uuid4()),
         metadata={
-            "msg_type": "ptc",
+            "msg_type": "agent",
             "automation_execution_id": str(uuid.uuid4()),
         },
         user_id=user_id,

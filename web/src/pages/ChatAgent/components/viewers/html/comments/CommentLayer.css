@@ -108,7 +108,7 @@
   z-index: 1;
   border: 1.5px dashed var(--color-accent-primary);
   border-radius: 4px;
-  background: color-mix(in srgb, var(--color-accent-primary) 7%, transparent);
+  background: color-mix(in srgb, var(--color-graphite) 7%, transparent);
   pointer-events: none;
   opacity: 0;
   transition-property: opacity, transform, width, height;
@@ -147,7 +147,7 @@
 .page-comments-part[data-tone='marked'] {
   border-style: dashed;
   border-color: var(--color-accent-primary);
-  background: color-mix(in srgb, var(--color-accent-primary) 7%, transparent);
+  background: color-mix(in srgb, var(--color-graphite) 7%, transparent);
 }
 .page-comments-part[data-still] {
   transition: none;

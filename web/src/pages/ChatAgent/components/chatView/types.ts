@@ -1,5 +1,5 @@
 /** ChatView's local type contracts, carved out of ChatView.tsx (5.9b). */
-import type { WidgetContextSnapshot } from '@/pages/Dashboard/widgets/framework/contextSnapshot';
+import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import type { AttachmentMeta } from '../../utils/fileUpload';
 import type { SubagentTokenUsage } from '../../utils/tokenUsage';
 
@@ -22,7 +22,7 @@ export interface LocationState {
   reasoningEffortOverride?: string;
   fastModeOverride?: boolean;
   /**
-   * The Subagents toggle of the PTC composer that sent `initialMessage`, for
+   * The Subagents toggle of the composer that sent `initialMessage`, for
    * the thread that send starts. Absent leaves it to the user's default.
    */
   subagentsAllowed?: boolean;
@@ -48,14 +48,14 @@ export interface LocationState {
   draftAppend?: boolean;
   /**
    * The first send opens its turn with no message of its own, its
-   * `initialMessage` empty (`SendOptions.hiddenOpener`): the welcome flow
-   * asking the agent where to start (pages/Onboarding/welcome/kickoff.ts).
+   * `initialMessage` empty (`SendOptions.hiddenOpener`): a welcome flow
+   * asking the agent where to start.
    */
   hiddenOpener?: boolean;
   /** The title of the thread the first send creates (`SendOptions.threadTitle`). */
   threadTitle?: string;
   /**
-   * Opened by the welcome flow's hand-off, a view transition that holds the
+   * Opened by a welcome flow's hand-off, a view transition that holds the
    * page until this view draws the first send (pages/Onboarding/welcome/
    * handoff.ts). The send goes out at once, and no empty chat is drawn while
    * it does.
@@ -66,12 +66,18 @@ export interface LocationState {
   /**
    * The backend turn index to open the thread at: its opening bubble is
    * brought under the viewport top and tinted, with older pages loaded back
-   * to it (useFocusTurn). The command palette's "In conversations" hit. A
-   * turn the thread does not have leaves the reader at the newest one.
+   * to it (useFocusTurn), where a linked thread opens. A missing turn or an
+   * explicit 'latest' opens at the newest message instead of restoring the
+   * saved position. A search's find is in the address (utils/findRoute.ts).
    */
-  focusTurn?: number;
+  focusTurn?: number | 'latest';
+  /** When a link names the original run, ignore a replacement at this index. */
+  focusRunId?: string;
   fromThreadId?: string;
   fromWorkspaceId?: string;
+  /** Whether `fromThreadId` is a Home thread, which the back button names as
+   *  the Chief of Staff. Absent from a hand-off, which only Home makes. */
+  fromHome?: boolean;
   /**
    * Widget context snapshots forwarded from the dashboard's send. Re-seeds
    * the chat input's deck rail on mount so the user sees the same chips they
@@ -80,12 +86,12 @@ export interface LocationState {
    * the bus state powers the visual chips and any follow-up the user types.
    */
   widgetSnapshots?: WidgetContextSnapshot[];
-  /** What MarketView's chart showed at the send, for `initialMessage`'s `chart_views`. */
-  chartViews?: import('@/pages/MarketView/types/chartView').ChartView[];
+  /** What the page's packs add to `initialMessage`'s request (MarketView's chart view). */
+  packContext?: import('@/packs/wire').PackRequestContext;
   /**
    * Skill names to preload as hidden skills (chart-annotation forwarding from
    * MarketView). Merged into `additionalContext` as `{type:'skills',name}` on
-   * the auto-fire send so hidden skills stay active on the PTC side.
+   * the auto-fire send so hidden skills stay active in the thread it starts.
    */
   skills?: string[];
   [key: string]: unknown;
@@ -100,6 +106,7 @@ export interface SubagentMessage {
 }
 
 export interface AgentInfo {
+  model?: import('@/types/chat').RunModel;
   id: string;
   name: string;
   displayName?: string;
@@ -118,7 +125,6 @@ export interface AgentInfo {
   currentTool: string;
   messages: SubagentMessage[];
   isActive: boolean;
-  isMainAgent: boolean;
   /** Owning workflow run's agent id (`task:<id>`) for workflow-owned children. */
   ownerTaskId?: string;
   /** Reduced workflow-run progress, present only on a workflow run task. */

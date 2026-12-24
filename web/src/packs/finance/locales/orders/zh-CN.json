@@ -1,0 +1,135 @@
+{
+  "empty": {
+    "noOrders": "暂无订单。 Agent 下单后会显示在这里。",
+    "noBrokerage": "尚未连接券商。连接之后， Agent 下的每一笔订单都会显示在这里。",
+    "noBrokerageAction": "连接券商"
+  },
+  "noMatches": "没有符合筛选条件的订单。",
+  "loadFailed": "订单加载失败。",
+  "loadMoreFailed": "无法加载更多订单。",
+  "loadMore": "加载更多",
+  "loading": "加载中",
+  "hideValues": "隐藏金额",
+  "showValues": "显示金额",
+  "state": {
+    "label": "显示",
+    "all": "全部",
+    "open": "进行中",
+    "filled": "已成交",
+    "unfilled": "未成交",
+    "handedOff": "已移交"
+  },
+  "filter": {
+    "vendor": "券商",
+    "mode": "订单模式",
+    "assetClass": "资产类别",
+    "allVendors": "全部券商",
+    "allModes": "全部模式",
+    "allAssetClasses": "全部资产"
+  },
+  "openOrders": "进行中",
+  "today": "今天",
+  "yesterday": "昨天",
+  "undated": "无日期",
+  "review": "去审批",
+  "filledOf": "已成交 {{filled}} / {{total}}",
+  "filledQty": "已成交 {{filled}}",
+  "asOf": "截至 {{time}}",
+  "at": "均价 {{price}}",
+  "stopAt": "止损价 {{price}}",
+  "amendTitle": "{{action}}：{{trade}}",
+  "amendment": {
+    "replace": "已发送改单：{{terms}}",
+    "terms": "{{qty}}，价格 {{price}}",
+    "cancel": "已发送撤单"
+  },
+  "watched": "在别处下单",
+  "action": {
+    "place": "下单",
+    "replace": "改单",
+    "cancel": "撤单",
+    "confirm": "确认",
+    "stage": "预设",
+    "unstage": "取消预设",
+    "exercise": "行权",
+    "cancel_exercise": "取消行权",
+    "watch": "关注中"
+  },
+  "side": {
+    "buy": "买入",
+    "sell": "卖出",
+    "sell_short": "卖空",
+    "buy_to_cover": "买入平仓"
+  },
+  "orderType": {
+    "market": "市价",
+    "limit": "限价",
+    "stop": "止损",
+    "stop_limit": "止损限价",
+    "market_if_touched": "触价市价",
+    "limit_if_touched": "触价限价",
+    "auction": "集合竞价",
+    "auction_limit": "竞价限价"
+  },
+  "timeInForce": {
+    "day": "当日有效",
+    "gtc": "撤销前有效",
+    "overnight": "夜盘有效",
+    "overnight_next_day": "夜盘至次日",
+    "at_the_open": "开盘时执行"
+  },
+  "session": {
+    "rth": "常规时段",
+    "rth_plus_ext": "含盘前盘后",
+    "overnight": "夜盘",
+    "all_day": "全天"
+  },
+  "assetClass": {
+    "equity": "股票",
+    "option": "期权",
+    "option_combo": "期权组合",
+    "future": "期货",
+    "crypto": "加密货币",
+    "warrant": "权证",
+    "other": "其他"
+  },
+  "optionRight": {
+    "C": "看涨",
+    "P": "看跌"
+  },
+  "detail": {
+    "title": "订单",
+    "notFound": "无法查看这笔订单。",
+    "loadFailed": "暂时无法加载这笔订单，正在重试。",
+    "order": "订单",
+    "stop": "止损价",
+    "filled": "已成交",
+    "filledAt": "{{qty}}，均价 {{price}}",
+    "fees": "费用",
+    "duration": "有效期",
+    "account": "账户",
+    "note": "备注",
+    "timeline": "时间线",
+    "proposed": "发起",
+    "approved": "你已批准",
+    "declined": "你已拒绝",
+    "noApproval": "无需询问直接发送",
+    "sent": "已发往 {{vendor}}",
+    "waitingApproval": "等待你批准",
+    "waitingBroker": "等待 {{vendor}} 回应",
+    "openThread": "打开对话",
+    "reviewThread": "在对话中审批",
+    "technical": "技术信息",
+    "failureKind": "失败类别",
+    "failureCode": "失败代码",
+    "route": "路由：{{key}}",
+    "target": "目标订单",
+    "assetClass": "资产类别",
+    "instrument": "标的",
+    "tool": "工具",
+    "vendorOrderId": "券商订单号",
+    "approvalId": "审批编号",
+    "attemptId": "记录编号",
+    "parent": "针对的记录"
+  }
+}

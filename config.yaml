@@ -118,7 +118,7 @@ features:
 #                                    trading instead.
 # policy:
 #   models:
-#     allowed: [claude-sonnet-5-5, claude-haiku-5-5]
+#     allowed: [claude-sonnet-5-6, claude-haiku-5-5]
 #   own_model_access:
 #     api_keys: false
 #     subscriptions: false
@@ -152,9 +152,44 @@ module_log_levels:
   src.tools: INFO
   src.deep_research: INFO
 
-# CORS Settings
-allowed_origins:
-  - "*"
+# CORS: the origins whose pages may read this server's responses. Empty is the
+# app's own (SERVER_BASE_URL and PUBLIC_APP_URL); list others only where the web
+# app is served from an origin of its own. "*" lets any page read them, never
+# with credentials, and an open-source server refuses other pages' requests
+# whatever this says.
+allowed_origins: []
+
+# Packs: the product areas this deployment runs, each a folder with a pack.py
+# in src/packs/ or in a pack root below, loaded in this order. A deployment
+# lists the packs it runs; an empty list runs none, and leaving the key out
+# runs finance.
+packs:
+  - finance
+
+# Pack roots: more folders to find packs in, relative to the repository, after
+# src/packs/. Leaving the key out finds packs in src/packs/ alone. A root must
+# be inside the backend image to be found there: the image copies src/,
+# plugins/ and the folders deploy/Dockerfile.backend lists, so a deployment
+# with a root of its own adds it to the image. The sample pack, `example`, is
+# found with:
+# pack_roots:
+#   - examples/packs
+
+# Product: the name people read, the agent's first sentence about itself, and
+# the product's pages. A block that leaves out name runs as LangAlpha, each key
+# it leaves out taking LangAlpha's value, as leaving the block out does. A
+# block with another name gives its own identity and has only the pages its
+# links list. LangAlpha's values, for reference:
+# product:
+#   name: LangAlpha         # none of { } " \ $ ` or a control character
+#   identity: "You are LangAlpha Agent, created by Ginlix AI."
+#   links:                  # http:// or https:// URLs. null for no pages; a
+#                           # link null, or left out under another name, for
+#                           # a page the product does not have
+#     docs: https://docs.langalpha.ai
+#     download: https://langalpha.ai/download
+#   opening: null           # the app's path to open on, starting with one /;
+#                           # null leaves it to the packs
 
 
 # =============================================================================
@@ -230,8 +265,6 @@ redis:
     workflow_status: 3600   # Completed/cancelled workflow status key TTL (1 hour)
     cancel_flag: 300        # Workflow cancel flag TTL (5 minutes)
     market_watch: 21600     # Market watch list TTL (6 hours)
-    memo_metadata_inflight: 300  # Cross-worker visibility of in-flight memo metadata tasks (5 minutes)
-    memo_metadata_cancel: 60     # Cooperative cross-worker cancel flag for memo metadata (1 minute)
 
     # Per-interval OHLCV cache TTLs (≈ interval_seconds × 1.5)
     # SWR soft threshold stays at 50% of these values
@@ -260,13 +293,44 @@ redis:
 # A provider may appear twice to hold different chain positions per
 # capability — its entries share one underlying client and are only tried
 # once per request.
+#
+# langalpha-data-bars (not in the chain below; add it to use it) serves daily
+# and intraday bars from LangAlpha Data's protocol bars route for the markets
+# its entry names, and nothing outside them. Name each market (hk, jp): all or
+# non-us would also take markets other entries serve. Equities are asked for
+# split-adjusted bars; a series is labelled, cached and credited by the
+# publisher, price treatment and tier its header states. A 404 is no data; any
+# other failure, a 422 for a treatment it cannot serve included, falls through
+# to the next provider, as does an interval the route has no schema for, so
+# each such request records a fallback. It serves no quotes, so
+# snapshot_markets: [] keeps quotes on the rest of the chain.
+#
+# Put it first: below the yfinance slot that holds non-US intraday, a market's
+# intraday bars stay on yfinance and only its daily bars reach this source. An
+# index reaches it only where the chain routes the index to that market; a
+# family index on the index routes (HSI) is read by its US spelling and keeps
+# its present sources. A market configured here takes no live ticks into its
+# cached series, so one the live feed covers loses the tick merge. For
+# example, as the first entry under providers:
+#
+#   - name: langalpha-data-bars
+#     markets: [hk]
+#     snapshot_markets: []
+#
+# The agent's sandbox price tool reads a market's daily or intraday bars from
+# the same route wherever this list reads them from this entry first, and
+# reads a symbol's market as the chain does. It reads us and cn on its other
+# paths. The server's LANGALPHA_DATA_BARS_DAILY_MARKETS or
+# LANGALPHA_DATA_BARS_INTRADAY_MARKETS, when set, replaces what the sandbox
+# is given for that kind of bar. A routing ruleset reorders the chain for the
+# cells it measured; the sandbox follows this list.
 market_data:
   providers:
     - name: langalpha-data
       markets: [us]          # US equities only
     - name: tushare
-      markets: [cn]          # A-share daily bars (qfq-adjusted), served by ginlix-data
-      intraday_markets: []   # ginlix-data's minute history is short, so intraday
+      markets: [cn]          # A-share daily bars (qfq-adjusted), served by LangAlpha Data
+      intraday_markets: []   # LangAlpha Data's minute history is short, so intraday
                              # stays on the fallbacks; the probe ruleset
                              # (data_routing.yaml) can override this
       snapshot_markets: [cn] # realtime A-share quotes (equities; indices/ETFs
@@ -329,7 +393,7 @@ thread_search:
 
 # RunWorkflow programmatic subagent orchestration
 workflow:
-  enabled: true                  # Expose the RunWorkflow tool to the PTC main agent
+  enabled: true                  # Expose the RunWorkflow tool to the main agent
   memory_limit_mb: 128           # QuickJS heap limit per workflow run (MB)
   cpu_budget_s: 30.0             # Continuous-JS interrupt budget; host awaits excluded (seconds)
   schema_max_bytes: 4096         # Max serialized dispatch schema size (bytes)

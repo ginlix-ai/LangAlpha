@@ -3,7 +3,7 @@ import { Layers, Pencil, Power, Trash2 } from 'lucide-react';
 import { ConfirmStrip } from '@/components/mcp/McpPrimitives';
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import type { SkillInfo } from '@/pages/ChatAgent/utils/api';
-import { isPluginOwned, isPluginSuppressed, skillScopeId } from '../../utils/provenance';
+import { isPluginOwned, isPluginSuppressed, scopeWorkspaceId, skillScope } from '../../utils/provenance';
 import { useWorkspaceOptions } from '../../hooks/useWorkspaceOptions';
 import { CellMenu, CellState } from '../surface/Surface';
 import { SkillCell } from './componentCells';
@@ -13,6 +13,9 @@ import { SkillCell } from './componentCells';
  * reaches, its command and removal live in its menu, and its page carries the
  * full controls. Only a skill the user added can be removed; one a plugin
  * brought goes with the plugin, and a built-in one is switched off instead.
+ *
+ * An own skill whose name an organization skill takes says so in place of its
+ * description. The organization's own rows are `OrgSkillCell`'s.
  */
 export function SkillListCell({
   skill,
@@ -43,8 +46,10 @@ export function SkillListCell({
 }) {
   const { t } = useTranslation();
   // A disable recorded at the account tier cannot be undone from a workspace
-  // view, so the switch holds there.
+  // view, so the switch holds there. A shadowed skill's switch would reach
+  // the organization's skill of its name instead, so it holds too.
   const lockedByUserTier = skill.disabled_scope === 'user';
+  const shadowed = !!skill.shadowed_by_org;
 
   if (confirmingRemove) {
     return (
@@ -64,16 +69,19 @@ export function SkillListCell({
       name={skill.name}
       skill={skill}
       meta={meta}
+      line={shadowed ? t('plugins:skillsPage.shadowedByOrgShort') : null}
       trailing={
         isPluginSuppressed(skill) ? (
           <CellState state="off" label={t('plugins:skillsPage.pluginOff')} />
+        ) : shadowed ? (
+          <CellState state="warn" label={t('plugins:skillsPage.shadowedByOrg')} />
         ) : undefined
       }
       onOpen={onOpen}
       menu={
         <CellMenu label={t('mcp:row.actionsAria', { name: skill.name })}>
           <DropdownMenuItem
-            disabled={toggling || lockedByUserTier}
+            disabled={toggling || lockedByUserTier || shadowed}
             onSelect={() => onToggle(!skill.enabled)}
           >
             <Power className="h-3.5 w-3.5" />
@@ -126,7 +134,7 @@ function RemoveConfirm({
 }) {
   const { t } = useTranslation();
   const { nameById } = useWorkspaceOptions();
-  const workspaceId = skillScopeId(skill);
+  const workspaceId = scopeWorkspaceId(skillScope(skill));
   const message = workspaceId
     ? t('plugins:skillsPage.removeConfirmIn', {
         skill: skill.name,

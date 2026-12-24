@@ -1,14 +1,14 @@
-"""Tests for ptc_agent.core.sandbox dataclasses, enums, and helper functions.
+"""Tests for harness.core.sandbox dataclasses, enums, and helper functions.
 
 Tests the public data structures and pure utility functions without
-instantiating the full PTCSandbox (which requires Daytona credentials).
+instantiating the full Sandbox (which requires Daytona credentials).
 """
 
 import hashlib
 from pathlib import Path
 
 
-from ptc_agent.core.sandbox import (
+from harness.core.sandbox import (
     SandboxTransientError,
     SyncResult,
     _DaytonaRetryPolicy,

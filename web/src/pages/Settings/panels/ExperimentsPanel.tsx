@@ -88,14 +88,14 @@ function OrgSetRow({ feature, nested }: { feature: ExperimentFeature; nested: bo
       label={<FeatureName label={copy.label} preview={!!feature.preview} />}
       description={t('organization.twoSentences', {
         first: copy.description,
-        next: t(feature.enabled ? 'organization.features.keptOn' : 'organization.features.turnedOff', {
+        next: t(feature.enabled ? 'org:organization.features.keptOn' : 'org:organization.features.turnedOff', {
           who: organizationName ?? t('organization.who.yourOrganizationStart'),
         }),
       })}
       inline
     >
       <span className="text-[0.8125rem]" style={{ color: 'var(--color-text-secondary)' }}>
-        {feature.enabled ? t('organization.features.on') : t('organization.features.off')}
+        {feature.enabled ? t('org:organization.features.on') : t('org:organization.features.off')}
       </span>
     </SettingRow>
   );

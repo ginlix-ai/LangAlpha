@@ -39,7 +39,7 @@ const computer = (o: Partial<Computer>): Computer => ({
 });
 
 const sshTarget = (helper: boolean) => ({
-  host: 'h', port: 22, username: 'u', fingerprint: 'SHA256:x', tunnel: false, tunnel_connected: false, helper,
+  host: 'h', port: 22, username: 'u', fingerprint: 'SHA256:x', tunnel: false, tunnel_connected: false, helper, os: helper ? 'Darwin' : undefined,
 });
 
 const COMPUTERS = [
@@ -64,11 +64,7 @@ function renderPanel() {
           workspaceThreads={{}}
           currentWorkspaceId={null}
           currentThreadId={null}
-          agents={[]}
-          activeAgentId={null}
           expandWorkspace={vi.fn()}
-          onSelectAgent={vi.fn()}
-          onRemoveAgent={vi.fn()}
           onNavigateThread={vi.fn()}
         />
       </QueryClientProvider>

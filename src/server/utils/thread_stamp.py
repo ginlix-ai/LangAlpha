@@ -18,11 +18,33 @@ _QUOTE_OR_CHIP = re.compile(
 # Cut short, by this scan or by what a client clips a first query to.
 _UNCLOSED_QUOTE = re.compile(r'<quote source="[^"]*(?:">|$)')
 _CUT_TAG = re.compile(r"</?[a-z]*$")
+# Stands in for the `<` of a tag that has no close after it, the same length, so
+# no match moves: the patterns above are lazy and would scan to the end from it.
+_HELD = "\ue000"
+# A placeholder the person typed is marked, so only a held tag is put back.
+_TYPED_HELD = _HELD + "\ue001"
+_HELD_TAGS = (('<quote source="', "</quote>"), ("<reply>", "</reply>"))
+
+
+def _hold(text: str) -> str:
+    text = text.replace(_HELD, _TYPED_HELD)
+    for opener, closer in _HELD_TAGS:
+        last = text.rfind(closer)
+        tail = last + len(closer) if last >= 0 else 0
+        text = text[:tail] + text[tail:].replace(opener, _HELD + opener[1:])
+    return text
+
+
+def _release(text: str) -> str:
+    for opener, _ in _HELD_TAGS:
+        text = text.replace(_HELD + opener[1:], opener)
+    return text.replace(_TYPED_HELD, _HELD)
 
 
 def _read(scanned: str) -> tuple[str, list[str], str]:
     """What the user said, with their replies in place, what they quoted, and
     the chips the message trails."""
+    scanned = _hold(scanned)
     said: list[str] = []
     quoted: list[str] = []
     at = 0
@@ -37,18 +59,28 @@ def _read(scanned: str) -> tuple[str, list[str], str]:
             chips = scanned[match.start() :].strip()
             break
         said.append(f"{typed} {match[2] or ''} ")
-        if passage := match[1].strip():
+        if passage := _release(match[1]).strip():
             quoted.append(passage)
         at = match.end()
     else:
         chips = ""
-    rest = "".join([*said, scanned[at:]])
+    chips = _release(chips)
+    rest = _release("".join([*said, scanned[at:]]))
     # Only an opener with no closer after it was cut short; one before a closer is
     # part of an example the person typed.
     cut = rest.rfind("</quote>") + 1
     rest = rest[:cut] + _UNCLOSED_QUOTE.sub(" ", rest[cut:])
     rest = _CUT_TAG.sub("", rest).replace("<reply>", " ")
     return rest.strip(), quoted, chips
+
+
+def typed_words(message: str) -> str:
+    """What the user typed in a message, without the tags a quote of theirs
+    travels in and the chips it trails; what they quoted when that is all."""
+    if "<quote " not in message and not _QUOTE_OR_CHIP.search(message):
+        return message.strip()
+    said, quoted, _ = _read(message)
+    return said or (quoted[0] if quoted else message.strip())
 
 
 def stamped_title(first_query: str) -> str:

@@ -10,7 +10,7 @@ import pytest
 from deepagents.backends.protocol import WriteResult
 from langchain_core.messages import ToolMessage
 
-from ptc_agent.agent.middleware.large_result_eviction import (
+from harness.agent.middleware.large_result_eviction import (
     NUM_CHARS_PER_TOKEN,
     TOOLS_EXCLUDED_FROM_EVICTION,
     LargeResultEvictionMiddleware,

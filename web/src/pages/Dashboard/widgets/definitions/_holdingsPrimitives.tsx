@@ -17,7 +17,8 @@ import {
   ContextMenuContent,
   ContextMenuItem,
 } from '@/components/ui/context-menu';
-import { TermChange, TermKV } from '@/pages/ChatAgent/components/charts/TermCard';
+import { TermChange } from '@/packs/finance/chat/TermMarks';
+import { TermKV } from '@/pages/ChatAgent/components/charts/TermCard';
 import type { WatchlistRow } from '../../hooks/useWatchlistData';
 import type { PortfolioRow } from '../../hooks/usePortfolioData';
 import { portfolioSummary } from './_holdingsHelpers';
@@ -343,13 +344,22 @@ export function PortfolioNavSummary({ rows, valuesHidden, onToggleHidden }: Port
 const SKELETON_ROWS = { watchlist: 5, portfolio: 3 } as const;
 const MAX_SKELETON_ROWS = 10;
 
-/** How many skeleton rows a list should show: as many as it held the last
- *  time it loaded here, so the card neither grows nor shrinks when the rows
- *  land. `loadedCount` is null until the list has arrived, so neither a
- *  skeleton nor a failed read is remembered as the list's size. */
-export function useHoldingsSkeletonRows(list: keyof typeof SKELETON_ROWS, loadedCount: number | null): number {
-  const last = useLastShape(`dashboard:${list}.rows`, loadedCount);
-  return Math.min(last ?? SKELETON_ROWS[list], MAX_SKELETON_ROWS);
+/** The wrapper holds its size even when the previous list was empty and
+ * there are no skeleton rows. Only a successful read can update the count. */
+export function useHoldingsSkeleton(
+  list: keyof typeof SKELETON_ROWS,
+  { loading, loaded, rows }: { loading: boolean; loaded: boolean; rows: readonly unknown[] },
+) {
+  const last = useLastShape(`dashboard:${list}.rows`, loaded ? rows.length : null);
+  const showSkeleton = loading && rows.length === 0;
+  return {
+    showSkeleton,
+    skeletonRows: Math.min(last ?? SKELETON_ROWS[list], MAX_SKELETON_ROWS),
+    fitProps: {
+      'data-fit-hold': showSkeleton || undefined,
+      'data-fit-error': (!loading && !loaded) || undefined,
+    },
+  };
 }
 
 interface HoldingsSkeletonProps {
@@ -364,9 +374,7 @@ export function HoldingsSkeleton({ count, cols = 3 }: HoldingsSkeletonProps) {
   return (
     <>
       {Array.from({ length: count }).map((_, i) => (
-        // The cell holds its saved height until the rows land (see the fit
-        // measurement in WidgetFrame).
-        <tr key={i} data-fit-hold="">
+        <tr key={i}>
           {Array.from({ length: cols }).map((__, c) => (
             <td key={c} className={c === 0 ? 'term-fill' : 'term-num'}>
               <SkeletonBar style={{ width: c === 0 ? '3.5em' : '4.5em' }} />

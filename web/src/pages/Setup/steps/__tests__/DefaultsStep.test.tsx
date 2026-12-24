@@ -7,7 +7,7 @@
  *
  * Compaction and fetch left on their default save unset, not pinned to that
  * day's Background pick, so the server keeps resolving them from the current model
- * per turn (`compaction_name`/`fetch_name` in `src/ptc_agent/config/agent.py`).
+ * per turn (`compaction_name`/`fetch_name` in `src/harness/config/agent.py`).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';

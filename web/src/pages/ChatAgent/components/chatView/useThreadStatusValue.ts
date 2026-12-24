@@ -8,6 +8,8 @@ import type { SubagentInfo } from '../messageList/types';
 import { requestBegan, threadPlans, type ShownPlan, type ThreadPlans } from '../messageList/requestPlans';
 import { owedReportKey, trayContentsOf, useTrayWork } from './useTrayContents';
 import { awaitsReport, threadWork, type StatusSectionId, type ThreadStatus } from './threadStatus';
+import { linkedThreadsEqual, linkedThreadsOf, withoutAnalysts } from './linkedThreads';
+import { useLinkedItems } from './useLinkedItems';
 
 type TrayWorkInputs = Omit<Parameters<typeof useTrayWork>[0], 'wakeups'>;
 
@@ -21,13 +23,14 @@ interface ThreadStatusInputs extends TrayWorkInputs {
   /** Whose reports are owed, when the server said. */
   owedKinds: OwedReportKind[] | null;
   from: DispatcherContext | null;
-  /** Shows a task the main view has a card for. */
-  onSelectAgent: (agentId: string) => void;
-  /** Opens a task with no card yet, from what the tray knows of it. */
+  /** Opens a task with the identity and status the roster knows. */
   onOpenSubagentTask: (info: SubagentInfo) => void;
   onOpenCommand: (toolCallId: string) => void;
   onOpenStatusPanel: () => void;
   onJumpToLatest: () => void;
+  /** The tray carries the running plan's chip. A bot's chat keeps the plan
+   *  in its live bubble instead, so its tray goes without. */
+  planInTray?: boolean;
 }
 
 /**
@@ -38,14 +41,25 @@ interface ThreadStatusInputs extends TrayWorkInputs {
  * the thread's status moved, not with every render of the chat.
  */
 export function useThreadStatusValue({
-  threadId, isActive, awaitingAnswer, reportBackOwed, owedKinds, from, onSelectAgent, onOpenSubagentTask, onOpenCommand,
-  onOpenStatusPanel, onJumpToLatest, ...trayInputs
-}: ThreadStatusInputs): { status: ThreadStatus; plansUnderMessages: ThreadPlans['underMessages'] } {
+  threadId, isActive, awaitingAnswer, reportBackOwed, owedKinds, from, onOpenSubagentTask, onOpenCommand,
+  onOpenStatusPanel, onJumpToLatest, planInTray = true, ...trayInputs
+}: ThreadStatusInputs): { status: ThreadStatus; plansUnderMessages: ThreadPlans['underMessages']; currentSteps: ThreadPlans['current'] } {
   const { t } = useTranslation();
-  const { messages, isLoading, cards, isHome } = trayInputs;
+  const { messages, isLoading, isHome } = trayInputs;
   const allWakeups = useThreadWakeups(threadId, isActive);
   const chips = useTrayWork({ ...trayInputs, wakeups: allWakeups });
   const work = useMemo(() => threadWork(chips, awaitingAnswer), [chips, awaitingAnswer]);
+  // The threads it messaged or heard from, less the Analysts it handed work
+  // to, whose rows are in Working and Done. Rebuilt with the transcript, kept
+  // while no message moves it.
+  const analystIds = useMemo(
+    () => new Set([...work.needs, ...work.working.analysts, ...work.done.analysts].map((a) => a.threadId)),
+    [work],
+  );
+  const nextLinked = useMemo(() => withoutAnalysts(linkedThreadsOf(messages), analystIds), [messages, analystIds]);
+  const [linked, setLinked] = useState(nextLinked);
+  if (linked !== nextLinked && !linkedThreadsEqual(linked, nextLinked)) setLinked(nextLinked);
+  const linkedItems = useLinkedItems(threadId, linked);
   // A report the tray can only name: an owed report whose sender is no
   // longer working, so no chip is already waiting on it. An Analyst waiting
   // on the user has not finished, and its row says so.
@@ -58,8 +72,8 @@ export function useThreadStatusValue({
   const began = useMemo(() => requestBegan(messages), [messages]);
   const waiting = awaitsReport(work, { wakeups: chips.wakeups, reportBack }, began);
   const plans = useMemo(() => threadPlans(messages, !!isLoading, waiting), [messages, isLoading, waiting]);
-  const trayPlan = plans.tray;
-  const contents = useMemo(() => trayContentsOf({ ...chips, reportBack }, trayPlan), [chips, reportBack, trayPlan]);
+  const trayPlan = planInTray ? plans.tray : null;
+  const contents = useMemo(() => trayContentsOf({ ...chips, reportBack, linked: linkedItems }, trayPlan), [chips, reportBack, linkedItems, trayPlan]);
   // The plans are read again with every transcript change; the latest one
   // holds while its steps and state do.
   const latestSteps = plans.latest?.steps ?? null;
@@ -69,13 +83,9 @@ export function useThreadStatusValue({
     [latestSteps, latestState],
   );
 
-  // A roster task the page only knows from history or its report has no card
-  // yet: open it the way its inline card would, which loads its transcript,
-  // with the words and status the tray shows rather than a card's defaults.
   const onOpenTask = useStableHandler((agentId: string) => {
-    if (cards[`subagent-${agentId}`]) return onSelectAgent(agentId);
     const row = contents?.tasks?.rows.find((task) => task.id === agentId);
-    onOpenSubagentTask({ subagentId: agentId, description: row?.description, status: row?.status });
+    onOpenSubagentTask({ subagentId: agentId, description: row?.description, type: row?.type, status: row?.status });
   });
   const [focus, setFocus] = useState<ThreadStatus['focus']>(null);
   const onOpenStatus = useStableHandler((section: StatusSectionId | null) => {
@@ -98,5 +108,5 @@ export function useThreadStatusValue({
     onJumpToLatest: jumpToLatest,
     onOpenStatus,
   }), [contents, work, latestPlan, allWakeups, focus, from, threadId, onOpenTask, openCommand, jumpToLatest, onOpenStatus]);
-  return { status, plansUnderMessages: plans.underMessages };
+  return { status, plansUnderMessages: plans.underMessages, currentSteps: plans.current };
 }

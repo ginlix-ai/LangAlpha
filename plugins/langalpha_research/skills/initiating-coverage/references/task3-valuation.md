@@ -106,7 +106,7 @@ This workflow document focuses on execution steps. Reference the methodology fil
 
 **1. Determine Risk-Free Rate**
    - Use 10-year Treasury yield (check current rate)
-   - Call `get_treasury_rates` for the 10-year yield and print its as-of date beside it.
+   - Use `year_10_rate` from `get_treasury_rates` and print the row’s date beside the yield.
 
 **2. Determine Cost of Equity (CAPM)**
    ```
@@ -119,7 +119,7 @@ This workflow document focuses on execution steps. Reference the methodology fil
 
    Example:
    Cost of Equity = rf + beta x ERP
-   rf comes from get_treasury_rates with its as-of date; ERP comes from get_market_risk_premium, cited by its `method` and marked undated.
+   Use year_10_rate and total_equity_risk_premium as fractions directly in this formula.
    ```
 
 **3. Determine Cost of Debt**
@@ -311,7 +311,7 @@ Base Case: Rev CAGR = 25%, EBITDA Margin = 32% → $56
 
 **Data sources**, in tier order (`.agents/skills/research-conventions/references/evidence.md`):
 - `get_financial_statements` and `get_financial_ratios` from the fundamentals MCP server for peer financials and multiples
-- `yf_analysis` MCP `get_revenue_estimates` and `get_earnings_estimates` for each peer's forward revenue and EPS, the `0y` and `+1y` records' `avg` with `numberofanalysts`; NTM is the two fiscal years blended by the months remaining in the current one, the blend stated in the table note. The feed carries no observation date, so the vintage is the retrieval time, labelled as such
+- `yf_analysis` MCP `get_revenue_estimates` and `get_earnings_estimates` for each peer's forward revenue and EPS, the `0y` and `+1y` records' `avg` with `number_of_analysts`; NTM is the two fiscal years blended by the months remaining in the current one, the blend stated in the table note. The feed carries no observation date, so the vintage is the retrieval time, labelled as such
 - Forward EBITDA and forward net income have no consensus feed, so EV/EBITDA (NTM) is `n/a` for a peer unless a filing or a dated broker figure supplies it with its source, and P/E (NTM) is price over NTM EPS from the feed above, never market cap over an inferred net income
 - The peers' own 10-Ks and 10-Qs via `get_sec_filing` for reported actuals, which beat any normalized series when the two disagree
 

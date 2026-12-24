@@ -32,9 +32,9 @@ def computer_unavailable(exc: Exception, shared: bool) -> Exception | None:
     for the person who sent it, or None to raise ``exc`` as it is: another
     workspace's, a refusal already worded (a host outage, a move, a stop, an
     HTTP answer), and any failure past the computer."""
-    from ptc_agent.core.sandbox.runtime import SandboxHostUnavailableError
+    from harness.core.sandbox.runtime import SandboxHostUnavailableError
     from src.server.database.workspace import WorkspaceMovingError
-    from src.server.services.computer_errors import (
+    from src.server.contracts.computer_errors import (
         ComputerUnavailableError,
         MachineLockTimeout,
     )
@@ -118,7 +118,7 @@ async def acquire_session(
                 yield f"id: 0\nevent: workspace_status\ndata: {json.dumps({'status': 'starting', 'workspace_id': workspace_id})}\n\n"
 
                 # Learn the pre-start sandbox state via a callback threaded
-                # through session init → PTCSandbox.reconnect. The callback
+                # through session init → Sandbox.reconnect. The callback
                 # fires once with the state string as soon as reconnect reads
                 # it (before runtime.start() is invoked). We coordinate via
                 # asyncio.Event and the acquisition race each other so a warm sibling
@@ -211,7 +211,7 @@ async def close_stopped_while_acquiring(
     """Close a run stopped while it acquired its computer; the status it
     settled as, None when it settled as nothing."""
     logger.info(
-        f"[PTC_CHAT] Cancelled while acquiring its computer: "
+        f"[AGENT_CHAT] Cancelled while acquiring its computer: "
         f"thread_id={thread_id} run_id={run_id}"
     )
     # Ended by this process's drain, unless a stop is on the row: the

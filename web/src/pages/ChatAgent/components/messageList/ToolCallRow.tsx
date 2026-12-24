@@ -2,16 +2,15 @@ import React, { memo } from 'react';
 import { Wrench } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { categorizeTool, getDisplayName, getToolIcon, getPreparingText, isFailedCall } from '../toolDisplayConfig';
+import { categorizeTool, getDisplayName, getToolIcon, getPreparingText, isFailedCall, isPlainFileToolPath } from '../toolDisplayConfig';
 import { ToolIcon } from '../ToolIcon';
 import { completedToolTitle, completedToolSummary, liveToolLabel } from './activitySummary';
 import { filePathOf } from './groupFileToolRuns';
-import { AGENT_PATH_TRAITS } from '../../utils/agentPathTraits';
-import { classifyAgentPath } from '../../utils/agentPaths';
 import { RunningTitle, RowIcon, FailedIconBadge, MoreInFlight } from './ActivityRowParts';
 import { SwapCell } from '@/components/ui/crossfade';
 import type { ToolActivityItem, PreparingCall } from './activityTypes';
 import { ToolCallCommandState } from '../commands/CommandState';
+import { ToolCallProgress } from '@/components/jobProgress/JobProgressSlots';
 import { isCommandTool } from '../commands/commandWords';
 import { useLaNames } from '../../hooks/useLaNames';
 
@@ -24,7 +23,7 @@ const RUNNING_VERB_KEY: Record<string, string> = { Read: 'read', Edit: 'edit', W
 function runningLine(item: ToolActivityItem, t: (key: string) => string): { verb: string; pill: string | null } {
   const verbKey = RUNNING_VERB_KEY[item.toolName || ''];
   const filePath = verbKey ? filePathOf(item) : null;
-  if (verbKey && filePath && AGENT_PATH_TRAITS[classifyAgentPath(filePath, item.root).kind].plainFile) {
+  if (verbKey && filePath && isPlainFileToolPath(item.toolName, filePath, item.root)) {
     return { verb: t(`toolArtifact:running.${verbKey}`), pill: completedToolSummary(item, t) || filePath.split('/').pop() || null };
   }
   return { verb: liveToolLabel(item, t), pill: null };
@@ -92,8 +91,8 @@ export const ToolCallRow = memo(function ToolCallRow({ item, onClick, running = 
   const isMemory = cat === 'memoryRead' || cat === 'memoryWrite';
   const tabLabel = isMemory
     ? t('filePanel:tabs.memory')
-    : cat === 'memo' || cat === 'memoWrite'
-      ? t('filePanel:tabs.memo')
+    : cat === 'memo'
+      ? t('filePanel:tabs.drive')
       : t('filePanel:tabs.files');
 
   // No pill → the row title becomes the click target so the affordance isn't
@@ -151,6 +150,9 @@ export const ToolCallRow = memo(function ToolCallRow({ item, onClick, running = 
             </>
           )}
         </SwapCell>
+        {/* The job's live progress, under the line while the call runs and
+            once it is handed off, until the job ends. */}
+        {isCommandTool(toolName) && <ToolCallProgress toolCallId={item.toolCallId} density="regular" />}
       </div>
     </div>
   );

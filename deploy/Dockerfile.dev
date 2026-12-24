@@ -14,6 +14,7 @@ RUN --mount=type=cache,id=langalpha-web-pnpm-store,target=/pnpm-store \
 # because tsconfig.json references the others for the resolver.
 COPY web/chart-render.html web/vite.chart-render.config.js web/postcss.config.js web/tsconfig*.json ./
 COPY web/scripts/react-plugins.ts scripts/react-plugins.ts
+COPY web/scripts/vite-plugins/ scripts/vite-plugins/
 COPY web/src/ src/
 RUN CHART_RENDER_OUT_DIR=/chart-render pnpm run build:chart-render
 
@@ -25,8 +26,9 @@ FROM chart-render AS widget-render
 COPY web/widget-render.html web/vite.widget-render.config.js ./
 RUN WIDGET_RENDER_OUT_DIR=/widget-render pnpm run build:widget-render
 
-# Tracks Dockerfile.backend — see the note there on why 3.13 is a floor.
-FROM python:3.13-slim
+# Tracks Dockerfile.backend — see the note there on why 3.13 is a floor, and
+# on trixie, whose OpenSSL 3.5 deploy/openssl.cnf needs.
+FROM python:3.13-slim-trixie
 
 ENV PYTHONUNBUFFERED=1
 
@@ -56,16 +58,30 @@ RUN extras=""; \
     if [ "$INSTALL_OBSERVABILITY" = "true" ]; then extras="$extras --extra observability"; fi; \
     if [ "$INSTALL_CLAUDE_CODE" = "true" ]; then extras="$extras --extra claude-code"; fi; \
     uv sync --frozen --no-dev $extras
+# Every later `uv run` syncs the project first; without this it adds the dev
+# group back, and with it the Claude Code SDK the build argument above left out.
+ENV UV_NO_DEV=1
 
 # Install browsers for Scrapling crawling (--with-deps pulls OS libraries)
 # patchright: Chromium for DynamicFetcher (Tier 2)
-# scrapling install: Camoufox for StealthyFetcher (Tier 3)
+# scrapling install: Playwright Chromium and its OS libraries, which StealthyFetcher (Tier 3) drives
 # Playwright's own headless shell too, for the PDF and widget renders: it is
 # what a plain Playwright launch looks for, and patchright pins its revision
 # apart from Playwright's, so the two need not match. A no-op when they do.
 RUN uv run patchright install --with-deps chromium \
     && uv run playwright install --only-shell chromium \
     && uv run scrapling install
+
+# The PDF and widget renders run Chromium in its own sandbox unless told not
+# to, and that sandbox cannot start in this image: it runs as root, which
+# Chromium refuses to sandbox, and a container runtime's default seccomp
+# profile denies the user namespaces it is built on to any other user. So the
+# image runs those renders without it, explicitly; the server logs a warning
+# at each browser launch. Set it to 1 where the backend runs as a user other
+# than root under a seccomp profile that allows user namespaces (with the
+# kernel allowing unprivileged ones): a launch that cannot sandbox then fails
+# rather than run without it. deploy/k8s/README.md, "Limits".
+ENV LANGALPHA_RENDER_BROWSER_SANDBOX=0
 
 # Copy application source (will be overridden by volume mounts in dev).
 # ./libs/chartkit is mounted too, which hides the render page copied into it,
@@ -89,11 +105,19 @@ COPY mcp_servers/ mcp_servers/
 COPY plugins/ plugins/
 COPY workflows/ workflows/
 
+# TLS key exchange, as in Dockerfile.backend (deploy/openssl.cnf).
+COPY deploy/openssl.cnf /etc/langalpha/openssl.cnf
+ENV OPENSSL_CONF=/etc/langalpha/openssl.cnf
+RUN --mount=type=bind,source=deploy/check_openssl,target=/tmp/check_openssl \
+    sh /tmp/check_openssl
+
 # DB init + server start entrypoint
 COPY scripts/docker_entrypoint.sh /docker_entrypoint.sh
 RUN chmod +x /docker_entrypoint.sh
 
 EXPOSE 8000
 
+# Root, unlike Dockerfile.backend's user: the dev stack bind-mounts the host's
+# source tree and Docker socket, whose owners differ from machine to machine.
 ENTRYPOINT ["/usr/bin/tini", "-s", "--", "/docker_entrypoint.sh"]
 CMD ["uv", "run", "python", "server.py", "--host", "0.0.0.0", "--port", "8000", "--reload"]

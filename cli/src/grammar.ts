@@ -10,6 +10,8 @@ export interface FlagSpec {
   /** The value's placeholder in help: ``--name N``. */
   value?: string;
   required?: boolean;
+  /** A string flag that may be given more than once: its values, in order (``FlagValue``). */
+  repeat?: boolean;
 }
 
 export type FlagSpecs = Readonly<Record<string, FlagSpec>>;
@@ -31,9 +33,14 @@ export function operandSpec(spec: string): { name: string; rest: boolean; option
   return { name: rest ? bare.slice(0, -3) : bare, rest, optional };
 }
 
+/** A parsed flag's value. A repeatable flag's is the list of its values: what it carries
+ *  is free text (a team's name) that may hold a comma, so one comma-separated value
+ *  could not say where one ends. */
+export type FlagValue = string | number | true | string[];
+
 export interface Parsed {
   operands: string[];
-  values: Map<string, string | number | true>;
+  values: Map<string, FlagValue>;
 }
 
 /** Words that do not read under the grammar. The CLI reports it as a usage error. */
@@ -43,7 +50,7 @@ export class GrammarError extends Error {}
  *  taken as a value-less flag that swallows the next word. */
 export function parse(argv: readonly string[], flags: FlagSpecs): Parsed {
   const operands: string[] = [];
-  const values = new Map<string, string | number | true>();
+  const values = new Map<string, FlagValue>();
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === "--") {
@@ -79,6 +86,9 @@ export function parse(argv: readonly string[], flags: FlagSpecs): Parsed {
       const n = Number(value);
       if (value.trim() === "" || !Number.isInteger(n)) throw new GrammarError(`--${name} must be a whole number`);
       values.set(name, n);
+    } else if (flag.repeat) {
+      const given = values.get(name);
+      values.set(name, [...(Array.isArray(given) ? given : []), value]);
     } else {
       values.set(name, value);
     }

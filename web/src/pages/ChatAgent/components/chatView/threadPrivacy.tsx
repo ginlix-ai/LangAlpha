@@ -21,13 +21,13 @@ import type { ThreadPrivacy } from './useThreadPrivacy';
 
 /** Under the chat's top bar: who sees the conversation, the change its
  *  starter may make, and for a private one, once, what private covers. */
-export function ThreadPrivacyRow({ privacy, isMobile }: { privacy: ThreadPrivacy; isMobile: boolean }) {
+export function ThreadPrivacyRow({ privacy }: { privacy: ThreadPrivacy }) {
   const { t } = useTranslation();
   const { shared, workspaceName, canChange } = privacy;
   const Glyph = shared ? Users : Lock;
   return (
     <div
-      className={`shrink-0 border-b ${isMobile ? 'px-3' : 'px-6'} py-1.5`}
+      className="shrink-0 border-b px-3 md:px-6 py-1.5"
       style={{ borderColor: 'var(--color-border-muted)' }}
       data-testid="thread-privacy-row"
     >
@@ -35,7 +35,7 @@ export function ThreadPrivacyRow({ privacy, isMobile }: { privacy: ThreadPrivacy
         <span className="flex min-w-0 items-center gap-1.5" style={{ color: 'var(--color-text-secondary)' }} data-testid="thread-privacy-state">
           <Glyph aria-hidden className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">
-            {shared ? t('sharedWorkspace.privacy.sharedWith', { workspace: workspaceName }) : t('sharedWorkspace.privacy.onlyYou')}
+            {shared ? t('workspaces:sharedWorkspace.privacy.sharedWith', { workspace: workspaceName }) : t('workspaces:sharedWorkspace.privacy.onlyYou')}
           </span>
         </span>
         {canChange && (
@@ -47,16 +47,16 @@ export function ThreadPrivacyRow({ privacy, isMobile }: { privacy: ThreadPrivacy
             data-testid="thread-privacy-change"
           >
             {shared
-              ? <><Lock aria-hidden className="h-3.5 w-3.5" />{t('sharedWorkspace.privacy.makePrivate')}</>
-              : <><Users aria-hidden className="h-3.5 w-3.5" />{t('sharedWorkspace.privacy.share')}</>}
+              ? <><Lock aria-hidden className="h-3.5 w-3.5" />{t('workspaces:sharedWorkspace.privacy.makePrivate')}</>
+              : <><Users aria-hidden className="h-3.5 w-3.5" />{t('workspaces:sharedWorkspace.privacy.share')}</>}
           </button>
         )}
       </div>
       {!shared && (
         <p className="mt-0.5 text-xs" style={{ color: 'var(--color-text-tertiary)' }} data-testid="thread-privacy-note">
-          {t('sharedWorkspace.privacy.note', { workspace: workspaceName })}
+          {t('workspaces:sharedWorkspace.privacy.note', { workspace: workspaceName })}
           {/* Spaced by margin, as Chinese sentences take no space between them. */}
-          {privacy.linkTurnedOff && <span className="ms-1">{t('sharedWorkspace.privacy.linkTurnedOff')}</span>}
+          {privacy.linkTurnedOff && <span className="ms-1">{t('workspaces:sharedWorkspace.privacy.linkTurnedOff')}</span>}
         </p>
       )}
     </div>
@@ -69,11 +69,11 @@ export function PrivacyChip({ privacy }: { privacy: ThreadPrivacy }) {
   const { t } = useTranslation();
   const { shared, workspaceName, canChange } = privacy;
   const label = shared
-    ? t('sharedWorkspace.privacy.sharedWith', { workspace: workspaceName })
-    : t('sharedWorkspace.privacy.chipPrivate');
+    ? t('workspaces:sharedWorkspace.privacy.sharedWith', { workspace: workspaceName })
+    : t('workspaces:sharedWorkspace.privacy.chipPrivate');
   const title = shared
-    ? t('sharedWorkspace.privacy.chipSharedTitle', { workspace: workspaceName })
-    : t('sharedWorkspace.privacy.chipPrivateTitle');
+    ? t('workspaces:sharedWorkspace.privacy.chipSharedTitle', { workspace: workspaceName })
+    : t('workspaces:sharedWorkspace.privacy.chipPrivateTitle');
   return (
     <span className="flex min-w-0" data-testid="composer-privacy-chip">
       <PillToggle
@@ -105,13 +105,13 @@ export function ShareThreadDialog({ open, workspaceName, onCancel, onConfirm }: 
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Users aria-hidden className="h-4 w-4 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
-            {t('sharedWorkspace.privacy.confirmTitle', { workspace: workspaceName })}
+            {t('workspaces:sharedWorkspace.privacy.confirmTitle', { workspace: workspaceName })}
           </DialogTitle>
-          <DialogDescription>{t('sharedWorkspace.privacy.confirmBody')}</DialogDescription>
+          <DialogDescription>{t('workspaces:sharedWorkspace.privacy.confirmBody')}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="ghost" onClick={onCancel}>{t('common.cancel')}</Button>
-          <Button onClick={onConfirm} data-testid="share-thread-confirm">{t('sharedWorkspace.privacy.confirmShare')}</Button>
+          <Button onClick={onConfirm} data-testid="share-thread-confirm">{t('workspaces:sharedWorkspace.privacy.confirmShare')}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

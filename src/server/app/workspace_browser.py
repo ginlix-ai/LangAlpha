@@ -11,18 +11,20 @@ Endpoints:
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
-from ptc_agent.core.sandbox.browser_runtime import protocol
-from ptc_agent.core.sandbox.browser_runtime.protocol import (
+from harness.core.sandbox.browser_runtime import protocol
+from harness.core.sandbox.browser_runtime.protocol import (
     CloseRefusal,
     HoldAction,
     NavigateAction,
+    NavigateArgument,
     NavigateRefusal,
+    XvfbInstaller,
 )
 
 from src.server.services.browser_view import (
@@ -73,14 +75,14 @@ class _Browser:
 
 
 async def _browser(workspace_id: str, user_id: str, *, start: bool = False) -> _Browser:
-    """The browser a route acts on: in a workspace the caller reaches as its
-    files' routes do, for a caller who turned the browser on, on a kind of
-    computer with a browser, while it runs, or started with *start*. Raises
-    ``_NoBrowser`` where there is none to reach."""
+    """Use the workspace's file access rules and the caller's Browser setting.
+
+    Start the computer only when requested. Raise ``_NoBrowser`` if the
+    browser is unavailable or the computer is stopped.
+    """
     workspace, _ = await reached_workspace_on_computer(workspace_id, user_id)
     viewer = preview_viewer(workspace, user_id)
-    # Each person's own switch: in a shared workspace the owner's says nothing
-    # about whether a member turned the browser on.
+    # A shared workspace's owner cannot turn Browser on for its members.
     if not await user_feature_enabled(user_id, "browser"):
         raise _NoBrowser("unavailable")
     if start:
@@ -114,6 +116,11 @@ class BrowserViewResponse(BaseModel):
     local_url: str | None = None
     # The desktop app on the machine hosts the browser, and shows it natively.
     native: bool = False
+    # The same page as H.264 video, where the machine can send it so.
+    video_url: str | None = None
+    # A Linux machine of the owner's own without Xvfb, by the package manager
+    # that would install it: its browser runs headless until they do.
+    no_xvfb: XvfbInstaller | None = None
 
 
 class BrowserControlRequest(BaseModel):
@@ -225,17 +232,38 @@ async def fit_browser(
     return BrowserFitResponse(size=BrowserFitSize(width=taken[0], height=taken[1]) if taken else None)
 
 
+# The request's field that carries each kind of argument an action names.
+_NAVIGATE_FIELDS: dict[NavigateArgument, str] = {"address": "url", "tab": "tab"}
+
+
 class BrowserNavigateRequest(BaseModel):
     holder: str = Field(pattern=protocol.HOLDER_PATTERN)
     action: NavigateAction
     # What the person typed, for ``open``; read as an address bar reads it.
     url: str | None = Field(default=None, max_length=protocol.MAX_ADDRESS_LENGTH)
+    # The tab ``show_tab`` and ``close_tab`` act on, as the stream's tab list names it.
+    tab: str | None = Field(default=None, pattern=protocol.TAB_PATTERN)
+
+    @model_validator(mode="after")
+    def _names_what_its_action_takes(self) -> BrowserNavigateRequest:
+        takes = protocol.NAVIGATE_ARGUMENT[self.action]
+        for kind, field in _NAVIGATE_FIELDS.items():
+            if (getattr(self, field) is None) == (kind == takes):
+                raise ValueError(f"{self.action} {'needs' if kind == takes else 'takes no'} {field}")
+        return self
+
+    def argument(self) -> str | None:
+        """What the action names (``protocol.NAVIGATE_ARGUMENT``)."""
+        takes = protocol.NAVIGATE_ARGUMENT[self.action]
+        return getattr(self, _NAVIGATE_FIELDS[takes]) if takes else None
 
 
 class BrowserNavigateResponse(BaseModel):
     done: bool
     # Why nothing was done.
     reason: NavigateRefusal | None = None
+    # The tab ``new_tab`` opened, by its target id.
+    tab: str | None = None
 
 
 @router.post("/{workspace_id}/sandbox/browser-navigate")
@@ -244,7 +272,8 @@ async def navigate_browser(
     x_user_id: CurrentUserId,
     body: BrowserNavigateRequest,
 ) -> BrowserNavigateResponse:
-    """Take the page to an address, or back or forward, for the viewer holding it.
+    """Take the page to an address, back or forward, or open, show or close a
+    tab, for the viewer holding it.
 
     Only a viewer's own live hold lets it through, as the page is the agent's
     otherwise. A stopped computer is not started for it.
@@ -253,10 +282,10 @@ async def navigate_browser(
         sandbox = (await _browser(workspace_id, x_user_id)).sandbox
     except _NoBrowser:
         return BrowserNavigateResponse(done=False, reason="not_running")
-    reason = await browser_navigate(
-        sandbox, holder=body.holder, action=body.action, address=body.url
+    navigation = await browser_navigate(
+        sandbox, holder=body.holder, action=body.action, argument=body.argument()
     )
-    return BrowserNavigateResponse(done=reason is None, reason=reason)
+    return BrowserNavigateResponse(**asdict(navigation))
 
 
 class BrowserCloseRequest(BaseModel):
@@ -320,10 +349,4 @@ async def get_browser_view(
     except Exception:
         logger.exception("Failed to read the browser view of workspace %s", workspace_id)
         raise HTTPException(status_code=500, detail="Failed to read the browser") from None
-    return BrowserViewResponse(
-        state=view.state,
-        url=view.url,
-        expires_in=view.expires_in,
-        local_url=view.local_url,
-        native=view.native,
-    )
+    return BrowserViewResponse(**asdict(view))

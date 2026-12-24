@@ -26,7 +26,7 @@ NEW = "ub-new"  # through everyone, account made after the turn
 
 @pytest.fixture(autouse=True)
 def _tuple_rows(patched_get_db_connection, monkeypatch):
-    from tests.integration.test_steer_outbox_db import _app_rows
+    from tests.integration.thread_fixtures import app_rows as _app_rows
 
     _app_rows(monkeypatch)
 

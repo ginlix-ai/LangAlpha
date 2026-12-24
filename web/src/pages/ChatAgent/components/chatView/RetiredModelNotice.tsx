@@ -21,7 +21,7 @@ export function RetiredModelNotice({
   return (
     <StatusLine glyph={<Info className="h-3.5 w-3.5" />} className={className}>
       <span className="min-w-0">
-        {t('chat.threadModel.retired', { model: label(model), fallback: label(fallback) })}
+        {t('chatView:chat.threadModel.retired', { model: label(model), fallback: label(fallback) })}
       </span>
     </StatusLine>
   );

@@ -24,7 +24,10 @@ import { useOnboardingProgress } from '@/hooks/useOnboardingProgress';
 import { isPlatformMode } from '@/config/hostMode';
 import type { SetupStatus } from '@/api/setup';
 import { useSetupStatus } from '@/hooks/useServerSetup';
-import { nextSetupPath, nextSetupStep, readAnswers, setupRail, type ServerStepState, type SetupFacts } from './setupSteps';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import { WELCOME_PATH } from '@/pages/Onboarding/welcome/paths';
+import { afterSetupPathFor } from './afterSetup';
+import { nextSetupPath, nextSetupStep, readAnswers, setupFinished, setupRail, type ServerStepState, type SetupFacts } from './setupSteps';
 
 /**
  * The server's own step, from its setup status: owed while it says the step is,
@@ -50,7 +53,9 @@ export const homeMachine = (computers: readonly Computer[]): Computer | null =>
 export function useSetupFacts({ refetchInterval = false }: { refetchInterval?: number | false } = {}) {
   const { progress, isLoading: progressLoading, isError: progressFailed, refetch: refetchProgress } = useOnboardingProgress({ refetchInterval });
   const answers = readAnswers(progress);
-  const running = !!answers && !progress?.setup_completed_at;
+  const afterSetup = afterSetupPathFor(useServerPacks());
+  const done = setupFinished(progress);
+  const running = !!answers && !done;
   const ownAnswer = answers?.runsOn === 'own_computer';
   const computers = useComputers({ enabled: running });
   const deployment = useSetupStatus({ enabled: running });
@@ -130,7 +135,7 @@ export function useSetupFacts({ refetchInterval = false }: { refetchInterval?: n
     lastStep: progress?.setup_step ?? null,
   };
 
-  const next = facts && !isLoading && !factsFailed ? (progress?.setup_completed_at ? 'done' as const : nextSetupStep(facts)) : null;
+  const next = facts && !isLoading && !factsFailed ? (done ? 'done' as const : nextSetupStep(facts)) : null;
   return {
     progress,
     progressFailed,
@@ -146,7 +151,8 @@ export function useSetupFacts({ refetchInterval = false }: { refetchInterval?: n
     tokenTarget,
     rail: answers ? setupRail(answers, server) : [],
     next,
-    /** Where setup goes from here, /welcome once it is done; null while unknown. */
-    nextPath: next ? nextSetupPath(next) : null,
+    hasWelcome: afterSetup === WELCOME_PATH,
+    /** Where setup goes from here, what follows it once it is done; null while unknown. */
+    nextPath: next === null ? null : next === 'done' ? afterSetup : nextSetupPath(next),
   };
 }

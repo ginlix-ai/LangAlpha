@@ -152,7 +152,7 @@ export function DockPill({ area, offset, takeFocus, onMove, onOpen, status, queu
       type="button"
       className="composer-float-pill tap-target"
       style={{ height: PILL_HEIGHT }}
-      title={t('chat.dockPillHint')}
+      title={t('chatView:chat.dockPillHint')}
       autoFocus={takeFocus}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -172,7 +172,7 @@ export function DockPill({ area, offset, takeFocus, onMove, onOpen, status, queu
 }
 
 const PILL_LABELS = {
-  idle: 'chat.dockRestore',
-  running: 'chat.dockWorking',
-  waiting: 'chat.dockWaiting',
+  idle: 'chatView:chat.dockRestore',
+  running: 'chatView:chat.dockWorking',
+  waiting: 'chatView:chat.dockWaiting',
 } as const satisfies Record<DockStatus, string>;

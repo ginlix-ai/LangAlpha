@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.migration import CURRENT_LAYOUT_VERSION
+from harness.core.sandbox.migration import CURRENT_LAYOUT_VERSION
 from tests.unit.core.sandbox.test_sync_partial_failure import _make_sandbox
 
 AGENT_INSTALLED = {"owner": "user", "source": "local", "sourceType": "local"}
@@ -48,7 +48,7 @@ class _Computer:
     async def sync(self, skill_dirs):
         self.sandbox._skills_manifest = None  # a start in a fresh session
         with patch(
-            "ptc_agent.core.sandbox.assets.run_layout_migrations",
+            "harness.core.sandbox.assets.run_layout_migrations",
             AsyncMock(return_value=CURRENT_LAYOUT_VERSION),
         ):
             await self.sandbox.sync_sandbox_assets(

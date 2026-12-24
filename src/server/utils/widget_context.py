@@ -12,7 +12,7 @@ import logging
 from datetime import datetime
 from typing import Any, List, Optional
 
-from src.server.models.additional_context import SENT_BY_WIDGET_TYPE, WidgetContext
+from src.server.models.additional_context import MCP_APP_TYPE, SENT_BY_WIDGET_TYPE, WidgetContext
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +80,16 @@ _SENT_BY_WIDGET_DATA = (
 _PRETTY_MAX = 4096
 
 
+def _escaped(label: str) -> str:
+    return (
+        (label.strip() or "Widget")
+        .replace("&", "&amp;")
+        .replace("'", "&#39;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+    )
+
+
 def _sent_by_widget_block(widget: WidgetContext) -> str | None:
     """The block for what a ShowWidget widget sent, written here from its
     ``data`` rather than taken from the client's ``text``, or None when it
@@ -98,13 +108,7 @@ def _sent_by_widget_block(widget: WidgetContext) -> str | None:
         if len(compact) > _PRETTY_MAX
         else json.dumps(widget.data, ensure_ascii=False, indent=2)
     ).replace("<", "\\u003c")
-    title = (
-        (widget.label.strip() or "Widget")
-        .replace("&", "&amp;")
-        .replace("'", "&#39;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-    )
+    title = _escaped(widget.label)
     return (
         f"<widget-context type='{SENT_BY_WIDGET_TYPE}' title='{title}'>\n"
         f"```json\n{body}\n```\n</widget-context>"
@@ -133,8 +137,18 @@ def build_widget_context_reminder(widgets: List[WidgetContext]) -> Optional[str]
             _SENT_BY_WIDGET_LEAD
             + (_SENT_BY_WIDGET_DATA + "\n\n" + "\n\n".join(sent) if sent else "")
         )
+    # A connector's page says for itself what its block is, and none of what
+    # the dashboard's preamble says is true of it.
+    sections.extend(
+        w.text.strip()
+        or f"The user sent this message from {_escaped(w.label)}'s view in this chat."
+        for w in widgets
+        if w.widget_type == MCP_APP_TYPE
+    )
     snapshots = [
-        w.text.strip() for w in widgets if not w.sent_by_widget and w.text.strip()
+        w.text.strip()
+        for w in widgets
+        if not w.sent_by_widget and w.widget_type != MCP_APP_TYPE and w.text.strip()
     ]
     if snapshots:
         sections.append(_WIDGET_CONTEXT_PREAMBLE + "\n\n" + "\n\n".join(snapshots))
@@ -147,7 +161,10 @@ def build_widget_context_reminder(widgets: List[WidgetContext]) -> Optional[str]
 def serialize_widget_contexts_for_metadata(
     widgets: List[WidgetContext],
 ) -> List[dict]:
-    """Serialize widgets for persistence in ``query_metadata['widget_contexts']``.
+    """Serialize widgets for persistence in ``query_metadata['widget_contexts']``,
+    and on a steer, whose job carries them to the turn that reads it. Each is
+    still an ``additional_context`` item, so ``parse_widget_contexts`` reads
+    them back.
 
     Keeps ``text`` so the chip preview UI can show exactly what the agent
     saw on history replay. ``data`` is kept for replay UIs that want to
@@ -157,6 +174,7 @@ def serialize_widget_contexts_for_metadata(
     for w in widgets:
         out.append(
             {
+                "type": w.type,
                 "widget_type": w.widget_type,
                 "widget_id": w.widget_id,
                 "label": w.label,

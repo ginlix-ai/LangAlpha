@@ -5,7 +5,7 @@
  * resume. Each re-raise arrives on a later turn's bubble (history replay) or on a
  * fresh `assistant-hitl-*` bubble (live resume), so the per-message maps keyed by
  * interrupt_id never collide and a duplicate CARD used to be appended. Repro from
- * a Slack-driven thread: a still-pending "PTC Agent" (NVIDIA) interrupt showed up
+ * a Slack-driven thread: a still-pending hand-off (NVIDIA) interrupt showed up
  * twice in the web transcript (3 cards for 2 real interrupts).
  *
  * These tests drive the REAL hook internals (api module mocked) and assert exactly
@@ -49,8 +49,8 @@ const mockSend = sendChatMessageStream as Mock;
 const mockSendHitl = sendHitlResponse as Mock;
 const mockTurns = fetchThreadTurns as Mock;
 
-/** Live/replay-shaped ptc_agent interrupt action payload. */
-const ptcAction = (toolCallId: string) => ({
+/** A hand-off interrupt's action payload, as the server sends it live and in replay. */
+const analystAction = (toolCallId: string) => ({
   type: 'ptc_agent',
   workspace_id: 'ws-x',
   workspace_name: 'Analysis',
@@ -89,11 +89,11 @@ describe('useChatMessages — interrupt card de-dup by interrupt_id', () => {
   });
 
   it('history replay: a re-raised interrupt (same id, later turn) renders ONE card', async () => {
-    // Turn 0 raises two PTC-agent interrupts (nvidia + amd). The user answers amd
+    // Turn 0 raises two hand-off interrupts (nvidia + amd). The user answers amd
     // on turn 1; nvidia stays pending, so turn 1's response RE-EMITS nvidia with
     // the same interrupt_id on turn 1's bubble. Pre-fix that second emit appended
     // a duplicate nvidia card (the reported 3-cards-for-2-interrupts bug).
-    const ptc = (interruptId: string, turn: number, question: string) => ({
+    const handoff = (interruptId: string, turn: number, question: string) => ({
       event: 'interrupt',
       turn_index: turn,
       interrupt_id: interruptId,
@@ -109,11 +109,11 @@ describe('useChatMessages — interrupt card de-dup by interrupt_id', () => {
 
     mockReplay.mockImplementation((_tid: string, onEvent: (e: Record<string, unknown>) => void) => {
       onEvent({ event: 'user_message', turn_index: 0, content: 'compare nvidia and amd', role: 'user' });
-      onEvent(ptc('nvidia', 0, 'analyze nvidia'));
-      onEvent(ptc('amd', 0, 'analyze amd'));
+      onEvent(handoff('nvidia', 0, 'analyze nvidia'));
+      onEvent(handoff('amd', 0, 'analyze amd'));
       // Resume turn: amd answered, nvidia re-raised (same id) on the new bubble.
       onEvent({ event: 'user_message', turn_index: 1, content: '', role: 'user' });
-      onEvent(ptc('nvidia', 1, 'analyze nvidia'));
+      onEvent(handoff('nvidia', 1, 'analyze nvidia'));
       return Promise.resolve();
     });
 
@@ -122,12 +122,12 @@ describe('useChatMessages — interrupt card de-dup by interrupt_id', () => {
     await settleMountEffect();
 
     // Two distinct interrupts (nvidia + amd) → two cards, NOT three.
-    await waitFor(() => expect(countSegments(result.current.messages, 'ptc_agent')).toBe(2));
+    await waitFor(() => expect(countSegments(result.current.messages, 'delegate_to_analyst')).toBe(2));
 
     const nvidiaCards = result.current.messages
       .filter((m): m is AssistantMessage => m.role === 'assistant')
       .flatMap((m) => ((m.contentSegments as ContentSegment[] | undefined) || []))
-      .filter((s) => s.type === 'ptc_agent' && (s as { proposalId?: string }).proposalId === 'nvidia');
+      .filter((s) => s.type === 'delegate_to_analyst' && (s as { proposalId?: string }).proposalId === 'nvidia');
     expect(nvidiaCards).toHaveLength(1);
   });
 
@@ -215,13 +215,13 @@ describe('useChatMessages — interrupt card de-dup by interrupt_id', () => {
     });
     mockReplay.mockImplementation((_tid: string, onEvent: (e: Record<string, unknown>) => void) => {
       onEvent({ event: 'user_message', turn_index: 0, content: 'dispatch the agent', role: 'user' });
-      onEvent({ event: 'interrupt', turn_index: 0, interrupt_id: 'int-1', action_requests: [ptcAction('tc-int-1')] });
+      onEvent({ event: 'interrupt', turn_index: 0, interrupt_id: 'int-1', action_requests: [analystAction('tc-int-1')] });
       return Promise.resolve();
     });
     mockReconnect.mockImplementation(async (...args: unknown[]) => {
       const onEvent = args[3] as (e: Record<string, unknown>) => void;
       // The active run re-delivers the still-pending interrupt, same id.
-      onEvent({ event: 'interrupt', interrupt_id: 'int-1', action_requests: [ptcAction('tc-int-1')] });
+      onEvent({ event: 'interrupt', interrupt_id: 'int-1', action_requests: [analystAction('tc-int-1')] });
       return { disconnected: false, aborted: false };
     });
 
@@ -231,7 +231,7 @@ describe('useChatMessages — interrupt card de-dup by interrupt_id', () => {
 
     // Exactly one card: the strip removed the history copy, the reconnect
     // stream repainted it (NOT suppressed by the dedup set).
-    await waitFor(() => expect(countSegments(result.current.messages, 'ptc_agent')).toBe(1));
+    await waitFor(() => expect(countSegments(result.current.messages, 'delegate_to_analyst')).toBe(1));
   });
 
   it('edit of a later turn RETAINS the surviving earlier card id (re-raise stays suppressed)', async () => {
@@ -240,7 +240,7 @@ describe('useChatMessages — interrupt card de-dup by interrupt_id', () => {
     // that id must stay suppressed or the transcript grows a duplicate card.
     mockReplay.mockImplementation((_tid: string, onEvent: (e: Record<string, unknown>) => void) => {
       onEvent({ event: 'user_message', turn_index: 0, content: 'dispatch the agent', role: 'user' });
-      onEvent({ event: 'interrupt', turn_index: 0, interrupt_id: 'int-keep', action_requests: [ptcAction('tc-keep')] });
+      onEvent({ event: 'interrupt', turn_index: 0, interrupt_id: 'int-keep', action_requests: [analystAction('tc-keep')] });
       onEvent({ event: 'user_message', turn_index: 1, content: 'and summarize', role: 'user' });
       return Promise.resolve();
     });
@@ -254,14 +254,14 @@ describe('useChatMessages — interrupt card de-dup by interrupt_id', () => {
     // The edit fork re-raises the surviving card's id.
     mockSend.mockImplementation(async (...args: unknown[]) => {
       const onEvent = (args[3] as { onEvent: (e: Record<string, unknown>) => void }).onEvent;
-      onEvent({ event: 'interrupt', interrupt_id: 'int-keep', action_requests: [ptcAction('tc-keep')] });
+      onEvent({ event: 'interrupt', interrupt_id: 'int-keep', action_requests: [analystAction('tc-keep')] });
       return { disconnected: false };
     });
 
     const { result } = renderHookWithProviders(() => useChatMessages('ws-x', 'th-x'));
     await waitFor(() => expect(mockReplay).toHaveBeenCalled());
     await settleMountEffect();
-    await waitFor(() => expect(countSegments(result.current.messages, 'ptc_agent')).toBe(1));
+    await waitFor(() => expect(countSegments(result.current.messages, 'delegate_to_analyst')).toBe(1));
 
     const userMsgs = result.current.messages.filter((m) => m.role === 'user');
     const laterUser = userMsgs[userMsgs.length - 1];
@@ -272,7 +272,7 @@ describe('useChatMessages — interrupt card de-dup by interrupt_id', () => {
 
     // Still exactly one card: the surviving turn-0 card owns the id, the
     // fork's re-raise did NOT paint a twin.
-    expect(countSegments(result.current.messages, 'ptc_agent')).toBe(1);
+    expect(countSegments(result.current.messages, 'delegate_to_analyst')).toBe(1);
   });
 
   it('thread switch clears the pending interrupt, so it cannot act on the next thread', async () => {
@@ -315,7 +315,7 @@ describe('useChatMessages — interrupt card de-dup by interrupt_id', () => {
     // prior thread's rendered set must not suppress the new thread's replay.
     mockReplay.mockImplementation((_tid: string, onEvent: (e: Record<string, unknown>) => void) => {
       onEvent({ event: 'user_message', turn_index: 0, content: 'dispatch', role: 'user' });
-      onEvent({ event: 'interrupt', turn_index: 0, interrupt_id: 'shared-id', action_requests: [ptcAction('tc-s')] });
+      onEvent({ event: 'interrupt', turn_index: 0, interrupt_id: 'shared-id', action_requests: [analystAction('tc-s')] });
       return Promise.resolve();
     });
 
@@ -323,7 +323,7 @@ describe('useChatMessages — interrupt card de-dup by interrupt_id', () => {
     const { result, rerender } = renderHookWithProviders(() => useChatMessages('ws-x', tid));
     await waitFor(() => expect(mockReplay).toHaveBeenCalled());
     await settleMountEffect();
-    await waitFor(() => expect(countSegments(result.current.messages, 'ptc_agent')).toBe(1));
+    await waitFor(() => expect(countSegments(result.current.messages, 'delegate_to_analyst')).toBe(1));
 
     tid = 'th-B';
     rerender();
@@ -331,6 +331,6 @@ describe('useChatMessages — interrupt card de-dup by interrupt_id', () => {
     await settleMountEffect();
 
     // Thread B's card rendered — not suppressed by thread A's set.
-    await waitFor(() => expect(countSegments(result.current.messages, 'ptc_agent')).toBe(1));
+    await waitFor(() => expect(countSegments(result.current.messages, 'delegate_to_analyst')).toBe(1));
   });
 });

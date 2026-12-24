@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useRef, type IframeHTMLAttributes, type ReactElement, type Ref } from 'react';
 import { hostedFrameSrc, originOf } from '@/lib/framePolicy';
-import { FRAME_HOST_PATH, framedDirectly } from './frameHost';
+import { FRAME_HOST_PATH, frameSandbox, framedDirectly } from './frameHost';
 
 type FrameAttributes = Omit<IframeHTMLAttributes<HTMLIFrameElement>, 'src' | 'srcDoc' | 'sandbox' | 'title' | 'onLoad'>;
 
@@ -28,7 +28,7 @@ interface HostedFrameProps extends FrameAttributes {
 export function HostedFrame({ relay = false, ...props }: HostedFrameProps): ReactElement {
   if (framedDirectly(props.src)) {
     const { onLoad, ...rest } = props;
-    return <iframe {...rest} onLoad={onLoad ? () => onLoad() : undefined} />;
+    return <iframe {...rest} sandbox={frameSandbox(props.src, props.sandbox)} onLoad={onLoad ? () => onLoad() : undefined} />;
   }
   // A host's policy is fixed once written, so another address gets a new host.
   return <FrameHost key={props.src} relay={relay} {...props} />;

@@ -18,14 +18,14 @@ from unittest.mock import AsyncMock
 import asyncssh
 import pytest
 
-from ptc_agent.config.core import SSHConfig
-from ptc_agent.core.sandbox.providers._ssh_authorized_key import remove_script
-from ptc_agent.core.sandbox.providers._ssh_root import root_dir_script
-from ptc_agent.core.sandbox.providers._ssh_shell import (
+from harness.config.core import SSHConfig
+from harness.core.sandbox.providers._ssh_authorized_key import remove_script
+from harness.core.sandbox.providers._ssh_root import root_dir_script
+from harness.core.sandbox.providers._ssh_shell import (
     home_shared_script,
     uninstall_script,
 )
-from ptc_agent.core.sandbox.providers._ssh_transport import ScriptResult
+from harness.core.sandbox.providers._ssh_transport import ScriptResult
 from src.server.models.computer import ComputerFilesRemoval
 from src.server.services import ssh_removal, ssh_tunnel_sweep
 
@@ -806,6 +806,7 @@ def test_the_uninstall_takes_what_langalpha_made_and_gives_back_the_owners(tmp_p
     _set_aside(root, "notes-20261024120000-a1b2c3", "set aside\n")
     # A deleted workspace's folder the owner kept, set aside by its id.
     _set_aside(root, "0b7c4f6e-1d2a-4e3b-9c8d-7f6e5d4c3b2a", "kept\n")
+    (home / ".langalpha" / "runtime" / "r1" / "venv").mkdir(parents=True)
 
     files = _uninstall(home, str(root))
 

@@ -86,12 +86,13 @@ function Row({ comment, openers, onKeep }: {
   const { t } = useTranslation();
   const onOpen = useCommentOpener(openers, comment.kind);
   // An area's parts would starve in this slot; its size says what it is.
-  // Boxes and marks on a chart have no place: their heading ("On a box on
-  // page 3", "Sep 2 to Oct 14") is the label.
+  // A list with no place (boxes, marks on a chart) is labelled by its heading
+  // ("On a box on page 3", "Sep 2 to Oct 14").
   const { anchor } = comment;
-  const place = anchorLabel(anchor)?.trim();
+  const named = anchorLabel(anchor);
+  const place = named?.trim();
   const label = anchor.kind === 'area' ? areaTitle(t, anchor)
-    : anchor.kind === 'region' || anchor.kind === 'chart' ? spotPhrase(t, anchor)
+    : named === undefined && outlineOf(anchor) === 'list' ? spotPhrase(t, anchor)
     : place;
   const body = (
     <>
@@ -122,7 +123,7 @@ function Row({ comment, openers, onKeep }: {
         <button
           type="button"
           className={cn(main, 'cursor-pointer outline-hidden focus-visible:ring-2 focus-visible:ring-ring')}
-          title={t('chat.artifactComments.deck.showInFile', { context: comment.kind })}
+          title={t('chatView:chat.artifactComments.deck.showInFile', { context: comment.kind })}
           onClick={() => onOpen(commentRef(comment))}
         >
           {body}
@@ -137,8 +138,8 @@ function Row({ comment, openers, onKeep }: {
           'group-hover/row:opacity-100 group-focus-within/row:opacity-100 [@media(hover:none)]:opacity-100',
           'text-(--color-text-tertiary) hover:bg-(--color-border-default) hover:text-(--color-text-primary) focus-visible:ring-2 focus-visible:ring-ring',
         )}
-        title={t('chat.artifactComments.deck.keepOne')}
-        aria-label={t('chat.artifactComments.deck.keepOneLabel', { number: comment.number })}
+        title={t('chatView:chat.artifactComments.deck.keepOne')}
+        aria-label={t('chatView:chat.artifactComments.deck.keepOneLabel', { number: comment.number })}
         data-keep-one=""
         onClick={(event) => onKeep(event.currentTarget)}
       >
@@ -175,8 +176,8 @@ function DeckBody({ deck, running, compact, onOpen, onAddToTurn, focusComposer }
   const muted = { color: 'var(--color-text-tertiary)' };
   const quietButton = 'shrink-0 cursor-pointer whitespace-nowrap rounded-md px-1.5 py-0.5 text-(--color-text-tertiary) outline-hidden transition-colors duration-quick hover:bg-(--color-bg-hover) hover:text-(--color-text-primary) focus-visible:ring-2 focus-visible:ring-ring';
   const where = groups.length > 1
-    ? t('chat.artifactComments.deck.onFiles', { files: groups.length })
-    : t('chat.artifactComments.deck.onFile', { title: groups[0]?.title ?? '' });
+    ? t('chatView:chat.artifactComments.deck.onFiles', { files: groups.length })
+    : t('chatView:chat.artifactComments.deck.onFile', { title: groups[0]?.title ?? '' });
 
   return (
     // The bottom margin is the column's gap, folding with the deck; the outer
@@ -195,7 +196,7 @@ function DeckBody({ deck, running, compact, onOpen, onAddToTurn, focusComposer }
         <span className="flex min-w-0 items-baseline gap-1.5">
           <SwapCell swapKey={`count:${rows.length}`} className="shrink-0 whitespace-nowrap font-medium" layerClassName="whitespace-nowrap">
             <span style={{ color: 'var(--color-text-primary)' }}>
-              {t('chat.artifactComments.deck.queuedCount', { count: rows.length })}
+              {t('chatView:chat.artifactComments.deck.queuedCount', { count: rows.length })}
             </span>
           </SwapCell>
           <span className="truncate" style={muted}>{where}</span>
@@ -205,7 +206,7 @@ function DeckBody({ deck, running, compact, onOpen, onAddToTurn, focusComposer }
             <button
               type="button"
               className={cn(quietButton, 'inline-flex items-center gap-1.5')}
-              title={t('chat.artifactComments.deck.addToTurnTitle')}
+              title={t('chatView:chat.artifactComments.deck.addToTurnTitle')}
               onClick={onAddToTurn}
             >
               <kbd
@@ -214,19 +215,19 @@ function DeckBody({ deck, running, compact, onOpen, onAddToTurn, focusComposer }
               >
                 ↵
               </kbd>
-              {t('chat.artifactComments.deck.addToTurn')}
+              {t('chatView:chat.artifactComments.deck.addToTurn')}
             </button>
           ) : (
             <button
               type="button"
               className={quietButton}
-              title={t('chat.artifactComments.deck.keepAsNotesTitle')}
+              title={t('chatView:chat.artifactComments.deck.keepAsNotesTitle')}
               onClick={(event) => {
                 focusAfterKeep(event.currentTarget, rootRef.current, focusComposer);
                 keep(rows);
               }}
             >
-              {t('chat.artifactComments.deck.keepAsNotes')}
+              {t('chatView:chat.artifactComments.deck.keepAsNotes')}
             </button>
           )}
         </SwapCell>
@@ -270,7 +271,7 @@ function DeckBody({ deck, running, compact, onOpen, onAddToTurn, focusComposer }
           onClick={() => setExpanded((open) => !open)}
         >
           <SwapCell swapKey={expanded ? 'less' : `more:${rest}`}>
-            {expanded ? t('chat.artifactComments.deck.showLess') : t('chat.artifactComments.deck.more', { rest })}
+            {expanded ? t('chatView:chat.artifactComments.deck.showLess') : t('chatView:chat.artifactComments.deck.more', { rest })}
           </SwapCell>
           <motion.span
             aria-hidden="true"

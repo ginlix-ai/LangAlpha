@@ -23,7 +23,7 @@ function fieldError(err: unknown, t: TFunction): FormError | null {
 }
 
 function notSaved(err: unknown, t: TFunction): FormError {
-  const reason = apiErrorReason(err);
+  const reason = apiErrorReason(err, t);
   return {
     field: 'form',
     message: reason ? t('vault:errors.notSaved', { reason }) : t('vault:errors.notSavedRetry'),
@@ -47,12 +47,12 @@ export function updateError(err: unknown, t: TFunction): FormError {
 }
 
 export function deleteError(err: unknown, t: TFunction): string {
-  const reason = apiErrorReason(err);
+  const reason = apiErrorReason(err, t);
   return reason ? t('vault:errors.notDeleted', { reason }) : t('vault:errors.notDeletedRetry');
 }
 
 export function revealError(err: unknown, t: TFunction): string {
-  const reason = apiErrorReason(err);
+  const reason = apiErrorReason(err, t);
   return reason ? t('vault:errors.notRevealed', { reason }) : t('vault:errors.notRevealedRetry');
 }
 

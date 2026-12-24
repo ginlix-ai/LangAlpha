@@ -10,10 +10,12 @@ import { useMemo } from 'react';
 import type { TFunction } from 'i18next';
 import { DASH } from '@/lib/format';
 import { sessionQuote, type SessionQuote } from '@/lib/marketUtils';
-import { fixedUpTo, quoteCurrency, quotePlaces } from '@/lib/bars';
+import { effectivePhase, fixedUpTo, quoteCurrency, quotePlaces } from '@/lib/bars';
+import { sessionFields } from '@/lib/quotes/quoteAdapters';
 import { resolveDualName, type SymbolDisplayOverride } from '@/lib/displayName';
 import { providerLabel } from '@/lib/providerLabels';
 import { FRESHNESS_TONE, freshnessSpecText, isLiveRow, resolveFreshnessBadge, type FreshnessSpec } from '@/lib/freshness';
+import { marketViewFreshness } from '../utils/marketViewFreshness';
 import { isUSEquity } from '../utils/chartConstants';
 import type { StockInfo, RealTimePrice, SnapshotData } from '@/types/market';
 import type { PriceUpdate, ConnectionStatus } from './useMarketDataWS';
@@ -28,7 +30,7 @@ export interface StockQuoteInputs {
   marketStatus: Record<string, unknown> | null;
   wsStatus: ConnectionStatus;
   wsHasData?: boolean;
-  /** Venue market phase (`pre|open|post|closed`) from the chart's bars responses; null until known. */
+  /** Venue market phase (`overnight|pre|open|post|closed`) from the chart's bars responses; null until known. */
   marketPhase?: string | null;
   /** A clicked search hit: a complete name source, never mixed with a stockInfo that may still hold the previous symbol. */
   displayOverride?: SymbolDisplayOverride | null;
@@ -59,7 +61,7 @@ export interface StockQuoteModel {
   places: number;
   /** Feed freshness for the dot: a closed venue wins over the live feed; an unknown phase reads as delayed. */
   status: QuoteStatus;
-  /** Venue calendar phase (`pre|open|post|closed`), which names the session label; null until known. */
+  /** Venue calendar phase (`overnight|pre|open|post|closed`), which names the session label; null until known. */
   phase: string | null;
   /** When the live tick arrived, for the time beside the Live badge. */
   tickAt: number | null;
@@ -106,20 +108,23 @@ export function deriveStockQuote({
   const price = realTimePrice?.price ?? stockInfo?.Price ?? null;
   const change = realTimePrice?.change ?? null;
   const changePercent = realTimePrice?.changePercent ?? null;
-  const tone = toneOf(change);
   const previousClose = snapshot?.previous_close ?? quoteData?.previousClose ?? null;
 
   // A live tick (has a timestamp; quote rows don't) stands in for the
   // derived extended-hours price.
   const tickAt = (realTimePrice as PriceUpdate | null)?.timestamp ?? null;
-  const { headline: split, ext } = sessionQuote(marketStatus, { price, change, changePercent, session: snapshot }, {
+  const { headline: split, ext } = sessionQuote(marketStatus, { symbol, price, change, changePercent, session: snapshot ? sessionFields(snapshot) : null }, {
     previousClose,
     livePrice: tickAt != null ? (realTimePrice?.price ?? null) : null,
   });
   const headline = { ...split, tone: toneOf(split.change) };
+  // Before the open, the row can still price yesterday's session. The
+  // change including extended hours follows this morning's trade.
+  const early = ext?.type === 'pre' ? ext : null;
 
   const isLive = wsStatus === 'connected' && isUSEquity(symbol) && wsHasData;
-  const status: QuoteStatus = marketPhase === 'closed' ? 'closed' : isLive ? 'live' : 'delayed';
+  const phase = effectivePhase(marketPhase, symbol);
+  const status: QuoteStatus = phase === 'closed' ? 'closed' : isLive ? 'live' : 'delayed';
   const providers = (marketStatus?.providers ?? []) as string[];
   const activeSource = isLive ? 'langalpha-data' : (snapshot?.source ?? null);
   const dataSources = activeSource ? [activeSource] : providers;
@@ -130,17 +135,17 @@ export function deriveStockQuote({
   const nameSource = displayOverride ?? { name: stockInfo?.Name, nameLocal: stockInfo?.NameLocal, nameEn: stockInfo?.NameEn };
   const { primary: displayName, secondary: displaySecondaryName, named: hasName } = resolveDualName(nameSource, symbol);
   const quoteFreshness = snapshot?.freshness ?? null;
-  const quoteFields = { tier: snapshot?.tier, freshness: quoteFreshness };
+  const quoteFields = { tier: snapshot?.tier, freshness: marketViewFreshness(quoteFreshness) };
 
   return {
-    price,
-    change,
-    changePercent,
-    tone,
+    price: early ? early.price : price,
+    change: early ? early.change : change,
+    changePercent: early ? early.pct : changePercent,
+    tone: toneOf(early ? early.change : change),
     headline,
     places: quotePlaces(symbol, { currency: snapshot?.currency, assetClass: snapshot?.asset_class, price: previousClose ?? price }),
     status,
-    phase: marketPhase,
+    phase,
     tickAt,
     previousClose,
     open: realTimePrice?.open ?? stockInfo?.Open ?? null,
@@ -165,6 +170,14 @@ export function deriveStockQuote({
   };
 }
 
+export function quotePhaseText(t: TFunction, q: StockQuoteModel): string | null {
+  if (q.status === 'closed') return t('marketView:quote.closed');
+  if (q.phase === 'overnight') return t('marketView:quote.overnight');
+  if (q.phase === 'pre') return t('marketView:quote.preMarket');
+  if (q.phase === 'post') return t('marketView:quote.afterHours');
+  return null;
+}
+
 /**
  * The session word both presentations print. Outside the regular session the
  * venue's calendar phase names it, and the dot beside it says how fresh the
@@ -173,9 +186,8 @@ export function deriveStockQuote({
  * and with nothing stated it reads delayed, never realtime.
  */
 export function quoteSessionText(t: TFunction, q: StockQuoteModel): string {
-  if (q.status === 'closed') return t('marketView:quote.closed');
-  if (q.phase === 'pre') return t('marketView:quote.preMarket');
-  if (q.phase === 'post') return t('marketView:quote.afterHours');
+  const phase = quotePhaseText(t, q);
+  if (phase) return phase;
   if (q.status === 'live') return t('marketView:quote.live');
   return freshnessSpecText(t, q.quoteBadge) ?? t('marketView:quote.delayed');
 }

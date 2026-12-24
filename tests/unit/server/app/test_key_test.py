@@ -131,3 +131,60 @@ async def test_a_refusal_never_echoes_the_tested_key_whatever_its_shape(monkeypa
     assert result["success"] is False
     assert key not in result["error"]
     assert "[REDACTED]" in result["error"]
+
+
+# ---------------------------------------------------------------------------
+# The one-token call's answer is read as sent
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("coding", ["gzip", "gzip, gzip", "zstd"])
+async def test_a_compressed_answer_is_kept_to_its_status_unread(coding):
+    # Decoding a chunk is unbounded and runs before the byte cap sees it, so
+    # a compressed refusal is never decoded: only its status is kept.
+    import gzip
+
+    import httpx
+
+    from src.server.services.llm import key_probe
+
+    body = b'{"error": "' + b"x" * (1024 * 1024) + b'"}'
+    for _ in coding.split(","):
+        body = gzip.compress(body)
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(
+            401, headers={"content-encoding": coding}, stream=httpx.ByteStream(body)
+        )
+    )
+
+    resp = await key_probe._send(
+        "POST", "https://gateway.example/v1/chat/completions", 5.0, transport
+    )
+
+    assert resp.status_code == 401
+    assert resp.content == b""
+
+
+@pytest.mark.asyncio
+async def test_an_uncompressed_answer_is_read_and_asked_for_as_such():
+    import httpx
+
+    from src.server.services.llm import key_probe
+
+    seen: list[httpx.Request] = []
+
+    def respond(request):
+        seen.append(request)
+        return httpx.Response(401, json={"error": {"message": "bad key"}})
+
+    resp = await key_probe._send(
+        "POST",
+        "https://gateway.example/v1/chat/completions",
+        5.0,
+        httpx.MockTransport(respond),
+    )
+
+    assert resp.status_code == 401
+    assert resp.json() == {"error": {"message": "bad key"}}
+    assert seen[0].headers["accept-encoding"] == "identity"

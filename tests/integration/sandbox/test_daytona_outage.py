@@ -11,7 +11,7 @@ from daytona import (
     DaytonaTimeoutError,
 )
 
-from ptc_agent.core.sandbox.runtime import SandboxHostUnavailableError
+from harness.core.sandbox.runtime import SandboxHostUnavailableError
 from tests.integration.conftest import daytona_outage
 
 pytestmark = pytest.mark.integration

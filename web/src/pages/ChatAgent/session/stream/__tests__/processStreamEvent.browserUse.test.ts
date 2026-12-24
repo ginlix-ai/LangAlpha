@@ -19,7 +19,7 @@ function setup() {
     subagentHistory: { toolCalls: new Map() },
     lastEventIdRef: { current: null },
     threadIdRef: { current: null },
-    pendingPTCBackfillRef: { current: new Map() },
+    pendingAnalystBackfillRef: { current: new Map() },
   };
   const deps = { clearModelStatus: () => {}, armReportBack: vi.fn(), refreshWorkspaces: vi.fn() };
   const refs = {

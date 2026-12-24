@@ -121,7 +121,7 @@ export default function OwnerArtifactView({ code, metadata }: {
             <ArtifactVersionPicker view={versionView} variant="bar" />
             <ShareTopBarAction icon={RefreshCw} label={t('filePanel:reloadPage')} onClick={() => setReloads((n) => n + 1)} />
             <ShareTopBarAction icon={FileDown} label={t('filePanel:saveAsPdf')} onClick={() => void savePdf()} disabled={pdfBusy} />
-            <ShareTopBarAction icon={Link2} label={t('artifact.publish')} onClick={() => setPublishOpen(true)} />
+            <ShareTopBarAction icon={Link2} label={t('filePanel:artifact.publish')} onClick={() => setPublishOpen(true)} />
           </>
         )}
       />

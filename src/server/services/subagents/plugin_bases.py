@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping
 from typing import Any
 
-from ptc_agent.agent.subagents.merge import BaseSubagent, plugin_definition
+from harness.agent.subagents.merge import BaseSubagent, plugin_definition
 
 
 def _base(plugin: str, row: Mapping[str, Any]) -> BaseSubagent:

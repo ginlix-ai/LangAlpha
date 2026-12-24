@@ -74,7 +74,7 @@ async def test_a_provider_failure_is_stamped_as_the_providers():
 async def test_a_machine_gone_mid_run_is_stamped_with_which_one():
     """The live card names the machine to wake, which for a Chief of Staff is
     not always its page's computer, so a reload has to name it too."""
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 
     exc = SSHConnectError(
         "not_connected", "The machine is not connected.", computer_id="c-mini"
@@ -227,8 +227,8 @@ def test_a_reload_keeps_the_time_limits_live_words():
 
 def _machine_went_to_sleep() -> Exception:
     """What a turn nobody watches raises when its Mac stops answering mid-turn."""
-    from ptc_agent.agent.middleware.tool.unreachable_stop import ComputerUnreachableError
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+    from harness.agent.middleware.tool.unreachable_stop import ComputerUnreachableError
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 
     try:
         raise SSHConnectError("not_connected", "Work Mac is not connected.")
@@ -266,8 +266,8 @@ async def test_a_machine_gone_mid_turn_names_which_computer_live_and_on_reload()
     card names the computer the failure recorded, not the workspace's."""
     from unittest.mock import AsyncMock, patch
 
-    from ptc_agent.agent.middleware.tool.unreachable_stop import ComputerUnreachableError
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+    from harness.agent.middleware.tool.unreachable_stop import ComputerUnreachableError
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 
     try:
         raise SSHConnectError("not_connected", "mini is not connected.")
@@ -453,7 +453,7 @@ async def test_a_run_the_tunnel_gateway_ended_settles_its_firing_as_our_outage()
     """The gateway going down mid-turn stamped the run with the generic kind,
     so the automation that ran it took a strike for the service's outage, as
     the same outage before the turn already did not."""
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
     from src.server.services.automation_outcomes import Outcome, ledger_outcome
 
     try:

@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
-from ptc_agent.agent.transcript.classify import is_run_boundary_message
+from harness.agent.transcript.classify import is_run_boundary_message
 from src.server.database.conversation.replay_rows import ThreadRows
 from src.server.services.history import projector
 from src.server.services.history import task_status
@@ -85,7 +85,7 @@ def project_turn(
     response_id = str(response.get("conversation_response_id")) if response else None
 
     segment = [
-        items._user_message_item(thread_id, q, response)
+        items._user_message_item(thread_id, q, response, messages=turn.messages)
         for q in inputs.queries_by_turn.get(turn_index, [])
     ]
 

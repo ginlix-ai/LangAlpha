@@ -4,7 +4,7 @@ Used by the agent's model-resilience middleware to decide whether a failed
 model call is worth retrying on the same model or should move straight to the
 next fallback. Mirrors the exception-chain walking in
 ``src/server/services/runs/stream_errors.py::classify_stream_exception`` — kept
-separate because ptc_agent code must not import from src/server.
+separate because harness code must not import from src/server.
 """
 
 from __future__ import annotations
@@ -57,11 +57,9 @@ class UnfinishedReplyError(RuntimeError):
 
     Kept, it would name items the server never stored on every later request
     to that provider, so it is retried instead. Carries no status, so it is
-    retryable, and ``mid_stream`` because the provider accepted the request:
-    stripping its reasoning repairs nothing.
+    retryable, and it counts as mid-stream because the provider accepted the
+    request: stripping its reasoning repairs nothing.
     """
-
-    mid_stream = True
 
 
 def iter_exception_chain(exc: BaseException):
@@ -126,6 +124,18 @@ def is_stalled_stream(exc: BaseException) -> bool:
     )
 
 
+def is_cut_stream(exc: BaseException) -> bool:
+    """Whether the server closed the stream before its response finished: our
+    own refusal of such a reply, or LangChain's where it knows the endpoint
+    always sends a finish signal."""
+    from langchain_core.exceptions import IncompleteStreamError
+
+    return any(
+        isinstance(current, (UnfinishedReplyError, IncompleteStreamError))
+        for current in iter_exception_chain(exc)
+    )
+
+
 def is_mid_stream_error(exc: BaseException) -> bool:
     """Whether the failure was reported inside an already-established stream.
 
@@ -134,7 +144,7 @@ def is_mid_stream_error(exc: BaseException) -> bool:
     provider's exception class, so this module stays provider-agnostic and the
     alternative, matching error prose, never has to be written.
     """
-    return any(
+    return is_cut_stream(exc) or any(
         getattr(current, "mid_stream", False) is True
         for current in iter_exception_chain(exc)
     )
@@ -150,6 +160,35 @@ def refuses_input(exc: BaseException) -> bool:
     return any(getattr(current, "param", None) == "input" for current in iter_exception_chain(exc))
 
 
+def is_missing_response(exc: BaseException, response_id: str) -> bool:
+    """Whether the provider refused a request because it no longer holds
+    ``response_id``, the ``previous_response_id`` the request continued from.
+
+    The code decides where there is one: OpenAI's
+    ``previous_response_not_found``, or a compatible endpoint's namespaced
+    ``InvalidParameter.PreviousResponseNotFound``. Servers that send none (vLLM)
+    answer 404 and name the id, or the parameter, they could not resolve. A 400
+    with neither is some other complaint about the request, one that stays true
+    of the same request sent in full, so it is never read as this.
+    """
+    for current in iter_exception_chain(exc):
+        code = getattr(current, "code", None)
+        if type(current) is ValueError and current.args:
+            # langchain-openai's form of an error inside a 200: the SDK's error
+            # object from a whole body, or "code: message" from a stream.
+            code = getattr(current.args[0], "code", None) or str(current).partition(":")[0]
+        if isinstance(code, str) and code:
+            if code.rsplit(".", 1)[-1].replace("_", "").lower() == "previousresponsenotfound":
+                return True
+        elif getattr(current, "status_code", None) == 404:
+            param = getattr(current, "param", None)
+            if param == "previous_response_id" or (
+                param in (None, "", "response_id") and response_id in str(current)
+            ):
+                return True
+    return False
+
+
 def is_programming_error(exc: BaseException) -> bool:
     """Whether a crash in the call path, not the provider or the network, caused it.
 
@@ -160,6 +199,26 @@ def is_programming_error(exc: BaseException) -> bool:
         isinstance(current, _PROGRAMMING_ERRORS)
         for current in iter_exception_chain(exc)
     )
+
+
+def refusal_text(exc: BaseException) -> str:
+    """The provider's words for a refusal: ``exc``'s message, and what the SDKs
+    leave out of it, a body that is itself the sentence (xAI's ``error``) and
+    the upstream's own words a gateway nests (OpenRouter's ``metadata.raw``).
+
+    Beside a message, no other field counts, since one can quote the request
+    back. A body with no message is in ``str(exc)`` whole: where such a host
+    says why is not known, and an overflow missed there never gets compacted.
+    """
+    body = getattr(exc, "body", None)
+    error = body.get("error", body) if isinstance(body, dict) else body
+    words = [str(exc)]
+    if isinstance(error, dict):
+        metadata = error.get("metadata")
+        words += [error.get("message"), metadata.get("raw") if isinstance(metadata, dict) else None]
+    else:
+        words.append(error)
+    return " ".join(str(part) for part in words if part)
 
 
 def is_context_overflow(exc: BaseException) -> bool:
@@ -187,7 +246,7 @@ def is_context_overflow(exc: BaseException) -> bool:
             return True
         if _OVERFLOW_CODES.intersection(_error_codes(current)):
             return True
-        text = str(current).lower()
+        text = refusal_text(current).lower()
         if any(phrase in text for phrase in _OVERFLOW_PHRASES):
             return True
     return False

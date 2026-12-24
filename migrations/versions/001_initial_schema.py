@@ -31,9 +31,13 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def _get_psycopg_url() -> str:
-    """Get the raw psycopg connection URL from the Alembic bind engine."""
-    url = op.get_bind().engine.url.render_as_string(hide_password=False)
-    return url.replace("postgresql+psycopg://", "postgresql://")
+    """Get the psycopg connection string for the Alembic bind engine's database,
+    from the parts of its URL, so each value reaches libpq as it is set."""
+    from psycopg.conninfo import make_conninfo
+
+    url = op.get_bind().engine.url
+    parts = {"host": url.host, "port": url.port, "dbname": url.database, "user": url.username, "password": url.password}
+    return make_conninfo(**{k: v for k, v in parts.items() if v is not None}, **url.query)
 
 
 async def _setup_checkpoint_tables(db_url: str) -> None:

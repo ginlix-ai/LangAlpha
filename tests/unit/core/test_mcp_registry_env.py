@@ -10,8 +10,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.core import MCPServerConfig
-from ptc_agent.core.mcp_registry import (
+from harness.config.core import MCPServerConfig
+from harness.core.mcp_registry import (
     MCPRegistry,
     MCPServerConnector,
     MCPToolInfo,
@@ -174,7 +174,7 @@ class TestTransportCredentials:
             raise RuntimeError("stop after transport construction")
 
         with patch.dict("os.environ", {"SSE_TOKEN": "tok_abc"}), patch(
-            "ptc_agent.core.mcp_registry.sse_client", _fake_sse_client
+            "harness.core.mcp_registry.sse_client", _fake_sse_client
         ), pytest.raises(RuntimeError, match="stop after"):
             async with connector:
                 pass
@@ -326,8 +326,8 @@ class TestFreezeAndGlobalRegistry:
         # Patch __aenter__ via MCPServerConnector creation hook
         original_init = MCPServerConnector.__init__
 
-        def patched_init(self, cfg):
-            original_init(self, cfg)
+        def patched_init(self, cfg, **kw):
+            original_init(self, cfg, **kw)
             should_fail = cfg.name == "beta"
             if should_fail:
                 async def failing(*a, **kw):

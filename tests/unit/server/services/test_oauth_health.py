@@ -128,10 +128,10 @@ def store():
         yield mocks
 
 
-async def _call(refresh):
+async def _call(refresh, **kwargs):
     codex = replace(SUBSCRIPTIONS["codex-oauth"], refresh=refresh)
     with patch.object(oauth_health, "SUBSCRIPTIONS", {"codex-oauth": codex}):
-        return await valid_token("u1", "codex-oauth")
+        return await valid_token("u1", "codex-oauth", **kwargs)
 
 
 @pytest.mark.asyncio
@@ -563,3 +563,55 @@ async def test_a_custom_model_on_a_subscription_is_judged_by_its_clients_provide
     ):
         await LocalRunExecutor._note_credential_refusal(handler, "u1", None)
     expire.assert_awaited_once_with("u1", "codex-oauth")
+
+
+_DAY = timedelta(hours=24)
+
+
+@pytest.mark.parametrize("no_lock", [False, True])
+@pytest.mark.asyncio
+async def test_a_day_long_turn_never_starts_on_a_token_that_dies_inside_it(store, no_lock):
+    """A refresh that fails, or that Redis cannot coordinate, keeps the held
+    token only for a turn it outlasts: the persistent turn is refused at its
+    start, a retryable refusal, rather than losing its work to a 401."""
+    if no_lock:
+        store["cache"].acquire_lock.return_value = None
+    store["get"].return_value = _row(expires_in=timedelta(hours=2))
+    refresh = AsyncMock(side_effect=_status_error(503, {"error": "server_error"}))
+    with pytest.raises(OAuthRefreshUnavailable):
+        await _call(refresh, lasts=_DAY)
+    store["get"].return_value = _row(expires_in=timedelta(minutes=2))
+    assert (await _call(refresh)).access_token == "at-1"
+
+
+@pytest.mark.asyncio
+async def test_a_day_long_turn_waiting_on_a_refresh_that_falls_short_is_refused(store):
+    store["cache"].acquire_lock.return_value = False
+    store["get"].return_value = _row(expires_in=timedelta(hours=2))
+    store["wait"].return_value = _row(expires_in=timedelta(hours=2))
+    with pytest.raises(OAuthRefreshUnavailable):
+        await _call(AsyncMock(), lasts=_DAY)
+
+
+@pytest.mark.asyncio
+async def test_a_refreshed_token_that_falls_short_is_saved_then_refused(store):
+    """The refresh rotated the refresh token, so it is kept before the turn
+    that needs the day is refused."""
+    store["get"].return_value = _row(expires_in=timedelta(hours=2))
+    short = TokenSet("at-2", "rt-2", datetime.now(timezone.utc) + timedelta(hours=3))
+    with pytest.raises(OAuthRefreshUnavailable):
+        await _call(AsyncMock(return_value=short), lasts=_DAY)
+    assert store["replace"].await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_reconnect_during_the_refresh_that_falls_short_is_refused(store):
+    store["get"].side_effect = [
+        _row(expires_in=timedelta(hours=2)),
+        _row(expires_in=timedelta(hours=2)),
+        {**_row(expires_in=timedelta(hours=3), refresh_token="rt-new"), "access_token": "at-new"},
+    ]
+    store["replace"].return_value = False
+    long = TokenSet("at-2", "rt-2", datetime.now(timezone.utc) + timedelta(days=7))
+    with pytest.raises(OAuthRefreshUnavailable):
+        await _call(AsyncMock(return_value=long), lasts=_DAY)

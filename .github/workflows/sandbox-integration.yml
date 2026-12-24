@@ -15,14 +15,16 @@ on:
   pull_request:
     branches: [main]
     paths: &daytona_paths
-      - src/ptc_agent/core/**
-      - src/ptc_agent/config/**
-      - src/ptc_agent/agent/backends/**
-      - src/ptc_agent/agent/filesystem_routes.py
-      - src/ptc_agent/agent/middleware/skills/**
+      - src/harness/core/**
+      - src/harness/config/**
+      - src/harness/agent/backends/**
+      - src/harness/agent/filesystem_routes.py
+      - src/server/agent_files/**
+      - src/harness/agent/middleware/skills/**
       - src/server/app/computers*.py
       - src/server/app/workspace_files/**
       - src/server/app/workspace_sandbox.py
+      - src/server/contracts/computer_errors.py
       - src/server/database/computer.py
       - src/server/database/computer_names.py
       - src/server/database/computer_root.py
@@ -32,12 +34,13 @@ on:
       - src/server/services/computer_manager/**
       - src/server/services/persistence/**
       - src/server/services/platform_secret_rollout.py
+      - src/server/services/thread_agent.py
       - src/server/services/toolset.py
       - src/server/services/toolset_sweep.py
       - src/server/services/warm_files.py
       - src/server/services/workspace_file_containment.py
       - src/server/services/workspace_files.py
-      - src/server/services/workspace_layout.py
+      - src/server/ports/workspace_layout.py
       - src/server/services/workspace_manager.py
       - src/server/utils/multimodal_context.py
       - src/server/utils/secret_redactor.py
@@ -76,6 +79,10 @@ on:
         type: boolean
         default: false
 
+# Read only unless a job asks for more.
+permissions:
+  contents: read
+
 # The event is in the key so a push to main and the nightly run, which share
 # the ref, do not cancel each other.
 concurrency:
@@ -94,11 +101,17 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'
+    # paths-filter lists the PR's files through the API.
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       docker: ${{ steps.filter.outputs.docker }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dorny/paths-filter@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
           filters: |
@@ -106,25 +119,28 @@ jobs:
               - Dockerfile.sandbox
               - libs/market-protocol/**
               - libs/chartkit/**
-              - src/ptc_agent/core/sandbox/providers/docker.py
-              - src/ptc_agent/core/sandbox/providers/_docker_image.py
-              - src/ptc_agent/core/sandbox/toolset_runtime/**
-              - src/ptc_agent/core/sandbox/providers/_chart_capture.py
+              - src/harness/core/sandbox/providers/docker.py
+              - src/harness/core/sandbox/providers/_docker_image.py
+              - src/harness/core/sandbox/toolset_runtime/**
               - tests/integration/sandbox/providers/**
 
   # -----------------------------------------------------------------------
   # Daytona: the production provider (~5 min)
   # Same-repo PRs, pushes to main and nightly; fork PRs run it through
-  # fork-integration.yml, which can read the key. Postgres and Redis are for
-  # the message hot path. A Daytona outage that outlasts the re-runs is
-  # reported as skipped with a warning, not failed (tests/integration/conftest.py).
+  # fork-integration.yml, which can read the key. A Dependabot PR is skipped:
+  # GitHub gives its runs no secrets, so the job could only fail on the empty
+  # key, and an action bump that reaches this job is first run by the push to
+  # main. Postgres and Redis are for the message hot path. A Daytona outage
+  # that outlasts the re-runs is reported as skipped with a warning, not
+  # failed (tests/integration/conftest.py).
   # -----------------------------------------------------------------------
   sandbox-daytona:
     runs-on: ubuntu-latest
     if: >-
       github.event_name == 'push' || github.event_name == 'schedule' ||
       (github.event_name == 'pull_request' &&
-       github.event.pull_request.head.repo.full_name == github.repository)
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.actor != 'dependabot[bot]')
     timeout-minutes: 45
     environment: integration
     services:
@@ -158,8 +174,10 @@ jobs:
       DB_PASSWORD: postgres
       REDIS_URL: redis://localhost:6379
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
       - run: uv sync --group dev --extra test
@@ -180,7 +198,7 @@ jobs:
           DAYTONA_API_KEY: ${{ secrets.DAYTONA_API_KEY }}
           DAYTONA_BASE_URL: ${{ secrets.DAYTONA_BASE_URL }}
           FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: sandbox-daytona-results
@@ -202,15 +220,21 @@ jobs:
         github.event_name != 'pull_request'
         || needs.changes.outputs.docker == 'true'
       )
+    # Pulls the pre-built image and its build cache from GHCR.
+    permissions:
+      contents: read
+      packages: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
       - run: uv sync --group dev --extra test
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -218,8 +242,10 @@ jobs:
 
       - name: Resolve sandbox image
         id: image
+        env:
+          DOCKER_CHANGED: ${{ needs.changes.outputs.docker }}
         run: |
-          if [ "${{ needs.changes.outputs.docker }}" = "true" ]; then
+          if [ "$DOCKER_CHANGED" = "true" ]; then
             echo "source=build" >> "$GITHUB_OUTPUT"
           elif docker pull ghcr.io/ginlix-ai/langalpha/sandbox:latest; then
             docker tag ghcr.io/ginlix-ai/langalpha/sandbox:latest langalpha-sandbox:latest
@@ -229,12 +255,12 @@ jobs:
             echo "source=build" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         if: steps.image.outputs.source == 'build'
 
       - name: Build sandbox Docker image
         if: steps.image.outputs.source == 'build'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: Dockerfile.sandbox
@@ -254,7 +280,7 @@ jobs:
           SANDBOX_TEST_PROVIDERS: docker
           DOCKER_SANDBOX_IMAGE: langalpha-sandbox:latest
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: sandbox-docker-results
@@ -276,10 +302,12 @@ jobs:
     permissions:
       pull-requests: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Download Daytona metrics
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.sandbox-daytona.result == 'success'
         with:
           name: sandbox-daytona-results
@@ -287,7 +315,7 @@ jobs:
         continue-on-error: true
 
       - name: Download Docker metrics
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.sandbox-docker.result == 'success'
         with:
           name: sandbox-docker-results
@@ -308,7 +336,7 @@ jobs:
 
       - name: Post or update PR comment
         if: steps.comment.outputs.has_metrics == 'true'
-        uses: marocchino/sticky-pull-request-comment@v2
+        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
         with:
           header: sandbox-metrics
           path: comment_body.md
@@ -327,8 +355,10 @@ jobs:
     permissions:
       pull-requests: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
           name: sandbox-daytona-results
@@ -338,7 +368,7 @@ jobs:
         run: python3 scripts/ci/hotpath_comment.py results/test-results/sandbox-daytona.xml --metrics results/sandbox_metrics_daytona.json > comment_body.md
       - name: Post sticky PR comment
         if: hashFiles('comment_body.md') != ''
-        uses: marocchino/sticky-pull-request-comment@v2
+        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
         with:
           header: hotpath-metrics
           path: comment_body.md
@@ -350,9 +380,15 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name == 'workflow_dispatch'
     environment: integration
+    # Pulls the pre-built image from GHCR when docker is among the providers.
+    permissions:
+      contents: read
+      packages: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
       - run: uv sync --group dev --extra test
@@ -362,7 +398,7 @@ jobs:
 
       - name: Log in to GHCR
         if: contains(inputs.providers, 'docker')
-        uses: docker/login-action@v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -394,7 +430,7 @@ jobs:
           FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
           DOCKER_SANDBOX_IMAGE: langalpha-sandbox:latest
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: sandbox-manual-results

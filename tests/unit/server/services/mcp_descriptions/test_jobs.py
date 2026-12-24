@@ -21,6 +21,8 @@ from src.server.services.mcp_descriptions.keys import (
 
 ROBINHOOD = brokerage_by_name("robinhood").url
 MINE = "https://mcp.example.com/mcp"
+#: A description shared by a brokerage's users is finance's.
+finance = pytest.mark.pack("finance")
 TOOLS = [
     {"name": "get_accounts", "description": "accounts", "input_schema": {}},
     {"name": "place_equity_order", "description": "order", "input_schema": {}},
@@ -78,6 +80,7 @@ async def _discover(server="rh", from_vendor=True):
     )
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_reconnect_that_changes_the_grant_queues_that_grants_description(db):
     db.grant(["account", "trading"])
@@ -92,6 +95,7 @@ async def test_a_reconnect_that_changes_the_grant_queues_that_grants_description
     ]
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_list_the_sandbox_reported_never_writes_a_shared_description(db):
     assert not await _discover("rh", from_vendor=False)
@@ -108,6 +112,7 @@ async def test_a_server_the_user_described_still_drops_a_stale_description(db):
     assert db.bumped == ["u1"]
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_changed_surface_drops_the_old_description_and_tells_its_readers(db):
     scope = Scope.at_brokerage("robinhood", [])

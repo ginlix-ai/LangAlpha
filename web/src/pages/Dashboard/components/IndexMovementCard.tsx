@@ -11,7 +11,8 @@ import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { grouped2 } from '@/lib/format';
 import { cn, utcMsToETDate } from '@/lib/utils';
-import { TermCard, TermChange } from '@/pages/ChatAgent/components/charts/TermCard';
+import { TermCard } from '@/pages/ChatAgent/components/charts/TermCard';
+import { TermChange } from '@/packs/finance/chat/TermMarks';
 import type { IndexData } from '@/types/market';
 
 
@@ -261,7 +262,7 @@ function IndexSkeleton({ count }: { count: number }) {
             <span className="term-big"><SkeletonBar style={{ width: 72 }} /></span>
           </div>
           <div className="term-line">
-            <SkeletonBar style={{ width: 56 }} />
+            <span><SkeletonBar style={{ width: 56 }} /></span>
           </div>
           <div className="dash-spark" style={{ height: SPARK_HEIGHT }} />
         </TermCard>
@@ -283,7 +284,8 @@ function IndexMovementCard({
 
   if (isMobile) {
     if (loading) {
-      return <IndexSkeleton count={1} />;
+      // Reserve the swipe indicators (8px gap and 6px dots).
+      return <div className="pb-3.5"><IndexSkeleton count={1} /></div>;
     }
     if (indices.length === 0) return null;
     return <IndexStackWidget indices={indices} />;

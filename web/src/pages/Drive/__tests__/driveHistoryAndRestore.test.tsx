@@ -9,6 +9,7 @@ import { renderHookWithProviders, renderWithProviders } from '@/test/utils';
 import type { DriveEntry, DriveRecordEvent, DriveRecordVersion, DriveTrashItem } from '@/types/drive';
 import { MemoRecord } from '../components/MemoRecord';
 import { DriveContext, type DriveContextValue } from '../driveContext';
+import { actionsViewStub, askStub, personalHere } from './spaceFixture';
 import { useDriveActions, type DriveActions } from '../useDriveActions';
 
 vi.mock('@/api/drive', async (importOriginal) => ({
@@ -51,8 +52,8 @@ function renderRecord(onPick = vi.fn(), entry: DriveEntry = memo) {
     explain: vi.fn().mockResolvedValue(true), clearHistory: vi.fn().mockResolvedValue(true), pending: { explain: false, clearHistory: false },
   } as unknown as DriveActions;
   const ctx = {
-    space: 'personal', actions, go: vi.fn(), open: vi.fn(), trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, host: 'page' as const, fileCrumbs: false,
-    ask: { rename: vi.fn(), move: vi.fn(), newFolder: vi.fn(), memo: vi.fn() },
+    here: personalHere(), actions, go: vi.fn(), open: vi.fn(), trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, openRoute: vi.fn(), showView: vi.fn(), host: 'page' as const, fileCrumbs: false,
+    ask: askStub(),
   } as DriveContextValue;
   const { queryClient, container, rerender } = renderWithProviders(<DriveContext value={ctx}><MemoRecord entry={entry} onPick={onPick} /></DriveContext>);
   return { actions, onPick, queryClient, container, rerender, ctx };
@@ -508,7 +509,7 @@ describe('recordEnd', () => {
 describe('useDriveActions', () => {
   it('clears the earlier versions through the clear route and says what it freed', async () => {
     vi.mocked(clearHistory).mockResolvedValue({ dropped: 2, freed_bytes: 2048 });
-    const { result } = renderHookWithProviders(() => useDriveActions('space-1', null, () => {}));
+    const { result } = renderHookWithProviders(() => useDriveActions('space-1', null, actionsViewStub()));
     await act(async () => {
       expect(await result.current.clearHistory(memo, { head: 7, final: 7 })).toBe(true);
     });
@@ -518,14 +519,14 @@ describe('useDriveActions', () => {
   });
 
   beforeEach(() => vi.mocked(toast).mockClear());
-  const usage = { bytes: 5_020 * MB, entries: 10, max_bytes: 5_120 * MB, trash_bytes: 300 * MB, max_entries: 100_000, max_file_bytes: 50 * MB };
+  const usage = { bytes: 5_020 * MB, entries: 10, max_bytes: 5_120 * MB, pool_bytes: null, trash_bytes: 300 * MB, max_entries: 100_000, max_file_bytes: 50 * MB };
   const refusal = (status: number, type: string) => new ApiError(`Request failed with status code ${status}`, 'ERR_BAD_RESPONSE', {
     data: { detail: { type, message: 'refused' } }, status, statusText: '', headers: {},
   });
 
   it('says a restore refused for room as a sentence with the numbers', async () => {
     vi.mocked(restoreTrash).mockRejectedValue(refusal(507, 'over_quota'));
-    const { result } = renderHookWithProviders(() => useDriveActions('space-1', usage, () => {}));
+    const { result } = renderHookWithProviders(() => useDriveActions('space-1', usage, actionsViewStub()));
     const entry = { id: 'e1', path: 'big.bin', name: 'big.bin', kind: 'file', size: 200 * MB } as DriveEntry;
     const item = { trash_id: 't1', entry, entries: 1, deleted_at: '2026-11-20T00:00:00Z' } as DriveTrashItem;
 
@@ -541,7 +542,7 @@ describe('useDriveActions', () => {
   it('undoes the last save over the head it was offered on', async () => {
     const plain = { ...memo, memo: null, name: 'notes.md' };
     vi.mocked(undoSave).mockResolvedValue({ ...plain, version: 8 });
-    const { result } = renderHookWithProviders(() => useDriveActions('space-1', usage, () => {}));
+    const { result } = renderHookWithProviders(() => useDriveActions('space-1', usage, actionsViewStub()));
     await act(async () => {
       expect(await result.current.undoSave(plain)).toMatchObject({ version: 8 });
     });
@@ -551,7 +552,7 @@ describe('useDriveActions', () => {
 
   it('says when there is no earlier copy to go back to, and when the file moved on first', async () => {
     const plain = { ...memo, memo: null, name: 'notes.md' };
-    const { result } = renderHookWithProviders(() => useDriveActions('space-1', usage, () => {}));
+    const { result } = renderHookWithProviders(() => useDriveActions('space-1', usage, actionsViewStub()));
     vi.mocked(undoSave).mockRejectedValueOnce(refusal(404, 'not_found'));
     await act(async () => void (await result.current.undoSave(plain)));
     expect(toast).toHaveBeenLastCalledWith({ variant: 'destructive', title: 'There is no earlier copy to go back to.' });

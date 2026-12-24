@@ -14,7 +14,9 @@ from src.server.services.search.text import (
     clean_markdown,
     decode_cursor,
     encode_cursor,
+    excerpt,
     match_ranges,
+    phrase_of,
     snippet,
     split_terms,
 )
@@ -191,3 +193,59 @@ class TestShortLatinTerms:
     def test_ranges_only_at_word_starts(self):
         assert match_ranges("conventions on NVDA", ["nv"]) == [[15, 17]]
         assert match_ranges("conventions on NVDA", ["nvd"]) == [[15, 18]]
+
+
+def test_a_snippet_centres_on_the_words_as_typed():
+    text = "gross domestic product. " + "x " * 200 + "The gross margin held up. " + "y " * 200
+    shown, ranges = snippet(text, ["gross", "margin"], "gross margin")
+    assert "The gross margin held up" in shown
+    # Every word is marked, each on its own.
+    assert _marked(shown, ranges) == ["gross", "margin"]
+    # Without the phrase in it, the first lone word.
+    assert snippet(text, ["gross", "held"], "gross held")[0].startswith("gross domestic")
+
+
+def test_the_phrase_keeps_words_typed_twice():
+    assert phrase_of("  the best  of the best ") == "the best of the best"
+    assert phrase_of("margin") is None
+
+
+_PARAGRAPHS = "\n\n".join(f"Paragraph {i}. " + "word " * 40 for i in range(60))
+
+
+def test_an_excerpt_opens_at_a_paragraph_before_its_match():
+    text = _PARAGRAPHS.replace("Paragraph 40.", "Paragraph 40. needle")
+    shown = excerpt(text, ["needle"], width=2000)
+    assert shown.startswith("…\n\nParagraph 3") and shown.endswith("…")
+    assert "needle" in shown and len(shown) <= 2000 + 8
+
+
+def test_an_excerpt_is_the_head_without_a_match_or_with_an_early_one():
+    head = _PARAGRAPHS[:2000] + "…"
+    assert excerpt(_PARAGRAPHS, ["absent"], width=2000) == head
+    assert excerpt(_PARAGRAPHS, [], width=2000) == head
+    assert excerpt(_PARAGRAPHS, ["Paragraph 2"], width=2000) == head
+    assert excerpt("short needle", ["needle"], width=2000) == "short needle"
+
+
+def test_an_excerpt_takes_the_phrase_before_a_lone_word():
+    text = _PARAGRAPHS.replace("Paragraph 9.", "gross.").replace("Paragraph 50.", "gross margin.")
+    assert "gross margin" in excerpt(text, ["gross", "margin"], "gross margin", width=2000)
+
+
+def test_an_excerpt_never_opens_inside_a_code_block():
+    code = "\n".join(f"line_{i} = {i}" for i in range(900))
+    text = f"Intro.\n\n```python\n{code}\n```\n\nAfter."
+    # Far into the block, its opening line is written again.
+    shown = excerpt(text, ["line_700"], width=2000)
+    assert shown.startswith("…\n\n```python\nline_")
+    assert "line_700" in shown
+    # Near its start, the window reaches back to it.
+    text = "Intro. " * 300 + f"\n\n```python\n{code}\n```"
+    shown = excerpt(text, ["line_80 "], width=2000)
+    assert shown.startswith("…\n\n```python\nline_0 = 0\n")
+
+
+def test_an_excerpt_past_a_closed_code_block_reopens_nothing():
+    text = "```\ncode\n```\n\n" + _PARAGRAPHS.replace("Paragraph 40.", "needle")
+    assert "```" not in excerpt(text, ["needle"], width=2000)

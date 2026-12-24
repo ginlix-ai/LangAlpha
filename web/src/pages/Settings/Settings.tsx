@@ -1,13 +1,14 @@
-import { lazy, Suspense, useEffect, useRef } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, type ComponentType } from 'react';
 import { Navigate, useLocation, useSearchParams } from 'react-router';
 import { useScrollMemory } from '@/lib/scrollMemory';
 import { useUser } from '@/hooks/useUser';
+import { useServerPacks } from '@/hooks/useServerPacks';
 import { usePreferences } from '@/hooks/usePreferences';
 import { useTranslation } from 'react-i18next';
+import settingsParts from 'virtual:packs/settings';
 import { SwapCell } from '@/components/ui/crossfade';
 import { SkeletonBar } from '@/components/ui/skeleton';
 import { AccountPanel } from './panels/AccountPanel';
-import { InvestingProfilePanel } from './panels/InvestingProfilePanel';
 import { GeneralPanel } from './panels/GeneralPanel';
 import { AppearancePanel } from './panels/AppearancePanel';
 import { ChatPanel } from './panels/ChatPanel';
@@ -16,7 +17,6 @@ import { DesktopPanel } from './panels/DesktopPanel';
 import { AgentPanel } from './panels/AgentPanel';
 import { ComputersPanel } from './panels/ComputersPanel';
 import { ModelsPanel } from './panels/ModelsPanel';
-import { TradingPermissionSection } from './panels/TradingPermissionSection';
 import { ExperimentsPanel } from './panels/ExperimentsPanel';
 import { PlanPanel } from './panels/PlanPanel';
 import { IntegrationsPanel } from './panels/IntegrationsPanel';
@@ -25,15 +25,45 @@ import { usePortalHost, type PortalStatus } from '@/components/AccountPortal/Por
 import { ExternalRedirect } from '@/components/ExternalRedirect';
 import { PORTAL_TAB, portalSettingsPath, portalUrl } from '@/components/AccountPortal/portalPaths';
 import { cn } from '@/lib/utils';
+import { ComputerSettings } from '@/pages/ChatAgent/components/ComputersDialog';
 import ComputersDialogHost from '@/pages/ChatAgent/components/ComputersDialogHost';
 import { closeComputerSpec, closeComputersPanel, useCloseComputersOnLeave } from '@/pages/ChatAgent/hooks/computerPanelStore';
-import { portalPageFor, readSettingsView, SECTIONS, type Section } from './sections';
+import { KeyOwners } from '@/packs/merge';
+import { BASE_OWNER, PackClash } from '@/packs/types';
+import { isBaseSection, PACK_SECTION_OWNERS, portalPageFor, readSettingsView, SECTIONS, type Section } from './sections';
 import { arrivesAway, noteFramed } from './arrivedAway';
 import '@/styles/pageRail.css';
 import './Settings.css';
 
 // A self-hosted server's own settings, which a hosted build never opens.
 const ServerPanel = lazy(() => import('./panels/ServerPanel'));
+
+/**
+ * The panel of each section a pack adds. A pack draws exactly the sections its
+ * own `settingsMeta` adds, so a section is never listed without a body nor a
+ * body left with no way to it.
+ */
+function packPanels(): ReadonlyMap<string, { Panel: ComponentType }> {
+  const owners = new KeyOwners('settings panels');
+  const panels = new Map<string, { Panel: ComponentType }>();
+  for (const id of Object.keys(SECTIONS)) if (isBaseSection(id)) owners.claim(id, BASE_OWNER);
+  for (const { pack, part } of settingsParts) {
+    for (const [id, Panel] of Object.entries(part.panels)) {
+      owners.claim(id, pack);
+      const adds = PACK_SECTION_OWNERS.get(id);
+      if (adds !== pack) {
+        throw new PackClash(`settings panels: ${pack} draws "${id}", which ${adds ? `${adds} adds` : 'no section of its own names'}`);
+      }
+      panels.set(id, { Panel });
+    }
+  }
+  for (const [id, pack] of PACK_SECTION_OWNERS) {
+    if (!panels.has(id)) throw new PackClash(`settings panels: ${pack} adds the section "${id}" and draws no panel for it`);
+  }
+  return panels;
+}
+
+const PACK_PANELS = packPanels();
 
 /** A section's rows while the account is read on a cold load: a name and a
  *  line under it on the left, the control on the right, as the rows lay theirs
@@ -57,9 +87,12 @@ function SettingsSkeleton() {
 }
 
 function SectionBody({ section }: { section: Section }) {
+  if (!isBaseSection(section)) {
+    const pack = PACK_PANELS.get(section);
+    return pack ? <pack.Panel /> : null;
+  }
   switch (section) {
     case 'account': return <AccountPanel />;
-    case 'preferences': return <InvestingProfilePanel />;
     case 'plan': return <PlanPanel />;
     case 'general': return <GeneralPanel />;
     case 'appearance': return <AppearancePanel />;
@@ -71,7 +104,6 @@ function SectionBody({ section }: { section: Section }) {
     case 'model': return <ModelsPanel />;
     case 'server': return <Suspense fallback={<SettingsSkeleton />}><ServerPanel /></Suspense>;
     case 'integrations': return <IntegrationsPanel />;
-    case 'trading': return <TradingPermissionSection />;
     case 'experiments': return <ExperimentsPanel />;
   }
 }
@@ -113,7 +145,8 @@ function PortalSlot({ status, setSlot, page }: { status: PortalStatus; setSlot: 
  */
 function Settings() {
   useCloseComputersOnLeave('settings');
-  const [searchParams] = useSearchParams();
+  const [searchParams, setParams] = useSearchParams();
+  const closeDetails = useCallback(() => setParams({ tab: 'computers' }, { replace: true }), [setParams]);
   const location = useLocation();
   const { hash } = location;
   const focusSetting = (location.state as { focusSetting?: boolean } | null)?.focusSetting === true;
@@ -121,7 +154,8 @@ function Settings() {
   const { isLoading: isPrefsLoading } = usePreferences();
   const { t } = useTranslation();
   const portal = usePortalHost();
-  const view = readSettingsView(searchParams, hash, portal !== null);
+  // A section of a pack the server does not run opens the default one, as an unknown `?tab=` does.
+  const view = readSettingsView(searchParams, hash, portal !== null, useServerPacks());
   // Arriving on a portal page where its pages do not open here goes to the
   // portal itself. A window narrowed past the phone width on one keeps the
   // app, on Settings' own first section, rather than unloading it.
@@ -137,7 +171,8 @@ function Settings() {
   const want = portal?.want;
   useEffect(() => want?.(), [want]);
   const pageRef = useRef<HTMLDivElement>(null);
-  useScrollMemory(pageRef, `page:settings:${section ?? PORTAL_TAB}`);
+  const computerId = section === 'computers' ? searchParams.get('computer') : null;
+  useScrollMemory(pageRef, computerId ? `page:settings:computer:${computerId}` : `page:settings:${section ?? PORTAL_TAB}`);
   // A dialog opened from a section (Change spec's upgrade link) would cover
   // the portal page it led to.
   useEffect(() => {
@@ -204,7 +239,11 @@ function Settings() {
       <div className="settings-body">
         <SettingsRail view={view} />
         <div ref={pageRef} className={cn('settings-scroll', view.kind === 'portal' && 'settings-scroll--portal')}>
-          {view.kind === 'section' && <div className="settings-column">
+          {computerId ? (
+            <div className="settings-column">
+              <ComputerSettings key={computerId} computerId={computerId} onClose={closeDetails} />
+            </div>
+          ) : view.kind === 'section' && <div className="settings-column">
             <header className="settings-head">
               <h1 className="page-head-title">{t(SECTIONS[view.section].labelKey)}</h1>
               <p className="settings-head-def">{t(SECTIONS[view.section].descKey)}</p>
@@ -225,9 +264,7 @@ function Settings() {
           {view.kind === 'portal' && portal && <PortalSlot status={portal.status} setSlot={portal.setSlot} page={view.page} />}
         </div>
       </div>
-      {/* The Computers panel, opened from the Computers section's rows, and
-          Change spec, opened over Claude Code's view in Model access, so the
-          user stays where they started while the computer changes. */}
+      {/* Add computer, Change spec and computer dialogs opened from Model access. */}
       <ComputersDialogHost overSheet planInPlace />
     </div>
   );

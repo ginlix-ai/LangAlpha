@@ -33,6 +33,8 @@ export function preloadChatRoute(pathname: string, queryClient: QueryClient): vo
     void queryClient.prefetchQuery(allWorkspacesQuery(readGallerySort(), true));
     void queryClient.prefetchQuery(computersList());
     prefetchThreads(queryClient, queryClient.fetchQuery(homeWorkspaceQuery(queryClient)).then((home) => home.workspace_id));
+  } else if (second === 'bots') {
+    // A bot's settings page: its own chunk, warmed by its route.
   } else if (second !== 't') {
     void ThreadGallery.preload();
     if (isValidUuid(second)) prefetchThreads(queryClient, second);

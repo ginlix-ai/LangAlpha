@@ -12,6 +12,7 @@ import {
   taskRoster,
   type RosterTask,
 } from './delegatedWork';
+import type { LinkedItem } from './linkedThreads';
 import { useAnalystRoster, type RosterAnalyst } from './useAnalystRoster';
 import { pendingWakeups } from '../wakeupLabels';
 import { runningCommands } from '../commands/commandWords';
@@ -60,11 +61,15 @@ export interface TrayWork {
   analysts: RosterAnalyst[] | null;
   /** An owed report no other chip is waiting on, in words. */
   reportBack: string | null;
+  /** What this thread is tied to: its starter, the threads it messaged, the
+   *  automations saved from it. Not work, so nothing in it runs. */
+  linked: LinkedItem[] | null;
 }
 
 /** The work's chips before the owed report, which is named only once the
- *  work is sorted (`threadWork`): it stands when no other chip waits on it. */
-export type WorkChips = Omit<TrayWork, 'reportBack'>;
+ *  work is sorted (`threadWork`): it stands when no other chip waits on it.
+ *  The links come from the thread's records, not its work. */
+export type WorkChips = Omit<TrayWork, 'reportBack' | 'linked'>;
 
 /** What the tray holds: one chip per entry that is set. */
 export interface TrayContents extends TrayWork {
@@ -73,9 +78,14 @@ export interface TrayContents extends TrayWork {
 }
 
 /** The tray's chips in row order, one per field of `TrayContents`. */
-export const CHIP_ORDER = ['plan', 'watch', 'wakeups', 'commands', 'tasks', 'analysts', 'reportBack'] as const;
+export const CHIP_ORDER = ['plan', 'watch', 'wakeups', 'commands', 'tasks', 'analysts', 'reportBack', 'linked'] as const;
 
 export type TrayChipId = (typeof CHIP_ORDER)[number];
+
+/** The chips whose entry the tray holds and a pack draws (`ChatViewPart.chips`):
+ *  the market watch, which the session reads off the stream. A row with no
+ *  pack to draw one leaves it out. */
+export type PackChipId = Extract<TrayChipId, 'watch'>;
 
 // Every field of `TrayContents` has its place in the order, and nothing else does.
 type Unordered = Exclude<keyof TrayContents, TrayChipId> | Exclude<TrayChipId, keyof TrayContents>;
@@ -113,9 +123,9 @@ const NO_CANDIDATES: ReturnType<typeof analystCandidates> = [];
  * who usually reports back here.
  */
 export function owedReportKey(kinds: readonly OwedReportKind[] | null, isHome: boolean): string | null {
-  if (!kinds?.length) return isHome ? 'agents.reportBackPending' : 'chat.taskReportBackPending';
+  if (!kinds?.length) return isHome ? 'agents.reportBackPending' : 'chatView:chat.taskReportBackPending';
   if (kinds.includes('analyst')) return 'agents.reportBackPending';
-  if (kinds.includes('task')) return 'chat.taskReportBackPending';
+  if (kinds.includes('task')) return 'chatView:chat.taskReportBackPending';
   return null;
 }
 

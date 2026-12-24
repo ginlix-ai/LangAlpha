@@ -21,7 +21,7 @@ const { SettingsRail } = await import('../components/SettingsRail');
 
 function search(query: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  client.setQueryData(queryKeys.features.list(), []);
+  client.setQueryData(queryKeys.features.list(), { features: [] });
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>

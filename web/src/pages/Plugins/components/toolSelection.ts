@@ -158,9 +158,9 @@ export interface BindingPath {
  */
 export const BINDING_PATHS: readonly BindingPath[] = [
   {
-    binding: 'ptc',
-    label: 'plugins:detail.binding_ptc',
-    desc: 'plugins:detail.pathLegendPtc',
+    binding: 'computer',
+    label: 'plugins:detail.binding_computer',
+    desc: 'plugins:detail.pathLegendComputer',
   },
   {
     binding: 'direct',
@@ -264,6 +264,6 @@ export function commonBinding(
   tools: readonly McpToolSummary[],
 ): McpToolBinding | null {
   if (tools.length === 0) return null;
-  const first = tools[0].binding ?? 'ptc';
-  return tools.every((tool) => (tool.binding ?? 'ptc') === first) ? first : null;
+  const first = tools[0].binding ?? 'computer';
+  return tools.every((tool) => (tool.binding ?? 'computer') === first) ? first : null;
 }

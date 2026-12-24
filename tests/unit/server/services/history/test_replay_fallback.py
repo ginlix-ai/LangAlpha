@@ -12,7 +12,7 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from src.server.database.replay_facts import ARCHIVE_KEY
-from src.server.services.history.replay import build_replay_page, read_replay_page
+from src.server.services.history.replay.pages import build_replay_page, read_replay_page
 from src.server.services.history.replay import cold
 from src.server.services.history.replay.stubs import stub_lines
 from tests.unit.server.services.history.replay_builders import (

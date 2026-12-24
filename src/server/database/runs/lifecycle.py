@@ -20,23 +20,27 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from src.server.database import conversation as qr_db
-from src.server.database import order_attempts as oa_db
+from src.server.database.conversation._sql import current_handle_join
 from src.server.database import pool
+from src.server.database import bot_chat_messages
 from src.server.database import thread_transcripts as tt_db
 from src.server.database.runs import subagent_repair
 from src.server.database.runs import subagent_runs as sr_db
+from src.server.services import pending_work
+from src.server.database.runs.notification_parking import release_deferred_notifications
 from src.server.database.runs.outbox import (
     build_finalize_jobs_from_run_row,
+    enqueue_hooks,
+)
+from src.server.database.runs.report_holds import drop_reported_messages, unhold_run_reports
+from src.server.database.runs.steers import (
     cancel_run_steers,
     count_held_user_steers,
-    enqueue_hooks,
     land_fork_steers,
     lift_fork_steers,
     list_returned_steers,
-    release_deferred_notifications,
     settle_run_steers,
     steer_ordering_key,
-    unhold_run_reports,
 )
 from src.server.contracts.status import (
     RESTART_INTERRUPTED_META,
@@ -54,7 +58,8 @@ from src.server.database.conversation.shared_thread_reads import (
 )
 from src.server.database.home_workspace import STAND_IN_COMPUTER
 from src.server.database.provenance import MAIN_PROVENANCE_LANE
-from src.server.database.runs.hook_jobs import SHARED_ORG_META, is_unchanged_quiet
+from src.server.database.runs.hook_jobs import BOT_RUN_META, SHARED_ORG_META, is_news_to_nobody
+from src.server.database.thread_posts import call_again_if_left
 from src.server.utils.pg_sanitize import SafeJson, normalize_uuid
 
 logger = logging.getLogger(__name__)
@@ -106,6 +111,18 @@ class StaleForkError(TurnLifecycleError):
             f"thread {thread_id} moved off branch tip {branch_tip} before the "
             "run was admitted"
         )
+
+
+class StaleRetryError(TurnLifecycleError):
+    """The run a retry chains onto stopped being the thread's latest attempt
+    after the retry was validated: a newer run started, or a fork deleted it.
+    ``latest`` is the thread's latest attempt (its id and status) as START
+    read it."""
+
+    def __init__(self, thread_id: str, latest: Optional[Dict[str, Any]]):
+        self.thread_id = thread_id
+        self.latest = latest
+        super().__init__(f"retry on thread {thread_id} is no longer the latest attempt")
 
 
 @dataclass
@@ -279,7 +296,12 @@ async def _run_by_request_key(conn, request_key: str) -> Optional[Dict[str, Any]
 
 
 async def _stale_refusal(
-    conn, thread_id: str, request_key: str, branch_tip: Optional[str]
+    conn,
+    thread_id: str,
+    request_key: str,
+    branch_tip: Optional[str],
+    *,
+    retry: bool = False,
 ) -> TurnLifecycleError:
     """What START raises when, holding the thread row, it finds the branch moved.
 
@@ -287,11 +309,37 @@ async def _stale_refusal(
     START has committed, so the retransmit waits on the row and finds the
     first copy's own move. The key then names that run: a duplicate to
     reconnect to, as the unique index would report, not a stale request.
+    A retry's horizon was read after its predecessor, so a run past it has
+    overtaken the predecessor: a stale retry, not a moved branch.
     """
     existing = await _run_by_request_key(conn, request_key)
     if existing:
         return DuplicateRequestError(existing)
+    if retry:
+        return StaleRetryError(thread_id, await _latest_attempt_head(conn, thread_id))
     return StaleForkError(thread_id, branch_tip)
+
+
+async def _latest_attempt_head(
+    conn, thread_id: str, *, other_than: Optional[str] = None
+) -> Optional[Dict[str, Any]]:
+    """The id and status of the thread's latest attempt, by run_seq, passing
+    over ``other_than``. Index-only (``ix_responses_thread_run_seq``): it runs
+    while START holds the thread's slot, and a whole row can carry an archived
+    event stream of many MB."""
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            """
+            SELECT conversation_response_id, status FROM conversation_responses
+            WHERE conversation_thread_id = %s
+              AND conversation_response_id IS DISTINCT FROM %s
+            ORDER BY run_seq DESC
+            LIMIT 1
+            """,
+            (thread_id, other_than),
+        )
+        row = await cur.fetchone()
+    return dict(row) if row else None
 
 
 async def _run_since_read(conn, thread_id: str, run_horizon: Optional[int]) -> bool:
@@ -316,6 +364,23 @@ async def _run_since_read(conn, thread_id: str, run_horizon: Optional[int]) -> b
             (thread_id, run_horizon),
         )
         return (await cur.fetchone())["run_since"]
+
+
+async def _refuse_overtaken_retry(
+    conn, thread_id: str, run_id: str, retry_of_run_id: str
+) -> None:
+    """Refuse a retry whose predecessor is no longer the thread's latest attempt.
+
+    /retry validates that outside this transaction, and a turn another worker
+    starts and settles in between leaves no in-progress row for the slot index
+    to refuse, so the retry would take the newest run_seq at an older turn.
+    Read after this run's row is in: the row holds the thread's one slot, so
+    every run that will ever sit above the predecessor has either committed
+    and shows here, or waits on that slot until this transaction ends.
+    """
+    latest = await _latest_attempt_head(conn, thread_id, other_than=run_id)
+    if latest is None or str(latest["conversation_response_id"]) != str(retry_of_run_id):
+        raise StaleRetryError(thread_id, latest)
 
 
 async def _pin_along_branch(conn, thread_id: str, fork: ForkSpec) -> bool:
@@ -395,7 +460,8 @@ async def start_run(
     racing the same admission cannot both win regardless of what they read,
     and, for a fork, StaleForkError when the branch tip moved. A HITL answer
     passes the ``run_horizon`` its pause was read at, and StaleForkError
-    refuses it when a run started since.
+    refuses it when a run started since. A retry raises StaleRetryError when
+    its predecessor is no longer the thread's latest attempt.
     ``conn`` pins the transaction to the caller's session (WriterGuard);
     the post-conflict classification reads always use fresh pool reads.
     ``before_commit`` runs last, while the uncommitted row holds the slot,
@@ -485,12 +551,12 @@ async def start_run(
                         )
                     if fork.write_root is not None:
                         await fork.write_root(conn)
-                    # An order still waiting for a verdict or a call hangs off
-                    # a response row about to be deleted, and nothing settles
-                    # it once the row is gone. After the guards, so a refused
-                    # fork refuses no order; before the truncation, whose rows
-                    # it selects; in this transaction, so a rollback undoes it.
-                    await oa_db.refuse_attempts_on_fork(
+                    # Work still waiting on a turn hangs off a response row
+                    # about to be deleted, and nothing settles it once the row
+                    # is gone. After the guards, so a refused fork refuses
+                    # nothing; before the truncation, whose rows it selects; in
+                    # this transaction, so a rollback undoes it.
+                    await pending_work.turns_cut(
                         thread_id, fork.from_turn, conn=conn
                     )
                     # The truncation's cascade would delete the user's steers
@@ -511,6 +577,14 @@ async def start_run(
                     # branch no longer owns; re-anchor the task rows in the
                     # same transaction so no window exists where a resume can
                     # read an empty latest_run_id.
+                    # The messages it cut leave a bot's own chat, whose
+                    # numbers the chat's next ones must not reuse.
+                    await bot_chat_messages.rewind(
+                        conn,
+                        thread_id,
+                        fork.from_turn,
+                        edit=not fork.preserve_query_at_fork,
+                    )
                     await subagent_repair.repair_task_chains(thread_id, conn=conn)
                     await tt_db.drop_rewound(thread_id, fork.checkpoint_id, conn=conn)
                     # The run row is the one record of this pin that outlives a
@@ -541,7 +615,13 @@ async def start_run(
                             (thread_id,),
                         )
                     if await _run_since_read(conn, thread_id, run_horizon):
-                        raise await _stale_refusal(conn, thread_id, request_key, None)
+                        raise await _stale_refusal(
+                            conn,
+                            thread_id,
+                            request_key,
+                            None,
+                            retry=retry_of_run_id is not None,
+                        )
 
                 if turn_index is None:
                     turn_index = await allocate_turn_index(conn, thread_id)
@@ -583,6 +663,8 @@ async def start_run(
                         ),
                     )
                     run_row = dict(await cur.fetchone())
+                if retry_of_run_id is not None:
+                    await _refuse_overtaken_retry(conn, thread_id, run_id, retry_of_run_id)
                 await land_fork_steers(conn, kept_steers, run_id)
 
                 async with conn.cursor(row_factory=dict_row) as cur:
@@ -609,6 +691,11 @@ async def start_run(
         )
         return run_row
 
+    except psycopg.errors.ForeignKeyViolation as e:
+        # A fork deleted the predecessor between validation and START.
+        conflict = _violated_constraint(e)
+        if conflict != "fk_responses_retry_of":
+            raise
     except psycopg.errors.UniqueViolation as e:
         conflict = _violated_constraint(e)
         if conflict not in (
@@ -632,6 +719,17 @@ async def start_run(
         raise AttemptConflictError(f"request_key collision vanished for {request_key}")
     if conflict == "uq_responses_in_progress_slot":
         raise RunSlotBusyError(thread_id, await get_active_run(thread_id))
+    if retry_of_run_id is not None and conflict in (
+        "fk_responses_retry_of",
+        "uq_responses_retry_of",
+        "uq_responses_thread_turn_attempt",
+    ):
+        # A fork took the predecessor, or another retry of it started and
+        # settled after this one was validated: this retry is stale.
+        async with pool.get_db_connection() as fresh:
+            latest = await _latest_attempt_head(fresh, thread_id)
+        if latest is None or str(latest["conversation_response_id"]) != str(retry_of_run_id):
+            raise StaleRetryError(thread_id, latest)
     raise AttemptConflictError(
         f"concurrent attempt on thread={thread_id} turn={turn_index} ({conflict})"
     )
@@ -644,8 +742,10 @@ class _AlreadyTerminal(Exception):
 async def _keep_seen_over_quiet(
     conn, thread_id: str, run_seq: Optional[int]
 ) -> Optional[int]:
-    """Carry the thread's seen pointer over a quiet check that changed nothing,
-    and return where it now stands, or None when it stayed.
+    """Carry the thread's seen pointer over a settle that is news to nobody
+    (``is_news_to_nobody``): a quiet check that changed nothing, or a bot's
+    server-posted turn that posted nothing. Return where the pointer now
+    stands, or None when it stayed.
 
     Every settled run past the pointer marks the thread unseen, so without
     this each quiet check of a series would badge it. Only a thread the user
@@ -823,7 +923,7 @@ async def finalize_run(
                     )
 
                 seen_run_seq = None
-                if final_status == "completed" and is_unchanged_quiet(run_meta):
+                if final_status == "completed" and is_news_to_nobody(run_meta):
                     if run_meta.get(SHARED_ORG_META):
                         # A shared thread's seen pointer is each member's.
                         if run_row["run_seq"] is not None:
@@ -878,6 +978,11 @@ async def finalize_run(
                 if is_restart_interrupted(run_row):
                     await unhold_run_reports(conn, thread_id, run_id)
                 elif final_status in ("completed", "error", "cancelled"):
+                    # A stopped or failed run's report covers the watched
+                    # messages it held unread, as it covers the hand-off
+                    # steers its ending drops: they are not delivered again.
+                    if final_status == "error" or stopper_of(run_row) is not None:
+                        await drop_reported_messages(conn, thread_id, run_id)
                     released = await release_deferred_notifications(
                         conn, thread_id
                     )
@@ -886,6 +991,11 @@ async def finalize_run(
                             f"[turn_lifecycle] released {released} deferred "
                             f"notification job(s) for thread={thread_id}"
                         )
+
+                if final_status == "completed" and run_meta.get(BOT_RUN_META):
+                    # A call the bot read mid-turn and left unanswered is
+                    # owed a turn of its own.
+                    await call_again_if_left(conn, thread_id, run_id)
 
                 # The thread's steers settle with the run they were sent to,
                 # in the same transaction, so no steer outlives its run
@@ -1053,16 +1163,18 @@ async def get_run(run_id: str) -> Optional[Dict[str, Any]]:
             return dict(row) if row else None
 
 
-async def get_run_replay_facts(run_id: str) -> Optional[Dict[str, Any]]:
+async def get_run_settled(run_id: str) -> Optional[Dict[str, Any]]:
+    """A run's status, metadata and replay facts: what its ``run_end`` reads
+    off the row the finalize wrote, in one read."""
     async with pool.get_db_connection() as conn:
-        async with conn.cursor() as cur:
+        async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                "SELECT replay_facts FROM conversation_responses "
+                "SELECT status, metadata, replay_facts FROM conversation_responses "
                 "WHERE conversation_response_id = %s",
                 (run_id,),
             )
             row = await cur.fetchone()
-            return row[0] if row else None
+            return dict(row) if row else None
 
 
 async def cancel_requested_runs(run_ids: list[str]) -> set[str]:
@@ -1093,7 +1205,7 @@ async def get_run_brief(conn, run_id: str) -> Optional[Dict[str, Any]]:
         await cur.execute(
             """
             SELECT conversation_response_id, conversation_thread_id,
-                   request_key, status
+                   request_key, status, turn_index
             FROM conversation_responses
             WHERE conversation_response_id = %s
             """,
@@ -1482,8 +1594,10 @@ async def get_latest_attempts_for_threads(
                         )
                     ) AS last_activity_at,
                     NULLIF(ct.title, '') AS title,
-                    w.name AS workspace_name
+                    w.name AS workspace_name,
+                    h.handle
                 {_OWNED_RUNS_FROM}
+                {current_handle_join("h", "ct")}
                 WHERE cr.conversation_thread_id = ANY(%s)
                   AND w.user_id = %s
                 ORDER BY cr.conversation_thread_id, cr.run_seq DESC

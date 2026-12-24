@@ -440,38 +440,80 @@ function compileBytecode(python, tree, dirs) {
  * Someone debugging an install reads the source it was built from, and a build
  * from an edited checkout would otherwise send them to the wrong one.
  */
-function sourceOf() {
+function sourceOf(roots = []) {
   const commit = capture('git', ['-C', repo, 'rev-parse', 'HEAD'])
-  const changes = capture('git', ['-C', repo, 'status', '--porcelain', '--', ...APP_PATHS], {
+  const changes = capture('git', ['-C', repo, 'status', '--porcelain', '--', ...APP_PATHS, ...roots], {
     maxBuffer: 64 * 1024 * 1024,
   })
   return { commit, modified: changes.length > 0 }
 }
 
-/** The tracked files under APP_PATHS, plus new ones, and nothing gitignored: no overlay, .env or stray .pyc. */
-function stageApp({ tree }) {
-  const app = path.join(tree, 'app')
+/** The tracked files under `paths`, plus new ones, and nothing gitignored: no overlay, .env or stray .pyc. */
+function copySource(paths, app) {
   // NUL-separated, since git otherwise quotes a name with non-ASCII in it, which
   // then names no file and would be skipped.
-  const listed = capture('git', ['-C', repo, 'ls-files', '-z', '-co', '--exclude-standard', '--', ...APP_PATHS], {
+  const listed = capture('git', ['-C', repo, 'ls-files', '-z', '-co', '--exclude-standard', '--', ...paths], {
     maxBuffer: 64 * 1024 * 1024,
   }).split('\0').filter(Boolean)
   let copied = 0
   for (const rel of listed) {
     const from = path.join(repo, rel)
-    if (!existsSync(from)) continue
+    const to = path.join(app, rel)
+    if (!existsSync(from) || existsSync(to)) continue
     const stat = lstatSync(from)
     // Only keeps a folder in git. electron-builder would drop it anyway, and the
     // comparison after packaging would then count it as a file that went missing.
     if (stat.isDirectory() || path.basename(rel) === '.gitkeep') continue
-    const to = path.join(app, rel)
     mkdirSync(path.dirname(to), { recursive: true })
     if (stat.isSymbolicLink()) symlinkSync(readlinkSync(from), to)
     else copyFileSync(from, to)
     copied++
   }
+  return copied
+}
+
+/** Only what the staged Python needs: the builder's own settings are not the tree's. */
+function stagedEnv(app) {
+  return { PATH: process.env.PATH, PYTHONPATH: `${path.join(app, 'src')}${path.delimiter}${app}`, PYTHONDONTWRITEBYTECODE: '1' }
+}
+
+const PACK_ROOTS = `
+import json
+from src.config.pack_roots import DEFAULT_ROOT, REPOSITORY, pack_roots
+print(json.dumps([
+    root.relative_to(REPOSITORY).as_posix() if root.is_relative_to(REPOSITORY) else str(root)
+    for root in pack_roots() if root != DEFAULT_ROOT
+]))
+`
+
+/**
+ * The folders a root list names inside the checkout, as the package carries
+ * them. One outside it has no place in the tree a package is, so it is refused
+ * here and not found missing when the app starts.
+ */
+export function carriedRoots(roots) {
+  const outside = roots.filter((root) => path.isAbsolute(root) || root === '..' || root.startsWith('../'))
+  if (outside.length) {
+    throw new Error(`config.yaml's pack_roots names ${outside.join(', ')}, outside this checkout, which a package cannot carry`)
+  }
+  return roots
+}
+
+/**
+ * The backend's own tree, and then each folder its `config.yaml` finds packs
+ * in beyond `src/packs`: the staged server reads that list, so a pack kept in
+ * another root is carried or the server would not start.
+ */
+export function stageApp({ tree, python }) {
+  const app = path.join(tree, 'app')
+  let copied = copySource(APP_PATHS, app)
+  const roots = carriedRoots(JSON.parse(capture(python, ['-c', PACK_ROOTS], { cwd: app, env: stagedEnv(app) })))
+  if (roots.length) {
+    copied += copySource(roots, app)
+    log(`app: pack roots ${roots.join(', ')}`)
+  }
   log(`app: ${copied} files`)
-  return app
+  return { app, roots }
 }
 
 function stageCli({ app }) {
@@ -482,30 +524,48 @@ function stageCli({ app }) {
   copyFileSync(path.join(cli, 'dist', 'la.mjs'), path.join(app, 'cli', 'dist', 'la.mjs'))
 }
 
+/** Where a build finds pack source, which is the checkout's layout and not an address to blank. */
+const WEB_SOURCE_ENV = new Set(['VITE_PACK_ROOTS'])
+
+/** A web `.env` file's VITE_ names, each set to empty, parsed as vite parses it (`export NAME=` included). */
+export function blankedWebEnv(text) {
+  return Object.fromEntries(
+    Object.keys(parseEnv(text))
+      .filter((name) => name.startsWith('VITE_') && !WEB_SOURCE_ENV.has(name))
+      .map((name) => [name, '']),
+  )
+}
+
+/** The packs the staged server runs, as `VITE_PACKS` takes them: an empty string is none. */
+function stagedPacks({ python, app }) {
+  return capture(python, ['-c', 'from src.packs import get_packs; print(",".join(get_packs()))'], { cwd: app, env: stagedEnv(app) })
+}
+
 /**
  * The web app for serving from the backend's own origin: OSS mode, with an empty
  * API base so every request is same-origin. A local `web/.env` is deployment
  * configuration for that checkout's own dev server, so anything it sets is
- * blanked rather than baked into a build for somebody else.
+ * blanked rather than baked into a build for somebody else. The packs are not
+ * the builder's to set either: a pack runs on both sides or on neither, so the
+ * build carries the ones the staged server runs.
  */
-function stageWeb({ tree }) {
+function stageWeb({ tree, python, app }) {
   const web = path.join(repo, 'web')
   const out = path.join(tree, 'web')
   run('pnpm', ['install', '--frozen-lockfile'], { cwd: web })
   const blank = {}
   for (const entry of readdirSync(web)) {
     if (!entry.startsWith('.env') || entry === '.env.example') continue
-    // Parsed as vite parses it, `export NAME=` included.
-    for (const name of Object.keys(parseEnv(readFileSync(path.join(web, entry), 'utf8')))) {
-      if (name.startsWith('VITE_')) blank[name] = ''
-    }
+    Object.assign(blank, blankedWebEnv(readFileSync(path.join(web, entry), 'utf8')))
   }
   // The shell's own VITE_ variables are the same kind of configuration, and vite
   // reads them over any file (VITE_CDN_BASE would become the build's base).
-  const shell = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('VITE_')))
+  const shell = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('VITE_') || WEB_SOURCE_ENV.has(name)))
+  const packs = stagedPacks({ python, app })
+  log(`web: packs ${packs || '(none)'}`)
   run('pnpm', ['exec', 'vite', 'build', '--outDir', out, '--emptyOutDir'], {
     cwd: web,
-    env: { ...shell, ...blank, VITE_HOST_MODE: 'oss', VITE_API_BASE_URL: '', NODE_ENV: 'production' },
+    env: { ...shell, ...blank, VITE_HOST_MODE: 'oss', VITE_API_BASE_URL: '', VITE_PACKS: packs, NODE_ENV: 'production' },
   })
   if (!existsSync(path.join(out, 'index.html'))) throw new Error('the web build left no index.html')
   log(`web: ${MB(sizeOf(out))}`)
@@ -642,18 +702,47 @@ function navigatorCores() {
   return Math.max(2, (globalThis.navigator?.hardwareConcurrency || 4))
 }
 
+const DIGEST_SKIP = new Set(['node_modules', '.git', '__pycache__', '.venv'])
+
 /**
- * Names the migrations this tree carries. A launch compares it with the digest
- * of the last set that ran against the data folder: a difference is an upgrade,
- * and an upgrade is what gets a snapshot to fall back on.
+ * Names the migrations this tree carries, the base's and every pack's. A launch
+ * compares it with the digest of the last set that ran against the data folder:
+ * a difference is an upgrade, and an upgrade is what gets a snapshot to fall
+ * back on. A pack chain is any `migrations/versions` beside a `pack.py`, at any
+ * depth, so a pack under another root the bundled config names is covered
+ * without reading that config; covering a chain the runner would not run costs
+ * nothing, missing one skips the snapshot. Packs are ordered by the POSIX path
+ * of their folder and hashed under it, so the digest is the same on any machine
+ * and two packs with the same revisions differ. A tree with no pack chain has
+ * its base chain's digest, so an install sees no upgrade that is not there.
  */
-function migrationsDigest(app) {
-  const versions = path.join(app, 'migrations', 'versions')
+export function migrationsDigest(app) {
   const hash = createHash('sha256')
-  for (const name of readdirSync(versions).filter((f) => f.endsWith('.py')).sort()) {
-    hash.update(name)
-    hash.update(readFileSync(path.join(versions, name)))
+  const chain = (versions, prefix) => {
+    for (const name of readdirSync(versions).filter((f) => f.endsWith('.py')).sort()) {
+      hash.update(prefix + name)
+      hash.update(readFileSync(path.join(versions, name)))
+    }
   }
+  chain(path.join(app, 'migrations', 'versions'), '')
+
+  const packs = []
+  const walk = (dir, rel) => {
+    const entries = readdirSync(dir, { withFileTypes: true })
+    const hasPack = rel !== '' && entries.some((e) => e.name === 'pack.py' && e.isFile())
+    if (hasPack && existsSync(path.join(dir, 'migrations', 'versions'))) packs.push(rel)
+    for (const entry of entries) {
+      // A symlink is neither a directory here nor followed. A chain's own
+      // folder holds no pack, so it is not entered.
+      if (!entry.isDirectory() || entry.name.startsWith('.') || DIGEST_SKIP.has(entry.name)) continue
+      if (entry.name === 'migrations') continue
+      walk(path.join(dir, entry.name), rel ? `${rel}/${entry.name}` : entry.name)
+    }
+  }
+  walk(app, '')
+  // The prefix holds a slash, which no base file name has, so a pack's
+  // revision never stands in for a base one, nor one pack's for another's.
+  for (const rel of packs.sort()) chain(path.join(app, ...rel.split('/'), 'migrations', 'versions'), `packs/${rel}/`)
   return hash.digest('hex')
 }
 
@@ -819,9 +908,9 @@ export async function bundleBackend({ out, cacheDir = process.env.DESKTOP_BUNDLE
   const work = mkdtempSync(path.join(path.dirname(tree), '.bundle-work-'))
   try {
     const { python, version } = stagePython({ tree, platform, arch, work })
-    const app = stageApp({ tree })
+    const { app, roots } = stageApp({ tree, python })
     stageCli({ app })
-    stageWeb({ tree })
+    stageWeb({ tree, python, app })
     await stagePostgres({ tree, platform, arch, cacheDir, work })
     await stageValkey({ tree, cacheDir, work })
 
@@ -837,7 +926,7 @@ export async function bundleBackend({ out, cacheDir = process.env.DESKTOP_BUNDLE
       postgres: { version: POSTGRES.version, major: POSTGRES.major },
       valkey: { version: VALKEY.version },
       migrationsDigest: migrationsDigest(app),
-      source: sourceOf(),
+      source: sourceOf(roots),
     }, null, 2)}\n`)
     // The manifest says from here on that the tree is a bundle's, and the mark would ship.
     rmSync(path.join(tree, BUILDING_MARK))

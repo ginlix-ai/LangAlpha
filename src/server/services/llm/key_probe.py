@@ -22,6 +22,7 @@ from src.server.services.llm.provider_models import (
     normalize,
 )
 from src.server.services.llm.provider_models.wire import ERROR_BODY_BYTES, error_message, read_capped
+from src.utils.guarded_fetch import IDENTITY_ENCODING
 
 TEST_TIMEOUT_S = 5.0
 
@@ -93,8 +94,14 @@ async def _send(method: str, url: str, timeout: float, transport, **kwargs) -> h
     """The answer with its body read to at most ``ERROR_BODY_BYTES``: a test
     reads only the status and a refusal's message, or OpenRouter's few fields."""
     # Pinned as the list fetch pins it: a redirect would carry the key to a
-    # host the user did not name.
-    async with httpx.AsyncClient(timeout=timeout, transport=transport, follow_redirects=False) as client:
+    # host the user did not name. Asked uncompressed, as the list is, since
+    # ``read_capped`` refuses a compressed body.
+    async with httpx.AsyncClient(
+        timeout=timeout,
+        transport=transport,
+        follow_redirects=False,
+        headers=IDENTITY_ENCODING,
+    ) as client:
         async with client.stream(method, url, **kwargs) as resp:
             body = await read_capped(resp, ERROR_BODY_BYTES)
     return httpx.Response(resp.status_code, content=body or b"", request=resp.request)

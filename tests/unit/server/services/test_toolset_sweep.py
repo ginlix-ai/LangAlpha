@@ -10,7 +10,7 @@ from unittest.mock import ANY, AsyncMock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.runtime import RuntimeState
+from harness.core.sandbox.runtime import RuntimeState
 from src.server.services import toolset
 from src.server.services import toolset_sweep as module
 from src.server.services.toolset_sweep import ToolsetSweeper
@@ -263,6 +263,23 @@ async def test_a_failing_computer_waits_longer_each_time_and_success_resets_it(s
         await sweeper.sweep_once()
     assert _retry_key() not in w.cache.values
     w.stamp.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_computer_that_cannot_converge_is_not_asked_again_for_a_week(sweeper, clock):
+    """Computers whose image left two Chromium revisions failed the same
+    way on every pass, doubling only to six hours and then asked forever."""
+    stuck = toolset.Answer(version=None, units={"chrome-for-testing": "failed:no-target"})
+    with _World([_row()], converge=AsyncMock(return_value=stuck)) as w:
+        await sweeper.sweep_once()
+        assert w.cache.values[_retry_key()] == {"retry_at": clock.now + toolset.STUCK_WAIT_S, "sandbox": "sb-1"}
+        clock.now += toolset.STUCK_WAIT_S - 1
+        await sweeper.sweep_once()
+        w.converge.assert_awaited_once()
+        clock.now += 1
+        await sweeper.sweep_once()
+    assert w.converge.await_count == 2
+    w.stamp.assert_not_awaited()
 
 
 @pytest.mark.asyncio

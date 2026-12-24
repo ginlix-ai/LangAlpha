@@ -2,9 +2,9 @@
 
 User overrides live under ``user_preferences.other_preference.feature_overrides``
 — the server-managed JSONB bag that is deliberately excluded from the agent's
-sandbox view, so the LLM can never edit a flag. Reads ride the existing
-Redis-cached preferences fetch; writes merge-upsert the sub-dict and
-invalidate that cache. Plan-gated features resolve against the platform
+sandbox view, so the LLM can never edit a flag. Feature checks use committed
+overrides even if Redis invalidation fails. Writes merge
+under the profile lock and invalidate the cache. Plan gates use the platform
 access tier (Redis-cached, fetched only when a plan-gated feature exists).
 The organization tier comes from ``services.account``, which reads nothing
 unless the deployment enables ``teams``; while it cannot say which
@@ -21,12 +21,12 @@ from pydantic import BaseModel
 
 from src.config import settings
 from src.config.features import (
-    FEATURES,
     USER_CONTROLLABLE_GATES,
     FeatureCategory,
     FeatureGate,
     FeatureGuide,
     effective_flags,
+    feature_catalog,
     has_plan_gated_features,
     org_value,
     system_flag,
@@ -35,12 +35,16 @@ from src.server.services import account as accounts
 from src.server.services import membership
 from src.server.services.account_contract import Account, Org
 from src.server.services.policy import Policy
+from src.server.database.pool import get_db_connection
 from src.server.database.user import (
     get_user_preferences,
     invalidate_user_prefs_cache,
+    lock_user_preferences,
+    read_feature_overrides,
     upsert_user_preferences,
 )
-from src.server.database.shared_workspaces import is_holder
+from src.server.database import shared_workspaces as shared_rows
+from src.server.database.shared_workspaces import SharedRow, is_holder
 
 logger = logging.getLogger(__name__)
 
@@ -89,8 +93,7 @@ class FeatureOffFailed(RuntimeError):
     the override was not saved."""
 
 
-async def _get_overrides(user_id: str) -> dict[str, Any]:
-    prefs = await get_user_preferences(user_id)
+def _overrides_from(prefs: dict[str, Any] | None) -> dict[str, Any]:
     other = (prefs or {}).get("other_preference") or {}
     overrides = other.get("feature_overrides")
     return dict(overrides) if isinstance(overrides, dict) else {}
@@ -102,7 +105,7 @@ async def _access_tier(user_id: str) -> int | None:
     Skipped entirely unless a plan-gated feature exists and we're in platform
     mode — ``effective_flags`` bypasses plan gates outside platform mode.
     """
-    if not has_plan_gated_features() or settings.HOST_MODE != "platform":
+    if not has_plan_gated_features() or not settings.multi_user():
         return None
     if is_holder(user_id):
         # No plan: a plan-gated feature reads off for a holder.
@@ -144,21 +147,15 @@ async def effective_flags_for_user(
     user_id: str, overrides: dict[str, Any] | None = None
 ) -> dict[str, bool]:
     """Resolved feature map for one user; ``overrides`` skips the prefs read
-    when the caller already holds the user's ``feature_overrides``. Every
+    when the caller already holds a fresh snapshot of the overrides. Every
     feature reads off while the user's account is unknown."""
     if overrides is None:
         overrides, (account, access_tier) = await asyncio.gather(
-            _get_overrides(user_id), _platform_context(user_id)
+            read_feature_overrides(user_id), _platform_context(user_id)
         )
     else:
         account, access_tier = await _platform_context(user_id)
     return _resolve(overrides, account, access_tier)
-
-
-def granted_override_keys() -> list[str]:
-    """The features on the ``grant`` gate, whose override only the server
-    writes: Reset preferences keeps them, since the user never set them."""
-    return [key for key in FEATURES if system_flag(key).gate is FeatureGate.GRANT]
 
 
 async def user_feature_enabled(user_id: str, key: str) -> bool:
@@ -180,13 +177,113 @@ async def user_feature_enabled_or(user_id: str, key: str, *, on_error: bool) -> 
         return on_error
 
 
+async def flags_for_account(
+    user_id: str, account: Account | None
+) -> dict[str, bool]:
+    """:func:`effective_flags_for_user` for an account the caller has already
+    read through ``account_for``, so the membership is not read twice."""
+    overrides = await read_feature_overrides(user_id)
+    return _resolve(overrides, account, await _access_tier(user_id))
+
+
 async def feature_enabled_for_account(
     user_id: str, key: str, account: Account | None
 ) -> bool:
-    """:func:`user_feature_enabled` for an account the caller has already
-    read through ``account_for``, so the membership is not read twice."""
-    overrides = await _get_overrides(user_id)
-    return _resolve(overrides, account, await _access_tier(user_id)).get(key, False)
+    """:func:`flags_for_account` for one feature."""
+    return (await flags_for_account(user_id, account)).get(key, False)
+
+
+def org_flags(account: Account) -> dict[str, bool]:
+    """Every feature as ``account``'s organization grants it, none of the
+    person's own settings and no plan: what a shared workspace's holder,
+    which has neither, reads through one of the organization's members."""
+    return _resolve({}, account, None)
+
+
+#: How many of a shared workspace's people are read at once to find one who
+#: speaks for its organization (``shared_org_flags``).
+_HOLDER_VIEWS = 5
+#: The most of those who started its threads read after its listed people.
+_HOLDER_STARTERS = 20
+
+
+def _speaks_for(account: Account, shared: SharedRow) -> bool:
+    org = account.org
+    return (
+        org is not None
+        and org.id == shared.org_id
+        and not org.suspended
+        and not account.suspended
+    )
+
+
+async def shared_org_flags(
+    shared: SharedRow, *, sender: str | None = None
+) -> dict[str, bool] | None:
+    """Every feature as the organization of the shared workspace ``shared``
+    grants it: what its holder, which has no account the auth service knows,
+    reads. Read through the account of one of the workspace's people active
+    in that organization (``org_flags``): ``sender`` first, a turn's sender,
+    whose account its request has already read, so a turn reads no member
+    list; then whoever made the workspace, then its members, a few at a time
+    past those who left; then whoever started its latest threads, which
+    reaches the people of a workspace open to everyone or naming a team whom
+    no row lists. Empty (every feature off) with the teams door shut or none
+    of them active there, which is also what a suspended organization reads;
+    None when no account could be read."""
+    if not membership.teams_door_open():
+        return {}
+    unknown = False
+    tried: set[str] = set()
+    if sender is not None and not is_holder(sender):
+        account = await accounts.account_for(sender)
+        if account is not None and _speaks_for(account, shared):
+            return org_flags(account)
+        unknown = account is None
+        tried.add(sender)
+
+    async def listed() -> list[str]:
+        return [shared.created_by] + [
+            r["user_id"] for r in await shared_rows.list_members(shared.workspace_id)
+        ]
+
+    async def starters() -> list[str]:
+        return await shared_rows.thread_starters(shared.workspace_id, _HOLDER_STARTERS)
+
+    for source in (listed, starters):
+        people = [p for p in dict.fromkeys(await source()) if p not in tried]
+        tried.update(people)
+        for at in range(0, len(people), _HOLDER_VIEWS):
+            batch = people[at : at + _HOLDER_VIEWS]
+            for account in await asyncio.gather(*map(accounts.account_for, batch)):
+                if account is None:
+                    unknown = True
+                elif _speaks_for(account, shared):
+                    return org_flags(account)
+    return None if unknown else {}
+
+
+async def owner_flags(
+    owner_id: str, *, shared: SharedRow | None = None, sender: str | None = None
+) -> dict[str, bool] | None:
+    """Every feature of the computer owner ``owner_id``, resolved as the
+    server resolves the account's; for a shared workspace's holder, as its
+    organization grants them (``shared_org_flags``, through ``sender`` first,
+    and from ``shared``, the holder's row, when the caller holds it). None
+    while that cannot be told because no account could be read, where
+    ``effective_flags_for_user`` would read every feature off."""
+    if is_holder(owner_id):
+        if shared is None:
+            shared = await shared_rows.shared_of_holder(owner_id)
+            if shared is None:
+                return {}
+        return await shared_org_flags(shared, sender=sender)
+    overrides, (account, access_tier) = await asyncio.gather(
+        read_feature_overrides(owner_id), _platform_context(owner_id)
+    )
+    if account is None:
+        return None
+    return _resolve(overrides, account, access_tier)
 
 
 @dataclass(frozen=True)
@@ -231,12 +328,18 @@ async def list_user_features(user_id: str) -> list[FeatureState]:
     entry would render a Settings toggle that can never turn on.
     """
     overrides, (account, access_tier) = await asyncio.gather(
-        _get_overrides(user_id), _platform_context(user_id)
+        read_feature_overrides(user_id), _platform_context(user_id)
     )
+    return _feature_states(overrides, account, access_tier)
+
+
+def _feature_states(
+    overrides: dict[str, Any], account: Account | None, access_tier: int | None
+) -> list[FeatureState]:
     resolved = _resolve(overrides, account, access_tier)
     org_features = account.features if account is not None else None
     features = []
-    for key, spec in FEATURES.items():
+    for key, spec in feature_catalog().items():
         flag = system_flag(key)
         if not flag.enabled:
             continue
@@ -270,9 +373,7 @@ async def list_user_features(user_id: str) -> list[FeatureState]:
 
 
 async def _get_skills_prefs(user_id: str) -> dict[str, Any]:
-    """The ``other_preference.skills`` sub-dict — the same server-managed
-    JSONB bag as ``feature_overrides``, so it rides the cached preferences
-    fetch and the agent can never edit it."""
+    """Read the server-managed ``other_preference.skills`` from cached preferences."""
     prefs = await get_user_preferences(user_id)
     other = (prefs or {}).get("other_preference") or {}
     skills = other.get("skills")
@@ -282,8 +383,7 @@ async def _get_skills_prefs(user_id: str) -> dict[str, Any]:
 async def _write_skills_prefs(user_id: str, skills: dict[str, Any]) -> None:
     """Rewrite the whole ``skills`` sub-dict (the JSONB merge in
     ``upsert_user_preferences`` is one-level shallow, so a partial write would
-    drop sibling keys); an emptied dict deletes the key outright. Same
-    last-writer-wins posture as ``set_feature_override``."""
+    drop sibling keys); an emptied dict deletes the key outright."""
     await upsert_user_preferences(
         user_id, other_preference={"skills": skills or None}
     )
@@ -352,6 +452,13 @@ async def set_skill_command_override(
     return {str(k): str(v) for k, v in overrides.items()}
 
 
+def _apply_override(overrides: dict[str, Any], key: str, enabled: bool | None) -> None:
+    if enabled is None:
+        overrides.pop(key, None)
+    else:
+        overrides[key] = enabled
+
+
 async def set_feature_override(
     user_id: str, key: str, enabled: bool | None
 ) -> list[FeatureState]:
@@ -363,44 +470,29 @@ async def set_feature_override(
     ``upsert_user_preferences`` is shallow; an emptied dict deletes the key
     outright (``None`` value = per-key delete in the DB layer).
     """
-    if key not in FEATURES:
+    if key not in feature_catalog():
         raise UnknownFeatureError(key)
     if system_flag(key).gate not in USER_CONTROLLABLE_GATES:
         raise FeatureNotOverridableError(key)
     # An unknown account does not refuse: the setting is the user's to keep,
     # and the organization's off still wins wherever the flag is resolved.
-    account = await accounts.account_for(user_id)
+    account, access_tier = await _platform_context(user_id)
     if account is not None and org_value(account.features, key) is False:
         raise FeatureSetByOrganizationError(key)
 
-    # Read-modify-write of the whole feature_overrides bag: concurrent PUTs on
-    # different keys can drop each other. Accepted — this is a single user's
-    # settings toggle, so last-writer-wins is fine at the expected rate.
-    overrides = await _get_overrides(user_id)
-    if enabled is None:
-        overrides.pop(key, None)
-    else:
-        overrides[key] = enabled
-
-    before = _FEATURE_BEFORE_OFF_HOOKS.get(key, ())
-    if before and not (await effective_flags_for_user(user_id, overrides)).get(key, False):
-        try:
-            for hook in before:
-                await hook(user_id)
-        except Exception as exc:
-            logger.warning(
-                "[Features] off hook for %s failed before save user_id=%s",
-                key,
-                user_id,
-                exc_info=True,
-            )
-            raise FeatureOffFailed(key) from exc
-
-    await upsert_user_preferences(
-        user_id, other_preference={"feature_overrides": overrides or None}
-    )
+    await _before_feature_save(user_id, key, enabled)
+    # Read and merge under the same lock even when the user has no row yet.
+    async with get_db_connection() as conn, conn.transaction():
+        prefs = await lock_user_preferences(user_id, conn=conn)
+        overrides = _overrides_from(prefs)
+        _apply_override(overrides, key, enabled)
+        await upsert_user_preferences(
+            user_id, other_preference={"feature_overrides": overrides or None}, conn=conn
+        )
     await invalidate_user_prefs_cache(user_id)
-    states = await list_user_features(user_id)
+    # Use the snapshot this write committed. A second read could fail or
+    # see a later re-enable and skip cancellation of the old wakeups.
+    states = _feature_states(overrides, account, access_tier)
     if not any(s.enabled for s in states if s.key == key):
         await _run_feature_off_hooks(user_id, key)
     return states
@@ -427,6 +519,29 @@ def register_feature_off_hook(
     hooks = registry.setdefault(key, [])
     if hook not in hooks:
         hooks.append(hook)
+
+
+async def _before_feature_save(user_id: str, key: str, enabled: bool | None) -> None:
+    """Hooks may write preferences. Run them before taking the profile lock
+    and discard the snapshot they used to decide whether to stop work."""
+    before = _FEATURE_BEFORE_OFF_HOOKS.get(key, ())
+    if not before:
+        return
+    proposed = await read_feature_overrides(user_id)
+    _apply_override(proposed, key, enabled)
+    if (await effective_flags_for_user(user_id, proposed)).get(key, False):
+        return
+    try:
+        for hook in before:
+            await hook(user_id)
+    except Exception as exc:
+        logger.warning(
+            "[Features] off hook for %s failed before save user_id=%s",
+            key,
+            user_id,
+            exc_info=True,
+        )
+        raise FeatureOffFailed(key) from exc
 
 
 async def _run_feature_off_hooks(user_id: str, key: str) -> None:

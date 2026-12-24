@@ -145,11 +145,27 @@ async def held_task_namespaces(
 _writer_pool: Optional[AsyncConnectionPool] = None
 
 
+#: TCP keepalives on a fence session: idle seconds before the first probe,
+#: seconds between probes, probes unanswered before the peer is taken for
+#: dead.
+KEEPALIVE_IDLE_S = 60
+KEEPALIVE_INTERVAL_S = 10
+KEEPALIVE_COUNT = 5
+
+
 async def _configure_writer_conn(conn: AsyncConnection) -> None:
     # Prepared, for the run's checkpoint writes: they repeat every agent step
     # and name their columns. The run's own START and finalize SQL reads `*`
     # and opts out in runs/lifecycle.py's _lifecycle_connection.
     conn.prepare_threshold = 0
+    # The server's end gives up an owner that vanished (a lost node, a cut
+    # network) as fast as the owner's end gives up the server. Left to the
+    # kernel's default, about two hours on Linux, the owner's run locks stay
+    # held that long, recovery reads its runs as live, and their threads
+    # refuse new turns.
+    await conn.execute(f"SET tcp_keepalives_idle = {KEEPALIVE_IDLE_S}")
+    await conn.execute(f"SET tcp_keepalives_interval = {KEEPALIVE_INTERVAL_S}")
+    await conn.execute(f"SET tcp_keepalives_count = {KEEPALIVE_COUNT}")
 
 
 async def _reset_writer_conn(conn: AsyncConnection) -> None:
@@ -192,9 +208,9 @@ async def open_writer_pool(conninfo: str) -> AsyncConnectionPool:
             "autocommit": True,  # saver contract; lifecycle SQL uses explicit txns
             "connect_timeout": 10,
             "keepalives": 1,
-            "keepalives_idle": 60,
-            "keepalives_interval": 10,
-            "keepalives_count": 5,
+            "keepalives_idle": KEEPALIVE_IDLE_S,
+            "keepalives_interval": KEEPALIVE_INTERVAL_S,
+            "keepalives_count": KEEPALIVE_COUNT,
         },
     )
     await _writer_pool.open()

@@ -14,20 +14,20 @@ import pytest
 
 from src.server.services.shared_workspaces.turn import TurnIdentity
 
-from ptc_agent.agent.claude_code.launcher import LocalLauncher
-from ptc_agent.agent.claude_code.sandbox_launcher import SandboxLink
-from ptc_agent.agent.claude_code.ssh_launcher import SSHLauncher
-from ptc_agent.core import claude_code_managed
-from ptc_agent.core.sandbox.asset_gate import AssetGate
-from ptc_agent.core.sandbox.providers.ssh import SSHProvider
-from ptc_agent.agent.claude_code.machine_token import token_name
-from ptc_agent.config.agent import Admitted
+from harness.agent.claude_code.launcher import LocalLauncher
+from harness.agent.claude_code.sandbox_launcher import SandboxLink
+from harness.agent.claude_code.ssh_launcher import SSHLauncher
+from harness.core import claude_code_managed
+from harness.core.sandbox.asset_gate import AssetGate
+from harness.core.sandbox.providers.ssh import SSHProvider
+from harness.agent.claude_code.machine_token import token_name
+from harness.config.agent import Admitted
 from src.server.services.claude_code import checks
 from src.server.services.claude_code.hosted import Hosted, OnCloud, OnOwn, Refused
 from src.server.services.claude_code.launchers import HostedCredential, turn_launcher
 from src.server.services.claude_code.machine import ComputerToken, MachineAnswer, answer_key, computer_state
 from src.llms.claude_code import ClaudeTurnFailed
-from src.server.services.llm.claude_code import CLAUDE_CODE_OFF, claude_code_refusal
+from src.server.services.llm.claude_code import CLAUDE_CODE_OFF, claude_code_off_message, claude_code_refusal
 from src.server.services.thread_agent import AgentInputs
 from tests.unit.server.services.claude_code.fakes import Cache, serving
 
@@ -150,7 +150,8 @@ async def test_a_turn_first_to_find_claude_code_cannot_run_there_is_refused_as_a
     with serving(cache), pytest.raises(ClaudeTurnFailed) as refused:
         await launcher.prepare("t-1", None, [], identity="user-1", system_prompt="s")
     assert claude_code_refusal(refused.value, "claude-haiku-5-5-code") == {
-        "message": CLAUDE_CODE_OFF[reason], "type": "claude_code_off", "model": "claude-haiku-5-5-code", "reason": reason,
+        "message": claude_code_off_message(reason), "type": "claude_code_off", "model": "claude-haiku-5-5-code",
+        "reason": reason,
     }
     answer = MachineAnswer(**cache.values[answer_key(CID)])
     assert (answer.file, answer.names_file, computer_state(answer, None)) == (file, True, reason)
@@ -289,7 +290,7 @@ async def test_a_backend_turn_where_an_organizations_policy_is_installed_never_s
             with pytest.raises(ClaudeTurnFailed) as refused:
                 await start()
             assert claude_code_refusal(refused.value, "claude-haiku-5-5-code") == {
-                "message": CLAUDE_CODE_OFF["policy_blocked"], "type": "claude_code_off",
+                "message": claude_code_off_message("policy_blocked"), "type": "claude_code_off",
                 "model": "claude-haiku-5-5-code", "reason": "policy_blocked",
             }
     laid_out.assert_not_called()
@@ -377,9 +378,9 @@ async def test_a_cloud_computers_cli_in_its_sandbox_holds_one_of_the_clis_that_c
     """Turns as well as subagents, so the computer's size bounds its turns too;
     one none frees for in time is refused before anything runs in the sandbox,
     as a refusal the user is told in words, never as this service's failure."""
-    from ptc_agent.agent.claude_code.ssh_launcher import CLI_SLOT_WAIT_S
-    from ptc_agent.core.claude_code_clis import CLIS_MAX
-    from ptc_agent.core.sandbox.providers._ssh_transport import SlotWaitTimeout
+    from harness.agent.claude_code.ssh_launcher import CLI_SLOT_WAIT_S
+    from harness.core.claude_code_clis import CLIS_MAX
+    from harness.core.sandbox.providers._ssh_transport import SlotWaitTimeout
     from src.server.services.claude_code import launchers
     from src.server.services.runs.stream_errors import failure_kind_metadata
 
@@ -658,7 +659,7 @@ async def test_a_cloud_computers_cli_in_its_sandbox_connects_only_once_the_works
         built.append(runtime)
         return real(runtime)
 
-    with patch("ptc_agent.agent.claude_code.sandbox_launcher.SandboxLink", _building):
+    with patch("harness.agent.claude_code.sandbox_launcher.SandboxLink", _building):
         link = await _held_until_released(sandbox, launcher.machine.link, lambda: bool(built))
 
     assert isinstance(link, SandboxLink) and link.runtime is sandbox.runtime

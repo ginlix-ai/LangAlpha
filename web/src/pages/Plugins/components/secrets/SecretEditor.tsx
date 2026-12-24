@@ -310,7 +310,13 @@ export function SecretAddForm({
               <FieldNote tone="error">
                 <code className="vault-inline-name">{taken}</code> {t('vault:nameTaken')}
               </FieldNote>
-              <HeaderButton variant="secondary" onClick={() => onEditExisting(taken)}>
+              {/* Its label names the secret, up to 64 characters: it wraps
+                  where the form is narrower, unlike other header buttons. */}
+              <HeaderButton
+                variant="secondary"
+                className="max-w-full shrink whitespace-normal text-left [overflow-wrap:anywhere]"
+                onClick={() => onEditExisting(taken)}
+              >
                 {t('vault:editInstead', { name: taken })}
               </HeaderButton>
             </div>

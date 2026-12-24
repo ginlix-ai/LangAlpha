@@ -65,7 +65,7 @@ html[data-keyboard-open] :is(.bottom-tab-bar, .langalpha-fab) {
   width: 16px;
   height: 3px;
   border-radius: 3px;
-  background: var(--color-accent-primary);
+  background: var(--color-accent-bright);
 }
 
 .bottom-tab-item-icon {

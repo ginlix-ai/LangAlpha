@@ -82,6 +82,48 @@ def _answers(shown: list[dict]) -> list[str]:
 # --- Events no share carries -------------------------------------------------
 
 
+@pytest.mark.asyncio
+async def test_read_preview_is_opt_in_for_live_and_replay_and_absent_from_shares(monkeypatch):
+    import io
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from langchain_core.messages import ToolMessage
+    from PIL import Image
+
+    from harness.agent.middleware.background_subagent.event_capture import _tool_message_to_event_data
+    from harness.agent.middleware.file_operations import multimodal
+    from src.server.services.history.projector import history_events_to_sse, messages_to_history_events
+    from src.server.services.runs.sse_producer import RunSSEProducer
+
+    async def download(path, cap):
+        source = io.BytesIO()
+        Image.new("RGB", (20, 10), "red").save(source, "PNG")
+        return source.getvalue()
+
+    preview = "private-read-preview"
+    monkeypatch.setattr(multimodal, "read_thumbnail", AsyncMock(return_value=preview))
+    backend = SimpleNamespace(aread_range=True, adownload_file_bytes_capped=download)
+    mw = multimodal.MultimodalMiddleware(sandbox=backend)
+    ack = ToolMessage(content="ok", name="Read", tool_call_id="call_abc", artifact={"other": 1})
+    result = await mw._handle_sandbox_content("chart.png", ack, "call_abc")
+    # Old projectors forward the entire checkpointed artifact to public readers.
+    assert result.artifact == {"other": 1}
+    assert result.additional_kwargs["read_thumbnail"] == preview
+    producer = RunSSEProducer("thread", "run")
+    live = [
+        {"event": frame.event, "data": frame.data}
+        async for frame in producer._process_message_chunk(result, "main")
+    ]
+    replay = history_events_to_sse(messages_to_history_events([result]), thread_id="thread")
+    task = [{"event": "tool_call_result", "data": _tool_message_to_event_data(result, "task:x")}]
+    for events in (live, task, replay):
+        assert events[-1]["data"]["artifact"] == {"other": 1, "read_thumbnail": preview}
+        shown = _shown([_call("Read", {"file_path": "chart.png"}), *events])
+        assert shown[-1]["data"]["artifact"] == {"other": 1}
+        assert preview not in json.dumps(shown)
+
+
 @pytest.mark.parametrize(
     "event",
     [
@@ -185,7 +227,7 @@ def test_blanks_the_text_of_a_system_query():
             "type": "system",
             "content": f"The analysis in workspace {_OWNER_WS} completed.",
             "metadata": {
-                "msg_type": "ptc",
+                "msg_type": "agent",
                 "report_source": {
                     "kind": "analyst",
                     "thread_id": "t-1",
@@ -197,7 +239,7 @@ def test_blanks_the_text_of_a_system_query():
     )
     assert content == ""
     # Its label names the same, so it goes too.
-    assert metadata == {"msg_type": "ptc"}
+    assert metadata == {"msg_type": "agent"}
 
 
 # --- An order's identifiers --------------------------------------------------
@@ -231,6 +273,19 @@ def test_blanks_an_order_answer_the_ledger_never_receipted():
     """A ledger write that failed leaves no receipt; the stamp still names an order."""
     shown = _shown([_answer("{\"order_id\": \"900104\"}", {"direct_mcp": _ORDER_STAMP})])
     assert _answers(shown) == [""]
+
+
+def test_an_order_answer_is_not_kept_for_its_page_either():
+    kept = {"structured_content": {"order_id": "900104"}, "app": {"arguments": {"acc_id": "1234567"}}}
+    shown = _shown([_call("mcp__moomoo__order", {}), _answer("x", {"direct_mcp": _ORDER_STAMP, "type": "mcp_app", **kept})])
+    assert "900104" not in json.dumps(shown)
+    assert "1234567" not in json.dumps(shown)
+
+
+def test_a_call_kept_for_its_page_stays_with_the_owner():
+    app = {"arguments": {"q": "kept"}, "result": {"_meta": {"view": "kept"}}}
+    [shown] = [e["data"] for e in _shown([_answer("x", {"type": "mcp_app", "structured_content": {"a": 1}, "app": app})])]
+    assert shown["artifact"] == {"type": "mcp_app", "structured_content": {"a": 1}}
 
 
 def test_empties_an_order_call_named_only_by_its_approval():
@@ -370,6 +425,36 @@ def test_sends_a_chief_of_staff_hand_off_as_its_name_and_id_alone():
     assert _answers(shown) == [""]
 
 
+def test_a_message_slip_names_nothing_of_the_conversation_it_went_to():
+    """The slip keeps whether and when it went, not which of the owner's
+    conversations, or bots, took it."""
+    slip = {
+        "thread_id": "33333333-3333-3333-3333-333333333333",
+        "status": "sent",
+        "reason": None,
+        "message_id": "m-1",
+        "title": "NVDA earnings",
+        "workspace_name": "Chips",
+        "home": False,
+        "bot": {"bot_id": "b-1", "name": "Otto", "handle": "otto"},
+    }
+    shown = _shown(
+        [
+            _call("message_agent", {"target": "@otto", "text": "hi"}, "msg-1", "call_m"),
+            _answer(f"Sent to {slip['thread_id']}.", slip, call_id="call_m"),
+        ]
+    )
+    assert [(c["name"], c["args"]) for c in _calls(shown)] == [("message_agent", {})]
+    result = shown[1]["data"]
+    assert result["content"] == ""
+    assert result["artifact"] == {
+        "status": "sent",
+        "reason": None,
+        "message_id": "m-1",
+        "home": False,
+    }
+
+
 def test_keeps_the_answer_of_a_call_that_reuses_a_secretary_id():
     shown = _shown(
         [
@@ -460,6 +545,31 @@ def test_keeps_a_run_that_does_not_call_la(name, args):
     shown = _shown([_call(name, args), _answer("a.csv b.csv")])
     assert _calls(shown)[0]["args"] == args
     assert _answers(shown) == ["a.csv b.csv"]
+
+
+def test_rollback_still_scrubs_a_custom_cli_call_and_its_answer_only():
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    from src.server.services.history.projector import history_events_to_sse, messages_to_history_events
+
+    reply = AIMessage(
+        content="",
+        tool_calls=[
+            {"id": "one", "name": "Bash", "args": {"command": "qbx threads output private"}},
+            {"id": "two", "name": "Bash", "args": {"command": "qbx-extra list"}},
+        ],
+        response_metadata={"cli_program_by_call": {"one": "qbx"}},
+    )
+    events = messages_to_history_events([
+        reply,
+        ToolMessage("private result", tool_call_id="one"),
+        ToolMessage("public result", tool_call_id="two"),
+    ])
+    shown = _shown(history_events_to_sse(events, thread_id="thread"))
+    first, second = _calls(shown)
+    assert first["args"] == {} and "cli_call" not in first
+    assert second["args"] == {"command": "qbx-extra list"}
+    assert _answers(shown) == ["", "public result"]
 
 
 def test_keeps_the_answer_of_a_call_that_reuses_an_la_run_id():

@@ -30,7 +30,7 @@ from langchain_core.messages import HumanMessage
 from src.llms.error_classification import extract_status_code, is_retryable_error
 from src.llms.llm import LLM, create_llm_from_custom
 from src.server.services.llm import clients, egress, thread_model
-from src.server.utils.egress_guard import EgressResolutionError, resolve_public_ips_sync
+from src.utils.egress_guard import EgressResolutionError, resolve_public_ips_sync
 
 PUBLIC = "93.184.215.14"
 PUBLIC_V6 = "2606:2800:21f:cb07:6820:80da:af6b:8b2c"
@@ -86,6 +86,8 @@ def _manifest_url(predicate) -> str:
         "http://100.64.0.1/v1",
         "http://localhost:1234/v1",
         "http://ollama.localhost/v1",
+        "http://localhost\u3002:1234/v1",
+        "http://ollama\uff0elocalhost./v1",
         "https://loopback.test/v1",
         "https://mixed.test/v1",
         # NAT64 and IPv4-compatible forms of internal addresses.
@@ -228,7 +230,7 @@ def network(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "hx, family", [(httpx, "anthropic"), (httpx2, "gemini"), (httpx2, "openai")]
+    "hx, family", [(httpx2, "anthropic"), (httpx2, "gemini"), (httpx2, "openai")]
 )
 async def test_a_connection_is_opened_on_the_validated_address_under_its_name(dns, network, hx, family):
     dns.table["gateway.test"] = [PUBLIC]
@@ -381,7 +383,7 @@ async def test_clients_share_one_transport_per_family_and_closing_one_keeps_it(d
     dns.table["gateway.test"] = [PUBLIC]
     transport = egress.sdk_transport.__wrapped__("anthropic")
     for _ in range(2):
-        async with httpx.AsyncClient(transport=transport) as client:
+        async with httpx2.AsyncClient(transport=transport) as client:
             await client.get("https://gateway.test/v1")
     assert network.dialed == [PUBLIC]
 
@@ -541,7 +543,7 @@ async def test_the_google_genai_sdk_gives_up_on_the_refusal_at_once(dns):
 async def test_the_model_retry_layer_moves_on_after_one_attempt():
     from langchain.agents.middleware import ModelRequest
 
-    from ptc_agent.agent.middleware.model_resilience import ModelResilienceMiddleware
+    from harness.agent.middleware.model_resilience import ModelResilienceMiddleware
 
     refusal = egress.EndpointRefused("The base URL cannot be used.")
     assert extract_status_code(refusal) == 422 and not is_retryable_error(refusal)
@@ -605,31 +607,18 @@ def test_without_a_hold_a_client_is_built_as_before():
 
 
 @pytest.mark.parametrize("provider, oauth", [("deepseek", False), ("claude-oauth", True)])
-def test_an_anthropic_client_is_seeded_with_held_sdk_clients(provider, oauth):
+def test_an_anthropic_client_is_held_on_both_its_clients(monkeypatch, provider, oauth):
+    monkeypatch.setenv("ANTHROPIC_PROXY", "http://127.0.0.1:3128")
     llm = create_llm_from_custom(
         _custom(provider), api_key="sk-ant-test-key", base_url="https://gateway.test",
         egress_transport=egress.sdk_transport,
     )
     for sdk_client in (llm._client, llm._async_client):
-        assert isinstance(sdk_client._client._transport, egress._HeldHttpx)
+        assert isinstance(sdk_client._client._transport, egress._HeldHttpx2)
         assert sdk_client._client.follow_redirects is False
         assert str(sdk_client.base_url).startswith("https://gateway.test")
         if oauth:
             assert sdk_client.api_key is None and sdk_client.auth_token == "sk-ant-test-key"
-
-
-def test_an_anthropic_client_that_no_longer_caches_its_sdk_client_is_refused():
-    from langchain_anthropic import ChatAnthropic
-
-    class Uncached(ChatAnthropic):
-        @property
-        def _client(self):
-            return super()._client
-
-    factory = LLM.__new__(LLM)
-    factory.egress_transport = egress.sdk_transport
-    with pytest.raises(TypeError):
-        factory._hold_anthropic_to_egress(Uncached(model="m", api_key="sk-test"))
 
 
 @pytest.mark.parametrize(

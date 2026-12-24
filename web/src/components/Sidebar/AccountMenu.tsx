@@ -1,8 +1,9 @@
 import { User, Settings, LogOut, CreditCard, ChevronRight, Plug, MessageSquareWarning, BookOpen, CircleHelp, Sparkles, History, LifeBuoy, Building2 } from 'lucide-react';
-import React, { lazy, useEffect, useMemo, useState } from 'react';
+import React, { lazy, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../contexts/AuthContext';
+import { initialsOf } from '@/lib/initials';
 import { useUser } from '@/hooks/useUser';
 import { useAccount } from '@/hooks/useAccount';
 import { isPlatformMode } from '@/config/hostMode';
@@ -16,8 +17,8 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import ConfirmDialog from '@/pages/Dashboard/components/ConfirmDialog';
-import { DOCS_URL, INTEGRATIONS_URL, PLATFORM_URL, SUPPORT_URL } from '@/config/supportLinks';
+import ConfirmDialog from '@/components/ui/confirm-dialog';
+import { DOCS_URL, INTEGRATIONS_URL, ORGANIZATION_URL, PLATFORM_URL, SUPPORT_URL } from '@/config/supportLinks';
 import { useLocale } from '@/hooks/useLocale';
 import type { ReportSubject } from '@/components/report/ReportDialog';
 import { useReportsEnabled } from '@/hooks/useReportsEnabled';
@@ -29,12 +30,12 @@ const ReportDialog = lazy(() => import('@/components/report/ReportDialog'));
 
 const MENU_REPORT: ReportSubject = { event: 'user_report', source: 'button' };
 
-/** The documentation site's pages the Help submenu opens. */
-const HELP_ITEMS = [
+/** The documentation site's pages the Help submenu opens; none for a product without one. */
+const HELP_ITEMS = DOCS_URL ? [
   { href: `${DOCS_URL}/whats-new/`, icon: Sparkles, labelKey: 'sidebar.whatsNew' },
   { href: `${DOCS_URL}/changelog/`, icon: History, labelKey: 'sidebar.changelog' },
   { href: `${DOCS_URL}/`, icon: BookOpen, labelKey: 'sidebar.documentation' },
-];
+] : [];
 
 /** The account console's pages the menu opens; none on a self-hosted build. */
 const CONSOLE_ITEMS = [
@@ -65,43 +66,17 @@ const AccountMenu: React.FC = () => {
   const [showReport, setShowReport] = useState(false);
   const reportsEnabled = useReportsEnabled();
 
-  const avatarUrl = useMemo(() => {
-    const url = user?.avatar_url;
-    const version = user?.updated_at;
-    return url ? `${url}?v=${version}` : null;
-  }, [user?.avatar_url, user?.updated_at]);
-
-  const displayName = (user?.display_name as string) || user?.name || '';
+  const avatarUrl = user?.avatar_url ? `${user.avatar_url}?v=${user.updated_at}` : null;
+  const [failedAvatar, setFailedAvatar] = useState<string | null>(null);
+  const displayName = (typeof user?.display_name === 'string' && user.display_name) || user?.name || '';
   const email = user?.email || '';
   // 'Free' is the default-plan fallback, not a paid tier — flair is reserved
   // for paid plans so it reads as a status signal.
   // isPlatformMode (= HOST_MODE === 'platform') is the canonical gate — OSS
   // builds never render plan flair regardless of what's on the user object.
-  const rawPlanDisplayName = isPlatformMode
-    ? ((user?.plan_display_name as string | null | undefined) || null)
-    : null;
-  // A work account's seat is the organization's, so it carries no plan pill.
-  const planDisplayName = rawPlanDisplayName && rawPlanDisplayName !== 'Free' && !organizationName ? rawPlanDisplayName : null;
-  const initials = useMemo(() => {
-    const source = displayName || email;
-    if (!source) return '';
-    const letters = source
-      .split(/[\s@.]+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      // Array.from, not [0]: an emoji or an astral CJK character is two code
-      // units, and indexing takes half of one and renders it as U+FFFD.
-      .map((s) => Array.from(s)[0]?.toUpperCase() ?? '')
-      .join('');
-    // Bound the characters, not the parts. Uppercasing can turn one code point
-    // into two ('ß' -> 'SS', 'fi' ligature -> 'FI'), so slicing the parts leaves
-    // the glyph count to the font: measured in Chromium, "ssner Muller" spelled
-    // with an eszett gives SSM at 28.6px inside a 28px disc and clips.
-    return Array.from(letters).slice(0, 2).join('');
-  }, [displayName, email]);
-
-  const [avatarError, setAvatarError] = useState(false);
-  useEffect(() => setAvatarError(false), [avatarUrl]);
+  const plan = isPlatformMode && !organizationName ? user?.plan_display_name : null;
+  const planDisplayName = plan && plan !== 'Free' ? plan : null;
+  const initials = initialsOf(displayName, email);
 
   // The portal picks the support channels for the language it is told, and
   // it has no cookie of this app's to read.
@@ -109,6 +84,15 @@ const AccountMenu: React.FC = () => {
 
   const isSettingsActive = location.pathname === '/settings';
   const isTriggerActive = open || isSettingsActive;
+  const organizationLabel = organizationName && (
+    <>
+      <Building2 aria-hidden="true" className="h-4 w-4 mt-0.5 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
+      <span className="min-w-0 flex flex-col">
+        <span className="text-sm truncate" style={{ color: 'var(--color-text-primary)' }}>{organizationName}</span>
+        <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('organization.yourOrganization')}</span>
+      </span>
+    </>
+  );
 
   return (
     <>
@@ -128,12 +112,12 @@ const AccountMenu: React.FC = () => {
                 name spelled out beside them: without this the row announces
                 "JD John Doe Pro". */}
             <span className="sidebar-account-row-avatar" aria-hidden="true">
-              {avatarUrl && !avatarError ? (
+              {avatarUrl && avatarUrl !== failedAvatar ? (
                 <img
                   src={avatarUrl}
                   alt=""
                   className="sidebar-account-avatar-img"
-                  onError={() => setAvatarError(true)}
+                  onError={() => setFailedAvatar(avatarUrl)}
                 />
               ) : initials ? (
                 <span className="sidebar-account-initials">{initials}</span>
@@ -182,17 +166,15 @@ const AccountMenu: React.FC = () => {
             </div>
           )}
 
-          {/* Information, not an action: which organization this account
-              belongs to, for someone who also holds a personal one. */}
-          {organizationName && (
+          {organizationLabel && (
             <>
-              <div className="flex items-start gap-2 px-2.5 py-1.5">
-                <Building2 aria-hidden="true" className="h-4 w-4 mt-0.5 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
-                <div className="min-w-0 flex flex-col">
-                  <span className="text-sm truncate" style={{ color: 'var(--color-text-primary)' }}>{organizationName}</span>
-                  <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('organization.yourOrganization')}</span>
-                </div>
-              </div>
+              {ORGANIZATION_URL ? (
+                <DropdownMenuItem asChild className="items-start">
+                  <a href={ORGANIZATION_URL}>{organizationLabel}</a>
+                </DropdownMenuItem>
+              ) : (
+                <div className="flex items-start gap-2 px-2.5 py-1.5">{organizationLabel}</div>
+              )}
               <DropdownMenuSeparator />
             </>
           )}
@@ -200,7 +182,7 @@ const AccountMenu: React.FC = () => {
           {CONSOLE_ITEMS.map(({ href, icon: Icon, labelKey }) => href && (
             <DropdownMenuItem key={labelKey} asChild>
               <a href={href} className="flex items-center gap-2">
-                <Icon className="h-4 w-4" style={{ color: 'var(--color-accent-light)' }} />
+                <Icon className="h-4 w-4" />
                 <span className="flex-1" style={{ color: 'var(--color-text-primary)' }}>
                   {t(labelKey)}
                 </span>
@@ -213,43 +195,45 @@ const AccountMenu: React.FC = () => {
             {t('sidebar.settings', 'Settings')}
           </DropdownMenuItem>
 
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger>
-              <CircleHelp className="h-4 w-4" />
-              <span className="flex-1">{t('sidebar.help', 'Help')}</span>
-              <ChevronRight className="h-3.5 w-3.5" style={{ color: 'var(--color-text-tertiary)' }} />
-            </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
-              {/* A new tab in every build: the desktop shell hands a window.open to
-                  the system browser, so the site never loads inside the app window. */}
-              {HELP_ITEMS.map(({ href, icon: Icon, labelKey }) => (
-                <DropdownMenuItem key={labelKey} asChild>
-                  <a href={href} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2">
-                    <Icon className="h-4 w-4" />
-                    <span className="flex-1">
-                      {t(labelKey)}
-                      <span className="sr-only"> {t('sidebar.opensInNewTab')}</span>
-                    </span>
-                  </a>
-                </DropdownMenuItem>
-              ))}
-              {(reportsEnabled || supportHref) && <DropdownMenuSeparator />}
-              {reportsEnabled && (
-                <DropdownMenuItem onSelect={() => setShowReport(true)}>
-                  <MessageSquareWarning className="h-4 w-4" />
-                  {t('report.menuItem')}
-                </DropdownMenuItem>
-              )}
-              {supportHref && (
-                <DropdownMenuItem asChild>
-                  <a href={supportHref} className="flex items-center gap-2">
-                    <LifeBuoy className="h-4 w-4" />
-                    <span className="flex-1">{t('sidebar.contactSupport')}</span>
-                  </a>
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
+          {(HELP_ITEMS.length > 0 || reportsEnabled || supportHref) && (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <CircleHelp className="h-4 w-4" />
+                <span className="flex-1">{t('sidebar.help', 'Help')}</span>
+                <ChevronRight className="h-3.5 w-3.5" style={{ color: 'var(--color-text-tertiary)' }} />
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                {/* A new tab in every build: the desktop shell hands a window.open to
+                    the system browser, so the site never loads inside the app window. */}
+                {HELP_ITEMS.map(({ href, icon: Icon, labelKey }) => (
+                  <DropdownMenuItem key={labelKey} asChild>
+                    <a href={href} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2">
+                      <Icon className="h-4 w-4" />
+                      <span className="flex-1">
+                        {t(labelKey)}
+                        <span className="sr-only"> {t('sidebar.opensInNewTab')}</span>
+                      </span>
+                    </a>
+                  </DropdownMenuItem>
+                ))}
+                {HELP_ITEMS.length > 0 && (reportsEnabled || supportHref) && <DropdownMenuSeparator />}
+                {reportsEnabled && (
+                  <DropdownMenuItem onSelect={() => setShowReport(true)}>
+                    <MessageSquareWarning className="h-4 w-4" />
+                    {t('report.menuItem')}
+                  </DropdownMenuItem>
+                )}
+                {supportHref && (
+                  <DropdownMenuItem asChild>
+                    <a href={supportHref} className="flex items-center gap-2">
+                      <LifeBuoy className="h-4 w-4" />
+                      <span className="flex-1">{t('sidebar.contactSupport')}</span>
+                    </a>
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          )}
 
           <DropdownMenuSeparator />
 

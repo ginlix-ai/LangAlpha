@@ -5,15 +5,15 @@ import logging
 import re
 from typing import Any, Dict, Optional, Tuple
 
-from ptc_agent.config.agent import CredentialPayer, Payer
-from ptc_agent.core.sandbox.unreachable import unreachable_code, unreachable_computer_id
+from harness.config.agent import CredentialPayer, Payer
+from harness.core.sandbox.unreachable import unreachable_code, unreachable_computer_id
 from src.llms.claude_code import ClaudeTurnFailed
 from src.llms.provider_errors import ProviderRefusal, Reason, read_refusal
 from src.server.database import computer as computer_db
 from src.server.services.llm.claude_code import claude_code_refusal
 from src.server.services.llm.payers import plan_display_name, source_payer
 from src.server.services.oauth_health import subscription_token_refusal
-from src.server.utils.error_sanitization import sanitize_error_text
+from src.utils.error_text import sanitize_error_text
 
 # Chat-stream failures fall into two buckets and the user-facing remedy is
 # different for each:
@@ -185,7 +185,7 @@ def find_resilience_trace(exc: BaseException) -> Optional[Dict[str, Any]]:
     """Find the attempt trace attached by ``ModelResilienceMiddleware``.
 
     The middleware sets ``__model_resilience__`` (see ``RESILIENCE_TRACE_ATTR``
-    in ``src/ptc_agent/agent/middleware/model_resilience.py``) on the primary
+    in ``src/harness/agent/middleware/model_resilience.py``) on the primary
     model's exception before re-raising it. Walks the cause chain defensively
     in case a wrapper exception ends up on top.
     """

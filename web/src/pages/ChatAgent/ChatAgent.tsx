@@ -18,9 +18,13 @@ import { useComputerStatusFanout } from './hooks/useComputers';
 import { warmWorkspace } from './utils/warmWorkspace';
 import { isValidUuid } from './utils/uuid';
 import ChatView from './components/ChatView';
+import { ThreadViewSwitch } from './ThreadViewSwitch';
+import { knownGroupChat } from '@/lib/groupChats';
 import ComputersDialogHost from './components/ComputersDialogHost';
 import { useCloseComputersOnLeave } from './hooks/computerPanelStore';
 import { ThreadGallery, WorkspaceGallery } from './galleries';
+import { ThreadHandleRoute } from './ThreadHandleRoute';
+import { isThreadHandle } from './utils/threadHandleShape';
 import './ChatAgent.css';
 
 // Cache key format used by useChatViewCache — `${workspaceId}-${threadId}`.
@@ -32,6 +36,8 @@ interface LocationState {
   workspaceId?: string;
   workspaceName?: string;
   workspaceStatus?: string | null;
+  /** The thread is a group chat, known where it was opened and kept by a reload. */
+  groupChat?: boolean;
   initialMessage?: string;
   fromThreadId?: string;
   fromWorkspaceId?: string;
@@ -46,10 +52,16 @@ interface LocationState {
  * - /chat/:workspaceId -> Shows thread gallery for specific workspace
  * - /chat/t/:threadId -> Shows chat interface for specific thread
  *
- * Uses React Router to determine which view to display.
+ * Uses React Router to determine which view to display. One component for
+ * every chat route, so moving between them keeps the chat mounted.
  */
 function ChatAgent(): React.ReactElement | null {
-  const { workspaceId: rawUrlWorkspaceId, threadId, taskId } = useParams<{ workspaceId?: string; threadId?: string; taskId?: string }>();
+  const { workspaceId: rawUrlWorkspaceId, threadId: routeThreadId, taskId } = useParams<{ workspaceId?: string; threadId?: string; taskId?: string }>();
+  // A thread named by its handle is read here (`ThreadHandleRoute`) and then
+  // shown under its id, so everything below reads only ids, and the open
+  // chats stay mounted while it is read.
+  const handle = routeThreadId && isThreadHandle(routeThreadId) ? routeThreadId : null;
+  const threadId = handle ? undefined : routeThreadId;
   const navigate = useNavigate();
   const location = useLocation();
   const { t } = useTranslation();
@@ -75,7 +87,7 @@ function ChatAgent(): React.ReactElement | null {
   // Read session synchronously (before WorkspaceGallery mounts and clears it).
   const pendingSessionRef = useRef<ReturnType<typeof getChatSession>>(undefined as any);
   if (pendingSessionRef.current === undefined) {
-    pendingSessionRef.current = (!urlWorkspaceId && !threadId && asksToResume(state)) ? getChatSession() : null;
+    pendingSessionRef.current = (!urlWorkspaceId && !routeThreadId && asksToResume(state)) ? getChatSession() : null;
   }
   useEffect(() => {
     const session = pendingSessionRef.current;
@@ -250,9 +262,10 @@ function ChatAgent(): React.ReactElement | null {
       state: {
         workspaceId: selectedWorkspaceId,
         workspaceStatus: state?.workspaceStatus || null,
+        groupChat: knownGroupChat(queryClient, selectedThreadId),
       },
     });
-  }, [navigate, state]);
+  }, [navigate, state, queryClient]);
 
   /**
    * Prefetch thread data on workspace card hover. Must go through the SAME
@@ -270,7 +283,7 @@ function ChatAgent(): React.ReactElement | null {
 
   // Gallery content (workspace gallery or thread gallery)
   let galleryContent: React.ReactNode = null;
-  if (!threadId) {
+  if (!routeThreadId) {
     if (urlWorkspaceId) {
       galleryContent = (
         <Suspense fallback={null}>
@@ -300,13 +313,13 @@ function ChatAgent(): React.ReactElement | null {
         <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
         <path d="M7 11V7a5 5 0 0 1 10 0v4" />
       </svg>
-      <div style={{ fontSize: '1rem', fontWeight: 500, color: 'var(--color-text-primary)' }}>{t('chat.accessDeniedTitle')}</div>
-      <div style={{ fontSize: '0.875rem' }}>{t('chat.accessDeniedDesc')}</div>
+      <div style={{ fontSize: '1rem', fontWeight: 500, color: 'var(--color-text-primary)' }}>{t('chatView:chat.accessDeniedTitle')}</div>
+      <div style={{ fontSize: '0.875rem' }}>{t('chatView:chat.accessDeniedDesc')}</div>
       <button
         onClick={() => navigate('/chat', { replace: true })}
         style={{ marginTop: 8, padding: '8px 20px', borderRadius: 8, border: '1px solid var(--color-border-default)', background: 'transparent', color: 'var(--color-text-primary)', cursor: 'pointer', fontSize: '0.875rem' }}
       >
-        {t('chat.goToChats')}
+        {t('chatView:chat.goToChats')}
       </button>
     </div>
   ) : null;
@@ -335,42 +348,45 @@ function ChatAgent(): React.ReactElement | null {
           height: '100%',
         }}
       >
-        <ChatView
-          workspaceId={entry.workspaceId}
+        <ThreadViewSwitch
           threadId={entry.threadId}
-          initialTaskId={isEntryActive ? taskId : entry.initialTaskId}
-          onBack={handleBackToThreadGallery}
-          workspaceName={entry.workspaceName}
-          isActive={isEntryActive}
-          warmingState={entry.workspaceId === workspaceId ? warmingState : false}
-          onThreadResolved={(oldTid, newTid) => {
-            if (import.meta.env.DEV && resolvingRef.current.has(entry.workspaceId)) {
-              console.warn('[ChatAgent] overlapping thread resolution for workspace', entry.workspaceId);
-            }
-            resolvingRef.current.set(entry.workspaceId, { oldThreadId: oldTid, newThreadId: newTid });
-            cache.updateKey(
-              resolvingKey(entry.workspaceId, oldTid),
-              resolvingKey(entry.workspaceId, newTid),
-              { threadId: newTid },
-            );
+          openedAsGroupChat={isEntryActive && !!state?.groupChat}
+          groupChat={{
+            workspaceId: entry.workspaceId,
+            threadId: entry.threadId,
+            workspaceName: entry.workspaceName,
+            isActive: isEntryActive,
+            onBack: handleBackToThreadGallery,
           }}
+          chatView={(
+            <ChatView
+              workspaceId={entry.workspaceId}
+              threadId={entry.threadId}
+              initialTaskId={isEntryActive ? taskId : entry.initialTaskId}
+              onBack={handleBackToThreadGallery}
+              workspaceName={entry.workspaceName}
+              isActive={isEntryActive}
+              warmingState={entry.workspaceId === workspaceId ? warmingState : false}
+              onThreadResolved={(oldTid, newTid) => {
+                if (import.meta.env.DEV && resolvingRef.current.has(entry.workspaceId)) {
+                  console.warn('[ChatAgent] overlapping thread resolution for workspace', entry.workspaceId);
+                }
+                resolvingRef.current.set(entry.workspaceId, { oldThreadId: oldTid, newThreadId: newTid });
+                cache.updateKey(
+                  resolvingKey(entry.workspaceId, oldTid),
+                  resolvingKey(entry.workspaceId, newTid),
+                  { threadId: newTid },
+                );
+              }}
+            />
+          )}
         />
       </div>
     );
   });
 
-  // On mobile, skip AnimatePresence — iOS/Android provide their own page transitions.
-  if (isMobile) {
-    return (
-      <div style={{ height: '100%', position: 'relative' }}>
-        {!threadId && galleryContent}
-        {chatViews}
-        {accessDeniedContent}
-        <ComputersDialogHost currentWorkspaceId={shownWorkspaceId} />
-      </div>
-    );
-  }
-
+  // Keep the gallery mounted across breakpoints so an open drawer keeps its draft.
+  // Mobile already has its own page transitions.
   return (
     <div style={{ height: '100%', position: 'relative' }}>
       {/* Gallery views. The outgoing view dissolves over the incoming one in
@@ -383,15 +399,16 @@ function ChatAgent(): React.ReactElement | null {
           app sidebar however high its own layer. */}
       <div
         style={{
-          position: threadId ? 'absolute' : 'relative',
-          height: threadId ? 0 : '100%',
+          position: routeThreadId ? 'absolute' : 'relative',
+          height: routeThreadId ? 0 : '100%',
           width: '100%',
           overflow: 'hidden',
         }}
       >
         <SwapCell
           as="div"
-          swapKey={threadId ? null : viewKey}
+          swapKey={routeThreadId ? null : viewKey}
+          instant={isMobile}
           className="h-full min-h-0 grid-rows-[minmax(0,1fr)]"
           layerClassName="h-full min-h-0"
         >
@@ -400,6 +417,7 @@ function ChatAgent(): React.ReactElement | null {
       </div>
       {/* Cached ChatViews — visibility toggled, never unmounted on thread switch */}
       {chatViews}
+      {handle && <ThreadHandleRoute handle={handle} />}
       {accessDeniedContent}
       {/* Computer management and change-spec, opened from the gallery, a
           card's machine line, or a disk warning in any chat. */}

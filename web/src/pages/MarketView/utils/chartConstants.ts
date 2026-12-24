@@ -25,8 +25,8 @@ export {
 } from '@/lib/bars/chartConstants';
 export type { IntervalConfig } from '@/lib/bars/chartConstants';
 export { FOREIGN_EXCHANGES, isUSEquity } from '@/lib/bars/exchanges';
-import { createThemeResolver } from '@/lib/themeTokens';
-import { getExtendedHoursType } from '@/lib/bars/marketSession';
+import { createThemeResolver, useThemeTokens } from '@/lib/themeTokens';
+import { getExtendedHoursType, usTradeDateOfChartSec } from '@/lib/bars/marketSession';
 import type { ExtendedHoursType } from '@/lib/bars/marketSession';
 
 // --- Chart theme constants ---
@@ -40,9 +40,12 @@ export interface ChartThemeColors {
   volumeDown: string;
   extBgPre: string;
   extBgPost: string;
+  extBgOvernight: string;
   extVolumeUp: string;
   extVolumeDown: string;
   watermark: string;
+  profileBand: string;
+  profilePeak: string;
   rsiLine: string;
   rsiTop: string;
   rsiBottom: string;
@@ -54,9 +57,32 @@ export interface ChartThemeColors {
   baselineDownFill2: string;
 }
 
+/** The session and RSI fills, the same in a theme's token sources and its literal mirror. */
+const CHART_FILLS = {
+  dark: {
+    rsiTop: 'rgba(230,230,228,0.2)',
+    rsiBottom: 'rgba(230,230,228,0.02)',
+    extBgPre: 'rgba(251,191,36,0.08)',       // amber/yellow pre-market
+    extBgPost: 'rgba(59,130,246,0.10)',      // dark blue after-hours
+    extBgOvernight: 'rgba(139,92,246,0.10)', // violet overnight
+  },
+  light: {
+    rsiTop: 'rgba(54,54,53,0.2)',
+    rsiBottom: 'rgba(54,54,53,0.02)',
+    extBgPre: 'rgba(217,119,6,0.05)',        // amber/yellow pre-market
+    extBgPost: 'rgba(30,64,175,0.06)',       // dark blue after-hours
+    extBgOvernight: 'rgba(109,40,217,0.11)', // violet overnight; stronger than after-hours, which it follows with no gap
+  },
+} as const;
+
+/** A theme's washes as the extended-hours background primitive takes them. */
+export function extBgColors(ct: Pick<ChartThemeColors, 'extBgPre' | 'extBgPost' | 'extBgOvernight'>): Record<ExtendedHoursType, string> {
+  return { pre: ct.extBgPre, post: ct.extBgPost, overnight: ct.extBgOvernight };
+}
+
 // Canvas config can't read CSS custom properties, so each solid slot names the
 // token it comes from and is resolved off <html> at paint time. A non-`--`
-// entry is a one-off: the pre/post-market washes have no token, and the
+// entry is a one-off: the pre/post-market and overnight washes have no token, and the
 // alpha derivations need opacities no *-soft/-border token carries.
 const CHART_SOURCES: Record<'dark' | 'light', ChartThemeColors> = {
   dark: {
@@ -67,14 +93,13 @@ const CHART_SOURCES: Record<'dark' | 'light', ChartThemeColors> = {
     downColor: '--color-loss',
     volumeUp: 'rgba(63,185,80,0.3)',
     volumeDown: 'rgba(248,81,73,0.3)',
-    extBgPre: 'rgba(251,191,36,0.08)',       // amber/yellow pre-market
-    extBgPost: 'rgba(59,130,246,0.10)',      // dark blue after-hours
+    ...CHART_FILLS.dark,
     extVolumeUp: 'rgba(63,185,80,0.15)',
     extVolumeDown: 'rgba(248,81,73,0.15)',
     watermark: 'rgba(230,230,228,0.05)',
+    profileBand: '--color-chart-1',
+    profilePeak: '--color-chart-5',
     rsiLine: '--color-accent-primary',
-    rsiTop: 'rgba(233,149,74,0.2)',
-    rsiBottom: 'rgba(233,149,74,0.02)',
     baselineUp: '--color-profit',
     baselineUpFill1: 'rgba(63,185,80,0.2)',
     baselineUpFill2: 'rgba(63,185,80,0.02)',
@@ -90,14 +115,13 @@ const CHART_SOURCES: Record<'dark' | 'light', ChartThemeColors> = {
     downColor: '--color-loss',
     volumeUp: 'rgba(26,127,55,0.25)',
     volumeDown: 'rgba(207,34,46,0.25)',
-    extBgPre: 'rgba(217,119,6,0.05)',        // amber/yellow pre-market
-    extBgPost: 'rgba(30,64,175,0.06)',       // dark blue after-hours
+    ...CHART_FILLS.light,
     extVolumeUp: 'rgba(26,127,55,0.12)',
     extVolumeDown: 'rgba(207,34,46,0.12)',
     watermark: 'rgba(31,31,30,0.04)',
+    profileBand: '--color-chart-1',
+    profilePeak: '--color-chart-5',
     rsiLine: '--color-accent-primary',
-    rsiTop: 'rgba(208,125,51,0.2)',
-    rsiBottom: 'rgba(208,125,51,0.02)',
     baselineUp: '--color-profit',
     baselineUpFill1: 'rgba(26,127,55,0.15)',
     baselineUpFill2: 'rgba(26,127,55,0.02)',
@@ -117,14 +141,13 @@ export const CHART_THEME: Record<'dark' | 'light', ChartThemeColors> = {
     downColor: '#F85149',
     volumeUp: 'rgba(63,185,80,0.3)',
     volumeDown: 'rgba(248,81,73,0.3)',
-    extBgPre: 'rgba(251,191,36,0.08)',       // amber/yellow pre-market
-    extBgPost: 'rgba(59,130,246,0.10)',      // dark blue after-hours
+    ...CHART_FILLS.dark,
     extVolumeUp: 'rgba(63,185,80,0.15)',
     extVolumeDown: 'rgba(248,81,73,0.15)',
     watermark: 'rgba(230,230,228,0.05)',
+    profileBand: '#3987E5',
+    profilePeak: '#D55181',
     rsiLine: '#E9954A',
-    rsiTop: 'rgba(233,149,74,0.2)',
-    rsiBottom: 'rgba(233,149,74,0.02)',
     baselineUp: '#3FB950',
     baselineUpFill1: 'rgba(63,185,80,0.2)',
     baselineUpFill2: 'rgba(63,185,80,0.02)',
@@ -140,14 +163,13 @@ export const CHART_THEME: Record<'dark' | 'light', ChartThemeColors> = {
     downColor: '#CF222E',
     volumeUp: 'rgba(26,127,55,0.25)',
     volumeDown: 'rgba(207,34,46,0.25)',
-    extBgPre: 'rgba(217,119,6,0.05)',        // amber/yellow pre-market
-    extBgPost: 'rgba(30,64,175,0.06)',       // dark blue after-hours
+    ...CHART_FILLS.light,
     extVolumeUp: 'rgba(26,127,55,0.12)',
     extVolumeDown: 'rgba(207,34,46,0.12)',
     watermark: 'rgba(31,31,30,0.04)',
+    profileBand: '#2A78D6',
+    profilePeak: '#E87BA4',
     rsiLine: '#D07D33',
-    rsiTop: 'rgba(208,125,51,0.2)',
-    rsiBottom: 'rgba(208,125,51,0.02)',
     baselineUp: '#1A7F37',
     baselineUpFill1: 'rgba(26,127,55,0.15)',
     baselineUpFill2: 'rgba(26,127,55,0.02)',
@@ -161,6 +183,14 @@ const resolveChartTheme = createThemeResolver(CHART_SOURCES, CHART_THEME);
 
 export function getChartTheme(theme: 'dark' | 'light'): ChartThemeColors {
   return resolveChartTheme(theme === 'light' ? 'light' : 'dark');
+}
+
+export function useChartTheme(theme: 'dark' | 'light'): ChartThemeColors {
+  return useThemeTokens(resolveChartTheme, theme);
+}
+
+export function candleStyle({ upColor, downColor }: ChartThemeColors) {
+  return { upColor, downColor, borderVisible: false, wickUpColor: upColor, wickDownColor: downColor };
 }
 
 // Intervals shown as direct buttons in the toolbar
@@ -217,10 +247,12 @@ export const OVERLAY_LABELS: Record<string, string> = {
 // --- Extended-hours presentation ---
 // Session semantics (window math, ext interval set) live in the session model
 // (@/lib/bars/marketSession); this file keeps the page's colors + shading.
-// These two are the chart's lines. Text in these hues reads --color-ext-pre and
-// --color-ext-post, since neither line color holds as text on a light ground.
-export const EXT_COLOR_PRE = '#fbbf24';   // amber — pre-market
-export const EXT_COLOR_POST = '#3b82f6';  // blue  — after-hours
+// These are the chart's lines. Text in these hues reads --color-ext-pre,
+// --color-ext-post and --color-ext-overnight, since no line color holds as
+// text on a light ground.
+export const EXT_COLOR_PRE = '#fbbf24';       // amber  — pre-market
+export const EXT_COLOR_POST = '#3b82f6';      // blue   — after-hours
+export const EXT_COLOR_OVERNIGHT = '#8b5cf6'; // violet — overnight
 // Neutral grey for lines that mark a SETTLED close — must never look like a
 // live price (the ext colors above are the UI's "live extended price" hues).
 export const CLOSE_LINE_COLOR = 'rgba(139,143,163,0.7)';
@@ -245,21 +277,35 @@ export interface ChartDataPoint {
  * within a session bars on supported intervals (1min..1hour) are always spaced
  * well under this. Any gap larger than this is a day-boundary crossing or a
  * backend data gap — both cases where a region should not be stretched.
+ * Overnight bars are exempt: a thin name may print twice in a 7h night, so
+ * they join whenever they share a night (see {@link sameNight}).
  */
 const EXT_REGION_MAX_GAP_SEC = 2 * 60 * 60;
 
+/** Two overnight bar times in the same night (one trade date's 21:00-04:00, across midnight). */
+function sameNight(a: number, b: number): boolean {
+  return usTradeDateOfChartSec(a) === usTradeDateOfChartSec(b);
+}
+
 /**
  * Compute contiguous extended-hours time regions from chart data.
- * Returns [{start, end, type}] where type is 'pre' or 'post'.
+ * Returns [{start, end, type}] where type is 'pre', 'post' or 'overnight'.
  */
-export function computeExtendedHoursRegions(data: ChartDataPoint[]): ExtendedHoursRegion[] {
+export function computeExtendedHoursRegions<T extends { time: number }>(
+  data: readonly T[],
+  // Layouts plot UTC instants. Classify in venue time, keep region endpoints on the plotted axis.
+  clockOf: (bar: T) => number = bar => bar.time,
+  sessionAt = getExtendedHoursType,
+): ExtendedHoursRegion[] {
   if (!data || data.length === 0) return [];
   const regions: ExtendedHoursRegion[] = [];
   let regionStart: number | null = null;
   let regionType: ExtendedHoursType | null = null;
   let prevTime: number | null = null;
+  let prevClock = 0;
   for (const d of data) {
-    const ext = getExtendedHoursType(d.time);
+    const clock = clockOf(d);
+    const ext = sessionAt(clock);
     // If the gap since the last bar is large enough that it must span a
     // session boundary (or a backend data gap), close any active region
     // before doing anything else. Otherwise a string of pre-market bars
@@ -268,7 +314,8 @@ export function computeExtendedHoursRegions(data: ChartDataPoint[]): ExtendedHou
     if (
       regionStart !== null &&
       prevTime !== null &&
-      d.time - prevTime > EXT_REGION_MAX_GAP_SEC
+      d.time - prevTime > EXT_REGION_MAX_GAP_SEC &&
+      !(regionType === 'overnight' && ext === 'overnight' && sameNight(prevClock, clock))
     ) {
       regions.push({ start: regionStart, end: prevTime, type: regionType! });
       regionStart = null;
@@ -291,6 +338,7 @@ export function computeExtendedHoursRegions(data: ChartDataPoint[]): ExtendedHou
       }
     }
     prevTime = d.time;
+    prevClock = clock;
   }
   if (regionStart !== null) {
     regions.push({ start: regionStart, end: prevTime!, type: regionType! });

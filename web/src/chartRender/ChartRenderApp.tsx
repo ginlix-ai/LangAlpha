@@ -8,6 +8,9 @@
  */
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import { MarketLayout } from '@/packs/finance/marketLayouts/MarketLayout';
+import { layoutReport } from '@/packs/finance/marketLayouts/layoutReport';
+import '@/packs/finance/marketLayouts/layouts.css';
 import { displaySpelling } from '@/lib/bars/exchanges';
 import MarketChart, { type MarketChartHandle } from '@/pages/MarketView/components/MarketChart';
 import type { LayerFrameStats } from '@/pages/MarketView/utils/chartLayer/layerReport';
@@ -30,6 +33,27 @@ function currentView(handle: MarketChartHandle | null): ChartRenderView | null {
 }
 
 export function ChartRenderApp({ payload }: { payload: ChartRenderPayload }): React.ReactElement {
+  if (payload.layout) return <LayoutRender payload={payload} />;
+  return <SingleChartRender payload={payload} />;
+}
+
+function LayoutRender({ payload }: { payload: ChartRenderPayload }) {
+  const capture = useRef<HTMLDivElement>(null);
+  const context = useRef<(() => string) | null>(null);
+
+
+  useLayoutEffect(() => {
+    if (!capture.current) return;
+    window.__LA_LAYOUT_REPORT__ = () => layoutReport(capture.current!);
+    return () => { delete window.__LA_LAYOUT_REPORT__; };
+  }, []);
+  return <div style={{ width: payload.width, height: payload.height, display: 'flex' }}>
+    <MarketLayout snapshot={payload.layoutView ?? {}} layout={payload.layout!} identity="snapshot"
+      symbol={payload.symbol} captureRef={capture} contextRef={context} trail={null} preview={null} />
+  </div>;
+}
+
+function SingleChartRender({ payload }: { payload: ChartRenderPayload }): React.ReactElement {
   const { timeframe, workspaceId, width, height } = payload;
 
   // The layer renderer's report, numbered and published on

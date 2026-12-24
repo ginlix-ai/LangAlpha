@@ -52,7 +52,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from src.server.services.wakeups.message import last_quote
+from src.packs.finance.wakeups.notices import last_quote
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +117,7 @@ async def _settle_wake(target_id: str, notice: str, thread_id: str, run_id: str)
     whose wake was admitted to that wake, as this does, rather than show it
     again.
     """
-    from src.server.database import market_targets as mt_db
+    from src.packs.finance.database import market_targets as mt_db
     from src.server.services.report_back.handoff import wake
     from src.utils.cache.redis_cache import get_cache_client
 
@@ -141,12 +141,13 @@ async def execute_market_target(job: dict) -> None:
     after it is fenced out.
     """
     from src.server.database import conversation as conv_db
-    from src.server.database import market_targets as mt_db
+    from src.packs.finance.database import market_targets as mt_db
     from src.server.database import workspace as ws_db
     from src.server.database.runs import lifecycle as tl_db
     from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import outbox_alerts as outbox_alerts_db
     from src.server.services.features import user_feature_enabled
-    from src.server.services.hook_outbox import LEASE_SECONDS, MAX_ATTEMPTS
+    from src.server.ports.outbox import LEASE_SECONDS, MAX_ATTEMPTS
     from src.server.services.market_targets.message import (
         notice_payload,
         render_notice,
@@ -305,7 +306,7 @@ async def execute_market_target(job: dict) -> None:
             # A suspended account's notice waits by the clock too, still
             # owed, so a reinstated account wakes as it would have.
             wait_s = TURN_ROOM_WAIT_S if outcome == "full" else SUSPENDED_WAIT_S
-            await outbox_db.wait_for_room(job_id, attempts=attempts, wait_s=wait_s)
+            await outbox_alerts_db.wait_for_room(job_id, attempts=attempts, wait_s=wait_s)
             return
         if outcome == "cap" and not spent:
             logger.warning(
@@ -322,7 +323,7 @@ async def execute_market_target(job: dict) -> None:
             # No wake will be admitted, but the notice is still owed: the
             # thread's next turn takes it in. Fence lost: the new owner
             # carries on.
-            if await outbox_db.exhaust_alert(job_id, attempts=attempts):
+            if await outbox_alerts_db.exhaust_alert(job_id, attempts=attempts):
                 logger.warning(
                     f"{_LOG} Wake for {subject} on thread {thread_id} not "
                     f"admitted ({outcome}); holding it for the thread's next turn"
@@ -342,7 +343,7 @@ async def execute_market_target(job: dict) -> None:
 
 
 def register_outbox_executors() -> None:
-    from src.server.database.market_targets import HOOK_TYPE
-    from src.server.services.hook_outbox import register_hook_executor
+    from src.packs.finance.database.market_targets import HOOK_TYPE
+    from src.server.ports.outbox import register_hook_executor
 
     register_hook_executor(HOOK_TYPE, execute_market_target)

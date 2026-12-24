@@ -48,7 +48,7 @@ async function shownNatively(granted = true) {
   });
   const push = (page: BrowserPage) => act(() => { app.push(page); });
   push(PAGE);
-  return { view, push, shell: app.host, ...rendered };
+  return { view, push, shell: app.host, newTab: () => act(() => { app.newTab(); }), ...rendered };
 }
 
 describe('the browser view drawn natively by the desktop app', () => {
@@ -105,6 +105,13 @@ describe('the browser view drawn natively by the desktop app', () => {
     push({ ...PAGE, url: 'about:blank' });
     expect(shell.hide).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('textbox', { name: 'Search or enter an address' })).toBeInTheDocument();
+  });
+
+  it('opens a tab on Cmd+T in the native page, which takes the keys itself', async () => {
+    const { view, newTab } = await shownNatively();
+    const open = vi.spyOn(view, 'openTab').mockResolvedValue(null);
+    newTab();
+    expect(open).toHaveBeenCalledTimes(1);
   });
 
   it('arms the next touch once the page is handed back, without placing it anew', async () => {

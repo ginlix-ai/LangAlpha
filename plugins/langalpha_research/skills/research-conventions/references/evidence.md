@@ -26,11 +26,13 @@ One global hierarchy is not enough: the best source for a short-interest figure 
 
 1. The filing itself via `get_sec_filing` (10-K, 10-Q, 8-K, proxy), including the transcript it attaches.
 2. The fundamentals MCP tools (`get_financial_statements`, `get_financial_ratios`, `get_growth_metrics`) for normalized series and the ratios built on them.
-3. `get_company_overview` for consensus, earnings history, price targets and rating distribution.
+3. The `get_company_overview` tool for consensus, earnings history, price targets and rating distribution.
 4. The company's own investor materials, fetched with `WebFetch`, labelled `company claim`.
 5. Third-party summaries via `WebSearch`, labelled with the outlet.
 
 The filing beats the deck, the deck beats a news summary. When a tool figure and the filing disagree, the filing is the number and the tool figure is a normalization difference worth naming.
+
+Use the `units` map in `price_data`, `fundamentals`, `macro` and `options` results. A rate of 0.045 means 4.5%. Prices and amounts use major currency units. Check `reported_currency` before combining statements with quotes. For calendars with `per_row` units, read each event’s `unit`. Check `unit_warnings` for missing values caused by conflicting fields or failed conversions.
 
 ### Market, ownership, short interest and options
 

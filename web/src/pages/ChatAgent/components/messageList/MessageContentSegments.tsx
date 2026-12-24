@@ -1,13 +1,14 @@
-import React, { useState, useEffect, useLayoutEffect, useMemo, useCallback, memo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef, memo } from 'react';
 import ActivityBlock from '../ActivityBlock';
 import type { ActivityItem } from './activityTypes';
 import { INLINE_ARTIFACT_MAP, openCardTarget } from '../charts/InlineArtifactCards';
-import { InlineChartLayerCard } from '../charts/InlineChartLayerCard';
-import { PILL_ROW_CLASS } from '../charts/pillArtifacts';
+import { PILL_ROW_CLASS, SENT_COLUMN_CLASS } from '../charts/pillArtifacts';
 import type { OpenFileHandler } from '../../utils/fileLocation';
 import UserQuestionCard from '../UserQuestionCard';
 import CreateWorkspaceCard from '../CreateWorkspaceCard';
 import { WorkspaceCreatedSlip } from './WorkspaceCreatedSlip';
+import { AgentMessageSlip } from '../agentMessages/AgentMessageSlip';
+import { AgentMessageGroup } from '../agentMessages/AgentMessageGroup';
 import StartQuestionCard from '../StartQuestionCard';
 import SecretaryConfirmCard from '../SecretaryConfirmCard';
 import CreditPauseCard from '../CreditPauseCard';
@@ -19,10 +20,12 @@ import AnalystHandoffRun, { type AnalystHandoffMember } from './AnalystHandoffRu
 import { ArtifactCommentReplyLines, type CommentReplyMember } from '../artifactComments/ArtifactCommentReplyLine';
 import { WORKFLOW_TASK_TYPE } from '../../session/subagents/workflowRunState';
 import { SubagentStopNotices } from '../SubagentStopNotice';
-import type { CreditPauseState, PendingToolCallChunk, PTCAgentProposalState, SubagentTaskRecord, ToolApprovalState, WidgetDraft } from '@/types/chat';
+import type { CreditPauseState, AnalystProposalState, SubagentTaskRecord, ToolApprovalState } from '@/types/chat';
 import TextMessageContent from '../TextMessageContent';
+import { BotReplyBubble } from '../bots/BotReplyBubble';
+import { BOT_CAP, BotCardFrame } from '../bots/botDeliverables';
 import { visibleParagraphPrefix } from '@/lib/paragraphGate';
-import { useTranscriptDisplay } from '@/lib/transcriptDisplay';
+import { TranscriptDisplayContext, useBotChatMode, useTranscriptDisplay } from '@/lib/transcriptDisplay';
 import WidgetBlock from '../viewers/WidgetBlock';
 import type { HtmlWidgetData } from '../../hooks/utils/types';
 import { renderNotification } from './notices';
@@ -30,21 +33,30 @@ import { normalizeSubagentText } from './normalizeSubagentText';
 import StructuredResultBlock from './StructuredResultBlock';
 import { parseStructuredResult } from '../../utils/structuredResult';
 import { useMessageActions } from './MessageActionsContext';
-import { useWorkspaceFolders } from '../../contexts/WorkspaceContext';
 import { FoldPanel } from './FoldPanel';
+import { Disclosure } from '@/components/ui/Disclosure';
+import { SaidQuote } from './SaidQuote';
 import { CardArrivals, type ArrivingCard } from './CardArrivals';
+import { CardBoundary, CardFallbackRow } from './CardBoundary';
 import { useMotionSafe } from '@/lib/reducedMotion';
+import { isPageUnseen } from '@/lib/pageVisibility';
+import { DURATION } from '@/lib/motion';
+import { playEntrance } from './transcriptMotion';
+import { BOT_SAY_CPS, BOT_SAY_DRAIN_SECONDS, BOT_SAY_ROOM_MS, BOT_SAY_WHOLE_CHARS } from './liveZoneTiming';
 import { useProseReport } from './proseTyping';
-import { projectContent, blockIsProcess, blockVisible, replyStartKey, streamingTextBlockIndex, type ContentProjection } from './contentProjection';
+import { usePacedText } from './usePacedText';
+import { refreshProjection, blockFolds as foldsBlock, blockVisible, replyStartKey, streamingTextBlockIndex, type ContentProjection } from './contentProjection';
 import { EMPTY_OBJ } from './types';
-import type { ContentSegmentRecord, FoldState, SubagentInfo, ToolCallProcessRecord } from './types';
+import { packBlockKind } from './blockKinds';
+import type { FoldState, SubagentInfo, ToolCallProcessRecord } from './types';
 import type {
+  ConversationMessageRenderBlock,
   CreateWorkspaceRenderBlock,
   CreditPauseRenderBlock,
   HtmlWidgetRenderBlock,
   NotificationRenderBlock,
   PastPlanRenderBlock,
-  PTCAgentRenderBlock,
+  AnalystRenderBlock,
   RenderBlock,
   SecretaryActionRenderBlock,
   StartQuestionRenderBlock,
@@ -53,21 +65,19 @@ import type {
   ToolApprovalRenderBlock,
   UserQuestionRenderBlock,
 } from './buildRenderBlocks';
+import { toolActivity } from './buildRenderBlocks';
 
 // --- MessageContentSegments ---
 
 interface MessageContentSegmentsProps {
-  segments: ContentSegmentRecord[];
-  contentProjection?: ContentProjection;
-  reasoningProcesses: Record<string, Record<string, unknown>>;
+  /** The message's blocks as the list projected them, in the scope it drew
+   *  them in (`projectMessageContent`). */
+  contentProjection: ContentProjection;
   toolCallProcesses: Record<string, ToolCallProcessRecord>;
   subagentTasks: Record<string, SubagentTaskRecord>;
   userQuestions?: Record<string, Record<string, unknown>>;
   workspaceProposals?: Record<string, Record<string, unknown>>;
   questionProposals?: Record<string, Record<string, unknown>>;
-  pendingToolCallChunks?: Record<string, PendingToolCallChunk>;
-  /** Landed ShowWidget calls still drawing their preview (`AssistantMessage.widgetDrafts`). */
-  widgetDrafts?: Record<string, WidgetDraft>;
   isStreaming?: boolean;
   /** How much of the turn this bubble draws; `unfolded` is the full transcript. */
   fold?: FoldState;
@@ -76,12 +86,11 @@ interface MessageContentSegmentsProps {
   /** The bubble closes a reply (`computeReplyEnds`), so a fold keeps its last
    *  text: the turn's tail, or the last bubble before a steer. */
   endsReply?: boolean;
-  isSubagentView?: boolean;
   readOnly?: boolean;
   /** A shared workspace's turn another member sent: its questions and
    *  approvals are theirs to answer, so they draw without actions. */
   othersPause?: boolean;
-  ptcAgentProposals?: Record<string, PTCAgentProposalState>;
+  analystProposals?: Record<string, AnalystProposalState>;
   secretaryActionProposals?: Record<string, Record<string, unknown>>;
   creditPauses?: Record<string, CreditPauseState>;
   toolApprovals?: Record<string, ToolApprovalState>;
@@ -100,6 +109,10 @@ interface TextBlockProps {
   isSubagentView: boolean;
   /** Where a turn-end landing puts the viewport top (`replyStartKey`). */
   isReplyStart: boolean;
+  /** The text stands as the reply rather than as working: in a bot's
+   *  conversation that draws it in a bubble, unless the reply posted
+   *  messages, which are the bubbles then. */
+  isReply: boolean;
   onOpenFile?: OpenFileHandler;
   onRevealed?: (key: string, done: boolean) => void;
   messageId?: string;
@@ -117,10 +130,21 @@ interface TextBlockProps {
  *  did. Nothing is held past the turn either: the hold only applies while the
  *  message streams, so a settle or an error releases it. */
 const HOLDS_FOR_PROSE = new Set<RenderBlock['type']>([
-  'activity', 'subagent_task', 'html_widget', 'compact_artifact', 'chart_layers', 'notification',
+  'activity', 'subagent_task', 'html_widget', 'compact_artifact', 'notification', 'agent_message',
 ]);
 
-type RunKind = 'pill' | 'line' | 'subagent' | 'analyst';
+/** Whether a block waits for the prose above it: a pack's kind says for its own. */
+function holdsForProse(block: RenderBlock): boolean {
+  return block.type === 'pack' ? packBlockKind(block.kind)?.holdsForProse === true : HOLDS_FOR_PROSE.has(block.type);
+}
+
+type RunKind = 'pill' | 'line' | 'subagent' | 'analyst' | 'message';
+
+/** Kinds whose run reads past what the fold has closed, so sends with only
+ *  hidden working between them read as one batch in a collapsed turn. The
+ *  closed blocks keep their places just ahead of the run, so opening the turn
+ *  parts it again. */
+const READS_PAST_FOLDED = new Set<RunKind>(['message']);
 
 /** Whitespace between two blocks, such as the "\n\n" a model writes between
  *  two tool calls. It draws nothing, so it is treated as nothing: it neither
@@ -129,7 +153,7 @@ function isBlankText(block: RenderBlock): boolean {
   return block.type === 'text' && !((block as TextRenderBlock).segment.content ?? '').trim();
 }
 
-function TextBlock({ block, isStreaming, isSubagentView, isReplyStart, onOpenFile, onRevealed, messageId }: TextBlockProps): React.ReactElement | null {
+function TextBlock({ block, isStreaming, isSubagentView, isReplyStart, isReply, onOpenFile, onRevealed, messageId }: TextBlockProps): React.ReactElement | null {
   // Told twice: the message holds what follows this block for it, and the
   // list holds the turn running while it types (see ProseTyping).
   const reportTyping = useProseReport(messageId, block.key);
@@ -138,6 +162,7 @@ function TextBlock({ block, isStreaming, isSubagentView, isReplyStart, onOpenFil
     reportTyping(done);
   }, [onRevealed, block.key, reportTyping]);
   const { streamingMode } = useTranscriptDisplay();
+  const { bot } = useBotChatMode();
   const raw = block.segment.content ?? '';
   // A schema-constrained subagent answers with one JSON object, which the
   // transcript would otherwise show as a raw dump. Mid-stream text is excluded
@@ -158,6 +183,7 @@ function TextBlock({ block, isStreaming, isSubagentView, isReplyStart, onOpenFil
       isStreaming={isStreaming}
       onOpenFile={onOpenFile}
       onRevealed={report}
+      linkHandles
     />
   );
   // A structured result lands whole. Reported when the prose would be.
@@ -168,19 +194,193 @@ function TextBlock({ block, isStreaming, isSubagentView, isReplyStart, onOpenFil
   // content, so it is never left standing around an empty child.
   const rendersNow = !!textContent
     && (!isStreaming || streamingMode === 'token' || visibleParagraphPrefix(textContent) !== '');
+  // A bot's conversation puts its words in bubbles. The bubble stays mounted while it has nothing to show yet, so the
+  // text inside it never remounts when its first paragraph lands.
+  const body = bot && isReply
+    ? <BotReplyBubble hidden={!rendersNow}>{textEl}</BotReplyBubble>
+    : textEl;
   // An empty block has no line to land on; the landing falls back to the bubble.
-  return isReplyStart && rendersNow ? <div data-reply-start="">{textEl}</div> : textEl;
+  return isReplyStart && rendersNow ? <div data-reply-start="">{body}</div> : body;
 }
 
-export const MessageContentSegments = memo(function MessageContentSegments({ segments, contentProjection, reasoningProcesses, toolCallProcesses, subagentTasks, userQuestions = EMPTY_OBJ, workspaceProposals = EMPTY_OBJ, questionProposals = EMPTY_OBJ, pendingToolCallChunks = EMPTY_OBJ, widgetDrafts = EMPTY_OBJ, isStreaming, fold = 'unfolded', isTurnTail = false, endsReply = isTurnTail, isSubagentView = false, readOnly = false, othersPause = false, ptcAgentProposals = EMPTY_OBJ, secretaryActionProposals = EMPTY_OBJ, creditPauses = EMPTY_OBJ, toolApprovals = EMPTY_OBJ, htmlWidgetProcesses = EMPTY_OBJ, dispatcherContext, messageId, taskThreadId = null }: MessageContentSegmentsProps): React.ReactElement {
+/** A Markdown table's delimiter row (`| --- | :-: |`, or one column's
+ *  `| --- |`), in a quote too (`> | --- |`). A pipe is required, so a
+ *  thematic break (`---`) is none. */
+export const TABLE_RULE = /^(?=[^\n]*\|)\s*(?:>\s*)*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/m;
+
+const BOT_SAY_PACE = { baseCps: BOT_SAY_CPS, drainSeconds: BOT_SAY_DRAIN_SECONDS, delayMs: BOT_SAY_ROOM_MS };
+
+/**
+ * One of a bot's messages. It reports its typing as prose does, so what comes
+ * after it waits for it, and the turn reads as running while it types.
+ *
+ * A message mostly arrives whole (a model tends to write the call's
+ * arguments in one go), so it is not typed into a growing bubble: its room
+ * opens to the height it will have (`Disclosure appear`), the outline fades
+ * in, and its words fade in, in order, over a full-size copy held unseen
+ * beneath them, so the bubble never changes size while they appear. One
+ * written a piece at a time comes in the same way, its room following what
+ * has arrived. One already long, or holding a table, when it mounts fades in
+ * whole. One that mounts settled (history, a reload, a hidden tab, reduced
+ * motion) shows at once.
+ */
+function SaidBlock({ block, onOpenFile, onRevealed, messageId }: {
+  block: ConversationMessageRenderBlock;
+  onOpenFile?: OpenFileHandler;
+  onRevealed?: (key: string, done: boolean) => void;
+  messageId?: string;
+}): React.ReactElement {
+  const reportTyping = useProseReport(messageId, block.key);
+  const { bot } = useBotChatMode();
+  const motionSafe = useMotionSafe();
+  // Fixed at mount: whether this message arrives in front of the reader, and
+  // if so whether it is long or tabular enough to fade in whole.
+  const [arriving] = useState(() => bot && block.live && motionSafe && !isPageUnseen());
+  const [whole] = useState(() => block.text.length > BOT_SAY_WHOLE_CHARS || TABLE_RULE.test(block.text));
+  const released = usePacedText(block.text, arriving && !whole, BOT_SAY_PACE);
+  const paced = released.length < block.text.length;
+  // In view once its room has opened and its outline faded in (the entrance
+  // below).
+  const [entered, setEntered] = useState(!arriving);
+  useEffect(() => {
+    if (entered) return undefined;
+    const timer = setTimeout(() => setEntered(true), BOT_SAY_ROOM_MS + DURATION.quick * 1000);
+    return () => clearTimeout(timer);
+  }, [entered]);
+  // Shown only once all of it is released and it is in view: an empty
+  // prefix reads as revealed to the text below, and would let what follows
+  // overtake the message.
+  const report = useCallback((done: boolean) => {
+    const shown = done && !paced && entered;
+    onRevealed?.(block.key, shown);
+    reportTyping(shown);
+  }, [onRevealed, block.key, reportTyping, paced, entered]);
+  // The words fading in sit over the full copy until the last of them has
+  // landed and faded, then the words go and the full copy, shown, stays: the
+  // same text in the same place, so the hand-over shows nothing. Not before
+  // the message has stopped arriving, or the words would catch up, hand over,
+  // and leave the rest to the reply delivery preference.
+  const [fadedIn, setFadedIn] = useState(false);
+  const [settled, setSettled] = useState(!arriving || whole);
+  const reportFading = useCallback((done: boolean) => {
+    report(done);
+    if (done && !paced && !block.writing) setFadedIn(true);
+  }, [report, paced, block.writing]);
+  // A selection the reader is making in the words would go with them: the
+  // hand-over waits until it is let go.
+  const words = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!fadedIn || settled) return undefined;
+    const holding = () => {
+      const selection = window.getSelection();
+      const el = words.current;
+      return !!el && !!selection && !selection.isCollapsed && (el.contains(selection.anchorNode) || el.contains(selection.focusNode));
+    };
+    const settle = () => {
+      if (holding()) document.addEventListener('selectionchange', settle, { once: true });
+      else setSettled(true);
+    };
+    const timer = setTimeout(settle, DURATION.reveal * 1000);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('selectionchange', settle);
+    };
+  }, [fadedIn, settled]);
+  // The outline (and a message shown whole, its words) fades in once its room
+  // has opened.
+  const entering = useRef<HTMLDivElement>(null);
+  // Its words come in one by one whatever the reply delivery preference: that
+  // preference is for text that streams, and a message's arrives whole.
+  const display = useTranscriptDisplay();
+  const wordByWord = useMemo(() => (display.streamingMode === 'token' ? display : { ...display, streamingMode: 'token' as const }), [display]);
+  useLayoutEffect(() => {
+    if (!arriving || !entering.current) return undefined;
+    return playEntrance(entering.current, 0, BOT_SAY_ROOM_MS / 1000);
+  }, [arriving]);
+
+  // A quote lands with the call's result, over a message already drawn, so it
+  // unfolds as any block of the transcript does; one there from the start
+  // (a replay) is simply drawn. The flex row keeps the line to its words.
+  const quote = (
+    <Disclosure open={!!block.quote}>
+      {block.quote && <div className="flex min-w-0"><SaidQuote quote={block.quote} /></div>}
+    </Disclosure>
+  );
+  if (!bot) {
+    // Drawn as prose where the thread is no longer a bot's conversation (a
+    // fork of one), so what the person read stays in place.
+    return (
+      <div data-said={block.key}>
+        {quote}
+        <div><TextMessageContent content={block.text} isStreaming={block.writing} onOpenFile={onOpenFile} onRevealed={report} linkHandles /></div>
+      </div>
+    );
+  }
+  const full = (
+    <TextMessageContent
+      content={block.text}
+      isStreaming={settled && block.writing}
+      // A whole message fades in all at once, and reduced motion shows one
+      // at once; a typewriter inside either would hold its last word back.
+      animate={!whole && motionSafe}
+      onOpenFile={onOpenFile}
+      onRevealed={settled ? report : undefined}
+      linkHandles
+    />
+  );
+  // One that arrives keeps one shape for its life, so the full copy is the
+  // same tree from its first frame to its last.
+  const said = arriving ? (
+    <div className="bot-said-stage">
+      <div className={settled ? undefined : 'bot-said-full'} aria-hidden={settled ? undefined : true}>{full}</div>
+      {!settled && (
+        <div ref={words} className="bot-said-words">
+          <TextMessageContent content={released} isStreaming={block.writing || paced} onOpenFile={onOpenFile} onRevealed={reportFading} linkHandles />
+        </div>
+      )}
+    </div>
+  ) : full;
+  const bubble = (
+    <TranscriptDisplayContext value={wordByWord}>
+      <BotReplyBubble hidden={!block.text}>{said}</BotReplyBubble>
+    </TranscriptDisplayContext>
+  );
+  return (
+    <div data-said={block.key}>
+      {quote}
+      {arriving ? (
+        <Disclosure open appear>
+          <div ref={entering}>{bubble}</div>
+        </Disclosure>
+      ) : bubble}
+    </div>
+  );
+}
+
+/** Blocks that ask the person something. A bot's chat frames each at a
+ *  bubble's width (`BotCardFrame`); every other transcript draws the card
+ *  as it is. An approval frames itself, since only its card knows whether a
+ *  pack draws it in a box of its own. */
+const ASKS_PERSON: ReadonlySet<RenderBlock['type']> = new Set<RenderBlock['type']>([
+  'user_question', 'create_workspace', 'start_question', 'delete_workspace', 'stop_workspace', 'delete_thread',
+  'credit_pause',
+]);
+
+
+export const MessageContentSegments = memo(function MessageContentSegments({ contentProjection, toolCallProcesses, subagentTasks, userQuestions = EMPTY_OBJ, workspaceProposals = EMPTY_OBJ, questionProposals = EMPTY_OBJ, isStreaming, fold = 'unfolded', isTurnTail = false, endsReply = isTurnTail, readOnly = false, othersPause = false, analystProposals = EMPTY_OBJ, secretaryActionProposals = EMPTY_OBJ, creditPauses = EMPTY_OBJ, toolApprovals = EMPTY_OBJ, htmlWidgetProcesses = EMPTY_OBJ, dispatcherContext, messageId, taskThreadId = null }: MessageContentSegmentsProps): React.ReactElement {
   const { turnDisplay } = useTranscriptDisplay();
+  // A bot's chat keeps the turn's work shut while it runs and after.
+  const { bot } = useBotChatMode();
+  // A tool's card in a bot's chat keeps to a bubble's cap, as what else the
+  // bot hands over does (`BOT_CAP`).
+  const cardWidth = bot ? BOT_CAP : undefined;
   const motionSafe = useMotionSafe();
   const {
-    onOpenSubagentTask: openSubagentTask, onOpenFile, onToolCallDetailClick, onOpenChart,
+    onOpenSubagentTask: openSubagentTask, onOpenFile, onToolCallDetailClick, onOpenPackTab,
     onAnswerQuestion, onSkipQuestion,
     onApproveCreateWorkspace, onRejectCreateWorkspace,
     onApproveStartQuestion, onRejectStartQuestion,
-    onApprovePTCAgent, onRejectPTCAgent,
+    onApproveAnalyst, onRejectAnalyst,
     onApproveSecretaryAction, onRejectSecretaryAction,
     onResumeCreditPause,
     onApproveToolCall, onRejectToolCall,
@@ -208,7 +408,6 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
   // next row is due. It is state rather than a `Date.now()` inside the build:
   // a cached computation only reruns for inputs it can see.
   const [now, setNow] = useState(Date.now);
-  const root = useWorkspaceFolders()?.rootDir;
   // `resuming` still counts: the request is in flight and no run has opened,
   // so the tasks really are stopped until admission answers.
   const creditPausePending = useMemo(
@@ -216,18 +415,10 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
     [creditPauses],
   );
 
-  const projection = useMemo(() => {
-    if (contentProjection && (contentProjection.nextExpiry === null || contentProjection.nextExpiry > now)) return contentProjection;
-    // Without the notices the list draws above the turn, as it was built.
-    const skip = contentProjection?.skipSegments ?? 0;
-    const next = projectContent({
-      segments: skip ? segments.slice(skip) : segments,
-      reasoningProcesses, toolCallProcesses, isStreaming, isSubagentView, pendingToolCallChunks, widgetDrafts, now, root,
-      cardedCharts: contentProjection?.cardedCharts,
-    }, contentProjection);
-    return (next.skipSegments ?? 0) === skip ? next : { ...next, skipSegments: skip };
-  }, [contentProjection, segments, reasoningProcesses, toolCallProcesses, isStreaming, isSubagentView, pendingToolCallChunks, widgetDrafts, now, root]);
+  const projection = useMemo(() => refreshProjection(contentProjection, now), [contentProjection, now]);
   const { blocks: renderBlocks, preparingToolCall, nextExpiry } = projection;
+  // Where it was drawn, as the list projected it.
+  const { isSubagentView = false, root } = projection.input;
 
   useEffect(() => {
     if (nextExpiry === null) return;
@@ -271,6 +462,7 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
   // waiting on the reader, so holding the control they have to answer behind a
   // typewriter would leave the turn waiting on the reader and the reader
   // waiting on the turn.
+  const blockIsVisible = renderBlocks.map((block) => blockVisible(projection, block, fold, endsReply));
   const heldForProse: boolean[] = new Array(renderBlocks.length).fill(false);
   if (isStreaming) {
     let waiting = false;
@@ -281,16 +473,18 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
       // the commit that first draws it, and reading the silence before it as
       // "revealed" mounted the card beneath it only to take it away again.
       // The report lands before that commit paints, so the wait costs nothing.
-      if (b.type === 'text') waiting = revealed[b.key] !== true;
-      else heldForProse[i] = waiting && HOLDS_FOR_PROSE.has(b.type);
+      // A text the fold keeps shut never draws, so it never reports and
+      // holds nothing; a bot's message holds what follows it as prose does.
+      if (b.type === 'text' || b.type === 'conversation_message') waiting = blockIsVisible[i] && revealed[b.key] !== true;
+      else heldForProse[i] = waiting && holdsForProse(b);
     }
   }
 
   // Whether this viewer answers the turn's pauses: never on a read-only
   // surface, nor on another member's turn, whose cards draw without actions.
   const answers = !readOnly && !othersPause;
-  const proposalOf = (block: PTCAgentRenderBlock): PTCAgentProposalState | undefined =>
-    block.proposal ?? ptcAgentProposals[block.segment.proposalId!];
+  const proposalOf = (block: AnalystRenderBlock): AnalystProposalState | undefined =>
+    block.proposal ?? analystProposals[block.segment.proposalId!];
 
   /** Blocks drawn as one row or group with their like neighbours. */
   const runKind = (block: RenderBlock): RunKind | null => {
@@ -303,13 +497,13 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
       // A workflow run has a card of its own and breaks a run of spawns.
       return id && subagentTasks[id]?.type !== WORKFLOW_TASK_TYPE ? 'subagent' : null;
     }
-    if (block.type === 'ptc_agent') return !readOnly && proposalOf(block) ? 'analyst' : null;
+    if (block.type === 'delegate_to_analyst') return !readOnly && proposalOf(block) ? 'analyst' : null;
+    if (block.type === 'agent_message') return 'message';
     return null;
   };
 
-  const blockIsVisible = renderBlocks.map((block) => blockVisible(projection, block, fold, endsReply));
   const replyStart = replyStartKey(projection, fold, endsReply);
-  const blockFolds = renderBlocks.map((block) => fold !== 'unfolded' && blockIsProcess(projection, block, endsReply));
+  const blockFolds = renderBlocks.map((block) => foldsBlock(projection, block, fold, endsReply, bot));
 
   // A lookup's card draws one box with the lookup card of its type above it:
   // a series of quotes or charts reads as one, but a search under a chart
@@ -334,12 +528,15 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
   // spawns, analyst hand-offs) sharing a fold and visibility state is gathered
   // into one element.
   const drawn: Array<{ kind: RunKind | null; members: number[] }> = [];
+  const foldedShut = (j: number) => blockFolds[j] && !blockIsVisible[j];
   for (let i = 0; i < renderBlocks.length; i++) {
     if (heldForProse[i] || isBlankText(renderBlocks[i])) continue;
     const kind = runKind(renderBlocks[i]);
     const members = [i];
+    const passed: number[] = [];
     for (let j = i + 1; kind && j < renderBlocks.length; j++) {
       if (isBlankText(renderBlocks[j])) continue;
+      if (READS_PAST_FOLDED.has(kind) && blockIsVisible[i] && foldedShut(j) && !heldForProse[j]) { passed.push(j); continue; }
       if (
         runKind(renderBlocks[j]) !== kind
         || heldForProse[j]
@@ -348,8 +545,11 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
       ) break;
       members.push(j);
     }
+    // What the run read past and did not end on keeps its own place, ahead of it.
+    const last = members[members.length - 1];
+    for (const j of passed) if (j < last) drawn.push({ kind: null, members: [j] });
     drawn.push({ kind, members });
-    i = members[members.length - 1];
+    i = last;
   }
 
   // The cards a row can hand its place to as its call lands: a call's own
@@ -375,7 +575,15 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
     }
   }
 
+  // A card asking the person something, framed here for every kind but an
+  // approval.
   const renderBlock = (block: RenderBlock, blockIdx: number): React.ReactElement | null => {
+    const content = renderBlockBody(block, blockIdx);
+    if (!bot || !content || !ASKS_PERSON.has(block.type)) return content;
+    return <BotCardFrame key={block.key}>{content}</BotCardFrame>;
+  };
+
+  const renderBlockBody = (block: RenderBlock, blockIdx: number): React.ReactElement | null => {
 
         if (block.type === 'activity') {
           return (
@@ -395,7 +603,7 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
               liveReasoningOpen={turnDisplay === 'verbose'}
               onToolCallClick={onToolCallDetailClick ? onActivityToolClick : undefined}
               onOpenFile={onOpenFile}
-              onOpenChart={onOpenChart}
+              onOpenPackTab={onOpenPackTab}
             />
           );
         }
@@ -409,26 +617,63 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
               key={block.key}
               data-card-arrival={card.kind === 'call' ? block.key : undefined}
               data-card-join={joinsAbove[blockIdx] ? '' : undefined}
+              className={cardWidth}
             >
-              <Card
-                artifact={artifact}
-                toolArgs={block.proc.toolCall?.args}
-                onClick={() => openCardTarget(artifact, onOpenChart, () => onToolCallDetailClick?.(toolCallId))}
-              />
+              <CardBoundary
+                resetKey={toolCallId}
+                fallback={(
+                  <CardFallbackRow
+                    item={toolActivity(block.proc, toolCallId, block.proc.isFailed ? 'failed' : 'completed', root)}
+                    onClick={() => onToolCallDetailClick?.(toolCallId)}
+                  />
+                )}
+              >
+                <Card
+                  artifact={artifact}
+                  toolArgs={block.proc.toolCall?.args}
+                  onClick={() => openCardTarget(artifact, onOpenPackTab, () => onToolCallDetailClick?.(toolCallId))}
+                />
+              </CardBoundary>
             </div>
           );
         }
 
-        if (block.type === 'chart_layers') {
-          return (
-            <div key={block.key}>
-              <InlineChartLayerCard card={block.card} />
+        if (block.type === 'pack') {
+          const Block = packBlockKind(block.kind)?.Block;
+          return Block ? (
+            <div key={block.key} className={cardWidth}>
+              <Block card={block.card} />
             </div>
-          );
+          ) : null;
         }
 
         if (block.type === 'notification') {
           return <React.Fragment key={block.key}>{renderNotification((block as NotificationRenderBlock).segment)}</React.Fragment>;
+        }
+
+        if (block.type === 'agent_message') {
+          const callId = block.proc.toolCall?.id;
+          return (
+            <AgentMessageSlip
+              key={block.key}
+              proc={block.proc}
+              readOnly={readOnly}
+              isStreaming={isStreaming}
+              onOpenDetail={onToolCallDetailClick && callId ? () => onToolCallDetailClick(callId) : undefined}
+            />
+          );
+        }
+
+        if (block.type === 'conversation_message') {
+          return (
+            <SaidBlock
+              key={block.key}
+              block={block as ConversationMessageRenderBlock}
+              onOpenFile={onOpenFile}
+              onRevealed={onRevealed}
+              messageId={messageId}
+            />
+          );
         }
 
         if (block.type === 'text') {
@@ -438,6 +683,7 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
               block={block as TextRenderBlock}
               isStreaming={blockIdx === streamingTextIdx}
               isReplyStart={block.key === replyStart}
+              isReply={projection.roles.get(block.key) === 'text'}
               isSubagentView={isSubagentView}
               onOpenFile={onOpenFile}
               onRevealed={onRevealed}
@@ -613,7 +859,7 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
   // sibling-space-y, not space-y: FoldPanel reads the gap off the top of the
   // block after it, and a folded (hidden) panel must leave none behind.
   return (
-    <CardArrivals cards={arrivingCards} live={fold === 'live' || !!isStreaming} motionSafe={motionSafe} className="sibling-space-y-3">
+    <CardArrivals cards={arrivingCards} live={fold === 'live' || fold === 'quiet' || !!isStreaming} motionSafe={motionSafe} className="sibling-space-y-3">
       {(() => {
         const wrap = (blockIdx: number, content: React.ReactElement) => {
           const key = renderBlocks[blockIdx].key;
@@ -657,16 +903,26 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
               );
             } else if (kind === 'analyst') {
               const members: AnalystHandoffMember[] = run.map((idx) => {
-                const b = renderBlocks[idx] as PTCAgentRenderBlock;
+                const b = renderBlocks[idx] as AnalystRenderBlock;
                 return { key: b.key, proposal: proposalOf(b)!, proposalId: b.segment.proposalId! };
               });
               content = (
                 <AnalystHandoffRun
                   key={firstKey}
                   members={members}
-                  onApprove={answers ? onApprovePTCAgent : undefined}
-                  onReject={answers ? onRejectPTCAgent : undefined}
+                  onApprove={answers ? onApproveAnalyst : undefined}
+                  onReject={answers ? onRejectAnalyst : undefined}
                   dispatcherContext={dispatcherContext}
+                />
+              );
+            } else if (kind === 'message' && run.length > 1) {
+              content = (
+                <AgentMessageGroup
+                  key={firstKey}
+                  procs={run.flatMap((idx) => { const b = renderBlocks[idx]; return b.type === 'agent_message' ? [b.proc] : []; })}
+                  readOnly={readOnly}
+                  isStreaming={isStreaming}
+                  onOpenDetail={onToolCallDetailClick}
                 />
               );
             } else {
@@ -675,7 +931,7 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
                 .filter((c): c is React.ReactElement => c !== null);
               content = members.length === 0 ? null
                 : members.length === 1 ? members[0]
-                : <div key={`pills-${firstKey}`} data-pill-row className={PILL_ROW_CLASS}>{members}</div>;
+                : <div key={`pills-${firstKey}`} data-pill-row className={bot ? SENT_COLUMN_CLASS : PILL_ROW_CLASS}>{members}</div>;
             }
             if (content) out.push(wrap(run[0], content));
             continue;

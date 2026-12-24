@@ -12,7 +12,7 @@ from collections.abc import Collection
 from datetime import UTC, datetime
 from typing import Any, Dict, List
 
-from ptc_agent.agent.middleware.wakeups import CancelGroup
+from harness.agent.middleware.wakeups import CancelGroup
 from src.server.database.wakeups import cancel as cancel_db
 from src.tools.wakeups.describe import cancel_label
 from src.tools.wakeups.wording import (

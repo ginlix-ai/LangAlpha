@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useLocale } from '@/hooks/useLocale';
-import { Folder, HardDrive } from 'lucide-react';
+import type { TFunction } from 'i18next';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -12,16 +11,19 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { useDriveFolders } from '@/hooks/useDrive';
+import { spaceRef } from '@/hooks/useDrive';
+import { useSharedUnder } from '@/hooks/useDriveLinks';
 import { isImeComposing } from '@/lib/ime';
-import { cn } from '@/lib/utils';
-import type { DriveEntry } from '@/types/drive';
-import { isWithin, parentOf, sortEntries } from '../drivePaths';
+import type { DriveEntry, DriveSpace } from '@/types/drive';
+import { isWithin, parentOf } from '../drivePaths';
+import { spaceName, spaceTitle, type SpaceInView } from '../driveSpaces';
 import type { NameResult } from '../useDriveActions';
+import { FolderPicker } from './FolderPicker';
+import { SpacePicker } from './SpaceSwitcher';
 // The page's ground, as ConfirmDialog's `surface="page"` draws it.
-import '@/pages/Dashboard/components/dashForms.css';
+import '@/components/ui/confirm-dialog.css';
 
-const SURFACE = 'sm:max-w-md border dash-form';
+export const DIALOG_SURFACE = 'sm:max-w-md border dash-form';
 
 /** What the name dialog is asked for: a new folder in `dir`, or a new name for `entry`. */
 export type NameAsk = { kind: 'folder'; dir: string } | { kind: 'rename'; entry: DriveEntry };
@@ -72,7 +74,7 @@ export function NameDialog({ ask, onClose, onSubmit }: {
   const description = t(copy.body);
   return (
     <Dialog open={!!ask} onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
-      <DialogContent className={SURFACE}>
+      <DialogContent className={DIALOG_SURFACE}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
@@ -111,88 +113,104 @@ export function NameDialog({ ask, onClose, onSubmit }: {
   );
 }
 
-interface FolderNode {
-  path: string;
-  name: string;
-  depth: number;
+/** Where to move an entry, or put a copy of it. */
+export interface PlaceAsk {
+  mode: 'move' | 'copy';
+  entry: DriveEntry;
 }
 
-/** The folders as an indented list, each under its parent, sorted by name. */
-function folderRows(folders: DriveEntry[], locale: string): FolderNode[] {
-  const byParent = new Map<string, DriveEntry[]>();
-  for (const f of folders) {
-    const parent = parentOf(f.path);
-    byParent.set(parent, [...(byParent.get(parent) ?? []), f]);
-  }
-  const out: FolderNode[] = [];
-  const walk = (parent: string, depth: number) => {
-    for (const f of sortEntries(byParent.get(parent) ?? [], 'name', locale)) {
-      out.push({ path: f.path, name: f.name, depth });
-      walk(f.path, depth + 1);
-    }
-  };
-  walk('', 1);
-  return out;
+const PLACE_COPY: Record<PlaceAsk['mode'], { title: string; body: string; submit: string; busy: string }> = {
+  move: { title: 'drive:move.title', body: 'drive:move.description', submit: 'drive:move.submit', busy: 'drive:move.moving' },
+  copy: { title: 'drive:copy.title', body: 'drive:copy.description', submit: 'drive:copy.submit', busy: 'drive:copy.copying' },
+};
+
+/** Who can open an entry in `to`, said before it goes there. */
+function accessLine(t: TFunction, to: DriveSpace): string {
+  if (to.kind === 'personal') return t('drive:place.personal');
+  return t(to.kind === 'org' ? 'drive:place.org' : 'drive:place.team', { name: spaceName(t, to) });
 }
 
-/** Pick a folder to move an entry into. A folder cannot go inside itself, so it and its own folders are left out. */
-export function MoveDialog({ space, entry, onClose, onMove }: {
-  space: string | null;
-  entry: DriveEntry | null;
+interface PlaceDialogProps {
+  /** The space the entry is in, and the spaces it may land in. */
+  here: SpaceInView;
+  ask: PlaceAsk | null;
   onClose: () => void;
-  onMove: (entry: DriveEntry, folder: string) => Promise<NameResult>;
-}) {
+  onSubmit: (mode: PlaceAsk['mode'], entry: DriveEntry, folder: string, to: DriveSpace) => Promise<NameResult>;
+}
+
+/**
+ * Pick a space and a folder in it to move an entry into or put a copy in.
+ * The space choice shows only with more than the person's own. In the
+ * entry's own space a folder cannot go inside itself, so it and its own
+ * folders are left out, and a move to where the entry already is is none;
+ * a copy there lands beside it.
+ */
+export function PlaceDialog(props: PlaceDialogProps) {
+  // Nothing to place in until the spaces are read; an entry to ask about is listed only once they are.
+  return props.here.space ? <PlaceIn {...props} own={props.here.space} /> : null;
+}
+
+function PlaceIn({ here, ask, own, onClose, onSubmit }: PlaceDialogProps & { own: DriveSpace }) {
   const { t } = useTranslation();
-  const { data: folders, isLoading, error } = useDriveFolders(space, !!entry);
-  const [picked, setPicked] = useState<string | null>(null);
+  const entry = ask?.entry ?? null;
+  // The folder picked, with the space it is in: a space that leaves the list
+  // (its reach lost while this was open) takes its folder with it, so the
+  // path is never read in another space.
+  const [pick, setPick] = useState<{ space: string; folder: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  // A copy out of a space nothing lands in (a knowledge base) starts in the person's own Drive.
+  const start = here.allows.change ? own : here.spaces?.find((s) => s.kind === 'personal') ?? here.spaces?.[0] ?? own;
+  const chosen = (pick ? here.spaces?.find((s) => s.id === pick.space) : undefined) ?? start;
+  const inOwn = chosen.id === own.id;
   const current = entry ? parentOf(entry.path) : '';
-  const locale = useLocale();
-  const rows = folderRows(folders ?? [], locale).filter((f) => !(entry?.kind === 'folder' && isWithin(f.path, entry.path)));
-  const target = picked ?? current;
+  const picked = pick?.space === chosen.id ? pick.folder : null;
+  const target = picked ?? (inOwn ? current : '');
+  // The moved file is a new one there, so a link to this one stops.
+  const shared = useSharedUnder(ask?.mode === 'move' && !inOwn ? spaceRef(own) : null, entry?.path ?? '');
+  const unmoved = ask?.mode === 'move' && inOwn && target === current;
+  const copy = PLACE_COPY[ask?.mode ?? 'move'];
   const submit = async () => {
-    if (!entry || target === current) return;
+    if (!ask || unmoved) return;
     setBusy(true);
-    const moved = await onMove(entry, target);
+    const done = await onSubmit(ask.mode, ask.entry, target, chosen);
     setBusy(false);
-    if (moved.ok) onClose();
-  };
-  const row = (path: string, name: string, depth: number, root = false) => {
-    const Icon = root ? HardDrive : Folder;
-    const here = path === current;
-    return (
-      <button
-        key={path || '/'}
-        type="button"
-        role="option"
-        aria-selected={target === path}
-        onClick={() => setPicked(path)}
-        className={cn('drive-move-row', target === path && 'is-picked')}
-        style={{ paddingLeft: 8 + depth * 14 }}
-      >
-        <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--color-icon-muted)' }} aria-hidden="true" />
-        <span className="truncate">{name}</span>
-        {here && <span className="drive-move-here">{t('drive:move.here')}</span>}
-      </button>
-    );
+    if (done.ok) onClose();
   };
   return (
     <Dialog open={!!entry} onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
-      <DialogContent className={SURFACE}>
+      <DialogContent className={DIALOG_SURFACE}>
         <DialogHeader>
-          <DialogTitle>{t('drive:move.title', { name: entry?.name ?? '' })}</DialogTitle>
-          <DialogDescription>{t('drive:move.description')}</DialogDescription>
+          <DialogTitle>{t(copy.title, { name: entry?.name ?? '' })}</DialogTitle>
+          <DialogDescription>{t(copy.body)}</DialogDescription>
         </DialogHeader>
-        <div className="drive-move-list" role="listbox" aria-label={t('drive:move.folders')}>
-          {row('', t('drive:title'), 0, true)}
-          {isLoading && <p className="drive-move-note">{t('common.loading')}</p>}
-          {error && <p className="drive-move-note">{t('drive:errors.loadFailed')}</p>}
-          {rows.map((f) => row(f.path, f.name, f.depth))}
-        </div>
+        {here.several && here.spaces && (
+          <SpacePicker
+            spaces={here.spaces}
+            value={chosen}
+            orgName={here.orgName}
+            onPick={(to) => setPick({ space: to.id, folder: '' })}
+          />
+        )}
+        <FolderPicker
+          space={spaceRef(chosen)}
+          rootName={spaceTitle(t, chosen, here.several)}
+          enabled={!!entry}
+          picked={target}
+          onPick={(folder) => setPick({ space: chosen.id, folder })}
+          here={inOwn ? current : null}
+          hidden={inOwn ? (path) => entry?.kind === 'folder' && isWithin(path, entry.path) : undefined}
+        />
+        {!inOwn && (
+          <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }} data-testid="drive-place-access">
+            {accessLine(t, chosen)}
+            {ask?.mode === 'move' && ` ${t('drive:place.toTrash', { from: spaceName(t, own) })}`}
+            {ask?.mode === 'move' && shared !== 0 && ` ${shared === null ? t('drive:place.anyLinkStops') : t('drive:place.linkStops', { count: shared })}`}
+          </p>
+        )}
         <DialogFooter>
           <Button variant="ghost" onClick={onClose} disabled={busy}>{t('common.cancel')}</Button>
-          <Button onClick={() => void submit()} disabled={busy || target === current}>
-            {busy ? t('drive:move.moving') : t('drive:move.submit')}
+          <Button onClick={() => void submit()} disabled={busy || unmoved}>
+            {busy ? t(copy.busy) : t(copy.submit)}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -2,11 +2,11 @@
 Tests for the Users API router (src/server/app/users.py).
 
 Covers user CRUD, preferences CRUD, delete-preferences (reset onboarding),
-and platform access tier from the platform service.
-The auth-sync endpoint is NOT tested here because it depends on
-get_current_auth_info (a different dependency not overridden in create_test_app).
+platform access tier from the platform service, and the auth-sync endpoint
+(which reads its identity from get_current_auth_info, overridden per test).
 """
 
+import logging
 import uuid
 from contextlib import asynccontextmanager, nullcontext
 from datetime import datetime, timezone
@@ -109,6 +109,21 @@ async def test_create_user(client):
 
     assert resp.status_code == 201
     assert resp.json()["user_id"] == "test-user-123"
+
+
+@pytest.mark.asyncio
+async def test_create_user_takes_no_email_from_the_body(client):
+    """An address is the sign-in identity's: a body naming one stores none."""
+    with patch(
+        f"{DB}.db_create_user", new_callable=AsyncMock, return_value=_user(email=None)
+    ) as create:
+        resp = await client.post(
+            "/api/v1/users", json={"email": "victim@example.com", "name": "Me"}
+        )
+
+    assert resp.status_code == 201
+    assert create.await_args.kwargs.get("email") is None
+    assert create.await_args.kwargs["name"] == "Me"
 
 
 @pytest.mark.asyncio
@@ -218,6 +233,31 @@ async def test_update_current_user(client):
 
 
 @pytest.mark.asyncio
+async def test_update_current_user_cannot_change_email(client):
+    """The email is the sign-in identity's: a PUT that sends one changes the
+    rest and leaves it alone."""
+    user = _user()
+    with (
+        patch(f"{DB}.db_get_user", new_callable=AsyncMock, return_value=user),
+        patch(
+            f"{DB}.db_update_user",
+            new_callable=AsyncMock,
+            return_value={**user, "name": "New Name"},
+        ) as update,
+        patch(f"{DB}.db_get_user_preferences", new_callable=AsyncMock, return_value=None),
+    ):
+        resp = await client.put(
+            "/api/v1/users/me",
+            json={"email": "victim@example.com", "name": "New Name"},
+        )
+
+    assert resp.status_code == 200
+    assert update.await_args.kwargs["name"] == "New Name"
+    assert "email" not in update.await_args.kwargs
+    assert resp.json()["user"]["email"] == "test@example.com"
+
+
+@pytest.mark.asyncio
 async def test_where_the_user_works_is_a_field_of_the_user(client):
     """The desktop first run's answer is written and read back with the
     profile; only the two values are taken."""
@@ -279,6 +319,376 @@ async def test_update_current_user_db_returns_none(client):
         )
 
     assert resp.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/auth/sync
+# ---------------------------------------------------------------------------
+
+SUPABASE_ID = str(uuid.uuid4())
+
+
+def _sync_client(auth_info):
+    from src.server.app.users import router
+    from src.server.auth.jwt_bearer import get_current_auth_info
+
+    app = create_test_app(router)
+    app.dependency_overrides[get_current_auth_info] = lambda: auth_info
+    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+
+
+def _first_sync(claimed=None):
+    """Patches for a caller with no row yet; ``claimed`` is the pre-sign-in
+    row claim_legacy_user re-keys to them, if any."""
+    return (
+        patch(f"{DB}.db_get_user", new_callable=AsyncMock, return_value=None),
+        patch(f"{DB}.claim_legacy_user", new_callable=AsyncMock, return_value=claimed),
+        patch(
+            f"{DB}.get_user_with_preferences",
+            new_callable=AsyncMock,
+            return_value={"user": claimed, "preferences": None} if claimed else None,
+        ),
+        patch(
+            f"{DB}.create_user_from_auth",
+            new_callable=AsyncMock,
+            return_value=_user(SUPABASE_ID, email="me@example.com"),
+        ),
+    )
+
+
+def _guard_lines(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.getMessage().startswith("[guard:")]
+
+
+@pytest.mark.asyncio
+async def test_sync_claims_a_legacy_row_only_under_the_token_email(caplog, monkeypatch):
+    """A body naming another account's email cannot pick the row: the claim
+    and the new row both take the signed token's email."""
+    from src.server.auth.jwt_bearer import AuthInfo
+
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    info = AuthInfo(user_id=SUPABASE_ID, auth_provider="google", email="me@example.com")
+    get_user, claim, read, create = _first_sync()
+    async with _sync_client(info) as c:
+        with get_user, claim as claim_mock, read, create as create_mock:
+            resp = await c.post("/api/v1/auth/sync", json={"email": "victim@example.com"})
+
+    assert resp.status_code == 200
+    claim_mock.assert_awaited_once_with("me@example.com", SUPABASE_ID, "google")
+    assert create_mock.await_args.kwargs["email"] == "me@example.com"
+    (line,) = _guard_lines(caplog)
+    assert line.startswith("[guard:users.body_email]") and SUPABASE_ID in line
+    assert "victim@example.com" not in line and "me@example.com" not in line
+
+
+@pytest.mark.asyncio
+async def test_sync_with_the_token_s_own_email_in_the_body_logs_nothing(caplog):
+    from src.server.auth.jwt_bearer import AuthInfo
+
+    info = AuthInfo(user_id=SUPABASE_ID, auth_provider="google", email="me@example.com")
+    get_user, claim, read, create = _first_sync()
+    async with _sync_client(info) as c:
+        with get_user, claim, read, create:
+            resp = await c.post("/api/v1/auth/sync", json={"email": "Me@Example.com"})
+    assert resp.status_code == 200
+    assert _guard_lines(caplog) == []
+
+
+@pytest.mark.asyncio
+async def test_sync_without_a_usable_token_email_claims_nothing_and_stores_none():
+    """No email in the token (or one it marks unconfirmed) claims no row and
+    stores no address, whatever the body says."""
+    from src.server.auth.jwt_bearer import AuthInfo
+
+    info = AuthInfo(user_id=SUPABASE_ID, auth_provider="phone", email=None)
+    get_user, claim, read, create = _first_sync()
+    async with _sync_client(info) as c:
+        with get_user, claim as claim_mock, read, create as create_mock:
+            resp = await c.post("/api/v1/auth/sync", json={"email": "victim@example.com"})
+
+    assert resp.status_code == 200
+    claim_mock.assert_not_awaited()
+    assert create_mock.await_args.kwargs["user_id"] == SUPABASE_ID
+    assert create_mock.await_args.kwargs["email"] is None
+
+
+@pytest.mark.asyncio
+async def test_sync_answers_with_the_claimed_legacy_row():
+    from src.server.auth.jwt_bearer import AuthInfo
+
+    info = AuthInfo(user_id=SUPABASE_ID, auth_provider="google", email="legacy@example.com")
+    claimed = _user(SUPABASE_ID, email="legacy@example.com", name="Legacy User")
+    get_user, claim, read, create = _first_sync(claimed=claimed)
+    async with _sync_client(info) as c:
+        with get_user, claim, read, create as create_mock:
+            resp = await c.post("/api/v1/auth/sync", json={})
+
+    assert resp.status_code == 200
+    assert resp.json()["user"]["user_id"] == SUPABASE_ID
+    assert resp.json()["user"]["name"] == "Legacy User"
+    create_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_sync_of_an_existing_row_takes_the_token_email_never_the_body():
+    """A returning user's row follows the address their sign-in carries; a
+    body's address is never written, and no claim is tried."""
+    from src.server.auth.jwt_bearer import AuthInfo
+
+    existing = _user(SUPABASE_ID, email="old@example.com", last_login_at=NOW)
+    info = AuthInfo(user_id=SUPABASE_ID, auth_provider="google", email="new@example.com")
+    with (
+        patch(f"{DB}.db_get_user", new_callable=AsyncMock, return_value=existing),
+        patch(f"{DB}.db_update_user", new_callable=AsyncMock) as update,
+        patch(
+            f"{DB}.db_refresh_sign_in",
+            new_callable=AsyncMock,
+            return_value={"email": "new@example.com", "auth_provider": "google"},
+        ) as refresh,
+        patch(f"{DB}.claim_legacy_user", new_callable=AsyncMock) as claim,
+        patch(
+            f"{DB}.get_user_with_preferences",
+            new_callable=AsyncMock,
+            return_value={"user": {**existing, "email": "new@example.com"}, "preferences": None},
+        ),
+    ):
+        async with _sync_client(info) as c:
+            resp = await c.post("/api/v1/auth/sync", json={"email": "victim@example.com"})
+        async with _sync_client(
+            AuthInfo(user_id=SUPABASE_ID, auth_provider="google", email=None)
+        ) as c:
+            unchanged = await c.post("/api/v1/auth/sync", json={"email": "victim@example.com"})
+
+    assert resp.status_code == 200 and unchanged.status_code == 200
+    # The address is written where the row's provider is decided, at write time.
+    from src.server.services.account_providers import kept_email_providers
+
+    refresh.assert_awaited_once_with(
+        SUPABASE_ID,
+        email="new@example.com",
+        auth_provider="google",
+        email_kept_for=kept_email_providers(),
+    )
+    update.assert_not_awaited()  # the sign-in was recorded within the hour
+    claim.assert_not_awaited()
+
+
+def _kiosk(*providers: str):
+    """A pack that writes the accounts of the people it signs in under the
+    providers given."""
+    from src.packs import Pack, ServerPart
+
+    return Pack(name="kiosk", server=ServerPart(auth_providers=providers))
+
+
+def _existing_sync(existing, written=None):
+    return (
+        patch(f"{DB}.db_get_user", new_callable=AsyncMock, return_value=existing),
+        patch(f"{DB}.db_update_user", new_callable=AsyncMock),
+        patch(f"{DB}.db_refresh_sign_in", new_callable=AsyncMock, return_value=written),
+        patch(
+            f"{DB}.get_user_with_preferences",
+            new_callable=AsyncMock,
+            return_value={"user": existing, "preferences": None},
+        ),
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("running", "declared", "row_provider", "kept"),
+    [
+        # The pack that wrote the row keeps its address, running or not.
+        (("kiosk",), ("kiosk_staff",), "kiosk_staff", {"kiosk_staff"}),
+        ((), ("kiosk_staff",), "kiosk_staff", {"kiosk_staff"}),
+        # Another account on the same server still follows the token.
+        (("kiosk",), ("kiosk_staff",), "google", {"kiosk_staff"}),
+        # Undeclared, a provider's name alone changes nothing.
+        (("kiosk",), (), "kiosk_staff", set()),
+        # A row with no provider recorded follows the token.
+        (("kiosk",), ("kiosk_staff",), None, {"kiosk_staff"}),
+    ],
+)
+async def test_sync_leaves_the_email_of_an_account_whose_provider_keeps_it(
+    deploy, running, declared, row_provider, kept
+):
+    """A pack declares the provider it records on the accounts it writes
+    (``ServerPart.auth_providers``), whose address the sign-in server never
+    sees; a sign-in then writes the rest of the row and leaves that address
+    alone, also while the pack is left out of ``packs``. The write is told
+    which providers keep their address, and decides on the row as it stands
+    then; the read before it only skips a write that would change nothing."""
+    from src.server.auth.jwt_bearer import AuthInfo
+
+    deploy(*running, on_disk=(_kiosk(*declared),))
+    existing = _user(
+        SUPABASE_ID, email="real@example.com", auth_provider=row_provider, last_login_at=None
+    )
+    info = AuthInfo(user_id=SUPABASE_ID, auth_provider="email", email="placeholder@example.com")
+    get_user, update, refresh, read = _existing_sync(existing)
+    with get_user, update as update_mock, refresh as refresh_mock, read:
+        async with _sync_client(info) as c:
+            resp = await c.post("/api/v1/auth/sync", json={})
+
+    assert resp.status_code == 200
+    written = update_mock.await_args.kwargs
+    assert "last_login_at" in written  # the sign-in is still recorded
+    assert "email" not in written and "auth_provider" not in written
+    if row_provider in kept:
+        refresh_mock.assert_not_awaited()
+    else:
+        refresh_mock.assert_awaited_once_with(
+            SUPABASE_ID,
+            email="placeholder@example.com",
+            auth_provider="email",
+            email_kept_for=frozenset(kept),
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("row_provider", "old_email", "said"),
+    [
+        ("notes_staff", "real@example.com", True),  # recorded under another provider
+        ("notes_staff", None, False),  # no address to replace
+        ("notes_staff", "  ", False),  # a blank one is none
+        ("email", "real@example.com", False),  # the sign-in's own provider
+        (None, "real@example.com", False),  # none recorded: backfilled with the sign-in's
+        ("kiosk_staff", "real@example.com", False),  # kept, so not replaced at all
+    ],
+)
+async def test_a_replaced_email_of_an_account_under_another_provider_is_said(
+    deploy, caplog, monkeypatch, row_provider, old_email, said
+):
+    """The write stands, and the log says it happened, naming the account
+    and its provider, never an address."""
+    from src.server.auth.jwt_bearer import AuthInfo
+
+    monkeypatch.setattr("src.utils.refusals._seen", {})
+    deploy(on_disk=(_kiosk("kiosk_staff"),))
+    existing = _user(
+        SUPABASE_ID, email=old_email, auth_provider=row_provider, last_login_at=NOW
+    )
+    written = {"email": "placeholder@example.com", "auth_provider": row_provider or "email"}
+    info = AuthInfo(user_id=SUPABASE_ID, auth_provider="email", email="placeholder@example.com")
+    get_user, update, refresh, read = _existing_sync(existing, written)
+    with get_user, update, refresh, read, caplog.at_level(logging.WARNING):
+        async with _sync_client(info) as c:
+            resp = await c.post("/api/v1/auth/sync", json={})
+
+    assert resp.status_code == 200
+    lines = [r.getMessage() for r in caplog.records if "[guard:users.email_replaced]" in r.getMessage()]
+    assert lines == (
+        [
+            f"[guard:users.email_replaced] A sign-in replaced the address of account "
+            f"{SUPABASE_ID}, recorded under another sign-in provider, {row_provider!r}"
+        ]
+        if said
+        else []
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_time_zone_longer_than_its_column_is_refused_before_any_write():
+    """The sync writes the address and the other columns in two statements,
+    so a value the second could not store is refused before the first."""
+    from src.server.auth.jwt_bearer import AuthInfo
+
+    existing = _user(SUPABASE_ID, email="old@example.com", timezone=None, last_login_at=None)
+    info = AuthInfo(user_id=SUPABASE_ID, auth_provider="google", email="new@example.com")
+    get_user, update, refresh, read = _existing_sync(existing)
+    with get_user, update as update_mock, refresh as refresh_mock, read:
+        async with _sync_client(info) as c:
+            resp = await c.post("/api/v1/auth/sync", json={"timezone": "x" * 101})
+
+    assert resp.status_code == 422
+    refresh_mock.assert_not_awaited()
+    update_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stored", "sent", "written", "landed"),
+    [
+        (None, "  Ada Lovelace ", "Ada Lovelace", True),  # none stored: the sign-in's
+        (None, "Ada Lovelace", "Ada Lovelace", False),  # one saved since the read stays
+        ("Kept Name", "Ada Lovelace", None, False),  # one stored is the user's
+        (None, "   ", None, False),  # a blank one is no name
+        ("\t ", "Ada Lovelace", "Ada Lovelace", True),  # nor is a blank one stored
+    ],
+)
+async def test_sync_backfills_a_name_only_where_the_account_has_none(stored, sent, written, landed):
+    """An account made by a sign-in that carried no name takes the one a
+    later sign-in brings; a name already stored is never replaced."""
+    from src.server.auth.jwt_bearer import AuthInfo
+
+    existing = _user(SUPABASE_ID, email="a@example.com", name=stored, last_login_at=NOW)
+    info = AuthInfo(user_id=SUPABASE_ID, auth_provider="google", email="a@example.com")
+    get_user, update, refresh, read = _existing_sync(existing)
+    with (
+        get_user,
+        update as update_mock,
+        refresh,
+        read,
+        patch(f"{DB}.db_backfill_user_name", new_callable=AsyncMock, return_value=landed) as backfill,
+        patch(f"{DB}.invalidate_user_profile_cache", new_callable=AsyncMock) as invalidate,
+    ):
+        async with _sync_client(info) as c:
+            resp = await c.post("/api/v1/auth/sync", json={"name": sent})
+
+    assert resp.status_code == 200
+    update_mock.assert_not_awaited()
+    if written:
+        backfill.assert_awaited_once_with(SUPABASE_ID, written, replacing=stored)
+    else:
+        backfill.assert_not_awaited()
+    if landed:
+        invalidate.assert_awaited_once_with(SUPABASE_ID)
+    else:
+        invalidate.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("stored", "written"), [(None, "Ada Lovelace"), ("Kept Name", None)])
+async def test_a_claimed_legacy_account_with_no_name_takes_the_sign_ins(stored, written):
+    from src.server.auth.jwt_bearer import AuthInfo
+
+    info = AuthInfo(user_id=SUPABASE_ID, auth_provider="google", email="me@example.com")
+    get_user, claim, read, create = _first_sync(_user(SUPABASE_ID, email="me@example.com", name=stored))
+    with (
+        get_user,
+        claim,
+        read,
+        create as create_mock,
+        patch(f"{DB}.db_backfill_user_name", new_callable=AsyncMock, return_value=True) as backfill,
+        patch(f"{DB}.invalidate_user_profile_cache", new_callable=AsyncMock),
+    ):
+        async with _sync_client(info) as c:
+            resp = await c.post("/api/v1/auth/sync", json={"name": " Ada Lovelace "})
+
+    assert resp.status_code == 200
+    create_mock.assert_not_awaited()
+    if written:
+        backfill.assert_awaited_once_with(SUPABASE_ID, written, replacing=stored)
+    else:
+        backfill.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_sync_that_finds_no_row_hands_the_kept_providers_to_the_insert(deploy):
+    """The pack's own write can land between this sync's read and its
+    insert, so the insert is told which providers' rows keep their address."""
+    from src.server.auth.jwt_bearer import AuthInfo
+
+    deploy(on_disk=(_kiosk("kiosk_staff"),))
+    info = AuthInfo(user_id=SUPABASE_ID, auth_provider="email", email="placeholder@example.com")
+    get_user, claim, read, create = _first_sync()
+    async with _sync_client(info) as c:
+        with get_user, claim, read, create as create_mock:
+            resp = await c.post("/api/v1/auth/sync", json={})
+
+    assert resp.status_code == 200
+    assert create_mock.await_args.kwargs["email_kept_for"] == frozenset({"kiosk_staff"})
 
 
 # ---------------------------------------------------------------------------
@@ -618,7 +1028,8 @@ async def test_update_preferences_unrelated_other_preference_keys_untouched(clie
 
 
 @pytest.mark.asyncio
-async def test_update_preferences_refuses_feature_overrides(client):
+@pytest.mark.parametrize("column", ["other_preference", "model_preference"])
+async def test_update_preferences_refuses_feature_overrides(client, column):
     """A grant is the server's to write: through this route a user could grant
     themselves a feature the ``grant`` gate keeps from them."""
     with (
@@ -627,7 +1038,7 @@ async def test_update_preferences_refuses_feature_overrides(client):
     ):
         resp = await client.put(
             "/api/v1/users/me/preferences",
-            json={"other_preference": {"feature_overrides": {"claude_oauth": True}}},
+            json={column: {"feature_overrides": {"claude_oauth": True}}},
         )
 
     assert resp.status_code == 422
@@ -656,14 +1067,13 @@ async def test_delete_preferences(client):
             f"{DB}.db_update_user",
             new_callable=AsyncMock,
         ),
-        patch(f"{DB}.granted_override_keys", return_value=["claude_oauth"]),
     ):
         resp = await client.delete("/api/v1/users/me/preferences")
 
     assert resp.status_code == 200
     body = resp.json()
     assert body["success"] is True
-    assert delete.await_args.kwargs == {"keep_overrides": ["claude_oauth"]}
+    delete.assert_awaited_once_with("test-user-123")
 
 
 @pytest.mark.asyncio
@@ -1578,6 +1988,22 @@ async def test_the_summary_after_a_break_is_set_for_the_account_and_never_per_mo
     assert "unknown settings ['cold_compaction']" in refused.json()["detail"]
     assert saved.status_code == 200
     upsert.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_what_a_suggestion_reads_is_one_of_two_or_automatic(client):
+    async with _prefs_endpoint() as upsert:
+        statuses = [
+            (
+                await client.put(
+                    "/api/v1/users/me/preferences", json={"model_preference": {"suggestion_context": value}}
+                )
+            ).status_code
+            for value in ("digest", "thread", None, "auto_thread", [])
+        ]
+
+    assert statuses == [200, 200, 200, 400, 400]
+    assert upsert.await_count == 3
 
 
 @pytest.mark.asyncio

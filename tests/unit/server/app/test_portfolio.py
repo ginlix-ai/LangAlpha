@@ -229,7 +229,7 @@ async def test_add_portfolio_holding_without_currency_leaves_it_to_the_db_layer(
 
 @pytest.mark.asyncio
 async def test_add_portfolio_holding_currency_mismatch_is_a_conflict(client):
-    from src.server.database.portfolio import HoldingCurrencyMismatch
+    from src.packs.finance.database.portfolio import HoldingCurrencyMismatch
 
     message = (
         "600519.SH is held in CNY, so a cost in USD cannot be averaged into it. "
@@ -329,7 +329,7 @@ async def test_update_portfolio_holding(client):
 
 @pytest.mark.asyncio
 async def test_update_portfolio_holding_currency_refusal_is_a_conflict(client):
-    from src.server.database.portfolio import HoldingCurrencyMismatch
+    from src.packs.finance.database.portfolio import HoldingCurrencyMismatch
 
     message = (
         "GBp is a cost in pence, which is stored in GBP. Give the average cost "

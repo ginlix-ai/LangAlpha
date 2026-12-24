@@ -37,6 +37,7 @@ from langchain_core.outputs import ChatGenerationChunk
 from langchain_openrouter import ChatOpenRouter
 from pydantic import Field
 
+from src.config.product import get_product
 from src.llms.cache_markers import scoped_messages
 
 logger = logging.getLogger(__name__)
@@ -193,7 +194,7 @@ class ChatOpenRouterClient(ChatOpenRouter):
         thing, and what has no place on this wire is dropped with a warning rather
         than failing the turn.
         """
-        params = {"app_title": "LangAlpha", "app_url": _app_url(), **params}
+        params = {"app_title": get_product().name, "app_url": _app_url(), **params}
         fields = _field_names()
         request_keys = _request_keys()
 

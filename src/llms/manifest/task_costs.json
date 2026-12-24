@@ -36,31 +36,37 @@
       "metric": "v5.0.1 cost per task (low 0.18, medium 0.41, high 0.56, xhigh 0.65, max 1.01 USD) scaled into v4.3.2 by Claude Fable 5.1's max, the one figure both versions measured (7.629706 in v4.3.2, 12.99 in v5.0.1)",
       "retrieved": "2026-11-17"
     },
-    "gpt-6.2-astra": {
-      "name": "Artificial Analysis, Intelligence Index v5.0.1",
-      "url": "https://artificialanalysis.ai/models/gpt-6-2-astra",
-      "metric": "v5.0.1 cost per task (low 0.66, medium 1.62, high 2.07, xhigh 2.52, max 4.00 USD) scaled into v4.3.2 by Claude Fable 5.1's max, the one figure both versions measured (7.629706 in v4.3.2, 12.99 in v5.0.1)",
-      "retrieved": "2026-11-17"
+    "claude-sonnet-5-6": {
+      "name": "Artificial Analysis, Intelligence Index v5.1",
+      "url": "https://artificialanalysis.ai/models/claude-sonnet-5-6",
+      "metric": "v5.1 cost per task (low 0.55, medium 0.73, high 1.40, xhigh 2.80, max 7.82 USD) scaled into v4.3.2 by Claude Sonnet 5.5's medium, the file's former baseline, which both versions measured (0.483264 in v4.3.2, 0.941224 in v5.1)",
+      "retrieved": "2026-12-21"
+    },
+    "claude-opus-5-6": {
+      "name": "Artificial Analysis, Intelligence Index v5.1",
+      "url": "https://artificialanalysis.ai/models/claude-opus-5-6",
+      "metric": "v5.1 cost per task (low 1.42, medium 1.58, high 2.12, xhigh 3.35, max 11.37 USD) scaled into v4.3.2 by Claude Sonnet 5.5's medium, the file's former baseline, which both versions measured (0.483264 in v4.3.2, 0.941224 in v5.1)",
+      "retrieved": "2026-12-21"
     }
   },
   "baseline": {
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "effort": "medium"
   },
   "models": {
-    "claude-sonnet-5-5": {
-      "low": 0.345161,
-      "medium": 0.483264,
-      "high": 0.88445,
-      "xhigh": 2.012035,
-      "max": 5.460853
+    "claude-sonnet-5-6": {
+      "low": 0.283786,
+      "medium": 0.374966,
+      "high": 0.721128,
+      "xhigh": 1.435147,
+      "max": 4.014302
     },
-    "claude-opus-5-5": {
-      "low": 0.55118,
-      "medium": 1.336009,
-      "high": 1.822505,
-      "xhigh": 3.45911,
-      "max": 5.982012
+    "claude-opus-5-6": {
+      "low": 0.727395,
+      "medium": 0.809812,
+      "high": 1.089464,
+      "xhigh": 1.720263,
+      "max": 5.838421
     },
     "claude-haiku-5-5": {
       "low": 0.024459,
@@ -89,13 +95,6 @@
       "high": 0.331032,
       "xhigh": 0.380604,
       "max": 0.59581
-    },
-    "gpt-6.2-astra": {
-      "low": 0.388651,
-      "medium": 0.95016,
-      "high": 1.21811,
-      "xhigh": 1.480774,
-      "max": 2.348176
     },
     "gpt-6.1-terra": {
       "none": 0.1069,

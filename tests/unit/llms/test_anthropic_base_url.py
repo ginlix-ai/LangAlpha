@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from src.llms.endpoints import anthropic_sdk_base_url
-from src.llms.llm import LLM
+from src.llms.llm import LLM, STREAM_CHUNK_TIMEOUT_S
 
 
 class TestAnthropicSdkBaseUrl:
@@ -73,7 +73,11 @@ class TestClientBuilder:
         client = self._llm(saved).get_llm()
         assert client.anthropic_api_url == "https://example.test/anthropic"
         # What the SDK joins its /v1/messages onto.
-        assert client._client.base_url == httpx.URL("https://example.test/anthropic/")
+        assert str(client._client.base_url) == "https://example.test/anthropic/"
+
+    @pytest.mark.parametrize("model", ["claude-fable-5-2", "claude-fable-5-2-oauth", "deepseek-flash"])
+    def test_a_long_silence_is_not_cut_at_langchains_two_minutes(self, model):
+        assert LLM(model, api_key="k").get_llm().stream_chunk_timeout == STREAM_CHUNK_TIMEOUT_S
 
     def test_stored_value_and_route_identity_are_untouched(self):
         saved = "https://example.test/anthropic/v1"
@@ -94,7 +98,7 @@ class TestClientBuilder:
     def test_no_base_url_leaves_the_sdk_default(self, monkeypatch):
         for name in ("ANTHROPIC_API_URL", "ANTHROPIC_BASE_URL"):
             monkeypatch.delenv(name, raising=False)
-        client = LLM("claude-sonnet-5-5", api_key="test-key").get_llm()
+        client = LLM("claude-sonnet-5-6", api_key="test-key").get_llm()
         assert client.anthropic_api_url == "https://api.anthropic.com"
 
 

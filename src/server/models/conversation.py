@@ -19,7 +19,7 @@ from pydantic import (
 
 from src.server.models.report import PlatformStatus, ReportClient, ReportFollowUp
 
-from src.llms.reasoning import ReasoningLevel
+from src.llms.reasoning import TurnEffort
 from src.server.utils.thread_stamp import SCANNED_CHARS
 
 
@@ -51,6 +51,21 @@ class ThreadVisibilityRequest(BaseModel):
         "workspace; False makes it its starter's alone again, refused once "
         "anyone else has sent a turn in it.",
     )
+
+
+class GroupChatLastPost(BaseModel):
+    """A group chat's newest message or comment, cut short, for its row."""
+
+    author_kind: Literal["member", "bot"]
+    author_name: Optional[str] = Field(None, description="The member's name, or the bot's.")
+    mine: bool = Field(description="The reader wrote it: their own message, not their bot's.")
+    text: str = Field(description="Empty for a post of files alone.")
+    created_at: datetime
+    comment: bool = Field(False, description="It is a comment on one of the chat's messages.")
+    file_names: list[str] = Field(
+        default_factory=list, description="Its first three files' names, in the order attached."
+    )
+    file_count: int = Field(0, description="How many files it carries.")
 
 
 class WorkspaceThreadListItem(BaseModel):
@@ -113,6 +128,37 @@ class WorkspaceThreadListItem(BaseModel):
         description="The thread's own fast mode, picked in its composer. "
         "NULL = follows the user's Settings.",
     )
+    bot_id: Optional[str] = Field(
+        None,
+        description="The bot this thread belongs to: its conversation, or "
+        "work it handed off. Null for every other thread.",
+    )
+    bot_role: Optional[Literal["conversation", "work"]] = Field(
+        None,
+        description="conversation: the bot's own conversation; work: a "
+        "thread the bot handed work to; null: no bot's.",
+    )
+    group_chat: bool = Field(
+        False,
+        description="A shared workspace's group chat: members write to each other "
+        "and call their own bots there, and no agent runs in it. Default lists "
+        "leave group chats out; ``GET /threads?workspace_id=…&group_chats=true`` "
+        "lists them.",
+    )
+    last_post: Optional[GroupChatLastPost] = Field(
+        None, description="Only on a group chat's row in its list: its newest message."
+    )
+    bot_count: Optional[int] = Field(
+        None, description="Only on a group chat's row in its list: the bots added to it, "
+        "not those on the whole workspace."
+    )
+    handle: Optional[str] = Field(
+        None,
+        description="The thread's handle (``launch-plan-4821``), which "
+        "resolves to it through ``GET /threads/by-handle/{handle}``. Null where "
+        "the deployment gives threads no handles, or for a thread too new to "
+        "have one yet.",
+    )
     turn_count: Optional[int] = Field(
         None,
         description="Number of turns (user queries) in the thread; only the "
@@ -148,6 +194,9 @@ class WorkspaceThreadListItem(BaseModel):
         data = handler(self)
         if isinstance(data, dict) and data.get("shared") is None:
             data.pop("shared", None)
+        if isinstance(data, dict) and not data.get("group_chat"):
+            data.pop("last_post", None)
+            data.pop("bot_count", None)
         return data
 
     # Lifecycle enrichment (thread-lifecycle v6) — derived from the latest
@@ -196,7 +245,7 @@ class WorkspaceThreadListItem(BaseModel):
             "workspace_id": "ws-abc123",
             "thread_index": 0,
             "current_status": "completed",
-            "msg_type": "ptc",
+            "msg_type": "agent",
             "title": "Tesla Stock Analysis",
             "platform": "market_view:TSLA",
             "is_shared": False,
@@ -204,6 +253,15 @@ class WorkspaceThreadListItem(BaseModel):
             "updated_at": "2025-10-15T14:45:00Z",
         },
     })
+
+
+class ThreadByHandleResponse(BaseModel):
+    """A thread a handle (or an id) resolves to."""
+
+    thread_id: str
+    workspace_id: str
+    handle: Optional[str] = None
+    title: Optional[str] = None
 
 
 class WorkspaceThreadsListResponse(BaseModel):
@@ -355,15 +413,21 @@ class ThreadCreateRequest(BaseModel):
         description="IANA timezone identifier (e.g., 'America/New_York'); "
         "localizes relative-time resolution during title generation.",
     )
+    llm_model: Optional[str] = Field(
+        default=None,
+        max_length=255,
+        description="The model the first message will be sent to, null for the "
+        "account's default. The thread does not keep it.",
+    )
     subagents_allowed: Optional[bool] = Field(
         default=None,
         description="The thread's subagent switch; omitted, or the side the "
         "user's default (other_preference.subagents_default) is on, the thread "
         "follows that default until a PATCH switches it.",
     )
-    reasoning_effort: Optional[ReasoningLevel] = Field(
+    reasoning_effort: Optional[TurnEffort] = Field(
         default=None,
-        description="The thread's own reasoning effort; omitted, the thread "
+        description="The thread's own reasoning effort, or `persistent`; omitted, the thread "
         "follows the user's Settings until a PATCH sets one.",
     )
     fast_mode: Optional[bool] = Field(
@@ -377,11 +441,19 @@ class ThreadCreateRequest(BaseModel):
         "everyone in it; omitted, it is the starter's alone until they share "
         "it. Ignored anywhere else.",
     )
+    group_chat: bool = Field(
+        default=False,
+        description="Make a group chat of a shared workspace: shared with everyone "
+        "in it, where members write and call their own bots and no agent runs. "
+        "Needs a title; the agent's settings above do not apply.",
+    )
 
     @model_validator(mode="after")
     def _something_titles_the_thread(self) -> "ThreadCreateRequest":
         # The row is born with a title: the one named, else the stamp of the
         # first message. With neither there is nothing to stamp or generate.
+        if self.group_chat and not (self.title or "").strip():
+            raise ValueError("a group chat needs a title")
         if self.title is None and not self.first_query:
             raise ValueError("first_query or title is required")
         return self
@@ -417,6 +489,7 @@ class ThreadCreateResponse(BaseModel):
     workspace_id: str
     thread_index: Optional[int] = None
     title: Optional[str] = None
+    group_chat: bool = False
     msg_type: str
     subagents_allowed: Optional[bool] = Field(
         None,
@@ -464,10 +537,10 @@ class ThreadUpdateRequest(BaseModel):
         "default, so it moves when the default does; the other side is the "
         "thread's own and stays whatever the default does.",
     )
-    reasoning_effort: Optional[ReasoningLevel] = Field(
+    reasoning_effort: Optional[TurnEffort] = Field(
         None,
         description="The thread's reasoning effort from its next turn, any "
-        "level of the vocabulary: a turn clamps it to what the thread's model "
+        "level of the vocabulary or `persistent`: a turn clamps it to what the thread's model "
         "offers, since the model can change under it. null returns the thread "
         "to the user's Settings.",
     )

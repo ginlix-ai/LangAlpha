@@ -12,7 +12,7 @@ import { CommentSurfaceContext } from '@/pages/ChatAgent/components/viewers/html
 import type { DriveEntry, DriveVersion, DriveVersions } from '@/types/drive';
 import { useDriveContext } from '../driveContext';
 import { bodyTakesComments } from '../bodyComments';
-import { noneCategory, showsExtract } from '../driveBody';
+import { noneCategory, readsAsText, showsExtract } from '../driveBody';
 import { nameOf } from '../drivePaths';
 import { fileAddress, memoState, resolveFileView, type FileView, type MemoView } from '../memoMarks';
 import type { DriveEditor } from '../useDriveEditor';
@@ -38,7 +38,7 @@ function bodyError(err: unknown): FileError | null {
  * whose last save can be undone says so under its header.
  */
 export function DriveFilePane({
-  path, entry, entryError, onRetry, fileView, versions: versionsQuery, mobile, editor, head, imageLoader, onOpenLink, commentAsk = null, onCommentAsked,
+  path, entry, entryError, onRetry, fileView, versions: versionsQuery, mobile, editor, head, imageLoader, onOpenLink, commentAsk = null, onCommentAsked, section = null,
 }: {
   path: string;
   entry: DriveEntry | undefined;
@@ -57,12 +57,14 @@ export function DriveFilePane({
   /** What of the file's comments the address asks to show, once: one comment, or the list. */
   commentAsk?: DriveCommentAsk | null;
   onCommentAsked?: () => void;
+  /** The section of an HTML file the address opens it at. */
+  section?: string | null;
 }) {
-  const { space, actions, go, leaveEditor, ask, host } = useDriveContext();
+  const { here: { ref: space, allows }, actions, go, leaveEditor, ask, host } = useDriveContext();
   // The same read the page holds for this file, so a Word text can ask it again.
   const entryQuery = useDriveEntry(space, path);
   const { session } = editor;
-  const [htmlSource, setHtmlSource] = useState(false);
+  const [askedSource, setAskedSource] = useState(false);
   const [comparing, setComparing] = useState<string | null>(null);
   // The body a viewer failed on (a PDF or workbook it could not parse, a page framed with no bridge), by its bytes.
   const [failedBody, setFailedBody] = useState<string | null>(null);
@@ -76,6 +78,8 @@ export function DriveFilePane({
   const { docVersion, viewed, shownEntry, body: shown, mode, bodyKey } = shownDocument;
   const isText = !!shownEntry?.is_text && mode !== 'none';
   const isHtml = mode === 'html';
+  const hasSource = isHtml && !!shownEntry && readsAsText(shownEntry);
+  const htmlSource = askedSource && hasSource;
 
   const comments = useDriveFileComments({
     entry,
@@ -95,7 +99,7 @@ export function DriveFilePane({
   /** Every move between views and versions, written as the address reads it. */
   const goTo = (next: { view?: MemoView; version?: number | null; against?: number | null }) => {
     const nextView = next.view ?? view;
-    const to = resolveFileView(entry, { tab: nextView === 'document' ? null : nextView, version: next.version ?? null, against: next.against ?? null }, false, kept);
+    const to = resolveFileView(entry, { tab: nextView === 'document' ? null : nextView, version: next.version ?? null, against: next.against ?? null }, false, kept, allows.keepsVersions);
     const move = () => go({ file: path, ...fileAddress(to) });
     if (session) leaveEditor(move);
     else move();
@@ -113,6 +117,7 @@ export function DriveFilePane({
 
   const name = entry?.name ?? nameOf(path);
 
+  const onDocumentFailed = (failed: boolean) => setFailedBody(failed ? bodyKey : null);
   const documentView = ((): BodyView => {
     // An open editor keeps its text on screen even when the file goes from under it.
     if (session && entry) {
@@ -143,15 +148,16 @@ export function DriveFilePane({
       return { kind: 'extract', entry, seq: viewed?.seq ?? entry.version, sha: shownEntry.sha256, source };
     }
     const content = shown.data?.content;
-    if (isHtml && content != null) {
+    // Its page is framed at an address of its own; only its source waits for the text.
+    if (isHtml && (content != null || (!htmlSource && !shown.error))) {
       return {
         kind: 'html',
         name: entry.name,
-        content,
+        content: content ?? null,
         source: htmlSource,
-        page: shownEntry?.sha256 ? { entryId: entry.id, sha: shownEntry.sha256, seq: viewed?.seq ?? null, at: viewed?.seq ?? entry.version } : null,
+        page: { entryId: entry.id, path: entry.path, sha: shownEntry?.sha256 ?? null, seq: viewed?.seq ?? entry.version, section },
         comments: comments.target,
-        onDocumentFailed: (failed) => setFailedBody(failed ? bodyKey : null),
+        onDocumentFailed,
       };
     }
     return {
@@ -166,7 +172,7 @@ export function DriveFilePane({
       onRetry: () => void shown.refetch(),
       seq: viewed?.seq ?? null,
       comments: comments.target,
-      onDocumentFailed: (failed) => setFailedBody(failed ? bodyKey : null),
+      onDocumentFailed,
     };
   })();
 
@@ -184,7 +190,7 @@ export function DriveFilePane({
     main = <MemoAuthors entry={entry} onPick={(seq) => goTo({ view: 'changes', version: seq })} />;
   }
 
-  const editable = view === 'document' && isText && docVersion === null && !head.isError;
+  const editable = allows.change && view === 'document' && isText && docVersion === null && !head.isError;
   return (
     <section
       className="drive-file"
@@ -204,7 +210,7 @@ export function DriveFilePane({
           mobile={mobile}
           editor={editor}
           edit={!editable ? 'none' : head.data?.version && !head.isPlaceholderData ? 'ready' : 'waiting'}
-          html={view === 'document' && isHtml && docVersion === null ? { source: htmlSource, toggle: () => setHtmlSource((s) => !s) } : null}
+          html={view === 'document' && hasSource && docVersion === null ? { source: htmlSource, toggle: () => { setAskedSource((s) => !s); setFailedBody(null); } } : null}
           // The tools show only over a body the comment layer draws on.
           comments={bodyTakesComments(documentView, failedBody !== null && failedBody === bodyKey) ? comments.tools : null}
         >

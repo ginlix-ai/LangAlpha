@@ -10,7 +10,7 @@ const h = vi.hoisted(() => ({
   saves: [] as Array<{ resolve: () => void; reject: (e: Error) => void }>,
 }));
 
-vi.mock('@/pages/Dashboard/utils/api', () => ({
+vi.mock('@/api/user', () => ({
   updateCurrentUser: () => new Promise<void>((resolve, reject) => { h.saves.push({ resolve, reject }); }),
 }));
 vi.mock('@/hooks/useUser', () => ({ useUser: () => ({ user: { timezone: 'America/New_York' } }) }));

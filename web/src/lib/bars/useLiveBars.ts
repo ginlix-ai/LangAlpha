@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useEffectEvent, useRef } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import {
-  advanceWatermark,
+  nextBarsCursor,
   dedupeMergeByTime,
   fetchBarsDelta,
   shouldSkipPollWhileWsHealthy,
 } from './chartDataLoaders';
+import { IntradayUpdates, sameBar } from './intradayUpdates';
 import { DELTA_POLL_CADENCE_MS, INTERVAL_SECONDS } from './chartConstants';
 import type { ChartBar, LoaderMeta } from './marketProtocol';
+import { basisOf, fillBasis, isRebuilt, type SeriesBasis } from './seriesBasis';
 import type { Freshness } from '@/types/market';
 
 /** Currency/watermark surfaced by a delta poll, forwarded to `onMeta`. */
@@ -20,35 +22,9 @@ export interface LiveBarsMeta {
   freshness?: Freshness | null;
 }
 
-/** What a served series is on: a new revision or adjustment basis means the
- *  server rebuilt its history rather than extending it. */
-interface SeriesBasis {
-  revision?: number;
-  priceTreatment?: string;
-}
-
-function basisOf(meta: Partial<LoaderMeta>): SeriesBasis {
-  return { revision: meta.revision, priceTreatment: meta.priceTreatment };
-}
-
-function differs<T>(a: T | undefined, b: T | undefined): boolean {
-  return a != null && b != null && a !== b;
-}
-
-/** A side that does not say proves nothing: an older backend's load carries no revision. */
-function isRebuilt(known: SeriesBasis, served: SeriesBasis): boolean {
-  return differs(known.revision, served.revision) || differs(known.priceTreatment, served.priceTreatment);
-}
-
-/** *primary* where it says, *fallback* where it does not. */
-function fillBasis(primary: SeriesBasis, fallback: SeriesBasis): SeriesBasis {
-  return {
-    revision: primary.revision ?? fallback.revision,
-    priceTreatment: primary.priceTreatment ?? fallback.priceTreatment,
-  };
-}
-
 export interface UseLiveBarsOptions {
+  /** Match the clock used for the initial history and backfill. */
+  chartTz?: string;
   /** Whether the poll is armed. MarketChart: `effectiveChartMode === 'custom'`; ChartWidget: `true`. */
   enabled: boolean;
   /**
@@ -63,6 +39,7 @@ export interface UseLiveBarsOptions {
    * forming bar.
    */
   lastWsTickRef: RefObject<number>;
+  reconcileDaily?: (head: ChartBar, phase: string | null, started: number) => ChartBar;
   /**
    * Called only when the timeline actually moved — a new bar was appended or the
    * forming head's OHLCV was revised. `dataRef.current` is already updated to
@@ -77,7 +54,7 @@ export interface UseLiveBarsOptions {
    */
   onMeta?: (meta: LiveBarsMeta) => void;
   /**
-   * Venue market phase (`pre|open|post|closed`) from the loader seed or a
+   * Venue market phase (`overnight|pre|open|post|closed`) from the loader seed or a
    * delta poll — calendar-derived server-side. Fires only when a payload
    * carries one; drives closed-market presentation (price-line label,
    * header badge).
@@ -101,21 +78,18 @@ export interface UseLiveBarsOptions {
 }
 
 export interface LiveBarsController {
+  /** The first read can overlap the socket subscription. */
+  beginLoad: (lastTick?: number) => void;
+  applyTick: (tick: ChartBar) => ChartBar[];
+
   /**
-   * Seed the delta-poll watermark, currency and series basis from the initial
-   * loader's metadata. No-op on `undefined`; only overwrites the watermark when
-   * the meta carries one, and forwards currency to `onMeta` whenever meta is
-   * present.
+   * Finish the initial load after assigning dataRef. Replay buffered ticks,
+   * then publish any metadata and seed the cursor.
    */
   seedMeta: (meta: LoaderMeta | LiveBarsMeta | null | undefined) => void;
-  /**
-   * The initial loader came back without bars, from an error or an empty
-   * answer alike: a provider miss mid-rebuild can be either. The reload a
-   * rebuild asked for cleared the chart, so the polls would hold for good on
-   * a blank one; instead the next tick asks for it again. A no-op when no
-   * rebuild is pending.
-   */
-  loadFailed: () => void;
+  /** A rebuild always needs another load. Also retry a failed minute
+   * request on the next poll, but leave a genuine empty session alone. */
+  loadFailed: (reason?: 'error' | 'empty') => void;
 }
 
 /**
@@ -127,7 +101,7 @@ export interface LiveBarsController {
  * even without a WS feed. While WS drives the forming bar (1min + fold
  * intervals) the poll skips — except the periodic ≤60s reconcile
  * (shouldSkipPollWhileWsHealthy), the authoritative correction for fold volume
- * drift, buckets missed during a tab suspend (WS gap-fill only covers 1min),
+ * drift, buckets missed during a tab suspend or a socket reconnect,
  * server-side revisions, and MA/RSI.
  *
  * The hook owns the `watermark` + `lastReconcile` cursors and resets the
@@ -137,7 +111,7 @@ export interface LiveBarsController {
 export function useLiveBars(
   symbol: string,
   interval: string,
-  { enabled, dataRef, lastWsTickRef, onBars, onMeta, onPhase, onFreshness, onRebuilt }: UseLiveBarsOptions,
+  { enabled, chartTz, dataRef, lastWsTickRef, onBars, reconcileDaily, onMeta, onPhase, onFreshness, onRebuilt }: UseLiveBarsOptions,
 ): LiveBarsController {
   // Backend epoch-ms high-water mark for delta polls (`after=`).
   const watermarkRef = useRef<number | null>(null);
@@ -156,16 +130,14 @@ export function useLiveBars(
   const liveSymbol = useEffectEvent(() => symbol);
   const liveInterval = useEffectEvent(() => interval);
 
-  // Callbacks read through effect events and refs so a new closure each render
-  // doesn't tear down and re-arm the poll interval. onMeta and onPhase stay on
-  // refs: seedMeta calls them from the loader, outside any effect.
+  const reconcile = useEffectEvent((head: ChartBar, phase: string | null, started: number) =>
+    reconcileDaily?.(head, phase, started) ?? head);
   const emitBars = useEffectEvent(onBars);
-  const onMetaRef = useRef(onMeta);
-  onMetaRef.current = onMeta;
-  const onPhaseRef = useRef(onPhase);
-  onPhaseRef.current = onPhase;
-  const onFreshnessRef = useRef(onFreshness);
-  onFreshnessRef.current = onFreshness;
+  // seedMeta also publishes these from outside the poll effect.
+  const callbacks = useRef({ onMeta, onPhase, onFreshness });
+  useLayoutEffect(() => {
+    callbacks.current = { onMeta, onPhase, onFreshness };
+  }, [onMeta, onPhase, onFreshness]);
   const emitRebuilt = useEffectEvent(onRebuilt);
   // The basis the bars on screen were served on, and the one a poll found the
   // series rebuilt to while the component reloads; polls hold while it is set.
@@ -188,10 +160,39 @@ export function useLiveBars(
     rebuiltToRef.current = null;
     reloadedForRef.current = null;
     reloadFailedRef.current = false;
-    onFreshnessRef.current?.(null);
+    callbacks.current.onFreshness?.(null);
   }, [symbol, interval]);
 
+  const loadId = useRef(0);
+  const intraday = useRef<IntradayUpdates | null>(null);
+  const refresh = useRef<(() => void) | null>(null);
+  const beginLoad = useCallback((lastTick?: number) => {
+    // A history retry can replace even a daily series during a poll.
+    loadId.current++;
+    reloadFailedRef.current = false;
+    watermarkRef.current = null;
+    intraday.current = interval === '1day' ? null : new IntradayUpdates(INTERVAL_SECONDS[interval], lastTick);
+    intraday.current?.begin();
+    lastWsTickRef.current = 0;
+  }, [interval, lastWsTickRef]);
+
+  const applyTick = useCallback((tick: ChartBar) => {
+    const current = dataRef.current;
+    const next = intraday.current?.accept(current, tick) ?? current;
+    if (next !== current) {
+      lastWsTickRef.current = Date.now();
+      dataRef.current = next;
+      if (next.at(-1)!.time - current.at(-1)!.time > INTERVAL_SECONDS[interval]) refresh.current?.();
+    }
+    return next;
+  }, [interval, dataRef, lastWsTickRef]);
+
   const seedMeta = useCallback((meta: LoaderMeta | LiveBarsMeta | null | undefined) => {
+    if (intraday.current) {
+      const bars = dataRef.current;
+      dataRef.current = intraday.current.seed(bars);
+      if (dataRef.current !== bars) lastWsTickRef.current = Date.now();
+    }
     if (!meta) return;
     if (meta.watermark != null) watermarkRef.current = meta.watermark;
     // The basis is what the bars on screen were loaded on, so the load's own
@@ -201,40 +202,39 @@ export function useLiveBars(
     basisRef.current = rebuiltToRef.current ? fillBasis(seeded, rebuiltToRef.current) : seeded;
     rebuiltToRef.current = null;
     reloadFailedRef.current = false;
-    onMetaRef.current?.({
+    callbacks.current.onMeta?.({
       currency: meta.currency,
       displayDecimals: meta.displayDecimals,
       watermark: meta.watermark,
     });
-    if (meta.marketPhase) onPhaseRef.current?.(meta.marketPhase);
-    if (meta.freshness) onFreshnessRef.current?.(meta.freshness);
+    if (meta.marketPhase) callbacks.current.onPhase?.(meta.marketPhase);
+    if (meta.freshness) callbacks.current.onFreshness?.(meta.freshness);
     if (meta.nextChangeAt != null) {
       nextChangeAtRef.current = meta.nextChangeAt;
       armBoundaryRef.current?.();
     }
-  }, []);
+  }, [dataRef, lastWsTickRef]);
 
-  const loadFailed = useCallback(() => {
-    if (rebuiltToRef.current) reloadFailedRef.current = true;
-  }, []);
+  const loadFailed = useCallback((reason: 'error' | 'empty' = 'empty') => {
+    intraday.current = null;
+    reloadFailedRef.current = !!rebuiltToRef.current || (interval === '1min' && reason === 'error');
+  }, [interval]);
 
   useEffect(() => {
     if (!enabled) return;
     let aborted = false;
 
+    let pending = false;
     const poll = async () => {
-      if (aborted) return;
-      // The reload after a rebuild owns the next render, so the poll holds
-      // while it is out. One that failed left the chart blank, and nothing
-      // else would send it again: send it on this tick, ahead of the WS skip,
-      // since a feed folding into no bars covers nothing.
-      if (rebuiltToRef.current) {
-        if (reloadFailedRef.current) {
-          reloadFailedRef.current = false;
-          emitRebuilt();
-        }
+      if (aborted || pending) return;
+      // A socket tick cannot repair an empty chart. Run the initial loader
+      // again so it also seeds indicators, the cursor and history paging.
+      if (reloadFailedRef.current) {
+        reloadFailedRef.current = false;
+        emitRebuilt();
         return;
       }
+      if (rebuiltToRef.current) return;
       const now = Date.now();
       // Skip while WS drives the forming bar — except the periodic reconcile
       // (WS_RECONCILE_POLL_MS), which always gets through as the authoritative
@@ -246,14 +246,19 @@ export function useLiveBars(
       if (dataRef.current.length === 0) return;
       lastReconcileRef.current = now;
 
+      const requestLoad = loadId.current;
+      const feed = intraday.current;
+      pending = true;
+      feed?.begin();
       const sym = liveSymbol();
       const iv = liveInterval();
       try {
         // Delta-poll: records newer than the stored watermark (server-side
         // `after=`) PLUS the re-served forming head bar, falling back to a full
         // re-fetch when the protocol endpoint is absent. Merged by bar time.
-        const delta = await fetchBarsDelta(sym, iv, watermarkRef.current);
-        if (aborted) return;
+        const started = Date.now();
+        const delta = await fetchBarsDelta(sym, iv, watermarkRef.current, { chartTz });
+        if (aborted || loadId.current !== requestLoad || intraday.current !== feed) return;
         // Post-await staleness (belt and braces): the effect re-runs on
         // symbol/interval change (deps) which aborts in-flight polls via the
         // cleanup, AND we re-check the live values here to drop a response that
@@ -264,8 +269,10 @@ export function useLiveBars(
         // A rebuilt series answers `after=` with its new tail only; merged, it
         // would sit next to history on the old basis and corrupt returns and
         // indicators. Hand it to a full reload instead.
-        const served = basisOf(delta.meta);
-        if (isRebuilt(basisRef.current, served)) {
+        const { basis: served, watermark, rebuilt } = nextBarsCursor(iv, {
+          basis: basisRef.current, watermark: watermarkRef.current,
+        }, delta.meta);
+        if (rebuilt) {
           // A reload for this very basis came back on another: the loader and
           // the poll read different series. Reloading again would loop and
           // merging would mix the two, so the polls hold until either moves.
@@ -277,23 +284,17 @@ export function useLiveBars(
           return;
         }
         reloadedForRef.current = null;
-        basisRef.current = fillBasis(basisRef.current, served);
-
-        // Forward-only against jitter, but a watermark a full bucket older means
-        // the server envelope was rebuilt — adopt it or the cursor strands past
-        // every server bar (see advanceWatermark).
-        watermarkRef.current = advanceWatermark(
-          watermarkRef.current, delta.meta.watermark, INTERVAL_SECONDS[iv] ?? 60,
-        );
+        basisRef.current = served;
+        watermarkRef.current = watermark;
         if (delta.meta.currency) {
-          onMetaRef.current?.({
+          callbacks.current.onMeta?.({
             currency: delta.meta.currency,
             displayDecimals: delta.meta.displayDecimals,
             watermark: delta.meta.watermark,
           });
         }
-        if (delta.meta.marketPhase) onPhaseRef.current?.(delta.meta.marketPhase);
-        if (delta.meta.freshness) onFreshnessRef.current?.(delta.meta.freshness);
+        if (delta.meta.marketPhase) callbacks.current.onPhase?.(delta.meta.marketPhase);
+        if (delta.meta.freshness) callbacks.current.onFreshness?.(delta.meta.freshness);
         if (delta.meta.nextChangeAt != null) {
           nextChangeAtRef.current = delta.meta.nextChangeAt;
           armBoundaryRef.current?.();
@@ -303,34 +304,26 @@ export function useLiveBars(
         if (bars.length === 0) return;
 
         const current = dataRef.current;
-        const prevLast = current[current.length - 1];
-        const lastKnown = prevLast?.time ?? 0;
-        // time > lastKnown appends a new bar; time == lastKnown is the re-served
-        // forming head bar (its OHLCV moved). dedupeMergeByTime prefers the
-        // incoming bar on a tie, so it replaces the stale head in place and
-        // appends new bars — without trim-and-reappend's failure mode of
-        // dropping the head bar when the delta doesn't re-include it.
-        const newer = bars.filter((b) => b.time >= lastKnown);
-        if (newer.length === 0) return;
+        const prevLast = current.at(-1);
+        if (!prevLast) return;
+        const newer = feed ? feed.corrections(current, bars, delta.meta.cached) : bars.filter(b => b.time >= prevLast.time);
+        if (!newer.length) return;
+        if (iv === '1day') {
+          newer[newer.length - 1] = reconcile(newer.at(-1)!, delta.meta.marketPhase ?? null, started);
+        }
+        if (newer.length === 1 && sameBar(prevLast, newer[0])) return;
         const { merged } = dedupeMergeByTime(current, newer);
-
-        // Redraw only when something actually moved — a forming bar re-served
-        // unchanged is common, and skipping the redraw avoids a full setData
-        // (and its overlay/annotation recompute) every poll tick.
-        const head = merged[merged.length - 1];
-        const headChanged = !prevLast ||
-          head.open !== prevLast.open || head.high !== prevLast.high ||
-          head.low !== prevLast.low || head.close !== prevLast.close ||
-          head.volume !== prevLast.volume;
-        const changed = merged.length !== current.length || headChanged;
-        if (!changed) return;
-
+        const headChanged = !sameBar(prevLast, merged.at(-1)!);
         dataRef.current = merged;
         emitBars(merged, { headChanged });
       } catch (err) {
         const e = err as { name?: string };
-        if (e?.name === 'AbortError' || e?.name === 'CanceledError') return;
+        if (aborted || e?.name === 'AbortError' || e?.name === 'CanceledError') return;
+        lastReconcileRef.current = 0;
         console.debug('[useLiveBars] delta poll failed:', err);
+      } finally {
+        pending = false;
+        if (!aborted) feed?.end();
       }
     };
 
@@ -362,21 +355,26 @@ export function useLiveBars(
     // A tab returning from suspension polls immediately: WS resumes ticking
     // right away (masking the hole from the skip check), and waiting out the
     // reconcile window would leave missed buckets on screen for up to a minute.
-    const onVisibility = () => {
-      if (document.visibilityState !== 'visible') return;
+    const refreshNow = () => {
       lastReconcileRef.current = 0;
       poll();
     };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshNow();
+    };
+    refresh.current = refreshNow;
     document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
       aborted = true;
+      if (pending) intraday.current?.end();
+      refresh.current = null;
       clearInterval(timer);
       if (boundaryTimer != null) clearTimeout(boundaryTimer);
       armBoundaryRef.current = null;
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [symbol, interval, enabled, dataRef, lastWsTickRef]);
+  }, [symbol, interval, enabled, chartTz, dataRef, lastWsTickRef]);
 
-  return { seedMeta, loadFailed };
+  return { seedMeta, loadFailed, beginLoad, applyTick };
 }

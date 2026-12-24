@@ -2,7 +2,7 @@
 """Market intel snapshots: options chains, market movers, and live quotes."""
 
 from typing import Optional, Dict, Any, Callable, List, Tuple
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 import logging
 
 from langchain_core.runnables import RunnableConfig
@@ -12,25 +12,25 @@ from .display import (
     _symbol_currency,
     resolve_listing,
     resolve_ref,
-    venue_phase,
 )
 from .quote_format import (
     block_clock,
-    current_price,
+    current_figures,
     format_quote_block,
+    print_phase,
     stamp_quote,
 )
 from src.data_client import fallbacks, get_financial_data_provider
 from src.data_client.base import MoverRow
 from src.data_client.freshness import is_live
-from src.data_client.ginlix_data.directory import fill_quote_names
-from src.data_client.ginlix_data.option_snapshots import feed_lag, snapshot_row
+from src.data_client.langalpha_data.directory import fill_quote_names
+from src.data_client.langalpha_data.option_snapshots import feed_lag, snapshot_row
 from src.data_client.normalize import listing_currency
-from src.data_client.ginlix_data.pagination import follow_cursor
+from src.data_client.langalpha_data.pagination import follow_cursor
 from src.data_client.market_data_provider import snapshot_key
 from src.observability import stamp_tool_provider
 from src.server.services.cache.quote_cache_service import QuoteCacheService
-from src.utils.market_hours import ET
+from src.packs.finance.market_hours import ET
 from market_protocol import AssetClass, InstrumentRef, MarketPhase, display_spelling, to_legacy_api
 
 from ._shared import _get_user_id, _mark_failure, _mark_no_data
@@ -152,12 +152,14 @@ async def fetch_options_chain(
             )
         lines.append("")
 
-        # Each contract carries its snapshot's session (close, change,
-        # volume), which the table below and the card both print.
-        contracts = [
-            {**c, "session": snapshot_map.get(c.get("ticker"), {}).get("session") or None}
-            for c in results
-        ]
+        contracts = []
+        for contract in results:
+            snap = snapshot_map.get(contract.get("ticker"), {})
+            contracts.append({
+                **contract,
+                "session": snap.get("session") or None,
+                **{k: snap[k] for k in ("implied_volatility", "greeks", "open_interest") if k in snap},
+            })
         if not contracts and not truncated:
             lines.append("No contracts found matching the given criteria.")
         elif contracts:
@@ -181,6 +183,7 @@ async def fetch_options_chain(
             "market_status": market_status,
             "truncated": truncated,
             "currency": cur.currency,
+            "timezone": "America/New_York",
             "as_of_ts": int(retrieved_at.timestamp() * 1000),
         }
         return content, artifact
@@ -243,10 +246,6 @@ def _movers_error(message: str) -> Tuple[str, Dict[str, Any]]:
 # What "significant volume" means for a mover: the money traded in its session.
 _MIN_TRADED_VALUE = 100_000
 
-# How long after the bell the closing auction's print can report.
-_CLOSING_CROSS_REPORT = timedelta(seconds=10)
-
-
 class MoverCardRow(MoverRow):
     """A mover as the text and the card read it. The name and the currency are
     the tool's to add: the source names no mover, and a price is in its
@@ -258,21 +257,17 @@ class MoverCardRow(MoverRow):
 
 def _trade_session(ref: Optional[InstrumentRef], at: Optional[datetime], day: date) -> str:
     """A mover's last trade time (ET), dated when it is not *day*'s, and the
-    session it printed in.
-
-    A print in the seconds after the close is the closing auction's, which
-    crosses at the close and reports a moment later.
-    """
+    session it printed in (:func:`print_phase`)."""
     if at is None:
         return "N/A"
     when = f"{at:%H:%M}" if at.date() == day else f"{at:%Y-%m-%d %H:%M}"
-    phase = venue_phase(ref, at)
-    if phase is MarketPhase.POST and venue_phase(ref, at - _CLOSING_CROSS_REPORT) is MarketPhase.REGULAR:
-        phase = MarketPhase.REGULAR
+    phase = print_phase(ref, at)
     if phase is MarketPhase.REGULAR:
         return f"{when} Regular Hours"
     if phase in (MarketPhase.PRE, MarketPhase.POST):
         return f"{when} Extended Hours"
+    if phase is MarketPhase.OVERNIGHT:
+        return f"{when} Overnight"
     return when
 
 
@@ -389,6 +384,9 @@ async def fetch_market_movers(
         return _movers_error(str(e))
 
 
+_MAX_QUOTE_SYMBOLS = 20
+
+
 async def fetch_quote(
     symbols: List[str],
     asset_type: str = "stocks",
@@ -402,9 +400,16 @@ async def fetch_quote(
         asset_type = "stocks"
     asset_class = AssetClass.INDEX if asset_type == "indices" else AssetClass.EQUITY
     # Two spellings of one listing (BRK.B, BRK-B) ask for it once.
-    syms = list(dict.fromkeys(display_spelling(s) for s in (symbols or []) if s and s.strip()))[:20]
+    syms = list(dict.fromkeys(display_spelling(s) for s in (symbols or []) if s and s.strip()))
     if not syms:
         return "No symbols provided.", empty
+    # Refused rather than cut: a quietly dropped tail reads as quoted.
+    if len(syms) > _MAX_QUOTE_SYMBOLS:
+        return (
+            f"Too many symbols: {len(syms)} given, up to {_MAX_QUOTE_SYMBOLS} per call. "
+            f"Split them into calls of {_MAX_QUOTE_SYMBOLS} or fewer.",
+            empty,
+        )
     try:
         # The class decides a bare alias: on the stocks path COMP is Compass,
         # not the Nasdaq Composite. A spelling only an index has (^GSPC, I:SPX,
@@ -446,7 +451,7 @@ async def fetch_quote(
             snap.update(stamp_quote(snap, retrieved_at, ref=ref))
             # The row's price is the one its line shows: the last trade, which
             # before the open is all a snapshot has.
-            snap["price"] = current_price(snap)
+            snap["price"], snap["change"], snap["change_percent"] = current_figures(snap, retrieved_at)
             # The card prints each row in its listing currency; an index level
             # is a bare number, so index rows carry none, and neither does a
             # listing on a venue the protocol does not know.

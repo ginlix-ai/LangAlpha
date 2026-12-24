@@ -49,49 +49,7 @@
     "warningTitle": "Server saved with warnings"
   },
   "brokerages": {
-    "capabilities": {
-      "market_data": {
-        "label": "Market data and research",
-        "desc": "Quotes, charts, fundamentals, filings and screeners. Nothing about your account."
-      },
-      "watchlists": {
-        "label": "Watchlists",
-        "desc": "Read your watchlists, add or remove symbols, and create or delete whole lists."
-      },
-      "scanners": {
-        "label": "Saved scanners",
-        "desc": "Read the screeners you have saved, and create, run or change them."
-      },
-      "alerts": {
-        "label": "Price alerts",
-        "desc": "Read your price alerts and the ones that fired, and create, change or delete them."
-      },
-      "charts": {
-        "label": "Saved charts",
-        "desc": "Read your saved chart layouts, and change their settings and the indicators on them."
-      },
-      "account": {
-        "label": "Account and positions",
-        "desc": "Balances, holdings and order history. Reading only."
-      },
-      "paper_trading": {
-        "label": "Paper trading",
-        "desc": "Trade in the broker's simulated account. It has its own cash and positions, and no real money."
-      },
-      "order_preview": {
-        "label": "Order preview",
-        "desc": "Work an order out against your real account and see its cost and warnings. Nothing is submitted, and nothing is saved."
-      },
-      "staged_orders": {
-        "label": "Staged orders",
-        "desc": "Save a draft order into your real account. It is not live, but you can submit it at the broker in one click."
-      },
-      "trading": {
-        "label": "Live orders",
-        "desc": "Buy, sell, replace and cancel with real money in your account. Each order asks you first unless you change your trading permission in Settings.",
-        "needs": "Needs Account and positions, so placed orders can be followed."
-      }
-    },
+    "connections": "Connections",
     "consent": {
       "title": "Connect “{{server}}”",
       "subtitle": "Choose what this connection lets the agent do at this broker.",
@@ -122,8 +80,6 @@
     "notAdded": "Not added",
     "openInMcp": "Open in Connectors",
     "redirectedNote": "Points at a custom address",
-    "manageTradingPermission": "Change in Settings",
-    "manageTradingPermissionLabel": "Manage trading permission",
     "removeConfirm": "Remove \"{{server}}\"? This disconnects your account and removes it from every workspace.",
     "toggleFailed": "Could not change this connector",
     "sections": {
@@ -178,7 +134,7 @@
     "disconnectedDesc": "\"{{server}}\" is disconnected. Reconnect anytime; agent calls fail until then.",
     "disconnectedTitle": "Disconnected",
     "loopback": {
-      "no-listener": "LangAlpha could not open a local port to receive this broker's reply. Quit any other copy of the desktop app and try again.",
+      "no-listener": "{{brand}} could not open a local port to receive this broker's reply. Quit any other copy of the desktop app and try again.",
       "not-minted": "This server has not been set up to send the reply back to the desktop app. Try again in a few minutes.",
       "not-bound": "Another connection was started before this one finished. Try connecting again.",
       "shell-outdated": "This version of the desktop app cannot receive the provider's reply. Update the desktop app, then try again."
@@ -280,7 +236,7 @@
     "uninstallFailed": "Uninstall failed",
     "uninstallConfirmYes": "Uninstall",
     "uninstallConfirmNo": "Keep",
-    "sourceBundled": "Ships with LangAlpha",
+    "sourceBundled": "Ships with {{brand}}",
     "updateKeysTitle": "Update {{plugin}}",
     "updateKeysSubmit": "Check and update",
     "uninstalledRemoved": "Removed {{what}}.",
@@ -521,20 +477,8 @@
     "toolAccessNote": "A tool's own setting in the list below decides how the agent reaches it. Nothing in the list turns approval off.",
     "groupDefaults": "Use each tool group's default",
     "groupDefaultsDesc": "On, each tool group decides how its tools run, so those built for it run as single calls the app can show. Off, everything this row can move runs from the agent's code.",
-    "orderApprovalLive": "Ask before every live order",
-    "orderApprovalLiveDesc": "Your trading permission lets live orders go out without your approval. Turn this on to keep asking for this brokerage.",
-    "orderApprovalPaper": "Ask before every paper order",
-    "orderApprovalPaperDesc": "Paper orders spend nothing, so they run without stopping. Turn this on to confirm each one anyway.",
-    "orderApprovalStaged": "Ask before staging an order at the broker",
-    "orderApprovalStagedDesc": "Your trading permission lets staged instructions go out without your approval. Turn this on to keep asking for this brokerage.",
-    "orderApprovalLiveLockedDesc": "Always on under your trading permission. To let live orders go out without your approval, <setting>change your trading permission</setting>.",
-    "orderApprovalStagedLockedDesc": "Always on under your trading permission. To let staged instructions go out without your approval, <setting>change your trading permission</setting>.",
-    "orderModeLive": "live",
-    "orderModePaper": "paper",
-    "orderModeStaged": "staged",
-    "orderModeTitle": "The kind of order this tool acts on",
     "viewOrders": "View orders",
-    "binding_ptc": "PTC",
+    "binding_computer": "Computer",
     "binding_direct": "Direct",
     "binding_both": "Both",
     "bindingAria": "How the agent reaches {{name}}",
@@ -557,7 +501,7 @@
     "bulkClear": "Clear selection",
     "bulkSkipped": "{{count}} skipped, not allowed",
     "pathLegendTitle": "How the agent reaches a tool",
-    "pathLegendPtc": "Called from inside the Python the agent writes: many calls and the work on their results in one step, with each tool's schema read only when needed. Suits data tools.",
+    "pathLegendComputer": "Called from inside the Python the agent writes: many calls and the work on their results in one step, with each tool's schema read only when needed. Suits data tools.",
     "pathLegendDirect": "The ordinary way an agent calls a tool: one call, the whole result read as is, the full schema in front of it. Suits high-priority or frequent tools.",
     "pathLegendBoth": "Offered on both paths, and the agent picks per call.",
     "bulkSelectHint": "Pick several to move them all to one path at once.",
@@ -744,9 +688,18 @@
     "removeNoteIn": "{{workspace}} stops using it right away.",
     "removeYes": "Remove",
     "thisWorkspace": "this workspace",
-    "emptyOwn": "Nothing added yet. Upload a skill's folder, a .zip or a SKILL.md, or paste one in, to teach the agent a workflow."
+    "emptyOwn": "Nothing added yet. Upload a skill's folder, a .zip or a SKILL.md, or paste one in, to teach the agent a workflow.",
+    "organization": "Organization",
+    "organizationNote": "Kept by its maintainers",
+    "openInCatalog": "Open its organization page",
+    "orgNote": "Your organization's maintainers keep this skill. You choose the workspaces it runs in.",
+    "orgDraft": "Draft v{{v}}",
+    "shadowedByOrg": "Your organization's version is in use. Rename yours to keep using it.",
+    "shadowedByOrgShort": "Your organization's version is in use",
+    "shadowedByOrgBody": "Your organization has a skill by this name, and your agent gets that one instead. Rename yours to keep using it."
   },
   "discoverPage": {
+    "sectionOrganization": "From your organization",
     "catalogCount_one": "{{count}} in the catalog",
     "catalogCount_other": "{{count}} in the catalog",
     "vendorCount_one": "{{count}} data vendor",
@@ -925,7 +878,8 @@
     "skills": "Couldn't load your skills.",
     "brokerages": "Couldn't load brokerages.",
     "secrets": "Couldn't load your secrets. Nothing was changed.",
-    "subagents": "Couldn't load your subagents."
+    "subagents": "Couldn't load your subagents.",
+    "orgCatalog": "Couldn't load your organization's skills."
   },
   "signin": {
     "tryAgain": "Try again",
@@ -1161,7 +1115,7 @@
     "orphanBody": "The subagent these changes were made to no longer exists, so they do nothing. Remove them to clear this.",
     "collisionTitle": "A built-in subagent now has this name",
     "collisionBody": "The agent uses the built-in one. Duplicate this one under a new name to keep using it.",
-    "baseBanner": "Built-in instructions stay current as langalpha improves them. To write your own, start a new subagent from this one.",
+    "baseBanner": "Built-in instructions stay current as {{brand}} improves them. To write your own, start a new subagent from this one.",
     "baseBannerPlugin": "Instructions come from {{plugin}} and change when it updates. To write your own, start a new subagent from this one.",
     "baseBannerDeployment": "Instructions are set by whoever runs this server and change when they update them. To write your own, start a new subagent from this one.",
     "duplicateToEdit": "Duplicate to edit",
@@ -1260,5 +1214,153 @@
     "availableNextTurn": "Available from the next turn.",
     "copyStartsOff": "Starts switched off, like {{name}}. Switch it on after creating.",
     "atLimit": "You have {{count}} subagents of your own, the most there can be. Remove one to add another."
+  },
+  "orgCatalog": {
+    "waiting": {
+      "title": "Waiting for you",
+      "note": "Choose who gets these"
+    },
+    "card": {
+      "deploy": "Deploy",
+      "reachesYou": "Reaches you",
+      "notForYou": "Not in your audience",
+      "notLive": "Not live",
+      "asked": "Asked for more",
+      "maintainer": "Maintainer",
+      "updated": "Updated {{when}}: {{note}}"
+    },
+    "audience": {
+      "title": "Audience",
+      "org": "Whole organization",
+      "none": "No audience yet",
+      "teamsMore_one": "{{first}} and {{count}} more team",
+      "teamsMore_other": "{{first}} and {{count}} more teams",
+      "unnamedTeam": "Unnamed team",
+      "save": "Save audience",
+      "saving": "Saving…",
+      "teamAdminNote": "You can add or remove the teams you run. The rest stay as they are.",
+      "noTeamsNote": "Only the teams you belong to are listed here.",
+      "emptyNote": "Members get it once you choose who it reaches.",
+      "changed": "Someone changed who this skill reaches. Review it and save again."
+    },
+    "requests": {
+      "asked": "{{who}} asked for: {{audience}} · {{when}}",
+      "apply": "Apply",
+      "dismiss": "Dismiss",
+      "ask": "Ask for a wider audience",
+      "noteLabel": "Why it should reach them",
+      "notePlaceholder": "Why it should reach them (optional)",
+      "send": "Send request",
+      "sent": "Request sent to the admins"
+    },
+    "maintainers": {
+      "title": "Maintainers",
+      "add": "Add",
+      "emailLabel": "Email of a member to add",
+      "emailPlaceholder": "name@company.com",
+      "remove": "Remove {{name}}",
+      "lastNote": "An item keeps at least one maintainer.",
+      "lastOne": "That is its last maintainer. Add another one first.",
+      "notFound": "No active member of your organization has that email.",
+      "notOne": "That person no longer maintains this skill."
+    },
+    "versions": {
+      "title": "Versions",
+      "live": "Live",
+      "draft": "Draft",
+      "by": "{{name}} · {{date}}",
+      "files_one": "{{count}} file",
+      "files_other": "{{count}} files",
+      "makeLive": "Make live",
+      "rollBack": "Roll back to this",
+      "rollBackYes": "Roll back",
+      "discard": "Discard draft",
+      "compare": "Compare",
+      "promoteConfirm": "Make v{{v}} live? Everyone it reaches gets it on their next turn.",
+      "rollbackConfirm": "Roll back to v{{v}}? Everyone it reaches gets that version on their next turn.",
+      "discardConfirm": "Discard draft v{{v}}? It stays in the list, and whoever published it stops getting it."
+    },
+    "compare": {
+      "title": "Compare",
+      "from": "From",
+      "to": "to",
+      "optionLive": "v{{v}} (live)",
+      "optionDraft": "v{{v}} (draft)",
+      "added": "Added",
+      "removed": "Removed",
+      "changed": "Changed",
+      "binary": "Not text, so no line-by-line view.",
+      "tooLarge": "Too large to show here.",
+      "cap": "Not shown: this comparison is too long to show in full.",
+      "empty": "An empty file.",
+      "unchanged": "The text is unchanged.",
+      "other": "Not shown line by line.",
+      "executable": "Now executable",
+      "notExecutable": "No longer executable",
+      "same": "Pick two different versions.",
+      "none": "The two versions hold the same files."
+    },
+    "history": {
+      "title": "History",
+      "empty": "Nothing yet.",
+      "someone": "Someone",
+      "published": "{{who}} published it as v{{v}}",
+      "versionPublished": "{{who}} published v{{v}}",
+      "draftPublished": "{{who}} published v{{v}} as a draft",
+      "madeLive": "{{who}} made v{{v}} live",
+      "rolledBack": "{{who}} rolled back to v{{v}}",
+      "unpublished": "{{who}} unpublished it",
+      "draftDiscarded": "{{who}} discarded draft v{{v}}",
+      "audienceChanged": "{{who}} changed the audience",
+      "audienceChangedTo": "{{who}} set the audience: {{audience}}",
+      "maintainerAdded": "{{who}} added {{name}} as a maintainer",
+      "maintainerRemoved": "{{who}} removed {{name}} as a maintainer",
+      "audienceRequested": "{{who}} asked for a wider audience",
+      "requestDismissed": "{{who}} dismissed a request for a wider audience",
+      "moved": "Moved from the organization library",
+      "other": "{{who}} changed it"
+    },
+    "item": {
+      "liveVersion": "Live v{{v}}",
+      "draftVersion": "Draft v{{v}}",
+      "versions": "Versions",
+      "loadFailed": "Couldn't load this skill.",
+      "unpublish": "Unpublish",
+      "unpublishNote": "Members stop getting it on their next turn. Its versions, draft and audience are kept, so you can make a version live again.",
+      "unpublishConfirm": "Unpublish “{{name}}”? Members stop getting it on their next turn.",
+      "shadowsOwnTitle": "This takes the place of your own skill",
+      "shadowsOwnBody": "You have a skill named {{name}} too. Your agent gets this one instead. Rename yours to keep using it.",
+      "changed": "Someone changed this skill's versions since you looked. Check them and try again.",
+      "gone": "This skill is no longer in your organization's skills.",
+      "forbidden": "You can't change this skill.",
+      "failed": "Couldn't save that. Try again."
+    },
+    "publish": {
+      "title": "Publish to organization",
+      "noteLabel": "What changed",
+      "notePlaceholder": "What it does, in a line or two",
+      "notePlaceholderUpdate": "What changed in this version",
+      "asDraft": "Publish as a draft",
+      "publish": "Publish",
+      "publishVersion": "Publish v{{v}}",
+      "publishing": "Publishing…",
+      "open": "Open",
+      "newItemNote": "It waits for an admin to choose who gets it. As a draft, only you get it until you make it live.",
+      "maintainersOnly": "Only the maintainers of {{name}} publish new versions.",
+      "notAllowed": "{{who}} doesn't allow you to publish skills to the organization.",
+      "outcomeLive": "v{{v}} is live. Audience: {{audience}}.",
+      "outcomeDraft": "v{{v}} is a draft. Only you get it until it's made live.",
+      "outcomeWaiting": "v{{v}} is published. It waits for an admin to choose who gets it.",
+      "notMaintainer": "Your organization already has a skill by this name. Only its maintainers publish to it: {{names}}.",
+      "notMaintainerUnnamed": "Your organization already has a skill by this name, and only its maintainers publish to it.",
+      "nameTaken": "Your organization already has a skill by this name. Choose another name.",
+      "unchanged": "Nothing changed since the last version.",
+      "changed": "Someone published v{{v}} meanwhile. Look at it, then publish again.",
+      "changedUnnumbered": "Someone published a new version meanwhile. Look at it, then publish again.",
+      "pluginSkill": "This skill comes with a plugin, so it can't be published.",
+      "policyOrganization": "Your organization doesn't let you publish skills to it.",
+      "policyDeployment": "This deployment doesn't let you publish skills to the organization.",
+      "failed": "Couldn't publish it. Try again."
+    }
   }
 }

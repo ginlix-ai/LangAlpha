@@ -2,14 +2,14 @@
 
 A restricted shared workspace's managers choose: only managers, any member,
 or no one may turn a thread's or file's organization link on or off and
-publish its work to the organization library. Under "no one" a link may still
+publish its work to the knowledge base. Under "no one" a link may still
 be made, and opens only for the people who can open the workspace, judged
 when the link is opened, so the choice holds for links made before it.
 
 The choice applies only while the workspace is restricted: open to everyone,
 its links already reach the whole organization, so the stored value waits
 until it is restricted again. The organization's own rules come first at
-every call site (``library_publish_refusal``, ``refuse_public_link_of``); this
+every call site (``ORG_LIBRARY_PUBLISH``, ``refuse_public_link_of``); this
 can only narrow them. Every route that shares or publishes a shared
 workspace's content asks here, never a copy of the rule.
 """
@@ -57,7 +57,7 @@ async def rule_for(shared: Optional[SharedAccess]) -> tuple[Optional[ShareOut], 
 
 def may_share_out(rule: Optional[ShareOut], manager: bool) -> bool:
     """Whether the caller may take the workspace's work outside it: share it
-    with the organization and publish it to the library."""
+    with the organization and publish it to the knowledge base."""
     return rule in (None, MEMBERS) or (rule == MANAGERS and manager)
 
 
@@ -83,23 +83,34 @@ async def refuse_link_change(access: Access) -> None:
         )
 
 
+def kept_in() -> HTTPException:
+    """The 403 to a publish from a workspace whose managers keep its work
+    inside it."""
+    return HTTPException(
+        status_code=403,
+        detail={
+            "type": KEPT_IN,
+            "message": "Nothing in this workspace can be published to the "
+            "knowledge base. A manager of the workspace can change that.",
+        },
+    )
+
+
 async def refuse_publish(access: Access) -> None:
-    """403 to a publish to the library from a workspace whose managers keep
-    its work inside it, or by a member where only a manager may publish."""
+    """403 to a publish to the knowledge base from a workspace whose managers
+    keep its work inside it, or by a member where only a manager may publish."""
     rule, manager = await rule_for(access.shared)
     if rule == NONE:
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "type": KEPT_IN,
-                "message": "Nothing in this workspace can be published to the "
-                "library. A manager of the workspace can change that.",
-            },
-        )
+        raise kept_in()
     if rule == MANAGERS and not manager:
-        raise _managers_only(
-            "Only a manager of this workspace can publish its work to the library."
-        )
+        raise managers_only_publish()
+
+
+def managers_only_publish() -> HTTPException:
+    """The 403 to a member's publish where only a manager may publish."""
+    return _managers_only(
+        "Only a manager of this workspace can publish its work to the knowledge base."
+    )
 
 
 async def link_opens_for(holder_id: str, viewer_id: str) -> bool:

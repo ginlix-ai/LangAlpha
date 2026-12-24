@@ -84,25 +84,26 @@ from src.server.models.workspace import (
     WorkspaceResponse,
     WorkspaceSpecRequest,
     WorkspaceUpdate,
+    files_backup_failing,
 )
 from src.server.models.computer import CLAIMABLE_FOR_START
 from src.server.models.workspace_move import WorkspaceMoveOut, WorkspaceMoveRequest
 from src.server.app.computers import accept_workspace_move
 from src.server.services.workspace_move import move_error_detail, move_from_row
-from src.server.services.computer_errors import (
+from src.server.contracts.computer_errors import (
     ComputerNotFoundError,
     ComputerPreparingError,
     NeedsComputer,
     UnknownResourceTier,
 )
-from ptc_agent.core.sandbox.providers.ssh_errors import connect_failure
-from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
+from harness.core.sandbox.providers.ssh_errors import connect_failure
+from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
 from src.server.utils.error_sanitization import sandbox_failure_http
 from src.server.models.workspace_refresh import WorkspaceRefreshResponse
 from src.server.services.turn_runtime import ensure_home
-from src.server.services.ssh_computers import computer_away
+from src.server.services.ssh_tunnel_reach import computer_away
 from src.server.services.workspace_manager import WorkspaceManager
-from src.server.services.workspace_status_pubsub import subscribe_to_status
+from src.server.ports.workspace_status_pubsub import subscribe_to_status
 from src.server.services.shared_workspaces.feed import publish_workspace_changed
 
 logger = logging.getLogger(__name__)
@@ -183,14 +184,16 @@ async def _workspace_action_errors(action: str, workspace_id: str):
 # implementation while both paths are live rather than two that can drift.
 
 
-def workspace_response(workspace: dict) -> WorkspaceResponse:
+def workspace_response(workspace: dict, *, owner: bool = True) -> WorkspaceResponse:
+    """``owner`` False withholds the provider ref and the owner's config, which
+    only the owner of the machine sees (as ``computer_to_response`` does)."""
     computer_id = workspace.get("computer_id")
     return WorkspaceResponse(
         workspace_id=str(workspace["workspace_id"]),
         user_id=workspace["user_id"],
         name=workspace["name"],
         description=workspace.get("description"),
-        sandbox_id=workspace.get("sandbox_id"),
+        sandbox_id=workspace.get("sandbox_id") if owner else None,
         computer_id=str(computer_id) if computer_id else None,
         computer_name=workspace.get("computer_name") or None,
         dir_name=workspace.get("dir_name"),
@@ -203,7 +206,7 @@ def workspace_response(workspace: dict) -> WorkspaceResponse:
         updated_at=workspace["updated_at"],
         last_activity_at=workspace.get("last_activity_at"),
         stopped_at=workspace.get("stopped_at"),
-        config=workspace.get("config"),
+        config=workspace.get("config") if owner else None,
         is_pinned=workspace.get("is_pinned", False),
         sort_order=workspace.get("sort_order", 0),
         resource_tier=workspace.get("resource_tier", "standard"),
@@ -211,6 +214,7 @@ def workspace_response(workspace: dict) -> WorkspaceResponse:
         files_restore_incomplete=bool(workspace.get("files_restore_incomplete")),
         files_restore_offered_at=workspace.get("files_restore_offered_at"),
         files_backed_up_at=workspace.get("files_backed_up_at"),
+        files_backup_failing=files_backup_failing(workspace),
     )
 
 
@@ -398,6 +402,7 @@ async def workspace_status_events(workspace_id: str, x_user_id: ReadUserId):
         error: str | None = None,
         stage: str | None = None,
         start_failure: dict | None = None,
+        runtime_progress: dict | None = None,
     ) -> str:
         return sse_status_event(
             {"workspace_id": workspace_id, "computer_id": computer_id},
@@ -406,6 +411,7 @@ async def workspace_status_events(workspace_id: str, x_user_id: ReadUserId):
             error,
             stage,
             start_failure,
+            runtime_progress,
         )
 
     async def _read_status() -> str | None:
@@ -449,7 +455,7 @@ async def get_workspace(workspace_id: str, x_user_id: ReadUserId):
         workspace = await db_get_workspace(workspace_id)
         await workspace_access(workspace, x_user_id)
 
-        return workspace_response(workspace)
+        return workspace_response(workspace, owner=workspace["user_id"] == x_user_id)
 
     except HTTPException:
         raise
@@ -496,14 +502,16 @@ async def update_workspace(
                 },
             )
 
-        # Update workspace
-        updated = await db_update_workspace(
-            workspace_id=workspace_id,
-            name=request.name,
-            description=request.description,
-            config=request.config,
-            is_pinned=request.is_pinned,
-        )
+        if access.shared and (request.name is not None or request.description is not None):
+            updated = await shared_service.update_details(access.shared, request)
+        else:
+            updated = await db_update_workspace(
+                workspace_id=workspace_id,
+                name=request.name,
+                description=request.description,
+                config=request.config,
+                is_pinned=request.is_pinned,
+            )
 
         if not updated:
             raise HTTPException(status_code=404, detail="Workspace not found")
@@ -512,7 +520,11 @@ async def update_workspace(
                 access.org_id, workspace_id, "updated"
             )
 
-        return workspace_response(updated)
+        # The write returns the workspace's own row; its computer's fields
+        # come from the read above.
+        return workspace_response(
+            {**workspace, **updated}, owner=workspace["user_id"] == x_user_id
+        )
 
     except HTTPException:
         raise
@@ -784,7 +796,9 @@ async def set_workspace_spec(
         logger.info(
             f"Set workspace {workspace_id} spec to {request.tier!r} for user {x_user_id}"
         )
-        return workspace_response(updated)
+        # The write returns the workspace's own row; its computer's fields
+        # come from the read above.
+        return workspace_response({**workspace, **updated})
 
 
 @router.post("/{workspace_id}/always-on", response_model=WorkspaceResponse)
@@ -845,7 +859,7 @@ async def set_workspace_always_on(
             f"Set workspace {workspace_id} always-on to {request.enabled} "
             f"for user {x_user_id}"
         )
-        return workspace_response(updated)
+        return workspace_response({**workspace, **updated})
 
 
 @router.post(

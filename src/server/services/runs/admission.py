@@ -289,10 +289,10 @@ def steer_idempotency_key(request_key: str) -> str:
 async def send_steer_now(thread_id: str, request_key: str, user_id: str) -> bool:
     """Mark the user's own queued steer Send now; false once it was read or
     settled."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
-    return await outbox_db.send_steer_now(
-        ordering_key=outbox_db.steer_ordering_key(thread_id),
+    return await steers_db.send_steer_now(
+        ordering_key=steers_db.steer_ordering_key(thread_id),
         idempotency_key=steer_idempotency_key(request_key),
         user_id=user_id,
     )
@@ -319,12 +319,12 @@ async def run_named_by_key(
     names that turn's own message rather than a copy of it.
     """
     from src.server.database.runs import lifecycle as tl_db
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
     existing = await tl_db.find_run_by_request_key(request_key)
     if existing is not None:
         return KeyedRun(existing, steered=False)
-    job = await outbox_db.get_steer_job(steer_idempotency_key(request_key))
+    job = await steers_db.get_steer_job(steer_idempotency_key(request_key))
     if job is None or (except_job_id and str(job["id"]) == str(except_job_id)):
         return None
     run_id, steered = steer_job_run_id(job)
@@ -345,13 +345,13 @@ async def refuse_copy_read_as_steer(
     under START's locks.
     """
     from src.server.database.runs import lifecycle as tl_db
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
-    if not await outbox_db.steer_key_taken(
+    if not await steers_db.steer_key_taken(
         conn, request_key, except_job_id=except_job_id
     ):
         return
-    job = await outbox_db.get_steer_job(steer_idempotency_key(request_key), conn=conn)
+    job = await steers_db.get_steer_job(steer_idempotency_key(request_key), conn=conn)
     run_id, steered = steer_job_run_id(job) if job else (None, True)
     run = await tl_db.get_run_brief(conn, run_id) if run_id else None
     raise tl_db.DuplicateRequestError(
@@ -370,9 +370,9 @@ async def claim_steer_or_refuse(conn, steer_job_id: str, run_id: str) -> None:
     """Take the parked steer a server-posted turn carries, in START's
     transaction, or refuse the turn: a running turn already read it, or
     another turn took it."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
-    if not await outbox_db.claim_steer_for_turn(conn, steer_job_id, run_id):
+    if not await steers_db.claim_steer_for_turn(conn, steer_job_id, run_id):
         raise HTTPException(
             status_code=409,
             detail={
@@ -412,9 +412,12 @@ async def resolve_retry_of(request: ChatRequest, thread_id: str):
     """Resolve and re-validate the attempt-chain predecessor for a retry.
 
     The /retry route validated latest-attempt + retryable-terminal before
-    dispatch, but the generator may run later (dispatched flows) — re-check
-    against live state so a stale retry can't chain onto the wrong run.
-    Returns the predecessor row, or None when this isn't a retry.
+    dispatch, but the generator may run later (dispatched flows), so the
+    thread's latest attempt is read again: a retry it no longer names is
+    refused here as stale, ahead of the slot or attempt conflict its START
+    would meet first. A run that lands between this read and START is
+    refused by START itself (``StaleRetryError``). Returns the predecessor
+    row, or None when this isn't a retry.
     """
     if not request.retry_of_run_id:
         return None
@@ -428,24 +431,18 @@ async def resolve_retry_of(request: ChatRequest, thread_id: str):
     from src.server.database.runs import lifecycle as tl_db
     from src.server.services.runs.pending_input import can_retry
 
-    prev = await tl_db.get_run(request.retry_of_run_id)
-    if prev is None or str(prev["conversation_thread_id"]) != thread_id:
-        # Provenance is route-internal, so a vanished predecessor means a
-        # fork/delete truncated it after route validation — a stale retry.
-        # Structured 409 routes through the no-persist protocol branch;
-        # an unstructured 404 here would hit mark_failed and could clobber
-        # the newer turn's tracker state.
-        latest = await tl_db.get_latest_attempt(thread_id)
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "stale_retry",
-                "message": "The run to retry no longer exists on this thread.",
-                "latest_run_id": (
-                    str(latest["conversation_response_id"]) if latest else None
-                ),
-                "latest_status": latest["status"] if latest else None,
-            },
+    prev = await tl_db.get_latest_attempt(thread_id)
+    if prev is None or str(prev["conversation_response_id"]) != str(
+        request.retry_of_run_id
+    ):
+        # Provenance is route-internal, so a predecessor gone from the thread
+        # means a fork/delete truncated it after route validation.
+        gone = await tl_db.get_run(request.retry_of_run_id)
+        raise stale_retry(
+            prev,
+            "The run to retry no longer exists on this thread."
+            if gone is None or str(gone["conversation_thread_id"]) != thread_id
+            else "The run to retry is no longer the latest attempt.",
         )
     if not can_retry(prev):
         raise HTTPException(
@@ -455,24 +452,28 @@ async def resolve_retry_of(request: ChatRequest, thread_id: str):
                 "message": f"Run to retry is {prev['status']}, not a failed run.",
             },
         )
-    latest = await tl_db.get_latest_attempt(thread_id)
-    if latest is None or str(latest["conversation_response_id"]) != str(
-        prev["conversation_response_id"]
-    ):
-        # Newer turns/attempts landed between route validation and this
-        # generator running — retrying an older failure would fork history.
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "stale_retry",
-                "message": "The run to retry is no longer the latest attempt.",
-                "latest_run_id": (
-                    str(latest["conversation_response_id"]) if latest else None
-                ),
-                "latest_status": latest["status"] if latest else None,
-            },
-        )
     return prev
+
+
+def stale_retry(
+    latest: Optional[dict],
+    message: str = "The run to retry is no longer the latest attempt.",
+) -> HTTPException:
+    """The 409 for a retry whose run is no longer the thread's latest attempt.
+    Its code is an admission conflict (``ADMISSION_CONFLICT_CODES``): the
+    stream answers it as a refusal the client refreshes on, not as a failed
+    turn to retry or resend."""
+    return HTTPException(
+        status_code=409,
+        detail={
+            "code": "stale_retry",
+            "message": message,
+            "latest_run_id": (
+                str(latest["conversation_response_id"]) if latest else None
+            ),
+            "latest_status": latest["status"] if latest else None,
+        },
+    )
 
 
 async def begin_run(
@@ -493,6 +494,7 @@ async def begin_run(
     extra_run_metadata: Optional[dict] = None,
     in_start: Optional[Callable[[Any], Awaitable[None]]] = None,
     runs_in: Optional[str] = None,
+    run_horizon: Optional[int] = None,
 ):
     """The one START-txn entrypoint: maps a ChatRequest onto the durable
     attempt chain — retries chain onto the failed run's turn, forked
@@ -522,6 +524,7 @@ async def begin_run(
         RunCoordinator,
         spawn_protected,
     )
+    from src.server.database.runs.lifecycle import StaleRetryError
     from src.server.services.runs.pending_input import executor_input_stamp
 
     retry_of = await resolve_retry_of(request, thread_id)
@@ -546,6 +549,18 @@ async def begin_run(
         recorded_as=recorded_as,
         is_byok=is_byok,
     )
+    # The response is replaced on regeneration. Tie the sender's receipt
+    # to the question so an edit on another device invalidates it too.
+    from src.server.database.runs.steers import SIDE_CHAT_MARKER, steer_receipt
+
+    if (
+        request.request_key and not is_checkpoint_replay and retry_of is None
+        and isinstance(query_content, str) and SIDE_CHAT_MARKER in query_content
+    ):
+        query_metadata = {
+            **query_metadata,
+            "question_receipt": steer_receipt(f"{user_id}:{request.request_key}"),
+        }
     started: list = []
     start = spawn_protected(
         RunCoordinator.get_instance().start_run(
@@ -570,7 +585,9 @@ async def begin_run(
                 )
             ),
             fork=fork,
-            run_horizon=request.resume_run_horizon if request.hitl_response else None,
+            # A HITL answer resumes the pause it read; a hosted persistent
+            # turn starts on the history it was judged on.
+            run_horizon=request.resume_run_horizon if request.hitl_response else run_horizon,
             turn_index=(
                 retry_of["turn_index"]
                 if retry_of is not None
@@ -624,6 +641,9 @@ async def begin_run(
     )
     try:
         handle = await asyncio.shield(start)
+    except StaleRetryError as e:
+        # Raised before START commits, so there is no run to hold.
+        raise stale_retry(e.latest) from e
     except Exception:
         committed = started[0] if started else await _committed_start(
             run_id, **row

@@ -11,10 +11,10 @@ vi.mock('@/pages/ChatAgent/utils/api', () => ({
   listWorkspaceFiles: vi.fn(async (workspaceId: string) => ({ files: [`${workspaceId}.md`] })),
 }));
 
-// Home's panel may show a sibling's files, read-only. The agent's writes land
-// in Home, so the refresh after one lists Home's: listing the sibling's with
-// autoStart would start its computer, and staling everything under Home's id
-// would drop the file bodies its open tabs read.
+// Home's panel may show another workspace's files, which the reader owns too.
+// A turn writes in either, so the refresh after a write lists both, starting
+// neither computer, and staling everything under Home's id would drop the file
+// bodies its open tabs read.
 
 const HOME = '11111111-1111-4111-8111-111111111111';
 const SIBLING = '22222222-2222-4222-8222-222222222222';
@@ -39,7 +39,7 @@ beforeEach(() => {
 });
 
 describe('usePanelFiles', () => {
-  it("refreshes Home's own files after a write while a sibling's are shown", async () => {
+  it("refreshes Home's files and the sibling's shown after a write, starting neither computer", async () => {
     const homeBody = queryKeys.workspaceFiles.body(HOME, 'notes.md', 'text');
     queryClient.setQueryData(homeBody, 'notes');
     const result = render();
@@ -48,21 +48,20 @@ describe('usePanelFiles', () => {
     expect(result.current.files).toEqual([`${SIBLING}.md`]);
     list.mockClear();
 
-    await act(() => result.current.refreshOwn());
+    await act(() => result.current.refreshAfterWrite());
 
-    expect(list).toHaveBeenCalledTimes(1);
-    expect(list).toHaveBeenCalledWith(HOME, '.', expect.objectContaining({ autoStart: false }));
+    expect(list.mock.calls.map(([id]) => id).sort()).toEqual([HOME, SIBLING]);
+    expect(list.mock.calls.every(([, , opts]) => opts?.autoStart === false)).toBe(true);
     expect(queryClient.getQueryState(homeBody)?.isInvalidated).toBe(false);
   });
 
-  it("shows a sibling's files read-only, with the way back to Home's", async () => {
+  it("shows a sibling's files, with the way back to Home's", async () => {
     const result = render();
-    expect(result.current.panelAccess).toMatchObject({ readOnly: false, isHome: true, onReturnHome: null });
+    expect(result.current.panelOrigin.onReturnHome).toBeNull();
     act(() => result.current.setOverride(SIBLING));
     expect(result.current.shownWorkspaceId).toBe(SIBLING);
-    expect(result.current.panelAccess).toMatchObject({ readOnly: true, singleFileMode: true, isHome: false });
 
-    act(() => result.current.panelAccess.onReturnHome?.());
+    act(() => result.current.panelOrigin.onReturnHome?.());
     expect(result.current.shownWorkspaceId).toBe(HOME);
   });
 });

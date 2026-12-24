@@ -91,9 +91,9 @@ export function useSetBrowserChoices(): BrowserChoicesMutation {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const failed: Record<BrowserChoice, string> = {
-    quality: t('computer.browserQuality.failed', "Couldn't change the live view quality"),
-    window: t('computer.browserWindow.failed', "Couldn't change the browser window"),
-    signins: t('computer.browserSignins.failed', "Couldn't change kept sign-ins"),
+    quality: t('computers:computer.browserQuality.failed', "Couldn't change the live view quality"),
+    window: t('computers:computer.browserWindow.failed', "Couldn't change the browser window"),
+    signins: t('computers:computer.browserSignins.failed', "Couldn't change kept sign-ins"),
   };
   const { mutate, isPending, variables } = useMutation({
     mutationFn: ({ computerId, patch }: BrowserChoicesVars) => setComputerBrowser(computerId, patch),
@@ -115,13 +115,13 @@ export function useSetBrowserChoices(): BrowserChoicesMutation {
       void queryClient.invalidateQueries({ queryKey: queryKeys.computers.signinSources(computerId) });
       if (!patch.signins || !ctx?.before?.signins) return;
       if (answer.applied) {
-        toast({ title: t('computer.browserSignins.signedOut', 'Signed out of every site') });
+        toast({ title: t('computers:computer.browserSignins.signedOut', 'Signed out of every site') });
         return;
       }
       toast({
-        title: t('computer.browserSignins.signOutWaits', "Saved, but this computer didn't answer"),
+        title: t('computers:computer.browserSignins.signOutWaits', "Saved, but this computer didn't answer"),
         description: t(
-          'computer.browserSignins.signOutWaitsHint',
+          'computers:computer.browserSignins.signOutWaitsHint',
           'Its browser signs out of every site the next time the computer is used.',
         ),
       });
@@ -133,7 +133,7 @@ export function useSetBrowserChoices(): BrowserChoicesMutation {
           settle(queryClient, computerId, ctx.save, browser, patch, before));
       }
       const key = BROWSER_CHOICES.find((choice) => choice in patch) ?? 'quality';
-      toast({ variant: 'destructive', title: failed[key], description: apiErrorReason(err) ?? undefined });
+      toast({ variant: 'destructive', title: failed[key], description: apiErrorReason(err, t) ?? undefined });
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.computers.lists() }),
   });

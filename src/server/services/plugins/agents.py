@@ -120,7 +120,7 @@ def _items(value: Any) -> list[str] | None:
 def _tools(value: Any, plan: AgentPlan) -> tuple[list[str] | None, list[str]]:
     """The tool words ``value`` binds (None for the default), and the servers
     its ``mcp__`` names reach."""
-    from ptc_agent.agent.subagents.merge import TOOL_WORDS
+    from harness.agent.subagents.tool_sets import tool_word_sets
 
     if value is None:
         return None, []
@@ -131,11 +131,12 @@ def _tools(value: Any, plan: AgentPlan) -> tuple[list[str] | None, list[str]]:
             "tools must be a list of names, so it gets the Analyst tools",
         ))
         return None, []
+    word_sets = tool_word_sets()
     words: set[str] = set()
     servers: list[str] = []
     ignored: list[str] = []
     for item in items:
-        if item in TOOL_WORDS:
+        if item in word_sets:
             words.add(item)
         elif item in _CLAUDE_TOOLS:
             words.update(_CLAUDE_TOOLS[item])
@@ -151,7 +152,7 @@ def _tools(value: Any, plan: AgentPlan) -> tuple[list[str] | None, list[str]]:
             plan.name, "tools_ignored",
             f"tools with no match here were left out: {', '.join(ignored)}",
         ))
-    return [w for w in TOOL_WORDS if w in words], servers
+    return [w for w in word_sets if w in words], servers
 
 
 def _model(value: Any, plan: AgentPlan) -> str | None:

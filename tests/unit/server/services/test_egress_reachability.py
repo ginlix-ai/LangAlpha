@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import pytest
 
+from src.server.services.egress import reachability
 from src.server.services.egress.reachability import (
     effective_relay_base_url,
     relay_reachability_warning,
@@ -96,3 +97,41 @@ class TestReachabilityWarning:
 
     def test_local_providers_never_warn(self):
         assert relay_reachability_warning("docker", "http://localhost:8000") is None
+
+
+class TestRoutedEgressWarning:
+    """A multi-user server that may give its users Docker sandboxes on a bridge
+    network is told, once at start, what only the host's firewall closes."""
+
+    @pytest.fixture(autouse=True)
+    def _docker_offered(self, monkeypatch):
+        monkeypatch.delenv("LANGALPHA_DOCKER_COMPUTERS", raising=False)
+
+    @staticmethod
+    def _warning(monkeypatch, *, many_users=True, **sandbox):
+        from harness.config.core import SandboxConfig
+
+        monkeypatch.setattr(reachability, "multi_user", lambda: many_users)
+        return reachability.routed_egress_warning(SandboxConfig(**sandbox))
+
+    @pytest.mark.parametrize("mode", ["bridge", "default", "my-net"])
+    def test_a_multi_user_server_on_a_bridge_is_told(self, monkeypatch, mode):
+        warning = self._warning(
+            monkeypatch, provider="docker", docker={"network_mode": mode}
+        )
+        assert warning is not None
+        assert "169.254.169.254" in warning
+        assert reachability.FIREWALL_DOC in warning
+
+    @pytest.mark.parametrize(
+        ("many_users", "sandbox"),
+        [
+            (False, {"provider": "docker"}),
+            (True, {"provider": "docker", "docker": {"network_mode": "none"}}),
+            (True, {"provider": "docker", "docker": {"network_mode": "host"}}),
+            (True, {"provider": "daytona"}),
+        ],
+        ids=["single user", "no network", "host network", "docker not offered"],
+    )
+    def test_otherwise_it_is_not(self, monkeypatch, many_users, sandbox):
+        assert self._warning(monkeypatch, many_users=many_users, **sandbox) is None

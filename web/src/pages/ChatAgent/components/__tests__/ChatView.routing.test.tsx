@@ -2,7 +2,7 @@
 /**
  * ChatView routing: the pure decision `handleOpenFileFromChat` applies.
  * Critical regressions:
- *  - the memo index opens the Memo tab on its list (empty-string key)
+ *  - a memo path from a chat before the Drive opens the Drive's memo list
  *  - user-scoped artifacts (memo, user-tier memory) name no workspace, so a
  *    panel left on a sibling returns to the view's own
  *  - cross-workspace links carry the workspace they name
@@ -26,13 +26,15 @@ describe('computeAgentArtifactRouting: per-kind routing', () => {
       .toEqual(panel({ kind: 'memory', key: 'foo.md', tier: 'workspace' }));
   });
 
-  it('routes a memo entry to the Memo tab by slug, in no workspace', () => {
+  it("routes a memo an earlier chat read to the Drive's memo list, in no workspace", () => {
     expect(computeAgentArtifactRouting('.agents/user/memo/my-report.pdf'))
-      .toEqual(panel({ kind: 'memo', key: 'my-report.pdf' }));
+      .toEqual(panel({ kind: 'drive', loc: { memos: true } }));
+    expect(computeAgentArtifactRouting('__wsref__/ws-X/.agents/user/memo/my-report.pdf'))
+      .toEqual(panel({ kind: 'drive', loc: { memos: true } }));
   });
 
-  it('routes the memo index to the Memo tab list (empty-string key, no entry pre-select)', () => {
-    expect(computeAgentArtifactRouting('.agents/user/memo/memo.md')).toEqual(panel({ kind: 'memo', key: '' }));
+  it("routes the memo index to the Drive's memo list too", () => {
+    expect(computeAgentArtifactRouting('.agents/user/memo/memo.md')).toEqual(panel({ kind: 'drive', loc: { memos: true } }));
   });
 
   it('routes a skill activation to the Files tab with its full path', () => {

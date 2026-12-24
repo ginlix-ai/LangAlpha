@@ -1,0 +1,9 @@
+# The preview host, as ../../ingress/preview: a wildcard host to the backend,
+# which SSH computers need. Set PREVIEW_PROXY_BASE_URL to the base, on another
+# registrable domain than the app's; needs a wildcard DNS record and
+# certificate on the Gateway's listener.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - preview.yaml

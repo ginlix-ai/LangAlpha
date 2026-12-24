@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from ptc_agent.agent.middleware.file_operations.sse_middleware import (
+from harness.agent.middleware.file_operations.sse_middleware import (
     FileOperationMiddleware,
 )
 
@@ -38,7 +38,7 @@ async def test_the_wire_carries_the_relative_path_and_keeps_the_raw_one(spelling
     mw = FileOperationMiddleware(work_dir=WORK_DIR)
     events = []
     with patch(
-        "ptc_agent.agent.middleware.file_operations.sse_middleware.get_stream_writer",
+        "harness.agent.middleware.file_operations.sse_middleware.get_stream_writer",
         return_value=events.append,
     ):
         async def handler(_request):
@@ -57,7 +57,7 @@ async def test_a_failed_operation_reports_the_same_pair():
     mw = FileOperationMiddleware(work_dir=WORK_DIR)
     events = []
     with patch(
-        "ptc_agent.agent.middleware.file_operations.sse_middleware.get_stream_writer",
+        "harness.agent.middleware.file_operations.sse_middleware.get_stream_writer",
         return_value=events.append,
     ):
         async def handler(_request):
@@ -87,7 +87,7 @@ async def test_a_write_naming_another_computer_makes_no_card_and_skips_the_agent
         }
     )
     with patch(
-        "ptc_agent.agent.middleware.file_operations.sse_middleware.get_stream_writer",
+        "harness.agent.middleware.file_operations.sse_middleware.get_stream_writer",
         return_value=events.append,
     ):
         async def handler(_request):

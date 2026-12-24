@@ -66,6 +66,18 @@ describe('pageLoads', () => {
     expect(pageLoadsOf('ws', 'a.html')).toEqual({ now: ['data/b.csv'], earlier: ['data/a.csv'] });
   });
 
+  it('keeps a root request made only on click when a fresh review loads the page', () => {
+    const panel = {};
+    const release = shown(panel);
+    notePageLoads('ws', 'a.html', ['data.csv', '/clicked.js'], panel);
+    release();
+
+    const scout = {};
+    shown(scout, true);
+    notePageLoads('ws', 'a.html', ['data.csv'], scout);
+    expect(pageLoadsOf('ws', 'a.html')).toEqual({ now: ['data.csv'], earlier: ['/clicked.js'] });
+  });
+
   it('takes a path out of earlier while a document loads it now', () => {
     const [old, next] = [{}, {}];
     shown(old)();

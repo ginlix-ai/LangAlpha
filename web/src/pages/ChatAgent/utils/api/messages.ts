@@ -4,8 +4,9 @@
  */
 import { edgeBlockOf } from '@/api/errors';
 import { authSessionCheck } from '@/lib/authResets';
+import type { PromptSuggestion } from '@/lib/promptSuggestions';
 import { api } from '@/api/client';
-import type { ChartView } from '@/pages/MarketView/types/chartView';
+import { writePackContext, type PackRequestContext } from '@/packs/wire';
 import type { ArtifactCommentSendFields, CommentSend, WorkflowRunStatus } from '@/types/api';
 import type { CancelOutcome, HeldSteer } from '../cancelOutcome';
 import { bearerTokenOf, refreshAccessToken } from '@/lib/authToken';
@@ -66,6 +67,7 @@ export type ChatDevice = 'phone' | 'desktop';
 
 /** What a send and a resume both carry besides their message. */
 interface StreamTurnOptions {
+  requireSideChat?: boolean;
   onEvent?: OnStreamEvent;
   llmModel?: string | null;
   reasoningEffort?: string | null;
@@ -102,8 +104,8 @@ export interface SendChatMessageOptions extends StreamTurnOptions {
   artifactComments?: CommentSend | null;
   /** Start this turn without the summary a cold thread would get first. */
   keepFullContext?: boolean;
-  /** What the charts beside the composer show, for the agent's snapshots. */
-  chartViews?: ChartView[] | null;
+  /** What the packs add to the body (a chart's view), each field as the body spells it. */
+  packContext?: PackRequestContext | null;
 }
 
 export type SendHitlResponseOptions = StreamTurnOptions;
@@ -149,10 +151,11 @@ export async function sendChatMessageStream(
     signal = null,
     requestKey = null,
     threadSettings = {},
+    requireSideChat = false,
     steerOnly = false,
     artifactComments = null,
     keepFullContext = false,
-    chartViews = null,
+    packContext = null,
   }: SendChatMessageOptions = {},
 ) {
   // For checkpoint replay (regenerate/retry), send empty messages
@@ -165,6 +168,7 @@ export async function sendChatMessageStream(
   // A send to a thread may leave the workspace out: the server reads it off the thread.
   if (workspaceId) body.workspace_id = workspaceId;
   if (requestKey) body.request_key = requestKey;
+  if (requireSideChat) body.require_side_chat = true;
   if (steerOnly) body.steer_only = true;
   if (artifactComments?.ids.length) {
     const fields: ArtifactCommentSendFields = { artifact_comment_ids: [...artifactComments.ids], reading: artifactComments.reading };
@@ -174,7 +178,7 @@ export async function sendChatMessageStream(
   if (additionalContext) {
     body.additional_context = additionalContext;
   }
-  if (chartViews?.length) body.chart_views = chartViews;
+  writePackContext(body, packContext);
   if (checkpointId) {
     body.checkpoint_id = checkpointId;
   }
@@ -207,7 +211,7 @@ export async function sendChatMessageStream(
  * checkpoint fetch, no fork/truncation. Streams the same SSE contract as a
  * normal send. `runId` names the failed run, so the server refuses it (409)
  * rather than retry a different turn's attempt. `additionalContext` and
- * `chartViews` are the failed send's, which the server uses only when that
+ * `packContext` are the failed send's, which the server uses only when that
  * message runs again.
  */
 export async function sendRetryStream(
@@ -223,16 +227,18 @@ export async function sendRetryStream(
   runId: string | null = null,
   additionalContext: Record<string, unknown>[] | null = null,
   keepFullContext = false,
-  chartViews: ChartView[] | null = null,
+  packContext: PackRequestContext | null = null,
+  requireSideChat = false,
 ) {
   const body: Record<string, unknown> = { workspace_id: workspaceId };
+  if (requireSideChat) body.require_side_chat = true;
   if (llmModel) body.llm_model = llmModel;
   if (reasoningEffort) body.reasoning_effort = reasoningEffort;
   if (fastMode != null) body.fast_mode = fastMode;
   if (requestKey) body.request_key = requestKey;
   if (runId) body.run_id = runId;
   if (additionalContext) body.additional_context = additionalContext;
-  if (chartViews?.length) body.chart_views = chartViews;
+  writePackContext(body, packContext);
   if (keepFullContext) body.keep_full_context = true;
   return await postSSEStream(`/api/v1/threads/${threadId}/retry`, body, { onEvent, onRunIdResolved, signal });
 }
@@ -286,7 +292,7 @@ interface ThreadReportBackStatus {
   // only way a client that missed the wake discovers the turn. Optional: older
   // backends omit it.
   recent_report_back_run_ids?: string[];
-  // Live tail-subagent writers on a PTC thread (producer-undecided signal):
+  // Live tail-subagent writers on a thread (producer-undecided signal):
   // a task report-back only becomes `pending` once its subagent completes, so
   // while this list is non-empty an `idle` read must not be taken as drained.
   // Optional: older backends and a dispatching thread's slice omit it.
@@ -296,7 +302,7 @@ interface ThreadReportBackStatus {
   // names: their rows are there. Optional: older backends omit it.
   active_commands?: string[];
   // The dispatched threads still owed, oldest first; null when the read
-  // failed. [] can come with a pending report: a PTC thread's slice names the
+  // failed. [] can come with a pending report: a thread's slice names the
   // analysts its hand-offs went to but not its own subagents, and a thread in
   // a deleted workspace or another owner's has no label. Optional: older
   // backends omit it.
@@ -306,9 +312,10 @@ interface ThreadReportBackStatus {
   owed_report_kinds?: OwedReportKind[] | null;
 }
 
-/** Whose report a thread is owed: a subagent's, a background command's, or
- *  an Analyst's. */
-export type OwedReportKind = 'task' | 'command' | 'analyst';
+/** Whose report a thread is owed: a subagent's, a background command's, an
+ *  Analyst's, or a message (another thread's agent's, or an automation's stop
+ *  notice), which opens a turn of its own as a command's notice does. */
+export type OwedReportKind = 'task' | 'command' | 'analyst' | 'message';
 
 /** What a status read in hand says is owed, which an arm seeds the watch with. */
 export type OwedReportsRead = Pick<Partial<ThreadReportBackStatus>, 'owed_threads' | 'owed_report_kinds'>;
@@ -366,6 +373,8 @@ export type WorkflowStatusResponse = Partial<ThreadReportBackStatus> & {
   // The user's steers an errored turn left queued, oldest first: the next
   // turn on the thread reads them. Absent on older backends.
   pending_steers?: HeldSteer[];
+  // The next message predicted for this user after the thread's latest run.
+  prompt_suggestion?: PromptSuggestion | null;
   [key: string]: unknown;
 };
 
@@ -482,6 +491,59 @@ export async function getHandoffLiveness({ threads, runs, steers }: LivenessAsk)
     runs: pages.flatMap((p) => p.runs),
     steers: pages.flatMap((p) => p.steers),
   };
+}
+
+/** A message an agent sent, as the liveness route reads it by id. */
+export interface AgentMessageLiveness {
+  message_id: string;
+  /** The thread it went to. */
+  thread_id: string;
+  /** True once the message closed the report-back of the hand-off its sender
+   *  was working on, which the server settles shortly after that turn ends. */
+  as_report: boolean;
+  /** The receiving thread's turn that holds the message (the turn index a
+   *  `focusTurn` jump takes); null until it is delivered. */
+  turn_index: number | null;
+}
+
+/**
+ * How one `message_agent` send stands, or null once the server no longer
+ * knows it (its record is purged a week after it settles) or it is not the
+ * caller's. Asks made in the same tick share one request.
+ */
+export function getAgentMessageLiveness(messageId: string): Promise<AgentMessageLiveness | null> {
+  return new Promise((resolve, reject) => {
+    const waiting = livenessAsks.get(messageId);
+    if (waiting) waiting.push({ resolve, reject });
+    else livenessAsks.set(messageId, [{ resolve, reject }]);
+    livenessFlush ??= setTimeout(flushLivenessAsks, 0);
+  });
+}
+
+// The sends a transcript draws each ask how they stand as they mount, so the
+// asks of one tick go as one request, up to the server's cap of ids per call.
+type LivenessWaiter = { resolve: (row: AgentMessageLiveness | null) => void; reject: (error: unknown) => void };
+const livenessAsks = new Map<string, LivenessWaiter[]>();
+let livenessFlush: ReturnType<typeof setTimeout> | null = null;
+const LIVENESS_IDS_PER_CALL = 100;
+
+function flushLivenessAsks(): void {
+  livenessFlush = null;
+  const asks = [...livenessAsks];
+  livenessAsks.clear();
+  for (let i = 0; i < asks.length; i += LIVENESS_IDS_PER_CALL) {
+    const batch = asks.slice(i, i + LIVENESS_IDS_PER_CALL);
+    // Bounded, as the cancel call is: the client sets no timeout of its own,
+    // and a slip's Open waits on this read before it goes.
+    api.get('/api/v1/threads/dispatches/liveness', { params: { messages: batch.map(([id]) => id).join(',') }, timeout: 5000 })
+      .then(({ data }) => {
+        const rows = new Map(((data?.messages ?? []) as AgentMessageLiveness[]).map((row) => [row.message_id, row]));
+        for (const [id, waiters] of batch) for (const w of waiters) w.resolve(rows.get(id) ?? null);
+      })
+      .catch((error: unknown) => {
+        for (const [, waiters] of batch) for (const w of waiters) w.reject(error);
+      });
+  }
 }
 
 // SSE event name of a report-back wake on GET /threads/{id}/watch. Contract:
@@ -621,7 +683,7 @@ export function watchThread(
                 cleared?: boolean;
               };
               // PERSISTENT: do NOT cancel + return after the first wake — N
-              // dispatched PTCs wake separately, and a re-subscribe would lose
+              // dispatched analysts wake separately, and a re-subscribe would lose
               // wake #2+. Awaiting `onWorkflowStarted` (which blocks until that
               // run's stream finishes) naturally serializes the chain.
               await onWorkflowStarted({
@@ -882,11 +944,12 @@ export async function listWorkspaceFiles(
   workspaceId: string,
   dirPath: string = 'results',
   { autoStart = false, includeSystem = false }: { autoStart?: boolean; includeSystem?: boolean } = {}
-): Promise<{ files: string[]; from: ReadFrom }> {
+): Promise<{ files: string[]; from: ReadFrom; truncated: boolean }> {
   const { data } = await api.get(`/api/v1/workspaces/${workspaceId}/files`, {
     params: { path: dirPath, include_system: includeSystem, auto_start: autoStart, wait_for_sandbox: autoStart, ...BACKUP_OK },
   });
-  return { files: data?.files ?? [], from: readFromBody(data) };
+  // Set only when the folder holds more files than one listing brings back.
+  return { files: data?.files ?? [], from: readFromBody(data), truncated: data?.truncated === true };
 }
 
 /**
@@ -906,6 +969,7 @@ export async function sendHitlResponse(
     onRunIdResolved = null,
     signal = null,
     requestKey = null,
+    requireSideChat = false,
   }: SendHitlResponseOptions = {},
 ) {
   const body: Record<string, unknown> = {
@@ -913,6 +977,7 @@ export async function sendHitlResponse(
     messages: [],
     hitl_response: hitlResponse,
   };
+  if (requireSideChat) body.require_side_chat = true;
   if (llmModel) body.llm_model = llmModel;
   if (reasoningEffort) body.reasoning_effort = reasoningEffort;
   if (fastMode != null) body.fast_mode = fastMode;

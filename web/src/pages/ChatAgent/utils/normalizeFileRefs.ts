@@ -80,21 +80,50 @@ const WSREF_INNER_RE = /(__wsref__\/[0-9a-f-]+\/)(?:file:\/\/)?\/home\/(?:worksp
  *
  * CommonMark ends a bare destination at the first space, so
  * `[deck](results/Q3 deck.pptx)` renders as plain text with nothing to click.
- * `<...>` is the destination form that allows spaces. Only file-like
- * destinations (ending in an extension, no scheme, no title) are rewritten.
- *   [deck](results/Q3 deck.pptx) → [deck](<results/Q3 deck.pptx>)
+ * `<...>` is the destination form that allows spaces. Only path-like
+ * destinations (no URL, no title) are rewritten:
+ *   [deck](results/Q3 deck.pptx)    → [deck](<results/Q3 deck.pptx>)
+ *   [notes](research/nvidia memo)  → [notes](<research/nvidia memo>)
+ *   [Makefile](my project/Makefile) → [Makefile](<my project/Makefile>)
+ *
+ * Bracketed text followed by a parenthetical is also how prose reads, as in
+ * `[growth](up 2.5)`, so a destination has to say it is a path: it ends in an
+ * extension, or it holds a `/` with no space on either side of one, which a
+ * folder, a rooted path and a `__wsref__` all do and `(debt / equity)` does
+ * not. A bare spaced name, `nvidia memo`, says neither and cannot be told from
+ * `(as of Q3 2025)`, so it stays prose. The cost runs the other way for a
+ * slashed aside such as `[split](Q3/Q4 results)`, which becomes a link to a
+ * missing file; an agent writing `[label](...)` means a link far more often.
  */
 const LINK_DEST_RE = /(!?\[[^\]\n]{0,512}\]\()((?:[^()<>"'\n]|\([^()\n]*\))+)\)/g;
+
+// An extension holds a letter, so a parenthetical like `(up 2.5)` stays prose.
+// A fragment may hold spaces, because `findHeadingIndex` takes a heading as
+// written and not only its slug, so `report.md#Valuation Assumptions` is a
+// reference the panel can already open and the link has to survive to reach it.
+const EXTENSION_END_RE = /\.(?=[A-Za-z0-9]{0,7}[A-Za-z])[A-Za-z0-9]{1,8}(?:#[^<>\n]*|:\d+(?:-\d+|:\d+)?)?$/;
+// A scheme, a protocol-relative or query-only start, or a URL anywhere in the
+// text names a web page, not a file. Left alone, GFM autolinks the URL inside
+// `[source](via https://sec.gov/x)`; wrapped, it became one dead file link.
+// "Anywhere" is where GFM starts an autolink: after whitespace, `(`, `*`, `_`
+// or `~`, so `(see (https://sec.gov/x) for details)` keeps its URL too.
+const WEB_DEST_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/|\?)|(?:^|[\s(*_~])(?:[a-z][a-z0-9+.-]*:\/\/|www\.)/i;
+// A slash with a space beside it is punctuation, as in `(debt / equity)`.
+const SPACED_SLASH_RE = /\s\/|\/\s/;
+// `results/report (draft)` is a destination and its title, as CommonMark reads
+// it, and folding the title into the path would open nothing.
+const TRAILING_TITLE_RE = /\s\([^()]*\)$/;
+
+function isPathLike(dest: string): boolean {
+  if (EXTENSION_END_RE.test(dest)) return true;
+  return dest.includes('/') && !SPACED_SLASH_RE.test(dest) && !TRAILING_TITLE_RE.test(dest);
+}
 
 function wrapSpacedDestination(match: string, open: string, dest: string): string {
   const trimmed = dest.trim();
   if (!/\s/.test(trimmed)) return match;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return match;
-  // An extension holds a letter, so a parenthetical like `(up 2.5)` stays prose.
-  // A fragment may hold spaces, because `findHeadingIndex` takes a heading as
-  // written and not only its slug, so `report.md#Valuation Assumptions` is a
-  // reference the panel can already open and the link has to survive to reach it.
-  if (!/\.(?=[A-Za-z0-9]{0,7}[A-Za-z])[A-Za-z0-9]{1,8}(?:#[^<>\n]*|:\d+(?:-\d+|:\d+)?)?$/.test(trimmed)) return match;
+  if (WEB_DEST_RE.test(trimmed)) return match;
+  if (!isPathLike(trimmed)) return match;
   // Same reason as step 5: with no slash before the colon, `my model.py:` reads as a scheme.
   const anchored = /^[^/:#?]+:\d+(?:-\d+|:\d+)?$/.test(trimmed) ? `./${trimmed}` : trimmed;
   return `${open}<${anchored}>)`;

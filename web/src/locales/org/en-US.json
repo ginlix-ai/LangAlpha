@@ -1,0 +1,68 @@
+{
+  "organization": {
+    "suspended": {
+      "turnStopped": "Stopped: this account's access through {{organization}} ended",
+      "turnStoppedUnnamed": "Stopped: this account's access through its organization ended"
+    },
+    "picker": {
+      "foot": {
+        "allowList": "{{who}} picks which models you can use.",
+        "ownApiKeys": "{{who}} doesn't allow models on your own API keys.",
+        "ownSubscriptions": "{{who}} doesn't allow models on your own subscriptions."
+      }
+    },
+    "connectors": {
+      "title": "Organization",
+      "setUpBy": "Set up by {{organization}}",
+      "setUpByUnnamed": "Set up by your organization",
+      "offIn_one": "Off in {{count}} workspace",
+      "offIn_other": "Off in {{count}} workspaces",
+      "shared": "Shared access",
+      "yourSignIn": "Your sign-in",
+      "signInLine": "Sign in with your own {{name}} account",
+      "signInStopped": "Sign-in stopped working",
+      "notAnswering": "Didn't answer, so its tools aren't listed yet",
+      "signIn": "Sign in",
+      "signInAgain": "Sign in again",
+      "signOut": "Sign out",
+      "signInFailed": "Couldn't start the sign-in",
+      "signOutFailed": "Couldn't sign out",
+      "unreadable": "Your organization's connectors can't be read right now.",
+      "heldBack": "Held back",
+      "ownOff": "{{who}} doesn't allow your own connectors. They're kept, and work again if it does.",
+      "heldBackReason": "{{who}} doesn't allow your own connectors. It installs on the plugin's next update once that changes."
+    },
+    "share": {
+      "paused": "Public link paused",
+      "cantShare": "{{who}} doesn't allow links that open without signing in, so this conversation can't be shared.",
+      "pausedBody": "Visitors can't open this link while {{whoMid}} doesn't allow public links. Turn it off to stop sharing for good.",
+      "pausedShort": "Visitors can't open this link while {{whoMid}} doesn't allow public links.",
+      "publishOff": "Publishing isn't available: {{whoMid}} doesn't allow links that open without signing in.",
+      "audienceLabel": "Who can open it",
+      "audienceAnyone": "Anyone with the link",
+      "audienceMembers": "Members of {{organization}}",
+      "audienceMembersUnnamed": "Members of your organization",
+      "membersLinkEnabled": "Members link enabled",
+      "membersInstead": "{{who}} doesn't allow links that open without signing in. You can still share this conversation with members of your organization.",
+      "membersCanView": "Members of {{organization}} who sign in can view the conversation with this link.",
+      "membersCanViewUnnamed": "Members of your organization who sign in can view the conversation with this link.",
+      "fileMembersHint": "Members of {{organization}} who sign in can open this file.",
+      "fileMembersHintUnnamed": "Members of your organization who sign in can open this file.",
+      "publishMembersInstead": "Publishing to anyone isn't available: {{whoMid}} doesn't allow links that open without signing in. Choose members of your organization to publish this file.",
+      "audienceTeam": "Members of {{team}}",
+      "audienceOtherTeam": "A team you're not in",
+      "fileTeamHint": "Members of {{team}} who sign in can open this file.",
+      "fileOtherTeamHint": "Only a team you're not in can open this file."
+    },
+    "features": {
+      "on": "On",
+      "off": "Off",
+      "keptOn": "{{who}} keeps this on.",
+      "turnedOff": "{{who}} turned this off."
+    },
+    "unknown": {
+      "notSent": "This message wasn't sent",
+      "notSentBody": "Your organization's settings can't be read right now. It's on our side; try again in a few minutes."
+    }
+  }
+}

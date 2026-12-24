@@ -18,12 +18,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from ptc_agent.core.sandbox.runtime import ExecResult
-from ptc_agent.core.sandbox.tree_upload import (
+from harness.core.sandbox.runtime import ExecResult
+from harness.core.sandbox.tree_upload import (
     TreeUploadError,
     build_tar_gz,
     upload_tree,
 )
+from tests.unit.sandbox_call_fakes import with_call_helpers
 
 
 class _LocalRuntime:
@@ -55,11 +56,11 @@ def _sandbox(root: Path) -> SimpleNamespace:
     async def runtime_call(func, *args, retry_policy, **kwargs):
         return await func(*args, **kwargs)
 
-    return SimpleNamespace(
+    return with_call_helpers(SimpleNamespace(
         runtime=_LocalRuntime(),
         layout=SimpleNamespace(internal=str(root / "_internal")),
         _runtime_call=runtime_call,
-    )
+    ))
 
 
 def _members(archive: bytes) -> dict[str, tarfile.TarInfo]:
@@ -75,7 +76,10 @@ class TestTheArchive:
 
         members = _members(
             build_tar_gz(
-                [(script, "/home/workspace/.agents/skills/a/scripts/run.sh")],
+                [
+                    (script, "/home/workspace/.agents/skills/a/scripts/run.sh", 0o644),
+                    (b"x", "/home/workspace/.agents/skills/a/scripts/exec.sh", 0o755),
+                ],
                 dirs=["/home/workspace/.agents/skills/a"],
             )
         )
@@ -83,15 +87,16 @@ class TestTheArchive:
         folder = members["home/workspace/.agents/skills/a"]
         file = members["home/workspace/.agents/skills/a/scripts/run.sh"]
         assert folder.isdir() and folder.mode == 0o755
-        # An upload never carried the host's exec bit, so neither does this.
+        # The mode is the one named, never the host file's.
         assert file.isfile() and file.mode == 0o644
+        assert members["home/workspace/.agents/skills/a/scripts/exec.sh"].mode == 0o755
         assert (file.uid, file.gid, file.uname, file.gname) == (0, 0, "", "")
 
     def test_a_path_that_climbs_out_is_refused(self):
         with pytest.raises(ValueError):
-            build_tar_gz([(b"x", "/home/workspace/../etc/passwd")])
+            build_tar_gz([(b"x", "/home/workspace/../etc/passwd", 0o644)])
         with pytest.raises(ValueError):
-            build_tar_gz([(b"x", "relative/path")])
+            build_tar_gz([(b"x", "relative/path", 0o644)])
 
 
 class TestTheUpload:
@@ -105,7 +110,7 @@ class TestTheUpload:
 
         await upload_tree(
             sandbox,
-            [(b"new", f"{base}/a/SKILL.md"), (b"ref", f"{base}/a/ref/notes.md")],
+            [(b"new", f"{base}/a/SKILL.md", 0o644), (b"ref", f"{base}/a/ref/notes.md", 0o644)],
             dirs=[f"{base}/a", f"{base}/a/ref"],
         )
 
@@ -123,7 +128,7 @@ class TestTheUpload:
         root = tmp_path / "my data"
         sandbox = _sandbox(root)
 
-        await upload_tree(sandbox, [(b"x", f"{root}/s/a/SKILL.md")])
+        await upload_tree(sandbox, [(b"x", f"{root}/s/a/SKILL.md", 0o644)])
 
         assert (root / "s" / "a" / "SKILL.md").read_text() == "x"
         assert os.listdir(root / "_internal") == []
@@ -137,7 +142,7 @@ class TestTheUpload:
 
         sandbox.runtime.exec = broken
         with pytest.raises(TreeUploadError, match="exit 2"):
-            await upload_tree(sandbox, [(b"x", f"{tmp_path}/s/a/SKILL.md")])
+            await upload_tree(sandbox, [(b"x", f"{tmp_path}/s/a/SKILL.md", 0o644)])
 
     @pytest.mark.asyncio
     async def test_a_failed_unpack_fails_a_start_as_a_server_fault(
@@ -158,7 +163,7 @@ class TestTheUpload:
         sandbox.runtime.exec = denied
         with pytest.raises(HTTPException) as answered:
             async with _computer_action_errors("start", "c1"):
-                await upload_tree(sandbox, [(b"x", "/home/workspace/.agents/s/SKILL.md")])
+                await upload_tree(sandbox, [(b"x", "/home/workspace/.agents/s/SKILL.md", 0o644)])
 
         assert answered.value.status_code == 500
         assert "Cannot mkdir" not in answered.value.detail
@@ -170,7 +175,7 @@ class TestTheUpload:
         what that attempt did, so it fails for the caller to redo."""
         target = tmp_path / "s" / "a"
         sandbox = _sandbox(tmp_path)
-        await upload_tree(sandbox, [(b"x", f"{target}/SKILL.md")])
+        await upload_tree(sandbox, [(b"x", f"{target}/SKILL.md", 0o644)])
 
         rerun = await sandbox.runtime.exec(sandbox.runtime.commands[0])
 

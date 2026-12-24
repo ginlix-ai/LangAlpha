@@ -101,6 +101,21 @@ class TestNormalizeMarketBars:
         assert result[0]["changePercent"] == 10.0
         assert result[1]["change"] is None  # First bar chronologically
 
+    def test_a_daily_bar_is_dated_by_its_trade_date_under_either_stamp(self):
+        """A US daily bar arrives stamped 00:00 of its trade date or 21:00 New
+        York on the evening before; both are Tuesday 2026-12-08's bar."""
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        et = ZoneInfo("America/New_York")
+        for stamp in (datetime(2026, 12, 8, 0, 0, tzinfo=et), datetime(2026, 12, 7, 21, 0, tzinfo=et)):
+            bar = {"time": int(stamp.timestamp() * 1000), "open": 1, "high": 2, "low": 1, "close": 2, "volume": 5}
+            assert _normalize_market_bars([bar], "AAPL")[0]["date"] == "2026-12-08", stamp
+        # An intraday label keeps the bar's own clock time.
+        evening = {"time": int(datetime(2026, 12, 7, 21, 0, tzinfo=et).timestamp() * 1000),
+                   "open": 1, "high": 2, "low": 1, "close": 2, "volume": 5}
+        assert _normalize_market_bars([evening], "AAPL", datetime_format=True)[0]["date"] == "2026-12-07 21:00:00"
+
     def test_returns_newest_first(self):
         bars = [
             {"time": 1704153600000, "open": 101, "high": 106, "low": 100, "close": 110, "volume": 1500},

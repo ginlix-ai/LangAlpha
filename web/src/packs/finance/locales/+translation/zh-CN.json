@@ -1,0 +1,50 @@
+{
+  "sidebar": {
+    "dashboard": "仪表盘",
+    "marketView": "行情中心"
+  },
+  "onboarding": {
+    "gettingStarted": {
+      "tasks": {
+        "dashboard": {
+          "title": "探索仪表盘",
+          "desc": "自选股、组合与新闻，在一个页面实时更新。"
+        },
+        "market": {
+          "title": "查看实时行情",
+          "desc": "任意标的的实时行情图表。"
+        },
+        "profile": {
+          "title": "设置投资画像",
+          "desc": "风险、市场、风格，以及 Agent 怎么配合你。"
+        }
+      }
+    },
+    "announce": {
+      "dashCustom": {
+        "modalTitle": "可自定义的仪表盘",
+        "modalBody": "点击仪表盘上的铅笔图标，即可重新排列、调整大小并添加小组件，还能将它们附加到对话中。"
+      }
+    }
+  },
+  "menubar": {
+    "market": {
+      "open": "交易中",
+      "pre": "盘前",
+      "after": "盘后",
+      "overnight": "夜盘",
+      "closed": "已休市",
+      "unknown": "市场"
+    }
+  },
+  "appBridge": {
+    "scope": {
+      "quotes": "行情",
+      "watchlists": "自选列表",
+      "news": "新闻",
+      "brief": "每日简报",
+      "earnings": "财报日历",
+      "portfolio": "持仓"
+    }
+  }
+}

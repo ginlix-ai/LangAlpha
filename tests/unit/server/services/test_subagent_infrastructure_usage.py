@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.agent.middleware.background_subagent.registry import BackgroundTask
+from harness.agent.middleware.background_subagent.registry import BackgroundTask
 from src.server.services.runs.subagent_usage import persist_subagent_usage
 
 REGISTRY_STORE_MOD = "src.server.services.background_registry_store"
@@ -161,7 +161,6 @@ async def test_cleanup_clears_tool_usage():
     task.sse_drain_complete.set()
 
     with patch("src.server.services.runs.subagent_collection.get_sse_drain_timeout", return_value=0.1), \
-         patch("src.server.services.runs.subagent_collection.get_cache_client", side_effect=Exception("no cache")), \
          patch(
              f"{REGISTRY_STORE_MOD}.BackgroundRegistryStore.get_instance"
          ) as mock_store:
@@ -180,7 +179,7 @@ async def test_cleanup_clears_tool_usage():
 
 
 def _make_registry():
-    from ptc_agent.agent.middleware.background_subagent.registry import (
+    from harness.agent.middleware.background_subagent.registry import (
         BackgroundTaskRegistry,
     )
 

@@ -14,13 +14,13 @@ from datetime import UTC, datetime
 
 import pytest
 
-from ptc_agent.agent.middleware.runtime_context import (
+from harness.agent.middleware.runtime_context import (
     HARNESS_BLOCKS,
     TURN_ROW_KIND,
     render_update_row,
 )
-from ptc_agent.agent.middleware.runtime_context.durable import DurableUpdate
-from ptc_agent.agent.middleware.runtime_context.harness_blocks import (
+from harness.agent.middleware.runtime_context.durable import DurableUpdate
+from harness.agent.middleware.runtime_context.harness_blocks import (
     harness_block_for,
     harness_update_kind,
 )
@@ -162,12 +162,12 @@ class TestHarnessRows:
         """The block is stated whole, so the row is the new model, not a diff."""
         assert _row(
             "model_changed",
-            text="Claude Opus 5.5, reasoning effort low",
+            text="Claude Opus 5.6, reasoning effort low",
             source="harness",
         ) == (
             "The model changed after the copy in <model> was frozen\n"
             "\n"
-            "From this turn on you run on Claude Opus 5.5, reasoning effort low. "
+            "From this turn on you run on Claude Opus 5.6, reasoning effort low. "
             "Where <model> says otherwise, this row is current."
         )
 

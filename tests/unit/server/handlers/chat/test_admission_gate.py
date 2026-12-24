@@ -17,14 +17,14 @@ import pytest
 # ---------------------------------------------------------------------------
 
 
-_LIVE_ROW = {"conversation_response_id": "run-live", "cancel_requested_at": None}
+_LIVE_ROW = {"conversation_response_id": "run-live", "turn_index": 3, "cancel_requested_at": None}
 _NEXT_ROW = {"conversation_response_id": "run-next", "cancel_requested_at": None}
 _STOPPING_ROW = {
     "conversation_response_id": "run-live",
     "cancel_requested_at": "2026-07-14T00:00:00+00:00",
 }
-_ADMIT = "src.server.database.runs.outbox.admit_steer"
-_GET_JOB = "src.server.database.runs.outbox.get_steer_job"
+_ADMIT = "src.server.database.runs.steers.admit_steer"
+_GET_JOB = "src.server.database.runs.steers.get_steer_job"
 _FIND_KEY = "src.server.database.runs.lifecycle.find_run_by_request_key"
 _GET_RUN = "src.server.database.runs.lifecycle.get_run"
 _KEY = "8c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5"
@@ -101,6 +101,7 @@ class TestWaitOrSteer:
 
         assert ready is False
         assert "steering_accepted" in event
+        assert '"turn_index": 3' in event
 
     @pytest.mark.asyncio
     async def test_running_steers_immediately_with_no_wait(self, ledger):

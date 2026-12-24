@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router';
 import PreviewMarkdown from '../PreviewMarkdown';
 import { PreviewPane } from '../PreviewPane';
@@ -19,7 +19,12 @@ vi.mock('../useServerSearch', () => ({
   useSearchPreview: () => ({ preview, loading: false, failure: null }),
 }));
 vi.mock('../useVerbs', () => ({
-  useNames: () => ({ workspaceName: (_id: string, given = '') => given, isHome: () => false, when: () => 'today' }),
+  useNames: () => ({
+    workspaceName: (_id: string, given = '') => given,
+    isHome: () => false,
+    when: () => 'today',
+    botName: (id: string) => (id === 'b1' ? 'Scout' : undefined),
+  }),
 }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'light' }) }));
 
@@ -93,6 +98,31 @@ describe('the preview pane', () => {
     expect(scrolled).not.toHaveBeenCalled();
   });
 
+  it('marks each word where only a new paragraph brings them together', async () => {
+    const was = preview.answer_text;
+    preview.answer_text = 'Up on gross\n\nmargin fell';
+    const { container } = render(
+      <MemoryRouter>
+        <PreviewPane target={{ kind: 'turn', threadId: 't1', turnIndex: 2, side: 'agent' }} words={['gross', 'margin']} />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(container.querySelector('.command-palette-pane-plain')).toBeNull());
+    expect(marks(container.querySelector('[data-side="agent"]')!)).toEqual(['gross', 'margin']);
+    preview.answer_text = was;
+  });
+
+  it('keeps the words of the side that matched marked where only the other says them together', async () => {
+    vi.spyOn(preview, 'user_text', 'get').mockReturnValue('Is the gross or net margin up?');
+    vi.spyOn(preview, 'answer_text', 'get').mockReturnValue('The gross margin is.');
+    const { container } = render(
+      <MemoryRouter>
+        <PreviewPane target={{ kind: 'turn', threadId: 't1', turnIndex: 2, side: 'user' }} words={['gross', 'margin']} />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(container.querySelector('.command-palette-pane-plain')).toBeNull());
+    expect(marks(container.querySelector('[data-side="user"]')!)).toEqual(['gross', 'margin']);
+  });
+
   it('scrolls to a code block when the words appear only in its code', async () => {
     const pane = (
       <MemoryRouter>
@@ -155,5 +185,26 @@ describe('PreviewMarkdown', () => {
     expect(container.querySelector('.command-palette-pane-alt')).toHaveTextContent('margin chart');
     expect(container.querySelector('.command-palette-pane-alt mark')).toHaveTextContent('margin');
     expect(container.querySelectorAll('.command-palette-pane-alt')).toHaveLength(1);
+  });
+});
+
+// Last: the Markdown body has loaded by now, which the tests above must not see.
+describe("the preview pane's names", () => {
+  it("names a bot's conversation as the rows do: Bot for its place, the bot for its replies", () => {
+    const { container, unmount } = render(
+      <MemoryRouter>
+        <PreviewPane target={{ kind: 'thread', threadId: 't1', conversationOf: 'b1' }} words={[]} />
+      </MemoryRouter>,
+    );
+    expect(container.querySelector('.command-palette-pane-meta')).toHaveTextContent('Bot · today');
+    expect(container.querySelector('[data-side="agent"] .command-palette-pane-kicker')).toHaveTextContent('Scout');
+    unmount();
+    const other = render(
+      <MemoryRouter>
+        <PreviewPane target={{ kind: 'thread', threadId: 't1' }} words={[]} />
+      </MemoryRouter>,
+    );
+    expect(other.container.querySelector('.command-palette-pane-meta')).toHaveTextContent('Semis · today');
+    expect(other.container.querySelector('[data-side="agent"] .command-palette-pane-kicker')).toHaveTextContent('Analyst');
   });
 });

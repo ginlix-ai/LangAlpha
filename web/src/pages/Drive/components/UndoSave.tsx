@@ -5,7 +5,7 @@ import { formatTimestamp, relativeTime } from '@/lib/format';
 import type { DriveEntry } from '@/types/drive';
 import { useDriveContext } from '../driveContext';
 import { undoDeadline } from '../memoMarks';
-import { whoLabel } from '../who';
+import { isViewer, whoLabel } from '../who';
 import { ActorSentence } from './Actor';
 
 const DAY_MS = 86_400_000;
@@ -25,7 +25,8 @@ export function UndoSave({ entry }: { entry: DriveEntry }) {
   const by = entry.modified_by;
   const when = relativeTime(entry.modified_at, locale, now);
   const days = Math.max(1, Math.ceil((until - now) / DAY_MS));
-  const you = by?.kind === 'person';
+  // Only a save that really was the signed-in person's reads "You saved it".
+  const you = isViewer(by);
   const saved = by?.thread_id ? (
     <ActorSentence actor={by} threadId={by.thread_id} i18nKey={you ? 'drive:undo.savedByYouIn' : 'drive:undo.savedByIn'} values={{ when }} />
   ) : you ? t('drive:undo.savedByYou', { when }) : t('drive:undo.savedBy', { who: whoLabel(t, by), when });

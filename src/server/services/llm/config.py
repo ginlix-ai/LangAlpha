@@ -12,8 +12,8 @@ import asyncio
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from ptc_agent.agent.roles import AgentRole
-from ptc_agent.agent.subagents.merge import turn_roster
+from harness.agent.roles import AgentRole
+from harness.agent.subagents.merge import turn_roster
 
 from src.llms.claude_code import FEATURE, is_claude_code_model, rows_available
 from src.llms.preferences import (
@@ -24,7 +24,8 @@ from src.llms.preferences import (
 )
 from fastapi import HTTPException
 
-from src.server.services.features import effective_flags_for_user
+from src.server.database.shared_workspaces import is_holder
+from src.server.services.features import effective_flags_for_user, owner_flags
 from src.server.services.policy import (
     MODELS_ALLOWED,
     Policy,
@@ -71,6 +72,7 @@ from .task_model import TaskModelGate
 from . import user_models
 
 if TYPE_CHECKING:
+    from src.server.database.shared_workspaces import SharedRow
     from src.server.services.shared_workspaces.turn import TurnIdentity
 
 # ---------------------------------------------------------------------------
@@ -125,9 +127,9 @@ def saved_default_model(model_pref: dict, slot: str) -> str | None:
 
 def deployment_llm():
     """The deployment's own ``LLMConfig``, or None when it names no model."""
-    from src.server.app import setup
+    from src.server import runtime
 
-    return setup.agent_config.llm if setup.agent_config and setup.agent_config.llm else None
+    return runtime.agent_config.llm if runtime.agent_config and runtime.agent_config.llm else None
 
 
 def plan_exempt_models(llm, slot: str) -> frozenset[str]:
@@ -240,7 +242,7 @@ def select_model(
     Priority is per-request > user preference > deployment default; slot picks
     which config field and preference key that means (see ``_SLOT_MODEL_MAP``).
     """
-    from ptc_agent.config import LLMConfig
+    from harness.config import LLMConfig
 
     model_field, pref_key = _SLOT_MODEL_MAP[slot]
     saved = saved_default_model(model_pref, slot)
@@ -547,6 +549,7 @@ async def load_user_context(
     model_pref: dict,
     *,
     owner_id: str | None = None,
+    shared: SharedRow | None = None,
 ) -> None:
     """Per-user feature flags and skill tier, onto ``config`` in place.
 
@@ -556,12 +559,20 @@ async def load_user_context(
     paths) resolves the user tier alone. The flags are the sender's
     (``user_id``); the skills are what the computer is given, so they are the
     workspace owner's (``owner_id``), who is the sender when no workspace is
-    named.
+    named. ``shared`` is a shared workspace's row as the turn read it, from
+    which its holder's features resolve through the sender's account.
     """
-    from src.server.services.user_skills import load_user_skill_bundle, shared_computer_withheld
+    from src.server.services.user_skills import (
+        computer_withheld_skills,
+        load_user_skill_bundle,
+        skills_delivery_signature,
+        worker_withheld_skills,
+        skill_audience,
+    )
 
-    # Reuses this turn's prefs read; plan gates fetch the platform tier lazily
-    # inside the flag resolver, only when a plan feature exists.
+    from src.server.services.user_skills.audience import server_requirements
+
+    # resolve_llm_config reads these overrides from the committed row for this turn.
     overrides = model_pref.get("feature_overrides")
     config.features = await effective_flags_for_user(
         user_id, overrides if isinstance(overrides, dict) else {}
@@ -572,7 +583,31 @@ async def load_user_context(
     bundle = await load_user_skill_bundle(owner_id or user_id, workspace_id)
     config.user_skills = list(bundle.skills)
     config.disabled_skills = bundle.disabled_builtins
-    config.withheld_skills = shared_computer_withheld(owner_id or user_id)
+    # The sender's flags are known here: the turn's policy read refuses an
+    # account that cannot be read. A holder's are read whatever its skills
+    # need, since its knowledge bases follow them (``holder_features``).
+    owner = owner_id or user_id
+    holder = is_holder(owner)
+    owner_features = (
+        config.features
+        if owner == user_id
+        else await owner_flags(owner, shared=shared, sender=user_id)
+        if holder
+        else None
+    )
+    config.holder_features = owner_features if holder else None
+    config.holder_drive = bool(
+        holder and shared and shared.has_drive and owner_features and owner_features.get("drive")
+    )
+    audience = await skill_audience(
+        owner, flags=owner_features, shared=shared, sender=user_id, disabled_servers=bundle.disabled_servers
+    )
+    config.skill_servers = server_requirements(audience.needs)
+    config.withheld_skills = worker_withheld_skills(audience) | bundle.workspace_withheld
+    # The shared upload must not churn when a workspace or worker loses a server.
+    config.skills_signature = skills_delivery_signature(
+        bundle.dir, bundle.account_disabled_builtins, computer_withheld_skills(audience)
+    )
     config.user_skill_dir = bundle.dir
     config.workspace_skill_dir = bundle.workspace_dir
     config.skill_command_overrides = dict(bundle.command_overrides)
@@ -605,7 +640,7 @@ def apply_compaction(
     ``provider_compaction`` feature, and whether the provider can compact for
     this turn, are weighed when the middleware is built and called.
     """
-    from ptc_agent.config.agent import COMPACTION_PROFILES
+    from harness.config.agent import COMPACTION_PROFILES
 
     config.compaction.native = not custom and tuning.native_compaction is not False
     if tuning.cold_compaction is False:
@@ -726,8 +761,8 @@ async def resolve_llm_config(
     points; all current callers pass it explicitly). ``enabled_subagents``
     narrows the user's subagents to the request's list; ``None`` is all of
     them, and ``role`` is the agent the turn builds, whose subagents alone get
-    clients. ``user_facing=False`` is a call no user is waiting on (a title, memo
-    metadata): nobody would see the ``model_removed`` CTA, so its own saved
+    clients. ``user_facing=False`` is a call no user is waiting on (a title):
+    nobody would see the ``model_removed`` CTA, so its own saved
     model is read like a role and nothing is scrubbed.
     """
     reads: asyncio.Task | None = None
@@ -743,7 +778,9 @@ async def resolve_llm_config(
         # nothing has to reason about whether it is still aliased to the caller's.
         config = base_config.model_copy(deep=True)
         # Every role below, the clients and the subagent pins read this view.
-        saved_pref = builtins_only(policy, await user_models.get_model_preference(user_id))
+        # This row also decides which features the turn can use. A cache hit
+        # can predate an opt-out if Redis accepted reads but refused writes.
+        saved_pref = builtins_only(policy, await user_models.get_model_preference(user_id, cached=False))
 
         # A role or fallback saved as a model this manifest lacks resolves as if
         # never set: without this a platform user's role reaches the name-based
@@ -791,6 +828,7 @@ async def resolve_llm_config(
         await load_user_context(
             config, user_id, workspace_id, model_pref,
             owner_id=identity.owner if identity is not None else None,
+            shared=identity.shared_row if identity is not None else None,
         )
         # So does the Chief of Staff where it would not run that default
         # (``chief_of_staff_default_runs``), read once the user's flags are,
@@ -850,6 +888,7 @@ async def resolve_llm_config(
             user_models.model_entry(model_pref, selection.effective_model),
             custom=custom_model(model_pref, selection.effective_model) is not None,
         )
+        config.prompt_suggestions.context = tuning.suggestion_context
         await gate_capabilities(config, user_id, model_pref, permits)
 
         # After the gate, whose tier check the merge reuses, and before the
@@ -882,7 +921,7 @@ async def resolve_llm_config(
         request_model, is_byok=is_byok, scrub=user_facing,
     )
 
-    # Only a PTC build compiles subagents, so only it builds their clients.
+    # Only the agent's build compiles subagents, so only it builds their clients.
     roles = (
         subagent_roles(turn_roster(config.subagents), model_pref, selection.effective_model, role=role)
         if slot == "primary"

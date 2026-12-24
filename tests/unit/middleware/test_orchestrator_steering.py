@@ -9,9 +9,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from langchain_core.messages import HumanMessage
 
-from ptc_agent.agent.middleware.background_subagent.orchestrator import (
+from harness.agent.middleware.background_subagent.orchestrator import (
     BackgroundSubagentOrchestrator,
 )
+from src.server.services.report_back.steer import SteeredReportInbox
 
 
 # ---------------------------------------------------------------------------
@@ -63,7 +64,7 @@ class TestPendingSteerSenders:
         )
         checker = AsyncMock(return_value=["user"])
         with patch(
-            "ptc_agent.agent.middleware.background_subagent.utils.build_message_checker",
+            "harness.agent.middleware.background_subagent.utils.build_message_checker",
             new=AsyncMock(return_value=checker),
         ):
             assert await orch._pending_steer_senders(_config()) == ["user"]
@@ -75,7 +76,7 @@ class TestPendingSteerSenders:
         )
         checker = AsyncMock(return_value=[])
         with patch(
-            "ptc_agent.agent.middleware.background_subagent.utils.build_message_checker",
+            "harness.agent.middleware.background_subagent.utils.build_message_checker",
             new=AsyncMock(return_value=checker),
         ):
             assert await orch._pending_steer_senders(_config()) == []
@@ -87,7 +88,7 @@ class TestPendingSteerSenders:
             _make_agent(), _make_middleware()
         )
         with patch(
-            "ptc_agent.agent.middleware.background_subagent.utils.build_message_checker",
+            "harness.agent.middleware.background_subagent.utils.build_message_checker",
             new=AsyncMock(return_value=None),
         ):
             assert await orch._pending_steer_senders(_config()) == []
@@ -100,7 +101,7 @@ class TestPendingSteerSenders:
         )
         checker = AsyncMock(side_effect=ConnectionError("redis down"))
         with patch(
-            "ptc_agent.agent.middleware.background_subagent.utils.build_message_checker",
+            "harness.agent.middleware.background_subagent.utils.build_message_checker",
             new=AsyncMock(return_value=checker),
         ):
             assert await orch._pending_steer_senders(_config()) == []
@@ -122,7 +123,7 @@ class TestReinvokeForSteering:
 
         checker = AsyncMock(return_value=["user"])
         with patch(
-            "ptc_agent.agent.middleware.background_subagent.utils.build_message_checker",
+            "harness.agent.middleware.background_subagent.utils.build_message_checker",
             new=AsyncMock(return_value=checker),
         ):
             result = await orch._reinvoke_for_steering(cfg, iteration=1)
@@ -143,7 +144,7 @@ class TestReinvokeForSteering:
 
         checker = AsyncMock(return_value=["chief_of_staff"])
         with patch(
-            "ptc_agent.agent.middleware.background_subagent.utils.build_message_checker",
+            "harness.agent.middleware.background_subagent.utils.build_message_checker",
             new=AsyncMock(return_value=checker),
         ):
             result = await orch._reinvoke_for_steering(_config(), iteration=1)
@@ -159,7 +160,7 @@ class TestReinvokeForSteering:
 
         checker = AsyncMock(return_value=[])
         with patch(
-            "ptc_agent.agent.middleware.background_subagent.utils.build_message_checker",
+            "harness.agent.middleware.background_subagent.utils.build_message_checker",
             new=AsyncMock(return_value=checker),
         ):
             result = await orch._reinvoke_for_steering(_config(), iteration=1)
@@ -176,7 +177,7 @@ class TestReinvokeForSteering:
 
         checker = AsyncMock(return_value=["user"])
         with patch(
-            "ptc_agent.agent.middleware.background_subagent.utils.build_message_checker",
+            "harness.agent.middleware.background_subagent.utils.build_message_checker",
             new=AsyncMock(return_value=checker),
         ):
             result = await orch._reinvoke_for_steering(
@@ -214,7 +215,7 @@ class TestAstreamGapB:
             return ["user"] if call_count == 1 else []
 
         with patch(
-            "ptc_agent.agent.middleware.background_subagent.utils.build_message_checker",
+            "harness.agent.middleware.background_subagent.utils.build_message_checker",
             new=AsyncMock(return_value=_checker),
         ):
             events = []
@@ -235,7 +236,7 @@ class TestAstreamGapB:
 
         checker = AsyncMock(return_value=[])
         with patch(
-            "ptc_agent.agent.middleware.background_subagent.utils.build_message_checker",
+            "harness.agent.middleware.background_subagent.utils.build_message_checker",
             new=AsyncMock(return_value=checker),
         ):
             events = []
@@ -274,7 +275,7 @@ class TestAstreamGapC:
             return ["user"] if call_count == 1 else []
 
         with patch(
-            "ptc_agent.agent.middleware.background_subagent.utils.build_message_checker",
+            "harness.agent.middleware.background_subagent.utils.build_message_checker",
             new=AsyncMock(return_value=_checker),
         ):
             events = []
@@ -308,7 +309,7 @@ class TestAinvokeGapD:
             return ["user"] if call_count == 1 else []
 
         with patch(
-            "ptc_agent.agent.middleware.background_subagent.utils.build_message_checker",
+            "harness.agent.middleware.background_subagent.utils.build_message_checker",
             new=AsyncMock(return_value=_checker),
         ):
             await orch.ainvoke({"messages": []}, cfg)
@@ -337,7 +338,7 @@ class TestMaxIterationsGuard:
         # Always report steering pending → would loop forever without guard
         checker = AsyncMock(return_value=["user"])
         with patch(
-            "ptc_agent.agent.middleware.background_subagent.utils.build_message_checker",
+            "harness.agent.middleware.background_subagent.utils.build_message_checker",
             new=AsyncMock(return_value=checker),
         ):
             events = []
@@ -358,34 +359,47 @@ class TestBuildMessageChecker:
     takeable predicate): counting another would wake task waits and
     re-invoke the agent for a message that cannot arrive."""
 
-    _PENDING = "src.server.database.runs.outbox.pending_steer_senders"
+    _PENDING = "src.server.database.runs.steers.pending_steer_senders"
 
     @pytest.mark.asyncio
     async def test_asks_for_this_runs_steers(self):
-        from ptc_agent.agent.middleware.background_subagent.utils import (
+        from harness.agent.middleware.background_subagent.utils import (
             build_message_checker,
         )
 
         pending = AsyncMock(return_value=["user"])
         with patch(self._PENDING, new=pending):
-            checker = await build_message_checker("t-1", own_run_id="r-own")
+            checker = await build_message_checker(
+                SteeredReportInbox(), "t-1", own_run_id="r-own"
+            )
             assert await checker() == ["user"]
         pending.assert_awaited_once_with("t-1", "r-own")
 
     @pytest.mark.asyncio
     async def test_a_failed_read_counts_as_nothing_waiting(self):
-        from ptc_agent.agent.middleware.background_subagent.utils import (
+        from harness.agent.middleware.background_subagent.utils import (
             build_message_checker,
         )
 
         with patch(self._PENDING, new=AsyncMock(side_effect=RuntimeError("db"))):
-            checker = await build_message_checker("t-1", own_run_id="r-own")
+            checker = await build_message_checker(
+                SteeredReportInbox(), "t-1", own_run_id="r-own"
+            )
             assert await checker() == []
 
     @pytest.mark.asyncio
     async def test_no_thread_no_checker(self):
-        from ptc_agent.agent.middleware.background_subagent.utils import (
+        from harness.agent.middleware.background_subagent.utils import (
             build_message_checker,
         )
 
-        assert await build_message_checker(None) is None
+        assert await build_message_checker(SteeredReportInbox(), None) is None
+
+    @pytest.mark.asyncio
+    async def test_no_inbox_no_checker(self):
+        """A registry the server set no inbox on has nothing sent into it."""
+        from harness.agent.middleware.background_subagent.utils import (
+            build_message_checker,
+        )
+
+        assert await build_message_checker(None, "t-1") is None

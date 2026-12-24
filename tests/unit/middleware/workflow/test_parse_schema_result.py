@@ -14,7 +14,7 @@ import tracemalloc
 
 import pytest
 
-from ptc_agent.agent.middleware.background_subagent.workflow.validation import (
+from harness.agent.middleware.background_subagent.workflow.validation import (
     _MAX_REASON_CHARS,
     parse_schema_result,
 )

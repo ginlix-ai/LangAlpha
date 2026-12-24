@@ -17,14 +17,14 @@ from langchain_core.messages import ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import Command
 
-from ptc_agent.config.agent import RunModel
+from harness.config.agent import RunModel
 
 from src.tools.secretary._commands import (
+    HANDOFF_INTERRUPT_TYPE,
     decline_handoff_command,
     error_command,
     hitl_confirm,
     success_command,
-    verify_thread_owner,
 )
 
 logger = logging.getLogger(__name__)
@@ -171,7 +171,7 @@ async def _unreachable_computer(workspace_id: str) -> str | None:
     """The workspace's computer, named for the agent, while it is a machine
     of the user's own that can't be reached, else None. A read that fails is
     None: the hand-off then fails, if at all, where it always did."""
-    from src.server.services.ssh_computers import computer_away
+    from src.server.services.ssh_tunnel_reach import computer_away
 
     try:
         computer = await computer_away(workspace_id)
@@ -182,6 +182,37 @@ async def _unreachable_computer(workspace_id: str) -> str | None:
         return None
     name = computer.get("name")
     return f'computer "{name}"' if name else "a computer of the user's own"
+
+
+#: What a hand-off's result says of a placeholder handle.
+PLACEHOLDER_NOTE = (
+    "a placeholder: this thread's handle changes once it has a title, and "
+    "thread_id stays the same. `la threads show <handle>` gives the thread_id "
+    "of any handle."
+)
+
+
+async def _handle(thread_id: str, *, new: bool) -> str | None:
+    """The thread's handle for the result, a new thread's once its title
+    call has written it (``thread_handles.HANDLE_WAIT_S`` at most, then a
+    placeholder that keeps resolving after the words replace it). None where
+    the read failed: the hand-off has started either way."""
+    from src.server.services import thread_handles
+
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    try:
+        handle = await thread_handles.handle_now(
+            thread_id, wait=thread_handles.HANDLE_WAIT_S if new else 0.0
+        )
+    except Exception:
+        logger.warning(f"Could not read the handle of hand-off thread {thread_id}", exc_info=True)
+        return None
+    logger.info(
+        f"[HANDOFF_DISPATCH] thread {thread_id} has handle {handle} "
+        f"after {loop.time() - started:.2f}s"
+    )
+    return handle
 
 
 async def _owned_workspace(workspace_id: str, user_id: str) -> dict | None:
@@ -218,10 +249,9 @@ async def dispatch(
     the caller refuses a call naming neither. The dispatcher's own workspace is
     refused: a turn there is the dispatcher again, not the agent of the
     workspace it meant. A ``preapproved`` hand-off, one the user approved in
-    advance, starts without asking. A named ``model`` is the turn's and stays
-    the thread's; the server refuses one the user cannot run. A named
-    ``effort`` is this turn's alone, and the result says the level the turn
-    runs at where the model has no such level.
+    advance, starts without asking. The analyst's thread keeps any named
+    model and effort. The server refuses a model the user cannot run, and
+    the result says which level ran if the model lacks the requested effort.
     """
     import aiohttp
 
@@ -239,7 +269,7 @@ async def dispatch(
 
     if background_dispatch_requires_token():
         logger.error(
-            "PTC dispatch aborted: INTERNAL_SERVICE_TOKEN is not set, so the "
+            "Hand-off dispatch aborted: INTERNAL_SERVICE_TOKEN is not set, so the "
             "background dispatch cannot be authenticated. Set it on the "
             "backend service to enable dispatch."
         )
@@ -249,27 +279,54 @@ async def dispatch(
     from src.server.utils.pg_sanitize import normalize_uuid
 
     is_continuation = thread_id is not None
+    thread_settings = None
 
     if is_continuation:
-        from src.server.database.conversation.threads_read import get_thread_by_id
+        from src.server.database.conversation.threads_read import get_thread_auth_meta
+        from src.server.models.bot import conversation_bot_id
 
         # Normalize once so the owner check and every downstream bind use the
-        # same canonical UUID (get_thread_owner_id and get_thread_by_id also
-        # normalize internally). None means not a UUID -> not found.
+        # same canonical UUID (get_thread_auth_meta also normalizes
+        # internally). A handle resolves to its thread's id.
         normalized_id = normalize_uuid(thread_id)
+        from src.server.services import thread_handles
+
+        # A handle resolves across the shared workspaces the user reaches;
+        # one on a thread not theirs reads as one that names nothing.
+        not_owned = "thread not found or not owned by user"
         if normalized_id is None:
-            return error_command(
-                "thread not found or not owned by user", tool_call_id
-            )
+            not_owned = thread_handles.unknown(thread_id)
+            found = await thread_handles.resolve(user_id, thread_id)
+            if found is None:
+                return error_command(not_owned, tool_call_id)
+            normalized_id = found.thread_id
         thread_id = normalized_id
 
         # Ownership lives on workspaces.user_id (conversation_threads has no
-        # user_id column), so verify via the JOIN helper rather than reading
-        # a user_id off the thread row, which is always None.
-        if err := await verify_thread_owner(thread_id, user_id, tool_call_id):
-            return err
-        thread = await get_thread_by_id(thread_id)
+        # user_id column), so it is read through the JOIN, which in the same
+        # read names the thread's workspace and whether it is a bot's own.
+        try:
+            thread = await get_thread_auth_meta(thread_id)
+        except Exception as e:
+            logger.error(f"Failed to verify thread ownership: {e}")
+            return error_command("thread not found", tool_call_id)
+        if thread is None or thread["user_id"] != user_id:
+            return error_command(not_owned, tool_call_id)
+        if conversation_bot_id(thread) is not None:
+            # A bot's own conversation is the bot's to continue.
+            return error_command(
+                "That thread is a bot's own conversation, which takes no "
+                "hand-offs: start a new thread instead, with workspace_id in "
+                "place of thread_id.",
+                tool_call_id,
+            )
         workspace_id = str(thread["workspace_id"])
+        # A preview for the picker only. Omitted choices still follow the
+        # destination at admission, even if it changed since the card opened.
+        thread_settings = {
+            "model": thread.get("llm_model"),
+            "effort": thread.get("reasoning_effort"),
+        }
     else:
         # Canonical, as the owner check reads it, so no other spelling of
         # the dispatcher's own id gets past the check below. One that is
@@ -306,13 +363,15 @@ async def dispatch(
             tool_call_id,
         )
 
+    inherit = []
     if not preapproved:
         approved, response = hitl_confirm(
-            "ptc_agent",
+            HANDOFF_INTERRUPT_TYPE,
             {
                 "workspace_id": workspace_id,
                 "workspace_name": workspace_name,
                 "thread_id": thread_id,
+                "thread_settings": thread_settings,
                 "question": question,
                 "report_back": report_back,
                 "model": model,
@@ -324,13 +383,20 @@ async def dispatch(
         if not approved:
             return decline_handoff_command(response, tool_call_id)
 
-        # The card's report-back switch, when the user moved it. A resume
-        # that names no overrides keeps what the call asked for.
+        # Omitted choices keep the proposal. Clearing a named model lets
+        # the analyst's thread resolve its own, just like an unnamed call.
         overrides = (response.get("decisions") or [{}])[0].get("overrides")
-        if isinstance(overrides, dict) and isinstance(
-            overrides.get("report_back"), bool
-        ):
-            report_back = overrides["report_back"]
+        if isinstance(overrides, dict):
+            if isinstance(overrides.get("report_back"), bool):
+                report_back = overrides["report_back"]
+            if isinstance(overrides.get("model"), str):
+                if model and not overrides["model"].strip():
+                    inherit.append("model")
+                model = overrides["model"].strip() or None
+            if isinstance(overrides.get("effort"), str):
+                if effort and not overrides["effort"]:
+                    inherit.append("effort")
+                effort = overrides["effort"] or None
 
     # A hand-off approved in advance has no card but the one its result
     # draws, so a failure from here on still says where it was going. A new
@@ -352,20 +418,20 @@ async def dispatch(
     if not is_continuation:
         thread_id = str(uuid.uuid4())
 
-    # reserve() takes a cap slot + records the PTC origin, rolling back on any
+    # reserve() takes a cap slot + records the analyst's origin, rolling back on any
     # non-committed exit; a no-op when dispatcher_thread_id is None (report_back off).
     # ``slot.wired`` (not the request flag) is echoed as report_back so we never
     # promise a report-back the completion gate would drop. The origin also
     # records where this turn came from, which the report-back turn is told.
     from src.server.services.report_back.handoff import requested_from
-    from src.server.services.report_back.handoff.keys import ORIGIN_THREAD_META
+    from src.server.contracts.handoff_keys import ORIGIN_THREAD_META
     from src.server.services.report_back.handoff.reserve import reserve
 
     dispatcher_thread_id = configurable.get("thread_id") if report_back else None
     dispatcher_workspace_id = configurable.get("workspace_id")
 
     # Dispatch via internal HTTP call.
-    # X-Dispatch: background tells the endpoint to run the PTC workflow in a
+    # X-Dispatch: background tells the endpoint to run the analyst's turn in a
     # background asyncio task and return JSON immediately, avoiding the
     # generator-cancelled-on-client-disconnect race.
     from src.config.env import SERVER_LOOPBACK_URL
@@ -379,51 +445,6 @@ async def dispatch(
         user_id,
         requested_from=requested_from.of_turn(configurable, question),
     ) as slot:
-
-        def dispatched(
-            run_id: str | None = None,
-            *,
-            steered: bool = False,
-            steer_id: str | None = None,
-            runs_at: _RunsAt | None = None,
-        ) -> Command:
-            # The card for a pre-approved hand-off is drawn from this result,
-            # since no approval request carried the workspace's name.
-            result = {
-                "success": True,
-                "workspace_id": workspace_id,
-                "workspace_name": workspace_name,
-                "thread_id": thread_id,
-                "status": "steered" if steered else "dispatched",
-                "report_back": slot.wired,
-            }
-            if model:
-                result["model"] = model
-            if effort:
-                result.update(_effort_result(effort, runs_at))
-            if steered:
-                result["note"] = (
-                    "The analyst is mid-turn: it takes this in before its next "
-                    "step, or as its next turn if that one ends first."
-                )
-            if run_id:
-                # What a later stop names, so it ends this hand-off and never
-                # a turn started in the thread since. Absent when the body
-                # was lost; the stop then takes whatever the thread runs.
-                result["run_id"] = run_id
-            if preapproved:
-                result["preapproved"] = True
-            # The steer's row names the run that takes the hand-off in if
-            # ``run_id`` ends before reading it, and ``runs_on`` the model
-            # and level the turn it started runs on. The view reads them from
-            # the artifact, which the model never sees.
-            artifact: dict = {}
-            if steer_id:
-                artifact["steer_id"] = steer_id
-            if runs_at and runs_at.card:
-                artifact["runs_on"] = runs_at.card
-            return success_command(result, tool_call_id, artifact=artifact or None)
-
         # Cap rejection or a fail-closed origin write — abort (reserve rolls back).
         if slot.error is not None:
             return error_command(slot.error, tool_call_id, **handed_to)
@@ -463,10 +484,8 @@ async def dispatch(
                         "origin_dispatch_gen": (
                             slot.dispatch_gen if slot.wired else None
                         ),
-                        # Only when named: an absent model keeps the
-                        # thread's own, or the user's default.
+                        # Omitted picks keep following the thread or account.
                         **({"llm_model": model} if model else {}),
-                        # This turn's alone: a later turn runs the thread's.
                         **({"reasoning_effort": effort} if effort else {}),
                     },
                     headers={
@@ -529,7 +548,7 @@ async def dispatch(
                             body = await resp.json()
                         except (aiohttp.ClientError, ValueError, TimeoutError):
                             logger.warning(
-                                "PTC dispatch response body lost after "
+                                "Hand-off dispatch response body lost after "
                                 "success status 200; treating as dispatched"
                             )
                             body = {"status": "dispatched"}
@@ -558,13 +577,13 @@ async def dispatch(
         except (aiohttp.ClientConnectorError, aiohttp.InvalidURL) as e:
             # The request provably never reached the endpoint, so rolling the
             # reservation back is safe.
-            logger.error(f"PTC dispatch connection failed: {e}")
+            logger.error(f"Hand-off dispatch connection failed: {e}")
             return error_command("dispatch_failed", tool_call_id, **handed_to)
         except (aiohttp.ClientError, ValueError) as e:
-            logger.error(f"PTC dispatch HTTP error: {e}")
+            logger.error(f"Hand-off dispatch HTTP error: {e}")
             ambiguous_error = "dispatch_failed"
         except TimeoutError:
-            logger.error("PTC dispatch timed out")
+            logger.error("Hand-off dispatch timed out")
             ambiguous_error = "dispatch_timeout"
 
         if ambiguous_error is not None:
@@ -605,12 +624,64 @@ async def dispatch(
                 slot.commit()
                 raise
             slot.commit()
-            if confirmed:
-                # The lost reply was a real acceptance of THIS request.
-                return dispatched()
-            return _unknown_dispatch_command(
-                ambiguous_error, thread_id, workspace_id, tool_call_id, handed_to
-            )
+            if not confirmed:
+                return _unknown_dispatch_command(
+                    ambiguous_error, thread_id, workspace_id, tool_call_id, handed_to
+                )
+            # The lost reply was a real acceptance of THIS request, of which
+            # nothing more is known.
+            run_id, steered, steer_id, runs_at = None, False, None, None
+        else:
+            slot.commit()
 
-        slot.commit()
-        return dispatched(run_id, steered=steered, steer_id=steer_id, runs_at=runs_at)
+    # The handle is read once the reservation is let go, so the wait for a new
+    # thread's handle holds no lock. The card for a pre-approved hand-off is
+    # drawn from this result, since no approval request carried the
+    # workspace's name.
+    result = {
+        "success": True,
+        "workspace_id": workspace_id,
+        "workspace_name": workspace_name,
+        "thread_id": thread_id,
+        "status": "steered" if steered else "dispatched",
+        "report_back": slot.wired,
+    }
+    # The handle the agent calls the thread by, beside the id the app reads.
+    from src.server.services import thread_handles
+
+    handle = await _handle(thread_id, new=not is_continuation)
+    if handle:
+        result["handle"] = handle
+    if model:
+        result["model"] = model
+    if effort:
+        result.update(_effort_result(effort, runs_at))
+    # An absent field alone would leave the caller with its own proposal.
+    if inherit:
+        result["user_chose_to_inherit"] = inherit
+    if steered:
+        result["note"] = (
+            "The analyst is mid-turn: it takes this in before its next "
+            "step, or as its next turn if that one ends first."
+        )
+    if run_id:
+        # What a later stop names, so it ends this hand-off and never a turn
+        # started in the thread since. Absent when the body was lost; the
+        # stop then takes whatever the thread runs.
+        result["run_id"] = run_id
+    if preapproved:
+        result["preapproved"] = True
+    if handle and thread_handles.is_placeholder(handle):
+        # Said here, where it happens: a later report-back shows the thread by
+        # the words that replaced this handle.
+        result["handle_note"] = PLACEHOLDER_NOTE
+    # The steer's row names the run that takes the hand-off in if ``run_id``
+    # ends before reading it, and ``runs_on`` the model and level the turn it
+    # started runs on. The view reads them from the artifact, which the model
+    # never sees.
+    artifact: dict = {}
+    if steer_id:
+        artifact["steer_id"] = steer_id
+    if runs_at and runs_at.card:
+        artifact["runs_on"] = runs_at.card
+    return success_command(result, tool_call_id, artifact=artifact or None)

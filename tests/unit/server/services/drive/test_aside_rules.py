@@ -27,10 +27,16 @@ def test_only_a_memo_moved_onto_an_ordinary_file_keeps_its_identity(source, targ
 
 
 def test_the_line_for_a_memo_moved_onto_a_memo():
-    assert moved_onto_memo("notes/a.md", "notes/b.md", "1b2c") == (
+    assert moved_onto_memo("notes/a.md", "notes/b.md", "1b2c", folder="personal") == (
         "notes/a.md was a memo: moving it onto notes/b.md, also a memo, saved its text as "
         "that memo's next version and put notes/a.md with its record in the Drive's trash. "
         "To bring it back: la drive trash restore 1b2c"
+    )
+    # A shared space's trash is reached with its folder.
+    assert moved_onto_memo("notes/a.md", "notes/b.md", "1b2c", folder="team-alpha") == (
+        "notes/a.md was a memo: moving it onto notes/b.md, also a memo, saved its text as "
+        "that memo's next version and put notes/a.md with its record in the Drive's trash. "
+        "To bring it back: la drive trash restore 1b2c --space team-alpha"
     )
 
 

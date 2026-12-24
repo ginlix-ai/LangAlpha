@@ -43,7 +43,7 @@ async def _thread(seed_workspace, seed_response, turns):
         conversation_thread_id=thread_id,
         workspace_id=str(seed_workspace["workspace_id"]),
         current_status="completed",
-        msg_type="ptc",
+        msg_type="agent",
     )
     response_ids = []
     for turn_index in range(turns):

@@ -11,7 +11,7 @@ import { brokerageArt, mcpServerArt } from '@/lib/brandArt';
 import { useNow } from '@/hooks/useNow';
 import { connectBlock, type Brokerage } from '../../brokerages';
 import { useHomeOption } from '../../hooks/useWorkspaceOptions';
-import { connectorState, switchOnBlock } from '../../utils/connectorState';
+import { canRefreshTools, connectorState, switchOnBlock } from '../../utils/connectorState';
 import { builtinServerMark } from '../../utils/pluginSurface';
 import { isEffectivelyEnabled, isPluginOwned } from '../../utils/provenance';
 import { secretEditHref, secretSetupHref } from '../../utils/secretParam';
@@ -115,7 +115,7 @@ export function ConnectorCell({
       : null;
 
   const trailing = heldBack ? (
-    <span className="surface-state-off">{t('organization.connectors.heldBack')}</span>
+    <span className="surface-state-off">{t('org:organization.connectors.heldBack')}</span>
   ) :
     state.kind === 'connect' ? (
       // The row's own connect button, drawn as the cell's action: the vendor
@@ -241,6 +241,7 @@ export function ConnectorMenu({
       </DropdownMenuItem>
       <OauthMenuItems
         status={server.transport === 'http' ? (server.oauth_status ?? null) : null}
+        canRefresh={canRefreshTools(server)}
         onRefreshSchemas={onRefreshSchemas}
         onDisconnect={onDisconnect}
       />

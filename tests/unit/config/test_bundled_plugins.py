@@ -19,8 +19,8 @@ from pathlib import Path
 
 import pytest
 
-from ptc_agent.config import plugins as bundles
-from ptc_agent.config.utils import create_mcp_config
+from harness.config import plugins as bundles
+from harness.config.utils import create_mcp_config
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 

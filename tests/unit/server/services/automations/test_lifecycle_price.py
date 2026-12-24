@@ -21,6 +21,9 @@ from src.server.models.automation import AutomationCreate
 # Helpers
 # ---------------------------------------------------------------------------
 
+#: Price automations are fired by finance's price monitor.
+pytestmark = pytest.mark.pack("finance")
+
 NOW = datetime.now(timezone.utc)
 AUTO_ID = str(uuid.uuid4())
 USER_ID = "test-user-price"

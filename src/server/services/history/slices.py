@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from langchain_core.messages import AnyMessage
 
-from ptc_agent.agent.transcript.classify import (
+from harness.agent.transcript.classify import (
     is_run_boundary_message,
     is_summary_message,
 )
@@ -312,7 +312,7 @@ def slice_sources() -> list[Path]:
     encodes it, and the transcript classifier it finds a span's input by.
     Digested whole, and a test holds the list closed over their imports, so
     a fix to any of it reaches slices stored before it."""
-    return [Path(__file__).resolve(), _SRC / "ptc_agent/agent/transcript/classify.py"]
+    return [Path(__file__).resolve(), _SRC / "harness/agent/transcript/classify.py"]
 
 
 def _slice_key() -> str:

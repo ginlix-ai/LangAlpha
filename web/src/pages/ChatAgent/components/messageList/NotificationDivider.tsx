@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useModelName, usePaidByLabel } from '@/hooks/useModelName';
-import type { HandOffNotice, ModelFallbackNotice, NotificationDetailKind } from '@/types/chat';
+import type { HandOffNotice, ModelFallbackNotice, NotificationDetailKind, NotificationMessage } from '@/types/chat';
 import type { MessageRecord } from './types';
 
 // --- NotificationDivider ---
@@ -12,14 +12,16 @@ interface NotificationDividerProps {
   fallback?: ModelFallbackNotice;
   handoff?: HandOffNotice;
   detail?: string;
-  /** Picks the expander toggle label: 'summary' (default), 'brief' or 'error'. */
+  /** Picks the expander toggle label: 'summary' (default), 'brief', 'error'
+   *  or 'message'. */
   detailKind?: NotificationDetailKind;
 }
 
 const TOGGLE_LABELS: Record<NotificationDetailKind, readonly [string, string]> = {
-  summary: ['chat.viewSummary', 'chat.hideSummary'],
-  brief: ['chat.viewBrief', 'chat.hideBrief'],
-  error: ['chat.viewErrorDetail', 'chat.hideErrorDetail'],
+  summary: ['chatView:chat.viewSummary', 'chatView:chat.hideSummary'],
+  brief: ['chatView:chat.viewBrief', 'chatView:chat.hideBrief'],
+  error: ['chatView:chat.viewErrorDetail', 'chatView:chat.hideErrorDetail'],
+  message: ['chatView:chat.viewFullText', 'chatView:chat.hideFullText'],
 };
 
 /**
@@ -29,18 +31,18 @@ const TOGGLE_LABELS: Record<NotificationDetailKind, readonly [string, string]> =
  * set, a "View summary"/"View error" toggle reveals the full text in a muted
  * panel below the divider.
  */
-export function NotificationDivider({ message, content, fallback, handoff, detail, detailKind = 'summary' }: NotificationDividerProps): React.ReactElement {
+export function NotificationDivider({ message, content, fallback, handoff, detail, detailKind }: NotificationDividerProps): React.ReactElement {
   const { t } = useTranslation();
+  const row = message as Partial<Pick<NotificationMessage, 'content' | 'detail' | 'detailKind' | 'labelKey'>> | undefined;
   const text = fallback
     ? <ModelFallbackLabel notice={fallback} />
     : handoff
       ? <HandOffLabel notice={handoff} />
-      : content ?? (message?.content as string | undefined);
-  const effectiveDetail =
-    detail ?? ((message as { detail?: string } | undefined)?.detail);
+      : content ?? (row?.labelKey ? t(row.labelKey) : row?.content);
+  const effectiveDetail = detail ?? row?.detail;
   const hasDetail = typeof effectiveDetail === 'string' && effectiveDetail.trim().length > 0;
   const [expanded, setExpanded] = useState(false);
-  const [viewLabel, hideLabel] = TOGGLE_LABELS[detailKind];
+  const [viewLabel, hideLabel] = TOGGLE_LABELS[detailKind ?? row?.detailKind ?? 'summary'];
 
   return (
     <div className="my-1">
@@ -90,8 +92,8 @@ function ModelFallbackLabel({ notice }: { notice: ModelFallbackNotice }): string
   const to = name(notice.to);
   const payer = paidBy(notice.paidBy, notice.to, notice.provider);
   return payer
-    ? t('chat.modelFallbackNotificationPaid', { from, to, payer })
-    : t('chat.modelFallbackNotification', { from, to });
+    ? t('chatView:chat.modelFallbackNotificationPaid', { from, to, payer })
+    : t('chatView:chat.modelFallbackNotification', { from, to });
 }
 
 /** A hand-off's label, named from the catalog as a model switch's is. */
@@ -100,6 +102,6 @@ function HandOffLabel({ notice }: { notice: HandOffNotice }): string {
   const name = useModelName();
   const to = name(notice.to);
   return notice.from
-    ? t('chat.handOffNotification', { from: name(notice.from), to })
-    : t('chat.handOffNotificationDigest', { to });
+    ? t('chatView:chat.handOffNotification', { from: name(notice.from), to })
+    : t('chatView:chat.handOffNotificationDigest', { to });
 }

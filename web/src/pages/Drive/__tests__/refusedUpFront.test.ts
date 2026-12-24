@@ -7,7 +7,7 @@ import { refusedUpFront } from '../useDriveUpload';
 
 const GB = 1024 ** 3;
 const usage = (over: Partial<DriveUsage> = {}): DriveUsage => ({
-  bytes: 3 * GB, entries: 10, max_bytes: 5 * GB, max_entries: 1000, max_file_bytes: 50 * 1024 ** 2, max_upload_bytes: 5 * GB, ...over,
+  bytes: 3 * GB, entries: 10, max_bytes: 5 * GB, pool_bytes: null, max_entries: 1000, max_file_bytes: 50 * 1024 ** 2, max_upload_bytes: 5 * GB, ...over,
 });
 
 const ctx = (u: DriveUsage) => ({ subject: 'big.bin', failed: 'Upload failed', locale: 'en-US', usage: u });
@@ -70,5 +70,22 @@ describe('refusedUpFront', () => {
     const [, second] = refusedUpFront([1.5 * GB, 1 * GB], usage());
     expect(driveRefusal(second!.error, i18n.t, { ...ctx(second!.usage!), size: GB }).toast.title)
       .toBe('big.bin needs 1 GB, and only 512 MB of your 5 GB is free. Delete files to make room.');
+  });
+
+  it('judges a team or organization space by what the whole organization holds', () => {
+    // The space holds 1 GB of the 5 the organization shares; all its spaces hold 4.5.
+    const shared = usage({ bytes: GB, pool_bytes: 4.5 * GB });
+    const [refused] = refusedUpFront([GB], shared);
+    expect(refused?.error).toEqual(new DriveUploadFailed('over_quota', ''));
+    expect(refusedUpFront([0.4 * GB], shared)).toEqual([undefined]);
+    expect(driveRefusal(refused!.error, i18n.t, { ...ctx(refused!.usage!), size: GB }).toast.title)
+      .toBe('big.bin needs 1 GB, and only 512 MB of the 5 GB your organization shares is free. Delete files to make room.');
+  });
+
+  it('counts the files before it into the shared total', () => {
+    const shared = usage({ bytes: GB, pool_bytes: 3 * GB });
+    expect(refusedUpFront([1.5 * GB, GB], shared)[1]).toEqual(
+      { error: new DriveUploadFailed('over_quota', ''), usage: usage({ bytes: 2.5 * GB, pool_bytes: 4.5 * GB }), recheck: true },
+    );
   });
 });

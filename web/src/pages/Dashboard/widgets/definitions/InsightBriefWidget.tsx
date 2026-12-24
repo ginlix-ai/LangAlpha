@@ -6,11 +6,11 @@ import { registerWidget } from '../framework/WidgetRegistry';
 import {
   useWidgetContextExport,
   type WidgetContextSnapshot,
-} from '../framework/contextSnapshot';
+} from '@/lib/chatContext/contextSnapshot';
 import {
   serializeInsightDayToMarkdown,
-  wrapWidgetContext,
 } from '../framework/snapshotSerializers';
+import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import { buildInsightSnapshot, normalizeInsight } from '../../utils/insightFetch';
 import { InsightBriefConfigSchema } from '../framework/configSchemas';
 import type { WidgetRenderProps } from '../types';
@@ -108,6 +108,7 @@ registerWidget<InsightBriefConfig>({
   maxSize: { w: 12, h: 44 },
   singleton: true,
   fitToContent: true,
+  rememberHeight: true,
 });
 
 export default InsightBriefWidget;

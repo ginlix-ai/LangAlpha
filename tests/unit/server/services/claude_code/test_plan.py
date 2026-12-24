@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from src.server.services.claude_code.hosted import Hosted, OnCloud, OnOwn
 
 from src.llms.claude_code import PlanLimit, PlanReading, PlanStopped, binding_limit
-from ptc_agent.agent.claude_code.machine_token import MachineState
+from harness.agent.claude_code.machine_token import MachineState
 from src.server.database import claude_code_plan as store
 from src.server.services.claude_code import checks, saved
 from src.server.services.claude_code.checks import check_would_bill
@@ -24,7 +24,7 @@ from tests.unit.server.services.claude_code.fakes import Cache, serving
 
 NOW = datetime(2026, 11, 6, 19, 5, tzinfo=UTC)
 UNTIL = datetime(2026, 11, 6, 20, 40, tzinfo=UTC)
-SONNET, OPUS = "claude-sonnet-5-5", "claude-opus-5-5"
+SONNET, OPUS = "claude-sonnet-5-6", "claude-opus-5-6"
 
 
 def _reading(at: datetime, model: str = SONNET, *, limit: PlanLimit | None = None, billed: bool = False,
@@ -207,22 +207,22 @@ def _held(*limits: PlanLimit, credits: str | None = None) -> dict:
 async def test_a_turn_on_a_used_up_plan_is_refused_with_the_limit_that_lasts_longest(rows):
     hour, week = datetime.now(UTC) + timedelta(hours=1), datetime.now(UTC) + timedelta(days=2)
     rows["rows"] = {"saved": _held(PlanLimit("five_hour", hour), PlanLimit("seven_day_opus", week))}
-    detail = await _refused("claude-opus-5-5-code")
+    detail = await _refused("claude-opus-5-6-code")
     assert {k: detail[k] for k in ("type", "reason", "window", "until")} == {
         "type": "claude_code_off", "reason": "plan_limited", "window": "seven_day_opus", "until": week.isoformat(),
     }
     assert "credits_billed" not in detail and "error_kind" not in detail
-    assert (await _refused("claude-sonnet-5-5-code"))["window"] == "five_hour"
+    assert (await _refused("claude-sonnet-5-6-code"))["window"] == "five_hour"
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("window", "model", "refused"), [
-    ("seven_day_opus", "claude-sonnet-5-5-code", False),
-    ("seven_day_opus", "claude-opus-5-5-code", True),
+    ("seven_day_opus", "claude-sonnet-5-6-code", False),
+    ("seven_day_opus", "claude-opus-5-6-code", True),
     ("seven_day_sonnet", "claude-haiku-5-5-code", False),
     ("seven_day", "claude-haiku-5-5-code", True),
     ("seven_day_overage_included", "claude-fable-5-2-code", True),
-    ("seven_day_overage_included", "claude-opus-5-5-code", False),
+    ("seven_day_overage_included", "claude-opus-5-6-code", False),
 ])
 async def test_a_weekly_family_limit_refuses_only_that_familys_rows(rows, window, model, refused):
     rows["rows"] = {"saved": _held(PlanLimit(window, datetime.now(UTC) + timedelta(days=1)))}
@@ -328,9 +328,9 @@ def test_a_turn_the_plan_stopped_ends_on_a_refusal_naming_its_window_reset_and_b
     try:
         raise RuntimeError("the run failed") from stopped
     except RuntimeError as e:
-        detail = claude_code_refusal(e, "claude-opus-5-5-code")
+        detail = claude_code_refusal(e, "claude-opus-5-6-code")
     assert detail == {
-        "type": "claude_code_off", "model": "claude-opus-5-5-code", "reason": "plan_stopped",
+        "type": "claude_code_off", "model": "claude-opus-5-6-code", "reason": "plan_stopped",
         "window": "seven_day_opus", "until": UNTIL.isoformat(), "credits_billed": True,
         "message": (
             "Your Claude plan's weekly Opus limit is used up, so this turn stopped. It resets at Nov 6, 20:40 UTC. "
@@ -398,7 +398,7 @@ async def test_a_turn_after_a_bill_claude_said_no_reset_for_is_refused_naming_no
         "again later."
     )
     rows["rows"] = {"saved": _row(_state(_no_reset(datetime.now(UTC), OPUS, "seven_day_opus")))}
-    named = await _refused("claude-opus-5-5-code")
+    named = await _refused("claude-opus-5-6-code")
     assert ("window" in named, "until" in named) == (False, False), "a window with no reset is told with no time"
     rows["rows"] = {"saved": _row(_state(_no_reset(datetime.now(UTC))))}
     monkeypatch.setattr(checks, "token_check_model", lambda: "claude-haiku-5-5")
@@ -455,7 +455,7 @@ async def test_a_saved_tokens_check_that_would_bill_sends_nothing_and_keeps_the_
     rows["rows"] = {"saved": _held(PlanLimit("five_hour", datetime.now(UTC) + timedelta(hours=1)), credits="on")}
     works, keep = AsyncMock(return_value=True), AsyncMock()
     monkeypatch.setattr(checks, "token_check_model", lambda: "claude-haiku-5-5")
-    monkeypatch.setattr("ptc_agent.agent.claude_code.runtime.token_works", works)
+    monkeypatch.setattr("harness.agent.claude_code.runtime.token_works", works)
     monkeypatch.setattr(saved, "keep_check", keep)
     row = {"access_token": "sk-ant-oat01-x", "updated_at": NOW, "needs_reauth_at": NOW if flagged else None}
     await saved.check_token("u", row, "key", AsyncMock(return_value=True))
@@ -469,8 +469,8 @@ async def test_a_machines_check_that_would_bill_sends_nothing_and_keeps_the_last
     rows["rows"] = {"computer:c-1": _held(PlanLimit("five_hour", datetime.now(UTC) + timedelta(hours=1)))}
     works = AsyncMock(return_value=True)
     monkeypatch.setattr(checks, "token_check_model", lambda: "claude-haiku-5-5")
-    monkeypatch.setattr("ptc_agent.agent.claude_code.runtime.token_works", works)
-    monkeypatch.setattr("ptc_agent.agent.claude_code.machine_token.machine_state",
+    monkeypatch.setattr("harness.agent.claude_code.runtime.token_works", works)
+    monkeypatch.setattr("harness.agent.claude_code.machine_token.machine_state",
                         AsyncMock(return_value=MachineState("file", True, "~/.claude")))
     before = MachineAnswer(last, email="me@example.com", checked_at=1.0) if last else None
     answer = await check_machine(SimpleNamespace(link=AsyncMock()), "u", "c-1", before)

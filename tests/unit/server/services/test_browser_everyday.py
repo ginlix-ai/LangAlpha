@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ptc_agent.core.sandbox.browser_runtime import protocol
+from harness.core.sandbox.browser_runtime import protocol
 from src.server.models.computer import (
     BrowserSigninBringResponse,
     BrowserSigninSource,

@@ -8,19 +8,35 @@ import type { Timeframe } from '@/lib/bars/chartId';
  * `chart_views`, invisible to the user; the server hands it to the sandbox's
  * snapshot.
  *
- * Times are the chart's own convention (exchange wall clock, no zone):
- * `YYYY-MM-DD` on 1day, else `YYYY-MM-DDTHH:MM`. `to` may lie past the last bar
+ * Top-level times are exchange wall clock. Intraday layout windows and
+ * selections use UTC so a change of venue mix preserves the same instants.
+ * Daily layouts keep their chart coordinates. `to` may lie past the last bar
  * when the user left room on the right.
  */
-export type ChartView = {
+export interface LayoutWindow {
+  id: string;
+  linked: boolean;
+  /** Keep the pane index even when its interval has no bars. */
+  windows: ([string, string] | null)[];
+  right?: number[];
+  selection?: { panel: string; from: number; to: number; match?: { time: number; length: number } };
+  timeframes?: Timeframe[];
+  manual?: boolean[];
+}
+
+type ViewInfo = {
   symbol: string;
   timeframe: Timeframe;
   theme: 'dark' | 'light';
   /** The reader's language, so the snapshot's labels read as theirs do. */
   locale: Locale;
-  from: string;
-  to: string;
   /** CSS px of the chart's canvas region: every pane and both axes, no toolbar. */
   width: number;
   height: number;
 };
+
+export type SingleChartView = ViewInfo & { from: string; to: string; layout?: undefined };
+// A layout can have healthy panes even when the primary interval has no bars.
+export type ChartView = SingleChartView | (ViewInfo & { layout: LayoutWindow } & (
+  { from: string; to: string } | { from: null; to: null }
+));

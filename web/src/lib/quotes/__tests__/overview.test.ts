@@ -4,8 +4,14 @@
  * the MarketView panel share. Neutral placeholder symbols and fabricated
  * numbers only; the index codes are public benchmark spellings.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { deriveOverviewQuote } from '../overview';
+
+// A block read at 22:30 New York on a Monday night, its last trade at 22:10.
+const TONIGHT = {
+  lastTradeAt: Date.parse('2026-12-14T22:10:00-05:00'),
+  asOfTs: Date.parse('2026-12-14T22:30:00-05:00'),
+};
 
 describe('deriveOverviewQuote', () => {
   it('reads a snapshot-shaped quote by its regular session, not the blended price', () => {
@@ -26,6 +32,122 @@ describe('deriveOverviewQuote', () => {
       currency: 'USD', statementCurrency: 'USD', isIndex: false,
       isExtended: false, hasExtPrice: false,
     });
+  });
+
+  it('overnight, leads a rolled row with the previous close and splits the night print off it', () => {
+    // After the roll the snapshot is the coming trade date's: its price (which
+    // the producer also sends as regularClose) is the night's print, and its
+    // own change the night's move, not the day's.
+    const q = deriveOverviewQuote(
+      {
+        name: 'Acme Corp',
+        currency: 'USD',
+        quote: { price: 101.5, regularClose: 101.5, change: 1.5, changePct: 1.5, previousClose: 100, lastTradePrice: 101.5, ...TONIGHT, marketStatus: 'overnight_trading' },
+      },
+      'ACME',
+    );
+    expect(q).toMatchObject({
+      displayPrice: 100, displayChange: null, displayChangePct: null,
+      isExtended: true, hasExtPrice: true, extPrice: 101.5, extDiff: 1.5,
+    });
+    expect(q.extDiffPct).toBeCloseTo(1.5);
+  });
+
+  it('overnight, leads an unrolled row with its regular close and the day\'s move', () => {
+    // Still the day that just traded: the previous close is the one before it.
+    const q = deriveOverviewQuote(
+      {
+        name: 'Acme Corp',
+        currency: 'USD',
+        quote: {
+          price: 106, regularClose: 105, regularChange: 5, regularChangePct: 5, change: 5, changePct: 5,
+          previousClose: 100, lastTradePrice: 106, ...TONIGHT, marketStatus: 'overnight_trading',
+        },
+      },
+      'ACME',
+    );
+    expect(q).toMatchObject({
+      displayPrice: 105, displayChange: 5, displayChangePct: 5,
+      isExtended: true, hasExtPrice: true, extPrice: 106, extDiff: 1,
+    });
+    expect(q.extDiffPct).toBeCloseTo(100 / 105, 6);
+  });
+
+  it('overnight, an after-hours last trade is not the night\'s print', () => {
+    // Nothing traded tonight: the last trade is the evening's, 106 off a 105 close.
+    const quiet = {
+      price: 106, regularClose: 105, regularChange: 5, regularChangePct: 5, change: 6, changePct: 6,
+      previousClose: 100, lastTradePrice: 106, lastTradeAt: Date.parse('2026-12-14T19:30:00-05:00'),
+      asOfTs: TONIGHT.asOfTs, marketStatus: 'overnight_trading',
+    };
+    expect(deriveOverviewQuote({ name: 'Acme Corp', currency: 'USD', quote: quiet }, 'ACME')).toMatchObject({
+      displayPrice: 105, displayChange: 5, hasExtPrice: false, extDiff: 0,
+    });
+    // A block with no trade time at all gives no evidence either.
+    const { lastTradeAt: _at, ...untimed } = quiet;
+    expect(deriveOverviewQuote({ name: 'Acme Corp', currency: 'USD', quote: untimed }, 'ACME').hasExtPrice).toBe(false);
+    // The night's own move stands without a trade timed tonight, measured off the close.
+    const moved = deriveOverviewQuote(
+      { name: 'Acme Corp', currency: 'USD', quote: { ...quiet, overnightTradingChange: -1.05, overnightTradingChangePct: -1 } },
+      'ACME',
+    );
+    expect(moved).toMatchObject({ displayPrice: 105, hasExtPrice: true, extPrice: 103.95, extDiff: -1.05, extDiffPct: -1 });
+  });
+
+  it('reads a saved overnight block the same on a later day', () => {
+    const quote = {
+      price: 106, regularClose: 105, regularChange: 5, regularChangePct: 5, previousClose: 100,
+      lastTradePrice: 106, ...TONIGHT, marketStatus: 'overnight_trading',
+    };
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-16T12:00:00-05:00'));
+      expect(deriveOverviewQuote({ name: 'Acme Corp', currency: 'USD', quote }, 'ACME')).toMatchObject({
+        hasExtPrice: true, extPrice: 106, extDiff: 1,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('before the open, leads a rolled row with the previous close and splits the early move off it', () => {
+    const q = deriveOverviewQuote(
+      { quote: { price: 101, regularClose: 101, change: 1, changePct: 1, previousClose: 100, lastTradePrice: 101, earlyTradingChangePct: 1, marketStatus: 'early_trading' } },
+      'ACME',
+    );
+    expect(q).toMatchObject({ displayPrice: 100, displayChange: null, displayChangePct: null, hasExtPrice: true, extPrice: 101, extDiff: 1 });
+  });
+
+  it('before the open, names a pre-market trade with no early percent off the previous close', () => {
+    // The agent's text of this block reads "Pre-Market Price: 1939.86 (-10.14 from close)".
+    const quote = {
+      price: 1939.86, regularClose: null, previousClose: 1950, lastTradePrice: 1939.86,
+      lastTradeAt: Date.parse('2026-11-06T04:04:20-05:00'), asOfTs: Date.parse('2026-11-06T04:30:00-05:00'),
+      marketStatus: 'early_trading',
+    };
+    const q = deriveOverviewQuote({ quote }, 'ACME');
+    expect(q).toMatchObject({ displayPrice: 1950, hasExtPrice: true, extPrice: 1939.86 });
+    expect(q.extDiff).toBeCloseTo(-10.14, 6);
+    // Yesterday evening's trade is not this morning's pre-market print.
+    const evening = { ...quote, lastTradeAt: Date.parse('2026-11-05T19:30:00-05:00') };
+    expect(deriveOverviewQuote({ quote: evening }, 'ACME')).toMatchObject({ displayPrice: 1950, hasExtPrice: false });
+  });
+
+  it('before the open, leads an unrolled row with its regular close and the day\'s move, adding no move of its own', () => {
+    // Not rolled yet: previous close is two sessions back, and the last trade is the regular close.
+    const q = deriveOverviewQuote(
+      { quote: { price: 105, regularClose: 105, regularChange: 5, regularChangePct: 5, previousClose: 100, lastTradePrice: 105, marketStatus: 'early_trading' } },
+      'ACME',
+    );
+    expect(q).toMatchObject({ displayPrice: 105, displayChange: 5, displayChangePct: 5, isExtended: true, hasExtPrice: false, extDiff: 0 });
+  });
+
+  it('falls back to the quote\'s own change for a close with nothing to measure it against', () => {
+    const q = deriveOverviewQuote(
+      { quote: { regularClose: 105, change: 5, changePct: 5, lastTradePrice: 106, lateTradingChangePct: 0.95, marketStatus: 'late_trading' } },
+      'ACME',
+    );
+    expect(q).toMatchObject({ displayPrice: 105, displayChange: 5, displayChangePct: 5, hasExtPrice: true, extDiff: 1 });
   });
 
   it('reads a provider-shaped quote, with the venue currency and the reported one apart', () => {

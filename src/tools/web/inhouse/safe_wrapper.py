@@ -438,8 +438,9 @@ class SafeCrawlerWrapper:
 
         if kind == "infra_error":
             # Host-scoped despite the name: the only producer is the Tier-1
-            # unreachable short-circuit ("could not resolve", "connection
-            # refused"), which describes the target, not our infrastructure.
+            # unreachable short-circuit (a host that does not resolve or
+            # refuses the connection), which describes the target, not our
+            # infrastructure.
             if host_breaker is not None:
                 await host_breaker.record_failure(self._trigger_browser_reset)
             return CrawlResult(

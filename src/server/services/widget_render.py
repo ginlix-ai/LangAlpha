@@ -45,6 +45,7 @@ from pydantic import (
 
 from src.server.services.headless_browser import (
     BrowserError,
+    BrowserSandboxUnavailable,
     BrowserUnavailable,
     Budget,
     RequestGate,
@@ -60,6 +61,7 @@ __all__ = [
     "Inspection",
     "WidgetRenderError",
     "WidgetRenderReport",
+    "WidgetRenderSandboxUnavailable",
     "WidgetRenderUnavailable",
     "render_widget",
 ]
@@ -68,6 +70,7 @@ __all__ = [
 # own failures to build or load are these too.
 WidgetRenderError = BrowserError
 WidgetRenderUnavailable = BrowserUnavailable
+WidgetRenderSandboxUnavailable = BrowserSandboxUnavailable
 
 
 # The page's build: beside this module, from `pnpm build:widget-render` or the

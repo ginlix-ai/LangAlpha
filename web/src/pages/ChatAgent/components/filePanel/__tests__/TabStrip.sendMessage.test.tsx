@@ -4,7 +4,8 @@
  * did not go carries the failure mark, as a failed call does.
  */
 import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
+import { renderWithProviders } from '@/test/utils';
 import { TabStrip } from '../TabStrip';
 import type { FileTab } from '../useFileTabs';
 import type { ToolCallProcessRecord } from '../../ToolCallDetailView';
@@ -28,7 +29,7 @@ function send(status: string, platform: string | null, target?: string): ToolCal
 function strip(records: Record<string, ToolCallProcessRecord>) {
   const tabs: FileTab[] = Object.keys(records).map((id) => ({ id, kind: 'tool', preview: false, toolCallId: id }));
   const transcript = createTranscriptStore({ messages: [{ toolCallProcesses: records }] }).reader;
-  return render(
+  return renderWithProviders(
     <TabStrip
       tabs={tabs}
       activeId={tabs[0].id}

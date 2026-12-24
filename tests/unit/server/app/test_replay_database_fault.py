@@ -28,7 +28,7 @@ _FAULTS = pytest.mark.parametrize(
     ],
     ids=["operational", "interface", "pool"],
 )
-_REPLAY = "src.server.services.history.replay.read_replay_page"
+_REPLAY = "src.server.services.history.replay.pages.read_replay_page"
 # Each route's reads in order, by what they answer when they do not fail.
 _OWNER_READS = {
     "rows": "src.server.app.threads.messaging.get_replay_thread_data",

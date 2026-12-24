@@ -1,6 +1,6 @@
 """The chart views a request carries, as its turn's jobs get them: the latest
 view of each chart (SYMBOL:timeframe), at most eight, as compact JSON in
-``PTC_CHART_VIEWS``."""
+``LANGALPHA_CHART_VIEWS``."""
 
 import json
 
@@ -78,3 +78,39 @@ class TestChartViewsEnv:
     def test_nothing_without_views(self):
         assert chart_views_env(None) == {}
         assert chart_views_env(_request().chart_views) == {}
+
+
+def test_independent_layout_windows_follow_the_turn():
+    layout = {
+        "id": "cf331af9-8511-470a-8171-099be7a25377",
+        "linked": False,
+        "selection": {"panel": "monthly-returns", "from": 1767312000, "to": 1769731200},
+        "manual": [False, True],
+        "timeframes": ["1day", "15min"],
+        "windows": [["2026-01-02", "2026-02-12"], ["2026-04-01", "2026-07-01"]],
+    }
+    assert _views(_view(layout=layout))[0]["layout"] == layout
+    partial = {**layout, "windows": [layout["windows"][0], None]}
+    assert _views(_view(layout=partial))[0]["layout"] == partial
+    no_primary = {**_view(), "from": None, "to": None}
+    assert not _request(no_primary).chart_views
+    partial["windows"] = [None, layout["windows"][1]]
+    assert _views({**no_primary, "layout": partial})[0]["layout"] == partial
+    assert not _request(_view(layout={**layout, "windows": layout["windows"] * 3})).chart_views
+
+
+def test_layout_comparison_keeps_the_matched_session_and_lookback():
+    layout = {
+        "id": "cf331af9-8511-470a-8171-099be7a25377",
+        "linked": True,
+        "windows": [["2026-01-02", "2026-02-17"]],
+        "selection": {
+            "panel": "similar-periods",
+            "from": 1767312000,
+            "to": 1771286400,
+            "match": {"time": 1770076800, "length": 20},
+        },
+    }
+    assert _views(_view(layout=layout))[0]["layout"] == layout
+    layout["selection"]["match"]["length"] = 99
+    assert not _request(_view(layout=layout)).chart_views

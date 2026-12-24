@@ -121,44 +121,37 @@ jobs:
       # `contents: read` bounds what the token can do; this stops it being
       # written into .git/config at all, where anything this job installs and
       # runs could read it. Nothing here pushes.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
 
       # A commit, not the v6 tag: that tag still points at a release without
       # pnpm 12 support.
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           # Reads the pin from `packageManager`, so CI runs the pnpm the lockfile
           # was written by without a second copy of the version to keep in sync.
           package_json_file: desktop/package.json
 
-      - uses: actions/setup-node@v4
+      # No caches anywhere in this job, which holds the signing secrets. A
+      # cache entry on the default branch can be written by any run in that
+      # scope, a pull_request_target run of a fork's code included, and
+      # restoring one unpacks its archive onto this runner before anything
+      # here could check it.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: pnpm
-          cache-dependency-path: desktop/pnpm-lock.yaml
 
       - run: pnpm install --frozen-lockfile
 
       # Pinned, because it decides which Python build comes out: uv knows a fixed
       # table of them per release. bundle-backend.mjs refuses any other on CI.
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: runner.os != 'Windows'
         with:
           version: "0.12.24"
-          enable-cache: true
-          cache-dependency-glob: uv.lock
-
-      # What the bundler downloads, never what it compiles. fetchPinned hashes each
-      # file against its pin on every run, so a cache hit that is anything else is
-      # discarded and downloaded again.
-      - uses: actions/cache@v4
-        if: runner.os != 'Windows'
-        with:
-          path: desktop/dist/bundle-cache
-          key: desktop-bundle-${{ matrix.os }}-${{ hashFiles('desktop/scripts/bundle-backend.mjs') }}
+          enable-cache: false
 
       - name: Stamp version
         if: needs.resolve.outputs.version != ''
@@ -281,7 +274,7 @@ jobs:
             && echo "::notice::update manifests: $(cd "dist/$DESKTOP_EDITION" && ls "$CHANNEL"*.yml | tr '\n' ' ')" \
             || echo "::warning::no update manifest; builds from this run cannot update themselves"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: langalpha-desktop-${{ env.DESKTOP_EDITION }}-${{ matrix.os }}
           retention-days: 14

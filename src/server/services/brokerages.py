@@ -20,6 +20,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from src.utils.hosts import canonical_host
+
 
 @dataclass(frozen=True)
 class Brokerage:
@@ -130,10 +132,12 @@ def brokerage_by_name(name: str) -> Brokerage | None:
 
 
 def _host_of(url: str | None) -> str | None:
+    # The host as a resolver looks it up, so every spelling of a broker's
+    # host is that broker; one with no such form is none of them.
     if not url:
         return None
     try:
-        return urlsplit(url).hostname
+        return canonical_host(urlsplit(url).hostname)
     except ValueError:
         return None
 

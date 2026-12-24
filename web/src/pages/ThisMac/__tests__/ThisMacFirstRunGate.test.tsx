@@ -35,7 +35,7 @@ vi.mock('@/lib/desktop', async (importOriginal) => ({
 const user = vi.hoisted(() => ({
   updateCurrentUser: vi.fn(async (fields: Record<string, unknown>) => fields),
 }));
-vi.mock('@/pages/Dashboard/utils/api', async (importOriginal) => ({
+vi.mock('@/api/user', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   updateCurrentUser: user.updateCurrentUser,
 }));

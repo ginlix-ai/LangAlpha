@@ -13,15 +13,13 @@ from fastapi import APIRouter, Query, Request
 from src.server.app.drive import (
     ReadPrincipal,
     WritePrincipal,
-    _actor,
     _entries_out,
     _entry_out,
-    _Errors,
+    _named,
     _one_of,
-    _titled,
     _version_out,
 )
-from src.server.app.drive_http import etag_of
+from src.server.app.drive_http import Errors, actor, etag_of
 from src.server.database.drive.changes import Checked
 from src.server.database.drive.records import MemoEvent
 from src.server.models.drive import (
@@ -42,7 +40,7 @@ from src.server.models.drive import (
     VersionOut,
     VersionTextOut,
 )
-from src.server.services import drive
+from src.server.services.drive import service as drive
 from src.server.services.drive import extract, memo, texts
 
 router = APIRouter(prefix="/api/v1/drive", tags=["Drive"])
@@ -55,14 +53,14 @@ async def explain_version(
     """Say why a version (the head by default) was made, where it does not
     say yet; only the person who made it may."""
     _one_of(body.path, body.id)
-    with _Errors("say why a Drive version was made"):
+    with Errors("say why a Drive version was made"):
         sp = await drive.open(principal.user_id, space)
         entry = await drive.stat(sp, body.path, entry_id=body.id)
         made = await memo.explain(
-            sp, entry.entry_id, body.seq, body.note, actor=_actor(principal, request)
+            sp, entry.entry_id, body.seq, body.note, actor=actor(principal, request)
         )
         shown = _version_out(entry, made)
-        await _titled(principal.user_id, [shown.actor])
+        await _named(principal.user_id, [shown.actor], titled=True)
         return shown
 
 
@@ -73,13 +71,13 @@ async def set_memo(
     """Mark a file a memo, un-mark it, or set its status or tickers: only
     the fields the body carries change (``status: null`` clears it)."""
     _one_of(body.path, body.id)
-    with _Errors("mark a Drive memo"):
+    with Errors("mark a Drive memo"):
         sp = await drive.open(principal.user_id, space)
         entry = await drive.stat(sp, body.path, entry_id=body.id)
         marked = await memo.set_memo(
             sp,
             entry.entry_id,
-            actor=_actor(principal, request),
+            actor=actor(principal, request),
             change=body.model_dump(exclude_unset=True, include={"memo", "status", "tickers"}),
             note=body.note,
             if_match=etag_of(body.if_match),
@@ -111,13 +109,13 @@ async def checkout_memo(
     carried no reason, still its head, is put under it. Only a computer's
     agent checks out (``forbidden``)."""
     _one_of(body.path, body.id)
-    with _Errors("check out a Drive memo"):
+    with Errors("check out a Drive memo"):
         sp = await drive.open(principal.user_id, space)
         entry = await drive.stat(sp, body.path, entry_id=body.id)
         checked = await memo.checkout(
             sp,
             entry.entry_id,
-            actor=_actor(principal, request),
+            actor=actor(principal, request),
             reason=body.reason,
             carry_on=body.continue_,
         )
@@ -131,11 +129,11 @@ async def checkin_memo(
     """End the agent's change of a memo, rewording it for every version
     made under it when a ``reason`` is sent."""
     _one_of(body.path, body.id)
-    with _Errors("check in a Drive memo"):
+    with Errors("check in a Drive memo"):
         sp = await drive.open(principal.user_id, space)
         entry = await drive.stat(sp, body.path, entry_id=body.id)
         checked = await memo.checkin(
-            sp, entry.entry_id, actor=_actor(principal, request), reason=body.reason
+            sp, entry.entry_id, actor=actor(principal, request), reason=body.reason
         )
         return _change_out(checked)
 
@@ -153,7 +151,7 @@ async def list_memos(
 ) -> MemosOut:
     """The space's memos, a page at a time, in the order and with the
     filters asked for."""
-    with _Errors("list Drive memos"):
+    with Errors("list Drive memos"):
         sp = await drive.open(principal.user_id, space)
         page = await memo.memos(
             sp,
@@ -185,7 +183,7 @@ async def get_record(
 ) -> RecordOut:
     """A file's versions and the changes to its mark, newest first."""
     _one_of(path, id)
-    with _Errors("read a Drive file's record"):
+    with Errors("read a Drive file's record"):
         sp = await drive.open(principal.user_id, space)
         entry = await drive.stat(sp, path, entry_id=id)
         page = await memo.record(sp, entry.entry_id, before=before, limit=limit)
@@ -200,7 +198,7 @@ async def get_record(
                         added=item.added, removed=item.removed,
                     )
                 )
-        await _titled(principal.user_id, (i.actor for i in items))
+        await _named(principal.user_id, (i.actor for i in items), titled=True)
     return RecordOut(items=items, next=page.next, counting=page.counting)
 
 
@@ -210,7 +208,7 @@ async def get_version_text(
 ) -> VersionTextOut:
     """A version's text: as stored, or read out of a Word or PDF file
     (503 with ``Retry-After`` while that is under way)."""
-    with _Errors("read a Drive version's text"):
+    with Errors("read a Drive version's text"):
         sp = await drive.open(principal.user_id, space)
         return VersionTextOut.model_validate(await extract.version_text(sp, id, seq))
 
@@ -218,12 +216,12 @@ async def get_version_text(
 @router.get("/{space}/attribution", response_model=AttributionOut)
 async def get_attribution(space: str, principal: ReadPrincipal, id: str) -> AttributionOut:
     """Which version wrote each line of a memo's current text."""
-    with _Errors("attribute a Drive memo's lines"):
+    with Errors("attribute a Drive memo's lines"):
         sp = await drive.open(principal.user_id, space)
         entry = await drive.stat(sp, entry_id=id)
         found = await texts.attribution(sp, id)
         shown = [_version_out(entry, v) for v in found.versions]
-        await _titled(principal.user_id, (v.actor for v in shown))
+        await _named(principal.user_id, (v.actor for v in shown), titled=True)
     return AttributionOut(
         seq=found.seq,
         sha256=found.sha256,
@@ -239,13 +237,13 @@ async def undo_save(
 ) -> EntryOut:
     """Put a file back as it was before its last save, as a new version."""
     _one_of(body.path, body.id)
-    with _Errors("undo a Drive save"):
+    with Errors("undo a Drive save"):
         sp = await drive.open(principal.user_id, space)
         entry = await drive.stat(sp, body.path, entry_id=body.id)
         back = await memo.undo(
             sp,
             entry.entry_id,
-            actor=_actor(principal, request),
+            actor=actor(principal, request),
             if_match=etag_of(body.if_match),
             note=body.note,
         )

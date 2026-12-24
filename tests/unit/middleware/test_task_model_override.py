@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 from langchain_core.messages import ToolMessage
 
-from ptc_agent.config.agent import Admitted, RunOn, TaskAsk, TaskModel, TaskModelRefused
+from harness.config.agent import Admitted, RunOn, TaskAsk, TaskModel, TaskModelRefused
 from tests.unit.middleware.test_subagent_run_ledger_admission import (
     FakeLedger,
     FakeOwner,
@@ -76,7 +76,7 @@ async def test_a_task_on_a_model_it_names_is_admitted_with_that_models_facts():
     ledger = FakeLedger(reject="stop here")
     mw = _middleware(FakeOwner(), ledger, run_on={"general-purpose": RunOn(
         model={"id": "x", "provider": "p"}, claude_code=Admitted(cli_computer="c-1"),
-        claude_code_model="claude-sonnet-5-5",
+        claude_code_model="claude-sonnet-5-6",
     )})
     picked = {"id": "other-model", "provider": "acme"}
     gate = _gated(mw, {"other-model": _task_model(model=picked)})

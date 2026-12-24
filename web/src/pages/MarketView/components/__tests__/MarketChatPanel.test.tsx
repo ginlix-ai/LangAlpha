@@ -18,8 +18,8 @@ const h = vi.hoisted(() => ({
   handleRejectCreateWorkspace: vi.fn(),
   handleApproveStartQuestion: vi.fn(),
   handleRejectStartQuestion: vi.fn(),
-  handleApprovePTCAgent: vi.fn(),
-  handleRejectPTCAgent: vi.fn(),
+  handleApproveAnalyst: vi.fn(),
+  handleRejectAnalyst: vi.fn(),
   handleApproveSecretaryAction: vi.fn(),
   handleRejectSecretaryAction: vi.fn(),
   handleResumeCreditPause: vi.fn(),
@@ -81,8 +81,8 @@ vi.mock('@/pages/ChatAgent/hooks/useChatMessages', () => ({
     handleRejectCreateWorkspace: h.handleRejectCreateWorkspace,
     handleApproveStartQuestion: h.handleApproveStartQuestion,
     handleRejectStartQuestion: h.handleRejectStartQuestion,
-    handleApprovePTCAgent: h.handleApprovePTCAgent,
-    handleRejectPTCAgent: h.handleRejectPTCAgent,
+    handleApproveAnalyst: h.handleApproveAnalyst,
+    handleRejectAnalyst: h.handleRejectAnalyst,
     handleApproveSecretaryAction: h.handleApproveSecretaryAction,
     handleRejectSecretaryAction: h.handleRejectSecretaryAction,
     handleResumeCreditPause: h.handleResumeCreditPause,
@@ -329,6 +329,15 @@ describe('MarketChatPanel', () => {
     localStorage.clear();
   });
   afterEach(() => vi.clearAllMocks());
+
+  it('holds a preview received while hidden until chat reopens', async () => {
+    const { rerender } = renderPanel({ hidden: true });
+    const onPreview = vi.mocked(useChatMessages).mock.lastCall![2]?.onPreviewUrl;
+    act(() => onPreview?.({ port: 8080, title: 'Chart preview', url: 'https://example.com/' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    rerender({ hidden: false });
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Chart preview');
+  });
 
   describe('transcript scrolling', () => {
     const originalScrollTo = HTMLElement.prototype.scrollTo;
@@ -606,7 +615,7 @@ describe('MarketChatPanel', () => {
     });
   });
 
-  it('reads the PTC folder from the workspace detail, which a turn re-reads after a settle', async () => {
+  it('reads the workspace folder from the workspace detail, which a turn re-reads after a settle', async () => {
     api.getWorkspace.mockResolvedValueOnce({
       workspace_id: 'ws-1',
       name: 'New Name',
@@ -633,8 +642,8 @@ describe('MarketChatPanel', () => {
       ['onRejectCreateWorkspace', h.handleRejectCreateWorkspace],
       ['onApproveStartQuestion', h.handleApproveStartQuestion],
       ['onRejectStartQuestion', h.handleRejectStartQuestion],
-      ['onApprovePTCAgent', h.handleApprovePTCAgent],
-      ['onRejectPTCAgent', h.handleRejectPTCAgent],
+      ['onApproveAnalyst', h.handleApproveAnalyst],
+      ['onRejectAnalyst', h.handleRejectAnalyst],
       ['onApproveSecretaryAction', h.handleApproveSecretaryAction],
       ['onRejectSecretaryAction', h.handleRejectSecretaryAction],
       ['onResumeCreditPause', h.handleResumeCreditPause],
@@ -778,12 +787,54 @@ describe('MarketChatPanel', () => {
 
     expect(h.handleSendMessage).toHaveBeenCalledTimes(1);
     const contexts = h.handleSendMessage.mock.calls[0][1] as Array<Record<string, unknown>>;
-    // Chart-annotation skill is always injected; the typed skill rides alongside.
+    // A typed skill rides alongside the single chart's guide.
     expect(contexts).toEqual(expect.arrayContaining([
       expect.objectContaining({ type: 'skills', name: 'chart-annotation' }),
       expect.objectContaining({ type: 'skills', name: 'deep-research' }),
       expect.objectContaining({ type: 'directive' }),
     ]));
+  });
+
+  it('sends the cards in the box to the agent, not only to the bubble', () => {
+    renderPanel();
+    const card = { widget_type: 'chat.mcp_app', widget_id: 'mcp-app:v1', label: 'Draw', captured_at: '', text: 'note', data: {} };
+    act(() => (ci.props!.onSend as (s: unknown) => void)({
+      message: 'Compare them', text: 'Compare them', files: [], mentions: [], commands: [], modelOptions: { widgetSnapshots: [card] },
+    }));
+    const [, contexts] = h.handleSendMessage.mock.calls.at(-1)!;
+    expect(contexts.filter((c: { type: string }) => c.type === 'widget')).toEqual([expect.objectContaining({ widget_id: 'mcp-app:v1', text: 'note' })]);
+  });
+
+  it('does not claim the single chart is visible while a layout is unavailable', () => {
+    renderPanel({ readLayout: () => null });
+    (ci.props!.onSend as OnSend)(composed('Why did this happen?', []));
+    const [skill] = h.handleSendMessage.mock.calls[0][1];
+    expect(skill.name).toBe('chart-layout');
+    expect(skill.instruction).toBeUndefined();
+  });
+
+  it('reads the current visible layout at send time', () => {
+    let through = '2026-01-10';
+    renderPanel({ readLayout: () => JSON.stringify({ through, benchmark: 'SMH' }) });
+    through = '2026-02-20';
+    (ci.props!.onSend as OnSend)(composed('Why did this happen?', []));
+    const [skill] = h.handleSendMessage.mock.calls[0][1];
+    expect(skill.name).toBe('chart-layout');
+    expect(skill.instruction).toContain('2026-02-20');
+    expect(skill.instruction).toContain('SMH');
+    expect(skill.instruction).toContain('Live inspection unavailable');
+  });
+
+  it('keeps an explicitly requested annotation beside a layout without repeating the layout skill', () => {
+    renderPanel({ readLayout: () => '{"id":"pattern-explorer"}' });
+    (ci.props!.onSend as OnSend)(composed('Review the layout and mark support on the single chart', [
+      { type: 'skill', name: 'chart-layout', skillName: 'chart-layout' },
+      { type: 'skill', name: 'chart-annotation', skillName: 'chart-annotation' },
+    ]));
+    expect(h.handleSendMessage.mock.calls[0][1]).toEqual([
+      { type: 'skills', name: 'chart-layout', instruction: expect.stringContaining('pattern-explorer') },
+      { type: 'skills', name: 'chart-annotation' },
+    ]);
   });
 
   it('does not double-inject chart-annotation when typed explicitly', () => {
@@ -837,7 +888,7 @@ describe('MarketChatPanel', () => {
 
   describe('the Subagents toggle', () => {
     
-    it("hands the composer a new thread's setting, and a flip rides the next PTC send", () => {
+    it("hands the composer a new thread's setting, and a flip rides the next send", () => {
       h.threadId = '__default__';
       renderPanel();
       expect(ci.props!.subagentsAllowed).toBe(true);

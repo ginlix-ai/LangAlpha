@@ -1,0 +1,3 @@
+# Data Processing
+
+Each ExecuteCode call starts a fresh Python process. Files persist, variables do not. For a one-off figure, compute and print it in the same call. Save expensive or reusable results in `<task_name>/data/` and read them back for later steps. Print only the fields and rows you need. Promote datasets to `data/` when other threads will reuse them.

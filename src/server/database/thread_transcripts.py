@@ -16,7 +16,7 @@ from typing import Any
 from psycopg.errors import ForeignKeyViolation
 from psycopg.rows import dict_row
 
-from ptc_agent.core.paths import THREAD_DIR_NAME
+from harness.core.paths import THREAD_DIR_NAME
 from src.server.database.conversation.thread_reach import reaches_sql, served_on_computer_sql
 from src.server.database.pool import get_db_connection
 
@@ -99,7 +99,7 @@ async def load_stored(
     """Each thread's stored agents by prefix, or only the one ``prefix``
     names: the header and the manifest alone, which is all a render needs of
     what it replaces."""
-    from ptc_agent.agent.transcript.store import MANIFEST, TASK_META
+    from harness.agent.transcript.store import MANIFEST, TASK_META
 
     if not thread_ids:
         return {}
@@ -186,6 +186,11 @@ class Scope:
 
 #: The threads a workspace's computer serves to any agent there.
 ON_COMPUTER = Scope(f" AND {served_on_computer_sql('t')}")
+
+
+def visible_to_member(user_id: str) -> Scope:
+    """Only after checking workspace membership, including on direct file reads."""
+    return Scope(f" AND {reaches_sql('t', '%s')}", (user_id,))
 
 
 def own_thread(thread_id: str, sender: str) -> Scope:
@@ -392,6 +397,30 @@ async def load_transcript_file(
     if row is None:
         return None
     return StoredFile(row[0], row[1], bytes(row[2]) if row[2] is not None else None)
+
+
+async def own_agent_files(thread_id: str) -> list[ListedFile]:
+    """The files of the thread's own agent (its turns and manifest, not its
+    tasks'), by path, without their bytes, so a reader weighs them before
+    it reads any (``load_transcript_contents``, which reads only the bytes
+    weighed). The caller has checked the thread is the reader's to read."""
+    async with get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                SELECT path, sha256, byte_len, user_id
+                  FROM thread_transcript_files
+                 WHERE conversation_thread_id = %s AND prefix = ''
+                 ORDER BY path
+                """,
+                (thread_id,),
+            )
+            rows = await cur.fetchall()
+    short = str(thread_id)[:8]
+    return [
+        ListedFile(str(thread_id), short, path, sha256, int(byte_len), user_id)
+        for path, sha256, byte_len, user_id in rows
+    ]
 
 
 def _changed_rows(

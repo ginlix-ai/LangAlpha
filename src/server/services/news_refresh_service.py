@@ -160,8 +160,8 @@ class NewsRefreshService:
 
         # Leader election: hold the lock for the interval (don't release) so
         # only one worker polls this feed per tick. None/False → skip. The
-        # ``newspolllock:`` prefix keeps it out of the ``news:*`` keyspace that
-        # get_article_by_id scans (its value is a token, not JSON).
+        # ``newspolllock:`` prefix keeps it out of the ``news:*`` keyspace, which
+        # holds only cached lists (its value is a token, not JSON).
         lock_key = "newspolllock:" + news_cache_key(None, limit, provider)
         acquired = await self._cache.acquire_lock(
             lock_key, uuid.uuid4().hex, self._interval * 1000

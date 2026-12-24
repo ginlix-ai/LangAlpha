@@ -8,6 +8,7 @@
  */
 import { api } from '@/api/client';
 import { utcMsToChartSec } from '@/lib/utils';
+import { onUSTradeCalendar, onUTCTradeCalendar, tradeDayChartSec } from './marketSession';
 
 import type {
   BarsCache,
@@ -95,6 +96,8 @@ export interface RawBarRow {
   low?: number | string | null;
   close?: number | string | null;
   volume?: number | string | null;
+  /** Legacy routes keep a numeric volume for older clients. */
+  volume_missing?: boolean;
   [key: string]: unknown;
 }
 
@@ -112,35 +115,56 @@ export function coerceWatermark(raw: unknown): number | null {
 /**
  * Map raw OHLCV rows → the chart's native bar shape: epoch-ms → market-local
  * chart seconds (venue wall clock encoded as fake UTC), coerce numerics
- * (missing → 0), drop zero-time rows, sort + dedupe by time. Shared by the
+ * (missing OHLC → 0, absent volume → null), drop zero-time rows, sort + dedupe by time. Shared by the
  * protocol loader ({@link toChartBars}) and the legacy REST loader so both
  * pipelines normalize identically. OHLC are `Number(x) || 0` so they are never
  * NaN — only the `time > 0` guard filters.
  *
  * `tz` is deliberately required: every conversion for a symbol must use the
  * same venue timezone (`timezoneForSymbol`) or merge-by-time breaks silently.
+ *
+ * `usTradeDate`, for the daily (or wider) bars of a listing on the US trade
+ * calendar (`onUSTradeCalendar`): a bar is dated, not timed, placed at
+ * midnight of the trade date its stamp belongs to ({@link tradeDayChartSec}),
+ * so every reader of its time (labels, day bucketing, the settled-head check,
+ * paging) sees the trade date whichever way the upstream stamped it. Any
+ * other bar keeps its stamp: a crypto or FX pair's clock is New York only by
+ * fallback, and the US roll would shift its days.
  */
-export function rowsToChartBars(rows: ReadonlyArray<RawBarRow> | undefined | null, tz: string): ChartBar[] {
+export function rowsToChartBars(
+  rows: ReadonlyArray<RawBarRow> | undefined | null,
+  tz: string,
+  { usTradeDate = false, utcTradeDate = false }: { usTradeDate?: boolean; utcTradeDate?: boolean } = {},
+): ChartBar[] {
   if (!Array.isArray(rows)) return [];
   return rows
-    .map((r) => ({
-      time: utcMsToChartSec(r.time ?? r.ts_event, tz),
-      open: Number(r.open) || 0,
-      high: Number(r.high) || 0,
-      low: Number(r.low) || 0,
-      close: Number(r.close) || 0,
-      volume: Number(r.volume) || 0,
-    }))
+    .map((r) => {
+      const stamp = r.time ?? r.ts_event;
+      const time = utcMsToChartSec(stamp, tz);
+      const volume = typeof r.volume === 'string' ? Number(r.volume.trim() || NaN) : r.volume;
+      return {
+        time: usTradeDate && time > 0 ? tradeDayChartSec(time, tz) : time,
+        ...(utcTradeDate && stamp != null && { tradeDay: Math.floor(stamp / 86400000) * 86400 }),
+        open: Number(r.open) || 0,
+        high: Number(r.high) || 0,
+        low: Number(r.low) || 0,
+        close: Number(r.close) || 0,
+        volume: !r.volume_missing && volume != null && Number.isFinite(volume) ? volume : null,
+      };
+    })
     .filter((b) => b.time > 0)
     .sort((a, b) => a.time - b.time)
     .filter((b, i, arr) => i === 0 || b.time !== arr[i - 1].time);
 }
 
-/**
- * Map protocol records to the chart's native bar shape. See {@link rowsToChartBars}.
- */
-export function toChartBars(records: SeriesRecord[] | undefined | null, tz: string): ChartBar[] {
-  return rowsToChartBars(records, tz);
+// Both loaders must stamp the same daily candle, including on a delta poll.
+export function dailyCalendar(symbol: string, timezone?: string) {
+  const utcTradeDate = timezone === 'UTC' || onUTCTradeCalendar(symbol);
+  return { usTradeDate: !utcTradeDate && onUSTradeCalendar(symbol), utcTradeDate };
+}
+
+export function toChartBars(records: SeriesRecord[] | undefined | null, tz: string, opts?: Parameters<typeof rowsToChartBars>[2]): ChartBar[] {
+  return rowsToChartBars(records, tz, opts);
 }
 
 /** Normalize a series header (+ cache block) into the shared {@link LoaderMeta}. */

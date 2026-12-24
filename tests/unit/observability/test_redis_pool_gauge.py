@@ -27,7 +27,7 @@ def _peeks(cache=None, reader=None, pubsub=None):
             return_value=reader,
         ),
         patch(
-            "src.server.services.workspace_status_pubsub.peek_status_pubsub_pool",
+            "src.utils.cache.pubsub_pool.peek_status_pubsub_pool",
             return_value=pubsub,
         ),
     )

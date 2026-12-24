@@ -6,7 +6,7 @@ import {
   deletePortfolioHolding,
   updatePortfolioHolding,
 } from '../utils/api';
-import { portfolioHoldingsQuery } from '@/hooks/membershipQueries';
+import { portfolioHoldingsQuery } from '@/packs/finance/hooks/membershipQueries';
 import { useQuotes, snapshotToStockPrice } from '@/lib/quotes';
 import { quotePlaces } from '@/lib/bars/currencyDisplay';
 import type { PortfolioHoldingPayload, PortfolioHoldingUpdatePayload } from '../utils/portfolio';
@@ -71,25 +71,25 @@ export function usePortfolioData() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
-  const [modalOpen, setModalOpen] = useState(false);
   const [editRow, setEditRow] = useState<PortfolioRow | null>(null);
   const [editForm, setEditForm] = useState<PortfolioEditForm>({ quantity: '', averageCost: '', notes: '' });
 
   // Holdings membership is its own query (keyed ['portfolioData'] so CRUD
   // invalidation + polling are unchanged); per-symbol quotes come from the
   // shared quote layer so a symbol held here and watched elsewhere fetch once.
-  const { data: holdings = [], isLoading: holdingsLoading, isSuccess: loaded, refetch: refetchHoldings } = useQuery({
+  const membership = useQuery({
     ...portfolioHoldingsQuery,
     refetchInterval: 60000,
     refetchIntervalInBackground: false,
   });
 
+  const { data: holdings = [], isLoading: holdingsLoading } = membership;
   const symbols = useMemo(
     () => holdings.map((h) => String(h.symbol || '').trim().toUpperCase()).filter(Boolean),
     [holdings]
   );
 
-  const { quotes, isLoading: quotesLoading, refetch: refetchQuotes } = useQuotes(symbols, {
+  const { quotes, isLoading: quotesLoading } = useQuotes(symbols, {
     staleTime: 1000 * 30,
     refetchInterval: 60000,
   });
@@ -135,15 +135,10 @@ export function usePortfolioData() {
   const hasRealHoldings = holdings.length > 0;
   const loading = holdingsLoading || (symbols.length > 0 && quotesLoading);
 
-  const fetchPortfolio = useCallback(async () => {
-    await Promise.all([refetchHoldings(), Promise.resolve(refetchQuotes())]);
-  }, [refetchHoldings, refetchQuotes]);
-
   const handleAdd = useCallback(
     async (payload: PortfolioHoldingPayload): Promise<boolean> => {
       try {
         await addPortfolioHolding(payload);
-        setModalOpen(false);
         queryClient.invalidateQueries({ queryKey: ['portfolioData'] });
 
         toast({
@@ -251,11 +246,9 @@ export function usePortfolioData() {
   return {
     rows,
     loading,
-    /** The holdings arrived, as opposed to a read that failed or never ran. */
-    loaded,
+    // A failed refresh can leave usable holdings in the cache.
+    loaded: membership.data !== undefined,
     hasRealHoldings,
-    modalOpen,
-    setModalOpen,
     editRow,
     editForm,
     setEditForm,
@@ -263,6 +256,5 @@ export function usePortfolioData() {
     handleUpdate,
     handleAdd,
     handleDelete,
-    fetchPortfolio,
   };
 }

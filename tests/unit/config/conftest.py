@@ -6,13 +6,16 @@ assert against whatever the repo happens to ship that week — and, worse, an
 assertion on ``servers[0]`` would pass by landing on a bundled server instead
 of the one the test declared. A test that wants the composition points
 ``BUNDLES_DIR`` somewhere itself; its own monkeypatch runs after this one.
+The packs' own bundle folders are left out too, whatever roots the session
+searches.
 """
 
 import pytest
 
+from harness.config import plugins
+
 
 @pytest.fixture(autouse=True)
 def _no_bundled_plugins(monkeypatch, tmp_path):
-    monkeypatch.setattr(
-        "ptc_agent.config.plugins.BUNDLES_DIR", tmp_path / "no-bundles"
-    )
+    monkeypatch.setattr(plugins, "BUNDLES_DIR", tmp_path / "no-bundles")
+    monkeypatch.setattr(plugins, "bundle_folders", lambda: [plugins.BUNDLES_DIR])

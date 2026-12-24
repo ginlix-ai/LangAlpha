@@ -40,13 +40,16 @@ vi.mock('@/hooks/useUser', () => ({ useUser: () => ({ user: mockUser }) }));
 vi.mock('@/hooks/useOnboardingRoute', () => ({ useOnboardingRoute: () => ({ kind: 'done' }) }));
 
 let mockSnoozed = false;
-vi.mock('@/pages/Dashboard/hooks/useOnboarding', () => ({
+vi.mock('../personalizationBanner', () => ({
   isPersonalizationSnoozed: () => mockSnoozed,
   subscribePersonalizationSnooze: () => () => {},
 }));
 
 let mockIsMobile = false;
 vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: () => mockIsMobile }));
+
+let mockThreadKind: 'group_chat' | 'thread' | null = 'thread';
+vi.mock('@/pages/ChatAgent/hooks/useThreadKind', () => ({ useThreadKind: () => ({ kind: mockThreadKind, reading: false }) }));
 
 // Deterministic regardless of the .env loaded by vitest: provider tests run in
 // OSS mode (platform-only tasks filtered out).
@@ -164,6 +167,7 @@ const location = () => screen.getByTestId('location').textContent;
 
 describe('OnboardingProvider', () => {
   beforeEach(() => {
+    mockThreadKind = 'thread';
     mockPrefs = emptyOnboardingPrefs();
     mockLoading = false;
     mockLoaded = true;
@@ -190,6 +194,16 @@ describe('OnboardingProvider', () => {
     expect(intro()).toBe('thread');
   });
 
+  it('keeps the thread intro off a group chat, and off a thread not yet known', () => {
+    mockThreadKind = 'group_chat';
+    const { unmount } = renderAt('/chat/t/abc123');
+    expect(phase()).not.toBe('pageIntro');
+    unmount();
+    mockThreadKind = null;
+    renderAt('/chat/t/abc123');
+    expect(phase()).not.toBe('pageIntro');
+  });
+
   it('shows the dashboard intro even after the chat intro was seen (scattered, per page)', () => {
     mockPrefs = { ...emptyOnboardingPrefs(), pageIntrosSeen: { chat: 1, thread: 2 } };
     renderAt('/dashboard');
@@ -207,7 +221,7 @@ describe('OnboardingProvider', () => {
   it('drops the Chief of Staff step, which answers from iMessage, from a self-hosted build', () => {
     renderAt('/chat');
     expect(intro()).toBe('chat');
-    expect(screen.getByTestId('introSteps').textContent).toBe('modes,ptc,workspace,create');
+    expect(screen.getByTestId('introSteps').textContent).toBe('modes,analyst,workspace,create');
   });
 
   it('shows nothing on pages with no matching intro', () => {

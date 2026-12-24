@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.core.paths import SandboxLayout, WorkspaceLayout
+from harness.core.paths import SandboxLayout, WorkspaceLayout
 from src.server.services.persistence import backup, transfer
 from src.server.services.persistence.transfer import DEFERRED_MARKER
 from tests.unit.server.services._no_db import NoDbConn

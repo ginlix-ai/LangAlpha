@@ -17,11 +17,24 @@ from src.server.services.report_back import steer_executor
 from src.server.services.report_back.notify_turn import TURN_ROOM_WAIT_S
 
 _OUTBOX = "src.server.database.runs.outbox"
+_PARKING = "src.server.database.runs.notification_parking"
+_OUTBOX_ALERTS = "src.server.database.runs.outbox_alerts"
+_STEERS = "src.server.database.runs.steers"
 _RUNS = "src.server.database.runs.lifecycle"
 _NOTIFY = "src.server.services.report_back.notify_turn"
 
 THREAD_ID = "t-1"
 JOB_ID = "job-1"
+CARD = {
+    "type": "widget",
+    "widget_type": "chat.mcp_app",
+    "widget_id": "w1",
+    "label": "Draw",
+    "text": "<widget-context>picked 2024</widget-context>",
+    "data": {},
+    "captured_at": None,
+    "description": None,
+}
 
 
 def _job(attempts: int = 1) -> dict:
@@ -69,9 +82,9 @@ async def _execute(
     }
     with ExitStack() as stack:
         enter = stack.enter_context
-        enter(patch(f"{_OUTBOX}.get_steer_job", AsyncMock(return_value=_row(payload))))
-        enter(patch(f"{_OUTBOX}.finish_claimed_steer", mocks["finish"]))
-        enter(patch(f"{_OUTBOX}.defer_claimed_job", mocks["defer"]))
+        enter(patch(f"{_STEERS}.get_steer_job", AsyncMock(return_value=_row(payload))))
+        enter(patch(f"{_STEERS}.finish_claimed_steer", mocks["finish"]))
+        enter(patch(f"{_PARKING}.defer_claimed_job", mocks["defer"]))
         enter(patch(f"{_OUTBOX}.extend_job_lease", AsyncMock(return_value=True)))
         enter(
             patch(
@@ -129,6 +142,18 @@ async def test_a_user_steer_that_becomes_its_own_turn_keeps_its_device():
 
 
 @pytest.mark.asyncio
+async def test_a_user_steer_that_becomes_its_own_turn_keeps_its_cards():
+    from src.server.models.chat import ChatRequest
+    from src.server.utils.widget_context import parse_widget_contexts
+
+    mocks = await _execute(_payload(request_key=None, widget_contexts=[CARD]))
+
+    request = ChatRequest(**mocks["post"].await_args.kwargs["body"])
+    (card,) = parse_widget_contexts(request.additional_context)
+    assert card.text == CARD["text"]
+
+
+@pytest.mark.asyncio
 async def test_a_user_steer_without_a_key_gets_one_stable_per_job():
     """A re-post after a lost answer must dedup on the same key."""
     mocks = await _execute(_payload(request_key=None))
@@ -177,7 +202,7 @@ async def test_no_room_for_another_claude_code_turn_asks_again_by_the_clock():
     would hand it straight back and spend its attempts."""
     room = AsyncMock(return_value=True)
     post = AsyncMock(return_value=("full", None))
-    with patch(f"{_OUTBOX}.wait_for_room", room):
+    with patch(f"{_OUTBOX_ALERTS}.wait_for_room", room):
         mocks = await _execute(_payload(), post=post)
 
     assert post.await_args.kwargs["room_fails_fast"]

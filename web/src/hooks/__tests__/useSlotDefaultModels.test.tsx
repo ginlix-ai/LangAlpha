@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { waitFor } from '@testing-library/react';
 import { renderHookWithProviders } from '@/test/utils';
 import { getHomeWorkspace } from '@/pages/ChatAgent/utils/api';
-import { useDefaultModel, useSlotDefaultModels } from '../useSlotDefaultModels';
+import { useAccountDefaultModels, useDefaultModel, useSlotDefaultModels } from '../useSlotDefaultModels';
 import { useTurnDefaultModel, useTurnModels } from '../useTurnModels';
 
 /** Where the server places the Chief of Staff's CLI, running a saved Claude Code Default. */
@@ -82,8 +82,8 @@ describe('useDefaultModel', () => {
 
   it("starts on the deployment's Default when the plan no longer covers the saved one", () => {
     mocks.offPlanModels = new Set(['model-paid']);
-    const { result } = renderHookWithProviders(() => useDefaultModel());
-    expect(result.current).toBe('model-deployment');
+    const { result } = renderHookWithProviders(() => useAccountDefaultModels());
+    expect(result.current).toEqual({ saved: 'model-paid', effective: 'model-deployment' });
   });
 
   // The server says whether a Chief of Staff turn runs a saved Claude Code

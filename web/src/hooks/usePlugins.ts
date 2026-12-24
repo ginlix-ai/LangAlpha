@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../lib/queryKeys';
-import { invalidateMcpFanout } from './useMcpServers';
+import { invalidateMcpFanout } from './mcpFanout';
 import { invalidateSkillFanout } from './useSkills';
 import {
   deletePlugin,

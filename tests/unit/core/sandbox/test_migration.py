@@ -1,5 +1,5 @@
 """
-Tests for ptc_agent.core.sandbox.migration — versioned sandbox layout migrations.
+Tests for harness.core.sandbox.migration — versioned sandbox layout migrations.
 
 Covers:
 - Zero cost when already current (no API calls)
@@ -19,7 +19,7 @@ import pytest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from ptc_agent.core.sandbox.migration import (
+from harness.core.sandbox.migration import (
     CURRENT_LAYOUT_VERSION,
     build_v3_to_v4_script,
     migrate_layout_v1_to_v2,
@@ -318,7 +318,7 @@ class TestV3ToV4Script:
 
     def test_the_computer_keeps_its_own_directories(self):
         script = build_v3_to_v4_script(WORK_DIR, DIR_NAME)
-        from ptc_agent.core.sandbox.migration import _COMPUTER_RESERVED
+        from harness.core.sandbox.migration import _COMPUTER_RESERVED
 
         assert {".agents", ".system", "_internal", "mcp_servers", ".bashrc", ".profile"} <= set(_COMPUTER_RESERVED)
         assert '"$root"/.[!.]* "$root"/..?*' in script

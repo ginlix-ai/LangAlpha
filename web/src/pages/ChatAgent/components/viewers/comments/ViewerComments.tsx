@@ -3,17 +3,18 @@ import { createPortal } from 'react-dom';
 import { LazyCommentLayer } from '../html/comments/lazyCommentLayer';
 import { useCommentSurface } from '../html/comments/commentSurface';
 import type { CommentUi } from '../html/comments/useCommentUi';
-import type { ArtifactCommentAnchor, ArtifactTarget } from '@/types/artifacts';
+import type { ArtifactCommentAnchor } from '@/types/artifacts';
+import { useProvidedCommentStore, type CommentPlace } from '../html/comments/commentStore';
 import type { SpotStrategy } from './spotStrategy';
 import type { ViewerPageOptions } from './viewerPage';
 import { useViewerPage } from './useViewerPage';
 import type { PictureAttacher, Pictured, PictureWriter } from './region/regionPictures';
 
 /**
- * The owner's comments on a file a viewer in the app draws, or on a chart:
- * what they are on, as the tab holds it, where, and the controls its tab holds.
+ * The comments on a file a viewer in the app draws, or on a chart: what they
+ * are on, as the tab holds it, where, and the controls its tab holds.
  */
-export interface ViewerCommentsTarget extends ArtifactTarget {
+export interface ViewerCommentsTarget extends CommentPlace {
   workspaceId: string;
   tabId: string;
   ui: CommentUi;
@@ -63,10 +64,13 @@ export function ViewerComments({ scroller, content, strategy, target, modeHint, 
   const { bridge, view: pageView, pickWords, holdsWords } = useViewerPage({ scroller, content, strategy, path: target.path, title });
   const { workspaceId, path } = target;
   const withComment = useCommentSurface().pictures === 'comment';
+  // A store that keeps no pictures (a group chat's) is handed the anchor alone.
+  const drawn = useProvidedCommentStore()?.pictures ?? true;
   const beforeSave = useMemo((): ((anchor: ArtifactCommentAnchor) => Promise<Pictured>) | undefined => {
+    if (!drawn) return undefined;
     if (withComment) return attached ? async (anchor) => ({ anchor, pictures: await attached(anchor) }) : undefined;
     return pictures ? async (anchor) => ({ anchor: await pictures(anchor, { workspaceId, path }) }) : undefined;
-  }, [workspaceId, path, pictures, attached, withComment]);
+  }, [workspaceId, path, pictures, attached, withComment, drawn]);
   const insets = useScrollBars(scroller);
   const host = scroller?.parentElement;
   if (!host) return null;

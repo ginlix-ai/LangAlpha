@@ -10,26 +10,27 @@ import os
 import stat
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
-from ptc_agent.config.core import LocalConfig, SandboxConfig
-from ptc_agent.core.sandbox._defaults import DEFAULT_DEPENDENCIES
-from ptc_agent.core.sandbox.providers import (
+from harness.config.core import LocalConfig, SandboxConfig
+from harness.core.sandbox._defaults import DEFAULT_DEPENDENCIES
+from harness.core.sandbox.providers import (
     build_provider,
     builds_computers,
     is_machine_kind,
     provider_class,
 )
-from ptc_agent.core.sandbox.providers import _ssh_bootstrap as bootstrap
-from ptc_agent.core.sandbox.providers._ssh_shell import layout_script
-from ptc_agent.core.sandbox.providers.local import (
+from harness.core.sandbox.providers import _ssh_bootstrap as bootstrap
+from harness.core.sandbox.providers._ssh_shell import layout_script
+from harness.core.sandbox.providers.local import (
     LocalComputerNotAllowed,
     LocalProvider,
     LocalRuntime,
     local_computer_allowed,
 )
-from ptc_agent.core.sandbox.providers.local_runtime import (
+from harness.core.sandbox.providers.local_runtime import (
     _write_atomic,
     install_groups,
     machine_env,
@@ -100,7 +101,7 @@ class TestTheGate:
             "import sys\n"
             "sys.modules['pwd'] = None\n"
             "sys.modules['grp'] = None\n"
-            "from ptc_agent.core.sandbox.providers.local import local_computer_allowed\n"
+            "from harness.core.sandbox.providers.local import local_computer_allowed\n"
             "print(local_computer_allowed())\n"
         )
         env = {"PATH": os.environ["PATH"], "HOST_MODE": "platform", "PYTHON_DOTENV_DISABLED": "1"}
@@ -204,6 +205,7 @@ class TestARealCommand:
         runtime = LocalRuntime(
             sandbox_id="a" * 32, working_dir=str(tmp_path / "Root"), bootstrap_timeout=60
         )
+        Path(runtime._dir(None)).mkdir(parents=True)
         await runtime._run(None, layout_script(runtime._dir(None)))
         result = await runtime._framed(None, "env", timeout=30, computer=False)
 
@@ -225,6 +227,7 @@ class TestARealCommand:
         runtime = LocalRuntime(
             sandbox_id="b" * 32, working_dir=str(tmp_path), bootstrap_timeout=60
         )
+        Path(runtime._dir(None)).mkdir(parents=True)
         await runtime._run(None, layout_script(runtime._dir(None)))
         alive = tmp_path / "alive"
         result = await runtime._framed(
@@ -257,8 +260,8 @@ class TestInstallGroups:
             "ripgrep": [bootstrap.RIPGREP_VERSION, bootstrap._RIPGREP_SHA256],
             "browsers": digest(
                 bootstrap.SANDBOX_PLAYWRIGHT_VERSION,
-                bootstrap._LAUNCHER,
-                bootstrap._MISSING_BROWSERS,
+                bootstrap.launcher.SYSTEM_LAUNCHER,
+                bootstrap.launcher.MISSING_BROWSERS,
             ),
             "revision": 2,
         }
@@ -267,7 +270,11 @@ class TestInstallGroups:
         assert bootstrap.recipe_hash() == whole
         assert bootstrap.layer_hashes() == {
             "packages": digest(packages),
-            "browsers": recipe["browsers"],
+            "browsers": digest(
+                bootstrap.SANDBOX_PLAYWRIGHT_VERSION,
+                bootstrap.launcher.SYSTEM_LAUNCHER,
+                bootstrap.launcher.MISSING_BROWSERS,
+            ),
         }
 
     def test_the_defaults_are_the_full_install(self):
@@ -279,20 +286,20 @@ class TestInstallGroups:
             assert names <= listed
 
     def test_core_alone_leaves_the_groups_out_and_keeps_the_rest(self):
-        kept = bootstrap._packages(bootstrap.selected_groups([]))
+        kept = bootstrap.package_requirements(bootstrap.selected_groups([]))
         names = {bootstrap._distribution(p) for p in kept}
 
         assert not names & bootstrap._GROUP_DISTRIBUTIONS["browsing"]
         assert not names & bootstrap._GROUP_DISTRIBUTIONS["documents"]
         assert {"pandas", "mcp", "openpyxl", "tzdata"} <= names
         script = bootstrap.bootstrap_script(
-            lock_wait_s=1, groups=bootstrap.selected_groups([])
+            lock_wait_s=1, computer="c1", groups=bootstrap.selected_groups([])
         )
         assert "phase browsers" not in script
 
     def test_chromium_brings_playwright_and_replaces_the_launcher(self):
         groups = bootstrap.selected_groups(["chromium"])
-        script = bootstrap.bootstrap_script(lock_wait_s=1, groups=groups)
+        script = bootstrap.bootstrap_script(lock_wait_s=1, computer="c1", groups=groups)
 
         assert "browsing" in groups
         assert "-m playwright install chromium" in script
@@ -344,7 +351,7 @@ class TestWhatTheKindIs:
 class TestTheDefaultRoot:
     @pytest.mark.asyncio
     async def test_the_next_free_folder_is_picked(self, monkeypatch, tmp_path):
-        import ptc_agent.core.sandbox.providers.local as local
+        import harness.core.sandbox.providers.local as local
 
         base = str(tmp_path / "LangAlpha")
         monkeypatch.setattr(local, "machine_home", lambda: str(tmp_path))
@@ -360,7 +367,7 @@ class TestTheDefaultRoot:
 
     @pytest.mark.asyncio
     async def test_with_none_free_the_create_is_refused(self, monkeypatch, tmp_path):
-        import ptc_agent.core.sandbox.providers.local as local
+        import harness.core.sandbox.providers.local as local
 
         monkeypatch.setattr(local, "machine_home", lambda: str(tmp_path))
 

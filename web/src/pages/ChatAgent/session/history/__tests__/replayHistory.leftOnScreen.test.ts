@@ -15,6 +15,9 @@ vi.mock('../../../utils/api', () => ({
   replayThreadHistory: api.replayThreadHistory,
 }));
 
+import { focusTurnStep } from '../../../components/chatView/focusTurn';
+import { planBotRows } from '../../../components/messageList/botTurnWork';
+import { projectTurns } from '../../../components/messageList/turnProjection';
 import { loadConversationHistory } from '../replayHistory';
 import { buildRuntime, makeDeps, replayOf } from './replayHarness';
 
@@ -30,6 +33,78 @@ const opener = (turn: number, content: string, runId?: string) => ({
 const ids = (messages: ChatMessage[]) => messages.map((m) => m.id);
 
 beforeEach(() => vi.clearAllMocks());
+
+it('keeps the model and effort of each historical reply separate', async () => {
+  const { rt, read } = buildRuntime();
+  const first = opener(0, 'Name a river');
+  const second = opener(1, 'Now lakes');
+  api.replayThreadHistory.mockImplementation(replayOf([
+    { ...first, data: { ...first.data, metadata: { llm_model: 'old' } } }, chunk(0, 'The Nile'),
+    { ...second, data: { ...second.data, metadata: { llm_model: 'new', reasoning_effort: 'high' } } }, chunk(1, 'Lake Erie'),
+  ]));
+  await loadConversationHistory(rt, makeDeps());
+  expect(read().filter((m) => m.role === 'assistant').map((m) => m.turnModel))
+    .toEqual([{ id: 'old' }, { id: 'new', effort: 'high' }]);
+});
+
+it('keeps the question between an early steer and the first reply, then splits on a later steer', async () => {
+  const { rt, read } = buildRuntime();
+  const question = opener(0, 'What about AAPL?', 'run-0');
+  const delivered = (content: string) => ({
+    event: 'steering_delivered',
+    data: { turn_index: 0, count: 1, messages: [{ content, timestamp: 1 }], timestamp: 2 },
+  });
+  api.replayThreadHistory.mockImplementation(replayOf([
+    delivered('Also cover bonds'),
+    { ...question, data: { ...question.data, reply_model: { id: 'writer', effort: 'high' } } },
+    chunk(0, 'Starting'), delivered('Add funds'), chunk(0, 'Done'),
+  ]));
+  await loadConversationHistory(rt, makeDeps());
+  expect(ids(read())).toEqual([
+    'history-steering-user-0-1-0', 'history-user-0', 'history-assistant-0',
+    'history-steering-user-0-2-0', 'history-assistant-steering-0-2',
+  ]);
+  expect(read().map((m) => m.content)).toEqual(['Also cover bonds', 'What about AAPL?', 'Starting', 'Add funds', 'Done']);
+  expect(read().find((m) => m.role === 'assistant')?.turnModel).toEqual({ id: 'writer', effort: 'high' });
+});
+
+it.each([{ id: 'fallback' }, null])('keeps the picker independent of reply writer %j', async (writer) => {
+  const { rt, read } = buildRuntime();
+  let recent: string[] = [];
+  rt.setThreadModels = (update) => { recent = typeof update === 'function' ? update(recent) : update; };
+  const question = opener(0, 'Name a river');
+  api.replayThreadHistory.mockImplementation(replayOf([
+    { ...question, data: {
+      ...question.data,
+      metadata: { llm_model: 'selected', reasoning_effort: 'high' },
+      reply_model: writer,
+    } },
+    chunk(0, 'The Nile'),
+  ]));
+  await loadConversationHistory(rt, makeDeps());
+  expect(read().find((m) => m.role === 'assistant')?.turnModel).toEqual(writer ?? undefined);
+  expect(recent).toEqual(['selected']);
+});
+
+it('never groups old messages by the replay clock when a steer or opener has no time', async () => {
+  const { rt, read } = buildRuntime();
+  const first = opener(0, 'Start');
+  const start = '2025-01-02T10:00:00Z';
+  api.replayThreadHistory.mockImplementation(replayOf([
+    { ...first, data: { ...first.data, timestamp: start } }, chunk(0, 'Working'),
+    { event: 'steering_delivered', data: { thread_id: 'thread-1', turn_index: 0, count: 1, messages: [{ content: 'Wait' }] } },
+    chunk(0, 'Done'), opener(1, 'Again'), chunk(1, 'Done again'),
+  ]));
+  await loadConversationHistory(rt, makeDeps());
+  const messages = projectTurns(read());
+  expect(messages.map(({ message }) => message.content)).toContain('Wait');
+  const items = messages.map((_, index) => ({ kind: 'entry' as const, index }));
+  const { rows } = planBotRows(items.map((_, item) => ({ item })), items, messages, {
+    unposted: new Set(), leftOut: new Set(), tails: [false, false, false, true, false, true],
+    turnEnds: new Map([[0, Date.parse(start) + 60_000]]), retains: () => false, draws: () => true,
+  });
+  expect(rows.map((r) => r.dividerAt)).toEqual([Date.parse(start), null, null, null, null, null]);
+});
 
 describe('history replay: a reload that fails', () => {
   it('keeps the transcript it found, and a later reload replaces it once', async () => {
@@ -64,19 +139,41 @@ describe('history replay: a reload that fails', () => {
 });
 
 describe('history replay: a running turn an attach already streams', () => {
-  function reloadUnder(liveTurn: number | undefined) {
+  function reloadUnder(liveTurn: number | undefined, attachedRun?: string | null) {
     const { rt, read } = buildRuntime();
     rt.setMessages(() => [{
       id: 'assistant-reconnect-1', role: 'assistant', content: 'Lakes form', isStreaming: true,
       ...(liveTurn !== undefined ? { turnIndex: liveTurn } : {}),
+      ...(attachedRun && { replayRunId: attachedRun }),
     } as unknown as ChatMessage]);
     rt.currentMessageRef.current = 'assistant-reconnect-1';
     api.replayThreadHistory.mockImplementation(replayOf([
       opener(0, 'Name a river', 'run-0'), chunk(0, 'The Nile'),
-      opener(1, 'Now lakes'),
+      attachedRun !== undefined
+        ? { event: 'user_message', data: { ...opener(1, '').data, open_run_id: 'active' } }
+        : opener(1, 'Now lakes'),
     ]));
     return loadConversationHistory(rt, makeDeps()).then(() => read());
   }
+
+  it('keeps the hidden opener’s turn when the same run attached before its metadata arrived', async () => {
+    const messages = await reloadUnder(undefined, 'active');
+    expect(messages.at(-1)).toMatchObject({ id: 'assistant-reconnect-1', turnIndex: 1, replayRunId: 'active' });
+    expect(ids(messages)).not.toContain('history-assistant-1');
+  });
+
+  it.each(['other', null])('does not infer a hidden turn for an unmatched attach (%s)', async (run) => {
+    const messages = await reloadUnder(undefined, run);
+    const live = messages.at(-1);
+    expect(live).toMatchObject({ id: 'assistant-reconnect-1' });
+    expect(live).not.toHaveProperty('turnIndex');
+    expect(live).not.toMatchObject({ replayRunId: 'active' });
+  });
+
+  it('does not land on another run when a hidden replay has no visible content', async () => {
+    const messages = await reloadUnder(1, 'other');
+    expect(focusTurnStep(messages, 1, 'idle', 'active')).toEqual({ kind: 'latest' });
+  });
 
   it('drops the empty bubble the replay gave the run', async () => {
     expect(ids(await reloadUnder(1))).toEqual(['history-user-0', 'history-assistant-0', 'history-user-1', 'assistant-reconnect-1']);
@@ -103,8 +200,9 @@ describe('history replay: the steers a dead stream left', () => {
 
   // Turn 1 streamed live past a steer, then its reconnect was refused (or a
   // newer turn took the session), so nothing marked it for the replay.
-  async function reloadWith(steers: ChatMessage[]) {
+  async function reloadWith(steers: ChatMessage[], shareKey?: string) {
     const { rt, read } = buildRuntime();
+    if (shareKey) rt.requestKeyRef.current.take('share', { key: shareKey, sideIds: ['side'] });
     rt.setMessages(() => [
       user('user-1', 'Plan a day in Rome'),
       reply('assistant-1', 'Morning at the Forum.'),
@@ -140,6 +238,11 @@ describe('history replay: the steers a dead stream left', () => {
 
     expect(steersIn(messages, 'Add a museum')).toEqual(['history-steering-user-1-1-0']);
     expect(messages.find((m) => m.id === 'user-2')).toMatchObject({ queueError: 'crafted steer refusal' });
+  });
+
+  it('keeps a keyed side share separate from a keyless replay of the same text', async () => {
+    const messages = await reloadWith([user('pending', 'Add a museum', { steering: true, requestKey: 'browser' })], 'browser');
+    expect(steersIn(messages, 'Add a museum')).toEqual(['history-steering-user-1-1-0', 'pending']);
   });
 
   it('shows a steer still pending when the stream died once, when the replay delivers it', async () => {

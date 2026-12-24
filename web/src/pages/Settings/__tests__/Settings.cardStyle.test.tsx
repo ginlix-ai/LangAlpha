@@ -72,10 +72,13 @@ vi.mock('@/components/model/ModelTierConfig', () => ({
   ModelTierConfig: () => <div data-testid="model-tier-config-stub" />,
 }));
 
-vi.mock('@/pages/Dashboard/utils/api', () => ({
+vi.mock('@/api/user', () => ({
   updateCurrentUser: vi.fn(async () => ({})),
   clearPreferences: vi.fn(async () => ({})),
   uploadAvatar: vi.fn(async () => ({ avatar_url: '' })),
+}));
+
+vi.mock('@/pages/Dashboard/utils/api', () => ({
   getUserApiKeys: vi.fn(async () => ({ providers: [] })),
   initiateCodexDevice: vi.fn(async () => ({})),
   pollCodexDevice: vi.fn(async () => ({})),

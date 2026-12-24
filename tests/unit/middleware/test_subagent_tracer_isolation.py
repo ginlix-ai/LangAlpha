@@ -26,7 +26,7 @@ async def test_parent_callbacks_as_callback_manager_does_not_crash(monkeypatch):
     before composing the subagent config.
     """
     from langchain_core.callbacks import AsyncCallbackManager
-    from ptc_agent.agent.middleware.background_subagent import subagent as sa
+    from harness.agent.middleware.background_subagent import subagent as sa
 
     parent_handler = MagicMock(name="parent-handler")
     parent_manager = AsyncCallbackManager(handlers=[parent_handler])
@@ -35,7 +35,7 @@ async def test_parent_callbacks_as_callback_manager_does_not_crash(monkeypatch):
         "callbacks": parent_manager,
     }
     monkeypatch.setattr(
-        "ptc_agent.agent.middleware.background_subagent.subagent.get_config",
+        "harness.agent.middleware.background_subagent.subagent.get_config",
         lambda: parent_config,
     )
 
@@ -88,8 +88,8 @@ async def test_subagent_does_not_inherit_parent_token_tracker(monkeypatch):
     logs the same call into task.per_call_records, so we'd persist both
     against the same usage row). The per-subagent tracker is wired in
     via the current_background_token_tracker ContextVar."""
-    from ptc_agent.agent.middleware.background_subagent import subagent as sa
-    from ptc_agent.agent.middleware.background_subagent.middleware import (
+    from harness.agent.middleware.background_subagent import subagent as sa
+    from harness.agent.middleware.background_subagent.middleware import (
         current_background_token_tracker,
     )
     from src.utils.tracking.per_call_token_tracker import PerCallTokenTracker
@@ -101,7 +101,7 @@ async def test_subagent_does_not_inherit_parent_token_tracker(monkeypatch):
         "callbacks": [parent_tracker, parent_handler_other],
     }
     monkeypatch.setattr(
-        "ptc_agent.agent.middleware.background_subagent.subagent.get_config",
+        "harness.agent.middleware.background_subagent.subagent.get_config",
         lambda: parent_config,
     )
 
@@ -162,11 +162,11 @@ async def test_subagent_uses_astream_with_values_messages_and_custom_modes(
     compaction's ``get_stream_writer`` events (token_usage / summarize /
     offload) so they reach the per-task SSE consumer. Earlier ``values``
     yields are intermediate snapshots that must NOT propagate."""
-    from ptc_agent.agent.middleware.background_subagent import subagent as sa
+    from harness.agent.middleware.background_subagent import subagent as sa
 
     parent_config = {"configurable": {"thread_id": "t1"}}
     monkeypatch.setattr(
-        "ptc_agent.agent.middleware.background_subagent.subagent.get_config",
+        "harness.agent.middleware.background_subagent.subagent.get_config",
         lambda: parent_config,
     )
 

@@ -1,0 +1,7 @@
+/* The window takes the page's ground, as the dashboard's cards sit on it.
+   Tailwind's utilities are unlayered, so these rules outrank the primitives'
+   own fill by specificity rather than by load order. */
+[role='dialog'].dash-form {
+  background-color: var(--color-bg-page);
+  border-color: var(--color-border-default);
+}

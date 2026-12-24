@@ -16,12 +16,8 @@ from src.server.database.runs.lifecycle import (
     _LIVENESS_RUN_COLUMNS,
     _OWNED_RUNS_FROM,
 )
-from src.server.database.runs.outbox import (
-    _HAND_OFF_STEER_SQL,
-    _LIVE_STEER_SQL,
-    _STEER_TAKER_SQL,
-    _steer_sql,
-)
+from src.server.database.runs.steers import _HAND_OFF_STEER_SQL, _STEER_TAKER_SQL
+from src.server.database.runs._outbox_sql import _LIVE_STEER_SQL, _steer_sql
 from src.server.utils.pg_sanitize import normalize_uuid
 
 

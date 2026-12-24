@@ -4,41 +4,32 @@ Builds the database URL from DB_* environment variables (same as the rest
 of the application).
 """
 
-import os
+import importlib.util
 from logging.config import fileConfig
 from pathlib import Path
-from urllib.parse import quote_plus
 
 from alembic import context
-from dotenv import load_dotenv
 from sqlalchemy import engine_from_config, pool
 
+# Loaded by its path rather than imported: alembic.ini's prepend_sys_path puts
+# only the working directory on the path, and the chain runs from any.
+_spec = importlib.util.spec_from_file_location(
+    "migrations_database_url", Path(__file__).resolve().with_name("database_url.py")
+)
+_database = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_database)
+
 # Load .env from project root
-load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+_database.load_environment()
 
 # Alembic Config object
 config = context.config
 
 # Only build from DB_* env vars when the URL hasn't been set programmatically
 # (e.g. by the integration test fixture via set_main_option).
-_PLACEHOLDER = "driver://user:pass@localhost/dbname"
 current_url = config.get_main_option("sqlalchemy.url")
-if not current_url or current_url == _PLACEHOLDER:
-    db_host = os.getenv("DB_HOST", "localhost")
-    db_port = os.getenv("DB_PORT", "5432")
-    db_name = os.getenv("DB_NAME", "postgres")
-    db_user = os.getenv("DB_USER", "postgres")
-    db_password = os.getenv("DB_PASSWORD", "postgres")
-    # Read directly rather than importing src.config: migrations must run without
-    # the application stack (and its agent_config.yaml) being importable.
-    sslmode = os.getenv("DB_SSLMODE", "prefer")
-
-    database_url = (
-        f"postgresql+psycopg://{quote_plus(db_user)}:{quote_plus(db_password)}"
-        f"@{db_host}:{db_port}/{db_name}?sslmode={sslmode}"
-    )
-    # Escape % as %% for configparser (which treats % as interpolation syntax)
-    config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
+if not current_url or current_url == _database.PLACEHOLDER:
+    config.set_main_option("sqlalchemy.url", _database.for_config(_database.database_url()))
 
 # Python logging
 if config.config_file_name is not None:

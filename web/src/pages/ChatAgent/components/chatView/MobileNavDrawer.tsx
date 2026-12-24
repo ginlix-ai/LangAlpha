@@ -7,9 +7,11 @@ import { TWEEN } from '@/lib/motion';
 import { holdModal } from '@/lib/overlayLayer';
 import NavigationPanel from '../NavigationPanel';
 import NavDisplayOptions from '../NavDisplayOptions';
-import { useNavTreeProps, type NavTreeAgents } from '../../hooks/useNavTreeProps';
+import { useNavTreeProps } from '../../hooks/useNavTreeProps';
 import { useWorkspaceLabel } from '@/hooks/useWorkspaceLabel';
 import type { NavWorkspace } from '../../hooks/useNavigationData';
+import { NavSectionHeader } from '../NavSection';
+import { useNavLead } from '../useNavLead';
 
 interface MobileNavDrawerProps {
   visible: boolean;
@@ -17,7 +19,6 @@ interface MobileNavDrawerProps {
   isActive: boolean;
   workspaceId: string;
   threadId: string;
-  agents: NavTreeAgents;
   workspaceName: string;
 }
 
@@ -27,7 +28,7 @@ interface MobileNavDrawerProps {
  * queries, store subscriptions) then runs nowhere on desktop, where it was
  * once parked but still ran with every streamed token.
  */
-export function MobileNavDrawer({ visible, onMinimize, isActive, workspaceId, threadId, agents, workspaceName }: MobileNavDrawerProps) {
+export function MobileNavDrawer({ visible, onMinimize, isActive, workspaceId, threadId, workspaceName }: MobileNavDrawerProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const workspaceLabel = useWorkspaceLabel();
@@ -51,15 +52,14 @@ export function MobileNavDrawer({ visible, onMinimize, isActive, workspaceId, th
   const navTreeProps = useNavTreeProps({
     currentWorkspaceId: workspaceId,
     currentThreadId: threadId,
-    agents,
     onNewThread: handleNewThread,
     fallbackWorkspaceName: workspaceName,
   });
 
   // Every pick shows something the drawer is covering, so it leaves with the
   // pick. Closed here as well as on activation because a pick can stay in this
-  // view: the thread already open, or one of its subagents.
-  const { onNavigateThread, onNewThread, onSelectAgent } = navTreeProps;
+  // view when the thread is already open.
+  const { onNavigateThread, onNewThread } = navTreeProps;
   const picks = useMemo(() => {
     const closing = <Args extends unknown[]>(pick: (...args: Args) => void) => (...args: Args): void => {
       pick(...args);
@@ -68,9 +68,8 @@ export function MobileNavDrawer({ visible, onMinimize, isActive, workspaceId, th
     return {
       onNavigateThread: closing(onNavigateThread),
       onNewThread: closing(onNewThread),
-      onSelectAgent: closing(onSelectAgent),
     };
-  }, [onNavigateThread, onNewThread, onSelectAgent, onMinimize]);
+  }, [onNavigateThread, onNewThread, onMinimize]);
 
   // NavigationPanel is memoized, and this node is one of its props: built
   // inline it would be new on every render, and the whole tree with it.
@@ -103,6 +102,8 @@ export function MobileNavDrawer({ visible, onMinimize, isActive, workspaceId, th
       </button>
     </>
   ), [onMinimize, t]);
+
+  const lead = useNavLead(WORKSPACES_TITLE, threadId, onMinimize);
 
   // A modal while drawn, as a dialog is (useDialogA11y): a native view under
   // it, the desktop app's browser, would otherwise stay above it and take its taps.
@@ -156,6 +157,7 @@ export function MobileNavDrawer({ visible, onMinimize, isActive, workspaceId, th
             >
               <NavigationPanel
                 headerActions={headerActions}
+                lead={lead}
                 isActive={isActive}
                 {...navTreeProps}
                 {...picks}
@@ -167,3 +169,11 @@ export function MobileNavDrawer({ visible, onMinimize, isActive, workspaceId, th
     </>
   );
 }
+
+function WorkspacesTitle() {
+  const { t } = useTranslation();
+  return <NavSectionHeader section="workspaces" title={t('sidebar.workspaces')} foot />;
+}
+
+// One element, so the lead it heads keeps its identity across renders.
+const WORKSPACES_TITLE = <WorkspacesTitle />;

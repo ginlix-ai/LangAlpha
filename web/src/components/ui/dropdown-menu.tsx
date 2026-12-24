@@ -46,10 +46,9 @@ function DropdownMenuContent({
   )
 }
 
-// The only focus indication a menu item gets. Items wear no ring by design, so
-// this tint answers pointer and keyboard alike, and it is written once: a value
-// that clears contrast has to reach every shape of item at the same time.
-export const ITEM_HIGHLIGHT = "data-highlighted:bg-accent/15"
+// Pointer and keyboard share the row fill. Keyboard focus also gets the
+// inward outline in tokens.css.
+export const ITEM_HIGHLIGHT = "data-highlighted:bg-(--color-bg-hover)"
 
 // Every shape of item shares this box, so a checkbox row lines up with the
 // plain rows around it.
@@ -147,7 +146,7 @@ function DropdownMenuSubTrigger({
   return (
     <DropdownMenuPrimitive.SubTrigger
       className={cn(
-        "flex cursor-default select-none items-center gap-2 rounded-sm px-2.5 row-inset text-sm data-[state=open]:bg-accent/15",
+        "flex cursor-default select-none items-center gap-2 rounded-sm px-2.5 row-inset text-sm data-[state=open]:bg-(--color-bg-hover)",
         ITEM_HIGHLIGHT,
         className
       )}

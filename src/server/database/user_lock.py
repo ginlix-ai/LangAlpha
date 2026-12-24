@@ -23,8 +23,8 @@ async def lock_user_writes(cur, user_id: str) -> None:
 
 
 async def lock_user_profile(cur, user_id: str) -> None:
-    """Take the lock on the user's portfolio, watchlists and preferences; it
-    holds until the transaction ends.
+    """Take the lock on the rows behind the user's profile files; it holds
+    until the transaction ends.
 
     A profile file save plans its diff from the rows its version check read
     and writes whole values back by id, so every writer of those rows takes

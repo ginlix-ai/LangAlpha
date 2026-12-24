@@ -52,7 +52,7 @@ describe('SharedWorkspaceKind', () => {
   it('says nothing of the team when the roster cannot be read', async () => {
     answer = async () => { throw new Error('Request failed with status code 503'); };
     const client = show(entry(null));
-    await waitFor(() => expect(client.getQueryState(queryKeys.sharedWorkspaces.team('ws-1'))?.status).toBe('error'));
+    await waitFor(() => expect(client.getQueryState([...queryKeys.sharedWorkspaces.team('ws-1'), 'team-1'])?.status).toBe('error'));
     expect(screen.getByTestId('kind')).toHaveTextContent(/^Shared · Northfield · Manager$/);
     expect(screen.getByTestId('kind')).not.toHaveTextContent('team-1');
   });

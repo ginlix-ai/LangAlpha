@@ -20,14 +20,18 @@ import re
 import threading
 import time
 from concurrent.futures import Future
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from market_protocol import AssetClass, served_display_decimals, to_canonical
+
 from ._bars_source import ChartBars
-from ._util import first_line
+from ._util import first_line, tz_for_symbol
 from ._view import RANGE_PRESETS, Frame, UserView, preset_window
+from .schema import TIMEFRAMES
 
 RENDER_DIR = Path(__file__).with_name("render")
 ENTRY = "chart-render.html"
@@ -106,6 +110,10 @@ class SnapshotJob:
     notes: tuple[str, ...] = ()
     #: The layer's element counts, as ``Chart._counts`` words them.
     counts: str = ""
+    layout: dict | None = None
+    layout_view: dict | None = None
+    select: str | None = None
+    sources: dict[str, ChartBars] = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -142,18 +150,36 @@ def api(job: SnapshotJob, path: str, query: dict, unanswered: list[str]) -> tupl
         kind = parts[3]
         if kind in ("daily", "intraday"):
             daily = kind == "daily"
-            if daily != (job.timeframe == "1day") or (not daily and q.get("interval") != job.timeframe):
+            timeframe = "1day" if daily else q.get("interval")
+            # Match useCandleProfiles without confusing detail with the main series.
+            intervals = {job.timeframe}
+            if job.layout is not None:
+                panes = job.layout.get("panes")
+                if isinstance(panes, list):
+                    intervals.update(p["timeframe"] for p in panes if isinstance(p, dict) and p.get("timeframe") in TIMEFRAMES)
+                intervals |= {"5min" if tf in ("1day", "4hour") else "1min" for tf in intervals}
+            if timeframe not in intervals or daily != (timeframe == "1day"):
                 unanswered.append(f"bars at another timeframe ({path}?interval={q.get('interval')})")
                 return 404, {"detail": "Not Found"}
             bars = job.bars
+            if job.layout is not None:
+                ticker = parts[-1]
+                key = f"{ticker}/{timeframe}" if timeframe != job.timeframe else ticker
+                if key not in job.sources:
+                    job.sources[key] = ChartBars(ticker, timeframe, tz_for_symbol(ticker), None)
+                bars = job.sources[key]
             data = bars.answer(q.get("from"), q.get("to"))
             body = {
-                "symbol": job.symbol.upper(), "count": len(data), "data": data,
+                "symbol": bars.symbol.upper(), "count": len(data), "data": data,
                 "cache": {"cached": True, "complete": True, "market_phase": bars.phase(), "truncated": False,
                           "revision": 0, "watermark": data[-1]["time"] if data else None},
             }
             if not daily:
-                body["interval"] = job.timeframe
+                body["interval"] = timeframe
+            # A custom dataframe symbol may not name a listing.
+            with suppress(ValueError):
+                hint = AssetClass.INDEX if parts[4:5] == ["indexes"] else AssetClass.EQUITY
+                body["display_decimals"] = served_display_decimals(to_canonical(bars.symbol, asset_class=hint))
             currency = bars.currency or job.currency
             if currency:
                 body["currency"] = currency
@@ -217,6 +243,8 @@ def _render(browser, job: SnapshotJob) -> Rendered:
 
     payload = {"symbol": job.symbol, "timeframe": job.timeframe, "theme": job.theme,
                "locale": job.locale, "workspaceId": WORKSPACE_ID, "width": job.width, "height": job.height}
+    if job.layout is not None:
+        payload.update(layout=job.layout, layoutView=job.layout_view)
     context = browser.new_context(
         viewport={"width": job.width, "height": job.height + 200},
         device_scale_factor=1,
@@ -230,6 +258,8 @@ def _render(browser, job: SnapshotJob) -> Rendered:
         page.add_init_script(f"window.__LA_CHART_RENDER__ = {json.dumps(payload)};")
         deadline = time.monotonic() + TIMEOUT_S
         page.goto(f"{ORIGIN}/{ENTRY}", wait_until="load", timeout=TIMEOUT_S * 1000)
+        if job.layout is not None:
+            return _layout_result(page, job, page_errors, unanswered)
         layer_id = job.layer["id"] if job.layer else None
         try:
             state = page.wait_for_function(
@@ -265,6 +295,70 @@ def _render(browser, job: SnapshotJob) -> Rendered:
         )
     finally:
         context.close()
+
+
+def _layout_result(page, job, errors, unanswered):
+    state = page.wait_for_function("""() => {
+      const error = window.__LA_CHART_RENDER_STATUS__?.error ||
+        document.querySelector('[data-layout-failed=true]')?.innerText;
+      if (error) return {error};
+      const panes = [...document.querySelectorAll('.layout-pane')];
+      return panes.length && panes.every(p => !p.querySelector('.layout-plot') ||
+        p.querySelector('canvas')) && window.__LA_LAYOUT_REPORT__ ? {ok:true} : false;
+    }""", timeout=TIMEOUT_S * 1000).json_value()
+    failures = [f"{symbol}: {bars.failure}" for symbol, bars in job.sources.items() if bars.failure]
+    if state.get("error") or failures:
+        raise SnapshotUnavailable("; ".join(failures) or state["error"])
+    def ready(frame):
+        frame.wait_for_function("() => document.documentElement.dataset.ready === 'true'", timeout=5000)
+        error = frame.evaluate("() => document.documentElement.dataset.error")
+        if error:
+            raise SnapshotUnavailable(f"Panel render failed: {error}")
+
+    def panels():
+        # A temporary sandbox for price drawings may disappear during capture.
+        return [frame for el in page.locator("iframe[data-panel]").element_handles()
+                if (frame := el.content_frame()) is not None]
+
+    for frame in panels():
+        ready(frame)
+    choices = []
+    if job.select:
+        panel, key = job.select.split(":")
+        target = next((f for f in panels() if f.frame_element().get_attribute("data-panel") == panel), None)
+        if not target or not target.evaluate("""key => {
+            const button = [...document.querySelectorAll('[data-choice]')].find(b => b.dataset.choice === key);
+            button?.click();
+            return !!button;
+        }""", key):
+            raise SnapshotUnavailable(f"Choice {job.select} unavailable. Check the panel ID and available history.")
+        ready(target)
+    page.evaluate(_SETTLE_JS)
+    if page.locator("[data-drawing]").count():
+        page.wait_for_function(
+            """() => !document.querySelector('[data-drawing="pending"]')""", timeout=6000,
+        )
+        failed = page.locator('[data-drawing="error"] [role="alert"]')
+        if failed.count():
+            raise SnapshotUnavailable(f"Drawing failed: {failed.first.inner_text()}")
+        page.evaluate(_SETTLE_JS)
+    if page.locator("[data-profile]").count():
+        page.wait_for_function(
+            """() => !document.querySelector('[data-profile="profileLoading"]')""",
+            timeout=TIMEOUT_S * 1000,
+        )
+        page.evaluate(_SETTLE_JS)
+    for frame in panels():
+        keys = frame.evaluate("() => [...document.querySelectorAll('[data-choice]')].map(b=>b.dataset.choice)")
+        if keys:
+            panel = frame.frame_element().get_attribute("data-panel")
+            choices.append(f"{panel}: {keys[0]} to {keys[-1]}")
+    report = page.evaluate("() => window.__LA_LAYOUT_REPORT__()")
+    if choices:
+        report += "\nAvailable choices for --select " + ", ".join(choices)
+    region = page.locator(".layout-viewport")
+    region.screenshot(path=job.path, animations="disabled", caret="hide")
+    return Rendered({"text": report}, None, "default", (job.width, job.height), unanswered, errors)
 
 
 def _apply_frame(page, job: SnapshotJob) -> str:

@@ -8,13 +8,14 @@ from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi import File, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from src.llms.preferences import (
     MOVED_MODEL_KEYS,
     PROFILE_FIELDS,
     TuningError,
     validate_tuning,
 )
+from src.utils.refusals import refused
 from src.utils.storage import get_public_url, upload_bytes
 
 from src.server.auth.jwt_bearer import get_current_auth_info, AuthInfo
@@ -26,20 +27,22 @@ from src.server.database.pool import get_db_connection
 from src.server.dependencies.principal import CurrentPrincipal, ReadUserId
 from src.server.database.user import (
     PreferenceChanged,
+    backfill_user_name as db_backfill_user_name,
+    refresh_sign_in as db_refresh_sign_in,
+    claim_legacy_user,
     create_user as db_create_user,
     create_user_from_auth,
     delete_user_preferences as db_delete_user_preferences,
-    find_user_by_email,
     get_user as db_get_user,
     get_user_preferences as db_get_user_preferences,
     lock_user_preferences as db_lock_user_preferences,
     get_user_with_preferences,
     invalidate_user_prefs_cache,
     invalidate_user_profile_cache,
-    migrate_user_id,
     update_user as db_update_user,
     upsert_user_preferences,
 )
+from src.server.services.account_providers import kept_email_providers
 from src.server.services.llm.config import BACKGROUND_FOLLOWS
 from src.server.services.llm.custom_catalog import (
     refuse_custom_model_endpoints,
@@ -54,7 +57,6 @@ from src.server.services.llm.thread_model import (
 )
 from src.server.services.llm.user_models import model_preference_of
 from src.server.services.claude_code.plan import credits_unknown
-from src.server.services.features import granted_override_keys
 from src.server.services.onboarding import maybe_complete_onboarding
 from src.server.models.onboarding import (
     ACCOUNT_SETUP_KEY,
@@ -65,10 +67,10 @@ from src.server.models.profile_vocabulary import STRUCTURED_PREFERENCES, check_p
 from src.server.models.user import (
     OrganizationResponse,
     PolicyResponse,
-    UserBase,
     UserPreferencesResponse,
     UserPreferencesUpdate,
     UserPreferencesUpdateResponse,
+    UserProfileFields,
     UserResponse,
     UserUpdate,
     UserWithPreferencesResponse,
@@ -90,10 +92,14 @@ router = APIRouter(prefix="/api/v1", tags=["Users"])
 
 
 class AuthSyncRequest(BaseModel):
+    # Accepted and ignored: the account's email is the signed token's, since
+    # anyone can put any address in a body.
     email: Optional[str] = None
     name: Optional[str] = None
     avatar_url: Optional[str] = None
-    timezone: Optional[str] = None
+    # As ``UserProfileFields`` bounds it, the column's width: a longer one is
+    # refused here, before the sync writes anything.
+    timezone: Optional[str] = Field(None, max_length=100)
     locale: Optional[str] = None
 
 
@@ -152,6 +158,55 @@ async def get_cli_auth():
     )
 
 
+def _note_replaced_email(
+    user_id: str,
+    auth_provider: Optional[str],
+    existing: Dict[str, Any],
+    written: Optional[Dict[str, Any]],
+    kept: frozenset[str],
+) -> None:
+    """Say so when a sign-in replaced the address of an account recorded
+    under another provider than the sign-in's, one no pack on disk declares.
+    An operator sees it for an account whose pack was removed from disk,
+    which goes back to taking its sign-in's address, and for an account
+    whose recorded provider differs from its sign-in's for any other reason.
+    The write stands."""
+    provider = existing.get("auth_provider")
+    old = existing.get("email")
+    if (
+        written is None
+        or not provider
+        or provider == auth_provider
+        or provider in kept
+        or not (old and old.strip())
+        or written.get("email") == old
+    ):
+        return
+    refused(
+        logger,
+        "users.email_replaced",
+        "A sign-in replaced the address of account %s, recorded under another "
+        "sign-in provider, %r",
+        user_id,
+        provider,
+        key=user_id,
+    )
+
+
+def _sign_in_name(name: str | None) -> str | None:
+    """The name a sign-in brings, or None for a blank one."""
+    return (name or "").strip()[:255] or None
+
+
+async def _fill_missing_name(user_id: str, stored: str | None, sign_in: str | None) -> None:
+    """Give an account with no name (one a sign-in that carried none made)
+    the name this sign-in brings, such as a linked Google identity's.
+    Settings never saves a blank name, so a blank one is never a choice."""
+    if (name := _sign_in_name(sign_in)) and not (stored or "").strip():
+        if await db_backfill_user_name(user_id, name, replacing=stored):
+            await invalidate_user_profile_cache(user_id)
+
+
 @router.post("/auth/sync", response_model=UserWithPreferencesResponse)
 @handle_api_exceptions("sync user", logger)
 async def sync_user(
@@ -161,12 +216,27 @@ async def sync_user(
     """
     Sync Supabase user to backend after OAuth/email login.
 
-    Three cases: existing UUID match (backfill auth_provider/timezone), legacy
-    email match (migrate PK to UUID), or new user (create with auth_provider).
+    Three cases: existing UUID match (backfill auth_provider/timezone, refresh
+    email), a pre-sign-in row registered under the token's email (re-keyed to
+    the UUID, ``claim_legacy_user``), or new user (create with auth_provider).
+    The email is the signed token's, never the body's; an account a pack
+    wrote under a provider it declares keeps the email the pack gave it
+    (``src.server.services.account_providers``).
     ``locale`` is never backfilled here — NULL means "no explicit preference".
     """
     user_id = auth_info.user_id
     auth_provider = auth_info.auth_provider
+    email = auth_info.email
+    if body.email and body.email.strip().lower() != (email or "").lower():
+        refused(
+            logger,
+            "users.body_email",
+            "Ignored the email in user %s's sign-in sync: the account's email is the "
+            "signed token's, %s",
+            user_id,
+            "which differs" if email else "which carries none or marks it unconfirmed",
+            key=user_id,
+        )
 
     # 1. Already exists by UUID?
     existing = await db_get_user(user_id)
@@ -176,10 +246,29 @@ async def sync_user(
         # Lazy-backfill NULL fields. Deliberately skip `locale` — that column
         # encodes the user's explicit Settings preference. A NULL row means
         # "no preference; use browser locale via the frontend detector".
-        if auth_provider and not existing.get("auth_provider"):
-            updates["auth_provider"] = auth_provider
         if body.timezone and not existing.get("timezone"):
             updates["timezone"] = body.timezone
+        await _fill_missing_name(user_id, existing.get("name"), body.name)
+        # The sign-in server owns the address of an account it signed up, so
+        # a change made there arrives here; the provider is backfilled where
+        # the row has none. An account a pack wrote under a provider it
+        # declares got its address from the pack, and keeps it. The read
+        # above only skips a write that would change nothing: the write
+        # decides on the row as it stands, so a pack's write that lands
+        # in between is never overwritten.
+        kept = kept_email_providers()
+        if (auth_provider and not existing.get("auth_provider")) or (
+            email
+            and email != existing.get("email")
+            and existing.get("auth_provider") not in kept
+        ):
+            written = await db_refresh_sign_in(
+                user_id,
+                email=email or None,
+                auth_provider=auth_provider or None,
+                email_kept_for=kept,
+            )
+            _note_replaced_email(user_id, auth_provider, existing, written, kept)
 
         # Throttle last_login_at writes — only update if stale (>1 hour)
         last_login = existing.get("last_login_at")
@@ -199,33 +288,31 @@ async def sync_user(
             pref_resp = UserPreferencesResponse.model_validate(result["preferences"])
         return UserWithPreferencesResponse(user=user_resp, preferences=pref_resp)
 
-    # 2. Legacy email-based user?
-    if body.email:
-        legacy = await find_user_by_email(body.email)
-        if legacy:
-            migrated = await migrate_user_id(legacy["user_id"], user_id)
-            if migrated:
-                logger.info(f"Migrated legacy user {legacy['user_id']} -> {user_id}")
-                result = await get_user_with_preferences(user_id)
-                if not result:
-                    raise_not_found("User")
-                user_resp = UserResponse.model_validate(result["user"])
-                pref_resp = None
-                if result.get("preferences"):
-                    pref_resp = UserPreferencesResponse.model_validate(result["preferences"])
-                return UserWithPreferencesResponse(user=user_resp, preferences=pref_resp)
+    # 2. A pre-sign-in account registered under the token's email?
+    if email and (claimed := await claim_legacy_user(email, user_id, auth_provider)):
+        await _fill_missing_name(user_id, claimed.get("name"), body.name)
+        result = await get_user_with_preferences(user_id)
+        if not result:
+            raise_not_found("User")
+        user_resp = UserResponse.model_validate(result["user"])
+        pref_resp = None
+        if result.get("preferences"):
+            pref_resp = UserPreferencesResponse.model_validate(result["preferences"])
+        return UserWithPreferencesResponse(user=user_resp, preferences=pref_resp)
 
     # 3. Brand-new user. `locale` is left NULL — only set when the user
     # explicitly picks a language in Settings. The frontend detector handles
     # browser-locale and English-fallback at render time.
     user = await create_user_from_auth(
         user_id=user_id,
-        email=body.email,
-        name=body.name,
+        email=email,
+        name=_sign_in_name(body.name),
         avatar_url=body.avatar_url,
         auth_provider=auth_provider,
         timezone=body.timezone,
         locale=None,
+        # A row a pack wrote since the read above keeps its address.
+        email_kept_for=kept_email_providers(),
     )
     user_resp = UserResponse.model_validate(user)
     return UserWithPreferencesResponse(user=user_resp, preferences=None)
@@ -237,13 +324,15 @@ async def sync_user(
 @router.post("/users", response_model=UserResponse, status_code=201)
 @handle_api_exceptions("create user", logger, conflict_on_value_error=True)
 async def create_user(
-    request: UserBase,
+    request: UserProfileFields,
     user_id: CurrentUserId,
 ):
-    """Create a new user. Raises 409 if user_id already exists."""
+    """Create a new user. Raises 409 if user_id already exists.
+
+    The row has no email until ``/auth/sync`` copies the signed token's.
+    """
     user = await db_create_user(
         user_id=user_id,
-        email=request.email,
         name=request.name,
         avatar_url=request.avatar_url,
         timezone=request.timezone,
@@ -343,7 +432,21 @@ async def membership_changed(
     from src.server.services.membership import teams_door_open
 
     suspended = await _notice_suspended(request) if teams_door_open() else None
-    await on_membership_changed(user_id, suspended)
+    change = await on_membership_changed(user_id, suspended)
+    if change.stop_if_suspended:
+        from src.server.services.runs.account_stop import stop_if_suspended_soon
+
+        stop_if_suspended_soon(user_id, change.epoch)
+    if change.check_shared:
+        from src.server.services.shared_workspaces.feed import publish_reach_changed
+        from src.server.services.shared_workspaces.turns import (
+            stop_shared_work_if_gone_soon,
+        )
+
+        stop_shared_work_if_gone_soon(user_id, change.epoch)
+        # A team change moves no workspace's row, so no workspace event
+        # tells their open feeds; this one does.
+        await publish_reach_changed(user_id)
 
 
 # The hint is a few bytes; a body past this is not one, and is not read on.
@@ -380,7 +483,6 @@ async def update_current_user(
 
     user = await db_update_user(
         user_id=user_id,
-        email=request.email,
         name=request.name,
         avatar_url=request.avatar_url,
         timezone=request.timezone,
@@ -552,14 +654,14 @@ def _refuse_renamed_model_keys(*bags: dict | None) -> None:
                 )
 
 
-def _refuse_server_owned_keys(other_pref: dict | None) -> None:
+def _refuse_server_owned_keys(other_pref: dict | None, model_pref: dict | None) -> None:
     """Refuse ``feature_overrides``, which only the server writes: a user sets
     a feature through PUT /features, which refuses the gates they may not set
     (a ``grant`` among them). Refuse the account setup stamp
     (``ACCOUNT_SETUP_KEY``) too, set or cleared: /users/me/onboarding reads it
     as the time the hosted onboarding finished, which a user's write could fake
     or erase."""
-    if other_pref and "feature_overrides" in other_pref:
+    if any(bag and "feature_overrides" in bag for bag in (other_pref, model_pref)):
         raise HTTPException(status_code=422, detail="feature_overrides is set through /api/v1/features.")
     if other_pref and ACCOUNT_SETUP_KEY in other_pref:
         raise HTTPException(status_code=422, detail=f"{ACCOUNT_SETUP_KEY} is not a user preference.")
@@ -644,7 +746,7 @@ async def update_preferences(
     model_pref = request.model_preference.model_dump(exclude_unset=True) if request.model_preference else None
 
     _refuse_renamed_model_keys(model_pref, other_pref)
-    _refuse_server_owned_keys(other_pref)
+    _refuse_server_owned_keys(other_pref, model_pref)
 
     # The model keys live in their own column now. A client still
     # sending them under other_preference is honored for one release so an old
@@ -821,16 +923,13 @@ async def update_preferences(
 @handle_api_exceptions("delete preferences", logger)
 async def delete_preferences(user_id: CurrentUserId):
     """Clear the user's investing answers and agent settings, and reset
-    onboarding_completed to false. Model settings stay: the reset belongs to
-    the investing profile, not to the models turns run on. A feature the server
-    granted (``granted_override_keys``) stays granted: the user never set it,
-    and a grant lost here could not be given back. The account setup stamp
-    stays for the same reason (``delete_user_preferences``)."""
+    onboarding_completed to false. Keep their model settings, feature
+    switches, server grants and account setup stamp."""
     user = await db_get_user(user_id)
     if not user:
         raise_not_found("User")
 
-    await db_delete_user_preferences(user_id, keep_overrides=granted_override_keys())
+    await db_delete_user_preferences(user_id)
     await invalidate_user_prefs_cache(user_id)
     await invalidate_user_profile_cache(user_id)
     await db_update_user(user_id=user_id, onboarding_completed=False)

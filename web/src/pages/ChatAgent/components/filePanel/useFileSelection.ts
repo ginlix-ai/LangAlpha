@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { apiErrorReason } from '@/api/errors';
 import { deleteWorkspaceFiles } from '../../utils/api';
 import type { ComputerAway } from './useComputerAway';
+import type { PanelWork } from './usePanelWork';
 
 /** Multi-select mode + two-step delete for FilePanel (authenticated mode only —
  * delete has no ApiAdapter override; readOnly panels hide the affordances). */
-export function useFileSelection({ workspaceId, filteredSortedFiles, targetDirectory, onRefreshFiles, onDeleted, away }: {
+export function useFileSelection({ workspaceId, work, filteredSortedFiles, targetDirectory, onRefreshFiles, onDeleted, away }: {
   workspaceId: string;
+  work: PanelWork;
   filteredSortedFiles: string[];
   targetDirectory?: string | null;
   onRefreshFiles?: () => void;
@@ -21,8 +23,9 @@ export function useFileSelection({ workspaceId, filteredSortedFiles, targetDirec
   // Selection / delete state
   const [selectMode, setSelectMode] = useState(false);
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
-  const [deleteLoading, setDeleteLoading] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const { put } = work;
+  const { deleteLoading, deleteError, deletedPaths } = work.of(workspaceId);
+  const setDeleteError = useCallback((error: string | null) => put(workspaceId, { deleteError: error }), [put, workspaceId]);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
 
   // Where the last plain click landed, which is the far end a shift-click
@@ -83,7 +86,7 @@ export function useFileSelection({ workspaceId, filteredSortedFiles, targetDirec
     setSelectedPaths(new Set());
     setDeleteError(null);
     setDeleteConfirm(false);
-  }, []);
+  }, [setDeleteError]);
 
   const handleDelete = useCallback(() => {
     if (selectedPaths.size === 0) return;
@@ -93,23 +96,34 @@ export function useFileSelection({ workspaceId, filteredSortedFiles, targetDirec
     }
     const paths = Array.from(selectedPaths);
     exitSelectMode();
-    setDeleteLoading(true);
-    setDeleteError(null);
+    put(workspaceId, { deleteLoading: true, deleteError: null });
     deleteWorkspaceFiles(workspaceId, paths)
       .then((result: { deleted?: string[]; errors?: unknown[] }) => {
-        if (result.deleted?.length) onDeleted?.(result.deleted);
+        const { deleted } = result;
+        if (deleted?.length) put(workspaceId, (now) => ({ deletedPaths: [...now.deletedPaths, ...deleted] }));
         if (result.errors?.length && result.errors.length > 0) {
           setDeleteError(t('filePanel:deletePartialFail', { count: result.errors.length }));
         }
       })
       .catch((err: unknown) => {
-        setDeleteError(describeAway(err) ?? apiErrorReason(err) ?? t('filePanel:deleteFailed'));
+        setDeleteError(describeAway(err) ?? apiErrorReason(err, t) ?? t('filePanel:deleteFailed'));
       })
       .finally(() => {
-        setDeleteLoading(false);
+        put(workspaceId, { deleteLoading: false });
         onRefreshFiles?.();
       });
-  }, [selectedPaths, workspaceId, deleteConfirm, exitSelectMode, onRefreshFiles, onDeleted, describeAway, t]);
+  }, [selectedPaths, workspaceId, deleteConfirm, exitSelectMode, put, setDeleteError, onRefreshFiles, describeAway, t]);
+
+  // Taken by the panel on screen, not by the one that asked: the reader may
+  // have left while it ran, and the tabs restored here would still hold them.
+  const takeDeleted = useEffectEvent((paths: readonly string[]) => {
+    onDeleted?.([...paths]);
+    // Another delete may have landed since these were read.
+    put(workspaceId, (now) => ({ deletedPaths: now.deletedPaths.filter((path) => !paths.includes(path)) }));
+  });
+  useEffect(() => {
+    if (deletedPaths.length) takeDeleted(deletedPaths);
+  }, [deletedPaths]);
 
   useEffect(() => {
     if (!deleteConfirm) return;
@@ -117,7 +131,14 @@ export function useFileSelection({ workspaceId, filteredSortedFiles, targetDirec
     return () => clearTimeout(timer);
   }, [deleteConfirm]);
 
-  useEffect(() => { exitSelectMode(); }, [targetDirectory]); // eslint-disable-line react-hooks/exhaustive-deps
+  // On a move to another folder, not on mounting in one: a delete that failed
+  // while the panel was elsewhere is still to be read.
+  const directory = useRef(targetDirectory);
+  useEffect(() => {
+    if (directory.current === targetDirectory) return;
+    directory.current = targetDirectory;
+    exitSelectMode();
+  }, [targetDirectory, exitSelectMode]);
 
   return {
     selectMode,

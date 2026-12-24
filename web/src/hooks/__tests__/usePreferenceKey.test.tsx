@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({
   sent: [] as Record<string, unknown>[],
 }));
 
-vi.mock('@/pages/Dashboard/utils/api', () => ({
+vi.mock('@/api/user', () => ({
   getPreferences: () => Promise.resolve(structuredClone(mocks.server)),
   updatePreferences: (patch: { other_preference: Record<string, unknown>; expect_other_preference: Record<string, unknown> }) => {
     mocks.sent.push(patch);

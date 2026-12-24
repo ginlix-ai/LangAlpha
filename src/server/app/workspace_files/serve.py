@@ -10,12 +10,14 @@ from urllib.parse import quote
 from fastapi import APIRouter, Header, HTTPException, Query
 
 from src.config.env import SERVER_LOOPBACK_URL
+from src.config.product import get_product
 from src.server.preview_proxy.page_bridge import (
     Variant,
     bridge_for,
     bridged,
     is_html,
     parse_inject,
+    variant_asked,
 )
 from src.server.services.file_grants import (
     FileGrantError,
@@ -23,14 +25,14 @@ from src.server.services.file_grants import (
     narrowed_file_grant,
     verify_grant_viewer,
 )
-from src.server.utils.error_sanitization import single_line
+from src.utils.error_text import single_line
 from src.server.utils.html_policy import html_document_csp
 from src.server.utils.http_headers import content_disposition
 from fastapi.responses import Response
 
 from src.server.database.home_workspace import is_unbound
 from src.server.database.workspace import get_workspace as db_get_workspace
-from src.server.services.workspace_layout import WorkspaceLayoutUnavailable
+from src.server.ports.workspace_layout import WorkspaceLayoutUnavailable
 from src.server.utils.secret_redactor import (
     get_redactor,
     get_vault_secrets_for_redaction,
@@ -117,10 +119,6 @@ _WSFILES_CACHE_CONTROL = "private, max-age=60"
 # Otherwise a document loads what it likes (``utils/html_policy``): the route
 # below decides what it can read.
 _WSFILES_CSP = html_document_csp()
-
-# What a browser says it fetches a document inside a page for
-# (``Sec-Fetch-Dest``): a frame, or an <object> or <embed> showing HTML.
-_FRAME_DESTS = ("iframe", "frame", "object", "embed")
 
 #: How long the grant a PDF render goes under lasts: past the render's own
 #: time limit, and over long before its PDF is likely to reach anyone else.
@@ -287,7 +285,7 @@ async def serve_workspace_file(
         # The frame's origin is opaque, so its fetches and module scripts reach
         # these files cross-origin, as Origin: null. The URL is the whole
         # credential, so any origin may read, and never with credentials
-        # (``setup._URL_CREDENTIAL_ROUTES`` keeps the app's CORS off).
+        # (``middleware._URL_CREDENTIAL_ROUTES`` keeps the app's CORS off).
         "Access-Control-Allow-Origin": "*",
         "Cache-Control": _WSFILES_CACHE_CONTROL,
         "Content-Disposition": content_disposition(
@@ -315,8 +313,9 @@ async def render_workspace_file_pdf(
     Pre-validates the file exists and is HTML (same uniform 404 posture as the
     inline serve, so chromium never spins on garbage), then renders the byte-
     faithful loopback wsfiles URL (no bridge) under an SSRF-gated
-    browser. Renderer failures map to 501/504/500 — intentionally NOT 404,
-    since the file exists and only the converter failed.
+    browser. Renderer failures map to 501/503/504/500 — intentionally NOT 404,
+    since the file exists and only the converter failed; 503 is a render
+    browser that cannot start on this server.
 
     ``serve_base`` is the route prefix the document and every subresource it
     pulls are fetched under, and it is the whole authorization story for those
@@ -354,6 +353,13 @@ async def render_workspace_file_pdf(
         raise HTTPException(status_code=501, detail="PDF rendering not available")
     except pdf_render.PdfRenderTimeout:
         raise HTTPException(status_code=504, detail="PDF rendering timed out")
+    except pdf_render.PdfRenderSandboxUnavailable:
+        # The fix was logged once where the launch failed, not per export.
+        raise HTTPException(
+            status_code=503,
+            detail="PDF export is unavailable: the render browser cannot start on "
+            "this server. The server log says how to fix it.",
+        )
     except pdf_render.PdfRenderError:
         logger.exception("PDF render failed for workspace file")
         raise HTTPException(status_code=500, detail="PDF rendering failed")
@@ -409,7 +415,8 @@ async def serve_workspace_file_endpoint(
         False, description="PDF only: draw an 'N / total' footer in the page margin."
     ),
     branding: bool = Query(
-        True, description="PDF only: stamp 'LangAlpha · <date>' in the footer."
+        True,
+        description=f"PDF only: stamp '{get_product().name} · <date>' in the footer.",
     ),
     sec_fetch_dest: Annotated[str | None, Header(include_in_schema=False)] = None,
 ) -> Response:
@@ -437,9 +444,19 @@ async def serve_workspace_file_endpoint(
         # organization ends every grant the member holds at once.
         workspace = await db_get_workspace(workspace_id)
         await member_or_404(workspace_access(workspace, viewer_id))
-        # The page gate keeps ``.agents`` out as spelled; a disk that ignores
-        # case opens other spellings of the same folders.
-        await RoutePaths.of(workspace, viewer_id).refuse(path, detail="Not found")
+        # Judged on the path the route reads as well as the one asked for: an
+        # absolute spelling, a former folder name or a ``file:`` URL names a
+        # thread folder only once folded into the workspace's.
+        read_as = None
+        if not is_unbound(workspace):
+            read_as = contained_relative_path(
+                path,
+                _served_work_dir(workspace, workspace_id),
+                previous_dir_names_of(workspace),
+            )
+        await RoutePaths.of(workspace, viewer_id).refuse(
+            path, read_as or "", detail="Not found"
+        )
     else:
         workspace = await _unless_owner_suspended(workspace_id)
     if format == "pdf":
@@ -453,21 +470,13 @@ async def serve_workspace_file_endpoint(
             visible=_owner_visible,
             serve_base=grant_prefix(render_grant),
         )
-    asked = parse_inject(inject)
-    # A page framing another of the workspace's files (<iframe src="detail.html">)
-    # asks for no bridge, and served as it is that file would run without the
-    # stand-ins an opaque origin needs, its loads never reaching the page's list.
-    framed = asked is None and (sec_fetch_dest or "").lower() in _FRAME_DESTS
     response = await serve_workspace_file(
         workspace_id,
         path,
         visible=_owner_visible,
-        inject="nested" if framed else asked,
+        inject=variant_asked(inject, sec_fetch_dest),
         workspace=workspace,
     )
-    if asked is None and is_html(response.media_type or ""):
-        # One URL with two bodies: a download, a fetch of the file or the PDF
-        # render must never get the framed copy from the browser's cache, nor a
-        # frame the bytes as they are.
+    if parse_inject(inject) is None and is_html(response.media_type or ""):
         response.headers["Vary"] = "Sec-Fetch-Dest"
     return response

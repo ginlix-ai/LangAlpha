@@ -99,6 +99,17 @@ describe('useChatMessages — pending_steers on the status', () => {
     expect(second).toMatchObject({ id: 'pending-steer-rk-2', requestKey: 'rk-2', turnIndex: 1 });
   });
 
+  it('draws the cards one was sent with', async () => {
+    const card = { widget_type: 'chat.mcp_app', widget_id: 'w1', label: 'Draw', captured_at: '', text: 'note', data: {} };
+    const hook = await mount(threadStatus({
+      can_reconnect: false, status: 'error', latest_turn_index: 1,
+      pending_steers: [{ content: '', request_key: 'rk-1', widget_contexts: [card] }],
+    }));
+
+    await waitFor(() => expect(steerBubbles(hook)).toHaveLength(1));
+    expect(steerBubbles(hook)[0].widgetSnapshots).toEqual([card]);
+  });
+
   it('skips an entry with no words', async () => {
     const hook = await mount(threadStatus({
       can_reconnect: false, status: 'error', latest_turn_index: 1,

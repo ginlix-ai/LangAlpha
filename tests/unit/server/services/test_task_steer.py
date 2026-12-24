@@ -22,6 +22,10 @@ from src.server.services.report_back import task_steer
 from src.server.services.report_back.notify_turn import TURN_ROOM_WAIT_S
 
 _OUTBOX = "src.server.database.runs.outbox"
+_PARKING = "src.server.database.runs.notification_parking"
+_OUTBOX_ALERTS = "src.server.database.runs.outbox_alerts"
+_STEERS = "src.server.database.runs.steers"
+_TASK_STEERS = "src.server.database.runs.task_steers"
 _ACTIVE = "src.server.database.runs.subagent_runs.get_active_task_run"
 _FENCE = ("claimed", 2)
 
@@ -50,9 +54,9 @@ class _Outbox:
 
     def patches(self):
         return (
-            patch(f"{_OUTBOX}.retarget_task_steers", new=self.retarget),
-            patch(f"{_OUTBOX}.fenced_task_steers", new=self.fenced),
-            patch(f"{_OUTBOX}.settle_task_steers", new=self.settle),
+            patch(f"{_TASK_STEERS}.retarget_task_steers", new=self.retarget),
+            patch(f"{_TASK_STEERS}.fenced_task_steers", new=self.fenced),
+            patch(f"{_TASK_STEERS}.settle_task_steers", new=self.settle),
         )
 
     def run_ids(self) -> list[str]:
@@ -179,7 +183,7 @@ async def test_the_executor_lets_the_raise_through_to_nack():
     row = {"status": "claimed", "attempts": 2, "payload": {"task_id": "k7Xm2p"}}
     divert = AsyncMock(side_effect=RuntimeError("kept ending"))
     with (
-        patch(f"{_OUTBOX}.get_steer_job", new=AsyncMock(return_value=row)),
+        patch(f"{_STEERS}.get_steer_job", new=AsyncMock(return_value=row)),
         patch.object(task_steer, "_divert", new=divert),
     ):
         with pytest.raises(RuntimeError):
@@ -193,8 +197,8 @@ async def test_a_live_turn_leaves_the_rows_parked_for_its_next_take():
     jobs = [_job(1)]
     hold = AsyncMock(return_value=["j-1"])
     with (
-        patch(f"{_OUTBOX}.list_resumable_task_steers", new=AsyncMock(return_value=jobs)),
-        patch(f"{_OUTBOX}.hold_jobs", new=hold),
+        patch(f"{_TASK_STEERS}.list_resumable_task_steers", new=AsyncMock(return_value=jobs)),
+        patch(f"{_STEERS}.hold_jobs", new=hold),
         patch.object(
             task_steer, "_divert", new=AsyncMock(side_effect=RuntimeError("kept ending"))
         ),
@@ -237,7 +241,7 @@ async def test_the_claim_before_the_ceiling_is_still_tried():
     busy = AsyncMock(return_value=True)
     settle = AsyncMock()
     with (
-        patch(f"{_OUTBOX}.get_steer_job", new=AsyncMock(return_value=row)),
+        patch(f"{_STEERS}.get_steer_job", new=AsyncMock(return_value=row)),
         patch.object(task_steer, "_divert", new=AsyncMock(return_value=False)),
         patch.object(task_steer, "_settle", new=settle),
         patch(f"{_NOTIFY}.park_while_thread_busy", new=busy),
@@ -253,8 +257,8 @@ async def test_a_repark_at_the_ceiling_refreshes_the_launching_turn():
     job, row = _claimed_job(5)
     refresh = AsyncMock()
     with (
-        patch(f"{_OUTBOX}.get_steer_job", new=AsyncMock(return_value=row)),
-        patch(f"{_OUTBOX}.defer_claimed_job", new=AsyncMock(return_value="exhausted")),
+        patch(f"{_STEERS}.get_steer_job", new=AsyncMock(return_value=row)),
+        patch(f"{_PARKING}.defer_claimed_job", new=AsyncMock(return_value="exhausted")),
         patch.object(task_steer, "_divert", new=AsyncMock(return_value=False)),
         patch.object(task_steer, "refresh_exhausted", new=refresh),
         patch(f"{_NOTIFY}.park_while_thread_busy", new=AsyncMock(return_value=False)),
@@ -276,9 +280,9 @@ async def test_no_room_for_another_claude_code_turn_asks_again_by_the_clock():
     room = AsyncMock(return_value=True)
     post = AsyncMock(return_value=("full", None))
     with (
-        patch(f"{_OUTBOX}.get_steer_job", new=AsyncMock(return_value=row)),
-        patch(f"{_OUTBOX}.defer_claimed_job", new=defer),
-        patch(f"{_OUTBOX}.wait_for_room", new=room),
+        patch(f"{_STEERS}.get_steer_job", new=AsyncMock(return_value=row)),
+        patch(f"{_PARKING}.defer_claimed_job", new=defer),
+        patch(f"{_OUTBOX_ALERTS}.wait_for_room", new=room),
         patch.object(task_steer, "_divert", new=AsyncMock(return_value=False)),
         patch(f"{_NOTIFY}.park_while_thread_busy", new=AsyncMock(return_value=False)),
         patch(f"{_NOTIFY}.post_notification_turn", new=post),
@@ -300,8 +304,8 @@ async def test_a_steer_waits_for_room_without_posting_a_turn_or_spending_one():
     defer = AsyncMock(return_value="pending")
     merge = AsyncMock()
     with (
-        patch(f"{_OUTBOX}.get_steer_job", new=AsyncMock(return_value=row)),
-        patch(f"{_OUTBOX}.defer_claimed_job", new=defer),
+        patch(f"{_STEERS}.get_steer_job", new=AsyncMock(return_value=row)),
+        patch(f"{_PARKING}.defer_claimed_job", new=defer),
         patch(f"{_OUTBOX}.merge_job_payload", new=merge),
         patch.object(task_steer, "_divert", new=AsyncMock(return_value=False)),
         patch.object(task_steer, "_computer_full", new=AsyncMock(return_value=True)),
@@ -325,8 +329,8 @@ async def test_the_wait_for_a_full_computer_doubles_on_tries_spent_not_on_claims
     row = {**row, "payload": {**row["payload"], "waited": 5}}
     defer = AsyncMock(return_value="pending")
     with (
-        patch(f"{_OUTBOX}.get_steer_job", new=AsyncMock(return_value=row)),
-        patch(f"{_OUTBOX}.defer_claimed_job", new=defer),
+        patch(f"{_STEERS}.get_steer_job", new=AsyncMock(return_value=row)),
+        patch(f"{_PARKING}.defer_claimed_job", new=defer),
         patch.object(task_steer, "_divert", new=AsyncMock(return_value=False)),
         patch.object(task_steer, "_computer_full", new=AsyncMock(return_value=True)),
         patch(f"{_NOTIFY}.park_while_thread_busy", new=AsyncMock(return_value=False)),
@@ -345,15 +349,15 @@ _HOME = get_home_workspace_id("user-1")
 @pytest.mark.parametrize(
     ("on_claude_code", "live", "cap", "full", "thread_model", "pin", "rows", "pinned", "workspace"),
     [
-        pytest.param(True, 2, 4, False, "claude-sonnet-5-5-code", _PIN_RUNS, True, True, "ws-1", id="room-for-both"),
-        pytest.param(True, 3, 4, True, "claude-sonnet-5-5-code", _PIN_RUNS, True, True, "ws-1", id="room-for-the-turn-only"),
+        pytest.param(True, 2, 4, False, "claude-sonnet-5-6-code", _PIN_RUNS, True, True, "ws-1", id="room-for-both"),
+        pytest.param(True, 3, 4, True, "claude-sonnet-5-6-code", _PIN_RUNS, True, True, "ws-1", id="room-for-the-turn-only"),
         pytest.param(True, 3, 4, False, "gpt-6.1-terra", _PIN_RUNS, True, True, "ws-1", id="room-for-the-run-on-a-thread-of-another-model"),
         pytest.param(True, 4, 4, True, "gpt-6.1-terra", _PIN_RUNS, True, True, "ws-1", id="no-room-on-a-thread-of-another-model"),
         pytest.param(True, 3, 4, True, None, _PIN_RUNS, True, True, "ws-1", id="a-thread-on-the-account-default"),
-        pytest.param(False, 4, 4, False, "claude-sonnet-5-5-code", _PIN_RUNS, True, True, "ws-1", id="not-claude-code"),
-        pytest.param(True, 4, None, False, "claude-sonnet-5-5-code", _PIN_RUNS, True, True, "ws-1", id="size-unknown"),
+        pytest.param(False, 4, 4, False, "claude-sonnet-5-6-code", _PIN_RUNS, True, True, "ws-1", id="not-claude-code"),
+        pytest.param(True, 4, None, False, "claude-sonnet-5-6-code", _PIN_RUNS, True, True, "ws-1", id="size-unknown"),
         pytest.param(
-            True, 0, 1, False, "claude-sonnet-5-5-code", _PIN_RUNS, True, True, "ws-1",
+            True, 0, 1, False, "claude-sonnet-5-6-code", _PIN_RUNS, True, True, "ws-1",
             id="a-computer-that-never-fits-the-turn-and-the-run-posts-it",
         ),
         pytest.param(
@@ -383,7 +387,7 @@ async def test_a_computer_is_full_for_a_resume_without_room_for_the_turn_and_the
     A thread naming none runs the account default, a Claude Code one here."""
     runs = "src.server.database.runs.subagent_runs"
     with (
-        patch(f"{USER_MODELS}.get_model_preference", new=AsyncMock(return_value={"preferred_model": "claude-sonnet-5-5-code"})),
+        patch(f"{USER_MODELS}.get_model_preference", new=AsyncMock(return_value={"preferred_model": "claude-sonnet-5-6-code"})),
         patch("src.server.services.claude_code.flow.rows_on", new=AsyncMock(return_value=rows)),
         patch("src.server.services.llm.claude_code.admitted_there", new=AsyncMock(return_value=pin)),
         patch("src.server.services.llm.subagents.pinned_to_claude_code", new=AsyncMock(return_value=pinned)) as compiled,
@@ -410,10 +414,10 @@ async def test_a_computer_is_full_for_a_resume_without_room_for_the_turn_and_the
 @pytest.mark.parametrize(
     ("held", "default", "workspace", "cos_runs", "full"),
     [
-        pytest.param(None, "claude-sonnet-5-5-code", _HOME, None, False, id="home-on-a-claude-code-default-it-does-not-run"),
-        pytest.param(None, "claude-sonnet-5-5-code", _HOME, object(), True, id="home-on-a-claude-code-default-it-runs"),
-        pytest.param("model-gone", "claude-sonnet-5-5-code", _HOME, None, False, id="home-whose-model-left-the-catalog"),
-        pytest.param(None, "claude-sonnet-5-5-code", "ws-1", None, True, id="an-analyst-on-a-claude-code-default"),
+        pytest.param(None, "claude-sonnet-5-6-code", _HOME, None, False, id="home-on-a-claude-code-default-it-does-not-run"),
+        pytest.param(None, "claude-sonnet-5-6-code", _HOME, object(), True, id="home-on-a-claude-code-default-it-runs"),
+        pytest.param("model-gone", "claude-sonnet-5-6-code", _HOME, None, False, id="home-whose-model-left-the-catalog"),
+        pytest.param(None, "claude-sonnet-5-6-code", "ws-1", None, True, id="an-analyst-on-a-claude-code-default"),
         pytest.param(None, "gpt-6.1-terra", "ws-1", None, False, id="an-analyst-on-another-default"),
         pytest.param(None, "gpt-6.1-terra", _HOME, object(), False, id="home-on-another-default"),
     ],
@@ -464,7 +468,7 @@ async def test_a_resume_is_held_for_room_where_its_cli_would_run_now():
     live = AsyncMock(return_value=1)
     placement = AsyncMock(return_value=OnOwn(studio, picked=True))
     with (
-        patch(f"{USER_MODELS}.get_model_preference", new=AsyncMock(return_value={"preferred_model": "claude-sonnet-5-5-code"})),
+        patch(f"{USER_MODELS}.get_model_preference", new=AsyncMock(return_value={"preferred_model": "claude-sonnet-5-6-code"})),
         patch("src.server.services.claude_code.flow.rows_on", new=AsyncMock(return_value=True)),
         patch(f"{runs}.ran_on_claude_code", new=AsyncMock(return_value=True)),
         patch(f"{runs}.live_clis", new=live),
@@ -491,7 +495,7 @@ async def test_a_resume_is_held_for_room_where_its_cli_would_run_now():
 @pytest.mark.asyncio
 async def test_the_hand_off_moves_the_rows_onto_the_resumed_run():
     hand_off = AsyncMock(return_value=["j-1"])
-    with patch(f"{_OUTBOX}.hand_off_task_resumes", new=hand_off):
+    with patch(f"{_TASK_STEERS}.hand_off_task_resumes", new=hand_off):
         moved = await task_steer.hand_off_resumes(
             "t-1", "run-A", "k7Xm2p", "tr-2", ["j-1"]
         )
@@ -512,12 +516,12 @@ async def _resume_through_the_inbox(
 
     from langchain_core.messages import ToolMessage
 
-    from ptc_agent.agent.middleware.background_subagent.context import (
+    from harness.agent.middleware.background_subagent.context import (
         hand_off_steer_resume,
         steer_resume_busy,
         steer_resume_final,
     )
-    from ptc_agent.agent.middleware.steering import (
+    from harness.agent.middleware.steering import (
         SteeringMiddleware,
         TaskResume,
         _resume_call,
@@ -545,10 +549,10 @@ async def _resume_through_the_inbox(
 
     release = AsyncMock(return_value=(["j-1"], []))
     with (
-        patch(f"{_OUTBOX}.hand_off_task_resumes", new=hand_off),
-        patch(f"{_OUTBOX}.list_steer_jobs", new=AsyncMock(return_value=[_job(1)])),
-        patch(f"{_OUTBOX}.release_task_resumes", new=release),
-        patch(f"{_OUTBOX}.confirm_jobs", new=AsyncMock()) as confirm,
+        patch(f"{_TASK_STEERS}.hand_off_task_resumes", new=hand_off),
+        patch(f"{_TASK_STEERS}.list_steer_jobs", new=AsyncMock(return_value=[_job(1)])),
+        patch(f"{_TASK_STEERS}.release_task_resumes", new=release),
+        patch(f"{_STEERS}.confirm_jobs", new=AsyncMock()) as confirm,
         patch.object(task_steer, "_divert", new=AsyncMock(return_value=False)),
         patch.object(task_steer, "_settle", new=settle or AsyncMock()),
     ):
@@ -632,7 +636,7 @@ async def test_a_resume_waits_for_its_machine_instead_of_posting_into_it_asleep(
     post = AsyncMock(return_value=("dispatched", "run-1"))
     away = AsyncMock(return_value=True)
     with (
-        patch(f"{_OUTBOX}.get_steer_job", new=AsyncMock(return_value=row)),
+        patch(f"{_STEERS}.get_steer_job", new=AsyncMock(return_value=row)),
         patch.object(task_steer, "_divert", new=AsyncMock(return_value=False)),
         patch.object(task_steer, "_computer_full", new=AsyncMock(return_value=False)),
         patch(f"{_NOTIFY}.park_while_thread_busy", new=AsyncMock(return_value=False)),
@@ -646,8 +650,8 @@ async def test_a_resume_waits_for_its_machine_instead_of_posting_into_it_asleep(
 
 
 def test_a_resumed_task_reads_a_members_steer_as_theirs():
-    from ptc_agent.agent.middleware.steering import TaskResume
-    from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY
+    from harness.agent.middleware.steering import TaskResume
+    from harness.agent.transcript.sender import MEMBER_SENDER_KEY
 
     member = {"user_id": "u-2", "name": "Bo (4d5e6f)"}
     entry = task_steer._entry({"input_id": "i-1", "content": "<sender>Ana</sender> says stop",
@@ -662,8 +666,8 @@ def test_a_resumed_task_reads_a_members_steer_as_theirs():
 
 
 def test_a_resume_escapes_a_tag_in_a_steer_no_member_wrote_beside_a_members():
-    from ptc_agent.agent.middleware.steering import TaskResume
-    from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY
+    from harness.agent.middleware.steering import TaskResume
+    from harness.agent.transcript.sender import MEMBER_SENDER_KEY
 
     member = {"user_id": "u-2", "name": "Bo (4d5e6f)"}
     entries = [

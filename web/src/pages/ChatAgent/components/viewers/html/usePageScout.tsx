@@ -3,6 +3,15 @@ import { useState } from 'react';
 import { isHtmlFile } from '../../../utils/filePaths';
 import { PageScout } from './PageScout';
 
+export interface PageScouting {
+  holding: boolean;
+  failed: boolean;
+  retry: () => void;
+  reads: boolean;
+  element: ReactNode;
+  follow: (code: string | null | undefined) => void;
+}
+
 /**
  * The page, loaded out of sight, so a file its code asks for as it loads is on
  * the review's list as the page is now: a frame the panel shows may hold code
@@ -17,14 +26,7 @@ import { PageScout } from './PageScout';
  * agent changed the page meanwhile, and the scout loads it again and holds
  * the review until it reports.
  */
-export function usePageScout(workspaceId: string, path: string | null): {
-  holding: boolean;
-  failed: boolean;
-  retry: () => void;
-  reads: boolean;
-  element: ReactNode;
-  follow: (code: string | null | undefined) => void;
-} {
+export function usePageScout(workspaceId: string, path: string | null): PageScouting {
   const page = path !== null && isHtmlFile(path);
   const [released, setReleased] = useState(false);
   const [ran, setRan] = useState<{ code: string | null; run: number }>({ code: null, run: 0 });

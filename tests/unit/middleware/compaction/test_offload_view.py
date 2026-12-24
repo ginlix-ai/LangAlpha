@@ -16,18 +16,18 @@ from langchain.agents.middleware.types import ModelRequest, ModelResponse
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from ptc_agent.agent.middleware.compaction import middleware as mw_module
-from ptc_agent.agent.middleware.compaction.compact import Summarizer, offload_tool_args
-from ptc_agent.agent.middleware.compaction.middleware import CompactionMiddleware
-from ptc_agent.agent.middleware.compaction.offloading import (
+from harness.agent.middleware.compaction import middleware as mw_module
+from harness.agent.middleware.compaction.compact import Summarizer, offload_tool_args
+from harness.agent.middleware.compaction.middleware import CompactionMiddleware
+from harness.agent.middleware.compaction.offloading import (
     apply_recorded_offloads,
     record_offloads,
 )
-from ptc_agent.agent.middleware.compaction.types import OffloadSettings
-from ptc_agent.agent.transcript import TranscriptTarget, Window
-from ptc_agent.agent.transcript.pointer import TranscriptTurns
-from ptc_agent.config.agent import CompactionConfig
-from ptc_agent.core.sandbox.livefs_mount import TranscriptReach
+from harness.agent.middleware.compaction.types import OffloadSettings
+from harness.agent.transcript import TranscriptTarget, Window
+from harness.agent.transcript.pointer import TranscriptTurns
+from harness.config.agent import CompactionConfig
+from harness.core.sandbox.livefs_mount import TranscriptReach
 
 THREAD = "abcd1234-0000-0000-0000-000000000000"
 TURN_FILE = ".agents/transcripts/abcd1234/turn-0001.jsonl"
@@ -301,7 +301,7 @@ def test_legacy_merged_id_sets_only_hit_their_own_tool():
 
 
 def test_recorded_offloads_count_each_id_once_in_the_totals():
-    from ptc_agent.agent.middleware.compaction.offloading import record_offloads
+    from harness.agent.middleware.compaction.offloading import record_offloads
 
     state = {
         "_offloaded_tool_call_ids": {"a"},

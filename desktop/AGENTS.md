@@ -192,12 +192,12 @@ edition's output directory and refuses a parent holding several.
 | `src/origins.js` | what counts as ours: **by origin, never by path** |
 | `src/oauth.js` | system-browser OAuth, intercepted (below) |
 | `src/deeplink.js` | `langalpha://` scheme, for magic links clicked with the app closed, and integration logins, installs and console pages the browser hands back |
-| `src/preload.js` | the renderer bridge: version, platform, `windowRole`, `capabilities`, `setTheme`, `openExternal`, `savePdf`, the connector OAuth trio, `getRemoteControl` / `enableRemoteControl` / `disableRemoteControl`, and the menu bar (`setTrayItems`, `onTrayRefresh`, `openInMain`, `hideMenubar`), notification, menu-command and desktop-settings members (below) |
-| `src/browserHost/` | the agent's browser on this Mac: `profile.js` the tabs' session, `host.js` the tabs, `view.js` the tab drawn in the main window, `gate.js` the DevTools gate the engine attaches to, `record.js` where it is, `googleSignin.js` Google's sign-in in the person's Chrome, `index.js` the wiring and the bridge's channels (below) |
+| `src/preload.js` | the renderer bridge: version, platform, `windowRole`, `capabilities`, `setTheme`, `openExternal`, `savePdf`, the connector OAuth trio, `getRemoteControl` / `enableRemoteControl` / `disableRemoteControl`, and the menu bar (`setTrayItems`, `onTrayRefresh`, `openInMain`, `hideMenubar`), notification, menu-command and desktop-settings members (below), and `setPacks` |
+| `src/browserHost/` | the agent's browser on this Mac: `profile.js` the tabs' session, `host.js` the tabs, `view.js` the tab drawn in the main window, `gate.js` the DevTools gate the engine attaches to, `video.js` the shown tab as H.264 for the stream's viewers (its page `encoder.html`, `encoder.js`, `encoderPreload.js`), `record.js` where it is, `googleSignin.js` Google's sign-in in the person's Chrome, `index.js` the wiring and the bridge's channels (below) |
 | `src/ports.js`, `src/poll.js` | loopback ports and waits on a monotonic clock, shared by the bundled stack and the browser host (outside `src/stack/`, which the hosted edition does not ship) |
 | `src/remoteControl.js` | remote control of this Mac: the helper's login item, its folder, and the confirmation before a pairing (below) |
 | `src/remoteControlState.js` | what remote control reads off the Mac: whether it can run here, the status the app is shown, the menu line. **Pure**, like `policy` |
-| `src/sender.js` | the window an IPC call came from, for the channels that answer only some pages; `appSenderWindow` for the ones that answer only the app's own main frame, `gatedIpc` to register a channel behind such a check |
+| `src/sender.js` | the window an IPC call came from, for the channels that answer only some pages; `appSenderWindow` for the ones that answer only the app's own main frame, `oursSenderWindow` for the ones the console's main frame may use too (the connector OAuth trio), `gatedIpc` to register a channel behind such a check |
 | `src/platformTraits.js` | every platform fact the menu bar, notification, login-item and closing code acts on, as one object (below). **Pure** |
 | `src/glance.js` | the menu bar feature's root: composes the menu bar window, its icon, notifications and attention, and answers the menu bar page's IPC |
 | `src/menubar.js` | the menu bar window: the panel on macOS and Windows, the Market Glance window on Linux, and its navigation policy |
@@ -207,6 +207,7 @@ edition's output directory and refuses a parent holding several.
 | `src/desktopSettings.js` | the desktop settings' shape, validation, merge and what each platform supports. **Pure** |
 | `src/desktopSettingsService.js` | the live settings: a patch applied and broadcast, `onChange` for each feature that acts on one, and their IPC |
 | `src/commands.js` | menu commands: what the main window's page declared, enabling the menu by it, and delivering one to it |
+| `src/packItems.js` | which menu items lead to one pack's pages, and whether the packs the app offers keep them. **Pure** |
 | `src/attention.js` | the Dock badge and Dock menu, the Windows overlay dot and jump list task |
 | `src/shortcut.js` | the global shortcut that toggles the panel |
 | `src/lifecycle.js` | quitting and what closing the last of the user's windows means (below) |
@@ -488,6 +489,69 @@ its login item.
 - **IPC** answers only a window showing the app's own origin, like the connector
   OAuth channels.
 
+## LangAlpha Files in Finder
+
+On macOS 13 and later, Settings → Computers offers Finder on a paired Mac.
+The main window requests a native confirmation before requesting a lease.
+The server checks ownership, the helper and the host key on every lease.
+The main window renews a 15-minute lease. The menu bar takes over when the
+main window closes. On sign-out, pause or a change
+of pairing the desktop retires the domain. macOS can leave downloaded files
+in a dated folder beside it when preserving outstanding edits.
+
+`file-provider/` contains a sandboxed Swift host and a replicated File Provider
+extension. `scripts/sign-mac.mjs` builds both into Contents/Helpers on signed
+Mac builds with the helper and APPLE_TEAM_ID. Each edition has its own
+bundle identifiers and app group. Keep this tree out of the Electron signing
+walk so its sandbox and group entitlements survive. The host takes credentials
+over stdin. Only the extension needs network access.
+
+The Finder router serves `/api/v1/livefs/finder/`. The Mac uses a `finder1`
+lease with its own database table (migration 171) and Redis keys. A sandbox
+mount credential cannot open these routes. Finder uses the same file tools'
+backends as LiveFS. Drive edits check both the entry ID and the content hash
+inside the space lock so a replacement at the old path cannot receive an edit.
+Nested Finder creates also require the parent entry ID under that lock.
+Nested listings check the same ID and read the children in one database
+snapshot. The space root has no parent ID. Deploy the server before distributing
+the matching extension. If revocation cannot clear the Redis mirror, the server returns 503
+and retries until the mirror expires. Local disconnect still removes the domain.
+Writes from the Finder folder carry the account and computer as a person
+using the mount. Any local process with write access, including the agent,
+can make these changes. The attribution does not prove a human made them.
+
+The extension lists one folder at a time. Drive includes personal,
+organization and team files plus read-only knowledge bases. Shared spaces use
+stable IDs so a reused team name cannot redirect an edit. The signed-in user's
+profile files come from the active routes under `user/profile`. Personal
+workspaces are limited to this Mac. A shared workspace exposes only transcripts
+the member can read, including their own private threads.
+
+An organization can set `finder_sync` to false in its account features.
+Deployments can set `features.finder_sync.enabled` to false in `config.yaml`.
+The server checks policy on each lease and file request. Membership follows
+the account cache. Refresh reconciles Drive and workspace membership before
+rotating through opened folders. Removing a folder cannot recall local copies.
+
+The extension stores metadata in a per-domain SQLite catalog. Directory
+updates and their journal entries commit together. The working set reads
+changes since a persisted sequence number, including deletions discovered
+between refreshes. When a Drive entry disappears from a folder, the extension
+checks up to 64 pending IDs in one space per refresh through `drive/locations`.
+It follows the returned paths to find moves into unopened folders. Only an
+explicit null confirms removal. Losing access to the space removes it immediately.
+A failed listing leaves that folder intact and does not
+prevent publishing confirmed removals elsewhere.
+
+Remote Control publishes status independently of its menu. Finder retires a
+stale binding in its own queue. A failed account transition leaves the folder
+unavailable until the native host reconciles it.
+
+The extension checks a version when saving and reports upload failures in
+Settings. Keep agent writes on the file tools and CLI. A local
+write can return before the extension sees it and a Finder upload carries no
+command identity. See [the live check](file-provider/README.md).
+
 ## The agent's browser on this Mac
 
 On a Mac that is one of the person's computers (remote control, above), the app hosts
@@ -527,11 +591,28 @@ writes nothing there and the agent's browser stays Chrome.
   session (sent to the tab's debugger they fall back to the default context, which in
   Electron is the app's signed-in session), refuses `Tracing.*` and any method naming
   a browser context, and adds
-  `LangAlpha.setChoices`, `LangAlpha.eraseSignins` and `LangAlpha.status`. Its port and
+  `LangAlpha.setChoices`, `LangAlpha.eraseSignins` and `LangAlpha.status` (version 3
+  serves the shown tab as video, below). Its port and
   token go in `browser-host` in the helper's folder (mode 0600, rewritten if remote
   control recreates the folder, at once when the runtime asks a running app for the
   browser, removed on quit), which the runtime reads at every
   command, since the token changes with each launch.
+- **Video** (`video.js`). The gate serves the tab the app shows as H.264 at its token's
+  path with `/video` added, for one consumer, the runtime's video hub (`video.js` closes
+  the socket before a new one, and the gate's close closes it), which sends it to the
+  viewers on other devices; the person on this Mac keeps the native view. While that socket is open a hidden window captures the tab: its page
+  (`encoder.html`) calls `getDisplayMedia`, which only that window's own in-memory
+  session answers, with the tab's main frame, once per capture main grants, so no page of
+  the app's or the tabs' can capture a tab. It encodes with WebCodecs on the hardware
+  encoder (`prefer-hardware`, realtime, Annex B, the runtime's `kbps`) and keeps the last
+  frame, so a keyframe asked for while the page is at rest goes out at once. A capture
+  asks for the view's own pixels, never more (Chromium would raise the page's
+  `devicePixelRatio` to fill them, which the native view shows too), within H.264 level
+  5.1. It captures again when the front tab changes (`front`), resizes the capture in
+  place when the view does, and refuses (`unavailable`) where there is no hardware
+  encoder, and the viewers then get frames. `encoder.js` takes the page's globals as
+  arguments (`createEncoderPage`), so Node tests it against fakes. The socket closing
+  ends the capture and the window. The wire is in `video.js`'s header comment.
 - **Launch.** `--browser-host` starts the gate with no window and no Dock icon, which is
   how the runtime starts a closed app (`open -n -g -a <app> --args --browser-host`,
   never `-j`, which hides it and stops it painting). A launch with windows starts the
@@ -553,8 +634,12 @@ writes nothing there and the agent's browser stays Chrome.
   (`setBrowserHeld`), a transparent view over the tab (`shield.js`) keeps all their
   input off a page they do not hold, so that touch only takes it; any input of theirs there is
   `onBrowserActive` at most every ten seconds, which keeps their hold alive; Shift+Esc
-  is `onBrowserHandBack`. Every
-  member is feature-detected, so an older shell keeps the stream.
+  and Cmd+T (Ctrl+T elsewhere) are `onBrowserKey` (`hand-back`, `new-tab`; the agent's
+  own keys stay the page's), which also gives the keys back to the app's page, for the
+  new tab's start page or past a page handed back. Every
+  member is feature-detected, so an older shell keeps the stream, and one older than
+  `onBrowserKey` hands back through `onBrowserHandBack`, which this shell keeps as
+  `hand-back` alone for a server's older web.
 - **Google's sign-in** refuses an embedded browser. On its sign-in page the Browser tab
   offers the person's own Chrome-family browser (`openChromeSignin`): started on a
   throwaway profile with its DevTools port on loopback and no automation switch, it is
@@ -612,6 +697,17 @@ it (`setMenuCommands`), so a build that predates a command shows it greyed rathe
 a key that does nothing. A new document declares afresh. `open { path }` is the exception:
 the shell loads the path itself when the page does not take it. With no main window every
 command is enabled and opens one, then waits for its page to declare the command.
+
+**A pack's items follow the server.** Go › Market and Orders, Market Glance in the menus
+and the Dock menu, and the icon menu's lines and finance panel sections belong to the
+finance pack (`PACK_ITEMS` in `packItems.js`), and show only while the app offers it. The
+main window's page and the menu bar's say which packs they offer once the server's
+features have answered (`setPacks`); the answer counts only for the app origin that gave
+it, so a switch to another server shows every item again until its page says. Until then,
+and with a page too old to say, every item shows, as a server from before packs ran them
+all. An answer that keeps the same items rebuilds nothing. Hidden, not greyed: greyed
+already means a page that has not declared the command yet. The settings keep a hidden
+section or line, so a server that runs the pack again shows the user's choice.
 
 **Desktop settings** (`desktop` in the store; shape and validation in `desktopSettings.js`)
 are edited from the app's Settings and kept here, because the shell is what acts on each.
@@ -725,8 +821,8 @@ as `extraResources`, at `Resources/backend/`:
 | | |
 |---|---|
 | `python/` | python-build-standalone through `uv python install`, relocatable, with the locked dependencies installed into the prefix from `uv export --frozen --no-dev`. Not a venv: those record the absolute path they were made at |
-| `app/` | the backend's source and everything it reads from its tree, from `git ls-files`, so an overlay or a `.env` cannot come along |
-| `web/` | `web/` built with `VITE_HOST_MODE=oss` and no API base, served by the backend itself through `LANGALPHA_WEB_DIST`, so API and app are one origin |
+| `app/` | the backend's source and everything it reads from its tree, with each folder `config.yaml`'s `pack_roots` names, from `git ls-files`, so an overlay or a `.env` cannot come along |
+| `web/` | `web/` built with `VITE_HOST_MODE=oss`, no API base, and the packs the staged backend runs (its `config.yaml`'s `packs` as `VITE_PACKS`, whatever the builder's `web/.env` says), served by the backend itself through `LANGALPHA_WEB_DIST`, so API and app are one origin |
 | `pg/` | Postgres 18 from zonky's embedded-postgres-binaries on Maven Central, pinned by SHA-256. Its macOS archives are EnterpriseDB's own signed builds, thinned here to one architecture |
 | `valkey/` | built from the pinned source tag, since the project publishes no macOS binaries |
 
@@ -767,17 +863,19 @@ stack is up.
 - **The encryption key is generated once** into a 0600 file and never replaced, with a
   damaged file reported rather than regenerated: a new key would make every saved provider
   key unreadable.
-- **Migrations run on every launch.** Some of them commit outside the run's transaction
-  (`autocommit_block`), so a failure partway cannot roll back. When a tree's migrations
-  differ from the last set that ran (`migrationsDigest`), the data folder is copied first,
-  by clone where the filesystem can, and a failure puts it back and says so. A launch that
-  finds that copy still there knows an upgrade was cut off and restores it before anything
-  else.
+- **Migrations run on every launch**, the base's chain and then each pack's
+  (`python -m src.packs.migrate upgrade`). Some of them commit outside the run's
+  transaction (`autocommit_block`), so a failure partway cannot roll back. When a tree's
+  migrations, a pack's included, differ from the last set that ran (`migrationsDigest`),
+  the data folder is copied first, by clone where the filesystem can, and a failure puts
+  it back and says so. A launch that finds that copy still there knows an upgrade was cut
+  off and restores it before anything else.
 - **Data a newer release migrated is refused** before any migration runs, with nothing
-  changed: the database's `alembic_version` names a revision this tree's migrations do not
-  have (`REVISION_CHECK` in `stack/plan.js`). Otherwise an older app opened on that data
-  fails partway through `alembic upgrade` with "Can't locate revision". Checked only when the
-  migrations changed since the last run, or for a database the app does not manage.
+  changed: the base's or a pack's version table names a revision this tree's chains do
+  not have (the runner's `unknown`, exit 3; `REVISION_CHECK_ARGS` in `stack/plan.js`).
+  Otherwise an older app opened on that data fails partway through the upgrade with
+  "Can't locate revision". Checked only when the migrations changed since the last run,
+  or for a database the app does not manage.
 - **Another Postgres major's data folder is refused**, off `PG_VERSION`, before anything
   touches it. There is no upgrade path yet: moving the bundle to a new major needs one, and
   until it has one such a build cannot open an existing install's data.
@@ -875,6 +973,13 @@ build. **Supplying a feed is what makes electron-builder emit an update manifest
 at all.** Without it there is no manifest, and a build with no manifest installs
 perfectly and then never updates, which is why the build script fails hard when a
 feed was set but no manifest came out.
+
+**The feed is https** (`scripts/feed-url.mjs`, checked by both `build.mjs` and
+`write-build-config.mjs`), or `file://` or `http://` on loopback to rehearse an
+update. On Windows and Linux it is all an update is held to: electron-updater
+checks an installer's signature only against a publisher the build names, which an
+unsigned build does not, and an AppImage's not at all, so the manifest's sha512 is
+the whole check and the manifest comes from the feed.
 
 **The manifest is named for the update channel, which electron-builder reads off the
 version's prerelease tag** (`appInfo.channel`): `0.2.0` writes `latest-mac.yml`,

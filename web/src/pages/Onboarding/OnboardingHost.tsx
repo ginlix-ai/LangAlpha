@@ -1,6 +1,8 @@
+import { useEffect, useMemo } from 'react';
 import { useOnboarding } from './OnboardingProvider';
 import { PageIntroModal } from './engine/PageIntroModal';
 import { WhatsNewModal } from './engine/WhatsNewModal';
+import { playableIntro } from './engine/introScenes';
 
 /**
  * Renders the active onboarding popup: the contextual page intro or the
@@ -10,14 +12,20 @@ import { WhatsNewModal } from './engine/WhatsNewModal';
 export function OnboardingHost() {
   const { phase, activeIntro, unseen, dismissPageIntro, abandonPageIntro, acknowledgeWhatsNew } =
     useOnboarding();
+  const intro = useMemo(() => activeIntro && playableIntro(activeIntro), [activeIntro]);
+  // Nothing of it can show, so it is closed unseen, as one whose copy failed is.
+  const unplayable = phase === 'pageIntro' && activeIntro !== null && intro === null;
+  useEffect(() => {
+    if (unplayable) abandonPageIntro();
+  }, [unplayable, abandonPageIntro]);
 
   return (
     <>
-      {phase === 'pageIntro' && activeIntro && (
+      {phase === 'pageIntro' && intro && (
         // Keyed so step state never leaks between two different intros.
         <PageIntroModal
-          key={activeIntro.id}
-          intro={activeIntro}
+          key={intro.id}
+          intro={intro}
           onClose={dismissPageIntro}
           onAbandon={abandonPageIntro}
         />

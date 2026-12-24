@@ -12,16 +12,20 @@ import asyncio
 import hashlib
 import logging
 import mimetypes
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 
-from src.server.database.blob_keys import BlobError
+from src.config.core import get_infrastructure_config
+from src.server.database.blob_keys import BlobError, blob_key
 from src.server.database.drive import reads
-from src.server.database.drive.records import Content, DriveBusy, DriveError
+from src.server.database.drive.copies import Blob
+from src.server.database.drive.records import Content, DriveBusy, DriveError, Limits
+from src.server.database.drive.writes import ContentRef
 from src.server.database.workspace_file_blobs import (
     fetch_blob_range,
     registered_blobs,
     store_blob,
+    store_blob_by_copy,
 )
 from src.server.services.drive.data_files import is_data_file
 from src.server.services.persistence.transfer import held_bytes_budget
@@ -77,6 +81,24 @@ async def digest(data: bytes) -> str:
     return await asyncio.to_thread(_sha256, data)
 
 
+async def described(name: str, data: bytes, bounds: Limits, given: str | None) -> ContentRef:
+    """What a save records of ``data`` as the file ``name``; ``given`` is the
+    type its sender says it has. Refused ``too_large`` past what one request
+    carries, or past what the database takes of bytes with no store to go to."""
+    text = kept_as_text(name, data)
+    cap = bounds.max_request_bytes
+    if not (text or is_storage_enabled()):
+        cap = min(cap, get_infrastructure_config().drive.max_file_bytes_in_database)
+    bounds.too_large(len(data), cap)
+    kind = content_type(name.rsplit("/", 1)[-1], text, given)
+    return ContentRef(await digest(data), len(data), text, kind)
+
+
+def for_store(ref: ContentRef) -> bool:
+    """Whether object storage keeps ``ref``'s bytes rather than the database."""
+    return is_storage_enabled() and not ref.is_text
+
+
 @asynccontextmanager
 async def holding(size: int) -> AsyncIterator[None]:
     """Room for a save's ``size`` bytes among the whole files this worker
@@ -111,6 +133,45 @@ async def upload(user_id: str, sha: str, data: bytes) -> None:
         await store_blob(user_id, sha, data)
     except BlobError as e:
         raise _unstored(sha, e) from e
+
+
+#: Files one call stores, or copies inside the store, at once.
+_COPIES_AT_ONCE = 4
+
+
+async def upload_all(user_id: str, files: Mapping[str, bytes]) -> None:
+    """:func:`upload` each of ``files``, by digest."""
+    room = asyncio.Semaphore(_COPIES_AT_ONCE)
+
+    async def one(sha: str, data: bytes) -> None:
+        async with room:
+            await upload(user_id, sha, data)
+
+    await asyncio.gather(*(one(sha, data) for sha, data in files.items()))
+
+
+async def hold_copies(owner: str, blobs: Iterable[Blob]) -> None:
+    """Have ``owner``'s object storage hold each of ``blobs``, copied inside
+    the store, so no byte passes through here. One the owner holds already
+    is left as it is."""
+    wanted = {blob.sha256: blob for blob in blobs if blob.holder != owner}
+    if not wanted:
+        return
+    try:
+        have = await registered_blobs(owner, list(wanted))
+    except BlobError as e:
+        raise _unstored(next(iter(wanted)), e) from e
+    room = asyncio.Semaphore(_COPIES_AT_ONCE)
+
+    async def copy(blob: Blob) -> None:
+        async with room:
+            try:
+                key = blob_key(blob.holder, blob.sha256)
+                await store_blob_by_copy(owner, blob.sha256, key, blob.size)
+            except BlobError as e:
+                raise _unstored(blob.sha256, e) from e
+
+    await asyncio.gather(*(copy(blob) for sha, blob in wanted.items() if sha not in have))
 
 
 async def read_range(found: Content, offset: int, length: int) -> bytes:

@@ -22,7 +22,7 @@ from src.server.models.computer import (
     SpecRefusalCode,
     UnsavedFileOut,
 )
-from src.server.services.computer_errors import (
+from src.server.contracts.computer_errors import (
     ComputerBusyError,
     DiskTooSmallError,
     MachineBusyError,

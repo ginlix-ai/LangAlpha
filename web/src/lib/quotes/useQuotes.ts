@@ -79,32 +79,28 @@ export function useQuotes(symbols: string[], options: UseQuotesOptions = {}): Us
     return out;
   }, [symbols, isIndex]);
 
-  const results = useQueries({
+  const { quotes, pending, isLoading, isFetching } = useQueries({
     queries: keys.map((key) => ({
       ...quoteQueryOptions(queryClient, key, { isIndex, staleTime }),
       enabled,
       refetchInterval: enabled ? refetchInterval : (false as const),
       refetchIntervalInBackground: false,
     })),
+    combine: (results) => {
+      const quotes: Record<string, QuoteRow | undefined> = {};
+      const pending: Record<string, boolean> = {};
+      results.forEach((result, i) => {
+        quotes[keys[i]] = result.data ?? undefined;
+        pending[keys[i]] = result.status === 'pending';
+      });
+      return {
+        quotes,
+        pending,
+        isLoading: results.some((result) => result.isLoading),
+        isFetching: results.some((result) => result.isFetching),
+      };
+    },
   });
-
-  // Cheap change-signature so `quotes` stays referentially stable across no-op
-  // re-renders (dataUpdatedAt moves on every fetch AND every WS write-through).
-  const signature = results.map((r) => `${r.status}:${r.dataUpdatedAt}`).join('|');
-
-  const { quotes, pending } = useMemo(() => {
-    const out: Record<string, QuoteRow | undefined> = {};
-    const waiting: Record<string, boolean> = {};
-    results.forEach((r, i) => {
-      out[keys[i]] = (r.data ?? undefined) as QuoteRow | undefined;
-      waiting[keys[i]] = r.status === 'pending';
-    });
-    return { quotes: out, pending: waiting };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signature, keys]);
-
-  const isLoading = results.some((r) => r.isLoading);
-  const isFetching = results.some((r) => r.isFetching);
 
   const refetch = useCallback(() => {
     keys.forEach((key) => {

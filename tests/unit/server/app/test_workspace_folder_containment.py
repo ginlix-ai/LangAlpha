@@ -34,6 +34,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+from harness.core.sandbox.search_found import GlobListing
 from src.server.app.share_files import (
     download_shared_file,
     list_shared_files,
@@ -199,10 +200,10 @@ class _ComputerSandbox:
             return False
         return True
 
-    async def aglob_files(self, pattern: str, path: str = ".", **_: object) -> list[str]:
+    async def aglob_files(self, pattern: str, path: str = ".", **_: object) -> GlobListing:
         self.globs.append((pattern, path))
         base = path if path.startswith("/") else f"{self.root}/{path}"
-        return [str(p) for p in Path(base).rglob("*") if p.is_file()]
+        return GlobListing([str(p) for p in Path(base).rglob("*") if p.is_file()])
 
     async def execute_bash_command(self, command: str) -> dict:
         self.bash.append(command)

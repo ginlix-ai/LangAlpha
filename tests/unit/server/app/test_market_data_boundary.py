@@ -211,7 +211,7 @@ class TestSearchFailure:
         import httpx
 
         from src.data_client.financial_data_provider import MarketRoute, RoutedFinancialSource
-        from src.data_client.ginlix_data.cn_financial import GinlixDataCnFinancialSource, has_cjk
+        from src.data_client.langalpha_data.cn_financial import LangAlphaDataCnFinancialSource, has_cjk
         from src.server.app import market_data
         from src.utils.cache import redis_cache
         import src.data_client as data_client
@@ -238,7 +238,7 @@ class TestSearchFailure:
             financial = RoutedFinancialSource(
                 default=_NoMatch(),
                 by_market={"cn": MarketRoute(
-                    GinlixDataCnFinancialSource(_Down()), claims_query=has_cjk,
+                    LangAlphaDataCnFinancialSource(_Down()), claims_query=has_cjk,
                 )},
             )
 

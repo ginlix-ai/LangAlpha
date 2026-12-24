@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ptc_agent.core.paths import ALWAYS_HIDDEN_DIR_NAMES
+from harness.core.paths import ALWAYS_HIDDEN_DIR_NAMES
 from src.server.services.persistence.transfer import (
     EXCLUDE_ROOT_DIRS,
     SYNC_MARKER_NAME,

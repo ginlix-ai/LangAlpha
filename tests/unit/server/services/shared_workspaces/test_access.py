@@ -24,6 +24,7 @@ from src.server.services.shared_workspaces import access as access_mod
 from src.server.services.shared_workspaces.access import (
     MANAGER_ONLY,
     thread_access,
+    turn_access,
     workspace_access,
 )
 
@@ -34,7 +35,7 @@ HOLDER = "shared-0000"
 WS = "ws-1"
 SHARED_ROW = SharedRow(WS, HOLDER, ORG, everyone=False, created_by="g", share_out="managers")
 TEAM = "team-semis"
-TEAM_ROW = replace(SHARED_ROW, team_id=TEAM)
+TEAM_ROW = replace(SHARED_ROW, team_ids=(TEAM,))
 
 
 def _account(
@@ -93,7 +94,7 @@ class _World:
         ))
         p(patch(
             "src.server.services.account.active_in",
-            AsyncMock(side_effect=lambda uid, org: self.active.get(uid, True)),
+            AsyncMock(side_effect=lambda uid, org, **_: self.active.get(uid, True)),
         ))
         return self
 
@@ -253,6 +254,37 @@ async def test_a_thread_someone_else_keeps_private_answers_as_no_thread():
     assert private == missing == (404, "Thread not found")
 
 
+async def test_turn_access_passes_a_regular_thread_as_thread_access_does():
+    meta = {"user_id": HOLDER, "workspace_id": WS, "group_chat": False}
+    with _World(roles={"m": "member"}), _reach("m"):
+        assert (await turn_access("t", "m", meta=meta)).owner_id == HOLDER
+    personal = {"user_id": "alice", "workspace_id": WS}
+    assert (await turn_access("t", "alice", meta=personal)).shared is None
+
+
+async def test_turn_access_refuses_a_group_chat_the_caller_reaches():
+    meta = {"user_id": HOLDER, "workspace_id": WS, "group_chat": True}
+    with _World(roles={"m": "member"}), _reach("m"):
+        status, detail = await _refusal(turn_access("t", "m", meta=meta))
+    assert status == 409
+    assert (detail["code"], detail["type"]) == ("group_chat", "group_chat")
+
+
+async def test_turn_access_says_nothing_of_a_group_chat_the_caller_does_not_reach():
+    """Reach is asked first, so a refusal to a stranger is the plain 404."""
+    meta = {"user_id": HOLDER, "workspace_id": WS, "group_chat": True}
+    with _World(roles={"m": "member"}), _reach():
+        assert await _refusal(turn_access("t", "m", meta=meta)) == (404, "Thread not found")
+
+
+async def test_turn_access_reads_the_thread_once_when_given_none():
+    read = AsyncMock(return_value={"user_id": "alice", "workspace_id": WS, "group_chat": True})
+    with patch("src.server.database.conversation.get_thread_auth_meta", read):
+        status, _ = await _refusal(turn_access("t", "alice"))
+    assert status == 409
+    read.assert_awaited_once_with("t")
+
+
 @pytest.mark.parametrize("manage", [False, True])
 async def test_a_manager_reaches_no_further_into_a_thread(manage):
     meta = {"user_id": HOLDER, "workspace_id": WS}
@@ -313,3 +345,67 @@ async def test_standing_refuses_a_suspended_member_as_every_route_does():
     ):
         with pytest.raises(AccountSuspended):
             await access_mod.standing(WS, "m")
+
+
+# --- the auth service's word now, for a grant about to be acted on -------------
+
+
+def _standings(by_user: dict[str, Account | None]) -> AsyncMock:
+    """``read_standing`` answering each user's account, None as unknown."""
+    return AsyncMock(
+        side_effect=lambda uid, **_: Standing(by_user.get(uid), by_user.get(uid))
+    )
+
+
+async def test_a_recheck_asks_the_auth_service_for_each_managers_account_now():
+    """The commit-time recheck of who is inactive reads each listed manager
+    past the cached membership, taking only the auth service's answer; one
+    it cannot answer for counts as active."""
+    standings = _standings({
+        "m-gone": _account(suspended=True),
+        "m-back": _account(),
+        "m-unknown": None,
+    })
+    shared = access_mod.SharedAccess(SHARED_ROW, "p", "member")
+    with patch("src.server.services.membership.teams_door_open", return_value=True), patch(
+        "src.server.services.account.read_standing", standings
+    ), patch(
+        "src.server.database.shared_workspaces.manager_ids",
+        AsyncMock(return_value=["m-gone", "m-back", "m-unknown"]),
+    ):
+        inactive = await access_mod.inactive_managers(shared, recheck=True)
+    assert inactive == frozenset({"m-gone"})
+    assert [c.kwargs for c in standings.await_args_list] == [
+        {"recheck": True, "answered_only": True}
+    ] * 3
+
+
+async def test_without_a_recheck_a_managers_account_is_the_cached_one():
+    standings = _standings({"m": _account()})
+    shared = access_mod.SharedAccess(SHARED_ROW, "p", "member")
+    with patch("src.server.services.account.read_standing", standings), patch(
+        "src.server.database.shared_workspaces.manager_ids", AsyncMock(return_value=["m"])
+    ):
+        assert await access_mod.inactive_managers(shared) == frozenset()
+    assert standings.await_args.kwargs == {}
+
+
+@pytest.mark.parametrize(
+    ("now", "admin"),
+    [
+        pytest.param(_in(role="member"), False, id="demoted"),
+        pytest.param(_in(role="admin"), True, id="still-admin"),
+        pytest.param(None, False, id="unknown"),
+        pytest.param(_account("org-h", teams=(Team(id=TEAM, name="x", role="admin"),)), False,
+                     id="other-org"),
+    ],
+)
+async def test_a_team_admins_say_is_read_from_the_auth_service_now(now, admin):
+    cached = access_mod.SharedAccess(
+        TEAM_ROW, "p", "member", listed=False, team=Team(id=TEAM, name="x", role="admin")
+    )
+    standings = _standings({"p": now})
+    with patch("src.server.services.account.read_standing", standings):
+        found = await access_mod.team_now(cached)
+    assert found.team_admin is admin
+    assert standings.await_args.kwargs == {"recheck": True, "answered_only": True}

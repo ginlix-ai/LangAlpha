@@ -33,7 +33,7 @@ import {
 import type { ComputerRootRow } from '../utils/agentPaths';
 import { isComputerStatusTerminal, isComputerStatusTransitional } from '../utils/computerStatus';
 import { activeSpecChange } from '../components/specChangeUi';
-import { recordPrepareFailure, recordPrepareStage } from './computerPreparation';
+import { recordPrepareFailure, recordPrepareStage, recordRuntimeProgress } from './computerPreparation';
 
 /** How often the list is re-read while a spec change runs. */
 export const SPEC_CHANGE_POLL_MS = 3000;
@@ -87,7 +87,9 @@ export function computersList() {
     queryFn: () => getComputers(),
     staleTime: 30_000,
     refetchInterval: (query) =>
-      query.state.data?.computers.some((c) => activeSpecChange(c)) ? SPEC_CHANGE_POLL_MS : false,
+      query.state.data?.computers.some((c) =>
+        activeSpecChange(c) || (c.ssh?.runtime_upgrade && c.ssh.runtime_upgrade !== 'failed'),
+      ) ? SPEC_CHANGE_POLL_MS : false,
   });
 }
 
@@ -146,7 +148,7 @@ export function useComputerRoots(options: { enabled: boolean }): readonly Comput
   const { data } = useQuery({
     ...computersList(),
     enabled: options.enabled,
-    select: (list) => list.computers.map((c) => ({ computer_id: c.computer_id, root_dir: c.root_dir })),
+    select: (list) => list.computers.map((c) => ({ computer_id: c.computer_id, name: c.name, root_dir: c.root_dir })),
   });
   return data;
 }
@@ -209,12 +211,13 @@ export function removeComputerRow(queryClient: QueryClient, computerId: string) 
 
 /**
  * Merge `patch` into one machine's row in every cached computer list, where
- * `when` (if given) accepts the row as it stands.
+ * `when` (if given) accepts the row as it stands. A function patch is read
+ * from the row, for a field nested in it.
  */
 export function patchComputerRow(
   queryClient: QueryClient,
   computerId: string,
-  patch: Partial<Computer>,
+  patch: Partial<Computer> | ((row: Computer) => Partial<Computer>),
   when?: (row: Computer) => boolean,
 ) {
   queryClient.setQueriesData<ComputersResponse | undefined>(
@@ -222,7 +225,9 @@ export function patchComputerRow(
     (prev) => !prev?.computers ? prev : {
       ...prev,
       computers: prev.computers.map((c) =>
-        c.computer_id === computerId && (!when || when(c)) ? { ...c, ...patch } : c),
+        c.computer_id === computerId && (!when || when(c))
+          ? { ...c, ...(typeof patch === 'function' ? patch(c) : patch) }
+          : c),
     },
   );
 }
@@ -250,6 +255,21 @@ export function invalidateMachine(queryClient: QueryClient) {
 /** Re-read the per-folder breakdown, if anyone is looking at it. */
 export function invalidateMachineStorage(queryClient: QueryClient, computerId: string) {
   void queryClient.invalidateQueries({ queryKey: queryKeys.computers.storage(computerId) });
+}
+
+/**
+ * What a machine coming up changes, for one machine or, with null, for any
+ * that may have come up unheard: a breakdown read while it was down only
+ * says to start it, and Claude Code's list, which reads a computer's token
+ * only while it runs, still says it is offline. The status stream, the
+ * user feed and the feed's resync all ask this, so they cannot drift.
+ */
+export function invalidateRunningMachineReads(queryClient: QueryClient, computerId: string | null) {
+  void queryClient.invalidateQueries({
+    queryKey: computerId ? queryKeys.computers.storage(computerId) : queryKeys.computers.storageAll(),
+  });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.features.claudeCodeComputers() });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.features.claudeCodeSetup() });
 }
 
 /**
@@ -432,6 +452,11 @@ export function useComputerStatusFanout(): void {
             (frame) => {
               const { status } = frame;
               lastStatus = status;
+              if (frame.runtime_progress) {
+                recordRuntimeProgress(computerId, frame.runtime_progress);
+                return;
+              }
+              if (status !== 'starting' || frame.stage) recordRuntimeProgress(computerId);
               if (frame.stage) recordPrepareStage(computerId, frame.stage);
               // Before the status lands, so whoever reads the failure off the
               // list finds its reason waiting.
@@ -440,14 +465,7 @@ export function useComputerStatusFanout(): void {
               // even if the re-read below is slow or fails.
               if (frame.start_failure) patchComputerRow(queryClient, computerId, { start_failure: frame.start_failure });
               patchComputerStatusInCaches(queryClient, computerId, status);
-              // A breakdown read while the machine was down only says to start
-              // it, and Claude Code's list, which reads a computer's token only
-              // while it runs, still says it is offline.
-              if (status === 'running') {
-                invalidateMachineStorage(queryClient, computerId);
-                void queryClient.invalidateQueries({ queryKey: queryKeys.features.claudeCodeComputers() });
-                void queryClient.invalidateQueries({ queryKey: queryKeys.features.claudeCodeSetup() });
-              }
+              if (status === 'running') invalidateRunningMachineReads(queryClient, computerId);
               // A failed start still needs the row: the server keeps why on
               // it (`start_failure`) before it sends 'error', or 'stopped' for
               // a start that reverted. Asked here, not after the close: either

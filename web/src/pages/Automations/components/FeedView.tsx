@@ -18,12 +18,12 @@ import { formatClock, formatDayHeading, formatDuration } from '../utils/time';
 import { StatusGlyph } from './StatusMark';
 import { FeedRail } from './FeedRail';
 import { RunReport } from './RunReport';
-import type { WatchedReading } from '../hooks/useWatchedReadings';
+import type { TriggerReading } from '@/packs/slots/automations';
 import './FeedView.css';
 
 interface FeedViewProps {
   automations: Automation[];
-  readings: Map<string, WatchedReading>;
+  readings: ReadonlyMap<string, TriggerReading>;
   onOpenAutomation: (id: string) => void;
   onOpenRun: (automationId: string, runId: string) => void;
   onManage: () => void;

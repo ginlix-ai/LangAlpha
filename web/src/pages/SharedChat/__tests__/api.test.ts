@@ -5,6 +5,7 @@ vi.mock('@/lib/authToken', () => ({ getAuthHeaders: vi.fn(async () => ({ Authori
 
 import {
   downloadSharedFile,
+  getSharedFiles,
   getSharedMetadata,
   servedBytes,
   servedObjectUrl,
@@ -114,5 +115,35 @@ describe('getSharedMetadata', () => {
   it('a 404 carries its status on response.status, where the page reads it', async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 404 });
     await expect(getSharedMetadata('nope')).rejects.toMatchObject({ response: { status: 404 } });
+  });
+});
+
+describe('getSharedFiles: truncated', () => {
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const listing = (body: object) => fetchMock.mockResolvedValue({ ok: true, json: () => Promise.resolve(body) });
+
+  it('is true when the server cut the listing', async () => {
+    listing({ path: '.', files: ['a.md'], source: 'sandbox', truncated: true });
+    expect((await getSharedFiles('tok')).truncated).toBe(true);
+  });
+
+  it('is false when the server says it was not cut', async () => {
+    listing({ path: '.', files: ['a.md'], source: 'sandbox', truncated: false });
+    expect((await getSharedFiles('tok')).truncated).toBe(false);
+  });
+
+  it('is false when the field is absent', async () => {
+    listing({ path: '.', files: ['a.md'], source: 'database' });
+    const listed = await getSharedFiles('tok');
+    expect(listed.truncated).toBe(false);
+    expect(listed.files).toEqual(['a.md']);
   });
 });

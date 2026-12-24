@@ -14,12 +14,10 @@ import pytest
 from src.server.services import brokerage_capabilities as capabilities
 from src.server.services import brokerages
 from src.server.services.brokerage_capabilities import (
+    _BY_KEY,
+    _ORDER_TOOLS,
     ALL_BINDINGS,
     GROUPS,
-    UNCURATED,
-    _BY_KEY,
-    _CURATION,
-    _ORDER_TOOLS,
     OrderAction,
     OrderMode,
     OrderTool,
@@ -34,10 +32,11 @@ from src.server.services.brokerage_capabilities import (
     required_groups,
     tools_for,
 )
+from src.packs.finance.brokerage_curation import CURATION, UNCURATED
 from src.server.services.brokerage_orders import ibkr, moomoo, robinhood, webull
 from src.server.services.brokerages import brokerage_names
 
-VENDORS = sorted(_CURATION)
+VENDORS = sorted(CURATION)
 
 
 @pytest.mark.parametrize("vendor", VENDORS)
@@ -48,7 +47,7 @@ def test_no_tool_reachable_from_two_groups(vendor: str) -> None:
     former, so the trading toggle would stop meaning anything for it.
     """
     seen: dict[str, str] = {}
-    for key, tools in _CURATION[vendor].items():
+    for key, tools in CURATION[vendor].items():
         for tool in tools:
             assert tool not in seen, (
                 f"{vendor}.{tool} is in both {seen[tool]!r} and {key!r}"
@@ -59,7 +58,7 @@ def test_no_tool_reachable_from_two_groups(vendor: str) -> None:
 @pytest.mark.parametrize("vendor", VENDORS)
 def test_groups_are_declared_and_ordered(vendor: str) -> None:
     declared = {g.key for g in GROUPS}
-    assert set(_CURATION[vendor]) <= declared
+    assert set(CURATION[vendor]) <= declared
     orders = [g.order for g in groups_for(vendor)]
     assert orders == sorted(orders)
 
@@ -74,13 +73,13 @@ def test_curation_covers_exactly_the_shipped_brokerages() -> None:
     forgetting its curation is one commit, which is why the omission has to fail
     here rather than at the relay.
     """
-    assert set(_CURATION) == brokerage_names()
+    assert set(CURATION) == brokerage_names()
 
 
 @pytest.mark.parametrize("vendor", VENDORS)
 def test_granting_everything_is_the_whole_curation(vendor: str) -> None:
     every = tools_for(vendor, group_keys_for(vendor))
-    assert every == frozenset().union(*_CURATION[vendor].values())
+    assert every == frozenset().union(*CURATION[vendor].values())
 
 
 @pytest.mark.parametrize("vendor", VENDORS)
@@ -127,7 +126,7 @@ def test_a_shipped_brokerage_we_have_not_curated_yet_is_a_policy_with_no_rules(
         lambda name: shipped if name == shipped.name else None,
     )
 
-    assert shipped.name not in _CURATION
+    assert shipped.name not in CURATION
     assert tools_for(shipped.name, []) == frozenset()
     assert tools_for(shipped.name, ["market_data", "trading"]) == frozenset()
     # No toggles to offer, which is what keeps the consent dialog away.
@@ -171,15 +170,41 @@ def test_the_two_tools_a_prefix_rule_misfiles() -> None:
 
 def test_a_tool_sits_with_the_objects_it_reads_or_changes() -> None:
     """Saved things are granted as a whole: reading an alert and changing one
-    are one switch, and a chart's indicators go with its layout."""
+    are one switch, and a chart's indicators and drawings go with its layout."""
     for tool in ("get_alert_log", "mark_alerts_read", "update_alert"):
         assert group_of_tool("robinhood", tool) == "alerts"
-    for tool in ("get_legend_layouts", "set_legend_chart_settings", "add_legend_indicator"):
+    for tool in (
+        "get_legend_layouts",
+        "set_legend_chart_settings",
+        "add_legend_indicator",
+        "delete_legend_drawing",
+        "update_legend_custom_indicator",
+    ):
         assert group_of_tool("robinhood", tool) == "charts"
     # A whole combo order in, the margin it would use out: a what-if, which the
     # single-leg capacity read beside it is not.
     assert group_of_tool("moomoo", "account_combo_trading_info") == "order_preview"
     assert group_of_tool("moomoo", "account_trading_info") == "account"
+    # Today's paper orders: ungrouped, it passed a connection that declined
+    # paper trading and stayed a sandbox wrapper beside the direct paper reads.
+    assert group_of_tool("moomoo", "sim_trade_order_list") == "paper_trading"
+
+
+def test_bank_and_card_activity_is_refused_until_it_is_chosen() -> None:
+    """A connection made before the group existed stored every other group, and
+    none of them reaches the user's spending."""
+    banking = {
+        "get_bank_accounts",
+        "get_banking_transactions",
+        "get_credit_card_account",
+        "get_credit_transactions",
+    }
+    before = [k for k in group_keys_for("robinhood") if k != "banking"]
+    assert banking <= denied_tools("robinhood", before)
+    assert not banking & denied_tools("robinhood", ["banking"])
+    # Off until chosen, with live orders the only other one that is.
+    off = [g.key for g in groups_for("robinhood") if not g.default_on]
+    assert off == ["banking", "trading"]
 
 
 def test_placing_an_order_takes_the_trading_group() -> None:
@@ -245,7 +270,7 @@ def test_denial_is_the_complement_of_the_grant(vendor: str) -> None:
     UNCURATED sits outside that split on purpose: it is in neither the grant nor
     the curation, and is denied regardless, so it is excluded before comparing.
     """
-    curated = frozenset().union(*_CURATION[vendor].values())
+    curated = frozenset().union(*CURATION[vendor].values())
     uncurated = frozenset(UNCURATED.get(vendor, ()))
     for granted in ([], ["market_data"], list(group_keys_for(vendor))):
         allowed = tools_for(vendor, granted)
@@ -289,8 +314,8 @@ def test_live_orders_stored_without_account_access_are_not_in_force(
 
     assert effective_capabilities(vendor, stored) == ("market_data",)
     denied = denied_tools(vendor, stored)
-    assert set(_CURATION[vendor]["trading"]) <= denied
-    assert set(_CURATION[vendor]["account"]) <= denied
+    assert set(CURATION[vendor]["trading"]) <= denied
+    assert set(CURATION[vendor]["account"]) <= denied
     assert effective_capabilities(vendor, ["trading", "account"]) == (
         "trading",
         "account",
@@ -327,7 +352,7 @@ def test_a_groups_default_path_is_always_one_it_allows() -> None:
     for group in GROUPS:
         assert group.default_binding in group.allowed_bindings, group.key
     with pytest.raises(ValueError):
-        replace(_BY_KEY["trading"], default_binding="ptc")
+        replace(_BY_KEY["trading"], default_binding="computer")
 
 
 def test_only_live_orders_are_held_to_one_path() -> None:
@@ -339,7 +364,7 @@ def test_only_live_orders_are_held_to_one_path() -> None:
     assert restricted["trading"].default_binding == "direct"
     assert _BY_KEY["paper_trading"].default_binding == "direct"
     assert all(
-        g.default_binding == "ptc"
+        g.default_binding == "computer"
         for g in GROUPS
         if g.key not in ("trading", "paper_trading")
     )
@@ -355,7 +380,7 @@ def test_every_order_tool_is_curated_under_a_rung(vendor: str) -> None:
     on the row and the switch in the consent dialog would read as an ordinary
     read while the tool moves money.
     """
-    curated = _CURATION[vendor]
+    curated = CURATION[vendor]
     for tool in _ORDER_TOOLS[vendor]:
         key = group_of_tool(vendor, tool)
         assert key is not None, f"{vendor}.{tool} is in no capability group"

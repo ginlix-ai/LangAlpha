@@ -163,8 +163,8 @@ export function useToolbarItems({
         <IconToggle
           active={subagentsOn}
           onToggle={() => onToggleSubagents(!subagentsOn)}
-          label={t('chat.pills.subagents')}
-          tooltip={t(subagentsOn ? 'chat.pills.subagentsOn' : 'chat.pills.subagentsOff')}
+          label={t('chatView:chat.pills.subagents')}
+          tooltip={t(subagentsOn ? 'chatView:chat.pills.subagentsOn' : 'chatView:chat.pills.subagentsOff')}
           measureOnly={measureOnly}
           buttonRef={measureOnly ? undefined : subagentsRef}
         >
@@ -181,15 +181,15 @@ export function useToolbarItems({
           >
             <SubagentsGlyph
               on={subagentsOn}
-              style={subagentsOn ? { color: 'var(--color-accent-light)' } : undefined}
+              style={subagentsOn ? { color: 'var(--color-graphite)' } : undefined}
             />
-            <span>{t('chat.pills.subagents')}</span>
-            {subagentsOn && <Check className="ml-auto h-4 w-4" style={{ color: 'var(--color-accent-light)' }} />}
+            <span>{t('chatView:chat.pills.subagents')}</span>
+            {subagentsOn && <Check className="ml-auto h-4 w-4" style={{ color: 'var(--color-graphite)' }} />}
           </DropdownMenuItem>
           <DropdownMenuItem asChild className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
             <Link to="/plugins?tab=subagents">
               <span className="w-4 flex-none" aria-hidden />
-              <span>{t('chat.pills.manageSubagents')}</span>
+              <span>{t('chatView:chat.pills.manageSubagents')}</span>
               <ChevronRight className="ml-auto h-3.5 w-3.5" aria-hidden />
             </Link>
           </DropdownMenuItem>
@@ -205,21 +205,21 @@ export function useToolbarItems({
         <IconToggle
           active={watchMode}
           onToggle={() => setWatchMode(!watchMode)}
-          label={t('chat.pills.watch')}
-          tooltip={t(watchMode ? 'chat.pills.watchOn' : 'chat.pills.watchOff')}
+          label={t('chatView:chat.pills.watch')}
+          tooltip={t(watchMode ? 'chatView:chat.pills.watchOn' : 'chatView:chat.pills.watchOff')}
           measureOnly={measureOnly}
         >
-          <Radar className="h-4 w-4" />
+          <Radar className={watchMode ? 'h-6 w-6 rounded-full bg-(--color-graphite) p-1 text-(--color-bg-page)' : 'h-4 w-4'} />
         </IconToggle>
       ),
       menu: () => (
         <DropdownMenuItem
-          title={t('chat.pills.watchTitle')}
+          title={t('chatView:chat.pills.watchTitle')}
           onSelect={(e) => { e.preventDefault(); setWatchMode(!watchMode); }}
         >
-          <Radar className="h-4 w-4" style={watchMode ? { color: 'var(--color-accent-light)' } : undefined} />
-          <span>{t('chat.pills.watch')}</span>
-          {watchMode && <Check className="ml-auto h-4 w-4" style={{ color: 'var(--color-accent-light)' }} />}
+          <Radar className="h-4 w-4" style={watchMode ? { color: 'var(--color-graphite)' } : undefined} />
+          <span>{t('chatView:chat.pills.watch')}</span>
+          {watchMode && <Check className="ml-auto h-4 w-4" style={{ color: 'var(--color-graphite)' }} />}
         </DropdownMenuItem>
       ),
     },

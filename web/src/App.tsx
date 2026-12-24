@@ -19,14 +19,17 @@ import BottomTabBar from './components/BottomTabBar/BottomTabBar';
 import Main, { preloadRouteChunk } from './components/Main/Main';
 import PageLoading from './components/PageLoading/PageLoading';
 import AuthConfirm from './pages/Login/AuthConfirm';
+import { usePackPublicRoutes } from './pages/PackPublicPages';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from './contexts/AuthContext';
 import { useIsMobile } from './hooks/useIsMobile';
+import { useServerPacks } from './hooks/useServerPacks';
 import { useSyncAppearance } from './hooks/useAppearance';
 import { useLocale } from './hooks/useLocale';
 import { useShellOnboardingRoute } from './hooks/useOnboardingRoute';
 import { setupSkipped } from './hooks/useSetupGate';
 import { shellTarget } from './pages/Setup/answers/gate';
+import { useFinderSync } from './lib/finder';
 import { canAddThisMac, isDesktopShell } from './lib/desktop';
 import { ExternalRedirect } from './components/ExternalRedirect';
 import { isPlatformMode, APP_ENTRY_PATH } from './config/hostMode';
@@ -36,6 +39,7 @@ import { inAppPath } from './lib/inAppPath';
 import { clearSetupReturn } from './lib/setupReturn';
 import { OnboardingProvider, OnboardingHostGate } from './pages/Onboarding';
 import { WELCOME_PATH } from './pages/Onboarding/welcome/paths';
+import { WELCOME, welcomeFor } from './pages/Onboarding/registry/welcome';
 import { StaleBuildBoundary } from './components/StaleBuildBoundary';
 import { ConnectConsentHost } from './pages/Plugins/components/ConnectConsentHost';
 import { ConnectLandingHost } from './pages/Plugins/components/ConnectLandingHost';
@@ -48,7 +52,8 @@ import { HostedSignInGate } from './components/HostedSignInGate';
 import { SuspendedGate } from './components/organization/SuspendedAccount';
 import { forgetHostedSignIn, hostedSignInReturn, landAfterSignIn } from './lib/hostedSignIn';
 import { markBooted, reloadIfStale, watchStaleBuild } from './lib/staleBuild';
-import { appSectionOf } from './lib/appRoutes';
+import { appSectionOf, openingPathFor } from './lib/appRoutes';
+import { publicSharePath } from './lib/sharedLinks';
 import { lazyWithMotion } from './lib/lazyWithMotion';
 import { CommandPaletteProvider } from './components/CommandPalette/CommandPaletteProvider';
 import { CreateWorkspaceHost } from './components/CreateWorkspaceHost';
@@ -66,17 +71,16 @@ const LoginPage = React.lazy(() => import('./pages/Login/LoginPage'));
 // The public share route reuses the chat transcript renderer, so a static import
 // pulled the whole ChatAgent tree — plus the markdown and chart vendors it reaches
 // — into the entry chunk that every visitor loads before login.
-const SharePage = lazyWithMotion(withCopy(() => import('./pages/SharedChat/SharePage'), ['marketView']));
-const SetupWizard = lazyWithMotion(withCopy(() => import('./pages/Setup/SetupWizard'), ['setup']));
-// The welcome flow renders in place of the whole app layout, so it is the
-// shell's to load rather than one of Main's routes.
-const Welcome = lazyWithMotion(withCopy(() => import('./pages/Onboarding/welcome/Welcome'), [
-  'dashboard', 'filePanel', 'mcp', 'plugins', 'settings',
-]));
+const SharePage = lazyWithMotion(withCopy(() => import('./pages/SharedChat/SharePage'), [...__PACK_COPY_SHARE_PAGE__]));
+const SetupWizard = lazyWithMotion(withCopy(() => import('./pages/Setup/SetupWizard'), ['models', 'setup']));
+// A pack's welcome flow renders in place of the whole app layout, so it is
+// the shell's to load rather than one of Main's routes. Without one,
+// `/welcome` is an address no route takes and goes to the opening page.
+const Welcome = WELCOME ? lazyWithMotion(WELCOME.load) : null;
 const Legal = React.lazy(() => import('./pages/Legal/Legal'));
 // The desktop shell's menu bar panel, loaded only in that window.
 const DesktopMenubar = React.lazy(withCopy(() => import('./pages/DesktopMenubar/MenubarPage'), [
-  'marketView', 'settings',
+  'settings', ...__PACK_COPY_MENUBAR__,
 ]));
 const ResetPassword = React.lazy(() => import('./pages/Login/ResetPassword'));
 
@@ -217,23 +221,24 @@ function CallbackRoute() {
 }
 
 /**
- * Redirects to dashboard or a ?redirect= target after login. A desktop window
+ * Redirects to the opening page or a ?redirect= target after login. A desktop window
  * that signed in on the portal comes back here without the query, so the target
  * it left with stands in. Read once: `App` clears that note once signed in.
  * With page tabs on, the page the tab in front was showing takes the
- * dashboard's place.
+ * opening page's place.
  */
 function RootRedirect() {
   const [redirectTo] = useState(() =>
     inAppPath(new URLSearchParams(window.location.search).get('redirect') ?? hostedSignInReturn())
   );
   const resume = useResumeTab();
+  const opening = openingPathFor(useServerPacks());
   if (redirectTo) {
     window.location.href = redirectTo;
     return null;
   }
   if (resume === undefined) return null;
-  return <Navigate to={resume ?? '/dashboard'} replace />;
+  return <Navigate to={resume ?? opening} replace />;
 }
 
 /** Leaves the app for an address outside it, without a history entry to come back to. */
@@ -259,7 +264,9 @@ const NAMED_THREAD = /^\/chat\/t\/(?!__default__(?:\/|$))[^/]+/;
 function AuthenticatedShell() {
   const isMobile = useIsMobile();
   const location = useLocation();
-  const onWelcome = location.pathname === WELCOME_PATH;
+  // Without the flow's pack on the server, `/welcome` is an address no route takes.
+  const welcomeOffered = welcomeFor(useServerPacks()) !== null;
+  const onWelcome = location.pathname === WELCOME_PATH && welcomeOffered;
   const hideTabBar = isMobile && location.pathname.startsWith('/chat/t/');
   const onboarding = useShellOnboardingRoute();
 
@@ -304,7 +311,7 @@ function AuthenticatedShell() {
   // this is free when the gate is already settled. Mount-only: later
   // navigations mount their lazy component directly.
   useEffect(() => {
-    if (window.location.pathname === WELCOME_PATH) void Welcome.preload();
+    if (Welcome && window.location.pathname === WELCOME_PATH) void Welcome.preload();
     else preloadRouteChunk(window.location.pathname, queryClient);
   }, [queryClient]);
 
@@ -422,7 +429,7 @@ function AuthenticatedShell() {
       {/* One prompt at a time: the agent's command requests first, then vendor terms. */}
       <CliApprovalHost fallback={(held) => <VendorTermsHost held={held} />} />
       <WarmHome />
-      {onWelcome ? (
+      {onWelcome && Welcome ? (
         // Full screen and none of the app's chrome: the flow is the page.
         // The hosts below stay, since a brokerage connect it starts asks for
         // consent and comes back through them.
@@ -503,8 +510,20 @@ function AppearanceSync() {
   return null;
 }
 
+/** Where an app address goes signed out: the entry, but a shared link opened
+ *  in the app still has a public page, so its address passed on still opens.
+ *  Someone who was signed in here (`left`) goes to the entry from there too. */
+function SignedOutRedirect({ left }: { left: boolean }) {
+  const shared = publicSharePath(useLocation());
+  return <Navigate to={(!left && shared) || APP_ENTRY_PATH} replace />;
+}
+
 function App() {
   const { isLoggedIn, isInitialized, userId } = useAuth();
+  const [wasLoggedIn, setWasLoggedIn] = useState(isLoggedIn);
+  if (isLoggedIn && !wasLoggedIn) setWasLoggedIn(true);
+  useFinderSync(isInitialized, isLoggedIn ? userId : null);
+  const packPublicRoutes = usePackPublicRoutes();
 
   useEffect(() => setSentryUser(isLoggedIn ? userId : null), [isLoggedIn, userId]);
 
@@ -606,8 +625,10 @@ function App() {
           <DesktopMenubar />
         </Suspense>
       } />
+      {/* The pages packs serve signed in or out (`ShellPart.publicPages`). */}
+      {packPublicRoutes}
       <Route path="/*" element={
-        isLoggedIn ? <SuspendedGate><AuthenticatedShell /></SuspendedGate> : <Navigate to={APP_ENTRY_PATH} replace />
+        isLoggedIn ? <SuspendedGate><AuthenticatedShell /></SuspendedGate> : <SignedOutRedirect left={wasLoggedIn} />
       } />
     </Routes>
     </AriaLocale>

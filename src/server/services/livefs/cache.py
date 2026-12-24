@@ -13,6 +13,17 @@ def client() -> Any:
     return cache.client if cache.enabled and cache.client else None
 
 
+def invalidation_client() -> Any:
+    """A failed startup ping disables reads on this worker only. The pool
+    can reconnect on a later drop, even while normal reads use Postgres."""
+    cache = get_cache_client()
+    if not cache.configured:
+        return None
+    if cache.client is None:
+        raise ConnectionError("Redis is configured but has no client")
+    return cache.client
+
+
 def text(value: Any) -> str:
     return value.decode() if isinstance(value, bytes) else str(value)
 

@@ -1,7 +1,8 @@
 """What a space keeps of its bytes, and what it lets go.
 
-A content row is counted while a live entry's version references it, sits
-outside the allowance while only deleted entries do (the trash, or the
+A content row is counted while a live entry's version references it, or a
+file's withdrawn from a knowledge base entry, sits outside the allowance
+while only deleted entries do (the trash, or the
 notice a replaced file leaves), and is released when nothing does: out of
 every count at once, readable by its digest for the history rule's grace,
 then freed by ``free_released``, the one place content rows are deleted.
@@ -18,7 +19,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from src.server.database.drive.policy import CLEARED, HISTORY_SQL, UNDO_TARGET_SQL
-from src.server.database.drive.records import COUNTS_SQL, Entry, over_quota
+from src.server.database.drive.records import COUNTED_SQL, COUNTS_SQL, GONE_SQL, Entry, over_quota
 
 if TYPE_CHECKING:
     from src.server.database.drive.writes import Tx
@@ -40,14 +41,18 @@ async def opening(tx: Tx) -> int | None:
     return (await counts(tx))["live"]
 
 
-async def settle(tx: Tx, live_before: int | None, *, allowance: bool = True) -> dict[str, int]:
+async def settle(
+    tx: Tx, live_before: int | None, *, allowance: bool = True, freed: int = 0
+) -> dict[str, int]:
     """Before commit: refuse a change that took counted bytes past the
     allowance (one that adds nothing passes, over the allowance or not).
     ``allowance`` False for upkeep (``writes.upkeep``), which adds nothing.
-    The space's counts, for the trash's bound that follows."""
+    ``freed``: bytes the same change took out of spaces on this one's
+    allowance, which are room here. The space's counts, for the trash's
+    bound that follows."""
     cap = tx.limits.max_space_bytes
     seen = await counts(tx)
-    over = cap is not None and seen["live"] > cap
+    over = cap is not None and seen["live"] > cap + freed
     if allowance and over and (live_before is None or seen["live"] > live_before):
         raise over_quota()
     return seen
@@ -115,11 +120,11 @@ async def free_released(
     return int(row["n"]) if row else 0
 
 
-_REFS_SQL = """
+_REFS_SQL = f"""
     WITH refs AS (
         SELECT v.sha256,
-               count(*) FILTER (WHERE e.deleted_at IS NULL) AS live,
-               count(*) FILTER (WHERE e.deleted_at IS NOT NULL) AS gone
+               count(*) FILTER (WHERE {COUNTED_SQL}) AS live,
+               count(*) FILTER (WHERE {GONE_SQL}) AS gone
           FROM drive_versions v JOIN drive_entries e ON e.entry_id = v.entry_id
          WHERE v.space_id = %(space)s
          GROUP BY v.sha256),
@@ -186,16 +191,45 @@ async def _drop(tx: Tx, ids: list[str], roles: tuple[str, ...], before: int | No
     if clearing:
         await tx.cur.execute("SELECT set_config('drive.clearing', 'on', true)")
     rows = await tx.all(
-        f"WITH {HISTORY_SQL}"
+        f"WITH {HISTORY_SQL}, gone AS ("
         " DELETE FROM drive_versions v USING history h"
         " WHERE v.entry_id = h.entry_id AND v.seq = h.seq AND h.role = ANY(%(roles)s)"
         " AND (%(before)s::int IS NULL OR v.seq < %(before)s::int)"
-        " RETURNING v.sha256",
+        " RETURNING v.entry_id, v.sha256, v.actor_user_id),"
+        # Whose secrets a link to the file keeps out (``reads.writers_of``).
+        " kept AS (UPDATE drive_entries e SET past_savers = ARRAY("
+        "SELECT unnest(e.past_savers) UNION SELECT unnest(g.savers))"
+        " FROM (SELECT entry_id, array_agg(DISTINCT actor_user_id::text) AS savers"
+        " FROM gone GROUP BY entry_id) g"
+        " WHERE e.entry_id = g.entry_id AND NOT g.savers <@ e.past_savers)"
+        " SELECT sha256 FROM gone",
         {"ids": ids, "max": tx.limits.history.max_bytes, "roles": list(roles), "before": before},
     )
     if clearing:
         await tx.cur.execute("SELECT set_config('drive.clearing', 'off', true)")
     return [r["sha256"] for r in rows]
+
+
+async def carry_origin(tx: Tx, ids: list[str], srcs: list[str]) -> None:
+    """Remember for each entry of ``ids`` where the one at its place in
+    ``srcs``, whose bytes it was just given, came from: everyone who saved it
+    (``reads.writers_of``), and the copy from someone's link it is of. News of
+    either is a change of the entry, even where the bytes were its own
+    already: a link kept updated has a new saver's secrets to keep out too."""
+    await tx.cur.execute(
+        "UPDATE drive_entries t SET changed_seq = %s,"
+        " past_savers = ARRAY(SELECT unnest(t.past_savers || n.savers)),"
+        " from_link = COALESCE(n.from_link, t.from_link)"
+        " FROM (SELECT u.id, s.from_link, ARRAY(SELECT unnest(s.past_savers) UNION"
+        " SELECT v.actor_user_id FROM drive_versions v WHERE v.entry_id = s.entry_id"
+        " EXCEPT SELECT unnest(d.past_savers) EXCEPT"
+        " SELECT v.actor_user_id FROM drive_versions v WHERE v.entry_id = d.entry_id) AS savers"
+        " FROM unnest(%s::uuid[], %s::uuid[]) AS u(id, src)"
+        " JOIN drive_entries s ON s.entry_id = u.src JOIN drive_entries d ON d.entry_id = u.id) n"
+        " WHERE t.entry_id = n.id AND (n.savers <> '{}' OR n.from_link <> t.from_link"
+        " OR (n.from_link IS NOT NULL AND t.from_link IS NULL))",
+        (await tx.seq(), ids, srcs),
+    )
 
 
 async def keep(tx: Tx, ids: list[str], *, saved: bool) -> tuple[int, int]:

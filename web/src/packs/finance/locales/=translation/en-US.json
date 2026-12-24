@@ -1,0 +1,20 @@
+{
+  "workspace": {
+    "cosStarter2": "Set up a workspace to track semiconductor breadth",
+    "cosStarter3": "What moved in my watchlist today, and why?"
+  },
+  "onboarding": {
+    "gettingStarted": {
+      "tasks": {
+        "firstChat": {
+          "desc": "Ask about any ticker, sector, or filing."
+        }
+      }
+    }
+  },
+  "sharedWorkspace": {
+    "create": {
+      "namePlaceholder": "Q4 earnings review"
+    }
+  }
+}

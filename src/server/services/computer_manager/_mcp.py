@@ -10,13 +10,13 @@ from dataclasses import replace
 from types import MappingProxyType, SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from ptc_agent.core.mcp_sanitize import is_untrusted_server
-from ptc_agent.core.project_context import ProjectContext
-from ptc_agent.core.session import Session
+from harness.core.mcp_sanitize import is_untrusted_server
+from harness.core.project_context import ProjectContext
+from harness.core.session import Session
 
 from src.server.services.mcp_tool_split import build_direct_entries
 from src.server.services.org_connectors import current_org_digest
-from src.server.services.trading_rule import trading_rule
+from src.server.services.turn_profile import pack_turn_profile
 from src.server.services.egress.session_binding import (
     maybe_remint_egress_jwt,
     RelayBind,
@@ -24,7 +24,7 @@ from src.server.services.egress.session_binding import (
 )
 
 if TYPE_CHECKING:
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox import Sandbox
 
 from src.server.database.computer import get_computer_for_workspace
 from src.server.database.session_lock import await_settled
@@ -38,7 +38,9 @@ from src.server.services.computer_manager._types import (
     ComputerBinding,
     MachineTarget,
     WorkspaceToolView,
+    builtin_without,
 )
+from src.server.services.user_skills.kept_edits import adopt_kept_edits
 from src.server.services.user_skills.reconcile import (
     SkillSaved,
     reconcile_workspace_skills,
@@ -78,7 +80,7 @@ class McpSecretsMixin:
     async def _settle_vault(
         self,
         user_id: str,
-        sandbox: "PTCSandbox",
+        sandbox: "Sandbox",
         secrets: dict[str, str],
         fingerprint: str,
         *,
@@ -93,7 +95,7 @@ class McpSecretsMixin:
         as new as anything an earlier writer decrypted, and every commit also
         pushes, so the file converges on the committed vault.
         """
-        from ptc_agent.core.sandbox.assets import publish_vault_secrets
+        from harness.core.sandbox.assets import publish_vault_secrets
         from src.server.database.user_vault_secrets import (
             get_user_vault_fingerprint,
             get_user_vault_snapshot,
@@ -124,7 +126,7 @@ class McpSecretsMixin:
 
         No busy guard or eviction is needed for this non-destructive work. Failures
         propagate, and slow-path acquisitions retry using the session generation."""
-        from ptc_agent.core.sandbox.platform_secrets import (
+        from harness.core.sandbox.platform_secrets import (
             PlatformSecretReplacementRequired,
             platform_secrets_active,
         )
@@ -177,7 +179,7 @@ class McpSecretsMixin:
         longer names is skipped: mutation fan-outs report no failure, and the
         version bump drives convergence there. Returns the computers reached.
         """
-        sandboxes: dict[str, "PTCSandbox"] = {}
+        sandboxes: dict[str, "Sandbox"] = {}
         for workspace_id in workspace_ids:
             computer_id = self._live_session_computer(workspace_id)
             if computer_id is None or computer_id in sandboxes:
@@ -271,27 +273,25 @@ class McpSecretsMixin:
         )
 
     async def _keep_computer_tokens(
-        self, computer_id: str, user_id: str | None, sandbox: Any
+        self, computer_id: str, user_id: str | None, sandbox: Any, *, owner_id: str | None = None
     ) -> None:
-        """Every token the server writes into a computer's sandbox.
-
-        ``user_id`` is one account for both: an acquire's caller, or the
-        owner where the lifecycle rebuilds a sandbox. The two tokens want
-        different accounts once a computer is not its sender's (the data
-        token's scopes are a person's plan; the CLI's token acts as an
-        account on the machine), so this is where they would part.
-        """
+        """The data token follows the sender. The CLI always acts for the computer owner."""
         await _each(
             self._keep_data_token(computer_id, user_id, sandbox),
-            self._keep_cli_token(computer_id, user_id, sandbox),
+            self._keep_cli_token(computer_id, owner_id or user_id, sandbox),
         )
 
     async def _revoke_computer_tokens(self, computer_id: Any) -> None:
         from src.server.services import cli_tokens
+        from src.server.services.finder import leases
 
-        await _each(self._revoke_data_token(computer_id), cli_tokens.revoke(computer_id))
+        await _each(
+            self._revoke_data_token(computer_id),
+            cli_tokens.revoke(computer_id),
+            leases.retire(str(computer_id)),
+        )
 
-    # Cache resolution on the session so create_agent performs no per-turn DB
+    # Cache resolution on the session so the agent's build performs no per-turn DB
     # resolution. Check mcp_config_version on the post-cooldown read; discovery
     # must stay off the turn and outside the workspace lock.
 
@@ -310,6 +310,8 @@ class McpSecretsMixin:
         sandbox = session.sandbox
         if sandbox is None:
             return None
+        if user_id:
+            self._machine(binding.computer_id).owner_id = user_id
         workspace_id = binding.workspace_id
         prior = self._workspace_tool_view(binding.computer_id, workspace_id, session)
         if prior is None:
@@ -317,7 +319,7 @@ class McpSecretsMixin:
 
         # An unchanged workspace entry adds no resolution reads. Config versions
         # are per workspace, so a sibling's matching number says nothing here,
-        # and a built-in server reconnected since changes what one number means.
+        # and ``outdated`` covers what moves without a new number.
         # The organization's connector list is asked last, and costs nothing
         # where the deployment serves none: a change to it bumps the version
         # through its notice, and the digest covers a notice this worker's
@@ -328,7 +330,7 @@ class McpSecretsMixin:
             and ws_version is not None
             and prior.mcp_config_version == ws_version
             and prior.mcp_tool_summary is not None
-            and not prior.builtins_superseded()
+            and not prior.outdated()
             and prior.org_digest == await current_org_digest(user_id)
         ):
             # The relay JWT ages independently of the config version.
@@ -341,9 +343,11 @@ class McpSecretsMixin:
                 workspace_id, binding.computer_id, relay_session
             )
             if relay_session.egress_binding is not prior.egress_binding:
+                # A discovery may have stored a newer view while this waited.
+                view = self._workspace_tool_view(binding.computer_id, workspace_id, session)
                 self._store_tool_view(
                     binding.computer_id,
-                    replace(prior, egress_binding=relay_session.egress_binding),
+                    replace(view or prior, egress_binding=relay_session.egress_binding),
                 )
             return None
 
@@ -396,16 +400,18 @@ class McpSecretsMixin:
             if prior is not None:
                 self._mirror_tool_view_on_session(session, prior)
             else:
-                session.mcp_registry = session._builtin_mcp_registry
+                session.mcp_registry = builtin_without(
+                    session._builtin_mcp_registry, resolved.hidden_builtin_names
+                )
                 session.mcp_tool_summary = None
                 session.direct_mcp_tools = {}
-                session.trading_rule = None
+                session.turn_profile = None
                 session.egress_binding = None
                 session.mcp_config_version = None
                 session.mcp_config_workspace_id = None
                 session.mcp_settled_servers = set()
                 if session.sandbox is not None:
-                    session.sandbox.mcp_registry = session._builtin_mcp_registry
+                    session.sandbox.mcp_registry = session.mcp_registry
             self._machine(binding.computer_id).resolve_superseded.add(workspace_id)
             return None
         if egress_bind is not RelayBind.APPLIED:
@@ -414,30 +420,40 @@ class McpSecretsMixin:
             view = replace(view, mcp_config_version=None)
         self._store_tool_view(binding.computer_id, view)
         self._mirror_tool_view_on_session(session, view)
-        self._kick_org_discovery(user_id, resolved, view)
+        self._kick_host_discovery(user_id, resolved, view)
         return resolved
 
     @staticmethod
-    def _kick_org_discovery(
+    def _kick_host_discovery(
         user_id: str | None, resolved: Any, view: WorkspaceToolView
     ) -> None:
-        """Discover, from the host, the organization connectors this view has
-        no tools for yet; the sandbox holds no credential to probe them with.
-        Throttled across workers by ``org_discovery``."""
-        connectors = getattr(resolved, "org_connectors", ())
-        if not user_id or not connectors:
+        """What this process lists itself: the organization connectors this view
+        has no tools for yet, which the sandbox holds no credential to probe,
+        and every server it listed that is due to be asked again. Throttled
+        across workers by the schedulers."""
+        if not user_id:
             return
         from src.server.services.mcp_config import Origin, State
+        from src.server.services.mcp_oauth.discovery import schedule_catalog_discovery
         from src.server.services.mcp_oauth.org_discovery import schedule_org_discovery
 
-        pending = {
-            e.name
-            for e in resolved.entries
-            if e.origin is Origin.ORG
-            and e.state is State.ACTIVE
-            and e.name not in view.mcp_settled_servers
-        }
-        schedule_org_discovery(user_id, [c for c in connectors if c.name in pending])
+        active = [e for e in resolved.entries if e.state is State.ACTIVE]
+        for entry in active:
+            if entry.origin is Origin.USER and entry.name in view.mcp_relist_on_host:
+                schedule_catalog_discovery(
+                    user_id, entry.name, reason="relist", relist=True
+                )
+        connectors = getattr(resolved, "org_connectors", ())
+        org = {e.name for e in active if e.origin is Origin.ORG}
+        schedule_org_discovery(
+            user_id,
+            [c for c in connectors if c.name in org - view.mcp_settled_servers],
+        )
+        schedule_org_discovery(
+            user_id,
+            [c for c in connectors if c.name in org & view.mcp_relist_on_host],
+            relist=True,
+        )
 
     async def _install_session_composite(
         self,
@@ -454,8 +470,8 @@ class McpSecretsMixin:
         server set. Without user servers, preserve the built-in registry identity.
         workspace_id names the project this composite is for: the session is cached
         per machine, so its own label is whichever sibling built it."""
-        from ptc_agent.core.mcp_registry import build_composite_registry
-        from ptc_agent.agent.prompts.formatter import (
+        from harness.core.mcp_registry import build_composite_registry
+        from harness.agent.prompts.formatter import (
             build_tool_summary_from_registry,
         )
 
@@ -464,13 +480,15 @@ class McpSecretsMixin:
         untrusted_servers = [s for s in resolved.servers if is_untrusted_server(s)]
         tool_schemas: dict[str, list[dict]] = {}
         settled: set[str] = set()
+        relist_on_host: set[str] = set()
+        relist_in_sandbox: set[str] = set()
         if untrusted_servers:
             from src.server.database.home_workspace import acting_for
             from src.server.database.mcp_tool_schemas import (
                 get_tool_schemas,
                 get_user_tool_schemas,
             )
-            from src.server.services.mcp_discovery import ToolSnapshotIndex
+            from src.server.services.mcp_discovery import ToolSnapshotIndex, relist_due
 
             user_rows: list[dict] = []
             if user_id and any(s.source in ("user", "org") for s in untrusted_servers):
@@ -493,6 +511,12 @@ class McpSecretsMixin:
             )
             # Only a usable snapshot lets a server answer for itself.
             settled = set(tool_schemas)
+            for server in untrusted_servers:
+                listed = snapshots.ok(server)
+                if relist_due(listed):
+                    # A workspace's snapshot is the one its sandbox reported.
+                    due = relist_in_sandbox if "workspace_id" in listed else relist_on_host
+                    due.add(server.name)
         else:
             direct_mcp_tools = {}
 
@@ -504,7 +528,7 @@ class McpSecretsMixin:
             builtin_registry,
             untrusted_servers,
             tool_schemas,
-            resolved.disabled_builtin_names,
+            resolved.hidden_builtin_names,
         )
 
         try:
@@ -519,10 +543,17 @@ class McpSecretsMixin:
             mcp_tool_summary=tool_summary,
             direct_mcp_tools=MappingProxyType(dict(direct_mcp_tools)),
             egress_binding=egress_binding,
-            mcp_config_version=resolved.version,
+            # A built-in may be withheld only because its audience source did
+            # not answer: such a set serves this turn, and is resolved again at
+            # the next acquire rather than kept until the version moves.
+            mcp_config_version=(
+                None if getattr(resolved, "_audience_unknown", False) is True else resolved.version
+            ),
             mcp_servers=tuple(resolved.servers),
             mcp_settled_servers=frozenset(settled),
-            trading_rule=trading_rule(resolved),
+            mcp_relist_on_host=frozenset(relist_on_host),
+            mcp_relist_in_sandbox=frozenset(relist_in_sandbox),
+            turn_profile=pack_turn_profile(resolved),
             org_digest=getattr(resolved, "org_digest", ""),
         )
         self._mirror_tool_view_on_session(session, view)
@@ -534,7 +565,7 @@ class McpSecretsMixin:
         session.mcp_registry = view.mcp_registry
         session.mcp_tool_summary = view.mcp_tool_summary
         session.direct_mcp_tools = dict(view.direct_mcp_tools)
-        session.trading_rule = view.trading_rule
+        session.turn_profile = view.turn_profile
         session.egress_binding = view.egress_binding
         session.mcp_config_version = view.mcp_config_version
         session.mcp_config_workspace_id = view.workspace_id
@@ -552,7 +583,8 @@ class McpSecretsMixin:
         """Use fingerprint-valid snapshots, not tool counts, to decide discovery.
 
         Zero-tool or fully sanitized servers are settled. Pending, failed or
-        config-invalidated snapshots must be probed again."""
+        config-invalidated snapshots must be probed again, and so must a server
+        the sandbox listed that is due to be asked again."""
         from src.server.services.mcp_config import State
 
         view = (
@@ -567,6 +599,7 @@ class McpSecretsMixin:
             if view is not None
             else session.mcp_settled_servers
         )
+        relist = view.mcp_relist_in_sandbox if view is not None else frozenset()
         return [
             e.config
             for e in resolved.entries
@@ -574,7 +607,7 @@ class McpSecretsMixin:
             and is_untrusted_server(e.config)
             # OAuth discovery is host-side; the sandbox has no vendor token.
             and not e.host_side_oauth
-            and e.name not in settled
+            and (e.name not in settled or e.name in relist)
         ]
 
     def _kick_mcp_discovery(
@@ -587,7 +620,7 @@ class McpSecretsMixin:
     ) -> None:
         """Keep the up-to-30s stdio cold start off the turn and workspace lock.
 
-        Mid-turn composite swaps are safe: create_agent reads at turn start, so new
+        Mid-turn composite swaps are safe: the agent's build reads at turn start, so new
         tools appear at most one turn later."""
         if not servers:
             return
@@ -612,7 +645,7 @@ class McpSecretsMixin:
                 from src.server.services.mcp_discovery import discover_and_cache
 
                 _t_disc = time.time()
-                await discover_and_cache(
+                rows = await discover_and_cache(
                     acting_for(user_id, workspace_id), session.sandbox, servers
                 )
                 logger.info(
@@ -624,7 +657,9 @@ class McpSecretsMixin:
                 # Publish discoveries immediately, but never overwrite a newer
                 # config or session. The version is a per-workspace counter, so
                 # the workspace has to match as well: two siblings both at
-                # version 1 must not install over each other.
+                # version 1 must not install over each other. Each changed list
+                # moved the counter by one itself; any further is an edit.
+                expected = version + sum(bool(r.get("version_bumped")) for r in rows)
                 current = self._workspace_tool_view(computer_id, workspace_id, session)
                 if (
                     current is not None
@@ -638,7 +673,7 @@ class McpSecretsMixin:
                     resolved = await resolve_mcp_config(
                         self.config, user_id or "", workspace_id
                     )
-                    if resolved.version == version and _session_live():
+                    if resolved.version == expected and _session_live():
                         updated = await self._install_session_composite(
                             session,
                             resolved,
@@ -646,15 +681,28 @@ class McpSecretsMixin:
                             workspace_id=workspace_id,
                             egress_binding=current.egress_binding,
                         )
+                        # The stored view reads as applied, so an upload that
+                        # fails is owed, or no later acquire would run it. A
+                        # sync owed already stays owed: it may want more than
+                        # this uploads, and may have read the view before this.
+                        owed, records = object(), self._machine(computer_id).sync_owed
+                        earlier = records.get(workspace_id)
+                        records[workspace_id] = owed
                         self._store_tool_view(computer_id, updated)
                         # Only the tool modules changed; the mount is the
                         # turn's to bring up.
-                        await self._sync_project_assets(
+                        synced = await self._sync_project_assets(
                             binding,
                             user_id,
                             session.sandbox,
                             reusing_sandbox=True,
                         )
+                        if (
+                            synced is not None
+                            and earlier is None
+                            and records.get(workspace_id) is owed
+                        ):
+                            del records[workspace_id]
             except asyncio.CancelledError:
                 raise
             except Exception as e:
@@ -752,6 +800,8 @@ class McpSecretsMixin:
                             project=ProjectContext(workspace_id, dir_name) if dir_name else None,
                         )
                     complete = stats is not None and not stats.link_failed
+                    if stats is not None and stats.kept_edits:
+                        self._schedule_kept_edits(sandbox, user_id)
                 except WorkspaceFolderMoving:
                     logger.info(f"[skill_sync] {source} pass for {workspace_id} waits for its folder to land")
                 except Exception as e:
@@ -767,6 +817,15 @@ class McpSecretsMixin:
 
     # Strong refs prevent task GC; never consult this set as state.
     _skill_reconcile_tasks: set[asyncio.Task] = set()
+
+    @classmethod
+    def _schedule_kept_edits(cls, sandbox: Any, user_id: str) -> None:
+        """Adopt the edits a delivery set aside on this computer, off the
+        pass's path: the adoption downloads and stores each one, and its
+        own lock keeps a second run from overlapping it."""
+        task = asyncio.create_task(adopt_kept_edits(sandbox, user_id))
+        cls._skill_reconcile_tasks.add(task)
+        task.add_done_callback(cls._skill_reconcile_tasks.discard)
 
     @classmethod
     def schedule_skill_reconcile(
@@ -873,7 +932,7 @@ class McpSecretsMixin:
     async def refresh_session_mcp(
         self, workspace_id: str, user_id: str | None = None
     ) -> None:
-        """Manual /discover changes schema snapshots without bumping mcp_config_version.
+        """Manual /discover can change schema snapshots without bumping mcp_config_version.
 
         Invalidate the session stamp so application reloads snapshots and wrappers."""
         # Lock-free invalidation costs at most a redundant resolve: proactive apply

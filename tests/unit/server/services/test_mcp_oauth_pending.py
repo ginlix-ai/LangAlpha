@@ -501,6 +501,24 @@ class TestSaves:
         ]
 
     @pytest.mark.asyncio
+    async def test_a_signed_in_server_is_switched_on_after_its_connection(
+        self, monkeypatch, writes
+    ):
+        async def _enabled(user_id, name, enabled):
+            writes.calls.append(("switch", name, enabled))
+            return {"name": name}, None
+
+        monkeypatch.setattr(S, "apply_catalog_enabled", _enabled)
+        finish = S._AddFinish(S.CatalogAdd(USER_ID, _server()))
+        await finish.write(writes.store)
+        await finish.after_connect()
+        assert writes.calls == [
+            ("create", "zz_server", "default"),
+            "store",
+            ("switch", "zz_server", True),
+        ]
+
+    @pytest.mark.asyncio
     async def test_a_workspace_add_lands_as_the_workspace_add_does(
         self, monkeypatch, writes
     ):
@@ -974,3 +992,37 @@ async def test_sweep_once_drops_expired_pending_and_survives_its_failure(monkeyp
     assert await McpOAuthRefreshSweeper().sweep_once() == 0
 
     assert calls == {"delete": 2, "list": 2}
+
+
+@pytest.mark.asyncio
+async def test_the_sweep_passes_over_a_brokerage_whose_pack_does_not_run(monkeypatch, without_finance):
+    from src.server.database import mcp_oauth as db_oauth
+    from src.server.services.mcp_oauth import lifecycle
+    from src.server.services.mcp_oauth import sweep
+
+    urls = {
+        "c1": "https://agent.robinhood.com/mcp/trading",
+        "c2": "https://api.ibkr.com/v1/api/mcp-public",
+        "c3": "https://example.com/mcp",
+    }
+
+    async def _list_due(*, margin_seconds, limit, passing=()):
+        return [{"connection_id": c} for c in urls if c not in passing][:limit]
+
+    async def _urls(ids):
+        return {c: urls[c] for c in ids}
+
+    refreshed: list[str] = []
+
+    async def _refresh(connection_id):
+        refreshed.append(connection_id)
+
+    monkeypatch.setattr(sweep, "SWEEP_BATCH_LIMIT", 2)
+    monkeypatch.setattr(db_oauth, "list_due_refresh", _list_due)
+    monkeypatch.setattr(db_oauth, "connection_urls", _urls)
+    monkeypatch.setattr(db_pending, "delete_expired_pending", AsyncMock(return_value=0))
+    monkeypatch.setattr(lifecycle, "ensure_fresh_access_token", _refresh)
+
+    # The two brokerages fill the first batch; the server behind them is still reached.
+    assert await sweep.McpOAuthRefreshSweeper().sweep_once() == 1
+    assert refreshed == ["c3"]

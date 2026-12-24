@@ -26,7 +26,7 @@ from src.server.services.workspace_files import (
     owner_work_dir,
     sandbox_if_running,
 )
-from src.server.utils.error_sanitization import single_line
+from src.utils.error_text import single_line
 
 logger = logging.getLogger(__name__)
 

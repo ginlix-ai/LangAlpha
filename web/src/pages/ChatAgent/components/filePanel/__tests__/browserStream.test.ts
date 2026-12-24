@@ -1,6 +1,17 @@
-// @vitest-environment node
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
-import { describeBrowserCommand, encodeInput, readStreamMessage, STREAM_FPS, streamSocketUrl, type BrowserRelease } from '../browserProtocol';
+import {
+  describeBrowserCommand,
+  encodeInput,
+  KEYFRAME_REQUEST,
+  readStreamMessage,
+  readVideoChunk,
+  STREAM_FPS,
+  streamSocketUrl,
+  VIDEO_BEAT_MS,
+  VIDEO_CODEC,
+  videoSocketUrl,
+  type BrowserRelease,
+} from '../browserProtocol';
 import type { BrowserPhase } from '../browserPhase';
 import type { BrowserPage } from '@/lib/desktop';
 import { BrowserViewSession, type BrowserControl } from '../browserStream';
@@ -11,6 +22,7 @@ import type {
   BrowserControlAction,
   BrowserFit,
   BrowserFitAnswer,
+  BrowserNavigated,
   BrowserNavigation,
   BrowserNavigateRefusal,
   BrowserViewAnswer,
@@ -22,6 +34,7 @@ let sockets: FakeSocket[] = [];
 class FakeSocket {
   static OPEN = 1;
   readyState = FakeSocket.OPEN;
+  binaryType = 'blob';
   sent: string[] = [];
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onclose: ((event: { code: number }) => void) | null = null;
@@ -70,7 +83,7 @@ function harness(answers: BrowserViewAnswer[]) {
     if (controls.at(-1) !== control) controls.push(control);
   });
   const navigate = vi.fn(
-    async (_holder: string, _navigation: BrowserNavigation): Promise<BrowserNavigateRefusal | null> => null,
+    async (_holder: string, _navigation: BrowserNavigation): Promise<BrowserNavigateRefusal | BrowserNavigated | null> => null,
   );
   const watch = (computer: string | null = 'computer-1') => session.watch({ ask, control, fit, close, navigate, local: false, computer });
   const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -130,6 +143,25 @@ describe('BrowserViewSession', () => {
     expect(phases.at(-1)).toBe('reconnecting');
     expect(session.getSnapshot().frame).toBeNull();
     expect(sockets[1].sent).toEqual([]);
+  });
+
+  it('keeps the newest frame on screen when an older one finishes loading after it, and acks both', async () => {
+    const loading: FakeImage[] = [];
+    vi.stubGlobal('Image', class extends FakeImage {
+      constructor() { super(); loading.push(this); }
+      override set src(_: string) {}
+    });
+    const { watch, session, sockets, settle } = harness([running()]);
+    watch();
+    await settle();
+    sockets[0].onmessage?.(frame(1));
+    sockets[0].onmessage?.(frame(2));
+    loading[1].naturalWidth = 1280;
+    loading[1].naturalHeight = 800;
+    loading[1].onload?.();
+    loading[0].onload?.();
+    expect(session.getSnapshot().frame).toEqual({ width: 1280, height: 800, pageWidth: 1280 });
+    expect(sockets[0].sent.map((wire) => JSON.parse(wire))).toEqual([{ type: 'ack', seq: 2 }, { type: 'ack', seq: 1 }]);
   });
 
   it('asks the server again at once when revoked, since no retry can help', async () => {
@@ -296,6 +328,24 @@ describe('BrowserViewSession', () => {
     expect(phases.at(-1)).toBe('connecting');
   });
 
+  it('carries what the server says of Xvfb from each answer, and clears it when an answer lacks it', async () => {
+    const { watch, session, settle } = harness([{ state: 'idle', no_xvfb: 'apt' }, { state: 'idle' }]);
+    expect(session.getSnapshot().noXvfb).toBeNull();
+    watch();
+    await settle();
+    expect(session.getSnapshot().noXvfb).toBe('apt');
+    session.open();
+    await settle();
+    expect(session.getSnapshot().noXvfb).toBeNull();
+  });
+
+  it('carries it while the page is live', async () => {
+    const { watch, session, settle } = harness([{ state: 'running', url: 'https://view.example.com/b/tok', no_xvfb: 'dnf' }]);
+    watch();
+    await settle();
+    expect(session.getSnapshot().noXvfb).toBe('dnf');
+  });
+
   it('never starts a browser unless told to', async () => {
     const { watch, session, ask, settle } = harness([{ state: 'idle' }]);
     watch();
@@ -432,8 +482,8 @@ describe('BrowserViewSession', () => {
     stop();
     watch();
     expect(session.getSnapshot()).toEqual({
-      phase: 'checking', pageUrl: 'https://a.example', control: 'none', frame: null, agent: null, visiting: null,
-      native: null,
+      phase: 'checking', pageUrl: 'https://a.example', pageLoading: false, tabs: [], closedForRoom: null, pending: [], openedTab: null, control: 'none', frame: null, agent: null, visiting: null,
+      native: null, noXvfb: null,
     });
   });
 
@@ -512,6 +562,285 @@ describe('a view on the computer itself', () => {
   });
 });
 
+function videoChunk(key: boolean, timestampUs = 1000, bytes: number[] = [0, 0, 0, 1, 0x65]) {
+  const data = new ArrayBuffer(9 + bytes.length);
+  const view = new DataView(data);
+  view.setUint8(0, key ? 1 : 0);
+  view.setBigUint64(1, BigInt(timestampUs));
+  new Uint8Array(data, 9).set(bytes);
+  return { data };
+}
+
+const videoMeta = (width = 1280, height = 800) => ({ type: 'video', codec: VIDEO_CODEC, width, height, pageWidth: width });
+
+describe('the page as video', () => {
+  const VIEW = 'https://view.example.com/b/tok?signed=1';
+  const VIDEO = 'https://view.example.com/b/tok/video?signed=1';
+  const withVideo = (): BrowserViewAnswer => ({ state: 'running', url: VIEW, video_url: VIDEO });
+  const JPEG_SOCKET = streamSocketUrl(VIEW);
+  const VIDEO_SOCKET = videoSocketUrl(VIDEO);
+
+  let decoders: FakeDecoder[] = [];
+
+  class FakeDecoder {
+    static isConfigSupported = async (config: VideoDecoderConfig) => ({ supported: true, config });
+    state: CodecState = 'unconfigured';
+    configs: VideoDecoderConfig[] = [];
+    chunks: FakeChunk[] = [];
+    resets = 0;
+    constructor(readonly init: VideoDecoderInit) { decoders.push(this); }
+    configure(config: VideoDecoderConfig) { this.configs.push(config); this.state = 'configured'; }
+    decode(chunk: FakeChunk) { this.chunks.push(chunk); }
+    reset() { this.resets += 1; this.state = 'unconfigured'; }
+    close() { this.state = 'closed'; }
+  }
+
+  class FakeChunk {
+    constructor(readonly init: EncodedVideoChunkInit) {}
+    get type() { return this.init.type; }
+  }
+
+  const picture = (width = 1280, height = 800) => ({ displayWidth: width, displayHeight: height, close: vi.fn() });
+  /** The decoder gives back a picture, as it does once a chunk decodes. */
+  const output = (decoder: FakeDecoder, frame = picture()) => {
+    decoder.init.output(frame as unknown as VideoFrame);
+    return frame;
+  };
+
+  beforeEach(() => {
+    decoders = [];
+    vi.stubGlobal('VideoDecoder', FakeDecoder);
+    vi.stubGlobal('EncodedVideoChunk', FakeChunk);
+  });
+
+  /** A watch on an answer offering video, with its first encoding named and keyframe drawn. */
+  async function playing() {
+    const h = harness([withVideo(), withVideo()]);
+    const stop = h.watch();
+    await h.settle();
+    await h.settle();
+    const socket = h.sockets[0];
+    socket.onmessage?.({ data: JSON.stringify(videoMeta()) });
+    socket.onmessage?.(videoChunk(true));
+    const decoder = decoders[0];
+    const frame = output(decoder);
+    return { ...h, stop, socket, decoder, frame };
+  }
+
+  it('dials the video stream where the answer offers it and this page decodes it', async () => {
+    const { sockets, socket, decoder, frame, phases, session } = await playing();
+    expect(sockets).toHaveLength(1);
+    expect(socket.url).toBe(VIDEO_SOCKET);
+    expect(socket.binaryType).toBe('arraybuffer');
+    expect(decoder.configs).toEqual([{ codec: VIDEO_CODEC, codedWidth: 1280, codedHeight: 800, optimizeForLatency: true }]);
+    expect(decoder.chunks.map((chunk) => chunk.type)).toEqual(['key']);
+    expect(phases.at(-1)).toBe('live');
+    expect(session.getSnapshot().frame).toEqual({ width: 1280, height: 800, pageWidth: 1280 });
+    expect(frame.close).toHaveBeenCalled();
+    // A video stream is never acked.
+    expect(socket.sent).toEqual([]);
+  });
+
+  it('keeps the frame geometry the same object while the pictures are the same size', async () => {
+    const { session, decoder } = await playing();
+    const shown = session.getSnapshot().frame;
+    output(decoder);
+    expect(session.getSnapshot().frame).toBe(shown);
+  });
+
+  it('drops deltas after each new encoding until its keyframe', async () => {
+    const { socket, decoder } = await playing();
+    socket.onmessage?.({ data: JSON.stringify(videoMeta(960, 600)) });
+    socket.onmessage?.(videoChunk(false));
+    socket.onmessage?.(videoChunk(true));
+    socket.onmessage?.(videoChunk(false));
+    expect(decoder.resets).toBe(1);
+    expect(decoder.configs.at(-1)).toEqual(expect.objectContaining({ codedWidth: 960, codedHeight: 600 }));
+    expect(decoder.chunks.map((chunk) => chunk.type)).toEqual(['key', 'key', 'delta']);
+  });
+
+  it('shows the frames for the rest of the watch when the stream says video is unavailable', async () => {
+    const h = harness([withVideo()]);
+    h.watch();
+    await h.settle();
+    await h.settle();
+    h.sockets[0].onmessage?.({ data: JSON.stringify({ type: 'unavailable' }) });
+    expect(h.sockets[0].closed).toBe(true);
+    expect(h.sockets[1].url).toBe(JPEG_SOCKET);
+    h.sockets[1].onmessage?.(frame());
+    expect(h.phases.at(-1)).toBe('live');
+    // A later drop redials the frames, not video.
+    h.sockets[1].onclose?.({ code: 1006 });
+    nextTimer();
+    expect(h.sockets[2].url).toBe(JPEG_SOCKET);
+    expect(h.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the frames when the video stream closes before it came up, and tries video again on the next watch', async () => {
+    const h = harness([withVideo(), withVideo()]);
+    const stop = h.watch();
+    await h.settle();
+    await h.settle();
+    h.sockets[0].onclose?.({ code: 1006 });
+    expect(h.sockets[1].url).toBe(JPEG_SOCKET);
+    expect(h.ask).toHaveBeenCalledTimes(1);
+    stop();
+    h.watch();
+    await h.settle();
+    expect(h.sockets[2].url).toBe(VIDEO_SOCKET);
+  });
+
+  it('shows the frames when the video names its page and never draws it', async () => {
+    // The bridge names the page as a viewer joins, before it has a tab it can read.
+    const h = harness([withVideo()]);
+    h.watch();
+    await h.settle();
+    await h.settle();
+    h.sockets[0].onmessage?.({ data: JSON.stringify({ type: 'tabs', tabs: [{ active: true, url: 'https://example.org/' }] }) });
+    nextTimer();
+    expect(h.sockets[0].closed).toBe(true);
+    h.sockets[0].onclose?.({ code: 1006 });
+    expect(h.sockets[1].url).toBe(JPEG_SOCKET);
+    expect(h.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the frames when the decoder fails, even once the stream came up', async () => {
+    const { sockets, socket, decoder, phases } = await playing();
+    expect(phases.at(-1)).toBe('live');
+    decoder.init.error(new DOMException('bad stream'));
+    expect(socket.closed).toBe(true);
+    expect(decoder.state).toBe('closed');
+    expect(sockets[1].url).toBe(JPEG_SOCKET);
+  });
+
+  it('redials video, not the frames, when a video stream that came up drops', async () => {
+    const { sockets, socket } = await playing();
+    socket.onclose?.({ code: 1006 });
+    expect(sockets).toHaveLength(1);
+    nextTimer();
+    await Promise.resolve();
+    expect(sockets[1].url).toBe(VIDEO_SOCKET);
+  });
+
+  it('drops a video stream whose beats stop, and dials video again', async () => {
+    // A link that dies with no close leaves its last picture standing as live.
+    const { sockets, socket } = await playing();
+    vi.advanceTimersByTime(VIDEO_BEAT_MS * 2);
+    socket.onmessage?.({ data: JSON.stringify({ type: 'beat' }) });
+    vi.advanceTimersByTime(VIDEO_BEAT_MS * 2);
+    expect(socket.closed).toBe(false);
+    vi.advanceTimersByTime(VIDEO_BEAT_MS * 2);
+    expect(socket.closed).toBe(true);
+    nextTimer();
+    await Promise.resolve();
+    expect(sockets[1].url).toBe(VIDEO_SOCKET);
+  });
+
+  it('shows the frames when a redialed video stream names its page and never draws it', async () => {
+    const { sockets, socket, ask } = await playing();
+    socket.onclose?.({ code: 1006 });
+    nextTimer();
+    await Promise.resolve();
+    expect(sockets[1].url).toBe(VIDEO_SOCKET);
+    sockets[1].onmessage?.({ data: JSON.stringify({ type: 'tabs', tabs: [{ active: true, url: 'https://example.org/' }] }) });
+    vi.advanceTimersByTime(14_999);
+    expect(sockets).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+    expect(sockets[1].closed).toBe(true);
+    expect(sockets[2].url).toBe(JPEG_SOCKET);
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a redialed video stream from showing as live until it draws, though it names the page', async () => {
+    const { sockets, socket, decoder, phases, session } = await playing();
+    socket.onclose?.({ code: 1006 });
+    nextTimer();
+    await Promise.resolve();
+    expect(phases.at(-1)).toBe('reconnecting');
+    sockets[1].onmessage?.({ data: JSON.stringify({ type: 'tabs', tabs: [{ active: true, url: 'https://example.org/next' }] }) });
+    expect(session.getSnapshot().pageUrl).toBe('https://example.org/next');
+    expect(phases.at(-1)).toBe('reconnecting');
+    sockets[1].onmessage?.({ data: JSON.stringify(videoMeta()) });
+    sockets[1].onmessage?.(videoChunk(true));
+    output(decoders.at(-1) ?? decoder);
+    expect(phases.at(-1)).toBe('live');
+  });
+
+  it('asks for a keyframe when the decoder takes chunks and draws nothing, and gives video up on a second stall', async () => {
+    const { sockets, socket, decoder } = await playing();
+    socket.onmessage?.(videoChunk(false));
+    vi.advanceTimersByTime(1000);
+    socket.onmessage?.(videoChunk(false));
+    expect(socket.sent).toEqual([]);
+    vi.advanceTimersByTime(1100);
+    socket.onmessage?.(videoChunk(false));
+    expect(socket.sent).toEqual([KEYFRAME_REQUEST]);
+    expect(decoder.resets).toBe(1);
+    // Deltas wait for the keyframe asked for.
+    const decoded = decoder.chunks.length;
+    socket.onmessage?.(videoChunk(false));
+    expect(decoder.chunks).toHaveLength(decoded);
+    socket.onmessage?.(videoChunk(true));
+    expect(decoder.chunks).toHaveLength(decoded + 1);
+    vi.advanceTimersByTime(2100);
+    socket.onmessage?.(videoChunk(false));
+    expect(socket.closed).toBe(true);
+    expect(sockets[1].url).toBe(JPEG_SOCKET);
+  });
+
+  it('does not count a picture drawn as a stall', async () => {
+    const { socket, decoder } = await playing();
+    for (let i = 0; i < 5; i += 1) {
+      socket.onmessage?.(videoChunk(false));
+      output(decoder);
+      vi.advanceTimersByTime(1500);
+    }
+    expect(socket.sent).toEqual([]);
+  });
+
+  it('only closes a picture decoded for a socket that is no longer current', async () => {
+    const { sockets, socket, decoder, session } = await playing();
+    const shown = session.getSnapshot().frame;
+    socket.onclose?.({ code: 1006 });
+    const late = output(decoder, picture(640, 400));
+    expect(late.close).toHaveBeenCalled();
+    expect(session.getSnapshot().frame).toBe(shown);
+    expect(sockets).toHaveLength(1);
+  });
+
+  it('sends the person\'s input on the video stream once it has drawn', async () => {
+    const { session, socket, settle } = await playing();
+    session.takeControl();
+    await settle();
+    session.input({ kind: 'mouse', event: 'down', x: 1, y: 2, button: 'left', modifiers: NO_MODIFIERS });
+    session.input({ kind: 'text', text: 'hi' });
+    expect(socket.sent.map((wire) => JSON.parse(wire))).toEqual([
+      expect.objectContaining({ type: 'input_mouse', eventType: 'mousePressed' }),
+      expect.objectContaining({ type: 'input_keyboard', eventType: 'char', text: 'h' }),
+      expect.objectContaining({ type: 'input_keyboard', eventType: 'char', text: 'i' }),
+    ]);
+  });
+
+  it('dials the frames on a page that cannot decode the video', async () => {
+    vi.stubGlobal('VideoDecoder', class extends FakeDecoder {
+      static override isConfigSupported = async (config: VideoDecoderConfig) => ({ supported: false, config });
+    });
+    const h = harness([withVideo()]);
+    h.watch();
+    await h.settle();
+    await h.settle();
+    expect(h.sockets.map((socket) => socket.url)).toEqual([JPEG_SOCKET]);
+  });
+
+  it('dials the frames where there is no decoder at all', async () => {
+    vi.stubGlobal('VideoDecoder', undefined);
+    const h = harness([withVideo()]);
+    h.watch();
+    await h.settle();
+    expect(h.sockets.map((socket) => socket.url)).toEqual([JPEG_SOCKET]);
+  });
+});
+
 describe('streamSocketUrl', () => {
   it('keeps a signed query and asks for paced frames', () => {
     const url = new URL(streamSocketUrl('https://view.example.com/b/tok?signed=1'));
@@ -562,6 +891,144 @@ describe('control of the page', () => {
     expect(navigate).toHaveBeenLastCalledWith(session.holder, { action: 'open', url: 'example.com' });
     await session.navigate({ action: 'back' });
     expect(navigate).toHaveBeenLastCalledWith(session.holder, { action: 'back' });
+  });
+
+  it('shows a navigation as on its way until the machine answers, and a tab switch until the stream shows it', async () => {
+    const { session, sockets, navigate, settle } = await live();
+    session.takeControl();
+    await settle();
+    const tabs = (active: string) => sockets[0].onmessage?.({ data: JSON.stringify({ type: 'tabs', tabs: [
+      { targetId: 'A', url: 'https://a.example', active: active === 'A' },
+      { targetId: 'B', url: 'https://b.example', active: active === 'B' },
+    ] }) });
+    tabs('A');
+
+    let answer: (refusal: null) => void = () => {};
+    navigate.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const back = session.navigate({ action: 'back' });
+    await settle();
+    expect(session.getSnapshot().pending).toEqual([{ action: 'back' }]);
+    answer(null);
+    await back;
+    expect(session.getSnapshot().pending).toEqual([]);
+
+    // The machine answers a switch before the stream lists the tab shown.
+    let switched = false;
+    const show = session.navigate({ action: 'show_tab', tab: 'B' }).then(() => { switched = true; });
+    await settle();
+    expect(navigate).toHaveBeenLastCalledWith(session.holder, { action: 'show_tab', tab: 'B' });
+    expect(switched).toBe(false);
+    expect(session.getSnapshot().pending).toEqual([{ action: 'show_tab', tab: 'B' }]);
+    tabs('B');
+    await show;
+    expect(session.getSnapshot().pending).toEqual([]);
+  });
+
+  it('retires a switch the next one overtook, which never sees its tab shown', async () => {
+    const { session, sockets, settle } = await live();
+    session.takeControl();
+    await settle();
+    const tabs = (active: string) => sockets[0].onmessage?.({ data: JSON.stringify({ type: 'tabs', tabs: ['A', 'B', 'C'].map((id) => (
+      { targetId: id, url: `https://${id.toLowerCase()}.example`, active: active === id })) }) });
+    tabs('A');
+    let first = false;
+    void session.navigate({ action: 'show_tab', tab: 'B' }).then(() => { first = true; });
+    const second = session.navigate({ action: 'show_tab', tab: 'C' });
+    await settle();
+    // B was asked first, C landed first; B would wait out its whole wait.
+    tabs('C');
+    await second;
+    expect(first).toBe(false);
+    expect(session.getSnapshot().pending).toEqual([]);
+  });
+
+  it('takes the page on the way to a tab the person switches to or closes', async () => {
+    const { session, navigate, control, controls, settle } = await live();
+    const closing = session.actOnTab({ action: 'close_tab', tab: 'B' });
+    // Shown as on its way from the click, before the hold comes back.
+    expect(session.getSnapshot().pending).toEqual([{ action: 'close_tab', tab: 'B' }]);
+    await settle();
+    await closing;
+    expect(control).toHaveBeenLastCalledWith(session.holder, 'take');
+    expect(controls.at(-1)).toBe('held');
+    expect(navigate).toHaveBeenLastCalledWith(session.holder, { action: 'close_tab', tab: 'B' });
+    expect(session.getSnapshot().pending).toEqual([]);
+  });
+
+  it('opens a tab for the person, taking the page on the way, and names it once it shows', async () => {
+    const { session, navigate, control, sockets, settle } = await live();
+    const tabs = (list: { targetId: string; url: string; active: boolean }[]) =>
+      sockets[0].onmessage?.({ data: JSON.stringify({ type: 'tabs', tabs: list }) });
+    tabs([{ targetId: 'A', url: 'https://a.example', active: true }]);
+    navigate.mockResolvedValueOnce({ tab: 'N' });
+    let opened = false;
+    const opening = session.openTab().then((refusal) => { opened = true; return refusal; });
+    expect(session.getSnapshot().pending).toEqual([{ action: 'new_tab' }]);
+    await settle();
+    expect(control).toHaveBeenLastCalledWith(session.holder, 'take');
+    expect(navigate).toHaveBeenLastCalledWith(session.holder, { action: 'new_tab' });
+    // Answered before the stream shows the tab, which it waits for: another
+    // blank tab coming to the front is not it.
+    tabs([{ targetId: 'A', url: 'https://a.example', active: false }, { targetId: 'B', url: 'about:blank', active: true }]);
+    await settle();
+    expect(opened).toBe(false);
+    expect(session.getSnapshot().openedTab).toBeNull();
+    tabs([{ targetId: 'A', url: 'https://a.example', active: false }, { targetId: 'N', url: 'about:blank', active: true }]);
+    await expect(opening).resolves.toBeNull();
+    expect(session.getSnapshot()).toMatchObject({ pending: [], openedTab: 'N' });
+    // Its start page took the keys.
+    session.startPageFocused();
+    expect(session.getSnapshot().openedTab).toBeNull();
+  });
+
+  it('opens one tab for a key pressed twice, and none with no browser live', async () => {
+    const { session, navigate, sockets, settle } = await live();
+    navigate.mockResolvedValueOnce({ tab: 'N' });
+    const first = session.openTab();
+    await expect(session.openTab()).resolves.toBeNull();
+    await settle();
+    sockets[0].onmessage?.({ data: JSON.stringify({ type: 'tabs', tabs: [{ targetId: 'N', url: 'about:blank', active: true }] }) });
+    await first;
+    expect(navigate.mock.calls.map(([, n]) => n)).toEqual([{ action: 'new_tab' }]);
+    sockets[0].onclose?.({ code: 1006 });
+    await expect(session.openTab()).resolves.toBeNull();
+    expect(navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('forgets the tab the person opened once another shows, or the computer named none', async () => {
+    const { session, navigate, sockets, settle } = await live();
+    const tabs = (list: { targetId: string; url: string; active: boolean }[]) =>
+      sockets[0].onmessage?.({ data: JSON.stringify({ type: 'tabs', tabs: list }) });
+    navigate.mockResolvedValueOnce({ tab: 'N' });
+    const opening = session.openTab();
+    await settle();
+    tabs([{ targetId: 'A', url: 'https://a.example', active: false }, { targetId: 'N', url: 'about:blank', active: true }]);
+    await opening;
+    expect(session.getSnapshot().openedTab).toBe('N');
+    tabs([{ targetId: 'A', url: 'https://a.example', active: true }, { targetId: 'N', url: 'about:blank', active: false }]);
+    expect(session.getSnapshot().openedTab).toBeNull();
+    // A computer that names no tab answers at once, with none to name.
+    await expect(session.openTab()).resolves.toBeNull();
+    expect(session.getSnapshot()).toMatchObject({ pending: [], openedTab: null });
+  });
+
+  it('names no tab for one that did not open', async () => {
+    const { session, navigate, settle } = await live();
+    navigate.mockResolvedValueOnce('failed');
+    const refused = session.openTab();
+    await settle();
+    await expect(refused).resolves.toBe('failed');
+    expect(session.getSnapshot().openedTab).toBeNull();
+  });
+
+  it('leaves the tabs as they are when the page could not be taken', async () => {
+    const { session, navigate, control, settle } = await live();
+    control.mockResolvedValueOnce(false);
+    const switching = session.actOnTab({ action: 'show_tab', tab: 'B' });
+    await settle();
+    await expect(switching).resolves.toBe('failed');
+    expect(navigate).not.toHaveBeenCalled();
+    expect(session.getSnapshot().pending).toEqual([]);
   });
 
   it('lets go of a hold the machine says has lapsed', async () => {
@@ -1285,8 +1752,8 @@ describe('one notice per change', () => {
     sockets[0].onclose?.({ code: 1008 });
     await settle();
     expect(seen.at(-1)).toEqual({
-      phase: 'stopped', pageUrl: null, control: 'none', frame: null, agent: null, visiting: null,
-      native: null,
+      phase: 'stopped', pageUrl: null, pageLoading: false, tabs: [], closedForRoom: null, pending: [], openedTab: null, control: 'none', frame: null, agent: null, visiting: null,
+      native: null, noXvfb: null,
     });
     expect(seen).toHaveLength(2);
     expect(seen[0]).toMatchObject({ phase: 'reconnecting', control: 'held' });
@@ -1366,19 +1833,87 @@ describe('the stream contract', () => {
       { active: false, url: 'https://a.example', tabId: 't1', targetId: 'A1' },
       { active: true, url: 'https://b.example', tabId: 't2', targetId: 'B2' },
     ];
-    expect(readStreamMessage(JSON.stringify({ type: 'tabs', tabs }))).toEqual({ kind: 'page', url: 'https://b.example', tab: 'B2' });
+    expect(readStreamMessage(JSON.stringify({ type: 'tabs', tabs }))).toEqual({
+      kind: 'page', tab: 'B2', said: {
+        pageUrl: 'https://b.example',
+        tabs: [
+          { id: 'A1', url: 'https://a.example', title: '', active: false, loading: false },
+          { id: 'B2', url: 'https://b.example', title: '', active: true, loading: false },
+        ],
+      },
+    });
     // Without a target, the tab's short name; without either, nothing to tell tabs apart by.
     expect(readStreamMessage(JSON.stringify({ type: 'tabs', tabs: [{ active: true, url: 'x', tabId: 't3' }] })))
-      .toEqual({ kind: 'page', url: 'x', tab: 't3' });
+      .toEqual({ kind: 'page', tab: 't3', said: { pageUrl: 'x', tabs: [] } });
     expect(readStreamMessage(JSON.stringify({ type: 'tabs', tabs: [{ active: true, url: 'x' }] })))
-      .toEqual({ kind: 'page', url: 'x', tab: null });
+      .toEqual({ kind: 'page', tab: null, said: { pageUrl: 'x', tabs: [] } });
+    // A list that marks its tabs and none shown says no tab is, and leaves the
+    // address as it was; one that marks none is read by its first.
+    expect(readStreamMessage(JSON.stringify({ type: 'tabs', tabs: [{ active: false, url: 'https://a.example', targetId: 'A' }] })))
+      .toEqual({ kind: 'page', tab: null, said: { pageLoading: false, tabs: [{ id: 'A', url: 'https://a.example', title: '', active: false, loading: false }] } });
+    expect(readStreamMessage(JSON.stringify({ type: 'tabs', tabs: [{ url: 'https://a.example', targetId: 'A' }] })))
+      .toEqual({ kind: 'page', tab: 'A', said: { pageUrl: 'https://a.example', tabs: [{ id: 'A', url: 'https://a.example', title: '', active: true, loading: false }] } });
+    // The video stream says whether each tab is loading, and how many tabs the
+    // computer closed for room; the engine's says neither.
+    const video = { type: 'tabs', closedForRoom: 2, tabs: [
+      { active: true, url: '', targetId: 'N', loading: true },
+      { active: false, url: 'https://c.example', targetId: 'C', loading: true },
+    ] };
+    // A tab a click just opened, on no page yet, says nothing of the address:
+    // read as blank, the start page would cover it until it commits.
+    expect(readStreamMessage(JSON.stringify(video))).toEqual({
+      kind: 'page', tab: 'N', said: {
+        pageLoading: true, closedForRoom: 2,
+        tabs: [
+          { id: 'N', url: '', title: '', active: true, loading: true },
+          { id: 'C', url: 'https://c.example', title: '', active: false, loading: true },
+        ],
+      },
+    });
+    expect(readStreamMessage(JSON.stringify({ ...video, closedForRoom: -1 })))
+      .not.toHaveProperty('said.closedForRoom');
+    expect(readStreamMessage(JSON.stringify({ type: 'tabs' }))).toBeNull();
     expect(readStreamMessage(JSON.stringify({ type: 'status' }))).toBeNull();
     expect(readStreamMessage('not json')).toBeNull();
   });
 
+  it('reads a video chunk: its keyframe flag, capture time and access unit', () => {
+    const { data } = videoChunk(true, 1_733_300_000_123_456, [0, 0, 0, 1, 0x67]);
+    const chunk = readVideoChunk(data);
+    expect(chunk?.key).toBe(true);
+    expect(chunk?.timestampUs).toBe(1_733_300_000_123_456);
+    expect([...(chunk?.data ?? [])]).toEqual([0, 0, 0, 1, 0x67]);
+    expect(readVideoChunk(videoChunk(false).data)?.key).toBe(false);
+    // A header with no picture behind it, or less than a header.
+    expect(readVideoChunk(new ArrayBuffer(9))).toBeNull();
+    expect(readVideoChunk(new ArrayBuffer(3))).toBeNull();
+  });
+
+  it('reads a new encoding, and a browser that cannot be watched as video', () => {
+    expect(readStreamMessage(JSON.stringify(videoMeta()))).toEqual({
+      kind: 'video', codec: VIDEO_CODEC, width: 1280, height: 800, pageWidth: 1280,
+    });
+    expect(readStreamMessage(JSON.stringify({ ...videoMeta(), pageWidth: undefined })))
+      .toEqual(expect.objectContaining({ kind: 'video', pageWidth: null }));
+    expect(readStreamMessage(JSON.stringify({ ...videoMeta(), codec: '' }))).toBeNull();
+    expect(readStreamMessage(JSON.stringify({ ...videoMeta(), width: 0 }))).toBeNull();
+    expect(readStreamMessage(JSON.stringify({ type: 'unavailable' }))).toEqual({ kind: 'unavailable' });
+  });
+
+  it('dials video with its signed query and no pacing, and asks for a keyframe in the stream\'s words', () => {
+    const url = new URL(videoSocketUrl('https://view.example.com/b/tok/video?signed=1'));
+    expect(url.protocol).toBe('wss:');
+    expect(url.pathname).toBe('/b/tok/video');
+    expect(url.searchParams.get('signed')).toBe('1');
+    expect(url.searchParams.has('pacing')).toBe(false);
+    expect(url.searchParams.has('maxFps')).toBe(false);
+    expect(new URL(videoSocketUrl('http://127.0.0.1:9/b/video')).protocol).toBe('ws:');
+    expect(JSON.parse(KEYFRAME_REQUEST)).toEqual({ type: 'keyframe' });
+  });
+
   it('reads a page the showing tab went to, which names no tab', () => {
     expect(readStreamMessage(JSON.stringify({ type: 'url', url: 'https://accounts.example/signin' })))
-      .toEqual({ kind: 'page', url: 'https://accounts.example/signin', tab: null });
+      .toEqual({ kind: 'page', tab: null, said: { pageUrl: 'https://accounts.example/signin' } });
     expect(readStreamMessage(JSON.stringify({ type: 'url' }))).toBeNull();
   });
 

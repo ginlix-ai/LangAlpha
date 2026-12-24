@@ -93,15 +93,25 @@ export type { IntervalConfig } from './chartConstants';
 export {
   applyQuoteToDailyBar,
   foldMinuteBar,
-  isSettledDailyHead,
-  isSettledDailyHeadTime,
 } from './formingBar';
 export type { QuoteLike } from './formingBar';
 
 export {
   EXTENDED_HOURS_INTERVALS,
   deriveMarketSession,
+  effectivePhase,
   getExtendedHoursType,
+  isOvernightPrint,
+  isSettledDailyHead,
+  isSettledDailyHeadTime,
+  onUSTradeCalendar,
+  onUTCTradeCalendar,
+  symbolTradeDate,
+  symbolTradeDateOfChartSec,
+  tradeDayChartSec,
+  usTradeDateOfChartSec,
+  venueTradeDate,
+  venueTradeDateOfChartSec,
 } from './marketSession';
 export type {
   ExtendedHoursType,

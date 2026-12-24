@@ -8,8 +8,9 @@ import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { MessageContentSegments } from '../MessageContentSegments';
+import { ProjectedSegments } from './projected';
 
+vi.mock('@/hooks/useFeatures', () => ({ useFeatureEnabled: () => false }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
@@ -31,7 +32,7 @@ vi.mock('../AnalystHandoffRun', () => {
   return { AnalystHandoffRun, default: AnalystHandoffRun };
 });
 
-type SegmentsProps = React.ComponentProps<typeof MessageContentSegments>;
+type SegmentsProps = React.ComponentProps<typeof ProjectedSegments>;
 
 const base: SegmentsProps = {
   segments: [],
@@ -48,7 +49,7 @@ const spawn = (id: string) => ({
 describe('MessageContentSegments: blank text between launches', () => {
   it.each([false, true])('keeps two spawns one run and draws nothing between them (streaming: %s)', (isStreaming) => {
     render(
-      <MessageContentSegments
+      <ProjectedSegments
         {...base}
         isStreaming={isStreaming}
         segments={[
@@ -66,14 +67,14 @@ describe('MessageContentSegments: blank text between launches', () => {
   it('keeps two hand-offs one run', () => {
     const proposal = (workspace: string) => ({ status: 'approved' as const, workspace_id: workspace, question: 'Job' });
     render(
-      <MessageContentSegments
+      <ProjectedSegments
         {...base}
         segments={[
-          { type: 'ptc_agent', order: 0, proposalId: 'p1' },
+          { type: 'delegate_to_analyst', order: 0, proposalId: 'p1' },
           { type: 'text', order: 1, content: ' \n\n ' },
-          { type: 'ptc_agent', order: 2, proposalId: 'p2' },
+          { type: 'delegate_to_analyst', order: 2, proposalId: 'p2' },
         ] as SegmentsProps['segments']}
-        ptcAgentProposals={{ p1: proposal('ws-a'), p2: proposal('ws-b') }}
+        analystProposals={{ p1: proposal('ws-a'), p2: proposal('ws-b') }}
       />,
     );
     expect(screen.getAllByTestId('analyst-run').map((el) => el.textContent)).toEqual(['p1,p2']);
@@ -82,7 +83,7 @@ describe('MessageContentSegments: blank text between launches', () => {
 
   it('still splits launches that real prose stands between', () => {
     render(
-      <MessageContentSegments
+      <ProjectedSegments
         {...base}
         segments={[
           { type: 'subagent_task', order: 0, subagentId: 'a' },

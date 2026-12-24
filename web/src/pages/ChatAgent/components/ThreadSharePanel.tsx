@@ -1,6 +1,7 @@
 import { useState, useCallback, type ElementType } from 'react';
 import { Copy, Check, Link2, Lock, FileText } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { ToggleSwitch } from '@/components/ui/switch';
 import { toast } from '@/components/ui/use-toast';
 import { copyText } from '@/lib/clipboard';
 import { shortMonthDay } from '@/lib/format';
@@ -15,7 +16,7 @@ import { useAccount } from '@/hooks/useAccount';
 import { useLinkStanding } from '@/hooks/useLinkStanding';
 import { LinkRuleNote } from '@/components/organization/LinkRuleNote';
 import { AudiencePicker } from '@/components/organization/AudiencePicker';
-import { LibraryPublishRow } from '@/components/organization/LibraryPublishRow';
+import { KnowledgePublishRow } from '@/components/knowledge/KnowledgePublishRow';
 import type { ShareAudience } from '@/types/api';
 
 function sharedLinkName(link: ShareLink): string {
@@ -48,7 +49,7 @@ function SharedInWorkspace({ workspaceId }: { workspaceId: string }) {
     <div className="pt-3 mt-3 border-t space-y-2" style={{ borderColor: 'var(--color-border-muted)' }}>
       <div className="flex items-center justify-between">
         <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-          {t('share.sharedInWorkspace')}
+          {t('filePanel:share.sharedInWorkspace')}
         </p>
         <span className="text-xs tabular-nums" style={{ color: 'var(--color-text-quaternary)' }}>{links.length}</span>
       </div>
@@ -62,7 +63,7 @@ function SharedInWorkspace({ workspaceId }: { workspaceId: string }) {
               </p>
               {link.shared_at && (
                 <p className="text-[0.6875rem]" style={{ color: 'var(--color-text-tertiary)' }}>
-                  {t('share.sharedOn', { date: shortMonthDay(new Date(link.shared_at), locale) })}
+                  {t('filePanel:share.sharedOn', { date: shortMonthDay(new Date(link.shared_at), locale) })}
                 </p>
               )}
             </div>
@@ -83,7 +84,7 @@ function SharedInWorkspace({ workspaceId }: { workspaceId: string }) {
               className="text-xs px-1.5 py-0.5 rounded-md shrink-0 disabled:opacity-50 hover:underline"
               style={{ color: 'var(--color-text-secondary)' }}
             >
-              {t('share.stop')}
+              {t('filePanel:share.stop')}
             </button>
           </li>
         ))}
@@ -98,6 +99,9 @@ interface ThreadSharePanelProps {
   workspaceId?: string | null;
   /** What the heading renders as: a dialog passes its title so the dialog is named by it. */
   Heading?: ElementType;
+  /** A bot's own conversation, which the server refuses to publish to a
+   *  knowledge base: its replies are messages a page would not hold. */
+  botConversation?: boolean;
 }
 
 /**
@@ -110,6 +114,7 @@ export function ThreadSharePanel({
   threadId,
   workspaceId = null,
   Heading = 'span',
+  botConversation = false,
 }: ThreadSharePanelProps) {
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
@@ -179,7 +184,7 @@ export function ThreadSharePanel({
   if (isPending) {
     return (
       <div className="px-4 py-6 text-center">
-        <Heading className="sr-only">{t('share.shareConversation')}</Heading>
+        <Heading className="sr-only">{t('filePanel:share.shareConversation')}</Heading>
         <span className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>{t('common.loading')}</span>
       </div>
     );
@@ -190,8 +195,8 @@ export function ThreadSharePanel({
   if (isError && !shareState) {
     return (
       <div className="px-4 py-6 text-center space-y-2">
-        <Heading className="sr-only">{t('share.shareConversation')}</Heading>
-        <p className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>{t('share.statusLoadFailed')}</p>
+        <Heading className="sr-only">{t('filePanel:share.shareConversation')}</Heading>
+        <p className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>{t('filePanel:share.statusLoadFailed')}</p>
         <button
           type="button"
           onClick={() => void refetch()}
@@ -223,31 +228,19 @@ export function ThreadSharePanel({
             <Lock className="h-4 w-4" style={{ color: 'var(--color-text-tertiary)' }} />
           )}
           <Heading className="text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
-            {paused ? t('organization.share.paused')
-              : isShared && membersOnly ? t('organization.share.membersLinkEnabled')
-                : isShared ? t('share.publicLinkEnabled') : t('share.shareConversation')}
+            {paused ? t('org:organization.share.paused')
+              : isShared && membersOnly ? t('org:organization.share.membersLinkEnabled')
+                : isShared ? t('filePanel:share.publicLinkEnabled') : t('filePanel:share.shareConversation')}
           </Heading>
         </div>
         {/* Toggle: under the rule only a shared link's, which turns it off. */}
         {(isShared || state !== 'blocked') && (
-        <button
-          type="button"
-          role="switch"
-          aria-checked={isShared}
-          aria-label={t('share.shareConversation')}
-          onClick={() => handleToggleShare(!isShared)}
-          disabled={updating || lockedOut}
-          className="tap-target relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors disabled:cursor-not-allowed"
-          style={{
-            backgroundColor: isShared ? 'var(--color-accent-primary)' : 'var(--color-border-muted)',
-            opacity: updating || lockedOut ? 0.5 : 1,
-          }}
-        >
-          <span
-            className="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-sm ring-0 transition"
-            style={{ transform: isShared ? 'translateX(16px)' : 'translateX(0)' }}
+          <ToggleSwitch
+            checked={isShared}
+            ariaLabel={t('filePanel:share.shareConversation')}
+            onChange={() => handleToggleShare(!isShared)}
+            disabled={updating || lockedOut}
           />
-        </button>
         )}
       </div>
 
@@ -275,10 +268,8 @@ export function ThreadSharePanel({
             </div>
             <button
               onClick={handleCopy}
-              className="p-1.5 rounded-md transition-colors shrink-0"
+              className="p-1.5 rounded-md transition-colors shrink-0 hover:bg-(--color-border-muted)"
               style={{ color: copied ? 'var(--color-success)' : 'var(--color-text-secondary)' }}
-              onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'var(--color-border-muted)'; }}
-              onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = ''; }}
               title={t('share.copyLink')}
             >
               {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
@@ -292,7 +283,7 @@ export function ThreadSharePanel({
           {/* Permissions */}
           <div className="space-y-2 pt-1">
             <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-              {t('share.permissions')}
+              {t('filePanel:share.permissions')}
             </p>
             <label className="flex items-center gap-2 cursor-pointer">
               <input
@@ -303,7 +294,7 @@ export function ThreadSharePanel({
                 className="rounded border-gray-300"
               />
               <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                {t('share.allowFileBrowsing')}
+                {t('filePanel:share.allowFileBrowsing')}
               </span>
             </label>
             {permissions.allow_files && (
@@ -316,7 +307,7 @@ export function ThreadSharePanel({
                   className="rounded border-gray-300"
                 />
                 <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                  {t('share.allowFileDownload')}
+                  {t('filePanel:share.allowFileDownload')}
                 </span>
               </label>
             )}
@@ -325,19 +316,16 @@ export function ThreadSharePanel({
           {/* Info: under "no one" the workspace's line says who opens it. */}
           {!keptIn && (
           <p className="text-xs pt-1" style={{ color: 'var(--color-text-tertiary)' }}>
-            {membersOnly ? orgT('organization.share.membersCanView') : t('share.anyoneWithLink')}
+            {membersOnly ? orgT('org:organization.share.membersCanView') : t('filePanel:share.anyoneWithLink')}
           </p>
           )}
           <LinkRuleNote note={standing.note} />
-          <LibraryPublishRow
-            target={{ kind: 'thread', threadId }}
-            linkOn={isShared}
-            hint={t('organization.library.publishThreadHint')}
-          />
           </>
           )}
         </>
       )}
+      {/* A copy for a knowledge base needs no link: it is offered whether or not one is on. */}
+      {!botConversation && <KnowledgePublishRow target={{ kind: 'thread', threadId }} workspaceId={workspaceId} />}
       {workspaceId && <SharedInWorkspace workspaceId={workspaceId} />}
     </div>
   );

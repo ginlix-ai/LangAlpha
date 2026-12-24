@@ -132,7 +132,7 @@ export function VaultSecretPicker({
       setSaveOpen(false);
       onSettle?.();
     } catch (err) {
-      setSaveError(formatApiErrorDetail(err));
+      setSaveError(formatApiErrorDetail(err, t));
     } finally {
       setSaving(false);
     }

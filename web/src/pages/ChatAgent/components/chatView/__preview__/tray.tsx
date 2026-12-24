@@ -13,8 +13,9 @@ import type { PlanStep } from '@/types/chat';
 import type { Wakeup } from '@/types/wakeups';
 import { ComposerTray, ComposerTrayStrip } from '../ComposerTray';
 import { ThreadStatusContext, threadWork, type ThreadStatus } from '../threadStatus';
-import { FixedThreadQuotes } from '../threadQuotes';
-import type { ThreadQuote } from '../threadQuotesContext';
+import { FixedThreadQuotes } from '@/packs/finance/chat/threadQuotes';
+import type { ThreadQuote } from '@/packs/finance/chat/threadQuotesContext';
+import type { LinkedItem, LinkedThread } from '../linkedThreads';
 import type { TrayContents } from '../useTrayContents';
 import type { RosterTask } from '../delegatedWork';
 import type { RosterAnalyst } from '../useAnalystRoster';
@@ -151,7 +152,7 @@ const CMD_LONG = command('3f9a1c2e7d10', 'Rebuild the factor cache for every tic
 const CMDS = [CMD_LONG, command('a41c0e9b2f37', 'Run 10-year backtest', 9), command('77c0e41a9b2e', 'Pull filings for 500 tickers', 6), command('0b9d3c6e1a58', 'Train the regime model', 4), command('e2f4a6b8c0d1', 'Serve the dashboard', 2)];
 
 function task(id: string, description: string, running: boolean, status: RosterTask['status'] = running ? 'active' : 'completed'): RosterTask {
-  return { id: `task:${id}`, name: `Task-${id}`, description, isMainAgent: false, status, running };
+  return { id: `task:${id}`, name: `Task-${id}`, description, status, running };
 }
 const TASK_LONG = task('k7Xm2p', 'Compare the momentum literature since 1993 across every published replication and summarize the effect sizes by decade', true);
 const TASKS = [TASK_LONG, task('Qm3xLp', 'Summarize the Fed minutes', true), task('r7Kp2q', 'Extract NVDA segment data', true), task('z1Yt9w', 'Draft the chart captions', false)];
@@ -164,7 +165,7 @@ const AN_LONG = analyst('a1', 'Semiconductor supply chain deep dive (Asia, 2024 
 const ANALYSTS = [AN_LONG, analyst('a2', 'Rates', 'Fed path', true), analyst('a3', 'Energy', 'OPEC+ cuts', false)];
 const AN_NEEDS = analyst('a4', 'Semiconductor supply chain deep dive (Asia, 2024 to 2030)', 'Size the AI capex cycle', false, 'needs_input');
 
-const EMPTY: TrayContents = { plan: null, watch: null, wakeups: null, commands: null, tasks: null, analysts: null, reportBack: null };
+const EMPTY: TrayContents = { plan: null, watch: null, wakeups: null, commands: null, tasks: null, analysts: null, reportBack: null, linked: null };
 
 interface Scenario {
   id: string;
@@ -176,7 +177,15 @@ interface Scenario {
   awaitingAnswer?: boolean;
 }
 
-const RB_KEY = 'chat.taskReportBackPending';
+const LINK_ROW: LinkedThread = {
+  threadId: 'l1', workspaceId: 'w1', title: 'Q3 earnings model, segment margins and the guidance bridge', workspaceName: 'Earnings',
+  home: false, senderKind: null, senderName: null, bot: null, sent: 2, received: 1,
+};
+const LINK_CHIEF: LinkedItem = { kind: 'startedBy', threadId: 'l0', title: null, chief: true, exchange: null };
+const LINK_MESSAGED: LinkedItem = { kind: 'messaged', row: LINK_ROW, title: LINK_ROW.title };
+const LINK_AUTOMATION: LinkedItem = { kind: 'reports', automationId: 'au1', name: 'Morning market brief' };
+
+const RB_KEY = 'chatView:chat.taskReportBackPending';
 
 const SCENARIOS: Scenario[] = [
   { id: 'plan-long-en', group: 'plan', label: 'Plan, very long English title', contents: { plan: PLAN_LONG_EN } },
@@ -203,11 +212,16 @@ const SCENARIOS: Scenario[] = [
   { id: 'an-needs', group: 'analysts', label: 'Analysts, a lone one needing input', contents: { analysts: [AN_NEEDS] } },
   { id: 'an-many-needs', group: 'analysts', label: 'Analysts, several with one needing input', contents: { analysts: [...ANALYSTS, AN_NEEDS] } },
   { id: 'report-back', group: 'reportBack', label: 'Report back, the longest label', contents: {}, reportBackKey: RB_KEY },
+  { id: 'linked-chief', group: 'linked', label: 'Linked, started by Chief of Staff', contents: { linked: [LINK_CHIEF] } },
+  { id: 'linked-messaged', group: 'linked', label: 'Linked, a lone messaged thread with a long title', contents: { linked: [LINK_MESSAGED] } },
+  { id: 'linked-automation', group: 'linked', label: 'Linked, a lone automation', contents: { linked: [LINK_AUTOMATION] } },
+  { id: 'linked-many', group: 'linked', label: 'Linked, three', contents: { linked: [LINK_CHIEF, LINK_MESSAGED, LINK_AUTOMATION] } },
   {
     id: 'all', group: 'combo', label: 'Everything at once', reportBackKey: RB_KEY,
     contents: {
       plan: PLAN_12, watch: { symbols: ['NVDA', 'AMD'] }, wakeups: wakeups([W_AT, W_CRON, W_PRICE_NVDA]),
       commands: CMDS.slice(0, 2), tasks: { rows: TASKS, unnamedRunning: false }, analysts: ANALYSTS,
+      linked: [LINK_CHIEF, LINK_MESSAGED, LINK_AUTOMATION],
     },
   },
   {

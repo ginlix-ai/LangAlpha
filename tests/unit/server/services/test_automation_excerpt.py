@@ -40,8 +40,12 @@ def test_a_long_answer_is_cut_at_a_word():
 _READER = "src.server.services.history.reader.CheckpointHistoryReader.get_instance"
 
 
-def _send(call_id, text="", files=None):
-    args = {"text": text, **({"files": files} if files else {})}
+def _send(call_id, text="", files=None, target=None):
+    args = {
+        "text": text,
+        **({"files": files} if files else {}),
+        **({"target": target} if target else {}),
+    }
     return AIMessage(
         content="",
         tool_calls=[{"name": "send_message", "args": args, "id": call_id, "type": "tool_call"}],
@@ -89,6 +93,83 @@ async def test_an_answer_shows_its_images_as_their_captures():
     ))
 
     assert answer.text == "Markets rose.\n\n![chart](https://cdn/spx.png)"
+
+
+def _posted(call_id):
+    return ToolMessage(
+        content="status: sent\nto: this conversation",
+        tool_call_id=call_id,
+        artifact={"type": "conversation_message"},
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_run_in_a_bots_conversation_answers_with_what_it_posted():
+    """The chat shows the posted messages as the reply and hides the closing
+    prose, so the answer is the messages, by the rule search reads
+    (``committed.posted_messages``)."""
+    answer = await _read(
+        _send("c1", "On it."),
+        _posted("c1"),
+        _send("c2", "Revenue rose 12%."),
+        _posted("c2"),
+        AIMessage("Sent."),
+    )
+
+    assert answer.text == "On it.\n\nRevenue rose 12%."
+    # The chats its agent did not reach are owed the whole reply, not the
+    # last message of it.
+    assert answer.sent is None
+
+
+@pytest.mark.asyncio
+async def test_a_send_to_a_chat_with_a_posted_messages_words_is_still_the_result():
+    """Regression: the run ended on a send to a chat app, so the chats it
+    didn't reach are owed that send, though its words match a post here.
+    The send is told apart by its call, not its text."""
+    answer = await _read(
+        _send("c1", "On it."),
+        _posted("c1"),
+        _send("c2", "Revenue rose 12%."),
+        _posted("c2"),
+        _send("c3", "Revenue rose 12%.", target="slack:T/C"),
+        _result("c3", "sent"),
+        AIMessage("Sent."),
+    )
+
+    assert answer == RunAnswer(text="On it.\n\nRevenue rose 12%.", sent="Revenue rose 12%.")
+
+
+@pytest.mark.asyncio
+async def test_a_refused_post_here_after_posts_is_no_result():
+    """Regression: the run posted, then ended on a send here the tool
+    refused (it carried a file). The refused draft reached no one and no
+    chat is owed it: the chats are owed what it posted."""
+    answer = await _read(
+        _send("c1", "On it."),
+        _posted("c1"),
+        _send("c2", "Revenue rose 12%."),
+        _posted("c2"),
+        _send("c3", "Here is the sheet.", files=["results/q3.xlsx"]),
+        _result("c3", "failed", artifact=False),
+        AIMessage("Sent."),
+    )
+
+    assert answer == RunAnswer(text="On it.\n\nRevenue rose 12%.", sent=None)
+
+
+@pytest.mark.asyncio
+async def test_a_refused_post_here_leaves_an_earlier_send_to_a_chat_the_result():
+    answer = await _read(
+        _send("c1", "On it."),
+        _posted("c1"),
+        _send("c2", "Revenue rose 12%.", target="slack:T/C"),
+        _result("c2", "failed"),
+        _send("c3", "Here is the sheet.", files=["results/q3.xlsx"]),
+        _result("c3", "failed", artifact=False),
+    )
+
+    assert answer.sent == "Revenue rose 12%."
 
 
 @pytest.mark.asyncio
@@ -146,16 +227,75 @@ async def test_a_send_followed_by_more_work_was_an_update():
     assert answer == RunAnswer(text="Markets rose.", sent=None)
 
 
+def _lookup(call_id, command):
+    call = {"name": "Bash", "args": {"command": command}, "id": call_id, "type": "tool_call"}
+    return [
+        AIMessage(content="", tool_calls=[call]),
+        ToolMessage(content="...", tool_call_id=call_id),
+    ]
+
+
 @pytest.mark.asyncio
-async def test_a_lookup_after_the_send_leaves_it_the_result():
+@pytest.mark.parametrize("command, expected", [
+    ("qbx message targets --json", "The brief."),
+    ("qbx message targets && date", None),
+    ("qbx-extra message targets", None),
+])
+async def test_rollback_recognizes_only_the_recorded_lookup(command, expected):
+    lookup, result = _lookup("l1", command)
+    lookup.response_metadata["cli_program_by_call"] = {"l1": "qbx"}
+    answer = await _read(
+        _send("c1", "The brief."), _result("c1", "failed"), lookup, result, AIMessage("Done.")
+    )
+    assert answer.sent == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "lookup",
+    [
+        _lookup("l1", "la message targets"),
+        _lookup("l1", "  la  message targets --json \n"),
+        # The program's other name, and the same read with its errors.
+        _lookup("l1", "langalpha message targets"),
+        _lookup("l1", "la message targets 2>&1"),
+        _lookup("l1", "langalpha message targets --json 2>&1"),
+        # The tool the command replaced, which older runs still hold.
+        _work("l1", name="list_message_targets"),
+    ],
+)
+async def test_a_lookup_after_the_send_leaves_it_the_result(lookup):
     answer = await _read(
         _send("c1", "The brief."),
         _result("c1", "failed"),
-        *_work("l1", name="list_message_targets"),
+        *lookup,
         AIMessage("I couldn't send the brief."),
     )
 
     assert answer.sent == "The brief."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "command",
+    [
+        "la message targets && python report.py",
+        "la message targets > out.txt",
+        "la message targets 2>&1 | tee out.txt",
+        "ala message targets",
+        "la message\ntargets",
+        "la groups list",
+    ],
+)
+async def test_a_command_that_does_more_than_look_up_is_work(command):
+    answer = await _read(
+        _send("c1", "Starting on the brief."),
+        _result("c1", "sent"),
+        *_lookup("w1", command),
+        AIMessage("Markets rose."),
+    )
+
+    assert answer == RunAnswer(text="Markets rose.", sent=None)
 
 
 @pytest.mark.asyncio
@@ -204,7 +344,7 @@ async def test_a_turn_the_thread_took_since_does_not_hide_the_runs_answer():
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.graph import START, StateGraph
 
-    from ptc_agent.agent.state import DeltaAgentState
+    from harness.agent.state import DeltaAgentState
     from src.server.services.history.reader import CheckpointHistoryReader
 
     def agent(state):
@@ -234,7 +374,7 @@ async def _two_runs(monkeypatch):
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.graph import START, StateGraph
 
-    from ptc_agent.agent.state import DeltaAgentState
+    from harness.agent.state import DeltaAgentState
     from src.server.services.history.reader import CheckpointHistoryReader
 
     saver = InMemorySaver()

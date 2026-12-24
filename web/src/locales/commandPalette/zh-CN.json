@@ -1,0 +1,159 @@
+{
+  "palette": {
+    "title": "搜索与命令",
+    "label": "搜索对话、文件、设置，或直接提问",
+    "placeholder": "搜索对话、文件、设置，或直接提问",
+    "actionsFor": "{{name}} 的操作",
+    "group": {
+      "recent": "最近",
+      "actions": "操作",
+      "topHit": "最佳匹配",
+      "threads": "对话",
+      "workspaces": "工作区",
+      "skills": "技能",
+      "places": "页面与设置",
+      "ask": "提问",
+      "turns": "对话内容",
+      "files": "文件",
+      "link": "分享链接"
+    },
+    "kind": {
+      "workspace": "工作区",
+      "page": "页面",
+      "bot": "Bot"
+    },
+    "do": {
+      "newThreadIn": "在 {{workspace}} 新建对话",
+      "openInPlugins": "在插件中打开",
+      "useSkill": "在新对话中使用",
+      "run": "执行",
+      "back": "返回",
+      "move": "移动",
+      "close": "关闭",
+      "actions": "操作",
+      "searchIn": "在其中搜索",
+      "openAtMatch": "在匹配处打开",
+      "ask": "提问",
+      "copyLink": "复制链接",
+      "copyPath": "复制路径",
+      "open": "打开",
+      "openAtTurn": "定位到这一轮",
+      "openInNewTab": "在新标签页打开",
+      "openThread": "打开对话",
+      "openInDrive": "在 Drive 中打开",
+      "openInWorkspace": "在工作区中打开",
+      "saveCopy": "保存副本"
+    },
+    "action": {
+      "newThread": "新建对话",
+      "newWorkspace": "新建工作区",
+      "newAutomation": "新建自动化",
+      "lightTheme": "切换到浅色主题",
+      "darkTheme": "切换到深色主题",
+      "find": "在此对话中查找"
+    },
+    "keywords": {
+      "newThread": "对话 聊天 开始 提问 Agent chat new thread",
+      "newWorkspace": "创建 文件夹 项目 workspace",
+      "newAutomation": "定时 提醒 周期 简报 automation",
+      "theme": "外观 深色 浅色 模式 颜色 theme dark light",
+      "find": "搜索 查找 文字 匹配 find search"
+    },
+    "busy": "搜索过于频繁，请稍后再试。",
+    "searchFailed": "无法搜索对话。",
+    "kindFailed": {
+      "threads": "暂时无法搜索对话标题。",
+      "turns": "暂时无法搜索对话内容。",
+      "files": "暂时无法搜索文件。"
+    },
+    "noMatches": "无匹配结果",
+    "showAll": {
+      "threads": "显示全部对话",
+      "turns": "显示全部对话内容匹配",
+      "files": "显示全部文件"
+    },
+    "preview": {
+      "missing": "暂无可预览的内容。",
+      "failed": "无法加载预览。"
+    },
+    "scope": {
+      "label": "在 {{scope}} 中搜索",
+      "leave": "退出此范围",
+      "workspacePlaceholder": "搜索这里的对话和文件，或向 Agent 提问",
+      "threadPlaceholder": "在此对话中搜索，或继续写",
+      "threadHint": "在此对话中搜索",
+      "noThreads": "这里还没有对话。",
+      "kinds": {
+        "files": "文件",
+        "threads": "对话",
+        "turns": "对话内容",
+        "workspaces": "工作区",
+        "actions": "操作"
+      },
+      "placeholders": {
+        "files": "按文件名或路径搜索文件",
+        "threads": "搜索对话标题",
+        "turns": "搜索对话中说过的内容",
+        "workspaces": "搜索工作区",
+        "actions": "搜索操作、页面与设置"
+      },
+      "kindIn": "在 {{place}} 中搜索{{kind}}",
+      "filesHint": "输入文件名或路径的一部分。",
+      "turnsHint": "输入你或 Agent 说过的话。"
+    },
+    "keys": {
+      "enter": "回车：{{action}}。",
+      "actions": "右方向键：更多操作。",
+      "askMac": "Command 加回车：向 Agent 提问。",
+      "askOther": "Ctrl 加回车：向 Agent 提问。",
+      "back": "左方向键或 Esc：返回。",
+      "scope": "Tab：在其中搜索。",
+      "leave": "退格键或 Esc：退出在 {{scope}} 中的搜索。",
+      "editBack": "Esc，或在输入框为空时按退格键：返回。"
+    },
+    "prefixes": {
+      "label": "先输入以下前缀，只搜索一类内容：",
+      "files": "文件",
+      "threads": "对话",
+      "turns": "对话内容",
+      "workspaces": "工作区",
+      "actions": "操作",
+      "dates": "日期"
+    },
+    "editLabel": "{{action}}：{{name}}",
+    "subagent": "子 Agent",
+    "sideChat": "侧聊",
+    "unarchived": "已取消归档",
+    "unarchiveFailed": "取消归档失败，请重试。",
+    "corrected": "没有找到“{{query}}”的结果，已显示“{{corrected}}”的结果。",
+    "dates": {
+      "since": "{{since}} 起。",
+      "until": "截至 {{until}}。",
+      "between": "{{since}} 至 {{until}}。",
+      "wordsNeeded": "输入关键词可搜索这段时间内的全部内容。"
+    },
+    "askTitle": "提问“{{query}}”",
+    "copyFailed": "无法复制到剪贴板",
+    "inThisThread": "{{agent}}，在此对话中",
+    "pinned": "已置顶",
+    "rename": {
+      "placeholder": "新标题"
+    },
+    "unpinned": "已取消置顶",
+    "untitledThread": "未命名对话",
+    "link": {
+      "anyone": "任何人可通过链接查看",
+      "organization": "组织内所有人",
+      "sharedBy": "{{by}} 分享",
+      "sharedByWith": "{{by}} 分享给 {{named}}",
+      "sharedWith": "已分享给 {{named}}",
+      "viewOnly": "仅可查看",
+      "canEdit": "可编辑",
+      "drive": "{{name}} 的 Drive",
+      "yourDrive": "你的 Drive",
+      "conversation": "对话",
+      "app": "应用",
+      "unavailable": "你无法打开此链接。它可能已停止分享，或只分享给了其他人。"
+    }
+  }
+}

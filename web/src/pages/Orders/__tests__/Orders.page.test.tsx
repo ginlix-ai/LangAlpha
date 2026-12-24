@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type {
   Brokerage,
@@ -9,11 +9,13 @@ import type {
   OrderAttempt,
   OrderSummary,
 } from '@/pages/ChatAgent/utils/api';
+import { queryKeys } from '@/lib/queryKeys';
 import { httpCatalogServer } from '@/test/factories';
 import Orders from '../Orders';
+import OrdersRedirect from '../OrdersRedirect';
 
 /**
- * The page's own job, as opposed to the table's: turn the address bar into a
+ * The tab's own job, as opposed to the list's: turn the address bar into a
  * server query, and open the `?detail=order:<id>` overlay against the ledger
  * rather than against whatever row happened to be loaded.
  */
@@ -22,6 +24,7 @@ const ATTEMPT = '11111111-2222-4333-8444-555555555555';
 
 const getOrders = vi.fn();
 const getOrder = vi.fn();
+const getOrderFacets = vi.fn();
 
 const MOOMOO: Brokerage = {
   name: 'moomoo',
@@ -41,8 +44,8 @@ let catalogServers: CatalogServer[] = [];
 
 // Mocked at the module, not the barrel: the broker check imports these clients
 // itself, when its queries run.
-vi.mock('@/pages/ChatAgent/utils/api/brokerages', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/pages/ChatAgent/utils/api/brokerages')>()),
+vi.mock('@/packs/finance/plugins/brokerageApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/packs/finance/plugins/brokerageApi')>()),
   getBrokerages: vi.fn(async () => [MOOMOO]),
 }));
 
@@ -62,6 +65,7 @@ vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
     ...actual,
     getOrders: (...args: unknown[]) => getOrders(...args),
     getOrder: (...args: unknown[]) => getOrder(...args),
+    getOrderFacets: () => getOrderFacets(),
   };
 });
 
@@ -128,10 +132,18 @@ function fieldValue(dialog: HTMLElement, label: string): Element | null {
   return within(dialog).getByText(label).nextElementSibling;
 }
 
+/** The ids and codes, which the panel keeps folded. */
+async function technical(): Promise<HTMLElement> {
+  await userEvent.click(await screen.findByRole('button', { name: 'Technical details' }));
+  return screen.getByRole('dialog');
+}
+
 function renderPage(path: string) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  // The app shell's read, which says the server runs the pack at all.
+  client.setQueryData(queryKeys.features.list(), { features: [], packs: ['finance'] });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
@@ -149,17 +161,18 @@ beforeEach(() => {
   getOrder.mockReset();
   getOrders.mockResolvedValue({ items: [attempt()], next_cursor: null });
   getOrder.mockResolvedValue(attempt());
+  getOrderFacets.mockResolvedValue({ vendors: ['moomoo'], modes: ['paper'], asset_classes: ['equity'], handed_off: false });
   localStorage.clear();
 });
 
 describe('the orders page', () => {
   it('turns the address bar into the server query', async () => {
-    renderPage('/orders?vendor=moomoo&mode=paper&status=failed&asset_class=equity');
+    renderPage('/orders?vendor=moomoo&mode=paper&state=unfilled&asset_class=equity');
     await waitFor(() => expect(getOrders).toHaveBeenCalled());
     expect(getOrders.mock.calls[0][0]).toEqual({
       vendor: 'moomoo',
       mode: 'paper',
-      status: 'failed',
+      state: 'unfilled',
       asset_class: 'equity',
     });
   });
@@ -170,7 +183,7 @@ describe('the orders page', () => {
     expect(getOrders.mock.calls[0][0]).toEqual({
       vendor: null,
       mode: null,
-      status: null,
+      state: null,
       asset_class: null,
     });
   });
@@ -178,6 +191,8 @@ describe('the orders page', () => {
   it('opens the detail overlay straight from the url', async () => {
     renderPage(`/orders?detail=order:${ATTEMPT}`);
     const dialog = await screen.findByRole('dialog');
+    // The list is a query container, which would hold a fixed overlay to itself in Safari before 18.4.
+    expect(dialog.closest('.orders')).toBeNull();
     expect(getOrder).toHaveBeenCalledWith(ATTEMPT);
     await waitFor(() =>
       expect(dialog).toHaveTextContent('insufficient funds'),
@@ -192,7 +207,7 @@ describe('the orders page', () => {
   it('opens the overlay when a row is clicked', async () => {
     renderPage('/orders');
     const row = await screen.findByTestId(`order-row-${ATTEMPT}`);
-    await userEvent.click(row);
+    await userEvent.click(within(row).getByRole('button', { name: 'Buy 12 AAPL' }));
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 
@@ -204,11 +219,12 @@ describe('the orders page', () => {
     ).toBeInTheDocument();
   });
 
-  it('points at the Plugins page when there is no broker to place one', async () => {
+  it('points at the connections when there is no broker to place one', async () => {
     catalogServers = [];
     getOrders.mockResolvedValue({ items: [], next_cursor: null });
     renderPage('/orders');
-    expect(await screen.findByText(/No brokerage connected/)).toBeInTheDocument();
+    // Both halves of that answer load their clients on demand.
+    expect(await screen.findByText(/No brokerage connected/, {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Connect a brokerage' })).toBeInTheDocument();
     expect(screen.queryByText(/No orders yet/)).toBeNull();
   });
@@ -231,9 +247,8 @@ describe('the orders page', () => {
     );
     renderPage(`/orders?detail=order:${ATTEMPT}`);
     const dialog = await screen.findByRole('dialog');
-    await waitFor(() => expect(dialog).toHaveTextContent('Target order'));
-    expect(dialog).toHaveTextContent(target);
-    expect(dialog).toHaveTextContent('Overnight into the next day');
+    await waitFor(() => expect(dialog).toHaveTextContent('Overnight into the next day'));
+    expect(fieldValue(await technical(), 'Target order')).toHaveTextContent(target);
   });
 
   it('offers the broker link for an instruction only the user can finish', async () => {
@@ -264,7 +279,7 @@ describe('the orders page', () => {
     );
     renderPage(`/orders?detail=order:${ATTEMPT}`);
     const dialog = await screen.findByRole('dialog');
-    await waitFor(() => expect(fieldValue(dialog, 'Approval ID')).toHaveTextContent('apr-1'));
+    expect(fieldValue(await technical(), 'Approval ID')).toHaveTextContent('apr-1');
     expect(within(dialog).queryByText('Broker order')).toBeNull();
   });
 
@@ -276,10 +291,9 @@ describe('the orders page', () => {
 
   /**
    * What actually filled is the answer the ledger keeps and the frozen receipt
-   * in the thread cannot. It belongs in the detail panel rather than as a
-   * tenth column: the table is already at the width it fits in.
+   * in the thread cannot.
    */
-  it('shows what filled, in the detail rather than the table', async () => {
+  it('shows what filled and what it cost', async () => {
     getOrder.mockResolvedValue(
       attempt({
         status: 'partially_filled',
@@ -290,10 +304,8 @@ describe('the orders page', () => {
     );
     renderPage(`/orders?detail=order:${ATTEMPT}`);
     const dialog = await screen.findByRole('dialog');
-    await waitFor(() => expect(dialog).toHaveTextContent('Average fill price'));
-    expect(dialog).toHaveTextContent('$180.25');
-    expect(dialog).toHaveTextContent('$0.99');
-    expect(within(dialog).getByText('Filled')).toBeInTheDocument();
+    await waitFor(() => expect(fieldValue(dialog, 'Filled')).toHaveTextContent('4 at $180.25'));
+    expect(fieldValue(dialog, 'Fees')).toHaveTextContent('$0.99');
   });
 
   // A live order still working comes back with a filled quantity of 0 and an
@@ -304,15 +316,15 @@ describe('the orders page', () => {
     );
     renderPage(`/orders?detail=order:${ATTEMPT}`);
     const dialog = await screen.findByRole('dialog');
-    await waitFor(() => expect(dialog).toHaveTextContent('Where it came from'));
-    expect(dialog).not.toHaveTextContent('Average fill price');
+    await waitFor(() => expect(dialog).toHaveTextContent('Limit $180.50'));
+    expect(within(dialog).queryByText('Filled')).toBeNull();
   });
 
   it('draws no fill block for an order that never filled', async () => {
     renderPage(`/orders?detail=order:${ATTEMPT}`);
     const dialog = await screen.findByRole('dialog');
     await waitFor(() => expect(dialog).toHaveTextContent('insufficient funds'));
-    expect(dialog).not.toHaveTextContent('Average fill price');
+    expect(within(dialog).queryByText('Filled')).toBeNull();
   });
 
   it('hides a fill with the other amounts', async () => {
@@ -322,44 +334,34 @@ describe('the orders page', () => {
     );
     renderPage(`/orders?detail=order:${ATTEMPT}`);
     const dialog = await screen.findByRole('dialog');
-    await waitFor(() => expect(dialog).toHaveTextContent('Average fill price'));
+    await waitFor(() => expect(dialog).toHaveTextContent('•••• at ••••'));
     expect(dialog).not.toHaveTextContent('$180.25');
-    expect(within(dialog).getAllByText('••••').length).toBeGreaterThan(0);
   });
 
-  /**
-   * The panel used to have one Price field, and it held only the limit, so the
-   * trigger of a stop-limit order appeared nowhere on the page. Each price is
-   * its own field now, drawn only when the order carries it, as the approval
-   * card draws them.
-   */
-  it('gives a stop-limit order a field for each price', async () => {
+  // The trigger once appeared nowhere on the page.
+  it('says both prices of a stop-limit order', async () => {
     getOrder.mockResolvedValue(
       priced({ order_type: 'stop_limit', stop_price: '178.00', limit_price: '177.50' }),
     );
     renderPage(`/orders?detail=order:${ATTEMPT}`);
     const dialog = await screen.findByRole('dialog');
-    await waitFor(() => expect(dialog).toHaveTextContent('Stop price'));
-    expect(fieldValue(dialog, 'Limit price')).toHaveTextContent('$177.50');
+    await waitFor(() => expect(dialog).toHaveTextContent('Stop limit $177.50'));
     expect(fieldValue(dialog, 'Stop price')).toHaveTextContent('$178.00');
   });
 
   it('gives a limit order only its limit price', async () => {
     renderPage(`/orders?detail=order:${ATTEMPT}`);
     const dialog = await screen.findByRole('dialog');
-    await waitFor(() => expect(dialog).toHaveTextContent('Order type'));
-    expect(fieldValue(dialog, 'Limit price')).toHaveTextContent('$180.50');
+    await waitFor(() => expect(fieldValue(dialog, 'Order')).toHaveTextContent('Limit $180.50'));
     expect(dialog).not.toHaveTextContent('Stop price');
-    expect(within(dialog).queryByText('Price')).toBeNull();
   });
 
   it('gives a stop order only its stop price', async () => {
     getOrder.mockResolvedValue(priced({ order_type: 'stop', stop_price: '178.00' }));
     renderPage(`/orders?detail=order:${ATTEMPT}`);
     const dialog = await screen.findByRole('dialog');
-    await waitFor(() => expect(dialog).toHaveTextContent('Order type'));
-    expect(fieldValue(dialog, 'Stop price')).toHaveTextContent('$178.00');
-    expect(dialog).not.toHaveTextContent('Limit price');
+    await waitFor(() => expect(fieldValue(dialog, 'Order')).toHaveTextContent('Stop $178.00'));
+    expect(dialog).not.toHaveTextContent('Stop price');
   });
 
   // A blank price field reads as a price the ledger lost, and a market order
@@ -368,8 +370,7 @@ describe('the orders page', () => {
     getOrder.mockResolvedValue(priced({ order_type: 'market' }));
     renderPage(`/orders?detail=order:${ATTEMPT}`);
     const dialog = await screen.findByRole('dialog');
-    await waitFor(() => expect(dialog).toHaveTextContent('Order type'));
-    expect(dialog).not.toHaveTextContent('Limit price');
+    await waitFor(() => expect(fieldValue(dialog, 'Order')?.textContent).toBe('Market'));
     expect(dialog).not.toHaveTextContent('Stop price');
   });
 
@@ -380,8 +381,7 @@ describe('the orders page', () => {
     );
     renderPage(`/orders?detail=order:${ATTEMPT}`);
     const dialog = await screen.findByRole('dialog');
-    await waitFor(() => expect(dialog).toHaveTextContent('Stop price'));
-    expect(fieldValue(dialog, 'Limit price')).toHaveTextContent('••••');
+    await waitFor(() => expect(fieldValue(dialog, 'Order')).toHaveTextContent('Stop limit ••••'));
     expect(fieldValue(dialog, 'Stop price')).toHaveTextContent('••••');
     expect(dialog).not.toHaveTextContent('$177.50');
     expect(dialog).not.toHaveTextContent('$178.00');
@@ -423,13 +423,14 @@ describe('the orders page', () => {
 
   /**
    * The query raises the same `error` for a later page as for the first, and
-   * keeps the pages already read either way. Reading it alone replaced a table
+   * keeps the pages already read either way. Reading it alone replaced a list
    * the reader was part way through with a blank failure line.
    */
   it('keeps the orders already read when a later page fails', async () => {
-    getOrders
-      .mockResolvedValueOnce({ items: [attempt()], next_cursor: 'c2' })
-      .mockRejectedValueOnce(new Error('network'));
+    getOrders.mockImplementation(async (_filters: unknown, cursor?: string) => {
+      if (cursor) throw new Error('network');
+      return { items: [attempt()], next_cursor: 'c2' };
+    });
     renderPage('/orders');
     await screen.findByTestId(`order-row-${ATTEMPT}`);
 
@@ -453,11 +454,100 @@ describe('the orders page', () => {
     ).toBeInTheDocument();
   });
 
-  it('hides amounts across the table when the eye is off', async () => {
+  it('hides amounts across the list when the eye is off', async () => {
     localStorage.setItem('portfolio_values_hidden', 'true');
     renderPage('/orders');
+    const row = await screen.findByTestId(`order-row-${ATTEMPT}`);
+    expect(row).toHaveTextContent('Buy •••• AAPL');
+    expect(row).toHaveTextContent('Limit ••••');
+    expect(row).not.toHaveTextContent('180.50');
+  });
+
+  it('offers a facet only where it would tell orders apart', async () => {
+    renderPage('/orders');
     await screen.findByTestId(`order-row-${ATTEMPT}`);
-    expect(screen.queryByText('12')).toBeNull();
-    expect(screen.getByText('••••')).toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Handed off' })).toBeNull();
+  });
+
+  // A broker used only last year is on no page that has loaded.
+  it('offers what the ledger holds, whatever the page shows', async () => {
+    getOrderFacets.mockResolvedValue({ vendors: ['moomoo', 'ibkr'], modes: ['live', 'paper'], asset_classes: ['equity'], handed_off: true });
+    renderPage('/orders');
+    const mode = await screen.findByRole('combobox', { name: 'Order mode' });
+    expect(within(mode).getAllByRole('option').map((o) => o.textContent)).toEqual(['All modes', 'live', 'paper']);
+    expect(screen.getByRole('combobox', { name: 'Broker' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Handed off' })).toBeInTheDocument();
+    await userEvent.selectOptions(mode, 'live');
+    await waitFor(() => expect(getOrders).toHaveBeenLastCalledWith(expect.objectContaining({ mode: 'live' }), undefined, 50));
+  });
+
+  it('offers Handed off once a row was, before the facets are read again', async () => {
+    getOrders.mockResolvedValue({ items: [attempt({ status: 'handed_off', mode: 'staged' })], next_cursor: null });
+    renderPage('/orders');
+    expect(await screen.findByRole('button', { name: 'Handed off' })).toBeInTheDocument();
+  });
+
+  it('can still hide the amounts of an open order when the list fails', async () => {
+    getOrders.mockRejectedValue(new Error('down'));
+    renderPage(`/orders?detail=order:${ATTEMPT}`);
+    expect(await screen.findByRole('button', { name: 'Hide amounts', hidden: true })).toBeInTheDocument();
+  });
+
+  // Whether trying again risks a second order turns on this.
+  it('says an order was sent only once it left for the broker', async () => {
+    getOrder.mockResolvedValue(attempt({ dispatched_at: null, failure: { kind: 'transport', message: 'It never left.' } }));
+    const { unmount } = renderPage(`/orders?detail=order:${ATTEMPT}`);
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('It never left.'));
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('Sent to');
+    unmount();
+    getOrder.mockResolvedValue(attempt({
+      status: 'working', completed_at: null, dispatched_at: '2026-09-09T06:51:21+00:00',
+      amendments: [{ attempt_id: 'c', action: 'replace', order: { qty: '12', limit_price: '175' }, dispatched_at: '2026-09-09T08:00:00+00:00' }],
+    }));
+    renderPage(`/orders?detail=order:${ATTEMPT}`);
+    const steps = await screen.findByRole('list', { name: 'Timeline' });
+    expect(within(steps).getAllByRole('listitem').map((step) => step.querySelector('span')?.textContent)).toEqual([
+      'Proposed', 'You approved it', 'Sent to moomoo', 'Change to 12 at $175.00 sent', 'Working at the brokerage',
+    ]);
+  });
+
+  it('says the user approved an order they were asked about', async () => {
+    renderPage(`/orders?detail=order:${ATTEMPT}`);
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(dialog).toHaveTextContent('You approved it'));
+  });
+
+  // A refusal stamps the time a decision would, and nobody made one.
+  it('never credits the user with an approval the gate refused', async () => {
+    getOrder.mockResolvedValue(attempt({
+      status: 'refused', executed_at: null, failure: { kind: 'policy', message: 'Refused: Trading is off.' },
+    }));
+    renderPage(`/orders?detail=order:${ATTEMPT}`);
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(dialog).toHaveTextContent('Trading is off.'));
+    expect(dialog).not.toHaveTextContent('You approved it');
+  });
+});
+
+describe('the address orders had to themselves', () => {
+  it('lands on the tab with its filters and open order', () => {
+    const At = () => {
+      const { pathname, search } = useLocation();
+      return <output>{pathname + search}</output>;
+    };
+    render(
+      <MemoryRouter initialEntries={['/orders?vendor=moomoo&status=cancelled&detail=order:a-1']}>
+        <Routes>
+          <Route path="/orders" element={<OrdersRedirect />} />
+          <Route path="/plugins" element={<At />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const url = new URL(screen.getByRole('status').textContent ?? '', 'http://x');
+    expect(url.pathname).toBe('/plugins');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      tab: 'brokerages', view: 'orders', vendor: 'moomoo', state: 'unfilled', detail: 'order:a-1',
+    });
   });
 });

@@ -30,12 +30,25 @@ function senderWindow(event, accepts = () => true) {
  */
 function appSenderWindow(event, { accepts = () => true, onRefuse } = {}) {
   return senderWindow(event, (win) => {
-    const frame = event.senderFrame
-    const isApp = Boolean(frame) && frame === win.webContents.mainFrame
-      && origins.isApp(win.webContents.getURL()) && origins.isApp(frame.origin)
+    const isApp = mainFrameIs(event, win, origins.isApp)
     if (!isApp && onRefuse) onRefuse(win)
     return isApp && accepts(win)
   })
+}
+
+/**
+ * The window behind an IPC call if its page is one of ours, the app's or the
+ * console's, asked of the main frame as `appSenderWindow` asks it; else null.
+ */
+function oursSenderWindow(event) {
+  return senderWindow(event, (win) => mainFrameIs(event, win, origins.isOurs))
+}
+
+/** Whether the call came from `win`'s main frame, and both its URL and the origin it runs as pass `test`. */
+function mainFrameIs(event, win, test) {
+  const frame = event.senderFrame
+  return Boolean(frame) && frame === win.webContents.mainFrame
+    && test(win.webContents.getURL()) && test(frame.origin)
 }
 
 /**
@@ -56,4 +69,4 @@ function gatedIpc(admit) {
   }
 }
 
-module.exports = { alive, senderWindow, appSenderWindow, gatedIpc }
+module.exports = { alive, senderWindow, appSenderWindow, oursSenderWindow, gatedIpc }

@@ -202,6 +202,13 @@ describe('resolveSubagentTelemetry: the run a row draws', () => {
     expect(result).not.toHaveProperty('finishedAtMs');
   });
 
+  it("names the lane its current call runs on, which its job's progress is found in", () => {
+    const card: SubagentDataLike = { status: 'active', messages: [message([call(0, { isInProgress: true, isComplete: false })])] };
+    const runs = [run({ launchToolCallId: 'launch-1', startedAtMs: 1_000 })];
+    expect(resolveSubagentTelemetry(card, undefined, runs, 'launch-1', 'task:abc')?.currentToolCall).toMatchObject({ agent: 'task:abc' });
+    expect(resolveSubagentTelemetry(card, undefined, runs, 'launch-1')?.currentToolCall).not.toHaveProperty('agent');
+  });
+
   it('counts the calls running at once, naming the newest', () => {
     const card: SubagentDataLike = {
       status: 'active',

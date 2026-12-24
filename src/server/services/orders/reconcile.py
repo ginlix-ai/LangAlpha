@@ -37,7 +37,7 @@ from typing import Any, Mapping
 
 from src.config.env import EGRESS_RELAY_SECRET
 from src.config.settings import get_order_reconcile_config
-from src.server.database.order_reconciliation import (
+from src.packs.finance.database.order_reconciliation import (
     Observation,
     claimed_vendor_order_ids,
     fail_undispatched_attempts,
@@ -51,6 +51,7 @@ from src.server.database.order_reconciliation import (
     refuse_abandoned_proposals,
     unanswered_attempts,
 )
+from src.server.services.brokerage_capabilities import OrderAction
 from src.server.services.brokerage_orders.models import CREATING_ACTIONS
 from src.server.services.brokerage_orders import (
     OPEN_STATUSES,
@@ -58,6 +59,7 @@ from src.server.services.brokerage_orders import (
     BrokerOrder,
     MatchKey,
     OrderAdapter,
+    OrderOutcome,
     StatusQuery,
     VendorOrder,
     instrument_to_json,
@@ -107,6 +109,25 @@ class PassReport:
             f"undispatched={self.undispatched} unresolved={self.unresolved} "
             f"skipped={self.skipped} errors={{{errors}}}"
         )
+
+
+def _reported(
+    outcome: OrderOutcome, order_id: str | None, source: str, *,
+    instrument: dict[str, Any] | None = None,
+) -> Observation:
+    """A vendor report attributable to this attempt."""
+    return Observation(
+        status=outcome.status,
+        reason=f"{source}, raw {outcome.raw_status!r}",
+        vendor_order_id=order_id,
+        route=outcome.route or None,
+        failure=outcome.failure.to_json() if outcome.failure else None,
+        price_currency=outcome.price_currency,
+        filled_qty=outcome.filled_qty,
+        avg_fill_price=outcome.avg_fill_price,
+        fees=outcome.fees.to_json() if outcome.fees else None,
+        instrument=instrument,
+    )
 
 
 def _order_of(row: dict[str, Any]) -> BrokerOrder | None:
@@ -639,8 +660,33 @@ class OrderReconciler:
         resolution rather than picking either.
         """
         wanted = row.get("vendor_order_id")
-        key = None if wanted else adapter.match_key(order)
+        if submission := listing.submission:
+            result = submission.outcome
+            if (
+                not order or not order.submission_id
+                or submission.submission_id != order.submission_id
+                or submission.account != order.account_ref
+                or (wanted and result.vendor_order_id != wanted)
+            ):
+                return Observation(reason="submission identity mismatch")
+            if result.status is AttemptStatus.UNKNOWN:
+                return Observation(reason="submission still unresolved")
+            if result.status == AttemptStatus.FILLED and result.filled_qty is None and order.qty:
+                result = result.model_copy(update={"filled_qty": order.qty})
+            return _reported(result, result.vendor_order_id, "submission lookup")
+
         listed = listing.orders
+        # A lost cancellation reply can establish that the target ended.
+        # The target's existence alone says nothing about an amendment.
+        if not wanted and order and order.target_ref and order.action == OrderAction.CANCEL:
+            for target in listed:
+                if (
+                    target.vendor_order_id == order.target_ref
+                    and target.outcome.status == AttemptStatus.CANCELLED
+                ):
+                    return _reported(target.outcome, target.vendor_order_id, "target cancelled")
+            return Observation(reason="cancellation unconfirmed")
+        key = None if wanted else adapter.match_key(order)
         if wanted:
             found = next((o for o in listed if o.vendor_order_id == wanted), None)
         else:
@@ -716,21 +762,8 @@ class OrderReconciler:
             # ``unknown`` over what the row already says would trade a fact for
             # the absence of one.
             return Observation(reason=f"{outcome.raw_status!r} is not a state we map")
-        return Observation(
-            status=outcome.status,
-            reason=(
-                f"vendor order {found.vendor_order_id}, raw {outcome.raw_status!r}"
-            ),
-            vendor_order_id=found.vendor_order_id,
-            route=outcome.route or None,
-            failure=(
-                outcome.failure.to_json() if outcome.failure is not None else None
-            ),
-            # The fill is the answer a person came back for, and it changes
-            # while the status word does not.
-            filled_qty=outcome.filled_qty,
-            avg_fill_price=outcome.avg_fill_price,
-            fees=outcome.fees.to_json() if outcome.fees else None,
+        return _reported(
+            outcome, found.vendor_order_id, f"vendor order {found.vendor_order_id}",
             instrument=_better_instrument(row.get("order_json"), found.instrument),
         )
 

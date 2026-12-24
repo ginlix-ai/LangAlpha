@@ -101,14 +101,20 @@ describe('ComputerBadge', () => {
   });
 
   it('calls a Mac under remote control "Mac" anywhere but on that Mac', () => {
-    render(<ComputerBadge computer={computer({ kind: 'ssh', ssh: { ...SSH, helper: true, tunnel: true } })} />);
+    render(<ComputerBadge computer={computer({ kind: 'ssh', ssh: { ...SSH, helper: true, os: 'Darwin', tunnel: true } })} />);
     expect(badge()).toHaveAttribute('data-kind', 'mac');
     expect(badge()).toHaveTextContent(/^Mac$/);
   });
 
+  it('calls a Linux machine running the helper SSH, not a Mac', () => {
+    render(<ComputerBadge computer={computer({ kind: 'ssh', ssh: { ...SSH, helper: true, os: 'Linux', tunnel: true } })} />);
+    expect(badge()).toHaveAttribute('data-kind', 'ssh');
+    expect(badge()).toHaveTextContent(/^SSH$/);
+  });
+
   it('calls it "This Mac" in the desktop app running on it', () => {
     render(
-      <ComputerBadge computer={computer({ kind: 'ssh', ssh: { ...SSH, helper: true, tunnel: true } })} isThisMac />,
+      <ComputerBadge computer={computer({ kind: 'ssh', ssh: { ...SSH, helper: true, os: 'Darwin', tunnel: true } })} isThisMac />,
     );
     expect(badge()).toHaveAttribute('data-kind', 'thisMac');
     expect(badge()).toHaveTextContent(/^This Mac$/);
@@ -139,7 +145,7 @@ describe('ComputerBadge', () => {
 
     it('keeps "Mac" beside a name that only says MacBook', () => {
       render(
-        <ComputerBadge computer={computer({ kind: 'ssh', ssh: { ...SSH, helper: true, tunnel: true } })} name="Alan's MacBook Pro" />,
+        <ComputerBadge computer={computer({ kind: 'ssh', ssh: { ...SSH, helper: true, os: 'Darwin', tunnel: true } })} name="Alan's MacBook Pro" />,
       );
       expect(badge()).toHaveTextContent(/^Mac$/);
     });

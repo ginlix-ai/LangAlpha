@@ -11,10 +11,11 @@ import { SwapCell } from '@/components/ui/crossfade';
 import { SkeletonBar } from '@/components/ui/skeleton';
 import { formatMoney } from '@/lib/bars';
 import { TermTag } from '@/pages/ChatAgent/components/charts/TermCard';
-import { getEarningsCalendar } from '../../utils/api';
+import { fetchEarningsCalendar } from '../../utils/api';
 import { registerWidget } from '../framework/WidgetRegistry';
-import { useWidgetContextExport } from '../framework/contextSnapshot';
-import { serializeRowsToMarkdown, wrapWidgetContext } from '../framework/snapshotSerializers';
+import { useWidgetContextExport } from '@/lib/chatContext/contextSnapshot';
+import { serializeRowsToMarkdown } from '../framework/snapshotSerializers';
+import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import { EarningsConfigSchema } from '../framework/configSchemas';
 import { RowAttachButton } from '../../components/RowAttachButton';
 import { WidgetCardMeta } from '../framework/widgetCardSlots';
@@ -161,10 +162,11 @@ function EarningsCalendarWidget({ instance }: WidgetRenderProps<EarningsConfig>)
   const todayStr = localDateStr(now);
   const toStr = localDateStr(now + windowDays * 86_400_000);
 
-  const { data: earnings = [], isLoading: loading } = useQuery<EarningsEntry[]>({
+  const { data: earnings = [], isLoading: loading, isLoadingError } = useQuery<EarningsEntry[]>({
+    retry: false,
     queryKey: ['earnings-calendar', todayStr, toStr],
     queryFn: async () => {
-      const result = await getEarningsCalendar({ from: todayStr, to: toStr });
+      const result = await fetchEarningsCalendar({ from: todayStr, to: toStr });
       return ((result?.data || []) as EarningsEntry[]).filter(
         (e) => e.symbol && !e.symbol.includes('.')
       );
@@ -287,7 +289,7 @@ function EarningsCalendarWidget({ instance }: WidgetRenderProps<EarningsConfig>)
   });
 
   return (
-    <div className="widget-term dash-fill">
+    <div className="widget-term dash-fill" data-fit-error={isLoadingError || undefined}>
       <WidgetCardMeta>
         {!(loading && upcoming.length === 0) && <span>{upcoming.length}</span>}
         <span>{t('dashboard:widgets.earningsCalendar.windowLabel', { days: windowDays })}</span>
@@ -359,6 +361,7 @@ registerWidget<EarningsConfig>({
   minSize: { w: 3, h: 6 },
   maxSize: { w: 12, h: 26 },
   fitToContent: true,
+  rememberHeight: (config) => config.window ?? '2w',
 });
 
 export default EarningsCalendarWidget;

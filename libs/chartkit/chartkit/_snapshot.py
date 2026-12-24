@@ -22,7 +22,7 @@ from ._bars_source import ChartBars, bar_rows
 from .protocol import SNAPSHOT_DIR_ENV
 from ._renderer import RENDERER, SnapshotJob, SnapshotUnavailable
 from ._report import report
-from ._util import _fail, chart_bars
+from ._util import _fail, chart_bars, job_env
 from ._view import choose_frame, choose_look, user_locale, user_view
 from .data import ohlc_missing
 
@@ -115,7 +115,7 @@ def _file_part(s: str) -> str:
 
 def _out_path(path, name: str, call: str) -> Path:
     if path is None:
-        base = os.environ.get(SNAPSHOT_DIR_ENV) or os.path.join(os.getcwd(), ".agents", "charts")
+        base = job_env(SNAPSHOT_DIR_ENV) or os.path.join(os.getcwd(), ".agents", "charts")
         out = Path(base) / name
     else:
         if not isinstance(path, (str, os.PathLike)):

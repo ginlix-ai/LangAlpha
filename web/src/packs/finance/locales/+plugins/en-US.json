@@ -1,0 +1,68 @@
+{
+  "brokerages": {
+    "capabilities": {
+      "market_data": {
+        "label": "Market data and research",
+        "desc": "Quotes, charts, fundamentals, filings and screeners. Nothing about your account."
+      },
+      "watchlists": {
+        "label": "Watchlists",
+        "desc": "Read your watchlists, add or remove symbols, and create or delete whole lists."
+      },
+      "scanners": {
+        "label": "Saved scanners",
+        "desc": "Read the screeners you have saved, and create, run or change them."
+      },
+      "alerts": {
+        "label": "Price alerts",
+        "desc": "Read your price alerts and the ones that fired, and create, change or delete them."
+      },
+      "charts": {
+        "label": "Saved charts",
+        "desc": "Read your saved chart layouts, and change their settings, indicators and drawings."
+      },
+      "account": {
+        "label": "Account and positions",
+        "desc": "Balances, holdings and order history. Reading only."
+      },
+      "banking": {
+        "label": "Bank accounts and cards",
+        "desc": "Checking, savings and credit card balances, and what you spend and are paid. Reading only."
+      },
+      "paper_trading": {
+        "label": "Paper trading",
+        "desc": "Trade in the broker's simulated account. It has its own cash and positions, and no real money."
+      },
+      "order_preview": {
+        "label": "Order preview",
+        "desc": "Work an order out against your real account and see its cost and warnings. Nothing is submitted, and nothing is saved."
+      },
+      "staged_orders": {
+        "label": "Staged orders",
+        "desc": "Save a draft order into your real account. It is not live, but you can submit it at the broker in one click."
+      },
+      "trading": {
+        "label": "Live orders",
+        "desc": "Buy, sell, replace and cancel with real money in your account. Each order asks you first unless you change your trading permission in Settings.",
+        "needs": "Needs Account and positions, so placed orders can be followed."
+      }
+    },
+    "manageTradingPermission": "Change in Settings",
+    "manageTradingPermissionLabel": "Manage trading permission",
+    "orders": "Orders"
+  },
+  "detail": {
+    "orderApprovalLive": "Ask before every live order",
+    "orderApprovalLiveDesc": "Your trading permission lets live orders go out without your approval. Turn this on to keep asking for this brokerage.",
+    "orderApprovalPaper": "Ask before every paper order",
+    "orderApprovalPaperDesc": "Paper orders spend nothing, so they run without stopping. Turn this on to confirm each one anyway.",
+    "orderApprovalStaged": "Ask before staging an order at the broker",
+    "orderApprovalStagedDesc": "Your trading permission lets staged instructions go out without your approval. Turn this on to keep asking for this brokerage.",
+    "orderApprovalLiveLockedDesc": "Always on under your trading permission. To let live orders go out without your approval, <setting>change your trading permission</setting>.",
+    "orderApprovalStagedLockedDesc": "Always on under your trading permission. To let staged instructions go out without your approval, <setting>change your trading permission</setting>.",
+    "orderModeLive": "live",
+    "orderModePaper": "paper",
+    "orderModeStaged": "staged",
+    "orderModeTitle": "The kind of order this tool acts on"
+  }
+}

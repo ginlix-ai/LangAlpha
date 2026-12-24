@@ -13,7 +13,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { refreshArtifactThreads } from '@/lib/artifactCache';
 import { registerAuthReset } from '@/lib/authResets';
 import { queryKeys } from '@/lib/queryKeys';
-import { isArchivedThreadsKey, mapThreadCacheEntry, patchThreadRows } from '@/lib/threadRowActions';
+import { isArchivedThreadsKey, isGroupChatsKey, mapThreadCacheEntry, patchThreadRows } from '@/lib/threadRowActions';
 import type { SearchThreadHit } from '@/api/search';
 import { pruneThread } from '@/lib/threadLifecycle/store';
 import type { Thread } from '@/types/api';
@@ -32,20 +32,26 @@ export function insertOptimisticThread(queryClient: QueryClient, thread: Thread)
       // Page 0 only — an infinite list's later pages are older slices.
       headOnly: true,
       // A just-created thread is never archived, so the gallery's archived
-      // view (same prefix) must not receive it.
-      skipKey: isArchivedThreadsKey,
+      // view (same prefix) must not receive it. A group chat goes only to the
+      // group chat lists, and any other thread only to the others.
+      skipKey: (key) => isArchivedThreadsKey(key) || isGroupChatsKey(key) !== !!thread.group_chat,
     },
   );
 }
 
 /**
- * Read a workspace's thread lists, the recent threads and the palette's
- * search answers again once the server holds a change to one of their rows.
+ * Read a workspace's thread lists, the recent threads, the bots' lists and
+ * the palette's search answers again once the server holds a change to one
+ * of their rows.
  */
 export function refreshThreadLists(queryClient: QueryClient, workspaceId: string): void {
   void queryClient.invalidateQueries({ queryKey: queryKeys.threads.byWorkspace(workspaceId) });
   void queryClient.invalidateQueries({ queryKey: queryKeys.threads.recentAll() });
   void queryClient.invalidateQueries({ queryKey: queryKeys.threads.searchAll() });
+  // A bot's list holds threads of every workspace, and the change may have
+  // taken this one's row out of it already (an archive), so all are read
+  // again: a person has a few bots.
+  void queryClient.invalidateQueries({ queryKey: queryKeys.threads.byBotAll() });
 }
 
 /**
@@ -70,6 +76,45 @@ export function dropThreadFromViews(
   );
   refreshArtifactThreads(queryClient);
   pruneThread(threadId);
+}
+
+/**
+ * A thread's handle into the cached rows and detail that hold the thread. A
+ * handle is frozen once it has words, so there is no version to compare: the
+ * server only sends one when it drew or replaced it.
+ */
+export function patchThreadHandle(queryClient: QueryClient, threadId: string, handle: string): void {
+  const apply = <T extends Thread>(row: T): T => (row.handle === handle ? row : { ...row, handle });
+  patchThreadRows(queryClient, queryKeys.threads.all, (rows) =>
+    rows.some((t) => t.thread_id === threadId && t.handle !== handle)
+      ? rows.map((t) => (t.thread_id === threadId ? apply(t) : t))
+      : rows,
+  );
+  queryClient.setQueryData(
+    queryKeys.threads.detail(threadId),
+    (old: Thread | undefined) => (old ? apply(old) : old),
+  );
+}
+
+/**
+ * A thread's model, effort and fast mode, as a save on it answered, into
+ * every cached row of it: the lists, a bot's conversation among them, whose
+ * model and effort are the bot's. The detail moves with the save itself
+ * (`useThreadFieldSave`).
+ */
+export function patchThreadTuning(
+  queryClient: QueryClient,
+  saved: Pick<Thread, 'thread_id' | 'llm_model' | 'reasoning_effort' | 'fast_mode'>,
+): void {
+  const fields = { llm_model: saved.llm_model, reasoning_effort: saved.reasoning_effort, fast_mode: saved.fast_mode };
+  const differs = (t: Thread) => (Object.keys(fields) as (keyof typeof fields)[])
+    .some((k) => fields[k] !== undefined && (t[k] ?? null) !== (fields[k] ?? null));
+  const known = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
+  patchThreadRows(queryClient, queryKeys.threads.all, (rows) =>
+    rows.some((t) => t.thread_id === saved.thread_id && differs(t))
+      ? rows.map((t) => (t.thread_id === saved.thread_id ? { ...t, ...known } : t))
+      : rows,
+  );
 }
 
 /**
@@ -268,19 +313,41 @@ export function patchThreadSeen(
 }
 
 /**
- * The rows a cache entry under the `threads` prefix holds, whichever of its two
- * shapes it is: a plain list (`{threads}`) or the gallery's infinite query
- * (`{pages: [{threads}]}`). Empty for anything else (a detail entry). The
- * palette's search keeps its thread hits under the same prefix, and a hit's
- * `title` is the first message when `has_title` is false.
+ * The rows a cache entry under the `threads` prefix holds: a plain list
+ * (`{threads}`, the bots' conversations among them) or the gallery's infinite
+ * query (`{pages: [{threads}]}`). Empty for anything else (a detail entry).
+ * The palette's search keeps its thread hits under the prefix too, and a
+ * hit's `title` is the first message when `has_title` is false.
  */
 export function threadRowsOf(data: unknown): CachedThreadRow[] {
+  if (Array.isArray(data)) return [];
   const shaped = data as { threads?: unknown; pages?: Array<{ threads?: CachedThreadRow[] } | null> } | null | undefined;
   if (Array.isArray(shaped?.pages)) return shaped.pages.flatMap((page) => page?.threads ?? []);
   return Array.isArray(shaped?.threads) ? (shaped.threads as CachedThreadRow[]) : [];
 }
 
 export type CachedThreadRow = Thread & Partial<Pick<SearchThreadHit, 'has_title'>>;
+
+/**
+ * The first thread the cache holds that `match` accepts: a row in any list
+ * (threadRowsOf) or a thread read on its own.
+ */
+export function cachedThreadRow(
+  qc: QueryClient,
+  match: (row: CachedThreadRow) => boolean,
+): CachedThreadRow | undefined {
+  for (const [, data] of qc.getQueriesData<unknown>({ queryKey: queryKeys.threads.all })) {
+    const rows = threadRowsOf(data);
+    const candidates = rows.length === 0 && isThreadRecord(data) ? [data] : rows;
+    const found = candidates.find((row) => !!row && match(row));
+    if (found) return found;
+  }
+  return undefined;
+}
+
+function isThreadRecord(data: unknown): data is CachedThreadRow {
+  return !!data && typeof data === 'object' && typeof (data as { thread_id?: unknown }).thread_id === 'string';
+}
 
 /** A thread's title from whatever the cache already holds: its detail, or a
  *  row in any list. A search hit with no title of its own carries the first

@@ -26,15 +26,52 @@ from src.server.services.market_targets.listing import (
 from src.server.services.market_targets.window import target_window
 from src.server.services.price_monitor import target_hit, traded_since_close, watched_listing
 from src.server.services.wakeups.price_reading import last_and_base, trigger_level
-from src.tools.wakeups.schedule import PriceAsk, Refused
+from src.tools.wakeups.models import PriceTarget
+from src.tools.wakeups.schedule import Refused
 from src.tools.wakeups.wording import (
     BUILD_TOOL_RESULTS,
     PRICE_ALREADY_MET,
     PRICE_DESC,
     PRICE_DESC_BASES,
     PRICE_REFUSALS,
+    TOOL_RESULTS,
 )
-from src.utils.market_watch import clean_symbols
+from src.packs.finance.watch_list import clean_symbols
+
+PRICE_KINDS = ("above", "below", "pct_up", "pct_down")
+PCT_KINDS = ("pct_up", "pct_down")
+
+
+@dataclass(frozen=True)
+class PriceAsk:
+    """A price entry as written, still owing the checks that need a listing
+    and a price."""
+
+    label: Optional[str]
+    symbol: str  # as the model spelled it
+    kind: str
+    value: float
+    pct_from: Optional[str]  # tool vocabulary; a % kind's default filled in
+
+
+def check_price(price: PriceTarget, *, label: Optional[str], zone: Any, own_zone: bool) -> PriceAsk:
+    """A price entry's own checks, with no I/O (the kind's ``check``). Raises
+    `Refused`. A price reads on its venue's clock, so the entry's zone is not
+    its own."""
+    price_kinds = [k for k in PRICE_KINDS if getattr(price, k) is not None]
+    if len(price_kinds) != 1:
+        raise Refused(BUILD_TOOL_RESULTS["price_one_kind"])
+    price_kind = price_kinds[0]
+    if price.pct_from and price_kind not in PCT_KINDS:
+        raise Refused(TOOL_RESULTS["refused_pct_from"])
+    return PriceAsk(
+        label=label,
+        symbol=price.symbol,
+        kind=price_kind,
+        value=float(getattr(price, price_kind)),
+        pct_from=(price.pct_from or "previous_close") if price_kind in PCT_KINDS else None,
+    )
+
 
 @dataclass(frozen=True)
 class PricePlan:

@@ -29,7 +29,7 @@ function run() {
     throw new Error(url);
   });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  queryClient.setQueryData(queryKeys.features.list(), [{ key: 'claude_code_runtime', enabled: true }]);
+  queryClient.setQueryData(queryKeys.features.list(), { features: [{ key: 'claude_code_runtime', enabled: true }] });
   const routes = { start: vi.fn(async () => ({ authorize_url: 'https://claude.ai/oauth', expires_at: '2099-01-01T00:00:00Z' })) } as unknown as TokenRoutes;
   return { routes, ...renderHookWithProviders(() => useTokenConsent(routes, true), { queryClient }) };
 }

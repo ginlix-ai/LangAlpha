@@ -1,0 +1,34 @@
+# Keeps the pins current. Every third-party action in .github/workflows is
+# pinned to a commit SHA with its version in a trailing comment, and the
+# sandbox image's base (Dockerfile.sandbox) to a digest beside its tag; both
+# stay where they are until something moves them, and this is what does.
+# One grouped pull request a week per ecosystem, and a new release waits a
+# week before it is proposed, so a release that is pulled soon after
+# publishing never reaches a PR.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # Dockerfile.sandbox at the repository root. Only its digest moves: the base
+  # stays on the Ubuntu release the image is written for, and moving to another
+  # is a change to make by hand.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: ubuntu
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      sandbox-base-image:
+        patterns: ["*"]

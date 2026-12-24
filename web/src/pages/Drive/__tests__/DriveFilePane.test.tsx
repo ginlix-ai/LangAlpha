@@ -14,6 +14,7 @@ import { DriveFilePane } from '../components/DriveFilePane';
 import { memoState, resolveFileView, type FileAddress } from '../memoMarks';
 import { driveBodyKey } from '../driveBody';
 import { DriveContext, type DriveContextValue } from '../driveContext';
+import { askStub, personalHere } from './spaceFixture';
 import type { DriveActions } from '../useDriveActions';
 import type { DriveEditor } from '../useDriveEditor';
 
@@ -107,8 +108,8 @@ function renderPane(
   } as unknown as DriveActions;
   const go = vi.fn();
   const ctx: DriveContextValue = {
-    space: SPACE, actions, go, open: vi.fn(), trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, host: 'page' as const, fileCrumbs: false,
-    ask: { rename: vi.fn(), move: vi.fn(), newFolder: vi.fn(), memo: vi.fn() },
+    here: personalHere(SPACE), actions, go, open: vi.fn(), trash: vi.fn(), leaveEditor: vi.fn(), back: vi.fn(), backTo: 'folder' as const, openRoute: vi.fn(), showView: vi.fn(), host: 'page' as const, fileCrumbs: false,
+    ask: askStub(),
   };
   renderWithProviders(
     <DriveContext value={ctx}>

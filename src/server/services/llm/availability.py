@@ -20,6 +20,8 @@ import logging
 from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, NoReturn
 
+from src.config.product import get_product
+
 from . import user_models
 from .capabilities import PlanTier, TierPermits
 
@@ -122,7 +124,7 @@ def raise_oauth_plan_no_api_access(subscription: SubscriptionProvider) -> NoRetu
         detail={
             "message": (
                 f"Your {subscription.account_name} plan doesn't include API access, "
-                "which LangAlpha needs. Use a SpaceXSI API key instead."
+                f"which {get_product().name} needs. Use a SpaceXSI API key instead."
             ),
             "type": "oauth_plan_no_api_access",
             "provider": subscription.id,

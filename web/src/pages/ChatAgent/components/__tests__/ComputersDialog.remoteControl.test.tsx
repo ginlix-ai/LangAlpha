@@ -14,7 +14,7 @@ import userEvent from '@testing-library/user-event';
 import { createTestQueryClient, renderWithProviders } from '@/test/utils';
 import { queryKeys } from '@/lib/queryKeys';
 import type { RemoteControlResult, RemoteControlStatus } from '@/lib/desktop';
-import type { Computer, SshPairingStatus, SshProbeResult } from '@/types/api';
+import type { Computer, ComputerSshHealth, SshPairingStatus, SshProbeResult } from '@/types/api';
 
 // The shell's preload runs before the bundle, so the bridge is in place before
 // any module reads it.
@@ -39,6 +39,7 @@ vi.mock('../../utils/api', async () => {
     getComputerProviders: vi.fn(),
     createComputer: vi.fn(),
     deleteComputer: vi.fn(),
+    setComputerKeepAwake: vi.fn(),
     getWorkspaceQuota: vi.fn(async () => ({ performance: null, max: null, always_on: null })),
     createSshPairing: vi.fn(),
     reconnectComputer: vi.fn(),
@@ -61,6 +62,7 @@ import {
   createComputer,
   createSshPairing,
   deleteComputer,
+  setComputerKeepAwake,
   getComputerProviders,
   getComputers,
   getSshPairing,
@@ -95,9 +97,14 @@ function sshRow(id: string, name: string, fingerprint: string, over: Partial<Com
   return row(id, name, {
     kind: 'ssh',
     root_dir: '/Users/alex/langalpha',
-    ssh: { host: 'alex-mac', port: 22, username: 'alex', fingerprint, tunnel: true, tunnel_connected: true, helper: true },
+    ssh: { host: 'alex-mac', port: 22, username: 'alex', fingerprint, tunnel: true, tunnel_connected: true, helper: true, os: 'Darwin' },
     ...over,
   });
+}
+
+/** What its helper last said, by a helper that has said hello. */
+function said(reason: string): ComputerSshHealth {
+  return { reason, since: null, detail: {}, helper_version: '0.2.0', crashes_24h: 0, reported_at: null };
 }
 
 const PRIMARY = row('c-primary', 'Alpha Research', { is_primary: true, workspace_count: 2 });
@@ -149,7 +156,7 @@ async function settle() {
 }
 
 async function removeRow(user: ReturnType<typeof userEvent.setup>, name: string) {
-  await openDetails(user, name);
+  await openDetails(user, name, 'Manage computer');
   await user.click(screen.getByRole('button', { name: 'Remove' }));
   return screen.findByRole('dialog', { name: `Remove ${name}?` });
 }
@@ -178,15 +185,20 @@ describe('the rows', () => {
     expect(within(box).getByText(/dev@box\.example\.com/)).toBeInTheDocument();
   });
 
-  it("say this Mac is not connected while its tunnel is down", async () => {
+  // Its status is its connection: the words say so, and nothing offers to
+  // start it.
+  it('say this Mac is disconnected while its tunnel is down, offering no Start', async () => {
     const offline = sshRow('c-mac', 'alex-mac', MAC_KEY, {
-      ssh: { host: 'alex-mac', port: 22, username: 'alex', fingerprint: MAC_KEY, tunnel: true, tunnel_connected: false, helper: true },
+      status: 'stopped',
+      ssh: { host: 'alex-mac', port: 22, username: 'alex', fingerprint: MAC_KEY, tunnel: true, tunnel_connected: false, helper: true, os: 'Darwin' },
     });
     mockGetComputers.mockResolvedValue({ computers: [PRIMARY, offline, BOX], total: 3 });
     open();
     const mac = await rowNamed('alex-mac');
-    expect(await within(mac).findByText('Not connected')).toBeInTheDocument();
+    expect(await within(mac).findByText('Disconnected')).toBeInTheDocument();
+    expect(within(mac).queryByText('Stopped')).not.toBeInTheDocument();
     expect(within(mac).queryByText('tunnel offline')).not.toBeInTheDocument();
+    expect(within(mac).queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
   });
 
   it('say a Mac that paired again for another account is connected to it, and offer only Reconnect once stopped', async () => {
@@ -196,7 +208,7 @@ describe('the rows', () => {
       status: 'stopped',
       ssh: {
         host: 'alex-mac', port: 22, username: 'alex', fingerprint: MAC_KEY, tunnel: true, tunnel_connected: false,
-        paired_elsewhere: true, helper: true,
+        paired_elsewhere: true, helper: true, os: 'Darwin',
       },
     });
     mockGetComputers.mockResolvedValue({ computers: [PRIMARY, moved, BOX], total: 3 });
@@ -208,14 +220,14 @@ describe('the rows', () => {
     expect(within(mac).queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
   });
 
-  it('offer Reconnect on a computer still running when its Mac paired elsewhere, stopping it on the way', async () => {
-    const stopped = deferred<{ computer_id: string; status: string }>();
-    (stopComputer as Mock).mockReturnValue(stopped.promise);
+  // The server refuses to stop a machine the user brings, and one that paired
+  // elsewhere has lost its connection anyway, so nothing is stopped first.
+  it('open Reconnect at once on a Mac that paired elsewhere, stopping nothing', async () => {
     const moved = sshRow('c-mac', 'alex-mac', MAC_KEY, {
       status: 'running',
       ssh: {
         host: 'alex-mac', port: 22, username: 'alex', fingerprint: MAC_KEY, tunnel: true, tunnel_connected: false,
-        paired_elsewhere: true, helper: true,
+        paired_elsewhere: true, helper: true, os: 'Darwin',
       },
     });
     mockGetComputers.mockResolvedValue({ computers: [PRIMARY, moved, BOX], total: 3 });
@@ -223,36 +235,8 @@ describe('the rows', () => {
     open();
     const mac = await rowNamed('alex-mac');
     await user.click(await within(mac).findByRole('button', { name: 'Reconnect…' }));
-    await waitFor(() => expect(stopComputer).toHaveBeenCalledWith('c-mac'));
-    // Opened only once it stopped: the reconnect takes no running computer.
-    await expect(screen.findByRole('dialog', { name: 'Reconnect alex-mac' }, { timeout: 500 })).rejects.toThrow();
-    await act(async () => stopped.resolve({ computer_id: 'c-mac', status: 'stopped' }));
     expect(await screen.findByRole('dialog', { name: 'Reconnect alex-mac' })).toBeInTheDocument();
-  });
-
-  it('wait for a stop another caller holds before opening Reconnect', async () => {
-    (stopComputer as Mock).mockResolvedValue({ computer_id: 'c-mac', status: 'stopping' });
-    const moved = sshRow('c-mac', 'alex-mac', MAC_KEY, {
-      status: 'running',
-      ssh: {
-        host: 'alex-mac', port: 22, username: 'alex', fingerprint: MAC_KEY, tunnel: true, tunnel_connected: false,
-        paired_elsewhere: true, helper: true,
-      },
-    });
-    mockGetComputers.mockResolvedValue({ computers: [PRIMARY, moved, BOX], total: 3 });
-    const queryClient = createTestQueryClient();
-    const user = userEvent.setup();
-    renderWithProviders(<ComputersDialog panel={{ view: 'list' }} onClose={() => {}} />, { queryClient });
-    await user.click(await within(await rowNamed('alex-mac')).findByRole('button', { name: 'Reconnect…' }));
-    await waitFor(() => expect(stopComputer).toHaveBeenCalledWith('c-mac'));
-    await expect(screen.findByRole('dialog', { name: 'Reconnect alex-mac' }, { timeout: 500 })).rejects.toThrow();
-    act(() => {
-      queryClient.setQueriesData<{ computers: Computer[] } | undefined>(
-        { queryKey: queryKeys.computers.lists() },
-        (prev) => prev && { ...prev, computers: prev.computers.map((c) => (c.computer_id === 'c-mac' ? { ...c, status: 'stopped' } : c)) },
-      );
-    });
-    expect(await screen.findByRole('dialog', { name: 'Reconnect alex-mac' })).toBeInTheDocument();
+    expect(stopComputer).not.toHaveBeenCalled();
   });
 
   it('drop a start failure from before the Mac paired with another account', async () => {
@@ -260,7 +244,7 @@ describe('the rows', () => {
       status: 'stopped',
       ssh: {
         host: 'alex-mac', port: 22, username: 'alex', fingerprint: MAC_KEY, tunnel: true, tunnel_connected: false,
-        paired_elsewhere: true, helper: true,
+        paired_elsewhere: true, helper: true, os: 'Darwin',
       },
       start_failure: {
         code: 'not_connected', message: 'alex-mac is not connected. Check that it is awake.', owner: null,
@@ -552,6 +536,78 @@ describe('adding a computer', () => {
     expect(disable).not.toHaveBeenCalled();
   });
 
+  // Asked once, with neither answer picked, and the answer is saved on the computer.
+  // Its pairing needed the tunnel up, so its helper has said hello by now,
+  // unless the create's tunnel lookup failed for a moment and read nothing.
+  it.each([
+    ['its hello', said('connected')],
+    ['no health read', null],
+  ])('asks whether the Mac it added stays awake, with %s', async (_, health) => {
+    enable.mockImplementation(async (): Promise<RemoteControlResult> => {
+      getStatus.mockResolvedValue(STATUS);
+      return { ok: true, status: STATUS };
+    });
+    mockPairing.mockResolvedValue(MAC_READY);
+    const added = sshRow('c-mac', 'alex-mac', MAC_KEY, {
+      ssh: { ...MAC.ssh!, os: 'Darwin', keep_awake: null, health },
+    });
+    mockCreate.mockImplementation(async () => {
+      mockGetComputers.mockResolvedValue({ computers: [PRIMARY, added], total: 2 });
+      return added;
+    });
+    const save = setComputerKeepAwake as Mock;
+    save.mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    await turnOnThisMac(user);
+    await screen.findByTestId('ssh-ready');
+    await user.click(screen.getByRole('button', { name: 'Add computer' }));
+
+    const question = await screen.findByRole('dialog', { name: /^Keep this Mac awake while it's plugged in/ });
+    const yes = within(question).getByRole('button', { name: 'Keep awake' });
+    const no = within(question).getByRole('button', { name: 'Let it sleep' });
+    expect(yes).not.toHaveFocus();
+    expect(no).not.toHaveFocus();
+    await user.click(yes);
+    await waitFor(() => expect(save).toHaveBeenCalledWith('c-mac', true));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Keep this Mac awake/ })).toBeNull());
+  });
+
+  // Within one opening, a plain open of the same Mac later does not land there again.
+  it('lands on keep awake once, for the opening that asked for it', async () => {
+    const asleep = sshRow('c-mac', 'alex-mac', MAC_KEY, {
+      status: 'stopped',
+      ssh: { ...MAC.ssh!, os: 'Darwin', tunnel_connected: false, keep_awake: null, health: said('asleep') },
+    });
+    mockGetComputers.mockResolvedValue({ computers: [PRIMARY, asleep, BOX], total: 3 });
+    // Focus is not a fair witness here: the rail leaving drops it in jsdom.
+    const scrolled = vi.fn();
+    const scrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrolled;
+    const landings = () => scrolled.mock.contexts.filter(
+      (el) => (el as Element).querySelector(':scope > [data-testid="keep-awake-question"]'),
+    ).length;
+    try {
+      const user = userEvent.setup();
+      renderWithProviders(
+        <ComputersDialog panel={{ view: 'details', computerId: 'c-mac', focus: 'keepAwake' }} onClose={() => {}} />,
+      );
+      const first = await screen.findByTestId('keep-awake-question');
+      await waitFor(() => expect(first.parentElement).toHaveFocus());
+      expect(landings()).toBe(1);
+
+      await user.click(screen.getByRole('button', { name: 'alex-mac' }));
+      await user.click(screen.getByRole('button', { name: 'Computers' }));
+      // Gone, not leaving: a details still fading out is taken back as it was.
+      await waitFor(() => expect(screen.queryByTestId('keep-awake-question')).toBeNull());
+      await openDetails(user, 'alex-mac', 'Connection');
+      await waitFor(() => expect(screen.getAllByTestId('keep-awake-question')).toHaveLength(1));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(landings()).toBe(1);
+    } finally {
+      Element.prototype.scrollIntoView = scrollIntoView;
+    }
+  });
+
   it('keeps remote control on when the dialog closes before the Mac it added is created', async () => {
     enable.mockImplementation(async (): Promise<RemoteControlResult> => {
       getStatus.mockResolvedValue(STATUS);
@@ -666,9 +722,11 @@ describe('reconnecting this Mac', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Reconnect alex-mac' })).not.toBeInTheDocument());
     const mac = await rowNamed('alex-mac');
     await within(mac).findByText('This Mac');
-    // Start again, rather than Reconnect for a move the reconnect undid.
+    // Not Reconnect for a move the reconnect undid, and never Start: the
+    // machine connects by itself.
     expect(within(mac).queryByRole('button', { name: 'Reconnect…' })).not.toBeInTheDocument();
-    expect(within(mac).getByRole('button', { name: 'Start' })).toBeInTheDocument();
+    expect(within(mac).queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
+    expect(within(mac).getByText('Disconnected')).toBeInTheDocument();
   });
 
   it('waits for a reconnect still in flight before deciding the helper is unused', async () => {

@@ -111,6 +111,99 @@ beforeEach(() => {
 });
 
 describe('pairing', () => {
+  it('offers APT without standalone downloads and keeps the pairing link out of shell commands', async () => {
+    const token = pairing('tok1');
+    mockMint.mockResolvedValueOnce({ ...token, linux_helper_pairing_code: 'abcd1234' });
+    const user = userEvent.setup();
+    open();
+    await pickSsh(user);
+    const linux = await screen.findByRole('button', { name: 'Linux / WSL helper' });
+    expect(screen.getByTestId('ssh-pairing').innerHTML).not.toContain(token.token);
+    await user.click(linux);
+    expect(screen.getByText('abcd1234')).toBeVisible();
+    expect(screen.queryByText(/Standalone/)).toBeNull();
+    expect(screen.queryByRole('link', { name: 'View script' })).toBeNull();
+    expect(screen.getByText('langalpha-helper connect')).toBeVisible();
+    expect(screen.getByTestId('ssh-pairing').innerHTML).not.toContain(token.token);
+    await user.click(screen.getByText('On a restricted network?'));
+    expect(screen.getByText(/separate trusted channel/)).toBeVisible();
+    const guide = screen.getByRole('link', { name: 'Kit installation instructions' });
+    expect(guide).toHaveAttribute('href', 'https://github.com/ginlix-ai/langalpha/blob/main/helper/linux.md#private-ubuntu-2204-installation-kit');
+    expect(guide).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(screen.getByText(/WebSocket on port 443/)).toBeVisible();
+    expect(screen.getByTestId('ssh-pairing').innerHTML).not.toContain(token.token);
+    await user.click(screen.getByText('Install with APT'));
+    const install = screen.getByText(/source_file=\$\(mktemp\)/).textContent!;
+    expect(install).toContain('sha256sum -c - && printf');
+    expect(install).toContain("Package: langalpha-helper:any");
+    expect(install).toContain("'Package: *:any' 'Pin: origin packages.langalpha.ai' 'Pin-Priority: -1'");
+    expect(install).toContain('00-langalpha-helper.pref && sudo install -m 644 "$source_file"');
+    expect(install).toContain('sudo apt install langalpha-helper');
+    expect(install).not.toContain(token.token);
+    await user.click(screen.getByRole('button', { name: 'Show pairing link' }));
+    expect(screen.getByText(token.script_url)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Hide pairing link' }));
+    expect(screen.getByTestId('ssh-pairing').innerHTML).not.toContain(token.token);
+  });
+
+  it.each(['waiting', 'checking', 'tunneling'] as const)('keeps the package link while %s', async (phase) => {
+    mockMint.mockResolvedValueOnce({ ...pairing('tok1'), linux_helper_pairing_code: 'abcd1234' });
+    mockStatus.mockResolvedValue(status({ status: phase, machine: MACHINE }));
+    const user = userEvent.setup();
+    open();
+    await pickSsh(user);
+    await user.click(await screen.findByRole('button', { name: 'Linux / WSL helper' }));
+    expect(screen.getByText('abcd1234')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Get a new link and code' })).toBeNull();
+  });
+
+  it('replaces a failed package pairing without revealing the new link or switching methods', async () => {
+    mockMint.mockResolvedValueOnce({ ...pairing('tok1'), linux_helper_pairing_code: 'abcd1234' })
+      .mockResolvedValueOnce({ ...pairing('tok2'), linux_helper_pairing_code: 'eeee5678' });
+    mockStatus.mockResolvedValueOnce(status({ status: 'failed', machine: MACHINE,
+      error: { code: 'script_failed', message: 'Tunnel failed' } }));
+    const user = userEvent.setup();
+    open();
+    await pickSsh(user);
+    await user.click(await screen.findByRole('button', { name: 'Linux / WSL helper' }));
+    expect(await screen.findByText(/After fixing the problem/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Show pairing link' }));
+    await user.click(screen.getByRole('button', { name: 'Get a new link and code' }));
+    expect(await screen.findByText('eeee5678')).toBeVisible();
+    expect(screen.getByTestId('ssh-pairing').innerHTML).not.toMatch(/tok1|tok2|abcd1234/);
+    await user.click(screen.getByRole('button', { name: 'Show pairing link' }));
+    expect(screen.getByText(pairing('tok2').script_url)).toBeVisible();
+    expect(mockStatus).toHaveBeenLastCalledWith('tok2');
+  });
+
+  it('switches between APT and standalone without changing the pairing', async () => {
+    mockMint.mockResolvedValueOnce({ ...pairing('tok1'), linux_helper_pairing_code: 'abcd1234', linux_helper_command: 'install-helper' });
+    const user = userEvent.setup();
+    open();
+    await pickSsh(user);
+    await user.click(await screen.findByRole('button', { name: 'Linux / WSL helper' }));
+    expect(screen.getByText('Install with APT')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /Standalone/ }));
+    expect(screen.getByText('install-helper')).toBeVisible();
+    expect(screen.queryByText('langalpha-helper connect')).toBeNull();
+    expect(mockMint).toHaveBeenCalledTimes(1);
+  });
+
+  it('switches the command and preview together without minting another token', async () => {
+    mockMint.mockResolvedValueOnce({ ...pairing('tok1'), local_only: true, linux_helper_command: 'install-helper' });
+    const user = userEvent.setup();
+    open();
+    await pickSsh(user);
+    await user.click(await screen.findByRole('button', { name: 'Linux / WSL helper' }));
+    expect(screen.getByText('install-helper')).toBeInTheDocument();
+    expect(screen.getByText(/on the computer running/)).toBeInTheDocument();
+    expect(screen.getByText(/Using a mirror/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View script' })).toHaveAttribute('href', pairing('tok1').script_url.replace('/script', '/linux-helper'));
+    await user.click(screen.getByRole('button', { name: 'SSH server' }));
+    expect(screen.getByText(pairing('tok1').command)).toBeInTheDocument();
+    expect(mockMint).toHaveBeenCalledTimes(1);
+  });
+
   it('mints one command once SSH is picked and waits for the machine', async () => {
     const user = userEvent.setup();
     open();
@@ -138,6 +231,44 @@ describe('pairing', () => {
     open();
     await pickSsh(user);
     expect(await screen.findByText('me@devbox checked in. Connecting...')).toBeInTheDocument();
+  });
+
+  it('shows the detected savings before opting in and recalculates both profiles', async () => {
+    mockStatus.mockResolvedValue({ ...READY, probe: probe({
+      runtime_profiles: true,
+      runtime_estimate: {
+        system_python: true,
+        full: { download_bytes: 544577749, reuse_bytes: 430512344, matches: 58 },
+        minimal: { download_bytes: 78216932, reuse_bytes: 35076390, matches: 26 },
+      },
+    }) });
+    const user = userEvent.setup();
+    open();
+    await pickSsh(user);
+    expect(await screen.findByText('Full 519 MB · Minimal 75 MB')).toBeVisible();
+    expect(screen.getByText(/We recommend reuse/)).toBeVisible();
+    expect(screen.getByText(/System Python 3.12 detected.*58 package matches.*109 MB/)).toBeVisible();
+    await user.click(screen.getByRole('checkbox', { name: 'Reuse Python and local packages' }));
+    expect(screen.getByText('Full 411 MB · Minimal 33 MB')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Minimal' }));
+    expect(screen.getByText(/26 package matches.*41 MB/)).toBeVisible();
+  });
+
+  it('defaults to Full and submits Minimal with opt-in reuse on supported machines', async () => {
+    mockStatus.mockResolvedValue({ ...READY, probe: probe({ runtime_profiles: true }) });
+    const user = userEvent.setup();
+    const submit = open();
+    await pickSsh(user);
+    expect(await screen.findByRole('button', { name: 'Full' })).toHaveAttribute('aria-pressed', 'true');
+    const reuse = screen.getByRole('checkbox', { name: 'Reuse Python and local packages' });
+    expect(reuse).not.toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Minimal' }));
+    await user.click(reuse);
+    expect(screen.getByText(/~\/.langalpha\/wheels/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Add computer' }));
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({
+      ssh: expect.objectContaining({ runtime_profile: 'minimal', reuse_dependencies: true }),
+    }));
   });
 
   it('shows the machine once ready and adds it with the pinned key, the prefilled name and folder', async () => {
@@ -316,6 +447,19 @@ describe('pairing', () => {
 
     expect(mockConnect).toHaveBeenCalledWith('tok1', { host: '198.51.100.7', port: 2222 });
     expect(await screen.findByText('me@198.51.100.7:2222')).toBeInTheDocument();
+  });
+
+  it.each(['key_line_refused', 'key_type_refused'])('offers no address when the machine itself refused the key: %s', async (code) => {
+    mockStatus.mockResolvedValue(status({
+      status: 'failed',
+      machine: MACHINE,
+      error: { code, message: 'The machine refused the key line.' },
+    }));
+    open();
+    await pickSsh(userEvent.setup());
+
+    expect(await screen.findByText('The machine refused the key line.')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Host or SSH command' })).not.toBeInTheDocument();
   });
 
   it('keeps the login the command ran as', async () => {

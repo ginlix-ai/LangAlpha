@@ -4,6 +4,7 @@ import i18n from '@/i18n';
 import { renderWithProviders } from '@/test/utils';
 import { CommentMarker } from '../components/CommentMarker';
 import { DriveContext, type DriveContextValue } from '../driveContext';
+import { personalHere } from './spaceFixture';
 
 const getCommentCounts = vi.hoisted(() => vi.fn());
 vi.mock('@/api/drive', async (importOriginal) => ({
@@ -12,7 +13,7 @@ vi.mock('@/api/drive', async (importOriginal) => ({
 }));
 
 function renderMarkers(space: string, ids: string[], go = vi.fn()) {
-  const ctx = { space, go } as unknown as DriveContextValue;
+  const ctx = { here: personalHere(space), go } as unknown as DriveContextValue;
   return renderWithProviders(
     <DriveContext value={ctx}>
       {ids.map((id) => <CommentMarker key={id} entry={{ id, path: `notes/${id}.md` }} />)}
@@ -67,7 +68,7 @@ describe('a file\'s comment marker in a Drive list', () => {
   it('is a button named by its counts that opens the file with its comment list, not the row it sits in', async () => {
     const go = vi.fn();
     const row = vi.fn();
-    const ctx = { space: 'personal', go } as unknown as DriveContextValue;
+    const ctx = { here: personalHere(), go } as unknown as DriveContextValue;
     renderWithProviders(
       <DriveContext value={ctx}>
         <div onClick={row}><CommentMarker entry={{ id: 'unread', path: 'notes/a.md' }} /></div>

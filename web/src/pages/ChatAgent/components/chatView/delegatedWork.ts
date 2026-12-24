@@ -8,7 +8,7 @@ import type { ChatMessage, RunModel } from '@/types/chat';
 import {
   deriveSubagentStatus,
   isTerminalStatus,
-  type SidebarAgentRow,
+  type SubagentDisplayStatus,
 } from '../../session/subagents/subagentStatus';
 import type { ReportBackOwedThread } from '../../utils/api';
 import { latestRun, type TaskRun } from '../../session/subagents/taskRuns';
@@ -21,10 +21,11 @@ export const ROSTER_IDLE_TURNS = 5;
 
 /**
  * When each turn that started new work here began (epoch ms): typed here,
- * from a chat app, an automation, or handed in by another agent. A report-back
- * only brings finished work in, and steering joins a turn already running. A
- * turn counts once the agent answers it: a send the server refused, or that
- * failed before any reply arrived, keeps its bubble but started nothing.
+ * from a chat app, an automation, or handed in or messaged by another agent.
+ * A report-back only brings finished work in, and steering joins a turn
+ * already running. A turn counts once the agent answers it: a send the server
+ * refused, or that failed before any reply arrived, keeps its bubble but
+ * started nothing.
  */
 export function countedTurnStarts(messages: readonly ChatMessage[]): number[] {
   const starts: number[] = [];
@@ -41,7 +42,8 @@ export function countedTurnStarts(messages: readonly ChatMessage[]): number[] {
     // A steer the server refused, left in place with its error.
     if ((m as { queueError?: unknown }).queueError) continue;
     const kind = m.provenance?.kind;
-    unanswered = isReportKind(kind) ? null : m.timestamp.getTime();
+    // Another agent's message can ask for new work, as a hand-off does.
+    unanswered = isReportKind(kind) && kind !== 'agent_message' ? null : m.timestamp.getTime();
   }
   return starts;
 }
@@ -69,7 +71,11 @@ function latest(...times: (number | null | undefined)[]): number | null {
   return best;
 }
 
-export interface RosterTask extends SidebarAgentRow {
+export interface RosterTask {
+  id: string;
+  name: string;
+  description: string;
+  status: SubagentDisplayStatus;
   running: boolean;
   /** The subagent's role (`research`, `data-prep`, …), when one is known. */
   type?: string;
@@ -105,7 +111,7 @@ interface TaskDraft {
   name: string;
   description: string;
   type?: string;
-  status: SidebarAgentRow['status'];
+  status: SubagentDisplayStatus;
   lastActivityMs: number | null;
 }
 
@@ -199,7 +205,6 @@ export function taskRoster({
       description: draft.description,
       type: draft.type,
       model: latestRun(runsOf(id))?.model,
-      isMainAgent: false,
       status: draft.status,
       running,
       lastActivityMs: draft.lastActivityMs,
@@ -277,7 +282,7 @@ export function analystCandidates(
       continue;
     }
     if (m.role !== 'assistant') continue;
-    for (const proposal of Object.values(m.ptcAgentProposals ?? {})) {
+    for (const proposal of Object.values(m.analystProposals ?? {})) {
       if (!proposal.thread_id) continue;
       note({
         threadId: proposal.thread_id,
@@ -291,7 +296,7 @@ export function analystCandidates(
     }
     for (const proc of Object.values(m.toolCallProcesses)) {
       const card = preapprovedCardOf(proc);
-      const threadId = card?.type === 'ptc_agent' ? str(card.proposal.thread_id) : null;
+      const threadId = card?.type === 'delegate_to_analyst' ? str(card.proposal.thread_id) : null;
       if (!card || !threadId) continue;
       note({
         threadId,

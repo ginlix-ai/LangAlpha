@@ -15,6 +15,7 @@ import {
 import { applyTemplate, type TemplateId } from '../templates';
 import { timeIn } from '../moments';
 import type { Automation } from '@/types/automation';
+import type { PriceTriggerConfig } from '@/packs/finance/automations/types';
 
 const en = i18n.getFixedT('en-US');
 const HOME = 'home-1';
@@ -87,7 +88,7 @@ describe('formStateToPayload', () => {
     const tc = formStateToPayload(
       priceForm({ price_symbol: 'TSLA', price_condition_type: 'pct_change_above', price_value: '5', price_reference: 'day_open' }),
       HOME,
-    ).trigger_config;
+    ).trigger_config as PriceTriggerConfig | undefined;
     expect(tc?.conditions[0].reference).toBe('day_open');
   });
 
@@ -413,12 +414,12 @@ describe('formStateToUpdatePayload', () => {
   });
 
   it('rebuilds only the part that changed', () => {
-    const symbol = edit(priceAutomation, (f) => ({ ...f, price_symbol: 'aapl' })).trigger_config;
+    const symbol = edit(priceAutomation, (f) => ({ ...f, price_symbol: 'aapl' })).trigger_config as PriceTriggerConfig | undefined;
     expect(symbol?.symbol).toBe('AAPL');
     expect(symbol).not.toHaveProperty('market');
     expect(symbol?.retrigger.cooldown_seconds).toBe(15_000);
 
-    const cooldown = edit(priceAutomation, (f) => ({ ...f, price_cooldown_minutes: '300' })).trigger_config;
+    const cooldown = edit(priceAutomation, (f) => ({ ...f, price_cooldown_minutes: '300' })).trigger_config as PriceTriggerConfig | undefined;
     expect(cooldown?.retrigger).toEqual({ mode: 'recurring', cooldown_seconds: 18_000 });
     expect(cooldown?.conditions).toHaveLength(2);
   });

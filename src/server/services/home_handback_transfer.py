@@ -28,8 +28,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-from ptc_agent.core.paths import TRANSIENT_ROOT_PREFIX, WorkspaceLayout
-from ptc_agent.core.sandbox.runtime import STREAM_CHUNK_BYTES
+from harness.core.paths import TRANSIENT_ROOT_PREFIX, WorkspaceLayout
+from harness.core.sandbox.runtime import STREAM_CHUNK_BYTES
 from src.server.services.persistence.transfer import (
     EXCLUDE_BASENAMES,
     EXCLUDE_DIR_NAMES,

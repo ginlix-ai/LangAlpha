@@ -1,0 +1,9 @@
+provider: blockrun.ai
+endpoint: /api/v1/pm/kalshi/trades
+max_cost_usd: 0.02
+places:
+  ticker: query
+  limit: query
+  pagination_key: query
+records: trades
+next: pagination.pagination_key

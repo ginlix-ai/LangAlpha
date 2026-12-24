@@ -1,0 +1,7 @@
+provider: tikhub
+endpoint: /api/v1/zhihu/web/fetch_comment_v5
+max_cost_usd: 0.0025
+places: {answer_id: query, order_by: query, offset: query}
+records: data
+next: paging.next
+total: paging.totals

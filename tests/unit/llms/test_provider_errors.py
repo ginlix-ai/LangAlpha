@@ -1,30 +1,34 @@
 """Why a provider refused a call, read from what it sent: each case is a body
 seen in production or the shape the provider's own client parses."""
 
+import functools
 from datetime import datetime, timezone
 
 import anthropic
-import httpx
+import httpx2
 import openai
 import pytest
 
 from src.llms.claude_code import ClaudeTurnFailed
 from src.llms.provider_errors import is_terminal_refusal, read_refusal
 
-_REQUEST = httpx.Request("POST", "https://provider.example/v1/responses")
+_REQUEST = httpx2.Request("POST", "https://provider.example/v1/responses")
 RESET = 1793116811
 
 
-def _openai(status: int, body: dict, headers: dict | None = None) -> openai.APIStatusError:
-    response = httpx.Response(status, request=_REQUEST, json=body, headers=headers or {})
-    cls = openai.RateLimitError if status == 429 else openai.APIStatusError
-    return cls(f"Error code: {status}", response=response, body=body)
+def _refused(sdk, status: int, body: dict | str, headers: dict | None = None):
+    """The error ``sdk`` itself raises for this response: what it keeps of a
+    body, and what it prints, are the SDK's to decide."""
+    import src.llms  # noqa: F401  # installs the SDK patches
+
+    kind = {"text": body} if isinstance(body, str) else {"json": body}
+    response = httpx2.Response(status, request=_REQUEST, headers=headers or {}, **kind)
+    client = (openai.OpenAI if sdk is openai else anthropic.Anthropic)(api_key="k")
+    return client._make_status_error_from_response(response)
 
 
-def _anthropic(status: int, body: dict, headers: dict | None = None) -> anthropic.APIStatusError:
-    response = httpx.Response(status, request=_REQUEST, json=body, headers=headers or {})
-    cls = anthropic.RateLimitError if status == 429 else anthropic.APIStatusError
-    return cls(f"Error code: {status}", response=response, body=body)
+_openai = functools.partial(_refused, openai)
+_anthropic = functools.partial(_refused, anthropic)
 
 
 _CODEX_LIMIT = {"error": {
@@ -226,3 +230,36 @@ def test_a_claude_code_turn_its_plan_stopped_is_that_plans_limit():
         raise RuntimeError("turn failed") from ClaudeTurnFailed("plan_exhausted", "")
     except RuntimeError as exc:
         assert read_refusal(exc).reason == "plan_limit"
+
+
+@pytest.mark.parametrize("body", [
+    {"code": "invalid-argument", "error": "Incorrect API key provided."},  # xAI
+    {"detail": "Unsupported parameter: store"},  # Codex
+    "upstream connect error",  # a proxy
+])
+def test_a_refusal_worded_outside_the_message_field_keeps_its_words(body):
+    words = body if isinstance(body, str) else next(v for k, v in body.items() if k != "code")
+    for refused in (_openai, _anthropic):
+        assert words in str(refused(400, body))
+
+
+def test_a_body_that_quotes_the_request_back_is_bounded():
+    assert len(str(_openai(422, {"detail": [{"msg": "bad", "input": "x" * 100_000}]}))) < 3000
+
+
+def test_an_overflow_a_gateway_nests_beside_the_message_is_read():
+    body = {"error": {"message": "Provider returned error", "metadata": {"raw": "maximum context length is 8192 tokens"}}}
+    for refused in (_openai, _anthropic):
+        assert read_refusal(refused(400, body)).reason == "context_too_long"
+
+
+def test_a_body_with_no_message_is_read_whole():
+    body = {"base_resp": {"status_code": 2013, "status_msg": "maximum context length exceeded"}}
+    for refused in (_openai, _anthropic):
+        assert read_refusal(refused(400, body)).reason == "context_too_long"
+
+
+def test_a_field_that_quotes_the_request_names_no_reason():
+    body = {"error": {"type": "rate_limit_error", "message": "Slow down", "input": "insufficient balance, maximum context length"}}
+    for refused in (_openai, _anthropic):
+        assert read_refusal(refused(429, body)).reason == "rate_limited"
