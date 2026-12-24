@@ -746,6 +746,7 @@
       "check": {
         "dns_gateway": "Connection server's address",
         "tcp_gateway": "Connection server",
+        "wss_gateway": "Connection over port 443",
         "https_api": "{{brand}}'s server",
         "gateway_host_key": "Connection server's key",
         "clock": "Clock",
@@ -757,6 +758,7 @@
         "timed_out": "Timed out",
         "refused": "Refused",
         "reset": "Connection reset",
+        "stalled": "Stopped responding",
         "dns": "Name doesn't resolve",
         "tls": "Secure connection failed",
         "http": "Answered with HTTP {{status}}",
@@ -768,6 +770,8 @@
       "why": {
         "dns_gateway": "the connection server's address doesn't resolve",
         "tcp_gateway": "the connection server can't be reached",
+        "wss_gateway": "the connection over port 443 failed ({{failure}})",
+        "and": " and ",
         "https_api": "{{brand}}'s server can't be reached",
         "gateway_host_key": "the connection server's key doesn't match the pairing",
         "clock": "its clock is off",

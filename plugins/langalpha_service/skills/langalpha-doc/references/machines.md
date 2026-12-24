@@ -131,12 +131,15 @@ langalpha-helper run --dir "$D"          # what the service runs
 
 ## Checks
 
-The same checks appear in `health.detail.checks`, in Get diagnostics and in `doctor`. A check that needs an earlier one to pass is left out when it failed, so a blocked port shows as `tcp_gateway` alone.
+The same checks appear in `health.detail.checks`, in Get diagnostics and in `doctor`. A check that needs an earlier one to pass is left out when it failed, so a blocked port shows as `tcp_gateway`, with `wss_gateway` beside it where the machine also tried port 443.
 
 | Check | The user sees | Failure | The user's step |
 |---|---|---|---|
 | `dns_gateway` | Connection server's address | `dns`, `timed_out` | The network cannot look up the connection server. Check the machine is online, turn off any VPN, or try another network. |
 | `tcp_gateway` | Connection server | `timed_out`, `refused`, `reset` | The network blocks outgoing connections to the port `doctor` prints beside it, as office, school and hotel networks and some VPNs do. Try a phone hotspot to confirm, then use another network or ask its admin to allow that port. On WSL, Windows' firewall and VPN apply too: `Test-NetConnection <host> -Port <port>` in PowerShell, with what `doctor` printed, tells Windows' network from WSL's. |
+| `wss_gateway` | Connection over port 443 | `dns`, `timed_out`, `refused` | The way tried when direct SSH fails, shown only when it failed too. As for `tcp_gateway`, for port 443. |
+| | | `tls`, `http_NNN` | As for `https_api`. |
+| | | `reset`, `stalled` | The connection server answered but is busy or stuck, which is the platform's side: wait, and tell the user so. |
 | `https_api` | `<product>`'s server | `dns`, `timed_out`, `refused`, `reset` | As for `tcp_gateway`, for HTTPS. |
 | | | `tls` | Something on the network intercepts HTTPS, or the clock is wrong (see `clock`). Try another network. |
 | | | `http_NNN` | A 5xx is the platform's side: wait, and tell the user so. Any other code comes from the network, often a sign-in page: open a browser on the machine and sign in to the network. |

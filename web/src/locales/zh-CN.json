@@ -741,6 +741,7 @@
       "check": {
         "dns_gateway": "连接服务器地址",
         "tcp_gateway": "连接服务器",
+        "wss_gateway": "443 端口连接",
         "https_api": "{{brand}} 服务器",
         "gateway_host_key": "连接服务器密钥",
         "clock": "系统时钟",
@@ -752,6 +753,7 @@
         "timed_out": "超时",
         "refused": "被拒绝",
         "reset": "连接被重置",
+        "stalled": "停止响应",
         "dns": "无法解析域名",
         "tls": "安全连接失败",
         "http": "返回 HTTP {{status}}",
@@ -763,6 +765,8 @@
       "why": {
         "dns_gateway": "无法解析连接服务器的地址",
         "tcp_gateway": "无法访问连接服务器",
+        "wss_gateway": "通过 443 端口连接失败（{{failure}}）",
+        "and": "，",
         "https_api": "无法访问 {{brand}} 服务器",
         "gateway_host_key": "连接服务器的密钥与配对信息不符",
         "clock": "系统时钟不准",

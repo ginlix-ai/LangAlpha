@@ -216,23 +216,22 @@ def spoken(
     return new
 
 
-def _gateway_unreachable(check: Mapping[str, Any]) -> bool:
-    if check.get("ok"):
-        return False
-    if check.get("name") == "dns_gateway":
-        return True
-    if check.get("name") != "tcp_gateway":
-        return False
-    # A WebSocket handshake can fail after the helper reached the proxy.
-    failure = check.get("failure") or ""
-    return failure != "tls" and not failure.startswith("http_")
+def _blocked(checks: Iterable[Mapping[str, Any]]) -> bool:
+    """Whether the network keeps a machine from the gateway: direct SSH did
+    not get through, and nothing answered its WebSocket route either. That
+    route fails as ``reset`` or ``stalled`` only past TLS, as when the gateway
+    is busy or hung."""
+    failed = {c.get("name"): c.get("failure") or "" for c in checks if not c.get("ok")}
+    relay = failed.get("wss_gateway", "")
+    answered = relay in ("tls", "reset", "stalled") or relay.startswith("http_")
+    return not answered and not failed.keys().isdisjoint(("dns_gateway", "tcp_gateway"))
 
 
 def from_report(stored: Stored, report: Mapping[str, Any], now: datetime) -> Stored:
     """*stored* after a signed failure report, *report* its validated body
-    as JSON (``HelperReport``): blocked when its checks show the gateway
-    unreachable, else failing. The report is the detail."""
-    blocked = any(_gateway_unreachable(check) for check in report.get("checks") or ())
+    as JSON (``HelperReport``): blocked when its checks show the
+    network in the way, else failing. The report is the detail."""
+    blocked = _blocked(report.get("checks") or ())
     return _set(
         stored,
         TunnelAwayReason.BLOCKED if blocked else TunnelAwayReason.FAILING,
