@@ -64,13 +64,15 @@ def ssh_gateway_wss_listen_enabled() -> bool:
     return os.getenv("SSH_GATEWAY_WSS_LISTEN") == "1"
 
 
-def ssh_gateway_wss_offer() -> str | None:
-    """Offer only one route. Old helpers ignore a separate HTTPS host."""
+def ssh_gateway_wss_offer() -> tuple[str, str] | None:
+    """The WebSocket route machines are told, as the word and value both a
+    pairing's answer and the gateway's ``settings`` say it with. Offer only one
+    route. Old helpers ignore a separate HTTPS host."""
     if os.getenv("SSH_GATEWAY_WSS") != "1":
         return None
     host = os.getenv("SSH_GATEWAY_WSS_HOST", "").strip()
     if not host:
-        return "gateway_wss=1"
+        return "gateway_wss", "1"
     if (
         len(host) > 253
         or not re.search("[a-zA-Z]", host.rpartition(".")[2])
@@ -81,7 +83,7 @@ def ssh_gateway_wss_offer() -> str | None:
     ):
         logger.error("Invalid SSH_GATEWAY_WSS_HOST, offering direct SSH only")
         return None
-    return f"gateway_wss_host={host}"
+    return "gateway_wss_host", host
 
 
 def channel_gateway_configured() -> bool:

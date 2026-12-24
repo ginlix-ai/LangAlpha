@@ -141,7 +141,7 @@ pub async fn offer(
 // Let the server diagnose the route this helper actually accepted.
 fn confirmation(mut form: Form, paired: &Paired) -> Form {
     form.push(("tunnel_id", paired.tunnel_id.clone()));
-    if paired.websocket != crate::folder::WebSocket::Disabled {
+    if paired.settings.websocket != crate::folder::WebSocket::Disabled {
         form.push(("gateway_wss", "1".into()));
     }
     form
@@ -400,11 +400,9 @@ mod tests {
                 tunnel_id: "7c9e6679-7425-40de-944b-e07fc1f90ae7".into(),
                 gateway_host: "gw.example.com".into(),
                 gateway_port: 2222,
-                websocket: crate::folder::WebSocket::Disabled,
                 gateway_pin: pin,
                 authorized_key: authorized.clone(),
-                api: None,
-                keep_awake: None,
+                settings: Default::default(),
                 removed: None,
             }
         );

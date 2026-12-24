@@ -33,7 +33,7 @@ configMapGenerator:
 # The gateway itself reads only its own environment: from the Secret, the
 # DB_* keys and BYOK_ENCRYPTION_KEY (ssh-gateway.yaml), so the
 # internet-facing pod holds none of the other secrets, and from
-# langalpha-settings the addresses and listener switch below, copied into its pod spec as
+# langalpha-settings the addresses and WebSocket switches below, copied into its pod spec as
 # values rather than referenced, so a change to the backend's other settings
 # never restarts it and drops the tunnels.
 replacements:
@@ -68,3 +68,25 @@ replacements:
           name: ssh-gateway
         fieldPaths:
           - spec.template.spec.containers.[name=ssh-gateway].env.[name=SSH_GATEWAY_WSS_LISTEN].value
+  # The name is matched as a pattern: unanchored, it would also set the
+  # listener switch and the host, whose names start with it.
+  - source:
+      kind: ConfigMap
+      name: langalpha-settings
+      fieldPath: data.SSH_GATEWAY_WSS
+    targets:
+      - select:
+          kind: Deployment
+          name: ssh-gateway
+        fieldPaths:
+          - spec.template.spec.containers.[name=ssh-gateway].env.[name=^SSH_GATEWAY_WSS$].value
+  - source:
+      kind: ConfigMap
+      name: langalpha-settings
+      fieldPath: data.SSH_GATEWAY_WSS_HOST
+    targets:
+      - select:
+          kind: Deployment
+          name: ssh-gateway
+        fieldPaths:
+          - spec.template.spec.containers.[name=ssh-gateway].env.[name=SSH_GATEWAY_WSS_HOST].value

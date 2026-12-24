@@ -584,15 +584,16 @@ restarts it: tunnels drop, and machines reconnect by themselves within
 seconds. Nothing in the code promises that a gateway older than the backend
 works with it, so the kit does not pin it apart. A change to the backend's
 settings restarts it only when it changes the helper's reporting address
-(`SERVER_BASE_URL` or `SERVER_SANDBOX_URL`) or `SSH_GATEWAY_WSS_LISTEN`.
+(`SERVER_BASE_URL` or `SERVER_SANDBOX_URL`) or one of the `SSH_GATEWAY_WSS*`
+settings.
 
 For optional WebSocket fallback, supply a trusted TLS proxy sidecar in the
 gateway pod. Follow the [proxy and rollout checks](../../helper/linux.md#optional-secure-websocket-fallback).
 Merge `SSH_GATEWAY_WSS_LISTEN=1` into `langalpha-settings` for loopback port
 8023. Keep that port out of Services. Route public port 443 to the proxy
 and allow it in your network policy. Only after verifying the route, merge
-`SSH_GATEWAY_WSS=1` to advertise it to new pairings. This second change
-restarts only the backend.
+`SSH_GATEWAY_WSS=1` to offer it to new pairings and to machines already
+paired. The gateway tells those, so this second change restarts it too.
 
 A pod cannot set its own open-file limit. The
 gateway's ceiling is the container runtime's, and it logs a warning at start

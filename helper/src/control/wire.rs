@@ -34,12 +34,15 @@ pub enum FromGateway {
     Other,
 }
 
-/// The computer's choices the helper acts on, and the deployment's API as
-/// the pairing's URL names it. One left out is left as it was.
+/// The computer's choices the helper acts on, the deployment's API as the
+/// pairing's URL names it, and its WebSocket route as a pairing's answer words
+/// it. One left out is left as it was.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct SettingsPatch {
     pub keep_awake: Option<bool>,
     pub api: Option<String>,
+    pub gateway_wss: Option<String>,
+    pub gateway_wss_host: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -176,7 +179,9 @@ mod tests {
             let understood = match &message {
                 FromGateway::Ack { of } => matches!(of.as_str(), "sleeping" | "stopping"),
                 FromGateway::Collect { id, .. } | FromGateway::InventoryV1 { id } => !id.is_empty(),
-                FromGateway::Settings(_) | FromGateway::Removed => true,
+                // Every example sets something, by a name read here.
+                FromGateway::Settings(patch) => *patch != SettingsPatch::default(),
+                FromGateway::Removed => true,
                 FromGateway::Other => false,
             };
             assert!(understood, "the helper would ignore {line}");
@@ -205,6 +210,14 @@ mod tests {
             Some(FromGateway::Settings(SettingsPatch {
                 keep_awake: Some(false),
                 api: Some("https://app.example.com/api/v1".into()),
+                ..Default::default()
+            }))
+        );
+        assert_eq!(
+            read(r#"{"type":"settings","gateway_wss_host":"api.example.com"}"#),
+            Some(FromGateway::Settings(SettingsPatch {
+                gateway_wss_host: Some("api.example.com".into()),
+                ..Default::default()
             }))
         );
         // A setting left out is left as it was.

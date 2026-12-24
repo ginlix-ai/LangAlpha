@@ -372,14 +372,16 @@ pub async fn print(dir: &Path) -> Result<bool> {
     let target = paired.as_ref().map(Paired::target).transpose()?;
     match &paired {
         None => println!("This folder is not paired; only this machine's checks run.\n"),
-        Some(paired) if paired.api.is_none() => println!(
+        Some(paired) if paired.settings.api.is_none() => println!(
             "This pairing predates the helper keeping its deployment's address, \
              which it learns the next time its tunnel connects; until then HTTPS \
              goes unchecked.\n"
         ),
         Some(_) => {}
     }
-    let api = paired.as_ref().and_then(|paired| paired.api.as_deref());
+    let api = paired
+        .as_ref()
+        .and_then(|paired| paired.settings.api.as_deref());
     let checks = run(target.as_ref(), api, Serving::Folder(dir)).await;
     let width = checks.iter().map(|c| c.name.len()).max().unwrap_or(0);
     for check in &checks {

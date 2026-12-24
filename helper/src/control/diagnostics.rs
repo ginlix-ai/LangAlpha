@@ -28,9 +28,8 @@ pub(super) struct Diagnostics {
 impl Diagnostics {
     /// An ask under `id`, answered from the run under way, or from one of
     /// the checks against `target` and `api` started for it.
-    pub(super) fn ask(&mut self, id: String, logs: bool, target: &Target, api: Option<String>) {
+    pub(super) fn ask(&mut self, id: String, logs: bool, target: Target, api: Option<String>) {
         if self.run.is_empty() {
-            let target = target.clone();
             self.run.spawn(async move {
                 doctor::run(Some(&target), api.as_deref(), Serving::Here).await
             });

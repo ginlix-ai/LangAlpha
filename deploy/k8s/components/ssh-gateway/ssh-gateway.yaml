@@ -84,6 +84,11 @@ spec:
               value: 0.0.0.0:2022
             - name: SSH_GATEWAY_WSS_LISTEN
               value: "0"
+            # The WebSocket route the gateway tells machines already paired.
+            - name: SSH_GATEWAY_WSS
+              value: "0"
+            - name: SSH_GATEWAY_WSS_HOST
+              value: ""
             - name: SSH_GATEWAY_DIAL_LISTEN
               value: 0.0.0.0:2023
             # A mass reconnect asks for a connection per tunnel at once; past
