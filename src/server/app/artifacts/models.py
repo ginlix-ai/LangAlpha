@@ -107,6 +107,9 @@ class ArtifactResponse(BaseModel):
     bound_thread_id: str | None
     open_comments: int
     unread: int
+    #: Every comment, resolved ones too: a chart's record is made before its
+    #: first comment, so having one does not say there is anything to list.
+    comment_count: int
     created_at: datetime
     #: A link shared before versions whose files are past the caps: visitors
     #: get a 404 until the owner publishes.

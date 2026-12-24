@@ -74,6 +74,8 @@ export interface Artifact {
   /** Where its comments go until unbound. */
   bound_thread_id: string | null;
   open_comments: number;
+  /** Every comment on it, resolved ones too. Absent from an older server. */
+  comment_count?: number;
   /** Comments holding an agent message the owner has not read (comments, not messages). */
   unread: number;
   created_at: string;

@@ -48,6 +48,7 @@ function ownerStore(kind: TargetKind): CommentStore {
         target,
         extraOpen: others.records.reduce((n, c) => n + c.open_comments, 0),
         extraUnread: others.records.reduce((n, c) => n + c.unread, 0),
+        elsewhere: others.records.some((c) => c.comment_count !== 0),
       },
     };
   }

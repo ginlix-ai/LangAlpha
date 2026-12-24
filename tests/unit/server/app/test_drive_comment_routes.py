@@ -41,7 +41,7 @@ def space(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_counts_are_each_live_file_s_open_and_unread(client, space, monkeypatch):
-    counted = AsyncMock(return_value={_ENTRY: CommentCounts(open=2, unread=1)})
+    counted = AsyncMock(return_value={_ENTRY: CommentCounts(open=2, unread=1, total=3)})
     monkeypatch.setattr(drive_routes.artifacts_db, "drive_comment_counts", counted)
 
     resp = await client.get("/api/v1/drive/personal/comment-counts")

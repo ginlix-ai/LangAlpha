@@ -256,12 +256,12 @@ def test_only_agent_messages_past_the_cursor_are_unread():
 async def test_an_artifact_counts_its_unread_comments_not_their_messages(mock_cursor):
     mock_cursor.fetchone.return_value = None
     assert await artifacts.comment_counts(_A, user_id=_U) == artifacts.CommentCounts(
-        open=0, unread=0
+        open=0, unread=0, total=0
     )
 
-    mock_cursor.fetchone.return_value = {"open": 3, "unread": 2}
+    mock_cursor.fetchone.return_value = {"open": 3, "unread": 2, "total": 5}
     counts = await artifacts.comment_counts(_A, user_id=_U)
-    assert (counts.open, counts.unread) == (3, 2)
+    assert (counts.open, counts.unread, counts.total) == (3, 2, 5)
     sql = _calls(mock_cursor)[-1][0]
     assert "COUNT(*) FILTER (WHERE c.status = 'open')::int AS open" in sql
     assert "SUM(" not in sql

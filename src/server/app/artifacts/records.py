@@ -244,7 +244,7 @@ async def _response(
     counts = (
         await artifacts_db.comment_counts(artifact.artifact_id, user_id=user_id)
         if space is None
-        else artifacts_db.CommentCounts(0, 0)
+        else artifacts_db.CommentCounts(0, 0, 0)
     )
     teams = await teams_offered(user_id, viewer) if artifact.kind in ("file", "drive_link") else []
     bound = artifact.bound_thread_id
@@ -268,6 +268,7 @@ async def _response(
         bound_thread_id=bound,
         open_comments=counts.open,
         unread=counts.unread,
+        comment_count=counts.total,
         created_at=artifact.created_at,
         legacy_refused=artifact.legacy_refused,
         audience=shown_audience(artifact.audience, artifact.audience_team_id),

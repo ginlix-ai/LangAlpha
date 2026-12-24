@@ -493,7 +493,7 @@ async def test_a_bound_thread_out_of_reach_is_left_out_of_the_artifact():
         bound_thread_id=T, created_at="2026-11-16T00:00:00Z", legacy_refused=None, audience=None,
         kind="file", revision=0,
     )
-    counts = SimpleNamespace(open=0, unread=0)
+    counts = SimpleNamespace(open=0, unread=0, total=0)
     with patch.object(records.artifacts_db, "comment_counts", AsyncMock(return_value=counts)), \
          patch.object(records, "offered", AsyncMock(return_value=["organization"])), \
          patch.object(thread_reach, "hidden", AsyncMock(side_effect=lambda ids, u: set(ids) if u == LEE else set())) as hidden:

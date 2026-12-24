@@ -53,7 +53,7 @@ function kept(workspaceId: string, spot: string) {
 function setup(workspaceId: string) {
   let send: (message: PageToViewer) => void = () => {};
   const post = vi.fn();
-  const ui = { modeTab: 't', listTab: null, showDoc: () => () => {}, setList: vi.fn(), setMode: vi.fn() };
+  const ui = { modeTab: 't', listTab: null, showDoc: () => () => {}, showDraft: vi.fn(), setList: vi.fn(), setMode: vi.fn() };
   const bridge = {
     session: 1,
     path: CHART,

@@ -49,15 +49,13 @@ export const CHART = {
 export const CHAT_X = CHART_W + STRIP_W;
 
 /** The toolbar's right group, laid from the right: the menu, the tools, then
-    the comment list and Comment. */
+    Comment. */
 const BTN = 11;
-/** The list's button sizes to its content, a pixel wider than the rest. */
-const LIST_BTN = 12;
 const GAP = 2;
 const PAD_X = 5;
-/** The Comment button's center, while the list beside it holds no count. */
+/** The Comment button's center, before it has a count to its right. */
 export const COMMENT_BTN = {
-  x: CHART_W - PAD_X - 2 * (BTN + GAP) - (LIST_BTN + GAP) - BTN / 2,
+  x: CHART_W - PAD_X - 2 * (BTN + GAP) - BTN / 2,
   y: HEAD_H + METRICS_H + TOOLS_H / 2 - 0.5,
 };
 
