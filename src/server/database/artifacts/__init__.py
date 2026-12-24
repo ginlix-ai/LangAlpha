@@ -78,6 +78,7 @@ from src.server.database.artifacts.delivery import (
 from src.server.database.artifacts.routing import (
     CommentDestination,
     DestinationRule,
+    DestinationBot,
     Destinations,
     DestinationThread,
     DestinationUnavailable,
@@ -161,6 +162,7 @@ __all__ = [
     "CommentNotFound",
     "DeletedComment",
     "Delivery",
+    "DestinationBot",
     "DestinationRule",
     "DestinationThread",
     "DestinationUnavailable",

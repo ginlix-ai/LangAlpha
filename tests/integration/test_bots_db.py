@@ -4,11 +4,13 @@ never a thread that names a role and no bot."""
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 
 import psycopg
 import pytest
 
+from src.server.database import artifacts
 from src.server.database import bots as bots_db
 from src.server.database.conversation.threads_write import (
     BotConversation,
@@ -176,3 +178,97 @@ async def test_a_persons_delete_takes_every_thread_their_bots_marked(
     cur = await db_conn.execute("SELECT COUNT(*) AS n FROM conversation_threads")
     assert (await cur.fetchone())["n"] == 0
     assert await _roles_without_a_bot(db_conn) == 0
+
+
+async def test_a_file_made_by_work_a_bot_handed_off_is_that_bots(
+    seed_workspace, test_db_pool, db_conn
+):
+    """From any chat; another of the person's bots takes it only once bound,
+    and a deleted one gives it up for good, its conversation brought back
+    included."""
+    user, ws = seed_workspace["user_id"], str(seed_workspace["workspace_id"])
+    bot_id, chat = await _make_bot(test_db_pool, user, ws)
+    other_id, other_chat = await _make_bot(test_db_pool, user, ws)
+    work = await _hand_off(user, ws, chat)
+    record = await artifacts.record_creator(workspace_id=ws, path="cycle.html", thread_id=work)
+
+    async def goes_to(beside=None, *, with_bots=True):
+        found = await artifacts.destinations(
+            user_id=user, artifact_id=record.artifact_id, beside_thread_id=beside,
+            caller=user, with_bots=with_bots,
+        )
+        thread, rule = found.default
+        return found, (rule, thread.thread_id)
+
+    found, picked = await goes_to(other_chat)
+    assert picked == ("bot", chat)
+    # The one that sent the work leads, though the other is beside it.
+    assert [(b.bot_id, b.made) for b in found.bots] == [(bot_id, "work"), (other_id, None)]
+    # Where the person may not use bots, the file goes where it always did.
+    assert (await goes_to(with_bots=False))[1] == ("creator", work)
+
+    await artifacts.bind(
+        user_id=user, artifact_id=record.artifact_id, thread_id=other_chat, caller=user
+    )
+    found, picked = await goes_to(chat)
+    assert picked == ("bound", other_chat)
+    assert found.automatic[1] == "bot"
+
+    await bots_db.delete_bot(other_id, user)
+    assert (await goes_to())[1] == ("bot", chat)
+    await db_conn.execute(
+        "UPDATE conversation_threads SET archived_at = NULL WHERE conversation_thread_id = %s",
+        (other_chat,),
+    )
+    assert (await goes_to())[1] == ("bot", chat)
+
+
+async def test_a_file_assigned_while_its_bot_is_deleted_is_not_kept_for_it(
+    seed_workspace, test_db_pool, db_conn
+):
+    """The delete has let the bot's files go but not committed: an assignment
+    then waits it out and finds the conversation archived, where it would
+    have been left on a thread that takes comments again once brought back."""
+    user, ws = seed_workspace["user_id"], str(seed_workspace["workspace_id"])
+    bot_id, chat = await _make_bot(test_db_pool, user, ws)
+    work = await _hand_off(user, ws, chat)
+    record = await artifacts.record_creator(workspace_id=ws, path="cycle.html", thread_id=work)
+
+    async with test_db_pool.connection() as conn:
+        async with conn.transaction(), conn.cursor() as cur:
+            await cur.execute(
+                "UPDATE conversation_threads SET archived_at = NOW()"
+                " WHERE conversation_thread_id = %s",
+                (chat,),
+            )
+            await bots_db._delete_bots(cur, "bot_id = %s", (bot_id,))
+            assigning = asyncio.create_task(artifacts.bind(
+                user_id=user, artifact_id=record.artifact_id, thread_id=chat, caller=user
+            ))
+            await asyncio.wait({assigning}, timeout=0.5)
+            assert not assigning.done()
+    with pytest.raises(artifacts.DestinationUnavailable):
+        await assigning
+    cur = await db_conn.execute(
+        "SELECT bound_thread_id FROM share_links WHERE artifact_id = %s", (record.artifact_id,)
+    )
+    assert (await cur.fetchone())["bound_thread_id"] is None
+
+
+async def test_a_bots_own_file_is_marked_as_its_and_the_one_beside_comes_next(
+    seed_workspace, test_db_pool
+):
+    user, ws = seed_workspace["user_id"], str(seed_workspace["workspace_id"])
+    maker, chat = await _make_bot(test_db_pool, user, ws)
+    beside, beside_chat = await _make_bot(test_db_pool, user, ws)
+    latest, _latest_chat = await _make_bot(test_db_pool, user, ws)
+    record = await artifacts.record_creator(workspace_id=ws, path="note.md", thread_id=chat)
+
+    found = await artifacts.destinations(
+        user_id=user, artifact_id=record.artifact_id, beside_thread_id=beside_chat,
+        caller=user, with_bots=True,
+    )
+
+    assert [(b.bot_id, b.made) for b in found.bots] == [
+        (maker, "file"), (beside, None), (latest, None),
+    ]

@@ -33,7 +33,7 @@ describe('the "To:" line on the Drive', () => {
         choices={[worked, chief]}
         status={{ kind: 'ready', selected: worked.key }}
         onPick={onPick}
-        search={{ artifactId: 'art-1', onPick: onFound }}
+        search={{ artifactId: 'art-1', bots: [], current: null, onPickBot: vi.fn(), onPick: onFound }}
       />,
     );
 
@@ -52,6 +52,24 @@ describe('the "To:" line on the Drive', () => {
     await user.click(row);
     expect(onFound).toHaveBeenCalledWith(found);
     expect(onPick).not.toHaveBeenCalled();
+  });
+
+  it("lists a bot's conversation as the bot, once", async () => {
+    listDestinationThreads.mockResolvedValue([{ ...found, thread_id: 'th-wren', title: 'Wren chat' }, found]);
+    const wren = { bot_id: 'b1', name: 'Wren', handle: 'wren', avatar: null, thread_id: 'th-wren' };
+    const user = userEvent.setup();
+    renderWithProviders(
+      <CommentDestination
+        choices={[worked, chief]}
+        status={{ kind: 'ready', selected: worked.key }}
+        onPick={vi.fn()}
+        search={{ artifactId: 'art-1', bots: [wren], current: null, onPickBot: vi.fn(), onPick: vi.fn() }}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: /Margin model/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /Another/ }));
+    await screen.findByRole('menuitem', { name: /Q3 notes/ });
+    expect(screen.getByRole('menuitem', { name: /Wren/ })).not.toHaveTextContent('Wren chat');
   });
 
   it('offers no search where the surface does not', async () => {

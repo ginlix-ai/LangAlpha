@@ -217,6 +217,28 @@ describe("a bot's options and photo", () => {
   });
 });
 
+describe('what names a bot elsewhere', () => {
+  it("reads every file's destinations again once a bot is renamed or made", async () => {
+    vi.mocked(listBots).mockResolvedValue([makeBot()]);
+    vi.mocked(updateBot).mockResolvedValue(makeBot({ name: 'Wrenna' }));
+    vi.mocked(createBot).mockResolvedValue(makeBot({ bot_id: 'b2' }));
+    const client = botsClient();
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const key = queryKeys.artifacts.destinations('art-1', null);
+    const stale = () => client.getQueryState(key)?.isInvalidated;
+    const { result } = renderHook(() => ({ update: useUpdateBot('b1'), create: useCreateBot() }), { wrapper });
+
+    client.setQueryData(key, {});
+    await act(async () => { await result.current.update.mutateAsync({ name: 'Wrenna' }); });
+    expect(stale()).toBe(true);
+
+    client.setQueryData(key, {});
+    expect(stale()).toBe(false);
+    await act(async () => { await result.current.create.mutateAsync({} as Parameters<typeof createBot>[0]); });
+    expect(stale()).toBe(true);
+  });
+});
+
 describe("a bot's saves", () => {
   const wrapperFor = (client: ReturnType<typeof botsClient>) => ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>

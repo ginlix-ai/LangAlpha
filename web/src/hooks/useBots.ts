@@ -10,6 +10,7 @@ import {
 import {
   createBot, deleteBot, getBotOptions, listBotThreads, listBots, updateBot, uploadBotPhoto,
 } from '@/api/bots';
+import { refreshBots } from '@/lib/artifactCache';
 import { applyBotPatch, revertBotPatch } from '@/lib/bots';
 import { queryKeys } from '@/lib/queryKeys';
 import { isLiveRunStatus, useThreadRunStates } from '@/lib/threadLifecycle/store';
@@ -205,7 +206,7 @@ export function useCreateBot() {
     mutationFn: (body: BotCreate) => createBot(body),
     onMutate: () => ({ mark: cacheMark(queryClient) }),
     onSuccess: (bot, _body, context) => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.bots.list() });
+      refreshBots(queryClient);
       if (!sameCache(queryClient, context.mark)) return;
       queryClient.setQueryData<Bot[]>(queryKeys.bots.list(), (list) =>
         list && !list.some((b) => b.bot_id === bot.bot_id) ? [bot, ...list] : list);
@@ -259,7 +260,7 @@ export function useUpdateBot(botId: string) {
       queryClient.setQueryData<Bot[]>(queryKeys.bots.list(), (list) => replaceBot(list, bot));
     },
     onSettled: () => {
-      if (!laterSave(queryClient, botId)) void queryClient.invalidateQueries({ queryKey: queryKeys.bots.list() });
+      if (!laterSave(queryClient, botId)) refreshBots(queryClient);
     },
   });
 }
@@ -299,7 +300,7 @@ export function useUploadBotPhoto(botId: string) {
       queryClient.setQueryData<Bot[]>(queryKeys.bots.list(), (list) => replaceBot(list, bot));
     },
     onSettled: () => {
-      if (!laterSave(queryClient, botId)) void queryClient.invalidateQueries({ queryKey: queryKeys.bots.list() });
+      if (!laterSave(queryClient, botId)) refreshBots(queryClient);
     },
   });
 }
@@ -316,7 +317,7 @@ export function useDeleteBot() {
         threads: data.threads.filter((t) => t.thread_id !== bot.thread_id),
       });
       queryClient.removeQueries({ queryKey: queryKeys.threads.byBot(bot.bot_id) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.bots.list() });
+      refreshBots(queryClient);
       if (bot.thread_id) void queryClient.invalidateQueries({ queryKey: queryKeys.threads.detail(bot.thread_id) });
     },
   });

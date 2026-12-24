@@ -49,7 +49,9 @@ VISUAL_EXTENSIONS = IMAGE_EXTENSIONS | DOCUMENT_EXTENSIONS
 # Type alias for operation callback
 OperationCallback = Callable[[dict[str, Any]], None]
 
-_ARTIFACT_SUFFIXES = (".html", ".htm")
+#: The files the agent writes for a reader, who comments on them: a page or a
+#: Markdown report. Code and data it writes along the way need no record.
+_ARTIFACT_SUFFIXES = (".html", ".htm", ".md", ".markdown")
 
 #: A workspace named in place of a folder, at the start or under one.
 _WSREF = re.compile(rf"(?:^@?|/){WSREF_PREFIX}/([^/]*)")
@@ -74,8 +76,8 @@ def _refusal(backend: FilesystemBackend, file_path: str) -> str | None:
 
 
 async def _record_creator(workspace_dir: str, normalized_path: str) -> None:
-    """Name the turn's thread the creator of an HTML file it wrote in its own
-    workspace folder, where comments on the file go by default.
+    """Name the turn's thread the creator of a page or report it wrote in its
+    own workspace folder, where comments on the file go by default.
 
     Never raises: the write already happened, and a file with no creator only
     falls through to the next destination, as every file does on a host that

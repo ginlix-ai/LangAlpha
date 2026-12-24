@@ -76,6 +76,24 @@ html .share-in-app .share-page {
   flex-shrink: 0;
   margin-left: auto;
 }
+/* A phone has no room for the brand's name beside the bot that has the file,
+   so the way home is its mark there. */
+.share-topbar-mark {
+  display: none;
+  width: 18px;
+  height: 18px;
+}
+@media (max-width: 639px) {
+  .share-topbar:has(.file-bot-chip) {
+    padding-inline: 0.75rem;
+  }
+  .share-topbar:has(.file-bot-chip) .share-topbar-mark {
+    display: block;
+  }
+  .share-topbar:has(.file-bot-chip) :is(.share-topbar-brand-name, .share-topbar-sep) {
+    display: none;
+  }
+}
 
 .share-content {
   flex: 1 1 auto;

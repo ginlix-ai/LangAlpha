@@ -292,6 +292,8 @@ async def test_a_new_chief_of_staff_chat_is_offered_only_for_a_file_its_owner_ho
     access = Access("owner", object() if shared else None)
     found = SimpleNamespace(
         default=(None, "new"),
+        automatic=(None, "new"),
+        bots=(),
         artifact=artifact,
         bound=None,
         beside=None,
@@ -301,6 +303,7 @@ async def test_a_new_chief_of_staff_chat_is_offered_only_for_a_file_its_owner_ho
     with (
         patch.object(records, "reached", AsyncMock(return_value=(artifact, access))),
         patch.object(records.artifacts_db, "destinations", AsyncMock(return_value=found)),
+        patch.object(records, "user_feature_enabled", AsyncMock(return_value=False)),
     ):
         resp = await records.get_destinations(artifact.artifact_id, "owner", beside=None)
     assert resp.home_workspace_id == (get_home_workspace_id("owner") if offered else None)
