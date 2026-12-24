@@ -1,5 +1,4 @@
 import React, { useState, useRef, useCallback, useEffect, useId } from 'react';
-import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { X, Upload, FileText, CheckCircle2, Circle, AlertCircle } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -18,7 +17,7 @@ import { createWorkspaceDenialMessage, denialMessage } from '../utils/denialMess
 import { clampWorkspaceName } from '../utils/workspaceName';
 import type { NewWorkspace } from '../hooks/useCreateWorkspace';
 import { useComputers } from '../hooks/useComputers';
-import { useComputerSource } from '../hooks/useComputerSource';
+import { useComputerOptionLabel } from '../hooks/useComputerOptionLabel';
 import { isComputerPreparing, liveComputers, takesWorkspaces } from '../utils/computerStatus';
 import './CreateWorkspaceModal.css';
 
@@ -82,7 +81,7 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
   const choosesComputer = computers.length > 1;
   // Each option says what the machine runs on, so a Mac and a cloud sandbox
   // are told apart here too.
-  const sourceOf = useComputerSource(computers, { enabled: isOpen && choosesComputer });
+  const optionLabel = useComputerOptionLabel(computers, { enabled: isOpen && choosesComputer });
   // The machine the workspace would land on, named or not. A pick that has
   // left the list (deleted elsewhere) falls back to the primary. The fan-out
   // moves its row to running when the preparation ends, which lifts the hold.
@@ -440,7 +439,7 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
           >
             {computers.map((c) => (
               <option key={c.computer_id} value={c.computer_id} disabled={!takesWorkspaces(c)}>
-                {computerOptionLabel(t, c, sourceOf(c))}
+                {optionLabel(c)}
               </option>
             ))}
           </Select>
@@ -644,15 +643,3 @@ function StepRow({ label, status }: StepRowProps) {
 }
 
 export default CreateWorkspaceModal;
-
-/** A machine as the picker lists it: its name, what it runs on where that tells it apart, and whether it is the primary or still preparing. */
-function computerOptionLabel(t: TFunction, computer: Computer, source: string | null): string {
-  const name = source ? t('computer.nameWithSource', '{{name}} · {{source}}', { name: computer.name, source }) : computer.name;
-  const preparing = isComputerPreparing(computer);
-  if (computer.is_primary) {
-    return preparing
-      ? t('computers:computer.primaryPreparingOption', '{{name}} (Primary, Preparing)', { name })
-      : t('computer.primaryOption', '{{name}} (Primary)', { name });
-  }
-  return preparing ? t('computers:computer.preparingOption', '{{name}} (Preparing)', { name }) : name;
-}

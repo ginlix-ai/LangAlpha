@@ -391,6 +391,8 @@
       "primary": "This is your primary computer. Make another computer primary first, and Home moves there.",
       "hasWorkspaces": "A workspace not listed here is on it now. Check the list and try again.",
       "busy": "This computer is busy. Try again in a moment.",
+      "turnActive": "A chat in Home is still running. Wait for it to finish or stop it, then remove this computer.",
+      "commandRunning": "A command is still running on this computer. Wait for it to end or stop it in its chat, then remove this computer.",
       "onlyComputer": "This is your only computer, so it can't be removed. Add another computer first.",
       "handbackOwed": "Files written on this computer while {{mac}} was away haven't been copied back into Home yet. Try again once {{mac}} is back."
     },
@@ -673,6 +675,23 @@
     "removeHome": {
       "failed": "Couldn't move Home, so nothing was removed. Try again.",
       "movedNotRemoved": "Home moved to {{home}}, but {{name}} wasn't removed."
+    },
+    "removeMove": {
+      "stopped": "{{workspace}} couldn't be moved, so {{name}} wasn't removed.",
+      "alreadyMoved_one": "1 workspace has already moved.",
+      "alreadyMoved_other": "{{count}} workspaces have already moved.",
+      "movedNotRemoved": "Its workspaces moved, but {{name}} wasn't removed.",
+      "reason": {
+        "running": "Work started on the computer again.",
+        "busy": "The computer is busy. Try again in a moment.",
+        "noRoom": "The computer doesn't have enough free disk for the move.",
+        "noBackup": "It has no backup to restore from.",
+        "sourceUnavailable": "The computer couldn't be reached to copy its files.",
+        "targetUnavailable": "The computer it was moving to isn't available right now.",
+        "interrupted": "The move was interrupted. Try again.",
+        "cancelled": "The move was cancelled.",
+        "moveInProgress": "Another workspace is already moving. Try again once it has moved."
+      }
     },
     "unsavedReason": {
       "too_large": "Too large to back up here. Move or split it.",

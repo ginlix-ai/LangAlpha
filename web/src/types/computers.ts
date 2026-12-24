@@ -241,15 +241,23 @@ export interface ComputerMakePrimaryIntent {
 }
 
 /**
- * `waiting_for_home` while Home's move `move_id` runs; `home_did_not_move`
+ * `moving_workspaces` while the ones the user keeps go, one at a time;
+ * `workspaces_not_moved` when `workspace_name` could not, so it and the
+ * computer stay; `waiting_for_home` while Home's move `move_id` runs; `home_did_not_move`
  * when it failed or was cancelled, and the computer stays primary;
- * `not_removed` when Home moved but the remove was then refused; `removed`
+ * `not_removed` when all moved but the remove was then refused; `removed`
  * once the computer is gone, `removed` saying what it left behind (null when
  * that was not recorded).
  */
 export interface ComputerRemoval {
-  state: 'waiting_for_home' | 'home_did_not_move' | 'not_removed' | 'removed';
+  state: 'moving_workspaces' | 'workspaces_not_moved' | 'waiting_for_home' | 'home_did_not_move' | 'not_removed' | 'removed';
   move_id: string;
+  /** Workspaces moved off it so far, out of `to_move`. Absent from an older server. */
+  moved?: number;
+  to_move?: number;
+  /** The workspace moving, or the one that could not. */
+  workspace_id?: string | null;
+  workspace_name?: string | null;
   error: ComputerIntentError | null;
   removed?: ComputerRemoveResponse | null;
 }

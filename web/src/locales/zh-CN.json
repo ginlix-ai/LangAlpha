@@ -388,6 +388,8 @@
       "primary": "这是你的默认计算机。请先将另一台计算机设为默认，Home 会随之迁移过去。",
       "hasWorkspaces": "它上面有一个未列出的工作区。请查看列表后重试。",
       "busy": "这台计算机正忙，请稍后再试。",
+      "turnActive": "Home 中有对话仍在运行。请等它结束或先将其停止，再移除这台计算机。",
+      "commandRunning": "这台计算机上有命令仍在运行。请等它结束或在对应的对话中将其停止，再移除这台计算机。",
       "onlyComputer": "这是你唯一的计算机，无法移除。请先添加另一台计算机。",
       "handbackOwed": "{{mac}} 离线期间在这台计算机上写的文件还没复制回 Home。请等 {{mac}} 恢复连接后再试。"
     },
@@ -669,6 +671,23 @@
     "removeHome": {
       "failed": "无法迁移 Home，因此没有移除任何内容。请重试。",
       "movedNotRemoved": "Home 已迁移到 {{home}}，但 {{name}} 没有被移除。"
+    },
+    "removeMove": {
+      "stopped": "{{workspace}} 无法迁移，因此没有移除 {{name}}。",
+      "alreadyMoved_one": "已有 {{count}} 个工作区完成迁移。",
+      "alreadyMoved_other": "已有 {{count}} 个工作区完成迁移。",
+      "movedNotRemoved": "工作区已迁移，但 {{name}} 没有被移除。",
+      "reason": {
+        "running": "这台计算机上又有工作开始运行。",
+        "busy": "这台计算机正忙，请稍后再试。",
+        "noRoom": "这台计算机的可用磁盘空间不足，无法完成迁移。",
+        "noBackup": "它没有可用于恢复的备份。",
+        "sourceUnavailable": "无法连接这台计算机来复制文件。",
+        "targetUnavailable": "目标计算机当前不可用。",
+        "interrupted": "迁移中断，请重试。",
+        "cancelled": "迁移已取消。",
+        "moveInProgress": "另一个工作区正在迁移，请等它完成后再试。"
+      }
     },
     "unsavedReason": {
       "too_large": "文件过大，无法在此备份。请移动或拆分。",

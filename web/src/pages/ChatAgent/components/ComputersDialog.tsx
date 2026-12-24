@@ -8,15 +8,16 @@ import { AnimatePresence } from '@/lib/framer';
 import { SwapCell } from '@/components/ui/crossfade';
 import { ModalShell } from '@/components/ui/ModalShell';
 import { Loader } from '@/components/ui/loader';
+import { useAllWorkspaces } from '@/hooks/useAllWorkspaces';
 import { useWorkspaceCapabilities } from '@/hooks/useSharedWorkspaces';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { workspaceDetailQuery } from '../utils/workspaceQueries';
 import { Button } from '@/components/ui/button';
 import { useHomeWorkspaceId } from '@/hooks/useHomeWorkspace';
 import { CLAUDE_CODE_CONNECTION } from '@/lib/claudeCode';
 import { lazyWithMotion } from '@/lib/lazyWithMotion';
 import { DURATION } from '@/lib/motion';
-import type { Computer, ComputerCreate, ComputerReinstall } from '@/types/api';
+import type { Computer, ComputerCreate, ComputerReinstall, ComputerRemoval, WorkspaceMove } from '@/types/api';
 import type { HomePlacement } from '../utils/api';
 
 import { useComputerProviders, useComputers } from '../hooks/useComputers';
@@ -26,13 +27,16 @@ import { openComputerSpec, type ComputersPanelView, type ComputersReturn } from 
 import {
   deletedBeforeRefusal,
   pendingFor,
+  notMovedMessage,
   primaryName,
   removalEndedMessage,
   removeRefusalMessage,
+  runningOnComputer,
   useComputerActions,
   type ReconnectComputerVariables,
   type RemoveComputerVariables,
 } from '../hooks/useComputerActions';
+import { forgetEndedRemoval, isRemovalActive, useComputerRemoval } from '../hooks/useComputerRemoval';
 import { useTierQuota } from '../hooks/useTierQuota';
 import { isMoveActive, useShowMove, useWorkspaceMove } from '../hooks/useWorkspaceMove';
 import { createRefusalMessage } from './addComputer';
@@ -43,7 +47,7 @@ import type { MachineActions } from './computerParts';
 import './computerCards.css';
 import FilesBackupOffDialog from './FilesBackupOffDialog';
 import KeepAwakeDialog from './KeepAwakeDialog';
-import RemoveComputerDialog from './RemoveComputerDialog';
+import RemoveComputerDialog, { type RemoveChoices } from './RemoveComputerDialog';
 import ReinstallDialog from './ReinstallDialog';
 import MakePrimaryDialog, { type MakePrimaryChoice } from './MakePrimaryDialog';
 import { ClaudeCodeTokenModal, RemoveClaudeCodeTokenDialog } from '@/components/modelAccess/ClaudeCodeToken';
@@ -63,7 +67,7 @@ import { apiErrorObject, apiErrorReason, apiErrorStatus } from '../utils/api';
 import { denialMessage } from '../utils/denialMessage';
 import { folderMarkedOwner } from '../utils/sshLimit';
 import { computerNameTakenMessage } from '../utils/computerName';
-import { liveComputers, ownConnection, ownMachineOffline } from '../utils/computerStatus';
+import { liveComputers, ownConnection, ownMachineOffline, takesWorkspaces } from '../utils/computerStatus';
 import { withCopy } from '@/i18n';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -235,6 +239,7 @@ function ComputersPanel({
     reinstall,
     reconnect,
   } = useComputerActions();
+  const queryClient = useQueryClient();
   // In the desktop app, the row whose host key is this Mac's helper is this Mac.
   const thisMac = useThisMac({ enabled: true });
   useReleaseRefusedRemoteControl(thisMac.status);
@@ -252,16 +257,29 @@ function ComputersPanel({
   const createError = create.error && !createNameError
     ? createRefusalMessage(create.error, t, create.variables?.resource_tier)
     : null;
-  // A removal of the primary waits on Home's move off it, which the server
-  // keeps on the row: one this panel sent, or one still waiting from before
-  // it opened. How one ended is told while that move is Home's latest.
-  const removal = removeTarget?.removal && removeTarget.removal.move_id === homeMove?.move_id ? removeTarget.removal : null;
-  const followingHome = remove.isPending && !!remove.variables?.homeTo;
-  const homeLeaving = followingHome || (removal?.state === 'waiting_for_home' && !!homeMoving);
-  useShowMove(followingHome ? homeId : null);
-  const removeError = remove.error
-    ? removeErrorMessage(remove.error, t, placement)
-    : removal && removeTarget ? removalEndedMessage(removal, { name: removeTarget.name, home: primaryName(computers) }, t) : null;
+  // A removal that moves something off first is read from the server: one this
+  // panel sent, or one from before it opened. Accepted, it goes on by itself
+  // and no longer needs the dialog open.
+  const requesting = !!removeTarget && pendingFor(remove, removeTarget.computer_id);
+  const lastRemoval = removeTarget?.removal;
+  const { data: listed, isPending: listing } = useAllWorkspaces({ enabled: lastRemoval?.state === 'workspaces_not_moved' });
+  const stillThere = !listing && (!listed || listed.workspaces.some(
+    (w) => w.workspace_id === lastRemoval?.workspace_id && w.computer_id === removeTarget?.computer_id,
+  ));
+  const removal = useComputerRemoval(removeTarget?.computer_id ?? null, removalToTell(lastRemoval, homeMove, stillThere));
+  const removing = isRemovalActive(removal) ? removal : null;
+  // Under way after all, so only the request's answer was lost: how the
+  // removal ends is what there is to tell.
+  const answerLost = !!removing && !!remove.error;
+  const { reset: forgetAnswer } = remove;
+  useEffect(() => {
+    if (answerLost) forgetAnswer();
+  }, [answerLost, forgetAnswer]);
+  // Shown here, so no toast tells how it ended too.
+  useShowMove(requesting ? removeTarget.computer_id : null);
+  const removeError = remove.error && !answerLost
+    ? removeErrorMessage(remove.error, t, placement, removeTarget?.name ?? '')
+    : removal && removeTarget && removalEndedMessage(removal, { name: removeTarget.name, home: primaryName(computers) }, t);
   const removeOnlyComputer = apiErrorStatus(remove.error) === 409 && apiErrorObject(remove.error)?.code === 'only_computer';
   // A primary the user brought takes Home with it: these are where Home can
   // go instead. The rest of a hosted primary's removal is never offered.
@@ -294,7 +312,9 @@ function ComputersPanel({
         else setTarget({ action: 'backupOff', id: computerId });
       },
       remove: () => {
-        remove.reset();
+        // One still going keeps its request, which tells how it ends.
+        if (!pendingFor(remove, computerId)) remove.reset();
+        forgetEndedRemoval(queryClient, computerId);
         setTarget({ action: 'remove', id: computerId });
       },
       reinstall: () => {
@@ -351,19 +371,26 @@ function ComputersPanel({
     });
   };
 
+  // The computers a workspace could move to instead of going with this one.
+  const moveTargets = removeTarget
+    ? liveComputers(computers).filter((c) => c.computer_id !== removeTarget.computer_id && takesWorkspaces(c) && !ownMachineOffline(c))
+    : [];
+
   // On a primary, `homeTo` names where Home goes first; the server removes
   // the computer once Home is there, and the removal follows that here.
-  const confirmRemove = (removeKey: boolean, workspaceIds: string[], deleteFiles: boolean, homeTo: string | null) => {
+  const confirmRemove = ({ removeKey, workspaceIds, deleteFiles, homeTo, move, stopRunning }: RemoveChoices) => {
     if (!removeTarget || remove.isPending) return;
     const vars: RemoveComputerVariables = {
       computerId: removeTarget.computer_id,
       name: removeTarget.name,
       removeKey,
       workspaceIds,
+      move: move ?? undefined,
       deleteFiles,
       folder: removeTarget.root_dir,
       fingerprint: removeTarget.ssh?.fingerprint,
       homeTo: homeTo ?? undefined,
+      stopRunning: stopRunning || undefined,
     };
     // Out of its details as it goes, the rail comes back with the card after
     // it in the middle.
@@ -373,7 +400,8 @@ function ComputersPanel({
       onSuccess: ({ workspaces_deleted: deleted, kept }) => {
         // Kept, the row's removal says why, here.
         if (kept) return;
-        setTarget(null);
+        // Closed meanwhile, the dialog may be open for something else by now.
+        setTarget((open) => (open?.action === 'remove' && open.id === vars.computerId ? null : open));
         if (currentWorkspaceId && deleted.includes(currentWorkspaceId)) navigate('/chat');
       },
       onError: (err) => {
@@ -566,16 +594,18 @@ function ComputersPanel({
                 ? { ...placement.left_on_stand_in, homeComputer: placement.computer_name }
                 : null
             }
-            movingHome={homeLeaving}
+            moveTargets={moveTargets}
+            moving={removing}
             onAddComputer={() => {
               setTarget(null);
               openCreate();
             }}
-            onClose={() => { if (!remove.isPending && !homeLeaving) setTarget(null); }}
+            onClose={() => { if (removing || !requesting) setTarget(null); }}
             onConfirm={confirmRemove}
-            busy={remove.isPending || homeLeaving}
+            busy={requesting || !!removing}
             error={removeError}
             onlyComputer={removeOnlyComputer}
+            running={runningOnComputer(remove.error)}
           />
         )}
       </AnimatePresence>
@@ -653,6 +683,17 @@ function ComputersPanel({
   );
 }
 
+/**
+ * What a computer's row says of its last removal. How one that waited on
+ * Home alone ended is old news once Home has moved again since, and that a
+ * workspace could not move is once it is no longer there (`stillThere`).
+ */
+function removalToTell(removal: ComputerRemoval | null | undefined, homeMove: WorkspaceMove | null | undefined, stillThere: boolean) {
+  if (removal?.state === 'workspaces_not_moved' && !stillThere) return null;
+  const endedWithHome = removal?.state === 'home_did_not_move' || (removal?.state === 'not_removed' && !removal.moved);
+  return endedWithHome && removal.move_id !== homeMove?.move_id ? null : removal;
+}
+
 /** The way back's name, for the place the panel closes onto. */
 function returnLabel(t: Translate, place: ComputersReturn): string {
   if (typeof place === 'object') return place.name;
@@ -660,9 +701,16 @@ function returnLabel(t: Translate, place: ComputersReturn): string {
 }
 
 /** A refused remove request: a 409 the route names, in this app's words, else the server's sentence. */
-function removeErrorMessage(err: unknown, t: Translate, placement: HomePlacement | undefined): string {
-  const code = apiErrorStatus(err) === 409 ? apiErrorObject(err)?.code : undefined;
-  return removeRefusalMessage(typeof code === 'string' ? code : undefined, apiErrorReason(err, t), t, placement?.computer_name);
+function removeErrorMessage(err: unknown, t: Translate, placement: HomePlacement | undefined, name: string): string {
+  const refusal = apiErrorStatus(err) === 409 ? apiErrorObject(err) : undefined;
+  const code = typeof refusal?.code === 'string' ? refusal.code : undefined;
+  const reason = apiErrorReason(err, t);
+  // One a move met names its workspace. What runs on the computer holds them
+  // all, and is told as the computer's.
+  if (code && typeof refusal?.workspace_name === 'string' && code !== 'busy' && code !== 'command_running') {
+    return notMovedMessage(refusal.workspace_name, name, { code, message: reason ?? '' }, t);
+  }
+  return removeRefusalMessage(code, reason, t, placement?.computer_name);
 }
 
 export default ComputersDialog;

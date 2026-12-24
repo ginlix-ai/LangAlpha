@@ -231,6 +231,8 @@ export const queryKeys = {
     // the machine), not a projection of the row, so it keys apart from it.
     storageAll: () => [...queryKeys.computers.all, 'storage'],
     storage: (computerId: string) => [...queryKeys.computers.storageAll(), computerId],
+    // How a removal waiting on moves off the computer is going.
+    removal: (computerId: string) => [...queryKeys.computers.all, 'removal', computerId],
     // What a new machine can run on, per user: the plan decides `allowed`.
     providers: () => [...queryKeys.computers.all, 'providers'],
     sshKey: () => [...queryKeys.computers.all, 'ssh-key'],
