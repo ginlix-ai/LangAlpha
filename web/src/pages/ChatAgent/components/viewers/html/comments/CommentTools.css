@@ -1,8 +1,64 @@
-/* An HTML file's comment controls, in its crumb row. */
-.page-comment-mode-btn {
+/* A file's or a chart's comment controls: two halves drawn as one button,
+   each in the look of the buttons beside it (`HALVES`, CommentTools.tsx). */
+.comment-tools {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+/* The edge between them is one line, and whole on the half that is held on. */
+button.comment-tools-half {
+  position: relative;
+  /* Half of a button does not press in by itself. */
+  scale: none;
+  /* A finger's room is above and below: beside it is the other half. */
+  --tap-target-w: 100%;
+}
+@media (pointer: coarse) {
+  .comment-tools > button.comment-tools-list {
+    min-width: 36px;
+  }
+}
+.comment-tools > button.comment-tools-half:not(:last-child) {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.comment-tools > button.comment-tools-half:not(:first-child) {
+  margin-inline-start: -1px;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+/* At rest only the first half draws it: over each other, two see-through
+   edges make a darker one. */
+.comment-tools > button.comment-tools-half:not(:first-child, :hover, [aria-pressed='true']) {
+  border-inline-start-color: transparent;
+  background-clip: padding-box;
+}
+.comment-tools > button.comment-tools-half:is([aria-pressed='true'], :focus-visible) {
+  z-index: 1;
+}
+.comment-tools > button.comment-tools-list {
+  gap: 0;
+  font-variant-numeric: tabular-nums;
+}
+/* On: dark, the neutral primary, so the mode reads as held down. */
+.comment-tools > button.comment-tools-half.is-on,
+.comment-tools > button.comment-tools-half.is-on:hover {
+  color: var(--color-btn-primary-text);
+  background-color: var(--color-btn-primary-bg);
+  border-color: var(--color-btn-primary-bg);
+}
+/* Its list open. */
+.comment-tools > button.comment-tools-list.is-open[aria-pressed='true'] {
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-hover);
+}
+
+/* The halves in a file's crumb row. */
+.page-comment-half {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
+  min-width: 24px;
   height: 24px;
   padding: 0 8px;
   border-radius: 6px;
@@ -12,30 +68,21 @@
   background: none;
   border: 1px solid var(--color-border-muted);
   cursor: pointer;
+  transition: color var(--motion-quick) var(--ease-out), background-color var(--motion-quick) var(--ease-out);
 }
-.page-comment-mode-btn:hover:not(:disabled) {
+.page-comment-half.comment-tools-list {
+  padding: 0 6px;
+}
+.page-comment-half:hover {
   color: var(--color-text-primary);
   background-color: var(--color-bg-hover);
 }
 /* A published version is read only: the mode waits for the live file. */
-.page-comment-mode-btn:disabled {
+.comment-tools-half[aria-disabled='true'] {
   opacity: 0.5;
-  cursor: default;
-}
-/* On: dark, the neutral primary, so the mode reads as held down. */
-.page-comment-mode-btn.is-on,
-.page-comment-mode-btn.is-on:hover {
-  color: var(--color-btn-primary-text);
-  background-color: var(--color-btn-primary-bg);
-  border-color: var(--color-btn-primary-bg);
+  pointer-events: none;
 }
 
-/* No gap: each count brings its room inside the width it opens. */
-.page-comment-list-btn {
-  display: inline-flex;
-  align-items: center;
-  font-size: 0.75rem;
-}
 /* Replies the owner has not read: the unread mark's amber, as a small chip.
    `pre` keeps the space between the number and its words, which sit in flex
    items of their own so the number can roll alone. */

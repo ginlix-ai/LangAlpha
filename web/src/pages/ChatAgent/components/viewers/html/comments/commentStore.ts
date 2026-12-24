@@ -61,8 +61,8 @@ export interface CommentTally {
   /** The comments it counts, the surface's filter not yet applied; undefined until read. */
   comments: readonly ArtifactComment[] | undefined;
   failed: boolean;
-  /** The owner's record, which Send all reads, and the open and unread comments of a chart's other timeframes. */
-  record?: { artifact: Artifact | null | undefined; target: ArtifactTarget; extraOpen: number; extraUnread: number };
+  /** The owner's record, which Send all reads, and a chart's other timeframes: their open and unread comments, and whether any holds a comment. */
+  record?: { artifact: Artifact | null | undefined; target: ArtifactTarget; extraOpen: number; extraUnread: number; elsewhere: boolean };
 }
 
 export interface SendingAsk {
