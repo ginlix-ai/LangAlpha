@@ -588,10 +588,12 @@ async def _through_gateway(
     The gateway only relays bytes: the handshake, the pinned host key and the
     owner's key are between this process and the machine. A gateway
     connection that died while idle is found out by the channel it fails to
-    open, and dialed again once.
+    open, and dialed again once; one that closes under that dial too is a
+    gateway not answering, never the machine refusing.
     """
     gateway = _gateway()
-    for attempt in range(2):
+    closed: BaseException | None = None
+    for _ in range(2):
         conn = await gateway.connection()
         handshake = Handshake()
         try:
@@ -606,10 +608,11 @@ async def _through_gateway(
             # A connection that is closing refuses new channels a loop turn
             # before it reads as closed.
             await asyncio.sleep(0)
-            if attempt == 0 and conn.is_closed():
+            if conn.is_closed():
                 # Including a ChannelOpenError: asyncssh answers a channel
                 # asked of a connection already gone with one.
                 gateway.drop(conn)
+                closed = e
                 continue
             if isinstance(e, asyncssh.ChannelOpenError):
                 raise _tunnel_error(target, e) from e
@@ -626,7 +629,7 @@ async def _through_gateway(
             ) from e
         _log_negotiated(machine, "tunnel")
         return machine
-    raise AssertionError("unreachable")  # pragma: no cover
+    raise SSHConnectError("gateway_unreachable", _GATEWAY_DOWN) from closed
 
 
 # -- Connecting -----------------------------------------------------------------
