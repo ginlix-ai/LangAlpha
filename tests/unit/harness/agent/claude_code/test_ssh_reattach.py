@@ -93,8 +93,8 @@ async def test_a_machine_that_does_not_answer_again_ends_the_read_and_its_cli_en
     """Past the wait the read ends the turn, stopped to be resumed where the
     launcher says, else as a lost connection, and the supervisor ends the
     CLI once nothing has attached for its grace, saying so."""
-    monkeypatch.setattr(ssh_launcher, "RECONNECT_WAIT_S", 1)
-    monkeypatch.setattr(ssh_launcher, "DETACHED_GRACE_S", 1)
+    monkeypatch.setattr(ssh_launcher, "RECONNECT_WAIT_S" if resumes else "UNRESUMED_WAIT_S", 1)
+    monkeypatch.setattr(ssh_launcher, "DETACHED_MARGIN_S", 0)
     _, launcher = _local(tmp_path, monkeypatch, str(_echo_cli(tmp_path)))
     one = launcher(resumes=resumes)
     prepared = await one._lay_out(await one.ready(), None)
@@ -111,6 +111,31 @@ async def test_a_machine_that_does_not_answer_again_ends_the_read_and_its_cli_en
         await _next(messages)
     assert getattr(lost.value, "kind", None) == (COMPUTER_LOST if resumes else None)
     assert await asyncio.to_thread(_ended, Path(prepared.config_dir)) == detach.GRACE_KILLED
+    await transport.close()
+
+
+@pytest.mark.needs_host("unix_socket")
+@pytest.mark.asyncio
+async def test_a_turn_nothing_resumes_waits_longer_for_its_machine(tmp_path, monkeypatch):
+    """A machine back only after the wait of a turn that would be resumed
+    still finds the same CLI, and the turn goes on."""
+    monkeypatch.setattr(ssh_launcher, "RECONNECT_WAIT_S", 0.2)
+    _, launcher = _local(tmp_path, monkeypatch, str(_echo_cli(tmp_path)))
+    one = launcher(resumes=False)
+    transport = await _started(one)
+    messages = transport.read_messages()
+    machine, back = one.machine, time.monotonic() + 1
+
+    async def late():
+        if time.monotonic() < back:
+            raise ConnectionRefusedError("the tunnel is down")
+        return await machine.link()
+
+    one.machine = Machine(late, machine.root)
+    _drop(transport)
+    await transport.write('{"n": 1}\n')
+    assert (await _next(messages))["line"] == {"n": 1}
+    assert time.monotonic() >= back
     await transport.close()
 
 
