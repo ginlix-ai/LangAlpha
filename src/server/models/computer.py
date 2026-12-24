@@ -640,19 +640,35 @@ class ComputerMakePrimaryIntent(BaseModel):
 
 
 class ComputerRemovalIntent(BaseModel):
-    """A remove that moves Home off this computer first (``home_to``)."""
+    """A remove that moves workspaces (``ComputerRemoveMove``), Home
+    (``home_to``) or both off this computer first."""
 
     state: Literal[
-        "waiting_for_home", "home_did_not_move", "not_removed", "removed"
+        "moving_workspaces",
+        "workspaces_not_moved",
+        "waiting_for_home",
+        "home_did_not_move",
+        "not_removed",
+        "removed",
     ] = Field(
         description=(
-            "waiting_for_home until Home's move ends; home_did_not_move when it "
+            "moving_workspaces while they go, one at a time; "
+            "workspaces_not_moved when one could not, and it and the computer "
+            "stay; waiting_for_home until Home's move ends; home_did_not_move when it "
             "failed or was cancelled, and the computer stays primary; "
-            "not_removed when Home moved but the remove was then refused; "
+            "not_removed when all moved but the remove was then refused; "
             "removed once the computer is gone"
         )
     )
-    move_id: str = Field(description="Home's move, read at GET /workspaces/{home}/move")
+    move_id: str = Field(
+        description="The move it waits on, or last did, read at GET /workspaces/{id}/move"
+    )
+    moved: int = Field(0, description="Workspaces moved off it so far, which stay moved")
+    to_move: int = Field(0, description="Workspaces to move in all, while and after they do")
+    workspace_id: Optional[str] = Field(
+        None, description="The workspace moving, or the one that could not"
+    )
+    workspace_name: Optional[str] = Field(None, description="Its name as its move began")
     error: Optional[ComputerIntentError] = None
     removed: Optional["ComputerRemoveResponse"] = Field(
         None,
@@ -897,6 +913,27 @@ class ComputerTokenRemoval(BaseModel):
     )
 
 
+class ComputerRemoveMove(BaseModel):
+    """Workspaces a removal moves to another computer first instead of
+    deleting them. Only the app may ask."""
+
+    to: str = Field(description="The computer they move to")
+    workspaces: List[str] = Field(
+        min_length=1,
+        description=(
+            "Moved one after another, ahead of Home. One that can't move keeps "
+            "the computer, and those moved before it stay moved"
+        ),
+    )
+    from_backup: bool = Field(
+        False,
+        description=(
+            "They and Home may come from their last backups when the computer "
+            "can't be reached. Without it, a computer that can't be reached stays"
+        ),
+    )
+
+
 class ComputerRemoveRequest(BaseModel):
     """Request body for removing a computer.
 
@@ -908,9 +945,11 @@ class ComputerRemoveRequest(BaseModel):
         default_factory=list,
         description=(
             "Workspaces on it to delete first, each as its own delete would. "
-            "One on it this does not name keeps the computer, and nothing is deleted"
+            "One on it neither this nor ``move`` names keeps the computer, and "
+            "nothing is deleted"
         ),
     )
+    move: Optional[ComputerRemoveMove] = None
 
 
 class ComputerRemoveResponse(BaseModel):
@@ -938,10 +977,10 @@ class ComputerRemoveResponse(BaseModel):
     move_id: Optional[str] = Field(
         None,
         description=(
-            "Set on a 202: Home is moving to ``home_to`` first, and the computer "
-            "is removed once that move commits. Follow it at GET "
-            "/workspaces/{home}/move, then GET /computers/{id}/removal for how "
-            "it ended"
+            "Set on a 202: workspaces, or Home, are moving to another "
+            "computer first, and the computer is removed once they have. "
+            "This is the first move; follow the removal at GET "
+            "/computers/{id}/removal"
         ),
     )
 

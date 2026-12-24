@@ -12,7 +12,7 @@ import logging
 import time
 from collections.abc import Callable, Collection
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Any, Dict, NamedTuple, Optional
+from typing import TYPE_CHECKING, Any, Awaitable, Dict, NamedTuple, Optional
 
 from harness.core.sandbox.providers import SELF_STOPPING_KINDS, is_machine_kind
 from harness.core.sandbox.runtime import RuntimeState, SandboxTransientError
@@ -21,13 +21,9 @@ from harness.core.session import Session
 from src.observability import safe_add, workspace_created
 from src.server.database.computer import (
     DEFAULT_ROOT_DIR,
-    REMOVAL_INTENT,
-    end_removal_intent,
     get_computer,
     get_computer_for_workspace,
     get_computers_by_status,
-    list_removals_after_home_moves,
-    take_removal_intent,
 )
 from src.server.database.conversation import forget_workspace_exists
 from src.server.database.home_stand_in import stand_in_on
@@ -47,6 +43,7 @@ from src.server.database.workspace import (
     workspace_has_active_work,
     workspace_is_moving,
 )
+from src.server.database.runs.computer_work import runs_for_elsewhere
 from src.server.database.workspace_folders import (
     FOLDER_LAYOUT_VERSION,
     WorkspaceFolderMoving,
@@ -63,6 +60,7 @@ from src.server.contracts.computer_errors import (
     WorkspaceNotFound,
     WorkspaceNotOnComputer,
 )
+from src.server.services import activity
 from src.server.services.computer_manager import ComputerManager
 from src.server.services.computer_manager._sync_turn import wait_for_sync
 from src.server.services.computer_manager._machines import (
@@ -73,6 +71,7 @@ from src.server.services.account import refuse_machine_use
 from src.server.services.computer_manager._types import MachineTarget
 from src.server.services.idle_policy import spared_by_idle_sweep
 from src.server.services.persistence.file import FilePersistenceService
+from src.server.services.removal_moves import RemovalMovesMixin
 
 if TYPE_CHECKING:
     from src.server.services.ssh_removal import MachineLeft
@@ -94,9 +93,6 @@ class RemovedComputer(NamedTuple):
             token=left.token if left else None,
             workspaces_deleted=self.deleted,
         )
-
-
-_HOME_MOVE_CANCELLED = "Home's move was cancelled, so this computer stays."
 
 
 class IdleWindow(NamedTuple):
@@ -122,7 +118,7 @@ STUCK_STOP_RECONCILE_TIMEOUT_S = 150.0
 STUCK_STOP_SWEEP_AFTER_S = 180
 
 
-class WorkspaceManager(ComputerManager):
+class WorkspaceManager(ComputerManager, RemovalMovesMixin):
     """Project-shaped entry points over the machine lifecycle."""
 
     async def create_workspace(
@@ -483,6 +479,7 @@ class WorkspaceManager(ComputerManager):
         delete_files: bool = False,
         on_computer: Optional[str] = None,
         owner_removing: bool = False,
+        go_ahead: Optional[Callable[[], Awaitable[None]]] = None,
     ) -> bool:
         """
         Delete a workspace: the project only, never its machine by itself.
@@ -505,6 +502,8 @@ class WorkspaceManager(ComputerManager):
                 taken elsewhere is left alone.
             owner_removing: Its owner is removing the computer, so a
                 retirement this delete ends in is their remove.
+            go_ahead: Called once the last backup is done, which can take
+                long; raises to leave the workspace after all.
 
         Returns:
             True if deleted successfully
@@ -571,6 +570,8 @@ class WorkspaceManager(ComputerManager):
                         expected_sandbox_id=binding.provider_ref,
                         routine=True,
                     )
+                if go_ahead is not None:
+                    await go_ahead()
 
                 # Soft delete in DB. Before the emptiness decision, so two
                 # deletes racing a machine's last two projects cannot both read
@@ -634,17 +635,21 @@ class WorkspaceManager(ComputerManager):
         *,
         workspace_ids: Optional[Collection[str]] = None,
         home_leaves: bool = False,
+        stopping_work: bool = False,
     ) -> Optional[Retirement]:
         """What would refuse removing ``computer`` with the workspaces
         ``named``, before anything is deleted or anyone asked to approve it:
         the primary or the user's only computer (``removal_refused``), a
         transition, a workspace not named, Home, a workspace a move holds or a
-        run is working in, and files Home's stand-in holds that Home is owed.
+        run is working in, a run the computer hosts for a workspace elsewhere,
+        and files Home's stand-in holds that Home is owed.
         ``workspace_ids`` are the user's on it as the caller read them, read
         here when not given; the stand-in is never one, as it goes with its
         computer (``RetirementMixin._why_machine_is_kept``). ``home_leaves``
         asks for a primary whose Home moves off first: neither its being
-        primary nor Home on it refuses, the move answering for both."""
+        primary nor Home on it refuses, the move answering for both.
+        ``stopping_work`` leaves out the runs, for a caller about to stop them
+        that must first know nothing else refuses."""
         if home_leaves:
             held = self.removal_held({**computer, "is_primary": False})
         else:
@@ -662,10 +667,12 @@ class WorkspaceManager(ComputerManager):
                 continue
             if str(workspace_id) not in shown or (row and is_home_row(row)):
                 return Retirement.HAS_WORKSPACES
-            if await workspace_is_moving(workspace_id) or await workspace_has_active_work(
-                workspace_id
+            if await workspace_is_moving(workspace_id) or (
+                not stopping_work and await workspace_has_active_work(workspace_id)
             ):
                 return Retirement.BUSY
+        if not stopping_work and await runs_for_elsewhere(str(computer["computer_id"])):
+            return Retirement.BUSY
         stand_in = await stand_in_on(computer)
         if stand_in is not None and stand_in.owed:
             return Retirement.HANDBACK_OWED
@@ -677,6 +684,7 @@ class WorkspaceManager(ComputerManager):
         named: Collection[str] = (),
         *,
         delete_files: bool = False,
+        go_ahead: Optional[Callable[[], Awaitable[None]]] = None,
     ) -> list[str]:
         """Remove a computer its owner no longer wants, deleting the workspaces
         on it first, and answer the ones deleted.
@@ -689,6 +697,10 @@ class WorkspaceManager(ComputerManager):
         as its own delete would take it, so a machine the user brought keeps
         its folders unless ``delete_files``. On a provider that builds machines
         the last delete retires the computer, which is this removal done.
+        ``go_ahead`` is called before each step that can't be undone, and
+        raises to stop there: each delete takes a last backup, so what was
+        decided when the first began may no longer hold. A delete calls it
+        again after that backup.
 
         Raises:
             ComputerRemovalRefused: nothing was deleted, or something landed
@@ -707,12 +719,15 @@ class WorkspaceManager(ComputerManager):
             raise ComputerRemovalRefused(held)
         deleted: list[str] = []
         for workspace_id in workspace_ids:
+            if go_ahead is not None:
+                await go_ahead()
             try:
                 await self.delete_workspace(
                     workspace_id,
                     delete_files=delete_files,
                     on_computer=computer_id,
                     owner_removing=True,
+                    go_ahead=go_ahead,
                 )
             except WorkspaceBusyError:
                 # A move or a run that started since the check above.
@@ -724,6 +739,8 @@ class WorkspaceManager(ComputerManager):
             deleted.append(str(workspace_id))
         if workspace_ids and await get_computer(computer_id) is None:
             return deleted
+        if go_ahead is not None:
+            await go_ahead()
         try:
             await self.remove_computer(computer_id)
         except ComputerRemovalRefused as e:
@@ -738,6 +755,7 @@ class WorkspaceManager(ComputerManager):
         *,
         delete_files: bool = False,
         remove_key: bool = True,
+        go_ahead: Optional[Callable[[], Awaitable[None]]] = None,
     ) -> RemovedComputer:
         """``remove_computer_with_workspaces``, then what an ssh computer owes
         its machine (``ssh_removal.leave_machine``), its tunnel released in the
@@ -754,9 +772,16 @@ class WorkspaceManager(ComputerManager):
         computer_id = str(computer["computer_id"])
         user_id = str(computer["user_id"])
         deleted = await self.remove_computer_with_workspaces(
-            computer_id, named, delete_files=delete_files
+            computer_id, named, delete_files=delete_files, go_ahead=go_ahead
         )
         logger.info("Removed computer %s for user %s", computer_id, user_id)
+        activity.record(
+            user_id, activity.Action.COMPUTER_REMOVED, resource=("computer", computer_id),
+            detail={
+                "kind": computer.get("kind"), "name": computer.get("name"),
+                "workspaces_deleted": len(deleted), "files_deleted": delete_files,
+            },
+        )
         if computer.get("kind") != SSH_KIND:
             return RemovedComputer(deleted)
         settings = self.config.sandbox.settings_for(SSH_KIND)
@@ -773,131 +798,6 @@ class WorkspaceManager(ComputerManager):
                 lambda: release_tunnel(user_id, computer, settings=settings),
             )
         return RemovedComputer(deleted, left)
-
-    async def move_home_then_remove(
-        self,
-        computer: Dict[str, Any],
-        home_to: str,
-        named: Collection[str] = (),
-        *,
-        delete_files: bool = False,
-        remove_key: bool = True,
-    ) -> Optional[Dict[str, Any]]:
-        """Remove the user's primary once Home is off it, on ``home_to``.
-
-        Home moves as Make primary moves it (``make_primary``), from its last
-        backup when the machine it lives on can't be reached. None when the flip landed now, Home having nothing to move: the caller
-        removes the computer as any other. Otherwise the move's row, the
-        removal recorded on the computer in the move's claim, for
-        ``remove_after_home_move``, which the move's runner calls as it ends
-        and every worker's sweep calls too.
-
-        Raises:
-            MoveRefused: as Make primary would refuse.
-        """
-        computer_id = str(computer["computer_id"])
-        user_id = str(computer["user_id"])
-        move = await self.make_primary(
-            user_id,
-            home_to,
-            then=lambda: self.remove_after_home_move(computer_id),
-            removal=(
-                computer_id,
-                {
-                    "state": "waiting_for_home",
-                    "delete_workspaces": list(named),
-                    "delete_files": delete_files,
-                    "remove_key": remove_key,
-                },
-            ),
-        )
-        if move is None:
-            return None
-        logger.info(
-            "Computer %s is removed once Home's move %s to %s commits",
-            computer_id, move["move_id"], home_to,
-        )
-        return move
-
-    async def remove_after_home_move(self, computer_id: Optional[str] = None) -> None:
-        """Settle every removal waiting on Home's move off its computer once
-        that move has ended, or only ``computer_id``'s.
-
-        Run when the move's runner ends and by every worker's sweep, so one
-        whose runner died is settled after a restart; each removal is taken
-        by one worker at a time (``take_removal_intent``). Home moved: the
-        computer is removed as its owner asked, a busy one left for the next
-        pass. Home did not: it stays primary, and ``removal`` says why.
-        """
-        from src.server.services.workspace_move import MOVE_MESSAGES
-
-        try:
-            rows = await list_removals_after_home_moves(computer_id)
-        except Exception:
-            logger.exception("Could not list removals waiting on Home's move")
-            return
-        for row in rows:
-            removing = str(row["computer_id"])
-            intent = row["config"][REMOVAL_INTENT]
-            move_id = intent["move_id"]
-            taken_at = await take_removal_intent(removing, move_id)
-            if taken_at is None:
-                continue
-            if row["move_phase"] != "done":
-                error = row.get("move_error") or {}
-                if row["move_phase"] == "cancelled":
-                    code, message = "cancelled", _HOME_MOVE_CANCELLED
-                else:
-                    code = error.get("code") or "unknown"
-                    message = error.get("message") or MOVE_MESSAGES.get(
-                        code, MOVE_MESSAGES["unknown"]
-                    )
-                logger.info(
-                    "Home's move %s off computer %s ended %s (%s); it stays",
-                    move_id, removing, row["move_phase"], code,
-                )
-                await end_removal_intent(
-                    removing,
-                    taken_at,
-                    {"state": "home_did_not_move", "error": {"code": code, "message": message}},
-                )
-                continue
-            try:
-                removed = await self.remove_computer_for_owner(
-                    row,
-                    intent.get("delete_workspaces") or (),
-                    delete_files=bool(intent.get("delete_files")),
-                    remove_key=intent.get("remove_key", True) is not False,
-                )
-            except ComputerRemovalRefused as e:
-                if e.code is Retirement.BUSY:
-                    await end_removal_intent(removing, taken_at)
-                    continue
-                logger.info(
-                    "Home moved off computer %s, but its removal was refused: %s",
-                    removing, e.code,
-                )
-                await end_removal_intent(
-                    removing,
-                    taken_at,
-                    {"state": "not_removed", "error": {"code": str(e.code), "message": str(e)}},
-                )
-            except ValueError:
-                # Removed meanwhile by its owner, which a read of it answers.
-                continue
-            except Exception:
-                logger.exception(
-                    "Could not remove computer %s after Home's move %s", removing, move_id
-                )
-                await end_removal_intent(removing, taken_at)
-            else:
-                # What a removal answering at once would have said, for its
-                # owner to read off the row it leaves.
-                await end_removal_intent(
-                    removing,
-                    taken_at,
-                    {"state": "removed", "removed": removed.response().model_dump(mode="json")},
-                )
 
     async def cleanup_idle_workspaces(self) -> int:
         """Stop computers that have gone quiet, and reconcile always-on.
@@ -1267,7 +1167,7 @@ class WorkspaceManager(ComputerManager):
                 try:
                     await asyncio.sleep(self.cleanup_interval)
                     if not self._shutdown:
-                        await self.remove_after_home_move()
+                        await self.remove_after_moves()
                         await self.apply_pending_make_primary()
                 except asyncio.CancelledError:
                     break
