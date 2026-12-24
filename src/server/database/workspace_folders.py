@@ -27,6 +27,7 @@ from harness.core.paths import SandboxLayout
 from src.server.database import pool
 from src.server.database.home_workspace import HOME_STAND_IN_KEY, is_home_row
 from src.server.database.pool import get_db_connection
+from src.server.database.runs.computer_work import COMMANDS_ON_COMPUTER, RUNS_ON_COMPUTER
 from src.server.database.session_lock import (
     SharedLockBusy,
     await_settled,
@@ -403,29 +404,13 @@ _ROWS_SQL = f"""
     ORDER BY w.created_at, w.workspace_id
 """
 
-_RUNNING_SQL = """
-    SELECT 1 FROM conversation_responses r
-    JOIN conversation_threads t
-      ON t.conversation_thread_id = r.conversation_thread_id
-    JOIN workspaces w ON w.workspace_id = t.workspace_id
-    WHERE w.computer_id = %(computer)s
-      AND r.status = 'in_progress'
-      AND r.conversation_response_id IS DISTINCT FROM %(own)s::uuid
-    UNION ALL
-    SELECT 1 FROM subagent_runs r
-    JOIN conversation_threads t
-      ON t.conversation_thread_id = r.thread_id
-    JOIN workspaces w ON w.workspace_id = t.workspace_id
-    WHERE w.computer_id = %(computer)s
-      AND r.status = 'in_progress'
+_RUNNING_SQL = f"""
+    SELECT 1 FROM ({RUNS_ON_COMPUTER}) AS run
+    WHERE id IS DISTINCT FROM %(own)s::uuid
     LIMIT 1
 """
 
-_COMMAND_RUNNING_SQL = """
-    SELECT 1 FROM command_runs
-    WHERE computer_id = %(computer)s AND status = 'running'
-    LIMIT 1
-"""
+_COMMAND_RUNNING_SQL = f"SELECT 1 FROM ({COMMANDS_ON_COMPUTER}) AS command LIMIT 1"
 
 
 async def read_folder_rows(computer_id: str) -> tuple[Optional[int], list[FolderRow]]:
