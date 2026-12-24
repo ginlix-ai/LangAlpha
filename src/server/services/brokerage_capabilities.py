@@ -110,6 +110,8 @@ class CapabilityGroup:
     words: ``neutral`` is public or personal data, ``caution`` is the user's own
     positions and money, ``danger`` places real orders.
 
+    ``default_on`` is whether the consent dialog opens with the group ticked.
+
     ``rung`` marks a group as one of the steps between reading and placing.
     Which of them a broker has is the first thing someone wants off a row --
     paper, preview, staged, live -- and it is a fact about the group rather than
@@ -120,6 +122,7 @@ class CapabilityGroup:
     order: int
     tone: str
     rung: bool = False
+    default_on: bool = True
     # Which path the group's tools take when nothing on the row says otherwise.
     # A JSON tool call is the shape a middleware can see, a UI can render, and
     # a schema can type, which is worth having for the one-call actions a user
@@ -155,11 +158,21 @@ GROUPS: tuple[CapabilityGroup, ...] = (
     CapabilityGroup(key="watchlists", order=20, tone="neutral"),
     CapabilityGroup(key="scanners", order=30, tone="neutral"),
     CapabilityGroup(key="alerts", order=40, tone="neutral"),
-    # Saved chart setups: the layouts and the indicators applied to them,
+    # Saved chart setups: the layouts and the indicators and drawings on them,
     # read and changed. Display state the user arranged, with no money in it.
     CapabilityGroup(key="charts", order=45, tone="neutral"),
     CapabilityGroup(
         key="account", order=50, tone="caution", words="account and positions"
+    ),
+    # Everyday money, which a broker that is also a bank serves beside the
+    # investments. Its own switch, and off until chosen: someone sharing a
+    # portfolio has not said to share what they spend.
+    CapabilityGroup(
+        key="banking",
+        order=55,
+        tone="caution",
+        default_on=False,
+        words="bank accounts and cards",
     ),
     CapabilityGroup(
         key="paper_trading", order=60, tone="neutral", rung=True, default_binding="direct"
@@ -179,6 +192,7 @@ GROUPS: tuple[CapabilityGroup, ...] = (
         order=90,
         tone="danger",
         rung=True,
+        default_on=False,
         default_binding="direct",
         allowed_bindings=frozenset({"direct"}),
         requires=("account",),

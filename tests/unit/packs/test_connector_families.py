@@ -282,6 +282,7 @@ def test_the_brokerage_curation_is_finances_tables():
     ]
     assert {g.key: g.words for g in family.groups() if g.words} == {
         "account": "account and positions",
+        "banking": "bank accounts and cards",
         "trading": "live orders",
     }
     for b in BROKERAGES:
