@@ -297,7 +297,7 @@
       "stop": "你可以随时在 {{brand}} 菜单中暂停它，也可以在“系统设置 > 通用 > 登录项”中关闭。在 {{brand}} 中移除这台计算机会关闭远程控制，并从这台 Mac 上删除它的密钥。",
       "folderPrompts": "macOS 可能会询问是否允许 {{brand}} 访问“文稿”“桌面”等文件夹。你可以拒绝：Agent 自己的文件夹不需要这项权限。",
       "previewNotice": "远程控制仍处于预览阶段，我们正在加入更多安全保护。在此之前，Agent 拥有与你相同的访问权限，因此请只在可以接受这一点的 Mac 上开启。",
-      "acknowledge": "我了解 {{brand}} 的 Agent 能以 {{account}} 的身份在这台 Mac 上运行命令、修改文件。",
+      "acknowledge": "我了解 {{brand}} Agent 能以 {{account}} 的身份在这台 Mac 上运行命令、修改文件。",
       "turningOn": "正在开启远程控制…",
       "connecting": "正在连接这台 Mac…",
       "needsApproval": "需要你在 macOS 中确认。请在“系统设置 > 通用 > 登录项”中允许 {{brand}} 在后台运行，然后点击“继续”。",

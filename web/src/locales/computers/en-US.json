@@ -297,7 +297,7 @@
       "stop": "Pause it any time from the {{brand}} menu, or in System Settings under General, Login Items. Removing this computer in {{brand}} turns it off and deletes its keys from this Mac.",
       "folderPrompts": "macOS may ask whether {{brand}} can open folders such as Documents or Desktop. You can say no: the agent's own folder does not need it.",
       "previewNotice": "Remote control is in preview while we build more safeguards. Until then the agent has the same access you do, so turn it on only on a Mac where that is all right.",
-      "acknowledge": "I understand {{brand}}'s agent can run commands and change files on this Mac as {{account}}.",
+      "acknowledge": "I understand {{brand}} Agent can run commands and change files on this Mac as {{account}}.",
       "turningOn": "Turning on remote control…",
       "connecting": "Connecting this Mac…",
       "needsApproval": "macOS needs your OK. In System Settings, under General, Login Items, allow {{brand}} in the background, then continue.",

@@ -76,7 +76,7 @@
     "on": "已开启",
     "connecting": "正在连接",
     "confirmTitle": "开启远程控制？",
-    "confirmMessage": "允许 LangAlpha 的 Agent 以 {{who}} 的身份使用这台 Mac？",
+    "confirmMessage": "允许 LangAlpha Agent 以 {{who}} 的身份使用这台 Mac？",
     "confirmDetail": "这台 Mac 将连接到 {{host}}。即使 LangAlpha 已关闭，Agent 也能以 {{who}} 的身份运行命令和更改文件。你可以随时从 LangAlpha 菜单中关闭。",
     "confirmReplacing": "这台 Mac 已连接到 LangAlpha，可能属于另一个账户。继续后将改为连接到这里，原来使用它的电脑会停止工作，直到重新连接。",
     "turnOn": "开启"

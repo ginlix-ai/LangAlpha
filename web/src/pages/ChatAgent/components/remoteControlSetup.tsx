@@ -55,7 +55,7 @@ function Disclosure({ state, account, busy }: { state: RemoteControlSetupState; 
       <p className="text-sm" style={labelStyle}>
         {t(
           'computer.remoteControl.intro',
-          "{{brand}}'s agent will work on this Mac as {{account}}, with everything that account can do.",
+          "{{brand}} Agent will work on this Mac as {{account}}, with everything that account can do.",
           { account },
         )}
       </p>
@@ -108,7 +108,7 @@ function Disclosure({ state, account, busy }: { state: RemoteControlSetupState; 
         <span>
           {t(
             'computers:computer.remoteControl.acknowledge',
-            "I understand {{brand}}'s agent can run commands and change files on this Mac as {{account}}.",
+            "I understand {{brand}} Agent can run commands and change files on this Mac as {{account}}.",
             { account },
           )}
         </span>

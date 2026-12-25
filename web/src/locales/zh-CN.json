@@ -626,7 +626,7 @@
       "cardDesc": "关闭 {{brand}} 后仍可工作",
       "alreadyAdded": "已添加",
       "title": "远程控制这台 Mac",
-      "intro": "{{brand}} 的 Agent 将以 {{account}} 的身份在这台 Mac 上工作，拥有这个账户的全部权限。",
+      "intro": "{{brand}} Agent 将以 {{account}} 的身份在这台 Mac 上工作，拥有这个账户的全部权限。",
       "meansLabel": "这意味着",
       "meansAccess": "它可以运行任何命令，在任何文件夹中读取或修改 {{account}} 有权访问的任何文件。它的工作会放在你选择的文件夹里，但这台 Mac 上没有任何机制把它限制在那里。",
       "meansBackground": "关闭 {{brand}} 后它仍会继续工作。远程控制在后台运行，每次登录都会自动启动，直到你将它关闭。",
