@@ -23,6 +23,7 @@ import {
   draftArgv,
   draftBlankKeyPath,
   draftDuplicateKeyPath,
+  configWithEdits,
   draftPayload,
   draftStandIns,
   draftSuggestedName,
@@ -39,6 +40,7 @@ import {
   type DraftMeta,
   type RefusalSpot,
 } from './mcpServerDraft';
+import { STACKED_FORM_LAYER } from './mcpState';
 import { NAME_ERROR_KEY, serverNameError, validateMcpServer, type FieldProblem } from './mcpSchemas';
 import {
   formatApiErrorDetail,
@@ -402,6 +404,7 @@ export function McpServerModal({
       onClose={onClose}
       closeDisabled={saving}
       stacked={stacked}
+      zIndex={stacked ? STACKED_FORM_LAYER : undefined}
       footer={footer}
     >
       {(said?.note || note) && (
@@ -477,7 +480,7 @@ export function McpServerModal({
         {filled && filled.more > 0 && onImportAll && (
           <button
             type="button"
-            onClick={() => onImportAll(filled.config)}
+            onClick={() => onImportAll(configWithEdits(filled, payload))}
             className="tap-target self-start text-[0.6875rem] underline underline-offset-2"
             style={{ color: 'var(--color-text-secondary)' }}
           >

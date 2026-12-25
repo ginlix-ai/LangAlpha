@@ -169,16 +169,18 @@ function unwrapServersMap(payload: unknown): Record<string, unknown> {
  * A copy of the payload with `fn` applied to each raw server definition, left
  * in the shape the config was written in. The caller edits one server's values
  * without having to know which of the three shapes it is looking at, and the
- * payload keeps every field this parser does not model.
+ * payload keeps every field this parser does not model. `rename` moves a
+ * definition to another name, in its place.
  */
 export function mapImportServers(
   payload: unknown,
   fn: (rawName: string, def: unknown) => unknown,
+  rename: (rawName: string) => string = (rawName) => rawName,
 ): unknown {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload;
   const obj = payload as Record<string, unknown>;
   const mapEach = (map: Record<string, unknown>) =>
-    Object.fromEntries(Object.entries(map).map(([k, v]) => [k, fn(k, v)]));
+    Object.fromEntries(Object.entries(map).map(([k, v]) => [rename(k), fn(k, v)]));
   for (const key of SERVERS_MAP_KEYS) {
     const inner = obj[key];
     if (inner && typeof inner === 'object' && !Array.isArray(inner)) {

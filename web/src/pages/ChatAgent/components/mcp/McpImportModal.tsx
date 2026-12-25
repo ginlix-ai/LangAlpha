@@ -12,6 +12,7 @@ import {
   substitutePlaceholders,
   type Placeholder,
 } from './mcpImportPlaceholders';
+import { STACKED_FORM_LAYER } from './mcpState';
 import {
   formatApiErrorDetail,
   type McpImportResult,
@@ -257,6 +258,7 @@ export function McpImportModal({
       onClose={onClose}
       closeDisabled={importing}
       stacked={stacked}
+      zIndex={stacked ? STACKED_FORM_LAYER : undefined}
       footer={footer}
     >
           {!result && step === 'paste' && (

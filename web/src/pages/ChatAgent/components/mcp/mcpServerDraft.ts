@@ -1,4 +1,5 @@
 import { commandLine, parseEntry, shellSplit, suggestName } from './mcpEntry';
+import { mapImportServers, normalizeMcpServers } from './mcpImport';
 import { isPlaceholder, placeholderArgIndexes } from './mcpImportPlaceholders';
 import {
   headersToMap,
@@ -427,6 +428,41 @@ export function draftPayload(draft: Draft, meta: DraftMeta): McpServerInput | nu
     return { ...base, transport: 'stdio', command, args, env: kvsToMap(draft.env) };
   }
   return null;
+}
+
+/**
+ * A pasted config for the import that takes all of it, with what the form
+ * changed since written into the server it was filled from. Untouched, it goes
+ * on exactly as pasted.
+ */
+export function configWithEdits(filled: FilledFrom, payload: McpServerInput | null): string {
+  if (!payload) return filled.config;
+  const pasted = draftPayload(entryChanged(initialDraft(null), filled.config), {
+    name: filled.name,
+    description: filled.meta.description ?? '',
+    instruction: filled.meta.instruction ?? '',
+    exposure: filled.meta.exposure ?? 'summary',
+    discoveryUsesSecrets: false,
+  });
+  // Not a choice an import carries.
+  const said = (body: McpServerInput | null) =>
+    JSON.stringify({ ...body, discovery_uses_secrets: undefined });
+  if (said(payload) === said(pasted)) return filled.config;
+
+  const { name, discovery_uses_secrets: _, ...def } = payload;
+  const config: unknown = JSON.parse(filled.config);
+  // A name the config already gives another server would replace that one.
+  const { servers } = normalizeMcpServers(config);
+  const free = !servers.some((s) => s.originalName === name && s.originalName !== filled.from);
+  return JSON.stringify(
+    mapImportServers(
+      config,
+      (raw, was) => (raw === filled.from ? def : was),
+      (raw) => (raw === filled.from && free && name ? name : raw),
+    ),
+    null,
+    2,
+  );
 }
 
 // ---------------------------------------------------------------------------

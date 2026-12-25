@@ -639,6 +639,15 @@ describe('ConnectorsTab: the list', () => {
     expect(navigate.mock.calls[1][0]).toContain('detail=brokerage');
   });
 
+  it('keeps its form under the question a sign-in asks', () => {
+    renderTab();
+    fireEvent.click(screen.getByRole('button', { name: /add connector/i }));
+    const layer = Number(screen.getByRole('dialog', { name: 'Add connector' }).parentElement!.style.zIndex);
+    // 1010 is the window's, 1015 a brokerage's consent (PluginDialog).
+    expect(layer).toBeGreaterThan(1010);
+    expect(layer).toBeLessThan(1015);
+  });
+
   it('takes a pasted config that holds several on to the import, still pasted', () => {
     renderTab();
     fireEvent.click(screen.getByRole('button', { name: /add connector/i }));

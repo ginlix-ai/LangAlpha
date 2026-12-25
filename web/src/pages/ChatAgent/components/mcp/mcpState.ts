@@ -22,6 +22,14 @@ import { isOauthBroken } from './oauthState';
  */
 
 /**
+ * Where a connector form opened over another dialog sits: above that dialog
+ * (1010) and under the questions a sign-in asks (1015 and 1020), which its own
+ * save can raise while it stays open. The shell's own step for a stacked dialog
+ * would hide them.
+ */
+export const STACKED_FORM_LAYER = 1012;
+
+/**
  * The row's tools are discovered host-side, so an in-sandbox probe is wrong for
  * it (the backend 409s one). Shared by the auto-probe gate below and the row's
  * "Test connection" menu item, which have to agree.
