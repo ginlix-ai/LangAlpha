@@ -6,7 +6,7 @@ import { useUser } from '@/hooks/useUser';
 import { SharedPeopleButton, SharedWorkspaceKind } from '@/components/sharedWorkspaces/SharedWorkspaceHeader';
 import { GroupChatsSection } from './groupChats/GroupChatsSection';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { HeaderButton } from '@/components/mcp/McpPrimitives';
+import { HeaderButton } from '@/components/mcp/HeaderButton';
 import { WorkspaceSettingsHost } from './workspaceSettings/WorkspaceSettingsHost';
 import { ArrowLeft, Blocks, Folder, FileText, Archive } from 'lucide-react';
 import { Loader } from '@/components/ui/loader';
