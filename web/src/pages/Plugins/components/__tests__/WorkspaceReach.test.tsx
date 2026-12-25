@@ -102,6 +102,14 @@ describe('WorkspaceReach: saving', () => {
     expect(await screen.findByText('Saved.')).toBeInTheDocument();
   });
 
+  it('may be left with none where the page has no switch', async () => {
+    // An organization's skill: the member can only turn it off by workspace.
+    draw({ hasSwitch: false });
+    await userEvent.click(some());
+    expect(screen.queryByText('Choose at least one workspace.')).toBeNull();
+    expect(save()).toBeEnabled();
+  });
+
   it('clears every deny when it goes back to all', async () => {
     draw({ disabledWorkspaceIds: ['b', 'home'], home: HOME, newWorkspacesOn: false });
     await userEvent.click(all());

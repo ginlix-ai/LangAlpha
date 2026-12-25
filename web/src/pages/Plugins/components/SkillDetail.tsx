@@ -250,6 +250,7 @@ export function SkillDetail({
         disabledWorkspaceIds={skill.disabled_workspace_ids}
         newWorkspacesOn={skill.enabled_in_new_workspaces}
         off={scopeOff(skill)}
+        hasSwitch={skill.origin !== 'org'}
       />
     );
 

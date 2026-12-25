@@ -194,7 +194,7 @@ function Row({
         <div className="wss-row-main">
           <div className="wss-row-name">
             {item.onOpen ? (
-              <button type="button" onClick={item.onOpen}>{item.name}</button>
+              <button type="button" className="tap-target" onClick={item.onOpen}>{item.name}</button>
             ) : (
               <span>{item.name}</span>
             )}

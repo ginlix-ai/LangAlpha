@@ -28,6 +28,7 @@ export function WorkspaceReach({
   disabledWorkspaceIds = [],
   newWorkspacesOn,
   off,
+  hasSwitch = true,
   note,
 }: {
   kind: ReachKind;
@@ -43,6 +44,9 @@ export function WorkspaceReach({
   newWorkspacesOn?: boolean;
   /** Off for the whole account, where no workspace has a say. */
   off: ScopeOff;
+  /** Whether the page has a switch for the whole account. Without one, an empty
+   *  list is the only way to turn the row off. */
+  hasSwitch?: boolean;
   note?: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -67,6 +71,7 @@ export function WorkspaceReach({
   const pickedCount = listed.filter((w) => shown.picked.has(w.id)).length;
   // On nowhere is what the page's own switch is for.
   const nowhere =
+    hasSwitch &&
     shown.mode === 'some' &&
     listed.length > 0 &&
     pickedCount === 0 &&
