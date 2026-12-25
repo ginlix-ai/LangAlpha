@@ -7,6 +7,7 @@ takes."""
 
 from __future__ import annotations
 
+import subprocess
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -24,8 +25,9 @@ from chartkit.protocol import (
     SNAPSHOT_DIR_ENV,
 )
 from harness.core.sandbox.jobs.job_outbox import OUTBOX_FILE_ENV
-from harness.core.sandbox.jobs.protocol import OUTBOX_FILE
-from harness.core.sandbox.jobs.runner import JobContext, JobRef
+from harness.core.sandbox.jobs.protocol import OUTBOX_FILE, foreground_script
+from harness.core.sandbox.jobs.runner import JobContext, JobRef, JobSpec
+from src.config.product import Product
 from tests.unit.harness.agent.job_fakes import outcome, tool_call
 
 _VIEWS = '[{"symbol":"NVDA"}]'
@@ -79,6 +81,20 @@ class TestJobEnv:
         command = execution.app_command(WorkspaceLayout("/root", "ws"), "serve")
         assert f"export {_EARLIER[WORKSPACE_CONFIG_ENV]}=" in command
         assert not [name for name in PREVIOUS_ENV_NAMES if name in command]
+
+
+    @pytest.mark.parametrize("name", ["LangAlpha", "Acme's Lab é 研究"])
+    def test_a_command_is_told_the_products_name(self, monkeypatch, name):
+        monkeypatch.setattr(execution, "get_product", lambda: Product(name=name))
+        says = 'printf %s "$LANGALPHA_PRODUCT_NAME"'
+        spec = JobSpec(ref=self._ref(), command=says, env=self._env(JobContext()))
+        app = execution.app_command(WorkspaceLayout("/", "tmp"), says)
+
+        def output(script: str) -> str:
+            return subprocess.run(["bash", "-c", script], capture_output=True, text=True).stdout
+
+        assert output(foreground_script(spec, 5, "nonce")).startswith(f"{name}\nnonce C 0")
+        assert output(app) == name
 
 
 class TestTheToolsPassThem:

@@ -68,6 +68,8 @@ it("uses only packaged names in help, usage errors and the sandbox shim", async 
   expect(help).toContain("Usage: qbx ");
   expect(help).toContain("QUILLBOX_CLI_TOKEN_FILE");
   expect(help).not.toMatch(/langalpha|\bla\b/i);
+  // The deployment a job runs for names the product, whoever packaged the CLI.
+  expect(await run(root, "qbx", ["--help"], { LANGALPHA_PRODUCT_NAME: "Acme" })).toMatch(/^qbx \S+: Acme from the command line\n/);
   await expect(run(root, "quillbox", ["threads", "show"])).rejects.toThrow("Usage: quillbox threads show");
   const bogus = await run(root, "quillbox", ["--help"], { QUILLBOX_CLI_NAME: "qbx-extra" });
   expect(bogus).toContain("Usage: quillbox ");

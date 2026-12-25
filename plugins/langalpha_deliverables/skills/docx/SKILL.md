@@ -34,11 +34,13 @@ This is the right output when the deliverable has to enter a **human editing loo
 python-docx builds the structure. Apply **styles** to anything structural, headings, body text, captions and list levels: a heading is `Heading 1`, not 16pt bold, because Word's navigation pane, the TOC field, and every downstream export read the style and ignore the look. Direct run formatting is fine where no structure reads it, emphasis inside a run and a bolded table header row included.
 
 ```python
+import os
 import docx
 from docx.shared import Inches, Pt
 from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
 
+product = os.environ.get("LANGALPHA_PRODUCT_NAME", "AI agent")  # the name your work is signed with
 doc = docx.Document()
 for name in ("Normal", "Heading 1", "Heading 2", "Heading 3"):
     doc.styles[name].font.name = "Calibri"          # metric-safe, so the render matches Word
@@ -46,7 +48,7 @@ for name in ("Normal", "Heading 1", "Heading 2", "Heading 3"):
 sec = doc.sections[0]                                # page setup once, on the section
 sec.top_margin = sec.bottom_margin = sec.left_margin = sec.right_margin = Inches(1)
 sec.header.paragraphs[0].text = "Acme Corp - Q3 FY2026 review"
-sec.footer.paragraphs[0].text = "Prepared by LangAlpha  |  Page "
+sec.footer.paragraphs[0].text = f"Prepared by {product}  |  Page "
 run = sec.footer.paragraphs[0].add_run()             # a PAGE field, so the number is live
 for tag, attr, text in (("w:fldChar", ("w:fldCharType", "begin"), None),
                         ("w:instrText", ("xml:space", "preserve"), " PAGE "),
@@ -140,7 +142,7 @@ python $S/comments.py add     draft.docx --paragraph 9 --find "11 percent" --tex
 python $S/render.py draft.docx && python $S/validate.py draft.docx
 ```
 
-Every edit is attributed to `LangAlpha` with a timestamp unless `--author` and `--date` say otherwise, so the user sees a named reviewer in Word's Review pane and can accept or reject each change on its own. When they want the clean version: `redline.py accept draft.docx --out final.docx`, then `comments.py strip final.docx`, then `validate.py final.docx --final`, then render or export the result.
+Every edit is attributed to the product's name (`$LANGALPHA_PRODUCT_NAME`) with a timestamp unless `--author` and `--date` say otherwise, so the user sees a named reviewer in Word's Review pane and can accept or reject each change on its own. When they want the clean version: `redline.py accept draft.docx --out final.docx`, then `comments.py strip final.docx`, then `validate.py final.docx --final`, then render or export the result.
 
 ## Reading a Document
 

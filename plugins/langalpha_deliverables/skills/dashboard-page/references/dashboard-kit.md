@@ -1,6 +1,6 @@
-# LangAlpha dashboard kit
+# Dashboard kit
 
-Use the kit when a page or an app shows the user's market data, lists or work: prices, charts, watchlists, news, the daily brief, earnings, portfolio, recent threads. Inside LangAlpha (the user's Dashboard, the file panel, a private link), LangAlpha reads that data as the signed-in user and keeps it fresh. The page holds no key and writes no data code. Opened anywhere else, kit components show a short note instead of data.
+Use the kit when a page or an app shows the user's market data, lists or work: prices, charts, watchlists, news, the daily brief, earnings, portfolio, recent threads. Inside the platform (the user's Dashboard, the file panel, a private link), the platform reads that data as the signed-in user and keeps it fresh. The page holds no key and writes no data code. Opened anywhere else, kit components show a short note instead of data.
 
 Copy the kit next to the page that loads it; never link it from elsewhere:
 
@@ -18,7 +18,7 @@ A page made only of kit components needs no backend at all: `python -m http.serv
 
 | Element | Attributes | Shows |
 |---|---|---|
-| `<la-quote>` | `symbol`, `kind="stock\|index"` | Name, price, change. Live while the market is open. Click opens the symbol in LangAlpha. |
+| `<la-quote>` | `symbol`, `kind="stock\|index"` | Name, price, change. Live while the market is open. Click opens the symbol in the platform. |
 | `<la-sparkline>` | `symbol`, `interval` (default `5min`), `kind`, `height` (40) | Today's intraday line. |
 | `<la-chart>` | `symbol`, `range` (`1D 5D 1M 3M 6M YTD 1Y 5Y`, default `6M`), `interval`, `kind`, `height` (240) | Price chart with hover. |
 | `<la-watchlist>` | `list` (name or id; default the first list), `columns` | The user's watchlist with live prices. |
@@ -33,11 +33,11 @@ A page made only of kit components needs no backend at all: `python -m http.serv
 
 Indexes use `kind="index"` and the platform's spelling: `GSPC`, `IXIC`, `DJI`, `RUT`, `VIX`. Other markets work the same way with their exchange suffix: `600519.SH`, `159915.SZ`, `0700.HK`, and indexes such as `000001.SH` or `HSI`.
 
-Prices, lists and charts say how current they are, in LangAlpha's own words and the user's language: a small tag saying whether the price is real-time, delayed or the last close, in the card's heading when the component sits in a `<la-card>`. A list carries one tag for the state most rows share and marks a row that differs with a dot. When a refresh fails, the component keeps the data it has, dims it once it is old, and says so beneath it. You add nothing for this.
+Prices, lists and charts say how current they are, in the platform's own words and the user's language: a small tag saying whether the price is real-time, delayed or the last close, in the card's heading when the component sits in a `<la-card>`. A list carries one tag for the state most rows share and marks a row that differs with a dot. When a refresh fails, the component keeps the data it has, dims it once it is old, and says so beneath it. You add nothing for this.
 
 ## Changing how components look
 
-Components follow LangAlpha's theme, light or dark, through CSS variables the kit sets on `<html>` (`--color-bg-page`, `--color-bg-card`, `--color-text-primary`, `--color-text-secondary`, `--color-up`, `--color-down`, `--color-warning`, `--color-border-muted`, `--font-ui`, …). Style your own markup with the same variables so the page matches.
+Components follow the platform's theme, light or dark, through CSS variables the kit sets on `<html>` (`--color-bg-page`, `--color-bg-card`, `--color-text-primary`, `--color-text-secondary`, `--color-up`, `--color-down`, `--color-warning`, `--color-border-muted`, `--font-ui`, …). Style your own markup with the same variables so the page matches.
 
 Each component draws inside its own shadow root, so ordinary CSS does not reach in. Two ways to change one:
 
@@ -67,7 +67,7 @@ Scopes: `quotes`, `watchlists`, `news`, `brief`, `earnings`, `portfolio`, `threa
 The same data the components show, as plain rows, for markup and charts of your own. Load any chart library you like; the page may load scripts from anywhere.
 
 ```js
-await la.ready;                                     // la.connected is false outside LangAlpha
+await la.ready;                                     // la.connected is false outside the platform
 const quotes = await la.get('quotes.get', { symbols: ['AAPL', 'MSFT'] });
 const stop = la.watch('news.list', { tickers: ['NVDA'], limit: 5 }, (items, err) => render(items));
 la.stream(['AAPL'], (quotes) => update(quotes.AAPL)); // quotes.get rows by symbol, kept live; { kind: 'index' } for indexes
@@ -115,7 +115,7 @@ A stream calls back on every tick; coalesce repaints (`requestAnimationFrame`) w
 | `portfolio.holdings` | | `[{symbol, name, quantity, averageCost, currency, account}]`; `currency` is the one `averageCost` is in, which can differ from the quote's: compute P/L only when they match |
 | `threads.recent` | `limit` (≤50) | `[{id, title, workspaceId, updatedAt}]` |
 
-`changePercent` is in percent (1.5 means 1.5%). A failed call rejects with `err.code`: `scope` (not granted), `rate` (slow down), `bad_request`, `unavailable` (outside LangAlpha), `failed`. Calls are limited to a burst of 40, then 2 a second: ask for many symbols in one call, never one call per symbol. `la.stream` follows up to 200 symbols.
+`changePercent` is in percent (1.5 means 1.5%). A failed call rejects with `err.code`: `scope` (not granted), `rate` (slow down), `bad_request`, `unavailable` (outside the platform), `failed`. Calls are limited to a burst of 40, then 2 a second: ask for many symbols in one call, never one call per symbol. `la.stream` follows up to 200 symbols.
 
 Refresh is handled: `la.watch` and every component re-read on a cadence suited to the data (quotes 30s, intraday bars 1m and daily bars 5m, news 5m, the brief 15m, earnings and profiles 1h), pause while the tab is hidden, and catch up when the user comes back or the machine wakes; prices stream live where the market stream is available. Don't add timers of your own for this data.
 
@@ -123,7 +123,7 @@ Refresh is handled: `la.watch` and every component re-read on a cadence suited t
 
 Anything else (fundamentals, screens, estimates, options, your own computations) comes from your own code, in one of these ways:
 
-- **A public API the page reads itself**, for data that must stay live while the page is open. It works when the API answers requests from any page. Depending on the deployment, LangAlpha serves the page at origin `null` or on a host of its own, so check both: `curl -sI -H 'Origin: null' '<url>'` and `curl -sI -H 'Origin: https://example.com' '<url>'` must each carry `Access-Control-Allow-Origin` of `*` or the origin you sent. Poll it with `la.source('<url>', callback, { every: 60000 })`, which pauses while the tab is hidden and catches up after. A scheduled file is only as fresh as its last run, and each run is a turn, so don't schedule runs every few minutes to imitate a live feed.
+- **A public API the page reads itself**, for data that must stay live while the page is open. It works when the API answers requests from any page. Depending on the deployment, the platform serves the page at origin `null` or on a host of its own, so check both: `curl -sI -H 'Origin: null' '<url>'` and `curl -sI -H 'Origin: https://example.com' '<url>'` must each carry `Access-Control-Allow-Origin` of `*` or the origin you sent. Poll it with `la.source('<url>', callback, { every: 60000 })`, which pauses while the tab is hidden and catches up after. A scheduled file is only as fresh as its last run, and each run is a turn, so don't schedule runs every few minutes to imitate a live feed.
 
 - **The user's Dashboard page** has no server: a scheduled run writes a JSON file beside the page, which the page reads (Custom data in `.agents/skills/dashboard-page/SKILL.md`). `<la-updated>` shows the file's age and a missed run; to draw that yourself, `la.overdue(asOf, cron, timezone)` returns the missed run's time or null, and `la.lastRun(cron, timezone)` the latest scheduled time.
 - **A running app** serves it from its backend, which imports the same data tools your code does (`from tools.<module> import ...` works inside the server `GetPreviewUrl` starts, though not inside a Docker image). Poll it from the page with `la.source`, and cache what you compute: the server runs only while the computer is on.
