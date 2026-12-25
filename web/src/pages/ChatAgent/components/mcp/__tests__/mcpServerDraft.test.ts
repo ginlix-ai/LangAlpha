@@ -418,11 +418,11 @@ describe('configWithEdits', () => {
     expect(out.two.command).toBe('npx');
   });
 
-  it('counts a name as taken by what the import would make of it', () => {
+  it.each(['two_api', 'two-api'])('counts %s as taken by what the import would make of it', (name) => {
     const text = JSON.stringify({ mcpServers: { one: { url: 'https://one.example.com/mcp' }, 'two-api': { command: 'npx' } } });
     const draft = entryChanged(initialDraft(null), text);
     if (draft.kind !== 'remote' || !draft.filled) throw new Error('not filled');
-    const out = servers(configWithEdits(draft.filled, draftPayload(draft, { ...META, name: 'two_api' })));
+    const out = servers(configWithEdits(draft.filled, draftPayload(draft, { ...META, name })));
     expect(Object.keys(out)).toEqual(['one', 'two-api']);
   });
 });
