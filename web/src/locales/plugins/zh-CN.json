@@ -114,6 +114,7 @@
       "issuer_mismatch": "服务商的身份与其自身配置不符，连接已中止。",
       "missing_code": "服务商未返回授权信息，请重新发起连接。",
       "missing_state": "服务商返回的链接不完整，请重新发起连接。",
+      "own_client_refused": "服务商拒绝了你的 OAuth 客户端。请在对方网站检查其 ID、密钥和重定向地址。如果该连接器已在列表中，请先断开，再重新连接并填写。",
       "provider_error": "服务商拒绝了此次连接。",
       "server_changed": "连接过程中该连接器的地址发生了变化，请检查后重试。",
       "state_mismatch": "无法将其与你发起的连接对应上，请在最初的窗口中重新发起。",
@@ -130,6 +131,7 @@
     "disconnect": "断开连接",
     "disconnectFailed": "无法断开连接",
     "disconnectedDesc": "“{{server}}”已断开。可随时重新连接；在此之前 Agent 调用将失败。",
+    "disconnectedGoogleDesc": "“{{server}}”已在此处断开。如需同时终止其在 Google 的访问权限，请前往 myaccount.google.com/connections 移除。这可能会使你的其他 Google 连接器退出登录。",
     "disconnectedTitle": "已断开",
     "loopback": {
       "no-listener": "无法占用本地端口来接收该券商的回调。请先退出其他正在运行的桌面端，然后重试。",
@@ -349,6 +351,7 @@
     "selectNone": "取消全选",
     "remove": "移除 {{count}} 项",
     "confirmRemoveConnectors_other": "移除 {{count}} 个连接器？所有工作区会立即停止使用。",
+    "confirmRemoveConnectorsGoogle_other": "移除 {{count}} 个连接器？所有工作区会立即停止使用。在 Google 的访问权限会保留，直到你在 myaccount.google.com/connections 移除。",
     "confirmRemoveSkills_other": "移除 {{count}} 个技能？所有工作区会立即停止使用。",
     "keptBundled_other": "所选中有 {{count}} 项随插件或应用提供，不能在这里移除。",
     "keptPlugins_other": "所选中有 {{count}} 个内置插件，只能关闭，不能卸载。",
@@ -504,6 +507,7 @@
     "editDetaches": "编辑后将与 {{plugin}} 脱离",
     "remove": "移除",
     "removeConfirm": "移除 {{server}}？所有工作区会立即停止使用它。",
+    "removeConfirmGoogle": "移除 {{server}}？所有工作区会立即停止使用它。其在 Google 的访问权限会保留，直到你在 myaccount.google.com/connections 移除。",
     "partOf": "属于",
     "callout": {
       "signIn": "登录 {{name}} 后即可使用",
@@ -860,6 +864,19 @@
       "continueTo": "前往 {{site}}",
       "continue": "继续",
       "opening": "正在打开…"
+    },
+    "ownClient": {
+      "title": "设置 {{label}} 的登录",
+      "body": "{{label}} 只接受你自己在其网站上注册的 OAuth 客户端。请用下面的重定向地址创建一个，然后把它的 ID 和密钥粘贴到这里。",
+      "docs": "打开对方的设置指南",
+      "redirect": "重定向地址",
+      "desktop": "在桌面应用中，仅支持桌面或原生类型的客户端。其他类型请在网页版中连接。",
+      "clientId": "客户端 ID",
+      "clientSecret": "客户端密钥",
+      "sentTo": "ID 和密钥将发送到 {{address}}。请仅在信任该地址时继续。",
+      "sentToMoved": "该服务器更改了 ID 和密钥的发送地址，现为 {{address}}。尚未发送任何内容。请仅在信任该地址时重新输入密钥。",
+      "scope": "权限范围（可选）",
+      "scopeHint": "用空格分隔。留空则使用服务器建议的权限。"
     },
     "deniedLine": {
       "install": "你在 {{label}} 取消了登录，没有安装任何内容。",

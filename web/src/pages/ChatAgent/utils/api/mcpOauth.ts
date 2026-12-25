@@ -3,6 +3,7 @@
  * desktop shell's loopback callback. Per-server OAuth *state* lives in mcp.ts.
  */
 import { api } from '@/api/client';
+import { apiErrorCoded } from '@/api/errors';
 import type { McpServerInput } from './mcp';
 import {
   beginMcpOAuth,
@@ -70,6 +71,43 @@ export class LoopbackRequiredError extends Error {
   }
 }
 
+/** An OAuth client the user registered at the vendor, for a vendor that takes
+ *  no other. `scope` narrows what the sign-in asks for. */
+export interface OwnOauthClient {
+  client_id: string;
+  client_secret?: string;
+  scope?: string;
+  /** `OwnClientAsk.tokenEndpoint` as it was shown: a start that would send the
+   *  secret anywhere else asks again. */
+  token_endpoint: string;
+}
+
+/** What the server says about the client a sign-in is waiting for. */
+export interface OwnClientAsk {
+  /** The callback address to register with the client. */
+  redirectUri: string;
+  /** Where the ID and secret are sent once the user has signed in. */
+  tokenEndpoint: string;
+  vendor: string | null;
+  docsUrl: string | null;
+  scope: string | null;
+}
+
+/** The ask in a start refused with 422 `mcp_oauth_client_required`, or null
+ *  for any other error. */
+export function mcpOwnClientNeeded(err: unknown): OwnClientAsk | null {
+  const detail = apiErrorCoded(err, 'mcp_oauth_client_required');
+  if (!detail) return null;
+  const text = (value: unknown) => (typeof value === 'string' && value ? value : null);
+  return {
+    redirectUri: text(detail.redirect_uri) ?? '',
+    tokenEndpoint: text(detail.token_endpoint) ?? '',
+    vendor: text(detail.vendor),
+    docsUrl: text(detail.docs_url),
+    scope: text(detail.scope),
+  };
+}
+
 /** What a connect needs to know beyond which row it is for. */
 export interface StartMcpOauthOptions {
   /**
@@ -114,6 +152,8 @@ export interface StartMcpOauthOptions {
    * may reach a vendor's whole tool list.
    */
   grantedCapabilities?: string[];
+  /** The client the user entered after a start was refused for want of one. */
+  oauthClient?: OwnOauthClient;
 }
 
 /**
@@ -213,6 +253,7 @@ function startFields(
   returnTo: string,
   redirectUri: string | undefined,
   grantedCapabilities: string[] | undefined,
+  oauthClient?: OwnOauthClient,
 ) {
   return {
     return_to: returnTo,
@@ -223,6 +264,7 @@ function startFields(
     ...(grantedCapabilities !== undefined
       ? { granted_capabilities: grantedCapabilities }
       : {}),
+    ...(oauthClient ? { oauth_client: oauthClient } : {}),
   };
 }
 
@@ -237,13 +279,13 @@ function startFields(
 export async function startMcpOauth(
   name: string,
   returnTo = '/plugins',
-  { expectedUrl, grantedCapabilities, ...arming }: StartMcpOauthOptions = {},
+  { expectedUrl, grantedCapabilities, oauthClient, ...arming }: StartMcpOauthOptions = {},
 ): Promise<McpOauthStart | null> {
   return armedStart(async (redirectUri) => {
     const { data } = await api.post<McpOauthStart>(
       `/api/v1/mcp/servers/${name}/oauth/start`,
       {
-        ...startFields(returnTo, redirectUri, grantedCapabilities),
+        ...startFields(returnTo, redirectUri, grantedCapabilities, oauthClient),
         ...(expectedUrl ? { expected_url: expectedUrl } : {}),
       },
     );
@@ -378,7 +420,7 @@ function pendingBody(request: Exclude<PendingSignIn, { kind: 'plugin_upload' }>)
 export async function startPendingMcpOauth(
   request: PendingSignIn,
   returnTo = '/plugins',
-  { grantedCapabilities, ...arming }: Omit<StartMcpOauthOptions, 'expectedUrl'> = {},
+  { grantedCapabilities, oauthClient, ...arming }: Omit<StartMcpOauthOptions, 'expectedUrl'> = {},
 ): Promise<McpPendingStart | null> {
   // A brokerage is refused without a selection, and `[]` is the selection of a
   // connect that was never asked: nothing granted.
@@ -397,6 +439,7 @@ export async function startPendingMcpOauth(
       if (granted !== undefined) {
         form.append('granted_capabilities', JSON.stringify(granted));
       }
+      if (oauthClient) form.append('oauth_client', JSON.stringify(oauthClient));
       const { data } = await api.post<McpPendingStart>(
         '/api/v1/mcp/oauth/start-pending/upload',
         form,
@@ -405,7 +448,7 @@ export async function startPendingMcpOauth(
     }
     const { data } = await api.post<McpPendingStart>('/api/v1/mcp/oauth/start-pending', {
       ...pendingBody(request),
-      ...startFields(returnTo, redirectUri, granted),
+      ...startFields(returnTo, redirectUri, granted, oauthClient),
     });
     return data;
   }, arming);

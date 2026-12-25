@@ -26,6 +26,7 @@ import {
 import { refusalSaying } from '@/pages/ChatAgent/utils/api/refusal';
 import { invalidateMcpFanout } from '@/hooks/usePlugins';
 import { useAddIntent } from '../hooks/useAddIntent';
+import { leavesGoogleAccess } from '../googleAccess';
 import { useDetailParam } from '../hooks/useDetailParam';
 import { markJustAdded } from '../hooks/useJustAdded';
 import { useMcpBulkActions } from '../hooks/useMcpBulkActions';
@@ -286,7 +287,7 @@ export function McpServers() {
             onOpen={() => detail.open(server.name)}
             onToggle={(enabled) => toggle(server, enabled)}
             onEdit={() => openEdit(server)}
-            onDisconnect={() => oauth.disconnect(server.name)}
+            onDisconnect={() => oauth.disconnect(server.name, server.url)}
             onRefreshSchemas={() => oauth.refreshSchemas(server.name)}
             onRemove={() => askRemove(server)}
           />
@@ -295,10 +296,16 @@ export function McpServers() {
     </CellModeProvider>
   );
 
+  const deleting = servers.find((s) => s.name === deletingName);
   const removeConfirm = deletingName && (
     <div className={detailData ? 'connector-confirm-aside' : 'connector-confirm'}>
       <ConfirmStrip
-        message={t('plugins:connectorsPage.removeConfirm', { server: deletingName })}
+        message={t(
+          leavesGoogleAccess(deleting)
+            ? 'plugins:connectorsPage.removeConfirmGoogle'
+            : 'plugins:connectorsPage.removeConfirm',
+          { server: deletingName },
+        )}
         confirmLabel={
           deleteMutation.isPending ? t('common.loading') : t('plugins:connectorsPage.remove')
         }

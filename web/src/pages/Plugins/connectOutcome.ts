@@ -34,6 +34,7 @@ export const CALLBACK_ERROR_REASONS = new Set([
   'issuer_mismatch',
   'blocked_endpoint',
   'token_exchange_failed',
+  'own_client_refused',
   'server_changed',
   'install_failed',
   'internal',

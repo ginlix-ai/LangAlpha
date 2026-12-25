@@ -117,6 +117,7 @@
       "issuer_mismatch": "The provider's identity did not match its own configuration, so the connection was stopped.",
       "missing_code": "The provider sent no authorization back. Start the connection again.",
       "missing_state": "The link back from the provider was incomplete. Start the connection again.",
+      "own_client_refused": "The provider refused your OAuth client. Check its ID, secret and redirect address there. If this connector is already in your list, disconnect it, then connect again to enter them.",
       "provider_error": "The provider refused the connection.",
       "server_changed": "This connector's address changed while the connection was in progress. Check it and try again.",
       "state_mismatch": "This could not be matched to the connection you started. Start it again in the window you began in.",
@@ -133,6 +134,7 @@
     "disconnect": "Disconnect",
     "disconnectFailed": "Could not disconnect",
     "disconnectedDesc": "\"{{server}}\" is disconnected. Reconnect anytime; agent calls fail until then.",
+    "disconnectedGoogleDesc": "\"{{server}}\" is disconnected here. To end its access at Google too, remove it at myaccount.google.com/connections. That can sign out your other Google connectors.",
     "disconnectedTitle": "Disconnected",
     "loopback": {
       "no-listener": "{{brand}} could not open a local port to receive this broker's reply. Quit any other copy of the desktop app and try again.",
@@ -366,6 +368,8 @@
     "remove": "Remove {{count}}",
     "confirmRemoveConnectors_one": "Remove {{count}} connector? Every workspace stops using it right away.",
     "confirmRemoveConnectors_other": "Remove {{count}} connectors? Every workspace stops using them right away.",
+    "confirmRemoveConnectorsGoogle_one": "Remove {{count}} connector? Every workspace stops using it right away. Its access at Google stays until you remove it at myaccount.google.com/connections.",
+    "confirmRemoveConnectorsGoogle_other": "Remove {{count}} connectors? Every workspace stops using them right away. Access at Google stays until you remove it at myaccount.google.com/connections.",
     "confirmRemoveSkills_one": "Remove {{count}} skill? Every workspace stops using it right away.",
     "confirmRemoveSkills_other": "Remove {{count}} skills? Every workspace stops using them right away.",
     "keptBundled_one": "{{count}} selected came with a plugin or the app and can't be removed here.",
@@ -533,6 +537,7 @@
     "editDetaches": "Detaches it from {{plugin}}",
     "remove": "Remove",
     "removeConfirm": "Remove {{server}}? Every workspace stops using it right away.",
+    "removeConfirmGoogle": "Remove {{server}}? Every workspace stops using it right away. Its access at Google stays until you remove it at myaccount.google.com/connections.",
     "partOf": "Part of",
     "callout": {
       "signIn": "Sign in to {{name}} to use it",
@@ -914,6 +919,19 @@
       "continueTo": "Continue to {{site}}",
       "continue": "Continue",
       "opening": "Opening…"
+    },
+    "ownClient": {
+      "title": "Set up sign-in for {{label}}",
+      "body": "{{label}} only accepts an OAuth client that you register there yourself. Create one with this redirect address, then paste its ID and secret here.",
+      "docs": "Open their setup guide",
+      "redirect": "Redirect address",
+      "desktop": "In the desktop app, this works only with a client of the desktop or native type. For any other type, connect from the web app.",
+      "clientId": "Client ID",
+      "clientSecret": "Client secret",
+      "sentTo": "The ID and secret are sent to {{address}}. Continue only if you trust that address.",
+      "sentToMoved": "The server changed where the ID and secret are sent. It is now {{address}}. Nothing was sent. Enter the secret again only if you trust that address.",
+      "scope": "Scopes (optional)",
+      "scopeHint": "Separated by spaces. Leave empty to ask for what the server suggests."
     },
     "deniedLine": {
       "install": "You cancelled the sign-in at {{label}}. Nothing was installed.",
