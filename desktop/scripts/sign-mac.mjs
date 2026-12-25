@@ -141,6 +141,13 @@ export function withoutHelper(opts) {
   }
 }
 
+/**
+ * What Finder and System Settings call the app's Finder folder: the app's name,
+ * as Settings writes it, so the page and macOS name the same thing. Both
+ * editions are one product to a reader, so the self-hosted mark is left off.
+ */
+export const filesLabel = (app) => `${path.basename(app, '.app').replace(/ OSS$/, '')} Files`
+
 // codesign's words, never the bare word: every command line here carries
 // --timestamp, and an execFile error's message starts with the command line.
 const TIMESTAMP_MISSING = /A timestamp was expected but was not found|The timestamp service is not available/
@@ -178,7 +185,7 @@ export async function sign(opts) {
       await stamping('signing LangAlpha Files', () => run('/bin/bash', [
         path.join(here, '../file-provider/build.sh'), path.resolve(opts.app, 'Contents/Helpers/LangAlpha Files.app'),
         stdout.trim() + '.files', process.env.APPLE_TEAM_ID, opts.identity, opts.keychain || '',
-      ]))
+      ], { env: { ...process.env, FILES_LABEL: filesLabel(opts.app) } }))
     }
   }
   await signBackendTree(opts)

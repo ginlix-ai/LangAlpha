@@ -42,7 +42,7 @@ impl PairError {
     pub fn user_message(&self) -> String {
         match self {
             Self::Deployment(sentence) => sentence.clone(),
-            Self::Unreachable(host) => format!("Could not reach LangAlpha at {host}."),
+            Self::Unreachable(host) => format!("Could not reach {host}."),
             Self::Local(_) => LOCAL_FAILURE.into(),
         }
     }
@@ -272,7 +272,7 @@ fn confirmed(code: u16, body: &str) -> Result<(), PairError> {
 /// The deployment's refusal in its own sentence, where it gave one.
 fn refused(code: u16, body: &str) -> PairError {
     PairError::Deployment(if body.is_empty() || body.len() > SENTENCE_LIMIT {
-        format!("LangAlpha could not pair this machine (error {code}). Try again.")
+        format!("The server could not pair this machine (error {code}). Try again.")
     } else {
         body.into()
     })
@@ -295,7 +295,7 @@ fn redirected(location: &str) -> PairError {
         Some(to) => format!(
             "The server redirected to {to}. If that is the right address, pair again with it."
         ),
-        None => "The server redirected without naming an address. Pair again with the address LangAlpha shows.".into(),
+        None => "The server redirected without naming an address. Pair again with the address Settings shows.".into(),
     })
 }
 
@@ -439,12 +439,12 @@ mod tests {
         let page = format!("<html>{}</html>", "x".repeat(SENTENCE_LIMIT));
         assert_eq!(
             refused(502, &page).user_message(),
-            "LangAlpha could not pair this machine (error 502). Try again."
+            "The server could not pair this machine (error 502). Try again."
         );
         assert_eq!(
             PairError::Unreachable(host("https://example.com:8443/api/script").into())
                 .user_message(),
-            "Could not reach LangAlpha at example.com:8443."
+            "Could not reach example.com:8443."
         );
         let local = PairError::Local(anyhow!("writing /Users/me/x: Permission denied"));
         assert_eq!(local.user_message(), LOCAL_FAILURE);
@@ -530,7 +530,7 @@ mod tests {
         );
         assert_eq!(
             said("/other"),
-            "The server redirected without naming an address. Pair again with the address LangAlpha shows."
+            "The server redirected without naming an address. Pair again with the address Settings shows."
         );
     }
 

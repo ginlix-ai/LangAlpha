@@ -504,7 +504,8 @@ in a dated folder beside it when preserving outstanding edits.
 `file-provider/` contains a sandboxed Swift host and a replicated File Provider
 extension. `scripts/sign-mac.mjs` builds both into Contents/Helpers on signed
 Mac builds with the helper and APPLE_TEAM_ID. Each edition has its own
-bundle identifiers and app group. Keep this tree out of the Electron signing
+bundle identifiers and app group. Finder and System Settings show the
+folder under the app's name (`filesLabel`). Keep this tree out of the Electron signing
 walk so its sandbox and group entitlements survive. The host takes credentials
 over stdin. Only the extension needs network access.
 
