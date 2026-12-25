@@ -22,6 +22,10 @@ from urllib.parse import unquote
 
 from lxml import etree
 
+# Who a comment or a tracked change is by when --author names no one: the
+# product, which every command on the computer is told.
+DEFAULT_AUTHOR = os.environ.get("LANGALPHA_PRODUCT_NAME", "").strip() or "LangAlpha"
+
 NS = {
     "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
     "w14": "http://schemas.microsoft.com/office/word/2010/wordml",

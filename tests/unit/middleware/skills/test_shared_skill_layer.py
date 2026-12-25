@@ -93,7 +93,7 @@ async def test_sandbox_sync_keeps_the_layer(tmp_path):
 
 
 def test_dashboard_apps_keep_the_kit_they_read():
-    """interactive-dashboard's apps read the LangAlpha kit from dashboard-page's
+    """interactive-dashboard's apps read the dashboard kit from dashboard-page's
     references, so dashboard-page's disable alone does not take it away."""
     assert "dashboard-page" in builtin_skills()["interactive-dashboard"].requires
     assert "dashboard-page" in build_effective_skill_registry(

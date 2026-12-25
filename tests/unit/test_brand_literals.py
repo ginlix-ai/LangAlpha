@@ -3,7 +3,8 @@
 
 A deployment names its product in ``config.yaml`` (``src/config/product.py``),
 so a string that shows the name to a person, or sends it to a third party as
-ours, reads ``get_product().name``. Every ``LangAlpha`` left under ``src/``,
+ours, reads ``get_product().name``; a skill's text names no product, and code
+on a computer reads ``LANGALPHA_PRODUCT_NAME``. Every ``LangAlpha`` left under ``src/``,
 ``plugins/``, ``cli/src/`` and ``examples/packs/`` is listed below by file,
 a kept one by its exact line and one waiting by its count, compared both
 ways, so a new one fails and one taken out has to come off its row.
@@ -147,15 +148,16 @@ KEEPS: dict[str, tuple[tuple[str, ...], str]] = {
         ("Mozilla/5.0 (compatible; LangAlpha/1.0)",),
         "the crawler's User-Agent, which sites see and may filter on",
     ),
+    "plugins/langalpha_deliverables/skills/docx/scripts/docx_parts.py": (
+        ("LangAlpha",),
+        "the default author where nothing told the script the product's name",
+    ),
 }
 
-#: Literals not yet read from the product, each waiting on the owner: skill
-#: text and plugin authors change LangAlpha's shipped skill bytes, a route's
-#: docstring is its published API description.
+#: Literals not yet read from the product, each waiting on the owner: a plugin's
+#: author is who wrote it, a route's docstring is its published API description.
 #: This table only shrinks; a new literal reads ``get_product().name`` instead.
 WAITING: dict[str, int] = {
-    # The dashboard-page skill's description, which mirrors its SKILL.md.
-    "src/packs/finance/skills.py": 2,
     # Plugin authors and descriptions, shown on the Plugins page. The
     # lower-case langalpha.ai homepage and author URLs beside them wait on
     # the same decision.
@@ -166,17 +168,6 @@ WAITING: dict[str, int] = {
     "plugins/langalpha_research/plugin.json": 1,
     "plugins/langalpha_service/plugin.json": 1,
     "plugins/yfinance/plugin.json": 1,
-    # Skill text, and the scripts skills run.
-    "plugins/langalpha_deliverables/skills/dashboard-page/SKILL.md": 10,
-    "plugins/langalpha_deliverables/skills/dashboard-page/references/dashboard-kit.md": 9,
-    "plugins/langalpha_deliverables/skills/dashboard-page/references/kit.js": 12,
-    "plugins/langalpha_deliverables/skills/docx/SKILL.md": 2,
-    "plugins/langalpha_deliverables/skills/docx/scripts/comments.py": 2,
-    "plugins/langalpha_deliverables/skills/docx/scripts/redline.py": 1,
-    "plugins/langalpha_deliverables/skills/interactive-dashboard/SKILL.md": 5,
-    "plugins/langalpha_deliverables/skills/xlsx/SKILL.md": 5,
-    "plugins/langalpha_service/skills/langalpha-doc/SKILL.md": 1,
-    "plugins/langalpha_service/skills/langalpha-doc/references/plugins.md": 1,
     # Route docstrings, which are the API's published descriptions.
     "src/server/app/computers.py": 1,
     "src/server/app/computers_ssh.py": 1,

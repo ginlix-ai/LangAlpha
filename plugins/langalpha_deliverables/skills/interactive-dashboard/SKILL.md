@@ -18,7 +18,7 @@ Use this skill for a **live, served web app** — one that needs a running serve
 - User explicitly says "preview", "web view", "web app", or wants it running at a URL
 
 **Do NOT use if:**
-- User wants **their LangAlpha Dashboard**, the page they see when they open LangAlpha, built or changed. That's `.agents/skills/dashboard-page/SKILL.md`: a page LangAlpha keeps a copy of, which opens while the computer is off. A running app cannot. The user can still set a running app as their Dashboard from the file panel; it opens only while the computer is on.
+- User wants **their own Dashboard**, the page they see when they open the platform, built or changed. That's `.agents/skills/dashboard-page/SKILL.md`: a page the platform keeps a copy of, which opens while the computer is off. A running app cannot. The user can still set a running app as their Dashboard from the file panel; it opens only while the computer is on.
 - User wants a **self-contained HTML report** — even an *interactive* one (sortable tables, tabs, hover/zoom charts) over a **data snapshot**. That's `.agents/skills/html-report/SKILL.md`: one file in the task directory, keepable, printable, PDF-exportable, share-linkable. Interactivity by itself does **not** require a dashboard.
 - User wants a **static chart image** → matplotlib/plotly `savefig`.
 - User wants an **in-chat figure** → `inline-widget` (`ShowWidget`).
@@ -137,7 +137,7 @@ The orchestrating agent calls `GetPreviewUrl(port=8050, command="...", title="..
 
 ### The User's Own Data
 
-An app that shows the user's prices, watchlists, holdings, news, brief, earnings or threads reads them through the LangAlpha kit instead of fetching them itself: inside LangAlpha the page around the app answers as the signed-in user and keeps the data live. Read `.agents/skills/dashboard-page/references/dashboard-kit.md` for the components and `window.la`. Data the kit does not have comes from the app's backend, which imports `tools.*` as your code does when it runs directly on the computer; inside a Docker image it cannot (see Docker Gotchas).
+An app that shows the user's prices, watchlists, holdings, news, brief, earnings or threads reads them through the dashboard kit instead of fetching them itself: inside the platform the page around the app answers as the signed-in user and keeps the data live. Read `.agents/skills/dashboard-page/references/dashboard-kit.md` for the components and `window.la`. Data the kit does not have comes from the app's backend, which imports `tools.*` as your code does when it runs directly on the computer; inside a Docker image it cannot (see Docker Gotchas).
 
 Start a backend that imports `tools.*` with `GetPreviewUrl` alone, not from Bash first: only the server `GetPreviewUrl` starts can import them, and a port already answering makes it skip that start and leave the Bash copy running without them. Check the app after the call; a sub-agent returns the serve details without starting it.
 

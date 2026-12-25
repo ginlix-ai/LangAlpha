@@ -1,8 +1,8 @@
 /*!
- * LangAlpha dashboard kit, v1.
+ * Dashboard kit, v1.
  *
  * Copy this file into your app and load it with <script src="kit.js"></script>.
- * The app holds no credentials: inside LangAlpha, the page framing it answers
+ * The app holds no credentials: inside the platform, the page framing it answers
  * every read over postMessage, as the signed-in user and within the scopes
  * the user granted. Opened anywhere else, the components say so and nothing
  * throws.
@@ -118,12 +118,12 @@
     if (la.status === 'connected') {
       try { window.parent.postMessage(msg, target); } catch (e) {
         // Params that cannot be cloned are the caller's to fix; anything else is the frame gone.
-        return laError(e && e.name === 'DataCloneError' ? 'bad_request' : 'unavailable', (e && e.message) || 'Could not reach LangAlpha');
+        return laError(e && e.name === 'DataCloneError' ? 'bad_request' : 'unavailable', (e && e.message) || 'Could not reach the app');
       }
       return null;
     }
     if (la.status === 'connecting') { outbox.push(msg); return null; }
-    return laError('unavailable', say('notConnected', 'Not connected to LangAlpha'));
+    return laError('unavailable', say('notConnected', 'Not connected to the app'));
   }
 
   function uniq(list) {
@@ -206,7 +206,7 @@
     la.connected = false;
     outbox = [];
     Object.keys(calls).forEach(function (id) {
-      calls[id].res({ ok: false, error: { code: 'unavailable', message: say('notConnected', 'Not connected to LangAlpha') } });
+      calls[id].res({ ok: false, error: { code: 'unavailable', message: say('notConnected', 'Not connected to the app') } });
     });
     resolveReady(la);
     emit('la:offline');
@@ -288,13 +288,13 @@
 
   /** Post a read or a subscription and wait for the page's answer to it. */
   function ask(msg) {
-    if (la.status === 'offline') return Promise.reject(laError('unavailable', 'Not connected to LangAlpha'));
+    if (la.status === 'offline') return Promise.reject(laError('unavailable', 'Not connected to the app'));
     return new Promise(function (resolve, reject) {
       var id = msg.id;
       calls[id] = {
         timer: setTimeout(function () {
           delete calls[id];
-          reject(laError('failed', say('noAnswer', 'LangAlpha did not answer {{method}}', { method: msg.method })));
+          reject(laError('failed', say('noAnswer', 'The app did not answer {{method}}', { method: msg.method })));
         }, REQUEST_TIMEOUT),
         res: function (m) {
           clearTimeout(calls[id] && calls[id].timer);
@@ -1076,10 +1076,10 @@
     }
     _setup() {
       this._stop();
-      // An element that reads nothing from LangAlpha starts without it.
+      // An element that reads nothing from the platform starts without it.
       if (this.constructor.standalone) { this._gate = 'ok'; this.start(); return; }
       if (la.status === 'connecting') { this._gate = 'wait'; this.skeleton(); return; }
-      if (la.status === 'offline') { this._gate = 'offline'; this.note(say('offline', 'Open this page from LangAlpha to see live data.')); return; }
+      if (la.status === 'offline') { this._gate = 'offline'; this.note(say('offline', 'Open this page from the app to see live data.')); return; }
       var missing = this._missing();
       if (missing.length) {
         this._gate = 'scope';
@@ -1247,7 +1247,7 @@
   function scopeNote(scope, pending) {
     var name = say('scope.' + scope, SCOPE_NAME[scope] || scope);
     return pending
-      ? say('scopePending', 'Allow access to {{name}} in LangAlpha to show this.', { name: name })
+      ? say('scopePending', 'Allow access to {{name}} in the app to show this.', { name: name })
       : say('scopeMissing', 'This dashboard has no access to {{name}}.', { name: name });
   }
 
@@ -1809,7 +1809,7 @@
 
   // <la-updated src="data/screen.json" field="as_of" due="30 8,16 * * 1-5" timezone="America/New_York" grace="15">
   // How old the page's own data file is, and whether its scheduled run missed.
-  // It reads a file beside the page, so it needs no scope and works outside LangAlpha.
+  // It reads a file beside the page, so it needs no scope and works outside the platform.
   class LaUpdated extends LaElement {
     static get observedAttributes() { return ['src', 'field', 'due', 'timezone', 'grace']; }
     start() {
@@ -1844,7 +1844,7 @@
     }
   }
   LaUpdated.repaint = ['due', 'timezone', 'grace'];
-  // Nothing it shows comes from LangAlpha but its words.
+  // Nothing it shows comes from the platform but its words.
   LaUpdated.standalone = true;
   LaUpdated.ages = true;
   LaUpdated.css =
