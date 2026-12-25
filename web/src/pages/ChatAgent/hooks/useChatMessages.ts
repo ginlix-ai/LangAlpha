@@ -1143,8 +1143,8 @@ export function useChatMessages(
   };
 
   /** Older pages, put above the transcript as the reader scrolls up
-   *  (`load`, under the view's `place`) and behind first paint while a newest
-   *  load cut short on its bytes is owed more (`backfill`): session/history/
+   *  (`load`, under the view's `place`) and behind first paint until a page's turns
+   *  are in (`backfill`): session/history/
    *  olderHistory, bound at each call to the runtime of the latest render. */
   const olderHistory = () => createOlderHistory({
     window: historyWindow,

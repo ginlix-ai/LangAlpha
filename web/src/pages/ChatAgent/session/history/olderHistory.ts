@@ -12,7 +12,7 @@ import {
   type OlderHistoryPage,
   type OlderPageCommitDeps,
 } from './olderPages';
-import { currentScreenBudget, jumpPageBudget, pageBudget } from './pageBudget';
+import { currentScreenBudget, fillPageBudget, jumpPageBudget, pageBudget, type PageBudget } from './pageBudget';
 
 /** Holds the reader's place across a page put above them: handed the page's
  *  bubble count and the commit, which renders before it returns. */
@@ -36,16 +36,17 @@ export function createOlderHistory({
   threadId: () => string;
 } & OlderPageCommitDeps) {
   /** Replays the page before the oldest one loaded, when the window lets one
-   *  start, into a transcript of its own, reaching toward turn `reachTo` when
-   *  one is named (a jump's page, which may take several to get there). Null
-   *  when none started, or when a reload, a thread switch or a fork overtook
-   *  it on its way. */
-  const fetchOlderPage = async (tid: string, reachTo?: number): Promise<FetchedPage | null> => {
+   *  start, into a transcript of its own. `size` is a page to ask for, or the
+   *  turn a jump reaches toward, which may take several pages. Null when none
+   *  started, or when a reload, a thread switch or a fork overtook it on its
+   *  way. */
+  const fetchOlderPage = async (tid: string, size?: PageBudget | number): Promise<FetchedPage | null> => {
     const request = historyWindow.request(tid);
     if (!request) return null;
     const { beforeTurn, carry, signal, token } = request;
-    const screen = currentScreenBudget();
-    const page = reachTo === undefined ? pageBudget(screen) : jumpPageBudget(screen, Math.max(0, beforeTurn - reachTo));
+    const page = typeof size === 'number'
+      ? jumpPageBudget(currentScreenBudget(), Math.max(0, beforeTurn - size))
+      : size ?? pageBudget(currentScreenBudget());
     let older: OlderHistoryPage | null = null;
     try {
       older = await loadOlderHistoryPage(
@@ -86,14 +87,18 @@ export function createOlderHistory({
     if (page) commitOlderPage(tid, page, place);
   };
 
-  /** One step of what a newest load cut short on its bytes is owed
-   *  (historyWindow.backfill): a page put up under `place`, as the trigger
-   *  would, or the next one replayed and held ahead. Each step moves the
-   *  window's snapshot, the view's cue to ask for the next. */
+  /** One step of what a newest load short of a page's turns is owed
+   *  (historyWindow.backfill): a small page put up under `place`, or the next
+   *  one replayed and held ahead. Each step moves the window's snapshot, the
+   *  view's cue to ask for the next. */
   const backfill = async (place: HoldPlace | undefined, phone: boolean) => {
     const tid = threadId();
     const step = historyWindow.backfill(tid, phone);
-    if (step === 'commit') return load(place);
+    if (step === 'commit') {
+      const page = await fetchOlderPage(tid, fillPageBudget(currentScreenBudget()));
+      if (page) commitOlderPage(tid, page, place);
+      return;
+    }
     if (step === 'ahead') {
       const fetched = await fetchOlderPage(tid);
       if (fetched) historyWindow.keepAhead(fetched.token, fetched.older);

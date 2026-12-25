@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AT_BOTTOM_PX, NEAR_BOTTOM_PX, isNearBottom } from '../../utils/scrollHelpers';
 import { findMessageElement, resolveScrollContent, resolveScrollViewport, type AnchorPart } from '../../utils/scrollDom';
-import { scrollMemory } from '@/lib/scrollMemory';
+import { placeMemory, scrollMemory } from '@/lib/scrollMemory';
 import { ANCHORED_TOGGLE_EVENT } from '../../utils/anchoredToggle';
 import { useLatestRef } from '@/hooks/useLatestRef';
 import { useCheapReturn } from '../../hooks/useCheapReturn';
@@ -202,6 +202,8 @@ export function useChatScroll({
     scrollMemory.set(`thread:${tid}`, atBottom ? 'bottom' : c.scrollTop);
     const place = atBottom ? null : readPlace(c, true);
     readerPlaceRef.current = place && place.delta >= 0 ? { tid, ...place } : null;
+    if (place && REPLAYED_TURN_ID.test(place.id)) placeMemory.set(tid, place);
+    else placeMemory.forget(tid);
     shownPlaceRef.current = { tid, place: place ?? 'bottom' };
   }, [memoryTidRef]);
   // Made on first use, not in render. A placement decides the pill: shown
@@ -379,14 +381,9 @@ export function useChatScroll({
 
   const toTop = useCallback(() => getFollow().toTop(), [getFollow]);
 
-  // An older page lands above the reader: hold the bubble at the viewport top
-  // where it is, so the page grows the transcript upward out of sight instead
-  // of pushing what they are reading down by its own height. `commit` renders
-  // the page before it returns, so the place is read and applied around it in
-  // one task, and the settle window keeps it while the page's media lays out.
-  // A bottom pin or the follow already holds the end, and an anchor, a
-  // reveal or a spot names a bubble the page cannot move. `prepended` keeps the jump
-  // pill from counting the page as new messages.
+  // An older page lands above the reader, who stays where they are
+  // (TranscriptFollow.prepend). `prepended` keeps the jump pill from counting
+  // the page as new messages.
   const holdPlace = useCallback(
     (prepended: number, commit: () => void) => {
       pillBaselineLenRef.current += prepended;
@@ -402,18 +399,9 @@ export function useChatScroll({
         }
         return commit();
       }
-      const follow = getFollow();
-      const mode = pinTargetRef.current?.mode;
-      if (mode === 'bottom' || isFollowing()) return commit();
-      if (mode !== 'anchor' && mode !== 'reveal' && mode !== 'spot') {
-        const place = readPlace(c, true);
-        if (!place) return commit();
-        follow.hold({ mode: 'anchor', id: place.id, delta: place.delta });
-      }
-      commit();
-      follow.reapply(0);
+      getFollow().prepend(commit);
     },
-    [isActiveRef, getScrollContainer, getFollow, isFollowing, memoryTidRef],
+    [isActiveRef, getScrollContainer, getFollow, memoryTidRef],
   );
 
   // The main transcript's follow, attached while its tab is shown: the scroll
@@ -820,10 +808,12 @@ export function useChatScroll({
       setRestoredTid(tid);
       return;
     }
-    // A reload looks for the bubble the reader was on, since the replay may
-    // have changed what sits at their offset. Entering a thread has only the
-    // offset: the bubbles it was saved against are gone.
-    const place = reloadingRef.current && readerPlaceRef.current?.tid === tid ? readerPlaceRef.current : null;
+    // The bubble the reader was on, since the replay may have changed what
+    // sits at their offset, and so may an older page that landed while the
+    // thread was hidden. Entering a thread knows a replayed bubble alone,
+    // named by its turn; a live one is gone, and its offset stands.
+    const reloading = reloadingRef.current;
+    const reader = reloading ? (readerPlaceRef.current?.tid === tid ? readerPlaceRef.current : null) : placeMemory.get(tid);
     reloadingRef.current = false;
     const saved = scrollMemory.get(`thread:${tid}`);
     const apply = () => {
@@ -844,9 +834,9 @@ export function useChatScroll({
       // the settle window, so async content (charts, markdown, images) still
       // growing the transcript cannot clamp it short.
       const follow = getFollow();
-      if (place && findMessageElement(c, place.id)) {
-        follow.place({ mode: 'anchor', id: place.id, delta: place.delta });
-      } else if (place && !historyLoadFailed && REPLAYED_TURN_ID.test(place.id)) {
+      if (reader && findMessageElement(c, reader.id)) {
+        follow.place({ mode: 'anchor', id: reader.id, delta: reader.delta });
+      } else if (reloading && reader && !historyLoadFailed && REPLAYED_TURN_ID.test(reader.id)) {
         // A fork cut the turn they were reading, and the offset would hold
         // them over whatever streams in to replace it. A replay that failed
         // cut nothing: the offset holds, and so does the place, for the retry.

@@ -226,6 +226,7 @@ export async function loadConversationHistory(
     // not render can be left to the page that holds the call.
     const seenToolCallIds = new Set<string>();
     const carryEvents: SSEEvent[] = [];
+    let complete = false;
     // The reply of the turn the replay is in, which a frame with no turn of
     // its own (an artifact, a notice) belongs to.
     const activeReplyId = (): string | null => (currentActivePairIndex !== null
@@ -271,6 +272,7 @@ export async function loadConversationHistory(
       // The newest page ends naming the thread's newest run, read before the
       // transcript it follows; a server that names none leaves forks unchecked.
       if (eventType === 'replay_done') {
+        complete = true;
         if ('latest_run_id' in event && rt.latestRunEpochRef.current === liveRunEpoch) {
           rt.latestRunIdRef.current = typeof event.latest_run_id === 'string' ? event.latest_run_id : null;
         }
@@ -847,9 +849,10 @@ export async function loadConversationHistory(
         page: deps.page, beforeTurn: deps.beforeTurn, signal: deps.signal,
       });
       stripHistory();
-      // An older page that did not arrive whole is no page.
-      if (olderPage && result?.aborted) return false;
-      if (olderPage && result?.disconnected) throw new Error('History page interrupted');
+      // An older page that did not arrive whole is no page: the next one is
+      // asked for before it, and would leave the turns it missed out for good.
+      if (olderPage && (result?.aborted || deps.signal?.aborted)) return false;
+      if (olderPage && (result?.disconnected || !complete)) throw new Error('History page interrupted');
 
       // If there's still a pending interrupt after replay (no subsequent user_message
       // resolved it), store it in a ref. loadAndMaybeReconnect will decide whether to

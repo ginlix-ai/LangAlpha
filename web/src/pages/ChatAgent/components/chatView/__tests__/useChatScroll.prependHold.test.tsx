@@ -7,7 +7,7 @@ import React, { useLayoutEffect, useRef } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act } from '@testing-library/react';
 import { useChatScroll } from '../useChatScroll';
-import { scrollMemory } from '@/lib/scrollMemory';
+import { placeMemory, scrollMemory } from '@/lib/scrollMemory';
 
 const VIEW_H = 500;
 let contentH = 2000;
@@ -104,6 +104,7 @@ describe('an older page landing above the reader', () => {
     contentH = 2000;
     layout = { ...PAGE_LAYOUT };
     scrollMemory.clear();
+    placeMemory.clear();
     window.ResizeObserver = class {
       constructor(cb: ResizeObserverCallback) {
         grow = (height) => {
@@ -219,6 +220,30 @@ describe('an older page landing above the reader', () => {
     act(() => { grow(contentH + 200); });
 
     expect(viewport().scrollTop).toBe(contentH - VIEW_H);
+  });
+
+  it('keeps a running reply where it is, in the commit that lands the page', async () => {
+    const { rerender } = render(<Harness bubbles={PAGE} isStreaming />);
+    // Past the hold the thread opened with: the follow alone has the end.
+    await act(async () => { vi.advanceTimersByTime(2000); });
+    expect(viewport().scrollTop).toBe(contentH - VIEW_H);
+    const top = viewTop('history-assistant-76');
+
+    act(() => { scroll.holdPlace(OLDER.length, () => prepend(rerender, 0, { isStreaming: true })); });
+
+    expect(viewTop('history-assistant-76')).toBe(top);
+    expect(scroll.pinTargetRef.current).toBeNull();
+  });
+
+  it('comes back to the bubble when a page landed in a hidden thread that was then dropped', async () => {
+    const { rerender, unmount } = await mountAt(1050);
+    rerender(<Harness bubbles={PAGE} isActive={false} />);
+    act(() => { scroll.holdPlace(OLDER.length, () => prepend(rerender, 0, { isActive: false })); });
+    unmount();
+
+    render(<Harness bubbles={[...OLDER, ...PAGE]} />);
+    await act(async () => { vi.advanceTimersByTime(50); });
+    expect(viewTop('history-user-76')).toBe(-50);
   });
 
   it('does not count the page as new messages on the jump pill', async () => {

@@ -1,9 +1,9 @@
 /**
  * Which turns a paged transcript holds, and whether it can page back further.
  *
- * A thread opens on its newest turns, as many as a page's bytes allow, and
- * older pages go above them as the reader scrolls up, or behind first paint
- * when that page stopped short on its bytes (`backfill`). The one jump to a
+ * A thread opens on the newest turns that fill the screen, and older pages go
+ * above them as the reader scrolls up, or behind first paint until a page's
+ * turns are in (`backfill`). The one jump to a
  * turn that is not on screen, a navigation naming it (`focusTurn`, the command
  * palette's search hit), pages back to it the same way, in older pages of a
  * bounded size until one reaches it (useFocusTurn), so the transcript still
@@ -21,6 +21,7 @@ import {
   HISTORY_PAGE_TURNS,
   HISTORY_RELOAD_MARGIN_TURNS,
   newestPageReach,
+  openingPageBudget,
   pageBudget,
   type PageBudget,
   type ScreenBudget,
@@ -50,8 +51,8 @@ const startKey = (threadId: string) => `thread-start:${threadId}`;
 const reachKey = (threadId: string) => `thread-reach:${threadId}`;
 
 /**
- * What the window owes a transcript whose newest load stopped short of a
- * page's turns on its bytes, once the reader can see it: `commit` an older
+ * What the window owes a transcript whose newest load holds fewer than a
+ * page's turns, once the reader can see it: `commit` an older
  * page through the reader's hold, as the scroll trigger would, or replay the
  * next one `ahead` without showing it, ready for the trigger.
  */
@@ -77,8 +78,8 @@ export function createHistoryWindow() {
   // that margin would be asked for again on top of itself at every reload.
   let reach: number | null = null;
   // Turns the newest load holds, and turns loaded since it: its own, then
-  // each older page's. A newest load short of a page's turns stopped on its
-  // bytes, so the depth a page used to give is filled in behind it.
+  // each older page's. A thread opens on fewer than a page's turns, so the
+  // rest of the page is filled in behind it.
   let newestTurns = 0;
   let span = 0;
   // Whether this thread view opened on a page with older turns behind it, so
@@ -122,16 +123,19 @@ export function createHistoryWindow() {
     },
     snapshot: (): HistoryWindowSnapshot => shown,
 
-    /** The page for the newest load of `tid`: one page's worth on this screen,
-     *  or for a reload or a return to a thread left mid-way, every turn back
-     *  to where it reached, whatever their bytes. */
+    /** The page for the newest load of `tid`: what fills this screen, or for a
+     *  reload or a return to a thread left mid-way, every turn back to where
+     *  it reached, whatever their bytes. */
     newestPageBudget(tid: string, newestTurn: number, screen: ScreenBudget): PageBudget {
       if (tid === threadId) {
         return pageBudget(screen, newestPageReach(reach, newestTurn, HISTORY_RELOAD_MARGIN_TURNS));
       }
       const start = scrollMemory.get(startKey(tid));
       const resumed = typeof start === 'number' && typeof scrollMemory.get(`thread:${tid}`) === 'number';
-      return pageBudget(screen, newestPageReach(resumed ? start : null, newestTurn));
+      // With no count of the thread's turns (the status read failed) how far
+      // back it was left is unknown, so ask for a page's turns.
+      if (resumed && newestTurn < 0) return pageBudget(screen);
+      return openingPageBudget(screen, newestPageReach(resumed ? start : null, newestTurn));
     },
     /** A newest load starts: no older page goes on a transcript it rebuilds. */
     beginReload(): number {
@@ -184,7 +188,7 @@ export function createHistoryWindow() {
       base = 'failed';
       publish();
     },
-    /** What a cut-short load is still owed, on a phone or not; null when
+    /** What a load short of a page's turns is still owed, on a phone or not; null when
      *  nothing is, or when nothing may start now. */
     backfill(tid: string, phone: boolean): BackfillStep {
       if (held || tid !== threadId || !page?.hasMore || base !== 'idle') return null;

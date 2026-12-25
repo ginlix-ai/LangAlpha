@@ -30,6 +30,7 @@ import { MessageActionsProvider } from '../messageList/MessageActionsContext';
 import { useStreamFollow } from '../chatView/transcriptFollow';
 import { OlderHistoryRow } from '../chatView/OlderHistoryRow';
 import { useHistoryBackfill } from '../chatView/useHistoryBackfill';
+import { HistoryFloor } from '../chatView/HistoryFloor';
 import { useTurnJump } from '../chatView/useTurnJump';
 import { useArrival } from '../../hooks/useArrival';
 import { readSideFind } from '../../utils/findRoute';
@@ -334,34 +335,36 @@ function Conversation({ threadId, side, active, title, onDeleted, parentId, onAd
       {notice && <div role="status" className="px-4 pb-2 text-xs text-(--color-text-secondary)">{notice}</div>}
       {dialog}
       <div ref={setBox} className="min-h-0 flex-1 overflow-auto overscroll-contain">
-        <div ref={setContent} className="mx-auto max-w-3xl p-4">
-          <OlderHistoryRow getRoot={getRoot} status={snapshot.status}
-            canLoad={visible && snapshot.status === 'idle'} onLoad={() => void load(holdPlace)} />
-          {chat.messages.length > 0 || isLoading ? (
-            <MessageActionsProvider actions={actions}>
-              <DispatchStatusProvider>
-                {/* The fork runs as a regular thread even when its parent is a bot. */}
-                <TranscriptDisplayContext value={display.bot ? { ...display, bot: null } : display}>
-                  <SharedThreadContext value={view}>
-                    <SubagentTelemetryContext value={subagentTelemetry}>
-                      <WorkflowRunContext value={resolveWorkflowRun}>
-                        <ThreadCommandsContext value={threadId}>
-                          <LiveMessageList store={chat.liveMessages} isLoading={isLoading} openWork={openWork} />
-                        </ThreadCommandsContext>
-                      </WorkflowRunContext>
-                    </SubagentTelemetryContext>
-                  </SharedThreadContext>
-                </TranscriptDisplayContext>
-              </DispatchStatusProvider>
-            </MessageActionsProvider>
-          ) : !chat.historyLoadFailed && <p className="text-sm text-(--color-text-secondary)">{isLoadingHistory ? t('common.loading') : side.initialMessage || t('sideChat:empty')}</p>}
-          {messageError && <ErrorBanner error={messageError} reportThreadId={threadId} />}
-          {chat.historyLoadFailed && !isLoadingHistory && !isLoading && (
-            <button type="button" className="tap-target text-sm underline" onClick={chat.retryHistory}>
-              {t('common.retry')}
-            </button>
-          )}
-        </div>
+        <HistoryFloor history={snapshot}>
+          <div ref={setContent} className="mx-auto w-full max-w-3xl p-4">
+            <OlderHistoryRow getRoot={getRoot} status={snapshot.status}
+              canLoad={visible && snapshot.status === 'idle'} onLoad={() => void load(holdPlace)} />
+            {chat.messages.length > 0 || isLoading || isLoadingHistory ? (
+              <MessageActionsProvider actions={actions}>
+                <DispatchStatusProvider>
+                  {/* The fork runs as a regular thread even when its parent is a bot. */}
+                  <TranscriptDisplayContext value={display.bot ? { ...display, bot: null } : display}>
+                    <SharedThreadContext value={view}>
+                      <SubagentTelemetryContext value={subagentTelemetry}>
+                        <WorkflowRunContext value={resolveWorkflowRun}>
+                          <ThreadCommandsContext value={threadId}>
+                            <LiveMessageList store={chat.liveMessages} isLoading={isLoading} isLoadingHistory={isLoadingHistory} openWork={openWork} />
+                          </ThreadCommandsContext>
+                        </WorkflowRunContext>
+                      </SubagentTelemetryContext>
+                    </SharedThreadContext>
+                  </TranscriptDisplayContext>
+                </DispatchStatusProvider>
+              </MessageActionsProvider>
+            ) : !chat.historyLoadFailed && <p className="text-sm text-(--color-text-secondary)">{side.initialMessage || t('sideChat:empty')}</p>}
+            {messageError && <ErrorBanner error={messageError} reportThreadId={threadId} />}
+            {chat.historyLoadFailed && !isLoadingHistory && !isLoading && (
+              <button type="button" className="tap-target text-sm underline" onClick={chat.retryHistory}>
+                {t('common.retry')}
+              </button>
+            )}
+          </div>
+        </HistoryFloor>
       </div>
       {!awaitingAdmission && !isLoading && upload !== 'pending' && !!files?.length && (
         <ul className="mx-3 mb-1 flex max-h-28 shrink-0 flex-wrap gap-2 overflow-auto">
