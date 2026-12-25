@@ -630,7 +630,7 @@
       "cardDesc": "Works even with {{brand}} closed",
       "alreadyAdded": "Already added",
       "title": "Remote control of this Mac",
-      "intro": "{{brand}}'s agent will work on this Mac as {{account}}, with everything that account can do.",
+      "intro": "{{brand}} Agent will work on this Mac as {{account}}, with everything that account can do.",
       "meansLabel": "What it means",
       "meansAccess": "It can run any command and read or change any file {{account}} can, in any folder. Its work stays in the folder you pick, but nothing on this Mac holds it there.",
       "meansBackground": "It keeps working after you close {{brand}}. Remote control runs in the background and starts again when you log in, until you turn it off.",

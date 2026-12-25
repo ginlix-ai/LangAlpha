@@ -42,7 +42,7 @@
     "on": "On",
     "connecting": "Connecting",
     "confirmTitle": "Turn on remote control?",
-    "confirmMessage": "Let LangAlpha's agent use this Mac as {{who}}?",
+    "confirmMessage": "Let LangAlpha Agent use this Mac as {{who}}?",
     "confirmDetail": "This Mac will connect to {{host}}. The agent can run commands and change files as {{who}}, even while LangAlpha is closed. Turn it off any time from the LangAlpha menu.",
     "confirmReplacing": "This Mac is already connected to LangAlpha, perhaps for another account. Continuing connects it here instead, and any computer using it there stops working until it is reconnected.",
     "turnOn": "Turn On"
