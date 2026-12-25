@@ -28,6 +28,7 @@ import { LayoutSurface } from '@/packs/finance/marketLayouts/LayoutSurface';
 import { LayoutPicker } from '@/packs/finance/marketLayouts/LayoutPicker';
 import { useLayoutLibrary, type Library } from '@/packs/finance/marketLayouts/useMarketLayouts';
 import type { ChartCommentsHost } from '@/packs/finance/chartComments/ChartComments';
+import type { ReplayRequest } from '@/packs/finance/replay/useChartReplay';
 import { MarketDataWSProvider, useMarketDataWSContext } from '../contexts/MarketDataWSContext';
 import { useStockData } from '../hooks/useStockData';
 import { useStockQuoteModel } from '../hooks/useStockQuoteModel';
@@ -55,6 +56,8 @@ interface MarketChartSurfaceProps {
   headerActions?: React.ReactNode;
   /** The owner's comments on the chart, for a host that keeps and sends them. */
   comments?: ChartCommentsHost | null;
+  /** An account to replay on the chart (`MarketChart`'s `replay`). A layout draws no replay, so one asked for shows the chart. */
+  replay?: ReplayRequest | null;
   /** The host shows the surface (`MarketChart`'s `active`); false while it is kept mounted out of sight. */
   active?: boolean;
 }
@@ -72,6 +75,7 @@ function MarketChartSurfaceInner({
   onSwitchSymbol,
   headerActions,
   comments = null,
+  replay = null,
   active = true,
   library,
   layoutTab,
@@ -175,7 +179,7 @@ function MarketChartSurfaceInner({
       }}
     >
       <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', padding: PADDING }}>
-        {library?.keyId && layoutTab ? (
+        {library?.keyId && layoutTab && !replay ? (
           <LayoutSurface library={library} symbol={symbol} contextRef={layoutTab.contextRef} captureRef={captureRef}
             lead={legend.toolbarLead} trail={trail} stats={legend.toolbarSubrow} />
         ) : <MarketChart
@@ -201,6 +205,7 @@ function MarketChartSurfaceInner({
           measureToolbarLead={legend.measureToolbarLead}
           toolbarTrail={trail}
           toolbarSubrow={legend.toolbarSubrow}
+          replay={replay}
           active={active}
         />}
       </div>

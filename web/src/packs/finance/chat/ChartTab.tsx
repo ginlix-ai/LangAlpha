@@ -1,11 +1,15 @@
-import React, { Suspense, useCallback, useMemo } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo } from 'react';
 import { ExternalLink, TextSelect } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { chartParts } from '@/lib/bars/chartId';
 import { ChartToolButton } from '@/pages/MarketView/components/ChartToolButton';
 import { useChartReplayView } from '../replay/chartReplayView';
+import { Button } from '@/components/ui/button';
+import { TextShimmer } from '@/components/ui/text-shimmer';
 import { QuoteListDrawer } from '@/pages/MarketView/components/quoteList/QuoteListDrawer';
 import type { PackTabProps } from '@/packs/slots/filePanel';
+import type { ReplayRequest } from '@/packs/finance/replay/useChartReplay';
+import { useReplayFeed } from '@/packs/finance/replay/useReplayFeed';
 import { chartTicker, type ChartSpec } from './chartTabKind';
 import './ChartTab.css';
 
@@ -30,7 +34,11 @@ export function ChartTab({ spec, tabId: id, workspaceId, onChange, onRetarget, o
   const { symbol, timeframe, layoutId } = spec;
   // A chip stays tied to the surface it was added from, even if the tab is retargeted.
   const layoutContext = useMemo(() => ({ symbol, layoutId, current: null as (() => string) | null }), [symbol, layoutId]);
-  const selectLayout = useCallback((id?: string) => onChange({ ...spec, layoutId: id }), [onChange, spec]);
+  // A layout draws no replay, so picking one leaves the replay the tab was in.
+  const selectLayout = useCallback((id?: string) => {
+    const { replay: _left, ...rest } = spec;
+    onChange(id ? { ...rest, layoutId: id } : { ...spec, layoutId: undefined });
+  }, [onChange, spec]);
   // An artifact from another workspace opens on that workspace's drawings.
   const chartWorkspaceId = spec.workspaceId ?? workspaceId;
 
@@ -80,11 +88,39 @@ export function ChartTab({ spec, tabId: id, workspaceId, onChange, onRetarget, o
     return { ui: commentUi, tabId: id, active, openComment };
   }, [commentUi, id, active, rememberInterval]);
 
+  // A replay opens at the interval its account was run at, once per feed; the
+  // reader can move the chart after that, the playhead keeps its time. The
+  // chart waits for the feed, so it reads its bars once, at that interval,
+  // rather than at the tab's and then again.
+  const { replay } = spec;
+  const fed = useReplayFeed(replay, chartWorkspaceId);
+  const feed = fed?.feed ?? null;
+  const awaitingFeed = fed?.status === 'loading';
+  // Until the tab has moved to the feed's interval, the chart is drawn at it.
+  const moving = !!feed && !replay?.opened;
+  const feedInterval = moving ? feed.interval : null;
+  useEffect(() => {
+    if (moving && spec.replay) onChange({ ...spec, timeframe: feedInterval ?? spec.timeframe, replay: { ...spec.replay, opened: true } });
+  }, [moving, feedInterval, spec, onChange]);
+  const leaveReplay = useCallback(() => {
+    const { replay: _left, ...live } = spec;
+    onChange(live);
+  }, [spec, onChange]);
+  const status = fed?.status;
+  const feedError = fed?.error ?? null;
+  const replayRequest = useMemo<ReplayRequest | null>(() => (status ? {
+    feed,
+    status,
+    error: feedError,
+    onExit: leaveReplay,
+    onSymbol: onSwitchSymbol,
+  } : null), [status, feed, feedError, leaveReplay, onSwitchSymbol]);
+
   const headerActions = useMemo(() => (
     <>
       <QuoteListDrawer symbol={symbol} onPick={onSwitchSymbol} />
       {onAddContext && (
-        <AddToContextButton onAdd={addToContext} />
+        <AddToContextButton onAdd={addToContext} requested={!!replay} />
       )}
       {onOpenPage && (
         <ChartToolButton onClick={openInMarketView} title={t('filePanel:openInMarketView')}>
@@ -92,22 +128,30 @@ export function ChartTab({ spec, tabId: id, workspaceId, onChange, onRetarget, o
         </ChartToolButton>
       )}
     </>
-  ), [symbol, onSwitchSymbol, onAddContext, addToContext, onOpenPage, openInMarketView, t]);
+  ), [symbol, onSwitchSymbol, onAddContext, addToContext, replay, onOpenPage, openInMarketView, t]);
 
+  const shownTimeframe = feedInterval ?? timeframe;
   return (
     <Suspense fallback={null}>
       <div className="file-panel-chart-pane">
-        <MarketChartSurface
+        {awaitingFeed ? (
+          <div className="file-panel-chart-wait">
+            <div role="status"><TextShimmer as="span" duration={1.5}>{t('marketView:replay.loading')}</TextShimmer></div>
+            {/* The transport, with its own Exit, comes up with the chart. */}
+            <Button variant="outline" size="sm" onClick={leaveReplay}>{t('marketView:replay.exit')}</Button>
+          </div>
+        ) : <MarketChartSurface
           symbol={symbol}
-          timeframe={timeframe}
+          timeframe={shownTimeframe}
           workspaceId={chartWorkspaceId}
           onIntervalChange={rememberInterval}
           onSwitchSymbol={onSwitchSymbol}
           headerActions={headerActions}
           comments={comments}
           layoutTab={{ spec, select: selectLayout, contextRef: layoutContext }}
+          replay={replayRequest}
           active={active}
-        />
+        />}
       </div>
     </Suspense>
   );
@@ -115,12 +159,13 @@ export function ChartTab({ spec, tabId: id, workspaceId, onChange, onRetarget, o
 
 /**
  * The chip hands the agent a pointer to the live chart, which a replay is not
- * showing, so while the chart replays the button stays put and says why it
- * does nothing. It reads the replay from the chart.
+ * showing, so while the tab asks for a replay (its feed still loading
+ * included) or the chart replays, the button stays put and says why it does
+ * nothing. It reads a replay started on the chart itself from the chart.
  */
-function AddToContextButton({ onAdd }: { onAdd: () => void }): React.ReactElement {
+function AddToContextButton({ onAdd, requested }: { onAdd: () => void; requested: boolean }): React.ReactElement {
   const { t } = useTranslation();
-  const replaying = useChartReplayView() != null;
+  const replaying = useChartReplayView() != null || requested;
   return (
     <ChartToolButton
       onClick={replaying ? undefined : onAdd}

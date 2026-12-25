@@ -1,4 +1,4 @@
-/* Bar replay: the transport under the chart, in place of its range bar. */
+/* Bar replay: the transport under the chart and the account readout over it. */
 
 .replay-transport {
   display: flex;
@@ -136,4 +136,85 @@
   color: var(--color-text-secondary);
   cursor: pointer;
   user-select: none;
+}
+
+.replay-up { color: var(--color-profit); }
+.replay-down { color: var(--color-loss); }
+
+.replay-readout {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 16;
+  max-width: min(300px, 80%);
+  padding: 8px 10px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-bg-card) 88%, transparent);
+  backdrop-filter: blur(4px);
+  font-size: 0.75rem;
+  color: var(--color-text-primary);
+  pointer-events: none;
+}
+
+.replay-readout-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+/* On a phone the figures set the width, so a long title covers no more of the chart. */
+@media (max-width: 767px) {
+  .replay-readout-title,
+  .replay-readout-notes {
+    width: 0;
+    min-width: 100%;
+  }
+}
+
+.replay-readout-at {
+  margin-bottom: 4px;
+  color: var(--color-text-tertiary);
+}
+
+.replay-readout-grid {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 2px 14px;
+  margin: 0;
+}
+
+.replay-readout-grid dt { color: var(--color-text-secondary); }
+
+.replay-readout-grid dd {
+  margin: 0;
+  text-align: right;
+  font-family: 'JetBrains Mono', 'Menlo', monospace;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* A price shown on the chart's scale names the account's own in its tooltip,
+   which needs the pointer the rest of the readout lets through. */
+.replay-readout-grid dd[title] {
+  pointer-events: auto;
+  cursor: help;
+  text-decoration: underline dotted var(--color-text-tertiary);
+  text-underline-offset: 3px;
+}
+
+.replay-readout-empty { color: var(--color-text-secondary); }
+
+.replay-readout-notes {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.6875rem;
+  color: var(--color-text-tertiary);
+}
+
+/* The layer legend shares the corner; it sits under the readout. */
+.chart-wrapper .chart-layer-legend {
+  top: calc(8px + var(--replay-readout-h, 0px));
 }

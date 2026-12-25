@@ -3,16 +3,23 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { IChartApi } from 'lightweight-charts';
 import type { ChartBar } from '@/lib/bars';
+import type { ReplayFeed } from '../replayFeed';
 import { ReplaySession, type ReplayHost } from '../ReplaySession';
 import { ReplayTransport } from '../ReplayTransport';
+import { ReplayReadout } from '../ReplayReadout';
+import { ReplayTimeline } from '../ReplayTimeline';
 
 const DAY = 86400;
 const D0 = Date.UTC(2023, 0, 2) / 1000;
-const BARS: ChartBar[] = Array.from({ length: 200 }, (_, i) => {
+const bars = (count: number): ChartBar[] => Array.from({ length: count }, (_, i) => {
   const close = 100 + i;
   return { time: D0 + i * DAY, open: close, high: close + 1, low: close - 1, close, volume: 1000 };
 });
-const COLORS = { track: '#111', played: '#222', playhead: '#fff' };
+const BARS = bars(200);
+/** Long enough to hold the lookback before `FEED`. */
+const FEED_BARS = bars(250);
+const at = (bar: number) => D0 + bar * DAY + 21 * 3600;
+const COLORS = { track: '#111', played: '#222', playhead: '#fff', up: '#0f0', down: '#f00', drawdown: '#f00' };
 
 function hostSpy() {
   return {
@@ -23,13 +30,27 @@ function hostSpy() {
   };
 }
 
-function setup() {
+function setup(live = BARS) {
   const host = hostSpy();
-  const session = new ReplaySession({ chart: { current: null }, liveTape: { current: BARS } });
+  const session = new ReplaySession({ chart: { current: null }, series: { current: null }, liveTape: { current: live } });
   session.connect(host);
   session.setContext({ symbol: 'AAPL', interval: '1day' });
+  session.liveLoaded(undefined);
   return { host, session };
 }
+
+const FEED: ReplayFeed = {
+  title: 'Run #12 · SMA 10/30',
+  interval: '1day',
+  currency: 'USD',
+  start: at(210),
+  end: at(240),
+  symbols: ['AAPL', 'MSFT'],
+  fills: { time: [at(215), at(225)], symbol: [0, 0], qty: [10, -10] },
+  ledger: { time: [at(210), at(220), at(230)], equity: [10000, 10050, 10100], cash: [10000, 7350, 10100] },
+  holdings: { AAPL: { qty: [0, 10, 0], avgCost: [null, 265, null] } },
+  notes: ['One row every ten bars'],
+};
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
@@ -41,7 +62,7 @@ describe('plain bar replay', () => {
     const { host, session } = setup();
     act(() => session.startPlain());
     const start = Math.round(199 * 0.6);
-    expect(session.getState()).toMatchObject({ active: true, idx: start, lo: 0, hi: 199 });
+    expect(session.getState()).toMatchObject({ active: true, mode: 'plain', idx: start, lo: 0, hi: 199 });
     expect(host.draw).toHaveBeenLastCalledWith(BARS.slice(0, start + 1), undefined);
     // The header's quote is the bar at the playhead, against the one before it.
     expect(session.getState().quote).toMatchObject({ bar: BARS[start], prevClose: BARS[start - 1].close, high52: null });
@@ -67,7 +88,7 @@ describe('plain bar replay', () => {
       setVisibleLogicalRange: (range: typeof view) => { view = range; },
     };
     const chart = { timeScale: () => scale, panes: () => [] } as unknown as IChartApi;
-    const session = new ReplaySession({ chart: { current: chart }, liveTape: { current: BARS } });
+    const session = new ReplaySession({ chart: { current: chart }, series: { current: null }, liveTape: { current: BARS } });
     session.connect(host);
     session.setContext({ symbol: 'AAPL', interval: '1day' });
     act(() => session.startPlain());
@@ -102,7 +123,7 @@ describe('plain bar replay', () => {
     expect(session.getState()).toMatchObject({ idx: 199, playing: false });
   });
 
-  it('answers Space and the arrows, but not while typing', () => {
+  it('answers Space, the arrows and the brackets, but not while typing', () => {
     const { session } = setup();
     act(() => session.startPlain());
     render(<><input aria-label="note" /><ReplayTransport session={session} colors={COLORS} /></>);
@@ -143,6 +164,19 @@ describe('plain bar replay', () => {
 
     fireEvent.keyDown(screen.getByRole('dialog', { name: 'sheet' }), { key: 'ArrowRight' });
     expect(session.getState().idx).toBe(idx + 1);
+  });
+
+  it('leaves [ and ] alone, with no trades to jump between', () => {
+    const { session } = setup();
+    act(() => session.startPlain());
+    render(<ReplayTransport session={session} colors={COLORS} />);
+    const idx = session.getState().idx;
+    for (const key of ['[', ']']) {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      document.body.dispatchEvent(event);
+      expect(event.defaultPrevented, key).toBe(false);
+    }
+    expect(session.getState().idx).toBe(idx);
   });
 
   it('leaves Space and the arrows to a focused control, but not on the timeline', () => {
@@ -244,4 +278,117 @@ describe('plain bar replay', () => {
     expect(session.getState().active).toBe(false);
     expect(host.restore).toHaveBeenCalledTimes(1);
   });
+});
+
+describe('feed replay', () => {
+  function feedSetup() {
+    const { host, session } = setup(FEED_BARS);
+    const onExit = vi.fn(() => session.setRequest(null));
+    const onSymbol = vi.fn();
+    act(() => session.setRequest({ feed: FEED, status: 'ready', onExit, onSymbol }));
+    return { host, session, onExit, onSymbol };
+  }
+
+  it('starts at the feed\'s first bar on the chart\'s own bars when they reach back far enough', () => {
+    const { host, session } = feedSetup();
+    expect(session.getState()).toMatchObject({ active: true, mode: 'feed', status: 'ready', idx: 210, lo: 210, hi: 240 });
+    expect(host.draw).toHaveBeenLastCalledWith(FEED_BARS.slice(0, 211), undefined);
+    expect(session.ownsTape).toBe(true);
+  });
+
+  it('jumps between the chart symbol\'s trades with [ and ]', () => {
+    const { session } = feedSetup();
+    render(<ReplayTransport session={session} colors={COLORS} symbols={FEED.symbols} onSymbol={() => {}} />);
+    fireEvent.keyDown(document.body, { key: ']' });
+    expect(session.getState().idx).toBe(215);
+    fireEvent.keyDown(document.body, { key: ']' });
+    expect(session.getState().idx).toBe(225);
+    fireEvent.keyDown(document.body, { key: '[' });
+    expect(session.getState().idx).toBe(215);
+    expect(screen.getByRole('button', { name: /Previous trade/ }).hasAttribute('disabled')).toBe(true);
+  });
+
+  it('marks the fills that are in and reads the account at the playhead', () => {
+    const { session } = feedSetup();
+    render(<ReplayReadout session={session} />);
+    expect(screen.getByText('Run #12 · SMA 10/30')).toBeTruthy();
+    expect(screen.getByText('One row every ten bars')).toBeTruthy();
+    act(() => session.seek(220));
+    expect(session.getMarkers()).toHaveLength(1);
+    expect(session.getMarkers()[0]).toMatchObject({ position: 'belowBar', shape: 'arrowUp', text: expect.stringContaining('10') });
+    expect(screen.getByText('$10,050')).toBeTruthy();
+    expect(screen.getByText('10 @ $265.00')).toBeTruthy();
+    act(() => session.seek(230));
+    expect(session.getMarkers()).toHaveLength(2);
+    expect(screen.getByText('Flat')).toBeTruthy();
+  });
+
+  it('lists the feed\'s symbols as the chart spells them, the chart\'s own picked', () => {
+    const { session, onSymbol } = feedSetup();
+    act(() => session.setContext({ symbol: '0700.HK', interval: '1day' }));
+    render(<ReplayTransport session={session} colors={COLORS} symbols={['700.HK', 'brk.b']} onSymbol={onSymbol} />);
+    const picker = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Symbol' });
+    expect([...picker.options].map((o) => o.value)).toEqual(['0700.HK', 'BRK-B']);
+    expect(picker.value).toBe('0700.HK');
+    fireEvent.change(picker, { target: { value: 'BRK-B' } });
+    expect(onSymbol).toHaveBeenCalledWith('BRK-B');
+  });
+
+  it('offers the feed\'s one symbol from a chart on another, and no picker on that symbol\'s own', () => {
+    const { session, onSymbol } = feedSetup();
+    const transport = <ReplayTransport session={session} colors={COLORS} symbols={['MSFT']} onSymbol={onSymbol} />;
+    render(transport);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Symbol' }), { target: { value: 'MSFT' } });
+    expect(onSymbol).toHaveBeenCalledWith('MSFT');
+    act(() => session.setContext({ symbol: 'MSFT', interval: '1day' }));
+    expect(screen.queryByRole('combobox', { name: 'Symbol' })).toBeNull();
+  });
+
+  it('keeps the focus of a symbol picked from the keyboard, and lets go of one picked with a pointer', () => {
+    const { session, onSymbol } = feedSetup();
+    render(<ReplayTransport session={session} colors={COLORS} symbols={FEED.symbols} onSymbol={onSymbol} />);
+    const picker = screen.getByRole('combobox', { name: 'Symbol' });
+    picker.focus();
+    fireEvent.keyDown(picker, { key: 'ArrowDown' });
+    fireEvent.change(picker, { target: { value: 'MSFT' } });
+    expect(onSymbol).toHaveBeenCalledTimes(1);
+    expect(picker).toHaveFocus();
+    fireEvent.pointerDown(picker);
+    fireEvent.change(picker, { target: { value: 'MSFT' } });
+    expect(picker).not.toHaveFocus();
+  });
+
+  it('switches symbols through its host and leaves through it', () => {
+    const { host, session, onExit, onSymbol } = feedSetup();
+    render(<ReplayTransport session={session} colors={COLORS} symbols={FEED.symbols} onSymbol={onSymbol} />);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Symbol' }), { target: { value: 'MSFT' } });
+    expect(onSymbol).toHaveBeenCalledWith('MSFT');
+    fireEvent.click(screen.getByRole('button', { name: /Exit/ }));
+    expect(onExit).toHaveBeenCalled();
+    expect(session.getState().active).toBe(false);
+    expect(host.restore).toHaveBeenCalledWith(null, []);
+  });
+
+  it('waits on a feed still loading and says when it failed', () => {
+    const { session } = setup();
+    act(() => session.setRequest({ feed: null, status: 'loading', onExit: () => {} }));
+    render(<ReplayTransport session={session} colors={COLORS} />);
+    expect(screen.getByText('Loading the replay…')).toBeTruthy();
+    act(() => session.setRequest({ feed: null, status: 'error', onExit: () => {} }));
+    expect(screen.getByText('This replay could not be loaded.')).toBeTruthy();
+  });
+});
+
+it('keeps the last bar\'s drawdown inside the track', () => {
+  const rects: number[][] = [];
+  const ctx = new Proxy({}, { get: (_, k) => (k === 'fillRect' ? (...r: number[]) => rects.push(r) : () => {}), set: () => true });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
+  vi.spyOn(HTMLCanvasElement.prototype, 'clientWidth', 'get').mockReturnValue(300);
+  vi.spyOn(HTMLCanvasElement.prototype, 'clientHeight', 'get').mockReturnValue(34);
+  const marks = { ddBar: Int32Array.of(10), dd: Float64Array.of(-0.1), fillBar: new Int32Array(0), fillSide: new Int8Array(0), fillMine: new Uint8Array(0) };
+  render(<ReplayTimeline lo={0} hi={10} idx={0} marks={marks} colors={COLORS} onSeek={() => {}} label="t" valueText="" />);
+  // The track, then the drawdown at the last bar, a tenth of it wide.
+  expect(rects[1][0]).toBe(270);
+  expect(rects[1][2]).toBe(30);
+  vi.restoreAllMocks();
 });
