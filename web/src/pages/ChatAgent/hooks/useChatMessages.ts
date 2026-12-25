@@ -722,12 +722,25 @@ export function useChatMessages(
   // Persistent subagent state refs — survives across turns so resumed subagents
   // retain messages from previous runs. Keyed by taskId (e.g., "task:k7Xm2p").
   const subagentStateRefsRef = useRef<Record<string, TaskRefs>>({});
+  // Per-task running total of token usage. Backend emits per-call deltas via
+  // `context_window/token_usage` events; we sum here. The ref is the source
+  // of truth for accumulation; SubagentData.tokenUsage is overwritten with
+  // the running total on each update so the projection in ChatView reads it
+  // without needing direct ref access. Reconnect during an active subagent
+  // can double-count (event replay) — acceptable for a UI display surface.
+  const subagentTokenUsageRef = useRef<Record<string, SubagentTokenUsage>>({});
+  // Tasks a live stream is writing, and the outcome one closed with here.
+  const isTaskLive = (agentId: string) => muxOpenTaskIds().has(agentId.replace(/^task:/, ''));
+  const liveOutcome = (agentId: string) => terminalTaskOutcomesRef.current.get(agentId.replace(/^task:/, ''));
   // Replayed per-task transcripts and the tool-call id to task id index. A
   // publish applies the queued chunks first, like any write that is not one.
   const {
     store: subagentHistory, entries: subagentHistoryEntries, resolveSubagentIdToAgentId, getSubagentHistory, hydrateTaskTranscript,
     getTaskRuns, putTaskRun,
-  } = useSubagentHistory(liveMessages.flush, { t, threadId, subagentStateRefsRef });
+  } = useSubagentHistory(liveMessages.flush, {
+    t, threadId, subagentStateRefsRef, subagentTokenUsageRef, updateSubagentCard,
+    isStreamed: (agentId) => isTaskLive(agentId) || !!liveOutcome(agentId),
+  });
   // An instruction the user sends a running subagent, bound to the
   // transcripts its stream writes.
   const sendSubagentInstruction = (tid: string, agentId: string, content: string) =>
@@ -761,14 +774,6 @@ export function useChatMessages(
     }
     return refs;
   };
-
-  // Per-task running total of token usage. Backend emits per-call deltas via
-  // `context_window/token_usage` events; we sum here. The ref is the source
-  // of truth for accumulation; SubagentData.tokenUsage is overwritten with
-  // the running total on each update so the projection in ChatView reads it
-  // without needing direct ref access. Reconnect during an active subagent
-  // can double-count (event replay) — acceptable for a UI display surface.
-  const subagentTokenUsageRef = useRef<Record<string, SubagentTokenUsage>>({});
 
   // During history load: queue task tool call IDs until the matching artifact 'spawned' event drains them
   const historyPendingTaskToolCallIdsRef = useRef<string[]>([]);
@@ -1152,8 +1157,8 @@ export function useChatMessages(
     threadId: () => threadIdRef.current,
     projectSubagentHistory: (byTaskId) => projectSubagentHistory(runtime, byTaskId),
     prependSubagentRuns: (agentId, runs) => prependSubagentRuns(runtime, agentId, runs),
-    isTaskLive: (agentId) => muxOpenTaskIds().has(agentId.replace(/^task:/, '')),
-    liveOutcome: (agentId) => terminalTaskOutcomesRef.current.get(agentId.replace(/^task:/, '')),
+    isTaskLive,
+    liveOutcome,
   });
   const loadOlderHistory = useStableHandler((place?: HoldPlace, reachTo?: number) => olderHistory().load(place, reachTo));
   const backfillOlderHistory = useStableHandler((place?: HoldPlace) =>

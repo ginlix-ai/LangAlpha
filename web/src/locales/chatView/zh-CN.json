@@ -239,6 +239,7 @@
     },
     "worker": "工作者",
     "agentNotFound": "未找到 Agent",
+    "transcriptLoadFailed": "无法加载该 Agent 的工作过程。",
     "stoppedChip": "已停止",
     "computerLostChip": "已停止：计算机已离线",
     "workingFor": "工作中 {{duration}}",

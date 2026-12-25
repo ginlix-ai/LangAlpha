@@ -13,6 +13,8 @@ import { StoreTab } from './StoreTab';
 import { PACK_TAB_BODIES } from './tabKinds';
 import { FileViewer, type FileViewerProps } from './FileViewer';
 import { EmptyTab } from './EmptyTab';
+import { DeferredRunsStatus } from '../chatView/DeferredRunsStatus';
+import { useDeferredRuns } from '../chatView/useDeferredRuns';
 import { useTranscriptRead, type TranscriptReader } from './useTranscript';
 import { withCopy } from '@/i18n';
 import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
@@ -224,6 +226,12 @@ function ToolTabBody({ transcript, tab, onOpenFile, onOpenSubagentTask }: {
 }): React.ReactNode {
   const { t } = useTranslation();
   const toolCallProcess = useTranscriptRead(transcript, (reader) => reader.toolCall(tab.toolCallId, tab.agentId));
+  // A reload leaves a settled task's calls out until something shows them.
+  const task = useTranscriptRead(transcript, (reader) => (tab.agentId ? reader.conversation(tab.agentId) : undefined));
+  const runs = useDeferredRuns(tab.agentId, !toolCallProcess && !!task?.agent.deferred, task?.readRuns);
+  if (!toolCallProcess && (runs.reading || runs.failed)) {
+    return <DeferredRunsStatus runs={runs} className="px-6 py-10 text-center text-xs" />;
+  }
   // The tab holds only the id, so a record cleared from the chat (a
   // subagent card dismissed, say) leaves it nothing to draw.
   if (!toolCallProcess) {

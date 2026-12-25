@@ -50,14 +50,18 @@ export function isTerminalStatus(
   return status != null && TERMINAL_STATUSES.has(status);
 }
 
-/** A reconnect can redeliver a close without any of the task's messages.
- * An empty live card, on the other hand, may belong to a new run. */
-export function shouldReadTaskReplay(card?: {
-  isActive?: boolean;
-  status?: string;
-  messages?: readonly unknown[];
-}): boolean {
-  return !card || (card.isActive === false && isTerminalStatus(card.status) && !card.messages?.length);
+/** Whether a task's replay entry shows it, rather than its card. A reconnect
+ * can redeliver a close without any of the task's messages, and a card settled
+ * before older runs were read holds fewer than the replay does. A live card's
+ * messages are the stream's, and an empty one may belong to a new run. */
+export function shouldReadTaskReplay(
+  card?: { isActive?: boolean; status?: string; messages?: readonly unknown[] },
+  replay?: { messages?: readonly unknown[] },
+): boolean {
+  if (!card) return true;
+  if (card.isActive !== false || !isTerminalStatus(card.status)) return false;
+  const held = card.messages?.length ?? 0;
+  return !held || (replay?.messages?.length ?? 0) > held;
 }
 
 /**

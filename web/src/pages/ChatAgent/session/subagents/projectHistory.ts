@@ -19,6 +19,7 @@ import {
   type DeliveredInstruction,
 } from './liveEventHandlers';
 import { countToolCalls } from './subagentMetrics';
+import { countDeferredCalls, splitDeferred } from './deferredRuns';
 import { createSubagentHistoryStore } from './historyStore';
 import {
   type SubagentTokenUsage, ZERO_USAGE, extractTokenUsageDelta, accumulateTokenUsage,
@@ -80,8 +81,8 @@ export function projectSubagentHistory(
     const historyUpdateSubagentCard = () => {};
 
     // Process each event in chronological order
-    for (let i = 0; i < subagentHistory.events.length; i++) {
-      const event = subagentHistory.events[i];
+    const { ready, deferred } = splitDeferred(subagentHistory.events, rt.subagentHistory.readFrames);
+    for (const event of ready) {
       const eventType = event.event;
       const contentType = event.content_type;
 
@@ -278,8 +279,9 @@ export function projectSubagentHistory(
       status: taskMetadata?.status || 'running',
       error: taskMetadata?.error,
       errorType: taskMetadata?.errorType,
-      toolCalls: countToolCalls(finalMessages),
+      toolCalls: countToolCalls(finalMessages) + countDeferredCalls(deferred),
       tokenUsage: tempTokenUsage,
+      ...(deferred.length ? { deferred } : {}),
       currentTool: '',
       projectedRunStartedMs: taskMetadata?.projectedRunStartedMs,
       lastActivityMs: taskMetadata?.lastActivityMs,
@@ -340,6 +342,11 @@ export function projectSubagentHistory(
  * before anything held for the task. Each run opens an assistant message
  * numbered by run, so the held ones move up by the runs put ahead of them, and
  * the stream goes on writing to the message it was writing to.
+ *
+ * Runs still deferred from a newer page come between the two, so they project
+ * with the page's: with no runs of its own, this puts the deferred ones in
+ * place once their frames are read. Their tokens were counted when they
+ * arrived.
  */
 export function prependSubagentRuns(
   rt: Pick<
@@ -354,13 +361,14 @@ export function prependSubagentRuns(
     projectSubagentHistory(rt, new Map([[taskId, runs]]));
     return;
   }
+  const prior = rt.subagentHistory.get().entries[taskId];
   // The page's runs alone, projected as replay projects any runs.
   const page = {
     t: rt.t,
-    subagentHistory: createSubagentHistoryStore(),
+    subagentHistory: createSubagentHistoryStore(undefined, rt.subagentHistory.readFrames),
     subagentStateRefsRef: { current: {} as Record<string, TaskRefs> },
   };
-  projectSubagentHistory(page, new Map([[taskId, runs]]));
+  projectSubagentHistory(page, new Map([[taskId, { ...runs, events: [...runs.events, ...(prior?.deferred ?? [])] }]]));
   const front = page.subagentHistory.get().entries[taskId];
   const shift = page.subagentStateRefsRef.current[taskId].runIndex;
   const prefix = `subagent-${taskId}-assistant-`;
@@ -372,10 +380,15 @@ export function prependSubagentRuns(
   held.messages = [...front.messages, ...moved];
   held.runIndex += shift;
 
-  const prior = rt.subagentHistory.get().entries[taskId];
   const tokenUsage = accumulateTokenUsage(prior?.tokenUsage ?? ZERO_USAGE, front.tokenUsage);
   rt.subagentHistory.putEntries({
-    [taskId]: { ...(prior ?? front), messages: held.messages, toolCalls: countToolCalls(held.messages), tokenUsage },
+    [taskId]: {
+      ...(prior ?? front),
+      messages: held.messages,
+      toolCalls: countToolCalls(held.messages) + countDeferredCalls(front.deferred),
+      tokenUsage,
+      deferred: front.deferred,
+    },
   });
   // The live total was seeded from the entry and counts on from there.
   const live = rt.subagentTokenUsageRef.current[taskId];

@@ -37,14 +37,15 @@ export function useTaskTranscripts(
     agent, messages: entry.messages,
   })), [history]);
   return useMemo(() => {
-    const lanes: LaneTranscript[] = [];
+    const read = replay.filter((lane) => shouldReadTaskReplay(cards[`subagent-${lane.agent}`]?.subagentData, lane));
+    const replayed = new Set(read.map((lane) => lane.agent));
+    const live: LaneTranscript[] = [];
     for (const [id, card] of Object.entries(cards)) {
-      if (card.subagentData?.messages?.length) lanes.push({ agent: id.slice('subagent-'.length), messages: card.subagentData.messages });
+      const agent = id.slice('subagent-'.length);
+      const messages = card.subagentData?.messages;
+      if (messages?.length && !replayed.has(agent)) live.push({ agent, messages });
     }
-    for (const lane of replay) {
-      if (shouldReadTaskReplay(cards[`subagent-${lane.agent}`]?.subagentData)) lanes.push(lane);
-    }
-    return lanes;
+    return [...live, ...read];
   }, [cards, replay]);
 }
 

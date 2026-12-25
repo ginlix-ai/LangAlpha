@@ -26,7 +26,7 @@ export default function ChatTabBody({ tab, transcript }: {
 }
 
 function ChatReader({ chat, session }: { chat: Conversation; session: ChatSession }) {
-  const { agent, threadId, navigation, sendInstruction } = chat;
+  const { agent, threadId, navigation, sendInstruction, readRuns } = chat;
   const live = isTaskLive(agent);
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const [content, setContent] = useState<HTMLDivElement | null>(null);
@@ -42,7 +42,7 @@ function ChatReader({ chat, session }: { chat: Conversation; session: ChatSessio
     <div className="flex h-full min-w-0 flex-col" data-panel-chat={agent.id}>
       <div ref={setScroller} className="min-h-0 flex-1 overflow-auto overscroll-contain [scrollbar-gutter:stable_both-edges]">
         <div ref={setContent} className="mx-auto w-full max-w-3xl p-4">
-          <SubagentTranscript agent={agent} threadId={threadId} navigation={navigation} live={live} />
+          <SubagentTranscript agent={agent} threadId={threadId} navigation={navigation} live={live} readRuns={readRuns} />
         </div>
       </div>
       <div className="mx-auto max-h-[50%] w-full max-w-3xl overflow-auto p-3">
