@@ -35,6 +35,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
 from src.server.database import pool
+from src.server.database.new_workspace_disables import forget_skill
 from src.server.database.pool import get_db_connection
 from src.server.database.session_lock import await_settled
 from src.server.database.user_lock import lock_user_writes
@@ -872,6 +873,7 @@ async def move_user_skill(
                         "WHERE user_id = %s)",
                         (name, user_id),
                     )
+                    await forget_skill(cur, user_id, name)
                 else:
                     for ws in (from_workspace_id, to_workspace_id):
                         await cur.execute(
@@ -1026,6 +1028,7 @@ async def delete_user_skill(
                             "WHERE user_id = %s)",
                             (name, user_id),
                         )
+                        await forget_skill(cur, user_id, name)
                     logger.info(
                         "[user_skills] delete user_id=%s workspace_id=%s name=%s",
                         user_id, workspace_id, name,

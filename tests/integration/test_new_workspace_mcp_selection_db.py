@@ -4,6 +4,7 @@ A server added from inside one workspace is tombstoned in every other one that
 exists, and carries ``enabled_in_new_workspaces = FALSE`` so a workspace made
 later starts with it off too. These pin that rule on each insert path, and the
 lock that keeps a create racing a workspace insert from slipping past both.
+Built-in servers and skills follow the same rule from their own table.
 """
 
 import asyncio
@@ -11,9 +12,11 @@ import asyncio
 import pytest
 
 from src.server.database import mcp_servers as servers
+from src.server.database import new_workspace_disables as choices
 from src.server.database import workspace as workspaces
 from src.server.database.computer import create_computer
 from src.server.database.user_lock import lock_user_writes
+from src.server.database.user_skills import set_workspace_skill_disable
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -165,10 +168,16 @@ async def test_the_home_upsert_starts_the_selection_only_on_its_first_insert(see
     research = await _workspace(user_id, computer_id, "Research")
     await servers.create_workspace_catalog_server(user_id, research, "notes", **_STDIO)
 
+    # What is kept out of new workspaces is not kept out of Home, where
+    # nothing offers to switch a built-in back on.
+    await choices.set_new_workspace_disable(user_id, "server", "price_data", disabled=True)
+    await choices.set_new_workspace_disable(user_id, "skill", "dcf", disabled=True)
     home = await workspaces.get_or_create_home_workspace(user_id)
     home_id = str(home["workspace_id"])
     assert "inserted" not in home
     assert "notes" in await _off_in(test_db_pool, home_id)
+    assert await _off_in(test_db_pool, home_id, "builtin") == set()
+    assert await _skills_off_in(test_db_pool, home_id) == set()
 
     await servers.delete_workspace_server(home_id, "notes")
     again = await workspaces.get_or_create_home_workspace(user_id)
@@ -371,3 +380,58 @@ async def _until_waiting_on_user_lock(pool, user_id, timeout=5.0) -> None:
     while not await waiting():
         assert loop.time() < deadline, "nothing ever waited on the user's lock"
         await asyncio.sleep(0.02)
+
+
+async def _skills_off_in(pool, workspace_id) -> set[str]:
+    async with pool.connection() as conn:
+        result = await conn.execute(
+            "SELECT name FROM workspace_skill_disables WHERE workspace_id = %s",
+            (workspace_id,),
+        )
+        return {row["name"] for row in await result.fetchall()}
+
+
+async def test_a_builtin_and_a_skill_kept_out_start_off_in_later_workspaces_only(
+    seed_user, test_db_pool
+):
+    user_id = seed_user["user_id"]
+    computer_id = await _computer(user_id)
+    research = await _workspace(user_id, computer_id, "Research")
+    before = await _versions(test_db_pool, user_id)
+    await choices.set_new_workspace_disable(user_id, "server", "price_data", disabled=True)
+    await choices.set_new_workspace_disable(user_id, "skill", "dcf", disabled=True)
+
+    assert await _versions(test_db_pool, user_id) == before
+    later = await _workspace(user_id, computer_id, "Later")
+
+    assert await _off_in(test_db_pool, research, "builtin") == set()
+    assert await _skills_off_in(test_db_pool, research) == set()
+    assert await _off_in(test_db_pool, later, "builtin") == {"price_data"}
+    assert await _skills_off_in(test_db_pool, later) == {"dcf"}
+
+    await choices.set_new_workspace_disable(user_id, "server", "price_data", disabled=False)
+    await choices.set_new_workspace_disable(user_id, "skill", "dcf", disabled=False)
+    assert await choices.list_new_workspace_disables(user_id) == choices.NewWorkspaceDisables()
+    last = await _workspace(user_id, computer_id, "Last")
+    assert await _off_in(test_db_pool, last, "builtin") == set()
+    assert await _skills_off_in(test_db_pool, last) == set()
+
+
+async def test_a_duplicate_follows_its_sources_skills_not_the_default(seed_user, test_db_pool):
+    user_id = seed_user["user_id"]
+    computer_id = await _computer(user_id)
+    research = await _workspace(user_id, computer_id, "Research")
+    await set_workspace_skill_disable(research, "comps", True)
+    await choices.set_new_workspace_disable(user_id, "skill", "dcf", disabled=True)
+    await choices.set_new_workspace_disable(user_id, "server", "price_data", disabled=True)
+
+    copy = str(
+        (
+            await workspaces.duplicate_workspace_on_computer(
+                research, user_id, "Research copy", computer_id
+            )
+        )["workspace_id"]
+    )
+
+    assert await _skills_off_in(test_db_pool, copy) == {"comps"}
+    assert await _off_in(test_db_pool, copy, "builtin") == set()

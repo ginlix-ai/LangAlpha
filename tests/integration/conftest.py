@@ -368,6 +368,7 @@ _ALL_TABLES = [
     "workspace_mcp_servers",
     "user_mcp_servers",
     "user_mcp_builtin_disables",
+    "user_new_workspace_disables",
     "workspace_skill_disables",
     "user_skills",
     "user_plugins",

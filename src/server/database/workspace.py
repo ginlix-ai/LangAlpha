@@ -204,7 +204,7 @@ async def get_or_create_home_workspace(user_id: str, conn=None) -> Dict[str, Any
                 # False when a concurrent first turn inserted it while this
                 # one waited on the lock; that one started the selection.
                 if result.pop("inserted"):
-                    await start_new_workspace_selection(cur, user_id, workspace_id)
+                    await start_new_workspace_selection(cur, user_id, workspace_id, home=True)
 
         logger.info(f"Upserted Home: {workspace_id} for user: {user_id}")
 

@@ -914,6 +914,9 @@ class BuiltinServer(BaseModel):
     plugin_enabled: Optional[bool] = None
     # Workspaces with a disable-marker for this builtin — all-scopes view only.
     disabled_workspace_ids: list[str] = Field(default_factory=list)
+    # Whether a workspace created from now on starts with it on, as a catalog
+    # row says of itself — all-scopes view only.
+    enabled_in_new_workspaces: bool = True
 
 
 class BuiltinServerList(BaseModel):
