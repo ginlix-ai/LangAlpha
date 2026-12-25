@@ -634,7 +634,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const loadOlderPage = useCallback(() => {
     void loadOlderHistory(holdPlace);
   }, [loadOlderHistory, holdPlace]);
-  // What a newest page cut short on its bytes is owed, landed the same way.
+  // The rest of the first page's turns, landed the same way.
   useHistoryBackfill({
     snapshot: olderHistory,
     ready: isActive && entryRestored,

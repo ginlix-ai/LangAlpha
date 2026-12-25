@@ -111,9 +111,9 @@ describe('createHistoryWindow', () => {
     opened(41);
     const fresh = createHistoryWindow();
     // Left at the bottom, or never scrolled: the newest page is enough.
-    expect(reloadLimit(fresh, 'thread-1', 80)).toBe(HISTORY_PAGE_TURNS);
+    expect(reloadLimit(fresh, 'thread-1', 80)).toBe(SCREEN.minTurns);
     scrollMemory.set('thread:thread-1', 'bottom');
-    expect(reloadLimit(fresh, 'thread-1', 80)).toBe(HISTORY_PAGE_TURNS);
+    expect(reloadLimit(fresh, 'thread-1', 80)).toBe(SCREEN.minTurns);
     // Left mid-way: the offset is measured from turn 41 down, so the page
     // starts there again, with no margin above it.
     scrollMemory.set('thread:thread-1', 1200);
@@ -171,16 +171,16 @@ describe('createHistoryWindow', () => {
     runAuthResets();
     // Another account's offset for the same id reaches back to nothing.
     scrollMemory.set('thread:thread-1', 1200);
-    expect(reloadLimit(createHistoryWindow(), 'thread-1', 80)).toBe(HISTORY_PAGE_TURNS);
+    expect(reloadLimit(createHistoryWindow(), 'thread-1', 80)).toBe(SCREEN.minTurns);
   });
 });
 
 describe('the page each newest load asks for', () => {
   afterEach(() => scrollMemory.clear());
 
-  it('asks a first open for a page of turns, cut by the bytes, at least what fills the screen', () => {
+  it('asks a first open for what fills the screen, and no more', () => {
     expect(createHistoryWindow().newestPageBudget('thread-1', 80, SCREEN))
-      .toEqual({ limit: HISTORY_PAGE_TURNS, minTurns: 5, maxBytes: 3_000_000 });
+      .toEqual({ limit: 5, minTurns: 5, maxBytes: 3_000_000 });
   });
 
   it('asks a reload for every turn back to where it reached, whatever their bytes', () => {
@@ -192,11 +192,17 @@ describe('the page each newest load asks for', () => {
       .toEqual({ limit: 45, minTurns: 45, maxBytes: 3_000_000 });
   });
 
+  it("asks a return for a page's turns when the thread's newest is unknown", () => {
+    opened(61);
+    scrollMemory.set('thread:thread-1', 1200);
+    expect(reloadLimit(createHistoryWindow(), 'thread-1', -1)).toBe(HISTORY_PAGE_TURNS);
+  });
+
   it('asks a return to a thread left mid-way for every turn back to where it started', () => {
     opened(76);
     scrollMemory.set('thread:thread-1', 1200);
     expect(createHistoryWindow().newestPageBudget('thread-1', 80, SCREEN))
-      .toEqual({ limit: HISTORY_PAGE_TURNS, minTurns: 5, maxBytes: 3_000_000 });
+      .toEqual({ limit: 5, minTurns: 5, maxBytes: 3_000_000 });
     scrollMemory.clear();
     scrollMemory.set('thread:thread-1', 1200);
     opened(61);
@@ -205,7 +211,7 @@ describe('the page each newest load asks for', () => {
   });
 });
 
-describe('filling in behind a newest page cut short on its bytes', () => {
+describe('filling in behind the turns a thread opens on', () => {
   afterEach(() => scrollMemory.clear());
 
   /** A replayed older page, as far as the window reads it. */

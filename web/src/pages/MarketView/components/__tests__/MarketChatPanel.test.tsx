@@ -38,6 +38,9 @@ const h = vi.hoisted(() => ({
   preferences: null as unknown, // the user's preferences, set per-test
   nextSummary: null as unknown, // what the next send summarizes first, set per-test
   setNextSummaryFor: vi.fn(),
+  olderStatus: 'end', // 'idle' while the thread has turns not loaded yet
+  loadOlder: vi.fn(),
+  backfill: vi.fn(),
 }));
 
 // API spies — compaction calls straight into the ChatAgent api module. (Stop is
@@ -108,6 +111,7 @@ vi.mock('@/pages/ChatAgent/hooks/useChatMessages', () => ({
     handleThumbUp: h.handleThumbUp,
     handleThumbDown: h.handleThumbDown,
     feedbackByTurn: h.feedbackByTurn,
+    olderHistory: { snapshot: { status: h.olderStatus, aligned: false, hasAhead: false }, load: h.loadOlder, backfill: h.backfill },
   })),
 }));
 
@@ -280,7 +284,8 @@ class CapturingResizeObserver {
 function renderTranscript(override: Partial<PanelProps> = {}) {
   const view = renderPanel(override);
   const transcript = screen.getByTestId('message-list').parentElement!;
-  const container = transcript.parentElement!;
+  // The scroller, around the floor that sits a short transcript at its bottom.
+  const container = transcript.parentElement!.parentElement!;
   const observer = observers.find((o) => o.targets.includes(transcript))!;
   const layout = { top: 0, height: 0 };
   Object.defineProperties(container, {
@@ -628,6 +633,16 @@ describe('MarketChatPanel', () => {
     await vi.waitFor(() => expect(ml.folders?.dirName).toBe('New Name'));
     expect(api.getWorkspace).toHaveBeenCalledWith('ws-1');
     expect(ml.folders?.previousDirNames).toEqual(['Old Name']);
+  });
+
+  it("fills in the older turns a thread opens without, under the reader's place", async () => {
+    h.olderStatus = 'idle';
+    try {
+      renderPanel();
+      await waitFor(() => expect(h.backfill).toHaveBeenCalledWith(expect.any(Function)));
+    } finally {
+      h.olderStatus = 'end';
+    }
   });
 
   it('provides every HITL handler through MessageActionsContext so interrupt cards work', () => {

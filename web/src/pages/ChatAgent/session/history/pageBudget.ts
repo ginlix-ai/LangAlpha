@@ -77,6 +77,22 @@ export function pageBudget(screen: ScreenBudget, reach = 0): PageBudget {
   return { limit: Math.max(HISTORY_PAGE_TURNS, minTurns), minTurns, maxBytes: screen.maxBytes };
 }
 
+/** The newest page a thread opens on: the turns that fill the screen, or the
+ *  reach of a return to it, and no more, whatever their bytes. Rendering a turn
+ *  costs far more than fetching it, so the rest of a page's turns go in behind
+ *  first paint (historyWindow.backfill). Exact, since a return's saved offset
+ *  is measured from the turn its transcript started at. */
+export function openingPageBudget(screen: ScreenBudget, reach = 0): PageBudget {
+  const minTurns = reach || screen.minTurns;
+  return { limit: minTurns, minTurns, maxBytes: screen.maxBytes };
+}
+
+/** One page the backfill puts up: a screen's floor of turns, so each commit
+ *  holds the main thread no longer than the opening one did. */
+export function fillPageBudget(screen: ScreenBudget): PageBudget {
+  return { ...screen, limit: screen.minTurns };
+}
+
 /**
  * Turns one page of a jump to an older turn (useFocusTurn) may reach back, at
  * most. A jump further back than this takes several pages, each asked once

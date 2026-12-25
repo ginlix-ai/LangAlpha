@@ -9,8 +9,8 @@ import type { HoldPlace } from '../../session/history/olderHistory';
 const IDLE = { timeout: 2000, fallbackMs: 200 };
 
 /**
- * Fills in, behind first paint, the older turns a newest page stopped short of
- * on its bytes: one step each time the window is idle and the reader can see
+ * Fills in, behind first paint, the older turns a thread opens without:
+ * one step each time the window is idle and the reader can see
  * the transcript, in idle time and never while the tab is hidden. A step that
  * starts a page moves the snapshot, and its landing moves it back to idle,
  * which asks for the next, as does the scroll trigger taking a page held
