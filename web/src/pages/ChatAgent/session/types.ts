@@ -60,6 +60,8 @@ interface SSEEvent {
   finish_reason?: string;
   /** On a `reasoning_signal` progress: the estimate for the thought so far. */
   tokens?: number;
+  /** On the `tool_calls` frames of a reply that stopped short: how. */
+  early_end?: string;
   phase?: 'commentary' | 'final_answer';
   artifact_type?: string;
   artifact_id?: string;

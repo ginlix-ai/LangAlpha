@@ -1154,6 +1154,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
         assistantMessageId,
         toolCalls: (event.tool_calls || []) as unknown as Record<string, unknown>[],
         finishReason: event.finish_reason,
+        earlyEnd: event.early_end,
         refs,
         setMessages: setMessagesForHandlers,
         eventId: event._eventId as number,

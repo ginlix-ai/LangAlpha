@@ -249,6 +249,8 @@
     "transcriptLoadFailed": "Couldn't load this agent's work.",
     "stoppedChip": "Stopped",
     "computerLostChip": "Stopped: the computer went offline",
+    "cutOffChip": "Cut off at the model's length limit",
+    "declinedChip": "The model declined this request",
     "workingFor": "Working for {{duration}}",
     "workedFor": "Worked for {{duration}}",
     "worked": "Worked",

@@ -14,7 +14,7 @@ import { readPlanBilled } from '@/lib/claudeCodePlan';
 import { readCliQueue, type CliQueueFrame, type CliQueueSignal } from '@/lib/claudeCodeQueue';
 import { appendNotificationSegmentOnce } from '../../hooks/utils/messageFinalizers';
 import { provenanceEventToRecord, provenanceRecordKey } from './provenance';
-import { withThoughtTokens } from './stopBubble';
+import { markCallEnd, withCallEnd, withThoughtTokens } from './stopBubble';
 import { appendTextChunk } from './textChunks';
 import { addToolCallChunk, feedCallDraft, hasPreparing, landCallDraft, removeLandedToolCall, withoutCallDraft, withoutPending, withoutStreamDrafts } from './toolCallChunks';
 import { widgetSegmentId } from './widgetIds';
@@ -209,7 +209,7 @@ export function handleTextContent({ assistantMessageId, content, finishReason, s
       // widget still waiting on its artifact.
       const isStopped = finishReason === 'stopped';
       setMessages((prev: MessageRecord[]) =>
-        prev.map((msg: MessageRecord) =>
+        markCallEnd(prev, assistantMessageId, finishReason).map((msg: MessageRecord) =>
           msg.id === assistantMessageId
             ? { ...withoutStreamDrafts(msg), isStreaming: false, ...(isStopped ? { stopped: stop } : {}) }
             : msg
@@ -233,7 +233,8 @@ export function handleTextContent({ assistantMessageId, content, finishReason, s
         const accumulatedText = ((msg.content as string) || '') + content;
 
         return {
-          ...msg,
+          // Some providers put the finish on the last piece of text.
+          ...(finishReason ? withCallEnd(msg, finishReason) : msg),
           contentSegments: newSegments,
           content: accumulatedText,
           contentType: 'text',
@@ -262,14 +263,16 @@ export function handleTextContent({ assistantMessageId, content, finishReason, s
  * @param {string} params.assistantMessageId - ID of the assistant message being updated
  * @param {Array} params.toolCalls - Array of tool call objects
  * @param {string} params.finishReason - Optional finish reason
+ * @param {string} params.earlyEnd - How the reply that made these calls stopped short, if it did
  * @param {Object} params.refs - Refs object with contentOrderCounterRef
  * @param {Function} params.setMessages - State setter for messages
  * @returns {boolean} True if event was handled
  */
-export function handleToolCalls({ assistantMessageId, toolCalls, finishReason: _finishReason, refs, setMessages, eventId }: {
+export function handleToolCalls({ assistantMessageId, toolCalls, finishReason: _finishReason, earlyEnd, refs, setMessages, eventId }: {
   assistantMessageId: string;
   toolCalls: ToolCallRecord[];
   finishReason: string | undefined;
+  earlyEnd?: string;
   refs: StreamRefs;
   setMessages: SetMessages;
   eventId?: number | null;
@@ -348,7 +351,7 @@ export function handleToolCalls({ assistantMessageId, toolCalls, finishReason: _
           const drawn = !!(msg.htmlWidgetProcesses as Record<string, unknown> | undefined)?.[widgetSegmentId(toolCallId)];
           const callDrafts = landCallDraft(drafts, pendingToolCallChunks, { ...toolCall, id: toolCallId }, drawn);
           return {
-            ...msg,
+            ...withCallEnd(msg, earlyEnd),
             contentSegments,
             toolCallProcesses,
             subagentTasks,

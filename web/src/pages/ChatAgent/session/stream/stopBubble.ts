@@ -1,7 +1,7 @@
 import type { StructuredError } from '@/utils/rateLimitError';
-import type { TurnStop } from '@/types/chat';
+import type { EarlyEnd, TurnStop } from '@/types/chat';
 import { failAssistantMessage, finalizeAssistantMessage } from './finalizeMessage';
-import { continuationChain, holdsContent } from './continuedBubbles';
+import { continuationChain, endBearer, holdsContent } from './continuedBubbles';
 import { withoutStreamDrafts } from './toolCallChunks';
 import type { MessageRecord, SetMessages } from '../../hooks/utils/types';
 import type { StreamRefs } from '../streamRefs';
@@ -12,6 +12,38 @@ import type { SSEEvent } from '../types';
 export function readStop(event: SSEEvent): TurnStop {
   const by = event.stopped_by;
   return by === 'suspension' || by === 'computer_lost' ? by : true;
+}
+
+export function isEarlyEnd(value: unknown): value is EarlyEnd {
+  return value === 'length' || value === 'refusal';
+}
+
+/** `msg` marked by how its latest model call ended (`reason`): the last call
+ *  speaks for the reply, so one that finishes clears the mark of a call cut
+ *  off before it. A stop of the turn itself outranks both. */
+export function withCallEnd(msg: MessageRecord, reason: string | undefined): MessageRecord {
+  const next = isEarlyEnd(reason) ? reason : undefined;
+  const now = msg.stopped as TurnStop | undefined;
+  if (now === next || (now && !isEarlyEnd(now))) return msg;
+  return { ...msg, stopped: next };
+}
+
+/** Marks how the call streaming to `bubbleId` ended (`reason`). After a drop
+ *  that bubble may hold none of the reply and go when its stream ends, so the
+ *  mark lands on the one that does. */
+export function markCallEnd(messages: MessageRecord[], bubbleId: string, reason: string | undefined): MessageRecord[] {
+  const byId = new Map(messages.map((msg) => [msg.id as string, msg]));
+  const bearer = endBearer(continuationChain((id) => byId.get(id), bubbleId));
+  return messages.map((msg) => (msg === bearer ? withCallEnd(msg, reason) : msg));
+}
+
+/** How `msg` says its turn ended, once that is the turn's end to tell. A
+ *  reply cut short is only while it is the turn's last word: with the turn
+ *  running, or more of it below, the model went on, and a failure's own card
+ *  says what became of it. */
+export function shownStop(msg: MessageRecord, isTurnTail: boolean, turnLive = false): TurnStop | undefined {
+  const stop = msg.stopped as TurnStop | undefined;
+  return isEarlyEnd(stop) && (turnLive || !isTurnTail || msg.error) ? undefined : stop;
 }
 
 /** `msg` with the running token estimate of its open thought. */
@@ -77,7 +109,7 @@ function settleTurnEnd(
     const byId = new Map(prev.map((msg) => [msg.id as string, msg]));
     const chain = continuationChain((id) => byId.get(id), assistantMessageId);
     if (chain.length === 0) return prev;
-    const target = chain.find(holdsContent) ?? chain[chain.length - 1];
+    const target = endBearer(chain);
     const settled = new Map(chain.map((msg): [string, MessageRecord] => {
       const closed = withoutStreamDrafts({
         ...msg,

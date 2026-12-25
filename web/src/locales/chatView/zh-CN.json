@@ -242,6 +242,8 @@
     "transcriptLoadFailed": "无法加载该 Agent 的工作过程。",
     "stoppedChip": "已停止",
     "computerLostChip": "已停止：计算机已离线",
+    "cutOffChip": "已达到模型的输出长度上限，回复不完整",
+    "declinedChip": "模型拒绝了这个请求",
     "workingFor": "工作中 {{duration}}",
     "workedFor": "已工作 {{duration}}",
     "worked": "工作过程",

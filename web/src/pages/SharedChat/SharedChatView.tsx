@@ -316,6 +316,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
             handleHistoryToolCalls({
               assistantMessageId: currentAssistantMessageId,
               toolCalls: event.tool_calls as Array<Record<string, unknown>>,
+              earlyEnd: event.early_end as string | undefined,
               pairState,
               setMessages: setMessagesCompat,
             });
