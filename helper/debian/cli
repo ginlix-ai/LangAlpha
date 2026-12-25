@@ -92,7 +92,7 @@ read_target() {
         fail 'Request a new link from a server that supports verified package pairing.'
     # Keep the random terminal challenge above. A pasted link may include
     # extra lines, even the matching code from somebody else's Settings.
-    printf 'Enter the pairing code from your own LangAlpha Settings: ' >&2
+    printf 'Enter the pairing code from your own Settings page: ' >&2
     IFS= read -r code && [[ $code = "${BASH_REMATCH[3]}" ]] ||
         fail 'Pairing code mismatch. Get a fresh link and code from your own Settings.'
     mode=${BASH_REMATCH[2]}
@@ -265,7 +265,7 @@ case ${1:-} in
         lock_target
         [[ ! -e $standalone ]] || fail 'This deployment uses the standalone service.'
         deactivate
-        echo 'Stopped locally. Remove the computer in LangAlpha to revoke its pairing.' ;;
+        echo 'Stopped locally. Remove the computer in Settings to revoke its pairing.' ;;
     --help|-h|'')
         echo 'Package commands: connect, status [tunnel-ID], doctor [tunnel-ID], adopt [tunnel-ID], disconnect [tunnel-ID]'
         exec "$bin" --help ;;
