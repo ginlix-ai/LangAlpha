@@ -19,6 +19,7 @@ from harness.agent.middleware.image_capture import (
     resolve_image_paths,
 )
 from harness.agent.tools.plan import PLAN_TOOL_NAME
+from src.llms.reply_end import noted_text, unfinished_call
 
 # Markup is stripped from this raw head, so it leaves room for links and
 # tables to collapse and still fill the excerpt, and a long answer never
@@ -132,6 +133,8 @@ def _result_sent(
             continue
         programs = message.response_metadata.get(CLI_CALLS_KEY)
         for call in reversed(message.tool_calls or []):
+            if unfinished_call(message, call.get("id")):
+                continue  # Refused with its text half written: it did nothing.
             name = call.get("name")
             recorded = programs.get(call.get("id")) if isinstance(programs, dict) else None
             if name in _NOT_WORK or _looks_up_targets(call, recorded):
@@ -172,7 +175,7 @@ async def read_run_answer(thread_id: str, run_id: str) -> RunAnswer:
     """
     from src.server.services.history.committed import posted_in, reply_text
     from src.server.services.history.reader import CheckpointHistoryReader
-    from src.server.utils.assistant_content import visible_ai_content
+    from src.server.utils.assistant_content import is_close_out_reply, visible_ai_content
 
     turn = await CheckpointHistoryReader.get_instance().aget_run_turn(thread_id, run_id)
     if turn is None:
@@ -190,13 +193,17 @@ async def read_run_answer(thread_id: str, run_id: str) -> RunAnswer:
         )
     sent = _result_sent(turn.messages)
     text = None
-    for message in reversed(turn.messages):
-        if not isinstance(message, AIMessage):
-            continue
+    written_by_agent = [
+        m for m in reversed(turn.messages) if isinstance(m, AIMessage) and not is_close_out_reply(m)
+    ]
+    for message in written_by_agent:
         written, _, _ = visible_ai_content(message)
         if written and written.strip():
             # The chats it goes to have no sandbox: the images show as their
             # captures.
             text = resolve_image_paths(written, recorded_images(message))
             break
+    # The last reply says how the run ended, whichever one has the words.
+    if written_by_agent:
+        text = noted_text(written_by_agent[0], text or "") or None
     return RunAnswer(text=text, sent=sent[1] if sent else None)

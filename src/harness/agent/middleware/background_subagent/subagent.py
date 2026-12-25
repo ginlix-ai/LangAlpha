@@ -57,6 +57,7 @@ from harness.config.agent import Admitted, RunOn, RunModel, TaskModel
 from src.llms.claude_code import ClaudeCodeTarget
 from src.llms.llm import narrow_prompt_cache_key
 from src.llms.reasoning import DelegatedEffort
+from src.llms.reply_end import noted_text
 from src.observability.langsmith_tracer import with_run_tracer
 from src.utils.concurrency import iterate_until
 from src.utils.stream_coalescing import HEARTBEAT_EVENT_TYPE
@@ -667,9 +668,10 @@ def return_command_with_state_update(result: dict, tool_call_id: str) -> Command
     # stripped to prevent API errors with Anthropic.
     message_text = next(
         (
-            message.text.rstrip()
+            text
             for message in reversed(result["messages"])
-            if getattr(message, "type", None) == "ai" and message.text.strip()
+            if getattr(message, "type", None) == "ai"
+            and (text := noted_text(message, message.text.rstrip()))
         ),
         "",
     )

@@ -10,9 +10,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import Literal
+from typing import Any, Literal
 
-from langchain_core.messages import AnyMessage, HumanMessage
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 
 HumanKind = Literal[
     "plain",
@@ -152,3 +152,12 @@ def is_summary_message(message: AnyMessage) -> bool:
         return False
     content = message.content if isinstance(message.content, str) else ""
     return human_kind(message) == "summarization" or content.startswith(LEGACY_SUMMARY_PREFIX)
+
+
+#: Marks the one reply that is no answer: the plan close-out's, which only its
+#: plan calls are kept of (``middleware/plan_close_out.py``).
+CLOSE_OUT_KEY = "plan_close_out"
+
+
+def is_close_out_reply(message: Any) -> bool:
+    return isinstance(message, AIMessage) and bool(message.additional_kwargs.get(CLOSE_OUT_KEY))

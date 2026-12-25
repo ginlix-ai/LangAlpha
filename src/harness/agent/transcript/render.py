@@ -19,11 +19,12 @@ from typing import Any, Iterable
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 
-from harness.agent.transcript.classify import human_kind, is_run_boundary_message
+from harness.agent.transcript.classify import human_kind, is_close_out_reply, is_run_boundary_message
 from harness.agent.transcript.sender import MemberSender
 from harness.agent.transcript.steer_text import report_text, sent_steers
 from src.llms.attachment_payload import FILE_BLOCK_TYPES, IMAGE_BLOCK_TYPES
 from src.llms.model_identity import CATALOG_MODEL_KEY
+from src.llms.reply_end import noted_text
 
 SCHEMA_VERSION = 2
 
@@ -198,7 +199,7 @@ def render_segment(
             emit(event, message)
         elif isinstance(message, AIMessage):
             events: list[dict[str, Any]] = []
-            text = visible_text(message.content, attachments=False)
+            text = _said(message)
             if text.strip():
                 events.append({"type": "assistant", "id": message.id, "text": text})
             for call in message.tool_calls or ():
@@ -253,6 +254,13 @@ def render_segment(
     return segment
 
 
+def _said(message: AIMessage) -> str:
+    """The reply's text, with a note ahead of one that stopped short, unless it
+    is a hidden close-out's: that end is not the answer's."""
+    text = visible_text(message.content, attachments=False)
+    return text if is_close_out_reply(message) else noted_text(message, text)
+
+
 def segment_shape(
     number: int,
     messages: list[AnyMessage],
@@ -276,7 +284,7 @@ def segment_shape(
     for message in messages:
         part = f"{type(message).__name__}|{message.id}"
         if isinstance(message, AIMessage):
-            part += "|" + _checksum(visible_text(message.content, attachments=False))
+            part += "|" + _checksum(_said(message))
             # Only when stamped, so a segment rendered before the stamp keeps
             # its shape and is not rendered again.
             if model := answered_on(message):

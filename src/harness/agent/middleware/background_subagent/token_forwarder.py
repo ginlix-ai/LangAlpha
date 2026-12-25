@@ -17,6 +17,7 @@ from harness.agent.parts import AgentPart, merge_by_part
 from harness.agent.parts import installed as installed_parts
 from src.llms.content_utils import ReasoningSpacer
 from src.llms.content_normalizer import normalize_text_content, thought_progress
+from src.llms.reply_end import early_end
 
 logger = structlog.get_logger(__name__)
 
@@ -85,6 +86,8 @@ class _SubagentTokenForwarder:
         self.agent_id = agent_id
         self._reasoning_active = False
         self._reasoning_tokens = 0
+        # The last message seen writing a tool call.
+        self._calling: str | None = None
         self._last_msg_id: str | None = None
         self._reasoning_spacer = ReasoningSpacer()
         # Whitespace-only reasoning deltas seen before the reasoning section
@@ -230,8 +233,19 @@ class _SubagentTokenForwarder:
                 self._chunk_record(msg_id, text, content_type),
             )
 
-        if self._reasoning_active and getattr(message_chunk, "tool_call_chunks", None):
-            await self._close_reasoning(msg_id)
+        if getattr(message_chunk, "tool_call_chunks", None) or getattr(message_chunk, "tool_calls", None):
+            self._calling = msg_id
+            if self._reasoning_active:
+                await self._close_reasoning(msg_id)
+
+        # A reply that stopped short says so on its card, until the task writes
+        # on. One with a call always does: its result says it did not run.
+        if (end := early_end(message_chunk.response_metadata)) and self._calling != msg_id:
+            if self._reasoning_active:
+                await self._close_reasoning(msg_id)
+            await self.registry.append_captured_event(
+                self.tool_call_id, self._chunk_record(msg_id, "", "text", finish_reason=end)
+            )
 
         self._last_msg_id = msg_id
 

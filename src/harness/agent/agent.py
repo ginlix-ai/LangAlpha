@@ -41,6 +41,7 @@ from harness.agent.middleware import (
     ToolArgumentParsingMiddleware,
     ToolErrorHandlingMiddleware,
     ToolResultNormalizationMiddleware,
+    UnfinishedCallMiddleware,
     FileOperationMiddleware,
     ProvenanceMiddleware,
     SkillsMiddleware,
@@ -1421,8 +1422,10 @@ class AgentBuilder:
                     registry=background_middleware.registry
                 ),
                 # Outside every tool wrapper below, so a call refused in the
-                # last minutes of the run's clock reaches none of them.
+                # last minutes of the run's clock, or cut off before its
+                # arguments were whole, reaches none of them.
                 TimeUpToolStopMiddleware(),
+                UnfinishedCallMiddleware(),
                 # The turn row a subagent can act on: when its turn opened,
                 # and that it is a child rather than the main agent. The user's
                 # context is in its definition's baseline, appended last by the
@@ -1695,8 +1698,10 @@ class AgentBuilder:
                 # Outside every tool wrapper below, so a call refused in the
                 # last minutes of the turn reaches none of them: not the Task
                 # interceptor, which would spawn the subagent, nor the file-op
-                # stream, which would show a refused write as done.
+                # stream, which would show a refused write as done. The same
+                # holds for a call its reply was cut off in.
                 TimeUpToolStopMiddleware(),
+                UnfinishedCallMiddleware(),
                 LargeResultEvictionMiddleware(
                     backend=backend, eviction_dir=eviction_dir
                 ),

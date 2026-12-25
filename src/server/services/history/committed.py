@@ -40,6 +40,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, ToolMessage
 
+from src.llms.reply_end import EARLY_ENDS, EarlyEnd
 from src.server.contracts.conversation_messages import MESSAGE_TOOL, marks_post
 from src.server.database.conversation import turn_slices as slices_db
 from src.server.database.conversation.replay_rows import (
@@ -91,6 +92,7 @@ class SentDuring:
 class _TurnTexts:
     reply: str
     sent: tuple[SentDuring, ...]
+    end: EarlyEnd | None
 
 
 @dataclass(frozen=True)
@@ -105,6 +107,8 @@ class CommittedTexts:
     unread: frozenset[str]
     #: What people sent while each response's turn ran, oldest first.
     sent: Mapping[str, tuple[SentDuring, ...]] = field(default_factory=dict)
+    #: How the last reply of a response's turn stopped short, for one that did.
+    ends: Mapping[str, EarlyEnd] = field(default_factory=dict)
 
 
 async def read_committed_texts(
@@ -149,6 +153,7 @@ async def read_committed_texts(
             if rid not in texts and (rid in found or not branch_read)
         ),
         {rid: said.sent for rid, said in texts.items()},
+        {rid: said.end for rid, said in texts.items() if said.end},
     )
 
 
@@ -302,7 +307,9 @@ def reply_text(posted: Sequence[str], text: str) -> str:
 def _texts(items: Iterable[dict[str, Any]]) -> _TurnTexts:
     items = list(items)
     return _TurnTexts(
-        reply_text(posted_messages(items), _main_text(items)), tuple(_sent_during(items))
+        reply_text(posted_messages(items), _main_text(items)),
+        tuple(_sent_during(items)),
+        _main_end(items),
     )
 
 
@@ -363,6 +370,19 @@ def _main_text(items: Iterable[dict[str, Any]]) -> str:
         and isinstance(d.get("content"), str)
         and d["content"]
     )
+
+
+def _main_end(items: Sequence[dict[str, Any]]) -> EarlyEnd | None:
+    """How the main agent's last reply stopped short, by the frame that ended it."""
+    for i in reversed(items):
+        d = i.get("data")
+        if i.get("event") not in ("message_chunk", "tool_calls") or _lane(i) != "main" or not isinstance(d, dict):
+            continue
+        end = d.get("early_end") if i["event"] == "tool_calls" else d.get("finish_reason")
+        # Calls finish with a frame of its own after theirs, which name the end.
+        if i["event"] == "tool_calls" or end not in (None, "tool_calls"):
+            return end if end in EARLY_ENDS else None
+    return None
 
 
 def posted_messages(items: Iterable[dict[str, Any]]) -> list[str]:

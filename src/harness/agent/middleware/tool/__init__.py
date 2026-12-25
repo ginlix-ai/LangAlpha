@@ -18,6 +18,7 @@ from .error_handling import (
 from .leak_detection import LeakDetectionMiddleware
 from .protected_path import ProtectedPathMiddleware
 from .result_normalization import ToolResultNormalizationMiddleware
+from .unfinished_call import UnfinishedCallMiddleware
 from .unreachable_stop import (
     ComputerUnreachableError,
     ComputerUnreachableStopMiddleware,
@@ -35,5 +36,6 @@ __all__ = [
     "ToolArgumentParsingMiddleware",
     "ToolErrorHandlingMiddleware",
     "ToolResultNormalizationMiddleware",
+    "UnfinishedCallMiddleware",
     "simplify_tool_error",
 ]

@@ -70,6 +70,7 @@ def projection_sources() -> list[Path]:
             _SRC / "server/contracts/run_times.py",
             _SRC / "server/contracts/turn_kinds.py",
             _SRC / "llms/content_utils.py",
+            _SRC / "llms/reply_end.py",
             _SRC / "llms/token_counter.py",
             # The token_usage payload, built where the live emitter builds it.
             _SRC / "harness/agent/middleware/compaction/usage_event.py",

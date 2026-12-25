@@ -56,6 +56,7 @@ from src.utils.stream_coalescing import (
     delta_piece,
 )
 from src.llms.content_utils import ReasoningSpacer
+from src.llms.reply_end import early_end
 from src.config.settings import (
     get_workflow_timeout,
     is_sse_event_log_enabled,
@@ -1323,14 +1324,16 @@ class RunSSEProducer:
             # Response API uses status="completed" instead of finish_reason
             (message_chunk.response_metadata.get("status")
              if message_chunk.response_metadata.get("status") in ["completed", "incomplete", "failed"]
-             else None)
+             else None) or
+            # A prompt Gemini blocked, which has no finish of its own.
+            early_end(message_chunk.response_metadata)
         )
 
         # Normalize finish_reason to standard values for consistent handling
         original_finish_reason = finish_reason
         if finish_reason:
-            # Standard values: "tool_calls", "stop", "error", or pass-through
-            # (e.g. "length").
+            # Standard values: "tool_calls", "stop", "error", an early end
+            # ("length", "refusal"), or pass-through.
             finish_reason = {
                 "tool_use": "tool_calls",  # Anthropic
                 "end_turn": "stop",  # Anthropic
@@ -1338,6 +1341,7 @@ class RunSSEProducer:
                 "STOP": "stop",  # Gemini
                 "failed": "error",  # Response API
             }.get(finish_reason, finish_reason)
+            finish_reason = early_end(message_chunk.response_metadata) or finish_reason
             # A message that streamed a call finishes from its commit, after
             # its calls: the client takes a tool_calls finish to mean they
             # have all landed.
@@ -1354,6 +1358,16 @@ class RunSSEProducer:
 
             self._text_phase.finish(agent_name)
             self._reasoning_whitespace_held.pop(agent_name, None)
+
+            # The finish can come on a thought's last piece, which goes out
+            # before the thought closes, and the finish after it.
+            if (
+                isinstance(message_chunk, AIMessageChunk)
+                and event_stream_message.get("content_type") == "reasoning"
+            ):
+                self._streamed_content_ids.add(message_id)
+                yield self._build_sse_event(chunk_event_type, dict(event_stream_message))
+                del event_stream_message["content"], event_stream_message["content_type"]
 
             # If finishing while reasoning is active, emit completion signal
             for frame in self._close_thought(agent_name):
@@ -1417,6 +1431,9 @@ class RunSSEProducer:
                 # Only emit event if we have valid tool calls
                 if filtered_tool_calls:
                     event_stream_message["tool_calls"] = filtered_tool_calls
+                    # Named as a streamed call's frame names it (``_committed_calls``).
+                    if end := early_end(message_chunk.response_metadata):
+                        event_stream_message.update(finish_reason="tool_calls", early_end=end)
                     # Don't include tool_call_chunks in complete tool_calls event
                     # This makes behavior consistent with Response API and Anthropic
                     yield self._build_sse_event("tool_calls", event_stream_message)
@@ -1461,6 +1478,7 @@ class RunSSEProducer:
                     f"[TOOL_CALL_REJECTED] agent={lane} name={rejected.get('name')} "
                     f"id={rejected.get('id')} args_len={len(rejected.get('args') or '')}"
                 )
+            end = early_end(message.response_metadata)
             for call in self._filter_tool_calls(message.tool_calls):
                 frames.append(self._build_sse_event("tool_calls", {
                     "thread_id": self.thread_id,
@@ -1469,14 +1487,15 @@ class RunSSEProducer:
                     "role": "assistant",
                     "tool_calls": [call],
                     "finish_reason": "tool_calls",
+                    **({"early_end": end} if end else {}),
                 }))
             if committed.finish is not None:
                 event_type, reason = committed.finish
                 # Calls the graph runs end the message in them, whatever ended
-                # it (Gemini ends one with STOP, and a call cut off by the
-                # token limit still runs), so the client keeps it streaming
-                # while they run. One whose calls were all rejected ends as
-                # its provider said.
+                # it (Gemini ends one with STOP, and one cut off by the token
+                # limit goes back to the model with that call refused), so the
+                # client keeps it streaming while they run. One whose calls
+                # were all rejected ends as its provider said.
                 frames.append(self._build_sse_event(event_type, {
                     "thread_id": self.thread_id,
                     "agent": lane,

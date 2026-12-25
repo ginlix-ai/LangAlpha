@@ -48,7 +48,7 @@ from harness.agent.middleware.direct_mcp import (
 )
 from harness.agent.middleware.tool.argument_parsing import parse_tool_args, text_args
 from harness.agent.middleware.tool.error_handling import format_tool_error
-from harness.agent.pending_calls import pending_calls
+from harness.agent.pending_calls import runnable_calls
 from harness.agent.wire import USER_REPLIED
 
 # What the interrupt payload calls itself, and the artifact key a receipt
@@ -299,9 +299,9 @@ class OrderGovernanceMiddleware(AgentMiddleware):
     # -- proposal and verdict ------------------------------------------------
 
     def _order_calls(self, state: Any) -> tuple[AIMessage | None, list[dict[str, Any]]]:
-        """The last assistant message and its order calls still waiting on a result."""
+        """The last assistant message and its order calls still to run."""
         messages = (state or {}).get("messages") or []
-        at, pending = pending_calls(messages)
+        at, pending = runnable_calls(messages)
         calls = [call for call in pending if call.get("name") in self._stamps]
         return (messages[at], calls) if calls else (None, [])
 

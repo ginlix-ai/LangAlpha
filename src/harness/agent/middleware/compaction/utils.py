@@ -546,10 +546,17 @@ def oversized_arg_calls(
 # =============================================================================
 
 
+def call_failed(result: ToolMessage) -> bool:
+    """Whether a call came to nothing: an error or a refusal, or a file tool's
+    own, which it returns as text. Looks only at how the text opens, since it
+    is asked of every result in a thread."""
+    return result.status == "error" or (isinstance(result.content, str) and result.content.startswith("ERROR"))
+
+
 def stale_read_ids(messages: list[AnyMessage], cutoff_index: int) -> set[str]:
     """Ids of the Read results before ``cutoff_index`` the agent no longer
     needs in full: one a later Read of the same file, offset and limit
-    supersedes, and one of a file under ``NON_CRITICAL_READ_PREFIXES``, whose
+    supersedes by answering, and one of a file under ``NON_CRITICAL_READ_PREFIXES``, whose
     content the agent has already processed."""
     read_args = {
         call["id"]: call.get("args", {})
@@ -560,7 +567,11 @@ def stale_read_ids(messages: list[AnyMessage], cutoff_index: int) -> set[str]:
     }
     reads: dict[tuple, list[tuple[int, str]]] = {}
     for i, message in enumerate(messages):
-        if isinstance(message, ToolMessage) and message.tool_call_id in read_args:
+        if (
+            isinstance(message, ToolMessage)
+            and not call_failed(message)
+            and message.tool_call_id in read_args
+        ):
             args = read_args[message.tool_call_id]
             # Args as the model wrote them, not as Read accepted them: a null
             # path or a list offset must not fail the turn start this runs in.
