@@ -76,7 +76,7 @@ Description=Linux SSH helper ($deployment)
 [Service]
 Environment=LANGALPHA_BUNDLED_SFTP=1
 ExecStart="%h/.langalpha/helpers/$deployment/current/langalpha-helper" run --dir "%h/.langalpha/helpers/$deployment/state"
-Restart=on-failure
+Restart=always
 RestartSec=5
 KillMode=process
 [Install]
@@ -101,8 +101,9 @@ UNIT
   cat >"$root/uninstall.sh" <<REMOVE
 #!/bin/sh
 set -eu
+systemctl --user disable --now $unit-update 2>/dev/null || :
 systemctl --user disable --now $unit
-rm -f "\${XDG_CONFIG_HOME:-\$HOME/.config}/systemd/user/$unit.service"
+rm -f "\${XDG_CONFIG_HOME:-\$HOME/.config}/systemd/user/$unit.service" "\${XDG_CONFIG_HOME:-\$HOME/.config}/systemd/user/$unit-update.service"
 systemctl --user daemon-reload
 rm -rf -- "\$HOME/.langalpha/helpers/$deployment"
 REMOVE

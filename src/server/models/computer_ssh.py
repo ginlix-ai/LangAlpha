@@ -461,6 +461,31 @@ class ComputerSSHInfo(BaseModel):
             "those (on a Mac, the desktop app)"
         ),
     )
+    helper_install: Optional[Literal["standalone", "package"]] = Field(
+        None,
+        description=(
+            "How a Linux machine's helper was installed: by the standalone installer "
+            "or as an APT package; null elsewhere, and until it was looked at"
+        ),
+    )
+    helper_auto_update: Optional[bool] = Field(
+        None,
+        description=(
+            "Whether a standalone helper is updated by this server on its own; null for "
+            "any other, which its app or package manager updates"
+        ),
+    )
+    helper_newer: Optional[str] = Field(
+        None,
+        description="The Linux helper version this server has, when newer than the machine's",
+    )
+    helper_update_failed: bool = Field(
+        False,
+        description=(
+            "The last update of a standalone helper did not work, so it stays on the "
+            "version before; tried again once a day"
+        ),
+    )
     helper: bool = Field(
         False,
         description=(
@@ -502,6 +527,15 @@ class ComputerSSHKeepAwakeRequest(BaseModel):
         description=(
             "Whether the machine is kept awake while plugged in, so the agent can reach it; "
             "a machine's choice, shared by every computer on it, and sent to its helper at once"
+        )
+    )
+
+
+class ComputerSSHHelperUpdatesRequest(BaseModel):
+    auto_update: bool = Field(
+        description=(
+            "Whether this server updates the machine's standalone Linux helper on its "
+            "own; a machine's choice, shared by every computer on it"
         )
     )
 

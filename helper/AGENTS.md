@@ -4,6 +4,6 @@
 
 _`scripts/` here is `helper/scripts/`._
 
-The [Debian package](debian/README.md) wraps the same binary. Keep the Linux command in `src/server/services/ssh_pairing/linux_helper.py` and the package parser in `debian/cli` compatible. Both installers take the same per-deployment lock. Package scripts run as root and must leave user services, pairing and home directories to the user.
+The [Debian package](debian/README.md) wraps the same binary. Keep the Linux command in `src/server/services/ssh_pairing/linux_helper.py` and the package parser in `debian/cli` compatible. Both installers and the standalone helper's updater (`src/server/services/ssh_helper_updates.py`) take the same per-deployment lock. The updater takes a process the helper started as a command it must not cut off (all but its file server), and tells that a new helper works from `pid`, `version` and `state` in its `state` file, so every version must keep those. Package scripts run as root and must leave user services, pairing and home directories to the user.
 
 See [the distribution and computer management roadmap](roadmap.md) for the proposed package channels, ownership boundaries and rollout checks. Current install instructions live in [Linux and WSL](linux.md).

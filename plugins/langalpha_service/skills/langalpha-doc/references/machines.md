@@ -35,9 +35,17 @@ A tunneled machine comes back by itself once its tunnel is up; nobody needs to s
 | `silent` | Offline | Reconnects once it is on and online. | No word for 15 minutes: it is off, asleep, offline, or its helper or tunnel is not running. Have the user check that it is on and online, then run `status` (Mac or Linux helper) or check the tunnel's service (script). A Linux helper says nothing before the system sleeps, so a sleeping machine reads `silent`. A machine whose network blocks the connection server and the API alike also reads `silent`: its `status` shows `Report failed`, and `doctor` fails `tcp_gateway` and `https_api`. |
 
 - `paired_elsewhere` true: the machine was paired again, with another account or server. See "Pairing again".
-- `helper_outdated` true: the helper on that machine is out of date, and the computer says so. Its helper cannot say why it disconnects, keep the Mac awake or run diagnostics. On a Mac the user updates the app: the app's menu (named after the app, beside the Apple menu), Check for Updates…. On Linux they update the `langalpha-helper` binary on that machine and restart its service.
+- `helper_outdated` true: the helper on that machine is out of date, and the computer says so. Its helper cannot say why it disconnects, keep the Mac awake or run diagnostics. On a Mac the user updates the app: the app's menu (named after the app, beside the Apple menu), Check for Updates…. On Linux see "Updating a Linux helper".
 - `crashes_24h` above 0: the helper ended unexpectedly that many times in the last day and restarted itself; a machine losing power is not counted. The computer shows a note about it only above 3. If it keeps rising, have the user update the app (on Linux, the helper binary) and read you the end of the helper's log.
 - A tunnel from the pairing script reports nothing about itself, so it shows only `silent`, `connected` or `disconnected`.
+
+## Updating a Linux helper
+
+`helper_newer` under `ssh` names a version newer than the machine's; null means it is current or not known. `helper_install` says who updates it:
+
+- `standalone`: the platform does, while the machine is idle, unless the user turned automatic updates off in the Connection section (`helper_auto_update` false). It disconnects for a few seconds. `helper_update_failed` true: the new version did not run or connect, so the machine stays on the one before; tried again once a day. `journalctl --user -u 'langalpha-helper-*-update.service'` on the machine says more.
+- `package`: APT, on its own where the machine has unattended-upgrades on and the package is newer than 0.6.2-454.1. By hand: `sudo apt update && sudo apt install --only-upgrade langalpha-helper`.
+- null: not looked at yet, or run by hand; the user replaces the binary and restarts its service.
 
 ## After a restart
 
