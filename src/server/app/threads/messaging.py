@@ -59,6 +59,8 @@ from src.server.dependencies.usage_limits import ChatAuthResult, ChatLimit, Chat
 from src.observability import (
     observe_background_chat_turn,
     observe_chat_stream,
+    metrics_enabled,
+    observe_replay_build,
     observe_replay_stream,
     safe_add,
     sse_reconnects,
@@ -1174,53 +1176,59 @@ async def replay_thread_messages(
       them and before its own (``history/replay/borrowed.py``)
     - snapshot: cursors for the runs replay could not project (newest page only)
     - replay_done: terminal sentinel; on the newest page it also names the
-      thread's newest run (``latest_run_id``), read before the transcript
+      thread's newest run (``latest_run_id``), read before the transcript, and,
+      where metrics are exported, what building the page took (``rebuild``),
+      which asks the browser to report how long the open took
     """
     try:
-        rows = await get_replay_thread_data(thread_id)
-
-        # Preserve existing 404/403 semantics from require_thread_owner
-        if rows is None:
-            raise HTTPException(status_code=404, detail="Thread not found")
-        if rows.owner_id != x_user_id:
-            # A member of a shared workspace reads every thread in it.
-            await thread_access(thread_id, x_user_id)
-
         from src.server.services.history.replay.pages import (
             CheckpointReplayUnavailable,
             PageBudget,
         )
         from src.server.services.history.replay.borrowed import read_thread_page
 
-        budget = (
-            PageBudget(min_turns=min_turns, max_bytes=max_bytes)
-            if max_bytes is not None and limit is not None
-            else None
-        )
-        try:
-            # A fork's turns before its own are read from the threads that
-            # hold them, as this viewer.
-            page = await read_thread_page(
-                rows,
-                x_user_id,
-                source=source,
-                before_turn=before_turn,
-                limit=limit,
-                budget=budget,
-            )
-        except CheckpointReplayUnavailable as e:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Checkpoint replay unavailable: {e}",
-            )
-
-        # After source selection and outside the stored lines: task artifacts
-        # replay their spawn-time payload, so the card's status is stamped
-        # here from current liveness (see history/task_status.py), against
-        # the thread each part's turns belong to.
-        replay_lines = await page.finish()
-        resolved_source = page.source
         paged = limit is not None or before_turn is not None
+        page_kind = (
+            "older" if before_turn is not None else "newest" if paged else "whole"
+        )
+        with observe_replay_build(source="private", page=page_kind) as build:
+            rows = await get_replay_thread_data(thread_id)
+
+            # Preserve existing 404/403 semantics from require_thread_owner
+            if rows is None:
+                raise HTTPException(status_code=404, detail="Thread not found")
+            if rows.owner_id != x_user_id:
+                # A member of a shared workspace reads every thread in it.
+                await thread_access(thread_id, x_user_id)
+
+            budget = (
+                PageBudget(min_turns=min_turns, max_bytes=max_bytes)
+                if max_bytes is not None and limit is not None
+                else None
+            )
+            try:
+                # A fork's turns before its own are read from the threads that
+                # hold them, as this viewer.
+                page = await read_thread_page(
+                    rows,
+                    x_user_id,
+                    source=source,
+                    before_turn=before_turn,
+                    limit=limit,
+                    budget=budget,
+                )
+            except CheckpointReplayUnavailable as e:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Checkpoint replay unavailable: {e}",
+                )
+
+            # After source selection and outside the stored lines: task artifacts
+            # replay their spawn-time payload, so the card's status is stamped
+            # here from current liveness (see history/task_status.py), against
+            # the thread each part's turns belong to.
+            replay_lines = await page.finish()
+        resolved_source = page.source
 
         async def event_generator():
             seq = 0
@@ -1266,6 +1274,10 @@ async def replay_thread_messages(
                 done["latest_run_id"] = (
                     str(latest_run_id) if latest_run_id is not None else None
                 )
+                # Asks the browser to report how long this open took, which it
+                # labels with what the build found.
+                if metrics_enabled():
+                    done["rebuild"] = build.rebuild
             seq += 1
             yield f"id: {seq}\nevent: replay_done\ndata: {json.dumps(done, default=str)}\n\n"
 

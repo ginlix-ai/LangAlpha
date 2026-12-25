@@ -9,6 +9,7 @@ from src.server.builtin._singleton import singleton
 
 
 def _http() -> HttpPart:
+    from src.server.app.client_timings import router as client_timings_router
     from src.server.app.threads import router as threads_router
     from src.server.app.user_events import router as user_events_router
 
@@ -16,6 +17,7 @@ def _http() -> HttpPart:
         routers=(
             threads_router,  # /api/v1/threads/* - Thread CRUD, messages, control
             user_events_router,  # /api/v1/users/me/thread-events - Thread lifecycle SSE feed
+            client_timings_router,  # /api/v1/client-timings/* - Browser-measured timings, as metrics
         ),
     )
 

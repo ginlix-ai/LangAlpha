@@ -70,6 +70,15 @@ def _is_enabled() -> bool:
     return bool(os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip())
 
 
+def metrics_enabled() -> bool:
+    """Whether this worker exports metrics now, for a caller about to ask a
+    client to measure something for it. Read from the provider rather than the
+    setting: an install that failed, or the SDK's own off switch, records
+    nothing."""
+    disabled = os.environ.get("OTEL_SDK_DISABLED", "").strip().lower() == "true"
+    return _meter_provider is not None and not disabled
+
+
 def _install_classpatches() -> None:
     """Phase-1 work: install instrumentor patches that mutate class-level state.
 
@@ -181,6 +190,14 @@ def _install_runtime() -> None:
         ),
         View(
             instrument_name="langalpha.chat.replay.duration_ms",
+            aggregation=ExplicitBucketHistogramAggregation(boundaries=long_buckets),
+        ),
+        View(
+            instrument_name="langalpha.chat.replay.build.duration_ms",
+            aggregation=ExplicitBucketHistogramAggregation(boundaries=long_buckets),
+        ),
+        View(
+            instrument_name="langalpha.chat.thread_open.duration_ms",
             aggregation=ExplicitBucketHistogramAggregation(boundaries=long_buckets),
         ),
         View(
