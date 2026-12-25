@@ -200,3 +200,10 @@ def symbol_in_class(symbol: str, asset_class: str) -> str:
     how = ("Write the coin and its quote, such as BTCUSD." if crypto
            else "Write both currencies, such as EURUSD.")
     raise AssetClassError(f"{symbol!r} is not {wanted}.{_other_class(name) or _other_class(symbol) or ' ' + how}")
+
+
+def price_places(symbol: str, asset_class: str) -> int:
+    """Decimal places from FMP's price to dollars: 2 for a commodity it quotes in cents (``ZCUSX``)."""
+    # By the code, not the suffix alone: a fund's ticker can end in USX too (DFUSX).
+    code = symbol.upper()
+    return 2 if asset_class == "commodity" and code in COMMODITIES and code.endswith("USX") else 0

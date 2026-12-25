@@ -103,7 +103,7 @@ except ModuleNotFoundError:  # imported as a package module (tests)
         resolve_interval,
     )
 
-from mcp_servers._asset_class import COMMODITIES, AssetClassError, pair_class, symbol_in_class
+from mcp_servers._asset_class import COMMODITIES, AssetClassError, pair_class, price_places, symbol_in_class
 from mcp_servers._dates import (
     NEW_YORK,
     Bounds,
@@ -794,7 +794,7 @@ async def _fetch_asset_series(
         rows = window.rows(rows)
 
     env = {
-        "data": _display_rows(rows or [], symbol, intraday=intraday),
+        "data": _display_rows(rows or [], symbol, intraday=intraday, places=price_places(symbol, at)),
         "source": "fmp",
         "symbol": display,
         "interval": canonical,

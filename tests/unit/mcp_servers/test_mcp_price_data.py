@@ -571,6 +571,21 @@ class TestGetAssetData:
         assert client.mock_calls == []
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(("symbol", "close"), [("ZCUSX", 4.4575), ("GCUSD", 445.75)])
+    async def test_a_commodity_quoted_in_cents_is_answered_in_dollars(self, symbol, close):
+        import plugins.langalpha_market_data.price_data_mcp_server as mod
+
+        client = _fmp_client()
+        client.get_commodity_price.return_value = [
+            {"date": "2025-01-02", "open": 445.75, "high": 445.75, "low": 445.75, "close": 445.75, "volume": 7}
+        ]
+        with patch(f"{_MOD}.get_fmp_client", return_value=client):
+            result = await mod.get_asset_data(symbol, asset_class="commodity")
+
+        assert result["currency"] == "USD"
+        assert (result["data"][0]["close"], result["data"][0]["volume"]) == (close, 7)
+
+    @pytest.mark.asyncio
     async def test_a_coin_named_like_a_currency_is_crypto_when_asked_for_as_a_stock(self):
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 
