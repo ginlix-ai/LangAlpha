@@ -33,8 +33,8 @@ function animates(): boolean {
 
 /**
  * Makes `update` (a navigation that changes the layout) inside one view
- * transition, or at once where it is not drawn. The router renders a
- * navigation in a transition of React's own, so the update is done when the
+ * transition, or at once where it is not drawn. React may render the
+ * navigation after the call that made it, so the update is done when the
  * page says its new layout is on screen (`markDriveLaidOut`), or at the cap.
  */
 export function runDriveMotion(motion: DriveMotion | null, update: () => void): void {
