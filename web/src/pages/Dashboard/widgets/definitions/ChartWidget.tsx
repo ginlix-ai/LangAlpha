@@ -47,8 +47,10 @@ import {
   formatMoney,
   quoteCurrency,
   foldMinuteBar,
+  formatBarVolume,
   chartPriceFormat,
   timezoneForSymbol,
+  useChartLocalization,
   useCurrencyDisplay,
   useLiveBars,
   symbolTradeDate,
@@ -57,7 +59,7 @@ import {
 import { createValueStore, type ValueStore } from '@/lib/valueStore';
 import { useMarketDataWSContext } from '@/pages/MarketView/contexts/MarketDataWSContext';
 import { useTheme } from '@/contexts/ThemeContext';
-import { createDateFormatter, createFormatter, grouped2, integer } from '@/lib/format';
+import { createDateFormatter, grouped2 } from '@/lib/format';
 import { useLocale } from '@/hooks/useLocale';
 import type { WidgetRenderProps, WidgetSettingsProps } from '../types';
 import { useWidgetContextExport } from '@/lib/chatContext/contextSnapshot';
@@ -67,10 +69,6 @@ import {
 } from '../framework/snapshotSerializers';
 import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 
-// Compact volumes ("1.23B", "1.23M", "1.2K"). Intl.NumberFormat with
-// notation: 'compact' produces locale-appropriate scale suffixes — `1.23亿`
-// instead of `123M` for zh-CN, `1.23 Mio.` for de-DE.
-const fmtVolumeCompact = createFormatter({ notation: 'compact', compactDisplay: 'short', maximumFractionDigits: 2 });
 // Hover labels use the venue-wall-clock-as-UTC convention shared across the
 // chart; timeZone: 'UTC' keeps the formatter from reapplying any regional
 // shift while month/day names still respect the user's locale.
@@ -129,13 +127,6 @@ function formatHoverTime(timeSec: number, daily: boolean, locale: string): strin
   return daily ? fmtHoverDay(d, locale) : fmtHoverIntraday(d, locale);
 }
 
-function formatHoverVolume(v: number, locale: string): string {
-  // Round-only for sub-1K values matches the prior `String(Math.round(v))`
-  // shape (no decimals on small volumes); compact format kicks in above.
-  if (v < 1e3) return integer(v, locale);
-  return fmtVolumeCompact(v, locale);
-}
-
 type HoverBar =
   | { time: number; open?: number; high?: number; low?: number; close: number; volume?: number }
   | null;
@@ -149,6 +140,7 @@ const HoverReadout = memo(function HoverReadout({
   store: ValueStore<HoverBar>;
   daily: boolean;
 }) {
+  const { t } = useTranslation();
   const locale = useLocale();
   const hover = useSyncExternalStore(store.subscribe, store.get);
   if (!hover) return null;
@@ -163,22 +155,22 @@ const HoverReadout = memo(function HoverReadout({
       {hover.open != null && hover.high != null && hover.low != null && (
         <>
           <span>
-            O <span style={{ color: 'var(--color-text-primary)' }}>{grouped2(hover.open, locale)}</span>
+            {t('marketView:quote.open')} <span style={{ color: 'var(--color-text-primary)' }}>{grouped2(hover.open, locale)}</span>
           </span>
           <span>
-            H <span style={{ color: 'var(--color-text-primary)' }}>{grouped2(hover.high, locale)}</span>
+            {t('marketView:quote.high')} <span style={{ color: 'var(--color-text-primary)' }}>{grouped2(hover.high, locale)}</span>
           </span>
           <span>
-            L <span style={{ color: 'var(--color-text-primary)' }}>{grouped2(hover.low, locale)}</span>
+            {t('marketView:quote.low')} <span style={{ color: 'var(--color-text-primary)' }}>{grouped2(hover.low, locale)}</span>
           </span>
         </>
       )}
       <span>
-        C <span style={{ color: 'var(--color-text-primary)' }}>{grouped2(hover.close, locale)}</span>
+        {t('marketView:quote.close')} <span style={{ color: 'var(--color-text-primary)' }}>{grouped2(hover.close, locale)}</span>
       </span>
       {hover.volume != null && hover.volume > 0 && (
         <span>
-          V <span style={{ color: 'var(--color-text-primary)' }}>{formatHoverVolume(hover.volume, locale)}</span>
+          {t('marketView:quote.volume')} <span style={{ color: 'var(--color-text-primary)' }}>{formatBarVolume(hover.volume, locale)}</span>
         </span>
       )}
     </div>
@@ -567,7 +559,6 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
     chartRef.current = chart;
 
     const volume = chart.addSeries(HistogramSeries, {
-      priceFormat: { type: 'volume' },
       priceScaleId: 'volume',
       color: 'rgba(128,128,128,0.3)',
     });
@@ -644,6 +635,8 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useChartLocalization(chartRef, volumeRef);
 
   // ============================================================
   // Effect 2: Apply theme changes without recreating the chart

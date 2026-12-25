@@ -81,17 +81,18 @@ export function MarketIndicesChart({ data }: PanelProps): React.ReactElement {
 }
 
 function MiniCandlestick({ bars, intraday, height }: { bars: ChartBar[]; intraday: boolean; height: number }): React.ReactElement | null {
+  const locale = useLocale();
   const ct = useCanvasTheme();
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el || !bars.length) return;
-    const { chart, dispose } = mountCanvasChart(el, height, canvasChartOptions(ct, intraday));
+    const { chart, dispose } = mountCanvasChart(el, height, canvasChartOptions(ct, intraday, locale));
     chart.addSeries(CandlestickSeries, candleOptions(ct)).setData(candleData(bars));
     chart.timeScale().fitContent();
     return dispose;
-  }, [bars, intraday, height, ct]);
+  }, [bars, intraday, height, ct, locale]);
 
   if (!bars.length) return null;
   return <div ref={containerRef} style={{ width: '100%', height }} />;

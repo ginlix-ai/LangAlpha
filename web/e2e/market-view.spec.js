@@ -333,14 +333,14 @@ test('the crosshair reads the hovered volume even when the histogram is hidden',
   await expect(plot.getByText('Loaded from')).toBeInViewport({ timeout: 15000 });
   const volume = plot.locator('.crosshair-tooltip-row').first().locator('span').last();
   await plot.hover({ position: { x: 3, y: 80 } });
-  await expect(volume).toHaveText('3.7M');
+  await expect(volume).toHaveText('3.65M');
   await plot.hover({ position: { x: 80, y: 80 } });
   await expect(volume).toHaveText('0');
   await page.getByRole('button', { name: /Candle type and volume/ }).click();
   await page.locator('.price-menu').getByRole('checkbox', { name: /Volume bars/ }).click();
   await page.keyboard.press('Escape');
   await plot.hover({ position: { x: 3, y: 80 } });
-  await expect(volume).toHaveText('3.7M');
+  await expect(volume).toHaveText('3.65M');
 });
 
 test('daily FX uses the UTC trading date and keeps pip precision across the header and chart', async ({ page }) => {

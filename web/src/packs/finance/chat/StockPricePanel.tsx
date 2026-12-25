@@ -3,6 +3,7 @@ import { CandlestickSeries, HistogramSeries, LineSeries } from 'lightweight-char
 import type { IChartApi, ISeriesApi, LogicalRange, UTCTimestamp } from 'lightweight-charts';
 import { useTranslation } from 'react-i18next';
 import {
+  chartVolumeFormat,
   dedupeMergeByTime,
   fetchStockData,
   formatMoney,
@@ -35,10 +36,10 @@ const MA_ORANGE = '#f59e0b';
 const DAY_SEC = 86_400;
 
 /** Candles, volume under them and, on a daily chart, the averages: drawn again whole as bars arrive. */
-function priceSeries(chart: IChartApi, ct: CanvasTheme, daily: boolean): (bars: ChartBar[]) => void {
+function priceSeries(chart: IChartApi, ct: CanvasTheme, daily: boolean, locale: string): (bars: ChartBar[]) => void {
   const candles = chart.addSeries(CandlestickSeries, candleOptions(ct));
   // Volume in the bottom fifth.
-  const volume = chart.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceScaleId: 'volume' });
+  const volume = chart.addSeries(HistogramSeries, { priceFormat: chartVolumeFormat(locale), priceScaleId: 'volume' });
   chart.priceScale('volume').applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
   const averages: Array<[number, ISeriesApi<'Line'>]> = daily
     ? MA_PERIODS.map((period, i) => [
@@ -153,10 +154,10 @@ export function StockPriceChart({ data }: PanelProps): React.ReactElement {
     const el = containerRef.current;
     if (!el || !chartBars.length) return;
     const { chart, dispose } = mountCanvasChart(el, PRICE_CHART_HEIGHT, {
-      ...canvasChartOptions(ct, !daily),
+      ...canvasChartOptions(ct, !daily, locale),
       handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true },
     });
-    const draw = priceSeries(chart, ct, daily);
+    const draw = priceSeries(chart, ct, daily, locale);
     draw(chartBars);
     chart.timeScale().fitContent();
     const stopLoading = loadEarlierAtEdge(chart, prices, chartBars, draw, () => servedRef.current);
@@ -164,7 +165,7 @@ export function StockPriceChart({ data }: PanelProps): React.ReactElement {
       stopLoading();
       dispose();
     };
-  }, [prices, chartBars, daily, ct]);
+  }, [prices, chartBars, daily, ct, locale]);
 
   if (!chartBars.length) {
     return <div className="term-t3" style={{ padding: 16 }}>{t('toolArtifact:noPriceData')}</div>;

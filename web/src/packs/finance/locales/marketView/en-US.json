@@ -442,6 +442,23 @@
       "element": "Element"
     }
   },
+  "priceLine": {
+    "high52w": "52W High",
+    "low52w": "52W Low",
+    "dayHigh": "Day High",
+    "dayLow": "Day Low",
+    "prevClose": "Prev Close",
+    "targetHigh": "PT High",
+    "targetLow": "PT Low",
+    "targetConsensus": "PT Consensus",
+    "close": "Close",
+    "pre": "Pre",
+    "preClose": "PM Close",
+    "post": "After",
+    "postClose": "AH Close",
+    "overnight": "Overnight",
+    "overnightClose": "ON Close"
+  },
   "layerCanvas": {
     "hit": "Hit",
     "missed": "Missed",

@@ -18,7 +18,7 @@ import {
   fetchInitialBars,
 } from '../utils/chartDataLoaders';
 import { dailyCandle, dailySource, type DailySource } from '@/lib/bars/dailyCandle';
-import { chartPriceFormat, deriveMarketSession, onUTCTradeCalendar, useCurrencyDisplay, useLiveBars } from '@/lib/bars';
+import { chartPriceFormat, deriveMarketSession, onUTCTradeCalendar, useChartLocalization, useCurrencyDisplay, useLiveBars } from '@/lib/bars';
 import { isIndexFamilySpelling, timezoneForSymbol } from '@/lib/bars/exchanges';
 import { RANGE_PRESETS, rangeStartChartSec } from '@/lib/bars/rangePresets';
 import type { RangePreset } from '@/lib/bars/rangePresets';
@@ -52,6 +52,7 @@ import { CrosshairTooltipLayer, type CrosshairTooltipState } from './CrosshairTo
 import { createValueStore, type ValueStore } from '@/lib/valueStore';
 import TradingViewWidget from './TradingViewWidget';
 import { useFeatureEnabled } from '@/hooks/useFeatures';
+import { useLatestRef } from '@/hooks/useLatestRef';
 import { TradingViewAttribution } from '@/pages/Dashboard/widgets/framework/TradingViewAttribution';
 import { useChartAnnotations } from '../hooks/useChartAnnotations';
 import { useChartOverlays } from '../hooks/useChartOverlays';
@@ -264,6 +265,8 @@ const MarketChart = React.memo(function MarketChart({
   // (WS ticks, updateSeriesData) read the freshest phase between renders.
   const marketPhaseRef = useRef<string | null>(null);
   const snapshotRef = useRef(snapshot);
+  // A ref, so a language switch does not rebuild the data callbacks and refetch the bars.
+  const tRef = useLatestRef(t);
 
   const [loading, setLoading] = useState<boolean>(true);
   const [historyPosition] = useState(() => createValueStore<number | null>(null));
@@ -526,7 +529,7 @@ const MarketChart = React.memo(function MarketChart({
       phase: marketPhaseRef.current,
       headBarTime: head.time, headTradeDay: head.tradeDay,
     });
-    const { line, closePrice, signature } = sessionPresentation(session, marketPhaseRef.current, snapshotRef.current);
+    const { line, closeLine, signature } = sessionPresentation(session, marketPhaseRef.current, snapshotRef.current, tRef.current);
     if (signature === appliedSessionRef.current) return;
     appliedSessionRef.current = signature;
     // The native candle color is transparent while a custom glyph is drawn.
@@ -538,10 +541,9 @@ const MarketChart = React.memo(function MarketChart({
       try { series.removePriceLine(extCloseLineRef.current); } catch (_) { /* ok */ }
       extCloseLineRef.current = null;
     }
-    if (closePrice != null) {
+    if (closeLine) {
       extCloseLineRef.current = series.createPriceLine({
-        price: closePrice,
-        title: 'Close',
+        ...closeLine,
         color: CLOSE_LINE_COLOR,
         lineWidth: 1,
         lineStyle: LineStyle.Dashed,
@@ -626,12 +628,13 @@ const MarketChart = React.memo(function MarketChart({
     }
   }, []);
 
-  // Re-apply when the snapshot's official-close inputs move — the signature
-  // carries the close-line price, so an unchanged snapshot is a no-op.
+  // Re-apply when the snapshot's official-close inputs or the language move —
+  // the signature carries the close-line price and the words, so an unchanged
+  // snapshot is a no-op.
   useEffect(() => {
     const data = allDataRef.current;
     if (data.length > 0) applySessionPresentation(data[data.length - 1]);
-  }, [snapshot?.previous_close, snapshot?.regular_trading_change, applySessionPresentation]);
+  }, [snapshot?.previous_close, snapshot?.regular_trading_change, t, applySessionPresentation]);
 
   // State-driven re-derivation: phase updates (delta/boundary polls), REST
   // reloads, and the sub-minute dayQuote cadence (which flips the 1day settled
@@ -891,6 +894,8 @@ const MarketChart = React.memo(function MarketChart({
     // exhaustive-deps sees the formatter's read; its identity never changes, so
     // this stays a mount-only chart-creation effect.
   }, [priceFormatRef, indicators, tooltipStore]); // Mount only
+
+  useChartLocalization(chartRef, volumeSeriesRef);
 
   // The price step is fixed when applied, and the served decimals land after
   // the series exists (first protocol header, symbol change).

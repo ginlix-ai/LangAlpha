@@ -442,6 +442,23 @@
       "element": "元素"
     }
   },
+  "priceLine": {
+    "high52w": "52 周最高",
+    "low52w": "52 周最低",
+    "dayHigh": "日内最高",
+    "dayLow": "日内最低",
+    "prevClose": "昨收",
+    "targetHigh": "最高目标价",
+    "targetLow": "最低目标价",
+    "targetConsensus": "一致目标价",
+    "close": "收盘",
+    "pre": "盘前",
+    "preClose": "盘前收盘",
+    "post": "盘后",
+    "postClose": "盘后收盘",
+    "overnight": "夜盘",
+    "overnightClose": "夜盘收盘"
+  },
   "layerCanvas": {
     "hit": "命中",
     "missed": "未达",
