@@ -4,6 +4,7 @@ import { findMessageElement, resolveScrollContent, resolveScrollViewport, type A
 import { scrollMemory } from '@/lib/scrollMemory';
 import { ANCHORED_TOGGLE_EVENT } from '../../utils/anchoredToggle';
 import { useLatestRef } from '@/hooks/useLatestRef';
+import { useCheapReturn } from '../../hooks/useCheapReturn';
 import { TRANSCRIPT_STATUS_SELECTOR } from './TranscriptStatus';
 import { INTENT_EVENTS, towardStart, type StreamFollowControls, type TurnStart } from './streamFollow';
 import { blockSize, createTranscriptFollow, readPlace, type PinTarget, type Spot, type TabPlace, type TranscriptFollow } from './transcriptFollow';
@@ -871,6 +872,10 @@ export function useChatScroll({
       }
     };
   }, [isActive, activeAgentId, isLoadingHistory, historyLoadFailed, currentThreadId, threadId, pinToBottom, isActiveRef, getScrollContainer, getFollow, getTurnPin]);
+
+  // After everything above that places the view, which decides what is on screen.
+  const shift = useCallback((by: number) => getFollow().engine?.shift(by), [getFollow]);
+  useCheapReturn(scrollAreaRef, isActive, shift);
 
   // Cancel the entry-restore frame on unmount.
   useEffect(() => () => {

@@ -333,8 +333,7 @@ function NavigationPanel({
   // current thread — re-runs as each page lands, walking the tail. Bounded by
   // MAX_REVEAL_PAGES. A thread known archived or deleted is in no page:
   // archiving the open thread drops its row before the navigation off it
-  // lands, and a navigation is a transition that each landed page defers
-  // again, so paging for it walked the whole tail. Nor is one listed under its
+  // lands, and paging for it would walk the tail. Nor is one listed under its
   // bot alone, or one whose place is still unknown.
   const revealAttemptRef = useRef<{ key: string; pages: number }>({ key: '', pages: 0 });
   React.useEffect(() => {

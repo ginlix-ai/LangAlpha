@@ -2,7 +2,7 @@ import { Suspense, useEffect, type ReactNode } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router';
 import type { QueryClient } from '@tanstack/react-query';
 import PageLoading from '@/components/PageLoading/PageLoading';
-import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
+import { isFeatureEnabled, useFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
 import { useServerPacks } from '@/hooks/useServerPacks';
 import { useSyncUserLocale } from '@/hooks/useSyncUserLocale';
 import { ContextOverflowPill } from '@/components/ui/ContextOverflowPill';
@@ -122,25 +122,30 @@ export function preloadRouteChunk(pathname: string, queryClient: QueryClient): v
 const WARM_IDLE_TIMEOUT_MS = 2000;
 
 /** Warms every section's chunk once the shell is idle, one at a time so none
- * competes with what the page in view is still loading. */
+ * competes with what the page in view is still loading. A bot's settings come
+ * last, where there are bots: they open inside the chat's section, so cold
+ * they would put the pane's loader over a chat already on screen. */
 function useWarmSections(): void {
   const order = warmOrderFor(useServerPacks());
+  const bots = useFeatureEnabled('bots');
   useEffect(() => {
     let cancelled = false;
     let cancelWait = () => {};
     const idle = (run: () => void) => {
       cancelWait = whenIdle(run, { timeout: WARM_IDLE_TIMEOUT_MS, fallbackMs: WARM_IDLE_TIMEOUT_MS });
     };
+    const preloads = order.map((section) => routePreloads[section]);
+    if (bots) preloads.push(BotSettings.preload);
     const warm = (i: number) => {
-      if (cancelled || i >= order.length) return;
-      void routePreloads[order[i]]().then(() => idle(() => warm(i + 1)));
+      if (cancelled || i >= preloads.length) return;
+      void preloads[i]().then(() => idle(() => warm(i + 1)));
     };
     idle(() => warm(0));
     return () => {
       cancelled = true;
       cancelWait();
     };
-  }, [order]);
+  }, [order, bots]);
 }
 
 /** Permanent alias for the pre-rename Connectors page. Keeps search + hash:

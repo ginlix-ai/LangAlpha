@@ -70,6 +70,20 @@ test('Back to a thread deleted from the sidebar leaves for its workspace', async
   await expect(page).toHaveURL(new RegExp(`/chat/${WS_ID}$`));
 });
 
+// A navigation left to a React transition is started over by every update that
+// lands before it finishes, and a streaming chat makes one a frame, so a row
+// clicked meanwhile did nothing for seconds. Landing in the click's own task
+// leaves nothing to start over, whatever the machine's speed.
+test('a click on a thread lands before anything else can put it off', async ({ page }) => {
+  await open(page, `/chat/t/${T1}`);
+  const landed = await threadRow(page, 'NVDA intraday').evaluate(async (row) => {
+    row.click();
+    await Promise.resolve();
+    return row.classList.contains('nav-panel-row-active');
+  });
+  expect(landed).toBe(true);
+});
+
 test('a keyboard reaches a thread and its menu', async ({ page }) => {
   await open(page, '/chat');
   const title = threadRow(page, 'NVDA intraday').getByRole('button', { name: 'NVDA intraday dip and rebound' });

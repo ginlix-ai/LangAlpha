@@ -10,3 +10,12 @@
   position: relative;
 }
 
+/* The browser keeps the height each message last had (`auto`), which stands in
+   for the ones a returning chat has not laid out yet (useCheapReturn). */
+[data-message-id] {
+  contain-intrinsic-height: auto 300px;
+}
+
+[data-layout-skipped] {
+  content-visibility: hidden;
+}

@@ -18,7 +18,7 @@ import { AT_BOTTOM_PX, NEAR_BOTTOM_PX, isNearBottom } from '../../utils/scrollHe
  * it writes is recorded, and a scroll event at that position is its own and
  * decides nothing; anything else is the reader's, or a fold clamping the view.
  * This record is the one way the scroll code tells its own scrolls from the
- * reader's, so every scroll it makes goes through here (`jump`, `land`).
+ * reader's, so every scroll it makes goes through here (`jump`, `land`, `shift`).
  * Direction decides intent: an upward scroll leaves unless it ends at the very
  * bottom, so a notch at a time gets away, and a downward one rejoins inside the
  * band. A move up that leaves the end no further away is layout's (a fold
@@ -50,6 +50,9 @@ export interface StreamFollow {
   land(target: () => number | null, onEnd?: () => void): void;
   /** Puts the view at `top` now, as this engine's own scroll. */
   jump(top: number): void;
+  /** Moves the view by what a layout above it moved the text being read, as
+   *  this engine's own scroll. A glide or a landing carries on from there. */
+  shift(by: number): void;
   /** Ends a glide or a landing where it is. */
   stop(): void;
   /** The reader is moving the view toward the start (`towardStart`). For as
@@ -317,6 +320,10 @@ export function createStreamFollow(c: HTMLElement, following: { current: boolean
     jump(top) {
       end();
       write(Math.max(0, top));
+    },
+    shift(by) {
+      if (motion?.kind === 'land') motion.from += by;
+      write(c.scrollTop + by);
     },
     stop: end,
     pulled() {

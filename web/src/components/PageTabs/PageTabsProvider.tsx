@@ -107,9 +107,9 @@ export function PageTabsProvider({ children }: { children: React.ReactNode }) {
   const [loadedFor, setLoadedFor] = useState(user);
 
   // A switch, a new tab or a close puts the tab in front at once and
-  // navigates to its page, and the router lands the new address in a
-  // transition that renders after it. Until it lands, the tab in front shows
-  // where it is going rather than the page it left. Watched on the history
+  // navigates to its page. Until the new address lands, a render later when an
+  // effect makes the navigation, the tab in front shows where it is going
+  // rather than the page it left. Watched on the history
   // entry, since a tab at the same address with other route state is a
   // navigation that leaves the address as it was. `replace` marks the one
   // navigation this provider makes from an effect rather than an action.
