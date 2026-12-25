@@ -12,16 +12,11 @@ import { readChecklist, reachText, type ScopeReach, type ScopeWorkspace } from '
 
 type Part = CatalogServer | BuiltinMcpServer | SkillInfo;
 
-function newWorkspacesOn(part: Part): boolean | undefined {
-  // Builtins and skills have no such setting and always start on.
-  return 'enabled_in_new_workspaces' in part ? part.enabled_in_new_workspaces : undefined;
-}
-
 /** A part's reach as its own page's control words it; off everywhere when it
  *  or its plugin is switched off. */
 export function partReach(part: Part, workspaces: ScopeWorkspace[], home?: ScopeWorkspace): ScopeReach {
   if (!isEffectivelyEnabled(part)) return { kind: 'none' };
-  return readChecklist(workspaces, part.disabled_workspace_ids, home, newWorkspacesOn(part)).reach;
+  return readChecklist(workspaces, part.disabled_workspace_ids, home, part.enabled_in_new_workspaces).reach;
 }
 
 /** Which workspaces a part is on in, and whether the next one gets it: two
@@ -30,7 +25,7 @@ function signature(part: Part, workspaces: ScopeWorkspace[]): string {
   if (!isEffectivelyEnabled(part)) return 'off';
   const { active } = readChecklist(workspaces, part.disabled_workspace_ids);
   const on = active.map((w) => w.id).sort();
-  return `${newWorkspacesOn(part) === false ? 'fixed' : 'new'}:${on.join(',')}`;
+  return `${part.enabled_in_new_workspaces === false ? 'fixed' : 'new'}:${on.join(',')}`;
 }
 
 export type PluginReach =

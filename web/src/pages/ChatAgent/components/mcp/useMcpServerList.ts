@@ -111,7 +111,8 @@ export function useMcpServerList<TServer extends ListServer>(
 ) {
   const oauth = useMcpOauthActions();
   const [opening, setOpening] = useState<Opening<TServer> | null>(null);
-  const [importOpen, setImportOpen] = useState(false);
+  /** The text the import opens on; null while it is closed. */
+  const [importText, setImportText] = useState<string | null>(null);
   // A sign-in is starting for the form's server; the form holds as if saving
   // until the page leaves for the vendor, the start comes back refused, or the
   // sign-in goes on in another window (the desktop app) and the form closes.
@@ -120,9 +121,8 @@ export function useMcpServerList<TServer extends ListServer>(
   const [deletingName, setDeletingName] = useState<string | null>(null);
 
   // The reporters are inline closures at the call sites, so reading them
-  // through a ref is what lets every handler below be referentially stable —
-  // which is what `React.memo(McpServerRow)` needs to skip a re-render while
-  // the workspace list polls.
+  // through a ref is what lets every handler below be referentially stable
+  // while the lists poll.
   const latest = useRef(options);
   const oauthRef = useRef(oauth);
   useEffect(() => {
@@ -271,8 +271,8 @@ export function useMcpServerList<TServer extends ListServer>(
     if (deletingName) void runDelete(deletingName);
   }, [deletingName, runDelete]);
 
-  const openImport = useCallback(() => setImportOpen(true), []);
-  const closeImport = useCallback(() => setImportOpen(false), []);
+  const openImport = useCallback(() => setImportText(''), []);
+  const closeImport = useCallback(() => setImportText(null), []);
 
   return {
     oauth,
@@ -295,10 +295,17 @@ export function useMcpServerList<TServer extends ListServer>(
       onClose: closeModal,
       onSubmit: submit,
       signingIn,
+      // A pasted config that holds several: the form takes one, so the rest
+      // go on as an import without being pasted again.
+      onImportAll: (text: string) => {
+        closeModal();
+        setImportText(text);
+      },
     },
     /** The import's props while it is open, for `McpImportModal`. */
-    importer: importOpen
+    importer: importText !== null
       ? {
+          initialText: importText,
           onClose: closeImport,
           onSignIn: options.pendingFor
             ? (server: McpServerInput) => signInToSave(server, null)

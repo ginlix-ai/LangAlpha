@@ -8,10 +8,12 @@ import { skillRowKey } from '../utils/rowKeys';
 
 const api = vi.hoisted(() => ({
   setWorkspaceSkillEnabled: vi.fn(async () => ({})),
+  setSkillNewWorkspaces: vi.fn(async () => ({})),
 }));
 vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   setWorkspaceSkillEnabled: api.setWorkspaceSkillEnabled,
+  setSkillNewWorkspaces: api.setSkillNewWorkspaces,
 }));
 vi.mock('@/pages/ChatAgent/utils/api/workspaces', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -68,6 +70,15 @@ describe('useSkillBulkActions: Home', () => {
     { id: 'ws-a', name: 'Alpha' },
     { id: 'ws-b', name: 'Beta' },
   ];
+
+  it('leaves new workspaces out on Only in, as it does the ones not picked', async () => {
+    const rows = [skill({ name: 'mine', enabled_in_new_workspaces: true })];
+    const { run, surface } = surfaceFor(rows);
+    const { result } = renderHookWithProviders(() => useSkillBulkActions(rows, surface, workspaces));
+    result.current.scope.onOnlyIn(['ws-a']);
+    for (const target of run.mock.calls[0][0]) await target.run();
+    expect(api.setSkillNewWorkspaces.mock.calls).toEqual([['mine', false]]);
+  });
 
   it('clears a Home deny on All workspaces', async () => {
     const rows = [

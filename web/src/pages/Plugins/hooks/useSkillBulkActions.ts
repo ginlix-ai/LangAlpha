@@ -4,6 +4,7 @@ import {
   deleteWorkspaceSkill,
   moveSkill,
   setSkillEnabled,
+  setSkillNewWorkspaces,
   setWorkspaceSkillEnabled,
 } from '@/pages/ChatAgent/utils/api';
 import type { SkillInfo } from '@/pages/ChatAgent/utils/api';
@@ -48,6 +49,10 @@ export function useSkillBulkActions(
     homeWorkspaceId: () => homeId,
     setWorkspaceEnabled: (s, workspaceId, enabled) =>
       setWorkspaceSkillEnabled(workspaceId, s.name, enabled),
+    newWorkspaces: (s, on) =>
+      s.enabled_in_new_workspaces === undefined || s.enabled_in_new_workspaces === on
+        ? null
+        : () => setSkillNewWorkspaces(s.name, on),
     promote: (s) =>
       s.origin === 'workspace' && s.workspace_id && !s.shadows_inherited
         ? () => moveSkill(s.name, s.workspace_id as string, null)

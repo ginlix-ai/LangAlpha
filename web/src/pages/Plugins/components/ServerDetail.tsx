@@ -27,14 +27,13 @@ import { BrokerFacts } from './BrokerageDetailParts';
 import { ConnectButton } from './OauthRowParts';
 import { OrderCapabilityBadges } from './OrderCapabilityBadges';
 import { PluginSuppressedBadge } from './PluginBadges';
-import { ScopeControl } from './ScopeControl';
+import { WorkspaceReach } from './WorkspaceReach';
 import { scopeOff } from '../utils/scopeOff';
 import { ConnectorCallout, pickCallout } from './connectors/ConnectorCallout';
 import { ServerFacts } from './connectors/ServerFacts';
 import { serverDetailVerbs } from './connectors/ServerDetailVerbs';
 import { ServerToolsSection } from './connectors/ServerToolsSection';
 import { useBindingWrites } from './connectors/useBindingWrites';
-import { useConnectorScope } from './connectors/useConnectorScope';
 import { useKeyFix } from './connectors/useKeyFix';
 import './connectors/connectors.css';
 
@@ -110,7 +109,6 @@ export function ServerDetail({
   const catalog =
     data.origin === 'user' || data.origin === 'brokerage' ? data.server : null;
   const builtin = data.origin === 'builtin' ? data.server : null;
-  const scope = useConnectorScope(catalog?.name ?? builtin?.name ?? null);
   const catalogTools = useMcpCatalogServerTools(catalog?.name ?? null);
   const writes = useBindingWrites(catalog?.name ?? null);
   const keyFix = useKeyFix(catalog);
@@ -225,7 +223,7 @@ export function ServerDetail({
         ? t('plugins:connectorsPage.toggleNeedsFix')
         : undefined;
 
-  const hasScope = !!builtin || !!catalog;
+  const reachRow = catalog ?? builtin;
 
   // The quiet line under the name: where it came from, and how it signs in.
   // What it is, how it connects and how many tools it carries are the
@@ -266,40 +264,19 @@ export function ServerDetail({
       }
       aside={
         <>
-          {hasScope && (
-            <DetailAsideBlock title={t('plugins:connectorsPage.availability')}>
-              <ScopeControl
-                workspaces={workspaces}
-                scopeWorkspaceId={null}
-                disabledWorkspaceIds={(catalog ?? builtin)?.disabled_workspace_ids ?? []}
-                off={scopeOff(catalog ?? builtin ?? {})}
-                homeWorkspace={catalog ? home : undefined}
-                newWorkspacesOn={catalog?.enabled_in_new_workspaces}
-                loading={workspacesLoading}
-                busy={scope.busy}
-                onSetWorkspaceDisabled={scope.setWorkspaceDisabled}
-              />
-              {catalog ? (
-                <>
-                  <div className="connector-switch-row">
-                    <span>{t('plugins:connectorsPage.newWorkspaces')}</span>
-                    <EnabledToggle
-                      enabled={catalog.enabled_in_new_workspaces !== false}
-                      name={t('plugins:connectorsPage.newWorkspaces')}
-                      disabled={scope.busy}
-                      onToggle={() =>
-                        scope.setNewWorkspacesOn(catalog.enabled_in_new_workspaces === false)
-                      }
-                    />
-                  </div>
-                  {block && (
-                    <p className="connector-aside-note">{t('plugins:connectorsPage.takesEffect')}</p>
-                  )}
-                </>
-              ) : (
-                <p className="connector-aside-note">{t('plugins:connectorsPage.builtinScopeNote')}</p>
-              )}
-            </DetailAsideBlock>
+          {reachRow && (
+            <WorkspaceReach
+              kind={builtin ? 'builtin' : 'server'}
+              name={reachRow.name}
+              label={name}
+              workspaces={workspaces}
+              home={catalog ? home : undefined}
+              loading={workspacesLoading}
+              disabledWorkspaceIds={reachRow.disabled_workspace_ids}
+              newWorkspacesOn={reachRow.enabled_in_new_workspaces}
+              off={scopeOff(reachRow)}
+              note={block ? t('plugins:connectorsPage.takesEffect') : undefined}
+            />
           )}
           {vendor && origin === 'brokerage' && (
             <DetailAsideBlock title={t('plugins:brokerages.detail.broker')}>

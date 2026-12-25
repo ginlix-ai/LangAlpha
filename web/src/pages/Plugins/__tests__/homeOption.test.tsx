@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { renderHookWithProviders, renderWithProviders } from '@/test/utils';
 
@@ -60,12 +60,8 @@ vi.mock('@/pages/ChatAgent/utils/api/workspaces', () => ({
   getHomeWorkspace: vi.fn().mockResolvedValue({ workspace_id: 'home-1' }),
 }));
 
-import { ScopeControl } from '../components/ScopeControl';
 import { BulkScopeMenu } from '../components/BulkScopeMenu';
 import { useHomeOption, useWorkspaceOptions } from '../hooks/useWorkspaceOptions';
-
-const workspaces = [{ id: 'ws-1', name: 'Research' }];
-const homeWorkspace = { id: 'home-1', name: 'Home' };
 
 describe('useHomeOption', () => {
   it('names the row Home, since All workspaces already means every workspace in a scope', async () => {
@@ -74,48 +70,7 @@ describe('useHomeOption', () => {
   });
 });
 
-describe('ScopeControl with Home', () => {
-  it('lists Home last when the row offers it', () => {
-    const onSet = vi.fn();
-    renderWithProviders(
-      <ScopeControl
-        workspaces={workspaces}
-        scopeWorkspaceId={null}
-        disabledWorkspaceIds={['home-1']}
-        homeWorkspace={homeWorkspace}
-        onSetWorkspaceDisabled={onSet}
-        onMove={vi.fn()}
-      />,
-    );
-    const checks = screen.getAllByRole('menuitemcheckbox');
-    expect(checks.map((el) => el.textContent)).toEqual(['Research', 'Home']);
-    // The house that name goes with, not the Chief of Staff's bot.
-    expect(checks[1].querySelector('svg.lucide-house')).not.toBeNull();
-    expect(checks.map((el) => el.getAttribute('aria-checked'))).toEqual(['true', 'false']);
-    // Home is never a move destination.
-    const moves = screen.getAllByRole('menuitem').map((el) => el.textContent);
-    expect(moves).toContain('Research');
-    expect(moves).not.toContain('Home');
-    // The disabled Home entry still counts toward the label.
-    expect(screen.getByText('All workspaces except 1')).toBeInTheDocument();
-
-    fireEvent.click(checks[1]);
-    expect(onSet).toHaveBeenCalledWith('home-1', false);
-  });
-
-  it('keeps Home out of rows that do not offer it', () => {
-    renderWithProviders(
-      <ScopeControl
-        workspaces={workspaces}
-        scopeWorkspaceId={null}
-        disabledWorkspaceIds={['home-1']}
-        onSetWorkspaceDisabled={vi.fn()}
-      />,
-    );
-    expect(screen.queryByText('Home')).not.toBeInTheDocument();
-    expect(screen.getByText('All workspaces')).toBeInTheDocument();
-  });
-
+describe('the bulk scope menu', () => {
   it('keeps Home out of the bulk move-to-workspace destinations', async () => {
     function Harness() {
       const { workspaces: wsOptions } = useWorkspaceOptions();
@@ -146,7 +101,7 @@ describe('ScopeControl with Home', () => {
     expect(within(moveSub as HTMLElement).getByText('Research')).toBeInTheDocument();
     expect(within(moveSub as HTMLElement).queryByText('Home')).not.toBeInTheDocument();
     // Nor anywhere else in the bulk menu: the "Only in" checklist writes a
-    // deny the Skills tab's ScopeControl could not display or undo.
+    // deny the selected rows' own checklists may not show.
     expect(screen.queryByText('Home')).not.toBeInTheDocument();
   });
 });

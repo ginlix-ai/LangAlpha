@@ -763,9 +763,9 @@ class EffectiveServer(BaseModel):
     # row or the account-wide user disable — the latter renders read-only here
     # ("disabled for your account", managed in Plugins).
     disabled_scope: Optional[Literal["workspace", "user"]] = None
-    # Inherited rows installed by a plugin: the owning plugin's name, display
-    # only. Deliberately never on MCPServerConfig — provenance must not enter
-    # the config blob round-trip.
+    # The plugin a row came with, installed or shipped with the app, display
+    # only: the workspace's list groups by it. Deliberately never on
+    # MCPServerConfig — provenance must not enter the config blob round-trip.
     plugin_name: Optional[str] = None
 
 

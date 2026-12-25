@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import {
   deleteMcpCatalogServer,
   setBuiltinMcpServerEnabled,
+  setBuiltinMcpServerNewWorkspaces,
   setMcpCatalogServerEnabled,
   setMcpCatalogServerNewWorkspaces,
   setWorkspaceMcpServerEnabled,
@@ -59,14 +60,15 @@ export function useMcpBulkActions({
     homeWorkspaceId: (row) => (row.tier === 'catalog' ? homeId : null),
     setWorkspaceEnabled: (row, workspaceId, enabled) =>
       setWorkspaceMcpServerEnabled(workspaceId, row.server.name, enabled),
-    // Only a user row (brokerages included) has the setting. Absent reads as
-    // on, like the badge: every row inherited before the setting existed.
     newWorkspaces: (row, on) => {
-      if (row.tier !== 'catalog') return null;
-      const current = row.server.enabled_in_new_workspaces !== false;
-      return current === on
+      const { name, enabled_in_new_workspaces: current } = row.server;
+      if (row.tier === 'catalog') {
+        // Absent reads as on, like the badge.
+        return (current !== false) === on ? null : () => setMcpCatalogServerNewWorkspaces(name, on);
+      }
+      return current === undefined || current === on
         ? null
-        : () => setMcpCatalogServerNewWorkspaces(row.server.name, on);
+        : () => setBuiltinMcpServerNewWorkspaces(name, on);
     },
   });
 

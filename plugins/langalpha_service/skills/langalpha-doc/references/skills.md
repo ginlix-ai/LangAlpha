@@ -27,7 +27,7 @@ However it came, a folder is saved only when it meets these:
 ## Saving a skill
 
 - Run `la skills save <name>` after you add a skill and after every change to one, `npx skills update` included, once for each skill. It prints `Saved <name>`, `<name> is already saved as it stands`, or `Not saved: <reason>` with a non-zero exit; fix what the reason names and run it again.
-- A saved skill is this workspace's skill: the user sees and manages it in the workspace's settings, and from the next turn it is listed in your context. Until then it is not listed, but you can read it yourself.
+- A saved skill is this workspace's skill: the user sees and manages it in Workspace settings, Skills, and from the next turn it is listed in your context. Until then it is not listed, but you can read it yourself.
 - Saves also run without the command: when a turn completes, when the computer next starts, and when the user changes this workspace's skills. Such a save refuses a folder without a message, so the command is how you know a skill was saved.
 - A skill the user uploaded to this workspace is yours to edit and save the same way. When you and the user both changed one, your copy replaces theirs if it passes validation.
 - Never edit `.agents/skills/skills-lock.json`, the record the saves keep.

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { motion } from '@/lib/framer';
-import { Download, MoreVertical, Plus } from 'lucide-react';
+import { MoreVertical } from 'lucide-react';
 import { PresenceFold } from '@/components/ui/Disclosure';
 import { Loader } from '@/components/ui/loader';
 import { SPRING_INDICATOR, TWEEN } from '@/lib/motion';
@@ -280,52 +280,6 @@ export function KebabTrigger({
   );
 }
 
-/** Small caps label above a group of rows (`Platform servers`, `Your skills`). */
-export function SectionHeader({ children }: { children: React.ReactNode }) {
-  return (
-    <h3
-      className="text-[0.6875rem] font-medium uppercase tracking-wide"
-      style={{ color: 'var(--color-text-tertiary)' }}
-    >
-      {children}
-    </h3>
-  );
-}
-
-/** List header: icon + title + `n / max` counter on the left, actions right. */
-export function ListHeader({
-  icon: Icon,
-  title,
-  count,
-  max,
-  children,
-}: {
-  icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
-  title: string;
-  count: number;
-  /** The per-account cap; a list with none shows the bare count. */
-  max?: number;
-  children?: React.ReactNode;
-}) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="flex items-center gap-2">
-        <Icon className="h-4 w-4" style={{ color: 'var(--color-accent-primary)' }} />
-        <span className="text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
-          {title}
-        </span>
-        <span
-          className="text-xs px-1.5 py-0.5 rounded"
-          style={{ color: 'var(--color-text-tertiary)', backgroundColor: 'var(--color-bg-card)' }}
-        >
-          {max === undefined ? count : `${count} / ${max}`}
-        </span>
-      </div>
-      {children && <div className="flex flex-wrap items-center gap-1.5">{children}</div>}
-    </div>
-  );
-}
-
 const HEADER_BUTTON = {
   primary:
     'text-(color:--color-btn-primary-text) bg-(color:--color-btn-primary-bg) disabled:opacity-50',
@@ -363,57 +317,6 @@ export function HeaderButton({
       {Icon && <Icon className="h-3 w-3" />}
       {children}
     </button>
-  );
-}
-
-/**
- * A server list's header: counter on the left, Import + Add on the right.
- * `children` takes a surface's own extra action. `cap` is the account's count
- * and limit, passed apart from `count` because a list showing one workspace's
- * selection cannot count against it; at the limit both adds are held, with
- * the reason on each, before a form opens only to be refused.
- */
-export function ListToolbar({
-  icon,
-  title,
-  count,
-  cap,
-  onImport,
-  onAdd,
-  children,
-}: {
-  icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
-  title: string;
-  count: number;
-  cap?: { used: number; max: number };
-  onImport: () => void;
-  onAdd: () => void;
-  children?: React.ReactNode;
-}) {
-  const { t } = useTranslation();
-  const atCapHint = cap && cap.used >= cap.max ? t('mcp:list.atCap', { max: cap.max }) : undefined;
-  return (
-    <ListHeader icon={icon} title={title} count={count}>
-      {children}
-      <HeaderButton
-        variant="secondary"
-        icon={Download}
-        onClick={onImport}
-        disabled={!!atCapHint}
-        title={atCapHint ?? t('mcp:list.importHint')}
-      >
-        {t('mcp:list.importJson')}
-      </HeaderButton>
-      <HeaderButton
-        variant="primary"
-        icon={Plus}
-        onClick={onAdd}
-        disabled={!!atCapHint}
-        title={atCapHint}
-      >
-        {t('mcp:list.addServer')}
-      </HeaderButton>
-    </ListHeader>
   );
 }
 

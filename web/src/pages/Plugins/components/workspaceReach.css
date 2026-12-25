@@ -1,0 +1,58 @@
+/* A connector's or a skill's workspaces, on its page (WorkspaceReach). */
+.reach {
+  padding: 14px 16px;
+  border: 1px solid var(--color-shell-edge, var(--color-border-muted));
+  border-radius: var(--cs-radius-card, 8px);
+  font-size: 0.8125rem;
+  color: var(--color-text-primary);
+}
+.reach h3 { margin-bottom: 6px; }
+.reach-choices { min-width: 0; margin: 0; padding: 0; border: 0; }
+.reach-choice { gap: 10px; align-items: flex-start; padding: 6px 0; line-height: 1.4; }
+.reach-mark { margin-top: 1px; }
+.reach-sub { display: block; margin: 0; font-size: 0.75rem; color: var(--color-text-tertiary); }
+.reach-list { padding-left: 26px; }
+.reach-search {
+  width: 100%;
+  height: 32px;
+  margin: 4px 0 8px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border-muted);
+  border-radius: 8px;
+  background: var(--color-bg-input);
+  color: var(--color-text-primary);
+  font-size: 0.8125rem;
+}
+.reach-search::placeholder { color: var(--color-text-tertiary); }
+.reach-rows { margin-top: 2px; }
+/* Eight rows and a half: the cut row says there are more while the thumb is
+   at rest and hidden. */
+.reach-rows.is-scrolling {
+  max-height: 289px;
+  overflow: auto;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+.reach-row { min-width: 0; min-height: 34px; gap: 10px; align-items: center; }
+.reach-new { margin-top: 4px; border-top: 1px solid var(--color-border-subtle); }
+.reach-links { display: flex; gap: 14px; }
+.reach-links button {
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 0.75rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.reach-links button:hover { color: var(--color-text-primary); }
+.reach-links button:disabled { opacity: 0.5; cursor: default; }
+.reach-actions { display: flex; gap: 8px; margin-top: 10px; }
+.reach-actions > button { flex: 1; justify-content: center; }
+.reach-note { margin: 8px 0 0; font-size: 0.75rem; line-height: 1.5; color: var(--color-text-tertiary); }
+.reach-note:empty { display: none; }
+@media (pointer: coarse) {
+  .reach-row, .reach-links button, .reach-search { min-height: 44px; }
+  .reach-rows.is-scrolling { max-height: 374px; }
+}

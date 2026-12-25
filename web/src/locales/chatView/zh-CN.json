@@ -703,6 +703,7 @@
     "loadingOlderHistory": "正在加载更早的消息",
     "olderHistoryFailed": "无法加载更早的消息。",
     "workspaceFiles": "工作区文件",
+    "workspaceSettings": "工作区设置",
     "computerSettings": "计算机设置",
     "questionStarted": "问题已开始",
     "questionDeclined": "问题已跳过",

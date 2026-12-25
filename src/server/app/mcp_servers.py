@@ -90,6 +90,7 @@ from src.server.services.mcp_saves import (
     parse_server,
 )
 from src.server.services.mcp_validation import check_servers
+from src.server.services.plugins.bundled import component_owners
 from src.server.services.vault_invalidation import (
     after_secrets_changed,
     refs_for_server,
@@ -205,12 +206,14 @@ def _effective_server(
     missing_secrets: list[str] | None = None,
     env_refs: list[str] | None = None,
     header_refs: list[str] | None = None,
+    bundle: str | None = None,
 ) -> EffectiveServer:
     """Build one effective-list row; editability derives from origin.
 
     A user row is editable from any workspace because the edit lands on the
     one account-level definition; a brokerage's row is managed by its own
-    connect flow on Plugins.
+    connect flow on Plugins. ``bundle`` is the plugin that ships a built-in,
+    which the resolver does not carry.
     """
     tools = tools or []
     srv = entry.config
@@ -219,7 +222,7 @@ def _effective_server(
     return EffectiveServer(
         oauth_status=entry.oauth_status,
         disabled_scope=entry.disabled_scope,
-        plugin_name=entry.plugin_name,
+        plugin_name=entry.plugin_name or bundle,
         name=srv.name,
         origin=origin,
         transport=srv.transport,
@@ -277,6 +280,7 @@ async def list_servers(workspace_id: str, user_id: CurrentUserId) -> EffectiveSe
         workspace_rows=schema_rows, user_rows=user_schema_rows
     )
     secret_names = set(user_secret_names)
+    bundles = component_owners().servers
 
     def _row_for(entry: ResolvedServer) -> EffectiveServer:
         srv = entry.config
@@ -307,6 +311,7 @@ async def list_servers(workspace_id: str, user_id: CurrentUserId) -> EffectiveSe
             env_refs=env_refs,
             header_refs=header_refs,
             config_version=resolved.version,
+            bundle=bundles.get(srv.name) if origin is Origin.BUILTIN else None,
         )
 
     # One row per entry, in resolver order: the running set first, then the

@@ -12,7 +12,6 @@ import type { CatalogServerList, EffectiveServer, EffectiveServerList } from '..
 const mutateAsync = {
   add: vi.fn(),
   update: vi.fn(),
-  toggle: vi.fn(),
   discover: vi.fn(),
   import: vi.fn(),
 };
@@ -27,7 +26,6 @@ vi.mock('@/hooks/useMcpServers', () => ({
   useWorkspaceMcpServers: () => ({ data: listData, isLoading: false, error: null }),
   useAddWorkspaceMcpServer: () => ({ mutateAsync: mutateAsync.add, isPending: false }),
   useUpdateWorkspaceMcpServer: () => ({ mutateAsync: mutateAsync.update, isPending: false }),
-  useToggleWorkspaceMcpServer: () => ({ mutateAsync: mutateAsync.toggle, isPending: false }),
   useDiscoverWorkspaceMcpServer: () => ({ mutateAsync: mutateAsync.discover, isPending: false }),
   useImportWorkspaceMcpServers: () => ({ mutateAsync: mutateAsync.import, isPending: false }),
   // Reached through useMcpOauthActions and the brokerage lookup; inert here.
@@ -36,9 +34,6 @@ vi.mock('@/hooks/useMcpServers', () => ({
   // Never answered here, so every connect has to ask the registry itself.
   useBrokerages: () => ({ data: undefined }),
   fetchBrokerages: () => registry(),
-  // Pass-through (no fake timers in this suite): the anti-flicker is unit-tested
-  // separately in useMcpServers.test; here `synced` should reflect the raw value.
-  useDelayedFalse: (v: boolean) => v,
 }));
 
 vi.mock('@/components/ui/use-toast', () => ({ toast: vi.fn() }));
@@ -63,10 +58,21 @@ vi.mock('@/hooks/useUserVault', () => ({
   useUpdateUserVaultSecret: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
+const api = vi.hoisted(() => ({
+  setWorkspaceMcpServerEnabled: vi.fn(async () => ({})),
+  refreshWorkspace: vi.fn(async () => ({ status: 'ok', refreshed_tools: true, skills_uploaded: false })),
+}));
+vi.mock('../../../utils/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../utils/api')>()),
+  ...api,
+}));
+
 const startPendingMcpOauth = vi.fn();
+const startMcpOauth = vi.fn();
 vi.mock('@/pages/ChatAgent/utils/api/mcpOauth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/pages/ChatAgent/utils/api/mcpOauth')>()),
   startPendingMcpOauth: (...args: unknown[]) => startPendingMcpOauth(...args),
+  startMcpOauth: (...args: unknown[]) => startMcpOauth(...args),
 }));
 
 const navigate = vi.fn();
@@ -75,40 +81,27 @@ vi.mock('react-router', async (importOriginal) => ({
   useNavigate: () => navigate,
 }));
 
-// Stub the row so its actions are plain buttons: the real Radix kebab needs
-// portal/pointer machinery jsdom doesn't drive (the row's own test mocks the
-// dropdown for the same reason). McpServerRow's item wiring is covered there.
-vi.mock('../McpServerRow', () => ({
-  McpServerRow: ({
-    server,
-    onSetupSecret,
-    onEdit,
-  }: {
-    server: { name: string; missing_secrets: string[] };
-    onSetupSecret: (name: string) => void;
-    onEdit: (server: unknown) => void;
-  }) => (
-    <div data-testid={`row-${server.name}`}>
-      <span>{server.name}</span>
-      <button type="button" onClick={() => onEdit(server)}>{`edit-${server.name}`}</button>
-      {server.missing_secrets.map((secret) => (
-        <button key={secret} type="button" onClick={() => onSetupSecret(secret)}>
-          {`setup-${secret}`}
-        </button>
-      ))}
-    </div>
+// Inline dropdown: jsdom does not drive Radix portals.
+vi.mock('@/components/ui/dropdown-menu', () => ({
+  DropdownMenu: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DropdownMenuTrigger: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  DropdownMenuContent: ({ children }: { children: React.ReactNode }) => <div role="menu">{children}</div>,
+  DropdownMenuItem: ({ children, onSelect, disabled }: { children: React.ReactNode; onSelect?: () => void; disabled?: boolean }) => (
+    <button role="menuitem" disabled={disabled} onClick={() => onSelect?.()}>{children}</button>
   ),
 }));
 
-import { McpTab } from '../McpTab';
+import { ConnectorsTab } from '../ConnectorsTab';
 import { ConnectConsent } from '@/pages/Plugins/components/ConnectConsent';
+
+const onClose = vi.fn();
 
 /** The tab as the app shell mounts it, with the one dialog that asks a
  *  connect's question. */
 const renderTab = () =>
   renderWithProviders(
     <>
-      <McpTab workspaceId="ws-1" />
+      <ConnectorsTab workspaceId="ws-1" workspaceName="Research" onClose={onClose} onCovered={vi.fn()} />
       <ConnectConsent />
     </>,
   );
@@ -196,7 +189,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('McpTab — submit error formatting', () => {
+describe('ConnectorsTab — submit error formatting', () => {
   it('renders FastAPI array-shaped validation detail as readable text (not [object Object])', async () => {
     // FastAPI 422 validation list — must be flattened, not stringified.
     mutateAsync.add.mockRejectedValue({
@@ -224,7 +217,7 @@ describe('McpTab — submit error formatting', () => {
   });
 });
 
-describe('McpTab: validate first', () => {
+describe('ConnectorsTab: validate first', () => {
   const fillAndSubmit = () => {
     fireEvent.click(screen.getByRole('button', { name: /add connector/i }));
     fireEvent.change(screen.getByTestId('mcp-entry'), { target: { value: 'https://mcp.example.com/mcp' } });
@@ -278,7 +271,7 @@ describe('McpTab: validate first', () => {
   });
 });
 
-describe('McpTab: a sign-in that saves the server', () => {
+describe('ConnectorsTab: a sign-in that saves the server', () => {
   const URL = 'https://mcp.example.com/mcp';
   const signInNeeded = () =>
     mutateAsync.add.mockRejectedValueOnce({
@@ -428,8 +421,8 @@ describe('McpTab: a sign-in that saves the server', () => {
   });
 });
 
-describe('McpTab: account servers', () => {
-  it('holds Add and Import at the account cap, with the reason on each', () => {
+describe('ConnectorsTab: account servers', () => {
+  it('holds Add at the account cap, with the reason on it', () => {
     // The catalog counts servers switched off account-wide, which this
     // workspace's list leaves out, so a list of one can still be at the cap.
     listData = makeList([makeServer('a')], 3);
@@ -437,11 +430,9 @@ describe('McpTab: account servers', () => {
     renderTab();
 
     const reason = 'Your account is at its limit of 3 connectors. Remove one in Plugins first.';
-    for (const name of [/add connector/i, /import json/i]) {
-      const button = screen.getByRole('button', { name });
-      expect(button).toBeDisabled();
-      expect(button).toHaveAttribute('title', reason);
-    }
+    const button = screen.getByRole('button', { name: /add connector/i });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('title', reason);
   });
 
   it('does not count this list against the cap, and shows a 409 in the form', async () => {
@@ -471,7 +462,7 @@ describe('McpTab: account servers', () => {
     ]);
     renderTab();
 
-    fireEvent.click(screen.getByText('setup-MY_API_KEY'));
+    fireEvent.click(screen.getByRole('button', { name: 'Set up MY_API_KEY' }));
     expect(navigate).toHaveBeenCalledWith('/plugins?tab=secrets&secret=MY_API_KEY');
   });
 
@@ -481,13 +472,13 @@ describe('McpTab: account servers', () => {
     listData = makeList([makeServer('shared')]);
     renderTab();
 
-    fireEvent.click(screen.getByText('edit-shared'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }));
     expect(screen.getByText('Edit connector')).toBeInTheDocument();
     expect(screen.getByTestId('mcp-submit')).toHaveTextContent('Save for all workspaces');
   });
 });
 
-describe('McpTab — auto-resolve pending servers', () => {
+describe('ConnectorsTab — auto-resolve pending servers', () => {
   it('probes a pending server once when the sandbox is running', async () => {
     listData = makeList([makeServer('pend', { status: 'pending' })]);
     mutateAsync.discover.mockResolvedValue({ status: 'connected', tools: [], error: '' });
@@ -502,7 +493,7 @@ describe('McpTab — auto-resolve pending servers', () => {
     listData = { ...makeList([makeServer('pend', { status: 'pending' })]), sandbox_running: false };
     renderTab();
 
-    await waitFor(() => expect(screen.getByTestId('row-pend')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('setting-pend')).toBeInTheDocument());
     expect(mutateAsync.discover).not.toHaveBeenCalled();
   });
 
@@ -510,7 +501,7 @@ describe('McpTab — auto-resolve pending servers', () => {
     listData = makeList([makeServer('off', { status: 'pending', enabled: false })]);
     renderTab();
 
-    await waitFor(() => expect(screen.getByTestId('row-off')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('setting-off')).toBeInTheDocument());
     expect(mutateAsync.discover).not.toHaveBeenCalled();
   });
 
@@ -523,7 +514,7 @@ describe('McpTab — auto-resolve pending servers', () => {
     ]);
     renderTab();
 
-    await waitFor(() => expect(screen.getByTestId('row-oauth_row')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('setting-oauth_row')).toBeInTheDocument());
     expect(mutateAsync.discover).not.toHaveBeenCalled();
   });
 
@@ -531,7 +522,7 @@ describe('McpTab — auto-resolve pending servers', () => {
     listData = makeList([makeServer('builtin_row', { origin: 'builtin', status: 'pending' })]);
     renderTab();
 
-    await waitFor(() => expect(screen.getByTestId('row-builtin_row')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('setting-builtin_row')).toBeInTheDocument());
     expect(mutateAsync.discover).not.toHaveBeenCalled();
   });
 
@@ -539,7 +530,123 @@ describe('McpTab — auto-resolve pending servers', () => {
     listData = makeList([makeServer('ok', { status: 'connected' })]);
     renderTab();
 
-    await waitFor(() => expect(screen.getByTestId('row-ok')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('setting-ok')).toBeInTheDocument());
     expect(mutateAsync.discover).not.toHaveBeenCalled();
+  });
+});
+
+describe('ConnectorsTab: the list', () => {
+  const builtin = (name: string, over: Partial<EffectiveServer> = {}) =>
+    makeServer(name, { origin: 'builtin', editable: false, plugin_name: 'market-data', ...over });
+  const group = (name: string) => screen.getByRole('checkbox', { name: `All of ${name}` });
+
+  it("groups by plugin, the user's own first, whatever is switched off", () => {
+    listData = makeList([
+      builtin('prices'),
+      makeServer('zeta', { enabled: false, status: 'disabled' }),
+      builtin('macro', { enabled: false, status: 'disabled' }),
+      makeServer('alpha'),
+    ]);
+    renderTab();
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
+      'Added by you1 of 2 on',
+      'market-data1 of 2 on',
+    ]);
+    expect(screen.getAllByRole('listitem').map((li) => li.dataset.testid)).toEqual([
+      'setting-alpha', 'setting-zeta', 'setting-macro', 'setting-prices',
+    ]);
+  });
+
+  it("switches the rest of a group on, leaving what the account holds off", async () => {
+    listData = makeList([
+      builtin('prices'),
+      builtin('macro', { enabled: false, status: 'disabled', disabled_scope: 'workspace' }),
+      builtin('options', { enabled: false, status: 'disabled', disabled_scope: 'user' }),
+    ]);
+    renderTab();
+    expect(group('market-data')).toHaveAttribute('aria-checked', 'mixed');
+    fireEvent.click(group('market-data'));
+    await waitFor(() => expect(api.setWorkspaceMcpServerEnabled).toHaveBeenCalled());
+    expect(api.setWorkspaceMcpServerEnabled.mock.calls).toEqual([['ws-1', 'macro', true]]);
+    expect(screen.getByRole('switch', { name: 'Enable options' })).toBeDisabled();
+  });
+
+  it('says how many of a group were refused, and why', async () => {
+    api.setWorkspaceMcpServerEnabled.mockRejectedValue({
+      response: { status: 409, data: { detail: 'Not now.' } },
+    });
+    listData = makeList([builtin('prices'), builtin('macro')]);
+    renderTab();
+    fireEvent.click(group('market-data'));
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "2 connectors couldn't be changed", description: 'Not now.' }),
+      ),
+    );
+    api.setWorkspaceMcpServerEnabled.mockResolvedValue({});
+  });
+
+  it('starts a sign-in from the row that lost it', async () => {
+    listData = makeList([
+      makeServer('good_name', {
+        transport: 'http', url: 'https://mcp.example.com/mcp', oauth_status: 'needs_reauth',
+        status: 'needs_secret', missing_secrets: ['STALE'],
+      }),
+    ]);
+    startMcpOauth.mockResolvedValueOnce(null);
+    renderTab();
+    // One next step: whatever else the row last knew predates the sign-in.
+    expect(screen.queryByRole('button', { name: /set up/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    await waitFor(() => expect(startMcpOauth).toHaveBeenCalled());
+    expect(startMcpOauth.mock.calls[0][0]).toBe('good_name');
+  });
+
+  it('finds by name, purpose or plugin, opening a folded group on what it found', () => {
+    listData = makeList(
+      ['a1', 'a2', 'a3', 'a4', 'a5', 'prices'].map((name) =>
+        builtin(name, name === 'a3' ? { description: 'Rates and calendars' } : {}),
+      ),
+    );
+    renderTab();
+    expect(screen.queryByTestId('setting-a3')).toBeNull();
+    const search = screen.getByRole('searchbox', { name: 'Search connectors' });
+    fireEvent.change(search, { target: { value: 'calendars' } });
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+    expect(screen.getByTestId('setting-a3')).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: 'market' } });
+    expect(screen.getAllByRole('listitem')).toHaveLength(6);
+    fireEvent.change(search, { target: { value: 'zzz' } });
+    expect(screen.getByText('Nothing matches your search.')).toBeInTheDocument();
+  });
+
+  it('refreshes the tools and says what came of it', async () => {
+    listData = makeList([builtin('prices')]);
+    renderTab();
+    expect(screen.getByRole('status')).toHaveTextContent('Switches here change Research only.');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh tools' }));
+    expect(await screen.findByText('Tools refreshed. Skills were skipped.')).toBeInTheDocument();
+    expect(api.refreshWorkspace).toHaveBeenCalledWith('ws-1');
+  });
+
+  it("opens a connector's page, and a broker's on its own", () => {
+    listData = makeList([makeServer('linear'), makeServer('robinhood', { editable: false })]);
+    renderTab();
+    fireEvent.click(screen.getByRole('button', { name: 'linear' }));
+    expect(onClose).toHaveBeenCalled();
+    expect(navigate.mock.calls[0][0]).toContain('detail=server');
+    fireEvent.click(screen.getByRole('button', { name: 'robinhood' }));
+    expect(navigate.mock.calls[1][0]).toContain('detail=brokerage');
+  });
+
+  it('takes a pasted config that holds several on to the import, still pasted', () => {
+    renderTab();
+    fireEvent.click(screen.getByRole('button', { name: /add connector/i }));
+    const config = JSON.stringify({
+      mcpServers: { one: { url: 'https://one.example.com/mcp' }, two: { url: 'https://two.example.com/mcp' } },
+    });
+    fireEvent.change(screen.getByTestId('mcp-entry'), { target: { value: config } });
+    fireEvent.click(screen.getByRole('button', { name: 'Import all 2' }));
+    expect(screen.getByDisplayValue(config)).toBeInTheDocument();
   });
 });

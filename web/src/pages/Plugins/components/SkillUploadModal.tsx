@@ -63,12 +63,15 @@ export function SkillUploadModal({
   onClose,
   onUpload,
   workspaceId = null,
+  stacked = false,
 }: {
   onClose: () => void;
   /** Resolves to the stored skill, which the dialog names on its way out. */
   onUpload: (file: File, onProgress: (percent: number) => void) => Promise<SkillInfo | undefined>;
   /** Where the skill lands: one workspace, or null for every workspace. */
   workspaceId?: string | null;
+  /** Opened over another dialog, which dims the page for both. */
+  stacked?: boolean;
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
@@ -314,6 +317,7 @@ export function SkillUploadModal({
       }
       onClose={onClose}
       closeDisabled={uploading}
+      stacked={stacked}
       width="narrow"
       footer={footer}
     >

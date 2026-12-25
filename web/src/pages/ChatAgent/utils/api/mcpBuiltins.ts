@@ -18,6 +18,9 @@ export interface BuiltinMcpServer {
   plugin_enabled?: boolean | null;
   /** Workspaces with a disable-marker for this builtin, all-scopes view only. */
   disabled_workspace_ids?: string[];
+  /** Whether a workspace created later starts with it on; all-scopes view
+   *  only, and absent from a server that cannot set it. */
+  enabled_in_new_workspaces?: boolean;
 }
 
 export async function getBuiltinMcpServers(): Promise<{ servers: BuiltinMcpServer[] }> {
@@ -31,4 +34,12 @@ export async function getBuiltinMcpServers(): Promise<{ servers: BuiltinMcpServe
 export async function setBuiltinMcpServerEnabled(name: string, enabled: boolean) {
   const { data } = await api.patch(`/api/v1/mcp/builtin-servers/${name}/enabled`, { enabled });
   return data as { name: string; enabled: boolean };
+}
+
+/** What a workspace created later starts with; touches no existing one. */
+export async function setBuiltinMcpServerNewWorkspaces(name: string, enabled: boolean) {
+  const { data } = await api.patch(`/api/v1/mcp/builtin-servers/${name}/new-workspaces`, {
+    enabled,
+  });
+  return data;
 }

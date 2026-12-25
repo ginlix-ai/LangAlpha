@@ -101,6 +101,10 @@ export interface McpServerModalProps {
   /** The save turned out to need a sign-in, which is starting; the form holds
    *  until the page leaves for the vendor. */
   signingIn?: boolean;
+  /** Takes a pasted config that holds more than one server to the import. */
+  onImportAll?: (text: string) => void;
+  /** Opened over another dialog, which dims the page for both. */
+  stacked?: boolean;
 }
 
 const NOOP = () => {};
@@ -118,6 +122,8 @@ export function McpServerModal({
   editLabels,
   saving: savingProp = false,
   signingIn = false,
+  onImportAll,
+  stacked = false,
 }: McpServerModalProps) {
   const { t } = useTranslation();
   const saving = savingProp || signingIn;
@@ -395,6 +401,7 @@ export function McpServerModal({
       title={isEdit ? (editLabels?.title ?? t('mcp:modal.editTitle')) : t('mcp:modal.addTitle')}
       onClose={onClose}
       closeDisabled={saving}
+      stacked={stacked}
       footer={footer}
     >
       {(said?.note || note) && (
@@ -466,6 +473,16 @@ export function McpServerModal({
         )}
         {entryNote && (
           <p className="text-[0.6875rem]" style={{ color: 'var(--color-text-tertiary)' }}>{entryNote}</p>
+        )}
+        {filled && filled.more > 0 && onImportAll && (
+          <button
+            type="button"
+            onClick={() => onImportAll(filled.config)}
+            className="tap-target self-start text-[0.6875rem] underline underline-offset-2"
+            style={{ color: 'var(--color-text-secondary)' }}
+          >
+            {t('mcp:modal.importAll', { count: filled.more + 1 })}
+          </button>
         )}
         <FieldError error={entryError} />
         {refusalDetail('entry')}

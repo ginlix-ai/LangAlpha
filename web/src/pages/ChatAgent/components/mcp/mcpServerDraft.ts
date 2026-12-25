@@ -39,6 +39,8 @@ export interface FilledFrom {
   from: string;
   /** How many more servers that config held. */
   more: number;
+  /** The config as it was pasted, for the import that takes them all. */
+  config: string;
   /** The legal name coerced from that key, offered as this server's name. */
   name: string;
   /** The prompt-tuning fields it carried, absent where it carried none. */
@@ -158,6 +160,7 @@ export function entryChanged(draft: Draft, raw: string): Draft {
     const filled: FilledFrom = {
       from: s.originalName,
       more: parsed.more,
+      config: raw,
       name: s.name,
       meta: {
         ...(s.description ? { description: s.description } : {}),

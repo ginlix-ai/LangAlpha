@@ -46,6 +46,7 @@ export function useWorkspaceOptions(): WorkspaceOptions {
   const workspaces: ScopeWorkspace[] = rows.map((w) => ({
     id: w.workspace_id,
     name: w.name || t('plugins:scope.unknownWorkspace'),
+    usedAt: w.last_activity_at ?? w.updated_at,
   }));
   return {
     workspaces,
