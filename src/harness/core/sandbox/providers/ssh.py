@@ -63,6 +63,7 @@ from harness.core.sandbox.providers._ssh_shell import (
     home_problem,
     stop_script,
 )
+from harness.core.sandbox.providers._ssh_hold import set_runtime_noticer
 from harness.core.sandbox.providers._ssh_pool import pool
 from harness.core.sandbox.providers._ssh_preflight import preflight
 from harness.core.sandbox.providers._ssh_transport import (
@@ -112,6 +113,7 @@ __all__ = [
     "set_client_key_loader",
     "set_gateway_loader",
     "set_key_line_noticer",
+    "set_runtime_noticer",
     "ssh_target",
 ]
 

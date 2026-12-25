@@ -94,6 +94,8 @@ TRANSPORT_ERRORS: tuple[type[BaseException], ...] = (
     BrokenPipeError,
     EOFError,
 )
+# An upload's, other than those: the machine answered and did not take the file.
+SEND_ERRORS: tuple[type[BaseException], ...] = (asyncssh.SFTPError, TimeoutError)
 
 
 class _Run(ScriptRun):

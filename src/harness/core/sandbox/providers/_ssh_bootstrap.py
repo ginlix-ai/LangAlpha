@@ -61,7 +61,8 @@ computer names is collected (``GC_SH``).
 
 A split Linux install builds privately before switching the active record.
 It carries completed Playwright downloads even into a runtime with launchers,
-skipping a live sibling if its launcher would need to move.
+skipping a live sibling if its launcher would need to move. When it fails, the
+start goes on with the former runtime (``_ssh_hold``).
 
 A deployment can pin a Linux archive. Its digest enters the recipe and the
 packages layer. The script verifies it again under the lock and installs the
@@ -107,7 +108,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from src.config.ssh_release import RuntimeBundle
-from ._ssh_unpack import unpack_bundle
+from ._ssh_unpack import done_with_bundle, unpack_bundle
 from harness.core.sandbox._defaults import (
     DEFAULT_DEPENDENCIES,
     SANDBOX_PLAYWRIGHT_VERSION,
@@ -595,8 +596,11 @@ done
 unset __la_dir_src __la_src __la_kind __la_url"""
 
 
+# In the computer's folder. A request stays until a reinstall meets it.
 REPAIR_REQUEST = ".repair-runtime"
 REPAIR_ASSETS = ".repair-assets"
+# The recipe that did not install and the repair it tried (``_ssh_hold``).
+HELD_RECORD = "runtime.held"
 
 
 def bootstrap_script(
@@ -697,6 +701,7 @@ uvo() {{
   {{ echo "${{1##*/}}" > {record}.new && mv -f {record}.new {record}; }} ||
     {{ echo "The computer's folder is gone." >&2; exit 1; }}
   {f'rm -f {active}.full' if clear_candidate else ':'}
+  {f'rm -f "$D/{HELD_RECORD}"' if plan and not prepare_only else ':'}
 }}
 {BROWSER_CARRY if plan else ""}
 refresh_launchers() {{
@@ -874,7 +879,7 @@ if ! current packages {layers["packages"]}; then
   record packages {layers["packages"]}
 fi
 
-{"unset UV_NO_INDEX UV_FIND_LINKS UV_OFFLINE" if bundle else ""}
+{done_with_bundle(bundle, p.uv_cache)}
 if [ -n "$from" ]; then
   phase carry
   {"carry_packages" if plan else "carry"} "$from" "$R" "$prior" || exit 1
@@ -916,12 +921,13 @@ echo "Runtime ready"
 
 def stamp_check_script(
     computer: str, groups: frozenset[str] | None = None, bundle: str = "", *,
-    check_shared: bool = False, show_source: bool = False
+    check_shared: bool = False, show_source: bool = False, held: str = ""
 ) -> str:
     """Prints ``current`` when *computer*'s record names a runtime stamped with
     this recipe. Read without the lock: a runtime a computer names is never
     removed, and its stamp goes before anything the recipe put in it changes
-    (a join's carry only adds packages)."""
+    (a join's carry only adds packages). *held* is shell that answers first for
+    a start, of a repair and a recipe that lately failed."""
     want = recipe_hash(groups, bundle=bundle)
     record = f'"$HOME"/{COMPUTERS}/{shlex.quote(computer)}/{RUNTIME_RECORD}'
     # A join can miss under the lock. Keep the source for a subsequent prepare.
@@ -957,7 +963,8 @@ esac
     shared = ""
     probe = 'healthy() { [ -x "$1/venv/bin/python" ]; }\n'
     if check_shared:
-        probe = runtime_probe(minimal=bool(groups), options=(groups or set()) - MINIMAL_GROUPS, thorough=False) + f'if [ -f "$HOME"/{COMPUTERS}/{shlex.quote(computer)}/{REPAIR_REQUEST} ]; then echo repair; exit 0; fi\n'
+        probe = runtime_probe(minimal=bool(groups), options=(groups or set()) - MINIMAL_GROUPS, thorough=False)
+        held = held or f'if [ -f "$HOME"/{COMPUTERS}/{shlex.quote(computer)}/{REPAIR_REQUEST} ]; then echo repair; exit 0; fi\n'
         shared = f"""
 if [ -n "$h" ] && grep -qxF pending_browser={want} "$HOME/{RUNTIMES}/$h/{STAMP_FILE}.layers" 2>/dev/null &&
   healthy "$HOME/{RUNTIMES}/$h"; then
@@ -982,7 +989,8 @@ done
         + probe
         + f"h=; s=; {{ read -r h < {record}; }} 2>/dev/null || :; "
         + f'case "$h" in {NO_RUNTIME}) h= ;; *) '
-        + f'{{ read -r s < "$HOME/{RUNTIMES}/$h/{STAMP_FILE}"; }} 2>/dev/null || : ;; esac; '
+        + f'{{ read -r s < "$HOME/{RUNTIMES}/$h/{STAMP_FILE}"; }} 2>/dev/null || : ;; esac\n'
+        + held
         + f'if [ "$s" = {want} ] && healthy "$HOME/{RUNTIMES}/$h"; then {refresh}echo current; exit 0; fi\n'
         + ready
         + shared
