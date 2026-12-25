@@ -1,4 +1,5 @@
 {
+  "addChartToContextReplay": "Exit the replay to add the chart to context",
   "addChartToContext": "Add chart to context",
   "openInMarketView": "Open in MarketView",
   "chartContextHint": "The user is looking at the live {{symbol}} chart ({{timeframe}} candles) in the workspace panel.",

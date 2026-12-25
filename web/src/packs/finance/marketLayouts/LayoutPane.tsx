@@ -179,7 +179,7 @@ export function LayoutPane({ spec, preferredStyle, timeframe, timezone, selected
           const zone = time < focus.from ? 'before' : time > focus.to ? 'after' : 'selected';
           return rule?.opacity?.[zone] ?? (zone === 'before' && (!rule || rule.before === 'auto') ? 0.4 : 1);
         };
-        display.configure({ colors, style, bars: () => bars, opacity, drawing, study: rangeStudy, sessions: prior });
+        display.configure({ colors, style, bars: () => ({ bars, end: bars.length }), opacity, drawing, study: rangeStudy, sessions: prior });
         write(price, bars, (bar, i) => {
           const point = { ...bar, time: bar.time as UTCTimestamp };
           if (custom) return point;

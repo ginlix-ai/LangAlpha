@@ -36,6 +36,7 @@ const KEEPS: Record<string, [count: number, why: string]> = {
   'packs/finance/chat/InlineScreenerCard.tsx': [1, 'the tool\'s own field name, matched'],
   'packs/finance/marketLayouts/captureLayout.ts': [1, 'the agent reads it'],
   'packs/finance/marketLayouts/layoutReport.ts': [5, 'the agent reads it'],
+  'packs/finance/replay/chartReplayView.ts': [2, 'the agent reads it'],
   'packs/finance/slots/chat.ts': [1, 'the stored value; the label is the catalog\'s'],
   'packs/finance/slots/chatTools.ts': [22, 'the names for callers with no `t`; the catalogs hold the rest'],
   'packs/finance/welcome/Welcome.tsx': [1, 'the stored placeholder name, matched'],

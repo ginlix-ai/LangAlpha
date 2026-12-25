@@ -39,3 +39,9 @@
 @container (max-width: 730px) {
   .file-panel-chart-pane .chart-tools .layout-switch span { display: none; }
 }
+
+/* Kept in place and hoverable, so its title can say why it does nothing. */
+.file-panel-chart-pane .chart-tool-btn--unavailable {
+  opacity: 0.4;
+  cursor: not-allowed;
+}

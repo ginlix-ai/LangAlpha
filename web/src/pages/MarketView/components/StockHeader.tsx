@@ -12,6 +12,7 @@ import { fixedUpTo, venueLabelForSymbol } from '@/lib/bars';
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
 import { headerStatus, useQuoteSourceLines, type BarFeed } from '../hooks/useQuoteSourceLines';
+import { useChartReplayView } from '@/packs/finance/replay/chartReplayView';
 import type { Freshness } from '@/types/market';
 import type { ConnectionStatus, DataLevel } from '../hooks/useMarketDataWS';
 
@@ -39,10 +40,17 @@ function venueStatusLabel(sym: string, statusLabel: string): string {
   return venue ? `${venue} ${statusLabel}` : statusLabel;
 }
 
-/** The phone's stock header: on a desktop the ticker, quote and figures ride the chart's toolbar (`useChartLegendSlots`). */
-const StockHeader = ({ symbol, quote: q, onToggleOverview, onOpenWatchlist, wsStatus, wsHasData = false, wsDataLevel = null, onSwitchSymbol, barFeeds, chartFreshness = null }: StockHeaderProps) => {
+/**
+ * The phone's stock header: on a desktop the ticker, quote and figures ride
+ * the chart's toolbar (`useChartLegendSlots`). Under a bar replay
+ * (`ChartReplayViewContext`, which the host provides) it shows the quote at
+ * the playhead and the replay's time in place of the session, as the legend does.
+ */
+const StockHeader = ({ symbol, quote: live, onToggleOverview, onOpenWatchlist, wsStatus, wsHasData = false, wsDataLevel = null, onSwitchSymbol, barFeeds, chartFreshness = null }: StockHeaderProps) => {
   const { t } = useTranslation();
   const locale = useLocale();
+  const replay = useChartReplayView();
+  const q = replay ? replay.quote(live) : live;
   const {
     headline, status, tickAt, changePercent,
     previousClose, open, high, low, fiftyTwoWeekHigh, fiftyTwoWeekLow, averageVolume, volume,
@@ -77,16 +85,23 @@ const StockHeader = ({ symbol, quote: q, onToggleOverview, onOpenWatchlist, wsSt
             {displayExchange && <span className="stock-exchange">{displayExchange}</span>}
             {/* A tab stop so the source lines open by keyboard and by tap, not
                 only under a hovering pointer; they describe the session label. */}
-            <span className="stock-data-source stock-data-source--inline" tabIndex={0} aria-describedby={sourceDetailId}>
-              <span className={`data-source-dot data-source-dot--${dot}`} />
-              <span className="data-source-label">
-                {quoteSession && status !== 'live' ? venueStatusLabel(symbol, label) : label}
+            {replay ? (
+              <span className="stock-data-source stock-data-source--inline">
+                <span className="data-source-dot data-source-dot--replay" />
+                <span className="data-source-label">{replay.status}</span>
               </span>
-              {quoteSession && status === 'live' && tickAt != null && <span className="data-source-time">{tickTimeFormat(new Date(tickAt), locale)}</span>}
-              <span className="data-source-tooltip" role="tooltip" id={sourceDetailId}>
-                {sourceLines.map((line) => <span key={line}>{line}</span>)}
+            ) : (
+              <span className="stock-data-source stock-data-source--inline" tabIndex={0} aria-describedby={sourceDetailId}>
+                <span className={`data-source-dot data-source-dot--${dot}`} />
+                <span className="data-source-label">
+                  {quoteSession && status !== 'live' ? venueStatusLabel(symbol, label) : label}
+                </span>
+                {quoteSession && status === 'live' && tickAt != null && <span className="data-source-time">{tickTimeFormat(new Date(tickAt), locale)}</span>}
+                <span className="data-source-tooltip" role="tooltip" id={sourceDetailId}>
+                  {sourceLines.map((line) => <span key={line}>{line}</span>)}
+                </span>
               </span>
-            </span>
+            )}
           </div>
           <div className="stock-header-actions">
             <HeaderPill onClick={onToggleOverview}>
@@ -150,7 +165,7 @@ const StockHeader = ({ symbol, quote: q, onToggleOverview, onOpenWatchlist, wsSt
           </div>
           <div className="metric-item">
             <span className="metric-label">{t('marketView:header.open')}
-              <span className="metrics-discrepancy-hint" title={t('marketView:header.openHint')}>!</span>
+              {!replay && <span className="metrics-discrepancy-hint" title={t('marketView:header.openHint')}>!</span>}
             </span>
             <span className="metric-value">{fmt(open)}</span>
           </div>

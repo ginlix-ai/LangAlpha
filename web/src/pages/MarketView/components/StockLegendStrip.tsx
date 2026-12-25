@@ -17,6 +17,7 @@ import { priceOrDash, quoteSourceText, type StockQuoteModel } from '../hooks/use
 import { headerStatus, useQuoteSourceLines, type QuoteSourceInputs } from '../hooks/useQuoteSourceLines';
 import { headlineChange } from './legendLeadShape';
 import { DASH, compactNumberFixed2, signedFixed2 } from '@/lib/format';
+import { useChartReplayView } from '@/packs/finance/replay/chartReplayView';
 import { useLocale } from '@/hooks/useLocale';
 import type { StockSearchHit } from '@/lib/marketUtils';
 import './StockLegendStrip.css';
@@ -44,14 +45,22 @@ function SourceLines({ symbol, quote, source }: { symbol: string; quote: StockQu
   return <>{lines.map((line) => <div key={line}>{line}</div>)}</>;
 }
 
-export function LegendLead({ symbol, quote: q, onSwitchSymbol, showName = false, source }: LegendLeadProps): React.ReactElement {
+export function LegendLead({ symbol, quote: live, onSwitchSymbol, showName = false, source }: LegendLeadProps): React.ReactElement {
   const { t } = useTranslation();
   const locale = useLocale();
+  const replay = useChartReplayView();
+  const q = replay ? replay.quote(live) : live;
   const { headline, places } = q;
   const fullName = [q.displayName, q.displaySecondaryName].filter(Boolean).join(' ');
 
   const { label, dot } = headerStatus(t, q, source);
-  const status = (
+  // A replayed chart is at no session; what stands there is the time it is at.
+  const status = replay ? (
+    <span className="legend-lead-status legend-lead-status--replay">
+      <span className="legend-lead-dot" />
+      {replay.status}
+    </span>
+  ) : (
     <span
       className={`legend-lead-status legend-lead-status--${dot}`}
       title={source ? undefined : t('marketView:quote.source', { label: quoteSourceText(t, q) })}
@@ -86,7 +95,7 @@ export function LegendLead({ symbol, quote: q, onSwitchSymbol, showName = false,
           {headline.price != null && q.currency && <span className="legend-lead-currency">{q.currency}</span>}
           <span className={`legend-lead-change ${headline.tone}`}>{headlineChange(headline, places, locale)}</span>
           {q.ext && <ExtendedHoursPair ext={q.ext} places={places} iconSize={11} className="legend-lead-ext" />}
-          {source ? (
+          {source && !replay ? (
             <TooltipProvider delayDuration={200}>
               <Tooltip>
                 <TooltipTrigger asChild>{status}</TooltipTrigger>
@@ -108,12 +117,14 @@ export interface LegendStatsProps {
   detail?: 'compact' | 'full';
 }
 
-export function LegendStats({ quote: q, detail = 'compact' }: LegendStatsProps): React.ReactElement {
+export function LegendStats({ quote: live, detail = 'compact' }: LegendStatsProps): React.ReactElement {
   const { t } = useTranslation();
   const locale = useLocale();
+  const replay = useChartReplayView();
+  const q = replay ? replay.quote(live) : live;
   const fmt = (n: number | null | undefined): string => priceOrDash(n, q.places, locale);
   const cells: Array<{ k: string; v: string; tone?: string; hint?: string }> = [
-    { k: t('marketView:quote.open'), v: fmt(q.open), hint: detail === 'full' ? t('marketView:header.openHint') : undefined },
+    { k: t('marketView:quote.open'), v: fmt(q.open), hint: detail === 'full' && !replay ? t('marketView:header.openHint') : undefined },
     { k: t('marketView:quote.high'), v: fmt(q.high) },
     { k: t('marketView:quote.low'), v: fmt(q.low) },
     // The candle ends at the regular close: in an extended session the live

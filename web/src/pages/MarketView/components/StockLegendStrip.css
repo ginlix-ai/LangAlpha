@@ -141,6 +141,7 @@
 .legend-lead-status--realtime .legend-lead-dot { background: var(--color-profit); }
 .legend-lead-status--closed .legend-lead-dot { background: var(--color-text-tertiary); }
 .legend-lead-status--warning .legend-lead-dot { background: var(--color-warning); }
+.legend-lead-status--replay .legend-lead-dot { background: var(--color-accent-primary); }
 
 /* Once the chart's toolbar has folded its own controls (tier 4 on), there is
    no spare room left for the name to fill; a sliver of it would only read as

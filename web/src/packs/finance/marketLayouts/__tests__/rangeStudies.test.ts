@@ -34,7 +34,7 @@ it('keeps prior levels in the price scale when a gap moves the whole opening ran
     chart: { timeScale: () => ({ getVisibleRange }) } as Parameters<PriceDisplay['attached']>[0]['chart'],
     series: { priceToCoordinate: price => price }, requestUpdate: () => {},
   });
-  display.configure({ bars: () => bars, colors: CHART_THEME.dark, style: {}, study: openingStudy(bars, 'NVDA', zone, 15) });
+  display.configure({ bars: () => ({ bars, end: bars.length }), colors: CHART_THEME.dark, style: {}, study: openingStudy(bars, 'NVDA', zone, 15) });
   expect(display.autoscaleInfo()?.priceRange).toEqual({ minValue: 99, maxValue: 141 });
 });
 
