@@ -147,6 +147,41 @@ describe('WorkspaceReach: saving', () => {
     expect(screen.queryByText('Saved.')).toBeNull();
   });
 
+  it('keeps the choice on the page when the list could not be read again', async () => {
+    const { queryClient } = draw({ disabledWorkspaceIds: ['a'] });
+    // The invalidation reads through the same call, without asking to be told.
+    vi.spyOn(queryClient, 'refetchQueries').mockImplementation(async (_filters, options) => {
+      if (options?.throwOnError) throw new Error('offline');
+    });
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Alpha' }));
+    await userEvent.click(save());
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Saved, but this page couldn't refresh" }),
+      ),
+    );
+    expect(screen.getByRole('checkbox', { name: 'Alpha' })).toBeChecked();
+    expect(save()).toBeEnabled();
+    expect(screen.queryByText('Saved.')).toBeNull();
+  });
+
+  it('leaves a workspace that joins the list mid-edit as it is saved', async () => {
+    const props = { kind: 'server', name: 'linear', newWorkspacesOn: true, off: null } as const;
+    const { rerender } = draw({ disabledWorkspaceIds: ['b'] });
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Beta' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Gamma' }));
+    rerender(
+      <WorkspaceReach {...props} disabledWorkspaceIds={['b']} workspaces={[...three, { id: 'd', name: 'Delta' }]} />,
+    );
+    expect(screen.getByRole('checkbox', { name: 'Delta' })).toBeChecked();
+    await userEvent.click(save());
+    await waitFor(() => expect(api.setWorkspaceMcpServerEnabled).toHaveBeenCalledTimes(2));
+    expect(api.setWorkspaceMcpServerEnabled.mock.calls).toEqual([
+      ['b', 'linear', true],
+      ['c', 'linear', false],
+    ]);
+  });
+
   it('drops the changes on Cancel', async () => {
     draw({ disabledWorkspaceIds: ['a'] });
     await userEvent.click(screen.getByRole('checkbox', { name: 'Alpha' }));

@@ -74,7 +74,7 @@ async def test_a_skill_of_any_account_tier_can_be_kept_out(tiers, monkeypatch, t
         "dcf", SkillNewWorkspacesInput(enabled=False), USER
     )
 
-    tiers.assert_awaited_once_with(USER, "skill", "dcf", disabled=True)
+    tiers.assert_awaited_once_with(USER, "skill", "dcf", disabled=True, own_skill=tier == "user")
     assert answer == {"name": "dcf", "enabled_in_new_workspaces": False}
 
 
@@ -87,3 +87,16 @@ async def test_a_skill_no_account_tier_holds_is_404(tiers):
 
     assert refused.value.status_code == 404
     tiers.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_skill_deleted_before_the_write_is_404(tiers, monkeypatch):
+    monkeypatch.setattr(skills, "get_user_skill", AsyncMock(return_value={"name": "dcf"}))
+    tiers.return_value = False
+
+    with pytest.raises(HTTPException) as refused:
+        await skills.set_skill_new_workspace_default(
+            "dcf", SkillNewWorkspacesInput(enabled=False), USER
+        )
+
+    assert refused.value.status_code == 404

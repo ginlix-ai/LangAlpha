@@ -479,6 +479,9 @@ export function configWithEdits(filled: FilledFrom, payload: McpServerInput | nu
 export interface FormState {
   draft: Draft;
   meta: Omit<DraftMeta, 'name'>;
+  /** The last config pasted in, kept through edits of the address it filled so
+   *  its other servers can still be imported. Emptying the field drops it. */
+  paste?: FilledFrom;
   /**
    * The addresses a key may go to without the user saying so again: ones
    * committed with a key already in the form, ones that asked for a key
@@ -512,13 +515,14 @@ export function formReducer(state: FormState, action: FormAction): FormState {
     case 'entry': {
       const draft = entryChanged(state.draft, action.raw);
       const filled = draft.kind === 'remote' || draft.kind === 'stdio' ? draft.filled : undefined;
-      if (!filled) return { ...state, draft };
+      if (!filled) return { ...state, draft, paste: draft.kind === 'empty' ? undefined : state.paste };
       // A pasted config also carries the fields that live outside the draft,
       // and its address arrives whole with its key beside it: nothing about
       // it is half-typed, so it is checked as it stands.
       const remote = draft.kind === 'remote';
       return {
         draft,
+        paste: filled,
         meta: { ...state.meta, ...filled.meta },
         trusted: remote ? trusting(state.trusted, draftUrl(draft)) : state.trusted,
         headersSettled: state.headersSettled || remote,

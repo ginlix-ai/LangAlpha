@@ -45,15 +45,33 @@ async def list_new_workspace_disables(user_id: str) -> NewWorkspaceDisables:
 
 
 async def set_new_workspace_disable(
-    user_id: str, kind: NewWorkspaceKind, name: str, *, disabled: bool
-) -> None:
+    user_id: str,
+    kind: NewWorkspaceKind,
+    name: str,
+    *,
+    disabled: bool,
+    own_skill: bool = False,
+) -> bool:
     """Write or clear one name. No version bump: no existing workspace's
     effective set changes. Under ``lock_user_writes`` so a workspace create
-    reads the choice either before this write or after it."""
+    reads the choice either before this write or after it.
+
+    ``own_skill`` says the name was found on the user's account-tier skill.
+    That row is looked for again under the lock its delete and move take, and
+    nothing is written, and False returned, once it is gone: the choice would
+    outlive the skill and land on the next one of that name."""
     async with get_db_connection() as conn:
         async with conn.transaction():
             async with conn.cursor() as cur:
                 await lock_user_writes(cur, user_id)
+                if own_skill:
+                    await cur.execute(
+                        "SELECT 1 FROM user_skills WHERE user_id = %s "
+                        "AND name = %s AND workspace_id IS NULL",
+                        (user_id, name),
+                    )
+                    if await cur.fetchone() is None:
+                        return False
                 if disabled:
                     await cur.execute(
                         """
@@ -73,6 +91,7 @@ async def set_new_workspace_disable(
         f"[new_workspace_disables] set user_id={user_id} kind={kind} "
         f"name={name} disabled={disabled}"
     )
+    return True
 
 
 async def forget_skill(cur, user_id: str, name: str) -> None:

@@ -93,6 +93,41 @@ class TestDeleteClearsWorkspaceDisableMarkers:
         assert "alpha" not in await list_workspace_skill_disables(ws_id)
         assert (await list_new_workspace_disables(test_user_id)).skills == frozenset()
 
+    async def test_a_choice_is_not_kept_for_a_skill_deleted_meanwhile(
+        self, seed_user, patched_get_db_connection, test_user_id
+    ):
+        from src.server.database.new_workspace_disables import (
+            list_new_workspace_disables,
+            set_new_workspace_disable,
+        )
+
+        kept = await set_new_workspace_disable(
+            test_user_id, "skill", "alpha", disabled=True, own_skill=True
+        )
+
+        assert kept is False
+        assert (await list_new_workspace_disables(test_user_id)).skills == frozenset()
+
+    async def test_account_tier_delete_waits_for_a_workspace_create(
+        self, seed_user, patched_get_db_connection, test_user_id
+    ):
+        """A create holds the user lock while it copies the choice, and its
+        markers are invisible until it commits."""
+        import asyncio
+
+        from src.server.database.user_lock import lock_user_writes
+        from src.server.database.user_skills import delete_user_skill
+
+        await _write(test_user_id, "alpha", None)
+        async with patched_get_db_connection() as conn:
+            async with conn.transaction():
+                async with conn.cursor() as cur:
+                    await lock_user_writes(cur, test_user_id)
+                    delete = asyncio.create_task(delete_user_skill(test_user_id, "alpha"))
+                    done, _ = await asyncio.wait({delete}, timeout=0.3)
+                    assert not done
+        assert (await delete)["name"] == "alpha"
+
     async def test_workspace_scope_delete_keeps_them(
         self, seed_workspace, patched_get_db_connection, test_user_id
     ):

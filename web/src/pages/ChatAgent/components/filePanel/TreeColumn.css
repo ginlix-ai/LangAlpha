@@ -55,6 +55,8 @@
 }
 .file-panel-tree-tools .file-panel-icon-btn {
   padding: 0.3125rem;
+  /* Side by side, so each reaches up and down but not over the other. */
+  --tap-target-w: 100%;
 }
 .file-panel-tree-filter {
   padding: 0 8px 6px;

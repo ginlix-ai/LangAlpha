@@ -222,7 +222,8 @@
     "pickOne": "Choose at least one workspace.",
     "saved": "Saved.",
     "saveFailed_one": "{{count}} change couldn't be saved",
-    "saveFailed_other": "{{count}} changes couldn't be saved"
+    "saveFailed_other": "{{count}} changes couldn't be saved",
+    "notReread": "Saved, but this page couldn't refresh"
   },
   "list": {
     "atCap": "Plugin limit reached ({{max}})"

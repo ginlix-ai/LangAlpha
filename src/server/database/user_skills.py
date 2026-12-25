@@ -1001,6 +1001,11 @@ async def delete_user_skill(
             async with db.cursor(row_factory=dict_row) as cur:
                 if workspace_id is not None:
                     await _lock_skill_sync_xact(cur, workspace_id)
+                else:
+                    # A workspace create copies the skill's choice into markers
+                    # this delete could not see until it commits, so the two
+                    # take turns.
+                    await lock_user_writes(cur, user_id)
                 await cur.execute(
                     f"DELETE FROM user_skills WHERE user_id = %s AND name = %s "
                     f"AND workspace_id IS NOT DISTINCT FROM %s "

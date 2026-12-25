@@ -188,7 +188,10 @@ export function mapImportServers(
     }
   }
   if (selfNaming(obj)) return fn(obj.name as string, obj);
-  return mapEach(obj);
+  // A bare map whose server took one of the wrapper's names would be read as
+  // the wrapper, and the other servers lost.
+  const map = mapEach(obj);
+  return SERVERS_MAP_KEYS.some((key) => key in map) ? { mcpServers: map } : map;
 }
 
 /** Normalize an already-parsed JSON object into server entries. */

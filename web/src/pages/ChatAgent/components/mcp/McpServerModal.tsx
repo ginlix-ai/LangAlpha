@@ -140,7 +140,7 @@ export function McpServerModal({
   const keepName = initial?.name ?? null;
 
   const [form, dispatch] = useReducer(formReducer, null, () => initialForm(initial, prefill));
-  const { draft, meta } = form;
+  const { draft, meta, paste } = form;
   // The edited connector as it opened: what it already holds is never read as
   // a stand-in that blocks the save.
   const [saved] = useState(() => (initial ? initialDraft(initial) : null));
@@ -477,14 +477,15 @@ export function McpServerModal({
         {entryNote && (
           <p className="text-[0.6875rem]" style={{ color: 'var(--color-text-tertiary)' }}>{entryNote}</p>
         )}
-        {filled && filled.more > 0 && onImportAll && (
+        {paste && paste.more > 0 && draft.kind !== 'invalid' && onImportAll && (
           <button
             type="button"
-            onClick={() => onImportAll(configWithEdits(filled, payload))}
-            className="tap-target self-start text-[0.6875rem] underline underline-offset-2"
+            disabled={saving}
+            onClick={() => onImportAll(configWithEdits(paste, payload))}
+            className="tap-target self-start text-[0.6875rem] underline underline-offset-2 disabled:opacity-50"
             style={{ color: 'var(--color-text-secondary)' }}
           >
-            {t('mcp:modal.importAll', { count: filled.more + 1 })}
+            {t('mcp:modal.importAll', { count: paste.more + 1 })}
           </button>
         )}
         <FieldError error={entryError} />

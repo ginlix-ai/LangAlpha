@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { House } from 'lucide-react';
 import { CheckboxChoice, RadioChoice } from '@/components/ui/choice';
 import { useSaveReach, type ReachKind } from '../hooks/useSaveReach';
-import { reachChange, reachOrder, savedReach, type ReachDraft } from '../utils/reachDraft';
+import { reachChange, reachOrder, savedReach, withNewlyListed, type ReachDraft } from '../utils/reachDraft';
 import type { ScopeOff } from '../utils/scopeOff';
 import type { ScopeWorkspace } from './ScopeControl';
 import { PageButton } from './pluginsPage/parts';
@@ -56,6 +56,8 @@ export function WorkspaceReach({
   const { saving, save } = useSaveReach(kind, name);
   /** Null shows what is saved. */
   const [draft, setDraft] = useState<ReachDraft | null>(null);
+  /** The workspaces that were listed when the draft was last changed. */
+  const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
   const [query, setQuery] = useState('');
   const [saved, setSaved] = useState(false);
 
@@ -64,7 +66,7 @@ export function WorkspaceReach({
 
   const listed = home ? [home, ...workspaces] : workspaces;
   const now = savedReach(listed, disabledWorkspaceIds, newWorkspacesOn);
-  const shown = draft ?? now;
+  const shown = draft ? withNewlyListed(draft, seen, now) : now;
   const change = reachChange(shown, listed, disabledWorkspaceIds, newWorkspacesOn);
   const dirty = draft !== null && (change.toggles.length > 0 || change.newWorkspaces !== null);
   const canSetNew = newWorkspacesOn !== undefined;
@@ -83,6 +85,7 @@ export function WorkspaceReach({
 
   function edit(next: ReachDraft) {
     setDraft(next);
+    setSeen(new Set(listed.map((w) => w.id)));
     setSaved(false);
   }
   function settle() {
@@ -97,7 +100,7 @@ export function WorkspaceReach({
   function pickSome() {
     // From everywhere, the list starts empty: a few of many is what is asked
     // for, and Select all is there for leaving out a few.
-    const from = draft ?? (now.mode === 'some' ? now : { picked: new Set<string>(), newWorkspaces: !canSetNew });
+    const from = draft ? shown : (now.mode === 'some' ? now : { picked: new Set<string>(), newWorkspaces: !canSetNew });
     edit({ ...from, mode: 'some' });
   }
   function pick(ids: readonly string[], on: boolean) {

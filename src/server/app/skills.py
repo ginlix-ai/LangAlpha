@@ -299,13 +299,15 @@ async def set_skill_new_workspace_default(
     organization's. Each existing workspace keeps its own switch.
     """
     _validate_name_param(name)
-    if (
-        builtin_skill(name) is None
-        and await get_user_skill(user_id, name) is None
-        and (await catalog_delivery(user_id)).get(name) is None
+    own = False
+    if builtin_skill(name) is None:
+        own = await get_user_skill(user_id, name) is not None
+        if not own and (await catalog_delivery(user_id)).get(name) is None:
+            raise HTTPException(status_code=404, detail="Skill not found")
+    if not await set_new_workspace_disable(
+        user_id, "skill", name, disabled=not body.enabled, own_skill=own
     ):
         raise HTTPException(status_code=404, detail="Skill not found")
-    await set_new_workspace_disable(user_id, "skill", name, disabled=not body.enabled)
     return {"name": name, "enabled_in_new_workspaces": body.enabled}
 
 

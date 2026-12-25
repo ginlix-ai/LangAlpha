@@ -21,6 +21,7 @@ import {
   type Draft,
   type DraftMeta,
 } from '../mcpServerDraft';
+import { parseMcpServersJson } from '../mcpImport';
 import { newHeaderRow, nextRowId, type HeaderRow } from '../McpKeyValueEditor';
 
 const META: DraftMeta = {
@@ -424,5 +425,13 @@ describe('configWithEdits', () => {
     if (draft.kind !== 'remote' || !draft.filled) throw new Error('not filled');
     const out = servers(configWithEdits(draft.filled, draftPayload(draft, { ...META, name })));
     expect(Object.keys(out)).toEqual(['one', 'two-api']);
+  });
+
+  it.each(['servers', 'mcpServers', 'mcp_servers'])('keeps the others when one of a bare map is named %s', (name) => {
+    const text = JSON.stringify({ one: { url: 'https://one.example.com/mcp' }, two: { command: 'npx' } });
+    const draft = entryChanged(initialDraft(null), text);
+    if (draft.kind !== 'remote' || !draft.filled) throw new Error('not filled');
+    const out = configWithEdits(draft.filled, draftPayload(draft, { ...META, name }));
+    expect(parseMcpServersJson(out).servers.map((s) => s.originalName)).toEqual([name, 'two']);
   });
 });

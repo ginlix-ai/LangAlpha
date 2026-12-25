@@ -37,6 +37,17 @@ export function savedReach(
   };
 }
 
+/** The draft over the list as it is now: a workspace that joined the list since
+ *  the reader last chose stays as it is saved, not unticked by its absence. */
+export function withNewlyListed(
+  draft: ReachDraft,
+  seen: ReadonlySet<string>,
+  saved: ReachDraft,
+): ReachDraft {
+  const joined = [...saved.picked].filter((id) => !seen.has(id));
+  return joined.length > 0 ? { ...draft, picked: new Set([...draft.picked, ...joined]) } : draft;
+}
+
 /** The writes that take what is saved to `draft`. */
 export function reachChange(
   draft: ReachDraft,

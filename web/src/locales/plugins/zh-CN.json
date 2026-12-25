@@ -217,7 +217,8 @@
     "newWorkspaces": "新建工作区也开启",
     "pickOne": "请至少选择一个工作区。",
     "saved": "已保存。",
-    "saveFailed_other": "{{count}} 项更改未能保存"
+    "saveFailed_other": "{{count}} 项更改未能保存",
+    "notReread": "已保存，但页面未能刷新"
   },
   "list": {
     "atCap": "已达插件数量上限（{{max}}）"

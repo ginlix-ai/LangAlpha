@@ -658,4 +658,30 @@ describe('ConnectorsTab: the list', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Import all 2' }));
     expect(screen.getByDisplayValue(config)).toBeInTheDocument();
   });
+
+  it('still imports all of them after the first one is edited', () => {
+    renderTab();
+    fireEvent.click(screen.getByRole('button', { name: /add connector/i }));
+    const entry = screen.getByTestId('mcp-entry');
+    fireEvent.change(entry, {
+      target: { value: '{"one":{"url":"https://one.example.com/mcp"},"two":{"command":"npx"}}' },
+    });
+    fireEvent.change(entry, { target: { value: 'https://uno.example.com/mcp' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Import all 2' }));
+    const sent = screen.getByDisplayValue(/"two"/) as HTMLTextAreaElement;
+    expect(sent.value).toContain('uno.example.com');
+    expect(sent.value).not.toContain('one.example.com');
+  });
+
+  it('forgets a pasted config once the field is emptied', () => {
+    renderTab();
+    fireEvent.click(screen.getByRole('button', { name: /add connector/i }));
+    const entry = screen.getByTestId('mcp-entry');
+    fireEvent.change(entry, {
+      target: { value: '{"one":{"url":"https://one.example.com/mcp"},"two":{"command":"npx"}}' },
+    });
+    fireEvent.change(entry, { target: { value: '' } });
+    fireEvent.change(entry, { target: { value: 'https://uno.example.com/mcp' } });
+    expect(screen.queryByRole('button', { name: /Import all/ })).toBeNull();
+  });
 });

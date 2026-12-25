@@ -258,7 +258,7 @@ export function TreeColumn(props: TreeColumnProps): React.ReactElement {
               )}
               {props.onOpenWorkspaceSettings && (
                 <button
-                  className="file-panel-icon-btn"
+                  className="file-panel-icon-btn tap-target"
                   onClick={props.onOpenWorkspaceSettings}
                   aria-label={t('chatView:chat.workspaceSettings')}
                   title={t('chatView:chat.workspaceSettings')}
@@ -268,7 +268,7 @@ export function TreeColumn(props: TreeColumnProps): React.ReactElement {
               )}
               {props.onOpenSettings && (
                 <button
-                  className="file-panel-icon-btn"
+                  className="file-panel-icon-btn tap-target"
                   onClick={props.onOpenSettings}
                   aria-label={t('chatView:chat.computerSettings')}
                   title={t('chatView:chat.computerSettings')}
