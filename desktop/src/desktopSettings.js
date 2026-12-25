@@ -15,14 +15,12 @@ const NOTIFICATION_KINDS = ['turn', 'needs_input', 'wakeup', 'automation', 'star
 const MENUBAR_STYLES = ['rotate', 'side']
 const MENUBAR_SHOW = ['change', 'price', 'both']
 const BADGES = ['count', 'dot', 'off']
-// The panel's sections in their default order, with the name the icon's menu
-// gives each.
-const PANEL_SECTIONS = Object.freeze({ market: 'Market', portfolio: 'Portfolio', watchlist: 'Watchlist', agent: 'Agent' })
-const SECTION_IDS = Object.keys(PANEL_SECTIONS)
+// The panel's sections in their default order.
+const SECTION_IDS = ['market', 'portfolio', 'watchlist', 'agent']
 const QUOTE_KINDS = ['index', 'stock']
-// The indexes the quote API knows bare, with their long names. The long names
-// are for menus; the page puts short ones beside the icon, where room is tight.
-const INDEXES = Object.freeze({ GSPC: 'S&P 500', IXIC: 'Nasdaq', DJI: 'Dow', RUT: 'Russell 2000', VIX: 'VIX' })
+// The indexes the quote API knows bare. The catalogs name them for menus
+// (`tray.index`); the page puts short names beside the icon, where room is tight.
+const INDEXES = ['GSPC', 'IXIC', 'DJI', 'RUT', 'VIX']
 
 const LIMITS = Object.freeze({
   items: 8,
@@ -275,7 +273,6 @@ module.exports = {
   DEFAULTS,
   LIMITS,
   NOTIFICATION_KINDS,
-  PANEL_SECTIONS,
   INDEXES,
   normalize,
   merge,

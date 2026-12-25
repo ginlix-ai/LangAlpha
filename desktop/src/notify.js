@@ -3,6 +3,7 @@
 const electron = require('electron')
 
 const { NOTIFICATION_KINDS } = require('./desktopSettings')
+const { t } = require('./language')
 
 const { app } = electron
 
@@ -101,9 +102,9 @@ function notificationOptions(n, traits) {
   if (!traits.replaceNotifications) return { title: n.title, ...text, silent: n.silent }
   const options = { id: n.id, groupId: GROUP, title: n.title, ...text, silent: n.silent }
   if (traits.notificationActions) {
-    options.actions = [{ type: 'button', text: 'Open' }]
+    options.actions = [{ type: 'button', text: t('thread.open') }]
     // A start has nothing to read yet, and a question is answered, not read.
-    if (n.kind !== 'started' && n.kind !== 'needs_input') options.actions.push({ type: 'button', text: 'Mark as read' })
+    if (n.kind !== 'started' && n.kind !== 'needs_input') options.actions.push({ type: 'button', text: t('thread.markAsRead') })
   }
   return options
 }

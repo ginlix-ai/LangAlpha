@@ -2624,6 +2624,19 @@ describe('rendering a page to a PDF', () => {
       // And nothing half-written left beside it under a name nobody will explain.
       assert.deepEqual(fs.readdirSync(path.dirname(target)), ['out.pdf'])
     })
+
+    test('a failed write with no code never tells the page where the file was going', async () => {
+      setSaveDialog({ canceled: false, filePath: path.join(tempDir('la-pdf-'), 'out.pdf') })
+      const fsp = require('node:fs/promises')
+      const real = fsp.writeFile
+      fsp.writeFile = async (to) => { throw new Error(`could not write ${to}`) }
+      try {
+        const result = await pdf.savePdf({ sender: senderFor(async () => Buffer.from('%PDF')) }, {})
+        assert.equal(result.error, 'Could not save the file (unknown error).')
+      } finally {
+        fsp.writeFile = real
+      }
+    })
   })
 })
 

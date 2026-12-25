@@ -3,7 +3,46 @@
 const { app, Menu } = require('electron')
 
 const { COMMANDS } = require('./commands')
+const { role, t } = require('./language')
 const { offers } = require('./packItems')
+
+const separator = { type: 'separator' }
+
+/** Electron's own Edit menu, written out: a role that brings its submenu words all of it in English. */
+function editMenu(isMac) {
+  return {
+    ...role('editMenu'),
+    submenu: [
+      role('undo'),
+      role('redo'),
+      separator,
+      role('cut'),
+      role('copy'),
+      role('paste'),
+      ...(isMac ? [
+        role('pasteAndMatchStyle'),
+        role('delete'),
+        role('selectAll'),
+        separator,
+        {
+          label: t('menu.substitutions'),
+          submenu: [
+            role('showSubstitutions'),
+            separator,
+            role('toggleSmartQuotes'),
+            role('toggleSmartDashes'),
+            role('toggleTextReplacement'),
+          ],
+        },
+        { label: t('menu.speech'), submenu: [role('startSpeaking'), role('stopSpeaking')] },
+      ] : [
+        role('delete'),
+        separator,
+        role('selectAll'),
+      ]),
+    ],
+  }
+}
 
 /**
  * Every handler takes the window the menu event carries, never a module-level
@@ -56,7 +95,7 @@ function buildMenu({
   })
 
   // The kill switch for remote control, present only while this Mac is paired
-  // (`remoteControl` is `menuView` from remoteControl.js). It lives here rather
+  // (`remoteControl` is `menuState` from remoteControl.js). It lives here rather
   // than only in the app because the helper outlives the app's windows, and a
   // signed-out or unreachable app must still leave a way to stop it. The status
   // line is a disabled item, so it is rebuilt rather than relabelled: Electron
@@ -64,26 +103,26 @@ function buildMenu({
   const remoteItems = remoteControl
     ? [
       {
-        label: 'Remote Control',
+        label: t('menu.remoteControl'),
         submenu: [
-          { label: remoteControl.line, enabled: false },
-          { type: 'separator' },
-          remoteControl.paused
-            ? { label: 'Resume Remote Control', click: () => onResumeRemoteControl() }
-            : { label: 'Pause Remote Control', click: () => onPauseRemoteControl() },
+          { label: t(`remote.${remoteControl}`), enabled: false },
+          separator,
+          remoteControl === 'paused'
+            ? { label: t('menu.resumeRemoteControl'), click: () => onResumeRemoteControl() }
+            : { label: t('menu.pauseRemoteControl'), click: () => onPauseRemoteControl() },
         ],
       },
     ]
     : []
 
-  const settingsItem = command('Settings…', 'open-settings', 'CmdOrCtrl+,')
-  const updatesItem = { label: 'Check for Updates…', click: (_item, win) => onCheckForUpdates(win) }
+  const settingsItem = command(t('menu.settings'), 'open-settings', 'CmdOrCtrl+,')
+  const updatesItem = { label: t('menu.checkForUpdates'), click: (_item, win) => onCheckForUpdates(win) }
   // `updateChannel` is `{ current, onPick }` where the install can move between
   // stable and nightly (updater.canPickChannel), and null where it cannot.
   const channelItems = updateChannel
     ? [{
-      label: 'Update Channel',
-      submenu: [['Stable', 'stable'], ['Nightly', 'nightly']].map(([label, name]) => ({
+      label: t('menu.updateChannel'),
+      submenu: [[t('menu.stable'), 'stable'], [t('menu.nightly'), 'nightly']].map(([label, name]) => ({
         label,
         type: 'radio',
         checked: updateChannel.current === name,
@@ -95,81 +134,81 @@ function buildMenu({
   // their stack has no other way back to a working window. A build that carries
   // its own stack switches between that and a server here too.
   const accountItem = isSaas
-    ? { label: 'Account…', click: onOpenAccount }
-    : { label: hasBundledStack ? 'Run on This Computer or a Server…' : 'Change Server…', click: onChangeServer }
-  const stackLogsItems = onRevealStackLogs ? [{ label: 'Reveal Logs', click: () => onRevealStackLogs() }] : []
+    ? { label: t('menu.account'), click: onOpenAccount }
+    : { label: hasBundledStack ? t('menu.runHereOrServer') : t('menu.changeServer'), click: onChangeServer }
+  const stackLogsItems = onRevealStackLogs ? [{ label: t('menu.revealLogs'), click: () => onRevealStackLogs() }] : []
 
   const appMenu = {
     label: app.name,
     submenu: [
-      { role: 'about' },
-      { type: 'separator' },
+      role('about'),
+      separator,
       settingsItem,
       updatesItem,
       ...channelItems,
-      { type: 'separator' },
+      separator,
       accountItem,
       ...stackLogsItems,
       ...remoteItems,
-      { type: 'separator' },
-      { role: 'services' },
-      { type: 'separator' },
-      { role: 'hide' },
-      { role: 'hideOthers' },
-      { role: 'unhide' },
-      { type: 'separator' },
-      { role: 'quit' },
+      separator,
+      role('services'),
+      separator,
+      role('hide'),
+      role('hideOthers'),
+      role('unhide'),
+      separator,
+      role('quit'),
     ],
   }
 
   const fileMenu = {
-    label: 'File',
+    label: t('menu.file'),
     submenu: [
-      command('New Thread', 'new-thread', 'CmdOrCtrl+N'),
-      command('New Workspace…', 'new-workspace', 'Shift+CmdOrCtrl+N'),
-      { type: 'separator' },
-      { role: 'close', label: 'Close Window' },
+      command(t('menu.newThread'), 'new-thread', 'CmdOrCtrl+N'),
+      command(t('menu.newWorkspace'), 'new-workspace', 'Shift+CmdOrCtrl+N'),
+      separator,
+      { role: 'close', label: t('menu.closeWindow') },
       // Everything the macOS app menu carries, on the platforms that have none.
       ...(isMac ? [] : [
-        { type: 'separator' },
+        separator,
         settingsItem,
         updatesItem,
         ...channelItems,
         accountItem,
         ...stackLogsItems,
-        { type: 'separator' },
-        { role: 'quit' },
+        separator,
+        role('quit'),
       ]),
     ],
   }
 
-  const glanceItems = offered('market-glance') ? [{ label: 'Market Glance', click: () => onGlance() }] : []
+  const glanceItems = offered('market-glance') ? [{ label: t('menu.marketGlance'), click: () => onGlance() }] : []
 
   const viewMenu = {
-    label: 'View',
+    label: t('menu.view'),
     submenu: [
       // The page answers Cmd+B itself and takes the key, so a shell keeps it
       // out of the menu's hands while that build is loaded; the menu answers
       // only for a build that leaves the key alone.
-      command('Toggle Sidebar', 'toggle-sidebar', 'CmdOrCtrl+B'),
-      { type: 'separator' },
+      command(t('menu.toggleSidebar'), 'toggle-sidebar', 'CmdOrCtrl+B'),
+      separator,
       // Not `role: 'reload'`: on the outage page that reloads the local error
       // file, which is the one moment someone actually reaches for ⌘R.
-      { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: (_item, win) => win && onReload(win) },
-      { role: 'forceReload' },
-      { type: 'separator' },
-      { role: 'resetZoom' },
-      { role: 'zoomIn' },
-      { role: 'zoomOut' },
-      { type: 'separator' },
-      { role: 'togglefullscreen' },
+      { label: t('menu.reload'), accelerator: 'CmdOrCtrl+R', click: (_item, win) => win && onReload(win) },
+      role('forceReload'),
+      separator,
+      role('resetZoom'),
+      role('zoomIn'),
+      role('zoomOut'),
+      separator,
+      role('togglefullscreen'),
       // macOS keeps it in the Window menu, beside the menu bar switch.
-      ...(isMac || !glanceItems.length ? [] : [{ type: 'separator' }, ...glanceItems]),
-      { type: 'separator' },
+      ...(isMac || !glanceItems.length ? [] : [separator, ...glanceItems]),
+      separator,
       // A shipping consumer app should not carry DevTools in its primary menu,
       // but the shell loads a remote page and a support conversation sometimes
       // needs it, so it moves rather than disappears.
-      { label: 'Developer', submenu: [{ role: 'toggleDevTools' }] },
+      { label: t('menu.developer'), submenu: [role('toggleDevTools')] },
     ],
   }
 
@@ -178,30 +217,30 @@ function buildMenu({
   // depend on it; their enablement is kept current by the owner of the windows
   // (see syncNavMenu). The places below them are the app's own sections.
   const goMenu = {
-    label: 'Go',
+    label: t('menu.go'),
     submenu: [
       {
         id: 'nav-back',
-        label: 'Back',
+        label: t('menu.back'),
         accelerator: isMac ? 'Cmd+[' : 'Alt+Left',
         enabled: false,
         click: (_item, win) => win && onBack(win),
       },
       {
         id: 'nav-forward',
-        label: 'Forward',
+        label: t('menu.forward'),
         accelerator: isMac ? 'Cmd+]' : 'Alt+Right',
         enabled: false,
         click: (_item, win) => win && onForward(win),
       },
-      { label: 'Home', accelerator: 'Shift+CmdOrCtrl+H', click: (_item, win) => win && onHome(win) },
-      { type: 'separator' },
-      command('Chief of Staff', 'go-chief-of-staff', 'CmdOrCtrl+1'),
-      ...(offered('go-market') ? [command('Market', 'go-market', 'CmdOrCtrl+2')] : []),
-      command('Automations', 'go-automations', 'CmdOrCtrl+3'),
-      ...(offered('go-orders') ? [command('Orders', 'go-orders', 'CmdOrCtrl+4')] : []),
-      { type: 'separator' },
-      { label: 'Open in Browser', click: (_item, win) => win && onOpenInBrowser(win) },
+      { label: t('menu.home'), accelerator: 'Shift+CmdOrCtrl+H', click: (_item, win) => win && onHome(win) },
+      separator,
+      command(t('menu.chiefOfStaff'), 'go-chief-of-staff', 'CmdOrCtrl+1'),
+      ...(offered('go-market') ? [command(t('menu.market'), 'go-market', 'CmdOrCtrl+2')] : []),
+      command(t('menu.automations'), 'go-automations', 'CmdOrCtrl+3'),
+      ...(offered('go-orders') ? [command(t('menu.orders'), 'go-orders', 'CmdOrCtrl+4')] : []),
+      separator,
+      { label: t('menu.openInBrowser'), click: (_item, win) => win && onOpenInBrowser(win) },
     ],
   }
 
@@ -209,41 +248,45 @@ function buildMenu({
   // Window menu and appends the open windows to it.
   const windowMenu = isMac
     ? {
-      label: 'Window',
+      label: t('menu.window'),
       role: 'window',
       submenu: [
-        { role: 'minimize' },
-        { role: 'zoom' },
-        { type: 'separator' },
+        role('minimize'),
+        role('zoom'),
+        separator,
         ...glanceItems,
         {
           id: 'menubar-enabled',
-          label: 'Show in Menu Bar',
+          label: t('menu.showInMenuBar'),
           type: 'checkbox',
           checked: menubarEnabled,
           click: (item) => onToggleMenubar(item.checked),
         },
-        { type: 'separator' },
-        { role: 'front' },
+        separator,
+        role('front'),
       ],
     }
-    : { role: 'windowMenu' }
+    : {
+      label: t('menu.window'),
+      role: 'window',
+      submenu: [role('minimize'), role('zoom'), role('close')],
+    }
 
   // `role: 'help'` is what macOS hangs its menu search field off, which is where
   // a user goes when they cannot find a command. It shipped as a copy of the app
   // menu on the platforms that had one at all, so Help listed Quit.
   const helpMenu = {
-    role: 'help',
+    ...role('help'),
     submenu: [
-      { label: 'Check for Updates…', click: (_item, win) => onCheckForUpdates(win) },
-      ...(isMac ? [] : [{ type: 'separator' }, { role: 'about' }]),
+      { label: t('menu.checkForUpdates'), click: (_item, win) => onCheckForUpdates(win) },
+      ...(isMac ? [] : [separator, role('about')]),
     ],
   }
 
   return Menu.buildFromTemplate([
     isMac ? appMenu : fileMenu,
     ...(isMac ? [fileMenu] : []),
-    { role: 'editMenu' },
+    editMenu(isMac),
     viewMenu,
     goMenu,
     windowMenu,

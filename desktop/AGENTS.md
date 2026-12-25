@@ -196,13 +196,15 @@ edition's output directory and refuses a parent holding several.
 | `src/browserHost/` | the agent's browser on this Mac: `profile.js` the tabs' session, `host.js` the tabs, `view.js` the tab drawn in the main window, `gate.js` the DevTools gate the engine attaches to, `video.js` the shown tab as H.264 for the stream's viewers (its page `encoder.html`, `encoder.js`, `encoderPreload.js`), `record.js` where it is, `googleSignin.js` Google's sign-in in the person's Chrome, `index.js` the wiring and the bridge's channels (below) |
 | `src/ports.js`, `src/poll.js` | loopback ports and waits on a monotonic clock, shared by the bundled stack and the browser host (outside `src/stack/`, which the hosted edition does not ship) |
 | `src/remoteControl.js` | remote control of this Mac: the helper's login item, its folder, and the confirmation before a pairing (below) |
-| `src/remoteControlState.js` | what remote control reads off the Mac: whether it can run here, the status the app is shown, the menu line. **Pure**, like `policy` |
+| `src/remoteControlState.js` | what remote control reads off the Mac: whether it can run here, the status the app is shown, what the menu says it is doing. **Pure**, like `policy` |
+| `src/language.js` | the language of the shell's own words, followed from the app's `locale` cookie, then the system's. Text a person reads goes in `src/locales/<locale>.json` and is read with `t()` where it is shown, never at module load. A page or dialog already open keeps the words it opened with, but the menu bar page loads again, since it words the notifications; a menu role goes through `role()`, since Electron words its roles in English only. A failed stack's message stays English, with its logs |
+| `src/pageCopy.js` | puts the words on the two local pages, which main opens with their section of the catalog in the query (`pageQuery`) |
 | `src/sender.js` | the window an IPC call came from, for the channels that answer only some pages; `appSenderWindow` for the ones that answer only the app's own main frame, `oursSenderWindow` for the ones the console's main frame may use too (the connector OAuth trio), `gatedIpc` to register a channel behind such a check |
 | `src/platformTraits.js` | every platform fact the menu bar, notification, login-item and closing code acts on, as one object (below). **Pure** |
 | `src/glance.js` | the menu bar feature's root: composes the menu bar window, its icon, notifications and attention, and answers the menu bar page's IPC |
 | `src/menubar.js` | the menu bar window: the panel on macOS and Windows, the Market Glance window on Linux, and its navigation policy |
 | `src/tray.js` | the menu bar icon and the lines beside it: layout per platform, rotation and refresh timers |
-| `src/trayMenu.js` | the icon's menu. **Pure** |
+| `src/trayMenu.js` | the icon's menu. **Pure**, but for the language it is worded in |
 | `src/panelGeometry.js` | where the panel opens, from the icon's bounds and the display. **Pure** |
 | `src/desktopSettings.js` | the desktop settings' shape, validation, merge and what each platform supports. **Pure** |
 | `src/desktopSettingsService.js` | the live settings: a patch applied and broadcast, `onChange` for each feature that acts on one, and their IPC |

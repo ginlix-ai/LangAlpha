@@ -4,6 +4,7 @@ const path = require('node:path')
 const { app, BrowserWindow, clipboard, shell } = require('electron')
 
 const backend = require('./backend')
+const { pageQuery, t } = require('./language')
 const origins = require('./origins')
 const store = require('./store')
 const theme = require('./theme')
@@ -36,7 +37,7 @@ function createSetupWindow({ stack, host }) {
       // with no bundled stack shows the connect form alone, the size it always was.
       height: stack ? 640 : 460,
       resizable: false,
-      title: stack ? 'LangAlpha' : 'Connect to your server',
+      title: stack ? 'LangAlpha' : t('setup.serverTitle'),
       backgroundColor: theme.backgroundFor(store.get('theme')),
       webPreferences: {
         contextIsolation: true,
@@ -49,7 +50,7 @@ function createSetupWindow({ stack, host }) {
     win.webContents.on('will-navigate', (event) => event.preventDefault())
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     win.on('closed', onClosed)
-    win.loadFile(path.join(SETUP_DIR, 'setup.html'))
+    win.loadFile(path.join(SETUP_DIR, 'setup.html'), { query: pageQuery('setup') })
     return win
   }
 

@@ -1,6 +1,7 @@
 'use strict'
 
 const config = require('./config')
+const { t } = require('./language')
 const store = require('./store')
 
 // Which backend this OSS install uses: a server the user named, or the stack the
@@ -112,26 +113,26 @@ function useServer(rawUrl) {
   try {
     parsed = new URL(rawUrl)
   } catch {
-    return { ok: false, error: 'That is not a valid URL.' }
+    return { ok: false, error: t('address.invalid') }
   }
   // The scheme, not just the parse. `new URL('file:///x')` parses, and its origin
   // is the *string* "null", truthy, so it stored fine and the install could never
   // reach its picker again. The setup page prefixes `http://` and probes before it
   // gets here, so this guards the IPC boundary rather than that flow.
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return { ok: false, error: 'Use an http:// or https:// address.' }
+    return { ok: false, error: t('address.scheme') }
   }
   // A path is not part of an origin, and `parsed.origin` drops it silently: the
   // page would probe `https://host/langalpha` and then open `https://host/`.
   // Nothing downstream is path-aware, since `origins` compares origins throughout.
   if ((parsed.pathname && parsed.pathname !== '/') || parsed.search || parsed.hash) {
-    return { ok: false, error: 'Enter the address only, without a path.' }
+    return { ok: false, error: t('address.path') }
   }
   // Dropped by `parsed.origin` exactly as a path is, and invisible to the path
   // check: `https://u:p@host` has pathname '/'. A server that needs basic auth
   // cannot be reached by an origin that no longer carries it.
   if (parsed.username || parsed.password) {
-    return { ok: false, error: 'Enter the address only, without a username or password.' }
+    return { ok: false, error: t('address.userinfo') }
   }
   const before = origin()
   const next = parsed.origin

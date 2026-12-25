@@ -8,10 +8,11 @@ const { randomBytes } = require('node:crypto')
 const { app, dialog, shell, ipcMain } = require('electron')
 
 const config = require('./config')
+const { t } = require('./language')
 const { forDisplay } = require('./redact')
 const { appSenderWindow } = require('./sender')
 const {
-  unsupportedReason, serviceOf, scriptUrlFrom, parseState, pidOf, toStatus, unsupportedStatus, menuView,
+  unsupportedReason, serviceOf, scriptUrlFrom, parseState, pidOf, toStatus, unsupportedStatus, menuState,
 } = require('./remoteControlState')
 
 // ---------------------------------------------------------------------------
@@ -204,20 +205,17 @@ function openLoginItems() {
  * comes back.
  */
 async function confirm(win, host, who, { replacing = false } = {}) {
-  let detail = `This Mac will connect to ${host}. The agent can run commands and change files as ${who}, `
-    + 'even while LangAlpha is closed. Turn it off any time from the LangAlpha menu.'
-  if (replacing) {
-    detail += '\n\nThis Mac is already connected to LangAlpha, perhaps for another account. '
-      + 'Continuing connects it here instead, and any computer using it there stops working '
-      + 'until it is reconnected.'
-  }
+  const detail = [
+    t('remote.confirmDetail', { host, who }),
+    ...(replacing ? [t('remote.confirmReplacing')] : []),
+  ].join('\n\n')
   // No `type`: macOS then shows the app's icon. 'warning' swaps in the
   // system caution triangle, and the page has already shown the warning.
   const options = {
-    title: 'Turn on remote control?',
-    message: `Let LangAlpha's agent use this Mac as ${who}?`,
+    title: t('remote.confirmTitle'),
+    message: t('remote.confirmMessage', { who }),
     detail,
-    buttons: ['Turn On', 'Cancel'],
+    buttons: [t('remote.turnOn'), t('dialog.cancel')],
     defaultId: 1,
     cancelId: 1,
     noLink: true,
@@ -238,7 +236,7 @@ function unsupported(dir, reason) {
     disable: async () => status(),
     pause: status,
     resume: status,
-    menuView: () => null,
+    menuState: () => null,
     watch() {},
     unwatch() {},
   }
@@ -308,8 +306,8 @@ function createRemoteControl({
 
   const failure = (error, message) => ({ ok: false, error, ...(message ? { message } : {}), status: status() })
 
-  function view() {
-    shown = menuView(status())
+  function shownState() {
+    shown = menuState(status())
     return shown
   }
 
@@ -322,8 +320,8 @@ function createRemoteControl({
   function notify() {
     const currentStatus = status()
     for (const listener of observers) listener(currentStatus)
-    const next = menuView(currentStatus)
-    if (next?.line === shown?.line && next?.paused === shown?.paused) return
+    const next = menuState(currentStatus)
+    if (next === shown) return
     shown = next
     onMenuChange()
   }
@@ -589,7 +587,7 @@ function createRemoteControl({
     timer = null
   }
 
-  return { dir, status, enable, disable, pause, resume, menuView: view, watch, unwatch, onStatus }
+  return { dir, status, enable, disable, pause, resume, menuState: shownState, watch, unwatch, onStatus }
 }
 
 /**

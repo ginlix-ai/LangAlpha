@@ -3,6 +3,7 @@
 const http = require('node:http')
 const { randomUUID } = require('node:crypto')
 const { ipcMain, shell } = require('electron')
+const { current, t } = require('./language')
 const origins = require('./origins')
 const { navigate } = require('./navigate')
 const { forDisplay } = require('./redact')
@@ -123,21 +124,21 @@ function isAuthorizeUrl(url) {
 // thing the person standing in the browser ever sees, and "Signed in" for a
 // connector they were authorizing is the same lie in a smaller size.
 const FLOW_TITLES = {
-  signin: ['Signed in', 'Sign-in failed'],
+  signin: ['browserTab.signedIn', 'browserTab.signInFailed'],
   // Not 'Connected': at this point the shell is holding a code it has not yet
   // handed to the backend, so issuer validation, the token exchange, catalog
   // revalidation and the write are all still ahead. Claiming success here left
   // this tab contradicting the app whenever one of those failed.
-  connector: ['Authorization received', 'Connection failed'],
+  connector: ['browserTab.authorized', 'browserTab.connectionFailed'],
 }
 
 function donePage(ok, detail, kind = 'signin') {
   const [good, bad] = FLOW_TITLES[kind] || FLOW_TITLES.signin
-  const title = ok ? good : bad
+  const title = t(ok ? good : bad)
   const body = ok
-    ? 'You can close this tab and return to LangAlpha.'
-    : detail || 'Something went wrong.'
-  return `<!doctype html><meta charset="utf-8"><title>${title}</title>
+    ? t('browserTab.canClose')
+    : detail || t('browserTab.wentWrong')
+  return `<!doctype html><html lang="${current()}"><meta charset="utf-8"><title>${title}</title>
   <body style="margin:0;display:grid;place-items:center;height:100vh;background:#191919;color:#e8e8e8;
                font:15px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif">
     <div style="text-align:center"><h1 style="font-size:19px;margin:0 0 8px">${escapeHtml(title)}</h1>
@@ -231,7 +232,7 @@ function handleCallback(req, res) {
   // arrives for no flow is discarded, and writing the page first told that tab
   // "Signed in" while the app was told nothing at all: the two surfaces the user
   // is looking at disagreed, and the browser was the one that lied.
-  const stale = 'This is no longer the flow in progress. Return to LangAlpha and start it again.'
+  const stale = t('browserTab.stale')
 
   // WHICH flow this code belongs to, asked before anything is spent.
   //
@@ -434,14 +435,14 @@ function makeFlow(kind, win, finish) {
 function armSignin(win, finish) {
   if (pending) {
     clearTimeout(pending.timer)
-    if (pending.win !== win) pending.finish({ error: 'superseded by another flow' })
+    if (pending.win !== win) pending.finish({ error: t('signIn.superseded') })
     pending = null
   }
   const flow = makeFlow('signin', win, finish)
   flow.timer = setTimeout(() => {
     if (pending !== flow) return
     pending = null
-    flow.finish({ error: `timed out after ${FLOW_TIMEOUT_MINUTES} minutes` })
+    flow.finish({ error: t('signIn.timedOut', { minutes: FLOW_TIMEOUT_MINUTES }) })
   }, FLOW_TIMEOUT_MS)
   pending = flow
   return flow
@@ -473,7 +474,7 @@ function startConnectorClock(flow) {
   flow.timer = setTimeout(() => {
     if (connectors.get(flow.id) !== flow) return
     connectors.delete(flow.id)
-    flow.finish({ error: `timed out after ${FLOW_TIMEOUT_MINUTES} minutes` })
+    flow.finish({ error: t('signIn.timedOut', { minutes: FLOW_TIMEOUT_MINUTES }) })
   }, FLOW_TIMEOUT_MS)
 }
 
@@ -530,9 +531,7 @@ function begin(rawUrl, win) {
     // Claimed either way: a window that closed under us still must not have its
     // authorize URL handed to a browser that cannot finish it.
     if (win.isDestroyed()) return true
-    navigate(win, withParam(originalRedirect, 'error',
-      'Sign-in with a provider could not start: this machine would not give the app a local port '
-      + 'to listen on. Signing in with your email and password still works.'))
+    navigate(win, withParam(originalRedirect, 'error', t('signIn.noPort')))
     return true
   }
 
@@ -566,7 +565,7 @@ function begin(rawUrl, win) {
     // in the app beats a dead-end page in the browser.
     const target = code
       ? withParam(originalRedirect, 'code', code)
-      : withParam(originalRedirect, 'error', reason || 'sign-in failed')
+      : withParam(originalRedirect, 'error', reason || t('browserTab.signInFailed'))
     navigate(win, target)
   }
 
@@ -582,7 +581,7 @@ function begin(rawUrl, win) {
     if (pending !== flow) return
     clearTimeout(flow.timer)
     pending = null
-    flow.finish({ error: 'could not open your browser' })
+    flow.finish({ error: t('signIn.noBrowser') })
   })
   return true
 }
