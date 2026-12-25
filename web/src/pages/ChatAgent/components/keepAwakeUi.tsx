@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils';
 import type { Computer } from '@/types/api';
 
 import { useComputer } from '../hooks/useComputers';
-import { useSetKeepAwake } from '../hooks/useKeepAwake';
+import { useSetKeepAwake } from '../hooks/useMachineChoice';
 import { ownConnection, type KeepAwake } from '../utils/computerStatus';
 import { ToggleRow } from './computerParts';
 
@@ -80,7 +80,7 @@ export function KeepAwakeQuestion({ computer, className }: { computer: Computer;
   if (state !== 'unasked') return null;
   const answer = (keepAwake: boolean) => {
     setAnswered(true);
-    mutation.mutate({ computerId: live.computer_id, keepAwake });
+    mutation.mutate({ computerId: live.computer_id, on: keepAwake });
   };
   return <KeepAwakeAsk questionId={questionId} answer={answer} busy={mutation.isPending} className={className} later />;
 }
@@ -121,7 +121,7 @@ export function KeepAwakeSetting({ computer }: { computer: Computer }) {
   const state = keepAwakeOf(computer);
   if (state === 'unoffered') return null;
   const busy = mutation.isPending || computer.status === 'deleted';
-  const save = (keepAwake: boolean) => mutation.mutate({ computerId: computer.computer_id, keepAwake });
+  const save = (keepAwake: boolean) => mutation.mutate({ computerId: computer.computer_id, on: keepAwake });
   return (
     <div data-setting="keepAwake" tabIndex={-1} className="mt-4 outline-hidden">
       {state === 'unasked' ? (

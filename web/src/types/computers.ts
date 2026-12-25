@@ -58,6 +58,15 @@ export interface ComputerSsh {
    *  machine awake or run diagnostics; updating the app on that machine
    *  brings them. Absent from an older server. */
   helper_outdated?: boolean;
+  /** How a Linux machine's helper was installed; null elsewhere and until the
+   *  server looked. Absent, with the three below, from an older server. */
+  helper_install?: 'standalone' | 'package' | null;
+  /** Whether the server updates a standalone helper on its own; null for any other. */
+  helper_auto_update?: boolean | null;
+  /** The Linux helper version the server has, when newer than the machine's. */
+  helper_newer?: string | null;
+  /** The last update of a standalone helper did not work, so it stays on the version before. */
+  helper_update_failed?: boolean;
   /** The tunnel is down because its machine paired again, as with another account or server. Reconnecting brings it back. */
   paired_elsewhere?: boolean;
   /** Answered by the app's helper (remote control of a Mac) rather than the machine's own sshd. */

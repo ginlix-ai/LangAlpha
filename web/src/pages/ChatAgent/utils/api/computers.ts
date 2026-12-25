@@ -267,6 +267,12 @@ export async function setComputerKeepAwake(computerId: string, keepAwake: boolea
   await api.put(`/api/v1/computers/${computerId}/ssh/keep-awake`, { keep_awake: keepAwake });
 }
 
+/** Whether the server updates a Linux machine's standalone helper on its own; every computer on the machine shares it. */
+export async function setHelperAutoUpdate(computerId: string, autoUpdate: boolean): Promise<void> {
+  if (!computerId) throw new Error('Computer ID is required');
+  await api.put(`/api/v1/computers/${computerId}/ssh/helper-updates`, { auto_update: autoUpdate });
+}
+
 /**
  * Ask a connected machine's helper to run its checks, and with `logs` to send
  * its recent log lines too. The answer arrives later on

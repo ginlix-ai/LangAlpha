@@ -377,6 +377,16 @@ function keepAwakeOf(ssh: NonNullable<Computer['ssh']>): KeepAwake {
   return ssh.keep_awake == null ? 'unasked' : ssh.keep_awake ? 'on' : 'off';
 }
 
+/**
+ * What a Linux machine's owner is shown about helper updates: the `switch`
+ * for one the server updates, the `command` for a packaged one once it is
+ * behind. Known without the helper's word, so it stays while that is missing.
+ */
+export function helperUpdatesOf(ssh: Computer['ssh']): 'switch' | 'command' | null {
+  if (ssh?.helper_install === 'standalone') return 'switch';
+  return ssh?.helper_install === 'package' && ssh.helper_newer ? 'command' : null;
+}
+
 function helperOf(computer: ConnectionSubject, hello: boolean): HelperReading | null {
   const { ssh } = computer;
   if (!ssh?.tunnel) return null;

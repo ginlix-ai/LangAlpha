@@ -364,6 +364,17 @@
     "needsComputer": {
       "body": "工作区需要放在一台计算机上，而你还没有计算机。请先添加一台计算机，再创建工作区。"
     },
+    "helperUpdates": {
+      "label": "自动更新辅助程序",
+      "onHint": "{{name}} 空闲时会自动安装新版本，期间会断开几秒。",
+      "onNewer": "{{name}} 空闲后会安装辅助程序 {{newer}}，期间会断开几秒。",
+      "failed": "上次辅助程序更新未成功，{{name}} 仍在使用之前的版本，每天会重试一次。",
+      "offHint": "{{name}} 会保留现在的辅助程序版本。",
+      "offNewer": "辅助程序 {{newer}} 已可用，打开此开关即可安装。",
+      "packageNewer": "辅助程序 {{newer}} 已可用。要立即安装，请在这台机器上运行以下命令。如果开启了系统自动更新，之后也会自动更新辅助程序。",
+      "command": "更新命令",
+      "saveFailed": "无法更改辅助程序更新设置"
+    },
     "connectionDetails": {
       "title": "连接",
       "helper": "辅助程序",
