@@ -591,7 +591,14 @@ class _Run:
         """Wait for the records behind a step's messages to reach the store, or fail the turn."""
         if self.drift is not None:
             raise self.drift
-        await self._unless_crashed(self.store.arrived.wait(uuids, SETTLE_TIMEOUT_S))
+        try:
+            await self._unless_crashed(self.store.arrived.wait(uuids, SETTLE_TIMEOUT_S))
+        except SessionDrift:
+            # The CLI keeps no record of a reply it gave up on, such as one
+            # Claude declined twice: the query's own failure says why.
+            if self._pump.done():
+                await self.finish()
+            raise
         if self.drift is not None:
             raise self.drift
 
