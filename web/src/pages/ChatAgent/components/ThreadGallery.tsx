@@ -469,7 +469,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
           </div>
           <div className="flex items-center gap-2">
             {hasSettings && (
-              <HeaderButton icon={Blocks} onClick={() => setSettingsOpen(true)}>
+              <HeaderButton icon={Blocks} className="tap-target" onClick={() => setSettingsOpen(true)}>
                 {t('chatView:chat.workspaceSettings')}
               </HeaderButton>
             )}

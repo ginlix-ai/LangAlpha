@@ -94,5 +94,9 @@
 .wss-row-trouble { font-size: 0.75rem; overflow-wrap: anywhere; color: var(--color-loss); }
 .wss-attention { border-color: var(--color-warning); color: var(--color-warning); }
 @media (pointer: coarse) {
-  .wss-tabs button, .wss-search { min-height: 44px; }
+  .wss-tabs button,
+  .wss-search,
+  .wss-toolbar button,
+  .wss-group-head h3 button,
+  .wss-attention { min-height: 44px; }
 }

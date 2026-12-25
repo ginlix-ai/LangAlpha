@@ -53,6 +53,8 @@
 .reach-note { margin: 8px 0 0; font-size: 0.75rem; line-height: 1.5; color: var(--color-text-tertiary); }
 .reach-note:empty { display: none; }
 @media (pointer: coarse) {
-  .reach-row, .reach-links button, .reach-search { min-height: 44px; }
+  .reach-row, .reach-links button, .reach-search, .reach-actions > button { min-height: 44px; }
+  /* Padding, not height: the mark stays level with the first line. */
+  .reach-choice { padding: 13px 0; }
   .reach-rows.is-scrolling { max-height: 374px; }
 }
