@@ -21,6 +21,15 @@ pause between, newest first. Safe to stop and rerun: a current turn is read
 back, not projected again, so a rerun after a complete pass projects nothing.
 Prints ids and counts only.
 
+The two kinds of stale row cost differently. Under an old lines epoch alone,
+a turn is projected from its stored slice, which a read does quickly. Under an
+old ``SLICE_KEY`` it is cut from checkpoints again, and the cost grows with
+the thread. ``--recut`` takes only threads with a turn of the second kind, so
+a deploy can run it every time: after a complete pass it projects nothing until
+the cut changes again, and it picks up where a stopped run left off. A stale
+slice no read reaches or can project (off the thread's branch, its checkpoints
+gone) stays under ``left``, and costs one check a run.
+
 A bulk UPDATE of response or query rows (rather than a deploy) leaves every
 key's epoch current but changes the row versions the keys cover, which the
 SQL cannot see; ``--recheck`` confirms every selected thread instead.
@@ -32,6 +41,7 @@ reads checkpoints a batch of turns at a time, so keep the concurrency low:
     /app/.venv/bin/python scripts/utils/backfill_turn_slices.py --apply
     /app/.venv/bin/python scripts/utils/backfill_turn_slices.py --apply --days 60
     /app/.venv/bin/python scripts/utils/backfill_turn_slices.py --apply --thread <id>
+    /app/.venv/bin/python scripts/utils/backfill_turn_slices.py --apply --recut --days 30
     /app/.venv/bin/python scripts/utils/backfill_turn_slices.py --apply --recheck --days 60
 """
 
@@ -42,6 +52,7 @@ import asyncio
 import os
 import sys
 from dataclasses import dataclass
+from typing import Literal
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "src")))
@@ -61,12 +72,16 @@ class Candidate:
     stale: int  # turns whose lines or slice are under an old key
 
 
-async def _threads(args: argparse.Namespace, *, recheck: bool = False) -> list[Candidate]:
+Select = Literal["stale", "recut", "recheck"]
+
+
+async def _threads(args: argparse.Namespace, select: Select = "stale") -> list[Candidate]:
     """Threads with a turn a read would project, most recently active first.
 
     The SQL sees what a deploy changes, not a turn's own inputs: a turn whose
     rows changed after its lines were stored re-projects on its next read.
-    ``recheck`` selects every thread, so ``unserved_turns`` decides alone.
+    ``"recheck"`` selects every thread, so ``unserved_turns`` decides alone.
+    ``"recut"`` selects, and counts, only turns whose slice is under an old key.
     A turn counts by the attempt replay reads (``settled_attempts``); a
     superseded attempt is never projected, so never stored.
     The counts are an upper bound: a turn whose runs are still live stays
@@ -88,7 +103,9 @@ async def _threads(args: argparse.Namespace, *, recheck: bool = False) -> list[C
         "OR NOT starts_with(s.lines_key, %(epoch)s))"
     )
     where.append("t.latest_checkpoint_id IS NOT NULL")
-    if not recheck:
+    if select == "recut":
+        where.append("s.slice_key <> %(slice_key)s")
+    elif select == "stale":
         where.append(stale)
     async with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
@@ -143,9 +160,21 @@ def _tally(threads: list[Candidate]) -> str:
 async def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--apply", action="store_true", help="store; without it, count only")
-    parser.add_argument(
+    parser.set_defaults(select="stale")
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument(
+        "--recut",
+        dest="select",
+        action="store_const",
+        const="recut",
+        help="only threads with a slice cut by older code, which a read "
+        "rebuilds from checkpoints",
+    )
+    which.add_argument(
         "--recheck",
-        action="store_true",
+        dest="select",
+        action="store_const",
+        const="recheck",
         help="confirm every selected thread, not only those the SQL flags "
         "(after a bulk UPDATE of response or query rows)",
     )
@@ -161,9 +190,9 @@ async def main() -> int:
 
 
 async def _run(args: argparse.Namespace) -> int:
-    threads = await _threads(args, recheck=args.recheck)
+    threads = await _threads(args, args.select)
     print(_tally(threads))
-    if not args.apply:
+    if not args.apply or not threads:
         return 0
 
     projected = turns = current = 0
@@ -185,7 +214,8 @@ async def _run(args: argparse.Namespace) -> int:
         f"{len(threads)} candidate threads: {projected} projected ({turns} turns), "
         f"{current} already current, {tally.unavailable} unavailable, {tally.failed} failed"
     )
-    print(f"left: {_tally(await _threads(args))}")
+    left = await _threads(args, "recut" if args.select == "recut" else "stale")
+    print(f"left: {_tally(left)}")
     return 1 if tally.failed else 0
 
 
