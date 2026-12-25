@@ -6,6 +6,9 @@ app=$1
 id=$2
 team=$3
 identity=$4
+# What Finder and System Settings call the folder, escaped for the plists below.
+label=${FILES_LABEL:-LangAlpha Files}
+label=$(printf %s "$label" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')
 [[ "$id" =~ ^[a-zA-Z0-9.-]+$ && "$team" =~ ^[A-Z0-9]{10}$ ]]
 cd "$(dirname "$0")"
 tmp=$(mktemp -d)
@@ -35,13 +38,13 @@ bundle() {
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>$identifier</string>
 <key>CFBundleExecutable</key><string>$name</string>
-<key>CFBundleName</key><string>LangAlpha Files</string>
+<key>CFBundleName</key><string>$label</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>CFBundlePackageType</key><string>$type</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>FilesGroup</key><string>$group</string>
-<key>FilesLabel</key><string>LangAlpha Files</string>
+<key>FilesLabel</key><string>$label</string>
 $extra
 </dict></plist>
 PLIST
