@@ -26,7 +26,8 @@ import hashlib
 import os
 import time
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Coroutine, TypeVar
+from dataclasses import dataclass
+from typing import Any, AsyncIterator, Coroutine, Iterator, Literal, TypeVar
 
 from opentelemetry import context, trace
 from opentelemetry.trace import Status, StatusCode
@@ -38,11 +39,13 @@ from .metrics import (
     hot_path_first_chunk_duration_ms,
     replay_bytes_distribution,
     replay_bytes_emitted,
+    replay_build_duration_ms,
     replay_duration_ms,
     replay_events_distribution,
     replay_events_emitted,
     replay_size_bucket,
     subagent_launches,
+    thread_open_duration_ms,
 )
 
 tracer = trace.get_tracer("langalpha")
@@ -264,6 +267,77 @@ async def observe_background_chat_turn(
             status["value"] = "completed" if ok else "error"
 
 
+#: Whether a replay's page projected turns again: ``none``, no turn did, each
+#: served from its stored lines or, still running, as a stub; ``stale``, at
+#: least one turn's stored lines no longer stood (a deploy that changed the
+#: projection, a row changed since); ``unstored``, turns that had no stored
+#: lines (or a whole page replayed as stubs, which stores none) and none that
+#: were stale.
+ReplayRebuild = Literal["none", "stale", "unstored"]
+
+#: Which page a replay asked for: the newest, as opening a thread does; an
+#: older one, as scrolling up does; or the whole thread, unpaged.
+ReplayPageKind = Literal["newest", "older", "whole"]
+
+#: What an open waited for before the thread: the app's own load, or nothing.
+ThreadOpenStart = Literal["page_load", "in_app"]
+
+
+@dataclass
+class ReplayBuild:
+    """One build's tally. The build's tasks run in copies of the request's
+    context, which all hold this same object."""
+
+    rebuild: ReplayRebuild = "none"
+
+
+_replay_build: contextvars.ContextVar[ReplayBuild | None] = contextvars.ContextVar(
+    "replay_build", default=None
+)
+
+
+@contextlib.contextmanager
+def observe_replay_build(
+    *, source: Literal["private", "public"], page: ReplayPageKind
+) -> Iterator[ReplayBuild]:
+    """Time a replay's page from the first database read to the last line
+    ready to stream, where ``observe_replay_stream`` takes over.
+
+    Records only a page that was built: a refusal or a fault answers with a
+    status, which ``http_server_duration`` counts by route.
+    """
+    build = ReplayBuild()
+    token = _replay_build.set(build)
+    t0 = time.monotonic()
+    try:
+        yield build
+    finally:
+        _replay_build.reset(token)
+    safe_record(
+        replay_build_duration_ms,
+        (time.monotonic() - t0) * 1000.0,
+        {"source": source, "page": page, "rebuild": build.rebuild},
+    )
+
+
+def note_replay_rebuild(*, stale: bool) -> None:
+    """Note that the build in progress projects a turn again, whose stored
+    lines no longer stand (``stale``) or which had none. A projection outside
+    a replay request (the post-turn refresh, the backfill) notes nothing."""
+    build = _replay_build.get()
+    if build is not None and build.rebuild != "stale":
+        build.rebuild = "stale" if stale else "unstored"
+
+
+def record_thread_open(
+    duration_ms: float, *, start: ThreadOpenStart, rebuild: ReplayRebuild
+) -> None:
+    """Record one browser-measured thread open."""
+    safe_record(
+        thread_open_duration_ms, duration_ms, {"start": start, "rebuild": rebuild}
+    )
+
+
 async def observe_replay_stream(
     gen: AsyncIterator[bytes | str],
     *,
@@ -358,7 +432,10 @@ __all__ = [
     "create_task_with_context",
     "observe_chat_stream",
     "observe_background_chat_turn",
+    "note_replay_rebuild",
+    "observe_replay_build",
     "observe_replay_stream",
+    "record_thread_open",
     "emit_subagent_launch",
     "safe_span",
     "safe_aspan",

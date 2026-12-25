@@ -11,6 +11,7 @@
 
 import i18n from '@/i18n';
 import { isOnline } from '@/lib/network';
+import { threadOpening, threadReplayed } from '@/lib/threadOpenTiming';
 import type { AssistantMessage } from '@/types/chat';
 import type { ForkDividerEvent } from '@/types/api';
 import { replayThreadHistory } from '../../utils/api';
@@ -164,6 +165,7 @@ export async function loadConversationHistory(
     rt.lastEventIdRef.current = null;
 
     const threadIdToUse = rt.threadId;
+    const opening = olderPage ? null : threadOpening(threadIdToUse);
 
     // Track pairs being processed - use Map to handle multiple pairs
     const assistantMessagesByPair = new Map<number, string>(); // Map<turn_index, assistantMessageId>
@@ -272,6 +274,7 @@ export async function loadConversationHistory(
         if ('latest_run_id' in event && rt.latestRunEpochRef.current === liveRunEpoch) {
           rt.latestRunIdRef.current = typeof event.latest_run_id === 'string' ? event.latest_run_id : null;
         }
+        threadReplayed(opening, _rawEvent.rebuild);
         return;
       }
 

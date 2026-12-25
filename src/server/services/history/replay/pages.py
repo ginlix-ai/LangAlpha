@@ -67,6 +67,7 @@ from dataclasses import dataclass
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 
+from src.observability import note_replay_rebuild
 from src.server.database import conversation as conversation_db
 from src.server.database.conversation import turn_slices as slices_db
 from src.server.database.conversation.replay_rows import ThreadRows
@@ -341,6 +342,8 @@ async def stub_page(
     Turns that answered and archived nothing are logged as an error with
     ``cause``, the failure that sent the read here: a thread whose turns
     cannot pair is logged only at info, as older threads legitimately are."""
+    # Never served from stored lines, so not a build that found them all.
+    note_replay_rebuild(stale=False)
     queries_by_turn = group_queries(rows.queries)
     turns = sorted(
         ti
@@ -727,5 +730,8 @@ async def _stored_lines(
                     ti,
                     exc_info=True,
                 )
+        # A row without lines is a turn never stored: its slice alone was kept
+        # because it was not final, or for its run claims.
+        note_replay_rebuild(stale=row is not None and row.lines is not None)
         stale.append((ti, anchor))
     return out, stale

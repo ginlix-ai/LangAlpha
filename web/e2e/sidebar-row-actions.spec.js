@@ -64,6 +64,10 @@ test('a keyboard user tabbing into the row keeps its actions in view', async ({ 
 test("the highlight fades as one stripe, its buttons' end with the rest", async ({ page }) => {
   await header(page).hover();
   await expect.poll(() => actionsOpacity(page)).toBe('1');
+  // Slowed first: on a busy machine the whole fade can end before it is read.
+  const client = await page.context().newCDPSession(page);
+  await client.send('Animation.enable');
+  await client.send('Animation.setPlaybackRate', { playbackRate: 0.01 });
   await page.mouse.move(AWAY.x, AWAY.y);
   // Held partway, where the overlay's own ground once was already gone.
   const [row, overlay, rest] = await header(page).evaluate((el) => {
