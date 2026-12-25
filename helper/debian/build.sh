@@ -39,6 +39,8 @@ version=$("$lib/langalpha-helper" --version)
 version=${BASH_REMATCH[1]}-$revision
 install -Dm755 helper/debian/cli "$pkg/usr/bin/langalpha-helper"
 install -Dm644 helper/debian/langalpha-helper@.service "$pkg/usr/lib/systemd/user/langalpha-helper@.service"
+install -Dm644 helper/debian/52langalpha-helper "$pkg/etc/apt/apt.conf.d/52langalpha-helper"
+echo /etc/apt/apt.conf.d/52langalpha-helper > "$pkg/DEBIAN/conffiles"
 install -m755 helper/debian/{postinst,prerm,postrm} "$pkg/DEBIAN/"
 cat > "$pkg/DEBIAN/control" <<EOF
 Package: langalpha-helper

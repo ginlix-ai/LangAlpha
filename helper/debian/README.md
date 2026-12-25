@@ -113,8 +113,15 @@ file and compare its SHA-256 digest with the original. Starting with
 0.2, the helper waits for five seconds without an SFTP request. A
 stalled transfer can still outlast this interval.
 
-Use `sudo apt install --only-upgrade langalpha-helper` with the configured
-source. Each user running the helper should then run
+Where the machine has automatic updates on (`unattended-upgrades`), they
+install new versions of the helper, and of nothing else from this feed: the
+package adds the feed to their allowed origins in
+[`/etc/apt/apt.conf.d/52langalpha-helper`](52langalpha-helper). Packages up
+to 0.6.2-454.1 lack that file, so update those by hand once. To keep
+updating by hand, comment out its line. APT keeps the edit.
+
+By hand, use `sudo apt update && sudo apt install --only-upgrade langalpha-helper`
+with the configured source. Each user running the helper should then run
 `systemctl --user daemon-reload` in their own session to load the updated
 restart policy. This leaves active transfers running. The helper checks
 for executable replacement each minute and the user service restarts
@@ -122,7 +129,9 @@ it after a clean exit. Run `langalpha-helper status` to confirm it returned.
 
 To roll back, install a known compatible package with
 `sudo apt install langalpha-helper=<version>` and reload the user manager.
-Check status again after the restart. Python, browser and workspace
+Run `sudo apt-mark hold langalpha-helper` too, or automatic updates install
+the newest again, and `sudo apt-mark unhold langalpha-helper` to go on with
+them. Check status again after the restart. Python, browser and workspace
 dependencies have separate lifecycles in Computer Settings.
 
 Run `langalpha-helper disconnect` for each deployment under its owning
