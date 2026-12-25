@@ -451,9 +451,10 @@ export function configWithEdits(filled: FilledFrom, payload: McpServerInput | nu
 
   const { name, discovery_uses_secrets: _, ...def } = payload;
   const config: unknown = JSON.parse(filled.config);
-  // A name the config already gives another server would replace that one.
+  // A name another server in the config goes by, once cleaned up as the import
+  // does it, would cost one of the two.
   const { servers } = normalizeMcpServers(config);
-  const free = !servers.some((s) => s.originalName === name && s.originalName !== filled.from);
+  const free = !servers.some((s) => s.name === name && s.originalName !== filled.from);
   return JSON.stringify(
     mapImportServers(
       config,
