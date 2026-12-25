@@ -270,7 +270,7 @@ export function relativeTime(
 }
 
 const weekdayClockTime = createDateFormatter({ weekday: 'long', hour: 'numeric', minute: '2-digit' });
-const monthDayClockTime = createDateFormatter({ month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+export const monthDayClockTime = createDateFormatter({ month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const fullMonthDayClockTime = createDateFormatter({ year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 export const fullDateTime = createDateFormatter({ dateStyle: 'full', timeStyle: 'long' });
 

@@ -14,6 +14,7 @@ import contextlib
 import logging
 import posixpath
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 from typing import (
     Any,
     AsyncIterator,
@@ -36,6 +37,7 @@ from src.server.database.computer import (
 from src.config.encryption import encryption_configured
 from src.config.ssh_release import profiles_available
 from src.server.database.ssh_key_line import record_key_line_note
+from src.server.database.ssh_runtime_note import record_runtime_note, switching_runtime
 from src.server.database.ssh_keys import (
     get_user_ssh_private_key,
     get_user_ssh_public_key,
@@ -169,15 +171,22 @@ async def _record_key_line_note(target: Any, note: Optional[str]) -> None:
     )
 
 
+async def _record_runtime_note(user_id: str, sandbox_id: str, shortfall: Any) -> None:
+    note = shortfall and asdict(shortfall) | {"at": datetime.now(timezone.utc).isoformat()}
+    await record_runtime_note(user_id, sandbox_id, note)
+
+
 def install_client_key_loader() -> None:
     """Give the provider its key loader in this worker, and where a start
-    keeps what the owner is told of the key's line on the machine.
+    keeps what the owner is told of the key's line on the machine and of a
+    Python update that did not install.
 
     Every worker runs this from the lifespan, since a computer's start can land
     on any of them.
     """
     ssh_provider.set_client_key_loader(load_client_key)
     ssh_provider.set_key_line_noticer(_record_key_line_note)
+    ssh_provider.set_runtime_noticer(_record_runtime_note, switching_runtime)
 
 
 async def probe(

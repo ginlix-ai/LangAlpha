@@ -90,6 +90,19 @@ export interface ComputerSsh {
    *  server words it: that it cannot carry a restriction the service asks of
    *  it. Null when there is nothing to say, and from an older server. */
   key_line_note?: string | null;
+  /** A Python update the machine could not take, so it runs on the
+   *  environment it had. Null when there is none, and from an older server. */
+  runtime_note?: ComputerRuntimeNote | null;
+}
+
+export interface ComputerRuntimeNote {
+  /** A kind this build does not know reads as `other`. */
+  kind: 'packages' | 'space' | 'other' | (string & {});
+  packages: string[];
+  /** What stood in the way, in the server's words; empty when not known. */
+  reason: string;
+  /** When it was last tried. */
+  at: string;
 }
 
 /**

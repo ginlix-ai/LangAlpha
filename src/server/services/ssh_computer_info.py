@@ -17,9 +17,10 @@ from pydantic import ValidationError
 from src.config.ssh_release import newer_helper, profiles_available
 from src.server.contracts import tunnel_health
 from src.server.database.ssh_key_line import KEY_LINE_NOTE
+from src.server.database.ssh_runtime_note import RUNTIME_NOTE
 from src.server.database.ssh_tunnels import gateway_settled, get_tunnels
 from src.server.models.computer import ComputerSSHInfo
-from src.server.models.computer_ssh import ComputerSSHHealth
+from src.server.models.computer_ssh import ComputerSSHHealth, ComputerSSHRuntimeNote
 from src.server.services.ssh_computers import SSH_KIND
 from src.server.services.ssh_tunnel_reach import tunnel_of
 from src.server.services.ssh_tunnels import gateway_public_address
@@ -156,6 +157,19 @@ def _warn_unreadable_gateway(error: str) -> None:
     logger.warning("Gateway address unreadable, so no port is shown: %s", error)
 
 
+def _runtime_note(note: Any, computer: Dict[str, Any]) -> Optional[ComputerSSHRuntimeNote]:
+    if not note:
+        return None
+    try:
+        return ComputerSSHRuntimeNote.model_validate(note)
+    except ValidationError as e:
+        # As for a health reading: a newer build may have stored another shape.
+        logger.warning(
+            "Unreadable runtime note on computer %s: %s", computer.get("computer_id"), e
+        )
+        return None
+
+
 def ssh_info(
     computer: Dict[str, Any], tunnels: Optional[Dict[str, Dict[str, Any]]] = None
 ) -> Optional[ComputerSSHInfo]:
@@ -219,5 +233,6 @@ def ssh_info(
         os=config.get("os") or None,
         model=shown.get("model") or None,
         key_line_note=shown.get(KEY_LINE_NOTE) or None,
+        runtime_note=_runtime_note(shown.get(RUNTIME_NOTE), computer),
         **{k: machine.get(k) for k in ("distro", "arch", "cpu", "cores", "memory_bytes")},
     )

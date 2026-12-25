@@ -27,6 +27,7 @@ import { useUpgradingRuntime } from '../hooks/useComputerRuntime';
 import { SystemDependencies } from './SystemDependencies';
 import { RuntimeOptions } from './RuntimeOptions';
 import { RuntimeHealth } from './RuntimeHealth';
+import { RuntimeUpdateNote } from './RuntimeUpdateNote';
 import { PackageManager, RefreshTools, WorkspaceStats } from './WorkspaceControls';
 import { RuntimeSetting } from './RuntimeChoice';
 import { BrowserQualitySetting } from './BrowserQualitySetting';
@@ -238,6 +239,9 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
         <p role={phase === 'failed' ? 'alert' : 'status'} className="computer-detail-copy">
           {t(`computer.options.${phase ?? 'preparing'}`)}
         </p>
+      )}
+      {computer.ssh?.runtime_note && (overview || page === 'runtime' || page === 'check') && (
+        <RuntimeUpdateNote note={computer.ssh.runtime_note} />
       )}
       {canCheck && (overview || page === 'check' || page === 'runtime' || browserPage) && (
           <RuntimeHealth key={computer.computer_id + computer.status + profile} id={computer.computer_id}
