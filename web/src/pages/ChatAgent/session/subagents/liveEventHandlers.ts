@@ -12,6 +12,7 @@ import {
 } from './workflowRunState';
 import type { MessageRecord, ToolCallRecord, ToolCallResultRecord } from '../../hooks/utils/types';
 import { getOrCreateTaskRefs } from '../streamRefs';
+import { withThoughtTokens } from '../stream/stopBubble';
 import { isTaskAgentId } from '../../utils/agentId';
 import { appendTextChunk } from '../stream/textChunks';
 import { addToolCallChunk, hasPreparing, removeLandedToolCall, withoutPending } from '../stream/toolCallChunks';
@@ -46,6 +47,7 @@ export function handleSubagentMessageChunk({
   content,
   finishReason,
   elapsedMs,
+  tokens,
   refs,
   updateSubagentCard,
   atMs,
@@ -57,6 +59,8 @@ export function handleSubagentMessageChunk({
   finishReason: string | undefined;
   /** The server's measured duration on a reasoning complete signal. */
   elapsedMs?: number;
+  /** The estimate for the thought so far, on a reasoning progress signal. */
+  tokens?: number;
   refs: StreamRefs;
   updateSubagentCard: UpdateSubagentCard;
   atMs?: number;
@@ -145,6 +149,12 @@ export function handleSubagentMessageChunk({
 
       taskRefs.messages = updatedMessages;
       updateSubagentCard(taskId, { messages: updatedMessages });
+      return true;
+    } else if (signalContent === 'progress') {
+      const reasoningId = currentReasoningIdRef.current;
+      taskRefs.messages = taskRefs.messages.map((m: MessageRecord) =>
+        m.id === assistantMessageId ? withThoughtTokens(m, reasoningId, tokens) : m);
+      updateSubagentCard(taskId, { messages: taskRefs.messages });
       return true;
     } else if (signalContent === 'complete') {
       if (currentReasoningIdRef.current) {

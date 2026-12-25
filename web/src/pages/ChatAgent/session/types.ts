@@ -58,6 +58,8 @@ interface SSEEvent {
   tool_call_id?: string;
   tool_call_chunks?: Array<{ id?: string; name?: string; args?: string }>;
   finish_reason?: string;
+  /** On a `reasoning_signal` progress: the estimate for the thought so far. */
+  tokens?: number;
   phase?: 'commentary' | 'final_answer';
   artifact_type?: string;
   artifact_id?: string;

@@ -14,6 +14,13 @@ export function readStop(event: SSEEvent): TurnStop {
   return by === 'suspension' || by === 'computer_lost' ? by : true;
 }
 
+/** `msg` with the running token estimate of its open thought. */
+export function withThoughtTokens<T extends MessageRecord>(msg: T, reasoningId: string | null, tokens: number | undefined): T {
+  const thoughts = msg.reasoningProcesses as Record<string, Record<string, unknown>> | undefined;
+  if (!reasoningId || !tokens || !thoughts?.[reasoningId]) return msg;
+  return { ...msg, reasoningProcesses: { ...thoughts, [reasoningId]: { ...thoughts[reasoningId], tokens } } };
+}
+
 // Always-live tools (TaskOutput, WebFetch) spin off `isInProgress` whatever
 // `isStreaming` says, so their rows fold here too.
 function closeToolRows(msg: MessageRecord): Record<string, MessageRecord> {

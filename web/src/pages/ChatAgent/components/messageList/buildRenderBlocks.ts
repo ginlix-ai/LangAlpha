@@ -382,9 +382,12 @@ export function buildRenderBlocks(
               id: seg.reasoningId!,
               content: reasoningContent,
               reasoningStartedAt: proc._startedAt as number | undefined,
+              reasoningTokens: proc.tokens as number | undefined,
               _liveState: 'active',
             });
-          } else {
+          } else if (reasoningContent.trim()) {
+            // A thought that closed with nothing to read leaves no row, as its
+            // replay has none.
             const completedAt = proc._completedAt as number | undefined;
             const completedAge = completedAt ? now - completedAt : Infinity;
 

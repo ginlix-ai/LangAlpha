@@ -47,6 +47,7 @@
   "nReasoning": "{{count}} 次推理",
   "thoughtFor": "思考了 {{duration}}",
   "thinkingFor": "思考中 {{duration}}",
+  "thinkingTokens": "{{label}} · 约 {{tokens}} tokens",
   "andMore": "等更多 …",
   "nStepsCompleted": "已完成 {{count}} 个步骤",
   "reasoning": "推理",

@@ -19,6 +19,8 @@ export interface ReasoningActivityItem extends ActivityIdentity {
   content: string;
   reasoningStartedAt?: number;
   reasoningElapsedMs?: number;
+  /** The estimated tokens of a thought still running, where the model counts them. */
+  reasoningTokens?: number;
 }
 
 export interface ToolActivityItem extends ActivityIdentity {

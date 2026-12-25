@@ -14,21 +14,27 @@ import { readPlanBilled } from '@/lib/claudeCodePlan';
 import { readCliQueue, type CliQueueFrame, type CliQueueSignal } from '@/lib/claudeCodeQueue';
 import { appendNotificationSegmentOnce } from '../../hooks/utils/messageFinalizers';
 import { provenanceEventToRecord, provenanceRecordKey } from './provenance';
+import { withThoughtTokens } from './stopBubble';
 import { appendTextChunk } from './textChunks';
 import { addToolCallChunk, feedCallDraft, hasPreparing, landCallDraft, removeLandedToolCall, withoutCallDraft, withoutPending, withoutStreamDrafts } from './toolCallChunks';
 import { widgetSegmentId } from './widgetIds';
 import type { StreamRefs, ToolCallChunkRecord } from '../streamRefs';
 
+/** Whether `msg` holds the open thought. After a drop that is the bubble the
+ *  dropped stream left, not the one the resumed stream writes to. */
+const holdsThought = (msg: MessageRecord, reasoningId: string): boolean =>
+  !!(msg.reasoningProcesses as Record<string, unknown> | undefined)?.[reasoningId];
+
 /**
  * Handles reasoning signal events during streaming
  * @param {Object} params - Handler parameters
  * @param {string} params.assistantMessageId - ID of the assistant message being updated
- * @param {string} params.signalContent - Signal content ('start' or 'complete')
+ * @param {string} params.signalContent - Signal content ('start', 'progress' or 'complete')
  * @param {Object} params.refs - Refs object with contentOrderCounterRef, currentReasoningIdRef
  * @param {Function} params.setMessages - State setter for messages
  * @returns {boolean} True if event was handled
  */
-export function handleReasoningSignal({ assistantMessageId, signalContent, refs, setMessages, eventId, elapsedMs }: {
+export function handleReasoningSignal({ assistantMessageId, signalContent, refs, setMessages, eventId, elapsedMs, tokens }: {
   assistantMessageId: string;
   signalContent: string;
   refs: StreamRefs;
@@ -36,6 +42,8 @@ export function handleReasoningSignal({ assistantMessageId, signalContent, refs,
   eventId?: number | null;
   /** The server's measured duration on a complete signal. */
   elapsedMs?: number;
+  /** The estimate for the thought so far, on a progress signal. */
+  tokens?: number;
 }): boolean {
   const { contentOrderCounterRef, currentReasoningIdRef } = refs;
   // Read on arrival, not inside the updater. React defers the updater to the
@@ -85,25 +93,29 @@ export function handleReasoningSignal({ assistantMessageId, signalContent, refs,
       })
     );
     return true;
+  } else if (signalContent === 'progress') {
+    const reasoningId = currentReasoningIdRef.current;
+    setMessages((prev: MessageRecord[]) =>
+      prev.map((msg) => withThoughtTokens(msg, reasoningId, tokens))
+    );
+    return true;
   } else if (signalContent === 'complete') {
     // Reasoning process has completed - clear title so icon shows "Reasoning"
     if (currentReasoningIdRef.current) {
       const reasoningId = currentReasoningIdRef.current;
       setMessages((prev: MessageRecord[]) =>
         prev.map((msg: MessageRecord) => {
-          if (msg.id !== assistantMessageId) return msg;
+          if (!holdsThought(msg, reasoningId)) return msg;
 
-          const reasoningProcesses = { ...((msg.reasoningProcesses as Record<string, Record<string, unknown>>) || {}) };
-          if (reasoningProcesses[reasoningId]) {
-            const startedAt = reasoningProcesses[reasoningId]._startedAt as number | undefined;
-            reasoningProcesses[reasoningId] = {
-              ...reasoningProcesses[reasoningId],
-              isReasoning: false,
-              reasoningComplete: true,
-              _completedAt: completedAt,
-              elapsedMs: elapsedMs ?? (startedAt && !fromBacklog ? completedAt - startedAt : undefined),
-            };
-          }
+          const reasoningProcesses = { ...(msg.reasoningProcesses as Record<string, Record<string, unknown>>) };
+          const startedAt = reasoningProcesses[reasoningId]._startedAt as number | undefined;
+          reasoningProcesses[reasoningId] = {
+            ...reasoningProcesses[reasoningId],
+            isReasoning: false,
+            reasoningComplete: true,
+            _completedAt: completedAt,
+            elapsedMs: elapsedMs ?? (startedAt && !fromBacklog ? completedAt - startedAt : undefined),
+          };
 
           return {
             ...msg,
@@ -121,14 +133,12 @@ export function handleReasoningSignal({ assistantMessageId, signalContent, refs,
 /**
  * Handles reasoning content chunks during streaming
  * @param {Object} params - Handler parameters
- * @param {string} params.assistantMessageId - ID of the assistant message being updated
  * @param {string} params.content - Reasoning content chunk
  * @param {Object} params.refs - Refs object with currentReasoningIdRef
  * @param {Function} params.setMessages - State setter for messages
  * @returns {boolean} True if event was handled
  */
-export function handleReasoningContent({ assistantMessageId, content, refs, setMessages }: {
-  assistantMessageId: string;
+export function handleReasoningContent({ content, refs, setMessages }: {
   content: string;
   refs: StreamRefs;
   setMessages: SetMessages;
@@ -139,17 +149,14 @@ export function handleReasoningContent({ assistantMessageId, content, refs, setM
     const reasoningId = currentReasoningIdRef.current;
     setMessages((prev: MessageRecord[]) =>
       prev.map((msg: MessageRecord) => {
-        if (msg.id !== assistantMessageId) return msg;
+        if (!holdsThought(msg, reasoningId)) return msg;
 
-        const reasoningProcesses = { ...((msg.reasoningProcesses as Record<string, Record<string, unknown>>) || {}) };
-        if (reasoningProcesses[reasoningId]) {
-          const newContent = ((reasoningProcesses[reasoningId].content as string) || '') + content;
-          reasoningProcesses[reasoningId] = {
-            ...reasoningProcesses[reasoningId],
-            content: newContent,
-            isReasoning: true,
-          };
-        }
+        const reasoningProcesses = { ...(msg.reasoningProcesses as Record<string, Record<string, unknown>>) };
+        reasoningProcesses[reasoningId] = {
+          ...reasoningProcesses[reasoningId],
+          content: ((reasoningProcesses[reasoningId].content as string) || '') + content,
+          isReasoning: true,
+        };
 
         return { ...msg, reasoningProcesses };
       })

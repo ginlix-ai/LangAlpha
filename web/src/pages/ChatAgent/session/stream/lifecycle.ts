@@ -233,7 +233,9 @@ export const reconnectToStream = async (
   // Create assistant message placeholder for reconnection
   const assistantMessageId = `assistant-reconnect-${Date.now()}`;
   rt.contentOrderCounterRef.current = 0;
-  rt.currentReasoningIdRef.current = null;
+  // A mid-stream drop resumes inside the thought it cut, whose frames find the
+  // bubble that holds it. Any other attach replays the run, thoughts included.
+  if (runId !== undefined) rt.currentReasoningIdRef.current = null;
   rt.currentToolCallIdRef.current = null;
 
   // Strip interrupt segments populated by history replay before the reconnect stream
