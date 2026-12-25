@@ -549,6 +549,12 @@ describe('a pack that clashes in the file panel', () => {
     await expect(import('@/pages/ChatAgent/components/filePanel/tabKinds')).rejects.toThrow('file panel tab bodies: q draws "mine", which no kind of its own names');
   });
 
+  it('fails the sources where two packs serve one kind under one name', async () => {
+    const source = { kind: 'chart' as const, name: 'paper', load: async () => { throw new Error('unused'); } };
+    packs([['p', { ...tabs(), sources: [source] }], ['q', { ...tabs('theirs'), sources: [source] }]]);
+    await expect(import('@/pages/ChatAgent/components/filePanel/tabKinds')).rejects.toThrow('file panel sources for "chart": "paper" is claimed by p and by q');
+  });
+
   it('fails the launchers on a key base or another pack holds, naming both owners', async () => {
     packs([['p', { ...tabs(), launchers: [launcher('browser')] }]]);
     await expect(import('@/pages/ChatAgent/components/filePanel/tabKinds')).rejects.toThrow('file panel launchers: "browser" is claimed by base and by p');

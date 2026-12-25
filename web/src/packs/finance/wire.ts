@@ -4,6 +4,7 @@ import type { OrderProposal } from '@/types/sse';
 import type { ThreadQuote } from './chat/threadQuotesContext';
 import type { WakeupOrder, WakeupPrice } from './wakeups/types';
 import type { PriceFormFields, PriceTriggerConfig } from './automations/types';
+import type { ReplayFeed } from './replay/replayFeed';
 
 declare module '@/packs/wire' {
   interface PackRequestContext {
@@ -35,6 +36,11 @@ declare module '@/packs/wire' {
     /** The price a price wakeup's distance is read at, which follows its
      *  ticker closer than the listing; null for the monitor's own reading. */
     wakeupPrice?(symbol: string): number | null;
+  }
+
+  interface PackTabFeeds {
+    /** An account the chart tab replays. */
+    chart: ReplayFeed;
   }
 
   interface PackWakeupKinds {
