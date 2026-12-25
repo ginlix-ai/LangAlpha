@@ -7,6 +7,8 @@
  * - Plain text error messages
  */
 
+import type { Translate } from '@/api/refusals/words';
+
 export interface ParsedError {
   title: string;
   detail: string | null;
@@ -14,9 +16,9 @@ export interface ParsedError {
   statusCode: number | null;
 }
 
-export function parseErrorMessage(raw: string): ParsedError {
+export function parseErrorMessage(raw: string, t: Translate): ParsedError {
   if (!raw || typeof raw !== 'string') {
-    return { title: 'An error occurred', detail: null, model: null, statusCode: null };
+    return { title: t('chatView:chat.errorTitle.generic'), detail: null, model: null, statusCode: null };
   }
 
   // Try to extract model name: Error calling model 'model-name'
@@ -34,7 +36,7 @@ export function parseErrorMessage(raw: string): ParsedError {
   if (nestedMessage) {
     // Build a clean title from the error type
     const errorType = extractErrorType(raw);
-    const title = errorType || (statusCode ? `Error ${statusCode}` : 'Request failed');
+    const title = errorType || (statusCode ? t('chatView:chat.errorTitle.status', { code: statusCode }) : t('chatView:chat.errorTitle.request'));
     return { title, detail: nestedMessage, model, statusCode };
   }
 
@@ -55,7 +57,7 @@ export function parseErrorMessage(raw: string): ParsedError {
       detail = detail.replace(/^\{.*\}$/s, '').trim() || detail;
     }
 
-    const title = errorType || (statusCode ? `Error ${statusCode}` : 'Model error');
+    const title = errorType || (statusCode ? t('chatView:chat.errorTitle.status', { code: statusCode }) : t('chatView:chat.errorTitle.model'));
     return { title, detail: detail || null, model, statusCode };
   }
 
@@ -69,23 +71,23 @@ export function parseErrorMessage(raw: string): ParsedError {
     if (/^(Daily credit limit|Active workspace limit)/i.test(raw)) {
       return { title: raw, detail: null, model, statusCode: statusCode || 429 };
     }
-    return { title: 'Rate limit exceeded', detail: text, model, statusCode: statusCode || 429 };
+    return { title: t('chatView:chat.errorTitle.rateLimit'), detail: text, model, statusCode: statusCode || 429 };
   }
 
   // Authentication pattern
   if (/auth|unauthorized|forbidden|api.?key/i.test(raw)) {
-    return { title: 'Authentication error', detail: text, model, statusCode: statusCode || 401 };
+    return { title: t('chatView:chat.errorTitle.auth'), detail: text, model, statusCode: statusCode || 401 };
   }
 
   // The model SDKs' own wording: "Error code: 400 - text", "400 text".
   const sdkMatch = text.match(/^(?:Error code: )?([45]\d{2}) (?:- )?([^{].*)$/s);
   if (sdkMatch) {
-    return { title: `Error ${sdkMatch[1]}`, detail: sdkMatch[2], model, statusCode };
+    return { title: t('chatView:chat.errorTitle.status', { code: sdkMatch[1] }), detail: sdkMatch[2], model, statusCode };
   }
 
   // Fallback: keep the raw message but cap length for the title
   if (raw.length > 100) {
-    return { title: 'Something went wrong', detail: raw, model, statusCode };
+    return { title: t('chatView:chat.errorTitle.unknown'), detail: raw, model, statusCode };
   }
 
   return { title: raw, detail: null, model, statusCode };

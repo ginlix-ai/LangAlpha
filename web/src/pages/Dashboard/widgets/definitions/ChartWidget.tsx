@@ -65,6 +65,7 @@ import type { WidgetRenderProps, WidgetSettingsProps } from '../types';
 import { useWidgetContextExport } from '@/lib/chatContext/contextSnapshot';
 import {
   serializeOhlcvToMarkdown,
+  ohlcvFigures,
   summarizeOhlcv,
 } from '../framework/snapshotSerializers';
 import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
@@ -242,6 +243,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
       }));
       const tableBody = serializeOhlcvToMarkdown(ohlcv);
       const summary = summarizeOhlcv(ohlcv);
+      const figures = ohlcvFigures(ohlcv);
       const summaryLine = summary ? `\n<summary>${summary}</summary>` : '';
       const text = wrapWidgetContext(
         'markets.chart',
@@ -270,7 +272,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
         widget_type: 'markets.chart',
         widget_id: instance.id,
         label: labelBits.filter(Boolean).join(' · '),
-        description: summary || `${ohlcv.length} bars`,
+        description: figures ? t('dashboard:widgets.context.ohlcv', figures) : t('dashboard:widgets.context.bars', { count: 0 }),
         captured_at: new Date().toISOString(),
         text,
         data: { bars: ohlcv, symbol: config.symbol, interval: config.interval, chartType: config.chartType },

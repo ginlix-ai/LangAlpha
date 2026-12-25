@@ -562,8 +562,8 @@ describe('useChatMessages – /turns entries named by turn_index', () => {
     expect(result.current.messageError).toBeNull();
     const replies = result.current.messages.filter((m) => m.role === 'assistant') as AssistantMessage[];
     expect(replies.map((m) => [m.structuredError?.message, !!m.error])).toEqual([
-      ['Failed to send message. Please try again.', true],
-      ['Failed to send message. Please try again.', true],
+      ['chatView:chat.sendFailedRetry', true],
+      ['chatView:chat.sendFailedRetry', true],
     ]);
   });
 
@@ -575,8 +575,8 @@ describe('useChatMessages – /turns entries named by turn_index', () => {
       { message: 'chatView:chat.busyRunning', kind: 'notice' }],
     ['with the action it offers', { status: 402, errorInfo: { message: 'Add a key.', link: { url: '/settings', label: 'Settings' } } },
       { message: 'Add a key.', links: [{ url: '/settings', label: 'Settings' }] }],
-    ['as too large, in the words the transport gave it', { status: 413, message: 'Files too large. Try smaller files or fewer attachments.' },
-      'Files too large. Try smaller files or fewer attachments.'],
+    ['as too large, in the view\'s words', { status: 413, message: 'Files too large. Try smaller files or fewer attachments.' },
+      'chatView:chat.sendTooLarge'],
   ])('keeps the banner of a send the server refused %s', async (_case, refusal, banner) => {
     const hook = renderHookWithProviders(() => useChatMessages('ws-test'));
     await settleMountLoad();

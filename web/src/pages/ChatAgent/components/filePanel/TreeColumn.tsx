@@ -9,7 +9,6 @@ import { cn } from '@/lib/utils';
 import { Loader } from '@/components/ui/loader';
 import type { ContextPayload } from '@/components/ui/chat-input.types';
 import type { ContextMenuData } from './types';
-import { SORT_OPTIONS } from './fileMeta';
 import { DirectoryNode } from './DirectoryNode';
 import { useTreeKeyboard } from './useTreeKeyboard';
 import type { TreeFilter } from './useTreeFilter';
@@ -19,6 +18,13 @@ import type { PreviewEntry } from './usePreviews';
 import type { PanelLauncher } from './panelLaunchers';
 import './TreeColumn.css';
 import './portChip.css';
+
+/** How the listing can be ordered (`sortFiles`). */
+const SORT_OPTIONS = [
+  { value: 'name-asc', labelKey: 'filePanel:sort.nameAsc' },
+  { value: 'name-desc', labelKey: 'filePanel:sort.nameDesc' },
+  { value: 'type', labelKey: 'filePanel:sort.type' },
+];
 
 export interface TreeColumnProps {
   /** The three models the column is a view of. */
@@ -230,7 +236,7 @@ export function TreeColumn(props: TreeColumnProps): React.ReactElement {
                         className={`file-panel-sort-item ${filter.sortBy === opt.value ? 'active' : ''}`}
                         onClick={() => onSort(opt.value)}
                       >
-                        {opt.label}
+                        {t(opt.labelKey)}
                       </button>
                     ))}
                   </div>
@@ -341,7 +347,7 @@ export function TreeColumn(props: TreeColumnProps): React.ReactElement {
                 className={`file-panel-chip open-style:control-voice ${filter.filterType === type ? 'active' : ''}`}
                 onClick={() => filter.setFilterType(filter.filterType === type ? 'All' : type)}
               >
-                {type}
+                {t(`filePanel:fileType.${type}`)}
               </button>
             ))}
           </div>
@@ -423,7 +429,9 @@ export function TreeColumn(props: TreeColumnProps): React.ReactElement {
             <p className="file-panel-empty-note px-3 py-6 text-center text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('filePanel:noFilesYet')}</p>
           ) : showList && filter.filteredSortedFiles.length === 0 ? (
             <p className="file-panel-empty-note px-3 py-6 text-center text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-              {trimmed ? t('filePanel:noSearchMatches') : t('filePanel:noTypeMatches', { type: filter.filterType.toLowerCase() })}
+              {trimmed || filter.filterType === 'All'
+                ? t('filePanel:noSearchMatches')
+                : t('filePanel:noTypeMatches', { type: t(`filePanel:fileType.${filter.filterType}`).toLowerCase() })}
             </p>
           ) : (
             filter.fileTree.map((node) => (

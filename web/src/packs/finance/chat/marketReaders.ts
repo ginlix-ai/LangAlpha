@@ -3,6 +3,7 @@
  * `cardReaders` does for the base's cards; how a figure prints is
  * `marketWords`.
  */
+import type { TFunction } from 'i18next';
 import { resolveCurrency, isIndexListing, onUSTradeCalendar, quoteCurrency, quotePlaces, timezoneForSymbol, tradeDayChartSec, venueTradeDate, type ChartBar } from '@/lib/bars';
 import { resolveDualName } from '@/lib/displayName';
 import { sessionFields } from '@/lib/quotes/quoteAdapters';
@@ -11,6 +12,7 @@ import { parseCalendarDay } from '@/lib/format';
 import { asQuoteTier, hasFreshnessFields, isLiveRow, type FreshnessFields } from '@/lib/freshness';
 import { dateStrInTz, utcMsToChartSec } from '@/lib/utils';
 import type { Freshness } from '@/types/market';
+import { sectorLabel } from './marketWords';
 import { percentMove } from '@/lib/priceMove';
 import { finite, isRecord, record, records, text } from '@/pages/ChatAgent/components/charts/cardReaders';
 
@@ -131,24 +133,15 @@ export function indexRows(artifact: Record<string, unknown> | undefined): IndexR
   });
 }
 
-const SECTOR_ABBREVIATIONS: Record<string, string> = {
-  'Information Technology': 'Info. Technology',
-  'Consumer Discretionary': 'Cons. Discretionary',
-  'Consumer Cyclical': 'Cons. Cyclical',
-  'Consumer Defensive': 'Cons. Defensive',
-  'Communication Services': 'Comm. Services',
-  'Financial Services': 'Financial Svcs',
-};
-
 /** The sectors as `TermBars` draws them, best first. Under half a hundredth is
  *  no move: no bar, and an unsigned 0.00%. */
-export function sectorRows(artifact: Record<string, unknown> | undefined): { label: string; value: number; text: string }[] {
+export function sectorRows(artifact: Record<string, unknown> | undefined, t: TFunction): { label: string; value: number; text: string }[] {
   return records(artifact?.sectors)
     .map((s) => ({ name: text(s.sector) ?? 'N/A', value: finite(s.changePercentage) ?? 0 }))
     .sort((a, b) => b.value - a.value)
     .map(({ name, value }) => {
       const { dir, sign, size } = percentMove(value);
-      return { label: SECTOR_ABBREVIATIONS[name] || name, value: dir === 'flat' ? 0 : value, text: `${sign}${size}` };
+      return { label: sectorLabel(name, t, 'short'), value: dir === 'flat' ? 0 : value, text: `${sign}${size}` };
     });
 }
 

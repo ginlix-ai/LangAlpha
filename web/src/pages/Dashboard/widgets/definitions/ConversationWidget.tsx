@@ -108,7 +108,7 @@ function ConversationWidget({ instance }: WidgetRenderProps<ConversationConfig>)
         widget_type: 'agent.conversation',
         widget_id: instance.id,
         label: t('dashboard:widgets.conversation.title'),
-        description: workspaceName ?? 'no workspace',
+        description: workspaceName ?? t('dashboard:widgets.context.noWorkspace'),
         captured_at: new Date().toISOString(),
         text,
         data: {

@@ -165,8 +165,8 @@ export function useChatInput({ composing = false }: { composing?: boolean } = {}
       console.error('Error with workspace:', error);
       toast({
         variant: 'destructive',
-        title: 'Error',
-        description: 'Failed to access workspace. Please try again.',
+        title: t('common.error'),
+        description: t('dashboard:workspaceFailed'),
       });
     } finally {
       setIsLoading(false);

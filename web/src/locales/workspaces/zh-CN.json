@@ -161,5 +161,8 @@
       "moveFailed": "没能移动 {{name}}，请重试。",
       "loadFailed": "没能加载这里的 Bot。"
     }
-  }
+  },
+  "filesUploaded_one": "已上传 {{count}} 个文件",
+  "filesUploaded_other": "已上传 {{count}} 个文件",
+  "filesFailed": "{{count}} 个失败"
 }

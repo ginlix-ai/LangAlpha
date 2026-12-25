@@ -90,7 +90,6 @@
     "detectedSse": "通过旧版 SSE 访问的远程连接器",
     "filledFrom": "已从“{{name}}”填充。",
     "filledFromMore_other": "已从“{{name}}”填充。配置中还有 {{count}} 个连接器，可用“导入 JSON”一次添加。",
-    "pasteNoServer": "粘贴的配置里没有找到连接器。",
     "nameLabel": "名称",
     "namePlaceholder": "my_server",
     "nameHint": "字母、数字和下划线。已根据地址推荐，可自行修改。",
@@ -166,7 +165,16 @@
     "urlUserinfo": "请从地址中去掉用户名和密码，改为通过请求头发送密钥。",
     "urlSecret": "密钥不能放在地址里，请改为通过请求头添加。",
     "urlMalformed": "这不是完整的地址，请检查是否有拼写错误。",
-    "importNotAdded": "导入时未添加这个连接器："
+    "importNotAdded": "导入时未添加这个连接器：",
+    "urlRequired": "请输入地址。",
+    "openQuote": "命令里有一个引号没有闭合。",
+    "commandRequired": "请输入命令。",
+    "textTooLong": "最多 {{max}} 个字符。",
+    "invalidValue": "这里不能使用这个值。",
+    "envKeyInvalid": "“{{name}}”不能用作变量名。请以字母或下划线开头，其后使用字母、数字、- 或 _。",
+    "headerNameInvalid": "“{{name}}”不能用作请求头名称。请以字母或下划线开头，其后使用字母、数字、- 或 _。",
+    "secretRefMalformed": "密钥引用不完整，请写成 ${vault:NAME}。",
+    "hostVariable": "这里不会替换 $NAME 这样的变量。请直接填写值，或用 ${vault:NAME} 引用已保存的密钥。"
   },
   "probe": {
     "checking": "正在检查连接器…",
@@ -235,7 +243,12 @@
     "enable": "开启",
     "enabled": "已开启",
     "enableHint": "导入的连接器默认关闭。开启后即可在你的工作区中使用。每个连接器在添加前都已通过检查。",
-    "fix": "修正"
+    "fix": "修正",
+    "noServers": "没有找到连接器。配置应为 {\"mcpServers\": { … }} 的形式。",
+    "badName": "配置中有一个连接器没有名称。",
+    "notObject": "“{{name}}”不是有效的连接器配置：它的值应为 JSON 对象。",
+    "unknownType": "“{{name}}”的类型不受支持：{{type}}。",
+    "noTransport": "“{{name}}”需要填写命令或地址。"
   },
   "check": {
     "failedLead_other": "未保存。以下连接器未通过检查：",

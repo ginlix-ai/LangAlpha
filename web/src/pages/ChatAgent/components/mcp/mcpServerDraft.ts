@@ -11,7 +11,7 @@ import {
   type HeaderRow,
   type KvRow,
 } from './McpKeyValueEditor';
-import { EXPOSURE_MODES, collectVaultRefs, validateRemoteUrl } from './mcpSchemas';
+import { EXPOSURE_MODES, collectVaultRefs, remoteUrlProblem, type Problem } from './mcpSchemas';
 import type { McpServerDraft, McpServerInput, McpTransport } from '../../utils/api';
 
 /**
@@ -71,7 +71,7 @@ export type Draft =
       filled?: FilledFrom;
     }
   | { kind: 'stdio'; entry: string; headers: HeaderRow[]; env: KvRow[]; filled?: FilledFrom }
-  | { kind: 'invalid'; entry: string; note: string; headers: HeaderRow[]; env: KvRow[] };
+  | { kind: 'invalid'; entry: string; problem: Problem; headers: HeaderRow[]; env: KvRow[] };
 
 /** The form fields that are not part of the server's address. */
 export interface DraftMeta {
@@ -144,11 +144,11 @@ export function entryChanged(draft: Draft, raw: string): Draft {
   if (parsed.kind === 'empty') {
     return { kind: 'empty', entry: raw, headers: draft.headers, env: draft.env };
   }
-  if (parsed.kind === 'json-error' || parsed.kind === 'command-error') {
+  if (parsed.kind === 'invalid') {
     return {
       kind: 'invalid',
       entry: raw,
-      note: parsed.error,
+      problem: parsed.problem,
       headers: draft.headers,
       env: draft.env,
     };
@@ -315,36 +315,8 @@ export function commandChanged(body: McpServerInput | null, initial: McpServerDr
  */
 export function probeTarget(draft: Draft): { url: string; headers: Record<string, string> } | null {
   const url = draftUrl(draft);
-  if (draft.kind !== 'remote' || draft.transport === 'sse' || validateRemoteUrl(url) !== null) return null;
+  if (draft.kind !== 'remote' || draft.transport === 'sse' || remoteUrlProblem(url) !== null) return null;
   return { url, headers: draftHeaderMap(draft) };
-}
-
-/** Why the address policy refuses a remote address, by what the user changes. */
-export type RemoteUrlProblem = 'scheme' | 'local' | 'userinfo' | 'secret' | 'malformed';
-
-/**
- * Which fix a refused address needs, read in `validateRemoteUrl`'s own order
- * and only once it has refused, so this can never refuse what the policy (and
- * the backend's `validate_remote_url`, which it mirrors) would let through. An
- * `http://` address that https alone would not rescue is reported for what
- * still blocks it: told to switch the scheme, the user of `http://localhost`
- * would only meet the next refusal.
- */
-export function remoteUrlProblem(url: string): RemoteUrlProblem | null {
-  if (!url || validateRemoteUrl(url) === null) return null;
-  if (url.includes('${')) return 'secret';
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return 'malformed';
-  }
-  if (parsed.protocol !== 'https:') {
-    if (parsed.protocol !== 'http:') return 'scheme';
-    return remoteUrlProblem(`https:${url.slice('http:'.length)}`) ?? 'scheme';
-  }
-  if (parsed.username || parsed.password) return 'userinfo';
-  return 'local';
 }
 
 /**

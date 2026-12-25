@@ -136,7 +136,7 @@ function TurnErrorCard({ err, planActions }: { err: StructuredError; planActions
   if (err.kind === 'internal') {
     return <ErrorDisplay parsed={{ title: t('chatView:chat.errorInternalHeadline'), detail: err.message || null, model: null, statusCode: null }} />;
   }
-  return <ErrorDisplay parsed={parseErrorMessage(err.message)} />;
+  return <ErrorDisplay parsed={parseErrorMessage(err.message, t)} />;
 }
 
 /** A failure's headline alone, read as its card reads it (`TurnErrorCard`),
@@ -146,7 +146,7 @@ function turnFailureHeadline(err: StructuredError, t: TFunction, modelName: (mod
   return err.kind === 'notice' || err.ruleStop ? err.message
     : err.kind === 'upstream' ? upstreamFailureCopy(err, t, modelName).headline
       : err.kind === 'internal' ? t('chatView:chat.errorInternalHeadline')
-        : parseErrorMessage(err.message).title;
+        : parseErrorMessage(err.message, t).title;
 }
 
 /** Failures a bot's chat keeps as their card rather than a line: a plan's

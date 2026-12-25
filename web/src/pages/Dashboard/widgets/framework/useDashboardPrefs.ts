@@ -4,6 +4,7 @@ import { initialGrid } from './widgetFit';
 import { useStorageUser } from '@/lib/userStorage';
 import { usePreferences } from '@/hooks/usePreferences';
 import { PREFERENCE_MUTATION_KEY } from '@/hooks/useUpdatePreferences';
+import { useTranslation } from 'react-i18next';
 import { useToast } from '@/components/ui/use-toast';
 import { queryKeys } from '@/lib/queryKeys';
 import { BROADCAST_CHANNEL, useDashboardPrefsWriter } from './dashboardPrefsWriter';
@@ -29,6 +30,7 @@ function isDashboardWrite(variables: unknown): boolean {
 export function useDashboardPrefs() {
   const { preferences, isLoading, isLoaded } = usePreferences();
   const { writeDashboardPrefs, isPending } = useDashboardPrefsWriter();
+  const { t } = useTranslation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
@@ -136,14 +138,14 @@ export function useDashboardPrefs() {
           heldAdjust.current = false;
           toast({
             variant: 'destructive',
-            title: 'Couldn’t save dashboard',
-            description: 'Your latest change didn’t sync. We restored the last saved layout.',
+            title: t('dashboard:saveFailed'),
+            description: t('dashboard:saveFailedBody'),
           });
           runReplay();
         },
       });
     },
-    [writeDashboardPrefs, preferences, runReplay, toast]
+    [writeDashboardPrefs, preferences, runReplay, toast, t]
   );
 
   // While an edit waits on its debounce or its write, local is ahead of the

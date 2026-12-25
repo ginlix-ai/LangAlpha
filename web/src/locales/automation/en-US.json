@@ -220,5 +220,7 @@
   "freqDays": "Days of the week",
   "monthDay": "{{day}}",
   "lastDay": "Last day",
-  "skipsShortMonths": "Months shorter than {{day}} days are skipped. Choose Last day to run at the end of every month."
+  "skipsShortMonths": "Months shorter than {{day}} days are skipped. Choose Last day to run at the end of every month.",
+  "censusFinished_one": "{{count}} finished",
+  "censusFinished_other": "{{count}} finished"
 }

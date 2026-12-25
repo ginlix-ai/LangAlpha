@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
 import { registerAuthReset } from '@/lib/authResets';
 import { Loader } from '@/components/ui/loader';
 import { useContainerWidth } from '@/hooks/useNarrowContainer';
@@ -97,6 +98,8 @@ function widgetHeightKey(html: string, data?: Record<string, string>): string {
 export default function InlineWidget({
   html, title, prompts, data, widgetId, base, handoffHeight, onShown, caption,
 }: InlineWidgetProps) {
+  const { t } = useTranslation();
+  const name = title || t('bots:deliverables.widget.untitled');
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [zoom, setZoom] = useState<{ src: string; alt?: string } | null>(null);
   // The expanded view while it is open or closing, which every way in and
@@ -247,7 +250,7 @@ export default function InlineWidget({
               ref={iframeRef}
               srcDoc={srcDoc}
               {...WIDGET_FRAME}
-              title={title || 'Widget'}
+              title={name}
               className="inline-widget-frame"
               onLoad={onFrameLoad}
               style={expanded?.live && expandedStyle
@@ -262,11 +265,7 @@ export default function InlineWidget({
           // Shown until the document reports its first measurement — even when a
           // cached height already reserved the box, the content is still loading.
           <span className="inline-widget-loading">
-            <Loader
-              size={14}
-              label="Rendering widget"
-              className="text-(--color-text-tertiary)"
-            />
+            <Loader size={14} className="text-(--color-text-tertiary)" />
           </span>
         )}
         {/* Kept while expanded, hidden with the widget: the dialog hands focus
@@ -282,7 +281,7 @@ export default function InlineWidget({
         )}
         {expanded && expandedStyle && srcDoc !== undefined && (
           <HtmlFullscreenModal
-            title={title || 'Widget'}
+            title={name}
             actions={actions}
             layout={expanded.layout}
             origin={slotRef}
@@ -297,7 +296,7 @@ export default function InlineWidget({
               <div ref={lendFrame} className="html-fullscreen-live" />
             ) : freshSrcDoc !== undefined && (
               <FreshFrame
-                title={title || 'Widget'}
+                title={name}
                 srcDoc={freshSrcDoc}
                 style={expandedStyle}
                 prompts={dialogPrompts}

@@ -228,7 +228,7 @@ function TaskToolContent({ description, type, subagentId, subagentStatus, onOpen
             border: '1px solid var(--color-border-elevated)',
           }}
         >
-          <img src={isRunning ? iconRoboSing : iconRobo} alt="Subagent" className="w-5 h-5 shrink-0" />
+          <img src={isRunning ? iconRoboSing : iconRobo} alt="" className="w-5 h-5 shrink-0" />
           <div className="flex flex-col gap-0.5 min-w-0 flex-1 text-left">
             <span className="text-xs font-medium" style={{ color: 'var(--color-text-primary)' }}>
               {t('toolArtifact:goToSubagentTab')}

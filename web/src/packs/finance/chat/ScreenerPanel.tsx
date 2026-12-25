@@ -5,6 +5,7 @@ import { compactNumberFixed2 } from '@/lib/format';
 import { useLocale } from '@/hooks/useLocale';
 import { readScreener, type ScreenerRow } from './marketReaders';
 import type { PanelProps } from '@/pages/ChatAgent/components/charts/cardReaders';
+import { sectorLabel } from './marketWords';
 import { FilterChip } from './InlineScreenerCard';
 import { MarketLink } from './marketLinks';
 import { TermCard } from '@/pages/ChatAgent/components/charts/TermCard';
@@ -37,7 +38,7 @@ export function StockScreenerTable({ data }: PanelProps): React.ReactElement {
     { key: 'volume', label: t('toolArtifact:volume'), num: true, className: 'term-t2', value: (r) => r.volume, cell: (r) => compactNumberFixed2(r.volume!, locale) },
     { key: 'beta', label: t('toolArtifact:beta'), num: true, className: 'term-t2', value: (r) => r.beta, cell: (r) => r.beta!.toFixed(2) },
     { key: 'lastAnnualDividend', label: t('toolArtifact:dividend'), num: true, className: 'term-t2', value: (r) => r.dividend, cell: (r) => money(r.dividend!, r) },
-    { key: 'sector', label: t('toolArtifact:sector'), className: 'term-t2 term-word', value: (r) => r.sector },
+    { key: 'sector', label: t('toolArtifact:sector'), className: 'term-t2 term-word', value: (r) => r.sector && sectorLabel(r.sector, t) },
     { key: 'industry', label: t('toolArtifact:industry'), className: 'term-t2 term-clip term-word', value: (r) => r.industry },
     { key: 'exchangeShortName', label: t('toolArtifact:exchange'), className: 'term-t2', value: (r) => r.exchange },
     { key: 'country', label: t('toolArtifact:country'), className: 'term-t2 term-word', value: (r) => r.country },

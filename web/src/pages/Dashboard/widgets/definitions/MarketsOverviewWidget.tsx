@@ -50,7 +50,7 @@ function MarketsOverviewWidget({ instance }: WidgetRenderProps<MarketsOverviewCo
         widget_type: 'markets.overview',
         widget_id: instance.id,
         label: `${t('dashboard:widgets.marketsOverview.title')} · ${rows.length}`,
-        description: rows.length ? `${rows.length} ${rows.length === 1 ? 'index' : 'indices'}` : 'empty',
+        description: rows.length ? t('dashboard:widgets.context.indices', { count: rows.length }) : t('dashboard:widgets.context.empty'),
         captured_at: new Date().toISOString(),
         text,
         data: { indices },

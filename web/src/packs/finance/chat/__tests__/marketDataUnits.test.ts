@@ -1,4 +1,5 @@
 import { artifactPanel } from '@/pages/ChatAgent/components/charts/panelArtifacts';
+import i18n from 'i18next';
 import { describe, expect, it } from 'vitest';
 import { indexRows, readMarketMovers, readOptionsChain, readScreener, readStockPrices, sectorRows, unwrapMarketOverview } from '../marketReaders';
 
@@ -32,7 +33,14 @@ describe('market card units in new and saved messages', () => {
       sym: '^ZZZZ', last: 105, changePct: -1.25, stats: { volatility: 2.5 }, freshness: { actual_latest: 5000 },
     });
     expect(view.sectorsArtifact).toMatchObject({ date: '2026-06-05', in_progress: true });
-    expect(sectorRows(view.sectorsArtifact)).toEqual(sectorRows({ sectors: [{ sector: 'Energy', changePercentage: -0.8 }] }));
+    const t = i18n.getFixedT('en-US');
+    expect(sectorRows(view.sectorsArtifact, t)).toEqual(sectorRows({ sectors: [{ sector: 'Energy', changePercentage: -0.8 }] }, t));
+  });
+
+  it("names a sector in the reader's language, and one it does not know as it came", () => {
+    const sectors = { sectors: [{ sector: 'Financial Services', changePercentage: 1 }, { sector: 'Shell Companies', changePercentage: 0 }] };
+    expect(sectorRows(sectors, i18n.getFixedT('zh-CN')).map((r) => r.label)).toEqual(['金融服务', 'Shell Companies']);
+    expect(sectorRows(sectors, i18n.getFixedT('en-US')).map((r) => r.label)).toEqual(['Financial Svcs', 'Shell Companies']);
   });
 
   it('keeps zero moves, screener fields and negative returns', () => {

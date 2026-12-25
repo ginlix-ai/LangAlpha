@@ -1,4 +1,6 @@
 import { useCallback, useMemo, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../../../lib/queryKeys';
 import { listWorkspaceFiles, type ReadFrom } from '../utils/api';
@@ -44,14 +46,14 @@ interface RefreshSlot {
 // consumer's `files` prop while the query has no data yet.
 const NO_FILES: string[] = [];
 
-function filesErrorText(error: unknown): string {
+function filesErrorText(error: unknown, t: TFunction): string {
   const status = apiErrorStatus(error);
-  if (status === 503) return 'Sandbox not available';
+  if (status === 503) return t('filePanel:listUnavailable');
   // An owner's SSH machine that answered and refused: asking again gets the
   // same answer, and the server's sentence says what to fix on the machine.
   const detail = apiErrorDetail(error);
   if (status === 422 && typeof detail === 'string' && detail) return detail;
-  return 'Failed to load files';
+  return t('filePanel:listFailed');
 }
 
 function sourceOf(from: ReadFrom | undefined, error: unknown): FilesSource | null {
@@ -66,6 +68,7 @@ export function useWorkspaceFiles(
   workspaceId: string | null,
   { includeSystem = false }: UseWorkspaceFilesOptions = {},
 ): UseWorkspaceFilesResult {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const opts = useMemo(() => ({ includeSystem }), [includeSystem]);
 
@@ -131,7 +134,7 @@ export function useWorkspaceFiles(
     files: data?.files || NO_FILES,
     truncated: data?.truncated === true,
     loading: isLoading,
-    error: error ? filesErrorText(error) : null,
+    error: error ? filesErrorText(error, t) : null,
     source,
     refresh,
     refreshInBackground,

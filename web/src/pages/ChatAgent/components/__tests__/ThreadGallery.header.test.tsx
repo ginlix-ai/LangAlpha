@@ -46,7 +46,7 @@ function renderGallery() {
   );
 }
 
-const machineIcon = () => screen.queryByRole('img', { name: 'Workspace' });
+const machineIcon = () => document.querySelector('h1')?.parentElement?.querySelector('img') ?? null;
 
 describe('ThreadGallery: the header before and without the workspace row', () => {
   beforeEach(() => {

@@ -35,13 +35,11 @@ import {
   initialDraft,
   initialForm,
   placeRefusal,
-  remoteUrlProblem,
   transportPinned,
   type DraftMeta,
   type RefusalSpot,
-  type RemoteUrlProblem,
 } from './mcpServerDraft';
-import { serverNameError, validateMcpServer, type ServerNameError } from './mcpSchemas';
+import { NAME_ERROR_KEY, serverNameError, validateMcpServer, type FieldProblem } from './mcpSchemas';
 import {
   formatApiErrorDetail,
   type McpDiscoveryResult,
@@ -107,23 +105,6 @@ export interface McpServerModalProps {
 
 const NOOP = () => {};
 
-const NAME_ERROR_KEY: Record<ServerNameError, string> = {
-  shape: 'mcp:modal.nameShape',
-  runtimeModule: 'mcp:modal.nameReservedRuntime',
-  dunder: 'mcp:modal.nameReservedDunder',
-  keyword: 'mcp:modal.nameReservedKeyword',
-};
-
-// The address policy's own words name the rule, in English; the field says the
-// fix. Explicit so the i18n parity test sees each key as a literal.
-const URL_PROBLEM_KEY: Record<RemoteUrlProblem, string> = {
-  scheme: 'mcp:modal.urlScheme',
-  local: 'mcp:modal.urlLocal',
-  userinfo: 'mcp:modal.urlUserinfo',
-  secret: 'mcp:modal.urlSecret',
-  malformed: 'mcp:modal.urlMalformed',
-};
-
 export function McpServerModal({
   initial,
   prefill = null,
@@ -157,7 +138,7 @@ export function McpServerModal({
   const [saved] = useState(() => (initial ? initialDraft(initial) : null));
   // Null until the user types one: the name follows the field until then.
   const [typedName, setTypedName] = useState<string | null>(initial?.name ?? null);
-  const [errors, setErrors] = useState<Array<{ path: string; message: string }>>([]);
+  const [errors, setErrors] = useState<FieldProblem[]>([]);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<McpDiscoveryResult | null>(null);
   const takenNames = useTakenNames();
@@ -234,15 +215,15 @@ export function McpServerModal({
     const blankPath = draftBlankKeyPath(draft);
     const duplicatePath = draftDuplicateKeyPath(draft);
     const rowErrors = [
-      ...(blankPath ? [{ path: blankPath, message: t('mcp:modal.blankKey') }] : []),
+      ...(blankPath ? [{ path: blankPath, key: 'mcp:modal.blankKey' }] : []),
       ...(duplicatePath
         ? [
             {
               path: duplicatePath,
-              message:
+              key:
                 duplicatePath === 'headers'
-                  ? t('mcp:modal.duplicateHeader')
-                  : t('mcp:modal.duplicateEnvKey'),
+                  ? 'mcp:modal.duplicateHeader'
+                  : 'mcp:modal.duplicateEnvKey',
             },
           ]
         : []),
@@ -279,8 +260,9 @@ export function McpServerModal({
   // What a submit found first, then what the form as it stands would be
   // refused for.
   const errorFor = (path: string) => {
-    const at = (e: { path: string }) => e.path === path || e.path.startsWith(`${path}.`);
-    return errors.find(at) ?? liveErrors.find(at);
+    const at = (e: FieldProblem) => e.path === path || e.path.startsWith(`${path}.`);
+    const problem = errors.find(at) ?? liveErrors.find(at);
+    return problem && { message: t(problem.key, problem.values) };
   };
   // Checked as the name is typed: a refused name disables Save, so waiting
   // for a submit to explain it would leave the button disabled with no reason.
@@ -303,11 +285,8 @@ export function McpServerModal({
     : null;
   // Only the edited command is started again by its save.
   const stdioChecks = draft.kind === 'stdio' && (!isEdit || commandChanged(payload, initial));
-  const entryFault =
-    errorFor('url') ?? errorFor('command') ?? errorFor('args') ?? errorFor('transport');
-  const urlProblem = remoteUrlProblem(draftUrl(draft));
   const entryError =
-    entryFault?.path === 'url' && urlProblem ? { message: t(URL_PROBLEM_KEY[urlProblem]) } : entryFault;
+    errorFor('url') ?? errorFor('command') ?? errorFor('args') ?? errorFor('transport');
 
   // --- A refusal, said once, where it is fixed ---------------------------
   // The save's check is about this server; an API error is about the request
@@ -338,7 +317,7 @@ export function McpServerModal({
   const filled = draft.kind === 'remote' || draft.kind === 'stdio' ? draft.filled : undefined;
   const entryNote =
     draft.kind === 'invalid'
-      ? draft.note || t('mcp:modal.pasteNoServer')
+      ? t(draft.problem.key, draft.problem.values)
       : filled
         ? filled.more > 0
           ? t('mcp:modal.filledFromMore', { name: filled.from, count: filled.more })

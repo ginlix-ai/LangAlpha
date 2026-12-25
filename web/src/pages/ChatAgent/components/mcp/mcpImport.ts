@@ -1,4 +1,4 @@
-import { NAME_RE, TRANSPORTS, EXPOSURE_MODES, unreserveName } from './mcpSchemas';
+import { NAME_RE, TRANSPORTS, EXPOSURE_MODES, unreserveName, type Problem } from './mcpSchemas';
 
 /**
  * Client-side parser for the de-facto-standard `mcpServers` JSON blob (Claude
@@ -28,13 +28,13 @@ export interface ParsedImportServer {
   instruction: string;
   toolExposureMode: Exposure;
   /** Set when the entry can't be normalized (uncoercible name / no transport). */
-  error?: string;
+  error?: Problem;
 }
 
 export interface ParseResult {
   servers: ParsedImportServer[];
   /** Top-level failure (not valid JSON, or no servers found). */
-  error?: string;
+  error?: Problem;
 }
 
 const TRANSPORT_ALIASES: Record<string, Transport> = {
@@ -103,18 +103,20 @@ function normalizeEntry(rawName: string, body: unknown): ParsedImportServer {
 
   const { name, renamed } = coerceMcpName(rawName);
   if (name === null) {
-    return { ...blank, error: 'name could not be normalized to a valid identifier' };
+    return { ...blank, error: { key: 'mcp:import.badName' } };
   }
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    return { ...blank, name, renamed, error: 'server definition must be a JSON object' };
+    return { ...blank, name, renamed, error: { key: 'mcp:import.notObject', values: { name: rawName } } };
   }
 
   const def = body as Record<string, unknown>;
   const rawType = def.type ?? def.transport ?? def.transportType;
   const transport = normalizeTransport(rawType, !!def.command, !!def.url);
   if (transport === null) {
-    const hint = rawType ? ` (type=${JSON.stringify(rawType)})` : '';
-    return { ...blank, name, renamed, error: `could not determine transport${hint}` };
+    const error: Problem = rawType
+      ? { key: 'mcp:import.unknownType', values: { name: rawName, type: JSON.stringify(rawType) } }
+      : { key: 'mcp:import.noTransport', values: { name: rawName } };
+    return { ...blank, name, renamed, error };
   }
 
   const exposure = EXPOSURE_MODES.includes(def.tool_exposure_mode as Exposure)
@@ -192,7 +194,7 @@ export function normalizeMcpServers(payload: unknown): ParseResult {
   const map = unwrapServersMap(payload);
   const servers = Object.entries(map).map(([k, v]) => normalizeEntry(k, v));
   if (servers.length === 0) {
-    return { servers: [], error: 'No MCP servers found. Expected {"mcpServers": { … }}.' };
+    return { servers: [], error: { key: 'mcp:import.noServers' } };
   }
   return { servers };
 }
@@ -200,12 +202,12 @@ export function normalizeMcpServers(payload: unknown): ParseResult {
 /** Parse raw JSON text from a textarea into normalized server entries. */
 export function parseMcpServersJson(text: string): ParseResult {
   const trimmed = (text || '').trim();
-  if (!trimmed) return { servers: [], error: 'Paste a JSON config first.' };
+  if (!trimmed) return { servers: [], error: { key: 'mcp:import.noServers' } };
   let parsed: unknown;
   try {
     parsed = JSON.parse(trimmed);
   } catch {
-    return { servers: [], error: 'Not valid JSON.' };
+    return { servers: [], error: { key: 'mcp:import.notJson' } };
   }
   return normalizeMcpServers(parsed);
 }

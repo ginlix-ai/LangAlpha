@@ -137,7 +137,7 @@ export function ArtifactFrames({
         ) : (
           <BridgedFrame
             source={live.source}
-            title={fileName || 'HTML Preview'}
+            title={fileName}
             groundKey={filePath}
             onBridge={live.onBridge}
             // The owner's own view: a page built on the kit shows their data.
@@ -163,7 +163,7 @@ export function ArtifactFrames({
         <div className="artifact-frames-layer">
           <BridgedFrame
             source={versionSource}
-            title={fileName || 'HTML Preview'}
+            title={fileName}
             groundKey={filePath}
             notice={versionNotice}
           />

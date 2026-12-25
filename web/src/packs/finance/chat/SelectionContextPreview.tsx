@@ -10,6 +10,8 @@
 
 import React, { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useLocale } from '@/hooks/useLocale';
+import { grouped } from '@/lib/format';
 import { SquareDashedMousePointer, Ruler } from 'lucide-react';
 
 import {
@@ -32,8 +34,8 @@ function fmtPrice(n: number | null | undefined): string {
 }
 
 /** Volume with locale thousands separators; `—` when absent. */
-function fmtVolume(n: number | null | undefined): string {
-  return n == null || !Number.isFinite(n) ? '—' : Number(n).toLocaleString();
+function fmtVolume(n: number | null | undefined, locale: string): string {
+  return n == null || !Number.isFinite(n) ? '—' : grouped(n, locale);
 }
 
 /** Format an ISO bar time in UTC (matching the agent's bar times): date, plus
@@ -66,6 +68,7 @@ export function SelectionContextPreview({
   onClose: () => void;
 }): React.ReactElement {
   const { t } = useTranslation();
+  const locale = useLocale();
   const open = selection !== null;
   const isRegion = selection?.selectionType === 'region';
   const Icon = isRegion ? SquareDashedMousePointer : Ruler;
@@ -169,7 +172,7 @@ export function SelectionContextPreview({
                         <td className="px-2 py-1">{fmtPrice(b.high)}</td>
                         <td className="px-2 py-1">{fmtPrice(b.low)}</td>
                         <td className="px-2 py-1">{fmtPrice(b.close)}</td>
-                        <td className="px-2 py-1">{fmtVolume(b.volume)}</td>
+                        <td className="px-2 py-1">{fmtVolume(b.volume, locale)}</td>
                       </tr>
                     ))}
                   </tbody>

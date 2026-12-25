@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLatestRef } from '@/hooks/useLatestRef';
 import { queryKeys } from '@/lib/queryKeys';
@@ -28,6 +29,7 @@ export function useFileBackup({ workspaceId, work, files, readOnly, computerId, 
   /** A restore offer stands, which holds the backup until it is answered. */
   restoreOffered?: boolean;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   // The computer's switch from its row, which a toggle patches at once; the
   // status read stands in until the list has it.
@@ -155,7 +157,7 @@ export function useFileBackup({ workspaceId, work, files, readOnly, computerId, 
       }
     } catch (err: unknown) {
       const e = err as { response?: { data?: { detail?: string } }; message?: string };
-      const msg = e?.response?.data?.detail || e?.message || 'Backup failed';
+      const msg = e?.response?.data?.detail || e?.message || t('filePanel:backupFailed');
       const failed = { error: msg };
       setBackupResult(failed);
       dismissAfter(failed, 4000);
@@ -167,7 +169,7 @@ export function useFileBackup({ workspaceId, work, files, readOnly, computerId, 
     // After the try rather than in a `finally`, which the compiler cannot
     // build: the catch above cannot throw, so both paths reach it.
     put(workspaceId, (now) => ({ backingUp: false, backupsDone: now.backupsDone + (done ? 1 : 0) }));
-  }, [workspaceId, backingUp, put, setBackupResult, dismissAfter, queryClient]);
+  }, [workspaceId, backingUp, put, setBackupResult, dismissAfter, queryClient, t]);
 
   // Read by the panel on screen, not by the one that started the backup: the
   // reader may have left and come back while it ran.

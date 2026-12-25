@@ -112,7 +112,7 @@
       "showValues": "Show values",
       "hideValues": "Hide values",
       "weight": "{{pct}}%",
-      "manualNote": "From the holdings you entered",
+      "source": "From the holdings saved in {{brand}}",
       "otherCurrencies": "{{list}} not included",
       "empty": "No holdings yet.",
       "add": "Add holdings in {{brand}}"

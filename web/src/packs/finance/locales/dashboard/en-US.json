@@ -598,6 +598,29 @@
       "untitled": "Untitled thread",
       "empty": "No recent threads",
       "emptyHint": "Start a conversation to fill this log."
+    },
+    "context": {
+      "indices_one": "{{count}} index",
+      "indices_other": "{{count}} indices",
+      "symbols_one": "{{count}} symbol",
+      "symbols_other": "{{count}} symbols",
+      "headlines_one": "{{count}} headline",
+      "headlines_other": "{{count}} headlines",
+      "holdings_one": "{{count}} holding",
+      "holdings_other": "{{count}} holdings",
+      "threads_one": "{{count}} thread",
+      "threads_other": "{{count}} threads",
+      "workspaces_one": "{{count}} workspace",
+      "workspaces_other": "{{count}} workspaces",
+      "automations_one": "{{count}} automation",
+      "automations_other": "{{count}} automations",
+      "bars_one": "{{count}} bar",
+      "bars_other": "{{count}} bars",
+      "empty": "empty",
+      "noWorkspace": "no workspace",
+      "nextDays": "next {{days}}d",
+      "symbolsOver": "{{count}} symbols, last {{days}}d",
+      "ohlcv": "last close {{close}} ({{change}}), range {{low}}–{{high}} over {{count}} bars"
     }
   },
   "brief": {
@@ -708,5 +731,28 @@
       "loss": "Negative",
       "muted": "Neutral"
     }
-  }
+  },
+  "holdingToast": {
+    "added": "Holding added",
+    "addedBody": "{{symbol}} has been added to your portfolio.",
+    "tooLarge": "Holding amount too large",
+    "tooLargeBody": "The total position value exceeds system limits. Try reducing quantity or price.",
+    "addFailed": "Cannot add holding",
+    "addFailedBody": "Failed to add holding. Please try again.",
+    "updateFailed": "Update failed",
+    "updateFailedBody": "Something went wrong while saving your portfolio.",
+    "removeTitle": "Remove holding",
+    "removeBody": "Remove this holding from your portfolio?"
+  },
+  "watchlistToast": {
+    "added": "Stock added",
+    "addedBody": "{{symbol}} has been added to your watchlist.",
+    "duplicate": "Already in watchlist",
+    "duplicateBody": "{{symbol}} is already in your watchlist.",
+    "addFailed": "Cannot add stock",
+    "addFailedBody": "Failed to add to watchlist. Please try again."
+  },
+  "saveFailed": "Couldn’t save dashboard",
+  "saveFailedBody": "Your latest change didn’t sync. We restored the last saved layout.",
+  "workspaceFailed": "Failed to access workspace. Please try again."
 }

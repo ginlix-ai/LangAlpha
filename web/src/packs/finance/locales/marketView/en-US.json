@@ -242,7 +242,8 @@
     "volumeHint": "Estimated from each bar’s price range. POC marks peak volume. VAH and VAL bound the value area.",
     "visible": "Visible range",
     "previous": "Prior session",
-    "profileWindow": "Volume profile range"
+    "profileWindow": "Volume profile range",
+    "drawingTimedOut": "Drawing timed out"
   },
   "pageHeading": "{{symbol}} market view",
   "showChat": "Show chat",
@@ -527,5 +528,6 @@
     "q6": "Identify any chart patterns forming on {{symbol}}",
     "q7": "How is {{symbol}} performing relative to its 52-week range?",
     "q8": "What's the MACD crossover status for {{symbol}}?"
-  }
+  },
+  "otherSuggestions": "Show different suggestions"
 }

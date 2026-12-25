@@ -139,9 +139,7 @@ function WorkspacePickerWidget({ instance }: WidgetRenderProps<WorkspacePickerCo
         widget_type: 'workspace.picker',
         widget_id: instance.id,
         label: `${t('dashboard:widgets.workspacePicker.title')} · ${workspaces.length}`,
-        description: workspaces.length
-          ? `${workspaces.length} workspace${workspaces.length === 1 ? '' : 's'}`
-          : 'empty',
+        description: workspaces.length ? t('dashboard:widgets.context.workspaces', { count: workspaces.length }) : t('dashboard:widgets.context.empty'),
         captured_at: new Date().toISOString(),
         text,
         data: {

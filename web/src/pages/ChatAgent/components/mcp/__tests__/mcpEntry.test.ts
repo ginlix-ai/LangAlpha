@@ -34,17 +34,17 @@ describe('parseEntry', () => {
   });
 
   it('reports a config it cannot use instead of treating the JSON as a command', () => {
-    expect(parseEntry('{"nope": 1}').kind).toBe('json-error');
-    expect(parseEntry('{not json').kind).toBe('json-error');
+    expect(parseEntry('{"nope": 1}').kind).toBe('invalid');
+    expect(parseEntry('{not json').kind).toBe('invalid');
   });
 
   it('refuses a command line whose quote never closed', () => {
     // A lenient split hands back `abc`, which is not what the field spells, and
     // saving that difference launches the server with an argument nobody typed.
     const res = parseEntry('npx pkg --token "abc');
-    expect(res.kind).toBe('command-error');
-    if (res.kind !== 'command-error') throw new Error('unreachable');
-    expect(res.error).toMatch(/unterminated quote/i);
+    expect(res.kind).toBe('invalid');
+    if (res.kind !== 'invalid') throw new Error('unreachable');
+    expect(res.problem.key).toBe('mcp:modal.openQuote');
   });
 
   it('reads a command line whose quotes close', () => {

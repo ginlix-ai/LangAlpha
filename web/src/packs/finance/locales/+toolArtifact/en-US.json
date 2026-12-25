@@ -320,5 +320,32 @@
   },
   "trigger": "Trigger",
   "retrigger": "Retrigger",
-  "priceTrigger": "Price"
+  "priceTrigger": "Price",
+  "sectorName": {
+    "technology": "Technology",
+    "informationTechnology": "Information Technology",
+    "communicationServices": "Communication Services",
+    "consumerDiscretionary": "Consumer Discretionary",
+    "consumerCyclical": "Consumer Cyclical",
+    "consumerStaples": "Consumer Staples",
+    "consumerDefensive": "Consumer Defensive",
+    "energy": "Energy",
+    "financials": "Financials",
+    "financialServices": "Financial Services",
+    "healthCare": "Health Care",
+    "industrials": "Industrials",
+    "materials": "Materials",
+    "basicMaterials": "Basic Materials",
+    "realEstate": "Real Estate",
+    "utilities": "Utilities",
+    "healthcare": "Healthcare"
+  },
+  "sectorShort": {
+    "informationTechnology": "Info. Technology",
+    "consumerDiscretionary": "Cons. Discretionary",
+    "consumerCyclical": "Cons. Cyclical",
+    "consumerDefensive": "Cons. Defensive",
+    "communicationServices": "Comm. Services",
+    "financialServices": "Financial Svcs"
+  }
 }

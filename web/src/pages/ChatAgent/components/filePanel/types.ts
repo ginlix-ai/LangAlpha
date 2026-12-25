@@ -79,11 +79,6 @@ export type { UnsavedFile, UnsavedReason } from '@/types/api';
 /** A finished backup, or the reason it did not run. */
 export type BackupResult = Partial<BackupResponse> & { error?: string };
 
-export interface SortOption {
-  value: string;
-  label: string;
-}
-
 // --- Tab kinds ---
 
 /**

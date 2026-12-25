@@ -55,7 +55,7 @@ function DetailPanel({ toolCallProcess, onOpenFile, onOpenSubagentTask }: Detail
         <div className="flex items-center justify-between px-4 py-3 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             {isTask ? (
-              <img src={isSubagentLive ? iconRoboSing : iconRobo} alt="Subagent" className="w-5 h-5 shrink-0" />
+              <img src={isSubagentLive ? iconRoboSing : iconRobo} alt="" className="w-5 h-5 shrink-0" />
             ) : (
               <ToolIcon
                 toolName={toolName}

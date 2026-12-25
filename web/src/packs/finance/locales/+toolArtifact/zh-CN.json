@@ -314,5 +314,32 @@
   },
   "trigger": "触发条件",
   "retrigger": "重复触发",
-  "priceTrigger": "价格"
+  "priceTrigger": "价格",
+  "sectorName": {
+    "technology": "科技",
+    "informationTechnology": "信息技术",
+    "communicationServices": "通信服务",
+    "consumerDiscretionary": "非必需消费",
+    "consumerCyclical": "周期性消费",
+    "consumerStaples": "必需消费",
+    "consumerDefensive": "防御性消费",
+    "energy": "能源",
+    "financials": "金融",
+    "financialServices": "金融服务",
+    "healthCare": "医疗保健",
+    "industrials": "工业",
+    "materials": "材料",
+    "basicMaterials": "基础材料",
+    "realEstate": "房地产",
+    "utilities": "公用事业",
+    "healthcare": "医疗保健"
+  },
+  "sectorShort": {
+    "informationTechnology": "信息技术",
+    "consumerDiscretionary": "非必需消费",
+    "consumerCyclical": "周期性消费",
+    "consumerDefensive": "防御性消费",
+    "communicationServices": "通信服务",
+    "financialServices": "金融服务"
+  }
 }

@@ -389,5 +389,38 @@
     "openInWorkspace": "Open in workspace",
     "openInNewTab": "Open in new tab",
     "copyLink": "Copy link"
-  }
+  },
+  "sort": {
+    "nameAsc": "Name A-Z",
+    "nameDesc": "Name Z-A",
+    "type": "Type"
+  },
+  "fileType": {
+    "Docs": "Docs",
+    "Code": "Code",
+    "Data": "Data",
+    "Image": "Image",
+    "Other": "Other"
+  },
+  "backedUp": "Backed up",
+  "modifiedSinceBackup": "Modified since last backup",
+  "backupFailed": "Backup failed",
+  "uploadFailed": "Upload failed",
+  "uploadTooLarge": "File is too large to upload ({{size}} MB).",
+  "listFailed": "Failed to load files",
+  "listUnavailable": "Sandbox not available",
+  "csvEmpty": "No data",
+  "csvTruncated": "Showing first {{shown}} of {{total}} rows",
+  "exportPreset": {
+    "equityResearch": "Equity Research",
+    "academic": "Academic",
+    "technical": "Technical",
+    "general": "General"
+  },
+  "fontGroup": {
+    "sans": "Sans-serif",
+    "serif": "Serif",
+    "mono": "Mono"
+  },
+  "fontSystem": "System Sans"
 }

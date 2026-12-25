@@ -585,7 +585,7 @@
       "needsInput": "等待输入",
       "finished": "已完成，未查看",
       "untitled": "未命名对话",
-      "empty": "没有正在运行或等待您处理的任务。",
+      "empty": "没有正在运行或等待你处理的任务。",
       "more": "还有 {{count}} 个"
     },
     "signedOut": {

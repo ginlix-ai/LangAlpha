@@ -1,5 +1,4 @@
 import * as z from 'zod/mini';
-import { en } from 'zod/locales';
 
 /**
  * Client-side validation for user-configured MCP servers — a mirror of the
@@ -35,13 +34,23 @@ const PYTHON_KEYWORDS: ReadonlySet<string> = new Set([
   'or', 'pass', 'raise', 'return', 'try', 'while', 'with', 'yield',
 ]);
 const RUNTIME_MODULE = 'mcp_client';
-const NAME_SHAPE_MESSAGE =
-  'name must be 1-64 chars: letter/underscore then letters/digits/underscores';
-const NAME_RESERVED_MESSAGE = 'name is reserved in the sandbox';
 
-/** Why a server name is refused. A code rather than a sentence: the form words
- *  it in the user's locale. */
+/** What is wrong with something typed, as the copy that says it. The form
+ *  passes it to `t`, so a refusal reads in the user's language. */
+export interface Problem {
+  key: string;
+  values?: Record<string, unknown>;
+}
+
+/** Why a server name is refused. */
 export type ServerNameError = 'shape' | 'runtimeModule' | 'dunder' | 'keyword';
+
+export const NAME_ERROR_KEY: Record<ServerNameError, string> = {
+  shape: 'mcp:modal.nameShape',
+  runtimeModule: 'mcp:modal.nameReservedRuntime',
+  dunder: 'mcp:modal.nameReservedDunder',
+  keyword: 'mcp:modal.nameReservedKeyword',
+};
 
 /**
  * Why the sandbox reserves `name`, or null. A server name is also the Python
@@ -103,18 +112,19 @@ const BARE_ENV_RE = /\$\{?[A-Za-z_][A-Za-z0-9_]*\}?/;
 // ---------------------------------------------------------------------------
 
 /**
- * True iff `value` is a literal that may EMBED well-formed `${vault:NAME}`
- * refs. `Authorization: Bearer ${vault:TOKEN}` is the shape an auth header
- * takes almost everywhere, and the backend and the sandbox both substitute
- * refs in place (`_validate_secret_value`, `_resolve_vault_refs`), so the
- * whole-value rule this used to enforce only pushed the scheme word into the
- * secret. What stays rejected is a malformed ref and a host-env placeholder.
+ * Why an env, header or arg value is refused, as the copy key that says it, or
+ * null. The value may EMBED well-formed `${vault:NAME}` refs:
+ * `Authorization: Bearer ${vault:TOKEN}` is the shape an auth header takes
+ * almost everywhere, bulk import writes `--flag=${vault:NAME}`, and the backend
+ * and the sandbox both substitute refs in place (`_validate_secret_value`,
+ * `_resolve_vault_refs`). What is refused is a malformed ref and a host-env
+ * placeholder, which would never resolve for a workspace server.
  */
-export function isValidSecretValue(value: string): boolean {
-  const stripped = value.replace(VAULT_REF_GLOBAL_RE, '');
-  if (stripped.includes('${vault:')) return false;
-  if (BARE_ENV_RE.test(stripped)) return false;
-  return true;
+export function secretValueProblem(value: string): string | null {
+  const stripped = (value ?? '').replace(VAULT_REF_GLOBAL_RE, '');
+  if (stripped.includes('${vault:')) return 'mcp:modal.secretRefMalformed';
+  if (BARE_ENV_RE.test(stripped)) return 'mcp:modal.hostVariable';
+  return null;
 }
 
 const SCHEME_WORD_RE = /^(?:bearer|basic|token)?$/i;
@@ -127,25 +137,6 @@ const SCHEME_WORD_RE = /^(?:bearer|basic|token)?$/i;
 export function refsOnlyValue(value: string): string {
   const rest = value.replace(VAULT_REF_GLOBAL_RE, '');
   return rest !== value && SCHEME_WORD_RE.test(rest.trim()) ? value : '';
-}
-
-/**
- * Validate a single stdio `arg` string. Embedded `${vault:NAME}` refs ARE legal
- * here (bulk import writes `--flag=${vault:NAME}`). After stripping every
- * well-formed vault ref, a leftover `${vault:` is a malformed ref, and a leftover
- * bare `${VAR}`/`$VAR` is a host-env placeholder that would never resolve for a
- * workspace server — both rejected (mirrors the backend Pydantic arg validator).
- * Returns null when valid, else the reason string.
- */
-export function validateArg(arg: string): string | null {
-  const stripped = (arg ?? '').replace(VAULT_REF_GLOBAL_RE, '');
-  if (stripped.includes('${vault:')) {
-    return 'malformed vault reference; use the exact form ${vault:NAME}';
-  }
-  if (BARE_ENV_RE.test(stripped)) {
-    return 'looks like a host-env placeholder; use ${vault:NAME} for secrets or a plain literal';
-  }
-  return null;
 }
 
 /** Collect the sorted, de-duplicated vault names referenced by a value map. */
@@ -171,7 +162,7 @@ const secretMapSchema = (kind: 'env' | 'header') =>
         if (seen.has(folded)) {
           ctx.addIssue({
             code: 'custom',
-            message: 'header names must be unique case-insensitively',
+            message: 'mcp:modal.duplicateHeader',
             path: [key],
           });
         }
@@ -182,19 +173,12 @@ const secretMapSchema = (kind: 'env' | 'header') =>
       if (!ENV_KEY_RE.test(key)) {
         ctx.addIssue({
           code: 'custom',
-          message: `${kind} name "${key}" is invalid`,
+          message: kind === 'header' ? 'mcp:modal.headerNameInvalid' : 'mcp:modal.envKeyInvalid',
           path: [key],
         });
       }
-      if (!isValidSecretValue(value)) {
-        ctx.addIssue({
-          code: 'custom',
-          message: value.includes('${vault:')
-            ? `malformed vault reference; use the exact form \${vault:NAME}`
-            : `looks like a host-env placeholder; use \${vault:NAME} for secrets or a plain literal`,
-          path: [key],
-        });
-      }
+      const problem = secretValueProblem(value);
+      if (problem) ctx.addIssue({ code: 'custom', message: problem, path: [key] });
     }
   }));
 
@@ -202,50 +186,60 @@ const secretMapSchema = (kind: 'env' | 'header') =>
 // URL policy (sse/http) — SSRF hardening, mirrors `validate_remote_url`.
 // ---------------------------------------------------------------------------
 
+/** Why the address policy refuses a remote address, by what the user changes. */
+export type RemoteUrlProblem =
+  | 'required' | 'scheme' | 'local' | 'userinfo' | 'secret' | 'malformed';
+
+const URL_PROBLEM_KEY: Record<RemoteUrlProblem, string> = {
+  required: 'mcp:modal.urlRequired',
+  scheme: 'mcp:modal.urlScheme',
+  local: 'mcp:modal.urlLocal',
+  userinfo: 'mcp:modal.urlUserinfo',
+  secret: 'mcp:modal.urlSecret',
+  malformed: 'mcp:modal.urlMalformed',
+};
+
 /**
- * Returns null if the URL passes the policy, else a reason string.
+ * Returns null if the URL passes the policy, else what to change.
  *
  * Policy: https only, no userinfo, no secrets/placeholders, and host must not
  * be localhost / *.local / *.internal / *.localhost nor a literal private,
  * loopback, link-local (incl. 169.254.169.254 metadata), reserved, multicast,
  * or unspecified IP.
+ *
+ * An `http://` address that https alone would not rescue is refused for what
+ * still blocks it: told to switch the scheme, the user of `http://localhost`
+ * would only meet the next refusal.
  */
-export function validateRemoteUrl(raw: string): string | null {
-  if (!raw) return 'url is required for sse/http transports';
+export function remoteUrlProblem(raw: string): RemoteUrlProblem | null {
+  if (!raw) return 'required';
   // Brace forms only (`${vault:NAME}`, `${VAR}`, unclosed `${`): bare `$word`
   // is a legitimate URL convention (OData `/$batch`, `?$filter=`) and is inert
   // downstream. Mirrors validate_remote_url in models/mcp_server.py.
-  if (raw.includes('${')) {
-    return 'url must not contain secrets or placeholders; put credentials in headers';
-  }
+  if (raw.includes('${')) return 'secret';
 
   let parsed: URL;
   try {
     parsed = new URL(raw);
   } catch {
-    return 'url is not a valid URL';
+    return 'malformed';
   }
 
-  if (parsed.protocol !== 'https:') return 'url must use https://';
-  if (parsed.username || parsed.password) return 'url must not contain userinfo credentials';
+  const { protocol } = parsed;
+  if (protocol !== 'https:' && protocol !== 'http:') return 'scheme';
+  if (parsed.username || parsed.password) return 'userinfo';
 
-  const host = parsed.hostname;
-  if (!host) return 'url must include a host';
-  const hostL = host.toLowerCase().replace(/\.+$/, '');
-
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
   if (
-    hostL === 'localhost' ||
-    hostL.endsWith('.local') ||
-    hostL.endsWith('.internal') ||
-    hostL.endsWith('.localhost')
+    host === 'localhost' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.localhost') ||
+    isDisallowedIp(host.replace(/^\[|\]$/g, ''))
   ) {
-    return `url host "${host}" is not allowed`;
+    return 'local';
   }
-
-  if (isDisallowedIp(hostL.replace(/^\[|\]$/g, ''))) {
-    return `url host "${host}" resolves to a disallowed IP range`;
-  }
-  return null;
+  return protocol === 'http:' ? 'scheme' : null;
 }
 
 /**
@@ -326,18 +320,18 @@ function isDisallowedIp(host: string): boolean {
 
 // Shape only: whether the sandbox reserves the name depends on the name the
 // row is saved under, which `validateMcpServer` is told and the schema is not.
-const nameField = z.string().check(z.regex(NAME_RE, NAME_SHAPE_MESSAGE));
+const nameField = z.string().check(z.regex(NAME_RE, NAME_ERROR_KEY.shape));
 
-const descriptionField = z._default(z.string().check(z.maxLength(DESCRIPTION_MAX)), '');
-const instructionField = z._default(z.string().check(z.maxLength(INSTRUCTION_MAX)), '');
+const descriptionField = z._default(z.string().check(z.maxLength(DESCRIPTION_MAX, 'mcp:modal.textTooLong')), '');
+const instructionField = z._default(z.string().check(z.maxLength(INSTRUCTION_MAX, 'mcp:modal.textTooLong')), '');
 const exposureField = z._default(z.enum(EXPOSURE_MODES), 'summary');
 // Off (default) = tool discovery runs secret-less. On = resolve vault secrets
 // during discovery (for servers that need auth even to list tools).
 const discoveryUsesSecretsField = z._default(z.boolean(), false);
 
 const urlField = z.string().check(z.superRefine((url, ctx) => {
-  const reason = validateRemoteUrl(url);
-  if (reason) ctx.addIssue({ code: 'custom', message: reason });
+  const problem = remoteUrlProblem(url);
+  if (problem) ctx.addIssue({ code: 'custom', message: URL_PROBLEM_KEY[problem] });
 }));
 
 // stdio args: literals + embedded `${vault:NAME}` refs are fine; a malformed
@@ -348,8 +342,8 @@ const argsField = z._default(
   z.array(z.string()).check(
     z.superRefine((args, ctx) => {
       args.forEach((arg, i) => {
-        const reason = validateArg(arg);
-        if (reason) ctx.addIssue({ code: 'custom', message: reason, path: [i] });
+        const problem = secretValueProblem(arg);
+        if (problem) ctx.addIssue({ code: 'custom', message: problem, path: [i] });
       });
     }),
   ),
@@ -361,8 +355,8 @@ const stdioSchema = z.object({
   transport: z.literal('stdio'),
   command: z.string().check(
     z.trim(),
-    z.minLength(1, 'command is required'),
-    z.maxLength(256, 'command is too long'),
+    z.minLength(1, 'mcp:modal.commandRequired'),
+    z.maxLength(256, 'mcp:modal.textTooLong'),
   ),
   args: argsField,
   env: z._default(secretMapSchema('env'), {}),
@@ -402,36 +396,37 @@ const SCHEMA_BY_TRANSPORT = {
   http: httpSchema,
 } as const;
 
-// The modal shows zod's own message for an issue that carries none of its own
-// (a description over the cap, a non-string arg). `zod/mini` ships no locale,
-// so English is supplied per parse rather than installed globally.
-const localeError = en().localeError;
+export interface FieldProblem extends Problem {
+  path: string;
+}
 
 /**
- * Validate a raw form object, returning either ok or the list of errors.
- * `keepName` is the name an edited row is saved under (see `serverNameError`).
+ * Validate a raw form object, returning either ok or the list of errors. Each
+ * check's `message` is the copy key that says it, and one with no words of its
+ * own (a value of the wrong type) is simply not usable. `keepName` is the
+ * name an edited row is saved under (see `serverNameError`).
  */
 export function validateMcpServer(
   input: unknown,
   { keepName = null }: { keepName?: string | null } = {},
 ):
   | { ok: true }
-  | { ok: false; errors: Array<{ path: string; message: string }> } {
+  | { ok: false; errors: FieldProblem[] } {
   const transport = (input as { transport?: keyof typeof SCHEMA_BY_TRANSPORT })?.transport;
   const schema = (transport && SCHEMA_BY_TRANSPORT[transport]) || stdioSchema;
-  const result = schema.safeParse(input, { error: localeError });
-  const errors = result.success
+  const result = schema.safeParse(input, { error: () => 'mcp:modal.invalidValue' });
+  const errors: FieldProblem[] = result.success
     ? []
     : result.error.issues.map((i) => ({
         path: i.path.map(String).join('.'),
-        message: i.message,
+        key: i.message,
+        values: { name: String(i.path.at(-1)), max: 'maximum' in i ? i.maximum : undefined },
       }));
   // A name that already failed the shape has that one message, not two.
   const name = (input as { name?: unknown } | null)?.name;
   if (typeof name === 'string' && NAME_RE.test(name)) {
-    if (serverNameError(name, keepName)) {
-      errors.unshift({ path: 'name', message: NAME_RESERVED_MESSAGE });
-    }
+    const reserved = serverNameError(name, keepName);
+    if (reserved) errors.unshift({ path: 'name', key: NAME_ERROR_KEY[reserved], values: { name } });
   }
   return errors.length ? { ok: false, errors } : { ok: true };
 }

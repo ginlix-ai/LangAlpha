@@ -488,7 +488,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
                   <img src={iconComputer} alt="" className="w-10 h-10" />
                 </button>
               ) : (
-                <img src={iconComputer} alt="Workspace" className="w-10 h-10" />
+                <img src={iconComputer} alt="" className="w-10 h-10" />
               )}
               <h1
                 className="text-xl font-medium mt-3 text-center title-font"

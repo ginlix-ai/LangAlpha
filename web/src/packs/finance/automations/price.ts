@@ -73,7 +73,8 @@ export function formatRetriggerMode(triggerConfig: PriceTriggerConfig | null | u
 // ── Live distance to the trigger ───────────────────────────
 
 /** The indices a price trigger can watch, by the bare names the server
- *  stores (its `_INDEX_SYMBOLS`). */
+ *  stores (its `_INDEX_SYMBOLS`). `name` is matched against what is typed; the
+ *  picker shows `automation:price.index`. */
 export const INDEX_SYMBOLS: ReadonlyArray<{ symbol: string; name: string }> = [
   { symbol: 'SPX', name: 'S&P 500' },
   { symbol: 'DJI', name: 'Dow Jones Industrial Average' },

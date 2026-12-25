@@ -16,6 +16,11 @@ import type { AssistantMessage, ChatMessage } from '@/types/chat';
 
 const api = vi.hoisted(() => ({ replayThreadHistory: vi.fn() }));
 
+vi.mock('@/config/supportLinks', async (original) => ({
+  ...(await original<typeof import('@/config/supportLinks')>()),
+  PLATFORM_URL: '/account',
+}));
+
 vi.mock('../../../utils/api', () => ({
   replayThreadHistory: api.replayThreadHistory,
 }));

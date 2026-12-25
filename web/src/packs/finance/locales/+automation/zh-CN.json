@@ -26,7 +26,15 @@
     "moveFromOpen": "{{symbol}} 较开盘 {{arrow}}{{pct}}%",
     "moveFromClose": "{{symbol}} 较昨收 {{arrow}}{{pct}}%",
     "recurringEvery": "循环（每 {{hours}} 小时）",
-    "recurringDaily": "循环（每天）"
+    "recurringDaily": "循环（每天）",
+    "index": {
+      "SPX": "标普 500",
+      "DJI": "道琼斯工业平均指数",
+      "COMP": "纳斯达克综合指数",
+      "NDX": "纳斯达克 100",
+      "RUT": "罗素 2000",
+      "VIX": "CBOE 波动率指数"
+    }
   },
   "priceSymbolInvalid": "请输入有效的代码，例如 AAPL 或 SPX。",
   "instructionSymbolUnfilled": "请把指令中的 {symbol} 换成要分析的公司或股票代码。",

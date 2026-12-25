@@ -72,7 +72,7 @@ describe('history replay: a failed turn', () => {
     ], 'history-assistant-1');
 
     expect(reply.error).toBe(true);
-    expect(reply.structuredError).toEqual({ message: 'An error occurred while processing your request.' });
+    expect(reply.structuredError).toEqual({ message: 'chatView:chat.turnError' });
   });
 
   it('replays a failure the server classified as its own with no words of its own', async () => {

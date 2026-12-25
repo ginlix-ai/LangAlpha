@@ -380,11 +380,11 @@ describe('Trans slots', () => {
 
 // ── zh-CN house rules ─────────────────────────────────────
 //
-// Two rules a translation pass keeps breaking, checked over the whole catalog
+// Three rules a translation pass keeps breaking, checked over the whole catalog
 // since a new key is where they slip in. A product name or a code term beside
 // Chinese takes a space on each side ("在 E2B 上"), and "Agent" and "Chief of
 // Staff" are product names, left in English rather than rendered as 智能体 or
-// 幕僚长.
+// 幕僚长. The reader is 你 throughout, never the formal 您.
 describe('zh-CN house rules', () => {
   const values = leaves(zhCN).map((key) => [key, String(lookup(zhCN, key))] as const);
 
@@ -395,5 +395,9 @@ describe('zh-CN house rules', () => {
 
   it('never translates Agent or Chief of Staff', () => {
     expect(values.filter(([, v]) => /智能体|幕僚长/.test(v)).map(([k]) => k)).toEqual([]);
+  });
+
+  it('addresses the reader as 你', () => {
+    expect(values.filter(([, v]) => v.includes('您')).map(([k]) => k)).toEqual([]);
   });
 });

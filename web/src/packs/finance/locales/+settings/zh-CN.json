@@ -39,7 +39,7 @@
   "riskTolerance": "风险偏好",
   "investmentStyle": "投资风格",
   "resetPreferences": "重置偏好",
-  "resetConfirmMsg": "这将清除您的风险偏好、投资风格、Agent 设置和仪表盘布局。功能开关、模型、模型设置和 API 密钥保持不变。",
+  "resetConfirmMsg": "这将清除你的风险偏好、投资风格、Agent 设置和仪表盘布局。功能开关、模型、模型设置和 API 密钥保持不变。",
   "resetting": "重置中...",
   "completeProfile": "设置投资画像",
   "completeProfileDesc": "回答几个问题，让 Agent 更了解你的投资习惯，提供更适合你的研究。",
@@ -121,7 +121,7 @@
       "showValues": "显示数值",
       "hideValues": "隐藏数值",
       "weight": "{{pct}}%",
-      "manualNote": "基于您手动录入的持仓",
+      "source": "基于你在 {{brand}} 中保存的持仓",
       "otherCurrencies": "未计入 {{list}}",
       "empty": "还没有持仓。",
       "add": "在 {{brand}} 中添加持仓"

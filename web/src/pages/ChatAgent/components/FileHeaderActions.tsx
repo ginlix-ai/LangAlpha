@@ -338,8 +338,8 @@ function FileHeaderActions({
               : <Clipboard className="h-3.5 w-3.5" />
             }
             {copied
-              ? (t('filePanel:copiedToClipboard') ?? 'Copied!')
-              : (t('filePanel:copyToClipboard') ?? 'Copy to clipboard')
+              ? t('filePanel:copiedToClipboard')
+              : t('filePanel:copyToClipboard')
             }
           </DropdownMenuItem>
         </>
@@ -403,7 +403,7 @@ function FileHeaderActions({
           <DropdownMenuTrigger asChild>
             <button
               className="file-panel-icon-btn"
-              aria-label={t('filePanel:downloadOptions') ?? 'Download options'}
+              aria-label={t('filePanel:downloadOptions')}
             >
               <Download className="h-4 w-4" />
             </button>
