@@ -1,9 +1,13 @@
 import { basename } from "node:path";
 import identity from "../sandbox/identity.json" with { type: "json" };
 
-// Only the spelling of a hint depends on argv or the shim. Neither can
+// Only shown words depend on argv, the shim or a job's product name. None can
 // select a different distribution, server default or credential store.
-export const { command, aliases = [], displayName, namespace, defaultServer: sourceServer } = identity;
+export const { command, aliases = [], namespace, defaultServer: sourceServer } = identity;
+// The deployment that runs a job names its product, whichever build of the CLI
+// is on the computer.
+const product = process.env.LANGALPHA_PRODUCT_NAME?.trim();
+export const displayName = product && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(product) ? product : identity.displayName;
 export const programs = [command, ...aliases];
 // Keep the original variables for existing installations. A new namespace
 // must never pick up another tool's generic NAME_TOKEN or NAME_URL.

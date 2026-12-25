@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from src.config.cli import CLI_NAMESPACE, CLI_TOKEN_ENV
+from src.config.product import PRODUCT_NAME_ENV, get_product
 from src.observability import (
     safe_record,
     sandbox_execute_duration_ms,
@@ -173,7 +174,10 @@ def app_command(workspace: WorkspaceLayout, command: str) -> str:
     its tools may not name. No trace file, since nothing harvests one.
     """
     pythonpath = ":".join(workspace.pythonpath(SandboxLayout(workspace.root)))
-    config = command_env({WORKSPACE_CONFIG_ENV: workspace.mcp_client_config})
+    config = command_env({
+        WORKSPACE_CONFIG_ENV: workspace.mcp_client_config,
+        PRODUCT_NAME_ENV: get_product().name,
+    })
     return (
         f"export {' '.join(f'{k}={shlex.quote(v)}' for k, v in config.items())} && "
         f"export PYTHONPATH={shlex.quote(pythonpath)}${{PYTHONPATH:+:$PYTHONPATH}} && "
@@ -300,6 +304,7 @@ def _job_env(
         # A different CLI on the login PATH must not use a personal sign-in.
         "LANGALPHA_SANDBOX_CLI": CLI_NAMESPACE,
         CLI_TOKEN_ENV: sandbox.layout.cli_token,
+        PRODUCT_NAME_ENV: get_product().name,
     }
     if context.thread_id:
         env[SNAPSHOT_DIR_ENV] = sandbox.workspace().join(
