@@ -494,6 +494,114 @@ class TestGetAssetData:
         assert "supported" in result
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("symbol", "asset_class", "method", "fetched"),
+        [
+            # Each bare ticker is a listed company or fund, which FMP sent back.
+            ("WTI", "commodity", "get_commodity_price", "CLUSD"),
+            ("CL", "commodity", "get_commodity_price", "CLUSD"),
+            ("CL=F", "commodity", "get_commodity_price", "CLUSD"),
+            ("Brent", "commodity", "get_commodity_price", "BZUSD"),
+            ("BZ", "commodity", "get_commodity_price", "BZUSD"),
+            ("natural gas", "commodity", "get_commodity_price", "NGUSD"),
+            ("gold", "commodity", "get_commodity_price", "GCUSD"),
+            ("SI", "commodity", "get_commodity_price", "SIUSD"),
+            ("copper futures", "commodity", "get_commodity_price", "HGUSD"),
+            ("ZCUSX", "commodity", "get_commodity_price", "ZCUSX"),
+            ("BTC", "crypto", "get_crypto_price", "BTCUSD"),
+            ("PAXGUSD", "crypto", "get_crypto_price", "PAXGUSD"),
+            ("MNTUSD", "crypto", "get_crypto_price", "MNTUSD"),
+            ("GUSD", "crypto", "get_crypto_price", "GUSD"),
+            ("EURHRK", "forex", "get_forex_price", "EURHRK"),
+            ("JPY=X", "forex", "get_forex_price", "USDJPY"),
+        ],
+    )
+    async def test_a_symbol_is_read_in_the_class_asked_for(self, symbol, asset_class, method, fetched):
+        import plugins.langalpha_market_data.price_data_mcp_server as mod
+
+        client = _fmp_client()
+        with patch(f"{_MOD}.get_fmp_client", return_value=client):
+            result = await mod.get_asset_data(symbol, asset_class=asset_class)
+
+        assert result["asset_class"] == asset_class
+        assert getattr(client, method).await_args.args[0] == fetched
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("symbol", "asset_class", "use"),
+        [
+            ("AAPL", "commodity", "CLUSD"),
+            ("oil", "commodity", "BZUSD"),
+            ("^GSPC", "commodity", "CLUSD"),
+            ("XAUUSD", "commodity", 'asset_class="forex"'),
+            ("AAPL", "crypto", "BTCUSD"),
+            ("CUSD", "crypto", "BTCUSD"),
+            ("VOD.L", "crypto", "BTCUSD"),
+            ("CLUSD", "crypto", 'asset_class="commodity"'),
+            ("EURUSD", "crypto", 'asset_class="forex"'),
+            ("AMD", "forex", "EURUSD"),
+            ("^GSPC", "forex", "EURUSD"),
+            ("GCUSD", "forex", 'asset_class="commodity"'),
+            ("BTCUSD", "forex", 'asset_class="crypto"'),
+            ("MNTUSD", "forex", 'asset_class="crypto"'),
+            ("GCUSD", "stock", 'asset_class="commodity"'),
+            ("PAXGUSD", "stock", 'asset_class="crypto"'),
+            ("EURUSD", "stock", 'asset_class="forex"'),
+            # FMP is sent the bare code or pair these name, or the coin spelled as it is.
+            ("GCUSD.US", "stock", 'asset_class="commodity"'),
+            ("EURUSD.XNAS", "stock", 'asset_class="forex"'),
+            ("BTCUSD.XNYS", "stock", 'asset_class="crypto"'),
+            ("BTC.CRYPTO", "stock", "BTCUSD"),
+            ("YF-DAIUSD", "stock", "BTCUSD"),
+            (" ", "stock", "not a stock"),
+            ("GCUSD=X", "crypto", 'asset_class="commodity"'),
+            ("GC-USD.CRYPTO", "crypto", 'asset_class="commodity"'),
+            ("MNT-USD.FX", "forex", 'asset_class="crypto"'),
+        ],
+    )
+    async def test_a_symbol_of_another_class_is_refused_with_what_to_use(self, symbol, asset_class, use):
+        import plugins.langalpha_market_data.price_data_mcp_server as mod
+
+        client = _fmp_client()
+        with _force_fmp_path(mod), patch(f"{_MOD}.get_fmp_client", return_value=client):
+            result = await mod.get_asset_data(symbol, asset_class=asset_class)
+
+        assert_error(result, "invalid_argument")
+        assert use in result["detail"]
+        assert client.mock_calls == []
+
+    @pytest.mark.asyncio
+    async def test_a_coin_named_like_a_currency_is_crypto_when_asked_for_as_a_stock(self):
+        import plugins.langalpha_market_data.price_data_mcp_server as mod
+
+        client = _fmp_client()
+        with patch(f"{_MOD}.get_fmp_client", return_value=client):
+            result = await mod.get_stock_data("MNTUSD")
+
+        assert result["asset_class"] == "crypto"
+
+    @pytest.mark.asyncio
+    async def test_a_guessed_commodity_code_is_not_sent_on_as_a_coin(self):
+        import plugins.langalpha_market_data.price_data_mcp_server as mod
+
+        result = await mod.get_asset_data("ZWUSD", asset_class="commodity")
+
+        assert "crypto" not in result["detail"]
+        assert "KEUSX" in result["supported"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("symbol", ["CL", "WTI", "GOLD-EUR.PA"])
+    async def test_a_stock_keeps_a_ticker_that_also_names_a_commodity(self, symbol):
+        import plugins.langalpha_market_data.price_data_mcp_server as mod
+
+        client = _fmp_client()
+        with _force_fmp_path(mod), patch(f"{_MOD}.get_fmp_client", return_value=client):
+            result = await mod.get_asset_data(symbol, asset_class="stock")
+
+        assert result["asset_class"] == "stock"
+        assert client.get_stock_price.await_args.args[0] == symbol
+
+    @pytest.mark.asyncio
     async def test_unsupported_intraday_for_commodity(self):
         import plugins.langalpha_market_data.price_data_mcp_server as mod
 

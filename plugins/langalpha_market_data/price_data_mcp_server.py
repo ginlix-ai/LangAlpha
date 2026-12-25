@@ -103,6 +103,7 @@ except ModuleNotFoundError:  # imported as a package module (tests)
         resolve_interval,
     )
 
+from mcp_servers._asset_class import COMMODITIES, AssetClassError, pair_class, symbol_in_class
 from mcp_servers._dates import (
     NEW_YORK,
     Bounds,
@@ -356,7 +357,8 @@ async def _fetch_stock_series(
     if ref and ref.asset_class in (AssetClass.CRYPTO, AssetClass.FX):
         # Explicit pair spellings resolve even with an equity hint. The stock
         # endpoint silently returns no bars for these.
-        asset = "crypto" if ref.asset_class == AssetClass.CRYPTO else "forex"
+        # A coin whose ticker is also a currency code (MNTUSD) reads as FX in the ref.
+        asset = "forex" if pair_class(symbol) == "forex" else "crypto"
         return await _fetch_asset_series(symbol, asset, interval, start_date, end_date)
     (name, _), (ok, err) = await asyncio.gather(
         _names.display_names(resolved[1]),
@@ -696,6 +698,12 @@ async def get_asset_data(
             f"Invalid asset_class {asset_class!r}.",
             supported=_ASSET_TYPES,
         )
+
+    try:
+        symbol = symbol_in_class(symbol, at)
+    except AssetClassError as exc:
+        held = {"supported": list(COMMODITIES)} if at == "commodity" else {}
+        return error_from_exception(exc, "Invalid symbol.", symbol=symbol, **held)
 
     if at == "stock":
         env, err = await _fetch_stock_series(symbol, interval, start_date, end_date)
