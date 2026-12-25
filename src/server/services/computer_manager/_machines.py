@@ -42,6 +42,7 @@ from src.server.database.computer import (
     update_computer_status,
 )
 from src.server.database.computer_names import insert_under_free_name
+from src.server.database.computer_runs import START_FAILED
 from src.server.database.sql_fences import StartClaim
 from src.server.database.home_stand_in import (
     STAND_IN_HOST,
@@ -238,6 +239,7 @@ class MachineLifecycleMixin:
                     ComputerStatus.STOPPED,
                     expected=stuck_status,
                     updated_before=now - timedelta(seconds=self.reap_stuck_after),
+                    run_end_reason=START_FAILED,
                 )
         except Exception:
             logger.warning(
@@ -1257,6 +1259,8 @@ class MachineLifecycleMixin:
                     ComputerStatus.STOPPED,
                     start_claim=start_claim,
                     start_failure=recorded,
+                    # A cancel's too: the provider may finish the boot either way.
+                    run_end_reason=START_FAILED,
                 )
             except Exception:
                 logger.exception(

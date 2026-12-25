@@ -632,12 +632,12 @@ async def _lifespan(
         logger.info("Workspace Manager initialized")
 
         # What each sandbox was in before a start, and the provider's own
-        # start time, reach the computer events from here.
-        from src.server.services.computer_usage.events import (
-            install_runtime_start_listener,
+        # start time, reach the computer events and the usage ledger from here.
+        from src.server.services.computer_usage.reconnects import (
+            install_reconnect_listener,
         )
 
-        install_runtime_start_listener()
+        install_reconnect_listener()
 
         # An ssh computer logs in with its owner's key, which the provider
         # reads through this loader; any worker may start one. A machine that

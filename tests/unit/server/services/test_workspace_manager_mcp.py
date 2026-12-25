@@ -2089,6 +2089,7 @@ class TestSetComputerSpecDiskGuard:
             computer_id,
             ComputerStatus.RUNNING,
             start_claim="claim-1",
+            run_end_reason=None,
         )
         # Tier set to target once; the failed settle reverts it in one write.
         assert [c.args for c in mock_set_tier.await_args_list] == [

@@ -86,10 +86,8 @@ def note_stop_phases(
     )
 
 
-def _on_runtime_start(report) -> None:
+def note_runtime_start(report) -> None:
     """Called inside the reconnect, so the cause is the reconnect's own."""
-    if not report.started:
-        return  # the sandbox was up, or another caller's start was
     write_event(
         _STREAM,
         "runtime_start",
@@ -99,9 +97,3 @@ def _on_runtime_start(report) -> None:
         provider_ms=report.start_ms,
         **_cause_fields(),
     )
-
-
-def install_runtime_start_listener() -> None:
-    from harness.core.sandbox.start_report import set_runtime_start_listener
-
-    set_runtime_start_listener(_on_runtime_start)

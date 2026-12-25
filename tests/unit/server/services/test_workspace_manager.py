@@ -1196,7 +1196,7 @@ class TestBackupFilesStrict:
         mock_status.assert_awaited_once_with(
             _STUB_COMPUTER_ID,
             ComputerStatus.RUNNING,
-            start_claim="claim-1",
+            start_claim="claim-1", run_end_reason=None,
         )
         mock_sessions.cleanup_session.assert_not_called()
         wm._recover_sandbox.assert_not_awaited()
@@ -1241,7 +1241,7 @@ class TestBackupFilesStrict:
         mock_status.assert_awaited_once_with(
             _STUB_COMPUTER_ID,
             ComputerStatus.RUNNING,
-            start_claim="claim-1",
+            start_claim="claim-1", run_end_reason=None,
         )
         mock_sessions.cleanup_session.assert_not_called()
         wm._recover_sandbox.assert_not_awaited()
@@ -1347,7 +1347,8 @@ class TestBackupFilesStrict:
             )
 
         mock_status.assert_awaited_once_with(
-            _STUB_COMPUTER_ID, ComputerStatus.STOPPED, start_claim="claim-1"
+            _STUB_COMPUTER_ID, ComputerStatus.STOPPED, start_claim="claim-1",
+            run_end_reason="replaced",
         )
 
     @pytest.mark.asyncio
@@ -1405,7 +1406,8 @@ class TestBackupFilesStrict:
 
         wm._recover_sandbox.assert_not_awaited()
         mock_status.assert_awaited_once_with(
-            _STUB_COMPUTER_ID, ComputerStatus.RUNNING, start_claim="claim-1"
+            _STUB_COMPUTER_ID, ComputerStatus.RUNNING, start_claim="claim-1",
+            run_end_reason=None,
         )
 
     @staticmethod
@@ -1576,7 +1578,8 @@ class TestBackupFilesStrict:
             mock_sessions.remove_session.assert_called_once_with(_STUB_COMPUTER_ID)
         wm._recover_sandbox.assert_not_awaited()
         mock_status.assert_awaited_once_with(
-            _STUB_COMPUTER_ID, ComputerStatus.STOPPED, start_claim="claim-1"
+            _STUB_COMPUTER_ID, ComputerStatus.STOPPED, start_claim="claim-1",
+            run_end_reason=None,
         )
 
     @pytest.mark.asyncio
@@ -1618,7 +1621,7 @@ class TestBackupFilesStrict:
         mock_status.assert_awaited_once_with(
             _STUB_COMPUTER_ID,
             ComputerStatus.STOPPED,
-            start_claim="claim-1",
+            start_claim="claim-1", run_end_reason=None,
         )
 
     @pytest.mark.asyncio
@@ -3464,6 +3467,7 @@ class TestReapStuckStarting:
             "stopped",
             expected=stuck,
             updated_before=ANY,
+            run_end_reason="start_failed",
         )
 
     @pytest.mark.asyncio
@@ -4317,6 +4321,7 @@ class TestSandboxRecovery:
                 "stopped",
                 start_claim="claim-1",
                 start_failure=ANY,
+                run_end_reason="start_failed",
             )
             # The recovery's bind holds the lazy start's claim too.
             assert manager._recover_sandbox.await_args.args[0].start_claim == "claim-1"
@@ -4379,6 +4384,7 @@ class TestSandboxRecovery:
                 "stopped",
                 start_claim="claim-1",
                 start_failure=ANY,
+                run_end_reason="start_failed",
             )
         else:
             mock_computer_status.assert_not_awaited()
@@ -4432,7 +4438,8 @@ class TestSandboxRecovery:
         manager._recover_sandbox.assert_not_awaited()
         assert machine.session is (session if restart == "reused-session" else newer)
         mock_computer_status.assert_awaited_once_with(
-            _STUB_COMPUTER_ID, "stopped", start_claim="claim-1", start_failure=ANY
+            _STUB_COMPUTER_ID, "stopped", start_claim="claim-1", start_failure=ANY,
+            run_end_reason="start_failed",
         )
 
     @pytest.mark.asyncio
@@ -4554,7 +4561,8 @@ class TestSandboxRecovery:
 
         manager._recover_sandbox.assert_not_awaited()
         status.assert_awaited_once_with(
-            _STUB_COMPUTER_ID, "stopped", start_claim="claim-1", start_failure=ANY
+            _STUB_COMPUTER_ID, "stopped", start_claim="claim-1", start_failure=ANY,
+            run_end_reason="start_failed",
         )
 
     @pytest.mark.asyncio
@@ -6488,7 +6496,8 @@ class TestMultiWorkerStartMutex:
                 result = await manager._wait_for_start_completion(ws_id)
                 assert result["status"] == "stopped"
                 cas.assert_awaited_once_with(
-                    "c-1", "stopped", expected="starting", updated_before=ANY
+                    "c-1", "stopped", expected="starting", updated_before=ANY,
+                    run_end_reason="start_failed",
                 )
                 noted.assert_called_once_with("c-1", "abandoned")
             else:
@@ -9090,7 +9099,7 @@ class TestSetWorkspaceSpec:
         mock_status.assert_awaited_once_with(
             _STUB_COMPUTER_ID,
             ComputerStatus.STOPPED,
-            start_claim="claim-1",
+            start_claim="claim-1", run_end_reason="replaced",
         )
         # Tier persisted to the target once; the failed settle reverts it.
         assert [c.args for c in mock_set_tier.await_args_list] == [
@@ -9138,7 +9147,7 @@ class TestSetWorkspaceSpec:
         mock_status.assert_awaited_once_with(
             _STUB_COMPUTER_ID,
             ComputerStatus.STOPPED,
-            start_claim="claim-1",
+            start_claim="claim-1", run_end_reason=None,
         )
         assert self._settled_error() == "unknown"
 
@@ -9309,7 +9318,7 @@ class TestSetWorkspaceSpec:
         mock_status.assert_awaited_once_with(
             _STUB_COMPUTER_ID,
             ComputerStatus.RUNNING,
-            start_claim="claim-1",
+            start_claim="claim-1", run_end_reason=None,
         )
         assert self._settled_error() == "unknown"
 
@@ -9479,7 +9488,7 @@ class TestSetWorkspaceSpec:
         manager._destroy_sandbox.assert_not_awaited()
         manager._recover_sandbox.assert_not_awaited()
         mock_status.assert_awaited_once_with(
-            _STUB_COMPUTER_ID, "running", start_claim="claim-1"
+            _STUB_COMPUTER_ID, "running", start_claim="claim-1", run_end_reason=None
         )
 
     @pytest.mark.asyncio

@@ -29,6 +29,7 @@ from src.server.database.computer import (
     try_claim_computer_for_start,
     update_computer_status,
 )
+from src.server.database.computer_runs import REPLACED
 from src.server.database.computer_spec_change import (
     claim_computer_spec_change,
     heartbeat_computer_spec_change,
@@ -150,10 +151,12 @@ def _claim_id(row: Mapping[str, Any]) -> str:
 @dataclass
 class _Replacement:
     """Where the machine's row goes if a replacement leaves before it binds,
-    and the start claim its release and its new sandbox's bind fence on."""
+    the start claim its release and its new sandbox's bind fence on, and why
+    the old sandbox's run ended once it is gone."""
 
     release_to: str
     start_claim: StartClaim
+    run_end_reason: Optional[str] = None
 
 
 class ComputerSpecMixin:
@@ -630,7 +633,10 @@ class ComputerSpecMixin:
             yield claim
         except BaseException:
             await update_computer_status(
-                computer_id, claim.release_to, start_claim=claim.start_claim
+                computer_id,
+                claim.release_to,
+                start_claim=claim.start_claim,
+                run_end_reason=claim.run_end_reason,
             )
             raise
         if release_on_success:
@@ -870,6 +876,7 @@ class ComputerSpecMixin:
             # once the old one is confirmed gone, so the two never run, and
             # bill, side by side.
             await self._destroy_sandbox(locked_sandbox_id, binding=binding)
+            claim.run_end_reason = REPLACED
             # The new sandbox binds only after its restore, none of which is
             # the old one's.
             await self._end_replaced_usage_run(computer_id, locked_sandbox_id)

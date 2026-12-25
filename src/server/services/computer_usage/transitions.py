@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Any, Awaitable, Mapping, Optional
 
 from src.server.database import computer_runs as runs_db
@@ -29,14 +30,19 @@ logger = logging.getLogger(__name__)
 # for a pool slot, which no statement timeout does.
 _HOOK_TIMEOUT_S = 3.0
 
-# Why a run ends, by the status that ends it. 'starting' is not here: the
-# old sandbox still runs through a replacement claim (``RUN_LIVE_STATUSES``),
-# and the run ends as 'replaced' when the new one binds.
+# Why a run ends, by the status that ends it. The two that a run can span end
+# only one the computer stopped during, its own close lost, and must before they
+# go on to write a later stop over that one: a start that fails, or the archive
+# of a stopped machine. Otherwise the run goes on, through a stop's backup, or a
+# replacement claim, whose old sandbox still runs (``RUN_LIVE_STATUSES``) and
+# whose run ends as 'replaced' when it is deleted.
 _CLOSING_REASONS = {
+    "starting": "reconciled",
+    "stopping": "reconciled",
     "stopped": "stopped",
     "error": "error",
     "deleted": "deleted",
-    "creating": "replaced",
+    "creating": runs_db.REPLACED,
 }
 
 # Kinds whose stop is a pause: an E2B sandbox keeps its memory and processes.
@@ -99,47 +105,63 @@ def resolve_spec(
     return float(preset.cpu), float(preset.memory), float(preset.disk)
 
 
-async def _open(cur, computer_id: str) -> None:
+async def _new_run(
+    cur, computer_id: str, *, status: str, kinds: tuple[str, ...]
+) -> Optional[dict[str, Any]]:
+    """What a run beginning now on the computer is written with; None unless it
+    is of *kinds* and still reads *status*."""
     computer = await runs_db.get_computer_for_run(cur, computer_id)
-    if computer is None or computer["status"] != "running":
-        return
-    metered = metered_kinds()
-    if computer["kind"] not in metered:
-        return
+    if computer is None or computer["status"] != status or computer["kind"] not in kinds:
+        return None
     cpu, memory_gb, disk_gb = resolve_spec(computer)
     cause = current_cause()
-    await runs_db.open_computer_run(
-        cur,
-        computer_id,
-        metered_kinds=metered,
-        cpu=cpu,
-        memory_gb=memory_gb,
-        disk_gb=disk_gb,
-        metrics_final=computer["kind"] not in metric_kinds(),
-        provider_sized=computer["kind"] in allocation_kinds(),
-        start_cause=cause.name if cause else None,
-        start_client=cause.client if cause else None,
-    )
+    return {
+        "metered_kinds": kinds,
+        "cpu": cpu,
+        "memory_gb": memory_gb,
+        "disk_gb": disk_gb,
+        "metrics_final": computer["kind"] not in metric_kinds(),
+        "provider_sized": computer["kind"] in allocation_kinds(),
+        "start_cause": cause.name if cause else None,
+        "start_client": cause.client if cause else None,
+    }
+
+
+async def _open(cur, computer_id: str) -> None:
+    run = await _new_run(cur, computer_id, status="running", kinds=metered_kinds())
+    if run is not None:
+        await runs_db.open_computer_run(cur, computer_id, **run)
+
+
+async def _record_failed_start(cur, computer_id: str) -> None:
+    # A kind no check covers would never move the run's end.
+    checked = tuple(k for k in metered_kinds() if k in allocation_kinds())
+    run = await _new_run(cur, computer_id, status="stopped", kinds=checked)
+    if run is not None:
+        await runs_db.record_failed_start(cur, computer_id, **run)
 
 
 async def _apply(
     computer_id: str, status: str, *, conn, reason: Optional[str]
 ) -> None:
-    if status == "running":
-        async with hook_cursor(conn) as cur:
+    if status != "running" and status not in _CLOSING_REASONS:
+        return
+    async with hook_cursor(conn) as cur:
+        if status == "running":
             await _open(cur, computer_id)
-    elif status == "stopping":
-        if reason:
-            async with hook_cursor(conn) as cur:
-                await runs_db.stamp_run_end_reason(cur, computer_id, reason)
-    elif status in _CLOSING_REASONS:
-        async with hook_cursor(conn) as cur:
-            await runs_db.close_computer_run(
-                cur,
-                computer_id,
-                reason=reason or _CLOSING_REASONS[status],
-                pausing_kinds=PAUSING_KINDS,
-            )
+            return
+        spans = status in runs_db.RUN_LIVE_STATUSES
+        await runs_db.close_computer_run(
+            cur,
+            computer_id,
+            # What a 'stopping' gives is the reason of the stop it begins.
+            reason=(None if spans else reason) or _CLOSING_REASONS[status],
+            pausing_kinds=PAUSING_KINDS,
+        )
+        if status == "stopping" and reason:
+            await runs_db.stamp_run_end_reason(cur, computer_id, reason)
+        elif reason == runs_db.START_FAILED:
+            await _record_failed_start(cur, computer_id)
 
 
 async def _quietly(what: str, work: Awaitable[Any], *, conn=None) -> Any:
@@ -173,6 +195,52 @@ async def note_sandbox_replaced(computer_id: str, sandbox_id: str) -> None:
         f"Usage ledger not updated for computer {computer_id} -> replaced",
         _replaced(computer_id, sandbox_id),
     )
+
+
+async def _down(kind: str, sandbox_id: str, asked_at: float) -> None:
+    async with hook_cursor() as cur:
+        await runs_db.record_found_down(
+            cur, kind, sandbox_id, time.monotonic() - asked_at
+        )
+
+
+async def note_sandbox_down(kind: str, sandbox_id: str, asked_at: float) -> None:
+    """Record that a reconnect found a sandbox down, before it starts it.
+
+    On a computer that reads running, the provider stopped it: its run ends when
+    it was last known up, as at a check that finds it down, or the time it was
+    off would count once it is back. A run opened since *asked_at*
+    (``time.monotonic()``) is another caller's start and is left alone. Only a
+    kind the checks cover has a last known up. Never raises.
+    """
+    if kind in allocation_kinds():
+        await _quietly(
+            f"Usage ledger not updated for {kind} sandbox {sandbox_id} -> down",
+            _down(kind, sandbox_id, asked_at),
+        )
+
+
+async def _up(kind: str, sandbox_id: str) -> None:
+    from src.server.database.computer import get_computer_by_provider_ref
+
+    computer = await get_computer_by_provider_ref(kind, sandbox_id)
+    if computer is not None:
+        await _apply(str(computer["computer_id"]), "running", conn=None, reason=None)
+
+
+async def note_sandbox_up(kind: str, sandbox_id: str) -> None:
+    """Record that a reconnect left a sandbox running.
+
+    Opens the next run of a computer that reads running here rather than at
+    the check that would find it up, which a session shorter than a sweep never
+    reaches. One that reads starting opens its run when it is written running.
+    Never raises.
+    """
+    if kind in metered_kinds():
+        await _quietly(
+            f"Usage ledger not updated for {kind} sandbox {sandbox_id} -> up",
+            _up(kind, sandbox_id),
+        )
 
 
 async def note_computer_status(
