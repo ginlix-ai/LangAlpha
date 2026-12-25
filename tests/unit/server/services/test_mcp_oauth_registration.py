@@ -169,7 +169,7 @@ class TestRegistrationBinding:
             update={"registration_endpoint": None}
         )
 
-        with pytest.raises(connect.McpOAuthError, match="Dynamic Client Registration"):
+        with pytest.raises(connect.OwnClientNeeded):
             await _register(monkeypatch, _stored(), as_metadata=current)
 
     async def test_a_row_that_records_only_the_issuer_registers_anew(self, monkeypatch):

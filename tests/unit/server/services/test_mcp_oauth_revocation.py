@@ -103,9 +103,11 @@ class TestRevokedRowsHoldNoCredential:
         assert "access_token = CASE WHEN %s THEN NULL" in sql
         assert "refresh_token = CASE WHEN %s THEN NULL" in sql
         assert "client_secret = CASE WHEN %s THEN NULL" in sql
-        # The registration goes with its secret: no use without it.
+        # The registration goes with its secret, no use without it, and with
+        # the user, who changes a client they entered by disconnecting.
         assert (
-            "client_info = CASE WHEN %s AND client_secret IS NOT NULL THEN NULL" in sql
+            "client_info = CASE WHEN %s AND ( client_secret IS NOT NULL OR "
+            "client_info->>'user_provided' = 'true' ) THEN NULL" in sql
         )
         assert params[1:5] == (True, True, True, True)
 
@@ -400,6 +402,20 @@ class TestRevocationRequest:
         assert refresh["headers"]["Content-Type"] == "application/x-www-form-urlencoded"
         assert sent["access_token"]["data"]["token"] == "access-live"
 
+    async def test_nothing_is_revoked_at_google(self, revocation_wire):
+        """It ends every client of the project, the user's other servers too."""
+        await revocation.revoke_at_server(
+            refresh_bundle(
+                as_metadata={
+                    "issuer": "https://accounts.google.com",
+                    "token_endpoint": "https://oauth2.googleapis.com/token",
+                    "revocation_endpoint": "https://oauth2.googleapis.com/revoke",
+                }
+            )
+        )
+
+        assert revocation_wire.requests == []
+
     async def test_a_confidential_client_authenticates_as_at_the_token_endpoint(
         self, revocation_wire
     ):
@@ -585,7 +601,11 @@ def replacing(monkeypatch, phase2) -> SimpleNamespace:
     monkeypatch.setattr(
         connect,
         "get_connection",
-        AsyncMock(return_value=SimpleNamespace(connection_id=CONNECTION_ID)),
+        AsyncMock(
+            return_value=SimpleNamespace(
+                connection_id=CONNECTION_ID, status=ConnectionStatus.CONNECTED
+            )
+        ),
     )
     monkeypatch.setattr(connect, "settled_bundle", _settled)
     monkeypatch.setattr(revocation, "revoke_at_server", _revoke)

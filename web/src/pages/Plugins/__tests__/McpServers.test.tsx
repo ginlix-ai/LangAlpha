@@ -470,6 +470,16 @@ describe('McpServers — delete', () => {
     );
   });
 
+  it('says that removing a Google server leaves its access there', () => {
+    const url = 'https://bigquery.googleapis.com/mcp';
+    catalogData = makeCatalog([makeOauthServer({ oauth_status: 'connected', url })]);
+    renderList();
+
+    fireEvent.click(screen.getByRole('menuitem', { name: /remove/i }));
+
+    expect(screen.getByText(/myaccount\.google\.com\/connections/)).toBeInTheDocument();
+  });
+
   it('surfaces a rejected delete and keeps the confirm strip open', async () => {
     catalogData = makeCatalog([makeCatalogServer({ name: 'doomed_server' })]);
     mutateAsync.del.mockRejectedValue({ response: { data: { detail: 'still in use' } } });
@@ -853,6 +863,24 @@ describe('McpServers — disconnect', () => {
         expect.objectContaining({
           title: 'Disconnected',
           description: expect.stringContaining('remote_connector'),
+        }),
+      ),
+    );
+  });
+
+  it('says where to end the access at Google, which a disconnect leaves', async () => {
+    const url = 'https://drivemcp.googleapis.com/mcp/v1';
+    catalogData = makeCatalog([makeOauthServer({ oauth_status: 'connected', url })]);
+    mutateAsync.disconnect.mockResolvedValue({ ok: true });
+    renderList();
+
+    fireEvent.click(screen.getByText('Disconnect'));
+
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          description: expect.stringContaining('myaccount.google.com/connections'),
+          duration: 15000,
         }),
       ),
     );

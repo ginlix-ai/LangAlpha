@@ -296,6 +296,7 @@ def phase1(monkeypatch) -> SimpleNamespace:
             url=url, host=AUTH_HOST, ip="203.0.113.10", authority=AUTH_HOST
         )
 
+    monkeypatch.setattr(connect, "get_connection", AsyncMock(return_value=None))
     # The record's secrets are sealed by Postgres. Passed through here, so the
     # suite reads the record as the flow uses it; test_mcp_oauth_connect_state
     # covers the sealing itself.
