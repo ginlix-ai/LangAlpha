@@ -278,3 +278,78 @@ async def test_nothing_measured_is_an_empty_record(clock):
         handler, [_say("lc_run--abc"), _update("model", [_committed("msg_123")])]
     )
     assert handler.record().reasoning_ms == {}
+
+
+def _claude(chunk_id, thinking="", *, tool=None, **block):
+    """A thinking delta as LangChain builds it, or a call's opening block."""
+    if tool:
+        chunk = AIMessageChunk(
+            content=[{"type": "tool_use", "id": "c1", "name": tool, "input": {}, "index": 1}],
+            tool_call_chunks=[{"name": tool, "args": "", "id": "c1", "index": 1, "type": "tool_call_chunk"}],
+            id=chunk_id,
+        )
+    else:
+        chunk = AIMessageChunk(
+            content=[{"type": "thinking", "thinking": thinking, "index": 0, **block}], id=chunk_id
+        )
+    return ((), "messages", (chunk, {"langgraph_node": "model"}))
+
+
+@pytest.mark.asyncio
+async def test_a_thought_whose_summary_comes_last_is_timed_and_counted_from_its_start(clock):
+    """Claude 5.6 streams no thinking text until the thinking is over, so the
+    block's empty start opens the thought and the call after it closes it,
+    not the finish, which waits for the call's arguments."""
+    handler = _producer()
+    events = await _run(
+        handler,
+        [
+            _claude("lc_run--a"),
+            clock.advance(6),
+            _claude("lc_run--a", estimated_tokens=150),
+            clock.advance(8),
+            _claude("lc_run--a", estimated_tokens=200),
+            _claude("lc_run--a", "Checked each case."),
+            _claude("lc_run--a", signature="sig"),
+            _claude("lc_run--a", tool="Write"),
+            clock.advance(30),
+            _update("model", [_committed("msg_1")]),
+        ],
+    )
+    sent = [json.loads(e.split("data: ", 1)[1]) for e in events]
+    signals = [
+        (d["content"], d.get("tokens"))
+        for d in sent
+        if d.get("content_type") == "reasoning_signal"
+    ]
+
+    assert signals == [("start", None), ("progress", 150), ("progress", 350), ("complete", None)]
+    assert handler.record().reasoning_ms == {"msg_1": [14000]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("thinks_again", [True, False])
+async def test_a_dead_attempts_open_thought_counts_toward_no_other_reply(clock, thinks_again):
+    """An attempt that dies while it thinks sends no finish, so its thought is
+    still open when the next one streams."""
+
+    def pending(chunk_id, tokens):
+        block = {"type": "thinking", "thinking": "", "index": 0, "estimated_tokens": tokens}
+        return ((), "messages", (AIMessageChunk(content=[block], id=chunk_id), {"langgraph_node": "model"}))
+
+    handler = _producer()
+    again = [pending("lc_run--second", 40), clock.advance(4)] if thinks_again else []
+    events = await _run(
+        handler,
+        [
+            pending("lc_run--first", 130),
+            clock.advance(10),
+            *again,
+            _say("lc_run--second"),
+            _update("model", [_committed("msg_2")]),
+        ],
+    )
+
+    tokens = [json.loads(e.split("data: ", 1)[1]).get("tokens") for e in events]
+    assert [t for t in tokens if t] == ([130, 40] if thinks_again else [130])
+    assert handler.record().reasoning_ms == ({"msg_2": [4000]} if thinks_again else {})

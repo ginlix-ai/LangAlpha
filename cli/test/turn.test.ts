@@ -165,6 +165,33 @@ describe("a bot's reply", () => {
   });
 });
 
+describe("a reply that stopped short", () => {
+  const finish = (finish_reason: string) => ["message_chunk", { agent: "model", content_type: "text", finish_reason }] as [string, object];
+  const frames = (...ends: [string, object][]): [string, object][] => [
+    ["metadata", { thread_id: "t1", run_id: "r1" }],
+    prose("Revenue was $1"),
+    ...ends,
+    ["run_end", { outcome: "completed" }],
+  ];
+
+  it("says so, in the JSON too", async () => {
+    const said = JSON.parse(await stdoutOf({ wait: true }, frames(finish("length")), true)) as object;
+    expect(said).toMatchObject({ status: "completed", text: "Revenue was $1", reply_end: "length" });
+    vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const err = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    await turn(ctx(sseApi(...frames(finish("refusal"))), { wait: true }), { method: "POST", path: "/x" });
+    expect(err.mock.calls.map(([text]) => String(text)).join("")).toContain("The model declined to finish its reply.");
+  });
+
+  it("says nothing once the model went on and finished", async () => {
+    const cut = ["tool_calls", { agent: "model", tool_calls: [], early_end: "length" }] as [string, object];
+    const went = await stdoutOf({ wait: true }, frames(cut, finish("tool_calls"), finish("stop")), true);
+    expect(JSON.parse(went)).not.toHaveProperty("reply_end");
+    // A run that ends on the refused call itself was still cut off.
+    expect(JSON.parse(await stdoutOf({ wait: true }, frames(cut, finish("tool_calls")), true))).toHaveProperty("reply_end", "length");
+  });
+});
+
 describe("answering an order", () => {
   it("refuses locally, since an answer of the usual shape would turn it down", async () => {
     const order = { name: "place_order", description: "Buy 10 AAPL", attempt_id: "a1", order: {} };

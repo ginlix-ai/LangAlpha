@@ -18,6 +18,7 @@ from harness.agent.middleware.plan import (
     PLAN_NUDGE_CALLS,
     PlanOffMiddleware,
     PlanStateMiddleware,
+    counted,
 )
 from harness.agent.middleware.plan_close_out import PLAN_REQUEST_AT_KEY
 from harness.agent.middleware.runtime_context.turn import PLAN_CHECK_IN_ROW_KIND, PLAN_NUDGE_ROW_KIND
@@ -161,3 +162,11 @@ class TestPlanBelongsToItsRequest:
         await thread.turn(plan_call(PLAN), answer(), middleware=[PlanStateMiddleware()])
         off = await thread.turn(answer("Next.", id="m-next"), middleware=[PlanOffMiddleware()], text="next")
         assert off.final["plan"] == []
+
+
+def test_a_plan_call_its_reply_was_cut_off_in_moves_no_count():
+    cut = AIMessage(
+        "", tool_calls=[{"name": "UpdatePlan", "args": {"advance": True}, "id": "p"}],
+        response_metadata={"normalized_finish_reason": "length"},
+    )
+    assert counted({"since_touch": 9, "without_plan": 9}, cut) == {"since_touch": 10, "without_plan": 10}

@@ -413,3 +413,33 @@ async def test_a_run_a_newer_turn_followed_still_reads_its_own(monkeypatch):
 async def test_a_run_with_no_turn_has_no_answer(monkeypatch):
     await _two_runs(monkeypatch)
     assert await read_run_answer("t", "run-9") == RunAnswer()
+
+
+@pytest.mark.asyncio
+async def test_a_send_the_reply_was_cut_off_in_is_never_the_result():
+    """Its text is the half that was written, and the agent answered instead."""
+    cut = _send("c1", "Partial")
+    cut.response_metadata = {"normalized_finish_reason": "length"}
+    turn = SimpleNamespace(messages=[
+        HumanMessage("go"), cut, _result("c1", "refused", artifact=False, error=True), AIMessage("The whole answer."),
+    ])
+    with patch(_READER, return_value=SimpleNamespace(aget_run_turn=AsyncMock(return_value=turn))):
+        assert await read_run_answer("t", "r") == RunAnswer(text="The whole answer.", sent=None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "last, reason, note, words",
+    [
+        ("Revenue was $1", "length", "[This reply was cut off", "Revenue was $1"),
+        # The words are an update from before the reply the model declined.
+        ("", "refusal", "[The model declined", "Checking the data."),
+    ],
+)
+async def test_a_run_whose_last_reply_stopped_short_says_so(last, reason, note, words):
+    answer = await _read(
+        AIMessage("Checking the data."),
+        AIMessage(last, response_metadata={"normalized_finish_reason": reason}),
+    )
+
+    assert answer.text.startswith(note) and answer.text.endswith(words)

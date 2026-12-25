@@ -13,6 +13,7 @@ from harness.agent.tools.plan import (
     MAX_STEPS,
     PlanStep,
     UpdatePlanTool,
+    _superseded,
     plan_payload,
     resolve,
 )
@@ -235,6 +236,13 @@ class TestSupersededOnlyByACallThatApplies:
         first, refused = await _run(_plan_message(_titled("a", "b"), later))
         assert first.content == "Plan shown (2 steps). Step 1 of 2 is in progress: a"
         assert refused.content != first.content
+
+
+    def test_a_later_call_the_reply_was_cut_off_in_replaces_nothing(self):
+        cut = _plan_message({"done": [1]}, {"done": [1]})
+        cut.response_metadata = {"normalized_finish_reason": "length"}
+        state = {"messages": [cut], "plan": _stored("in_progress", "pending")}
+        assert not _superseded(state, cut.tool_calls[0]["id"])
 
 
 class TestTitles:

@@ -20,9 +20,10 @@ from langgraph.types import Command, interrupt
 from harness.agent.claude_code.compaction import CompactionRules
 from harness.agent.claude_code.launcher import LocalLauncher
 from harness.agent.claude_code.mid_turn import not_run
-from harness.agent.claude_code.runtime import TURN_KEY, ClaudeTurn, build_claude_code_graph
+from harness.agent.claude_code.runtime import TURN_KEY, ClaudeTurn, ClaudeTurnFailed, build_claude_code_graph
 from harness.agent.claude_code.session import RULES_KEY
 from harness.agent.middleware.credit_gate import CreditGateMiddleware, CreditGateState, CreditLease, current_credit_gate
+from harness.agent.middleware.tool import UnfinishedCallMiddleware
 from harness.agent.middleware.turn_end import ending_round, ends_turn
 from harness.agent.wire import ENDS_TURN, USER_REPLIED
 
@@ -116,6 +117,37 @@ async def test_a_call_that_waits_for_the_user_pauses_the_turn_and_its_answer_rea
     ]
     assert answered == 1 and not resumed.interrupts
     assert after.values["messages"][-1].text == "ECHO hello" and next_turn == 1
+
+
+async def test_a_held_call_at_the_output_limit_is_refused_and_the_turn_goes_on():
+    """The CLI read its arguments whole and put it off, but nothing here says
+    the limit fell after them. It must be answered, or the turn has nothing to
+    carry on from."""
+    node = ToolNode(TOOLS, awrap_tool_call=UnfinishedCallMiddleware().awrap_tool_call)
+    graph = build_claude_code_graph(node, checkpointer=InMemorySaver())
+    async with FakeMessagesAPI() as api:
+        done, _ = await step(api, graph, "t-limit", {"messages": [HumanMessage("AT_LIMIT CALLS AskUserQuestion:fruit?")]})
+    assert not done.interrupts
+    assert done.values["messages"][-1].text.startswith("The tool said: Not run")
+
+
+async def test_the_cli_answers_a_call_cut_off_in_its_arguments_and_runs_the_one_before_it():
+    ran.clear()
+    tools = [counted]
+    async with FakeMessagesAPI() as api:
+        done, _ = await step(api, new_graph(tools), "t-cut-call", {"messages": [HumanMessage("CUT_CALL CALLS Bash:one Bash:two")]},
+                             dataclasses.replace(SPEC, tools=tools, waits=lambda name, args: False))
+    first, second = [m for m in done.values["messages"] if isinstance(m, ToolMessage)]
+    assert ran == ["one"] and first.text == "ran: one"
+    assert second.status == "error" and "could not be parsed" in second.text
+
+
+async def test_a_turn_claude_declined_twice_fails_as_declined(monkeypatch):
+    """The CLI keeps no record of the second one, whose wait ends in the query's own failure."""
+    monkeypatch.setattr("harness.agent.claude_code.runtime.SETTLE_TIMEOUT_S", 1)
+    async with FakeMessagesAPI() as api:
+        with pytest.raises(ClaudeTurnFailed, match="can't help|safeguards"):
+            await step(api, new_graph(), "t-declined", {"messages": [HumanMessage("DECLINE")]})
 
 
 async def test_a_call_that_may_wait_but_does_not_pause_costs_a_new_cli_and_nothing_else():

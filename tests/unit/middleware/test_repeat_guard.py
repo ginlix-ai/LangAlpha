@@ -137,6 +137,11 @@ class TestRepeatStreak:
         ]
         assert repeat_streak(messages, KEY) == 3
 
+    def test_a_refusal_of_another_call_does_not_end_it(self):
+        other = {"name": "bash", "args": {"command": "ls"}}
+        messages = _polls(["running"] * 3) + _refused_round("r", kind="unfinished", call=other)
+        assert repeat_streak(messages, KEY) == 3
+
     def test_an_untagged_refusal_from_before_the_tag_still_reads_as_one(self):
         messages = _polls(["running"] * 3)
         messages += _round("r", UNTAGGED_REFUSAL, status="error")

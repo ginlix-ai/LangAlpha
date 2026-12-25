@@ -43,6 +43,7 @@ from harness.agent.middleware.credit_gate import CreditGateState, CreditLease, c
 from harness.agent.middleware.model_resilience import CATALOG_MODEL_KEY
 from harness.agent.middleware.steering import ALL_KINDS, SteeredReport, SteeringMiddleware, TaskResume, steers_ahead_message
 from harness.agent.middleware.plan import PLAN_CALLS_KEY
+from harness.agent.middleware.tool import UnfinishedCallMiddleware
 from harness.agent.middleware.plan_close_out import CLOSE_OUT_KEY, PlanCloseOutMiddleware
 from harness.agent.middleware.runtime_context.durable import (
     DurableUpdate,
@@ -1648,7 +1649,8 @@ async def _planned_turn(api, thread: str, prompt: str, *, plan=RUNNING_PLAN, pen
         return pending
 
     update_plan = UpdatePlanTool()
-    graph = build_claude_code_graph(ToolNode([bash, update_plan]), checkpointer=InMemorySaver(),
+    tools = ToolNode([bash, update_plan], awrap_tool_call=UnfinishedCallMiddleware().awrap_tool_call)
+    graph = build_claude_code_graph(tools, checkpointer=InMemorySaver(),
                                     plan=AgentPlan(PlanCloseOutMiddleware(work_pending)))
     launcher = LocalLauncher(env={**api.cli_env(), "CLAUDE_CODE_MAX_RETRIES": "0"})
     claude = ClaudeTurn(dataclasses.replace(SPEC, tools=[bash, update_plan]), launcher, identity="test-user", thread_key=thread,
@@ -1743,6 +1745,15 @@ async def test_an_answer_leaving_steps_unfinished_is_closed_out_in_one_silent_re
     assert values["plan"] == FINISHED_PLAN
     # The plan call moved the plan, so nothing counts against a step.
     assert values[PLAN_CALLS_KEY] == {"since_touch": 0, "without_plan": None}
+
+
+@pytest.mark.needs_host("loopback")
+async def test_a_plan_call_the_close_out_was_cut_off_in_moves_no_step():
+    async with FakeMessagesAPI() as api:
+        values, _ = await _planned_turn(api, "t-close-out-cut", "CLOSE_OUT_PLAN AT_LIMIT")
+    results = [m for m in values["messages"] if isinstance(m, ToolMessage)]
+    assert [(r.status, r.text.startswith("Not run")) for r in results] == [("error", True)]
+    assert values["plan"] == RUNNING_PLAN
 
 
 @pytest.mark.needs_host("loopback")

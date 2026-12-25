@@ -399,3 +399,74 @@ async def test_a_commit_goes_to_the_lane_that_streamed_it():
     assert [f.data["agent"] for f in cards] == ["model:task-b"]
     assert list(producer.streamed_calls._due) == ["model:task-a"]
 
+
+
+@pytest.mark.asyncio
+async def test_the_calls_of_a_reply_cut_off_say_so():
+    frames, _ = await _turn(
+        _delta(0, '{"q": "whole"}', name="WebSearch", call_id="c1"),
+        _delta(1, '{"q": "half', name="WebSearch", call_id="c2"),
+        _finish(finish_reason="length"),
+    )
+
+    assert [data.get("early_end") for event, data in frames if event == "tool_calls"] == ["length", "length"]
+
+
+@pytest.mark.parametrize(
+    ("metadata", "finish"),
+    [
+        ({"stop_reason": "max_tokens", "normalized_finish_reason": "length"}, "length"),
+        ({"finish_reason": "MAX_TOKENS", "normalized_finish_reason": "length"}, "length"),
+        ({"status": "incomplete", "normalized_finish_reason": "length"}, "length"),
+        ({"stop_reason": "refusal", "normalized_finish_reason": "refusal"}, "refusal"),
+        ({"finish_reason": "content_filter"}, "refusal"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_an_answer_that_stopped_short_finishes_in_one_vocabulary(metadata, finish):
+    frames, _ = await _turn(AIMessageChunk(content="Half an ans"), _finish(**metadata))
+
+    assert _finishes(frames) == [finish]
+
+
+@pytest.mark.asyncio
+async def test_a_reply_that_never_streamed_names_its_end_the_same_way():
+    producer = RunSSEProducer(thread_id="t", run_id="r")
+    message = AIMessage(
+        "", id="m1", tool_calls=[{"name": "WebSearch", "args": {"q": "half"}, "id": "c1", "type": "tool_call"}],
+        response_metadata={"finish_reason": "length"},
+    )
+    [frame] = [f async for f in producer._process_message_chunk(message, "main", {"langgraph_node": "model"})]
+
+    assert (frame.event, frame.data["finish_reason"], frame.data["early_end"]) == ("tool_calls", "tool_calls", "length")
+
+
+@pytest.mark.asyncio
+async def test_a_tools_own_model_never_ends_the_reply():
+    producer = RunSSEProducer(thread_id="t", run_id="r")
+    chunk = AIMessageChunk("", id="inner", response_metadata={"finish_reason": "length"})
+
+    assert [f async for f in producer._process_message_chunk(chunk, "main", {"langgraph_node": "tools"})] == []
+
+
+@pytest.mark.asyncio
+async def test_a_prompt_the_provider_blocked_ends_as_declined():
+    """Gemini sends no candidate for one, so nothing carries a finish reason."""
+    blocked = {"model_provider": "google_genai", "prompt_feedback": {"block_reason": "SAFETY"}}
+    frames, _ = await _turn(AIMessageChunk("", id="m1", response_metadata=blocked))
+
+    assert _finishes(frames) == ["refusal"]
+
+
+@pytest.mark.asyncio
+async def test_a_finish_on_a_thoughts_last_piece_follows_the_thought():
+    producer = RunSSEProducer(thread_id="t", run_id="r")
+    chunk = AIMessageChunk(
+        [{"type": "thinking", "thinking": "Weighing it"}], id="m1",
+        response_metadata={"finish_reason": "MAX_TOKENS", "normalized_finish_reason": "length"},
+    )
+    frames = [f.data async for f in producer._process_message_chunk(chunk, "main", {"langgraph_node": "model"})]
+
+    assert [(d.get("content"), d.get("finish_reason")) for d in frames] == [
+        ("start", None), ("Weighing it", None), ("complete", None), (None, "length"),
+    ]

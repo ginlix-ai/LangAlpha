@@ -585,6 +585,15 @@ async def test_a_call_naming_the_notes_folder_resets_the_count(name, args):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("failed", [{"status": "error"}, {"content": "ERROR: Write operation failed"}])
+async def test_a_write_to_the_notes_that_failed_is_no_write(failed):
+    asked, result = _step(("Write", {"file_path": f"{NOTES}/plan.md", "content": "- half"}))
+    result = result.model_copy(update=failed)
+
+    assert _counted(30) in _row(await _ask(None, [HumanMessage("go"), *_steps(29), asked, result])).text
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("name", "args"),
     [

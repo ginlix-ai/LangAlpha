@@ -17,6 +17,7 @@ from harness.agent.middleware.plan import PlanStateMiddleware
 from harness.agent.middleware.plan_close_out import (
     REPORTS_BACK,
     PlanCloseOutMiddleware,
+    _whole_calls,
     close_out_ask,
     close_out_due,
     is_close_out_reply,
@@ -30,6 +31,8 @@ from harness.agent.middleware.runtime_context.durable import (
     runtime_update_from_message,
 )
 from harness.agent.middleware.runtime_context.turn import PLAN_CLOSE_OUT_ROW_KIND, TURN_ROW_KIND
+
+from src.llms.reply_end import unfinished_call
 
 from .plan_graph import PLAN, Thread, answer, bash, pending, plan_call, rows, texts, turn
 
@@ -71,6 +74,9 @@ class TestAsk:
         [
             # Finished.
             {"plan": _stored("completed"), "messages": [_turn_row(), _plan_call(), _answer()]},
+            # Cut off, so it ended nothing.
+            {"plan": _stored("in_progress"), "messages": [_turn_row(), _plan_call(), AIMessage(
+                "Half an ans", response_metadata={"normalized_finish_reason": "length"})]},
             # Not an answer: the work goes on.
             {"plan": _stored("in_progress"), "messages": [_turn_row(), _plan_call(), *bash(1)]},
         ],
@@ -101,6 +107,20 @@ _OWED = {"plan": _stored("in_progress"), "messages": [_turn_row(), _plan_call(),
 
 
 class TestTrim:
+    def test_a_reply_cut_off_keeps_its_whole_plan_call_as_one_that_may_run(self):
+        # As the middleware trims it (``_close_out``).
+        calls = [{"name": n, "args": {"done": [1]}, "id": i} for n, i in (("UpdatePlan", "p1"), ("UpdatePlan", "p2"))]
+        cut = {"normalized_finish_reason": "length"}
+        kept = plan_calls_only(_whole_calls(AIMessage("", tool_calls=calls, response_metadata=cut)))
+        assert [c["id"] for c in kept.tool_calls] == ["p1"]
+        assert unfinished_call(kept, "p1") is None
+
+    def test_a_plan_call_its_reply_was_cut_off_in_stays_refusable(self):
+        # As a Claude Code turn trims it: every call kept needs an answer there.
+        calls = [{"name": n, "args": {"done": [1]}, "id": i} for n, i in (("UpdatePlan", "p1"), ("UpdatePlan", "p2"))]
+        kept = plan_calls_only(AIMessage("", tool_calls=calls, response_metadata={"normalized_finish_reason": "length"}))
+        assert [unfinished_call(kept, c["id"]) for c in kept.tool_calls] == [None, "length"]
+
     def test_keeps_reasoning_and_plan_calls_only(self):
         reply = AIMessage(
             content=[

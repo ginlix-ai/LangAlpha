@@ -806,7 +806,7 @@ class TestToolNodeInnerLLMSuppression:
         ))
         assert not any("reasoning_signal" in e for e in events)
         assert not any('"content_type": "reasoning"' in e for e in events)
-        assert "tools" not in handler.reasoning_active
+        assert "tools" not in handler._thoughts
 
     def test_tool_node_text_also_suppressed(self):
         """Text content from the inner LLM is the tool's return value — it

@@ -89,6 +89,27 @@ def test_a_message_replaced_under_its_id_with_same_length_text_renders_again():
     assert after.files == build_directory(edited, window=Window()).files
 
 
+def test_a_reply_that_stopped_short_reads_so_and_renders_again():
+    whole = [HumanMessage("Revenue?", id="u"), AIMessage("It was $1", id="a")]
+    before = build_directory(whole, window=Window())
+    cut = AIMessage("It was $1", id="a", response_metadata={"normalized_finish_reason": "length"})
+
+    after = build_directory([whole[0], cut], previous=load_manifest(before.manifest), window=Window())
+
+    assert b"cut off at the model's output limit" in after.rendered["turn-0001.jsonl"]
+
+
+def test_a_hidden_close_out_cut_off_adds_no_line_to_a_whole_answer():
+    call = {"name": "UpdatePlan", "args": {"done": [1]}, "id": "p1"}
+    close_out = AIMessage(
+        "", id="c", tool_calls=[call], additional_kwargs={"plan_close_out": True},
+        response_metadata={"normalized_finish_reason": "length"},
+    )
+    built = build_directory([HumanMessage("Revenue?", id="u"), AIMessage("It was $1bn.", id="a"), close_out], window=Window())
+
+    assert b"cut off" not in built.rendered["turn-0001.jsonl"]
+
+
 def test_a_tool_call_whose_args_changed_renders_again():
     before = build_directory(_thread(2), window=Window())
     edited = _thread(2)
