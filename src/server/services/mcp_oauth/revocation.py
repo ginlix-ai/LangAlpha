@@ -28,6 +28,7 @@ import httpx2
 from src.server.database.mcp_oauth import RefreshBundle
 from src.server.services import connector_families
 from src.server.services.mcp_oauth.http import oauth_http_client, pinned_request
+from src.server.services.mcp_oauth.own_client import revoking_spares_other_clients
 from src.server.services.mcp_oauth.tokens import (
     ExchangedToken,
     registered_client,
@@ -50,6 +51,9 @@ async def revoke_at_server(bundle: RefreshBundle, *, keep: Iterable[str | None] 
     """Ask the authorization server to revoke a connection's tokens, less any
     in ``keep``. Never raises.
 
+    Not where that would sign the user out of their other connections there
+    (``revoking_spares_other_clients``): they end the access at the vendor.
+
     The refresh token is the one that matters: revoking it ends the grant (RFC
     7009 §2.1 has the server drop the access tokens of the same grant too, where
     it can). The access token is sent as well, since a server that cannot tie it
@@ -68,6 +72,8 @@ async def revoke_at_server(bundle: RefreshBundle, *, keep: Iterable[str | None] 
     if not endpoint or not tokens or not bundle.client_info.get("client_id"):
         return
     endpoint = str(endpoint)
+    if not revoking_spares_other_clients(endpoint):
+        return
     host = urlsplit(endpoint).hostname
     token_endpoint = bundle.as_metadata.get("token_endpoint")
     if not token_endpoint or not _same_origin(endpoint, str(token_endpoint)):

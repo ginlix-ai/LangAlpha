@@ -30,8 +30,9 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from src.server.app.errors import SECRET_BODY
 from src.server.database.org_keys import org_key
 from src.config.env import SERVER_BASE_URL
 from src.server.services import activity
@@ -44,6 +45,7 @@ from src.server.services.mcp_oauth.connect import (
     McpServerMoved,
     McpServerNotFound,
     OrgAccountUnknown,
+    OwnClientNeeded,
     StartedConnect,
     complete_callback,
     start_connect,
@@ -51,6 +53,7 @@ from src.server.services.mcp_oauth.connect import (
 )
 from src.server.services.mcp_oauth.org_connect import start_org_connect
 from src.server.services.mcp_oauth.finish import PreparedSignIn
+from src.server.services.mcp_oauth.own_client import OwnClient
 from src.server.services.mcp_oauth.redirects import DEFAULT_RETURN_TO, CallbackError
 from src.server.services.mcp_saves import (
     BrokerageAdd,
@@ -73,6 +76,7 @@ from src.server.services.plugins import (
 )
 from src.server.services.plugins.source import SECRETS_FORM, SECRETS_REFUSAL
 from src.server.utils.api import CurrentUserId, handle_api_exceptions
+from src.server.utils.error_sanitization import validation_error_text
 from src.server.utils.uploads import json_form_field, read_capped
 
 logger = logging.getLogger(__name__)
@@ -98,7 +102,7 @@ def _oauth_cookie_name(state: str) -> str:
     return f"{_OAUTH_COOKIE_PREFIX}{state}"
 
 
-@router.post("/servers/{name}/oauth/start")
+@router.post("/servers/{name}/oauth/start", openapi_extra=SECRET_BODY)
 @handle_api_exceptions("start MCP OAuth connect", logger)
 async def oauth_start(
     name: str,
@@ -142,6 +146,7 @@ async def oauth_start(
             # call. Intersected with the vendor's real groups by the service, so
             # a page that names none grants none.
             granted_capabilities=granted_capabilities,
+            own_client=_own_client((body or {}).get("oauth_client")),
         )
     except McpServerNotFound as e:
         raise HTTPException(status_code=404, detail=str(e))
@@ -151,8 +156,25 @@ async def oauth_start(
         # the client tells the two apart to say "reload" rather than "invalid".
         raise HTTPException(status_code=409, detail=str(e))
     except McpOAuthError as e:
-        raise HTTPException(status_code=422, detail=str(e))
+        raise _refused_start(e)
     return _started_response(started, response)
+
+
+def _own_client(raw: Any) -> OwnClient | None:
+    """The client in a start's body; 422 naming the bad field, never its value."""
+    if raw is None:
+        return None
+    try:
+        return OwnClient.model_validate(raw)
+    except ValidationError as e:
+        raise HTTPException(status_code=422, detail=validation_error_text(e))
+
+
+def _refused_start(e: McpOAuthError) -> HTTPException:
+    """A start that did not happen: 422, with what the client form needs when
+    the vendor only takes a client the user registered."""
+    detail = e.detail if isinstance(e, OwnClientNeeded) else str(e)
+    return HTTPException(status_code=422, detail=detail)
 
 
 def _started_response(started: StartedConnect, response: Response) -> dict:
@@ -202,6 +224,8 @@ class _StartFields(BaseModel):
     return_to: str | None = None
     redirect_uri: str | None = None
     granted_capabilities: list[str] | None = None
+    # Kept raw until ``_own_client`` reads it, so a refusal never quotes it.
+    oauth_client: dict[str, Any] | None = None
 
 
 # Each kind carries the fields its ordinary route takes. ``server`` stays a
@@ -295,6 +319,7 @@ async def _start_pending(
     return_to: str | None,
     redirect_uri: str | None,
     granted_capabilities: list[str] | None,
+    own_client: OwnClient | None,
 ) -> dict:
     try:
         started = await start_pending_connect(
@@ -304,9 +329,10 @@ async def _start_pending(
             web_origin=request.headers.get("origin"),
             loopback_redirect=redirect_uri,
             granted_capabilities=granted_capabilities,
+            own_client=own_client,
         )
     except McpOAuthError as e:
-        raise HTTPException(status_code=422, detail=str(e))
+        raise _refused_start(e)
     answer = _started_response(started, response)
     # The name the callback will report in ``mcp_connected`` (for a plugin,
     # the row its install gives the sign-in server), so the page can tell
@@ -318,7 +344,7 @@ async def _start_pending(
     return answer
 
 
-@router.post("/oauth/start-pending")
+@router.post("/oauth/start-pending", openapi_extra=SECRET_BODY)
 @handle_api_exceptions("start MCP sign-in", logger, conflict_on_value_error=True)
 async def oauth_start_pending(
     user_id: CurrentUserId,
@@ -335,6 +361,7 @@ async def oauth_start_pending(
     422 ``mcp_sign_in_not_needed`` (``plugin_sign_in_not_needed`` for a
     plugin): it saves through its ordinary route.
     """
+    own_client = _own_client(body.oauth_client)
     return await _start_pending(
         user_id,
         await body.prepare(user_id),
@@ -343,14 +370,16 @@ async def oauth_start_pending(
         return_to=body.return_to,
         redirect_uri=body.redirect_uri,
         granted_capabilities=body.granted_capabilities,
+        own_client=own_client,
     )
 
 
 # The ``granted_capabilities`` form field: a JSON list, or no selection.
 _CAPABILITIES_FORM = TypeAdapter(list[str])
+_CLIENT_FORM = TypeAdapter(dict[str, Any])
 
 
-@router.post("/oauth/start-pending/upload")
+@router.post("/oauth/start-pending/upload", openapi_extra=SECRET_BODY)
 @handle_api_exceptions("start MCP sign-in", logger, conflict_on_value_error=True)
 async def oauth_start_pending_upload(
     user_id: CurrentUserId,
@@ -362,11 +391,12 @@ async def oauth_start_pending_upload(
     return_to: str | None = Form(None),
     redirect_uri: str | None = Form(None),
     granted_capabilities: str | None = Form(None),
+    oauth_client: str | None = Form(None),
 ) -> dict:
     """``start-pending`` for a plugin installed from an uploaded package.
 
     The form fields are the upload install's, plus the sign-in's own;
-    ``secrets`` and ``granted_capabilities`` hold JSON.
+    ``secrets``, ``granted_capabilities`` and ``oauth_client`` hold JSON.
     """
     # Both read before the package is: a malformed field is refused without
     # validating and checking a plugin first.
@@ -375,6 +405,9 @@ async def oauth_start_pending_upload(
         granted_capabilities,
         _CAPABILITIES_FORM,
         "granted_capabilities must be a JSON list",
+    )
+    own_client = _own_client(
+        json_form_field(oauth_client, _CLIENT_FORM, "oauth_client must be a JSON object")
     )
     raw = await read_capped(file, MAX_PACKAGE_BYTES)
     with refusals_as_http():
@@ -389,6 +422,7 @@ async def oauth_start_pending_upload(
         return_to=return_to,
         redirect_uri=redirect_uri,
         granted_capabilities=capabilities,
+        own_client=own_client,
     )
 
 

@@ -13,6 +13,7 @@ neither logged nor surfaced, and callers only ever see a status-derived detail.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum, auto
@@ -92,9 +93,27 @@ def _validation_summary(e: Exception) -> str:
     return type(e).__name__
 
 
+# RFC 6749 section 5.2.
+_CLIENT_ERRORS = frozenset({"invalid_client", "unauthorized_client"})
+
+
+async def _refuses_client(response) -> bool:
+    try:
+        error = json.loads(await response.aread()).get("error")
+    except Exception:
+        return False
+    return isinstance(error, str) and error in _CLIENT_ERRORS
+
+
 class TokenExchangeError(Exception):
-    def __init__(self, kind: TokenFailure, detail: str = ""):
+    """``client_refused`` is a refusal of the client itself, as against one of
+    the grant, such as a code that expired."""
+
+    def __init__(
+        self, kind: TokenFailure, detail: str = "", *, client_refused: bool = False
+    ):
         self.kind = kind
+        self.client_refused = client_refused
         super().__init__(detail or kind.name.lower())
 
 
@@ -219,7 +238,12 @@ async def exchange_token(
             kind = TokenFailure.AMBIGUOUS
         else:
             kind = TokenFailure.RETRYABLE
-        raise TokenExchangeError(kind, f"status {status_code}")
+        raise TokenExchangeError(
+            kind,
+            f"status {status_code}",
+            client_refused=kind is TokenFailure.REJECTED
+            and await _refuses_client(response),
+        )
 
     try:
         token = await handle_token_response_scopes(response)
