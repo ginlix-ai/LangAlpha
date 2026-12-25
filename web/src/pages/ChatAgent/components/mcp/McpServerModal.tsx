@@ -30,6 +30,7 @@ import {
   draftTransport,
   draftUrl,
   envChanged,
+  type FilledFrom,
   formReducer,
   freeName,
   hasStandIns,
@@ -213,16 +214,13 @@ export function McpServerModal({
     standInHeaders: standIns.headers.size > 0,
   });
 
-  async function handleSubmit() {
-    const body = draftPayload(draft, fullMeta);
-    if (!body) return;
-    const result = validateMcpServer(body, { keepName });
+  function findRowErrors() {
     // Two rows the schema never gets to see: one map drops a blank key, both
     // maps are last-wins on a repeated one, so the payload is already short an
     // entry by the time it is validated.
     const blankPath = draftBlankKeyPath(draft);
     const duplicatePath = draftDuplicateKeyPath(draft);
-    const rowErrors = [
+    return [
       ...(blankPath ? [{ path: blankPath, key: 'mcp:modal.blankKey' }] : []),
       ...(duplicatePath
         ? [
@@ -236,6 +234,13 @@ export function McpServerModal({
           ]
         : []),
     ];
+  }
+
+  async function handleSubmit() {
+    const body = draftPayload(draft, fullMeta);
+    if (!body) return;
+    const result = validateMcpServer(body, { keepName });
+    const rowErrors = findRowErrors();
     if (!result.ok || rowErrors.length > 0) {
       setErrors([...(result.ok ? [] : result.errors), ...rowErrors]);
       return;
@@ -243,6 +248,14 @@ export function McpServerModal({
     setErrors([]);
     setSentPayload(JSON.stringify(body));
     await onSubmit(body, { toolCount: probe.toolCount });
+  }
+
+  function handleImportAll(from: FilledFrom) {
+    // The import reads the same maps a save sends, so a row they would drop is
+    // said here, while the form that holds it is still open.
+    const rowErrors = findRowErrors();
+    setErrors(rowErrors);
+    if (rowErrors.length === 0) onImportAll?.(configWithEdits(from, payload));
   }
 
   async function handleTest() {
@@ -481,7 +494,7 @@ export function McpServerModal({
           <button
             type="button"
             disabled={saving}
-            onClick={() => onImportAll(configWithEdits(paste, payload))}
+            onClick={() => handleImportAll(paste)}
             className="tap-target self-start text-[0.6875rem] underline underline-offset-2 disabled:opacity-50"
             style={{ color: 'var(--color-text-secondary)' }}
           >
