@@ -92,6 +92,8 @@ LIVE_ONLY = {
     "run_end",  # post-CAS terminal frame closing the run stream (I6)
     "replay_done",  # replay sentinel
     "history_page",  # paged replay header: oldest turn sent, older remain
+    "task_frames_omitted",  # paged replay stand-in for a settled task's
+    # transcript, built at read time (replay/deferred.py)
     "fork_divider",  # built at read time like history_page: where a fork's
     # borrowed turns end and its own begin, with each source's current state
     "snapshot",  # read-time cursors for the runs replay could not project;

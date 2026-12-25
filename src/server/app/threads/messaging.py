@@ -61,10 +61,11 @@ from src.observability import (
     observe_chat_stream,
     metrics_enabled,
     observe_replay_build,
-    observe_replay_stream,
     safe_add,
     sse_reconnects,
 )
+
+from src.server.utils.replay_response import replay_response
 
 # The process handles the lifespan sets at startup
 from src.server import runtime
@@ -1117,6 +1118,7 @@ async def watch_thread(thread_id: str, x_user_id: ReadUserId):
 
 @router.get("/{thread_id}/messages/replay")
 async def replay_thread_messages(
+    request: Request,
     thread_id: str,
     x_user_id: ReadUserId,
     source: Literal["auto", "checkpoint"] = Query(
@@ -1164,6 +1166,14 @@ async def replay_thread_messages(
             "are taken into this one)."
         ),
     ),
+    defer_tasks: bool = Query(
+        False,
+        description=(
+            "Leave out the transcripts of settled background tasks: one "
+            "``task_frames_omitted`` event per task and turn stands for them, "
+            "and ``GET /{thread_id}/tasks/{task_id}/frames`` reads them."
+        ),
+    ),
 ):
     """Replay a thread as SSE.
 
@@ -1186,6 +1196,7 @@ async def replay_thread_messages(
             PageBudget,
         )
         from src.server.services.history.replay.borrowed import read_thread_page
+        from src.server.services.history.replay.deferred import defer_task_frames
 
         paged = limit is not None or before_turn is not None
         page_kind = (
@@ -1228,6 +1239,8 @@ async def replay_thread_messages(
             # here from current liveness (see history/task_status.py), against
             # the thread each part's turns belong to.
             replay_lines = await page.finish()
+            if defer_tasks:
+                replay_lines = defer_task_frames(page)
         resolved_source = page.source
 
         async def event_generator():
@@ -1281,13 +1294,11 @@ async def replay_thread_messages(
             seq += 1
             yield f"id: {seq}\nevent: replay_done\ndata: {json.dumps(done, default=str)}\n\n"
 
-        return StreamingResponse(
-            observe_replay_stream(event_generator(), source="private"),
-            media_type="text/event-stream",
-            headers={
-                "Cache-Control": "no-cache",
-                "X-Replay-Source": resolved_source,
-            },
+        return replay_response(
+            request,
+            event_generator(),
+            source="private",
+            headers={"X-Replay-Source": resolved_source},
         )
 
     except DATABASE_UNAVAILABLE as e:

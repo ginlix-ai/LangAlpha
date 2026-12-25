@@ -31,11 +31,10 @@ import json
 import logging
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Response
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
-from src.observability import observe_replay_build, observe_replay_stream
+from src.observability import observe_replay_build
 from src.packs import load_packs
 
 from src.server.app.share_access import (
@@ -74,6 +73,7 @@ from src.server.services.artifacts.snapshot import (
 from src.server.services.preview_base import artifact_base
 from src.server.services.preview_links import signed_url_expires_at
 from src.server.utils.api import PageViewer, Viewer, database_unavailable
+from src.server.utils.replay_response import replay_response
 from src.utils.error_text import single_line
 from src.server.services.share_redaction import ShareRedaction
 
@@ -368,7 +368,7 @@ async def _shared_thread_for(
 
 
 @router.get("/shared/{share_token}/replay")
-async def replay_shared_thread(share_token: str):
+async def replay_shared_thread(request: Request, share_token: str):
     """Replay a shared thread as SSE. No auth required.
 
     The same assembly as the owner's replay, so a viewer sees the turns the
@@ -445,11 +445,7 @@ async def replay_shared_thread(share_token: str):
         seq += 1
         yield f"id: {seq}\nevent: replay_done\ndata: {json.dumps({'thread_id': thread_id}, default=str)}\n\n"
 
-    return StreamingResponse(
-        observe_replay_stream(event_generator(), source="public"),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache"},
-    )
+    return replay_response(request, event_generator(), source="public")
 
 
 def _shared_user_message(redaction: ShareRedaction, data: dict[str, Any]) -> dict[str, Any]:
