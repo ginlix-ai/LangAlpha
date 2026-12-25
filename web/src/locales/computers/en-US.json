@@ -72,8 +72,6 @@
     "removeWithWorkspaces_other": "Remove computer and {{count}} workspaces",
     "removeWorkspaces_one": "This workspace is deleted with it:",
     "removeWorkspaces_other": "These {{count}} workspaces are deleted with it:",
-    "removeWorkspacesMore_one": "and {{count}} more",
-    "removeWorkspacesMore_other": "and {{count}} more",
     "removeWorkspacesAcknowledgeOne": "I understand {{name}} and its threads are deleted for good",
     "removeWorkspacesAcknowledge_other": "I understand these {{count}} workspaces and their threads are deleted for good",
     "removeWorkspacesLoading": "Finding the workspaces on it...",
@@ -86,6 +84,31 @@
       "stopping": "You can remove it once it has stopped.",
       "connecting": "You can remove it once it has connected.",
       "disconnecting": "You can remove it once it has disconnected."
+    },
+    "removeRunning": {
+      "message": "Still running on this computer: {{chats}}. Going on stops everything running on it; unfinished work is lost.",
+      "confirm": "Stop and remove",
+      "confirmMove": "Stop, move and remove"
+    },
+    "removeMove": {
+      "list_one": "1 workspace is on this computer:",
+      "list_other": "{{count}} workspaces are on this computer:",
+      "label_one": "What happens to it",
+      "label_other": "What happens to them",
+      "to": "Move to {{name}}",
+      "toAnother": "Move to another computer",
+      "destination": "Workspaces move to",
+      "toHint": "Files, threads and settings go along.",
+      "delete": "Delete",
+      "deleteHint": "Workspaces and their threads are deleted for good.",
+      "notMoved": "Installed dependencies, caches and Git history over 1 GB aren't moved.",
+      "notMovedDeleted": "Installed dependencies and caches aren't moved. They're deleted with this computer.",
+      "fromBackup": "{{from}} can't be reached, so workspaces are restored from their last backups. Changes since then aren't included.",
+      "deleteFilesHint": "Deletes {{brand}}'s runtime in ~/.langalpha (about 3 GB) unless another computer uses it. A copy of each moved workspace's folder stays in {{folder}}, as do files you put there yourself. The machine has to be connected.",
+      "confirm": "Move and remove",
+      "moving": "Moving workspaces…",
+      "progress": "Moving {{workspace}} ({{n}} of {{total}})",
+      "progressHint": "You can close this. The computer is removed once everything has moved."
     },
     "removeHomeFiles": {
       "failed": "Files written here while {{mac}} was away couldn't be copied into Home. Removing this computer deletes them.",

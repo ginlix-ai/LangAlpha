@@ -12,6 +12,13 @@
  * Chief of Staff wrote on it while Home's machine was away and that never
  * reached Home go with it, so the dialog names them.
  *
+ * The workspaces move to another computer unless the user chooses to delete
+ * them. The server moves them one at a time, then Home, then removes the
+ * computer, so the dialog shows how far that is and may be closed meanwhile.
+ *
+ * Chats and commands running on it refuse the removal. The refusal names
+ * them, and the button then stops them and removes the computer in one go.
+ *
  * Opened over the Computers dialog, which owns the request and the refusal;
  * mounted only while open.
  */
@@ -22,21 +29,42 @@ import { Button } from '@/components/ui/button';
 import { CheckboxChoice } from '@/components/ui/choice';
 import { Loader } from '@/components/ui/loader';
 import { ModalShell } from '@/components/ui/ModalShell';
+import { Select } from '@/components/ui/select';
 import { useAllWorkspaces } from '@/hooks/useAllWorkspaces';
 import { useLocale } from '@/hooks/useLocale';
-import type { Computer } from '@/types/api';
-import type { HomeLeftOnStandIn } from '../utils/api';
+import type { Computer, ComputerRemoval } from '@/types/api';
+import type { HomeLeftOnStandIn, RemovalMove } from '../utils/api';
 
+import type { RunningThread } from '../hooks/useComputerActions';
+import { useComputerOptionLabel } from '../hooks/useComputerOptionLabel';
 import { machineName, namedFiles } from '../hooks/useHomePlacement';
-import { computerStatusUi, homeEligibility } from '../utils/computerStatus';
+import { computerStatusUi, homeEligibility, isComputerPreparing } from '../utils/computerStatus';
 import { ComputerRefusal } from './ComputerRefusal';
-import { providerLabel } from './providerUi';
-import { RadioCardGroup, type RadioCardOption } from './radioCardGroup';
+import { RadioCardGroup } from './radioCardGroup';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
-/** Workspaces named one per line before the rest are counted. */
-const LISTED_WORKSPACES = 5;
+/** Workspaces the list shows whole before it scrolls. */
+const ROWS_SHOWN = 6;
+
+/** What happens to the workspaces. */
+const DELETE = 'delete';
+const MOVE = 'move';
+
+export interface RemoveChoices {
+  /** The box's state, and false where the box is not shown. */
+  removeKey: boolean;
+  /** The workspaces the dialog named, to move or else delete first. */
+  workspaceIds: string[];
+  /** Take the app's files off a machine the user brought. */
+  deleteFiles: boolean;
+  /** The computer Home moves to first, for a primary. */
+  homeTo: string | null;
+  /** The workspaces that move elsewhere first; null when they are deleted, or there are none. */
+  move: RemovalMove | null;
+  /** Stop what the last refusal named as running first. */
+  stopRunning: boolean;
+}
 
 interface RemoveComputerDialogProps {
   computerId: string;
@@ -61,24 +89,22 @@ interface RemoveComputerDialogProps {
    * named by the computer Home lives on; null when there are none.
    */
   homeFilesLeft?: (HomeLeftOnStandIn & { homeComputer: string | null }) | null;
-  /** Home is moving to the computer picked, ahead of the removal. */
-  movingHome?: boolean;
+  /** The user's other computers that can take its workspaces now. */
+  moveTargets?: readonly Computer[];
+  /** The removal under way, while workspaces and then Home move off it. */
+  moving?: ComputerRemoval | null;
   /** Opens New computer, for a user whose only computer this is. */
   onAddComputer: () => void;
   onClose: () => void;
-  /**
-   * `removeKey` is the box's state, and false where the box is not shown.
-   * `workspaceIds` are the workspaces the dialog named, to delete first.
-   * `deleteFiles` takes the app's files off a machine the user brought.
-   * `homeTo` is the computer Home moves to first, for a primary.
-   */
-  onConfirm: (removeKey: boolean, workspaceIds: string[], deleteFiles: boolean, homeTo: string | null) => void;
+  onConfirm: (choices: RemoveChoices) => void;
   /** The request is in flight. */
   busy: boolean;
   /** The last refusal, already worded for the user. */
   error: string | null;
   /** The refusal was for its being the user's only computer. */
   onlyComputer?: boolean;
+  /** The chats the refusal named as running on it; empty when that is not why. */
+  running?: readonly RunningThread[];
 }
 
 function RemoveComputerDialog({
@@ -91,17 +117,20 @@ function RemoveComputerDialog({
   homeTargets = null,
   homeFromBackup = false,
   homeFilesLeft = null,
-  movingHome = false,
+  moveTargets = [],
+  moving = null,
   onAddComputer,
   onClose,
   onConfirm,
   busy,
   error,
   onlyComputer = false,
+  running = [],
 }: RemoveComputerDialogProps) {
   const { t } = useTranslation();
   const locale = useLocale();
   const titleId = useId();
+  const listLabelId = useId();
   // On by default: a login left behind on a machine we no longer use is the
   // surprise, taking it out is not. Mounted only while open, so each open starts here.
   const [removeKey, setRemoveKey] = useState(true);
@@ -124,34 +153,57 @@ function RemoveComputerDialog({
   const [acknowledgedList, setAcknowledgedList] = useState<string | null>(null);
   const acknowledged = acknowledgedList === listed;
   // Where Home goes: the first computer that can take it, until one is picked.
-  const homeOptions = (homeTargets ?? []).map((c) => homeTargetOption(t, c));
   const [pickedHome, setPickedHome] = useState<string | null>(null);
-  const homeTo = homeOptions.find((o) => o.value === pickedHome && !o.disabled)?.value
-    ?? homeOptions.find((o) => !o.disabled)?.value
-    ?? null;
-  const homeName = homeTargets?.find((c) => c.computer_id === homeTo)?.name ?? '';
+  const canTakeHome = (homeTargets ?? []).filter((c) => homeEligibility(c).ok);
+  const homeTarget = canTakeHome.find((c) => c.computer_id === pickedHome) ?? canTakeHome[0];
+  const homeTo = homeTarget?.computer_id ?? null;
+  const homeName = homeTarget?.name ?? '';
   const isOnly = onlyComputer || homeTargets?.length === 0;
   const homeHeld = !!homeTargets && !homeTo;
+  // Where the workspaces can go: with Home, or for any other computer
+  // wherever has room for them. Moving is offered first, since it loses nothing.
+  const canMoveTo = homeTargets ? moveTargets.filter((c) => c.computer_id === homeTo) : moveTargets;
+  const [fate, setFate] = useState<typeof MOVE | typeof DELETE>(MOVE);
+  const chooseFate = (next: typeof fate) => {
+    setFate(next);
+    // With nowhere left to move them they can only be deleted, which a tick
+    // from before they were to move must not agree to.
+    setAcknowledgedList(null);
+  };
+  const [pickedPlace, setPickedPlace] = useState<string | null>(null);
+  const moveTarget = fate === DELETE || count === 0
+    ? null
+    : canMoveTo.find((c) => c.computer_id === pickedPlace) ?? canMoveTo[0] ?? null;
+  const deletes = count > 0 && !moveTarget;
+  // Accepted, it goes on by itself on the server.
+  const mayClose = !busy || !!moving;
+  // What was chosen is settled by then: only what is left and how far it is show.
+  const choosing = !moving;
 
   const footer = (
     <div className="flex items-center justify-end gap-2">
-      <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
-        {t('common.cancel')}
+      <Button type="button" variant="ghost" onClick={onClose} disabled={!mayClose}>
+        {moving ? t('common.close', 'Close') : t('common.cancel')}
       </Button>
       <Button
         type="button"
         variant="destructive"
-        onClick={() => onConfirm(holdsOurKey && removeKey, workspaces.map((w) => w.workspace_id), !!filesKeptIn && deleteFiles, homeTargets ? homeTo : null)}
-        disabled={busy || isOnly || homeHeld || listWaiting || (hasWorkspaces && isError) || (count > 0 && !acknowledged)}
+        onClick={() => onConfirm({
+          removeKey: holdsOurKey && removeKey,
+          workspaceIds: moveTarget ? [] : workspaces.map((w) => w.workspace_id),
+          deleteFiles: !!filesKeptIn && deleteFiles,
+          homeTo: homeTargets ? homeTo : null,
+          move: moveTarget && {
+            to: moveTarget.computer_id,
+            workspaceIds: workspaces.map((w) => w.workspace_id),
+            fromBackup: homeFromBackup,
+          },
+          stopRunning: running.length > 0,
+        })}
+        disabled={busy || isOnly || homeHeld || listWaiting || (hasWorkspaces && isError) || (deletes && !acknowledged)}
         aria-busy={busy}
       >
-        {movingHome
-          ? t('computers:computer.makePrimary.movingHome', 'Moving Home…')
-          : busy
-            ? t('computers:computer.removing', 'Removing...')
-            : count > 0
-              ? t('computers:computer.removeWithWorkspaces', { count })
-              : t('computers:computer.removeConfirm', 'Remove computer')}
+        {confirmLabel(t, { moving, busy, stops: running.length > 0, moves: !!moveTarget, count })}
       </Button>
     </div>
   );
@@ -161,7 +213,7 @@ function RemoveComputerDialog({
       labelId={titleId}
       title={t('computers:computer.removeTitle', 'Remove {{name}}?', { name })}
       onClose={onClose}
-      closeDisabled={busy}
+      closeDisabled={!mayClose}
       width="narrow"
       density="form"
       stacked
@@ -185,13 +237,15 @@ function RemoveComputerDialog({
             : t('computers:computer.removeHomeFiles.left', { files: namedFiles(t, homeFilesLeft.paths, locale) })}
         </p>
       )}
-      {homeTargets && homeTargets.length > 0 && (
+      {choosing && homeTargets && homeTargets.length > 0 && (
         <div className="flex flex-col gap-1.5" data-testid="remove-computer-home">
-          <RadioCardGroup
-            options={homeOptions}
+          <ComputerSelect
+            label={t('computers:computer.removeHome.label', 'Home moves to')}
+            computers={homeTargets}
+            heldBy={(c) => homeHeldNote(t, c)}
             value={homeTo}
             onChange={setPickedHome}
-            label={t('computers:computer.removeHome.label', 'Home moves to')}
+            disabled={busy}
           />
           <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
             {homeFromBackup && homeName
@@ -226,25 +280,77 @@ function RemoveComputerDialog({
       )}
       {count > 0 && (
         <div className="flex flex-col gap-1.5" data-testid="remove-computer-workspaces">
-          <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-            {t('computers:computer.removeWorkspaces', { count })}
+          <p id={listLabelId} className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
+            {moving || canMoveTo.length > 0
+              ? t('computers:computer.removeMove.list', { count })
+              : t('computers:computer.removeWorkspaces', { count })}
           </p>
           <ul
-            className="flex flex-col gap-0.5 rounded-md border px-3 py-2 text-sm"
+            // Every one is named, since they are what goes. The half row at the
+            // bottom of a long list says it scrolls, and a tab stop lets the
+            // keyboard scroll it.
+            tabIndex={count > ROWS_SHOWN ? 0 : undefined}
+            aria-labelledby={listLabelId}
+            className="flex max-h-38 flex-col gap-0.5 overflow-y-auto rounded-md border px-3 py-2 text-sm"
             style={{ borderColor: 'var(--color-border-muted)', color: 'var(--color-text-primary)' }}
           >
-            {workspaces.slice(0, LISTED_WORKSPACES).map((w) => (
-              <li key={w.workspace_id} className="truncate">{w.name}</li>
+            {workspaces.map((w) => (
+              <li key={w.workspace_id} className="shrink-0 truncate">{w.name}</li>
             ))}
-            {count > LISTED_WORKSPACES && (
-              <li style={{ color: 'var(--color-text-tertiary)' }}>
-                {t('computers:computer.removeWorkspacesMore', { count: count - LISTED_WORKSPACES })}
-              </li>
-            )}
           </ul>
         </div>
       )}
-      {filesKeptIn && (
+      {choosing && count > 0 && canMoveTo.length > 0 && (
+        <div className="flex flex-col gap-3" data-testid="remove-computer-move">
+          <RadioCardGroup
+            options={[
+              {
+                value: MOVE,
+                title: canMoveTo.length === 1
+                  ? t('computers:computer.removeMove.to', 'Move to {{name}}', { name: canMoveTo[0].name })
+                  : t('computers:computer.removeMove.toAnother', 'Move to another computer'),
+                description: t('computers:computer.removeMove.toHint', 'Files, threads and settings go along.'),
+                disabled: busy,
+              },
+              {
+                value: DELETE,
+                title: t('computers:computer.removeMove.delete', 'Delete'),
+                description: t('computers:computer.removeMove.deleteHint', 'Workspaces and their threads are deleted for good.'),
+                disabled: busy,
+              },
+            ]}
+            value={moveTarget ? MOVE : DELETE}
+            onChange={chooseFate}
+            label={t('computers:computer.removeMove.label', { count })}
+          />
+          {moveTarget && canMoveTo.length > 1 && (
+            <ComputerSelect
+              label={t('computers:computer.removeMove.destination', 'Workspaces move to')}
+              computers={canMoveTo}
+              value={moveTarget.computer_id}
+              onChange={setPickedPlace}
+              disabled={busy}
+            />
+          )}
+          {moveTarget && (
+            <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+              {homeFromBackup
+                ? t(
+                  'computers:computer.removeMove.fromBackup',
+                  "{{from}} can't be reached, so workspaces are restored from their last backups. Changes since then aren't included.",
+                  { from: name },
+                )
+                : filesKeptIn
+                  ? t('computers:computer.removeMove.notMoved', "Installed dependencies, caches and Git history over 1 GB aren't moved.")
+                  : t(
+                    'computers:computer.removeMove.notMovedDeleted',
+                    "Installed dependencies and caches aren't moved. They're deleted with this computer.",
+                  )}
+            </p>
+          )}
+        </div>
+      )}
+      {choosing && filesKeptIn && (
         <CheckboxChoice
           checked={deleteFiles}
           onCheckedChange={setDeleteFiles}
@@ -256,7 +362,13 @@ function RemoveComputerDialog({
           <span className="flex min-w-0 flex-col gap-0.5 break-words">
             <span>{t('computers:computer.alsoDeleteFiles', "Also delete {{brand}}'s files from this machine")}</span>
             <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-              {t(
+              {moveTarget
+                ? t(
+                  'computers:computer.removeMove.deleteFilesHint',
+                  "Deletes {{brand}}'s runtime in ~/.langalpha (about 3 GB) unless another computer uses it. A copy of each moved workspace's folder stays in {{folder}}, as do files you put there yourself. The machine has to be connected.",
+                  { folder: filesKeptIn },
+                )
+                : t(
                 'computers:computer.alsoDeleteFilesHint',
                 "Deletes {{folder}}, its workspaces' folders included, and {{brand}}'s runtime in ~/.langalpha (about 3 GB) unless another computer uses it. Files you put in {{folder}} yourself stay. The machine has to be connected. Unchecked, the runtime still goes the next time another computer on this login updates its runtime.",
                 { folder: filesKeptIn },
@@ -265,12 +377,12 @@ function RemoveComputerDialog({
           </span>
         </CheckboxChoice>
       )}
-      {turnsOffRemoteControl && (
+      {choosing && turnsOffRemoteControl && (
         <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
           {t('computers:computer.remoteControl.removeTurnsOff', 'Remote control on this Mac turns off too.')}
         </p>
       )}
-      {holdsOurKey && (
+      {choosing && holdsOurKey && (
         <CheckboxChoice
           checked={removeKey}
           onCheckedChange={setRemoveKey}
@@ -281,10 +393,15 @@ function RemoveComputerDialog({
           <span>{t('computers:computer.removeKey', 'Remove our key from ~/.ssh/authorized_keys')}</span>
         </CheckboxChoice>
       )}
-      {count > 0 && (
+      {choosing && deletes && (
         <CheckboxChoice
           checked={acknowledged}
-          onCheckedChange={(on) => setAcknowledgedList(on ? listed : null)}
+          onCheckedChange={(on) => {
+            // Ticked with nowhere to move them, it is a choice to delete them,
+            // which holds should a place to move them come back.
+            if (on) setFate(DELETE);
+            setAcknowledgedList(on ? listed : null);
+          }}
           disabled={busy}
           size="md"
           markClassName="mt-0.5"
@@ -298,28 +415,103 @@ function RemoveComputerDialog({
           </span>
         </CheckboxChoice>
       )}
+      {moving && (
+        <div className="flex items-start gap-2 text-sm" role="status" aria-live="polite" style={{ color: 'var(--color-text-primary)' }}>
+          <Loader size={14} className="mt-0.5 text-(--color-accent-primary)" />
+          <span className="flex min-w-0 flex-col gap-0.5 break-words">
+            <span>
+              {moving.state === 'waiting_for_home'
+                ? t('computers:computer.makePrimary.movingHome', 'Moving Home…')
+                : moving.workspace_name && moving.to_move
+                  ? t('computers:computer.removeMove.progress', 'Moving {{workspace}} ({{n}} of {{total}})', {
+                    workspace: moving.workspace_name,
+                    n: Math.min((moving.moved ?? 0) + 1, moving.to_move),
+                    total: moving.to_move,
+                  })
+                  : t('computers:computer.removeMove.moving', 'Moving workspaces…')}
+            </span>
+            <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+              {t('computers:computer.removeMove.progressHint', 'You can close this. The computer is removed once everything has moved.')}
+            </span>
+          </span>
+        </div>
+      )}
       {error && !busy && !onlyComputer && (
-        <p className="text-sm" role="alert" style={{ color: 'var(--color-icon-danger)' }}>
-          {error}
+        <p ref={bringIntoView} className="text-sm" role="alert" style={{ color: 'var(--color-icon-danger)' }}>
+          {running.length > 0
+            ? t(
+              'computers:computer.removeRunning.message',
+              'Still running on this computer: {{chats}}. Going on stops everything running on it; unfinished work is lost.',
+              { chats: namedFiles(t, running.map((r) => r.title || t('nav.untitledThread', 'Untitled')), locale) },
+            )
+            : error}
         </p>
       )}
     </ModalShell>
   );
 }
 
-/** A computer Home could move to, held where it can't hold Home now (`homeEligibility`). */
-function homeTargetOption(t: Translate, computer: Computer): RadioCardOption<string> {
-  const status = computerStatusUi(computer);
+/** What the button does, or what it started is doing. */
+function confirmLabel(
+  t: Translate,
+  { moving, busy, stops, moves, count }: {
+    moving: ComputerRemoval | null; busy: boolean; stops: boolean; moves: boolean; count: number;
+  },
+): string {
+  if (moving?.state === 'waiting_for_home') return t('computers:computer.makePrimary.movingHome', 'Moving Home…');
+  if (moving) return t('computers:computer.removeMove.moving', 'Moving workspaces…');
+  if (busy) return t('computers:computer.removing', 'Removing...');
+  if (stops && moves) return t('computers:computer.removeRunning.confirmMove', 'Stop, move and remove');
+  if (stops) return t('computers:computer.removeRunning.confirm', 'Stop and remove');
+  if (moves) return t('computers:computer.removeMove.confirm', 'Move and remove');
+  if (count > 0) return t('computers:computer.removeWithWorkspaces', { count });
+  return t('computers:computer.removeConfirm', 'Remove computer');
+}
+
+/** Below the choices, a refusal can land out of sight on a phone. */
+function bringIntoView(el: HTMLElement | null) {
+  el?.scrollIntoView?.({ block: 'nearest' });
+}
+
+/** Why a computer can't hold Home now; undefined when it can. */
+function homeHeldNote(t: Translate, computer: Computer): string | undefined {
   const home = homeEligibility(computer);
-  return {
-    value: computer.computer_id,
-    title: computer.name,
-    facts: [t(status.labelKey, status.fallback), providerLabel(computer.kind, t)],
-    note: home.held === 'unreachable'
-      ? t('computers:computer.removeHome.unreachable', "Can't be reached")
-      : home.backupOff ? t('computers:computer.removeHome.backupOff', 'Backup off') : null,
-    disabled: !home.ok,
-  };
+  if (home.ok) return undefined;
+  if (home.held === 'unreachable') return t('computers:computer.removeHome.unreachable', "Can't be reached");
+  if (home.backupOff) return t('computers:computer.removeHome.backupOff', 'Backup off');
+  if (isComputerPreparing(computer)) return '';
+  const status = computerStatusUi(computer);
+  return t(status.labelKey, status.fallback);
+}
+
+/** One of the user's computers, picked as New workspace picks one; one held is shown with why. */
+function ComputerSelect({ label, computers, heldBy, value, onChange, disabled }: {
+  label: string;
+  computers: readonly Computer[];
+  /** Why a computer can't be picked, empty where its name says so; undefined when it can. */
+  heldBy?: (computer: Computer) => string | undefined;
+  value: string | null;
+  onChange: (computerId: string) => void;
+  disabled: boolean;
+}) {
+  const { t } = useTranslation();
+  const id = useId();
+  const optionLabel = useComputerOptionLabel(computers, { enabled: true });
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={id} className="text-xs font-medium" style={{ color: 'var(--color-text-secondary)' }}>{label}</label>
+      <Select id={id} value={value ?? ''} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
+        {computers.map((c) => {
+          const held = heldBy?.(c);
+          return (
+            <option key={c.computer_id} value={c.computer_id} disabled={held !== undefined}>
+              {[optionLabel(c), held].filter(Boolean).join(' · ')}
+            </option>
+          );
+        })}
+      </Select>
+    </div>
+  );
 }
 
 export default RemoveComputerDialog;

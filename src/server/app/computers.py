@@ -26,8 +26,7 @@ from harness.core.sandbox.runtime import RuntimeHealth, SandboxGoneError, Sandbo
 from src.config.product import get_product
 from src.server.models.computer_ssh import RuntimeDetails, RuntimePreview, RuntimeSelection, SystemDependencies
 from src.server.services.persistence.sync_result import BackupIncomplete
-from src.server.services import account, activity, browser_settings
-from src.server.services.activity import Action
+from src.server.services import account, browser_settings
 from src.server.services.background_starts import schedule_start
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.app.status_stream import (
@@ -109,6 +108,8 @@ from src.server.contracts.computer_errors import (
     ProviderNotOffered,
     UnknownResourceTier,
 )
+from src.server.services.removal_moves import RemovalPlan
+from src.server.services.runs.computer_stop import running_threads, stop_work_on_computer
 from src.server.services.spec_change import (
     SIZED_BY_OWNER,
     SPEC_CHANGE_IN_PROGRESS,
@@ -166,6 +167,8 @@ _FILES_BACKUP_REQUIRED = (
     "File backup can only be turned off on a computer you brought yourself."
 )
 _PRIMARY_IN_THE_APP = "Choosing your primary computer is done in the app."
+_MOVE_IN_THE_APP = "Moving a computer's workspaces to remove it is done in the app."
+_STOP_IN_THE_APP = "Stopping the work on a computer to remove it is done in the app."
 _RENAME_IN_THE_APP = "Renaming a computer is done in the app."
 _PRIMARY_BACKUP_REQUIRED = (
     "File backup stays on for your primary computer, since Home lives on it. "
@@ -289,8 +292,36 @@ def move_refusals():
     try:
         yield
     except MoveRefused as e:
+        logger.warning("Refused a move: %s", e.code)
         status = 404 if e.code == "not_found" else 409
-        raise HTTPException(status_code=status, detail=move_error_detail(e.code)) from None
+        detail = move_error_detail(e.code)
+        if e.workspace_name:
+            detail["workspace_name"] = e.workspace_name
+        raise HTTPException(status_code=status, detail=detail) from None
+
+
+# The refusals of a removal that work on the computer can be the cause of.
+_HELD_BY_WORK = frozenset({"busy", "turn_active", "command_running"})
+
+
+@contextlib.asynccontextmanager
+async def _removal_errors(computer_id: str, user_id: str):
+    """``_computer_action_errors``, with a refusal that work on the computer
+    may have caused naming the threads it runs in (``running``), which is what
+    a client offers to stop."""
+    try:
+        async with _computer_action_errors("remove", computer_id):
+            yield
+    except HTTPException as e:
+        if isinstance(e.detail, dict) and e.detail.get("code") in _HELD_BY_WORK:
+            try:
+                running = await running_threads(computer_id, user_id)
+            except Exception:
+                logger.warning("Could not read the work on computer %s", computer_id, exc_info=True)
+                running = []
+            if running:
+                e.detail["running"] = running
+        raise
 
 
 async def accept_workspace_move(
@@ -929,43 +960,69 @@ async def remove_computer(
             "that runtime still goes, at the next runtime install on the login"
         ),
     ),
+    stop_running: bool = Query(
+        False,
+        description=(
+            "Stop the chats, subagents and commands running on it first, which "
+            "would otherwise refuse the removal; nothing is stopped if something "
+            "else refuses it. Only the app may ask"
+        ),
+    ),
     body: Optional[ComputerRemoveRequest] = None,
 ):
     """Remove a computer and its sandbox for good.
 
-    Any but the primary, which is where new workspaces go, unless ``home_to``
-    names where Home goes: the owner's checks run first, then Home moves there
-    as Make primary moves it, refused with Make primary's codes. When Home has
-    to move, the answer is 202 with its ``move_id``, and the computer is
-    removed when the move commits, here or by a later sweep; a move that fails
-    leaves it, with its ``removal`` saying so. One with workspaces
-    is refused unless ``delete_workspaces`` names every one of them, the ones
-    the owner was shown, so a removal never takes a workspace they did not
-    see (one created meanwhile, in another tab). The body carries them, as
-    the query would overflow a request line limit on a full computer; the
-    query an older client names them in still counts. ``workspaces_deleted``
-    answers the ones that went, for the client to forget. Their folders, and
-    on an ssh computer anything else LangAlpha put on the machine, stay unless
-    ``delete_files`` says to delete them too. A refusal the
-    user can act on is a 409 whose ``code`` the client words. On an ssh computer,
-    ``key`` says what became of the key's line on its machine, and ``token``
-    names a Claude Code token left there by a machine not reached. The tunnel of
-    a machine left with no computer goes on the connection the delete ran
-    on, or without one in the background, where a machine that does not
-    answer holds up nobody.
+    Every workspace on it is named, in the body's ``move`` or in
+    ``delete_workspaces``, or the remove is refused: a removal never takes a
+    workspace its owner was not shown (one created meanwhile, in another tab).
+    The body carries them, as the query would overflow a request line limit on
+    a full computer; the query an older client names them in still counts. The
+    primary is refused unless ``home_to`` names where Home goes, as Make
+    primary moves it.
+
+    With something to move the answer is 202 with the first ``move_id``. The
+    workspaces go one after another, then Home, then the ones to delete, and
+    then the computer, here or by a later sweep. A move that fails ends it
+    there: what moved stays moved, nothing is deleted, the computer stays, and
+    its ``removal`` says why. ``workspaces_deleted`` answers the ones that
+    went, for the client to forget. Their folders, and on an ssh computer
+    anything else LangAlpha put on the machine, stay unless ``delete_files``
+    says to delete them too.
+
+    A refusal the user can act on is a 409 whose ``code`` the client words. One
+    for work running there names its threads in ``running``, and
+    ``stop_running`` stops them first; one for a move names its workspace in
+    ``workspace_name``. On an ssh computer, ``key`` says what became of the
+    key's line on its machine, and ``token`` names a Claude Code token left
+    there by a machine not reached. The tunnel of a machine left with no
+    computer goes on the connection the delete ran on, or without one in the
+    background, where a machine that does not answer holds up nobody.
     """
     x_user_id = principal.user_id
     if home_to and not principal.unlimited:
         # Moving Home makes ``home_to`` primary, which only the app may ask.
         raise HTTPException(status_code=403, detail=_PRIMARY_IN_THE_APP)
-    named = list(dict.fromkeys([*delete_workspaces, *(body.delete_workspaces if body else ())]))
-    async with _computer_action_errors("remove", computer_id):
+    move = body.move if body else None
+    moving = list(dict.fromkeys(move.workspaces)) if move else []
+    if move and not principal.unlimited:
+        raise HTTPException(status_code=403, detail=_MOVE_IN_THE_APP)
+    if stop_running and not principal.unlimited:
+        # The approval a token's removal waits on does not say what would stop.
+        raise HTTPException(status_code=403, detail=_STOP_IN_THE_APP)
+    named = [
+        i
+        for i in dict.fromkeys([*delete_workspaces, *(body.delete_workspaces if body else ())])
+        if i not in moving
+    ]
+    async with _removal_errors(computer_id, x_user_id):
         computer = await owned_computer(computer_id, x_user_id)
         manager = _computer_manager()
         home_leaves = bool(home_to) and bool(computer.get("is_primary"))
         # Read before anyone is asked, so the user never approves a removal
         # the manager then refuses; the manager reads it again, decisively.
-        held = await manager.removal_refusal(computer, named, home_leaves=home_leaves)
+        held = await manager.removal_refusal(
+            computer, [*named, *moving], home_leaves=home_leaves, stopping_work=stop_running
+        )
         if held is not None:
             raise ComputerRemovalRefused(held)
         await cli_approval.computer_remove(
@@ -977,47 +1034,49 @@ async def remove_computer(
             delete_workspaces=delete_workspaces,
             body=body,
         )
-        if home_leaves:
-            await owned_computer(home_to, x_user_id)
-            with move_refusals():
-                move = await manager.move_home_then_remove(
-                    computer,
-                    home_to,
-                    named,
-                    delete_files=delete_files,
-                    remove_key=remove_key,
-                )
-            if move is not None:
-                response.status_code = 202
-                return ComputerRemoveResponse(move_id=str(move["move_id"]))
+        plan = RemovalPlan(
+            move_to=move.to if move else None,
+            move_workspaces=moving,
+            home_to=home_to if home_leaves else None,
+            # Home alone comes from its last backup whenever its computer
+            # can't be reached, as Make primary moves it.
+            from_backup=move.from_backup if move else True,
+            delete_workspaces=named,
+            delete_files=delete_files,
+            remove_key=remove_key,
+        )
+        for target in filter(None, (plan.move_to, plan.home_to)):
+            await owned_computer(target, x_user_id)
+        with move_refusals():
+            if stop_running:
+                await manager.check_removal_moves(computer, plan)
+                await stop_work_on_computer(computer_id)
+            started = await manager.move_then_remove(computer, plan)
+        if started is not None:
+            response.status_code = 202
+            return ComputerRemoveResponse(move_id=str(started["move_id"]))
         removed = await manager.remove_computer_for_owner(
             computer, named, delete_files=delete_files, remove_key=remove_key
-        )
-        activity.record(
-            x_user_id, Action.COMPUTER_REMOVED, resource=("computer", computer_id),
-            detail={
-                "kind": computer.get("kind"), "name": computer.get("name"),
-                "workspaces_deleted": len(removed.deleted), "files_deleted": delete_files,
-            },
         )
     return removed.response()
 
 
 @router.get("/{computer_id}/removal", response_model=ComputerRemovalIntent)
 async def get_computer_removal(computer_id: str, x_user_id: ReadUserId):
-    """How a remove that waited on Home's move off the computer ended.
+    """How a remove that waits on workspaces' or Home's moves off the computer
+    goes, and ended.
 
-    Read once that move has ended: a computer removed leaves the list, and
-    this is where what its removal left behind is told. One gone without
-    that recorded (removed by another request, or by a worker lost before
-    it recorded it) reads removed, with nothing said. One a worker is still
-    leaving the machine of reads waiting, so the owner is told what it left.
+    A computer removed leaves the list, and this is where what its removal
+    left behind is told. One gone without that recorded (removed by another
+    request, or by a worker lost before it recorded it) reads removed, with
+    nothing said. One a worker is still leaving the machine of reads waiting,
+    so the owner is told what it left.
     """
     computer = await get_computer(computer_id, include_deleted=True)
     require_computer_owner(computer, user_id=x_user_id)
     removal = _intent(computer, REMOVAL_INTENT, ComputerRemovalIntent)
     if removal is None:
-        raise HTTPException(status_code=404, detail="No removal waited on Home's move off this computer")
+        raise HTTPException(status_code=404, detail="No removal waited on a move off this computer")
     if (
         computer["status"] == "deleted"
         and removal.state != "removed"

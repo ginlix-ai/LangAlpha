@@ -695,7 +695,7 @@ async def test_a_backup_keeps_its_folder_until_the_scan_ends(seed_user, test_db_
     await workspaces.update_workspace(a, name="Final")
     scans = []
 
-    async def scan(_workspace_id, _sandbox, *, layout, routine=False, conn=None):
+    async def scan(_workspace_id, _sandbox, *, layout, routine=False, last_copy=False, conn=None):
         async with workspace_folders_lock(computer_id) as conn:
             plan = await stage_folder_moves(conn, computer_id, ignore_busy=True)
         scans.append((layout.dir_name, [m.workspace_id for m in plan.moves]))

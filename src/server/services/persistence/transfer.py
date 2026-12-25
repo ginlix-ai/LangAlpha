@@ -276,11 +276,24 @@ def scan_cap_bytes(sandbox: Any, *, blobs_on: bool) -> int | None:
     return RELAY_MAX_BYTES
 
 
-def history_cap_bytes(*, blobs_on: bool) -> int:
-    """The most history one repository may hold here. Without object storage
-    a history is rows in Postgres, written in one transaction, so it gets the
-    cap one file stored there gets."""
-    return GIT_HISTORY_MAX_BYTES if blobs_on else INLINE_MAX_BYTES
+def restore_cap_bytes(kind: str | None) -> int | None:
+    """Largest file a restore can lay on a computer of provider ``kind``, or
+    ``None``. One that takes its files through this process can be given less
+    than a direct one could store (``restore._restore_relay``)."""
+    return None if get_blob_transfer_mode(kind) == "direct" else RELAY_MAX_BYTES
+
+
+def history_cap_bytes(*, blobs_on: bool, last_copy: bool = False) -> int | None:
+    """The most history one repository may hold here, or ``None`` for any.
+
+    Without object storage a history is rows in Postgres, written in one
+    transaction, so it gets the cap one file stored there gets. With it, the
+    cap keeps routine passes and rebuilds short, which a pass whose source
+    goes away (``last_copy``) does not trade the only history for.
+    """
+    if not blobs_on:
+        return INLINE_MAX_BYTES
+    return None if last_copy else GIT_HISTORY_MAX_BYTES
 
 
 class ByteBudget:
@@ -502,7 +515,7 @@ def transfer_timeout_s(total_bytes: int) -> int:
 
 
 def exclusion_spec(
-    max_file_bytes: int | None, max_history_bytes: int = GIT_HISTORY_MAX_BYTES
+    max_file_bytes: int | None, max_history_bytes: int | None = GIT_HISTORY_MAX_BYTES
 ) -> dict[str, Any]:
     return {
         "exclude_dir_names": sorted(EXCLUDE_DIR_NAMES),
@@ -540,12 +553,12 @@ class ScanRules:
     """
 
     max_file_bytes: int | None
-    max_history_bytes: int
+    max_history_bytes: int | None
     fingerprint: str
 
     @classmethod
     def of(
-        cls, max_file_bytes: int | None, max_history_bytes: int = GIT_HISTORY_MAX_BYTES
+        cls, max_file_bytes: int | None, max_history_bytes: int | None = GIT_HISTORY_MAX_BYTES
     ) -> ScanRules:
         """The rules a scan under these caps runs under on this build."""
         canonical = json.dumps(
@@ -569,7 +582,7 @@ async def scan_workspace(
     layout: WorkspaceLayout,
     hash_files: bool = True,
     histories: bool = True,
-    max_history_bytes: int = GIT_HISTORY_MAX_BYTES,
+    max_history_bytes: int | None = GIT_HISTORY_MAX_BYTES,
 ) -> ScanResult:
     """Walk and hash one project folder. ``prior`` lets unchanged files skip hashing.
 

@@ -25,8 +25,8 @@ const KEEPS: Record<string, [count: number, why: string]> = {
   'locales/setup/zh-CN.json': [2, '"LangAlpha.ai", the hosted service by its address'],
   'locales/en-US.json': [4, '"~/.langalpha", the runtime\'s folder on a computer'],
   'locales/zh-CN.json': [4, '"~/.langalpha", the runtime\'s folder on a computer'],
-  'locales/computers/en-US.json': [1, '"~/.langalpha", the runtime\'s folder on a computer'],
-  'locales/computers/zh-CN.json': [1, '"~/.langalpha", the runtime\'s folder on a computer'],
+  'locales/computers/en-US.json': [2, '"~/.langalpha", the runtime\'s folder on a computer'],
+  'locales/computers/zh-CN.json': [2, '"~/.langalpha", the runtime\'s folder on a computer'],
 };
 
 /**

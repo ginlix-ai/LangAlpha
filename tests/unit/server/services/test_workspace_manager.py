@@ -1850,6 +1850,23 @@ class TestBackupFilesStrict:
 
     @pytest.mark.asyncio
     @patch(f"{_PROVISIONING}.FilePersistenceService")
+    async def test_only_the_last_copy_waits_on_a_history_past_its_limit(self, mock_file_svc):
+        """A rebuild lets one go, which was never promised. A removal's backup
+        is all that is left of it."""
+        wm = WorkspaceManager(_make_config())
+        ws_id = str(uuid.uuid4())
+        wm._machine(_STUB_COMPUTER_ID).session = _make_mock_session()
+        mock_file_svc.sync_to_db = AsyncMock(
+            return_value=SyncResult(unsaved=[UnsavedFile("repo/.git", "history_too_large", 2 * 1024**3)])
+        )
+
+        with _patch_backup_identity():
+            assert await self._backup(wm, ws_id, strict=True)
+            with pytest.raises(RuntimeError, match="repo/.git"):
+                await self._backup(wm, ws_id, strict=True, last_copy=True)
+
+    @pytest.mark.asyncio
+    @patch(f"{_PROVISIONING}.FilePersistenceService")
     async def test_refuses_a_session_bound_to_a_superseded_sandbox(self, mock_file_svc):
         """``sync_to_db`` OVERWRITES the workspace's durable file copy, so running
         it from a stale handle destroys the good copy as well as missing the live
@@ -1952,7 +1969,7 @@ class TestBackupFilesStrict:
             events.append("read")
             return "Macro"
 
-        async def sync(_workspace_id, _sandbox, *, layout, routine):
+        async def sync(_workspace_id, _sandbox, *, layout, routine, last_copy):
             events.append(f"sync {layout.root}/{layout.dir_name}")
             return SyncResult(synced=1)
 

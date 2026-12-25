@@ -889,6 +889,20 @@ async def get_workspace_total_size(
         raise
 
 
+async def list_files_over(workspace_id: str, max_bytes: int) -> List[tuple[str, int]]:
+    """The path and size of each backed-up file larger than ``max_bytes``."""
+    async with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            """
+            SELECT file_path, file_size FROM workspace_files
+            WHERE workspace_id = %s AND kind = 'file' AND file_size > %s
+            ORDER BY file_path
+            """,
+            (workspace_id, max_bytes),
+        )
+        return [(r["file_path"], r["file_size"]) for r in await cur.fetchall()]
+
+
 async def get_live_project_sizes_for_computer(computer_id: str) -> List[int]:
     """Backed-up bytes of each live project on a computer, one entry per project."""
     async with get_db_connection() as conn:

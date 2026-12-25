@@ -72,8 +72,6 @@
     "removeWithWorkspaces_other": "移除计算机和 {{count}} 个工作区",
     "removeWorkspaces_one": "这个工作区会一并删除：",
     "removeWorkspaces_other": "这 {{count}} 个工作区会一并删除：",
-    "removeWorkspacesMore_one": "还有 {{count}} 个",
-    "removeWorkspacesMore_other": "还有 {{count}} 个",
     "removeWorkspacesAcknowledgeOne": "我了解 {{name}} 及其中的对话将被永久删除",
     "removeWorkspacesAcknowledge_other": "我了解这 {{count}} 个工作区及其中的对话将被永久删除",
     "removeWorkspacesLoading": "正在查找它上面的工作区…",
@@ -86,6 +84,31 @@
       "stopping": "停止后即可移除。",
       "connecting": "连接成功后才能移除。",
       "disconnecting": "断开连接后才能移除。"
+    },
+    "removeRunning": {
+      "message": "这台计算机上仍在运行：{{chats}}。继续操作会停止这台计算机上的所有运行，未完成的工作会丢失。",
+      "confirm": "停止并移除",
+      "confirmMove": "停止、迁移并移除"
+    },
+    "removeMove": {
+      "list_one": "这台计算机上有 {{count}} 个工作区：",
+      "list_other": "这台计算机上有 {{count}} 个工作区：",
+      "label_one": "如何处理这个工作区",
+      "label_other": "如何处理这些工作区",
+      "to": "迁移到 {{name}}",
+      "toAnother": "迁移到另一台计算机",
+      "destination": "工作区迁移到",
+      "toHint": "文件、对话和设置会一并迁移。",
+      "delete": "删除",
+      "deleteHint": "工作区及其中的对话会被永久删除。",
+      "notMoved": "已安装的依赖、缓存和超过 1 GB 的 Git 历史不会迁移。",
+      "notMovedDeleted": "已安装的依赖和缓存不会迁移，会随这台计算机一起删除。",
+      "fromBackup": "无法连接 {{from}}，因此将从上次备份恢复工作区，不包含此后的更改。",
+      "deleteFilesHint": "删除 ~/.langalpha 中约 3 GB 的运行环境（如果没有其他计算机在使用）。已迁移工作区的文件夹副本和你自己放进 {{folder}} 的文件会保留。机器需要处于连接状态。",
+      "confirm": "迁移并移除",
+      "moving": "正在迁移工作区…",
+      "progress": "正在迁移 {{workspace}}（第 {{n}} 个，共 {{total}} 个）",
+      "progressHint": "可以关闭此窗口。全部迁移完成后会移除这台计算机。"
     },
     "removeHomeFiles": {
       "failed": "{{mac}} 离线期间在这台计算机上写的文件没能复制到 Home。移除这台计算机会删除它们。",

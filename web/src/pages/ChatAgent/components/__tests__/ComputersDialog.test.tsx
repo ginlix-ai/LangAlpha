@@ -106,6 +106,12 @@ async function secondRemove(user: User = userEvent.setup()) {
   return screen.getByRole('button', { name: 'Remove' });
 }
 
+/** Choose, in the open confirm, that the workspaces are deleted rather than moved, and say so was read. */
+async function chooseDelete(user: User, confirm: HTMLElement) {
+  await user.click(await within(confirm).findByRole('radio', { name: 'Delete' }));
+  await user.click(within(confirm).getByRole('checkbox', { name: /^I understand/ }));
+}
+
 /** A 409 as the API client rejects it, with the route's coded detail. */
 function conflict(code: string, message: string, extra: Record<string, unknown> = {}) {
   const detail = { code, message, ...extra };
@@ -571,6 +577,7 @@ describe('ComputersDialog: removing a computer', () => {
     const confirm = await screen.findByRole('dialog', { name: 'Remove Second machine?' });
     for (const w of mine) expect(await within(confirm).findByText(w.name)).toBeInTheDocument();
     // Held until the user says they read the list.
+    await user.click(within(confirm).getByRole('radio', { name: 'Delete' }));
     expect(within(confirm).getByRole('button', { name: button })).toBeDisabled();
     await user.click(within(confirm).getByRole('checkbox', { name: /^I understand/ }));
     await user.click(within(confirm).getByRole('button', { name: button }));
@@ -596,6 +603,7 @@ describe('ComputersDialog: removing a computer', () => {
 
     expect(await within(confirm).findByText('Listed here')).toBeInTheDocument();
     expect(within(confirm).queryByText('On the primary')).not.toBeInTheDocument();
+    await user.click(within(confirm).getByRole('radio', { name: 'Delete' }));
     await user.click(within(confirm).getByRole('checkbox', { name: 'I understand Listed here and its threads are deleted for good' }));
     await user.click(within(confirm).getByRole('button', { name: 'Remove computer and workspace' }));
     await waitFor(() =>
@@ -629,7 +637,7 @@ describe('ComputersDialog: removing a computer', () => {
     );
     await user.click(await secondRemove(user));
     const confirm = await screen.findByRole('dialog', { name: 'Remove Second machine?' });
-    await user.click(await within(confirm).findByRole('checkbox', { name: /^I understand/ }));
+    await chooseDelete(user, confirm);
     await user.click(within(confirm).getByRole('button', { name: 'Remove computer and 2 workspaces' }));
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Remove Second machine?' })).not.toBeInTheDocument());
@@ -662,7 +670,7 @@ describe('ComputersDialog: removing a computer', () => {
     );
     await user.click(await secondRemove(user));
     const confirm = await screen.findByRole('dialog', { name: 'Remove Second machine?' });
-    await user.click(await within(confirm).findByRole('checkbox', { name: /^I understand/ }));
+    await chooseDelete(user, confirm);
     await user.click(within(confirm).getByRole('button', { name: 'Remove computer and 2 workspaces' }));
 
     expect(await within(confirm).findByRole('alert')).toHaveTextContent('A workspace not listed here is on it now.');
@@ -679,7 +687,7 @@ describe('ComputersDialog: removing a computer', () => {
     const { queryClient } = open();
     await user.click(await secondRemove(user));
     const confirm = await screen.findByRole('dialog', { name: 'Remove Second machine?' });
-    await user.click(await within(confirm).findByRole('checkbox', { name: /^I understand/ }));
+    await chooseDelete(user, confirm);
     expect(within(confirm).getByRole('button', { name: 'Remove computer and workspace' })).toBeEnabled();
 
     // Made in another tab: the list the tick was for is not the one it would send.

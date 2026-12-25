@@ -122,6 +122,11 @@ export function fetchComputerList(queryClient: QueryClient): Promise<ComputersRe
   return queryClient.fetchQuery({ ...computersList(), staleTime: 0 });
 }
 
+/** The list as last read, for when a fresh one can't be had. */
+export function cachedComputerList(queryClient: QueryClient): ComputersResponse | undefined {
+  return queryClient.getQueryData<ComputersResponse>(computersList().queryKey);
+}
+
 /** Home's computer: the primary on the list, unless it is being removed. */
 export const primaryComputer = (computers: readonly Computer[] | undefined): Computer | null =>
   computers?.find((c) => c.is_primary && c.status !== 'deleted') ?? null;
