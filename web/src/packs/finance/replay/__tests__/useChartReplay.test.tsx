@@ -1,11 +1,18 @@
 import React from 'react';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent, render } from '@testing-library/react';
-import type { IChartApi } from 'lightweight-charts';
+import { QueryClientProvider } from '@tanstack/react-query';
+import type { IChartApi, ISeriesApi } from 'lightweight-charts';
 import type { ChartBar } from '@/lib/bars';
+import type { ReplayFeed } from '../replayFeed';
+import { createTestQueryClient } from '@/test/utils';
 import { ChartReplayViewContext, useChartReplayView } from '../chartReplayView';
-import { useChartReplay, type ChartReplay } from '../useChartReplay';
+import { useChartReplay, type ChartReplay, type ReplayRequest } from '../useChartReplay';
 import type { ReplaySession } from '../ReplaySession';
+import type { ReplayTape } from '../replayTape';
+
+const { fetchReplayTape } = vi.hoisted(() => ({ fetchReplayTape: vi.fn() }));
+vi.mock('../replayTape', async (importOriginal) => ({ ...(await importOriginal<typeof import('../replayTape')>()), fetchReplayTape }));
 
 const DAY = 86400;
 const D0 = Date.UTC(2020, 0, 1) / 1000;
@@ -13,8 +20,10 @@ const bars = (count: number): ChartBar[] => Array.from({ length: count }, (_, i)
   const close = 100 + (i % 50);
   return { time: D0 + i * DAY, open: close, high: close + 1, low: close - 1, close, volume: 1000 };
 });
+const at = (bar: number) => D0 + bar * DAY + 21 * 3600;
 
 const chartRef = { current: null as IChartApi | null };
+const seriesRef = { current: null as ISeriesApi<'Candlestick'> | null };
 const containerRef = { current: null as HTMLElement | null };
 
 const renders = { chart: vi.fn(), legend: vi.fn() };
@@ -30,16 +39,21 @@ function Legend() {
   return <span>{view?.status ?? 'live'}</span>;
 }
 
-// Stands in for MarketChart: calls the hook as it does, wires the session and
+// Stands in for MarketChart: calls the hook as it does, wires the session, says its
+// first load came back (after the hook's effects, as the chart's load does) and
 // provides the view to a legend.
-function Chart({ liveTape, interval = '1day', hostActive, futureToggle, onReplay = keep }: {
-  liveTape: { current: ChartBar[] }; interval?: string; hostActive?: boolean; futureToggle?: boolean; onReplay?: (replay: ChartReplay) => void;
+function Chart({ request, liveTape, interval = '1day', hostActive, futureToggle, onReplay = keep }: {
+  request: ReplayRequest | null; liveTape: { current: ChartBar[] }; interval?: string; hostActive?: boolean; futureToggle?: boolean; onReplay?: (replay: ChartReplay) => void;
 }) {
   renders.chart();
   const replay = useChartReplay({
-    symbol: 'AAPL', interval, theme: 'dark', chartRef, containerRef, liveTape, enabled: true, hostActive, futureToggle,
+    request, symbol: 'AAPL', interval, theme: 'dark', chartRef, seriesRef, containerRef, liveTape, enabled: true, hostActive, futureToggle,
   });
   React.useLayoutEffect(() => replay.session.connect(HOST), [replay.session]);
+  React.useEffect(() => {
+    replay.session.liveLoaded('split_adjusted');
+    replay.session.redraw();
+  }, [replay.session]);
   React.useLayoutEffect(() => onReplay(replay));
   return (
     <ChartReplayViewContext.Provider value={replay.view}>
@@ -50,20 +64,24 @@ function Chart({ liveTape, interval = '1day', hostActive, futureToggle, onReplay
   );
 }
 
-function mount(liveTape: { current: ChartBar[] }) {
-  render(<Chart liveTape={liveTape} />);
+function mount(request: ReplayRequest | null, liveTape: { current: ChartBar[] }) {
+  const client = createTestQueryClient();
+  const ui = (r: ReplayRequest | null) => <QueryClientProvider client={client}><Chart request={r} liveTape={liveTape} /></QueryClientProvider>;
+  const view = render(ui(request));
+  return { rerender: (r: ReplayRequest | null) => view.rerender(ui(r)) };
 }
 
 beforeEach(() => {
   renders.chart.mockClear();
   renders.legend.mockClear();
+  fetchReplayTape.mockReset();
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
 });
 afterEach(() => vi.useRealTimers());
 
 describe('the chart under playback', () => {
   it('re-renders the legend every bar and the chart not at all over 100 frames', () => {
-    mount({ current: bars(1000) });
+    mount(null, { current: bars(1000) });
     act(() => session().startPlain());
     act(() => session().setSpeed(32));
     act(() => session().play());
@@ -78,7 +96,7 @@ describe('the chart under playback', () => {
   });
 
   it('changes the view\'s shape far less often than the bar', () => {
-    mount({ current: bars(1000) });
+    mount(null, { current: bars(1000) });
     const store = made.replay!.view;
     act(() => session().startPlain());
     act(() => session().setSpeed(32));
@@ -101,7 +119,7 @@ describe('the chart under playback', () => {
 describe('what the view says of the playhead', () => {
   it.each([['1day', '2020-01-02'], ['5min', '2020-01-02 09:35']])('names the bar of a %s chart as %s', (interval, at) => {
     const tape = bars(10).map((b) => ({ ...b, time: b.time + (interval === '1day' ? 0 : 9 * 3600 + 35 * 60) }));
-    render(<Chart liveTape={{ current: tape }} interval={interval} />);
+    render(<QueryClientProvider client={createTestQueryClient()}><Chart request={null} liveTape={{ current: tape }} interval={interval} /></QueryClientProvider>);
     act(() => session().startPlain());
     act(() => session().stepBy(1 - session().getState().idx));
     expect(made.replay!.view.get()?.at).toBe(at);
@@ -110,7 +128,7 @@ describe('what the view says of the playhead', () => {
 
 describe('the button that starts a replay', () => {
   it('lets go of the focus a click gives it, so Space plays rather than exits', () => {
-    const view = render(<Chart liveTape={{ current: bars(300) }} />);
+    const view = render(<QueryClientProvider client={createTestQueryClient()}><Chart request={null} liveTape={{ current: bars(300) }} /></QueryClientProvider>);
     const button = view.getByRole('button', { name: /replay/i });
     button.focus();
     fireEvent.click(button, { detail: 1 });
@@ -122,33 +140,121 @@ describe('the button that starts a replay', () => {
 describe('Show future and the baseline', () => {
   it('turns Show future off when the chart switches to the baseline, so the view says what is drawn', () => {
     const liveTape = { current: bars(300) };
-    const view = render(<Chart liveTape={liveTape} futureToggle />);
+    const client = createTestQueryClient();
+    const ui = (futureToggle: boolean) => <QueryClientProvider client={client}><Chart request={null} liveTape={liveTape} futureToggle={futureToggle} /></QueryClientProvider>;
+    const view = render(ui(true));
     act(() => session().startPlain());
     act(() => session().setShowFuture(true));
     expect(made.replay!.view.get()?.showFuture).toBe(true);
 
-    view.rerender(<Chart liveTape={liveTape} futureToggle={false} />);
+    view.rerender(ui(false));
     expect(session().getState().showFuture).toBe(false);
     expect(made.replay!.view.get()?.showFuture).toBe(false);
     expect(view.queryByRole('checkbox')).toBeNull();
 
     // Back on candles, the toggle is offered again, off until asked for.
-    view.rerender(<Chart liveTape={liveTape} futureToggle />);
+    view.rerender(ui(true));
     expect(session().getState().showFuture).toBe(false);
     expect(view.getByRole('checkbox')).not.toBeChecked();
+  });
+});
+
+describe('a feed replay\'s own bars', () => {
+  const FEED: ReplayFeed = {
+    title: 'Run', interval: '1day', currency: 'USD', start: at(400), end: at(420), symbols: ['AAPL'],
+    fills: { time: [], symbol: [], qty: [] }, ledger: { time: [at(400)], equity: [10000] },
+  };
+
+  it('reads them once, so leaving the replay and coming back reads nothing again', async () => {
+    fetchReplayTape.mockResolvedValue({ bars: bars(500) });
+    // The chart's own bars start well after the window.
+    const liveTape = { current: bars(1000).slice(450) };
+    const request = (): ReplayRequest => ({ feed: FEED, status: 'ready', onExit: () => {} });
+    const { rerender } = mount(request(), liveTape);
+    await act(async () => {});
+    expect(session().getState()).toMatchObject({ status: 'ready', idx: 400 });
+
+    rerender(null);
+    expect(session().getState().active).toBe(false);
+    rerender(request());
+    await act(async () => {});
+    expect(session().getState()).toMatchObject({ status: 'ready', idx: 400 });
+    expect(fetchReplayTape).toHaveBeenCalledTimes(1);
+  });
+});
+
+it('does not read bars that failed again, whatever the app retries', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  fetchReplayTape.mockRejectedValue(new Error('cut short'));
+  const client = createTestQueryClient();
+  client.setDefaultOptions({ queries: { retry: 2, retryDelay: 0 } });
+  const feed: ReplayFeed = {
+    title: 'Run', interval: '1day', start: at(400), end: at(420), symbols: ['AAPL'],
+    fills: { time: [], symbol: [], qty: [] }, ledger: { time: [at(400)], equity: [10000] },
+  };
+  const request: ReplayRequest = { feed, status: 'ready', onExit: () => {} };
+  render(<QueryClientProvider client={client}><Chart request={request} liveTape={{ current: bars(1000).slice(450) }} /></QueryClientProvider>);
+  for (let i = 0; i < 5; i++) await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+  expect(session().getState()).toMatchObject({ status: 'error', error: 'bars' });
+  expect(fetchReplayTape).toHaveBeenCalledTimes(1);
+});
+
+describe('charts sharing a read of their bars', () => {
+  const FEED: ReplayFeed = {
+    title: 'Run', interval: '1day', currency: 'USD', start: at(400), end: at(420), symbols: ['AAPL'],
+    fills: { time: [], symbol: [], qty: [] }, ledger: { time: [at(400)], equity: [10000] },
+  };
+  const request = (): ReplayRequest => ({ feed: FEED, status: 'ready', onExit: () => {} });
+
+  function two() {
+    let resolve!: (tape: ReplayTape) => void;
+    const signals: AbortSignal[] = [];
+    fetchReplayTape.mockImplementation(({ signal }: { signal: AbortSignal }) => {
+      signals.push(signal);
+      return new Promise<ReplayTape>((res) => { resolve = res; });
+    });
+    const client = createTestQueryClient();
+    const a = { replay: null as ChartReplay | null };
+    const b = { replay: null as ChartReplay | null };
+    // The chart's own bars start well after the window.
+    const chart = (into: typeof a) => render(
+      <QueryClientProvider client={client}><Chart request={request()} liveTape={{ current: bars(1000).slice(450) }} onReplay={(r) => { into.replay = r; }} /></QueryClientProvider>,
+    );
+    return { a, b, first: chart(a), second: chart(b), signals, resolve: (tape: ChartBar[]) => resolve({ bars: tape }) };
+  }
+
+  it('keeps the read going for the other when one leaves while it is pending', async () => {
+    const { b, first, signals, resolve } = two();
+    await act(async () => {});
+    expect(fetchReplayTape).toHaveBeenCalledTimes(1);
+    expect(signals[0].aborted).toBe(false);
+
+    first.unmount();
+    expect(signals[0].aborted).toBe(false);
+    await act(async () => resolve(bars(500)));
+    expect(b.replay!.session.getState()).toMatchObject({ status: 'ready', idx: 400 });
+  });
+
+  it('cancels the read once the last of them leaves', async () => {
+    const { first, second, signals } = two();
+    await act(async () => {});
+    first.unmount();
+    second.unmount();
+    expect(signals[0].aborted).toBe(true);
   });
 });
 
 describe('a chart kept mounted out of sight', () => {
   // Two thread views, each with a chart in replay; only one is on screen.
   function views(active: 'a' | 'b') {
+    const client = createTestQueryClient();
     const a = { replay: null as ChartReplay | null };
     const b = { replay: null as ChartReplay | null };
     const ui = (front: 'a' | 'b') => (
-      <>
-        <Chart liveTape={{ current: bars(300) }} hostActive={front === 'a'} onReplay={(r) => { a.replay = r; }} />
-        <Chart liveTape={{ current: bars(300) }} hostActive={front === 'b'} onReplay={(r) => { b.replay = r; }} />
-      </>
+      <QueryClientProvider client={client}>
+        <Chart request={null} liveTape={{ current: bars(300) }} hostActive={front === 'a'} onReplay={(r) => { a.replay = r; }} />
+        <Chart request={null} liveTape={{ current: bars(300) }} hostActive={front === 'b'} onReplay={(r) => { b.replay = r; }} />
+      </QueryClientProvider>
     );
     const view = render(ui(active));
     act(() => { a.replay!.session.startPlain(); b.replay!.session.startPlain(); });

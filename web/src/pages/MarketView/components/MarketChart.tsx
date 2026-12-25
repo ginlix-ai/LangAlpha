@@ -72,7 +72,7 @@ import { useOnClickOutside } from '@/hooks/useOnClickOutside';
 import type { ChartBar as ChartDataBar } from '@/lib/bars/marketProtocol';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { restoreAxes, type FixedAxis } from '@/packs/finance/replay/ReplaySession';
-import { useChartReplay } from '@/packs/finance/replay/useChartReplay';
+import { useChartReplay, type ReplayRequest } from '@/packs/finance/replay/useChartReplay';
 import { replayBaseline } from '@/packs/finance/replay/replayQuote';
 
 const MAX_BAR_SPACING = 50;
@@ -155,6 +155,11 @@ interface MarketChartProps {
   toolbarTrail?: React.ReactNode;
   /** A second thin row under the toolbar, above the panes: a host's actions and figures. */
   toolbarSubrow?: React.ReactNode;
+  /**
+   * Replay an account on the chart (`ReplayFeed`), from a host that loads one.
+   * Without it the toolbar still offers a plain bar replay.
+   */
+  replay?: ReplayRequest | null;
   /**
    * Where the chart keeps what a replay shows in place of the live quote
    * (`ChartReplayView`, null while live), for a host that shows the quote
@@ -270,6 +275,7 @@ const MarketChart = React.memo(function MarketChart({
   measureToolbarLead = scrollWidthOf,
   toolbarTrail,
   toolbarSubrow,
+  replay: replayRequest,
   replayView,
   active = true,
   ref,
@@ -502,10 +508,10 @@ const MarketChart = React.memo(function MarketChart({
 
   // --- Bar replay: it decides which bars are shown; live updates wait while it is on ---
   const replay = useChartReplay({
-    symbol, interval, chartTz, theme: theme === 'light' ? 'light' : 'dark',
-    chartRef, containerRef: chartContainerRef, liveTape: allDataRef,
+    request: replayRequest, symbol, interval, chartTz, theme: theme === 'light' ? 'light' : 'dark',
+    chartRef, seriesRef: candlestickSeriesRef, containerRef: chartContainerRef, liveTape: allDataRef,
     enabled: effectiveChartMode === 'custom', futureToggle: !showBaseline, viewStore: replayView,
-    hostActive: active,
+    hostActive: active, priceFormat: { code: displayCurrency.code, places: displayCurrency.decimals },
   });
   const replaySession = replay.session;
   // The host's slots were built from the live quote; under a replay they read the playhead's.
@@ -569,10 +575,14 @@ const MarketChart = React.memo(function MarketChart({
     onFrame: onLayerFrame,
     clip: replay.active ? (layerBars.at(-1)?.time ?? -Infinity) : null,
   });
+  const overlayMarkers = useMemo(
+    () => (replay.markers.length ? [...layerDrawing.markers, ...replay.markers] : layerDrawing.markers),
+    [layerDrawing.markers, replay.markers],
+  );
 
   // --- Series markers via hook (earnings + grades + layer markers) ---
   // Under a replay, earnings and grades show from the first session after their date.
-  useChartOverlays(candlestickSeriesRef, chartDataForHooks, earningsData as any, overlayData as any, overlayVisibility as any, symbol, layerDrawing.markers, theme as 'dark' | 'light', { chartTz, replaying: replay.active });
+  useChartOverlays(candlestickSeriesRef, chartDataForHooks, earningsData as any, overlayData as any, overlayVisibility as any, symbol, overlayMarkers, theme as 'dark' | 'light', { chartTz, replaying: replay.active });
 
 
   // --- Session presentation (the one writer) ---
@@ -1226,7 +1236,7 @@ const MarketChart = React.memo(function MarketChart({
       indicators.setData([], [], null);
       setChartDataForHooks([]);
       setLayerBars([]);
-      replaySession.redraw();
+      replaySession.liveCleared();
     };
 
     // Immediately clear stale data so the price scale resets for the new symbol
@@ -1251,6 +1261,7 @@ const MarketChart = React.memo(function MarketChart({
           // Surface loader metadata: seed the delta-poll watermark + currency
           // through the shared controller (watermark) and the currency hook.
           seedMeta(result.meta);
+          replaySession.liveLoaded(result.meta?.priceTreatment);
 
           drawTape();
 
@@ -1269,12 +1280,15 @@ const MarketChart = React.memo(function MarketChart({
               },
               maxPeriod: () => Math.max(0, ...enabledMaPeriodsRef.current),
               onStatus: setHistoryStatus,
+              paused: () => replaySession.ownsTape,
             });
           }
         } else {
           loadFailed(result?.error ? 'error' : 'empty');
           if (downgradeInterval()) return;
           clearChartSeries();
+          replaySession.liveLoaded(result?.meta?.priceTreatment);
+          replaySession.redraw();
           setError(result?.error ? 'load' : interval !== '1day' ? 'intraday' : 'notFound');
           if (typeof onStockMeta === 'function') onStockMeta(null);
         }
@@ -1284,6 +1298,8 @@ const MarketChart = React.memo(function MarketChart({
         if (downgradeInterval()) return;
         console.error('Failed to load stock data:', err);
         clearChartSeries();
+        replaySession.liveLoaded(undefined);
+        replaySession.redraw();
         setError('load');
       } finally {
         if (!abortController.signal.aborted) {
@@ -1517,6 +1533,7 @@ const MarketChart = React.memo(function MarketChart({
       else applyDefaultView();
       autoScalePrices(chartRef.current, fixed.map((axis) => axis.pane));
       restoreAxes(chartRef.current, fixed);
+      history.current?.resume();
     },
   }), [replaySession, updateSeriesData, updateHead, applyDefaultView]);
 
@@ -2003,6 +2020,7 @@ const MarketChart = React.memo(function MarketChart({
                 decimals={displayCurrency.decimals}
                 suppressed={chartLayers.cardOpen}
               />
+              {replay.readout}
               {chartLayers.ui}
               {chartComments.layer({
                 chart,
@@ -2033,7 +2051,7 @@ const MarketChart = React.memo(function MarketChart({
               </TextShimmer>
             </div>
           )}
-          {error && (
+          {error && !replay.feedMode && (
             <div className="chart-error">
               <div className="chart-error-title">{t('marketView:chart.errorTitle')}</div>
               <div>{t(CHART_ERROR_COPY[error])}</div>

@@ -440,6 +440,17 @@ export const queryKeys = {
     // Held by a chart whose workspace is not known yet; never fetched.
     none:     () => [...queryKeys.chartLayers.all, ''],
   },
+  // An account replayed on a chart, as a pack's source serves it, and the bars
+  // a replay reads for a window the chart's own do not reach. A finished run
+  // does not change, so one read per (workspace, source, ref) serves every tab
+  // on it; a source reads a ref in the workspace it is asked from.
+  chartReplay: {
+    all:  ['chartReplay'],
+    feed: (workspaceId: string | null, source: string, ref: string) =>
+      [...queryKeys.chartReplay.all, 'feed', workspaceId, source, ref],
+    tape: (symbol: string, interval: string, chartTz: string | null, start: number, end: number, priceTreatment: string | null) =>
+      [...queryKeys.chartReplay.all, 'tape', symbol, interval, chartTz, start, end, priceTreatment],
+  },
   // The brokerage connectors this build ships. Deliberately its own family
   // rather than a child of `mcp`: it is static and user-independent, so the
   // MCP fan-out has nothing to tell it, and sitting under that prefix meant

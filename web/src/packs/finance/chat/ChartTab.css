@@ -45,3 +45,15 @@
   opacity: 0.4;
   cursor: not-allowed;
 }
+
+/* A replay's chart waits for its feed, to read its bars once at the feed's interval. */
+.file-panel-chart-wait {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
+}

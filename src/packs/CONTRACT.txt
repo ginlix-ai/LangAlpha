@@ -1206,6 +1206,7 @@ web.slot.filePanel.appActions: optional field
 web.slot.filePanel.bodies: required field
 web.slot.filePanel.launchers: optional field
 web.slot.filePanel.pageActions: optional field
+web.slot.filePanel.sources: optional field
 web.slot.filePanel.tabs: required field
 web.slot.introMarks: IntroMarksPart from slots/introMarks.ts
 web.slot.introMarks.Ticker: optional field
@@ -1266,6 +1267,7 @@ web.wire.PackAutomationTriggers: interface
 web.wire.PackCommandReport: interface
 web.wire.PackCommandReportProvenance: interface
 web.wire.PackRequestContext: interface
+web.wire.PackTabFeeds: interface
 web.wire.PackThreadReadings: interface
 web.wire.PackWakeupFields: interface
 web.wire.PackWakeupKinds: interface

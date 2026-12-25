@@ -4,6 +4,7 @@ import { KeyOwners, type Placed } from '@/packs/merge';
 import { BASE_OWNER, PackClash } from '@/packs/types';
 import { offeredSlot, type OfferedPacks } from '@/packs/offered';
 import type { PackLauncher, PackTabKind, PackTabProps } from '@/packs/slots/filePanel';
+import { tabSources } from '@/lib/tabSources';
 import { BASE_TAB_KINDS } from './types';
 
 /**
@@ -40,6 +41,8 @@ function mergeTabs(): ReadonlyMap<string, PackTab> {
 }
 
 const TABS = mergeTabs();
+// The kinds' sources are a field of these parts too, claimed here so a clash fails with the rest.
+tabSources();
 
 export function packTabKind(name: string): PackTabKind | undefined {
   return TABS.get(name)?.kind;

@@ -66,6 +66,14 @@ export interface PackAutomationTriggers {}
  */
 export interface PackAutomationFormFields {}
 
+/**
+ * What a kind of file panel tab reads from the packs that serve it
+ * (`FilePanelPart.sources`), by the kind's name. Empty here: the pack that adds
+ * the kind declares its feed, so a pack serving it is typed
+ * (`PackTabFeeds['chart']`) without importing the other.
+ */
+export interface PackTabFeeds {}
+
 /** A field with nothing in it is left off the body, as an empty list always was. */
 function carries(value: unknown): boolean {
   return value != null && !(Array.isArray(value) && value.length === 0);

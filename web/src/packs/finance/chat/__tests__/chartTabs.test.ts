@@ -1,8 +1,15 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { userLocalStorage } from '@/lib/userStorage';
 import { useFileTabs, threadTabsStorageKey, type FileTab } from '@/pages/ChatAgent/components/filePanel/useFileTabs';
-import { chartTicker, lastChartStorageKey, lastChartSymbol, type ChartAsk, type ChartSpec } from '../chartTabKind';
+import i18n from '@/i18n';
+import { chartTabKind, chartTicker, lastChartStorageKey, lastChartSymbol, type ChartAsk, type ChartSpec } from '../chartTabKind';
+
+// A pack in this build serves the `backtest` source; nothing serves any other.
+vi.mock('@/lib/tabSources', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/tabSources')>()),
+  tabSource: (kind: string, name: string) => (kind === 'chart' && name === 'backtest' ? { kind, name, load: () => Promise.reject(new Error('unused')) } : undefined),
+}));
 
 type Tabs = { current: ReturnType<typeof useFileTabs> };
 
@@ -295,4 +302,134 @@ it('keeps a personal layout through restore and ticker changes, but opens drawin
   expect(front(result)).toMatchObject({ symbol: 'SMH', layoutId: 'trend-vs-market' });
   open(result, { symbol: 'SMH', timeframe: '1hour' });
   expect(front(result)).not.toHaveProperty('layoutId');
+});
+
+describe('chart tabs in replay', () => {
+  const REPLAY = { source: 'backtest', ref: 'run-12' };
+
+  it('opens on the replay\'s symbol, keeps the replay, and drops a layout', () => {
+    const { result } = renderHook(() => useFileTabs('ws', 'replay'));
+    open(result, { symbol: 'SPY', layoutId: 'trend', replay: { ...REPLAY, symbol: 'msft' } });
+    expect(front(result)).toMatchObject({ kind: 'chart', symbol: 'MSFT', replay: REPLAY });
+    expect(front(result)).not.toHaveProperty('layoutId');
+  });
+
+  it('opens on the ask\'s symbol when the replay names none', () => {
+    const { result } = renderHook(() => useFileTabs('ws', 'replay'));
+    open(result, { symbol: 'AAPL', replay: REPLAY });
+    expect(front(result)).toMatchObject({ symbol: 'AAPL', replay: REPLAY });
+  });
+
+  it('persists the replay and restores the tab into it', () => {
+    const first = renderHook(() => useFileTabs('ws', 'replay'));
+    open(first.result, { symbol: 'AAPL', replay: REPLAY });
+    expect(storedTabs(threadTabsStorageKey('ws', 'replay'))).toEqual([{ kind: 'chart', symbol: 'AAPL', timeframe: '1day', replay: REPLAY }]);
+    first.unmount();
+    const { result } = renderHook(() => useFileTabs('ws', 'replay'));
+    expect(front(result)).toMatchObject({ symbol: 'AAPL', replay: REPLAY });
+  });
+
+  it('remembers over a reload that the tab has taken the feed\'s interval, and takes it again when asked for the replay again', () => {
+    const first = renderHook(() => useFileTabs('ws', 'replay'));
+    open(first.result, { symbol: 'AAPL', replay: REPLAY });
+    act(() => first.result.current.updateTab(first.result.current.activeId, { symbol: 'AAPL', timeframe: '1hour', replay: { ...REPLAY, opened: true } }));
+    first.unmount();
+    const { result } = renderHook(() => useFileTabs('ws', 'replay'));
+    expect(front(result)).toMatchObject({ timeframe: '1hour', replay: { ...REPLAY, opened: true } });
+    open(result, { symbol: 'AAPL', replay: REPLAY });
+    expect((front(result) as { replay: object }).replay).not.toHaveProperty('opened');
+  });
+
+  it('restores a stored replay it cannot read as the live chart', () => {
+    userLocalStorage.setItem(
+      threadTabsStorageKey('ws', 'replay'),
+      JSON.stringify({ tabs: [{ kind: 'chart', symbol: 'AAPL', timeframe: '1day', replay: { source: '', ref: 7 } }], active: 0 }),
+    );
+    const { result } = renderHook(() => useFileTabs('ws', 'replay'));
+    expect(front(result)).toMatchObject({ symbol: 'AAPL' });
+    expect(front(result)).not.toHaveProperty('replay');
+  });
+
+  it('restores a replay whose source this build does not carry as the live chart', () => {
+    userLocalStorage.setItem(
+      threadTabsStorageKey('ws', 'replay'),
+      JSON.stringify({ tabs: [{ kind: 'chart', symbol: 'AAPL', timeframe: '1day', replay: { source: 'gone', ref: 'run-12' } }], active: 0 }),
+    );
+    const { result } = renderHook(() => useFileTabs('ws', 'replay'));
+    expect(front(result)).toMatchObject({ symbol: 'AAPL', timeframe: '1day' });
+    expect(front(result)).not.toHaveProperty('replay');
+  });
+
+  it('stays in replay on a plain ask for its symbol and leaves it on one that names an interval', () => {
+    const { result } = renderHook(() => useFileTabs('ws', 'replay'));
+    open(result, { symbol: 'AAPL', replay: REPLAY });
+    open(result, { symbol: 'AAPL' });
+    expect(front(result)).toMatchObject({ replay: REPLAY });
+    open(result, { symbol: 'AAPL', timeframe: '1hour' });
+    expect(front(result)).not.toHaveProperty('replay');
+  });
+
+  it('says on its hint that it is a replay', () => {
+    const t = i18n.t.bind(i18n);
+    expect(chartTabKind.label({ symbol: 'AAPL', timeframe: '5min', replay: REPLAY }, t).detail).toBe('Chart · 5min · Replay');
+    expect(chartTabKind.label({ symbol: 'AAPL', timeframe: '5min' }, t).detail).toBe('Chart · 5min');
+  });
+
+  it('leaves the replay on an ask for a layout, which draws none', () => {
+    const { result } = renderHook(() => useFileTabs('ws', 'replay'));
+    open(result, { symbol: 'AAPL', replay: REPLAY });
+    open(result, { symbol: 'AAPL', layoutId: 'trend-vs-market' });
+    expect(front(result)).toMatchObject({ symbol: 'AAPL', layoutId: 'trend-vs-market' });
+    expect(front(result)).not.toHaveProperty('replay');
+  });
+
+  it('restores a tab stored with both a layout and a replay as the layout it showed', () => {
+    userLocalStorage.setItem(
+      threadTabsStorageKey('ws', 'replay'),
+      JSON.stringify({ tabs: [{ kind: 'chart', symbol: 'AAPL', timeframe: '1day', layoutId: 'trend-vs-market', replay: REPLAY }], active: 0 }),
+    );
+    const { result } = renderHook(() => useFileTabs('ws', 'replay'));
+    expect(front(result)).toMatchObject({ symbol: 'AAPL', layoutId: 'trend-vs-market' });
+    expect(front(result)).not.toHaveProperty('replay');
+  });
+
+  it('leaves the replay on a plain ask from another workspace, whose account of that ref is another', () => {
+    // Workspaces A and B each have a run-12, with different feeds: a ref names an account within its workspace.
+    const A = '11111111-1111-4111-8111-111111111111';
+    const B = '22222222-2222-4222-8222-222222222222';
+    const { result } = renderHook(() => useFileTabs('ws', 'replay'));
+    open(result, { symbol: 'AAPL', workspaceId: A, replay: REPLAY });
+    open(result, { symbol: 'AAPL', workspaceId: A });
+    expect(front(result)).toMatchObject({ workspaceId: A, replay: REPLAY });
+
+    open(result, { symbol: 'AAPL', workspaceId: B });
+    expect(front(result)).toMatchObject({ symbol: 'AAPL', workspaceId: B });
+    expect(front(result)).not.toHaveProperty('replay');
+
+    // Back in A, the tab is live until A's replay is asked for again; so is one from the panel's own workspace.
+    open(result, { symbol: 'AAPL', workspaceId: A, replay: REPLAY });
+    open(result, { symbol: 'AAPL' });
+    expect(front(result)).not.toHaveProperty('workspaceId');
+    expect(front(result)).not.toHaveProperty('replay');
+  });
+
+  it('keeps the replay on a plain ask from the panel\'s own workspace when the tab names that workspace', () => {
+    const { result } = renderHook(() => useFileTabs('ws', 'replay'));
+    open(result, { symbol: 'AAPL', workspaceId: 'ws', replay: REPLAY });
+    open(result, { symbol: 'AAPL' });
+    expect(front(result)).toMatchObject({ symbol: 'AAPL', replay: REPLAY });
+  });
+
+  it('opens a replay on a feed symbol spelled another way on the chart\'s spelling of it', () => {
+    const { result } = renderHook(() => useFileTabs('ws', 'replay'));
+    open(result, { symbol: 'SPY', replay: { ...REPLAY, symbol: '700.hk' } });
+    expect(front(result)).toMatchObject({ symbol: '0700.HK', replay: REPLAY });
+  });
+
+  it('keeps the replay when the tab moves to another of the feed\'s symbols', () => {
+    const { result } = renderHook(() => useFileTabs('ws', 'replay'));
+    open(result, { symbol: 'AAPL', replay: REPLAY });
+    retarget(result, result.current.activeTab.id, 'MSFT');
+    expect(front(result)).toMatchObject({ symbol: 'MSFT', replay: REPLAY });
+  });
 });

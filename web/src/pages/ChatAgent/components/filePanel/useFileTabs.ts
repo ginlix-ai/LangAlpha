@@ -557,7 +557,7 @@ export function useFileTabs(
     setState((prev) => place(prev, (t) => showsPackView(t, packKind, view), (existing) => ({
       kind: 'pack',
       packKind,
-      spec: kind.open(ask, existing?.kind === 'pack' ? existing.spec : null),
+      spec: kind.open(ask, existing?.kind === 'pack' ? existing.spec : null, workspaceId),
     })));
   }, [workspaceId, persist]);
 

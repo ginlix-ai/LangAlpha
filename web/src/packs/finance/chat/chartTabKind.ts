@@ -4,28 +4,46 @@ import { INTERVALS } from '@/lib/bars/chartConstants';
 import { chartIdFor } from '@/lib/bars/chartId';
 import { readTypedTicker } from '@/lib/marketUtils';
 import { userLocalStorage } from '@/lib/userStorage';
+import { tabSource } from '@/lib/tabSources';
 import { isValidUuid } from '@/pages/ChatAgent/utils/uuid';
 import type { PackTabKind } from '@/packs/slots/filePanel';
+import { CHART_TAB } from './chartTabName';
+
+/** An account a chart replays: the source that serves it (a pack's `sources`) and its own name for it. */
+export interface ChartReplayRef {
+  source: string;
+  ref: string;
+  /** The tab has moved to the feed's interval; from then on the interval is the reader's. */
+  opened?: true;
+}
 
 /**
  * What a chart tab shows. The symbol is the identity; the interval is where
  * it is looked at. `workspaceId` is whose annotations the chart draws, when an
  * artifact named one other than the panel's; absent, the panel's own.
+ * `replay` keeps the tab in a replay of that account until it is left.
  */
 export interface ChartSpec {
   layoutId?: string;
   symbol: string;
   timeframe: string;
   workspaceId?: string;
+  replay?: ChartReplayRef;
 }
 
-/** What a chart is asked for with; `comment` is one of its comments to bring forward, as a file's. */
+/**
+ * What a chart is asked for with; `comment` is one of its comments to bring
+ * forward, as a file's. `replay` opens the tab replaying an account, on
+ * `replay.symbol` when it names one (else `symbol`) and at the feed's own
+ * interval once the feed is in.
+ */
 export interface ChartAsk {
   layoutId?: string;
   symbol: string;
   timeframe?: string;
   workspaceId?: string;
   comment?: string | null;
+  replay?: Pick<ChartReplayRef, 'source' | 'ref'> & { symbol?: string };
 }
 
 const DEFAULT_TIMEFRAME = '1day';
@@ -51,6 +69,13 @@ const storedChart = z.object({
   timeframe: z.catch(z.string().check(z.refine((v) => INTERVAL_KEYS.has(v))), DEFAULT_TIMEFRAME),
   // A workspace gone or never an id would be asked for on every open.
   workspaceId: z.catch(z.optional(z.string().check(z.refine(isValidUuid))), undefined),
+  // A replay this build cannot read reopens as the live chart; so does one
+  // whose source no pack in this build serves (`parse`).
+  replay: z.catch(z.optional(z.object({
+    source: z.string().check(z.minLength(1), z.maxLength(200)),
+    ref: z.string().check(z.minLength(1), z.maxLength(500)),
+    opened: z.catch(z.optional(z.literal(true)), undefined),
+  })), undefined),
 });
 
 /** A broad index, for a chart opened before any symbol has been asked for. */
@@ -81,6 +106,11 @@ function rememberChartSymbol(workspaceId: string, symbol: string): void {
   try { userLocalStorage.setItem(lastChartStorageKey(workspaceId), symbol); } catch { /* not worth failing over */ }
 }
 
+/** The symbol an ask opens on: its replay's, when it names one. */
+function askedSymbol(ask: ChartAsk): string {
+  return ask.replay?.symbol ?? ask.symbol;
+}
+
 /**
  * The ticker as a tab knows it, or null for anything the stored schema would
  * drop on reload, so a tab and its restored copy never disagree.
@@ -94,28 +124,52 @@ export function chartTicker(symbol: unknown): string | null {
  * again comes back to the GOOGL tab. A re-open that names an interval moves
  * the chart there; one that does not leaves the tab on whatever interval it
  * was last looked at on. The workspace is the ask's each time, so the tab
- * draws the annotations the card that opened it was about.
+ * draws the annotations the card that opened it was about. A replay is read
+ * in its workspace (a ref names an account there), so a plain ask from
+ * another workspace leaves it rather than replay that workspace's account of
+ * the same name.
  */
 export const chartTabKind: PackTabKind<ChartSpec, ChartAsk> = {
   parse(stored) {
     const parsed = storedChart.safeParse(stored);
-    return parsed.success ? parsed.data : null;
+    if (!parsed.success) return null;
+    const { replay, ...live } = parsed.data;
+    // Read at restore, after every pack's parts have loaded. A source the
+    // server has stopped offering is the feed's to refuse, with its reason.
+    // A layout draws no replay; a tab stored with both showed the layout.
+    return replay && !live.layoutId && tabSource(CHART_TAB, replay.source) ? { ...live, replay } : live;
   },
   store: (spec) => ({ ...spec }),
   id: (spec) => spec.symbol,
-  viewOf: (ask) => chartTicker(ask.symbol),
-  open: (ask, existing) => ({
-    symbol: chartTicker(ask.symbol) ?? ask.symbol,
-    timeframe: ask.timeframe ?? existing?.timeframe ?? DEFAULT_TIMEFRAME,
-    ...(ask.workspaceId && { workspaceId: ask.workspaceId }),
-    ...(ask.layoutId ? { layoutId: ask.layoutId }
-      : existing?.layoutId && !ask.timeframe && !ask.comment ? { layoutId: existing.layoutId } : {}),
-  }),
+  viewOf: (ask) => chartTicker(askedSymbol(ask)),
+  open: (ask, existing, panelWorkspaceId) => {
+    // A plain ask that names nothing new leaves a tab in whatever it was showing,
+    // a replay included while the workspace stays (absent, on either side, is
+    // the panel's own); one for a layout leaves the replay, which a layout does not draw.
+    const keeps = !ask.timeframe && !ask.comment;
+    const effective = (workspaceId?: string) => workspaceId || panelWorkspaceId || undefined;
+    const sameWorkspace = effective(ask.workspaceId) === effective(existing?.workspaceId);
+    const replay = ask.replay ? { source: ask.replay.source, ref: ask.replay.ref }
+      : keeps && !ask.layoutId && sameWorkspace ? existing?.replay : undefined;
+    return {
+      symbol: chartTicker(askedSymbol(ask)) ?? askedSymbol(ask),
+      timeframe: ask.timeframe ?? existing?.timeframe ?? DEFAULT_TIMEFRAME,
+      ...(ask.workspaceId && { workspaceId: ask.workspaceId }),
+      // A replay draws on the light chart, never a layout.
+      ...(ask.replay ? {} : ask.layoutId ? { layoutId: ask.layoutId }
+        : existing?.layoutId && keeps ? { layoutId: existing.layoutId } : {}),
+      ...(replay && { replay }),
+    };
+  },
   focusOf(ask) {
     const chart = ask.comment ? chartIdFor(ask.symbol, ask.timeframe) : null;
     return chart && ask.comment ? { kind: 'chart', path: chart, commentId: ask.comment } : null;
   },
   picked: (view, workspaceId) => rememberChartSymbol(workspaceId, view),
-  label: (spec, t) => ({ name: spec.symbol, detail: `${t('filePanel:chartTab')} · ${spec.layoutId ? t('marketView:layouts.picker') : spec.timeframe}` }),
+  label: (spec, t) => ({
+    name: spec.symbol,
+    detail: [t('filePanel:chartTab'), spec.layoutId ? t('marketView:layouts.picker') : spec.timeframe, spec.replay && t('marketView:replay.tabDetail')]
+      .filter(Boolean).join(' · '),
+  }),
   icon: CandlestickChart,
 };
