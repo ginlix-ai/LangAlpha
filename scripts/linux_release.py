@@ -263,6 +263,8 @@ def build(spec: dict, helper: Path, sftp: Path, out: Path, work: Path) -> None:
         },
     )
     manifest["helper"] = binary
+    said = subprocess.check_output([helper.resolve(), "--version"], text=True)
+    manifest["helper_version"] = said.split()[-1]
     manifest["browser"] = package_browser(out, spec)
     (out / f"linux-{arch}.json").write_text(json.dumps(manifest, indent=2) + "\n")
 

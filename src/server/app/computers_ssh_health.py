@@ -7,6 +7,7 @@ Endpoints:
 - POST /api/v1/computers/{computer_id}/ssh/diagnostics (the owner's ask)
 - GET  /api/v1/computers/{computer_id}/ssh/diagnostics (what came back)
 - PUT  /api/v1/computers/{computer_id}/ssh/keep-awake (the owner's choice)
+- PUT  /api/v1/computers/{computer_id}/ssh/helper-updates (the owner's choice)
 
 A helper whose tunnel cannot come up has no control channel to say why, so
 it reports over HTTPS instead (``helper/contract/report``), signed with the
@@ -33,12 +34,14 @@ from starlette.requests import ClientDisconnect
 from src.config.product import get_product
 from src.server.app import computers
 from src.server.contracts import tunnel_health
+from src.server.database import helper_updates
 from src.server.database import ssh_tunnel_health as health_db
 from src.server.database import ssh_tunnels as tunnels_db
 from src.server.models.computer_ssh import (
     ComputerSSHDiagnostics,
     ComputerSSHDiagnosticsAsked,
     ComputerSSHDiagnosticsRequest,
+    ComputerSSHHelperUpdatesRequest,
     ComputerSSHKeepAwakeRequest,
     HelperReport,
 )
@@ -231,6 +234,23 @@ async def set_keep_awake(
     """
     tunnel_id = await _owned_tunnel(computer_id, x_user_id, does="be kept awake")
     if not await health_db.set_keep_awake(tunnel_id, body.keep_awake):
+        raise HTTPException(
+            status_code=409, detail="This machine's connection was removed."
+        )
+    return Response(status_code=204)
+
+
+@router.put("/{computer_id}/ssh/helper-updates", status_code=204)
+async def set_helper_updates(
+    computer_id: str, body: ComputerSSHHelperUpdatesRequest, x_user_id: CurrentUserId
+) -> Response:
+    """Whether this server updates the machine's standalone Linux helper. The
+    person's to make, so a computer's own token is refused. Turned on, a
+    helper that is behind is updated once the machine is next quiet. 409 for
+    a machine reached directly, which has no helper.
+    """
+    tunnel_id = await _owned_tunnel(computer_id, x_user_id, does="have its helper updated")
+    if not await helper_updates.set_auto_update(tunnel_id, body.auto_update):
         raise HTTPException(
             status_code=409, detail="This machine's connection was removed."
         )

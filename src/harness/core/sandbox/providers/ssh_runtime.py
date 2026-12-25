@@ -29,7 +29,7 @@ from harness.core.sandbox.providers._machine_folder import (
     MachineFolderRuntime,
     too_large,
 )
-from src.config.ssh_release import RuntimeChoice, runtime_release
+from src.config.ssh_release import Artifact, RuntimeChoice, runtime_release
 from . import _ssh_bootstrap as bootstrap
 from ._ssh_health import diagnostic_script
 from ._ssh_packages import runtime_probe
@@ -278,6 +278,16 @@ class SSHRuntime(MachineFolderRuntime[Link], BrowserArtifactProvider, AssetRepai
         """Keep the pooled control slot free for sibling computers' state reads."""
         result = await self._script(link, script, timeout=timeout, long=True)
         return self._checked_stdout(result)
+
+    async def run_on_machine(self, script: str, *, timeout: float) -> str:
+        """A script's output, for work on the machine itself: it runs whether
+        or not the computer there is started, which ``exec`` refuses."""
+        return await self._run_transfer(await self._link(), script, timeout=timeout)
+
+    async def stage_file(self, artifact: Artifact, *, timeout: int) -> None:
+        """Put a release file in the machine's ``~/.langalpha/downloads``,
+        verified, from the mirror or else from this server's copy."""
+        await RuntimeInstaller(self, await self._link(), timeout).transfer(artifact)
 
     async def prepare_browser(self, requirements: dict[str, str]) -> None:
         link = await self._link()

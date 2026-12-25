@@ -364,6 +364,17 @@
     "needsComputer": {
       "body": "Workspaces live on a computer, and you don't have one yet. Add a computer, then create the workspace."
     },
+    "helperUpdates": {
+      "label": "Update the helper automatically",
+      "onHint": "New versions install while {{name}} is idle. It disconnects for a few seconds.",
+      "onNewer": "Helper {{newer}} installs once {{name}} is idle. It disconnects for a few seconds.",
+      "failed": "The last helper update didn't work, so {{name}} is still on the version before. It tries again once a day.",
+      "offHint": "{{name}} keeps the helper version it has.",
+      "offNewer": "Helper {{newer}} is available. Turn this on to install it.",
+      "packageNewer": "Helper {{newer}} is available. To install it now, run this on the machine. Its automatic updates, where they are on, include the helper from then on.",
+      "command": "Update command",
+      "saveFailed": "Couldn't change helper updates"
+    },
     "connectionDetails": {
       "title": "Connection",
       "helper": "Helper",

@@ -93,6 +93,8 @@ class RuntimeBundle:
 
 class LinuxRelease(BaseModel, frozen=True):
     helper: Digest | None = None
+    # What the archive's helper says it is, for telling an owner of a newer one.
+    helper_version: str = ""
     browser: dict[Literal["agent-browser", "pyav"], Digest] = {}
     recipe: str = ""
     minimal_recipe: str = ""
@@ -236,6 +238,22 @@ def load_release(arch: str) -> LinuxRelease | None:
 def helper_release(arch: str) -> Artifact | None:
     entry = load_release(arch)
     return entry.artifact(entry.helper) if entry and entry.helper else None
+
+
+def newer_helper(arch: str, running: str | None) -> str | None:
+    """The version this deployment serves when it is newer than *running*;
+    None when it is not, or either is not known."""
+    try:
+        release = load_release(arch)
+        if not release or not release.helper_version or not running:
+            return None
+        serves, runs = (
+            tuple(int(part) for part in version.split("."))
+            for version in (release.helper_version, running)
+        )
+    except (OSError, ValueError):
+        return None
+    return release.helper_version if serves > runs else None
 
 
 def runtime_release(arch: str) -> LinuxRelease | None:

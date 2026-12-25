@@ -6,6 +6,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
 import { renderWithProviders } from '@/test/utils';
 import type { Computer, ComputerSshHealth } from '@/types/api';
@@ -13,10 +14,12 @@ import type { Computer, ComputerSshHealth } from '@/types/api';
 vi.mock('../../utils/api', async () => ({
   ...(await vi.importActual<object>('../../utils/api')),
   setComputerKeepAwake: vi.fn(),
+  setHelperAutoUpdate: vi.fn(),
   requestHelperDiagnostics: vi.fn(),
   getHelperDiagnostics: vi.fn(),
 }));
 
+import { setHelperAutoUpdate } from '../../utils/api';
 import { ComputerConnection } from '../ComputerConnection';
 
 function health(reason: string, over: Partial<ComputerSshHealth> = {}): ComputerSshHealth {
@@ -118,5 +121,47 @@ describe('the Connection section', () => {
     direct.ssh!.tunnel = false;
     renderWithProviders(<ComputerConnection computer={direct} />);
     expect(screen.queryByTestId('computer-connection-details')).toBeNull();
+  });
+});
+
+describe("a Linux helper's updates", () => {
+  function linux(over: Partial<NonNullable<Computer['ssh']>>): Computer {
+    const base = mac('running', health('connected', { helper_version: '0.6.1' }));
+    return { ...base, name: 'lab-box', ssh: { ...base.ssh!, os: 'Linux', keep_awake: null, ...over } };
+  }
+
+  it('offers the switch for a standalone helper, on unless turned off, and saves it', async () => {
+    renderWithProviders(
+      <ComputerConnection computer={linux({ helper_install: 'standalone', helper_auto_update: true })} />,
+    );
+    const toggle = screen.getByRole('switch', { name: 'Update the helper automatically' });
+    expect(toggle).toBeChecked();
+    await userEvent.click(toggle);
+    expect(setHelperAutoUpdate).toHaveBeenCalledWith('c1', false);
+  });
+
+  // As for a while after its tunnel drops, and until it says hello again.
+  it('keeps the switch while nothing is known of the helper', () => {
+    const computer = linux({ helper_install: 'standalone', helper_auto_update: true, health: null });
+    renderWithProviders(<ComputerConnection computer={computer} />);
+    expect(screen.getByRole('switch', { name: 'Update the helper automatically' })).toBeChecked();
+  });
+
+  it('says a newer version is coming, waiting to be allowed, or went back', () => {
+    const newer = { helper_install: 'standalone', helper_newer: '0.6.2' } as const;
+    const { rerender } = renderWithProviders(<ComputerConnection computer={linux({ ...newer, helper_auto_update: true })} />);
+    expect(screen.getByText(/^Helper 0\.6\.2 installs once lab-box is idle/)).toBeInTheDocument();
+    rerender(<ComputerConnection computer={linux({ ...newer, helper_auto_update: false })} />);
+    expect(screen.getByText(/Turn this on to install it/)).toBeInTheDocument();
+    rerender(<ComputerConnection computer={linux({ ...newer, helper_auto_update: true, helper_update_failed: true })} />);
+    expect(screen.getByText(/lab-box is still on the version before/)).toBeInTheDocument();
+  });
+
+  it('gives a packaged helper the command, only once it is behind', () => {
+    const { rerender } = renderWithProviders(<ComputerConnection computer={linux({ helper_install: 'package' })} />);
+    expect(screen.queryByTestId('helper-updates')).toBeNull();
+    rerender(<ComputerConnection computer={linux({ helper_install: 'package', helper_newer: '0.6.2' })} />);
+    expect(screen.getByTestId('helper-updates')).toHaveTextContent('sudo apt update && sudo apt install --only-upgrade langalpha-helper');
+    expect(screen.queryByRole('switch')).toBeNull();
   });
 });
