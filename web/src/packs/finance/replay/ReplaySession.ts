@@ -20,8 +20,8 @@
  */
 
 import {
-  LineStyle, PriceScaleMode,
-  type IChartApi, type IPaneApi, type IPriceLine, type IRange, type ISeriesApi, type LogicalRange, type SeriesMarker, type Time,
+  PriceScaleMode,
+  type IChartApi, type IPaneApi, type IRange, type ISeriesApi, type LogicalRange, type SeriesMarker, type Time,
 } from 'lightweight-charts';
 import type { RefObject } from 'react';
 import type { ChartBar } from '@/lib/bars';
@@ -29,13 +29,13 @@ import { INTERVAL_SECONDS } from '@/lib/bars/chartConstants';
 import { timezoneForSymbol } from '@/lib/bars/exchanges';
 import type { ReplayFeed } from './replayFeed';
 import {
-  barIndexAt, chartClock, closedCountAt, DAY, fillCountAt, fillMarkers, isDailyInterval, layFeed, coverageNote,
-  onClock, openBracketAt, prepareFeed, quoteAt, readoutAt, sessionCloseFor, shownMarkers, tapeCovers, timelineMarks, tradeBarFrom,
-  type ClosedBracket, type OpenBracket, type PreparedFeed, type ReplayFill, type ReplayModel, type ReplayQuote, type ReplayReadout,
+  barIndexAt, chartClock, DAY, isDailyInterval, layFeed, coverageNote,
+  onClock, prepareFeed, quoteAt, readoutAt, sessionCloseFor, tapeCovers, timelineMarks, tradeBarFrom,
+  type PreparedFeed, type ReplayModel, type ReplayQuote, type ReplayReadout,
   type CoverageNote, type TimelineMarks,
 } from './replayModel';
 import { fetchReplayTape, ReplayTapeError, type ReplayTape, type ReplayTapeProblem, type ReplayTapeRequest } from './replayTape';
-import { ReplaySegmentsPrimitive, type ReplaySegment } from './ReplaySegmentsPrimitive';
+import { ReplayBrackets, type ReplayLook } from './ReplayBrackets';
 
 /** What the chart does for the session. */
 export interface ReplayHost {
@@ -75,20 +75,6 @@ export interface ReplayRequest {
   onExit(): void;
   /** Move the chart to another of the feed's symbols. */
   onSymbol?(symbol: string): void;
-}
-
-export interface ReplayColors {
-  up: string;
-  down: string;
-  /** A trade whose return the account does not know. */
-  neutral: string;
-}
-
-/** The words the session draws on the chart. */
-export interface ReplayLabels {
-  fill(fill: ReplayFill): string;
-  open(open: OpenBracket): string;
-  closed(trip: ClosedBracket): string;
 }
 
 /** Bars per second at 1x. */
@@ -143,8 +129,6 @@ const IDLE: ReplayState = {
   playing: false, speed: 4, follow: true, showFuture: false, interval: '1day', symbol: '',
   feed: null, readout: null, quote: null, timeline: null, coverage: null, hasPrevTrade: false, hasNextTrade: false,
 };
-
-const EMPTY_MARKERS: SeriesMarker<Time>[] = [];
 
 /** What a ready replay publishes about its playhead, blank. */
 const NO_PLAYHEAD = {
@@ -207,13 +191,6 @@ export function restoreAxes(chart: IChartApi | null, axes: readonly FixedAxis[])
   }
 }
 
-/** Every fill marker and closed-trip segment of a model, built once; a frame shows a prefix. */
-interface ModelMarks {
-  model: ReplayModel;
-  markers: SeriesMarker<Time>[];
-  segments: ReplaySegment[];
-}
-
 export type ReplayTapeLoader = (request: ReplayTapeRequest) => Promise<ReplayTape>;
 
 /**
@@ -272,25 +249,12 @@ export class ReplaySession {
   private viewAsked: LogicalRange | null = null;
   private viewFrame = 0;
 
-  private priceLine: IPriceLine | null = null;
-  private segments: ReplaySegmentsPrimitive | null = null;
-  private segmentsOn: ISeriesApi<'Candlestick'> | null = null;
-  private drawnCounts = { fills: -1, closed: -1, model: null as ReplayModel | null };
-  private marks: ModelMarks | null = null;
-  private markers: SeriesMarker<Time>[] = EMPTY_MARKERS;
-  private colors: ReplayColors = { up: '#3FB950', down: '#F85149', neutral: '#9B9FA6' };
-  private labels: ReplayLabels = {
-    fill: (f) => `${f.side > 0 ? '+' : '-'}${f.qty}`,
-    open: (o) => `${o.side > 0 ? 'L' : 'S'} ${o.qty}`,
-    closed: (c) => (c.ret == null ? '' : `${(c.ret * 100).toFixed(1)}%`),
-  };
+  private readonly brackets: ReplayBrackets;
 
   private state: ReplayState = IDLE;
   private readonly listeners = new Set<() => void>();
-  private readonly markerListeners = new Set<() => void>();
 
   private readonly chart: () => IChartApi | null;
-  private readonly series: () => ISeriesApi<'Candlestick'> | null;
   private readonly liveTape: () => ChartBar[];
   private readonly loadTape: ReplayTapeLoader;
 
@@ -306,7 +270,7 @@ export class ReplaySession {
     loadTape?: ReplayTapeLoader;
   }) {
     this.chart = () => refs.chart.current;
-    this.series = () => refs.series.current;
+    this.brackets = new ReplayBrackets(() => refs.series.current);
     this.liveTape = () => refs.liveTape.current;
     this.loadTape = refs.loadTape ?? fetchReplayTape;
   }
@@ -320,12 +284,9 @@ export class ReplaySession {
 
   getState = (): ReplayState => this.state;
 
-  subscribeMarkers = (listener: () => void): (() => void) => {
-    this.markerListeners.add(listener);
-    return () => this.markerListeners.delete(listener);
-  };
+  subscribeMarkers = (listener: () => void): (() => void) => this.brackets.subscribe(listener);
 
-  getMarkers = (): SeriesMarker<Time>[] => this.markers;
+  getMarkers = (): SeriesMarker<Time>[] => this.brackets.getMarkers();
 
   get active(): boolean {
     return this.state.active;
@@ -353,14 +314,9 @@ export class ReplaySession {
     };
   }
 
-  setLook(colors: ReplayColors, labels: ReplayLabels): void {
-    this.colors = colors;
-    this.labels = labels;
-    this.marks = null;
-    if (this.state.active) {
-      this.drawnCounts = { fills: -1, closed: -1, model: null };
-      this.drawBrackets(this.state.idx);
-    }
+  setLook(look: ReplayLook): void {
+    this.brackets.setLook(look);
+    if (this.state.active) this.brackets.draw(this.model, this.state.idx);
   }
 
   /**
@@ -485,7 +441,7 @@ export class ReplaySession {
   private stop(): void {
     this.pause();
     this.cancelFetch();
-    this.clearBrackets();
+    this.brackets.clear();
     const entry = this.entry;
     this.entry = null;
     this.tape = [];
@@ -556,7 +512,7 @@ export class ReplaySession {
         this.drawn = { tape, idx: -1, future: false };
       }
       if (this.state.idx >= 0 || this.state.playing || this.state.quote || this.state.readout) this.blank();
-      else this.clearBrackets();
+      else this.brackets.clear();
       return;
     }
     this.layModel();
@@ -671,7 +627,7 @@ export class ReplaySession {
   private blank(patch: Partial<ReplayState> = {}): void {
     this.halt();
     this.cancelSync();
-    this.clearBrackets();
+    this.brackets.clear();
     this.publish({ ...NO_PLAYHEAD, playing: false, ...patch });
   }
 
@@ -700,7 +656,6 @@ export class ReplaySession {
     this.model = layFeed(this.prepare(feed), this.tape, symbol, sessionCloseFor(symbol, chartTz), priceTreatment);
     this.coverage = coverageNote(this.model);
     this.timeline = timelineMarks(this.model);
-    this.drawnCounts = { fills: -1, closed: -1, model: null };
   }
 
   private bounds(): { lo: number; hi: number } {
@@ -752,7 +707,7 @@ export class ReplaySession {
     this.drawn = { tape, idx, future };
     if (append) this.scheduleSync();
     if (this.state.follow) this.placeCamera(idx, false);
-    this.drawBrackets(idx);
+    this.brackets.draw(this.model, idx);
     const model = this.model;
     this.publish({
       idx,
@@ -911,105 +866,6 @@ export class ReplaySession {
     if (drawn && drawn.idx >= 0) this.host?.sync(drawn.tape.slice(0, drawn.idx + 1));
   }
 
-  // ── Fills, the open position and closed trips ──
-
-  /** The model's markers and segments, built once per model and look. */
-  private marksFor(model: ReplayModel): ModelMarks {
-    if (this.marks?.model === model) return this.marks;
-    const { colors, labels } = this;
-    const markers = fillMarkers(model, { up: colors.up, down: colors.down, label: labels.fill });
-    const segments = model.closed.map((trip): ReplaySegment => ({
-      from: { time: model.tape[trip.entryBar].time, price: trip.entryPrice },
-      to: { time: model.tape[trip.exitBar].time, price: trip.exitPrice },
-      color: this.toneOf(trip.ret),
-      label: labels.closed(trip),
-    }));
-    return (this.marks = { model, markers, segments });
-  }
-
-  private toneOf(ret: number | null): string {
-    const { up, down, neutral } = this.colors;
-    return ret == null ? neutral : ret >= 0 ? up : down;
-  }
-
-  private drawBrackets(idx: number): void {
-    const model = this.model;
-    if (!model || idx < 0) {
-      this.clearBrackets();
-      return;
-    }
-    const marks = this.marksFor(model);
-    const counts = this.drawnCounts;
-    const fills = fillCountAt(model, idx);
-    if (counts.model !== model || counts.fills !== fills) {
-      this.markers = shownMarkers(model, marks.markers, fills);
-      for (const listener of this.markerListeners) listener();
-    }
-    const closed = closedCountAt(model, idx);
-    const series = this.series();
-    if (!series) {
-      this.drawnCounts = { fills, closed: -1, model };
-      return;
-    }
-    if (counts.model !== model || counts.closed !== closed) {
-      if (this.segmentsOn !== series) {
-        this.detachSegments();
-        this.segments = new ReplaySegmentsPrimitive();
-        series.attachPrimitive(this.segments);
-        this.segmentsOn = series;
-      }
-      this.segments?.setSegments(marks.segments.slice(0, closed));
-    }
-    this.drawnCounts = { fills, closed, model };
-    const open = openBracketAt(model, idx);
-    if (!open) {
-      this.removePriceLine();
-      return;
-    }
-    const options = {
-      price: open.price,
-      color: this.toneOf(open.ret),
-      lineWidth: 1 as const,
-      lineStyle: LineStyle.Dashed,
-      axisLabelVisible: true,
-      title: this.labels.open(open),
-    };
-    if (this.priceLine) this.priceLine.applyOptions(options);
-    else this.priceLine = series.createPriceLine(options);
-  }
-
-  private removePriceLine(): void {
-    if (!this.priceLine) return;
-    try {
-      this.series()?.removePriceLine(this.priceLine);
-    } catch {
-      /* the series went with the chart */
-    }
-    this.priceLine = null;
-  }
-
-  private detachSegments(): void {
-    if (this.segments && this.segmentsOn) {
-      try {
-        this.segmentsOn.detachPrimitive(this.segments);
-      } catch {
-        /* disposed */
-      }
-    }
-    this.segments = null;
-    this.segmentsOn = null;
-  }
-
-  private clearBrackets(): void {
-    this.removePriceLine();
-    this.detachSegments();
-    this.drawnCounts = { fills: -1, closed: -1, model: null };
-    if (this.markers !== EMPTY_MARKERS) {
-      this.markers = EMPTY_MARKERS;
-      for (const listener of this.markerListeners) listener();
-    }
-  }
-
   /** The chart is going away: stop the clock and let go of its objects. */
   dispose(): void {
     this.halt();
@@ -1018,8 +874,6 @@ export class ReplaySession {
     this.viewFrame = 0;
     this.viewAsked = null;
     this.cancelFetch();
-    this.priceLine = null;
-    this.segments = null;
-    this.segmentsOn = null;
+    this.brackets.dispose();
   }
 }

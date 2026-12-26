@@ -22,7 +22,8 @@ import { queryKeys } from '@/lib/queryKeys';
 import { createValueStore } from '@/lib/valueStore';
 import { createThemeResolver, useThemeTokens } from '@/lib/themeTokens';
 import type { ResolvedTheme } from '@/contexts/ThemeContext';
-import { ReplaySession, type ReplayLabels, type ReplayRequest, type ReplayTapeLoader } from './ReplaySession';
+import { ReplaySession, type ReplayRequest, type ReplayTapeLoader } from './ReplaySession';
+import type { ReplayLabels } from './ReplayBrackets';
 import { ReplayTransport } from './ReplayTransport';
 import { ReplayReadout } from './ReplayReadout';
 import { formatBarTime, formatReplayPercent, formatReplayQty } from './replayFormat';
@@ -213,7 +214,7 @@ export function useChartReplay({
       return c.bars == null ? ret : t('marketView:replay.closedTrip', { ret, count: c.bars });
     },
   }), [t, locale]);
-  useEffect(() => session.setLook({ up: colors.up, down: colors.down, neutral: colors.playhead }, labels), [session, colors, labels]);
+  useEffect(() => session.setLook({ colors: { up: colors.up, down: colors.down, neutral: colors.playhead }, labels }), [session, colors, labels]);
 
   // The quote at the playhead, as the host's header reads it, kept outside
   // React state so a frame re-renders only what shows it.
