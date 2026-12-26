@@ -54,6 +54,8 @@ jobs:
               - web/**
               - src/server/preview_proxy/bridge/**
               - src/server/preview_proxy/page_bridge.py
+              - plugins/langalpha_deliverables/skills/dashboard-page/references/kit.js
+              - tests/unit/plugins/dashboard_kit.test.js
               - Makefile
             cli:
               - *workflow
@@ -438,6 +440,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
         working-directory: web
       - run: make test-bridge
+      # The dashboard kit is plain script outside web/ too, on the same install.
+      - run: make test-kit
 
   # The desktop shell is ~2000 lines of URL policy whose whole job is REFUSING
   # things: a blob that is not really our origin, a scheme that is not a browser

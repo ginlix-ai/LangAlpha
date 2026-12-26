@@ -1,16 +1,23 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { OVERDUE_MS, panelLiveness, rowLiveness, type LivenessRow } from '../feedLiveness';
+import { OVERDUE_MS, type QuoteRefresh } from '@/lib/quotes/overdue';
+import { panelLiveness, rowLiveness, type LivenessRow } from '../feedLiveness';
 
 const NOW = 1_800_000_000_000;
+
+/** A quote last confirmed and last refused this long ago, in seconds. */
+const refresh = (confirmed: number, refused: number | null = null, fetchStatus: QuoteRefresh['fetchStatus'] = 'idle'): QuoteRefresh => ({
+  dataUpdatedAt: NOW - confirmed * 1000,
+  errorUpdatedAt: refused === null ? 0 : NOW - refused * 1000,
+  fetchStatus,
+});
 
 function row(over: Partial<LivenessRow> = {}): LivenessRow {
   return {
     key: 'AAPL',
     isIndex: false,
     fields: { tier: 'realtime', freshness: { label: 'live', measured: true, closed: false } },
-    updatedAt: NOW - 5_000,
-    fetching: false,
+    refresh: refresh(5),
     streaming: false,
     ...over,
   };
@@ -39,12 +46,23 @@ describe('panelLiveness', () => {
   });
 
   it('calls a figure not refreshed past the limit overdue, ahead of a stale label', () => {
-    const overdue = row({ key: 'GSPC', isIndex: true, fields: lastClose, updatedAt: NOW - OVERDUE_MS - 1 });
+    const overdue = row({ key: 'GSPC', isIndex: true, fields: lastClose, refresh: refresh(OVERDUE_MS / 1000 + 1) });
     expect(panelLiveness([row({ fields: stale }), overdue], NOW)?.row.kind).toBe('overdue');
     // A read in flight is not overdue: the panel just opened and asked again.
-    expect(rowLiveness({ ...overdue, fetching: true }, NOW)?.kind).toBe('freshness');
+    expect(rowLiveness({ ...overdue, refresh: refresh(600, null, 'fetching') }, NOW)?.kind).toBe('freshness');
     // An overdue row is overdue even while the socket streams it: no tick has reached it either.
     expect(rowLiveness({ ...overdue, streaming: true }, NOW)?.kind).toBe('overdue');
+  });
+
+  it('keeps a figure overdue through each retry, but gives a read made after a pause its time', () => {
+    const kind = (confirmed: number, refused: number) =>
+      rowLiveness(row({ refresh: refresh(confirmed, refused, 'fetching') }), NOW)?.kind;
+    // Polls failed at 60 s and 120 s; the one at 180 s is out.
+    expect(kind(180, 60)).toBe('overdue');
+    // One failed, then the panel was shut for ten minutes.
+    expect(kind(700, 640)).toBe('freshness');
+    // It was overdue before the panel was shut.
+    expect(kind(1000, 640)).toBe('overdue');
   });
 
   it('says nothing for rows that carry no freshness', () => {

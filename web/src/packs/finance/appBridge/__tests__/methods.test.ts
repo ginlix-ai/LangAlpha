@@ -2,13 +2,16 @@ import { QueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import i18n from '@/i18n';
 import { methodEntry } from '@/lib/appBridge/methods';
-import { toQuote } from '../methods';
+import { writeQuoteFromWs } from '@/lib/quotes';
+import { readQuotes, toQuote } from '../methods';
 
 const fetchTodayInsights = vi.fn();
 const fetchEarningsCalendar = vi.fn();
 const getCompanyProfiles = vi.fn();
 const getNews = vi.fn();
+const fetchSnapshotBatch = vi.fn();
 
+vi.mock('@/lib/quotes/snapshotApi', () => ({ fetchSnapshotBatch: (...args: unknown[]) => fetchSnapshotBatch(...args) }));
 vi.mock('@/pages/Dashboard/utils/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/pages/Dashboard/utils/api')>()),
   fetchTodayInsights: () => fetchTodayInsights(),
@@ -47,6 +50,43 @@ describe('toQuote', () => {
     const early = { symbol: 'NVDA', price: null, last_minute_close: 180.7, change: 2.03, change_percent: 1.136, previous_close: 178.67 };
     expect(toQuote('NVDA', early)).toMatchObject({ price: 180.7, change: 2.03, changePercent: 1.136, previousClose: 178.67 });
     expect(toQuote('NVDA', { ...early, price: 179 })).toMatchObject({ price: 179 });
+  });
+});
+
+describe('quotes.get', () => {
+  it('answers a refresh that failed with the last row, marked once it is overdue', async () => {
+    vi.useFakeTimers();
+    const queryClient = new QueryClient();
+    const read = async () => {
+      const rows = readQuotes({ symbols: ['AAPL'] }, queryClient);
+      await vi.advanceTimersByTimeAsync(100);
+      return rows;
+    };
+    const confirmed = new Date(Date.now() + 50).toISOString();
+    fetchSnapshotBatch.mockResolvedValueOnce({ snapshots: [{ symbol: 'AAPL', price: 200, tier: 'realtime' }] });
+    expect(await read()).toMatchObject([{ price: 200, staleSince: null, freshness: { state: 'live' } }]);
+
+    fetchSnapshotBatch.mockRejectedValue(new Error('503'));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await read()).toMatchObject([{ price: 200, staleSince: null, freshness: { state: 'live' } }]);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(await read()).toMatchObject([{ price: 200, staleSince: confirmed, freshness: { state: 'stale', tone: 'warning' } }]);
+  });
+
+  it('answers with each row as it stands once the slowest read is in, not as its own read left it', async () => {
+    vi.useFakeTimers();
+    const queryClient = new QueryClient();
+    let slow: (v: unknown) => void = () => {};
+    fetchSnapshotBatch.mockReset();
+    fetchSnapshotBatch.mockResolvedValueOnce({ snapshots: [{ symbol: 'AAPL', price: 200 }] });
+    void readQuotes({ symbols: ['AAPL'] }, queryClient);
+    await vi.advanceTimersByTimeAsync(100);
+    fetchSnapshotBatch.mockReturnValueOnce(new Promise((resolve) => { slow = resolve; }));
+    const both = readQuotes({ symbols: ['AAPL', 'TSLA'] }, queryClient);
+    await vi.advanceTimersByTimeAsync(100);
+    writeQuoteFromWs(queryClient, 'AAPL', { price: 201, change: null, changePercent: null });
+    slow({ snapshots: [{ symbol: 'TSLA', price: 410 }] });
+    await expect(both).resolves.toMatchObject([{ symbol: 'AAPL', price: 201 }, { symbol: 'TSLA', price: 410 }]);
   });
 });
 

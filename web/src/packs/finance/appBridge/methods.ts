@@ -14,7 +14,7 @@ import {
 } from '@/lib/freshness';
 import { providerLabel } from '@/lib/providerLabels';
 import { queryKeys } from '@/lib/queryKeys';
-import { quoteKey, quoteQueryOptions, type QuoteRow } from '@/lib/quotes';
+import { overdueSince, quoteKey, quoteQueryOptions, type QuoteRow } from '@/lib/quotes';
 import { localDateStr } from '@/lib/utils';
 import {
   fetchEarningsCalendar,
@@ -112,13 +112,17 @@ export function parseQuotes(params: Params, max = 50): QuoteArgs {
   return { keys: [...new Set(symbols(params.symbols, max).map((s) => quoteKey(s, isIndex)))], isIndex };
 }
 
+/** The label a row was last read with says nothing once its refreshes stop: it would read Realtime for good. */
+const NOT_REFRESHING: FreshnessSpec = { key: 'marketView:header.statusStale', state: 'stale' };
+
 /**
- * The app's shape of a quote row, under the key the app asked by. Before the
+ * The app's shape of a quote row, under the key the app asked by, and when it
+ * was last confirmed if it is overdue (`overdueSince`). Before the
  * open the day has no regular print, so the row's `price` is empty while its
  * change from the previous close is not: the price is then the latest
  * minute's, which that change is measured to.
  */
-export function toQuote(key: string, row: QuoteRow): Quote {
+export function toQuote(key: string, row: QuoteRow, staleSince: number | null = null): Quote {
   return {
     symbol: key,
     name: str(row.name),
@@ -132,25 +136,30 @@ export function toQuote(key: string, row: QuoteRow): Quote {
     volume: num(row.volume),
     currency: str(row.currency),
     freshness: toFreshness(
-      resolveFreshnessBadge({ tier: asQuoteTier(row.tier), freshness: row.freshness }),
+      staleSince === null ? resolveFreshnessBadge({ tier: asQuoteTier(row.tier), freshness: row.freshness }) : NOT_REFRESHING,
       row.as_of ?? row.freshness?.actual_latest,
       str(row.source) ?? row.freshness?.source,
     ),
+    staleSince: isoMs(staleSince),
   };
 }
 
 /**
  * Quotes are the page's own quote rows: batched with every other quote the
  * page asks for, and kept current by the market socket while one is open. A
- * refresh that failed answers with the last row, whose `as_of` gives its age,
- * and a symbol never read is left out, so one bad symbol never fails the rest.
+ * refresh that failed answers with the last row, marked once it is overdue, and
+ * a symbol never read is left out, so one bad symbol never fails the rest.
  */
 export async function readQuoteArgs({ keys, isIndex }: QuoteArgs, queryClient: QueryClient): Promise<Quote[]> {
-  const rows = await Promise.all(keys.map((key) => {
-    const options = quoteQueryOptions(queryClient, key, { isIndex, staleTime: QUOTE_STALE_MS });
-    return queryClient.fetchQuery(options).catch(() => queryClient.getQueryData(options.queryKey) ?? null);
-  }));
-  return rows.flatMap((row, i) => (row ? [toQuote(keys[i], row)] : []));
+  const reads = keys.map((key) => quoteQueryOptions(queryClient, key, { isIndex, staleTime: QUOTE_STALE_MS }));
+  await Promise.all(reads.map((read) => queryClient.fetchQuery(read).catch(() => null)));
+  // Every row as it stands once the last read is in: a stream may have sent one
+  // that changed since its own read, and this answer lands on top of it.
+  const now = Date.now();
+  return reads.flatMap((read, i) => {
+    const state = queryClient.getQueryState(read.queryKey);
+    return state?.data ? [toQuote(keys[i], state.data, overdueSince(state, now))] : [];
+  });
 }
 
 export const readQuotes: BridgeRead = (params, queryClient) => readQuoteArgs(parseQuotes(params), queryClient);
