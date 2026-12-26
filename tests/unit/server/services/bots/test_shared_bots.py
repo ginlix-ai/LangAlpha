@@ -231,6 +231,63 @@ async def test_a_create_whose_rule_changed_meanwhile_is_refused(making):
     making.assert_not_awaited()
 
 
+@pytest.fixture
+def storing(mock_db_connection):
+    """An upload up to its write, which holds what it is given to hold."""
+    from src.server.services.bots import avatar
+
+    async def write(user_id, bot_id, photo, *, hold):
+        await hold(mock_db_connection)
+        return _bot(settings={"avatar": photo}), None
+
+    with (
+        patch.object(avatar, "require_storage"),
+        patch.object(avatar.bots, "get_bot", AsyncMock(return_value=_bot())),
+        patch.object(avatar.storage, "upload_bytes", return_value=True),
+        patch.object(avatar.storage, "get_public_url", side_effect=lambda key: f"https://files/{key}"),
+        patch.object(avatar, "drop_photo", AsyncMock()) as dropped,
+        patch.object(avatar.bots_db, "get_bot_look_locked", AsyncMock(return_value=None)),
+        patch.object(avatar.bots, "set_avatar", AsyncMock(side_effect=write)) as wrote,
+        patch.object(shared.bots_db, "hold_live_workspace", AsyncMock()),
+        patch.object(shared.shared_db, "hold_access", AsyncMock()) as held,
+    ):
+        wrote.held, wrote.dropped = held, dropped
+        yield wrote
+
+
+PNG = AsyncMock(return_value=b"\x89PNG\r\n\x1a\n" + b"\0" * 8)
+
+
+@pytest.mark.asyncio
+async def test_a_photo_is_written_under_the_rights_read_once_it_is_in(storing, logged, mock_db_connection):
+    now = viewer(replace(ROW, access_revision=7), manages=True)
+    with _found(), patch.object(shared, "viewer_for", AsyncMock(return_value=now)):
+        await shared.set_photo(viewer(manages=True), BOT_ID, PNG)
+    storing.held.assert_awaited_once_with(mock_db_connection, WS, 7)
+    assert logged.call_args.kwargs["detail"]["changed"] == ["photo"]
+
+
+@pytest.mark.asyncio
+async def test_an_editor_demoted_while_the_photo_uploads_changes_nothing(storing, logged):
+    with _found(), patch.object(shared, "viewer_for", AsyncMock(return_value=viewer())):
+        with pytest.raises(HTTPException) as e:
+            await shared.set_photo(viewer(manages=True), BOT_ID, PNG)
+    assert _refusal(e) == (403, "not_bot_editor")
+    storing.assert_not_awaited()
+    logged.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_rights_changed_as_the_photo_is_stored_refuse_it_and_drop_the_file(storing, logged):
+    storing.held.side_effect = shared.shared_db.AccessChanged
+    with _found(), patch.object(shared, "viewer_for", AsyncMock(return_value=viewer(manages=True))):
+        with pytest.raises(HTTPException) as e:
+            await shared.set_photo(viewer(manages=True), BOT_ID, PNG)
+    assert _refusal(e) == (409, "workspace_access_changed")
+    storing.dropped.assert_awaited_once()
+    logged.assert_not_called()
+
+
 @pytest.mark.asyncio
 async def test_only_an_editor_writes_its_memory_and_anyone_it_reaches_reads_it(mock_db_connection):
     held = AsyncMock(return_value={})

@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from collections.abc import Awaitable, Callable
 from typing import Any, NoReturn
 
 from fastapi import HTTPException
@@ -494,14 +495,18 @@ async def bot_work_threads(
 
 
 async def set_avatar(
-    user_id: str, bot_id: str, avatar: dict[str, Any]
+    user_id: str,
+    bot_id: str,
+    avatar: dict[str, Any],
+    *,
+    hold: Callable[[Any], Awaitable[None]] | None = None,
 ) -> tuple[dict[str, Any], Any]:
     """Store ``avatar``, a photo the upload made, as the bot's look, and
     return the bot and the look it replaced. The person's own bot only; any
-    other look is a settings write."""
+    other look is a settings write. ``hold`` is ``bots_db.update_bot``'s."""
     replaced: list[Any] = []
     row = await bots_db.update_bot(
-        _bot_id(bot_id), user_id, settings={"avatar": avatar}, replaced_look=replaced
+        _bot_id(bot_id), user_id, settings={"avatar": avatar}, replaced_look=replaced, hold=hold
     )
     if row is None:
         _not_found()

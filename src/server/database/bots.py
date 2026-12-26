@@ -11,6 +11,7 @@ both on a bot's conversation (``app.threads.crud``).
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Any, NamedTuple, Optional
 
 import psycopg
@@ -504,6 +505,7 @@ async def update_bot(
     keeps_description: Optional[bool] = None,
     workspace_id: Any = _UNSET,
     replaced_look: Optional[list[Any]] = None,
+    hold: Optional[Callable[[Any], Awaitable[None]]] = None,
 ) -> Optional[dict[str, Any]]:
     """Apply what is given in one transaction and return the bot, or None
     when it is not the person's. ``settings`` is merged key by key into what
@@ -516,7 +518,10 @@ async def update_bot(
     ``replaced_look``, when given and ``settings`` sets a look, receives the
     look the write replaced, read under the row's lock in the same
     transaction: of two writes at once, the second sees the first's look, so
-    no photo is left that no look shows."""
+    no photo is left that no look shows.
+
+    ``hold``, given the connection first in the transaction, holds what the
+    write rests on until it commits, and raises to refuse it."""
     sets = ["updated_at = NOW()"]
     params: dict[str, Any] = {"bot": bot_id, "user": user_id}
     for column, value in (("name", name), ("handle", handle), ("description", description)):
@@ -547,6 +552,8 @@ async def update_bot(
         # A bot that lives in a workspace stays in it.
         where += " AND (reach = 'all' OR workspace_id IS NOT DISTINCT FROM %(workspace)s)"
     async with pool.get_db_connection() as conn, conn.transaction():
+        if hold is not None:
+            await hold(conn)
         if workspace_id is not _UNSET and workspace_id is not None:
             await hold_live_workspace(conn, workspace_id)
         if replaced_look is not None and settings and "avatar" in settings:

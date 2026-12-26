@@ -37,7 +37,7 @@ from src.server.models.bot import BotUpdateIn
 from src.server.models.workspace_bot import WorkspaceBotCreateIn, WorkspaceBotUpdateIn
 from src.server.services import activity
 from src.server.services.bots import service as bots
-from src.server.services.bots.shared_rights import Viewer, refuse, workspace_not_found
+from src.server.services.bots.shared_rights import Viewer, refuse, viewer_for, workspace_not_found
 from src.server.services.llm.thread_model import require_selectable_model
 from src.server.services.shared_workspaces.access import SharedAccess
 from src.server.services.thread_handles import issue_new
@@ -271,10 +271,29 @@ def _record(
 async def set_photo(
     viewer: Viewer, bot_id: str, read: Callable[[], Awaitable[bytes]]
 ) -> dict[str, Any]:
+    """The bot with the photo ``read`` gives. The upload can take a while, so
+    the caller's rights are read again once it is in and held as they stood
+    then until the photo is written."""
     from src.server.services.bots import avatar
 
-    row, _shared = await _editable(viewer, bot_id)
-    await avatar.upload_photo(_holder(row), row["bot_id"], read)
+    row, shared = await _editable(viewer, bot_id)
+
+    async def read_whole() -> bytes:
+        nonlocal shared
+        data = await read()
+        _, shared = await _editable(await viewer_for(viewer.user_id, recheck=True), bot_id)
+        return data
+
+    async def hold(conn) -> None:
+        await bots_db.hold_live_workspace(conn, shared.workspace_id)
+        await shared_db.hold_access(conn, shared.workspace_id, shared.row.access_revision)
+
+    try:
+        await avatar.upload_photo(_holder(row), row["bot_id"], read_whole, hold=hold)
+    except bots_db.WorkspaceGone:
+        workspace_not_found()
+    except shared_db.AccessChanged:
+        _access_changed()
     _record(
         viewer, activity.Action.WORKSPACE_BOT_UPDATED, row, str(row["workspace_id"]),
         changed=["photo"],

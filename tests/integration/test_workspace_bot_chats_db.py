@@ -295,6 +295,23 @@ async def test_what_it_answered_reaches_its_workspaces_other_chats_once(s):
     assert "delta-reply" in late and "alpha" not in late
 
 
+async def test_a_call_joining_a_live_turn_leaves_the_other_chats_to_the_next(s):
+    """Only a turn's own stamp keeps how far it was told, so a call that
+    joined one and brought them too would leave them to be told again."""
+    from src.server.contracts.group_chat import GroupBot
+    from src.server.services.report_back.mention import live_verdict
+
+    await _took_and_answered(s, s.one, "alpha? @desk", "alpha-reply", 0)
+    joining = await _call(s, s.two, "one more @desk")
+    (job,) = await _rows("SELECT * FROM hook_outbox WHERE payload->>'post_id' = %s", joining)
+    live = GroupBot(s.bot, DESK_HOLDER, workspace_id=s.desk, caller=CY, shared=True)
+    joined = await live_verdict(job, live)
+    assert "one more" in joined.text and "alpha-reply" not in joined.text
+    assert joined.report.recalled_to is None
+    assert "alpha-reply" in await _told(s, s.two, delivered=True)
+    assert "alpha-reply" not in await _told(s, s.two)
+
+
 async def test_a_bot_started_over_brings_nothing_from_before(s):
     await _took_and_answered(s, s.one, "alpha? @desk", "alpha-reply", 0)
     assert "alpha-reply" in await _told(s, s.two)

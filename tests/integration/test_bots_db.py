@@ -1027,3 +1027,23 @@ async def test_old_posts_name_a_moved_bots_new_workspace_to_no_one(
     assert (author.home_workspace, author.owner_kind) == (None, "workspace")
     assert (owner.home_workspace, owner.kind, owner.name) == (None, "workspace", None)
     assert to not in str(author.model_dump()) + str(owner.model_dump())
+
+
+async def test_a_photo_is_not_written_once_its_uploaders_rights_moved(seed_user, test_db_pool):
+    from src.server.database import shared_workspaces
+
+    holder, desk = await _make_shared_workspace(test_db_pool)
+    bot_id, _calls = await _make_workspace_bot(test_db_pool, holder, desk)
+    read_at = (await shared_workspaces.get_shared_workspace(desk)).access_revision
+
+    async def hold(conn):
+        await shared_workspaces.hold_access(conn, desk, read_at)
+
+    async def write(url):
+        return await bots_db.update_bot(bot_id, holder, settings={"avatar": {"kind": "photo", "url": url}}, hold=hold)
+
+    assert (await write("one"))["settings"]["avatar"]["url"] == "one"
+    assert await shared_workspaces.set_bot_settings(desk, bot_makers="managers")
+    with pytest.raises(shared_workspaces.AccessChanged):
+        await write("two")
+    assert (await bots_db.get_bot(bot_id, holder))["settings"]["avatar"]["url"] == "one"

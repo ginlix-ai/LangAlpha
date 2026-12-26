@@ -530,9 +530,10 @@ async def mention_verdict(
     job: Mapping[str, Any], *, runs_in: Optional[str] = None
 ) -> OwedMention | NotOwed:
     """Whether a ``bot_mention`` job is still owed (:func:`_due`), and what
-    the bot reads of it, its files planned for a turn in ``runs_in``, by
-    default its conversation's workspace. Raises when it cannot be read,
-    which leaves the job to its executor's retry."""
+    the bot reads of it, its files planned for a turn in ``runs_in``, the
+    workspace of the live turn it would join, by default its conversation's
+    for a turn of its own. Raises when it cannot be read, which leaves the
+    job to its executor's retry."""
     from src.server.database import thread_posts as posts_db
     from src.server.models.bot import settings_of
     from src.server.models.thread_post import post_files
@@ -600,9 +601,11 @@ async def mention_verdict(
     outside = shared and str(source["workspace_id"]) != workspace_id
     # What it answers in one chat of its workspace it knows in the others,
     # whose people can all open that chat; another workspace's hears none.
+    # Nor does a call joining a live turn: only a turn's own stamp keeps how
+    # far it was told, so what is newer waits for the next one's.
     elsewhere, report.recalled_to = (
         await answered_elsewhere(bot_id, str(job["conversation_thread_id"]), source_id, zone)
-        if shared and not outside
+        if shared and not outside and runs_in is None
         else ((), None)
     )
     # The seat _due just found counting is what gives the bot's turn its
