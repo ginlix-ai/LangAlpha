@@ -570,6 +570,7 @@
     "accountPrice": "On the chart's price scale. The account's own figure: {{price}}",
     "unrealized": "Unrealized",
     "realized": "Realized",
+    "income": "Div. & interest",
     "drawdown": "Drawdown",
     "unknown": "Unknown",
     "unknownHint": "The account's records do not give this figure.",

@@ -15,7 +15,8 @@ function tone(value: number | null | undefined): string | undefined {
 /**
  * The replayed account at the playhead, over the chart's top-left corner:
  * equity and its change since the start, cash, the chart symbol's position,
- * unrealized and realized P&L, drawdown, and a footnote: when the figures are
+ * unrealized and realized P&L, dividends and interest where the account has
+ * any, drawdown, and a footnote: when the figures are
  * as of, where that is not the bar itself, prices that cannot be placed on
  * the chart, the account's records the bars cannot show on time, those after
  * its end, and the feed's own notes. A figure the account does not give reads
@@ -113,6 +114,7 @@ export function ReplayReadout({ session, priceFormat }: {
             </>
           )}
           {amount(t('marketView:replay.realized'), r.realized)}
+          {r.income !== undefined && amount(t('marketView:replay.income'), r.income)}
           <dt>{t('marketView:replay.drawdown')}</dt>
           <dd className={cn(r.drawdown < -0.0005 && 'replay-down')}>{formatReplayPercent(r.drawdown, locale)}</dd>
         </dl>

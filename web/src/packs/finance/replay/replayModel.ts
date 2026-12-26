@@ -490,6 +490,8 @@ export interface ReplayReadout {
   changePct: number | null;
   cash: number | null;
   realized: number | null;
+  /** Undefined where the account has no such figure at all, null where it is unknown here. */
+  income: number | null | undefined;
   /** The chart symbol's position; null when the holdings leave the symbol out. */
   position: {
     /** Signed: + long, - short. */
@@ -536,6 +538,7 @@ export function readoutAt(model: ReplayModel, idx: number): ReplayReadout | null
     changePct: first > 0 ? equity / first - 1 : null,
     cash: ledger.cash?.[row] ?? null,
     realized: ledger.realized?.[row] ?? null,
+    income: ledger.income && ledger.income[row],
     position: holding ? {
       qty: holding.qty[row],
       avgCost,
@@ -737,9 +740,9 @@ export function coverageNote(model: ReplayModel): CoverageNote | null {
   fillTime.forEach((t, k) => {
     if (feed.fills.symbol[k] === model.symbol && feed.fills.qty[k] !== 0 && t >= tape[0].time) count(t, model.fillBar[k], holds(model, model.fillBar[k], t));
   });
-  const { equity, cash, realized } = feed.ledger;
+  const { equity, cash, realized, income } = feed.ledger;
   const { qty, avgCost, unrealized, ret } = holdingOf(model) ?? {};
-  const shown = [equity, cash, realized, qty, avgCost, unrealized, ret];
+  const shown = [equity, cash, realized, income, qty, avgCost, unrealized, ret];
   ledgerTime.forEach((t, r) => {
     if (r === 0 || shown.some((col) => col && col[r] !== col[r - 1])) count(t, model.ledgerBar[r], !!model.ledgerOnTime[r]);
   });

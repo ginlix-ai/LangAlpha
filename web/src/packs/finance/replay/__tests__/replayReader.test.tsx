@@ -287,6 +287,27 @@ describe('a position held from before the window', () => {
   });
 });
 
+describe('dividends and interest', () => {
+  const INCOME = 'Div. & interest';
+  const rows: Rows = [{ qty: 10, unrealized: 0 }, { qty: 10, unrealized: -20, equity: 10005 }, { qty: 10, unrealized: -20, equity: 9977 }, { qty: 10 }];
+  const income = [0, 25, -3, null];
+  const see = () => {
+    const feed = account([at(0), at(1), at(2), at(3)], rows, [[at(0), 10]]);
+    return { feed, bars: dailyBars([100, 98, 98, 98]) };
+  };
+
+  it('reads what the account got or paid beside its trades, and unknown where it does not say', () => {
+    const { feed, bars } = see();
+    const shown = replay({ ...feed, ledger: { ...feed.ledger, income } }, bars);
+    expect([0, 1, 2, 3].map((i) => shown(i).readout[INCOME])).toEqual(['$0.00', '+$25.00', '-$3.00', 'Unknown']);
+  });
+
+  it('has no line for an account that had none', () => {
+    const { feed, bars } = see();
+    expect(replay(feed, bars)(1).readout).not.toHaveProperty(INCOME);
+  });
+});
+
 describe('a ledger thinned past its fills', () => {
   it('shows each fill, and every figure as of the last row, with nothing brought forward', () => {
     // Rows at bars 0 and 4; bought at bar 1, sold at bar 2.
