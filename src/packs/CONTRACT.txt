@@ -6,7 +6,7 @@
 # `required` or `implement` member of a class or part already listed. src/packs/UPGRADING.md says what to do.
 
 [version]
-version: 5
+version: 6
 
 [src.packs: the pack contract]
 src.packs.Declared: namedtuple

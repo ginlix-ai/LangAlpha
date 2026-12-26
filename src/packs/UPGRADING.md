@@ -7,6 +7,11 @@ A variant bringing itself onto a newer base runs `python scripts/variant/contrac
 Each version from 2 on has a `## <version>` section with at least one line in it: what changed in the contract, and what a pack does about it.
 One sentence per line.
 
+## 6
+
+The outbox hook types `bot_call` and `bot_call_fallback` are now the base's: they carry a group chat's call to a bot, and the answer posted when the bot's turn ends without one, where the message calls several bots, a teammate's bot or a workspace's bot.
+A pack whose alerts or report kinds used either name renames its own before it runs on this base, which refuses the pack at load otherwise.
+
 ## 5
 
 The pack names `general` and `all` are now the base's: they name the agent profiles a bot runs with that carry no pack and every running pack.
