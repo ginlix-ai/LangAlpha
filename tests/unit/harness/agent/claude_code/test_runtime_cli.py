@@ -59,6 +59,7 @@ from harness.agent.middleware.runtime_context.turn import (
 from harness.agent.tools.plan import UpdatePlanTool
 from harness.agent.middleware.runtime_context.envelope import frame_reminder
 from src.llms.claude_code import PLAN_NOTICE_KEY, ClaudeCodeTarget, PlanLimit, PlanStopped
+from src.llms.reply_end import last_words
 from src.utils.tracking.per_call_token_tracker import PerCallTokenTracker
 
 from .conftest import TEST_KEY
@@ -866,9 +867,19 @@ async def test_a_reply_cut_at_the_output_limit_is_committed_with_its_continuatio
         values = await turn(api, new_graph(), "t-maxtok", [HumanMessage("MAX_TOKENS please")])
     replies = [m for m in values["messages"] if isinstance(m, AIMessage)]
     assert len(replies) == 2 and replies[0].text == "part one"
+    assert last_words(values["messages"]) == f"part one\n\n{replies[1].text}"
     ids = {m.response_metadata["claude_message_id"] for m in replies}
     recorded = {(e.get("message") or {}).get("id") for e in values["claude_session"]["entries"] if e.get("type") == "assistant"}
     assert recorded == ids
+
+
+@pytest.mark.needs_host("loopback")
+async def test_a_cut_reply_that_comes_back_with_nothing_still_reads_as_cut():
+    async with FakeMessagesAPI() as api:
+        values = await turn(api, new_graph(), "t-maxtok-blank", [HumanMessage("MAX_TOKENS EMPTY_ALWAYS please")])
+    assert [m.text for m in values["messages"] if isinstance(m, AIMessage)] == ["part one", ""]
+    said = last_words(values["messages"])
+    assert said.startswith("[This reply was cut off") and said.endswith("part one")
 
 
 @pytest.mark.needs_host("loopback")

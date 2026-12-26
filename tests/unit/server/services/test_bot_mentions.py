@@ -507,6 +507,12 @@ def test_the_final_answer_is_the_last_model_message_that_calls_no_tool():
     # Half an answer never goes up as the whole of one.
     cut = AIMessage("half an ans", response_metadata={"normalized_finish_reason": "length"})
     assert fallback.final_text([cut]).startswith("[This reply was cut off")
+    # Nor does the second half, where Claude Code went on to write it.
+    ids = {"claude_message_id": "m"}
+    cut = AIMessage("half an ans", response_metadata={"normalized_finish_reason": "length", **ids})
+    went_on = [HumanMessage("q"), cut, AIMessage("the rest", response_metadata=ids)]
+    assert fallback.final_text(went_on) == "half an ans\n\nthe rest"
+    assert fallback.final_text([*went_on[:2], AIMessage("", response_metadata=ids)]).startswith("[This reply was cut off")
     # A plan's close-out runs after the answer: its ask, its reply, the result.
     ticked = AIMessage(
         "", tool_calls=[{"name": "UpdatePlan", "args": {"done": [1]}, "id": "c2"}],

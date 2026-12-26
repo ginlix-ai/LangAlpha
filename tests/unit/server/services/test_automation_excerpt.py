@@ -443,3 +443,13 @@ async def test_a_run_whose_last_reply_stopped_short_says_so(last, reason, note, 
     )
 
     assert answer.text.startswith(note) and answer.text.endswith(words)
+
+
+@pytest.mark.asyncio
+async def test_an_answer_claude_code_went_on_from_is_delivered_whole():
+    ids = {"claude_message_id": "m"}
+    cut = AIMessage("Revenue was", response_metadata={"normalized_finish_reason": "length", **ids})
+
+    assert (await _read(cut, AIMessage("$1bn.", response_metadata=ids))).text == "Revenue was\n\n$1bn."
+    # Asked to go on, Claude wrote nothing.
+    assert (await _read(cut, AIMessage("", response_metadata=ids))).text.startswith("[This reply was cut off")
