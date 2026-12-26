@@ -21,7 +21,7 @@ class TestImageRoute:
         ("model", "route"),
         [
             ("claude-sonnet-5-6", "anthropic"),
-            ("claude-haiku-5-5-oauth", "anthropic"),
+            ("claude-haiku-5-5-code", "anthropic"),
             ("deepseek-flash", "deepseek"),
             ("glm-5.3-flash", "z-ai"),
             ("glm-5.3-flash-cn", "z-ai"),

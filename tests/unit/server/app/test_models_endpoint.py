@@ -238,8 +238,7 @@ class TestListModelsResponse:
         }
         assert kinds["claude-opus-5-6"] == "anthropic"
         assert kinds["gpt-6.3-astra"] == "openai"
-        # The subscription twins serve it as their key routes do.
-        assert kinds["claude-opus-5-6-oauth"] == "anthropic"
+        # The subscription twin serves it as its key route does.
         assert kinds["gpt-6-luna-oauth"] == "openai"
 
 

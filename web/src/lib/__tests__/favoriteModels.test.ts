@@ -57,11 +57,11 @@ describe('ownModelNames', () => {
   };
 
   it('takes the models reached through a key or a connected account', () => {
-    expect(ownModelNames(models, { served: 'credits', connected: 'subscription:claude-oauth', keyed: 'own_key' })).toEqual(['connected', 'keyed']);
+    expect(ownModelNames(models, { served: 'credits', connected: 'subscription:grok-oauth', keyed: 'own_key' })).toEqual(['connected', 'keyed']);
   });
 
   it("takes a self-hosted deployment's own keys and local servers, which credits do not pay for", () => {
-    expect(ownModelNames(models, { served: 'server_key', connected: 'subscription:claude-oauth' })).toEqual(['served', 'connected', 'keyed']);
+    expect(ownModelNames(models, { served: 'server_key', connected: 'subscription:grok-oauth' })).toEqual(['served', 'connected', 'keyed']);
   });
 
   // Listed, but a turn on it is refused until its key is back.

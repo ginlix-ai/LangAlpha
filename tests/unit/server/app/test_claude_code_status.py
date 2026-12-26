@@ -16,11 +16,12 @@ from httpx import ASGITransport, AsyncClient
 
 from harness.core import claude_code_managed
 from src.server.app import claude_code as route
-from src.server.services import claude_oauth
+from src.server.services.claude_code import setup_token
 from src.server.services.claude_code import checks, flow
 from src.server.services.claude_code.saved import token_check_key
 from src.server.services.llm.claude_code import claude_code_off_message
-from src.server.services.oauth_signin import OAuthRefusal, PendingSignIn
+from src.server.services.claude_code.setup_token import PendingSignIn
+from src.server.services.oauth_signin import OAuthRefusal
 from tests.conftest import create_test_app
 from tests.unit.server.services.claude_code.fakes import Cache as _Cache, serving
 
@@ -192,7 +193,7 @@ async def _token_call(
     store, cache = store or _Store(), cache if cache is not None else _Cache()
     with (
         serving(cache),
-        patch.object(claude_oauth, "mint_setup_token", mint or AsyncMock()),
+        patch.object(setup_token, "mint", mint or AsyncMock()),
         _switches(opted_in=opted_in),
         patch(f"{SAVED}.stored_token", new=store.read),
         patch(f"{SAVED}.stored_row", new=store.row),
@@ -326,7 +327,7 @@ async def test_a_removals_hold_covers_one_removal_of_the_saved_token(client):
 
 SIGN_IN = "/api/v1/claude-code/sign-in"
 FLOW_KEY = "claude_code:sign_in:test-user-123"
-MINTED = claude_oauth.SetupToken(
+MINTED = setup_token.SetupToken(
     access_token="sk-ant-oat01-minted", expires_at=datetime(2027, 10, 29, tzinfo=timezone.utc),
     token_uuid="tok-uuid", email="user@example.com",
 )
@@ -349,7 +350,7 @@ async def test_a_sign_in_keeps_its_verifier_and_state_and_shows_neither_together
         response = await route.start_sign_in("test-user-123")
     flow = json.loads(cache.values[FLOW_KEY])
     assert flow["state"] in response["authorize_url"] and flow["verifier"] not in response["authorize_url"]
-    assert response["authorize_url"].startswith(claude_oauth.SETUP_TOKEN_AUTHORIZE_URL)
+    assert response["authorize_url"].startswith(setup_token.AUTHORIZE_URL)
 
 
 @pytest.mark.asyncio
@@ -385,7 +386,7 @@ async def test_a_signed_in_token_is_checked_then_saved_with_its_account_and_the_
         ("code#state-1", _refused(429), True, 503, "check_unavailable", True, True),
         ("code#state-1", _refused(503), True, 503, "check_unavailable", True, True),
         ("code#state-1", httpx.ConnectError("down"), True, 503, "check_unavailable", True, True),
-        ("code#state-1", claude_oauth.UnexpectedGrant("scope"), True, 502, "unexpected_grant", False, False),
+        ("code#state-1", setup_token.UnexpectedGrant("scope"), True, 502, "unexpected_grant", False, False),
         ("code#state-1", MINTED, TimeoutError(), 503, "check_unavailable", False, False),
         ("code#state-1", MINTED, False, 400, "token_rejected", False, False),
     ],
@@ -426,18 +427,6 @@ def test_a_state_no_sign_in_could_have_made_is_a_mismatch(pasted):
     with pytest.raises(OAuthRefusal) as refused:
         PendingSignIn.code(pasted, "state-1")
     assert refused.value.error["code"] == "state_mismatch"
-
-
-@pytest.mark.asyncio
-async def test_a_sign_in_started_before_its_state_was_its_own_still_lands(client):
-    cache = _Cache()
-    cache.values[FLOW_KEY] = "verifier"
-    mint = AsyncMock(return_value=MINTED)
-    response, _, _ = await _token_call(
-        client, "POST", path=f"{SIGN_IN}/code", body={"code": "code#verifier"}, cache=cache, mint=mint,
-    )
-    assert response.status_code == 200
-    assert mint.await_args.args == ("code", "verifier", "verifier")
 
 
 @pytest.mark.asyncio
@@ -491,7 +480,7 @@ def _saved_paths():
     def leak(kind):
         return kind(f"failed on {SENTINEL}")
 
-    minted = claude_oauth.SetupToken(access_token=SENTINEL, expires_at=MINTED.expires_at, token_uuid="u", email=None)
+    minted = setup_token.SetupToken(access_token=SENTINEL, expires_at=MINTED.expires_at, token_uuid="u", email=None)
     paste = ("PUT", "/api/v1/claude-code/token", {"token": SENTINEL})
     code = ("POST", f"{SIGN_IN}/code", {"code": "code#state-1"})
     return {
@@ -501,7 +490,7 @@ def _saved_paths():
         "signed_in": (code, True, AsyncMock(return_value=minted)),
         "signed_in_check_refuses": (code, False, AsyncMock(return_value=minted)),
         "mint_fails": (code, True, AsyncMock(side_effect=leak(RuntimeError))),
-        "mint_unexpected": (code, True, AsyncMock(side_effect=claude_oauth.UnexpectedGrant("scope=None"))),
+        "mint_unexpected": (code, True, AsyncMock(side_effect=setup_token.UnexpectedGrant("scope=None"))),
     }
 
 

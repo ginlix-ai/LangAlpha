@@ -97,7 +97,7 @@ vi.mock('@/pages/Settings/Settings', page('Settings'));
 
 vi.mock('@/components/NetworkBanner/NetworkBanner', nothing);
 vi.mock('@/components/organization/RulesUnknownBanner', nothing);
-vi.mock('@/components/ClaudeCodeAnnouncement/ClaudeCodeAnnouncement', nothing);
+vi.mock('@/components/ClaudeSignInRetired/ClaudeSignInRetired', nothing);
 vi.mock('@/components/ui/ContextOverflowPill', () => ({ ContextOverflowPill: () => null }));
 vi.mock('@/components/PageLoading/PageLoading', () => ({ default: () => null }));
 vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: () => false }));

@@ -75,7 +75,7 @@ class TestClientBuilder:
         # What the SDK joins its /v1/messages onto.
         assert str(client._client.base_url) == "https://example.test/anthropic/"
 
-    @pytest.mark.parametrize("model", ["claude-fable-5-2", "claude-fable-5-2-oauth", "deepseek-flash"])
+    @pytest.mark.parametrize("model", ["claude-fable-5-2", "deepseek-flash"])
     def test_a_long_silence_is_not_cut_at_langchains_two_minutes(self, model):
         assert LLM(model, api_key="k").get_llm().stream_chunk_timeout == STREAM_CHUNK_TIMEOUT_S
 

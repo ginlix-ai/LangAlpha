@@ -26,7 +26,7 @@ from harness.core.sandbox.providers._ssh_transport import Machine
 from harness.core.sandbox.providers.ssh import musl_unsupported
 from harness.core.sandbox.runtime import SandboxTransientError
 from src.server.app import claude_code_computers as route
-from src.server.services import claude_oauth
+from src.server.services.claude_code import setup_token
 from src.server.services.claude_code import checks, flow, machine as machines
 from src.server.services.claude_code.machine import MachineAnswer, answer_key, change_lock, unreached_key
 from src.server.services.claude_code.saved import token_check_key
@@ -39,7 +39,7 @@ TOKENS = "harness.agent.claude_code.machine_token"
 USER = "test-user-123"
 CID = "11111111-1111-1111-1111-111111111111"
 BASE = f"/api/v1/claude-code/computers/{CID}"
-MINTED = claude_oauth.SetupToken(
+MINTED = setup_token.SetupToken(
     access_token="sk-ant-oat01-minted", expires_at=datetime(2027, 10, 29, tzinfo=timezone.utc),
     token_uuid="tok-uuid", email="user@example.com",
 )
@@ -557,7 +557,7 @@ async def test_the_cli_is_placed_before_the_computers_hold_is_taken(client, worl
 async def test_a_cli_that_cannot_be_placed_leaves_the_sign_in_unspent(client, world):
     _flow(world.cache)
     world.machine.fail["install"] = RuntimeError("no build for this platform")
-    with patch.object(claude_oauth, "mint_setup_token", AsyncMock(return_value=MINTED)) as mint:
+    with patch.object(setup_token, "mint", AsyncMock(return_value=MINTED)) as mint:
         response = await client.post(f"{BASE}/sign-in/code", json={"code": "code#state-1"})
     assert await _error(response) == (503, "cli_unavailable")
     mint.assert_not_awaited()
@@ -569,7 +569,7 @@ async def test_a_cli_that_cannot_be_placed_leaves_the_sign_in_unspent(client, wo
 async def test_a_machine_on_musl_is_told_so_before_anything_is_spent(client, world, path):
     _flow(world.cache)
     world.machine.fail["install"] = CliUnsupported(musl_unsupported())
-    with patch.object(claude_oauth, "mint_setup_token", AsyncMock(return_value=MINTED)) as mint:
+    with patch.object(setup_token, "mint", AsyncMock(return_value=MINTED)) as mint:
         if path == "paste":
             response = await client.put(f"{BASE}/token", json={"token": "sk-ant-oat01-pasted"})
         else:
@@ -586,7 +586,7 @@ async def test_a_machine_on_musl_is_told_so_before_anything_is_spent(client, wor
 async def test_a_machine_without_perl_is_told_so_before_anything_is_spent(client, world, path, token):
     _flow(world.cache)
     world.machine.perl, world.machine.token = False, token
-    with patch.object(claude_oauth, "mint_setup_token", AsyncMock(return_value=MINTED)) as mint:
+    with patch.object(setup_token, "mint", AsyncMock(return_value=MINTED)) as mint:
         if path == "paste":
             response = await client.put(f"{BASE}/token", json={"token": "sk-ant-oat01-pasted"})
         else:
@@ -609,7 +609,7 @@ async def test_a_machine_without_perl_is_told_so_before_anything_is_spent(client
 async def test_a_machine_found_on_musl_as_it_is_readied_reads_so_from_then_on(client, world, path, token):
     _flow(world.cache)
     world.machine.musl, world.machine.token = True, token
-    with patch.object(claude_oauth, "mint_setup_token", AsyncMock(return_value=MINTED)) as mint:
+    with patch.object(setup_token, "mint", AsyncMock(return_value=MINTED)) as mint:
         if path == "paste":
             response = await client.put(f"{BASE}/token", json={"token": "sk-ant-oat01-pasted"})
         else:
@@ -644,7 +644,7 @@ async def test_a_computer_with_any_organizations_policy_installed_cannot_run_cla
 async def test_a_machine_with_an_organizations_policy_installed_is_told_so_before_anything_is_spent(client, world, path):
     _flow(world.cache)
     world.machine.managed = ("settings",)
-    with patch.object(claude_oauth, "mint_setup_token", AsyncMock(return_value=MINTED)) as mint:
+    with patch.object(setup_token, "mint", AsyncMock(return_value=MINTED)) as mint:
         if path == "paste":
             response = await client.put(f"{BASE}/token", json={"token": "sk-ant-oat01-pasted"})
         else:
@@ -672,7 +672,7 @@ async def test_a_machine_that_cannot_say_what_claude_code_needs_there_is_refused
 ):
     _flow(world.cache)
     world.machine.fail["facts"] = error
-    with patch.object(claude_oauth, "mint_setup_token", AsyncMock(return_value=MINTED)) as mint:
+    with patch.object(setup_token, "mint", AsyncMock(return_value=MINTED)) as mint:
         if path == "paste":
             response = await client.put(f"{BASE}/token", json={"token": "sk-ant-oat01-pasted"})
         else:
@@ -757,7 +757,7 @@ async def test_another_users_computer_or_a_hosted_one_is_not_found(client, world
 @pytest.mark.asyncio
 async def test_a_signed_in_token_is_placed_with_its_account(client, world):
     _flow(world.cache)
-    with patch.object(claude_oauth, "mint_setup_token", AsyncMock(return_value=MINTED)) as mint:
+    with patch.object(setup_token, "mint", AsyncMock(return_value=MINTED)) as mint:
         response = await client.post(f"{BASE}/sign-in/code", json={"code": "code#state-1"})
     assert response.status_code == 200, response.text
     assert response.json() == _entry("signed_in", "machine", "user@example.com", "2027-10-29T00:00:00Z")
@@ -769,7 +769,7 @@ async def test_a_signed_in_token_is_placed_with_its_account(client, world):
 async def test_a_second_paste_of_a_saved_sign_in_reads_the_kept_answer(client, world):
     _flow(world.cache)
     mint = AsyncMock(return_value=MINTED)
-    with patch.object(claude_oauth, "mint_setup_token", mint):
+    with patch.object(setup_token, "mint", mint):
         first = await client.post(f"{BASE}/sign-in/code", json={"code": "code#state-1"})
         again = await client.post(f"{BASE}/sign-in/code", json={"code": "code#state-1"})
     assert first.json() == again.json() == _entry("signed_in", "machine", "user@example.com", "2027-10-29T00:00:00Z")
@@ -780,7 +780,7 @@ async def test_a_second_paste_of_a_saved_sign_in_reads_the_kept_answer(client, w
 async def test_a_sign_in_for_a_computer_that_is_off_keeps_its_code_unspent(client, world):
     _flow(world.cache)
     world.dial_error = TimeoutError()
-    with patch.object(claude_oauth, "mint_setup_token", AsyncMock(return_value=MINTED)) as mint:
+    with patch.object(setup_token, "mint", AsyncMock(return_value=MINTED)) as mint:
         response = await client.post(f"{BASE}/sign-in/code", json={"code": "code#state-1"})
     assert response.status_code == 503
     mint.assert_not_awaited()
@@ -790,7 +790,7 @@ async def test_a_sign_in_for_a_computer_that_is_off_keeps_its_code_unspent(clien
 @pytest.mark.asyncio
 async def test_a_refused_exchange_writes_nothing(client, world):
     _flow(world.cache)
-    with patch.object(claude_oauth, "mint_setup_token", AsyncMock(side_effect=claude_oauth.UnexpectedGrant("scope=None"))):
+    with patch.object(setup_token, "mint", AsyncMock(side_effect=setup_token.UnexpectedGrant("scope=None"))):
         response = await client.post(f"{BASE}/sign-in/code", json={"code": "code#state-1"})
     assert response.status_code == 502
     assert world.machine.calls == ["facts", "install"]
@@ -859,12 +859,12 @@ def _paths():
     """Every way a token reaches the backend for a computer, each ending where it ends."""
 
     def mint(effect):
-        return patch.object(claude_oauth, "mint_setup_token", AsyncMock(side_effect=effect))
+        return patch.object(setup_token, "mint", AsyncMock(side_effect=effect))
 
     def leak(kind):
         return kind(f"failed on {SENTINEL}")
 
-    minted = claude_oauth.SetupToken(access_token=SENTINEL, expires_at=MINTED.expires_at, token_uuid="u", email=None)
+    minted = setup_token.SetupToken(access_token=SENTINEL, expires_at=MINTED.expires_at, token_uuid="u", email=None)
     paste = ("PUT", f"{BASE}/token", {"token": SENTINEL})
     code = ("POST", f"{BASE}/sign-in/code", {"code": "code#state-1"})
     return {
@@ -879,7 +879,7 @@ def _paths():
         "signed_in": (code, {}, mint([minted])),
         "signed_in_check_refuses": (code, {"answer": False}, mint([minted])),
         "mint_fails": (code, {}, mint(leak(RuntimeError))),
-        "mint_unexpected": (code, {}, mint(claude_oauth.UnexpectedGrant("scope=None"))),
+        "mint_unexpected": (code, {}, mint(setup_token.UnexpectedGrant("scope=None"))),
     }
 
 

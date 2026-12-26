@@ -150,12 +150,12 @@ class TestApplyFetchOverrideContextVars:
         """
         fake_client = MagicMock(name="oauth-fetch-client")
         config = MagicMock()
-        config.llm = LLMConfig(name="main-model", fetch=None, background="claude-sonnet-4-6-oauth")
+        config.llm = LLMConfig(name="main-model", fetch=None, background="gpt-6.2-sol-oauth")
         config.subsidiary_llm_clients = {"fetch": fake_client}
 
         snap = self._run_and_capture(config)
 
-        assert snap["model"] == "claude-sonnet-4-6-oauth"
+        assert snap["model"] == "gpt-6.2-sol-oauth"
         assert snap["client"] is fake_client
 
     def test_no_fetch_or_background_leaves_both_vars_unset(self):

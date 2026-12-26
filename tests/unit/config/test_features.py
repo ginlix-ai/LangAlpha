@@ -152,12 +152,12 @@ def test_gate_grant_is_off_until_granted_and_takes_only_true(monkeypatch, sample
     assert default_feature_enabled(SAMPLE) is False
 
 
-def test_claude_sign_in_is_only_for_users_granted_it_unless_a_deployment_opens_it(monkeypatch):
-    _stub_config(monkeypatch)
-    assert effective_flags(None)["claude_oauth"] is False
-    assert effective_flags({"claude_oauth": True})["claude_oauth"] is True
-    _stub_config(monkeypatch, claude_oauth={"gate": "none"})
-    assert effective_flags(None)["claude_oauth"] is True
+def test_a_grant_is_only_for_users_granted_it_unless_a_deployment_opens_it(monkeypatch, sample_feature):
+    _stub_config(monkeypatch, sample={"gate": "grant"})
+    assert effective_flags(None)[SAMPLE] is False
+    assert effective_flags({SAMPLE: True})[SAMPLE] is True
+    _stub_config(monkeypatch, sample={"gate": "none"})
+    assert effective_flags(None)[SAMPLE] is True
 
 
 def test_unknown_override_keys_are_ignored(monkeypatch):
@@ -212,33 +212,33 @@ def test_the_org_tier_sits_between_the_deployment_and_the_user(monkeypatch, samp
         sample={"gate": "opt_in"},
         scratchpad={"gate": "opt_out"},
         claude_code_runtime={"gate": "none"},
-        claude_oauth={"gate": "grant"},
+        browser={"gate": "grant"},
     )
-    user = {SAMPLE: True, "scratchpad": True, "claude_oauth": True}
+    user = {SAMPLE: True, "scratchpad": True, "browser": True}
     off = {
         SAMPLE: False,
         "scratchpad": False,
         "claude_code_runtime": False,
-        "claude_oauth": False,
+        "browser": False,
     }
     # The organization's off wins over every gate and the user's own choice.
     assert not any(effective_flags(user, org_features=off)[k] for k in off)
     # Its on grants a grant gate, and nothing else.
     on = dict.fromkeys(off, True)
     resolved = effective_flags(None, org_features=on)
-    assert resolved["claude_oauth"] is True
+    assert resolved["browser"] is True
     assert resolved[SAMPLE] is False
     assert resolved["scratchpad"] is True
     # Absent inherits, and the deployment kill switch still wins.
     assert effective_flags(user, org_features={})[SAMPLE] is True
-    _stub_config(monkeypatch, claude_oauth={"enabled": False})
-    assert effective_flags(None, org_features=on)["claude_oauth"] is False
+    _stub_config(monkeypatch, browser={"enabled": False})
+    assert effective_flags(None, org_features=on)["browser"] is False
 
 
 def test_an_unknown_account_resolves_every_feature_off(monkeypatch):
     """Any feature might be one the organization turned off, whatever its gate."""
     _stub_config(monkeypatch)
-    user = {"claude_oauth": True, "market_watch": True}
+    user = {"scratchpad": True, "browser": True}
     resolved = effective_flags(user, account_unknown=True, platform_mode=False)
     assert resolved and not any(resolved.values())
 

@@ -15,8 +15,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from src.server.services import pack_migrations
-
 _VERSIONS = Path(__file__).resolve().parents[3] / "migrations" / "versions"
 
 
@@ -45,10 +43,9 @@ def migration(monkeypatch):
     return module, events
 
 
-def test_it_follows_191_and_is_the_base_head(migration):
+def test_it_follows_191(migration):
     module, _events = migration
     assert (module.revision, module.down_revision) == ("192", "191")
-    assert pack_migrations.BASE_HEAD == "192"
 
 
 def test_upgrade_builds_the_index_concurrently_in_an_autocommit_block(migration):

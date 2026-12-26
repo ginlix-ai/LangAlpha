@@ -508,7 +508,7 @@ async def test_manual_compact_summarizes_with_the_subsidiary_oauth_client(base_c
     """When the user has an OAuth-resolved subsidiary compaction client (the
     same client the auto path uses), manual /compact must summarize with it
     rather than re-resolving via the system LLM factory. Otherwise users on
-    Codex/Claude OAuth or BYOK get billed wrong or 4xx."""
+    Codex OAuth or BYOK get billed wrong or 4xx."""
     from src.server.handlers.thread_maintenance import trigger_compaction
 
     stub_resolve = _stub_thread_agent()

@@ -81,6 +81,6 @@ def serving(cache: Cache):
     with ExitStack() as stack:
         for module in _READERS:
             stack.enter_context(patch.object(module, "get_cache_client", return_value=cache))
-        stack.enter_context(patch("src.server.services.oauth_signin.require_cache", return_value=cache))
+        stack.enter_context(patch("src.server.services.claude_code.setup_token.require_cache", return_value=cache))
         stack.enter_context(patch.object(checks, "token_check_model", return_value="claude-haiku-5-5"))
         yield cache

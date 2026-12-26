@@ -756,18 +756,6 @@ def _cache_markers(value: Any) -> list[dict]:
     return own + [marker for key, item in value.items() if key != "input" for marker in _cache_markers(item)]
 
 
-@pytest.mark.asyncio
-async def test_the_subscription_route_caches_every_marker_for_an_hour(monkeypatch):
-    """A subscription's turns are paced by a person, so claude-oauth asks for
-    a 1-hour cache on every marker the stack places. The API-key route's bytes,
-    5-minute markers included, are held by its recorded render above."""
-    network, _ = await _run_thread(monkeypatch, "claude-sonnet-5-6-oauth")
-    markers = [marker for call in network.calls if call.kind == "anthropic" for marker in _cache_markers(call.body)]
-
-    assert markers, "the thread sent no cache marker"
-    assert all(marker == {"type": "ephemeral", "ttl": "1h"} for marker in markers), markers
-
-
 # -- an OpenAI target that binds its reasoning ----------------------------------
 
 

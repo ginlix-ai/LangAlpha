@@ -28,21 +28,21 @@ vi.mock('@/hooks/useAccount', () => ({
 }));
 
 const metadata = {
-  'claude-opus': { display_name: 'Claude Opus 9', provider: 'anthropic', access_type: 'api_key' },
-  'claude-opus-oauth': { display_name: 'Claude Opus 9', provider: 'claude-oauth', access_type: 'oauth' },
+  'grok-9': { display_name: 'Grok 9', provider: 'xai', access_type: 'api_key' },
+  'grok-9-oauth': { display_name: 'Grok 9', provider: 'grok-oauth', access_type: 'oauth' },
   'gpt-x': {
     display_name: 'GPT X', provider: 'openai', access_type: 'api_key',
     reasoning_efforts: ['low', 'high'], reasoning_effort_default: 'high',
   },
 };
 const payers: Record<string, Payer> = {
-  'claude-opus': 'credits',
-  'claude-opus-oauth': 'subscription:claude-oauth',
+  'grok-9': 'credits',
+  'grok-9-oauth': 'subscription:grok-oauth',
   'gpt-x': 'own_key',
 };
 const groups = modelGroups({
   models: {
-    anthropic: { display_name: 'Anthropic', models: ['claude-opus', 'claude-opus-oauth'] },
+    xai: { display_name: 'xAI', models: ['grok-9', 'grok-9-oauth'] },
     openai: { display_name: 'OpenAI', models: ['gpt-x'] },
   },
   payers,
@@ -96,29 +96,29 @@ describe('the rail', () => {
     const dialog = open();
     expect(tab(dialog, 'Favorites')).toHaveAttribute('aria-checked', 'true');
     expect(rows(dialog)).toEqual(['gpt-x']);
-    // A subscription ranks Anthropic above the brand on the user's key.
+    // A subscription ranks xAI above the brand on the user's key.
     const names = within(within(dialog).getByRole('radiogroup', { name: 'Model groups' }))
       .getAllByRole('radio').map((r) => r.getAttribute('aria-label'));
-    expect(names).toEqual(['Favorites', 'Anthropic', 'OpenAI']);
+    expect(names).toEqual(['Favorites', 'xAI', 'OpenAI']);
   });
 
   it("lists a brand's models by who pays, the user's own first, and switches", () => {
     const dialog = open();
-    fireEvent.click(tab(dialog, 'Anthropic'));
+    fireEvent.click(tab(dialog, 'xAI'));
     const paidBy = within(dialog).getByRole('radiogroup', { name: 'Paid by' });
     // A subscription is named by its plan, credits by whose they are, so
     // neither reads as the user's LangAlpha plan.
-    expect(within(paidBy).getByRole('radio', { name: 'Claude plan' })).toHaveAttribute('aria-checked', 'true');
-    expect(rows(dialog)).toEqual(['claude-opus-oauth']);
+    expect(within(paidBy).getByRole('radio', { name: 'Grok plan' })).toHaveAttribute('aria-checked', 'true');
+    expect(rows(dialog)).toEqual(['grok-9-oauth']);
 
     fireEvent.click(within(paidBy).getByRole('radio', { name: 'LangAlpha credits' }));
-    expect(rows(dialog)).toEqual(['claude-opus']);
+    expect(rows(dialog)).toEqual(['grok-9']);
   });
 
   it("opens a brand on the way the current model is paid for", () => {
-    const dialog = open({ selectedModel: 'claude-opus', favorites: [] , recent: ['claude-opus'] });
-    fireEvent.click(tab(dialog, 'Anthropic'));
-    expect(rows(dialog)).toEqual(['claude-opus']);
+    const dialog = open({ selectedModel: 'grok-9', favorites: [] , recent: ['grok-9'] });
+    fireEvent.click(tab(dialog, 'xAI'));
+    expect(rows(dialog)).toEqual(['grok-9']);
   });
 
   it("tags a tab's models once, above them, rather than on each row", () => {
@@ -138,8 +138,8 @@ describe('the favorites tab', () => {
   });
 
   it("lists the thread's other models under the favorites", () => {
-    const dialog = open({ recent: ['claude-opus'] });
-    expect(rows(dialog)).toEqual(['gpt-x', 'claude-opus']);
+    const dialog = open({ recent: ['grok-9'] });
+    expect(rows(dialog)).toEqual(['gpt-x', 'grok-9']);
     expect(within(dialog).getByText('In this thread')).toBeInTheDocument();
   });
 
@@ -153,17 +153,17 @@ describe('the favorites tab', () => {
 describe('search', () => {
   it('searches every model, brand word included, whatever the tab', () => {
     const dialog = open();
-    fireEvent.change(within(dialog).getByRole('searchbox'), { target: { value: 'claude opus' } });
-    expect(rows(dialog)).toEqual(['claude-opus-oauth', 'claude-opus']);
+    fireEvent.change(within(dialog).getByRole('searchbox'), { target: { value: 'grok' } });
+    expect(rows(dialog)).toEqual(['grok-9-oauth', 'grok-9']);
     // Two rows of one name, told apart by their tags.
-    expect(within(dialog).getByText('Claude plan')).toBeInTheDocument();
+    expect(within(dialog).getByText('Grok plan')).toBeInTheDocument();
     expect(within(dialog).getByText('LangAlpha credits')).toBeInTheDocument();
   });
 
   it('hands Down to the top row', () => {
     const dialog = open();
     const box = within(dialog).getByRole('searchbox');
-    fireEvent.change(box, { target: { value: 'opus' } });
+    fireEvent.change(box, { target: { value: 'grok' } });
     fireEvent.keyDown(box, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(within(dialog).getAllByRole('row')[0]);
   });
@@ -176,7 +176,7 @@ describe('search', () => {
 
   it('starts over on the next opening', () => {
     const dialog = open();
-    fireEvent.change(within(dialog).getByRole('searchbox'), { target: { value: 'opus' } });
+    fireEvent.change(within(dialog).getByRole('searchbox'), { target: { value: 'grok' } });
     fireEvent.click(screen.getByTitle('Select model'));
     fireEvent.click(screen.getByTitle('Select model'));
     const reopened = screen.getByRole('dialog');
@@ -187,9 +187,9 @@ describe('search', () => {
   it('picks the top result on Enter', () => {
     const dialog = open();
     const box = within(dialog).getByRole('searchbox');
-    fireEvent.change(box, { target: { value: 'opus' } });
+    fireEvent.change(box, { target: { value: 'grok' } });
     fireEvent.keyDown(box, { key: 'Enter' });
-    expect(onSelectModel).toHaveBeenCalledWith('claude-opus-oauth');
+    expect(onSelectModel).toHaveBeenCalledWith('grok-9-oauth');
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
@@ -197,9 +197,9 @@ describe('search', () => {
 describe('a row', () => {
   it('picks its model and closes', () => {
     const dialog = open();
-    fireEvent.click(tab(dialog, 'Anthropic'));
+    fireEvent.click(tab(dialog, 'xAI'));
     fireEvent.click(within(dialog).getByRole('row'));
-    expect(onSelectModel).toHaveBeenCalledWith('claude-opus-oauth');
+    expect(onSelectModel).toHaveBeenCalledWith('grok-9-oauth');
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
@@ -207,9 +207,9 @@ describe('a row', () => {
     const dialog = open();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Remove GPT X from favorites' }));
     expect(onToggleFavorite).toHaveBeenCalledWith('gpt-x', false);
-    fireEvent.click(tab(dialog, 'Anthropic'));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Add Claude Opus 9 to favorites' }));
-    expect(onToggleFavorite).toHaveBeenCalledWith('claude-opus-oauth', true);
+    fireEvent.click(tab(dialog, 'xAI'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add Grok 9 to favorites' }));
+    expect(onToggleFavorite).toHaveBeenCalledWith('grok-9-oauth', true);
     expect(onSelectModel).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
@@ -217,15 +217,15 @@ describe('a row', () => {
   // Still pickable, since the user may reconnect at any moment, but named as
   // needing sign-in before a send on it is refused.
   it('says a lapsed sign-in beside the name', () => {
-    const dialog = open({ rowStatus: (m) => (m === 'claude-opus-oauth' ? { tag: 'Needs sign-in' } : {}) });
-    fireEvent.click(tab(dialog, 'Anthropic'));
+    const dialog = open({ rowStatus: (m) => (m === 'grok-9-oauth' ? { tag: 'Needs sign-in' } : {}) });
+    fireEvent.click(tab(dialog, 'xAI'));
     const row = within(dialog).getByRole('row');
     const hint = within(row).getByText('Needs sign-in');
     // A short tag beside the name, as it always sat, not a line under it.
-    expect(holding(hint, within(row).getByText('Claude Opus 9')))
-      .toContainElement(within(row).getByRole('button', { name: 'Add Claude Opus 9 to favorites' }));
+    expect(holding(hint, within(row).getByText('Grok 9')))
+      .toContainElement(within(row).getByRole('button', { name: 'Add Grok 9 to favorites' }));
     fireEvent.click(row);
-    expect(onSelectModel).toHaveBeenCalledWith('claude-opus-oauth');
+    expect(onSelectModel).toHaveBeenCalledWith('grok-9-oauth');
   });
 
   it('checks the current model', () => {
@@ -238,13 +238,14 @@ describe('a row', () => {
 describe('Claude Code', () => {
   const codeMetadata = {
     ...metadata,
+    'claude-opus': { display_name: 'Claude Opus 9', provider: 'anthropic', access_type: 'api_key' },
     'claude-opus-code': { display_name: 'Claude Opus 9', provider: 'claude-code', access_type: 'oauth', sdk: 'claude-code' },
   };
-  const codePayers: Record<string, Payer> = { ...payers, 'claude-opus-code': 'subscription:claude-code' };
+  const codePayers: Record<string, Payer> = { ...payers, 'claude-opus': 'credits', 'claude-opus-code': 'subscription:claude-code' };
   const codeGroups = modelGroups({
     models: {
       'claude-code': { display_name: 'Claude Code', models: ['claude-opus-code'] },
-      anthropic: { display_name: 'Anthropic', models: ['claude-opus-oauth', 'claude-opus'] },
+      anthropic: { display_name: 'Anthropic', models: ['claude-opus'] },
       openai: { display_name: 'OpenAI', models: ['gpt-x'] },
     },
     payers: codePayers,
@@ -317,7 +318,7 @@ describe('Claude Code', () => {
     fireEvent.change(box, { target: { value: 'opus' } });
     expect(rows(dialog)[0]).toBe('claude-opus-code');
     fireEvent.keyDown(box, { key: 'Enter' });
-    expect(onSelectModel).toHaveBeenCalledWith('claude-opus-oauth');
+    expect(onSelectModel).toHaveBeenCalledWith('claude-opus');
   });
 
   // Without a working token, the row is the way to add one: it takes the user
@@ -373,9 +374,9 @@ describe('a warning heading the picker', () => {
 
 describe('the pill', () => {
   it('drops the brand word the mark already says', () => {
-    open({ selectedModel: 'claude-opus' });
-    expect(screen.getByTitle('Select model')).toHaveTextContent('Claude Opus 9');
-    expect(within(screen.getByTitle('Select model')).getByText('Opus 9')).toBeInTheDocument();
+    open({ selectedModel: 'grok-9' });
+    expect(screen.getByTitle('Select model')).toHaveTextContent('Grok 9');
+    expect(within(screen.getByTitle('Select model')).getByText('9')).toBeInTheDocument();
   });
 
   it('is disabled while the model list loads', () => {

@@ -383,7 +383,7 @@ async def test_delete_user_preferences_keeps_all_feature_switches(user_mock_db, 
     from src.server.database.user import delete_user_preferences
 
     mock_cursor.rowcount = 1
-    overrides = {"claude_oauth": True, "market_watch": True, "finder_sync": False, "browser": False, "bots": False}
+    overrides = {"org_connectors": True, "market_watch": True, "finder_sync": False, "browser": False, "bots": False}
     mock_cursor.fetchone.return_value = {
         "other_preference": {"theme": "dark", "feature_overrides": overrides},
     }
@@ -468,8 +468,7 @@ def _make_cache(enabled=True, get_return=None):
 async def test_get_user_preferences_cache_hit():
     """Cache returns JSON bytes -> parsed dict returned without DB call."""
     prefs = _prefs_row()
-    cached_bytes = json.dumps(prefs, default=str).encode()
-    cache = _make_cache(get_return=cached_bytes)
+    cache = _make_cache(get_return=json.dumps({"epoch": 7, "row": prefs}, default=str).encode())
 
     cursor = AsyncMock()
     cursor.execute = AsyncMock()
@@ -496,7 +495,7 @@ async def test_get_user_preferences_cache_hit():
 
     assert result is not None
     assert result["user_id"] == "user-1"
-    cache.client.mget.assert_awaited_once_with(["user_prefs:v3:user-1", "user_prefs_epoch:user-1"])
+    cache.client.mget.assert_awaited_once_with(["user_prefs:v4:user-1", "user_prefs_epoch:user-1"])
     # DB should NOT have been called
     cursor.execute.assert_not_awaited()
 
@@ -536,9 +535,22 @@ async def test_get_user_preferences_cache_miss():
     # DB was queried
     cursor.execute.assert_awaited_once()
     cache.set_many_fenced.assert_awaited_once_with(
-        [("user_prefs:v3:user-1", prefs, 86400)],
+        [("user_prefs:v4:user-1", {"epoch": 7, "row": prefs}, 86400)],
         counter=("user_prefs_epoch:user-1", 7, 86400),
     )
+
+
+@pytest.mark.asyncio
+async def test_an_entry_from_before_the_last_save_is_read_again(user_mock_db, mock_cursor):
+    """A worker on another shape version bumps the shared epoch and leaves this
+    version's key, so an entry counts only under the epoch it was read at."""
+    from src.server.database.user import get_user_preferences
+
+    cache = _make_cache(get_return=json.dumps({"epoch": 6, "row": {"user_id": "stale"}}).encode())
+    mock_cursor.fetchone.return_value = _prefs_row()
+    with patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache):
+        assert (await get_user_preferences("user-1"))["user_id"] == "user-1"
+    cache.set_many_fenced.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -597,7 +609,7 @@ async def test_invalidate_user_prefs_cache():
 
         await invalidate_user_prefs_cache("user1")
 
-    cache.bump.assert_awaited_once_with("user_prefs_epoch:user1", 86400, also_delete=("user_prefs:v3:user1",))
+    cache.bump.assert_awaited_once_with("user_prefs_epoch:user1", 86400, also_delete=("user_prefs:v4:user1",))
 
 
 @pytest.mark.asyncio

@@ -27,7 +27,6 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 
-from src.llms.extension.anthropic_oauth import ChatAnthropicOAuth
 from harness.agent.main_state import MainAgentState
 from harness.agent.middleware.compaction import middleware as mw_module
 from harness.agent.middleware.compaction.between_turns import Compact, ask_between_turns
@@ -51,6 +50,7 @@ from harness.agent.prompts import release
 from tests.unit.harness.agent.prefix_stability import (
     Wire,
     anthropic_model,
+    hour_cache_model,
     api_drops,
     is_compaction_request,
     refusal,
@@ -140,9 +140,7 @@ def test_the_ttl_is_what_the_newest_claude_answer_that_wrote_cache_reports():
 
 
 def test_with_nothing_recorded_the_route_decides_the_ttl():
-    oauth = ChatAnthropicOAuth(model_name="claude-opus-5-6", api_key="sk-ant-oat-placeholder")
-
-    assert cache_ttl([HumanMessage("Hi.")], oauth) == 3600
+    assert cache_ttl([HumanMessage("Hi.")], hour_cache_model()) == 3600
     assert cache_ttl([HumanMessage("Hi.")], CLAUDE) == 300
 
 
@@ -684,8 +682,7 @@ def test_the_cache_expires_by_the_ttl_the_turn_start_reads():
 
     assert _next(_between_turns(COLD, hour))["at"] == 4_600.0
     assert _next(_between_turns(COLD, kept))["at"] == 4_600.0
-    oauth = ChatAnthropicOAuth(model_name="claude-opus-5-6", api_key="sk-ant-oat-placeholder")
-    assert _next(_between_turns(COLD, _reading(model=oauth, cache_read_input_tokens=900)))["at"] == 4_600.0
+    assert _next(_between_turns(COLD, _reading(model=hour_cache_model(), cache_read_input_tokens=900)))["at"] == 4_600.0
 
 
 def test_at_the_threshold_its_last_answer_was_measured_against_the_summary_is_told_without_a_time():

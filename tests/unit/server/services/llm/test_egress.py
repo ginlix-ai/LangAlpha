@@ -606,19 +606,16 @@ def test_without_a_hold_a_client_is_built_as_before():
     assert llm.http_client is None and llm.http_async_client is None
 
 
-@pytest.mark.parametrize("provider, oauth", [("deepseek", False), ("claude-oauth", True)])
-def test_an_anthropic_client_is_held_on_both_its_clients(monkeypatch, provider, oauth):
+def test_an_anthropic_client_is_held_on_both_its_clients(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_PROXY", "http://127.0.0.1:3128")
     llm = create_llm_from_custom(
-        _custom(provider), api_key="sk-ant-test-key", base_url="https://gateway.test",
+        _custom("deepseek"), api_key="sk-ant-test-key", base_url="https://gateway.test",
         egress_transport=egress.sdk_transport,
     )
     for sdk_client in (llm._client, llm._async_client):
         assert isinstance(sdk_client._client._transport, egress._HeldHttpx2)
         assert sdk_client._client.follow_redirects is False
         assert str(sdk_client.base_url).startswith("https://gateway.test")
-        if oauth:
-            assert sdk_client.api_key is None and sdk_client.auth_token == "sk-ant-test-key"
 
 
 @pytest.mark.parametrize(

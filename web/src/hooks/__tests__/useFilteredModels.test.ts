@@ -365,12 +365,12 @@ describe('augmentPlatformWithLocal', () => {
     const platform = makePlatform({ oauth_providers: ['codex-oauth'] });
     const providers: ConfiguredProvider[] = [
       { provider: 'codex-oauth', display_name: 'Codex', access_type: 'oauth' },
-      { provider: 'claude-oauth', display_name: 'Claude', access_type: 'oauth' },
+      { provider: 'grok-oauth', display_name: 'Grok', access_type: 'oauth' },
     ];
 
     const result = augmentPlatformWithLocal(platform, providers, true);
 
-    expect(result.oauth_providers).toEqual(['codex-oauth', 'claude-oauth']);
+    expect(result.oauth_providers).toEqual(['codex-oauth', 'grok-oauth']);
   });
 
   it('adds no stored key while the BYOK switch is off, and OAuth connections still', () => {

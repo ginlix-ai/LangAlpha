@@ -41,7 +41,7 @@ describe('payerResolver', () => {
 
   it("puts a subscription's model on its sign-in, whatever keys the user holds", () => {
     const payerOf = resolver({ configured: [key('anthropic')] });
-    expect(payerOf({ provider: 'claude-oauth', access_type: 'oauth' }, 'claude-oauth')).toBe('subscription:claude-oauth');
+    expect(payerOf({ provider: 'grok-oauth', access_type: 'oauth' }, 'grok-oauth')).toBe('subscription:grok-oauth');
   });
 
   it("puts a model on the user's key when one serves it, and on credits otherwise", () => {
@@ -86,8 +86,8 @@ describe('payerResolver', () => {
 
   it("puts a model the user added on its own route, not the built-in's it shadows", () => {
     const payerOf = resolver({ configured: [key('ollama', { access_type: 'local', masked_key: null }), key('my-gateway')] });
-    const shadowed = { provider: 'claude-oauth', access_type: 'oauth' as const };
-    expect(payerOf(shadowed, 'my-gateway', 'claude-opus-5-5-oauth')).toBe('own_key');
+    const shadowed = { provider: 'grok-oauth', access_type: 'oauth' as const };
+    expect(payerOf(shadowed, 'my-gateway', 'grok-4-oauth')).toBe('own_key');
     expect(payerOf({ provider: 'ollama' }, 'ollama', 'llama-local')).toBeUndefined();
   });
 
@@ -103,8 +103,8 @@ describe('payerResolver', () => {
 describe('payerOfBilling', () => {
   it('reads who paid for a call as the badge names it', () => {
     mode.platform = true;
-    expect([payerOfBilling('oauth', { provider: 'claude-oauth' }), payerOfBilling('byok'), payerOfBilling('platform'), payerOfBilling(undefined)])
-      .toEqual(['subscription:claude-oauth', 'own_key', 'credits', undefined]);
+    expect([payerOfBilling('oauth', { provider: 'grok-oauth' }), payerOfBilling('byok'), payerOfBilling('platform'), payerOfBilling(undefined)])
+      .toEqual(['subscription:grok-oauth', 'own_key', 'credits', undefined]);
     mode.platform = false;
     expect(payerOfBilling('platform')).toBe('server_key');
     // A local server's call goes keyless, which the wire calls "platform".
@@ -128,7 +128,7 @@ describe('payerLabel', () => {
   });
 
   it("names a model the user added under a sign-in by that sign-in's plan", () => {
-    const payer = resolver({ configured: [signIn('claude-oauth')] })({ provider: 'claude-oauth' }, 'claude-oauth', 'claude-model');
-    expect(payerLabel(t, payer!)).toBe('payer.plan:{"plan":"Claude"}');
+    const payer = resolver({ configured: [signIn('grok-oauth')] })({ provider: 'grok-oauth' }, 'grok-oauth', 'grok-model');
+    expect(payerLabel(t, payer!)).toBe('payer.plan:{"plan":"Grok"}');
   });
 });

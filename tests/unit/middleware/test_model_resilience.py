@@ -1100,7 +1100,7 @@ class TestReasoningPayloadEscalation:
         """The retry drops the history's blocks but keeps thinking enabled.
 
         A stripped assistant turn is accepted with thinking on — verified live
-        on Anthropic and claude-oauth — so the model still reasons on the retry.
+        on Anthropic — so the model still reasons on the retry.
         """
         client = _FakeModel("primary-model", thinking={"type": "enabled"})
         mw = _make_middleware(client)

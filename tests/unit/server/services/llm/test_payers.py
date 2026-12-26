@@ -19,7 +19,7 @@ _PROVIDERS = {
     "deepseek": {"access_type": "api_key"},
     "openai": {"access_type": "api_key"},
     "anthropic": {"access_type": "api_key"},
-    "claude-oauth": {"access_type": "oauth"},
+    "grok-oauth": {"access_type": "oauth"},
     "z-ai-coding": {"access_type": "coding_plan"},
     "glm": {"access_type": "api_key"},
     "glm-coding": {"access_type": "coding_plan"},
@@ -32,8 +32,8 @@ _MODELS = {
     "premium": {"provider": "openai", "tier": 3},
     "untiered": {"provider": "openai"},
     "keyed": {"provider": "anthropic", "tier": 1},
-    "signed": {"provider": "claude-oauth"},
-    "max-only": {"provider": "claude-oauth", "oauth_plans": ["max"]},
+    "signed": {"provider": "grok-oauth"},
+    "max-only": {"provider": "grok-oauth", "oauth_plans": ["max"]},
     "coded": {"provider": "z-ai-coding"},
     "borrowed": {"provider": "glm-coding"},
     "nearby": {"provider": "ollama"},
@@ -85,14 +85,14 @@ async def _payers(
     pref=None, *, byok=True, gated=True, connection=None, server_key=None, claude_code=(False, None),
     policy=ALLOW_ALL,
 ):
-    """``connection`` is the stored Claude sign-in; ``gated`` a hosted
+    """``connection`` is the stored Grok sign-in; ``gated`` a hosted
     deployment on a plan reaching tier 1; ``claude_code`` whether the user's
     Claude Code rows are on, and whether the backend's saved token is usable
     (None where only their own computers run the CLI)."""
     from src.server.services.llm.payers import model_payers
 
     async def sign_in(user_id, provider):
-        return connection if provider == "claude-oauth" else None
+        return connection if provider == "grok-oauth" else None
 
     with (
         patch("src.llms.llm.LLM.get_model_config", return_value=_Manifest()),
@@ -122,8 +122,8 @@ async def test_each_model_names_who_pays():
     assert (rows["untiered"]["payer"], rows["untiered"]["needs"]) == (None, "key")
     assert rows["keyed"]["payer"] == "own_key"
     assert rows["signed"] == {
-        "name": "signed", "provider": "claude-oauth", "custom": False,
-        "payer": "subscription", "plan": "Claude", "signed_in": True,
+        "name": "signed", "provider": "grok-oauth", "custom": False,
+        "payer": "subscription", "plan": "Grok", "signed_in": True,
     }
     assert rows["max-only"]["payer"] == "subscription"
     assert {"payer": "subscription", "plan": "GLM Coding Plan"}.items() <= rows["coded"].items()
@@ -160,7 +160,7 @@ async def test_a_key_borrowed_from_a_sibling_bills_as_the_key_it_is():
 async def test_a_sign_in_on_a_plan_without_the_model_does_not_pay_for_it():
     # The turn refuses it (``oauth_plan_unsupported``) rather than run it.
     rows = await _payers(connection={"needs_reauth_at": None, "plan_type": "Pro"})
-    assert {"payer": None, "needs": "plan", "plan": "Claude"}.items() <= rows["max-only"].items()
+    assert {"payer": None, "needs": "plan", "plan": "Grok"}.items() <= rows["max-only"].items()
     assert rows["signed"]["payer"] == "subscription"
 
 
@@ -203,10 +203,10 @@ async def test_a_model_the_user_added_takes_the_built_ins_place_and_needs_their_
     keyed = await _payers({"custom_models": [{"name": "tiered", "provider": "anthropic"}]})
     assert keyed["tiered"]["payer"] == "own_key"
     signed = await _payers(
-        {"custom_models": [{"name": "untuned", "provider": "claude-oauth"}]},
+        {"custom_models": [{"name": "untuned", "provider": "grok-oauth"}]},
         connection={"needs_reauth_at": None, "plan_type": "pro"},
     )
-    assert {"custom": True, "payer": "subscription", "plan": "Claude"}.items() <= signed["untuned"].items()
+    assert {"custom": True, "payer": "subscription", "plan": "Grok"}.items() <= signed["untuned"].items()
 
 
 @pytest.mark.asyncio
@@ -241,7 +241,7 @@ async def test_the_route_leaves_out_what_a_row_has_no_answer_for():
 
     rows = [
         ModelPayer(name="a", provider="openai", custom=False, payer=None, needs="plan"),
-        ModelPayer(name="b", provider="claude-oauth", custom=False, payer="subscription",
+        ModelPayer(name="b", provider="grok-oauth", custom=False, payer="subscription",
                    plan="Claude", signed_in=False),
         ModelPayer(name="c", provider="openai", custom=True, payer="own_key"),
     ]
@@ -252,7 +252,7 @@ async def test_the_route_leaves_out_what_a_row_has_no_answer_for():
         body = TestClient(app).get("/api/v1/users/me/models").json()
     assert body == {"models": [
         {"name": "a", "provider": "openai", "custom": False, "payer": None, "needs": "plan"},
-        {"name": "b", "provider": "claude-oauth", "custom": False, "payer": "subscription",
+        {"name": "b", "provider": "grok-oauth", "custom": False, "payer": "subscription",
          "plan": "Claude", "signed_in": False},
         {"name": "c", "provider": "openai", "custom": True, "payer": "own_key"},
     ]}
@@ -281,7 +281,7 @@ def test_a_failed_turn_names_the_account_the_picker_names():
     assert route_payer(OwnKeyRoute(key, None, "ollama"), mc) == ("local", None)
     # A provider the user added is named as they named it.
     assert route_payer(OwnKeyRoute(key, None, "my-gateway"), mc) == ("own_key", "my-gateway")
-    assert route_payer(SubscriptionRoute(SUBSCRIPTIONS["claude-oauth"], {}), mc) == ("subscription", "Claude")
+    assert route_payer(SubscriptionRoute(SUBSCRIPTIONS["grok-oauth"], {}), mc) == ("subscription", "Grok")
     assert route_payer(ClaudeCodeRoute({}), mc) == ("subscription", "Claude")
     assert route_payer(DeploymentRoute({"provider": "openai"}), mc) is None
     # A deployment's local server is nobody's account, as the badge says.

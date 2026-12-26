@@ -18,7 +18,6 @@ const h = vi.hoisted(() => ({
   setup: null as Partial<ClaudeCodeSetup> | null,
   unread: false,
   setupEnabled: [] as boolean[],
-  canSignIn: false,
 }));
 
 vi.mock('@/lib/setupReturn', async (importOriginal) => ({
@@ -42,7 +41,6 @@ vi.mock('@/hooks/usePreferences', () => ({ usePreferences: () => ({ preferences:
 vi.mock('@/hooks/useConfiguredProviders', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/hooks/useConfiguredProviders')>()),
   useConfiguredProviders: () => ({ providers: [], configuredSet: new Set<string>() }),
-  useOAuthStatus: () => ({ data: { connected: false, can_sign_in: h.canSignIn } }),
 }));
 
 import ClaudeCodeStep from '../ClaudeCodeStep';
@@ -53,7 +51,6 @@ afterEach(() => {
   h.setup = null;
   h.unread = false;
   h.setupEnabled = [];
-  h.canSignIn = false;
   h.returnFromSetup.mockImplementation(() => false);
 });
 
@@ -79,12 +76,11 @@ function renderAt(pathname: string, state?: unknown) {
 const connected = { on: true, state: 'connected', computers: [] } as Partial<ClaudeCodeSetup>;
 
 describe('ProviderStep subscriptions', () => {
-  it('lists Claude Code without the Claude sign-in for a user it is not offered to, and opens its step', async () => {
+  it('lists Claude Code among the subscriptions, and opens its step', async () => {
     h.setup = { on: false, state: 'not_connected', computers: [] };
     const user = userEvent.setup();
     renderAt('/setup/provider', { list: 'oauth' });
 
-    expect(screen.queryByText('Claude Pro or Max, called by LangAlpha')).toBeNull();
     await user.click(screen.getByRole('button', { name: /Claude Code/ }));
 
     expect(await screen.findByText('Claude Code sheet')).toBeInTheDocument();

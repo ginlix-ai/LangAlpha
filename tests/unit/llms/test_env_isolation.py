@@ -150,27 +150,8 @@ def test_anthropic_copies_keep_the_cleaned_clients():
     _assert_clean(_sent_headers(llm.model_copy()._async_client))
 
 
-def test_subscription_token_reaches_both_clients():
-    """Each of ChatAnthropicOAuth's two clients reads ``_client_params``; the
-    second read must still find the user's token, not fall to
-    ``ANTHROPIC_AUTH_TOKEN``."""
-    llm = create_llm("claude-fable-5-2-oauth", api_key=USER_KEY)
-    for sdk_client in (llm._async_client, llm._client):
-        headers = _sent_headers(sdk_client)
-        _assert_clean(headers)
-        assert headers["Authorization"] == f"Bearer {USER_KEY}"
-        assert "X-Api-Key" not in headers
-
-
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "model, credential",
-    [
-        ("claude-fable-5-2", ("x-api-key", USER_KEY)),
-        ("claude-fable-5-2-oauth", ("authorization", f"Bearer {USER_KEY}")),
-    ],
-)
-async def test_a_cut_claude_stream_is_refused_under_a_key_and_a_subscription(model, credential):
+async def test_a_cut_claude_stream_is_refused_under_the_users_key():
     """LangChain refuses one only for a client whose construction is its own."""
     events = [
         {"type": "message_start", "message": {
@@ -186,11 +167,11 @@ async def test_a_cut_claude_stream_is_refused_under_a_key_and_a_subscription(mod
         sent.append(request)
         return httpx2.Response(200, headers={"content-type": "text/event-stream"}, text=stream)
 
-    llm = create_llm(model, api_key=USER_KEY, egress_transport=lambda _family: httpx2.MockTransport(answer))
+    llm = create_llm("claude-fable-5-2", api_key=USER_KEY, egress_transport=lambda _family: httpx2.MockTransport(answer))
     with pytest.raises(IncompleteStreamError):
         await llm.ainvoke("hi")
     signed = {k: v for k, v in sent[0].headers.items() if k in ("x-api-key", "authorization")}
-    assert signed == dict([credential])
+    assert signed == {"x-api-key": USER_KEY}
 
 
 # -- OpenAI SDK family ------------------------------------------------------------

@@ -280,7 +280,7 @@ class TestPutFeatureOverride:
             patch("src.server.services.features.upsert_user_preferences", new=upsert),
         ):
             resp = await features_client.put(
-                "/api/v1/features/claude_oauth", json={"enabled": True}
+                "/api/v1/features/browser", json={"enabled": True}
             )
         assert resp.status_code == 403
         upsert.assert_not_awaited()

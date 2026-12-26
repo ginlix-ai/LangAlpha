@@ -18,7 +18,7 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import Callable, Iterable
-from typing import Any
+from typing import Any, ClassVar
 
 import anthropic
 import httpx2
@@ -620,3 +620,16 @@ def anthropic_model(model_name: str = "claude-opus-5-6") -> Any:
     from src.llms.llm import create_llm
 
     return create_llm(model_name, api_key="sk-ant-test-placeholder")
+
+
+class HourCacheAnthropic(ChatAnthropic):
+    """A Claude client on a route that caches for an hour, which it says as
+    ``cache_ttl`` (``route_ttl_seconds``)."""
+
+    cache_ttl: ClassVar[str] = "1h"
+
+
+def hour_cache_model() -> HourCacheAnthropic:
+    """``anthropic_model`` on such a route, with the betas it sends."""
+    headers = anthropic_model().default_headers
+    return HourCacheAnthropic(model="claude-opus-5-6", api_key="sk-ant-test-placeholder", default_headers=headers)

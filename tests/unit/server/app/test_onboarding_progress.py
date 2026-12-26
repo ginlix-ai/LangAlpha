@@ -174,7 +174,7 @@ async def test_a_preferences_reset_keeps_the_account_setup_stamp():
             "other_preference": {
                 "theme": "dark",
                 "account_setup_completed_at": "2026-11-15T09:30:00Z",
-                "feature_overrides": {"claude_oauth": True, "market_watch": True},
+                "feature_overrides": {"scratchpad": True, "market_watch": True},
             }
         }
     )
@@ -199,6 +199,6 @@ async def test_a_preferences_reset_keeps_the_account_setup_stamp():
     sql, params = cursor.execute.await_args.args
     assert "INSERT INTO user_preferences" in sql
     assert params[1].obj == {
-        "feature_overrides": {"claude_oauth": True, "market_watch": True},
+        "feature_overrides": {"scratchpad": True, "market_watch": True},
         "account_setup_completed_at": "2026-11-15T09:30:00Z",
     }
