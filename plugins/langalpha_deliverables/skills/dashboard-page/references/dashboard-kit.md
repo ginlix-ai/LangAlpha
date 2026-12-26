@@ -33,7 +33,7 @@ A page made only of kit components needs no backend at all: `python -m http.serv
 
 Indexes use `kind="index"` and the platform's spelling: `GSPC`, `IXIC`, `DJI`, `RUT`, `VIX`. Other markets work the same way with their exchange suffix: `600519.SH`, `159915.SZ`, `0700.HK`, and indexes such as `000001.SH` or `HSI`.
 
-Prices, lists and charts say how current they are, in the platform's own words and the user's language: a small tag saying whether the price is real-time, delayed or the last close, in the card's heading when the component sits in a `<la-card>`. A list carries one tag for the state most rows share and marks a row that differs with a dot. When a refresh fails, the component keeps the data it has, dims it once it is old, and says so beneath it. You add nothing for this.
+Prices, lists and charts say how current they are, in the platform's own words and the user's language: a small tag saying whether the price is real-time, delayed or the last close, in the card's heading when the component sits in a `<la-card>`. A list carries one tag for the state most rows share and marks a row that differs with a dot. When refreshes fail, the component keeps the data it has and, once that is older than two refreshes, dims it and says so beneath it; a list whose other rows are still current dims only the rows that are not. You add nothing for this.
 
 ## Changing how components look
 
@@ -100,11 +100,11 @@ function draw() {
 
 A stream calls back on every tick; coalesce repaints (`requestAnimationFrame`) when a draw is costly. Stop a watch or stream you replace by calling the function it returned.
 
-**Say how current your numbers are.** Every quote carries `freshness`, and `bars.batch` gives each series one: `{state, label, tone, asOf, source}` or null. Show `label` (already in the user's language) beside numbers you draw, colored by `tone`: `live` with `var(--color-up)`, `neutral` with `var(--color-text-tertiary)`, `warning` with `var(--color-warning)`. A tag in a card's heading is one event away: `el.dispatchEvent(new CustomEvent('la-status', { detail: freshness, bubbles: true, composed: true }))` from inside the `<la-card>`.
+**Say how current your numbers are.** Every quote carries `freshness`, and `bars.batch` gives each series one: `{state, label, tone, asOf, source}` or null. Show `label` (already in the user's language) beside numbers you draw, colored by `tone`: `live` with `var(--color-up)`, `neutral` with `var(--color-text-tertiary)`, `warning` with `var(--color-warning)`. When a quote's refreshes fail, the stream calls back with its `freshness` turned to `stale` and `staleSince` set to the ISO time the price was last confirmed (null while refreshes land, even if the provider's own price is old), and again once it recovers. Redraw both times, so an old price never passes for a live one. A tag in a card's heading is one event away: `el.dispatchEvent(new CustomEvent('la-status', { detail: freshness, bubbles: true, composed: true }))` from inside the `<la-card>`.
 
 | Method | Params | Returns |
 |---|---|---|
-| `quotes.get` | `symbols` (≤50), `kind` | `[{symbol, name, price, change, changePercent, previousClose, open, high, low, volume, currency, freshness}]` |
+| `quotes.get` | `symbols` (≤50), `kind` | `[{symbol, name, price, change, changePercent, previousClose, open, high, low, volume, currency, freshness, staleSince}]` |
 | `bars.get` | `symbol`, `interval`, `from`, `to` (YYYY-MM-DD), `kind` (`index` for an index) | `[{time, open, high, low, close, volume}]`; `time` is market wall-clock seconds, format it in UTC |
 | `bars.batch` | `symbols` (≤50), `interval`, `from`, `to`, `kind` | `[{symbol, bars, freshness, error}]` in the order asked; one symbol's `error` leaves the rest. One call for returns or correlations across a list, where `bars.get` per symbol would hit the rate limit |
 | `profiles.get` | `symbols` (≤50) | `[{symbol, name, sector, industry, marketCap, currency, exchange, country}]`; a symbol with no profile is left out. Scope `quotes` |

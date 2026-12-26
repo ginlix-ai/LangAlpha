@@ -1,4 +1,4 @@
-.PHONY: help config _ensure-env up down clean dev dev-web install test test-sandbox e2b-templates daytona-snapshots test-web test-bridge bridge-shared test-market-protocol test-chartkit test-edgar-engine test-all lint data-probe setup-db migrate
+.PHONY: help config _ensure-env up down clean dev dev-web install test test-sandbox e2b-templates daytona-snapshots test-web test-bridge test-kit bridge-shared test-market-protocol test-chartkit test-edgar-engine test-all lint data-probe setup-db migrate
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-15s\033[0m %s\n", $$1, $$2}'
@@ -72,6 +72,9 @@ BRIDGE := ../src/server/preview_proxy/bridge
 test-bridge: ## Typecheck and test the preview page bridge against the viewer's protocol, on web's toolchain
 	cd web && node $(BRIDGE)/generate-shared.mjs --check && pnpm exec tsc -p $(BRIDGE) && pnpm exec tsc -p $(BRIDGE)/tsconfig.test.json && pnpm exec vitest run --root $(BRIDGE)
 
+test-kit: ## Test the dashboard kit in a page, on web's toolchain
+	cd web && pnpm exec vitest run --root ../tests/unit/plugins
+
 bridge-shared: ## Regenerate the bridge part compiled from the app's quote search and pin rule
 	cd web && node $(BRIDGE)/generate-shared.mjs
 
@@ -84,7 +87,7 @@ test-chartkit: ## Run the chartkit package suite in its own environment
 test-edgar-engine: ## Run the edgar-engine package suite in its own environment
 	cd libs/edgar-engine && uv run pytest -v --tb=short
 
-test-all: test test-web test-bridge test-market-protocol test-chartkit test-edgar-engine ## Run all tests (backend + frontend + page bridge + libs)
+test-all: test test-web test-bridge test-kit test-market-protocol test-chartkit test-edgar-engine ## Run all tests (backend + frontend + page bridge + libs)
 	$(MAKE) test-sandbox PROVIDER=memory
 
 # ---------------------------------------------------------------------------
