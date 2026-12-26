@@ -1302,7 +1302,8 @@ async def _user_message(blocks: list[dict[str, Any]]) -> AsyncIterator[dict[str,
 def build_claude_code_graph(
     tool_node: ToolNode, *, entry: Sequence[tuple[str, Any]] = (), pause: Sequence[tuple[str, Any]] = (),
     checkpointer: Any = None, abandon: Callable[[AIMessage, Sequence[ToolCall]], Awaitable[None]] | None = None,
-    on_reply: Callable[[AIMessage], Awaitable[None]] | None = None, plan: AgentPlan | None = None,
+    on_reply: Callable[[AIMessage], Awaitable[None]] | None = None,
+    on_answer: Callable[[ToolMessage], Awaitable[None]] | None = None, plan: AgentPlan | None = None,
 ) -> Any:
     """The turn graph. ``tool_node`` is the one a langalpha turn runs tools with.
 
@@ -1334,7 +1335,9 @@ def build_claude_code_graph(
     Each assistant message a ``model`` step commits goes to ``on_reply``
     first, as a langalpha agent's model call returns it to its middleware.
     The step beats on the stream while it waits for the CLI, as a langalpha
-    model call does (``StreamHeartbeatMiddleware``).
+    model call does (``StreamHeartbeatMiddleware``). The CLI's own answer to a
+    call it refused goes to ``on_answer``, since no tool runs to return it to
+    the middleware.
 
     The run's first step answers the calls a run before it cut off (a stop, a
     worker that died mid-tool) as the CLI did when it resumed, so the thread's
@@ -1520,7 +1523,10 @@ def build_claude_code_graph(
                     put_off = c["id"]
                     return []
                 case Answered(block):
-                    return [{"messages": [_as_given(ToolMessage(content="", tool_call_id=c["id"], name=c["name"]), block)]}]
+                    answer = _as_given(ToolMessage(content="", tool_call_id=c["id"], name=c["name"]), block)
+                    if on_answer is not None:
+                        await on_answer(answer)
+                    return [{"messages": [answer]}]
                 case Run(args):
                     out = await tool_node.ainvoke([{**c, "args": args}], config)
                     outs.append(out)
