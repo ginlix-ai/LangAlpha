@@ -342,8 +342,7 @@ def _patch_anthropic_api_key_header():
     From 2.0 the SDK sends it as ``Authorization: Bearer``. Anthropic's own API
     takes either, but the same client also serves every other host that speaks
     this API, a user's own gateway among them, and one that reads only
-    ``X-Api-Key`` would refuse every call. A subscription's token is an
-    ``auth_token`` and keeps ``Authorization``.
+    ``X-Api-Key`` would refuse every call.
     """
 
     def _api_key_auth(self) -> dict[str, str]:
@@ -368,9 +367,8 @@ def _patch_langchain_anthropic_header_betas():
     A request's ``betas`` replace the ``anthropic-beta`` header the client was
     built with (the SDK sends them as that header), and
     langchain-anthropic 1.7.6 adds one there by itself for some tools, content
-    and settings. Either way the header's betas would be gone from the call:
-    on the OAuth route what authenticates it, and the manifest's, which let
-    ``thinking.block_binding`` through. So
+    and settings. Either way the header's betas would be gone from the call,
+    the manifest's among them, which let ``thinking.block_binding`` through. So
     they lead the list, ahead of the client's ``betas`` field, which a
     call-time list replaces too.
     """
@@ -397,8 +395,7 @@ def _patch_langchain_anthropic_header_betas():
 def _patch_langchain_anthropic_cache_scope():
     """Place a request's cache markers as the call's scope says
     (``src.llms.cache_markers.cache_scope``); a call outside any scope goes
-    out as built. The subscription client builds on this method, so it gets
-    the scope before its own hour."""
+    out as built."""
     try:
         from langchain_anthropic.chat_models import ChatAnthropic
 

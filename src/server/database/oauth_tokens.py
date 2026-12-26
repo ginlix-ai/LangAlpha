@@ -7,6 +7,7 @@ Same pgp_sym_encrypt/decrypt pattern as api_keys.py. The writers keep the
 """
 
 import logging
+from collections.abc import Collection
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, Dict, Optional
@@ -362,16 +363,21 @@ async def expire_oauth_access_token(user_id: str, provider: str) -> bool:
             return cur.rowcount > 0
 
 
-_OAUTH_ACTIVE_TTL = 86400  # 24h — freshness via explicit invalidation
+# Writers invalidate it. Short all the same, since a worker on the build before
+# a key change, as during a rollout, clears only the keys it knows.
+_OAUTH_ACTIVE_TTL = 600
 
 
 def _active_key(user_id: str) -> str:
-    # v2 since a flagged connection stopped counting: a v1 entry says yes for it.
-    return f"oauth_active:v2:{user_id}"
+    # v3 since migration 193 deleted the Claude sign-ins past every writer here:
+    # a v2 entry still says yes for one.
+    return f"oauth_active:v3:{user_id}"
 
 
-async def has_any_oauth_token(user_id: str) -> bool:
-    """Quick check: does the user have at least one working OAuth connection?
+async def has_any_oauth_token(user_id: str, providers: Collection[str]) -> bool:
+    """Quick check: does the user have a working connection to any of
+    ``providers``, the subscriptions this build signs in to? Another
+    provider's row, such as one a build before its removal stored, runs no turn.
 
     A connection that needs signing in is not one: it cannot pay for any turn,
     so the user is gated as one with no own credential until they reconnect.
@@ -395,9 +401,9 @@ async def has_any_oauth_token(user_id: str) -> bool:
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                "SELECT 1 FROM user_oauth_tokens WHERE user_id = %s AND provider <> %s "
+                "SELECT 1 FROM user_oauth_tokens WHERE user_id = %s AND provider = ANY(%s) "
                 "AND NOT COALESCE(needs_reauth_at >= updated_at, FALSE) LIMIT 1",
-                (user_id, CLAUDE_CODE_PROVIDER),
+                (user_id, list(providers)),
             )
             result = (await cur.fetchone()) is not None
 
@@ -419,7 +425,7 @@ async def invalidate_oauth_active_cache(user_id: str) -> None:
     try:
         cache = get_cache_client()
         if cache.enabled and cache.client:
-            # The v1 key too, for workers still on the code that reads it.
-            await cache.client.delete(_active_key(user_id), f"oauth_active:{user_id}")
+            # The v2 key too, for workers still on the code that reads it.
+            await cache.client.delete(_active_key(user_id), f"oauth_active:v2:{user_id}")
     except Exception:
         logger.debug("[oauth_tokens] oauth_active invalidation failed", exc_info=True)

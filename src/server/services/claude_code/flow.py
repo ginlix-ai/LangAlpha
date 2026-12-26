@@ -26,14 +26,16 @@ from pydantic import BaseModel
 
 from src.config.product import get_product
 from src.llms.claude_code import FEATURE, is_token_text, rows_available
-from src.server.services.oauth_signin import OAuthRefusal, PendingSignIn, exchange_failure
+from src.server.services.oauth_signin import OAuthRefusal, exchange_failure
 from src.server.models.claude_code import CodeBody, TokenBody
-from src.server.services import activity, claude_oauth
+from src.server.services import activity
 from src.server.services.activity import Action
 from src.server.services.features import user_feature_enabled
 from src.utils.cache.redis_cache import get_cache_client
 
+from . import setup_token
 from .checks import CHECK_CLEANUP_S, CHECK_S, MARGIN_S, Held, holds, require_works
+from .setup_token import PendingSignIn
 
 if TYPE_CHECKING:
     from harness.agent.claude_code.launcher import Launcher
@@ -192,7 +194,7 @@ def _minted_rejected() -> OAuthRefusal:
     )
 
 
-async def _mint(flow: PendingSignIn, raw: str, who: str) -> tuple[claude_oauth.SetupToken, str] | None:
+async def _mint(flow: PendingSignIn, raw: str, who: str) -> tuple[setup_token.SetupToken, str] | None:
     """Exchange the code pasted for ``flow`` for a setup token, and the
     sign-in's state; None when a paste just ahead of this one already saved
     this sign-in.
@@ -200,8 +202,8 @@ async def _mint(flow: PendingSignIn, raw: str, who: str) -> tuple[claude_oauth.S
     The grant also carries a refresh token, dropped as ``claude setup-token``
     drops it. A code works once: one Claude refused ends the sign-in, and so
     does one spent, whatever happens to the token next. An exchange failure
-    is read as claude-oauth reads it (``exchange_failure``): one asking again
-    can fix keeps the sign-in, any other ends it.
+    asking again can fix (``exchange_failure``) keeps the sign-in, any other
+    ends it.
     """
     try:
         stored, verifier, state = await flow.read()
@@ -212,8 +214,8 @@ async def _mint(flow: PendingSignIn, raw: str, who: str) -> tuple[claude_oauth.S
     code = flow.code(raw, state)
     try:
         async with asyncio.timeout(MINT_S):
-            minted = await claude_oauth.mint_setup_token(code, state, verifier)
-    except claude_oauth.UnexpectedGrant as e:
+            minted = await setup_token.mint(code, state, verifier)
+    except setup_token.UnexpectedGrant as e:
         await flow.claim(stored)
         logger.error(f"[claude_code] sign-in got an unexpected grant for {who}: {e}")
         raise OAuthRefusal(
@@ -257,7 +259,7 @@ def _record(home: TokenHome[BaseModel], action: Action) -> None:
 async def start_sign_in(home: TokenHome[BaseModel]) -> dict:
     """Start a sign-in as ``claude setup-token`` does; the page Claude shows
     after it gives the code ``finish_sign_in`` takes."""
-    started = await home.sign_in.start(claude_oauth.authorize_setup_token)
+    started = await home.sign_in.start()
     home.warm()
     logger.info(f"[claude_code] sign-in started for {home.who}")
     return started

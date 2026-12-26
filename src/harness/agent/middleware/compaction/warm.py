@@ -29,22 +29,13 @@ EXPIRY_MARGIN_S = 60
 #: The least share of the last request the provider must have read from its
 #: cache or written to it.
 MIN_CACHED_SHARE = 0.8
-#: Where a client keeps the address it calls, by the names they use.
-_ADDRESS_FIELDS = ("anthropic_api_url", "openai_api_base", "base_url")
 
 
 def _digest(request: ModelRequest) -> str:
     """What the thread's next request must match to open on the same entry:
-    ``request_digest``, the static prompt, and the account it is sent on, as
-    far as its client says."""
-    model = getattr(request.model, "bound", request.model)
+    ``request_digest`` and the static prompt."""
     system = request.system_message
-    account = [
-        type(model).__name__,
-        *(str(getattr(model, name, None)) for name in _ADDRESS_FIELDS),
-        str((getattr(model, "metadata", None) or {}).get("billing_type")),
-    ]
-    keyed = [request_digest(request), str(system.content) if system is not None else "", *account]
+    keyed = [request_digest(request), str(system.content) if system is not None else ""]
     return hashlib.sha256("\0".join(keyed).encode()).hexdigest()
 
 

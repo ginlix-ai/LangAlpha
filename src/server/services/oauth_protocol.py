@@ -1,6 +1,6 @@
-"""What every subscription sign-in (Codex, Claude, Grok) shares: the token set
+"""What every subscription sign-in (Codex, Grok) shares: the token set
 a token endpoint answers with, how its refusals read, and the device code flow
-(RFC 8628) Codex and Grok both sign in with.
+(RFC 8628) both sign in with.
 
 Each provider keeps only what is its own: endpoints, how its answers map onto
 these types, and its table of device-poll codes.
@@ -71,8 +71,8 @@ class OAuthPlanNoApiAccess(Exception):
 # Token-endpoint codes meaning this refresh token is dead for good. The three
 # ``refresh_token_*`` codes are the ones the official Codex CLI treats as
 # permanent (codex-rs/login/src/auth/manager.rs); ``invalid_refresh_token`` is
-# what auth.openai.com returns for an unknown token (401) and
-# ``invalid_grant`` what platform.claude.com returns (400), as probed.
+# what auth.openai.com returns for an unknown token (401), as probed, and
+# ``invalid_grant`` the standard's own (RFC 6749 5.2).
 _DEAD_TOKEN_CODES = frozenset({
     "invalid_grant",
     "invalid_refresh_token",

@@ -4,7 +4,6 @@ Pydantic models for infrastructure configuration.
 These models define the schema for config.yaml (infrastructure settings).
 """
 
-from datetime import date
 from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator, model_validator
@@ -472,11 +471,6 @@ class ClaudeCodeConfig(BaseModel):
         ge=256,
         description="Memory each Claude Code CLI on a cloud computer is counted at: its size's memory over this "
         "is how many it runs at once",
-    )
-    claude_oauth_ends_on: Optional[date] = Field(
-        default=None,
-        description="The day the Claude sign-in (claude-oauth) stops working on this deployment; set, the app "
-        "marks it legacy and asks the users signed in with it to move to Claude Code",
     )
 
 

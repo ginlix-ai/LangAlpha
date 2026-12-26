@@ -846,20 +846,6 @@
       "category": "closed_source",
       "reasoning_compat_group": "anthropic",
       "reasoning_binds_prefix": true,
-      "variants": {
-        "claude-oauth": {
-          "base_url": "https://api.anthropic.com",
-          "env_key": null,
-          "access_type": "oauth",
-          "display_name": "Claude",
-          "default_headers": {
-            "anthropic-beta": "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14",
-            "user-agent": "claude-cli/2.1.77",
-            "x-app": "cli"
-          },
-          "operator_channel": "system"
-        }
-      },
       "operator_channel": "system"
     },
     "claude-code": {

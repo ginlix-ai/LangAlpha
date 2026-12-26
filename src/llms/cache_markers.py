@@ -2,14 +2,13 @@
 
 The markers are placed by middleware every Anthropic route shares, so a
 policy that belongs to one route or to one call is applied to the whole
-request at once, as the client builds it: the subscription client's hour
-(``with_ttl``), and the markers a compaction call needs (``cache_scope``),
-which OpenRouter's Claude takes too (``scoped_messages``).
+request at once, as the client builds it: the markers a compaction call needs
+(``cache_scope``), which OpenRouter's Claude takes too (``scoped_messages``).
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Literal
@@ -63,7 +62,7 @@ def scoped(payload: dict[str, Any]) -> dict[str, Any]:
     if scope is None:
         return payload
     sent = {
-        key: value if key in _KEPT[scope] else _rewrite(value, lambda _marker: None)
+        key: value if key in _KEPT[scope] else _unmarked(value)
         for key, value in payload.items()
         if key != "cache_control"
     }
@@ -88,7 +87,7 @@ def scoped_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return messages
     system = "system" in _KEPT[scope]
     return [
-        message if system and message.get("role") == "system" else _rewrite(message, lambda _marker: None)
+        message if system and message.get("role") == "system" else _unmarked(message)
         for message in messages
     ]
 
@@ -116,27 +115,16 @@ def route_ttl_seconds(model: Any) -> int:
     return ttl_seconds(getattr(getattr(model, "bound", model), "cache_ttl", "5m"))
 
 
-def with_ttl(payload: dict[str, Any], ttl: str) -> dict[str, Any]:
-    """``payload`` with every cache marker asking for ``ttl``, as a copy.
-    Anthropic refuses a request whose lifetimes are out of order, so a
-    route's lifetime goes on every marker at once."""
-    return _rewrite(payload, lambda marker: {**marker, "ttl": ttl})
-
-
-def _rewrite(value: Any, marker: Callable[[dict[str, Any]], dict[str, Any] | None]) -> Any:
-    """``value`` with each cache marker under ``_MARKER_PATHS`` replaced by
-    ``marker`` of it, or dropped where that is None, as a copy: the payload
-    shares its marker dicts with the request state, which is not written to."""
+def _unmarked(value: Any) -> Any:
+    """``value`` without the cache markers under ``_MARKER_PATHS``, as a copy:
+    the payload shares its marker dicts with the request state, which is not
+    written to."""
     if isinstance(value, list):
-        return [_rewrite(item, marker) for item in value]
+        return [_unmarked(item) for item in value]
     if not isinstance(value, dict):
         return value
-    copied = {key: _rewrite(item, marker) if key in _MARKER_PATHS else item for key, item in value.items()}
-    current = copied.get("cache_control")
-    if isinstance(current, dict):
-        replaced = marker(current)
-        if replaced is None:
-            del copied["cache_control"]
-        else:
-            copied["cache_control"] = replaced
-    return copied
+    return {
+        key: _unmarked(item) if key in _MARKER_PATHS else item
+        for key, item in value.items()
+        if not (key == "cache_control" and isinstance(item, dict))
+    }

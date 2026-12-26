@@ -391,7 +391,7 @@ _MIX_EXPLICIT_CACHE = (0.00, 0.73, 0.23, 0.04)
 # openrouter-routed model on a platform card, so no call reaches this mix
 # through that route. The set stays literal because ``src/llms`` cannot import
 # from ``harness``.
-_EXPLICIT_CACHE_PROVIDERS = frozenset({"anthropic", "claude-oauth"})
+_EXPLICIT_CACHE_PROVIDERS = frozenset({"anthropic"})
 
 # What one call bills at, per 1M tokens, on the model carrying most of our
 # traffic. A constant rather than a live lookup on that model: a vendor price
