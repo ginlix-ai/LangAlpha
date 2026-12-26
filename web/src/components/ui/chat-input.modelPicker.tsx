@@ -694,7 +694,7 @@ function ModelRow({ model, rowRef, metadata, payer, selected, favorite, status, 
           <span className="flex min-w-0 flex-1 items-center gap-2">
             <MarkedModelName provider={provider} name={name} nameClassName="min-w-0 truncate" wholeOnHover />
           </span>
-          <PayerBadge payer={payer} markLegacy={false} />
+          <PayerBadge payer={payer} />
           {tag && <span className="flex-none text-xs text-(--color-text-tertiary)">{tag}</span>}
           {/* The check and the star share one place: the current model shows
               its check until the row is hovered or reached by keyboard, when the star

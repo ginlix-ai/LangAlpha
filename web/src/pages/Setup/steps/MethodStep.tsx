@@ -16,7 +16,7 @@ import { getCurrentUser } from '@/api/user';
 import { RemoveAccessDialog } from '@/components/modelAccess/RemoveAccessDialog';
 import { BrandMark } from '@/pages/ChatAgent/components/mcp/BrandMark';
 import { llmProviderArt } from '@/lib/providerArt';
-import { SUBSCRIPTIONS } from '@/api/oauth';
+import { SIGN_IN_PLANS } from '@/api/oauth';
 import type { AccessType } from '@/components/model/types';
 import type { AccountPolicy } from '@/types/api';
 import { isPlatformMode } from '@/config/hostMode';
@@ -48,7 +48,7 @@ function MethodMark({ method }: { method: Method }) {
   if (method === 'oauth') {
     return (
       <span className="flex shrink-0 gap-1">
-        {SUBSCRIPTIONS.map((s) => <BrandMark key={s.provider} name={s.provider} art={llmProviderArt(s.provider)} size="xs" />)}
+        {SIGN_IN_PLANS.map((p) => <BrandMark key={p} name={p} art={llmProviderArt(p)} size="xs" />)}
       </span>
     );
   }

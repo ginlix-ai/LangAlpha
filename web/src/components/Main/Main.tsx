@@ -8,7 +8,7 @@ import { useSyncUserLocale } from '@/hooks/useSyncUserLocale';
 import { ContextOverflowPill } from '@/components/ui/ContextOverflowPill';
 import NetworkBanner from '@/components/NetworkBanner/NetworkBanner';
 import RulesUnknownBanner from '@/components/organization/RulesUnknownBanner';
-import ClaudeCodeAnnouncement from '@/components/ClaudeCodeAnnouncement/ClaudeCodeAnnouncement';
+import ClaudeSignInRetired from '@/components/ClaudeSignInRetired/ClaudeSignInRetired';
 import { StaleBuildBoundary } from '@/components/StaleBuildBoundary';
 import { lazyWithMotion, preloadableLazy } from '@/lib/lazyWithMotion';
 import { OPENING_SECTION, PACK_ROUTES, turnAwayPathFor, warmOrderFor, type AppSection, type BaseSection } from '@/lib/appRoutes';
@@ -211,7 +211,7 @@ function Main() {
     <div className="main">
       <NetworkBanner />
       <RulesUnknownBanner />
-      <ClaudeCodeAnnouncement />
+      <ClaudeSignInRetired />
       {/* Keep the route mounted across resizes. It must shrink under banners,
           and the mobile dashboard needs a flex column to constrain its height. */}
       <div className="h-full min-h-0 max-md:flex max-md:flex-col">

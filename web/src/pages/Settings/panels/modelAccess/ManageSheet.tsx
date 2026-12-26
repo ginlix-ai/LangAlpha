@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { SERVER_KEY, type ConfiguredProvider } from '@/hooks/useConfiguredProviders';
 import { isSubscriptionProvider, type SubscriptionProvider } from '@/api/oauth';
-import { ClaudeConnect } from '@/components/modelAccess/ClaudeConnect';
 import { DeviceConnect } from '@/components/modelAccess/DeviceConnect';
 import { ModelPickerList } from '@/components/modelAccess/ModelPicker';
 import { useModelPicker } from '@/components/modelAccess/useModelPicker';
@@ -12,21 +11,6 @@ import { QuietNote } from '@/components/modelAccess/parts';
 import type { KeyOption } from '@/components/modelAccess/providerOptions';
 import { KeySheet } from './KeySheet';
 import { keyDetail } from './keyDetail';
-
-/** The sign-in for a subscription: a code approved on the provider's page, or Claude's paste-back. */
-export function SubscriptionFlow({
-  provider,
-  onConnected,
-  onCancel,
-}: {
-  provider: SubscriptionProvider;
-  onConnected: () => void;
-  onCancel?: () => void;
-}) {
-  return provider === 'claude-oauth'
-    ? <ClaudeConnect onConnected={onConnected} onCancel={onCancel} />
-    : <DeviceConnect provider={provider} onConnected={onConnected} onCancel={onCancel} />;
-}
 
 /** A connection's own view: its account or key, then which of its models are on the list. */
 export function ManageSheet({
@@ -65,7 +49,7 @@ export function ManageSheet({
     return (
       <div className="flex flex-col gap-4">
         {needsReauth && <QuietNote>{t('models:modelAccess.reconnectNote')}</QuietNote>}
-        <SubscriptionFlow provider={subscription} onConnected={done} onCancel={needsReauth ? undefined : done} />
+        <DeviceConnect provider={subscription} onConnected={done} onCancel={needsReauth ? undefined : done} />
         {needsReauth && (
           <div className="border-t pt-4" style={{ borderColor: 'var(--color-border-muted)' }}>
             <Button type="button" variant="ghost" size="sm" tone="danger" onClick={onRemove} style={{ color: 'var(--color-loss)' }}>

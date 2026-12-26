@@ -142,7 +142,7 @@ const SCENARIOS: Scenario[] = [
   { id: 'quiet', label: 'Nothing to say', usage: true },
   { id: 'picker-claude', label: 'Picker: Claude on credits, pane beside the list', picker: { model: 'claude-sonnet-5-5', effort: 'high' } },
   { id: 'picker-codex', label: 'Picker: a Codex model on a plan, with speed', picker: { model: 'gpt-6.2-sol-oauth', fast: true } },
-  { id: 'picker-subscription', label: 'Picker: Claude on a Claude plan, no marks or price', picker: { model: 'claude-opus-5-5-oauth' } },
+  { id: 'picker-subscription', label: 'Picker: Claude on Claude Code, no marks or price', picker: { model: 'claude-opus-5-5-code' } },
   { id: 'picker-long', label: 'Picker: a custom model with a long name', picker: { model: 'nousresearch/hermes-5-405b-instruct-2026-10-preview' } },
   { id: 'picker-estimate', label: 'Picker: a model with no measured figure, estimated marks', picker: { model: 'qwen-coder-next' } },
   { id: 'picker-bound', label: 'Picker: a default level carried from the one above (an upper bound)', picker: { model: 'claude-fable-5-2' } },
@@ -176,8 +176,8 @@ const MODELS: Record<string, ModelMetadataEntry> = {
     display_name: 'Claude Fable 5.2', provider: 'anthropic', reasoning_efforts: FIVE, reasoning_effort_default: 'medium',
     task_cost: tc({ low: 3.77, medium: [11.04, false], high: 11.04, xhigh: 18.02, max: 32.26 }), pricing: { input: 8, output: 40 },
   },
-  'claude-opus-5-5-oauth': {
-    display_name: 'Claude Opus 5.5', provider: 'claude-oauth', reasoning_efforts: FIVE, reasoning_effort_default: 'medium',
+  'claude-opus-5-5-code': {
+    display_name: 'Claude Opus 5.5', provider: 'claude-code', reasoning_efforts: FIVE, reasoning_effort_default: 'medium',
     task_cost: tc({ low: 1.14, medium: 2.76, high: 3.77, xhigh: 7.16, max: 12.38 }), pricing: { input: 4, output: 20 },
   },
   'gpt-6.2-sol-oauth': {
@@ -207,14 +207,14 @@ const MODELS: Record<string, ModelMetadataEntry> = {
 };
 const PAYERS: Record<string, Payer> = {
   'claude-sonnet-5-5': 'credits', 'claude-opus-5-5': 'credits', 'claude-haiku-5-5': 'credits', 'claude-fable-5-2': 'credits',
-  'claude-opus-5-5-oauth': 'subscription:claude-oauth',
+  'claude-opus-5-5-code': 'subscription:claude-code',
   'gpt-6.2-sol-oauth': 'subscription:codex-oauth', 'gpt-6-luna-oauth': 'subscription:codex-oauth',
   'deepseek-flash': 'credits', 'glm-5.3': 'credits', 'qwen-coder-next': 'own_key',
   'nousresearch/hermes-5-405b-instruct-2026-10-preview': 'own_key',
 };
 const GROUPS = modelGroups({
   models: {
-    anthropic: { display_name: 'Anthropic', models: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-2', 'claude-opus-5-5-oauth'] },
+    anthropic: { display_name: 'Anthropic', models: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-2', 'claude-opus-5-5-code'] },
     openai: { display_name: 'OpenAI', models: ['gpt-6.2-sol-oauth', 'gpt-6-luna-oauth'] },
     deepseek: { display_name: 'DeepSeek', models: ['deepseek-flash'] },
     'z-ai': { display_name: 'Z.ai', models: ['glm-5.3'] },
@@ -223,7 +223,7 @@ const GROUPS = modelGroups({
   },
   payers: PAYERS,
 });
-const FAVORITES = ['claude-sonnet-5-5', 'claude-opus-5-5', 'gpt-6.2-sol-oauth', 'claude-haiku-5-5', 'deepseek-flash', 'glm-5.3', 'qwen-coder-next', 'nousresearch/hermes-5-405b-instruct-2026-10-preview', 'claude-fable-5-2', 'claude-opus-5-5-oauth'];
+const FAVORITES = ['claude-sonnet-5-5', 'claude-opus-5-5', 'gpt-6.2-sol-oauth', 'claude-haiku-5-5', 'deepseek-flash', 'glm-5.3', 'qwen-coder-next', 'nousresearch/hermes-5-405b-instruct-2026-10-preview', 'claude-fable-5-2', 'claude-opus-5-5-code'];
 
 const CATALOG = { metadata: MODELS, payers: PAYERS, isLoading: false, unread: false };
 const dismissOffer = log('offer dismissed');

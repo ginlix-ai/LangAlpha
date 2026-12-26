@@ -276,11 +276,9 @@ function SubscriptionStep({ flow }: { flow: Flow }) {
     <div>
       {flow.first && flow.answers && <AnswersStrip answers={flow.answers} />}
       <WizardStepHeader titleId={headingId} title={t('setup:answers.model.subTitle')} helper={t('setup:answers.model.subLead')} />
-      {/* The legacy Claude sign-in is left to Settings: Claude Code is an answer of its own. */}
       <SubscriptionChoices
         planGroups={ownKeys ? planGroups : []}
         configured={configured}
-        claudeSignIn={false}
         signIns={allows(policy, RULE.ownSubscriptions)}
         onPickSignIn={(provider) => goOn({
           method: 'oauth', list: 'oauth', provider, displayName: t(`models:modelAccess.${subscriptionKey(provider)}.name`), modelsFrom: provider,

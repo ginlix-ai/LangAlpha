@@ -57,7 +57,6 @@ export const CLAUDE_CODE_DOCS = CLAUDE_CODE_DOCS_URL ? {
   requirements: `${CLAUDE_CODE_DOCS_URL}#requirements`,
   whereItRuns: `${CLAUDE_CODE_DOCS_URL}#where-it-runs-and-when-it-can-run`,
   setUp: `${CLAUDE_CODE_DOCS_URL}#set-it-up`,
-  fromClaudeSignIn: `${CLAUDE_CODE_DOCS_URL}#moving-from-the-claude-sign-in`,
 } as const : null;
 
 const TOKEN_ADDED: ReadonlySet<ClaudeCodeSetupState> = new Set(['connected', 'checking', 'refused', 'offline']);

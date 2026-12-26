@@ -248,11 +248,11 @@ type SignIn =
 const EXPIRED: Refusal = { code: 'no_pending_flow', message: '', retryable: false };
 
 /**
- * Signs in to Claude in a tab the user opens from here, as ClaudeConnect
- * does, so no popup blocker stands in the way, then takes the code Claude's
- * page shows, which the server turns into a setup token of its own and
- * checks before saving. A refusal the same code cannot get past starts the sign-in over,
- * since the code is spent; any other leaves the code to fix or send again.
+ * Signs in to Claude in a tab the user opens from here, so no popup blocker
+ * stands in the way, then takes the code Claude's page shows, which the server
+ * turns into a setup token of its own and checks before saving. A refusal the
+ * same code cannot get past starts the sign-in over, since the code is spent;
+ * any other leaves the code to fix or send again.
  */
 function SignInSection({ routes, intro, onSaved, submitting, setSubmitting, waiting = false }: {
   routes: TokenRoutes;
@@ -349,7 +349,7 @@ function SignInSection({ routes, intro, onSaved, submitting, setSubmitting, wait
         )}
         <Button type="button" onClick={start} disabled={starting || waiting} aria-busy={starting} className="gap-1.5">
           {starting && <Loader size={14} className="text-current" />}
-          {starting ? t('models:modelAccess.claude.starting') : t('models:modelAccess.claudeCode.signIn.start')}
+          {starting ? t('models:modelAccess.claudeCode.signIn.starting') : t('models:modelAccess.claudeCode.signIn.start')}
         </Button>
       </section>
     );
@@ -371,10 +371,10 @@ function SignInSection({ routes, intro, onSaved, submitting, setSubmitting, wait
           used={pending.opened}
           onOpen={() => setPhase((p) => (p.kind === 'code' ? { ...p, opened: true } : p))}
         >
-          {t(pending.opened ? 'models:modelAccess.claude.openAgain' : 'models:modelAccess.claude.open')}
+          {t(pending.opened ? 'models:modelAccess.claudeCode.signIn.openAgain' : 'models:modelAccess.claudeCode.signIn.open')}
         </OpenProviderLink>
         <span className="text-xs" style={{ color: 'var(--color-text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
-          {t('models:modelAccess.claude.expiresIn', { time: countdown(pending.deadline - now) })}
+          {t('models:modelAccess.claudeCode.signIn.expiresIn', { time: countdown(pending.deadline - now) })}
         </span>
       </div>
       <div className="flex flex-col gap-1.5">
@@ -403,7 +403,7 @@ function SignInSection({ routes, intro, onSaved, submitting, setSubmitting, wait
           />
           <Button type="submit" disabled={!value || submitting || waiting} aria-busy={submitting} className="shrink-0 gap-1.5">
             {submitting && <Loader size={14} className="text-current" />}
-            {submitting ? t('models:modelAccess.claudeCode.checking') : t('models:modelAccess.claude.submit')}
+            {submitting ? t('models:modelAccess.claudeCode.checking') : t('models:modelAccess.claudeCode.signIn.submit')}
           </Button>
         </div>
         {refusal && (
