@@ -16,6 +16,7 @@ import { usePreferences } from '@/hooks/usePreferences';
 import { useLocale } from '@/hooks/useLocale';
 import { compactNumber } from '@/lib/format';
 import { readReplyScroll } from '@/lib/replyScroll';
+import { ThreadCommandsContext } from '../../ChatAgent/components/commands/threadCommandsContext';
 import { LiveMessageList } from '../../ChatAgent/components/MessageList';
 import { MessageActionsProvider } from '../../ChatAgent/components/messageList/MessageActionsContext';
 import { useMessageActionBundles } from '../../ChatAgent/components/chatView/useMessageActionBundles';
@@ -936,7 +937,10 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
         notices={notices}
       />
 
-      <MarketDetailDialog payload={hidden ? null : dialogPayload} onClose={handleCloseDialog} getToolCallProcess={getToolCallProcess} />
+      {/* What a running command has printed is read off the thread it runs in. */}
+      <ThreadCommandsContext value={realThreadId ?? null}>
+        <MarketDetailDialog payload={hidden ? null : dialogPayload} onClose={handleCloseDialog} getToolCallProcess={getToolCallProcess} />
+      </ThreadCommandsContext>
     </div>
   );
 }

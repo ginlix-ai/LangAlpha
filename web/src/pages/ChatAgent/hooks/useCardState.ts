@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { type SubagentTokenUsage, ZERO_USAGE } from '../utils/tokenUsage';
 import { isTerminalStatus } from '../session/subagents/subagentStatus';
 import { createFrameQueue } from '../session/stream/frameQueue';
+import { endCalls } from '../session/stream/openCalls';
 import { withoutPending } from '../session/stream/toolCallChunks';
 
 // --- Card-level types ---
@@ -165,13 +166,7 @@ export function useCardState(initialCards: CardsMap = {}): UseCardStateResult {
             if (msg.role !== 'assistant') return msg;
             // A call still preparing never lands now, so its row goes too.
             const m: SubagentMessage = { ...withoutPending(msg), isStreaming: false };
-            if (m.toolCallProcesses) {
-              const procs = { ...m.toolCallProcesses };
-              for (const [id, proc] of Object.entries(procs)) {
-                if (proc.isInProgress) procs[id] = { ...proc, isInProgress: false, isComplete: true };
-              }
-              m.toolCallProcesses = procs;
-            }
+            if (m.toolCallProcesses) m.toolCallProcesses = endCalls(m.toolCallProcesses);
             if (m.reasoningProcesses) {
               const rps = { ...m.reasoningProcesses };
               for (const [id, rp] of Object.entries(rps)) {

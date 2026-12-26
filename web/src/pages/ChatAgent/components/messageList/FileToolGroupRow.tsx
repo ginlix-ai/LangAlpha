@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { getToolIcon, getCompletedRowTitle, getCompletedSummary, isFailedCall, isPlainFileToolPath } from '../toolDisplayConfig';
 import { classifyAgentPath, ranElsewhere } from '../../utils/agentPaths';
 import { driveDestination } from '../../utils/agentArtifactRouting';
+import { isCallOut } from '../callState';
 import { RunningLine } from './ToolCallRow';
 import { RowIcon, FailedIconBadge, MoreInFlight } from './ActivityRowParts';
 import { FoldPanel } from './FoldPanel';
@@ -25,10 +26,12 @@ interface FileToolGroupRowProps {
   isStreaming?: boolean;
 }
 
-// The panel reads this computer. A URL, a different machine or a Drive
-// the viewer cannot open leaves the original call as the destination.
+// The panel reads this computer. A URL, a different machine, a Drive the
+// viewer cannot open or a file not written yet leaves the original call as
+// the destination.
 function fileTab(call: ToolActivityItem, path: string, drive: boolean) {
   if (ranElsewhere(call.toolCall?.args)) return null;
+  if (call.toolName === 'Write' && isCallOut(call)) return null;
   if (call.toolName === 'Read' && /^https?:\/\//i.test(path)) return null;
   const info = classifyAgentPath(path, call.root);
   if (driveDestination(info)) return drive ? 'drive' : null;
@@ -107,7 +110,7 @@ export const FileToolGroupRow = memo(function FileToolGroupRow({ items, onOpenFi
           and closes with them instead of landing whole on the first frame. */}
       <div className="titem-body" style={{ gap: 0 }}>
         <SwapCell swapKey={runningSingle ? 'running' : 'settled'} layerClassName="titem-line flex-wrap gap-y-[4px]">
-          {runningSingle ? <><RunningLine item={item} onOpenPill={singleAction.onClick} /><MoreInFlight /></> : <>
+          {runningSingle ? <><RunningLine item={item} onOpen={singleAction.onClick} /><MoreInFlight /></> : <>
             {pills.length > 0 ? <span className="titem-title">{title}</span>
                 : <button type="button" {...singleAction} className="titem-title titem-title-button">{title}</button>}
             {pills.map(({ path, label, action }) => <span key={path} className="titem-pill-wrap">

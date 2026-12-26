@@ -267,11 +267,11 @@ export async function fetchCommands(threadId: string): Promise<CommandsResponse>
 }
 
 /** What a running call's command, or a background command, has printed so far. */
-export async function fetchCommandOutput(threadId: string, source: CommandOutputSource): Promise<CommandOutput> {
+export async function fetchCommandOutput(threadId: string, source: CommandOutputSource, signal?: AbortSignal): Promise<CommandOutput> {
   const thread = `/api/v1/threads/${threadId}`;
   const { data } = 'commandId' in source
-    ? await api.get<CommandOutput>(`${thread}/commands/${encodeURIComponent(source.commandId)}/output`)
-    : await api.get<CommandOutput>(`${thread}/call-output`, { params: { tool_call_id: source.toolCallId, agent: source.agent } });
+    ? await api.get<CommandOutput>(`${thread}/commands/${encodeURIComponent(source.commandId)}/output`, { signal })
+    : await api.get<CommandOutput>(`${thread}/call-output`, { params: { tool_call_id: source.toolCallId, agent: source.agent }, signal });
   return data;
 }
 

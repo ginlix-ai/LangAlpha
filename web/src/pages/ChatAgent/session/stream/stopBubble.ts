@@ -2,6 +2,7 @@ import type { StructuredError } from '@/utils/rateLimitError';
 import type { EarlyEnd, TurnStop } from '@/types/chat';
 import { failAssistantMessage, finalizeAssistantMessage } from './finalizeMessage';
 import { continuationChain, endBearer, holdsContent } from './continuedBubbles';
+import { endOpenCalls } from './openCalls';
 import { withoutStreamDrafts } from './toolCallChunks';
 import type { MessageRecord, SetMessages } from '../../hooks/utils/types';
 import type { StreamRefs } from '../streamRefs';
@@ -53,16 +54,6 @@ export function withThoughtTokens<T extends MessageRecord>(msg: T, reasoningId: 
   return { ...msg, reasoningProcesses: { ...thoughts, [reasoningId]: { ...thoughts[reasoningId], tokens } } };
 }
 
-// Always-live tools (TaskOutput, WebFetch) spin off `isInProgress` whatever
-// `isStreaming` says, so their rows fold here too.
-function closeToolRows(msg: MessageRecord): Record<string, MessageRecord> {
-  const tp: Record<string, MessageRecord> = {};
-  for (const [id, val] of Object.entries((msg.toolCallProcesses as Record<string, MessageRecord>) || {})) {
-    tp[id] = val.isInProgress ? { ...val, isInProgress: false, isComplete: true } : val;
-  }
-  return tp;
-}
-
 // Closes every open thought as handleReasoningSignal closes the current one,
 // since a reconnect starts with no current thought and so cannot name one the
 // dropped stream left open.
@@ -91,9 +82,9 @@ function closeThoughts(msg: MessageRecord, completedAt: number, fromBacklog: boo
  * that holds the turn's content: the stream's own, or when a reconnect's
  * bubble holds nothing yet, the nearest bubble it continues that does, and the
  * first of them when none does. A stop or a failure cuts the model call off
- * with none of the closes a finished one sends, so the rows it left open close
- * on every bubble of the chain, thoughts included, which after a drop no
- * stream can close any more; the partial tool call it was writing is dropped,
+ * with none of the closes a finished one sends, so the thoughts it left open
+ * close on every bubble of the chain, which after a drop no stream can close
+ * any more, and the calls it left out end; the partial tool call it was writing is dropped,
  * since it never ran.
  */
 function settleTurnEnd(
@@ -113,13 +104,12 @@ function settleTurnEnd(
     const settled = new Map(chain.map((msg): [string, MessageRecord] => {
       const closed = withoutStreamDrafts({
         ...msg,
-        toolCallProcesses: closeToolRows(msg),
         reasoningProcesses: closeThoughts(msg, closedAt, fromBacklog),
       });
       if (msg !== target) return [msg.id as string, msg.isStreaming ? finalizeAssistantMessage(closed, 'disconnected') : closed];
       return [msg.id as string, settle(closed)];
     }));
-    return prev.map((msg) => settled.get(msg.id as string) ?? msg);
+    return endOpenCalls(prev.map((msg) => settled.get(msg.id as string) ?? msg));
   });
 }
 

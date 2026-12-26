@@ -341,10 +341,9 @@ export const queryKeys = {
     // The commands that outlasted their tool's wait and ran on in the
     // background. Under the prefix for the same reason as the wakeups.
     commands:    (threadId: string) => [...queryKeys.threads.all, 'commands', threadId],
-    // What a command has printed, read while the call showing it is open;
-    // `running` apart, so its end reads the last of it.
-    commandOutput: (threadId: string, source: CommandOutputSource | null, running: boolean) =>
-      [...queryKeys.threads.all, 'commandOutput', threadId, source, running],
+    // What a command has printed, read while the call showing it is open.
+    commandOutput: (threadId: string, source: CommandOutputSource | null) =>
+      [...queryKeys.threads.all, 'commandOutput', threadId, source],
     // The live progress of every job the server follows in the thread, read
     // while a turn or command runs. Under the prefix for the same reason.
     progress:    (threadId: string) => [...queryKeys.threads.all, 'progress', threadId],

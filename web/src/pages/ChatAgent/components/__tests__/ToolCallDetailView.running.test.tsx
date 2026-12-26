@@ -26,6 +26,33 @@ const view = (proc: ToolCallProcessRecord, active = true) => (
 beforeEach(() => { fetchCommandOutput.mockReset(); });
 
 describe('a running call', () => {
+  it('keeps what its command printed once that ends, until the result lands', async () => {
+    fetchCommandOutput.mockResolvedValueOnce({ running: true, output: 'row 1\n', truncated: false });
+    fetchCommandOutput.mockResolvedValue({ running: false, output: '', truncated: false });
+    renderWithProviders(view(call()));
+    await screen.findByLabelText('Output');
+    await waitFor(() => expect(fetchCommandOutput.mock.calls.length).toBeGreaterThan(1), { timeout: 4000 });
+    expect(screen.getByLabelText('Output')).toHaveTextContent('row 1');
+  });
+
+  it('shows nothing an earlier call of its id printed', async () => {
+    fetchCommandOutput.mockResolvedValueOnce({ running: true, output: 'earlier\n', truncated: false });
+    const first = renderWithProviders(view(call()));
+    expect(await screen.findByText(/earlier/)).toBeInTheDocument();
+    first.rerender(<ThemeProvider>{null}</ThemeProvider>);
+    await new Promise((r) => setTimeout(r, 0));
+    fetchCommandOutput.mockReturnValue(new Promise(() => {}));
+    first.rerender(view(call()));
+    expect(screen.queryByText(/earlier/)).not.toBeInTheDocument();
+  });
+
+  it('says it waits for the user while its turn does, with no clock and no read', () => {
+    renderWithProviders(view(call({ isPaused: true })));
+    expect(screen.getByText('Waiting for you')).toBeInTheDocument();
+    expect(screen.queryByText('Running')).not.toBeInTheDocument();
+    expect(fetchCommandOutput).not.toHaveBeenCalled();
+  });
+
   it('shows its command and its output so far, then its result in the same box', async () => {
     fetchCommandOutput.mockResolvedValue({ running: true, output: 'row 1\n', truncated: false, elapsed_s: 3 });
     const { rerender } = renderWithProviders(view(call({ _agent: 'task:abc' })));
@@ -33,12 +60,19 @@ describe('a running call', () => {
     expect(screen.getByRole('button', { name: 'Input' })).toHaveAttribute('aria-expanded', 'true');
     const box = await screen.findByLabelText('Output');
     expect(box).toHaveTextContent('row 1');
-    expect(fetchCommandOutput).toHaveBeenCalledWith(THREAD, { toolCallId: 'call_1', agent: 'task:abc' });
+    expect(fetchCommandOutput).toHaveBeenCalledWith(THREAD, { toolCallId: 'call_1', agent: 'task:abc' }, expect.anything());
 
     rerender(view(call({ isInProgress: false, isComplete: true, toolCallResult: { content: 'row 1\nrow 2' } })));
     expect(screen.getByLabelText('Output')).toBe(box);
     expect(box).toHaveTextContent('row 1 row 2');
     expect(screen.queryByText('Running')).not.toBeInTheDocument();
+  });
+
+  it('reads the command it waits on again, by that command', async () => {
+    fetchCommandOutput.mockResolvedValue({ running: true, output: 'row 9\n', truncated: false });
+    renderWithProviders(view(call({ _agent: 'task:abc', toolCall: { id: 'c2', args: { wait_for: 'bg-7' } } })));
+    expect(await screen.findByLabelText('Output')).toHaveTextContent('row 9');
+    expect(fetchCommandOutput).toHaveBeenCalledWith(THREAD, { commandId: 'bg-7' }, expect.anything());
   });
 
   it('says nothing is printed yet', async () => {
@@ -87,10 +121,30 @@ it('a command that moved to the background shows its own output, not the note th
     isInProgress: false, isComplete: true, toolCallResult: { content: 'Moved to the background', artifact: { command_id: 'bg-1' } },
   })));
   expect(await screen.findByText(/cache written/)).toBeInTheDocument();
-  expect(fetchCommandOutput).toHaveBeenCalledWith(THREAD, { commandId: 'bg-1' });
+  expect(fetchCommandOutput).toHaveBeenCalledWith(THREAD, { commandId: 'bg-1' }, expect.anything());
+});
+
+it('a command a subagent set aside shows its output while it runs, and its note once it cannot be read', async () => {
+  const setAside = call({
+    _agent: 'task:abc', isInProgress: false, isComplete: true, toolCallResult: { content: 'Set aside', artifact: { command_id: 'bg-1', set_aside: true } },
+  });
+  fetchCommandOutput.mockResolvedValue({ running: true, output: 'row 3\n', truncated: false });
+  const { unmount } = renderWithProviders(view(setAside));
+  expect(await screen.findByText(/row 3/)).toBeInTheDocument();
+  unmount();
+  fetchCommandOutput.mockRejectedValue(Object.assign(new Error('Not Found'), { response: { status: 404 } }));
+  renderWithProviders(view(setAside));
+  expect(await screen.findByText(/Set aside/)).toBeInTheDocument();
 });
 
 it('a call cut off before it answered says so', () => {
   renderWithProviders(view(call({ isInProgress: false, isComplete: true })));
-  expect(screen.getByText(/ended before returning a result/)).toBeInTheDocument();
+  expect(screen.getByText('No result came back.')).toBeInTheDocument();
+});
+
+it('output holding a code fence stays one block', () => {
+  renderWithProviders(view(call({ isInProgress: false, isComplete: true, toolCallResult: { content: 'a\n```\n# not a heading' } })));
+  expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+  expect(document.querySelectorAll('pre')).toHaveLength(1);
+  expect(document.querySelector('pre')).toHaveTextContent('a ``` # not a heading');
 });

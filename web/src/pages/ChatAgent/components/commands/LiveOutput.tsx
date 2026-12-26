@@ -43,8 +43,8 @@ export function LiveOutput({ text, truncated, fill }: { text: string; truncated:
   );
 }
 
-/** The output box before there is output: one quiet line saying when there will be. */
-export function OutputPending({ children }: { children?: React.ReactNode }): React.ReactElement {
+/** The output box with no output in it: one quiet line saying when there will be, or that there is none. */
+export function OutputNote({ children }: { children?: React.ReactNode }): React.ReactElement {
   return (
     <p className="m-0 min-h-[3.25rem] rounded-lg border border-(--color-border-muted) bg-(--color-bg-code) p-4 text-[0.8125rem] leading-normal text-(--color-text-tertiary)">
       {children}

@@ -334,8 +334,8 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
   }, [turned]);
 
   const live = React.useMemo(
-    () => liveTurns(turned, newestTurn, !!isLoading, (message) => project(message).hasPinnedLive),
-    [turned, newestTurn, isLoading, project],
+    () => liveTurns(turned, newestTurn, !!isLoading),
+    [turned, newestTurn, isLoading],
   );
 
 
@@ -428,19 +428,10 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
       const { opener = null, replies: bubbles = [] } = spans.get(turnIndex) ?? {};
       const contents = bubbles.map((b) => project(visible[b].message));
       const isLive = running.has(turnIndex);
-      // A pinned call outlives the stream that launched it, so the stream-close
-      // stamp was taken before the turn's work was done and a fold reading it
-      // counts backwards, from `Working for 2m` to `Worked for 5s`. The server's
-      // own stamp still wins outright; this only sharpens the local fallback.
       const endStamp = endStamps.get(turnIndex) ?? message;
-      const observedEnd = messageTimeMs(endStamp.completionObservedAt);
-      const localEnd = contents.reduce<number | undefined>(
-        (end, content) => (content.pinnedSettledAt !== null && (end === undefined || content.pinnedSettledAt > end)
-          ? content.pinnedSettledAt
-          : end),
-        observedEnd,
-      );
-      const completedAt = live.has(turnIndex) ? undefined : messageTimeMs(endStamp.completedAt) ?? localEnd;
+      const completedAt = live.has(turnIndex)
+        ? undefined
+        : messageTimeMs(endStamp.completedAt) ?? messageTimeMs(endStamp.completionObservedAt);
       if (completedAt !== undefined) ends.set(turnIndex, completedAt);
       const start = startedAt.get(turnIndex);
       const pos = bubbles[0];

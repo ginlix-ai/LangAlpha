@@ -9,7 +9,25 @@ export function callStartedAt(proc: ToolCallProcessRecord | undefined): number |
   return typeof at === 'number' && at > EPOCH_FLOOR_MS ? at : undefined;
 }
 
-/** Whether a call is still out: made, with nothing back yet and its turn still going. */
-export function isCallRunning(proc: ToolCallProcessRecord): boolean {
+/** The part of a call's record that says where it stands. */
+export interface CallState {
+  isInProgress?: boolean;
+  /** Its turn stopped until the user answers. */
+  isPaused?: boolean;
+  isComplete?: boolean;
+  toolCallResult?: unknown;
+}
+
+/**
+ * Whether a call may still answer: made, with nothing back yet, its turn not
+ * over. The record alone says so (`openCalls.ts` keeps it true), so its row
+ * and its panel cannot disagree.
+ */
+export function isCallOut(proc: CallState): boolean {
   return !!proc.isInProgress && !proc.isComplete && !proc.toolCallResult;
+}
+
+/** Whether a call that is out is running, rather than stopped until the user answers. */
+export function isCallRunning(proc: CallState): boolean {
+  return isCallOut(proc) && !proc.isPaused;
 }

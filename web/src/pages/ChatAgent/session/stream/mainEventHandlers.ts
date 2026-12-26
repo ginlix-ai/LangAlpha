@@ -429,8 +429,6 @@ export function handleToolCallResult({ assistantMessageId, toolCallId, result, r
           isInProgress: false,
           isComplete: true,
           isFailed,
-          // When this call is one of `ALWAYS_LIVE_TOOLS`, it is what kept the
-          // turn live past the end of the stream, so it is also what ends it.
           _settledAt: settledAt,
         };
       } else {

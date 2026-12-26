@@ -236,23 +236,20 @@ export function newestTurnStart(messages: readonly (TurnLike & { timestamp?: unk
  * The turns still working, which the fold rows and the quiet fold both read.
  * The newest turn while the session streams: a bubble's own `isStreaming` is
  * per model call, and the session's `isLoading` spans the whole turn, tool
- * execution included. Any turn with a bubble streaming. And any turn with a
- * call pinned live past the stream that launched it (a background task),
- * whose process row is the only sign the work is still going. Read from the
- * raw projection, as the newest turn is: between two model calls a running
+ * execution included. And any turn with a bubble streaming. Read from the raw
+ * projection, as the newest turn is: between two model calls a running
  * turn may paint no bubble at all.
  */
 export function liveTurns<M extends TurnLike & { isStreaming?: unknown }>(
   projected: readonly ProjectedMessage<M>[],
   newest: number | null,
   isLoading: boolean,
-  pinnedLive: (message: M) => boolean,
 ): Set<number> {
   const live = new Set<number>();
   if (isLoading && newest !== null) live.add(newest);
   for (const { message, turnIndex } of projected) {
     if (message.role !== 'assistant' || turnIndex === null || live.has(turnIndex)) continue;
-    if (message.isStreaming || pinnedLive(message)) live.add(turnIndex);
+    if (message.isStreaming) live.add(turnIndex);
   }
   return live;
 }

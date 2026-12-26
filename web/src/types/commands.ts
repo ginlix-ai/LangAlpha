@@ -43,7 +43,8 @@ export interface CommandStopResponse {
   command?: CommandRun | null;
 }
 
-/** What a command has printed so far: the newest whole lines of its log. */
+/** What a command has printed so far: the newest of its log, from the
+ *  start of a line. */
 export interface CommandOutput {
   running: boolean;
   output: string;
