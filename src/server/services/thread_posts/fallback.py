@@ -23,12 +23,14 @@ from __future__ import annotations
 import logging
 from typing import Any, Optional
 
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 
+from src.llms.reply_end import noted_text
 from src.server.contracts.group_chat import GroupBot
 from src.server.database import thread_posts as posts_db
 from src.server.database.runs.hook_jobs import MENTION_FALLBACK_HOOK
 from src.server.models.thread_post import POST_MAX
+from src.server.utils.assistant_content import is_close_out_reply
 from src.server.utils.pg_sanitize import strip_pg_nul_str
 
 logger = logging.getLogger(__name__)
@@ -36,12 +38,17 @@ logger = logging.getLogger(__name__)
 
 def final_text(messages: list[Any]) -> str:
     """The text of the turn's last model message, when it is an answer: one
-    that calls no tool."""
+    that calls no tool, under a note when it stopped short. A plan's
+    close-out runs after the answer and is hidden, so it is read past."""
     last = messages[-1] if messages else None
+    replies = (m for m in reversed(messages) if isinstance(m, AIMessage))
+    # Only one that ends this turn: past a new question lies an old answer.
+    if isinstance(last, ToolMessage) and is_close_out_reply(next(replies, None)):
+        last = next(replies, None)
     if not isinstance(last, AIMessage) or last.tool_calls:
         return ""
     # Postgres takes no NUL in text; a text of nothing else is no answer.
-    return (strip_pg_nul_str(last.text) or "").strip()
+    return noted_text(last, (strip_pg_nul_str(last.text) or "").strip())
 
 
 def clipped(text: str) -> str:

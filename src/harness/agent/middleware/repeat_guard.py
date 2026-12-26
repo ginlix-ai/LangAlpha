@@ -136,11 +136,11 @@ def repeat_streak(messages: Iterable[Any], key: str) -> int:
     result: str | None = None
     for message, results in tool_rounds(messages):
         for tool_message in reversed(results):
+            if is_refusal(tool_message):
+                continue
             call = _call_for(message, tool_message.tool_call_id)
             if call is None or _call_key(call.get("name", ""), call.get("args")) != key:
                 return streak
-            if is_refusal(tool_message):
-                continue
             content = _content_key(tool_message)
             if result is None:
                 result = content

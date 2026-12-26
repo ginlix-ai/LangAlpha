@@ -519,6 +519,20 @@ class TestResearch:
         assert fetch.fetch_model_override.get() is None
         assert fetch.fetch_llm_client_override.get() is None
 
+    @pytest.mark.asyncio
+    async def test_a_research_run_that_stopped_short_publishes_no_earlier_draft(self):
+        from langchain_core.messages import AIMessage
+
+        class Graph:
+            async def ainvoke(self, state, config):
+                declined = AIMessage("", response_metadata={"normalized_finish_reason": "refusal"})
+                return {"messages": [AIMessage("a whole draft"), declined]}
+
+        with patch("src.server.runtime.agent_config", MagicMock()), \
+             patch("src.server.services.llm.config.resolve_llm_config", AsyncMock()), \
+             patch("src.packs.finance.insight_graph.build_insight_graph", return_value=Graph()), \
+             pytest.raises(ValueError, match="refusal"):
+            await _research("p", user_id="u", insight_type="personalized")
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

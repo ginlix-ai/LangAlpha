@@ -759,6 +759,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
             content: event.content as string,
             finishReason: event.finish_reason,
             elapsedMs: typeof event.elapsed_ms === 'number' ? event.elapsed_ms : undefined,
+            tokens: event.tokens,
             atMs: typeof event._atMs === 'number' ? event._atMs : undefined,
             refs,
             updateSubagentCard: queueCardForHandlers,
@@ -889,6 +890,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
           setMessages: setMessagesForHandlers,
           eventId,
           elapsedMs: typeof event.elapsed_ms === 'number' ? event.elapsed_ms : undefined,
+          tokens: event.tokens,
         })) {
           return;
         }
@@ -897,7 +899,6 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       // Handle reasoning content chunks
       if (contentType === 'reasoning' && event.content) {
         if (handleReasoningContent({
-          assistantMessageId,
           content: event.content as string,
           refs,
           setMessages: queueMessagesForHandlers,
@@ -1153,6 +1154,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
         assistantMessageId,
         toolCalls: (event.tool_calls || []) as unknown as Record<string, unknown>[],
         finishReason: event.finish_reason,
+        earlyEnd: event.early_end,
         refs,
         setMessages: setMessagesForHandlers,
         eventId: event._eventId as number,

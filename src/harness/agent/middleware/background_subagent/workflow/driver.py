@@ -48,6 +48,7 @@ from harness.agent.middleware.background_subagent.workflow.validation import (
     validate_dispatch,
 )
 from src.config.models import WorkflowOrchestrationConfig
+from src.llms.reply_end import leading_note
 from src.utils.error_text import sanitize_error_text
 
 logger = structlog.get_logger(__name__)
@@ -537,11 +538,16 @@ class WorkflowDriver:
 
         run.status = _child_status(run.task)
         if schema is not None and run.status == "ok" and run.content is not None:
-            # Off the loop: this walks agent-supplied schema against model
-            # output, and both are sized by the turn rather than by us.
-            run.schema_valid, run.parsed, schema_error = await asyncio.to_thread(
-                parse_schema_result, run.content, schema
-            )
+            # A reply that stopped short can open with a value that fits, which
+            # would pass for the whole of it.
+            if (schema_error := leading_note(run.content)) is not None:
+                run.schema_valid = False
+            else:
+                # Off the loop: this walks agent-supplied schema against model
+                # output, and both are sized by the turn rather than by us.
+                run.schema_valid, run.parsed, schema_error = await asyncio.to_thread(
+                    parse_schema_result, run.content, schema
+                )
             if not run.schema_valid:
                 run.status = "invalid_schema"
                 run.error = schema_error

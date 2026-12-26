@@ -17,6 +17,7 @@ from harness.agent.middleware.background_subagent.registry import (
 from harness.agent.middleware.background_subagent.workflow.ui_snapshot import (
     read_task_result,
 )
+from src.llms.reply_end import noted_text
 
 if TYPE_CHECKING:
     from src.server.services.history.slices import SpanDelta
@@ -95,7 +96,7 @@ def task_result_text(
     for msg in reversed(history.messages):
         if getattr(msg, "type", None) != "ai":
             continue
-        text = _message_text(msg)
+        text = noted_text(msg, _message_text(msg))
         if text:
             return text
     return None

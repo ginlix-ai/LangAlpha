@@ -103,6 +103,17 @@ async def test_a_bot_turn_the_chat_draws_nothing_of_has_no_reply():
 
 
 @pytest.mark.asyncio
+async def test_a_run_whose_last_reply_stopped_short_says_so_on_its_line():
+    recent = AsyncMock(return_value=[_response(9, "Revenue was $1", created_at=_STARTED)])
+    cut = CommittedTexts({"r-9": "Revenue was $1"}, frozenset(), ends={"r-9": "length"})
+    with patch(_RECENT, recent), patch(_COMMITTED, AsyncMock(return_value=cut)):
+        [run] = await _runs_to_read("t-1", turns=1)
+    assert _run_block(run, run["main_text"], _UTC) == (
+        "[Run started 2026-10-05 18:40 UTC, completed, reply cut off at the model's output limit]\nRevenue was $1"
+    )
+
+
+@pytest.mark.asyncio
 async def test_turns_default_fetches_only_latest_run():
     """turns=1 asks the DB for one row, so older runs cannot leak in."""
     recent = AsyncMock(return_value=[_response(9, "latest answer")])

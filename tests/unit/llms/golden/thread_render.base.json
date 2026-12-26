@@ -1,7 +1,7 @@
 {
  "claude-sonnet-5-6": [
   {
-   "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04",
+   "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,thinking-token-count-2026-05-13",
    "body": {
     "max_tokens": 128000,
     "messages": [
@@ -123,7 +123,7 @@
    "url": "https://api.anthropic.com/v1/messages"
   },
   {
-   "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,inline-tools-2026-09-15",
+   "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,thinking-token-count-2026-05-13,inline-tools-2026-09-15",
    "body": {
     "max_tokens": 128000,
     "messages": [
@@ -305,7 +305,7 @@
    "url": "https://api.anthropic.com/v1/messages"
   },
   {
-   "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,inline-tools-2026-09-15",
+   "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,thinking-token-count-2026-05-13,inline-tools-2026-09-15",
    "body": {
     "max_tokens": 128000,
     "messages": [
@@ -516,7 +516,7 @@
    "url": "https://api.anthropic.com/v1/messages"
   },
   {
-   "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,inline-tools-2026-09-15",
+   "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,thinking-token-count-2026-05-13,inline-tools-2026-09-15",
    "body": {
     "max_tokens": 128000,
     "messages": [
@@ -768,7 +768,7 @@
    "url": "https://api.anthropic.com/v1/messages"
   },
   {
-   "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,inline-tools-2026-09-15",
+   "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,thinking-token-count-2026-05-13,inline-tools-2026-09-15",
    "body": {
     "max_tokens": 128000,
     "messages": [
@@ -1077,7 +1077,7 @@
    "url": "https://api.anthropic.com/v1/messages"
   },
   {
-   "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,inline-tools-2026-09-15",
+   "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,thinking-token-count-2026-05-13,inline-tools-2026-09-15",
    "body": {
     "max_tokens": 128000,
     "messages": [
@@ -1416,7 +1416,7 @@
    "url": "https://api.anthropic.com/v1/messages"
   },
   {
-   "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,inline-tools-2026-09-15",
+   "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,thinking-token-count-2026-05-13,inline-tools-2026-09-15",
    "body": {
     "compaction": {
      "instructions": "<context>\nYou're nearing your context limit. Everything above will be replaced by the\nsummary you write now, so capture all you need to continue the work without\nlosing progress.\n\nNothing above stays in context: the conversation goes on from your summary,\nso describe the work as it stands where this conversation ends.\nWhat you write is the only record of where the work stands, so record its\ncurrent state exactly: the last step completed, what was in progress and how\nfar it got, any tool result or decision still pending, any question to the\nuser still open, and the user's latest request in their own words.\n</context>\n\n<objective>\nExtract the most important context to preserve continuity and prevent\nrepeating completed work.\n</objective>\n\n<instructions>\nCreate a natural, readable summary that captures everything needed to continue the work.\nWrite in the SAME LANGUAGE as the user's queries.\nUse your judgment on structure - the categories below are guidelines, not rigid templates.\n\nKey information to capture:\n\n1. **Current Query**: What is the user asking? Include the verbatim question, relevant tickers/entities, and scope.\n\n2. **Progress**: What has been done and what remains? List completed steps with outcomes, current work, and pending tasks.\n\n3. **Key Findings**: All critical discoveries with their sources:\n   - Data points with exact values: prices, ratios, growth rates (always include source)\n   - Observations and patterns identified\n   - Conclusions reached from analysis\n   - URLs crawled, APIs used, files created\n\n4. **Decisions and Instructions**: Methodology choices that affect ongoing work, and every instruction the user gave beyond the task itself, such as how to work, what to deliver or how to present it. Keep each in the user's words, whichever turn it came from, unless a later message replaced it.\n\n5. **Skills and Procedures**: If the work follows a skill (its instructions arrived in a `<loaded-skill name=\"...\">` block, a LoadSkill result, or a SKILL.md that was read) or another multi-step procedure, name it exactly as it was loaded, the stage reached, and the next step. Do not list or paraphrase its steps, not even in short: the skill is loaded again to read them.\n\n6. **Query History** (for multi-turn sessions only): Previous queries in chronological order with their outcomes.\n\nGuidelines:\n- Preserve ALL numerical data exactly as discovered\n- Include source/citation for each data point\n- Do not copy tool-output markers, notices that an argument or result was cut, or commands for reading files (a jq command, a Read call); state what they led to instead\n- Omit categories that have no content\n- Be concise but comprehensive\n- Use natural prose or bullet points as appropriate\n- Record a reading from a live feed, such as a price or a market status, with the time it was taken, as its value at that time rather than the current one\n</instructions>\n\n<output_format>\nRespond ONLY with the extracted context. Do not include preamble or commentary.\n\nBegin with a Brief 1-2 sentence overview of the session and current goal.\nMake sure you maintain the user original query and goal.\n\nThen organize naturally using markdown headers.\nWrite as if briefing a colleague who needs to continue your work without repeating what's done.\n</output_format>",
@@ -1768,7 +1768,7 @@
    "url": "https://api.anthropic.com/v1/messages"
   },
   {
-   "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04",
+   "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04,thinking-token-count-2026-05-13",
    "body": {
     "max_tokens": 128000,
     "messages": [

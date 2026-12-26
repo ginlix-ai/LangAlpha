@@ -757,6 +757,7 @@ export async function loadConversationHistory(
         handleHistoryToolCalls({
           assistantMessageId: currentAssistantMessageId,
           toolCalls: (event.tool_calls || []) as unknown as Record<string, unknown>[],
+          earlyEnd: event.early_end,
           pairState,
           setMessages: setMessagesForHandlers,
           eventId: event._eventId as number | undefined,

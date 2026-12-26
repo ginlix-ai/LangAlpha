@@ -828,7 +828,8 @@ export type AssistantMessage = {
    *  stopped turn): `true` when its user stopped it, which the "⏹ Stopped"
    *  chip says, `suspension` when the account's suspension ended it, or
    *  `computer_lost` when its computer stopped answering and the turn was
-   *  not carried on, each of which its own chip says. */
+   *  not carried on, each of which its own chip says. An `EarlyEnd` when
+   *  nobody stopped it and its reply still never finished. */
   stopped?: TurnStop;
   /** The reply to a send the server refused before admitting it (see
    *  UserMessage.unadmitted). */
@@ -856,7 +857,10 @@ export type AssistantMessage = {
   completionObservedAt?: number;
 };
 
-export type TurnStop = true | 'suspension' | 'computer_lost';
+/** How the model's reply stopped short, as the stream names it: cut off at
+ *  its output limit, or declined by the model. */
+export type EarlyEnd = 'length' | 'refusal';
+export type TurnStop = true | 'suspension' | 'computer_lost' | EarlyEnd;
 
 export type NotificationVariant = 'info' | 'success' | 'warning';
 

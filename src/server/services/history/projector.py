@@ -52,8 +52,9 @@ from harness.agent.transcript import (
 from src.config.cli import CLI_CALLS_KEY
 from src.llms.claude_code import PLAN_NOTICE_KEY, QUEUE_EVENT_TYPE
 from src.llms.content_normalizer import normalize_text_content, tool_result_fields
+from src.llms.reply_end import early_end
 from src.utils.error_text import sanitize_error_text as _sanitize_error_text
-from src.server.utils.assistant_content import visible_ai_content
+from src.server.utils.assistant_content import is_close_out_reply, visible_ai_content
 
 if TYPE_CHECKING:
     from src.server.services.history.slices import SpanDelta
@@ -188,6 +189,11 @@ def history_events_to_sse(
                         "role": "assistant",
                         "tool_calls": event.data["tool_calls"],
                         "finish_reason": "tool_calls",
+                        **(
+                            {"early_end": event.data["early_end"]}
+                            if event.data.get("early_end")
+                            else {}
+                        ),
                     },
                 )
             )
@@ -348,10 +354,15 @@ def _project_ai_message(
             HistoryEvent("reasoning-signal", agent, message_id, {"signal": "complete"})
         )
 
-    if text:
+    # A close-out's reply is hidden, and its end is not the answer's.
+    hidden = is_close_out_reply(message)
+    end = None if hidden else early_end(message.response_metadata)
+    # A reply that said nothing still says how it ended, as live: one that
+    # finished takes back the end of a reply cut off before it.
+    if text or not (message.tool_calls or hidden):
         text_data: dict[str, Any] = {
             "content": text,
-            "finish_reason": None if tool_calls else "stop",
+            "finish_reason": None if tool_calls else end or "stop",
         }
         if phase:
             text_data["phase"] = phase
@@ -370,7 +381,9 @@ def _project_ai_message(
             if tool_call.get("id"):
                 tool_call_index[tool_call["id"]] = tool_call
         events.append(
-            HistoryEvent("tool-call", agent, message_id, {"tool_calls": tool_calls})
+            HistoryEvent(
+                "tool-call", agent, message_id, {"tool_calls": tool_calls, "early_end": end}
+            )
         )
 
     # The live token_usage emitter (compaction middleware) builds its event

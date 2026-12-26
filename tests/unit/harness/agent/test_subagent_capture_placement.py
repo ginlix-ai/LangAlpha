@@ -22,6 +22,7 @@ from harness.agent.middleware.background_subagent import (
     SubagentToolResultCaptureMiddleware,
 )
 from harness.agent.middleware.runtime_context import TimeUpToolStopMiddleware
+from harness.agent.middleware.tool import UnfinishedCallMiddleware
 from harness.config.agent import AgentConfig
 from tests.unit.harness.agent.test_time_up_stop_placement import (
     _config,
@@ -59,9 +60,10 @@ def subagent_stack() -> list:
 
 def test_results_are_captured_outside_the_time_up_stop_and_eviction(subagent_stack):
     wrappers = [type(m) for m in subagent_stack if _wraps_tools(m)]
-    assert wrappers[:3] == [
+    assert wrappers[:4] == [
         SubagentToolResultCaptureMiddleware,
         TimeUpToolStopMiddleware,
+        UnfinishedCallMiddleware,
         LargeResultEvictionMiddleware,
     ]
     assert wrappers.count(SubagentToolResultCaptureMiddleware) == 1

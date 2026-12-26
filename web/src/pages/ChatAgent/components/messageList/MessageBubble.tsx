@@ -19,7 +19,7 @@ import { ThreadTurnTail } from './ThreadTurnTail';
 import { useTouchReveal } from './useTouchReveal';
 import { SentMessageBody } from './SentMessageBody';
 import type { StructuredError } from '@/utils/rateLimitError';
-import type { CreditPauseState, TurnModel, MessageProvenance, UserMessage, AnalystProposalState, SubagentTaskRecord, ToolApprovalState, TurnStop } from '@/types/chat';
+import type { CreditPauseState, TurnModel, MessageProvenance, UserMessage, AnalystProposalState, SubagentTaskRecord, ToolApprovalState } from '@/types/chat';
 import { TextShimmer } from '@/components/ui/text-shimmer';
 import { AttachmentCard, InlineWidgetDeck } from './attachments';
 import { PackUserDecks } from './packUserDecks';
@@ -42,6 +42,7 @@ import { EditMessageField } from './EditMessageField';
 import { sentMessageForCopy, sentMessageWords } from './sentMessage';
 import { TurnFileCards } from './TurnFileCards';
 import { QuietEndLine } from './QuietEndLine';
+import { shownStop } from '../../session/stream/stopBubble';
 import type { QuietEnd } from '../../session/wakeupEvents';
 import type { ArtifactCommentsShown } from '@/types/api';
 import { Loader } from '@/components/ui/loader';
@@ -289,6 +290,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // column, the same thing `isOrphanAssistantMessage` keeps off screen. The
   // bubble stays in state either way: turn indices are counted positionally
   // over it.
+  const stop = shownStop(message, isTurnTail, turnLive);
   const foldedAway = isFoldedAway({ fold, message, projection, isTurnTail, endsReply, sourceCount, bot });
   // The footer row reads the message only through these, so a streaming
   // bubble can reuse its row across chunks: the message is a new object on
@@ -821,7 +823,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
             completedAt={completedAt}
             busy={typing}
             failure={failure}
-            stopped={message.stopped as TurnStop | undefined}
+            stopped={stop}
             offered={offered}
             onRetry={onRetry}
             onRegenerate={onRegenerate ? () => onRegenerate(messageId) : undefined}
@@ -832,7 +834,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
           />
         ) : !bot && (
           <ThreadTurnTail
-            stopped={message.stopped as TurnStop | undefined}
+            stopped={stop}
             sources={isSubagentView ? 0 : sourceCount}
             turnLive={!!turnLive}
             belowFiles={showTurnFiles}

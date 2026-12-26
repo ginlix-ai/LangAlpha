@@ -27,6 +27,7 @@ def _chunk(content, msg_id="msg-1", reasoning_kw=None):
     chunk.content = content
     chunk.id = msg_id
     chunk.additional_kwargs = {}
+    chunk.response_metadata = {}
     if reasoning_kw is not None:
         chunk.additional_kwargs["reasoning_content"] = reasoning_kw
     return chunk
@@ -960,3 +961,52 @@ async def test_a_malformed_call_answer_is_not_subagent_prose():
     await fw.finalize()
 
     assert not [r for r in task._test_records if r["event"] == "message_chunk"]
+
+
+@pytest.mark.asyncio
+async def test_a_silent_thought_opens_counts_and_closes_at_the_call():
+    """Claude 5.6 sends its summary once the thinking is over: until then the
+    block's empty start and its token estimates are all there is to show."""
+    registry = BackgroundTaskRegistry()
+    task = await _register(registry)
+    fw = _SubagentTokenForwarder(registry, task.tool_call_id, "task:abc")
+
+    def thinking(text="", **block):
+        return AIMessageChunk(
+            content=[{"type": "thinking", "thinking": text, "index": 0, **block}], id="msg-1"
+        )
+
+    await fw.forward(thinking())
+    await fw.forward(thinking(estimated_tokens=100))
+    await fw.forward(thinking(estimated_tokens=50))
+    await fw.forward(thinking("Checked."))
+    await fw.forward(thinking(signature="sig"))
+    await fw.forward(
+        AIMessageChunk(
+            content="",
+            id="msg-1",
+            tool_call_chunks=[{"name": "Bash", "args": "", "id": "c1", "index": 1, "type": "tool_call_chunk"}],
+        )
+    )
+
+    assert [(e["data"]["content"], e["data"].get("tokens")) for e in task._test_records] == [
+        ("start", None),
+        ("progress", 100),
+        ("progress", 150),
+        ("Checked.", None),
+        ("complete", None),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("calls, finishes", [(False, ["length"]), (True, [])])
+async def test_a_reply_that_stopped_short_ends_the_card_unless_the_task_goes_on(calls, finishes):
+    registry = BackgroundTaskRegistry()
+    task = await _register(registry)
+    fw = _SubagentTokenForwarder(registry, task.tool_call_id, "task:abc")
+    piece = {"name": "Write", "args": "{", "id": "c1", "index": 1, "type": "tool_call_chunk"}
+
+    await fw.forward(AIMessageChunk("Half an ans", id="msg-1", tool_call_chunks=[piece] if calls else []))
+    await fw.forward(AIMessageChunk("", id="msg-1", response_metadata={"normalized_finish_reason": "length"}))
+
+    assert [r["data"]["finish_reason"] for r in task._test_records if r["data"].get("finish_reason")] == finishes

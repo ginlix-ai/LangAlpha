@@ -16,7 +16,8 @@ from harness.agent.middleware.background_subagent.outcomes import Outcome
 from harness.agent.parts import AgentPart, merge_by_part
 from harness.agent.parts import installed as installed_parts
 from src.llms.content_utils import ReasoningSpacer
-from src.llms.content_normalizer import normalize_text_content
+from src.llms.content_normalizer import normalize_text_content, thought_progress
+from src.llms.reply_end import early_end
 
 logger = structlog.get_logger(__name__)
 
@@ -65,8 +66,8 @@ class _SubagentTokenForwarder:
     captured-event records on the registry.
 
     Mirrors the main streaming handler's reasoning lifecycle: a ``start``
-    reasoning_signal fires on the first reasoning chunk, ``complete`` fires
-    on transition to text content or message_id change. Without this, the
+    reasoning_signal fires when a thought opens, ``complete`` fires on
+    transition to text or a tool call, or on message_id change. Without this, the
     frontend's reasoning UI never opens (it gates on the start signal).
 
     Tool-call/tool-call-result events still come from the capture
@@ -84,13 +85,16 @@ class _SubagentTokenForwarder:
         self.tool_call_id = tool_call_id
         self.agent_id = agent_id
         self._reasoning_active = False
+        self._reasoning_tokens = 0
+        # The last message seen writing a tool call.
+        self._calling: str | None = None
         self._last_msg_id: str | None = None
         self._reasoning_spacer = ReasoningSpacer()
         # Whitespace-only reasoning deltas seen before the reasoning section
         # opened, held until visible reasoning follows.
         self._reasoning_whitespace_held = ""
 
-    def _signal_record(self, msg_id: str, content: str) -> dict[str, Any]:
+    def _signal_record(self, msg_id: str, content: str, **data: Any) -> dict[str, Any]:
         return {
             "event": "message_chunk",
             "data": {
@@ -99,6 +103,7 @@ class _SubagentTokenForwarder:
                 "role": "assistant",
                 "content": content,
                 "content_type": "reasoning_signal",
+                **data,
             },
             "ts": time.time(),
         }
@@ -188,10 +193,18 @@ class _SubagentTokenForwarder:
             and msg_id != self._last_msg_id
             and self._reasoning_active
         ):
-            await self.registry.append_captured_event(
-                self.tool_call_id, self._signal_record(self._last_msg_id, "complete")
-            )
-            self._reasoning_active = False
+            await self._close_reasoning(self._last_msg_id)
+
+        progress = thought_progress(message_chunk.content)
+        if progress is not None:
+            if progress.silent and not self._reasoning_active:
+                await self._open_reasoning(msg_id)
+            if progress.tokens and self._reasoning_active:
+                self._reasoning_tokens += progress.tokens
+                await self.registry.append_captured_event(
+                    self.tool_call_id,
+                    self._signal_record(msg_id, "progress", tokens=self._reasoning_tokens),
+                )
 
         # Whitespace alone never opens a reasoning section (the client would
         # render an empty thought), but it is still text: hold it until visible
@@ -208,16 +221,9 @@ class _SubagentTokenForwarder:
             # Inline reasoning lifecycle — start on first reasoning chunk,
             # complete on transition to text.
             if content_type == "reasoning" and not self._reasoning_active:
-                await self.registry.append_captured_event(
-                    self.tool_call_id, self._signal_record(msg_id, "start")
-                )
-                self._reasoning_active = True
+                await self._open_reasoning(msg_id)
             elif content_type == "text" and self._reasoning_active:
-                await self.registry.append_captured_event(
-                    self.tool_call_id, self._signal_record(msg_id, "complete")
-                )
-                self._reasoning_active = False
-                self._reasoning_spacer.reset()
+                await self._close_reasoning(msg_id)
 
             if content_type == "reasoning":
                 text = self._reasoning_spacer.space(message_chunk.content, text)
@@ -227,7 +233,34 @@ class _SubagentTokenForwarder:
                 self._chunk_record(msg_id, text, content_type),
             )
 
+        if getattr(message_chunk, "tool_call_chunks", None) or getattr(message_chunk, "tool_calls", None):
+            self._calling = msg_id
+            if self._reasoning_active:
+                await self._close_reasoning(msg_id)
+
+        # A reply that stopped short says so on its card, until the task writes
+        # on. One with a call always does: its result says it did not run.
+        if (end := early_end(message_chunk.response_metadata)) and self._calling != msg_id:
+            if self._reasoning_active:
+                await self._close_reasoning(msg_id)
+            await self.registry.append_captured_event(
+                self.tool_call_id, self._chunk_record(msg_id, "", "text", finish_reason=end)
+            )
+
         self._last_msg_id = msg_id
+
+    async def _open_reasoning(self, msg_id: str) -> None:
+        self._reasoning_active, self._reasoning_tokens = True, 0
+        await self.registry.append_captured_event(
+            self.tool_call_id, self._signal_record(msg_id, "start")
+        )
+
+    async def _close_reasoning(self, msg_id: str) -> None:
+        self._reasoning_active = False
+        self._reasoning_spacer.reset()
+        await self.registry.append_captured_event(
+            self.tool_call_id, self._signal_record(msg_id, "complete")
+        )
 
     async def forward_custom(self, data: Any) -> None:
         """Forward a whitelisted ``custom``-mode event to the per-task buffer.

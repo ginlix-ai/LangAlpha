@@ -32,6 +32,7 @@ from harness.agent.claude_code.mid_turn import NOT_RUN, AfterTool, BeforeTool, H
 from harness.agent.claude_code.launcher import LocalLauncher, Prepared
 from harness.agent.claude_code.plan import PlanWatch
 from harness.agent.claude_code.runtime import (
+    _cut_off,
     _END, ClaudeCodeState, ClaudeTurn, ClaudeTurnFailed, _Message, _Run, turn_prompt,
 )
 from harness.agent.claude_code.session import CheckpointSessionStore, SessionDrift
@@ -981,6 +982,12 @@ async def test_a_cut_off_call_the_cli_recorded_no_result_for_is_answered_as_a_la
         ("Tool call Read with id t2 did not complete - no result was recorded. It may have been cancelled or interrupted.", "error"),
     ]
 
+
+
+def test_a_call_its_reply_was_cut_off_in_is_answered_with_the_rest_when_the_thread_goes_on():
+    calls = [{"name": n, "args": {}, "id": i} for n, i in (("Read", "t1"), ("Write", "t2"))]
+    cut = AIMessage("", tool_calls=calls, response_metadata={"normalized_finish_reason": "length"})
+    assert [c["id"] for c in _cut_off([HumanMessage("go"), cut, HumanMessage("on")])[1]] == ["t1", "t2"]
 
 
 def test_steers_go_to_the_cli_as_the_user_wrote_them_and_another_senders_under_its_name():

@@ -23,7 +23,8 @@ CA, trusted through ``NODE_EXTRA_CA_CERTS`` in the CLI's environment only.
   ``plan_close_out`` row), then reply with text, an ``UpdatePlan`` call
   completing steps 1 and 2, and a ``Bash`` call; ``CLOSE_OUT_BASH_FIRST``
   makes the same calls the other way round, ``CLOSE_OUT_BASH`` the ``Bash``
-  call alone, ``CLOSE_OUT_UNKNOWN`` a call to a tool that does not exist,
+  call alone, ``CLOSE_OUT_PLAN`` the ``UpdatePlan`` call alone,
+  ``CLOSE_OUT_UNKNOWN`` a call to a tool that does not exist,
   ``CLOSE_OUT_FAIL`` is answered 529 on the close-out's request, and
   ``CLOSE_OUT_BLANK`` with no blocks, as is the CLI's ask after it.
 - ``RECALL``: answer with every earlier ``FACT:`` line the CLI sent.
@@ -35,6 +36,9 @@ CA, trusted through ``NODE_EXTRA_CA_CERTS`` in the CLI's environment only.
   from a compaction's summary with 529.
 - ``MAX_TOKENS``: answer ``part one`` and stop at the output limit, so the CLI
   continues the reply in a request of its own.
+- ``AT_LIMIT`` beside ``CALLS`` or ``CLOSE_OUT``: stop at the output limit right after them;
+  ``CUT_CALL``: stop there inside the last one's arguments.
+- ``DECLINE``: write a few words and decline, every time.
 - Anything else: ``ECHO <text>``.
 """
 
@@ -68,6 +72,7 @@ CLOSE_OUT_CALLS = {
     "CLOSE_OUT": ["UpdatePlan", "Bash"],
     "CLOSE_OUT_BASH_FIRST": ["Bash", "UpdatePlan"],
     "CLOSE_OUT_BASH": ["Bash"],
+    "CLOSE_OUT_PLAN": ["UpdatePlan"],
     "CLOSE_OUT_UNKNOWN": ["NoSuchTool"],
 }
 
@@ -321,6 +326,11 @@ class FakeMessagesAPI:
         stop = "tool_use" if any(b["type"] == "tool_use" for b in blocks) else "end_turn"
         if "MAX_TOKENS" in prompt:
             blocks, stop = [{"type": "text", "text": "part one"}], "max_tokens"
+        if "DECLINE" in " ".join(t for turn in _user_blocks(body) for t in _texts(turn)):
+            blocks, stop = [{"type": "text", "text": "I started"}], "refusal"
+        at_limit = "AT_LIMIT" in prompt or ("CLOSE_OUT" in opening and "AT_LIMIT" in opening)
+        if stop == "tool_use" and (at_limit or "CUT_CALL" in prompt):
+            stop = "max_tokens"
         usage = {"input_tokens": 120, "output_tokens": 0, "cache_read_input_tokens": 3000, "cache_creation_input_tokens": 40}
         resp = web.StreamResponse(headers={"content-type": "text/event-stream", **headers})
         await resp.prepare(request)
@@ -335,7 +345,9 @@ class FakeMessagesAPI:
                 start, deltas = {"type": "text", "text": ""}, [{"type": "text_delta", "text": b["text"]}]
             else:
                 start = {"type": "tool_use", "id": b["id"], "name": b["name"], "input": {}}
-                deltas = [{"type": "input_json_delta", "partial_json": json.dumps(b["input"])}]
+                written = json.dumps(b["input"])
+                cut = "CUT_CALL" in prompt and b is blocks[-1]
+                deltas = [{"type": "input_json_delta", "partial_json": written[:-3] if cut else written}]
             await resp.write(_sse("content_block_start", {"type": "content_block_start", "index": i, "content_block": start}))
             for d in deltas:
                 await resp.write(_sse("content_block_delta", {"type": "content_block_delta", "index": i, "delta": d}))

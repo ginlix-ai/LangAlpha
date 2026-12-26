@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from src.server.contracts.group_chat import GroupBot
 from src.server.database.runs.hook_jobs import (
@@ -504,6 +504,18 @@ def test_the_final_answer_is_the_last_model_message_that_calls_no_tool():
     # Postgres takes no NUL in text, and a text of nothing else is no answer.
     assert fallback.final_text([AIMessage("an\x00swer")]) == "answer"
     assert fallback.final_text([AIMessage("\x00")]) == ""
+    # Half an answer never goes up as the whole of one.
+    cut = AIMessage("half an ans", response_metadata={"normalized_finish_reason": "length"})
+    assert fallback.final_text([cut]).startswith("[This reply was cut off")
+    # A plan's close-out runs after the answer: its ask, its reply, the result.
+    ticked = AIMessage(
+        "", tool_calls=[{"name": "UpdatePlan", "args": {"done": [1]}, "id": "c2"}],
+        additional_kwargs={"plan_close_out": True},
+    )
+    closed = [AIMessage("the answer"), HumanMessage("close the plan"), ticked, ToolMessage("ok", tool_call_id="c2")]
+    assert fallback.final_text(closed) == "the answer"
+    # A later turn that wrote nothing never posts the answer to an earlier one.
+    assert fallback.final_text([*closed, HumanMessage("another question")]) == ""
 
 
 _FALLBACK_JOB = {"payload": {

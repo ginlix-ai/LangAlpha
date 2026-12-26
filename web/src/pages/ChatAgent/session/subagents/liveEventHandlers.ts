@@ -12,6 +12,7 @@ import {
 } from './workflowRunState';
 import type { MessageRecord, ToolCallRecord, ToolCallResultRecord } from '../../hooks/utils/types';
 import { getOrCreateTaskRefs } from '../streamRefs';
+import { isEarlyEnd, withCallEnd, withThoughtTokens } from '../stream/stopBubble';
 import { isTaskAgentId } from '../../utils/agentId';
 import { appendTextChunk } from '../stream/textChunks';
 import { addToolCallChunk, hasPreparing, removeLandedToolCall, withoutPending } from '../stream/toolCallChunks';
@@ -46,6 +47,7 @@ export function handleSubagentMessageChunk({
   content,
   finishReason,
   elapsedMs,
+  tokens,
   refs,
   updateSubagentCard,
   atMs,
@@ -57,6 +59,8 @@ export function handleSubagentMessageChunk({
   finishReason: string | undefined;
   /** The server's measured duration on a reasoning complete signal. */
   elapsedMs?: number;
+  /** The estimate for the thought so far, on a reasoning progress signal. */
+  tokens?: number;
   refs: StreamRefs;
   updateSubagentCard: UpdateSubagentCard;
   atMs?: number;
@@ -88,9 +92,21 @@ export function handleSubagentMessageChunk({
       }
       return false; // More work coming, let tool_calls handler process
     }
-    // finish_reason: "stop" — subagent's model call is done
-    if (msgIdx !== -1) {
-      updatedMessages[msgIdx] = { ...withoutPending(updatedMessages[msgIdx]), isStreaming: false };
+    // Its model call is done. One that stopped short before it said anything
+    // still says how it ended.
+    if (msgIdx === -1 && isEarlyEnd(finishReason)) {
+      updatedMessages.push({
+        id: assistantMessageId,
+        role: 'assistant',
+        contentSegments: [],
+        reasoningProcesses: {},
+        toolCallProcesses: {},
+        ...opened,
+      });
+    }
+    const ended = msgIdx === -1 ? updatedMessages.length - 1 : msgIdx;
+    if (updatedMessages[ended]?.id === assistantMessageId) {
+      updatedMessages[ended] = { ...withCallEnd(withoutPending(updatedMessages[ended]), finishReason), isStreaming: false };
       taskRefs.messages = updatedMessages;
       updateSubagentCard(taskId, { messages: updatedMessages });
     }
@@ -145,6 +161,12 @@ export function handleSubagentMessageChunk({
 
       taskRefs.messages = updatedMessages;
       updateSubagentCard(taskId, { messages: updatedMessages });
+      return true;
+    } else if (signalContent === 'progress') {
+      const reasoningId = currentReasoningIdRef.current;
+      taskRefs.messages = taskRefs.messages.map((m: MessageRecord) =>
+        m.id === assistantMessageId ? withThoughtTokens(m, reasoningId, tokens) : m);
+      updateSubagentCard(taskId, { messages: taskRefs.messages });
       return true;
     } else if (signalContent === 'complete') {
       if (currentReasoningIdRef.current) {
@@ -268,7 +290,10 @@ export function handleSubagentMessageChunk({
     // content would only land at the next lifecycle event.
     const prev = updatedMessages[messageIndex];
     updatedMessages[messageIndex] = {
-      ...prev,
+      // A replayed reply carries its finish on its text. Text with none, live,
+      // is the model writing on after a reply cut off before it, which Claude
+      // Code does by itself, and no finish follows a reply that ran its course.
+      ...withCallEnd(prev, finishReason),
       contentSegments: appendTextChunk((prev.contentSegments as ContentSegment[]) || [], content, currentOrder),
       content: ((prev.content as string) || '') + content,
       contentType: 'text',

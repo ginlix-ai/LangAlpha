@@ -110,6 +110,7 @@ DEFAULT_TOOLS = [
 ORDER_BUILD_MIDDLEWARE = [
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "TurnEndGuardMiddleware",

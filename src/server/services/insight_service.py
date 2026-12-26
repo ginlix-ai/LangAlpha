@@ -19,6 +19,7 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 from src.config.settings import get_config, get_langsmith_metadata
+from src.llms.reply_end import early_end
 from src.packs.finance.database import market_insight as insight_db
 
 logger = logging.getLogger(__name__)
@@ -324,6 +325,10 @@ async def _research(
 
     # Extract text from the last AI message
     messages = result.get("messages", [])
+    # An earlier draft would otherwise be published as the finished brief.
+    last = next((m for m in reversed(messages) if getattr(m, "type", None) == "ai"), None)
+    if last is not None and (end := early_end(last.response_metadata)):
+        raise ValueError(f"Insight research stopped before it finished: {end}")
     for msg in reversed(messages):
         if hasattr(msg, "type") and msg.type == "ai" and msg.content:
             content = msg.content

@@ -148,6 +148,67 @@ describe('useChatMessages: a continued bubble keeps the turn it continues', () =
     expect(turnOfAnswer(result.current.messages, 'and the rest')).toBe(3);
   });
 
+  it('a drop inside a thought carries it on, with the summary that comes after', async () => {
+    const thought = (content: string, extra = {}) => ({
+      event: 'message_chunk', role: 'assistant', agent: 'main', content_type: 'reasoning_signal', content, ...extra,
+    });
+    const thoughts = (messages: unknown[]) =>
+      (messages as MessageRecord[]).flatMap((m) => Object.values((m.reasoningProcesses ?? {}) as Record<string, Record<string, unknown>>));
+    const { result } = await mountWithLiveReportBack([thought('start'), thought('progress', { tokens: 150 })]);
+    await waitFor(() => expect(thoughts(result.current.messages)).toMatchObject([{ tokens: 150 }]));
+
+    mockStatus.mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 5));
+      return threadStatus({ can_reconnect: true, status: 'running', run_id: 'rb-run-1', latest_turn_index: 3 });
+    });
+    mockReconnect.mockImplementation(liveReader([
+      thought('progress', { tokens: 850 }),
+      { ...thought('Weighed both.'), content_type: 'reasoning' },
+      thought('complete', { elapsed_ms: 9000 }),
+      chunk('the answer'),
+    ]));
+    await act(async () => {
+      window.dispatchEvent(new Event('pagehide'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      await flush();
+    });
+    await waitFor(() => expect(JSON.stringify(result.current.messages)).toContain('the answer'));
+
+    // Still the one thought, on the bubble it opened on.
+    expect(thoughts(result.current.messages)).toMatchObject([
+      { tokens: 850, content: 'Weighed both.', isReasoning: false, elapsedMs: 9000 },
+    ]);
+  });
+
+  it.each([['stop', undefined], ['length', 'length']])('a drop just before the finish (%s) settles the bubble that holds the answer', async (finish, stopped) => {
+    const cutCall = {
+      event: 'tool_calls', role: 'assistant', agent: 'main', finish_reason: 'tool_calls', early_end: 'length',
+      tool_calls: [{ id: 'c1', name: 'Write', args: {} }],
+    };
+    const { result } = await mountWithLiveReportBack([cutCall, chunk('the answer')]);
+    await waitFor(() => expect(JSON.stringify(result.current.messages)).toContain('the answer'));
+
+    mockStatus.mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 5));
+      return threadStatus({ can_reconnect: true, status: 'running', run_id: 'rb-run-1', latest_turn_index: 3 });
+    });
+    mockReconnect.mockImplementation(async (_tid: string, _rid: string, _cursor: unknown, onEvent: Emit) => {
+      onEvent({ ...chunk(''), finish_reason: finish });
+      onEvent({ event: 'run_end', run_id: 'rb-run-1', status: 'completed' });
+      return { disconnected: false, aborted: false };
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event('pagehide'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      await flush();
+    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    const last = (result.current.messages as unknown as MessageRecord[]).at(-1);
+    expect(last).toMatchObject({ content: 'the answer' });
+    expect(last?.stopped).toBe(stopped);
+  });
+
   it.each(['rb-run-1', 'previous', undefined])('checks the empty replay turn against the attached run (%s)', async (openRun) => {
     const replay = async (_tid: string, onEvent: Emit) => {
       await historyThrough(2)(_tid, (e) => { if (e.event !== 'replay_done') onEvent(e); });

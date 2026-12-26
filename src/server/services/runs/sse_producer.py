@@ -8,6 +8,7 @@ handles timeouts. Keepalives are emitted by the SSE consumer (stream_from_log).
 import asyncio
 import logging
 import time
+from dataclasses import dataclass, field
 from typing import Any, AsyncGenerator, Dict, Iterator, List, Mapping, Optional, Set, cast
 
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, RemoveMessage, ToolMessage
@@ -29,6 +30,7 @@ from src.llms.content_normalizer import (
     normalize_text_content,
     tool_result_fields,
     is_thinking_status_signal,
+    thought_progress,
 )
 from src.server.utils.pg_sanitize import finite_json_dumps
 from src.llms.claude_code import QUEUE_FIELDS, QUEUE_EVENT_TYPE, computer_lost, queue_record
@@ -54,6 +56,7 @@ from src.utils.stream_coalescing import (
     delta_piece,
 )
 from src.llms.content_utils import ReasoningSpacer
+from src.llms.reply_end import early_end
 from src.config.settings import (
     get_workflow_timeout,
     is_sse_event_log_enabled,
@@ -177,6 +180,18 @@ def kept_error_frame(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return {key: value for key, value in data.items() if key != "thread_id"}
 
 
+@dataclass
+class _Thought:
+    """The reasoning an agent's reply has open: whose it is, since when, the
+    tokens estimated so far, and the spacing of its sections."""
+
+    message_id: str
+    is_compaction: bool
+    started_at: float
+    tokens: int = 0
+    spacer: ReasoningSpacer = field(default_factory=ReasoningSpacer)
+
+
 class RunSSEProducer:
     """LangGraph workflow SSE producer with reasoning lifecycle tracking, tool-call dedup, and content normalisation."""
 
@@ -244,10 +259,8 @@ class RunSSEProducer:
         self.seen_tool_ids: Set[str] = set()
 
         # Track reasoning status per agent for lifecycle management
-        self.reasoning_active: Set[str] = set()
-        # Monotonic clock at each agent's open reasoning block, so its closing
-        # signal can carry how long the model thought.
-        self._reasoning_started_at: Dict[str, float] = {}
+        # Each agent's open thought.
+        self._thoughts: Dict[str, _Thought] = {}
         # How long the main agent thought, for replay.
         self._reasoning = ReasoningDurations()
         # The main agent's provenance records as emitted, for the finalize to
@@ -266,8 +279,6 @@ class RunSSEProducer:
         # replaces its entry.
         self._saved_images: Dict[str, Dict[str, Optional[str]]] = {}
 
-        # Each agent's open reasoning, spaced into its sections.
-        self._reasoning_spacers: dict[str, ReasoningSpacer] = {}
         # Whitespace-only reasoning deltas seen before an agent's reasoning
         # section opened, held with their message id until visible reasoning
         # follows.
@@ -1181,16 +1192,11 @@ class RunSSEProducer:
         if status_info:
             if not is_tool_node:
                 if status_info.get("status") == "completed":
-                    # Reasoning completed - emit completion signal
-                    if agent_name in self.reasoning_active:
-                        yield self._build_reasoning_signal(agent_name, message_id, "complete", is_compaction=is_compaction)
-                        self.reasoning_active.discard(agent_name)
-                    self._reasoning_spacers.pop(agent_name, None)
+                    for frame in self._close_thought(agent_name):
+                        yield frame
                 else:
-                    # Reasoning started - emit start signal
-                    if agent_name not in self.reasoning_active:
-                        yield self._build_reasoning_signal(agent_name, message_id, "start", is_compaction=is_compaction)
-                        self.reasoning_active.add(agent_name)
+                    for frame in self._open_thought(agent_name, message_id, is_compaction):
+                        yield frame
             return  # Don't process status signals as regular content
 
         # Check for thinking status in reasoning_content field as well
@@ -1204,17 +1210,23 @@ class RunSSEProducer:
             if reasoning_status:
                 if not is_tool_node:
                     if reasoning_status.get("status") == "completed":
-                        # Reasoning completed - emit completion signal if agent was actively streaming
-                        if agent_name in self.reasoning_active:
-                            yield self._build_reasoning_signal(agent_name, message_id, "complete", is_compaction=is_compaction)
-                            self.reasoning_active.discard(agent_name)
-                        self._reasoning_spacers.pop(agent_name, None)
+                        for frame in self._close_thought(agent_name):
+                            yield frame
                     else:
-                        # Reasoning started - emit start signal
-                        if agent_name not in self.reasoning_active:
-                            yield self._build_reasoning_signal(agent_name, message_id, "start", is_compaction=is_compaction)
-                            self.reasoning_active.add(agent_name)
+                        for frame in self._open_thought(agent_name, message_id, is_compaction):
+                            yield frame
                 return  # Don't process status signals as regular content
+
+        progress = None if is_tool_node else thought_progress(message_chunk.content)
+        if progress is not None:
+            if progress.silent:
+                for frame in self._open_thought(agent_name, message_id, is_compaction):
+                    yield frame
+            if progress.tokens and (thought := self._thoughts.get(agent_name)):
+                thought.tokens += progress.tokens
+                yield self._build_reasoning_signal(
+                    agent_name, message_id, "progress", is_compaction=is_compaction, tokens=thought.tokens
+                )
 
         # Resolve before normalization: the frame that announces the phase has
         # empty text and is dropped below, so the table must be filled first.
@@ -1248,7 +1260,7 @@ class RunSSEProducer:
                 # whitespace must not lead the retry's reasoning.
                 if held_id == message_id:
                     text_content = held + text_content
-                if agent_name not in self.reasoning_active and not text_content.strip():
+                if agent_name not in self._thoughts and not text_content.strip():
                     self._reasoning_whitespace_held[agent_name] = (message_id, text_content)
                     text_content = None
 
@@ -1268,35 +1280,29 @@ class RunSSEProducer:
         # ToolMessages themselves carry the tool's actual return value and
         # MUST flow through (their content becomes ``tool_call_result``).
         if text_content and content_type and not is_inner_llm_chunk:
-            # Check if we need to emit reasoning completion signal
-            if content_type != "reasoning" and agent_name in self.reasoning_active:
-                # Reasoning completed, emit completion signal before this content
-                yield self._build_reasoning_signal(agent_name, message_id, "complete", is_compaction=is_compaction)
-                self.reasoning_active.discard(agent_name)
-                self._reasoning_spacers.pop(agent_name, None)
-
+            # A provider that sends no status signal opens its thought with the
+            # first reasoning text, and every one closes it with the first prose.
             if content_type == "reasoning":
-                spacer = self._reasoning_spacers.setdefault(agent_name, ReasoningSpacer())
-                text_content = spacer.space(message_chunk.content, text_content)
+                for frame in self._open_thought(agent_name, message_id, is_compaction):
+                    yield frame
+                text_content = self._thoughts[agent_name].spacer.space(message_chunk.content, text_content)
+            else:
+                for frame in self._close_thought(agent_name):
+                    yield frame
 
             event_stream_message["content"] = text_content
             event_stream_message["content_type"] = content_type  # "text" or "reasoning"
             if content_type == "text" and text_phase:
                 event_stream_message["phase"] = text_phase
 
-            # Handle reasoning content lifecycle
-            if content_type == "reasoning":
-                # Emit start signal if this is the first reasoning content
-                # This handles providers that send content directly without status signal
-                if agent_name not in self.reasoning_active:
-                    yield self._build_reasoning_signal(agent_name, message_id, "start", is_compaction=is_compaction)
-                    self.reasoning_active.add(agent_name)
-
         # A streamed call's pieces, on every route. A chunk's own
         # ``tool_calls`` is its piece parsed alone (``{}`` for the first, which
         # carries the name), so it is never sent as the call. Read before the
         # finish, which some providers put on a call's last piece.
         if isinstance(message_chunk, AIMessageChunk) and message_chunk.tool_call_chunks:
+            # The thought is over once a call starts, however long it takes to write.
+            for frame in self._close_thought(agent_name):
+                yield frame
             for piece in self.streamed_calls.add(agent_name, message_id, message_chunk.tool_call_chunks):
                 yield self._build_sse_event("tool_call_chunks", {
                     "thread_id": self.thread_id,
@@ -1311,20 +1317,23 @@ class RunSSEProducer:
         # - Anthropic: stop_reason (e.g., "end_turn", "tool_use")
         # - OpenAI Chat: finish_reason (e.g., "stop", "length", "tool_calls")
         # - OpenAI Response API: status (e.g., "completed", "failed")
-        finish_reason = (
+        # A tool's own model ends inside its tool: that is no end of the reply.
+        finish_reason = None if is_inner_llm_chunk else (
             message_chunk.response_metadata.get("stop_reason") or
             message_chunk.response_metadata.get("finish_reason") or
             # Response API uses status="completed" instead of finish_reason
             (message_chunk.response_metadata.get("status")
              if message_chunk.response_metadata.get("status") in ["completed", "incomplete", "failed"]
-             else None)
+             else None) or
+            # A prompt Gemini blocked, which has no finish of its own.
+            early_end(message_chunk.response_metadata)
         )
 
         # Normalize finish_reason to standard values for consistent handling
         original_finish_reason = finish_reason
         if finish_reason:
-            # Standard values: "tool_calls", "stop", "error", or pass-through
-            # (e.g. "length").
+            # Standard values: "tool_calls", "stop", "error", an early end
+            # ("length", "refusal"), or pass-through.
             finish_reason = {
                 "tool_use": "tool_calls",  # Anthropic
                 "end_turn": "stop",  # Anthropic
@@ -1332,6 +1341,7 @@ class RunSSEProducer:
                 "STOP": "stop",  # Gemini
                 "failed": "error",  # Response API
             }.get(finish_reason, finish_reason)
+            finish_reason = early_end(message_chunk.response_metadata) or finish_reason
             # A message that streamed a call finishes from its commit, after
             # its calls: the client takes a tool_calls finish to mean they
             # have all landed.
@@ -1349,11 +1359,19 @@ class RunSSEProducer:
             self._text_phase.finish(agent_name)
             self._reasoning_whitespace_held.pop(agent_name, None)
 
+            # The finish can come on a thought's last piece, which goes out
+            # before the thought closes, and the finish after it.
+            if (
+                isinstance(message_chunk, AIMessageChunk)
+                and event_stream_message.get("content_type") == "reasoning"
+            ):
+                self._streamed_content_ids.add(message_id)
+                yield self._build_sse_event(chunk_event_type, dict(event_stream_message))
+                del event_stream_message["content"], event_stream_message["content_type"]
+
             # If finishing while reasoning is active, emit completion signal
-            if agent_name in self.reasoning_active:
-                yield self._build_reasoning_signal(agent_name, message_id, "complete", is_compaction=is_compaction)
-                self.reasoning_active.discard(agent_name)
-                self._reasoning_spacers.pop(agent_name, None)
+            for frame in self._close_thought(agent_name):
+                yield frame
 
             if not held:
                 event_stream_message["finish_reason"] = finish_reason
@@ -1413,6 +1431,9 @@ class RunSSEProducer:
                 # Only emit event if we have valid tool calls
                 if filtered_tool_calls:
                     event_stream_message["tool_calls"] = filtered_tool_calls
+                    # Named as a streamed call's frame names it (``_committed_calls``).
+                    if end := early_end(message_chunk.response_metadata):
+                        event_stream_message.update(finish_reason="tool_calls", early_end=end)
                     # Don't include tool_call_chunks in complete tool_calls event
                     # This makes behavior consistent with Response API and Anthropic
                     yield self._build_sse_event("tool_calls", event_stream_message)
@@ -1457,6 +1478,7 @@ class RunSSEProducer:
                     f"[TOOL_CALL_REJECTED] agent={lane} name={rejected.get('name')} "
                     f"id={rejected.get('id')} args_len={len(rejected.get('args') or '')}"
                 )
+            end = early_end(message.response_metadata)
             for call in self._filter_tool_calls(message.tool_calls):
                 frames.append(self._build_sse_event("tool_calls", {
                     "thread_id": self.thread_id,
@@ -1465,14 +1487,15 @@ class RunSSEProducer:
                     "role": "assistant",
                     "tool_calls": [call],
                     "finish_reason": "tool_calls",
+                    **({"early_end": end} if end else {}),
                 }))
             if committed.finish is not None:
                 event_type, reason = committed.finish
                 # Calls the graph runs end the message in them, whatever ended
-                # it (Gemini ends one with STOP, and a call cut off by the
-                # token limit still runs), so the client keeps it streaming
-                # while they run. One whose calls were all rejected ends as
-                # its provider said.
+                # it (Gemini ends one with STOP, and one cut off by the token
+                # limit goes back to the model with that call refused), so the
+                # client keeps it streaming while they run. One whose calls
+                # were all rejected ends as its provider said.
                 frames.append(self._build_sse_event(event_type, {
                     "thread_id": self.thread_id,
                     "agent": lane,
@@ -1504,6 +1527,34 @@ class RunSSEProducer:
 
         return filtered_tool_calls
 
+    def _open_thought(self, agent_name: str, message_id: str, is_compaction: bool) -> list[StreamFrame]:
+        """Open the agent's thought, unless this message's is open already.
+
+        One another message left open died with its attempt (a retry, a
+        fallback), so its time and tokens never count toward the reply that
+        replaced it."""
+        frames: list[StreamFrame] = []
+        thought = self._thoughts.get(agent_name)
+        if thought is not None:
+            if thought.message_id == message_id:
+                return frames
+            frames += self._close_thought(agent_name)
+        self._thoughts[agent_name] = _Thought(message_id, is_compaction, time.monotonic())
+        frames.append(self._build_reasoning_signal(agent_name, message_id, "start", is_compaction=is_compaction))
+        return frames
+
+    def _close_thought(self, agent_name: str) -> list[StreamFrame]:
+        """Close the agent's open thought, if it has one, as the message's that opened it."""
+        thought = self._thoughts.pop(agent_name, None)
+        if thought is None:
+            return []
+        elapsed_ms = int((time.monotonic() - thought.started_at) * 1000)
+        if not thought.is_compaction:
+            self._reasoning.closed(thought.message_id, elapsed_ms)
+        return [self._build_reasoning_signal(
+            agent_name, thought.message_id, "complete", is_compaction=thought.is_compaction, elapsed_ms=elapsed_ms
+        )]
+
     def _build_reasoning_signal(
         self,
         agent_name: str,
@@ -1511,11 +1562,13 @@ class RunSSEProducer:
         signal_type: str,
         *,
         is_compaction: bool = False,
+        **facts: int,
     ) -> StreamFrame:
         """Build a reasoning lifecycle signal frame.
 
-        A ``complete`` carries ``elapsed_ms`` since the matching ``start``; a
-        close with no recorded open (a stop that synthesizes one) carries none.
+        A ``complete`` carries ``elapsed_ms``, how long the model thought. A
+        ``progress`` carries ``tokens``, the estimate for the thought so far:
+        a running total, so a client that missed one is right at the next.
         """
         event_type = "compaction_chunk" if is_compaction else "message_chunk"
         data: Dict[str, Any] = {
@@ -1525,15 +1578,8 @@ class RunSSEProducer:
             "role": "assistant",
             "content": signal_type,
             "content_type": "reasoning_signal",
+            **facts,
         }
-        if signal_type == "start":
-            self._reasoning_started_at[agent_name] = time.monotonic()
-        elif signal_type == "complete":
-            started = self._reasoning_started_at.pop(agent_name, None)
-            if started is not None:
-                data["elapsed_ms"] = int((time.monotonic() - started) * 1000)
-                if not is_compaction:
-                    self._reasoning.closed(message_id, data["elapsed_ms"])
         return self._build_sse_event(event_type, data)
 
     def _note_saved_messages(self, update: dict) -> None:

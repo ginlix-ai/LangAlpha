@@ -49,6 +49,7 @@
   "nReasoning": "{{count}} reasoning",
   "thoughtFor": "thought for {{duration}}",
   "thinkingFor": "thinking for {{duration}}",
+  "thinkingTokens": "{{label}} · ~{{tokens}} tokens",
   "andMore": "and more …",
   "nStepsCompleted": "completed {{count}} step",
   "nStepsCompleted_other": "completed {{count}} steps",
