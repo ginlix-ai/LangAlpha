@@ -40,12 +40,17 @@ export function useBotMentions({ textareaRef, message, setMessage, bots }: {
   const caretAfter = useRef<[number, number] | null>(null);
   useLayoutEffect(() => {
     const moves = new Map<string, string>();
+    const gone: [string, string][] = [];
+    const held: [string, string][] = [];
     for (const [token, id] of picked) {
       const bot = bots.find((b) => b.bot_id === id && b.mine);
       if (bot && botToken(bot) !== token) moves.set(token, botToken(bot));
+      if (bot) held.push([botToken(bot), id]);
+      else gone.push([token, id]);
     }
     if (!moves.size) return;
-    setPicked(new Map([...picked].map(([token, id]) => [moves.get(token) ?? token, id])));
+    // Last wins: a bot still here takes the word of one that is gone.
+    setPicked(new Map([...gone, ...held]));
     const next = reworded(message, moves);
     if (next.text === message) return;
     const el = textareaRef.current;

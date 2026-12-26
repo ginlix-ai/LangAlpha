@@ -130,6 +130,16 @@ describe('a picked bot whose word changes', () => {
     expect(called()).toBe('b-desk-ada');
   });
 
+  it('is still called when a bot picked after it goes and leaves it the word', () => {
+    const list = picked(both, 1);
+    change('@ada.Desk and @ada');
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    expect(called()).toBe('b-desk-ada b-ada');
+    list(alone);
+    expect(field()).toHaveValue('@ada and @ada ');
+    expect(called()).toBe('b-desk-ada');
+  });
+
   it("does not pass its word to another bot when it is gone itself", () => {
     const list = picked(both);
     expect(called()).toBe('b-ada');
