@@ -379,35 +379,32 @@ class SessionCacheMixin:
         Cleanup awaits resource release, allowing another request to replace the
         cache slot. Pass evict_session outside the machine lock to preserve it;
         callers holding that lock may omit the guard. A preserved replacement
-        keeps its own flags: they describe the session in the slot, not the one
-        this call meant to evict."""
-        # Cancel discovery before teardown to avoid dead-sandbox probes and orphan schemas.
-        self._cancel_mcp_discovery(computer_id)
+        keeps its own flags and discovery: they are the session's in the slot,
+        not the one's this call meant to evict, which is cleaned up all the same."""
+        cached = self._cached_session(computer_id)
+        if evict_session is None or cached is None or cached is evict_session:
+            # Cancel discovery before teardown to avoid dead-sandbox probes and orphan schemas.
+            self._cancel_mcp_discovery(computer_id)
         machine = self._machine_if_known(computer_id)
         if machine is not None:
             machine.cancel_bring_up(
                 self._session_sandbox_id(evict_session or machine.session)
             )
-        torn_down = evict_session.sandbox if evict_session is not None else None
         try:
-            await SessionManager.cleanup_session(computer_id)
+            await SessionManager.cleanup_session(computer_id, evict_session)
         except Exception as e:
             logger.warning(
                 "Error during session cleanup (continuing)",
                 extra={"computer_id": computer_id, "error": str(e)},
             )
-        # A stop and restart on this worker can reuse the session itself and
-        # put a newer sandbox on it during the cleanup: that one stays.
-        if evict_session is None or (
-            self._cached_session(computer_id) is evict_session
-            and (evict_session.sandbox is None or evict_session.sandbox is torn_down)
-        ):
+        if evict_session is None or self._cached_session(computer_id) is evict_session:
             self._drop_session(computer_id)
 
     async def _take_valid_cached_session(
         self, binding: ComputerBinding, mark: Callable[[str], None]
-    ) -> "Session | None":
-        """Validate cached handles against Postgres before any warm return.
+    ) -> "tuple[ComputerBinding, Session] | None":
+        """Validate cached handles against Postgres before any warm return, and
+        hand back the binding with the root and target that read found.
 
         Spawn-isolated workers have no shared invalidation, so the narrow identity
         read is required. Retirement must preserve sandboxes another worker may own;
