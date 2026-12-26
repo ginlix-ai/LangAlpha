@@ -19,7 +19,7 @@ from harness.agent.middleware.image_capture import (
     resolve_image_paths,
 )
 from harness.agent.tools.plan import PLAN_TOOL_NAME
-from src.llms.reply_end import noted_text, unfinished_call
+from src.llms.reply_end import noted_text, replies, unfinished_call, whole_text
 
 # Markup is stripped from this raw head, so it leaves room for links and
 # tables to collapse and still fill the excerpt, and a long answer never
@@ -155,6 +155,17 @@ def _result_sent(
     return None
 
 
+def _written(message: AIMessage) -> str:
+    """The prose of a reply; empty when it has none."""
+    from src.server.utils.assistant_content import visible_ai_content
+
+    written, _, _ = visible_ai_content(message)
+    if not (written and written.strip()):
+        return ""
+    # The chats it goes to have no sandbox: the images show as their captures.
+    return resolve_image_paths(written, recorded_images(message))
+
+
 async def read_run_answer(thread_id: str, run_id: str) -> RunAnswer:
     """What the run said: the last text its agent wrote, and the text of the
     send it ended on. Both are None when it has none. A run in a bot's
@@ -175,7 +186,7 @@ async def read_run_answer(thread_id: str, run_id: str) -> RunAnswer:
     """
     from src.server.services.history.committed import posted_in, reply_text
     from src.server.services.history.reader import CheckpointHistoryReader
-    from src.server.utils.assistant_content import is_close_out_reply, visible_ai_content
+    from src.server.utils.assistant_content import is_close_out_reply
 
     turn = await CheckpointHistoryReader.get_instance().aget_run_turn(thread_id, run_id)
     if turn is None:
@@ -192,18 +203,9 @@ async def read_run_answer(thread_id: str, run_id: str) -> RunAnswer:
             sent=sent[1] if sent else None,
         )
     sent = _result_sent(turn.messages)
-    text = None
-    written_by_agent = [
-        m for m in reversed(turn.messages) if isinstance(m, AIMessage) and not is_close_out_reply(m)
-    ]
-    for message in written_by_agent:
-        written, _, _ = visible_ai_content(message)
-        if written and written.strip():
-            # The chats it goes to have no sandbox: the images show as their
-            # captures.
-            text = resolve_image_paths(written, recorded_images(message))
-            break
+    written_by_agent = [r for r in replies(turn.messages) if not is_close_out_reply(r[-1])]
+    text = next((said for r in written_by_agent if (said := whole_text(r, _written))), "")
     # The last reply says how the run ended, whichever one has the words.
     if written_by_agent:
-        text = noted_text(written_by_agent[0], text or "") or None
-    return RunAnswer(text=text, sent=sent[1] if sent else None)
+        text = noted_text(written_by_agent[0][-1], text)
+    return RunAnswer(text=text or None, sent=sent[1] if sent else None)

@@ -44,10 +44,10 @@ EXCLUDED: dict[str, tuple[frozenset[str], str]] = {
         "Names of the catalog stamps already carried by saved messages.",
     ),
     "src/llms/claude_code.py": (
-        frozenset({"PLAN_NOTICE_KEY", "QUEUE_EVENT_TYPE"}),
-        "Names the response_metadata key a Claude Code reply's plan notice is "
-        "stamped under, and the ui record name a wait for a CLI is kept "
-        "under, which the stamps and records already saved carry.",
+        frozenset({"MESSAGE_ID_KEY", "PLAN_NOTICE_KEY", "QUEUE_EVENT_TYPE"}),
+        "Names the response_metadata keys a Claude Code reply's message ID "
+        "and plan notice are stamped under, and the ui record name a wait for "
+        "a CLI is kept under, which the stamps and records already saved carry.",
     ),
     "src/server/database/runs/subagent_runs.py": (
         ANY,
