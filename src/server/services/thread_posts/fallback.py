@@ -25,7 +25,7 @@ from typing import Any, Optional
 
 from langchain_core.messages import AIMessage, ToolMessage
 
-from src.llms.reply_end import noted_text
+from src.llms.reply_end import noted_text, replies, whole_text
 from src.server.contracts.group_chat import GroupBot
 from src.server.database import thread_posts as posts_db
 from src.server.database.runs.hook_jobs import MENTION_FALLBACK_HOOK
@@ -41,14 +41,17 @@ def final_text(messages: list[Any]) -> str:
     that calls no tool, under a note when it stopped short. A plan's
     close-out runs after the answer and is hidden, so it is read past."""
     last = messages[-1] if messages else None
-    replies = (m for m in reversed(messages) if isinstance(m, AIMessage))
+    written = replies(messages)
+    reply = next(written, None)
     # Only one that ends this turn: past a new question lies an old answer.
-    if isinstance(last, ToolMessage) and is_close_out_reply(next(replies, None)):
-        last = next(replies, None)
-    if not isinstance(last, AIMessage) or last.tool_calls:
+    if isinstance(last, ToolMessage) and reply and is_close_out_reply(reply[-1]):
+        reply = next(written, None)
+    elif not isinstance(last, AIMessage):
+        return ""
+    if not reply or reply[-1].tool_calls:
         return ""
     # Postgres takes no NUL in text; a text of nothing else is no answer.
-    return noted_text(last, (strip_pg_nul_str(last.text) or "").strip())
+    return noted_text(reply[-1], (strip_pg_nul_str(whole_text(reply)) or "").strip())
 
 
 def clipped(text: str) -> str:

@@ -57,7 +57,7 @@ from harness.config.agent import Admitted, RunOn, RunModel, TaskModel
 from src.llms.claude_code import ClaudeCodeTarget
 from src.llms.llm import narrow_prompt_cache_key
 from src.llms.reasoning import DelegatedEffort
-from src.llms.reply_end import noted_text
+from src.llms.reply_end import last_words
 from src.observability.langsmith_tracer import with_run_tracer
 from src.utils.concurrency import iterate_until
 from src.utils.stream_coalescing import HEARTBEAT_EVENT_TYPE
@@ -664,17 +664,9 @@ def return_command_with_state_update(result: dict, tool_call_id: str) -> Command
     # last message: a run the repeat guard ends on refused calls stops on the
     # refusal, and handing that back would pass the harness's words off as the
     # answer. Read the way the durable result is (``resolve_task_result_text``),
-    # so TaskOutput gives the same answer from either. Trailing whitespace is
-    # stripped to prevent API errors with Anthropic.
-    message_text = next(
-        (
-            text
-            for message in reversed(result["messages"])
-            if getattr(message, "type", None) == "ai"
-            and (text := noted_text(message, message.text.rstrip()))
-        ),
-        "",
-    )
+    # so TaskOutput gives the same answer from either. It ends in no whitespace,
+    # which Anthropic's API refuses.
+    message_text = last_words(result["messages"])
     return Command(
         update={
             **state_update,

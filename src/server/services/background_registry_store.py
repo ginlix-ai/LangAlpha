@@ -17,27 +17,12 @@ from harness.agent.middleware.background_subagent.registry import (
 from harness.agent.middleware.background_subagent.workflow.ui_snapshot import (
     read_task_result,
 )
-from src.llms.reply_end import noted_text
+from src.llms.reply_end import last_words
 
 if TYPE_CHECKING:
     from src.server.services.history.slices import SpanDelta
 
 logger = logging.getLogger(__name__)
-
-
-def _message_text(msg) -> str:
-    """Plain text of a LangChain message (string or block-list content)."""
-    content = getattr(msg, "content", "")
-    if isinstance(content, str):
-        return content.strip()
-    if isinstance(content, list):
-        parts = [
-            block.get("text", "")
-            for block in content
-            if isinstance(block, dict) and block.get("type") == "text"
-        ]
-        return "\n".join(p for p in parts if p).strip()
-    return ""
 
 
 async def _task_history(thread_id: str, task_id: str):
@@ -93,13 +78,7 @@ def task_result_text(
             return archived
     if archived_only:
         return None
-    for msg in reversed(history.messages):
-        if getattr(msg, "type", None) != "ai":
-            continue
-        text = noted_text(msg, _message_text(msg))
-        if text:
-            return text
-    return None
+    return last_words(history.messages) or None
 
 
 class BackgroundRegistryStore:

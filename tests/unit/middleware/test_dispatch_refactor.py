@@ -29,6 +29,7 @@ driver wires in production.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -298,6 +299,24 @@ def test_a_run_that_ends_on_refusals_hands_back_what_the_subagent_said():
     )
 
     assert cmd.update["messages"][0].content == "What I found so far: X."
+
+
+def test_an_answer_written_in_two_replies_reaches_the_parent_whole():
+    """Live and from the checkpoint alike: Claude Code goes on from a reply cut
+    at its output limit in another one."""
+    from harness.agent.middleware.background_subagent.subagent import return_command_with_state_update
+    from src.server.services.background_registry_store import task_result_text
+
+    # A cited answer comes in several text blocks, which fall mid-sentence.
+    cited = ["and ", {"type": "text", "text": "the "}, {"type": "text", "text": "rest."}]
+    ids = {"claude_message_id": "m"}
+    cut = AIMessage("The first half ", response_metadata={"normalized_finish_reason": "length", **ids})
+    messages = [cut, AIMessage(cited, response_metadata=ids)]
+
+    live = return_command_with_state_update({"messages": messages}, "tc-1").update["messages"][0].content
+    durable = task_result_text(SimpleNamespace(messages=messages, new_ui_records=[]), None)
+
+    assert live == durable == "The first half\n\nand the rest."
 
 
 def test_a_run_that_said_nothing_hands_back_nothing():

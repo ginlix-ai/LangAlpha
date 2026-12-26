@@ -10,10 +10,12 @@ finished.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any, Literal, get_args
 
 from langchain_core.messages import AIMessage
+
+from src.llms.claude_code import MESSAGE_ID_KEY
 
 #: ``length``: the reply ran into its output limit or the end of the context
 #: window. ``refusal``: the model declined, or its provider's filter stopped it.
@@ -70,6 +72,60 @@ def noted_text(message: AIMessage, text: str) -> str:
     note leads, so a cap on the text's length leaves it standing."""
     end = early_end(message.response_metadata)
     return "\n\n".join(part for part in (_NOTES[end] if end else "", text) if part)
+
+
+def _went_on(message: Any, after: Any) -> bool:
+    """Whether Claude Code asked Claude to pick ``message`` up where it was
+    cut, and ``after`` is what came back."""
+    return (
+        isinstance(message, AIMessage)
+        and isinstance(after, AIMessage)
+        and not message.tool_calls
+        and early_end(message.response_metadata) == "length"
+        # A chat request can supply a reply of its own behind a cut one.
+        and all(MESSAGE_ID_KEY in m.response_metadata for m in (message, after))
+    )
+
+
+def _wrote_nothing(message: AIMessage) -> bool:
+    return not (message.text.strip() or message.tool_calls or early_end(message.response_metadata))
+
+
+def replies(messages: Sequence[Any]) -> Iterator[list[AIMessage]]:
+    """The replies in ``messages``, newest first, each as the pieces it was
+    written in, whose last says how it ended.
+
+    That is one piece, but where Claude Code wrote it: it has Claude go on
+    from a reply cut at its output limit, up to three times, and commits what
+    comes back as a message of its own right behind. One that comes back with
+    nothing is left out, so the reply still reads as cut."""
+    pieces: list[AIMessage] = []
+    for message in reversed(messages):
+        if pieces and not _went_on(message, pieces[0]):
+            yield pieces
+            pieces = []
+        if isinstance(message, AIMessage):
+            pieces = [message] if pieces and _wrote_nothing(pieces[0]) else [message, *pieces]
+    if pieces:
+        yield pieces
+
+
+def _said(message: AIMessage) -> str:
+    # The start stays: it can be the indent of code.
+    return message.text.rstrip()
+
+
+def whole_text(pieces: Sequence[AIMessage], text_of: Callable[[AIMessage], str] = _said) -> str:
+    """What a reply said across its ``pieces``. A blank line parts them, as a
+    chat shows them: a cut can fall mid-sentence, but nothing says whether a
+    space belongs there."""
+    return "\n\n".join(text for piece in pieces if (text := text_of(piece)))
+
+
+def last_words(messages: Sequence[Any]) -> str:
+    """The last thing a run said, whole, under a note when it stopped short;
+    empty when it said nothing."""
+    return next((text for reply in replies(messages) if (text := noted_text(reply[-1], whole_text(reply)))), "")
 
 
 def leading_note(text: str) -> str | None:
