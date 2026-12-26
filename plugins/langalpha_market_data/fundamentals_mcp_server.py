@@ -267,12 +267,33 @@ async def _cn_first(disp: str, cn_read, fmp_read, *, data_type: str, **extra) ->
     return {**answer, "fallback_from": _SOURCE_TUSHARE}
 
 
+#: Set by ``_add_quarterly_empty_note``; omitted unless a quarterly read is empty.
+_QUARTERLY_NOTE = described(
+    STR, "Why a quarterly read returned no records; omitted otherwise."
+)
+
+
+def _add_quarterly_empty_note(result: dict, period: str) -> None:
+    if period == "quarter" and result.get("count") == 0:
+        result["note"] = (
+            "Quarterly data returned 0 records. The symbol may have no "
+            "quarterly filings, or the FMP subscription tier may not include "
+            "quarterly fundamentals. Try period='annual'."
+        )
+
+
 _OUT_GET_FINANCIAL_STATEMENTS = output_model(
     "GetFinancialStatementsOut",
     market_envelope_schema(
         {"anyOf": [RECORDS, record_sections("income_statement", "balance_sheet", "cash_flow")]},
         frame=("symbol",),
-        echo={"data_type": STR, "statement_type": STR, "period": STR, **_FALLBACK},
+        echo={
+            "data_type": STR,
+            "statement_type": STR,
+            "period": STR,
+            "note": _QUARTERLY_NOTE,
+            **_FALLBACK,
+        },
     ),
 )
 
@@ -295,12 +316,12 @@ async def get_financial_statements(
 
     Returns:
         dict: {symbol, currency?, count, data, units, source, data_type, statement_type, period,
-        fallback_from?}. One statement_type → a list of period records; "all" →
+        fallback_from?, note?}. One statement_type → a list of period records; "all" →
         {income_statement, balance_sheet, cash_flow} lists with count the total.
         Fields include date, revenue, net_income, eps, total_assets,
         operating_cash_flow. date is "YYYY-MM-DD"; records are oldest first.
-        fallback_from: source that failed before FMP answered. On error:
-        {error: <code>, detail, symbol}.
+        fallback_from: source that failed before FMP answered. An empty
+        quarterly read adds a note. On error: {error: <code>, detail, symbol}.
     """
     disp = _canonical(symbol)
     if refused := limit_error(limit, symbol=disp):
@@ -337,7 +358,7 @@ async def get_financial_statements(
             "cash_flow": cash_flow or [],
         }
 
-    return await _cn_first(
+    result = await _cn_first(
         disp,
         _cn_statements,
         _fmp_statements,
@@ -345,6 +366,8 @@ async def get_financial_statements(
         statement_type=statement_type,
         period=period,
     )
+    _add_quarterly_empty_note(result, period)
+    return result
 
 
 _OUT_GET_FINANCIAL_RATIOS = output_model(
@@ -352,7 +375,7 @@ _OUT_GET_FINANCIAL_RATIOS = output_model(
     market_envelope_schema(
         record_sections("key_metrics", "ratios"),
         frame=("symbol",),
-        echo={"data_type": STR, "period": STR, **_FALLBACK},
+        echo={"data_type": STR, "period": STR, "note": _QUARTERLY_NOTE, **_FALLBACK},
     ),
 )
 
@@ -371,15 +394,16 @@ async def get_financial_ratios(
         limit: Number of periods (default 10).
 
     Returns:
-        dict: {symbol, count, data, units, source, data_type, period, fallback_from?}.
-        data is {key_metrics, ratios}: period records, oldest first.
+        dict: {symbol, count, data, units, source, data_type, period, fallback_from?,
+        note?}. data is {key_metrics, ratios}: period records, oldest first.
         key_metrics fields: market_cap, enterprise_value, ev_to_ebitda, ev_to_sales,
         free_cash_flow_yield. ratios fields: net_profit_margin, return_on_equity,
         current_ratio, debt_to_equity_ratio, price_to_earnings_ratio. source "tushare"
         rows lack both lists' price-based fields. date is "YYYY-MM-DD". A
         quarter row's flow-based fields cover that quarter alone; its P/E
         fields annualize the quarter's EPS (x4). fallback_from: source that
-        failed before FMP answered. On error: {error: <code>, detail, symbol}.
+        failed before FMP answered. note: no quarterly rows. On error:
+        {error: <code>, detail, symbol}.
     """
     disp = _canonical(symbol)
     if refused := limit_error(limit, symbol=disp):
@@ -401,9 +425,11 @@ async def get_financial_ratios(
     # CN rows carry the accounting half only: LangAlpha Data prices no period, so
     # they have no marketCap, enterpriseValue or priceToEarningsRatio, and FMP's
     # are not mixed in to stand for them.
-    return await _cn_first(
+    result = await _cn_first(
         disp, _cn_ratios, _fmp_ratios, data_type="financial_ratios", period=period
     )
+    _add_quarterly_empty_note(result, period)
+    return result
 
 
 _OUT_GET_GROWTH_METRICS = output_model(
@@ -411,7 +437,7 @@ _OUT_GET_GROWTH_METRICS = output_model(
     market_envelope_schema(
         record_sections("financial_growth", "income_statement_growth"),
         frame=("symbol",),
-        echo={"data_type": STR, "period": STR, **_FALLBACK},
+        echo={"data_type": STR, "period": STR, "note": _QUARTERLY_NOTE, **_FALLBACK},
     ),
 )
 
@@ -430,11 +456,12 @@ async def get_growth_metrics(
         limit: Number of periods (default 10).
 
     Returns:
-        dict: {symbol, count, data, units, source, data_type, period, fallback_from?}.
-        data is {financial_growth, income_statement_growth}, each a list, oldest
-        first. Both include date ("YYYY-MM-DD"), revenue_growth, net_income_growth
-        and eps_growth as fractions (0.1 = 10%). Quarterly growth compares consecutive
-        quarters. count sums both lists. fallback_from identifies a failed source.
+        dict: {symbol, count, data, units, source, data_type, period, fallback_from?,
+        note?}. data is {financial_growth, income_statement_growth}, each a list,
+        oldest first. Both include date ("YYYY-MM-DD"), revenue_growth,
+        net_income_growth and eps_growth as fractions (0.1 = 10%). Quarterly growth
+        compares consecutive quarters. count sums both lists. fallback_from
+        identifies a failed source. An empty quarterly read adds a note.
         On error: {error: <code>, detail, symbol}.
     """
     disp = _canonical(symbol)
@@ -450,13 +477,15 @@ async def get_growth_metrics(
             "income_statement_growth": income_growth or [],
         }
 
-    return await _cn_first(
+    result = await _cn_first(
         disp,
         lambda ts: ts.get_growth_periods(disp, period=period, limit=limit),
         _fmp_growth,
         data_type="growth_metrics",
         period=period,
     )
+    _add_quarterly_empty_note(result, period)
+    return result
 
 
 _MAX_RATING_ROWS = 100
