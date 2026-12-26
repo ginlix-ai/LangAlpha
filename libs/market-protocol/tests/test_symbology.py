@@ -439,6 +439,18 @@ class TestPairs:
         assert ref.instrument_key == "BTC-USD.CRYPTO"
         assert ref.calendar_id == "ALWAYS_24_7"
 
+    @pytest.mark.parametrize(
+        ("spelling", "expected_key"),
+        [
+            ("XNOUSD", "XNO-USD.CRYPTO"),
+            ("XNOUSDT", "XNO-USDT.CRYPTO"),
+        ],
+    )
+    def test_xno_run_spelling_resolves_as_crypto(self, spelling, expected_key):
+        ref = to_canonical(spelling)
+        assert ref.instrument_key == expected_key
+        assert ref.asset_class == AssetClass.CRYPTO
+
     def test_fx_yahoo_spelling(self):
         ref = to_canonical("EURUSD=X")
         assert ref.instrument_key == "EUR-USD.FX"

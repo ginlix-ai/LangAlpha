@@ -204,6 +204,18 @@ class TestTriggerRules:
         config = {"symbol": "830799.BJ", "conditions": [{"type": "price_below", "value": 140.0}]}
         assert _create("price", trigger_config=config).trigger_config == config
 
+    @pytest.mark.parametrize("symbol", ["XNOUSD", "XNOUSDT"])
+    def test_xno_pair_is_refused_on_create_and_update(self, symbol):
+        """Bare XNO crypto pairs must be rejected by price alerts like other crypto pairs."""
+        config = {"symbol": symbol, "conditions": [{"type": "price_below", "value": 1.0}]}
+        refusal = f"'{symbol}' is a crypto, currency or futures symbol; price alerts cannot watch those"
+        with pytest.raises(ValidationError, match=refusal):
+            _create("price", trigger_config=config)
+        with pytest.raises(ValidationError, match=refusal):
+            AutomationUpdate.model_validate(
+                {"trigger_config": config}, context={"trigger_type": "price"}
+            )
+
 
 # ---------------------------------------------------------------------------
 # Zone and run time: what every surface refuses, and the agent's own guards

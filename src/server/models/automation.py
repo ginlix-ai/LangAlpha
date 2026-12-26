@@ -330,7 +330,7 @@ SCHEDULE_FIELD: Dict[str, str] = {
 # for any of them, so it would be saved as a stock that never quotes. Bare
 # bases stay allowed: BTC and ETH are also US-listed fund tickers.
 _PAIR_QUOTES = ("USD", "USDT", "USDC", "EUR", "GBP", "JPY")
-_CRYPTO_BASES = ("BTC", "ETH", "SOL", "XRP", "DOGE", "ADA", "LTC", "BNB", "AVAX", "DOT", "LINK", "SHIB")
+_CRYPTO_BASES = ("BTC", "ETH", "SOL", "XRP", "DOGE", "ADA", "LTC", "BNB", "AVAX", "DOT", "LINK", "SHIB", "XNO")
 
 
 def is_pair_symbol(symbol: str) -> bool:

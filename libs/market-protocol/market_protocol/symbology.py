@@ -212,7 +212,7 @@ _RUN_QUOTES = ("USDT", "USDC", "USD")
 _CRYPTO_RUN_BASES = frozenset({
     "BTC", "ETH", "SOL", "XRP", "DOGE", "ADA", "LTC", "BNB", "AVAX", "DOT",
     "LINK", "SHIB", "TRX", "TON", "BCH", "XLM", "UNI", "ATOM", "ETC", "XMR",
-    "NEAR", "SUI", "PEPE", "USDT", "USDC",
+    "NEAR", "SUI", "PEPE", "XNO", "USDT", "USDC",
 })
 
 # ---------------------------------------------------------------------------
