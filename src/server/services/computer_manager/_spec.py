@@ -701,8 +701,15 @@ class ComputerSpecMixin:
                 # On any failure, keep the original sandbox stopped and intact.
                 # A refused stop must not mask that failure, nor stop the
                 # destroy below that takes the sandbox down anyway.
+                connected = session.sandbox is not None
                 try:
                     await session.stop()
+                    if not connected and not gone:
+                        # A failed or cancelled connect can have started the
+                        # sandbox, and leaves the session no handle to stop.
+                        await self._detached_sandbox_teardown(
+                            sandbox_id, delete=False, binding=binding
+                        )
                 except Exception:
                     logger.warning(
                         f"Stop of sandbox {sandbox_id} of computer {computer_id} "

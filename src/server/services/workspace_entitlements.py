@@ -283,13 +283,8 @@ class WorkspaceEntitlementsMixin:
         computer = await get_computer(computer_id)
         if computer is None:
             return None
-        # The folder is the workspace's, not a machine column; it moves only in
-        # an acquisition's settle, before this binding was resolved, so it
-        # rides across the refresh.
         fresh = replace(
-            self._binding_from_computer(binding.workspace_id, computer),
-            dir_name=binding.dir_name,
-            start_claim=binding.start_claim,
+            self._rebound(binding, computer), start_claim=binding.start_claim
         )
         tier = fresh.resource_tier or "standard"
         if tier == "standard":

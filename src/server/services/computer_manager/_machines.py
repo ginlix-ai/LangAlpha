@@ -22,7 +22,7 @@ from harness.core.sandbox.runtime import (
     SandboxTransientError,
     runtime_progress,
 )
-from harness.core.session import Session, SessionManager
+from harness.core.session import Session
 
 
 from src.server.database.computer import (
@@ -965,32 +965,7 @@ class MachineLifecycleMixin:
             reconnected and (computer.get("resource_tier") or tier) != tier
         )
 
-        def _handle() -> Session:
-            return SessionManager.get_session(
-                computer_id,
-                core_config,
-                label=computer_id,
-                computer_id=computer_id,
-                resource_tier=binding.resource_tier,
-                host_unavailable_policy=self._host_unavailable_policy(
-                    computer_id, core_config, previous_ref
-                ),
-            )
-
-        # A stopped sandbox can still have an initialized handle in this
-        # worker when another worker performed the stop.  Reusing that handle
-        # makes Session.initialize() return early and the first filesystem call
-        # then hits a stopped provider.  A durable provider ref is enough to
-        # reconnect, so discard any process-local handle before doing so.
-        cached = SessionManager.get_cached_session(computer_id)
-        if previous_ref is not None and cached is not None:
-            await self._retire_session(
-                computer_id,
-                cached,
-                reason="machine start requires a fresh provider reconnect",
-            )
-
-        session = _handle()
+        session = await self._start_handle(binding, core_config)
         outage_since = None
         try:
             if tier_lapsed:
@@ -1017,7 +992,7 @@ class MachineLifecycleMixin:
                     )
                     outage_since = host_outage_of(e)
                     await self._clear_session(computer_id, evict_session=session)
-                    session = _handle()
+                    session = self._session_handle(binding, core_config)
                     reconnected = False
                 else:
                     # Whatever runs on the sandbox reads market data from here

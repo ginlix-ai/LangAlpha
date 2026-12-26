@@ -227,7 +227,7 @@ class Session:
                         sandbox_id, on_state_observed=on_state_observed
                     ),
                 )
-            except Exception:
+            except (Exception, asyncio.CancelledError):
                 if self.mcp_registry and self._owns_mcp_registry:
                     try:
                         await self.mcp_registry.disconnect_all()

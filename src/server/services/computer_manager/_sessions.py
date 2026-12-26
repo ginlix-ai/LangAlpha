@@ -76,6 +76,18 @@ class SessionCacheMixin:
             **row_facts(computer),
         )
 
+    @classmethod
+    def _rebound(
+        cls, binding: ComputerBinding, computer: Dict[str, Any]
+    ) -> ComputerBinding:
+        """*binding*'s project on *computer*, a fresher row of its machine. The
+        folder facts are the project's, which that row does not carry."""
+        return replace(
+            cls._binding_from_computer(binding.workspace_id, computer),
+            dir_name=binding.dir_name,
+            files_epoch=binding.files_epoch,
+        )
+
     async def resolve_binding(
         self, workspace_id: str, *, workspace: Optional[Dict[str, Any]] = None
     ) -> ComputerBinding:
@@ -244,7 +256,13 @@ class SessionCacheMixin:
         """Sibling projects share one sandbox handle, keyed by the machine.
 
         The label is for logs only, so it names the project that built the
-        handle; the machine is the identity."""
+        handle; the machine is the identity. A stop or a failed connect leaves
+        its emptied session cached: all that one still holds is the settings it
+        was built from, which the computer may have changed since, so it is
+        never handed out again."""
+        kept = SessionManager.get_cached_session(binding.computer_id)
+        if kept is not None and not kept._initialized and kept.sandbox is None:
+            SessionManager.remove_session(binding.computer_id)
         return SessionManager.get_session(
             binding.computer_id,
             core_config,
@@ -255,6 +273,19 @@ class SessionCacheMixin:
                 binding.computer_id, core_config, binding.provider_ref
             ),
         )
+
+    async def _start_handle(self, binding: ComputerBinding, core_config: Any) -> Session:
+        """The handle a start brings the machine up on.
+
+        A session here can still be connected to a sandbox another worker
+        stopped, and ``Session.initialize`` returns early on that one. The
+        row's ref is enough to reconnect, so any cached session is retired."""
+        cached = SessionManager.get_cached_session(binding.computer_id)
+        if cached is not None and binding.provider_ref is not None:
+            await self._retire_session(
+                binding.computer_id, cached, reason="a start reconnects afresh"
+            )
+        return self._session_handle(binding, core_config)
 
     # ---- locks -----------------------------------------------------------
 
@@ -397,6 +428,15 @@ class SessionCacheMixin:
         _t0 = time.time()
         identity = await db_get_workspace_identity(workspace_id)
         identity_ms = (time.time() - _t0) * 1000
+        if identity is not None and identity.get("computer_kind"):
+            # The binding was read before the machine lock. A start this waited
+            # on may run a target saved since, and its session is the right one.
+            target = MachineTarget.of_workspace(identity)
+            binding = replace(
+                binding,
+                root_dir=target.root_dir,
+                provider_config=target.provider_config,
+            )
         stale_reason = self._identity_is_stale(binding, session, identity)
         mark("identity_check")
         # Warm returns skip the caller's phase-metric emission, so measure here.
@@ -408,7 +448,7 @@ class SessionCacheMixin:
         if stale_reason is None:
             self._touch_session_meta(binding.computer_id)
             self._session_computer[workspace_id] = binding.computer_id
-            return session
+            return binding, session
 
         # The plain %-formatter drops extra fields; the reason must be in the message.
         logger.warning(
