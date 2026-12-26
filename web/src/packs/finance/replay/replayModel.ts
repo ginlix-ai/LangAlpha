@@ -621,9 +621,10 @@ const LABEL_BARS = 10;
  * over each other. On each side, buys below and sells above, the newest keeps
  * its label and so does each one far enough from both the label before it and
  * the newest: worked out from the past alone, so a label neither jumps about
- * nor tells of a trade to come.
+ * nor tells of a trade to come. A `narrow` chart, whose bars are closer, has
+ * room for the newest alone.
  */
-export function shownMarkers(model: ReplayModel, markers: readonly SeriesMarker<Time>[], count: number): SeriesMarker<Time>[] {
+export function shownMarkers(model: ReplayModel, markers: readonly SeriesMarker<Time>[], count: number, narrow = false): SeriesMarker<Time>[] {
   const newest = new Map<number, number>();
   for (let i = count - 1; i >= 0 && newest.size < 2; i--) if (!newest.has(model.fills[i].side)) newest.set(model.fills[i].side, i);
   const labelled = new Map<number, number>();
@@ -632,7 +633,7 @@ export function shownMarkers(model: ReplayModel, markers: readonly SeriesMarker<
     const last = newest.get(side)!;
     const room = bar - (labelled.get(side) ?? -Infinity) >= LABEL_BARS;
     if (room) labelled.set(side, bar);
-    return i === last || (room && model.fills[last].bar - bar >= LABEL_BARS) ? marker : { ...marker, text: '' };
+    return i === last || (!narrow && room && model.fills[last].bar - bar >= LABEL_BARS) ? marker : { ...marker, text: '' };
   });
 }
 

@@ -29,6 +29,8 @@ export interface ReplayLabels {
 export interface ReplayLook {
   colors: ReplayColors;
   labels: ReplayLabels;
+  /** The chart has room for the newest fills' labels alone (`shownMarkers`). */
+  narrow: boolean;
 }
 
 /** Every fill marker and closed-trip segment of a model, built once; a frame shows a prefix. */
@@ -48,6 +50,7 @@ export class ReplayBrackets {
       open: (o) => `${o.side > 0 ? 'L' : 'S'} ${o.qty}`,
       closed: (c) => (c.ret == null ? '' : `${(c.ret * 100).toFixed(1)}%`),
     },
+    narrow: false,
   };
   private marks: ModelMarks | null = null;
   private markers: SeriesMarker<Time>[] = EMPTY_MARKERS;
@@ -84,7 +87,7 @@ export class ReplayBrackets {
     const marks = this.marksFor(model);
     const drawn = this.drawn?.model === model ? this.drawn : null;
     const fills = fillCountAt(model, idx);
-    if (drawn?.fills !== fills) this.setMarkers(shownMarkers(model, marks.markers, fills));
+    if (drawn?.fills !== fills) this.setMarkers(shownMarkers(model, marks.markers, fills, this.look.narrow));
     const closed = closedCountAt(model, idx);
     const series = this.series();
     if (!series) {

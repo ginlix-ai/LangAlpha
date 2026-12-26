@@ -100,7 +100,7 @@ describe('plain bar replay', () => {
     const { host, session } = setup();
     act(() => session.startPlain());
     render(<ReplayTransport session={session} colors={COLORS} />);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Show future' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show future' }));
     const idx = session.getState().idx;
     expect(host.draw).toHaveBeenLastCalledWith(BARS.slice(0, idx + 1), BARS.slice(idx + 1));
     // A step forward then replaces the greyed bar in place.
@@ -192,8 +192,8 @@ describe('plain bar replay', () => {
     // Its release is the browser's: nothing holds it back.
     expect(fireEvent.keyUp(exit, { key: ' ', code: 'Space' })).toBe(true);
 
-    // Space on the focused checkbox ticks it, and does not play.
-    const future = screen.getByRole('checkbox', { name: 'Show future' });
+    // Space on a focused toggle presses it, and does not play.
+    const future = screen.getByRole('button', { name: 'Show future' });
     fireEvent.keyDown(future, { key: ' ', code: 'Space' });
     expect(session.getState().playing).toBe(false);
     fireEvent.keyDown(future, { key: 'ArrowRight' });
@@ -241,6 +241,21 @@ describe('plain bar replay', () => {
     expect(speed).toHaveFocus();
   });
 
+  it('stacks the date, the timeline and the play controls on a narrow chart, the switches keeping their names', () => {
+    const { session } = setup();
+    act(() => session.startPlain());
+    const { rerender } = render(<ReplayTransport session={session} colors={COLORS} narrow />);
+    const order = () => [...screen.getByRole('toolbar').children].map((el) => el.className);
+    expect(order()).toEqual(['replay-right', 'replay-timeline', 'replay-controls']);
+    expect(screen.queryByText('Follow')).toBeNull();
+    const follow = screen.getByRole('button', { name: 'Follow' });
+    // Widening moves the rows, and the focus stays where it was.
+    follow.focus();
+    rerender(<ReplayTransport session={session} colors={COLORS} />);
+    expect(order()).toEqual(['replay-controls', 'replay-timeline', 'replay-right']);
+    expect(screen.getByText('Follow')).toBe(follow);
+  });
+
   it('toggles once for a held Space', () => {
     const { session } = setup();
     act(() => session.startPlain());
@@ -255,7 +270,7 @@ describe('plain bar replay', () => {
     const { session } = setup();
     act(() => session.startPlain());
     render(<ReplayTransport session={session} colors={COLORS} futureToggle={false} />);
-    expect(screen.queryByRole('checkbox', { name: 'Show future' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Show future' })).toBeNull();
   });
 
   it('turns Follow off when the reader takes the camera, and back on from its button', () => {

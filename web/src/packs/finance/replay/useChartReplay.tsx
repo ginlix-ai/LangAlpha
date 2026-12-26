@@ -17,6 +17,7 @@ import { hashKey, useQueryClient, type QueryClient, type QueryKey } from '@tanst
 import type { IChartApi, ISeriesApi, SeriesMarker, Time } from 'lightweight-charts';
 import type { ChartBar } from '@/lib/bars';
 import { useLocale } from '@/hooks/useLocale';
+import { useNarrowContainer } from '@/hooks/useNarrowContainer';
 import { cn } from '@/lib/utils';
 import { queryKeys } from '@/lib/queryKeys';
 import { createValueStore } from '@/lib/valueStore';
@@ -37,6 +38,14 @@ import './Replay.css';
 
 /** A feed's bars are history: kept a while, so leaving a replay and coming back reads none again. */
 const TAPE_STALE_MS = 10 * 60_000;
+
+/**
+ * Below this many pixels, on a phone or in a chat panel drawn in, the account
+ * folds to one line, the transport stacks in rows and only the newest fills
+ * keep their labels. Read off the chart, not the window, since a panel is
+ * narrow in a wide window too.
+ */
+const NARROW_CHART = 560;
 
 export type { ReplayRequest } from './ReplaySession';
 
@@ -128,7 +137,7 @@ export interface ChartReplay {
   button: React.ReactNode;
   /** In the range bar's place while a replay is on. */
   transport: React.ReactNode;
-  /** Over the chart's top-left corner, with a feed. */
+  /** Over the chart's top-left corner, with a feed; laid beside the chart's own element, in the box they share. */
   readout: React.ReactNode;
   /**
    * For the host's controls: the quote at the playhead, null while live. A
@@ -180,6 +189,7 @@ export function useChartReplay({
   const mode = useSyncExternalStore(session.subscribe, modeOf(session));
   const markers = useSyncExternalStore(session.subscribeMarkers, session.getMarkers);
   const colors = useThemeTokens(resolveReplayColors, theme);
+  const narrow = useNarrowContainer(containerRef, NARROW_CHART) === true;
   const [ownView] = useState(() => createValueStore<ChartReplayView | null>(null));
   const view = viewStore ?? ownView;
 
@@ -214,7 +224,7 @@ export function useChartReplay({
       return c.bars == null ? ret : t('marketView:replay.closedTrip', { ret, count: c.bars });
     },
   }), [t, locale]);
-  useEffect(() => session.setLook({ colors: { up: colors.up, down: colors.down, neutral: colors.playhead }, labels }), [session, colors, labels]);
+  useEffect(() => session.setLook({ colors: { up: colors.up, down: colors.down, neutral: colors.playhead }, labels, narrow }), [session, colors, labels, narrow]);
 
   // The quote at the playhead, as the host's header reads it, kept outside
   // React state so a frame re-renders only what shows it.
@@ -288,10 +298,10 @@ export function useChartReplay({
     </button>
   ) : null;
   const transport = active ? (
-    <ReplayTransport session={session} colors={colors} futureToggle={futureToggle} keys={hostActive}
+    <ReplayTransport session={session} colors={colors} futureToggle={futureToggle} narrow={narrow} keys={hostActive}
       symbols={feedMode ? request?.feed?.symbols : undefined} onSymbol={feedMode ? request?.onSymbol : undefined} />
   ) : null;
-  const readout = active && feedMode ? <ReplayReadout session={session} priceFormat={priceFormat} /> : null;
+  const readout = active && feedMode ? <ReplayReadout session={session} narrow={narrow} priceFormat={priceFormat} /> : null;
 
   return {
     session,
