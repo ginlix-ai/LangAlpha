@@ -107,14 +107,14 @@ async def test_a_follow_is_found_by_computer_thread_and_id_until_its_end(cache):
     assert await r.follow(_address("bg-2"))
     assert set(await r.jobs_on(COMPUTER)) == {"bg-1", "bg-2"}
     assert (await r.jobs_on(COMPUTER))["bg-1"].address == _address("bg-1")
-    assert [a.command_id for a in await r.thread_jobs(THREAD)] == ["bg-1", "bg-2"]
+    assert [f.address.command_id for f in await r.thread_jobs(THREAD)] == ["bg-1", "bg-2"]
     assert await r.followed_computers() == [COMPUTER]
     for key in (r.jobs_key(COMPUTER), r.job_key("bg-1"), r.thread_key(THREAD), r.computers_key()):
         assert cache.client.ttl[key] == r.ADDRESS_TTL_S
 
     await job_progress.end_job(_address("bg-1"))
     assert set(await r.jobs_on(COMPUTER)) == {"bg-2"}
-    assert [a.command_id for a in await r.thread_jobs(THREAD)] == ["bg-2"]
+    assert [f.address.command_id for f in await r.thread_jobs(THREAD)] == ["bg-2"]
     assert r.job_key("bg-1") not in cache.client.strings
     # A computer leaves the scanned set only once it has no job left.
     assert not await r.drop_computer_if_empty(COMPUTER)
@@ -141,7 +141,7 @@ async def test_a_job_launched_under_a_capital_spelling_is_read_and_ended(cache):
     assert await r.follow(launched)
     for spelling in (thread, thread.upper()):
         (found,) = await r.thread_jobs(spelling)
-        assert found.thread_id == thread
+        assert found.address.thread_id == thread
     await job_progress.end_job(launched)
     assert await r.thread_jobs(thread) == []
     assert not cache.client.sets.get(r.thread_key(thread))
@@ -155,7 +155,7 @@ async def test_a_job_with_no_computer_is_not_followed(cache):
 async def test_a_thread_reads_only_its_own_jobs(cache):
     await r.follow(_address("bg-1"))
     await r.follow(_address("bg-2", thread="thread-2"))
-    assert [a.command_id for a in await r.thread_jobs(THREAD)] == ["bg-1"]
+    assert [f.address.command_id for f in await r.thread_jobs(THREAD)] == ["bg-1"]
 
 
 async def test_a_threads_read_leaves_out_a_job_that_ended_while_it_read(cache, monkeypatch):
@@ -183,7 +183,7 @@ async def test_a_thread_is_read_by_any_spelling_of_its_uuid(cache):
     thread = "0b3c5f8e-6a1d-4c2b-9e7f-1a2b3c4d5e6f"
     await r.follow(_address("bg-1", thread=thread))
     for spelling in (thread, thread.upper()):
-        assert [a.command_id for a in await r.thread_jobs(spelling)] == ["bg-1"]
+        assert [f.address.command_id for f in await r.thread_jobs(spelling)] == ["bg-1"]
 
 
 async def test_redis_down_follows_nothing_and_raises_nothing(cache):

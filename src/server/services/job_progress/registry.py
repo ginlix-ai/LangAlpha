@@ -218,7 +218,7 @@ async def jobs_on(computer_id: str) -> Optional[Dict[str, Followed]]:
     return jobs
 
 
-async def thread_jobs(thread_id: str) -> List[JobAddress]:
+async def thread_jobs(thread_id: str) -> List[Followed]:
     """The jobs followed in a thread, oldest followed first. A UUID is read
     in its canonical spelling, as its address names it, whatever spelling
     the caller's thread check accepted.
@@ -238,7 +238,7 @@ async def thread_jobs(thread_id: str) -> List[JobAddress]:
         raise ProgressUnavailable(f"jobs of thread {thread_id} not read: {e}") from e
     jobs = [f for f in map(decode, values) if f is not None]
     jobs = [f for f in jobs if f.address.thread_id == str(thread_id)]
-    return [f.address for f in sorted(jobs, key=lambda f: f.at)]
+    return sorted(jobs, key=lambda f: f.at)
 
 
 async def thread_job_ids(thread_id: str) -> set[str]:

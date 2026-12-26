@@ -103,9 +103,7 @@ def workspace_holds(monkeypatch):
         "db_get_workspace",
         AsyncMock(return_value={"user_id": "u", "status": "stopped"}),
     )
-    monkeypatch.setattr(
-        snapshot, "get_vault_secrets_for_redaction", AsyncMock(return_value={})
-    )
+    monkeypatch.setattr(snapshot, "get_vault_secrets_of", AsyncMock(return_value={}))
     monkeypatch.setattr(
         snapshot,
         "get_redactor",

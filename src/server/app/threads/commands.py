@@ -1,6 +1,7 @@
 """A thread's background commands: the Bash and ExecuteCode jobs handed off
-past the tool's wait, running or ended, and the user's stop; and the live
-progress of every job of the thread still followed."""
+past the tool's wait, running or ended, and the user's stop; the live
+progress of every job of the thread still followed; and what a running call or
+a command has printed so far."""
 
 from typing import List, Optional
 
@@ -9,6 +10,7 @@ from fastapi import HTTPException, Query
 from src.server.database.runs import command_runs as cr_db
 from src.server.models.command import (
     CommandOut,
+    CommandOutputOut,
     CommandsResponse,
     CommandStatus,
     CommandStopResponse,
@@ -16,7 +18,7 @@ from src.server.models.command import (
 )
 from src.server.services import job_progress
 from src.server.services.job_progress.registry import ProgressUnavailable
-from src.server.services.commands import control
+from src.server.services.commands import control, output
 from src.server.dependencies.principal import ReadUserId, RunUserId
 from src.server.services.shared_workspaces.access import thread_access
 
@@ -57,6 +59,48 @@ async def thread_progress(thread_id: str, x_user_id: ReadUserId):
     except ProgressUnavailable as e:
         raise HTTPException(status_code=503, detail="Live progress is unavailable") from e
     return ThreadProgressResponse(jobs=jobs)
+
+
+_OUTPUT_UNREAD = {503: {"description": "The output could not be read now"}}
+
+
+@router.get(
+    "/{thread_id}/call-output", response_model=CommandOutputOut, responses=_OUTPUT_UNREAD
+)
+async def running_call_output(
+    thread_id: str,
+    x_user_id: ReadUserId,
+    tool_call_id: str = Query(min_length=1, max_length=256),
+    agent: str = Query(default="main", max_length=128),
+):
+    """What the command of a Bash or ExecuteCode call still running has
+    printed so far. ``agent`` is the lane the call runs on (``main``, or
+    ``task:<id>`` for a subagent's), since call ids repeat across lanes. Not
+    running and empty where the call has no command running."""
+    access = await thread_access(thread_id, x_user_id)
+    try:
+        return await output.call_output(thread_id, tool_call_id, agent, owner_id=access.owner_id)
+    except output.OutputUnavailable as e:
+        raise HTTPException(status_code=503, detail="Output is unavailable") from e
+
+
+@router.get(
+    "/{thread_id}/commands/{command_id}/output",
+    response_model=CommandOutputOut,
+    responses=_OUTPUT_UNREAD,
+)
+async def thread_command_output(thread_id: str, command_id: str, x_user_id: ReadUserId):
+    """What a command has printed: a background one, running or ended, or one
+    a subagent set aside. Empty once its computer is stopped or its log is
+    gone; 404 when the command is not this thread's."""
+    access = await thread_access(thread_id, x_user_id)
+    try:
+        read = await output.command_output(thread_id, command_id, owner_id=access.owner_id)
+    except output.OutputUnavailable as e:
+        raise HTTPException(status_code=503, detail="Output is unavailable") from e
+    if read is None:
+        raise HTTPException(status_code=404, detail="Command not found")
+    return read
 
 
 @router.post(

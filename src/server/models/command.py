@@ -91,6 +91,20 @@ class CommandStopResponse(BaseModel):
     command: Optional[CommandOut] = None
 
 
+class CommandOutputOut(BaseModel):
+    """What a command has printed so far: the newest of its log, from the start
+    of a line to what it last wrote, with secrets redacted as in the call's
+    result."""
+
+    running: bool
+    output: str = ""
+    # The log holds more, before what is here.
+    truncated: bool = False
+    # How long it has run, by server time; only for a call still waiting on
+    # its command (a background command's row says when it started).
+    elapsed_s: Optional[float] = None
+
+
 class JobProgressOut(BaseModel):
     """A followed job's live progress, before its call hands it off and
     after: each slot's latest record, in the order the slots first appeared;
