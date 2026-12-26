@@ -5,8 +5,9 @@
  * not callable, a workspace's with why; then the person's other
  * bots, which join the chat when the message is sent, a
  * few at a time, since a person may have many. A called bot is a word of the
- * draft, `@handle`, so it lasts as long as that word does: a draft kept,
- * given back or typed by hand calls the bot the same way. A message calls up
+ * draft, `@handle` or its own form of a shared one (`toldApart`), so it lasts
+ * as long as that word does: a draft kept, given back or typed by hand calls
+ * the bot the same way. A message calls up
  * to `CALLS_MAX` bots, each answering on its own: once the draft calls that
  * many, the others are shown and cannot be picked.
  */
@@ -47,6 +48,9 @@ export interface MentionBot {
   /** One of the person's bots that is not in this chat: calling it adds it
    *  to the chat as the message is sent. */
   joins?: boolean;
+  /** The word after `@` that calls it in a draft, where another bot the
+   *  person may call has its handle (`toldApart`); absent is the handle. */
+  word?: string;
 }
 
 /** The bots one message calls at most, as the server takes them. */
@@ -92,7 +96,7 @@ const byName = (a: MentionBot, b: MentionBot) => a.name.localeCompare(b.name);
 export function mentionBotMenu(bots: readonly MentionBot[], query: string, called: readonly MentionBot[]): BotMenu {
   if (!bots.length) return EMPTY_MENU;
   const q = query.toLowerCase();
-  const matches = (bot: MentionBot) => bot.handle.toLowerCase().includes(q) || bot.name.toLowerCase().includes(q);
+  const matches = (bot: MentionBot) => (bot.word ?? bot.handle).toLowerCase().includes(q) || bot.name.toLowerCase().includes(q);
   // A bot the draft calls already stays open: picking it again calls it once.
   const full = called.length >= CALLS_MAX;
   const row = (bot: MentionBot): BotRow => ({
@@ -113,28 +117,48 @@ export function mentionBotMenu(bots: readonly MentionBot[], query: string, calle
 /** The menu's bot rows in the order its one index runs over them. */
 export const menuRows = (menu: BotMenu): BotRow[] => (menu.others.length ? [...menu.here, ...menu.others] : menu.here);
 
-/** `@handle` as a word of its own, as the draft's tokens are read. */
-function handlePattern(handle: string, flags = ''): RegExp {
-  return new RegExp(`(?<=^|\\s)@${escapeToken(handle)}(?=\\s|$)`, flags);
+/** What the draft writes to call the bot. */
+export const botToken = (bot: Pick<MentionBot, 'handle' | 'word'>): string => `@${bot.word ?? bot.handle}`;
+
+const ownFirst = (bots: readonly MentionBot[]) => {
+  const callable = bots.filter((bot) => bot.mine);
+  return [...callable.filter((b) => b.yours), ...callable.filter((b) => !b.yours)];
+};
+
+/** `bots` with a word of its own for each the person may call. A handle is
+ *  one owner's, so two people's bots, or a person's and a workspace's, may
+ *  share it: the person's own keeps it, else the first listed, and the others
+ *  add whose they are (`@sage.Research`), which no handle can hold. */
+export function toldApart(bots: readonly MentionBot[]): readonly MentionBot[] {
+  const taken = new Set<string>();
+  const words = new Map<string, string>();
+  for (const bot of ownFirst(bots)) {
+    if (taken.has(bot.handle)) {
+      const id = bot.bot_id.slice(0, 8);
+      const whose = (bot.homeWorkspace?.name ?? bot.ownerName ?? '').trim().replace(/\s+/g, '-');
+      const word = [whose, whose && `${whose}-${id}`, id, bot.bot_id].filter(Boolean)
+        .map((end) => `${bot.handle}.${end}`).find((w) => !taken.has(w));
+      if (word) words.set(bot.bot_id, word);
+    }
+    taken.add(words.get(bot.bot_id) ?? bot.handle);
+  }
+  return words.size ? bots.map((bot) => (words.has(bot.bot_id) ? { ...bot, word: words.get(bot.bot_id) } : bot)) : bots;
 }
 
-export const botToken = (bot: Pick<MentionBot, 'handle'>): string => `@${bot.handle}`;
-
-/** The bots the draft calls: those the person may call whose `@handle` is
- *  a word of it, in the order it first names them, the first `CALLS_MAX` of
+/** The bots the draft calls: those the person may call whose `@` word is in
+ *  it as a word, in the order it first names them, the first `CALLS_MAX` of
  *  them. Another person's handle they may not call is plain text, and so is
- *  one past the limit. Two people's bots may share a handle: the person's
- *  own is the one it calls. */
+ *  one past the limit. */
 export function botsInDraft(text: string, bots: readonly MentionBot[]): MentionBot[] {
   const found: { bot: MentionBot; at: number }[] = [];
   const taken = new Set<string>();
-  const callable = bots.filter((bot) => bot.mine);
-  for (const bot of [...callable.filter((b) => b.yours), ...callable.filter((b) => !b.yours)]) {
-    if (taken.has(bot.handle)) continue;
-    const at = text.search(handlePattern(bot.handle));
+  for (const bot of ownFirst(bots)) {
+    const token = botToken(bot);
+    if (taken.has(token)) continue;
+    const at = text.search(new RegExp(`(?<=^|\\s)${escapeToken(token)}(?=\\s|$)`));
     if (at >= 0) {
       found.push({ bot, at });
-      taken.add(bot.handle);
+      taken.add(token);
     }
   }
   return found.sort((a, b) => a.at - b.at).slice(0, CALLS_MAX).map(({ bot }) => bot);
@@ -143,8 +167,8 @@ export function botsInDraft(text: string, bots: readonly MentionBot[]): MentionB
 /** The post's text: the draft without each called bot's word and the space
  *  after it, since the post names its bots apart (`to_bots`). Empty when the
  *  draft held nothing else. */
-export function postText(text: string, bots: readonly Pick<MentionBot, 'handle'>[]): string {
+export function postText(text: string, bots: readonly Pick<MentionBot, 'handle' | 'word'>[]): string {
   let words = text;
-  for (const bot of bots) words = words.replace(new RegExp(`(?<=^|\\s)@${escapeToken(bot.handle)}(?:[ \\t]+|(?=\\s|$))`, 'g'), '');
+  for (const bot of bots) words = words.replace(new RegExp(`(?<=^|\\s)${escapeToken(botToken(bot))}(?:[ \\t]+|(?=\\s|$))`, 'g'), '');
   return words.trim();
 }

@@ -6,7 +6,7 @@ import { BotAvatar } from '@/pages/ChatAgent/components/bots/BotAvatar';
 import { OwnedBotAvatar } from '@/pages/ChatAgent/components/bots/OwnedBotAvatar';
 import { MENU_PRESENCE } from './chat-input.helpers';
 import { unavailableKey } from '@/pages/ChatAgent/components/threadPosts/botUnavailable';
-import { CALLS_MAX, type BotMenu, type BotRow } from './chat-input.botMentions';
+import { botToken, CALLS_MAX, type BotMenu, type BotRow } from './chat-input.botMentions';
 
 /** The `@` menu of a group chat's composer: the bots in this chat, then the
  *  person's others. Presentation only; `useBotMentions` runs it. Inert while
@@ -81,7 +81,7 @@ function BotItem({ row, active, onSelect, onHover }: {
         : <BotAvatar name={bot.name} size={20} look={bot.avatar} />}
       <span className="bot-name">
         <span className="file-name">{bot.name}</span>
-        <span className="bot-handle">@{bot.handle}</span>
+        <span className="bot-handle">{botToken(bot)}</span>
         {bot.yours && <span className="sr-only">{t('bots:threadPost.yourBot')}</span>}
       </span>
       {note && <span className="file-path" data-testid="bot-mention-note" title={note}>{note}</span>}

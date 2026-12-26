@@ -10,7 +10,7 @@ import { useChatBots } from '@/hooks/useBotSeats';
 import { useBots } from '@/hooks/useBots';
 import { ownerFace } from '@/hooks/useBotOwnerFaces';
 import { useUser } from '@/hooks/useUser';
-import type { MentionBot } from '@/components/ui/chat-input.botMentions';
+import { toldApart, type MentionBot } from '@/components/ui/chat-input.botMentions';
 import type { Bot, SeatedBot, ThreadPost } from '@/types/bots';
 import type { SharedThreadView } from '../../session/sharedThread';
 import type { BotOwnerFace } from '../bots/OwnedBotAvatar';
@@ -89,7 +89,7 @@ export function useGroupChatBots({ workspaceId, threadId, posts, people }: {
     // Without bots of their own, the person's seated ones are not offered.
     const here = canAct ? offered : offered.filter((bot) => !bot.mine);
     const all = [...here.map((bot) => mentionBotOf(bot, canAct, face(bot))), ...chat.others.map((bot) => joiningBotOf(bot, me))];
-    return all.length ? all : NO_BOTS;
+    return all.length ? toldApart(all) : NO_BOTS;
   }, [shown, canAct, offered, chat.others, me, people]);
   const meId = user?.user_id ?? null;
   const seatedRead = !chat.isPending && !chat.isError;

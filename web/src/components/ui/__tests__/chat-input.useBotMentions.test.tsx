@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { useBotMentions } from '../chat-input.useBotMentions';
 import { BotMentionList } from '../chat-input.botMentionList';
-import type { MentionBot } from '../chat-input.botMentions';
+import { toldApart, type MentionBot } from '../chat-input.botMentions';
 
 const ada: MentionBot = { bot_id: 'b-ada', name: 'Ada', handle: 'ada', ownerName: 'Alan', mine: true };
 const axe: MentionBot = { bot_id: 'b-axe', name: 'Axe', handle: 'axe', ownerName: 'Alan', mine: true };
@@ -74,6 +74,14 @@ describe('the @ bot menu over rows that cannot be picked', () => {
     typed([ada, axe], '@ada look @ax');
     fireEvent.keyDown(field(), { key: 'Enter' });
     expect(field()).toHaveValue('@ada look @axe ');
+  });
+
+  it('writes the word of the bot picked, of two with one handle', () => {
+    const theirs: MentionBot = { ...bo, bot_id: 'b-desk-ada', name: 'Ada', handle: 'ada', kind: 'workspace', ownerName: 'Desk', mine: true };
+    typed([...toldApart([{ ...ada, yours: true }, theirs])], '@ada');
+    fireEvent.keyDown(field(), { key: 'ArrowDown' });
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    expect(field()).toHaveValue('@ada.Desk ');
   });
 
   it('keeps the keys while a row can be picked', () => {

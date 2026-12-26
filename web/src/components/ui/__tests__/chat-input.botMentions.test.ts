@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { botsInDraft, CALLS_MAX, mentionBotMenu, menuRows, postText, type MentionBot } from '../chat-input.botMentions';
+import { botsInDraft, botToken, CALLS_MAX, mentionBotMenu, menuRows, postText, toldApart, type MentionBot } from '../chat-input.botMentions';
 
 const mentionBotRows = (bots: MentionBot[], q: string, called: MentionBot[] = []) => menuRows(mentionBotMenu(bots, q, called));
 
@@ -150,6 +150,34 @@ describe("a teammate's bot its owner lets others call", () => {
   it("gives way to the person's own bot of the same handle", () => {
     const twin: MentionBot = { ...cal, bot_id: 'b-beth-ada', name: 'Ada', handle: 'ada' };
     expect(botsInDraft('@ada hi', [twin, ada]).map((b) => b.bot_id)).toEqual(['b-ada']);
+  });
+});
+
+describe('bots that share a handle', () => {
+  const mine: MentionBot = { bot_id: '11111111-aaaa', name: 'Sage', handle: 'sage', ownerName: 'Alan', mine: true, yours: true, joins: true };
+  const desk = (id: string, name: string): MentionBot => ({
+    bot_id: id, name: 'Sage', handle: 'sage', ownerName: null, kind: 'workspace', mine: true, homeWorkspace: { workspace_id: `ws-${id}`, name },
+  });
+  const words = (bots: readonly MentionBot[]) => toldApart(bots).map(botToken);
+
+  it('each have a word of their own, the person\'s keeping the handle', () => {
+    expect(words([desk('2222', 'Chip Research'), mine])).toEqual(['@sage.Chip-Research', '@sage']);
+    expect(words([desk('22222222-b', 'Desk'), desk('33333333-c', 'Desk'), desk('44444444-d', 'Desk')])).toEqual(['@sage', '@sage.Desk', '@sage.Desk-44444444']);
+  });
+
+  it('leave alone a list where none do, and one the person may not call', () => {
+    const bots = [mine, { ...desk('2222', 'Desk'), mine: false }];
+    expect(toldApart(bots)).toBe(bots);
+  });
+
+  it('are each called by their own word, both in one message too', () => {
+    const bots = toldApart([desk('2222', 'Desk'), mine]);
+    const ids = (text: string) => botsInDraft(text, bots).map((b) => b.bot_id);
+    expect(ids('@sage look')).toEqual(['11111111-aaaa']);
+    expect(ids('@sage.Desk look')).toEqual(['2222']);
+    const both = '@sage.Desk and @sage look';
+    expect(ids(both)).toEqual(['2222', '11111111-aaaa']);
+    expect(postText(both, botsInDraft(both, bots))).toBe('and look');
   });
 });
 
