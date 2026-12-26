@@ -7,6 +7,8 @@ the sandbox's filer, on a machine the mount never serves as on one it does.
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from harness.core.sandbox import livefs_mount
@@ -108,6 +110,53 @@ async def test_with_a_mount_and_no_context_the_call_still_runs_under_an_id_and_r
 
     (_, call_id), (report, reported_id, _) = events
     assert call_id and (report, reported_id) == ("report", call_id)
+
+
+@pytest.mark.asyncio
+async def test_a_command_still_running_is_filed_again_until_it_is_collected(monkeypatch):
+    """The host drops a filing's mark within the hour, and a subagent's
+    command may run for hours: without a renewal its reports go to others."""
+    monkeypatch.setattr(livefs_mount, "_REFILE_S", 0.01)
+    events = []
+
+    async def filer(call_id, context):
+        events.append(("file", call_id, context))
+
+    async def run(call_id):
+        while len(events) < 3:
+            await asyncio.sleep(0.005)
+        return "ok", {}
+
+    await _call(run, _Mount(events), filer, CONTEXT)
+    await asyncio.sleep(0.05)
+
+    *filed, reported = events
+    assert len(filed) >= 3 and len(set(filed)) == 1
+    # Filed again after the report, the call would be open with no one to
+    # collect it.
+    assert reported[0] == "report"
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_command_is_not_filed_again(monkeypatch):
+    monkeypatch.setattr(livefs_mount, "_REFILE_S", 0.01)
+    filed = []
+
+    async def filer(call_id, context):
+        filed.append(call_id)
+
+    async def run(call_id):
+        await asyncio.sleep(60)
+
+    call = asyncio.create_task(_call(run, _Mount([]), filer, CONTEXT))
+    while len(filed) < 2:
+        await asyncio.sleep(0.005)
+    call.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+    left = len(filed)
+    await asyncio.sleep(0.05)
+    assert len(filed) == left
 
 
 class _Drive:

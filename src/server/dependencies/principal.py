@@ -105,8 +105,8 @@ class CliCall:
 
         Raises:
             HTTPException: the command named its call, but what it filed is
-                gone (Redis is down, or the command outlived it), so any
-                thread might be the one it runs in.
+                gone (Redis is down, or the command called too rarely to
+                keep it), so any thread might be the one it runs in.
         """
         if self.thread_id is None and self.call_id is not None:
             raise forbidden(
@@ -129,8 +129,9 @@ def computer_call(scope: Scope) -> CliCall | None:
 def filed_call(scope: Scope) -> CliCall | None:
     """``computer_call``, for a route that answers for the turn a command
     runs in. A command that named its call, but whose filing is gone (Redis
-    is down, or the command outlived it), is refused with a 503 it may run
-    again on, rather than answered as a command tied to no turn."""
+    is down, or the command called too rarely to keep it), is refused with a
+    503 it may run again on, rather than answered as a command tied to no
+    turn."""
     call = computer_call(scope)
     if call is not None and call.call_id is not None and call.thread_id is None:
         raise HTTPException(
