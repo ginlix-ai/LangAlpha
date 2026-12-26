@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useContext, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useIsMobile } from '@/hooks/useIsMobile';
@@ -19,8 +19,16 @@ import { parseDisplayableResults, buildRichResultMap, resolveSnippet } from './w
 import { isDirectToolName } from '../utils/directTools';
 import { ranElsewhere } from '../utils/agentPaths';
 import { webHref } from '@/lib/webHref';
+import type { CommandOutputSource } from '@/types/commands';
+import { useCommandOutput } from '../hooks/useCommandOutput';
+import { terminalText } from '../utils/terminalText';
+import { callStartedAt, isCallRunning } from './callState';
+import { RunningCall } from './RunningCall';
+import { ArgsTable } from './mcp/ArgsTable';
 import { DirectToolDetail } from './mcp/DirectToolDetail';
 import { ToolCallCommandState } from './commands/CommandState';
+import { LiveOutput, OutputPending } from './commands/LiveOutput';
+import { ThreadCommandsContext, useCommandForToolCall } from './commands/threadCommandsContext';
 import { ToolCallProgress } from '@/components/jobProgress/JobProgressSlots';
 import { isCommandTool } from './commands/commandWords';
 import { filePathOf } from './messageList/groupFileToolRuns';
@@ -68,6 +76,8 @@ interface ToolCallDetailViewProps {
   toolCallProcess: ToolCallProcessRecord;
   onOpenFile?: (filePath: string, workspaceId?: string) => void;
   onOpenSubagentTask?: (info: SubagentInfo) => void;
+  /** Whether it is on screen: a chat kept mounted behind another stops reading a running call's output. */
+  active?: boolean;
 }
 
 /**
@@ -79,6 +89,7 @@ export default function ToolCallDetailView({
   toolCallProcess,
   onOpenFile,
   onOpenSubagentTask,
+  active = true,
 }: ToolCallDetailViewProps): React.ReactElement {
   const isMobile = useIsMobile();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -122,6 +133,7 @@ export default function ToolCallDetailView({
             toolCallProcess={toolCallProcess}
             onOpenFile={onOpenFile}
             scrollContainerRef={scrollContainerRef}
+            active={active}
           />
         )}
       </div>
@@ -285,34 +297,42 @@ function formatToolInput(toolName: string, args: ToolCallArgs | undefined): Form
   return null;
 }
 
-// --- CodeToolDisplay ---
+// --- Code and search tools ---
 
-interface CodeToolDisplayProps {
-  toolName: string;
-  toolCallProcess: ToolCallProcessRecord;
-  rawContent: string;
+/** What a call with nothing to show says: it answered with nothing, or ended before it could answer. */
+function emptyResultKey(proc: ToolCallProcessRecord): string {
+  return proc.toolCallResult ? 'toolArtifact:noResultContent' : 'toolArtifact:endedWithoutResult';
 }
 
-function CodeToolDisplay({ toolName, toolCallProcess, rawContent }: CodeToolDisplayProps): React.ReactElement {
-  const { t } = useTranslation();
-  const [inputExpanded, setInputExpanded] = useState(false);
-  const input = formatToolInput(toolName, toolCallProcess.toolCall?.args);
-  const toolCallId = toolCallProcess.toolCall?.id;
+interface CodeToolLayoutProps {
+  toolName: string;
+  toolCallProcess: ToolCallProcessRecord;
+  /** Where the call stands, above what it was given. */
+  lead?: React.ReactNode;
+  /** What it returned, or its place while it has not. */
+  output: React.ReactNode;
+  /** The output takes the height the rest leaves, and scrolls in it. */
+  fill?: boolean;
+}
 
-  let displayContent = rawContent || t('toolArtifact:noResultContent');
-  if (toolName === 'ExecuteCode') displayContent = displayContent.replace(/^SUCCESS\n?/, '');
+/** A code or search tool's detail: where it stands, its input folded away, its output. */
+function CodeToolLayout({ toolName, toolCallProcess, lead, output, fill = false }: CodeToolLayoutProps): React.ReactElement {
+  const { t } = useTranslation();
+  // Open for a call opened while it runs, held to a few lines so its output
+  // stays in sight, and left so once it ends rather than moving what is being
+  // read. Opened by the reader, it is whole.
+  const [peeking, setPeeking] = useState(() => isCallRunning(toolCallProcess));
+  const [inputExpanded, setInputExpanded] = useState(peeking);
+  const input = formatToolInput(toolName, toolCallProcess.toolCall?.args);
 
   return (
-    <div className="space-y-4">
-      {/* The output of a call that moved to the background says only that
-          it did; where its command stands now leads the card, with its job's
-          live progress under it. */}
-      {isCommandTool(toolName) && toolCallId && <ToolCallCommandState toolCallId={toolCallId} className="px-1" />}
-      {isCommandTool(toolName) && <ToolCallProgress toolCallId={toolCallId} agent={toolCallProcess._agent ?? 'main'} density="regular" className="px-1" />}
+    <div className={cn('flex flex-col gap-4', fill && 'h-full')}>
+      {lead}
       {input && (
-        <div>
+        <div className="shrink-0">
           <button
-            onClick={() => setInputExpanded(!inputExpanded)}
+            onClick={() => { setInputExpanded(!inputExpanded); setPeeking(false); }}
+            aria-expanded={inputExpanded}
             className="flex items-center gap-1.5 mb-2 px-1 group"
           >
             <ChevronRight
@@ -330,21 +350,120 @@ function CodeToolDisplay({ toolName, toolCallProcess, rawContent }: CodeToolDisp
             </span>
           </button>
           {inputExpanded && (
-            <CodeBlock language={input.language} code={input.code} />
+            <div className={cn(peeking && '[&_pre]:max-h-36 [&_pre]:overflow-auto')}>
+              <CodeBlock language={input.language} code={input.code} />
+            </div>
           )}
         </div>
       )}
 
-      <div>
-        <div
-          className="text-xs font-medium uppercase tracking-wider mb-2 px-1"
-          style={{ color: 'var(--color-text-tertiary)' }}
-        >
-          {t('toolArtifact:output')}
+      {output && (
+        <div className={cn(fill && 'flex min-h-48 flex-1 flex-col')}>
+          <div
+            className="text-xs font-medium uppercase tracking-wider mb-2 px-1"
+            style={{ color: 'var(--color-text-tertiary)' }}
+          >
+            {t('toolArtifact:output')}
+          </div>
+          {output}
         </div>
-        <Markdown variant="panel" content={`\`\`\`\n${displayContent}\n\`\`\``} className="text-sm" />
-      </div>
+      )}
     </div>
+  );
+}
+
+function SettledOutput({ text }: { text: string }): React.ReactElement {
+  return <Markdown variant="panel" content={`\`\`\`\n${text}\n\`\`\``} className="text-sm" />;
+}
+
+interface CodeToolDisplayProps {
+  toolName: string;
+  toolCallProcess: ToolCallProcessRecord;
+  rawContent: string;
+}
+
+/** A search over files (Grep, Glob). */
+function SearchToolDisplay({ toolName, toolCallProcess, rawContent }: CodeToolDisplayProps): React.ReactElement {
+  const { t } = useTranslation();
+  const running = isCallRunning(toolCallProcess);
+  return (
+    <CodeToolLayout
+      toolName={toolName}
+      toolCallProcess={toolCallProcess}
+      lead={running && <RunningCall startedAt={callStartedAt(toolCallProcess)} className="px-1" />}
+      output={running ? null : <SettledOutput text={rawContent || t(emptyResultKey(toolCallProcess))} />}
+    />
+  );
+}
+
+/**
+ * A Bash or ExecuteCode call: what its command has printed so far while the
+ * call waits on it, then its result. A call that moved to the background
+ * returned only that it did, so it shows its command's own output too, for as
+ * long as the computer still has it.
+ */
+function CommandToolDisplay({ toolName, toolCallProcess, rawContent, active }: CodeToolDisplayProps & { active: boolean }): React.ReactElement {
+  const { t } = useTranslation();
+  const threadId = useContext(ThreadCommandsContext);
+  const toolCallId = toolCallProcess.toolCall?.id;
+  const agent = toolCallProcess._agent ?? 'main';
+  const waiting = isCallRunning(toolCallProcess);
+  const command = useCommandForToolCall(toolCallId ?? '');
+  // Named by the result, not the listing: a provider may give a later call the same id.
+  const { command_id: handedOffTo, set_aside: setAside } = toolCallProcess.toolCallResult?.artifact ?? {};
+  const inBackground = typeof handedOffTo === 'string' && setAside !== true;
+  const running = waiting || (inBackground && command?.command_id === handedOffTo && command.status === 'running');
+
+  let source: CommandOutputSource | null = null;
+  if (waiting && toolCallId) source = { toolCallId, agent };
+  else if (inBackground) source = { commandId: handedOffTo };
+  const { data, dataUpdatedAt, isError, isPending } = useCommandOutput(threadId, source, { running, active });
+  const printed = source && data ? terminalText(data.output) : '';
+  const result = terminalText(toolName === 'ExecuteCode' ? rawContent.replace(/^SUCCESS\n?/, '') : rawContent);
+  // Opened while it ran, it keeps the box it was watched in.
+  const [watched] = useState(running);
+  const isMobile = useIsMobile();
+  const text = printed || (running ? '' : result);
+  const live = watched && !!text;
+
+  let output: React.ReactNode;
+  if (live) {
+    output = <LiveOutput text={text} truncated={!!printed && !!data?.truncated} fill={!isMobile} />;
+  } else if (printed) {
+    output = (
+      <>
+        <SettledOutput text={printed} />
+        {data?.truncated && <p className="mt-2 px-1 text-xs text-(--color-text-tertiary)">{t('toolArtifact:latestOutputOnly')}</p>}
+      </>
+    );
+  } else if (running) {
+    // No read to wait for (a share, an older server), or one that failed:
+    // promise only the result.
+    const unread = !threadId || isError;
+    output = <OutputPending>{unread ? t('toolArtifact:outputWhenDone') : !isPending && t('toolArtifact:noOutputYet')}</OutputPending>;
+  } else {
+    output = <SettledOutput text={rawContent ? result : t(emptyResultKey(toolCallProcess))} />;
+  }
+
+  const startedAt = callStartedAt(toolCallProcess)
+    ?? (data?.elapsed_s != null ? dataUpdatedAt - data.elapsed_s * 1000 : undefined);
+
+  return (
+    <CodeToolLayout
+      toolName={toolName}
+      toolCallProcess={toolCallProcess}
+      lead={(
+        <>
+          {/* A call that moved to the background says so once; where its
+              command stands now leads the card, with its job's live progress
+              under it. */}
+          {waiting ? <RunningCall startedAt={startedAt} className="px-1" /> : toolCallId && <ToolCallCommandState toolCallId={toolCallId} className="px-1" />}
+          <ToolCallProgress toolCallId={toolCallId} agent={agent} density="regular" className="px-1" />
+        </>
+      )}
+      output={output}
+      fill={live && !isMobile}
+    />
   );
 }
 
@@ -357,6 +476,7 @@ interface ArtifactOrMarkdownProps {
   toolCallProcess: ToolCallProcessRecord;
   onOpenFile?: (filePath: string, workspaceId?: string) => void;
   scrollContainerRef?: React.RefObject<HTMLDivElement | null>;
+  active: boolean;
 }
 
 function ArtifactOrMarkdown(props: ArtifactOrMarkdownProps): React.ReactElement {
@@ -380,17 +500,24 @@ function ArtifactOrMarkdown(props: ArtifactOrMarkdownProps): React.ReactElement 
     );
   }
 
-  if (toolName === 'ExecuteCode' || toolName === 'Bash' || toolName === 'Glob' || toolName === 'Grep') {
+  if (isCommandTool(toolName)) {
+    return <CommandToolDisplay toolName={toolName} toolCallProcess={toolCallProcess} rawContent={rawContent} active={props.active} />;
+  }
+  if (toolName === 'Glob' || toolName === 'Grep') {
+    return <SearchToolDisplay toolName={toolName} toolCallProcess={toolCallProcess} rawContent={rawContent} />;
+  }
+
+  if (isCallRunning(toolCallProcess)) {
+    const args = toolCallProcess.toolCall?.args ?? {};
     return (
-      <CodeToolDisplay
-        toolName={toolName}
-        toolCallProcess={toolCallProcess}
-        rawContent={rawContent}
-      />
+      <div className="space-y-4 px-1">
+        <RunningCall startedAt={callStartedAt(toolCallProcess)} />
+        {Object.keys(args).length > 0 && <ArgsTable args={args} emptyLabel="" />}
+      </div>
     );
   }
 
-  const displayContent = stripLineNumbers(rawContent || t('toolArtifact:noResultContent'));
+  const displayContent = stripLineNumbers(rawContent || t(emptyResultKey(toolCallProcess)));
   return <Markdown variant="panel" content={displayContent || ''} className="text-sm" />;
 }
 
@@ -426,7 +553,7 @@ function panelBody(
   // card this panel was opened from, still in the thread beside it, and a
   // second copy of it reads as a second order.
   if (isDirectToolName(toolName)) {
-    return <DirectToolDetail toolName={toolName} args={args} content={content} artifact={artifact} isFailed={toolCallProcess.isFailed} />;
+    return <DirectToolDetail toolName={toolName} args={args} content={content} artifact={artifact} isFailed={toolCallProcess.isFailed} running={isCallRunning(toolCallProcess) ? <RunningCall startedAt={callStartedAt(toolCallProcess)} /> : null} />;
   }
 
   if (toolName === 'WebSearch' || toolName === 'web_search') {

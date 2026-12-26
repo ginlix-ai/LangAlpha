@@ -30,9 +30,10 @@ import { createTranscriptStore } from '@/pages/ChatAgent/components/filePanel/tr
 const running: ToolCallProcessRecord = {
   toolName: 'bash',
   toolCall: { name: 'bash', args: { command: 'echo first' } },
+  isInProgress: true,
   isComplete: false,
 };
-const settled: ToolCallProcessRecord = { ...running, isComplete: true, toolCallResult: { content: 'the-new-output' } };
+const settled: ToolCallProcessRecord = { ...running, isInProgress: false, isComplete: true, toolCallResult: { content: 'the-new-output' } };
 
 /** One assistant turn holding the call, with `text` streamed so far. */
 const turn = (proc: ToolCallProcessRecord, text: string) => [
@@ -55,7 +56,7 @@ describe('FilePanel transcript reads', () => {
       </Profiler>,
     );
     // The tab's body is a lazy chunk, slower to land under a loaded suite.
-    await screen.findByText('No result content', undefined, { timeout: 5000 });
+    await screen.findByText('Running', undefined, { timeout: 5000 });
     await act(async () => {});
 
     onRender.mockClear();
