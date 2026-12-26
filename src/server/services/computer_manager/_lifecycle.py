@@ -200,9 +200,11 @@ class SessionLifecycleMixin:
 
         ``from_status`` is the state the caller saw, so a shadow that lagged
         loses its CAS instead of starting a machine that has moved on. The
-        binding handed back carries the claim, and the project row is the
-        one the claim wrote; None when the claim was lost, or stands with no
-        project to start it for, which it hands back."""
+        binding handed back is the claimed row's, with its claim: the caller's
+        was read before the claim, and a repair or a runtime switch may have
+        changed the stopped machine since. The project row is the one the
+        claim wrote; None when the claim was lost, or stands with no project
+        to start it for, which it hands back."""
         workspace_id = binding.workspace_id
         computer = await self._claim_start_with_capacity(
             binding.computer_id, from_status=from_status
@@ -233,7 +235,7 @@ class SessionLifecycleMixin:
                 self._release_start(binding.computer_id, start_claim), what=what
             )
             return None
-        return replace(binding, start_claim=start_claim), claimed
+        return replace(self._rebound(binding, computer), start_claim=start_claim), claimed
 
     async def _acquire_session(
         self,
@@ -295,8 +297,9 @@ class SessionLifecycleMixin:
             # Apart from the work under it: on a machine another acquire is
             # setting up, the wait is most of the time and says whose it is.
             _mark("lock_wait")
-            session = await self._take_valid_cached_session(binding, _mark)
-            if session is not None:
+            cached = await self._take_valid_cached_session(binding, _mark)
+            if cached is not None:
+                binding, session = cached
                 # A session this worker holds does not change when the machine
                 # goes away, so it passes every check above and each call on it
                 # then fails "not connected", after the turn has paid for its
@@ -381,14 +384,6 @@ class SessionLifecycleMixin:
 
             status = workspace["status"]
             sandbox_id_from_db = workspace.get("sandbox_id")
-            ws_mcp_version = (
-                int(workspace.get("mcp_config_version") or 0)
-                if workspace.get("mcp_config_version") is not None
-                else 0
-            )
-            ws_platform_secret_version = int(
-                workspace.get("platform_secret_version") or 0
-            )
             logger.debug(
                 f"Workspace {workspace_id} from DB: status={status}, sandbox_id={sandbox_id_from_db}, user_id={workspace_user_id}"
             )
@@ -414,13 +409,15 @@ class SessionLifecycleMixin:
                         start_by = (
                             asyncio.get_running_loop().time() + _START_DEADLINE_S
                         )
-                        session = await self._claim_and_restart(
+                        started = await self._claim_and_restart(
                             binding,
                             workspace_user_id,
                             on_state_observed,
                             from_status=status,
                             start_by=start_by,
                         )
+                        if started is not None:
+                            binding, workspace, session = started
                     if session is not None:
                         needs_sync = True
                         needs_deferred_sync = True
@@ -429,12 +426,16 @@ class SessionLifecycleMixin:
 
                 elif status == "running":
                     # A machine of the user's own, as the dial found it: what
-                    # its failure, if any, is settled against.
+                    # it is dialed with, since a repair or a runtime switch may
+                    # have run while this waited for the lock, and what its
+                    # failure, if any, is settled against.
                     dialed = (
                         await get_computer(binding.computer_id)
                         if binding.kind == SSH_KIND
                         else None
                     )
+                    if dialed is not None:
+                        binding = self._rebound(binding, dialed)
                     try:
                         session, did_init = await self._attach_running_session(
                             binding,
@@ -471,6 +472,12 @@ class SessionLifecycleMixin:
 
                 else:
                     raise RuntimeError(f"Unknown workspace status: {status}")
+
+            # Off the claimed row, where this acquire claimed the start.
+            ws_mcp_version = int(workspace.get("mcp_config_version") or 0)
+            ws_platform_secret_version = int(
+                workspace.get("platform_secret_version") or 0
+            )
 
             # Install the Phase 2 gate under lock so same-worker callers cannot both own it.
             phase2_owner = False
@@ -675,12 +682,7 @@ class SessionLifecycleMixin:
         if not settled:
             # The sandbox the row names now: a binding resolved before a
             # start built one names none, and would settle without probing it.
-            await self._correct_stuck_stopping(
-                replace(
-                    self._binding_from_computer(workspace_id, computer),
-                    dir_name=binding.dir_name,
-                )
-            )
+            await self._correct_stuck_stopping(self._rebound(binding, computer))
 
         if attempt > 0:
             # One retry only: a machine that is still stopping after a
@@ -1123,9 +1125,8 @@ class SessionLifecycleMixin:
                     raise _JoinedStartStarting(message)
                 raise RuntimeError(message)
 
-            # A stop keeps the session for the sandbox it pauses, and a
-            # restart puts a new one on it, so the sandbox is what says which
-            # start this Phase 2 synced.
+            # A stop empties the session, so the sandbox is what says whether
+            # this one still holds what this Phase 2 synced.
             synced_sandbox = session.sandbox
             heartbeat_stack = AsyncExitStack()
             # A lazy start's attach, recorded at its restore on the strength
@@ -1317,9 +1318,8 @@ class SessionLifecycleMixin:
                 lost_claim = binding.start_claim
                 # Phase 2 can race replacement. Check identity here and across cleanup
                 # awaits via evict_session, or a healthy replacement could be destroyed.
-                # A stop and restart on this worker keep the session and swap
-                # its sandbox, so the session alone does not say this Phase 2
-                # still owns what a clear would delete.
+                # A stop empties the session before it is dropped, so both say
+                # whether this Phase 2 still owns what a clear would delete.
                 owns = (
                     self._cached_session(computer_id) is session
                     and session.sandbox is synced_sandbox
@@ -1333,13 +1333,10 @@ class SessionLifecycleMixin:
                         async with self._acquire_machine_lock(computer_id):
                             existing = self._cached_session(computer_id)
                             pending = self._machine(computer_id).lazy_start_claim
-                            # A restart during the clear put a sandbox here,
-                            # on this session or, lazily, on a new one: as
-                            # below, not this Phase 2's to hand out or recover.
-                            owns = existing is None or not (
-                                existing is session
-                                or pending not in (None, lost_claim)
-                            )
+                            # A lazy restart during the clear is pending on
+                            # its own claim: as below, not this Phase 2's to
+                            # hand out or recover.
+                            owns = existing is None or pending in (None, lost_claim)
                             if owns:
                                 # Another request may have recovered while this
                                 # one waited for the lock.
@@ -1550,8 +1547,7 @@ class SessionLifecycleMixin:
                 f"Workspace {workspace_id} or its computer went away while attaching"
             )
         fresh = replace(
-            self._binding_from_computer(workspace_id, computer),
-            dir_name=binding.dir_name,
+            self._rebound(binding, computer),
             provider_ref=identity.get("provider_ref"),
         )
         return fresh, {**row, "sandbox_id": identity.get("sandbox_id")}
@@ -1623,8 +1619,8 @@ class SessionLifecycleMixin:
             )
             return recovered, True
 
-        # Stop preserves SessionManager for restart. Validate its initialized handle
-        # before caching it again, or a replaced sandbox bypasses reinitialization.
+        # Another worker may have stopped or replaced the sandbox a connected
+        # handle here is on, and caching it again would skip reconnecting.
         if session._initialized:
             stale_reason = self._identity_is_stale(binding, session, dict(workspace))
             if stale_reason is not None:
@@ -1853,11 +1849,14 @@ class SessionLifecycleMixin:
         *,
         from_status: str,
         start_by: float,
-    ) -> Optional[Session]:
+    ) -> Optional[tuple[ComputerBinding, Dict[str, Any], Session]]:
         """Revert failed start claims so waiters need not exhaust the 300s timeout.
 
         ``start_by`` is the start's deadline on the loop clock, which its
-        Phase 2 shares."""
+        Phase 2 shares, as it does the binding and workspace row handed back:
+        what the claim read. That binding names no claim, which a lazy start's
+        Phase 2 takes from the machine and a start that promoted no longer
+        holds."""
         refuse_start(binding.computer_id)
         workspace_id = binding.workspace_id
         claim = await self._claim_machine_for_start(binding, from_status=from_status)
@@ -1895,13 +1894,14 @@ class SessionLifecycleMixin:
             async with self._computer_start_heartbeat(
                 claimed_computer_id, binding.start_claim
             ), asyncio.timeout_at(start_by):
-                return await self._restart_workspace(
+                session = await self._restart_workspace(
                     binding,
                     claimed,
                     user_id=workspace_user_id,
                     lazy_init=True,
                     on_state_observed=_observe_and_broadcast,
                 )
+                return replace(binding, start_claim=None), claimed, session
         except (Exception, asyncio.CancelledError) as e:
             # Do not mask the start error if revert fails; waiters still have the 300s timeout.
             # CancelledError included: a dropped SSE client mid-provision must
@@ -2039,11 +2039,6 @@ class SessionLifecycleMixin:
                 workspace, user_id, start_claim=binding.start_claim
             )
 
-        # Reconnect uses persisted size; Phase 2 must recheck elevated entitlements
-        # outside the workspace lock. Mark here while the row is available.
-        if (binding.resource_tier or "standard") != "standard":
-            self._machine(computer_id).pending_tier_recheck = True
-
         # Block on config changes so migration catches stale paths before agent
         # execution.
         expected_hash = self._compute_sandbox_config_hash(self.config, binding)
@@ -2070,7 +2065,12 @@ class SessionLifecycleMixin:
         _cold_start_t0 = time.monotonic()
         try:
             core_config = self._core_config_for(binding)
-            session = self._session_handle(binding, core_config)
+            session = await self._start_handle(binding, core_config)
+            # Reconnect uses persisted size; Phase 2 must recheck elevated entitlements
+            # outside the workspace lock. After the handle, whose retired session
+            # takes the mark of its own start with it.
+            if (binding.resource_tier or "standard") != "standard":
+                self._machine(computer_id).pending_tier_recheck = True
 
             sandbox_gone = False
             outage_since = None

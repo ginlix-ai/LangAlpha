@@ -227,7 +227,7 @@ class Session:
                         sandbox_id, on_state_observed=on_state_observed
                     ),
                 )
-            except Exception:
+            except (Exception, asyncio.CancelledError):
                 if self.mcp_registry and self._owns_mcp_registry:
                     try:
                         await self.mcp_registry.disconnect_all()
@@ -602,7 +602,9 @@ class SessionManager:
         cls._sessions.pop(session_key, None)
 
     @classmethod
-    async def cleanup_session(cls, session_key: str) -> None:
+    async def cleanup_session(
+        cls, session_key: str, session: Session | None = None
+    ) -> None:
         """Clean up a specific session.
 
         Safe under concurrent callers: the final pop is identity-guarded
@@ -611,8 +613,10 @@ class SessionManager:
 
         Args:
             session_key: The machine whose session to clean up.
+            session: The one its caller means, cached still or not; without it,
+                whichever the machine has now.
         """
-        session = cls._sessions.get(session_key)
+        session = session or cls._sessions.get(session_key)
         if session is None:
             return
 

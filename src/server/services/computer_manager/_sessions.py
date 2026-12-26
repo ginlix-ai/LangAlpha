@@ -76,6 +76,18 @@ class SessionCacheMixin:
             **row_facts(computer),
         )
 
+    @classmethod
+    def _rebound(
+        cls, binding: ComputerBinding, computer: Dict[str, Any]
+    ) -> ComputerBinding:
+        """*binding*'s project on *computer*, a fresher row of its machine. The
+        folder facts are the project's, which that row does not carry."""
+        return replace(
+            cls._binding_from_computer(binding.workspace_id, computer),
+            dir_name=binding.dir_name,
+            files_epoch=binding.files_epoch,
+        )
+
     async def resolve_binding(
         self, workspace_id: str, *, workspace: Optional[Dict[str, Any]] = None
     ) -> ComputerBinding:
@@ -244,7 +256,13 @@ class SessionCacheMixin:
         """Sibling projects share one sandbox handle, keyed by the machine.
 
         The label is for logs only, so it names the project that built the
-        handle; the machine is the identity."""
+        handle; the machine is the identity. A stop or a failed connect leaves
+        its emptied session cached: all that one still holds is the settings it
+        was built from, which the computer may have changed since, so it is
+        never handed out again."""
+        kept = SessionManager.get_cached_session(binding.computer_id)
+        if kept is not None and not kept._initialized and kept.sandbox is None:
+            SessionManager.remove_session(binding.computer_id)
         return SessionManager.get_session(
             binding.computer_id,
             core_config,
@@ -255,6 +273,19 @@ class SessionCacheMixin:
                 binding.computer_id, core_config, binding.provider_ref
             ),
         )
+
+    async def _start_handle(self, binding: ComputerBinding, core_config: Any) -> Session:
+        """The handle a start brings the machine up on.
+
+        A session here can still be connected to a sandbox another worker
+        stopped, and ``Session.initialize`` returns early on that one. The
+        row's ref is enough to reconnect, so any cached session is retired."""
+        cached = SessionManager.get_cached_session(binding.computer_id)
+        if cached is not None and binding.provider_ref is not None:
+            await self._retire_session(
+                binding.computer_id, cached, reason="a start reconnects afresh"
+            )
+        return self._session_handle(binding, core_config)
 
     # ---- locks -----------------------------------------------------------
 
@@ -348,35 +379,32 @@ class SessionCacheMixin:
         Cleanup awaits resource release, allowing another request to replace the
         cache slot. Pass evict_session outside the machine lock to preserve it;
         callers holding that lock may omit the guard. A preserved replacement
-        keeps its own flags: they describe the session in the slot, not the one
-        this call meant to evict."""
-        # Cancel discovery before teardown to avoid dead-sandbox probes and orphan schemas.
-        self._cancel_mcp_discovery(computer_id)
+        keeps its own flags and discovery: they are the session's in the slot,
+        not the one's this call meant to evict, which is cleaned up all the same."""
+        cached = self._cached_session(computer_id)
+        if evict_session is None or cached is None or cached is evict_session:
+            # Cancel discovery before teardown to avoid dead-sandbox probes and orphan schemas.
+            self._cancel_mcp_discovery(computer_id)
         machine = self._machine_if_known(computer_id)
         if machine is not None:
             machine.cancel_bring_up(
                 self._session_sandbox_id(evict_session or machine.session)
             )
-        torn_down = evict_session.sandbox if evict_session is not None else None
         try:
-            await SessionManager.cleanup_session(computer_id)
+            await SessionManager.cleanup_session(computer_id, evict_session)
         except Exception as e:
             logger.warning(
                 "Error during session cleanup (continuing)",
                 extra={"computer_id": computer_id, "error": str(e)},
             )
-        # A stop and restart on this worker can reuse the session itself and
-        # put a newer sandbox on it during the cleanup: that one stays.
-        if evict_session is None or (
-            self._cached_session(computer_id) is evict_session
-            and (evict_session.sandbox is None or evict_session.sandbox is torn_down)
-        ):
+        if evict_session is None or self._cached_session(computer_id) is evict_session:
             self._drop_session(computer_id)
 
     async def _take_valid_cached_session(
         self, binding: ComputerBinding, mark: Callable[[str], None]
-    ) -> "Session | None":
-        """Validate cached handles against Postgres before any warm return.
+    ) -> "tuple[ComputerBinding, Session] | None":
+        """Validate cached handles against Postgres before any warm return, and
+        hand back the binding with the root and target that read found.
 
         Spawn-isolated workers have no shared invalidation, so the narrow identity
         read is required. Retirement must preserve sandboxes another worker may own;
@@ -397,6 +425,15 @@ class SessionCacheMixin:
         _t0 = time.time()
         identity = await db_get_workspace_identity(workspace_id)
         identity_ms = (time.time() - _t0) * 1000
+        if identity is not None and identity.get("computer_kind"):
+            # The binding was read before the machine lock. A start this waited
+            # on may run a target saved since, and its session is the right one.
+            target = MachineTarget.of_workspace(identity)
+            binding = replace(
+                binding,
+                root_dir=target.root_dir,
+                provider_config=target.provider_config,
+            )
         stale_reason = self._identity_is_stale(binding, session, identity)
         mark("identity_check")
         # Warm returns skip the caller's phase-metric emission, so measure here.
@@ -408,7 +445,7 @@ class SessionCacheMixin:
         if stale_reason is None:
             self._touch_session_meta(binding.computer_id)
             self._session_computer[workspace_id] = binding.computer_id
-            return session
+            return binding, session
 
         # The plain %-formatter drops extra fields; the reason must be in the message.
         logger.warning(

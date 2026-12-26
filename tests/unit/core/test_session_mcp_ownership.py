@@ -6,6 +6,7 @@ instead of spawning its own MCP cohort, and stop/cleanup must NEVER call
 disconnect_all on a borrowed instance.
 """
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -177,3 +178,20 @@ async def test_a_build_that_fails_after_the_create_deletes_what_it_made(created)
 
     assert sandbox.cleanup.await_count == int(created)
     assert session.sandbox is None
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_reconnect_leaves_the_session_empty():
+    """As a failed one does, so its holder's next connect builds a session from
+    the machine's current settings instead of finishing this one on its own."""
+    set_global_registry(_make_frozen_registry())
+    sandbox = _patch_session_init_collaborators()
+    sandbox.reconnect = AsyncMock(side_effect=asyncio.CancelledError)
+    session = Session("conv-cancelled", MagicMock())
+
+    with patch("harness.core.session.Sandbox", return_value=sandbox):
+        with pytest.raises(asyncio.CancelledError):
+            await session.initialize(sandbox_id="sandbox-1")
+
+    assert session.sandbox is None and not session._initialized
+    sandbox.cleanup.assert_not_awaited()

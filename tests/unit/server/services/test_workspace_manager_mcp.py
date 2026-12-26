@@ -1911,7 +1911,7 @@ class TestClearSessionCancelsDiscovery:
         discovery never races the teardown."""
         order: list[str] = []
 
-        async def record_cleanup(_computer):
+        async def record_cleanup(*_a):
             order.append("cleanup")
 
         mock_session_mgr.cleanup_session = AsyncMock(side_effect=record_cleanup)
