@@ -24,11 +24,13 @@ export const HISTORY_RELOAD_MARGIN_TURNS = 5;
 
 /**
  * How much one replay page may carry. A turn of a heavy thread runs to megabytes
- * (a subagent's internals ride the turn that ran it), so a page counted only in
+ * (a subagent's internals count toward the turn that ran it), so a page counted only in
  * turns could download tens of them before first paint: the server takes the
  * newest turns until their lines pass `maxBytes`, whole turns only, never fewer
- * than `minTurns` and never more than `limit`. A server that predates the
- * budget ignores it and sends `limit` turns.
+ * than `minTurns` and never more than `limit`. Those lines are counted before
+ * settled subagents' transcripts are left out (`session/subagents/deferredRuns.ts`)
+ * and before gzip, so far less than `maxBytes` is downloaded. A server that
+ * predates the budget ignores it and sends `limit` turns.
  */
 export interface PageBudget {
   limit: number;

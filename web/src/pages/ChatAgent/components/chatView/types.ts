@@ -125,6 +125,8 @@ export interface AgentInfo {
   currentTool: string;
   messages: SubagentMessage[];
   isActive: boolean;
+  /** Whether earlier runs are still to be read (`useDeferredRuns`). */
+  deferred: boolean;
   /** Owning workflow run's agent id (`task:<id>`) for workflow-owned children. */
   ownerTaskId?: string;
   /** Reduced workflow-run progress, present only on a workflow run task. */

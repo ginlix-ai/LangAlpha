@@ -244,7 +244,7 @@ export function useSubagentTabs({
     const statusRead = hydrateTaskStatusIfStale(agentId);
     const card = cards[`subagent-${agentId}`]?.subagentData;
     const history = historyEntries?.[agentId];
-    if (!card?.messages?.length && !history?.messages?.length && hydrateTaskTranscript) {
+    if ((history?.deferred || (!card?.messages?.length && !history?.messages?.length)) && hydrateTaskTranscript) {
       const known = [card?.status, history?.status, info.status].find(isTerminalStatus);
       const load = async () => {
         const status = known ?? await statusRead;

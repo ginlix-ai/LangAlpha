@@ -1490,9 +1490,9 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const transcriptSource = useMemo(() => ({
     messages, subagentTranscripts, collectWrites, getAgent,
     replaying: isLoadingHistory || isReconnecting,
-    chatActions: { threadId: savedThreadId, navigation: subagentMessageActions, sendInstruction: handleSubagentInstruction },
+    chatActions: { threadId: savedThreadId, navigation: subagentMessageActions, sendInstruction: handleSubagentInstruction, readRuns: hydrateTaskTranscript },
   }), [messages, subagentTranscripts, collectWrites, getAgent, isLoadingHistory, isReconnecting,
-    savedThreadId, subagentMessageActions, handleSubagentInstruction]);
+    savedThreadId, subagentMessageActions, handleSubagentInstruction, hydrateTaskTranscript]);
   const transcript = useTranscriptReader(transcriptSource);
 
   // Add context from FilePanel or message selection to ChatInput
@@ -2113,7 +2113,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
               ) : activeAgent ? (
                 <ScrollArea key="subagent" ref={subagentScrollRoot} className={TRANSCRIPT_SCROLL}>
                   <div className={`px-3 pt-3 md:px-6 md:pt-4 ${TRANSCRIPT_BOTTOM_PAD} flex justify-center`}>
-                    <SubagentTranscript agent={activeAgent} threadId={savedThreadId} navigation={subagentMessageActions} live={subagentTurnLive} />
+                    <SubagentTranscript agent={activeAgent} threadId={savedThreadId} navigation={subagentMessageActions} live={subagentTurnLive} readRuns={hydrateTaskTranscript} />
                   </div>
                 </ScrollArea>
               ) : (

@@ -1370,7 +1370,7 @@ describe('replayThreadHistory: the page request', () => {
     await replayThreadHistory('t-1');
     const { url } = requested();
     expect(url.pathname).toBe('/api/v1/threads/t-1/messages/replay');
-    expect(url.search).toBe('');
+    expect(url.search).toBe('?defer_tasks=true');
   });
 
   it('asks for the newest turns a page budget allows', async () => {

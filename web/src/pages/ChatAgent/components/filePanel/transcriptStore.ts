@@ -41,7 +41,7 @@ export function createTranscriptStore(initial: TranscriptSource) {
       if (!agent || !actions) return source.replaying ? null : undefined;
       const kept = conversations.get(agent);
       if (kept && kept.navigation === actions.navigation && kept.threadId === actions.threadId
-        && kept.sendInstruction === actions.sendInstruction) return kept;
+        && kept.sendInstruction === actions.sendInstruction && kept.readRuns === actions.readRuns) return kept;
       const value = { agent, ...actions };
       conversations.set(agent, value);
       return value;

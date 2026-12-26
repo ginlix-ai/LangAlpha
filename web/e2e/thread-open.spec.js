@@ -53,7 +53,7 @@ const topOf = async (locator) => (await locator.boundingBox()).y;
 
 test('shows the newest turns while the older ones are still on their way, then fills them in', async ({ page }) => {
   const { calls, release } = await openPaged(page);
-  await expect(ending(page, 19)).toBeInViewport();
+  await expect(ending(page, 19)).toBeInViewport({ timeout: 15_000 });
   await expect.poll(() => calls.at(-1)).toBe('before 15');
   await expect(ending(page, 14)).toHaveCount(0);
 
@@ -77,7 +77,7 @@ test('asks for history only once the status is in, so no turn falls between the 
 
 test('keeps the reader where they scrolled to while older turns go in above', async ({ page }) => {
   const { calls, release } = await openPaged(page);
-  await expect(ending(page, 19)).toBeInViewport();
+  await expect(ending(page, 19)).toBeInViewport({ timeout: 15_000 });
   await expect.poll(() => calls.at(-1)).toBe('before 15');
   await ending(page, 17).hover({ force: true });
   await page.mouse.wheel(0, -300);

@@ -8,15 +8,19 @@ import MessageList, { normalizeSubagentText } from '../MessageList';
 import { MessageActionsProvider, type MessageActions } from '../messageList/MessageActionsContext';
 import { UserBubble } from '../messageList/UserBubble';
 import { SubagentLane } from './SubagentLane';
+import { DeferredRunsStatus } from './DeferredRunsStatus';
+import { useDeferredRuns } from './useDeferredRuns';
 import type { AgentInfo, MessageRecord } from './types';
 
 /** The same task transcript in the workspace panel and on a task route. */
-export function SubagentTranscript({ agent, threadId, navigation, live }: {
+export function SubagentTranscript({ agent, threadId, navigation, live, readRuns }: {
   agent: AgentInfo;
   threadId?: string;
   navigation: MessageActions;
   live: boolean;
+  readRuns: (agentId: string) => Promise<unknown>;
 }) {
+  const earlier = useDeferredRuns(agent.id, agent.deferred, readRuns);
   const taskId = taskIdFromAgentId(agent.id);
   const actions = useMemo<MessageActions>(() => ({
     ...navigation,
@@ -50,6 +54,8 @@ export function SubagentTranscript({ agent, threadId, navigation, live }: {
           </UserBubble>
         </div>
       )}
+      {/* The runs replay left out, which land above whatever is here. */}
+      <DeferredRunsStatus runs={earlier} />
       {/* Messages — reuse MessageList */}
       {(agent.messages?.length ?? 0) > 0 && (
         <div style={{ borderTop: '0.5px solid var(--color-border-muted)', paddingTop: '8px' }}>

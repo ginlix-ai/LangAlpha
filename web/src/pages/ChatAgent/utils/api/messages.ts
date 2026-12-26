@@ -43,10 +43,11 @@ export async function replayThreadHistory(
     params.set('min_turns', String(page.minTurns));
   }
   if (beforeTurn != null) params.set('before_turn', String(beforeTurn));
-  const query = params.toString();
+  // A server that predates this sends every transcript, which projects as is.
+  params.set('defer_tasks', 'true');
   const authHeaders = await getAuthHeaders();
   return await streamFetch(
-    `/api/v1/threads/${threadId}/messages/replay${query ? `?${query}` : ''}`,
+    `/api/v1/threads/${threadId}/messages/replay?${params}`,
     { method: 'GET', headers: { ...authHeaders }, signal },
     onEvent,
   );
@@ -921,6 +922,26 @@ export async function getSubagentTaskHistory(
   const { data } = await api.get(
     `/api/v1/threads/${threadId}/tasks/${taskId}/history`,
   );
+  return data;
+}
+
+// Several pages of history may be read for it; past this the view offers Retry.
+const TASK_FRAMES_TIMEOUT_MS = 60_000;
+
+/**
+ * The transcript frames a replay left out of these turns for one settled task
+ * (its `task_frames_omitted` events), as the replay would have sent them.
+ */
+export async function getSubagentTaskFrames(
+  threadId: string,
+  taskId: string,
+  turns: number[],
+): Promise<{
+  task_id: string;
+  turns: Array<{ turn_index: number; items: Array<{ event: string; data: Record<string, unknown> }> }>;
+}> {
+  const params = new URLSearchParams(turns.map((turn) => ['turn', String(turn)]));
+  const { data } = await api.get(`/api/v1/threads/${threadId}/tasks/${taskId}/frames`, { params, timeout: TASK_FRAMES_TIMEOUT_MS });
   return data;
 }
 

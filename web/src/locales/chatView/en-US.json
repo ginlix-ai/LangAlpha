@@ -246,6 +246,7 @@
     },
     "worker": "Worker",
     "agentNotFound": "Agent not found",
+    "transcriptLoadFailed": "Couldn't load this agent's work.",
     "stoppedChip": "Stopped",
     "computerLostChip": "Stopped: the computer went offline",
     "workingFor": "Working for {{duration}}",
