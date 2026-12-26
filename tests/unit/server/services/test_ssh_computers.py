@@ -663,6 +663,39 @@ async def test_what_a_start_says_of_the_key_line_reaches_the_computer(
     assert ssh_computer_info.ssh_info(row).key_line_note == note
 
 
+@pytest.mark.asyncio
+async def test_why_a_python_update_is_on_hold_reaches_the_computer(monkeypatch):
+    from harness.core.sandbox.providers._ssh_shortfall import Shortfall
+    from src.server.services import ssh_computer_info, ssh_computers
+
+    kept = []
+
+    async def record(user_id, sandbox_id, note):
+        kept.append((user_id, sandbox_id, note))
+
+    monkeypatch.setattr(ssh_computers, "record_runtime_note", record)
+    await ssh_computers._record_runtime_note("u1", "s1", Shortfall("packages", "why", ("torch",)))
+    await ssh_computers._record_runtime_note("u1", "s1", None)
+
+    assert kept[1] == ("u1", "s1", None)
+    note = kept[0][2]
+    shown = ssh_computer_info.ssh_info({
+        "kind": "ssh",
+        "provider_config": {"host": "box", "port": 22, "username": "dev"},
+        "config": {"runtime_note": note},
+    }).runtime_note
+    assert (shown.kind, shown.packages, shown.reason) == ("packages", ["torch"], "why")
+    assert shown.at.tzinfo
+    # A newer build's kind, met after a rollback, must not cost the list.
+    note["kind"] = "memory"
+    assert ssh_computer_info.ssh_info({
+        "kind": "ssh", "provider_config": {"host": "box"}, "config": {"runtime_note": note},
+    }).runtime_note.kind == "memory"
+    assert ssh_computer_info.ssh_info({
+        "kind": "ssh", "provider_config": {"host": "box"}, "config": {"runtime_note": {"kind": 3}},
+    }).runtime_note is None
+
+
 # -- Taking over a folder another computer marked ---------------------------
 
 _MARKED = "dd44d9d0ddb144d6b135d767eaecc5b7"

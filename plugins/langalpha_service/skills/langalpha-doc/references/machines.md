@@ -47,6 +47,14 @@ A tunneled machine comes back by itself once its tunnel is up; nobody needs to s
 - `package`: APT, on its own where the machine has unattended-upgrades on and the package is newer than 0.6.2-454.1. By hand: `sudo apt update && sudo apt install --only-upgrade langalpha-helper`.
 - null: not looked at yet, or run by hand; the user replaces the binary and restarts its service.
 
+## A Python update on hold
+
+`runtime_note` under `ssh` (Linux) says an update of the computer's Python environment did not install, so it runs on the one it had, with everything the user added. Nothing is broken. It is tried again at the first start a day later, at a new release, or at once when the user repairs the installation from the computer's details, which restarts every workspace on it.
+
+- `kind` `packages`: the `packages` the user added do not go with the new versions; `reason` names the conflict. Upgrade them to a version that does, or remove them if the user no longer needs them, then repair.
+- `space`: the disk needs the room `reason` names. Old archives in `~/.langalpha/downloads` can go; they download again if needed.
+- `other`: `reason` holds what is known. A repair shows whether it lasts.
+
 ## After a restart
 
 - **Mac with Remote control**: the helper is a login item, so it runs only once the macOS account that turned Remote control on logs in. FileVault always stops a restart at the login window, so a Mac that restarted unattended, for an update or after a power cut, stays `stopped` until someone logs in there. It reconnects once someone logs in on the Mac and Remote control is on. Quitting the app does not stop it.

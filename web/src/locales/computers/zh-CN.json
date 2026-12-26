@@ -394,7 +394,14 @@
       "passed": "通过",
       "logLines_other": "{{count}} 行日志"
     },
-    "tierAutomatic": "自动（跟随你的套餐）"
+    "tierAutomatic": "自动（跟随你的套餐）",
+    "runtimeNote": {
+      "packages": "Python 更新已暂缓，因为 {{packages}} 无法一起迁移。",
+      "space": "Python 更新已暂缓，因为这台计算机的可用空间不足。",
+      "other": "Python 更新没有完成。",
+      "next": "这台计算机会继续使用原来的环境，下次启动时会再试，每天最多一次。想现在就试，请修复安装。",
+      "tried": "上次尝试：{{time}}。"
+    }
   },
   "homePlacement": {
     "onCloud": "{{mac}} 暂时无法连接，Chief of Staff Agent 目前在 {{cloud}} 上工作。它写的文件会在 {{mac}} 恢复后复制到那里的 Home。",

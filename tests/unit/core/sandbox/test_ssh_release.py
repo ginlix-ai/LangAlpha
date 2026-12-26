@@ -196,7 +196,7 @@ async def test_stage_only_the_missing_wheels_and_leave_originals_alone(tmp_path)
             ["bash", "-c", script], text=True, env={**os.environ, "HOME": str(tmp_path)}
         )
 
-    installer = RuntimeInstaller(SimpleNamespace(_run_transfer=run), None, 30)
+    installer = RuntimeInstaller(SimpleNamespace(_run_transfer=run, id="c1"), None, 30)
     installer.transfer = AsyncMock(return_value="ready")
     await installer.stage(plan)
     installer.transfer.assert_awaited_once_with(bad)
@@ -354,6 +354,7 @@ async def test_runtime_progress_counts_only_verified_reuse(tmp_path):
         copyfile(local, remote)
 
     class Runtime:
+        id = "c1"
         _run_transfer = staticmethod(run)
         _home = staticmethod(lambda _: str(tmp_path))
 

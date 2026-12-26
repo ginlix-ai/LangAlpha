@@ -403,6 +403,24 @@ class ComputerSSHHealth(BaseModel):
     )
 
 
+class ComputerSSHRuntimeNote(BaseModel):
+    """A Python update the machine could not take, so the computer runs on
+    the environment it had."""
+
+    # A string, so a kind only a newer build knows, rolled back past, reads as other.
+    kind: str = Field(
+        description=(
+            "packages (some the user added could not move along), space (too "
+            "little free on the disk), or other, as one not known here reads"
+        )
+    )
+    packages: List[str] = Field(default_factory=list, description="With packages: which")
+    reason: str = Field("", description="What stood in the way, as far as known")
+    at: datetime = Field(
+        description="When it was last tried; a start tries again once a day has passed"
+    )
+
+
 class ComputerSSHInfo(BaseModel):
     """Where an ssh computer's machine is, as its owner entered it."""
 
@@ -512,6 +530,9 @@ class ComputerSSHInfo(BaseModel):
     cpu: Optional[str] = Field(None, description="The processor as the system names it")
     cores: Optional[int] = None
     memory_bytes: Optional[int] = None
+    runtime_note: Optional[ComputerSSHRuntimeNote] = Field(
+        None, description="A Python update that did not install; null when there is none"
+    )
     key_line_note: Optional[str] = Field(
         None,
         description=(

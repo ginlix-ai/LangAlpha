@@ -395,7 +395,14 @@
       "logLines_one": "{{count}} log line",
       "logLines_other": "{{count}} log lines"
     },
-    "tierAutomatic": "Automatic (follows your plan)"
+    "tierAutomatic": "Automatic (follows your plan)",
+    "runtimeNote": {
+      "packages": "A Python update is on hold because it couldn't bring along {{packages}}.",
+      "space": "A Python update is on hold because this computer doesn't have enough free space.",
+      "other": "A Python update didn't finish.",
+      "next": "This computer keeps running on the environment it had. We'll try again the next time it starts, at most once a day. To try now, repair the installation.",
+      "tried": "Last tried {{time}}."
+    }
   },
   "homePlacement": {
     "onCloud": "{{mac}} can't be reached, so the Chief of Staff is working on {{cloud}} for now. What it writes is copied into Home on {{mac}} once it's back.",

@@ -49,6 +49,7 @@ from harness.core.sandbox.providers._ssh_connect import (
     public_key_of,
     server_version,
 )
+from harness.core.sandbox.providers._ssh_hold import HELD_SH
 from harness.core.sandbox.providers._ssh_pool import pool
 from harness.core.sandbox.providers._ssh_shell import (
     SUDO_CHECK,
@@ -316,7 +317,7 @@ case "$r" in {bootstrap.NO_RUNTIME}) R=/dev/null ;; *) R="$HOME/{bootstrap.RUNTI
             async def verified(link: Link) -> bool:
                 if not self._profiles(link):
                     return True
-                script = self._probe(link) + f'if [ ! -f "$D/{bootstrap.REPAIR_REQUEST}" ] && healthy "$R"; then echo ok; fi'
+                script = self._probe(link) + HELD_SH + 'if ! repair_due && healthy "$R"; then echo ok; fi'
                 return (await self._run_transfer(link, script, timeout=30)).strip() == "ok"
 
             if not await self._on_live_link(verified):

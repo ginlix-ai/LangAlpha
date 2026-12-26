@@ -114,6 +114,13 @@ copy under `~/.langalpha/runtime/<id>.unreadable.<suffix>` before switching.
 If the copy fails, setup leaves the old environment in place. Check available
 space and file permissions before retrying. Cached downloads stay on disk.
 
+If an update cannot install, because a package you added conflicts with it or
+the disk is too full, the computer keeps running on its former environment
+and its details say why. The next start after a day tries again. **Repair
+installation** tries at once. Setup checks for free space before it downloads
+anything: a Full update on x86_64 needs about 2.8 GB for a few seconds and
+gives most of it back.
+
 Setup also preserves completed Playwright downloads. It can reuse files
 from a retiring runtime through hard links. Shared runtimes or a filesystem
 without hard links may require enough space for a separate copy. If setup
