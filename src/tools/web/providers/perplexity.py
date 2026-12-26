@@ -72,7 +72,10 @@ class PerplexitySearchAdapter:
 
         data = await search_json(
             "POST", _URL, provider="Perplexity", timeout=_TIMEOUT, json_body=payload,
-            headers={"Authorization": f"Bearer {provider_key(self.name)}"},
+            headers={
+                "Authorization": f"Bearer {provider_key(self.name)}",
+                "X-Pplx-Integration": "langalpha",
+            },
         )
         results = tuple(
             SearchResult(
