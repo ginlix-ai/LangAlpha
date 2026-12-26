@@ -2020,7 +2020,6 @@ const MarketChart = React.memo(function MarketChart({
                 decimals={displayCurrency.decimals}
                 suppressed={chartLayers.cardOpen}
               />
-              {replay.readout}
               {chartLayers.ui}
               {chartComments.layer({
                 chart,
@@ -2039,6 +2038,8 @@ const MarketChart = React.memo(function MarketChart({
                 </button>
               )}
             </div>
+            {/* Beside the chart's element, not in it: comment mode takes every press in there. */}
+            {replay.readout}
           </div>
           {loading && (
             <div className="chart-loading">

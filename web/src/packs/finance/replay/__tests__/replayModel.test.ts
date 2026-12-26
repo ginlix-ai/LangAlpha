@@ -445,6 +445,8 @@ describe('fill markers, trade jumps and the timeline', () => {
     expect(labels(28)).toEqual([0, 10, 25, 27]);
     expect(labels(40)).toEqual([0, 10, 20, 25, 39]);
     expect(shownMarkers(model, markers, 40)).toHaveLength(40);
+    // A phone's plot has room for the newest of each side alone.
+    expect(shownMarkers(model, markers, 40, true).flatMap((m, i) => (m.text ? [i] : []))).toEqual([25, 39]);
   });
 
   it('jumps between the chart symbol\'s fills', () => {

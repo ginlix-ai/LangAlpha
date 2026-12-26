@@ -88,6 +88,15 @@ export interface ReplayFeed {
     cash?: (number | null)[];
     /** Cumulative since the feed's first record, after every fee paid so far. */
     realized?: (number | null)[];
+    /**
+     * Cumulative like `realized`: what the account got or paid that is no
+     * trade, such as dividends less their tax, interest and borrowing fees;
+     * below 0 once it has paid more. Dividends count from the row whose
+     * `equity` has them, so that a change in equity is the change in
+     * `realized`, `income` and every holding's `unrealized`. Leave it out
+     * where there was none: the readout then has no line for it.
+     */
+    income?: (number | null)[];
   };
   /** Per symbol, one row per ledger row. A symbol left out has no position shown. */
   holdings?: Record<string, {
@@ -206,7 +215,7 @@ function feedProblem(value: unknown): string | null {
   const symbol = { required: true, check: (v: number) => (Number.isInteger(v) && v >= 0 && v < symbols.length ? null : `is ${v}, not an index into symbols (${symbols.length})`) };
   const time = { required: true, sorted: true, check: timeProblem };
   const tables = tableProblem(value.fills, 'fills', { time, symbol, qty: { required: true } })
-    ?? tableProblem(value.ledger, 'ledger', { time, equity: { required: true }, cash: { nullable: true }, realized: { nullable: true } });
+    ?? tableProblem(value.ledger, 'ledger', { time, equity: { required: true }, cash: { nullable: true }, realized: { nullable: true }, income: { nullable: true } });
   if (tables) return tables;
   const rows = (value.ledger as { time: unknown[] }).time.length;
   if (value.holdings !== undefined) {

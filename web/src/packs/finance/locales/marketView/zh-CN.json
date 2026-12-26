@@ -569,6 +569,7 @@
     "accountPrice": "按图表的价格刻度显示。账户自身的价格：{{price}}",
     "unrealized": "未实现盈亏",
     "realized": "已实现盈亏",
+    "income": "股息与利息",
     "drawdown": "回撤",
     "unknown": "未知",
     "unknownHint": "账户记录中没有此项数据。",

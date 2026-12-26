@@ -1,6 +1,6 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import type { IChartApi, ISeriesApi } from 'lightweight-charts';
 import type { ChartBar } from '@/lib/bars';
@@ -8,6 +8,8 @@ import type { ReplayFeed } from '../replayFeed';
 import { createTestQueryClient } from '@/test/utils';
 import { REPLAY_LOOKBACK_BARS } from '../replayModel';
 import { useChartReplay } from '../useChartReplay';
+import { ReplayReadout } from '../ReplayReadout';
+import type { ReplayLabels } from '../ReplayBrackets';
 import type { ReplaySession } from '../ReplaySession';
 import type { ReplaySegment, ReplaySegmentsPrimitive } from '../ReplaySegmentsPrimitive';
 
@@ -57,6 +59,9 @@ const trades = (...list: [number, number | null, number, number | null, number |
 });
 
 const refs = { chart: { current: null as IChartApi | null }, series: { current: null as ISeriesApi<'Candlestick'> | null }, container: { current: null } };
+const COLORS = { up: '#0a0', down: '#a00', neutral: '#888' };
+const LABELS: ReplayLabels = { fill: () => 'fill', open: () => 'open', closed: () => 'closed' };
+
 let session: ReplaySession;
 let line: { price: number; title: string } | null = null;
 let segments: readonly ReplaySegment[] = [];
@@ -116,6 +121,58 @@ beforeEach(() => {
   vi.stubGlobal('requestAnimationFrame', () => 1);
 });
 afterEach(() => vi.unstubAllGlobals());
+
+describe('a narrow chart', () => {
+  // A buy a day: a wide chart labels the first and every tenth that has room.
+  const days = Array.from({ length: 16 }, (_, i) => i);
+  const daily = () => replay(account(
+    days.map(at), days.map((i) => ({ qty: i + 1, avgCost: 100, unrealized: 0, mark: 100 })), days.map((i) => [at(i), 1]),
+  ), dailyBars(days.map(() => 100)));
+  const narrowed = (is: boolean) => act(() => session.setLook({ colors: COLORS, labels: LABELS, narrow: is }));
+  const labelled = () => session.getMarkers().flatMap((m, i) => (m.text ? [i] : []));
+
+  it('labels the newest fill alone, from the moment it narrows', () => {
+    daily()(15);
+    expect(labelled()).toEqual([0, 15]);
+    narrowed(true);
+    expect(labelled()).toEqual([15]);
+    narrowed(false);
+    expect(labelled()).toEqual([0, 15]);
+  });
+
+  it('dates the folded line where its figures are from before the bar', () => {
+    // Rows on bars 0 and 4 only, with a fill on bar 1: at bar 1 the figures are bar 0's.
+    replay(account([at(0), at(4)], [{ qty: 0 }, { qty: 1, avgCost: 100, mark: 100 }], [[at(1), 1]]), dailyBars([100, 100, 100, 100, 100]))(1);
+    const { container } = render(<ReplayReadout session={session} narrow />);
+    expect(within(container).getByRole('button', { name: /Account figures as of Jan 1, 2024/ })).toBeInTheDocument();
+    act(() => session.seek(LOOKBACK + 4));
+    expect(within(container).queryByText(/as of/)).toBeNull();
+  });
+
+  it('opens the notes of an account with no figures', () => {
+    replay(account([], [], [], { start: at(0), end: at(4), notes: ['Its records are left out.'] }), dailyBars([100, 100, 100, 100, 100]));
+    const card = within(render(<ReplayReadout session={session} narrow />).container);
+    const toggle = card.getByRole('button', { name: 'Before the account\'s first record' });
+    expect(card.queryByText(/left out/)).toBeNull();
+    fireEvent.click(toggle);
+    expect(card.getByText('Its records are left out.')).toBeInTheDocument();
+  });
+
+  it('folds the account to its equity and change, which opens the rest and closes it again', async () => {
+    daily()(15);
+    const { container } = render(<ReplayReadout session={session} narrow />);
+    const card = within(container);
+    const toggle = card.getByRole('button', { name: /^Equity/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(card.queryByRole('term')).toBeNull();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(card.getByText('Realized')).toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await waitFor(() => expect(card.queryByRole('term')).toBeNull());
+  });
+});
 
 describe('a share split the account declares', () => {
   it('leaves a sale on the split\'s own day the gain it was', () => {
@@ -284,6 +341,27 @@ describe('a position held from before the window', () => {
     ), dailyBars([100, 105]));
     expect(see(0).line).toEqual({ price: 80, label: 'Long 10 · +25.0%' });
     expect(see(1).segments).toEqual([{ from: 80, to: 105, label: '+30.0%' }]);
+  });
+});
+
+describe('dividends and interest', () => {
+  const INCOME = 'Div. & interest';
+  const rows: Rows = [{ qty: 10, unrealized: 0 }, { qty: 10, unrealized: -20, equity: 10005 }, { qty: 10, unrealized: -20, equity: 9977 }, { qty: 10 }];
+  const income = [0, 25, -3, null];
+  const see = () => {
+    const feed = account([at(0), at(1), at(2), at(3)], rows, [[at(0), 10]]);
+    return { feed, bars: dailyBars([100, 98, 98, 98]) };
+  };
+
+  it('reads what the account got or paid beside its trades, and unknown where it does not say', () => {
+    const { feed, bars } = see();
+    const shown = replay({ ...feed, ledger: { ...feed.ledger, income } }, bars);
+    expect([0, 1, 2, 3].map((i) => shown(i).readout[INCOME])).toEqual(['$0.00', '+$25.00', '-$3.00', 'Unknown']);
+  });
+
+  it('has no line for an account that had none', () => {
+    const { feed, bars } = see();
+    expect(replay(feed, bars)(1).readout).not.toHaveProperty(INCOME);
   });
 });
 

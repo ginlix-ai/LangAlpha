@@ -150,12 +150,12 @@ describe('Show future and the baseline', () => {
     view.rerender(ui(false));
     expect(session().getState().showFuture).toBe(false);
     expect(made.replay!.view.get()?.showFuture).toBe(false);
-    expect(view.queryByRole('checkbox')).toBeNull();
+    expect(view.queryByRole('button', { name: 'Show future' })).toBeNull();
 
     // Back on candles, the toggle is offered again, off until asked for.
     view.rerender(ui(true));
     expect(session().getState().showFuture).toBe(false);
-    expect(view.getByRole('checkbox')).not.toBeChecked();
+    expect(view.getByRole('button', { name: 'Show future' })).toHaveAttribute('aria-pressed', 'false');
   });
 });
 

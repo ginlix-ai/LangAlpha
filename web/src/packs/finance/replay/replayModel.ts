@@ -490,6 +490,8 @@ export interface ReplayReadout {
   changePct: number | null;
   cash: number | null;
   realized: number | null;
+  /** Undefined where the account has no such figure at all, null where it is unknown here. */
+  income: number | null | undefined;
   /** The chart symbol's position; null when the holdings leave the symbol out. */
   position: {
     /** Signed: + long, - short. */
@@ -536,6 +538,7 @@ export function readoutAt(model: ReplayModel, idx: number): ReplayReadout | null
     changePct: first > 0 ? equity / first - 1 : null,
     cash: ledger.cash?.[row] ?? null,
     realized: ledger.realized?.[row] ?? null,
+    income: ledger.income && ledger.income[row],
     position: holding ? {
       qty: holding.qty[row],
       avgCost,
@@ -618,9 +621,10 @@ const LABEL_BARS = 10;
  * over each other. On each side, buys below and sells above, the newest keeps
  * its label and so does each one far enough from both the label before it and
  * the newest: worked out from the past alone, so a label neither jumps about
- * nor tells of a trade to come.
+ * nor tells of a trade to come. A `narrow` chart, whose bars are closer, has
+ * room for the newest alone.
  */
-export function shownMarkers(model: ReplayModel, markers: readonly SeriesMarker<Time>[], count: number): SeriesMarker<Time>[] {
+export function shownMarkers(model: ReplayModel, markers: readonly SeriesMarker<Time>[], count: number, narrow = false): SeriesMarker<Time>[] {
   const newest = new Map<number, number>();
   for (let i = count - 1; i >= 0 && newest.size < 2; i--) if (!newest.has(model.fills[i].side)) newest.set(model.fills[i].side, i);
   const labelled = new Map<number, number>();
@@ -629,7 +633,7 @@ export function shownMarkers(model: ReplayModel, markers: readonly SeriesMarker<
     const last = newest.get(side)!;
     const room = bar - (labelled.get(side) ?? -Infinity) >= LABEL_BARS;
     if (room) labelled.set(side, bar);
-    return i === last || (room && model.fills[last].bar - bar >= LABEL_BARS) ? marker : { ...marker, text: '' };
+    return i === last || (!narrow && room && model.fills[last].bar - bar >= LABEL_BARS) ? marker : { ...marker, text: '' };
   });
 }
 
@@ -737,9 +741,9 @@ export function coverageNote(model: ReplayModel): CoverageNote | null {
   fillTime.forEach((t, k) => {
     if (feed.fills.symbol[k] === model.symbol && feed.fills.qty[k] !== 0 && t >= tape[0].time) count(t, model.fillBar[k], holds(model, model.fillBar[k], t));
   });
-  const { equity, cash, realized } = feed.ledger;
+  const { equity, cash, realized, income } = feed.ledger;
   const { qty, avgCost, unrealized, ret } = holdingOf(model) ?? {};
-  const shown = [equity, cash, realized, qty, avgCost, unrealized, ret];
+  const shown = [equity, cash, realized, income, qty, avgCost, unrealized, ret];
   ledgerTime.forEach((t, r) => {
     if (r === 0 || shown.some((col) => col && col[r] !== col[r - 1])) count(t, model.ledgerBar[r], !!model.ledgerOnTime[r]);
   });

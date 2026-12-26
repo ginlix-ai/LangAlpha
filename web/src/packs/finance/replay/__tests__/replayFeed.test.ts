@@ -20,7 +20,7 @@ const FEED: ReplayFeed = {
 const full = (): ReplayFeed => ({
   title: 'Run', interval: '1day', currency: 'USD', start: 100, end: 300, symbols: ['AAPL', 'MSFT'],
   fills: { time: [100, 200, 200], symbol: [0, 1, 0], qty: [10, -3, -10] },
-  ledger: { time: [100, 200, 300], equity: [1000, 1040, 1045], cash: [500, null, 1045], realized: [0, 48, null] },
+  ledger: { time: [100, 200, 300], equity: [1000, 1040, 1045], cash: [500, null, 1045], realized: [0, 48, null], income: [0, -8, null] },
   holdings: { AAPL: { qty: [10, 0, 0], avgCost: [50, null, null], unrealized: [0, 0, null], ret: [0, null, null], mark: [50, 55, null] } },
   trades: { symbol: [0, 1], openTime: [100, 200], closeTime: [200, null], side: [1, -1], entry: [50, 20], exit: [55, null], ret: [0.09, null] },
   splits: { symbol: [1], time: [250], ratio: [0.1] },
@@ -60,6 +60,7 @@ describe('a feed checked at the boundary', () => {
     expect(problem((f) => { f.ledger.equity[1] = NaN; })).toBe('ledger.equity[1] is not a finite number');
     expect(problem((f) => { (f.fills.qty as unknown[])[0] = '10'; })).toBe('fills.qty[0] is not a finite number');
     expect(problem((f) => { f.start = Infinity; })).toBe('start is not a finite number');
+    expect(problem((f) => { f.ledger.income![1] = Infinity; })).toBe('ledger.income[1] is not a finite number');
   });
 
   it('names times out of order', () => {

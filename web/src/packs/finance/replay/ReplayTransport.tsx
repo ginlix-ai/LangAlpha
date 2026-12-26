@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
-import { LocateFixed, Pause, Play, SkipBack, SkipForward, StepBack, StepForward, X } from 'lucide-react';
+import { ChevronDown, Eye, LocateFixed, Pause, Play, SkipBack, SkipForward, StepBack, StepForward, X } from 'lucide-react';
 import { TextShimmer } from '@/components/ui/text-shimmer';
 import { useLocale } from '@/hooks/useLocale';
 import { displaySpelling } from '@/lib/bars/exchanges';
@@ -19,8 +19,36 @@ interface Props {
   onSymbol?: (symbol: string) => void;
   /** Offer "Show future"; off where the chart draws no candles to grey. */
   futureToggle?: boolean;
+  /** The chart is too narrow for one row (`NARROW_CHART`). */
+  narrow?: boolean;
   /** Answer the replay's keys; off while the host is hidden, so only the replay in front takes them. */
   keys?: boolean;
+}
+
+/**
+ * A menu drawn as one of the toolbar's buttons: the phone holds a `select` to
+ * 16px type (`tokens.css`), so the choice is written by the button and the
+ * select lies clear over it, a finger's height.
+ */
+function Pick({ label, shown, value, onPick, children }: {
+  label: string;
+  shown: string;
+  value: string | number;
+  onPick: (value: string) => void;
+  children: React.ReactNode;
+}): React.ReactElement {
+  /** The choice is being made with a pointer, not the keyboard, which keeps its focus. */
+  const pointed = useRef(false);
+  return (
+    <span className="chart-tool-btn replay-pick rings-within" title={label}>
+      <span aria-hidden="true">{shown}</span>
+      <ChevronDown size={12} aria-hidden="true" />
+      <select aria-label={label} value={value} onPointerDown={() => { pointed.current = true; }} onKeyDown={() => { pointed.current = false; }}
+        onChange={(e) => { onPick(e.target.value); if (pointed.current) e.currentTarget.blur(); }}>
+        {children}
+      </select>
+    </span>
+  );
 }
 
 /**
@@ -32,14 +60,14 @@ interface Props {
  * a checkbox, a menu) Space and the arrows are the control's, except on the
  * timeline. A held Space toggles once. The symbol picker lists the feed's
  * symbols as the chart spells them, so `700.HK` in a feed is the `0700.HK` chart.
+ * On a `narrow` chart the date and the switches, the timeline and the play
+ * controls take a row each, in that order, and the switches show icons alone.
  */
-export function ReplayTransport({ session, colors, symbols, onSymbol, futureToggle = true, keys = true }: Props): React.ReactElement {
+export function ReplayTransport({ session, colors, symbols, onSymbol, futureToggle = true, narrow = false, keys = true }: Props): React.ReactElement {
   const { t } = useTranslation();
   const locale = useLocale();
   const s = useSyncExternalStore(session.subscribe, session.getState);
   const root = useRef<HTMLDivElement>(null);
-  /** The speed is being picked with a pointer, not the keyboard, which keeps its focus. */
-  const pointed = useRef(false);
   const feedMode = s.mode === 'feed';
 
   useEffect(() => {
@@ -65,63 +93,58 @@ export function ReplayTransport({ session, colors, symbols, onSymbol, futureTogg
   const choices = symbols ? [...new Set(symbols.map(displaySpelling))] : [];
   const chosen = displaySpelling(s.symbol);
   const date = s.time != null ? formatBarTime(s.time, s.interval, locale) : '';
-  const button = (label: string, onClick: () => void, icon: React.ReactNode, opts: { disabled?: boolean; active?: boolean; className?: string } = {}) => (
-    <button type="button" className={cn('chart-tool-btn tap-target', opts.active && 'chart-tool-btn-active', opts.className)}
-      title={label} aria-label={label} aria-pressed={opts.active} disabled={opts.disabled} onClick={onClick}>
-      {icon}
+  /** Icon alone, or with a `word` beside it, which is then its name; a narrow chart leaves the word out. */
+  const button = (label: string, onClick: () => void, icon: React.ReactNode, opts: { word?: string; disabled?: boolean; active?: boolean; className?: string } = {}) => (
+    <button type="button" className={cn('chart-tool-btn tap-target', opts.word && 'replay-text-btn', opts.active && 'chart-tool-btn-active', opts.className)}
+      title={label} aria-label={opts.word ?? label} aria-pressed={opts.active} disabled={opts.disabled} onClick={onClick}>
+      {icon}{!narrow && opts.word}
     </button>
   );
 
-  return (
-    <div ref={root} className="replay-transport rule-t" role="toolbar" aria-label={t('marketView:replay.transport')} data-html2canvas-ignore="true"
-      onClick={releaseClicked}>
-      <div className="replay-controls">
-        {feedMode && button(t('marketView:replay.prevTrade'), () => session.jumpTrade(-1), <SkipBack size={14} />, { disabled: !ready || !s.hasPrevTrade })}
-        {button(t('marketView:replay.stepBack'), () => session.stepBy(-1), <StepBack size={14} />, { disabled: !ready || s.idx <= s.lo })}
-        {button(s.playing ? t('marketView:replay.pause') : t('marketView:replay.play'), () => session.toggle(),
-          s.playing ? <Pause size={14} /> : <Play size={14} />, { disabled: !ready || (!s.playing && s.hi <= s.lo), className: 'replay-play' })}
-        {button(t('marketView:replay.stepForward'), () => session.stepBy(1), <StepForward size={14} />, { disabled: !ready || s.idx >= s.hi })}
-        {feedMode && button(t('marketView:replay.nextTrade'), () => session.jumpTrade(1), <SkipForward size={14} />, { disabled: !ready || !s.hasNextTrade })}
-        <select className="replay-select" aria-label={t('marketView:replay.speed')} title={t('marketView:replay.speed')}
-          value={s.speed} onPointerDown={() => { pointed.current = true; }} onKeyDown={() => { pointed.current = false; }}
-          onChange={(e) => { session.setSpeed(Number(e.target.value)); if (pointed.current) e.currentTarget.blur(); }}>
-          {SPEEDS.map((speed) => <option key={speed} value={speed}>{`${speed}×`}</option>)}
-        </select>
-      </div>
-      {ready ? (
-        <ReplayTimeline lo={s.lo} hi={s.hi} idx={s.idx} marks={s.timeline} colors={colors}
-          onSeek={(f) => session.seekFraction(f)} label={t('marketView:replay.timeline')} valueText={date} />
-      ) : (
-        <div className="replay-status">
-          {s.status === 'error'
-            ? <span className="replay-down">{replayErrorText(t, s)}</span>
-            : <TextShimmer as="span" duration={1.5}>{t('marketView:replay.loading')}</TextShimmer>}
-        </div>
+  const controls = (
+    <div key="controls" className="replay-controls">
+      {feedMode && button(t('marketView:replay.prevTrade'), () => session.jumpTrade(-1), <SkipBack size={14} />, { disabled: !ready || !s.hasPrevTrade })}
+      {button(t('marketView:replay.stepBack'), () => session.stepBy(-1), <StepBack size={14} />, { disabled: !ready || s.idx <= s.lo })}
+      {button(s.playing ? t('marketView:replay.pause') : t('marketView:replay.play'), () => session.toggle(),
+        s.playing ? <Pause size={14} /> : <Play size={14} />, { disabled: !ready || (!s.playing && s.hi <= s.lo), className: 'replay-play' })}
+      {button(t('marketView:replay.stepForward'), () => session.stepBy(1), <StepForward size={14} />, { disabled: !ready || s.idx >= s.hi })}
+      {feedMode && button(t('marketView:replay.nextTrade'), () => session.jumpTrade(1), <SkipForward size={14} />, { disabled: !ready || !s.hasNextTrade })}
+      <Pick label={t('marketView:replay.speed')} shown={`${s.speed}×`} value={s.speed} onPick={(v) => session.setSpeed(Number(v))}>
+        {SPEEDS.map((speed) => <option key={speed} value={speed}>{`${speed}×`}</option>)}
+      </Pick>
+    </div>
+  );
+  const strip = ready ? (
+    <ReplayTimeline key="strip" lo={s.lo} hi={s.hi} idx={s.idx} marks={s.timeline} colors={colors}
+      onSeek={(f) => session.seekFraction(f)} label={t('marketView:replay.timeline')} valueText={date} />
+  ) : (
+    <div key="strip" className="replay-status">
+      {s.status === 'error'
+        ? <span className="replay-down">{replayErrorText(t, s)}</span>
+        : <TextShimmer as="span" duration={1.5}>{t('marketView:replay.loading')}</TextShimmer>}
+    </div>
+  );
+  const right = (
+    <div key="right" className="replay-right">
+      <span className="replay-date">{date}</span>
+      {feedMode && choices.some((sym) => sym !== chosen) && onSymbol && (
+        <Pick label={t('marketView:replay.symbol')} shown={choices.includes(chosen) ? chosen : s.symbol} value={choices.includes(chosen) ? chosen : ''}
+          onPick={(v) => { if (v) onSymbol(v); }}>
+          {!choices.includes(chosen) && <option value="">{s.symbol}</option>}
+          {choices.map((sym) => <option key={sym} value={sym}>{sym}</option>)}
+        </Pick>
       )}
-      <div className="replay-right">
-        <span className="replay-date">{date}</span>
-        {feedMode && choices.some((sym) => sym !== chosen) && onSymbol && (
-          <select className="replay-select" aria-label={t('marketView:replay.symbol')} title={t('marketView:replay.symbol')}
-            value={choices.includes(chosen) ? chosen : ''} onPointerDown={() => { pointed.current = true; }} onKeyDown={() => { pointed.current = false; }}
-            onChange={(e) => { if (e.target.value) onSymbol(e.target.value); if (pointed.current) e.currentTarget.blur(); }}>
-            {!choices.includes(chosen) && <option value="">{s.symbol}</option>}
-            {choices.map((sym) => <option key={sym} value={sym}>{sym}</option>)}
-          </select>
-        )}
-        <button type="button" className={cn('chart-tool-btn replay-text-btn tap-target', s.follow && 'chart-tool-btn-active')}
-          aria-pressed={s.follow} title={t('marketView:replay.followHint')} onClick={() => session.setFollow(!s.follow)}>
-          <LocateFixed size={13} />{t('marketView:replay.follow')}
-        </button>
-        {futureToggle && (
-          <label className="replay-toggle tap-target" title={t('marketView:replay.showFutureHint')}>
-            <input type="checkbox" checked={s.showFuture} onChange={(e) => session.setShowFuture(e.target.checked)} />
-            {t('marketView:replay.showFuture')}
-          </label>
-        )}
-        <button type="button" className="chart-tool-btn replay-text-btn tap-target" onClick={() => session.exit()} title={t('marketView:replay.exit')}>
-          <X size={13} />{t('marketView:replay.exitShort')}
-        </button>
-      </div>
+      {button(t('marketView:replay.followHint'), () => session.setFollow(!s.follow), <LocateFixed size={13} />, { word: t('marketView:replay.follow'), active: s.follow })}
+      {futureToggle && button(t('marketView:replay.showFutureHint'), () => session.setShowFuture(!s.showFuture), <Eye size={13} />,
+        { word: t('marketView:replay.showFuture'), active: s.showFuture })}
+      {button(t('marketView:replay.exit'), () => session.exit(), <X size={13} />, { word: t('marketView:replay.exitShort') })}
+    </div>
+  );
+
+  return (
+    <div ref={root} className={cn('replay-transport rule-t', narrow && 'replay-transport-narrow')} role="toolbar" aria-label={t('marketView:replay.transport')}
+      data-html2canvas-ignore="true" onClick={releaseClicked}>
+      {narrow ? [right, strip, controls] : [controls, strip, right]}
     </div>
   );
 }

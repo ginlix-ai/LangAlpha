@@ -31,21 +31,15 @@
   margin-left: auto;
 }
 
-/* On the phone the floating chat button (`.langalpha-fab`: 52px, 16px in
-   from the right edge, above the tab bar) sits over the transport's last
-   rows; keep the controls clear of it, with an 8px gap. The date moves up
-   beside the play controls, so the rest fits one row on a narrow phone. */
-.market-mobile-layout .replay-transport {
-  padding-inline-end: calc(16px + 52px + 8px);
-}
-.market-mobile-layout .replay-right { display: contents; }
-.market-mobile-layout .replay-right > * { order: 3; }
-.market-mobile-layout .replay-right > .replay-date { order: 1; min-width: 0; margin-left: auto; }
-.market-mobile-layout :is(.replay-timeline, .replay-status) { order: 2; flex-basis: 100%; }
-
 .replay-transport .chart-tool-btn:disabled {
   opacity: 0.4;
   cursor: default;
+}
+
+/* Where the colors are the reader's own, the accent edge of a switch that is
+   on would go. Its weight is what beats the open styles' own rule for it. */
+@media (forced-colors: active) {
+  :root .replay-transport .chart-tool-btn.chart-tool-btn-active { border-color: Highlight; }
 }
 
 /* Play stands apart by weight, not color: the accent is for annotation. */
@@ -54,35 +48,24 @@
   color: var(--color-text-primary);
 }
 
-.replay-text-btn {
-  display: inline-flex;
-  align-items: center;
+.replay-text-btn,
+.replay-pick {
   gap: 4px;
-  font-size: 0.75rem;
+  font-family: inherit;
 }
 
-.replay-select {
-  height: 28px;
-  padding: 0 4px;
-  font-size: 0.75rem;
-  color: var(--color-text-primary);
-  background-color: var(--color-shell-fill, var(--color-bg-surface));
-  border: 1px solid var(--color-shell-edge, var(--color-border-elevated));
-  border-radius: 6px;
-}
+.replay-pick { position: relative; font-variant-numeric: tabular-nums; }
 
-/* A select draws no `.tap-target` box of its own, so its finger's area is a
-   clear border over the same 6px, its edge drawn inside it. */
+/* The menu lies clear over its button and, for a finger, the 6px above and below it. */
+.replay-pick select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
 @media (pointer: coarse) {
-  .replay-select {
-    height: 40px;
-    margin-block: -6px;
-    border-width: 6px 0;
-    border-color: transparent;
-    border-radius: 6px / 12px;
-    background-clip: padding-box;
-    box-shadow: inset 0 0 0 1px var(--color-shell-edge, var(--color-border-elevated));
-  }
+  .replay-pick select { inset-block: -6px; height: calc(100% + 12px); }
 }
 
 .replay-timeline,
@@ -108,8 +91,6 @@
     border: solid transparent;
     border-width: 5px 0;
   }
-  /* On its own row the buttons above and below already hold the gaps. */
-  .market-mobile-layout .replay-timeline { margin-block: 0; }
 }
 
 .replay-status {
@@ -126,16 +107,6 @@
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
   color: var(--color-text-primary);
-}
-
-.replay-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 0.75rem;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  user-select: none;
 }
 
 .replay-up { color: var(--color-profit); }
@@ -157,20 +128,13 @@
   pointer-events: none;
 }
 
+/* On a narrow chart a span in the button, elsewhere on its own line. */
 .replay-readout-title {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 600;
-}
-
-/* On a phone the figures set the width, so a long title covers no more of the chart. */
-@media (max-width: 767px) {
-  .replay-readout-title,
-  .replay-readout-notes {
-    width: 0;
-    min-width: 100%;
-  }
 }
 
 .replay-readout-at {
@@ -183,6 +147,12 @@
   grid-template-columns: auto auto;
   gap: 2px 14px;
   margin: 0;
+}
+
+.replay-readout-equity {
+  font-family: 'JetBrains Mono', 'Menlo', monospace;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .replay-readout-grid dt { color: var(--color-text-secondary); }
@@ -218,3 +188,59 @@
 .chart-wrapper .chart-layer-legend {
   top: calc(8px + var(--replay-readout-h, 0px));
 }
+
+/* A narrow chart (`NARROW_CHART`): the date and the switches, the timeline,
+   then the play controls under the thumb. */
+.replay-transport-narrow {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 4px;
+  padding-block: 8px;
+}
+.replay-transport-narrow .replay-right { flex-wrap: nowrap; margin-left: 0; }
+/* A bar's time takes a second line on the smallest phone. */
+.replay-transport-narrow .replay-date { min-width: 0; margin-right: auto; text-align: left; }
+.replay-transport-narrow .replay-pick { flex-shrink: 0; }
+/* They give up 4px each before the smallest phone's row would overflow. */
+.replay-transport-narrow .replay-text-btn { flex: 0 1 32px; }
+.replay-transport-narrow :is(.replay-timeline, .replay-status) { flex: none; width: 100%; margin-block: 0; }
+.replay-transport-narrow .replay-controls { gap: 6px; }
+.replay-transport-narrow .replay-controls > * { flex: 1 1 0; height: 34px; }
+
+/* Its account: one line, or open and, on a short chart, scrolling. */
+.replay-readout-narrow { max-width: calc(100% - 16px); max-height: calc(100% - 16px); overflow-y: auto; }
+.replay-readout-open { pointer-events: auto; }
+.replay-readout-narrow .replay-readout-grid dd { white-space: normal; }
+/* The figures set the width, so a long title covers no more of the chart. */
+.replay-readout-narrow :is(.replay-readout-title, .replay-readout-notes) { width: 0; min-width: 100%; }
+.replay-readout-narrow .replay-readout-toggle .replay-readout-title { flex: 1; min-width: 0; text-align: left; }
+.replay-readout-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  /* It takes the card's padding, so all of a closed card opens it. */
+  width: calc(100% + 20px);
+  margin: -8px -10px;
+  padding: 8px 10px;
+  color: inherit;
+  pointer-events: auto;
+}
+/* Open, it ends where the figures begin, or its focus ring crosses them. */
+@media not (pointer: coarse) {
+  .replay-readout-toggle[aria-expanded='true'] { margin-bottom: -2px; padding-bottom: 2px; }
+}
+/* A finger's 44px, drawn: the card scrolls, which would clip a `.tap-target` box. */
+@media (pointer: coarse) {
+  .replay-readout-toggle { min-height: 44px; }
+}
+/* The date takes a second line where the equity leaves it no room. */
+.replay-readout-toggle .replay-readout-at { margin: 0; text-align: left; }
+.replay-readout-toggle svg { flex-shrink: 0; color: var(--color-text-tertiary); }
+.replay-readout-toggle[aria-expanded='true'] svg { rotate: 180deg; }
+
+/* On the Market page's phone the floating chat button (`.langalpha-fab`: 52px,
+   16px in from the right edge, above the tab bar) sits over the last rows;
+   keep the controls clear of it, with an 8px gap. */
+.market-mobile-layout .replay-transport { padding-inline-end: calc(16px + 52px + 8px); }
