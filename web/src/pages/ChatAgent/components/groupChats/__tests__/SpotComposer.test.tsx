@@ -24,7 +24,7 @@ const chain = (lastByKit: boolean) => ({
   comment_id: 'c1',
   spot_quote: 'words',
   messages: [
-    { message_id: 'c1', author: 'user', written_by: 'u-me', written_by_name: 'Alan', bot: null },
+    { message_id: 'c1', author: 'user', written_by: 'u-me', written_by_name: 'Alan', bots: [] },
     ...(lastByKit ? [{ message_id: 'c2', author: 'agent', written_by: 'u-me', bot: { bot_id: 'kit', owner_id: 'u-me', name: 'Kit' } }] : []),
   ],
 }) as unknown as SpotComment;
@@ -51,7 +51,7 @@ describe('a spot\'s box', () => {
     expect(field).toHaveAttribute('placeholder', 'Reply to Kit');
     fireEvent.change(field, { target: { value: 'tighten' } });
     fireEvent.keyDown(field, { key: 'Enter' });
-    expect(onSubmit).toHaveBeenLastCalledWith({ text: 'tighten', bot: KIT });
+    expect(onSubmit).toHaveBeenLastCalledWith({ text: 'tighten', bots: [KIT] });
     // The words left with the send.
     expect(field).toHaveValue('');
 
@@ -59,7 +59,7 @@ describe('a spot\'s box', () => {
     expect(screen.getByTestId('comment-goes-to')).toHaveTextContent('Not sent to Kit');
     fireEvent.change(field, { target: { value: 'between us' } });
     fireEvent.click(screen.getByTestId('spot-send'));
-    expect(onSubmit).toHaveBeenLastCalledWith({ text: 'between us', bot: null });
+    expect(onSubmit).toHaveBeenLastCalledWith({ text: 'between us', bots: [] });
   });
 
   it('names no bot where a teammate spoke last, until one is called by name, and posts the words without the call', () => {
@@ -70,7 +70,7 @@ describe('a spot\'s box', () => {
     expect(screen.getByTestId('comment-goes-to')).toHaveTextContent('Goes to Kit');
     expect(screen.queryByText('Comment only')).toBeNull();
     fireEvent.click(screen.getByTestId('spot-send'));
-    expect(onSubmit).toHaveBeenLastCalledWith({ text: 'look', bot: KIT });
+    expect(onSubmit).toHaveBeenLastCalledWith({ text: 'look', bots: [KIT] });
   });
 
   it('gives a refused reply\'s words back to an empty box', async () => {

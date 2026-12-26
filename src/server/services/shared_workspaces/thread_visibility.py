@@ -15,7 +15,8 @@ from __future__ import annotations
 
 from fastapi import HTTPException
 
-from src.server.database.conversation import thread_reach
+from src.server.database.conversation import get_thread_auth_meta, thread_reach
+from src.server.models.bot import conversation_bot_id
 from src.server.services import activity
 from src.server.services.activity import Action
 from src.server.services.shared_workspaces.access import turn_access
@@ -29,6 +30,7 @@ from src.server.ports.thread_lifecycle_feed import (
 NOT_SHARED_WORKSPACE = "not_in_shared_workspace"
 STARTER_ONLY = "thread_starter_only"
 OTHERS_SENT = "others_sent"
+BOT_CONVERSATION = "bot_conversation"
 
 
 def _refusal(status: int, type_: str, message: str) -> HTTPException:
@@ -40,12 +42,21 @@ async def set_shared(thread_id: str, caller: str, shared: bool) -> bool:
     route's refusal: no thread the caller reaches (404, as for no thread), a
     thread outside a shared workspace (400), someone else's (403), or making
     private one someone else has written in (409). A group chat is shared
-    with its workspace for good (409 ``group_chat``)."""
-    access = await turn_access(thread_id, caller)
+    with its workspace for good (409 ``group_chat``), and a workspace bot's
+    conversation keeps what it was made as (409 ``bot_conversation``): one
+    for a group chat follows that chat, a private chat is its person's."""
+    meta = await get_thread_auth_meta(thread_id)
+    access = await turn_access(thread_id, caller, meta=meta)
     if not access.is_shared:
         raise _refusal(
             400, NOT_SHARED_WORKSPACE,
             "Only a conversation in a shared workspace can be shared with it.",
+        )
+    if conversation_bot_id(meta) is not None:
+        raise _refusal(
+            409, BOT_CONVERSATION,
+            "A bot's conversation keeps who sees it: one for a group chat follows "
+            "that chat, and a private chat with it stays its person's.",
         )
     outcome, _, link_off = await thread_reach.set_shared(thread_id, caller, shared)
     if outcome == "missing":

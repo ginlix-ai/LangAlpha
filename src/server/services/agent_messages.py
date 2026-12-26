@@ -75,6 +75,8 @@ Refusal = Literal[
     "report_back_cap_thread",
     "report_back_cap_user",
     "failed",
+    # The tool's own, before any send: a turn answering a teammate's call.
+    "teammate_call",
 ]
 
 #: The report-back a send that asked for one goes with: ``requested`` when the
@@ -243,6 +245,12 @@ def place_refusal(user_id: str, target: Optional[Mapping[str, Any]]) -> Optional
     holds the two together."""
     if target is None or str(target.get("user_id")) != user_id or not target.get("personal"):
         return "not_found"
+    return closed_refusal(target)
+
+
+def closed_refusal(target: Mapping[str, Any]) -> Optional[Refusal]:
+    """``archived`` for a thread archived, in a deleted workspace, or a
+    closed side chat; None while it is open."""
     if (
         target.get("archived_at") is not None
         or target.get("workspace_status") == "deleted"

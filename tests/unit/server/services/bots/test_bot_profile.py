@@ -186,7 +186,9 @@ def test_a_bot_of_reach_all_hands_work_to_its_default_workspace(row, hands_to):
     ],
 )
 async def test_only_a_bots_own_conversation_names_its_bot(columns, bot_id):
-    row = {"metadata": {}, "title": "Mira", **columns}
+    row = {
+        "metadata": {}, "title": "Mira", "bot_chat_id": None, "workspace_shared_at": None, **columns,
+    }
     with (
         patch.object(request_prep.qr_db, "get_thread_by_id", AsyncMock(return_value=row)),
         patch.object(request_prep.tl_db, "get_latest_attempt", AsyncMock(return_value=None)),

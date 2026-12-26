@@ -15,7 +15,8 @@ export interface Conversation {
   agent: AgentInfo;
   threadId?: string;
   navigation: MessageActions;
-  sendInstruction: (text: string, agentId: string) => Promise<void>;
+  /** Absent where nobody may write to the thread. */
+  sendInstruction?: (text: string, agentId: string) => Promise<void>;
   /** Reads the runs replay left out of a task (`useDeferredRuns`). */
   readRuns: (agentId: string) => Promise<unknown>;
 }

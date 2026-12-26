@@ -55,6 +55,11 @@ indicate omitted lines in the middle of the content):
 {content_sample}
 """
 
+# The same where nothing may be saved: the result's start is all that is left.
+CUT_TOOL_MSG = """{kept_text}
+
+[Tool result too large: this is its first {kept:,} of {size:,} characters. The rest was not saved; ask for less at a time to see it.]"""
+
 
 def content_preview(
     content_str: str, *, head_lines: int = 5, tail_lines: int = 5
@@ -126,6 +131,8 @@ class LargeResultEvictionMiddleware(AgentMiddleware):
         backend: Backend for file storage (must implement BackendProtocol).
         tool_token_limit_before_evict: Token limit before evicting a tool result.
             Default is 40000 tokens (~160000 characters).
+        saves: Whether the full result may be written. Off, an oversized one
+            is cut to its start (``ToolCeiling.saves_nothing``).
     """
 
     def __init__(
@@ -134,6 +141,7 @@ class LargeResultEvictionMiddleware(AgentMiddleware):
         backend: BackendProtocol,
         tool_token_limit_before_evict: int = 40000,
         eviction_dir: str = WorkspaceLayout.LARGE_TOOL_RESULTS_DIR,
+        saves: bool = True,
     ) -> None:
         """Initialize the large result eviction middleware.
 
@@ -141,7 +149,9 @@ class LargeResultEvictionMiddleware(AgentMiddleware):
             backend: Backend for file storage.
             tool_token_limit_before_evict: Token limit before evicting results.
             eviction_dir: Directory path for evicted tool results.
+            saves: Whether the full result may be written.
         """
+        self._saves = saves
         self.backend = backend
         self._tool_token_limit_before_evict = tool_token_limit_before_evict
         self._eviction_dir = eviction_dir
@@ -188,6 +198,15 @@ class LargeResultEvictionMiddleware(AgentMiddleware):
         ):
             return message
 
+        if not self._saves:
+            limit = NUM_CHARS_PER_TOKEN * self._tool_token_limit_before_evict
+            return self._replaced(
+                message,
+                CUT_TOOL_MSG.format(
+                    kept_text=content_str[:limit], kept=limit, size=len(content_str)
+                ),
+            )
+
         # Write content to filesystem using async method
         sanitized_id = sanitize_tool_call_id(message.tool_call_id)
         file_path = f"{self._eviction_dir}/{sanitized_id}{detect_extension(content_str)}"
@@ -210,14 +229,18 @@ class LargeResultEvictionMiddleware(AgentMiddleware):
                 f"\nThe file holds only the first {MAX_EVICTED_BYTES // 2**20} MiB "
                 f"of this {full_size / 2**20:.0f} MiB result.\n"
             )
+        return self._replaced(message, replacement_text)
 
+    @staticmethod
+    def _replaced(message: ToolMessage, text: str) -> ToolMessage:
+        """``message`` with ``text`` in place of its content."""
         # Preserve artifact from content_and_artifact tools
         # The eviction rebuilds the message, so anything not copied here is
         # silently reset to its default. `status` is the one field a consumer
         # cannot recover from the replacement text: a failure whose result was
         # too large would land as a success.
         kwargs = dict(
-            content=replacement_text,
+            content=text,
             tool_call_id=message.tool_call_id,
             name=message.name,
             status=message.status,

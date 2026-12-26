@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Bot, SeatedBot, ThreadPost } from '@/types/bots';
 import {
-  authorRef, botWhere, calledRef, chatBotDirectory, clashingOwners, currentRef, ownerClash, ownNameTwin, shortOwnerName,
+  authorRef, botWhere, calledRefs, chatBotDirectory, clashingOwners, currentRef, ownerClash, ownNameTwin, shortOwnerName,
   type BotRef,
 } from '../chatBots';
 
@@ -13,7 +13,7 @@ const seated = (bot_id: string, name: string, handle: string, owner = ALAN, plac
   bot_id, name, handle, owner, mine: owner === ALAN, added_at: '', place, chat_count: 0,
 });
 const botPost = (bot_id: string | null, name: string, handle: string, owner = ALAN): ThreadPost => ({
-  post_id: `p-${bot_id}-${name}`, thread_id: 't', text: 'hi', created_at: '', to_bot: null,
+  post_id: `p-${bot_id}-${name}`, thread_id: 't', text: 'hi', created_at: '', to_bots: [],
   author: { kind: 'bot', user_id: owner.user_id, name, bot_id, bot_name: name, bot_handle: handle, owner_name: owner.name },
 });
 const ref = (botId: string | null, name: string, handle: string, owner = ALAN): BotRef => ({
@@ -33,10 +33,19 @@ describe('who a post names', () => {
   it('reads the called bot with its owner, and the writer as owner where an older server leaves it out', () => {
     const post: ThreadPost = {
       ...botPost(null, '', ''), author: { kind: 'member', user_id: BO.user_id, name: BO.name },
-      to_bot: { bot_id: 'b2', name: 'Ada', handle: 'ada', owner: { user_id: BO.user_id, name: BO.name } },
+      to_bots: [{ bot_id: 'b2', name: 'Ada', handle: 'ada', owner: { user_id: BO.user_id, name: BO.name } }],
     };
-    expect(calledRef(post)).toEqual(ref('b2', 'Ada', 'ada', BO));
-    expect(calledRef({ ...post, to_bot: { bot_id: 'b2', name: 'Ada', handle: 'ada' } })).toEqual(ref('b2', 'Ada', 'ada', BO));
+    expect(calledRefs(post)).toEqual([ref('b2', 'Ada', 'ada', BO)]);
+    expect(calledRefs({ ...post, to_bots: [{ bot_id: 'b2', name: 'Ada', handle: 'ada' }] })).toEqual([ref('b2', 'Ada', 'ada', BO)]);
+  });
+
+  it('reads every bot a post calls, in its order, and each into the chat\'s directory', () => {
+    const post: ThreadPost = {
+      ...botPost(null, '', ''), author: { kind: 'member', user_id: BO.user_id, name: BO.name },
+      to_bots: [{ bot_id: 'b2', name: 'Ada', handle: 'ada' }, { bot_id: 'b3', name: 'Rex', handle: 'rex' }],
+    };
+    expect(calledRefs(post)).toEqual([ref('b2', 'Ada', 'ada', BO), ref('b3', 'Rex', 'rex', BO)]);
+    expect([...dir({ posts: [post] }).known.keys()]).toEqual(['b2', 'b3']);
   });
 });
 
@@ -48,9 +57,9 @@ describe("a bot's look", () => {
     expect(authorRef({ ...post, author: { ...post.author, bot_avatar: look } })?.avatar).toEqual(look);
     const called: ThreadPost = {
       ...botPost(null, '', ''), author: { kind: 'member', user_id: BO.user_id, name: BO.name },
-      to_bot: { bot_id: 'b1', name: 'Ada', handle: 'ada', owner: { user_id: BO.user_id, name: BO.name }, avatar: look },
+      to_bots: [{ bot_id: 'b1', name: 'Ada', handle: 'ada', owner: { user_id: BO.user_id, name: BO.name }, avatar: look }],
     };
-    expect(calledRef(called)?.avatar).toEqual(look);
+    expect(calledRefs(called)[0]?.avatar).toEqual(look);
     const d = dir({ seated: [{ ...seated('b1', 'Ada', 'ada', BO), avatar: look }] });
     expect(currentRef(d, ref('b1', 'Ada', 'ada', BO)).avatar).toEqual(look);
   });

@@ -39,6 +39,7 @@ from tests.unit.server.dependencies.reach_world import (
     WORKSPACE,
     act_as_computer,
 )
+from tests.unit.server.thread_rows import thread_row
 
 ORG = "org-reach-1"
 OTHER_ORG = "org-reach-2"
@@ -135,7 +136,7 @@ class SharedWorld:
             workspace = world.thread_workspace.get(thread_id)
             if workspace is None:
                 return None
-            return {"workspace_id": workspace, "user_id": world.rows[workspace].holder_id}
+            return thread_row(workspace_id=workspace, user_id=world.rows[workspace].holder_id)
 
         async def hidden(thread_ids, caller, *, conn=None):
             return {t for t in thread_ids if t in world.hidden}

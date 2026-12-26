@@ -654,6 +654,8 @@ export type MessageProvenance =
       senderName: string | null; text: string | null;
       /** The post's files; absent or empty for none. */
       files?: ThreadPostFile[];
+      /** Who called the bot, when not its owner; absent for the owner's own call. */
+      caller?: { userId: string; name: string | null } | null;
     }
   /** An automation saved from this thread that the server switched off. */
   | { kind: 'automation_stopped'; automationId: string; name: string };

@@ -101,10 +101,14 @@ export function useThreadRoute({ threadId, urlWorkspaceId, namedWorkspaceId, las
 
   const shownWorkspaceRef = useLatestRef(shownWorkspaceId);
   useEffect(() => subscribeSharedWorkspaceGone(({ workspaceId: goneWs, reason }) => {
-    const views = cache.entries.filter((e) => e.workspaceId === goneWs).map((e) => e.threadId);
-    if (shownWorkspaceRef.current === goneWs) navigate('/chat', sharedGoneNav(reason));
+    // A workspace bot's work for one of its chats goes too, wherever the bot lives.
+    const worksThere = (id: string) =>
+      queryClient.getQueryData<Thread>(queryKeys.threads.detail(id))?.bot_chat?.workspace_id === goneWs;
+    const views = cache.entries.filter((e) => e.workspaceId === goneWs || worksThere(e.threadId)).map((e) => e.threadId);
+    const shown = routeThreadRef.current;
+    if (shownWorkspaceRef.current === goneWs || (shown && worksThere(shown))) navigate('/chat', sharedGoneNav(reason));
     if (views.length) cache.evict(new Set(views));
-  }), [cache, navigate, shownWorkspaceRef]);
+  }), [cache, navigate, queryClient, routeThreadRef, shownWorkspaceRef]);
   useEffect(() => subscribeSharedThreadGone(({ threadId: goneId, workspaceId: inWs, reason }) => {
     if (routeThreadRef.current === goneId) navigate(`/chat/${inWs}`, sharedGoneNav(reason));
     cache.evict(new Set([goneId]));

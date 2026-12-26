@@ -32,6 +32,10 @@ REFUSALS = {
         f"You were never called in that {GROUP_CHAT}, so you cannot read it until the user "
         "calls you there. You can still post in it."
     ),
+    "access_changed": (
+        f"Who can reach that {GROUP_CHAT} changed while you sent this, so nothing was sent. "
+        "Send it again."
+    ),
     "files_held_full": (
         f"The space for files in {GROUP_CHATS} is full, so nothing was sent. Send the text "
         "alone, or smaller files."
@@ -99,6 +103,18 @@ class Reached:
         return (self.post.get("parent_number") or self.post["number"]) if self.post else None
 
 
+async def _read_by(bot: GroupBot) -> list[str]:
+    """The workspaces whose group chats a workspace bot reads as itself."""
+    from src.server.database.shared_bots import callees
+    from src.server.services.bots.shared_calls import readable_workspaces
+
+    row = (await callees([bot.bot_id])).get(bot.bot_id)
+    if row is None or bot.workspace_id is None:
+        return []
+    found = await readable_workspaces(row, holder_id=bot.owner_id, workspace_id=bot.workspace_id)
+    return [str(s["workspace_id"]) for s in found]
+
+
 async def reach(bot: GroupBot, address: str, *, to_read: bool = False) -> Reached:
     """The chat ``address`` names for ``bot`` (with or without ``group:``),
     which it may post in now, or with ``to_read`` read, and the post its
@@ -107,11 +123,16 @@ async def reach(bot: GroupBot, address: str, *, to_read: bool = False) -> Reache
     from src.server.services.thread_posts.service import bot_may_post, bot_may_read
 
     ref, number = split_ref(group_ref(address))
-    found = await thread_handles.resolve(bot.owner_id, ref) if ref else None
-    if found is None:
+    # A chat is named as the person the bot works for names it: a workspace
+    # bot's caller, whose reach is all it has; a workspace bot with no call
+    # reads as itself, in the workspaces whose chats it reads.
+    within = await _read_by(bot) if bot.shared and not bot.caller else None
+    found = await thread_handles.resolve(bot.user, ref, within=within) if ref else None
+    # Before anything of the chat is read into an answer.
+    if found is None or not bot.names(found.thread_id, found.workspace_id):
         raise refused("thread_not_found", ref)
     allowed = bot_may_read if to_read else bot_may_post
-    if reason := await allowed(bot.bot_id, bot.owner_id, found.thread_id):
+    if reason := await allowed(bot.bot_id, bot.owner_id, found.thread_id, caller=bot.caller):
         raise refused(reason, ref)
     by_id = normalize_uuid(ref) is not None
     reached = Reached(found.thread_id, found.handle or ref, found.title, by_id=by_id)

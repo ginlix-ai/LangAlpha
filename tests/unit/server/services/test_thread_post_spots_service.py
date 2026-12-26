@@ -28,6 +28,8 @@ from src.server.services.thread_posts import files as post_files
 from src.server.services.thread_posts import placing
 from src.server.services.thread_posts import bot_copies, history, service, stored_files
 
+from tests.unit.server.thread_rows import thread_row
+
 THREAD = "11111111-1111-4111-8111-111111111111"
 WS = "22222222-2222-4222-8222-222222222222"
 BOT = "33333333-3333-4333-8333-333333333333"
@@ -186,7 +188,7 @@ async def test_a_store_that_fails_part_way_deletes_what_it_stored():
 def chat():
     with (
         patch.object(service, "get_thread_auth_meta", AsyncMock(
-            return_value={"workspace_id": WS, "group_chat": True, "user_id": "shared-x"})),
+            return_value=thread_row(workspace_id=WS, group_chat=True, user_id="shared-x"))),
         patch.object(service.access, "shared_access", AsyncMock(return_value=Access(
             "shared-x", SharedAccess(SharedRow(WS, "shared-x", "org", False, ME, "members"),
                                      ME, "member")))),
@@ -276,7 +278,7 @@ async def test_a_retried_send_finds_its_post_before_any_file_is_read(chat):
 def bot_may():
     with (
         patch.object(service, "get_thread_auth_meta", AsyncMock(
-            return_value={"workspace_id": WS, "group_chat": True, "user_id": "shared-x"})),
+            return_value=thread_row(workspace_id=WS, group_chat=True, user_id="shared-x"))),
         patch.object(service.seats, "seat_of", AsyncMock(return_value=Seat("org"))),
         patch.object(service, "_publish", AsyncMock()),
     ):

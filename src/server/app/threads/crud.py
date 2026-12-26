@@ -8,7 +8,8 @@ from fastapi import Body, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field, model_validator
 
-from src.server.contracts.group_chat import is_group_chat, refuse_turn
+from src.server.contracts.group_chat import is_chat_conversation, is_group_chat, refuse_turn
+from src.server.database.agent_messages import read_thread
 from src.server.services.llm.thread_model import require_selectable_model
 from src.server.services.thread_archive import thread_archived
 from src.server.services.thread_feed import (
@@ -39,7 +40,9 @@ from src.server.utils.api import (
 from src.server.models.bot import conversation_bot_id
 from src.server.models.transcript import NoNewTurns, NotShared, Quote, Reference, TranscriptOutput
 from src.server.models.conversation import (
+    BotChatRef,
     ThreadByHandleResponse,
+    ThreadDetail,
     WorkspaceThreadListItem,
     WorkspaceThreadsListResponse,
     ThreadUpdateRequest,
@@ -264,7 +267,8 @@ async def get_thread_by_handle(
 @router.get("/{thread_id}")
 async def get_thread(thread_id: str, x_user_id: ReadUserId):
     """Get thread metadata. Used by frontend to resolve workspaceId from threadId."""
-    access = await thread_access(thread_id, x_user_id)
+    meta = await get_thread_auth_meta(thread_id)
+    access = await thread_access(thread_id, x_user_id, meta=meta)
     if access.is_shared:
         thread = await get_thread_for_viewer(thread_id, x_user_id, team_ids=access.team_ids)
     else:
@@ -274,7 +278,21 @@ async def get_thread(thread_id: str, x_user_id: ReadUserId):
     item = thread_list_item(thread)
     if access.is_shared:
         await name_thread_senders([item], x_user_id)
-    return item
+    return ThreadDetail(**dict(item), bot_chat=await _bot_chat(meta))
+
+
+async def _bot_chat(meta: Optional[dict]) -> Optional[BotChatRef]:
+    """The group chat a workspace bot's conversation is for, which whoever
+    reads the conversation can open; one deleted since keeps its id alone."""
+    if not is_chat_conversation(meta):
+        return None
+    chat = await read_thread(meta["bot_chat_id"]) or {}
+    return BotChatRef(
+        thread_id=meta["bot_chat_id"],
+        title=chat.get("title"),
+        workspace_id=str(chat.get("workspace_id") or meta["workspace_id"]),
+        workspace_name=chat.get("workspace_name"),
+    )
 
 
 _FORK_CHECKS_AT_ONCE = 8
@@ -487,11 +505,12 @@ async def delete_thread_endpoint(
     try:
         meta = await get_thread_auth_meta(thread_id)
         access = await thread_access(thread_id, x_user_id, meta=meta)
+        # First: a bot's conversation, a workspace bot's included, is no one's to delete here.
+        _refuse_bot_conversation(meta)
         if access.is_shared and not access.may_manage:
             # Its starter or a manager deletes a shared thread.
             if await thread_creator(thread_id) != x_user_id:
                 await thread_access(thread_id, x_user_id, manage=True)
-        _refuse_bot_conversation(meta)
         # Read the row pre-delete: the thread_deleted feed event needs the
         # workspace_id and the row is gone afterwards.
         thread_row = await get_thread_by_id(thread_id)

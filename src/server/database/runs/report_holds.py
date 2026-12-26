@@ -16,11 +16,11 @@ from src.server.database.runs.alerts import sql_list
 from src.server.database.runs.alerts import table as alert_table
 from src.server.database.runs.hook_jobs import MENTION_RUN_META, MIXED_CALL_SET_SQL
 from src.server.database.runs.outbox import _watch_clear_insert_sql
-from src.server.database.thread_posts import MENTION_HOOK
+from src.server.database.thread_posts import MENTION_HOOKS, took_calls_sql
 
 #: The reports a turn takes in that are owed an answer somewhere else than a
 #: call the turn answers (``hold_steered_report_jobs``).
-_OWED_ELSEWHERE_SQL = sql_list((MENTION_HOOK, AGENT_MESSAGE_HOOK))
+_OWED_ELSEWHERE_SQL = sql_list((*MENTION_HOOKS, AGENT_MESSAGE_HOOK))
 #: Of the held rows ``held``, for the run whose id is the parameter: the ones
 #: its closing text may speak to that are no part of answering its call.
 #: Besides those owed elsewhere, any report of work the run did not begin (a
@@ -376,7 +376,8 @@ async def _close_report_jobs(
     ``watch_clear`` in the same statement releases the pair, at the report's
     own chain position (created_at inherited, as the dead compensation does)
     so it does not queue behind younger jobs. Not an error wake: the live
-    turn is the delivery."""
+    turn is the delivery. A call to a bot is marked with the run that read
+    it in the same statement (``took_calls_sql``)."""
     if not job_ids:
         return []
     clears = _watch_clear_insert_sql(
@@ -396,7 +397,8 @@ async def _close_report_jobs(
                     WHERE hook_outbox_id = ANY(%s::uuid[]) AND {gate}
                     RETURNING *
                 ),
-                clears AS ({clears})
+                clears AS ({clears}),
+                took AS ({took_calls_sql("closed", "steered_run_id")})
                 SELECT hook_outbox_id FROM closed
                 """,
                 (job_ids, *gate_params),

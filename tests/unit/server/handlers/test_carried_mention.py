@@ -14,7 +14,7 @@ import pytest
 
 from src.server.database.runs.hook_jobs import MENTION_RUN_META
 from src.server.models.chat import ChatRequest
-from src.server.services.report_back.handoff.carry import PriorAttempt, carried_mention
+from src.server.services.report_back.handoff.carry import PriorAttempt, carried_mention, carried_run
 
 POST = "44444444-4444-4444-8444-444444444444"
 STAMP = {MENTION_RUN_META: {"post_id": POST}}
@@ -92,6 +92,9 @@ def test_the_servers_turn_after_the_resume_is_past_takes_no_call():
     old = _restarted()
     old["cancel_requested_at"] -= RESTART_RESUME_TTL + timedelta(minutes=1)
     assert carried_mention(_system(), PriorAttempt(old, None)) == {}
+    assert carried_run(_system(), PriorAttempt({**old, "conversation_response_id": "run-0"}, None)) is None
+    fresh = {**_restarted(), "conversation_response_id": "run-0"}
+    assert carried_run(_system(), PriorAttempt(fresh, None)) == "run-0"
 
 
 @pytest.mark.parametrize(
@@ -127,8 +130,47 @@ def _bots(**more):
 async def test_a_resumed_turn_of_a_bots_conversation_owes_the_call_its_answer():
     from tests.unit.server.handlers.test_carried_delivery import _stamped
 
-    stamped = await _stamped(_resume(), latest=_attempt("interrupted"), prior=_bots())
+    paused = {**_attempt("interrupted"), "conversation_response_id": "run-0"}
+    stamped = await _stamped(_resume(), latest=paused, prior=_bots())
     assert stamped[MENTION_RUN_META] == {"post_id": POST}
+
+
+def _delivers(post: str) -> ChatRequest:
+    from src.server.models.chat import MentionReport
+
+    report = MentionReport(
+        kind="mention", thread_id="chat-1", workspace_id="ws-1", post_id=post, number=1, text="hi"
+    )
+    return _system().model_copy(update={"report_source": report})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "request_, takes",
+    [
+        (_system(), True),
+        # The same call sent again, since its words never reached the graph.
+        (_delivers(POST), True),
+        # Another call's delivery answers that one alone.
+        (_delivers("00000000-0000-4000-8000-0000000000ff"), False),
+    ],
+    ids=["resume", "same_call", "another_call"],
+)
+async def test_a_turn_takes_over_the_calls_of_the_one_it_answers_on_for(request_, takes):
+    from functools import partial
+    from unittest.mock import AsyncMock, patch
+
+    from tests.unit.server.handlers.test_carried_delivery import _stamped
+
+    agent_run = "src.server.handlers.chat.agent_run"
+    cut = {**_restarted(), "conversation_response_id": "run-0"}
+    with (
+        patch(f"{agent_run}.posts_db.take_over_calls", new=AsyncMock()) as over,
+        patch(f"{agent_run}.partial", side_effect=partial) as bound,
+    ):
+        await _stamped(request_, latest=cut, prior=_bots())
+    took = [c.kwargs for c in bound.call_args_list if c.args and c.args[0] is over]
+    assert [(t["from_run"], t["answering"]) for t in took] == ([("run-0", POST)] if takes else [])
 
 
 @pytest.mark.asyncio

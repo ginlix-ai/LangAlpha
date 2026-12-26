@@ -11,6 +11,10 @@ which ``send_message`` and ``la groups`` take. What a post quotes sits in
 its header on one line, and so do the names of its files
 (:func:`files_mark`) and the place in a file it is on (:func:`spot_mark`).
 The call's frame escapes the same lines inside its block.
+
+A workspace bot keeps a conversation per group chat, so a call from a chat of
+its own workspace also pushes what it answered in the others there
+(:func:`answered_elsewhere`): one bot to everyone, whichever chat asks.
 """
 
 from __future__ import annotations
@@ -24,8 +28,9 @@ from typing import Any, Optional
 from src.server.contracts.group_chat import message_address
 from src.server.contracts.wakeup_clock import Zone
 from src.server.database import thread_posts as posts_db
-from src.server.services.report_back.agent_message import escape_body
-from src.server.services.thread_posts.context import post_author, post_recipient, quoted_row
+from src.server.services.report_back.agent_message import escape_body, quote_name
+from src.server.services.shared_workspaces.turn import member_label
+from src.server.services.thread_posts.context import post_author, post_recipients, quoted_row
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +39,15 @@ logger = logging.getLogger(__name__)
 PUSHED_MESSAGES = 8
 PUSHED_CHARS = 3_000
 PUSHED_MESSAGE_CHARS = 1_000
+#: What a workspace bot's call pushes of its answers in its workspace's other
+#: group chats: the newest within ``ELSEWHERE_DAYS``, at most
+#: ``ELSEWHERE_PER_CHAT`` a chat, each question and answer on one line.
+ELSEWHERE_ANSWERS = 6
+ELSEWHERE_PER_CHAT = 2
+ELSEWHERE_DAYS = 14
+ELSEWHERE_CHARS = 2_400
+ELSEWHERE_ASKED_CHARS = 160
+ELSEWHERE_ANSWER_CHARS = 320
 #: The indent of a message's further lines.
 _INDENT = "  "
 #: The most of a quote an entry's header shows, on one line.
@@ -68,13 +82,12 @@ class ChatMessage:
     names_files: bool = False
 
 
-def _one_line_quote(text: str) -> str:
-    """Quoted words in an entry's header: one line, cut at
-    :data:`QUOTE_LINE_CHARS`, its double quotes made single so they cannot
-    end the quote around them."""
+def _one_line_quote(text: str, cap: int = QUOTE_LINE_CHARS) -> str:
+    """Quoted words in an entry's header: one line, cut at ``cap``, its
+    double quotes made single so they cannot end the quote around them."""
     flat = _one_line(text).replace('"', "'")
-    if len(flat) > QUOTE_LINE_CHARS:
-        flat = flat[:QUOTE_LINE_CHARS].rstrip() + "…"
+    if len(flat) > cap:
+        flat = flat[:cap].rstrip() + "…"
     return f'"{flat}"'
 
 
@@ -144,7 +157,7 @@ def chat_messages(
                 author=post_author(row),
                 text=row.get("text") or "",
                 address=message_address(handle, row["number"]),
-                to=post_recipient(row),
+                to=post_recipients(row),
                 quoting=_quoting(row),
                 comments=int((summaries.get(row["post_id"]) or {}).get("count") or 0),
                 comment_on=row.get("parent_number"),
@@ -222,6 +235,47 @@ async def recent_comments(
     rest = newest_within([_pushed(m, zone) for m in comments], chars=PUSHED_CHARS - len(first) - 1)
     shown = [message, *comments[len(comments) - len(rest):]]
     return Pushed((first, *rest), None, any(m.names_files for m in shown))
+
+
+async def answered_elsewhere(
+    bot_id: str, conversation_id: str, chat_id: str, zone: Zone
+) -> tuple[tuple[str, ...], Optional[int]]:
+    """What the workspace bot answered in its workspace's other group chats
+    that this conversation was not told yet (``posts_db.answers_elsewhere``),
+    oldest first, each escaped to sit inside the frame's block, and the
+    ``post_seq`` it is told up to now, None while told none. A read that fails pushes none,
+    as :func:`recent_messages`, and leaves them to the next call."""
+    from src.server.services.thread_handles import handles, shown
+
+    try:
+        rows, told_to = await posts_db.answers_elsewhere(
+            bot_id, conversation_id, chat_id,
+            days=ELSEWHERE_DAYS, limit=ELSEWHERE_ANSWERS, per_chat=ELSEWHERE_PER_CHAT,
+        )
+        held = await handles({r["thread_id"] for r in rows}) if rows else {}
+        lines = [_elsewhere(r, shown(r["thread_id"], held), zone) for r in reversed(rows)]
+    except Exception:
+        logger.warning("[thread_posts] reading bot %s's other answers failed", bot_id, exc_info=True)
+        return (), None
+    return tuple(newest_within(lines, chars=ELSEWHERE_CHARS)), told_to
+
+
+def _elsewhere(row: Mapping[str, Any], handle: str, zone: Zone) -> str:
+    """``group:capex-4248#12 "Capex" [time] Ana (a1b2c3) asked "…"; you
+    answered "…"``: the address is the answer's, which reads it whole."""
+    title = f' "{quote_name(row["title"])}"' if row.get("title") else ""
+    asked = ""
+    if row.get("asked_by"):
+        who = member_label(str(row["asked_by"]), row.get("asked_name"))
+        words = _one_line_quote(row["asked_text"], ELSEWHERE_ASKED_CHARS) if row["asked_text"] else ""
+        asked = f"{who} asked {words}; " if words else f"{who} called you; "
+    said = (
+        f"you answered {_one_line_quote(row['text'], ELSEWHERE_ANSWER_CHARS)}"
+        if row["text"].strip()
+        else "you posted files"
+    )
+    at = f"{row['created_at'].astimezone(zone):%Y-%m-%d %H:%M}"
+    return f"{message_address(handle, row['number'])}{title} [{at}] {escape_body(asked + said)}"
 
 
 # -- rendering -----------------------------------------------------------------

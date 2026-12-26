@@ -15,6 +15,7 @@ from src.tools.agent_messages.tool import build_message_agent_tool
 _BOT_THREAD = "0f8fad5b-d9cb-469f-a165-70867728950e"
 _CONFIG = {"configurable": {"user_id": "u", "thread_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7"}}
 _LOOKUP = "src.server.database.bots.conversation_by_handle"
+_SHARED = "src.server.services.bots.service.shared_bot_kind"
 
 
 async def _call(to: str):
@@ -65,8 +66,15 @@ async def test_a_thread_handle_is_never_read_as_a_bots():
 @pytest.mark.asyncio
 async def test_a_handle_that_names_no_bot_points_at_the_list():
     send = AsyncMock(return_value=agent_messages.SendResult(None, "bad_target"))
-    with patch(_LOOKUP, AsyncMock(return_value=None)), patch.object(agent_messages, "send", send):
+    shared = AsyncMock(return_value=None)
+    with (
+        patch(_LOOKUP, AsyncMock(return_value=None)),
+        patch(_SHARED, shared),
+        patch.object(agent_messages, "send", send),
+    ):
         content, artifact = await _call("@ghost")
+
+    shared.assert_awaited_once_with("u", "ghost")
 
     assert send.await_args.kwargs["target_thread_id"] is None
     assert content == (
@@ -74,6 +82,31 @@ async def test_a_handle_that_names_no_bot_points_at_the_list():
         "`la message agents` lists the bots you reach."
     )
     assert artifact["status"] == "not_sent"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "whose"), [("workspace", "a shared workspace's"), (RuntimeError(), None)]
+)
+async def test_a_workspace_bot_the_user_reaches_is_named_as_one_messages_do_not_reach(kind, whose):
+    send = AsyncMock(return_value=agent_messages.SendResult(None, "bad_target"))
+    shared = AsyncMock(side_effect=kind) if isinstance(kind, Exception) else AsyncMock(return_value=kind)
+    with (
+        patch(_LOOKUP, AsyncMock(return_value=None)),
+        patch(_SHARED, shared),
+        patch.object(agent_messages, "send", send),
+    ):
+        content, artifact = await _call("@desk")
+
+    assert artifact["status"] == "not_sent"
+    if whose is None:
+        # A read that fails reads as no bot at all.
+        assert content.startswith("Not sent: the user has no bot with the handle @desk;")
+    else:
+        assert content == (
+            f"Not sent: @desk is {whose} bot, which messages do not reach; "
+            "`la message agents` lists the bots you reach."
+        )
 
 
 @pytest.mark.asyncio

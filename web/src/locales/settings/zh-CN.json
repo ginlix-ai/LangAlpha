@@ -223,6 +223,12 @@
   "subagentsDefaultDesc": "允许 Agent 将工作分派给子 Agent。所有对话都遵循此设置，除非你在某个对话的聊天输入框中将其切换为相反设置。",
   "ownContext": "在共享工作区中使用我的偏好和记忆",
   "ownContextDesc": "你在共享工作区发消息时，Agent 会按你的回答偏好作答，并可读取你的记忆。在与工作区共享的对话中，它的回答对工作区成员可见。",
+  "othersCallBots": "允许别人调用我的 Bot",
+  "othersCallBotsDesc": "他们可以在你们共同的群聊中调用你的 Bot，费用从你的积分中扣除。",
+  "othersCallBotsDenied": {
+    "organization": "你的组织不允许这样做",
+    "deployment": "此部署不允许这样做"
+  },
   "defaultModelChange": {
     "title": "将 {{model}} 设为默认模型？",
     "title_pair": "将 {{model}} 设为默认模型？",

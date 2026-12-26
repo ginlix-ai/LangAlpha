@@ -144,13 +144,19 @@ async def test_an_account_moved_to_another_organization_hears_nothing_of_this_on
 
 
 async def test_a_failed_reach_read_passes_nothing_on(reaches):
+    """Nor does it leave the reach held fit to publish a snapshot on, which
+    could show what the account has lost since."""
     lee = await _open(reaches, LEE, W)
+    assert lee.fresh
     reaches.fail = True
 
     assert await lee.on_event(_thread_event()) == []
+    assert not lee.fresh
     assert await lee.reconcile() == []
+    assert not lee.fresh
     reaches.fail = False
     assert [f["type"] for f in await lee.on_event(_thread_event())] == ["run_started"]
+    assert lee.fresh
 
 
 async def test_an_account_that_cannot_be_read_keeps_what_it_reached(monkeypatch):
@@ -174,12 +180,14 @@ async def test_an_account_that_cannot_be_read_keeps_what_it_reached(monkeypatch)
     seats["unknown"] = True
 
     assert await lee.reconcile() == []
+    assert not lee.fresh
     assert await lee.on_event(_thread_event()) == []
     assert lee.workspace_ids == [W]
     # Elsewhere an unreadable account reaches none.
     assert await feed.reach_of(LEE) is None
     seats["unknown"] = False
     assert [f["type"] for f in await lee.on_event(_thread_event())] == ["run_started"]
+    assert lee.fresh
 
 
 async def test_an_account_moved_to_another_organization_gets_a_feed_for_it(reaches):

@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Optional
 
+from src.server.database.shared_workspaces import is_holder
 from src.server.services.report_back.agent_message import escape_body, quote_name
 from src.server.services.shared_workspaces.turn import member_label
 
@@ -33,15 +34,40 @@ def post_author(row: Mapping[str, Any]) -> str:
     return member_label(str(row["user_id"]), row.get("user_name"))
 
 
-def post_recipient(row: Mapping[str, Any]) -> Optional[str]:
-    """The bot a member's post called, or None (a bot's post, or one whose
-    bot is gone)."""
-    if row.get("author_kind") == "bot" or not row.get("to_bot_name"):
+def called_label(bot: Mapping[str, Any]) -> str:
+    """A bot a post called, one of its row's ``to_bots``."""
+    return bot_label(bot.get("name"), bot.get("handle"), bot.get("owner_id"), bot.get("owner_name"))
+
+
+def _joined(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _owner_label(bot: Mapping[str, Any]) -> str:
+    """Whose bot one of a row's ``to_bots`` is. A workspace bot moves, and
+    the bot's work here is read by everyone who reaches the chat, so where
+    it lives now is named only where the row says the chat may be told it
+    (``database.thread_posts.home_workspace_sql``)."""
+    if is_holder(bot.get("owner_id")) and not bot.get("home_workspace_id"):
+        return "another workspace"
+    return member_label(str(bot.get("owner_id")), bot.get("owner_name"))
+
+
+def post_recipients(row: Mapping[str, Any], *, leave_out: Optional[str] = None) -> Optional[str]:
+    """The bots a member's post called but ``leave_out``, by owner in the
+    post's order: ``Ada (@ada) and Rex (@rex), bots of Bo Bell (e950ac)``,
+    owners apart by ``;``. None for none (a bot's post, or one whose bots
+    are gone)."""
+    if row.get("author_kind") == "bot":
         return None
-    return bot_label(
-        row["to_bot_name"], row.get("to_bot_handle"), row.get("to_bot_owner_id"),
-        row.get("to_bot_owner_name"),
-    )
+    owners: dict[str, list[str]] = {}
+    for b in row.get("to_bots") or ():
+        if b.get("bot_id") != leave_out:
+            owners.setdefault(_owner_label(b), []).append(f"{b.get('name') or 'A bot'} (@{b.get('handle')})")
+    return "; ".join(
+        f"{_joined(names)}, bot{'s' if len(names) > 1 else ''} of {owner}"
+        for owner, names in owners.items()
+    ) or None
 
 
 def quoted_row(row: Mapping[str, Any]) -> Optional[dict[str, Any]]:

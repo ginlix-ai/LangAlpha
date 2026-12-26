@@ -2,10 +2,10 @@ import { replaceEqualDeep, useMutation, useQueries, useQuery, useQueryClient } f
 import { apiErrorObject } from '@/api/errors';
 import { queryKeys } from '@/lib/queryKeys';
 import {
-  createSharedWorkspace, getMembers, getTeam, listSharedWorkspaces, removeMember, saveWorkspaceEdits, transferAndLeave,
+  createSharedWorkspace, getMembers, getTeam, listSharedWorkspaces, removeMember, saveBotSettings, saveWorkspaceEdits, transferAndLeave,
 } from '@/api/sharedWorkspaces';
 import type {
-  MembersView, SharedMember, WorkspaceEdits, ShareOut, SharedWorkspaceCreate, SharedWorkspaceEntry, TeamPerson,
+  BotSettings, MembersView, SharedMember, WorkspaceEdits, ShareOut, SharedWorkspaceCreate, SharedWorkspaceEntry, TeamPerson,
 } from '@/types/sharedWorkspaces';
 import { capabilitiesOf, type WorkspaceCapabilities } from '@/lib/workspaceCapabilities';
 import { rereadRules } from '@/lib/ruleRefusal';
@@ -172,8 +172,9 @@ export function useCreateSharedWorkspace() {
 export function useChangeMembers(workspaceId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (change: { edits: WorkspaceEdits } | { leave: string } | { successor: string; revision: number }): Promise<MembersView | null | undefined> => {
+    mutationFn: async (change: { edits: WorkspaceEdits } | { bots: BotSettings } | { leave: string } | { successor: string; revision: number }): Promise<MembersView | null | undefined> => {
       if ('edits' in change) return saveWorkspaceEdits(workspaceId, change.edits);
+      if ('bots' in change) return saveBotSettings(workspaceId, change.bots);
       if ('successor' in change) await transferAndLeave(workspaceId, change.successor, change.revision);
       else await removeMember(workspaceId, change.leave);
       return null;
@@ -201,10 +202,20 @@ export function useChangeMembers(workspaceId: string) {
       // Who is in it, and whether members may bring bots, decide which bots
       // count here; the person's own bots list where theirs are.
       void queryClient.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.bots(workspaceId) });
-      if ('edits' in change && change.edits.member_bots !== undefined) {
+      const edits: Partial<WorkspaceEdits> = 'edits' in change ? change.edits : 'bots' in change ? change.bots : {};
+      if (edits.member_bots !== undefined) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.bots.list() });
       }
-      if ('edits' in change && (change.edits.name !== undefined || change.edits.description !== undefined)) {
+      // Who may make bots here, and the workspace's name, are on its bots' list.
+      if (edits.bot_makers !== undefined || edits.name !== undefined) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.workspaceBots.list() });
+      }
+      // It decides whether this workspace's bots can be called in other
+      // workspaces' chats, so their lists are read again too.
+      if (edits.bot_outside_calls !== undefined) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.allBots() });
+      }
+      if (edits.name !== undefined || edits.description !== undefined) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.workspaces.detail(workspaceId) });
         void queryClient.invalidateQueries({ queryKey: queryKeys.workspaces.lists() });
         void queryClient.invalidateQueries({ queryKey: queryKeys.threads.dispatchLivenessAll() });

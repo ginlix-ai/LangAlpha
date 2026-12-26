@@ -240,4 +240,5 @@ async def test_the_prefix_read_is_scoped_to_the_workspace_and_needs_every_namesa
     sql = thread_reach.unreached_folders_sql("%(user)s")
     assert "t.workspace_id = %(workspace)s::uuid" in sql
     assert "left(t.conversation_thread_id::text, 8) = ANY(%(names)s::text[])" in sql
-    assert f"HAVING bool_and({thread_reach.reaches_sql('t', '%(user)s')})" in sql
+    # A row whose reach reads NULL is one they do not reach.
+    assert f"HAVING bool_and({thread_reach.reaches_sql('t', '%(user)s')} IS TRUE)" in sql

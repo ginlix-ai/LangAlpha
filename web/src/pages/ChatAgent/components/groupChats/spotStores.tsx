@@ -9,7 +9,7 @@
  *
  * Neither has the owner's records' moves (queue, send, resolve, edit,
  * delete, a destination): a comment is written in the chat's box, which
- * names the bot it calls (`SpotComposer`), and answered.
+ * names the bots it calls (`SpotComposer`), and answered.
  */
 import { use, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';

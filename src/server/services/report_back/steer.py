@@ -67,7 +67,7 @@ from harness.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
 from src.server.contracts.group_chat import GroupBot
 from src.server.contracts.handoff_keys import ANALYST_THREAD_FIELD, analyst_thread_of
 from src.server.database.runs.alerts import table as alert_table
-from src.server.database.thread_posts import MENTION_HOOK
+from src.server.database.thread_posts import MENTION_HOOKS
 from src.server.contracts.message_refs import OwnChat
 from src.server.database.bot_chat_messages import Kind, Message, steer_key
 from src.server.services.bots.own_chat import number_read, user_message
@@ -763,7 +763,7 @@ async def _decide(
             return await _command_offer(job)
         if job["hook_type"] in agent_message_rb.PIPELINES:
             return await _pipeline_offer(job, agent_message_rb.PIPELINES[job["hook_type"]])
-        if job["hook_type"] == MENTION_HOOK:
+        if job["hook_type"] in MENTION_HOOKS:
             return await _pipeline_offer(
                 job, mention_rb.PIPELINE, verdict=partial(mention_rb.live_verdict, live=live)
             )

@@ -9,14 +9,21 @@ the future doesn't fork the pattern.
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Callable, TypeVar
+from datetime import UTC, datetime
+from typing import Any, Callable, Optional, TypeVar
 
 from fastapi import HTTPException
 
 from harness.agent.backends import (
     InvalidStoreKeyError,
+    namespace_write_lock,
     validate_store_key,
+    workspace_memory_namespace,
 )
+
+#: The most one stored text holds, as the agent's own writes are held to
+#: (``langgraph_store.MAX_CONTENT_BYTES``).
+MAX_TEXT_BYTES = 256 * 1024
 
 # Matches the runtime-context baseline's per-aget budget. Utility store reads stay
 # responsive even when the pool is slow.
@@ -113,6 +120,54 @@ async def adelete(store: Any, namespace: tuple[str, ...], key: str) -> None:
             status_code=504,
             detail="Long-term store timed out. Retry shortly.",
         ) from exc
+
+
+async def write_text(
+    store: Any,
+    namespace: tuple[str, ...],
+    key: str,
+    content: str,
+    *,
+    check: Callable[[Optional[str]], None],
+) -> dict[str, Any]:
+    """Replace the text file ``key`` with ``content`` as the agent's own
+    writes store one, under the namespace's write lock so no write of the
+    agent's lands between the read and the put; the stored value. ``check``
+    is given when the file last changed (None for no file) and refuses the
+    write by raising, so a copy read before that replaces nothing. 413 past
+    ``MAX_TEXT_BYTES``, 400 for a NUL, 504 when the store or its lock is
+    slow."""
+    if len(content.encode("utf-8")) > MAX_TEXT_BYTES:
+        raise HTTPException(
+            status_code=413, detail=f"Text can be at most {MAX_TEXT_BYTES} bytes."
+        )
+    if "\x00" in content:
+        raise HTTPException(status_code=400, detail="Text cannot hold a NUL character.")
+    try:
+        async with namespace_write_lock(store, namespace):
+            existing = await aget(store, namespace, key)
+            now = datetime.now(UTC).isoformat()
+            was = existing.value if existing is not None else None
+            check(coerce_str(was.get("modified_at")) or None if isinstance(was, dict) else None)
+            created = was.get("created_at") if isinstance(was, dict) else None
+            value = {
+                "content": content,
+                "encoding": "utf-8",
+                "created_at": created if isinstance(created, str) else now,
+                "modified_at": now,
+            }
+            await aput(store, namespace, key, value)
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=504, detail="Long-term store timed out. Retry shortly."
+        ) from exc
+    return value
+
+
+def workspace_memory(owner_id: str, workspace_id: str) -> tuple[str, ...]:
+    """The namespace of a workspace's memory tier, its owner's: a shared
+    one's holder, never a member."""
+    return workspace_memory_namespace(owner_id, workspace_id)
 
 
 E = TypeVar("E")

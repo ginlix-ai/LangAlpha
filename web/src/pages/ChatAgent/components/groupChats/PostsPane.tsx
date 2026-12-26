@@ -12,9 +12,11 @@ import { useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Loader } from '@/components/ui/loader';
 import { toast } from '@/components/ui/use-toast';
+import { callKey } from '@/lib/threadPostCalls';
 import { postsAwaitingBot } from '@/lib/threadPosts';
 import { cn } from '@/lib/utils';
 import type { MentionBot } from '@/components/ui/chat-input.botMentions';
+import type { ThreadPostCall } from '@/types/bots';
 import JumpToLatestPill from '../JumpToLatestPill';
 import { BotTimeDivider } from '../bots/BotTimeDivider';
 import { useArrival } from '../../hooks/useArrival';
@@ -85,9 +87,21 @@ export function PostsPane({
   );
   const unanswered = useMemo(() => postsAwaitingBot(posts), [posts]);
   const { calls } = place;
+  // Each bot a post called stands on its own: one at work is shown as such,
+  // one done without answering is named on the post, and one whose turn was
+  // refused says why under it, to its caller.
   const awaitingOf = (post: ShownPost): Awaiting => {
-    if (post.pending || !unanswered.has(post.post_id) || calls.open?.has(post.post_id)) return null;
-    return calls.open ? 'unanswered' : 'sent';
+    if (post.pending) return null;
+    const bots: string[] = [];
+    const refused: ThreadPostCall[] = [];
+    for (const { bot_id: botId } of post.to_bots) {
+      const key = callKey(post.post_id, botId);
+      const refusal = calls.refused.get(key);
+      if (refusal) refused.push(refusal);
+      else if (unanswered.has(key) && !calls.open?.has(key)) bots.push(botId);
+    }
+    if (!bots.length && !refused.length) return null;
+    return { state: calls.open ? 'unanswered' : 'sent', bots, ...(refused.length ? { refused } : {}) };
   };
   const first = posts[0];
   const last = posts[posts.length - 1];
@@ -157,7 +171,7 @@ export function PostsPane({
       const posts = () => [...pane.querySelectorAll<HTMLElement>(`[data-post-id="${CSS.escape(postId)}"]`)];
       const row = posts()[0]?.closest<HTMLElement>('[data-post-row]');
       if (!row) return;
-      row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      scroll.toRow(row);
       row.removeAttribute('data-post-flash');
       void row.offsetWidth;
       row.setAttribute('data-post-flash', '');

@@ -25,8 +25,10 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, Optional
 from src.server.database.runs import notification_parking as parking_db
 from src.server.database.runs import outbox as outbox_db
 from src.server.database.runs import outbox_alerts as outbox_alerts_db
+from src.server.database.runs import restart_resume as restart_db
 from src.server.database.ssh_tunnels import AWAY_GIVE_UP_DAYS
 from src.server.ports.outbox import (
+    ONLY_WAITS,
     _CLOSE_FOLLOWUPS,
     _EXECUTORS,
     _EXHAUST_FOLLOWUPS,
@@ -83,11 +85,21 @@ _INFLIGHT_QUOTAS = {
     "agent_message": AGENT_MESSAGE_INFLIGHT_QUOTA,
     "automation_stopped": AGENT_MESSAGE_INFLIGHT_QUOTA,
     "bot_mention": AGENT_MESSAGE_INFLIGHT_QUOTA,
+    "bot_call": AGENT_MESSAGE_INFLIGHT_QUOTA,
     "market_target": MARKET_TARGET_INFLIGHT_QUOTA,
     "wakeup": WAKEUP_INFLIGHT_QUOTA,
     "push": PUSH_INFLIGHT_QUOTA,
     "prompt_suggestion": PROMPT_SUGGESTION_INFLIGHT_QUOTA,
 }
+# A bot's call holds its job until its turn ends, up to 45 minutes, which
+# keeps its conversation's calls in order. Once that turn runs the job only
+# polls (``ports.outbox.only_waits_now``), so it counts against neither
+# ``MAX_CONCURRENT_JOBS`` nor its type's quota, which bound what jobs do;
+# counted there, three slow bots would hold up every other call the process
+# has, whoever's it is. All a process's calls, waiting or not, have this
+# ceiling of their own, which bounds a burst's polling and leases.
+CALLS_INFLIGHT_MAX = 100
+_CALL_HOOKS = frozenset({"bot_mention", "bot_call"})
 # How long shutdown waits for the loop, and then for its in-flight jobs.
 STOP_GRACE = 10.0
 # Terminal-row retention: far beyond every read-back window (done-recents
@@ -128,6 +140,9 @@ UNKNOWN_TYPE_RETRY_SECONDS = 5
 # ``PARKED_REPORT_TTL_DAYS``, and what waits behind one as old. Days late
 # either way.
 STALE_REPORT_INTERVAL = 60.0
+# How often the drainer settles the runs whose restart's resume went dead,
+# which the thread's next turns wait behind.
+DEAD_RESUME_INTERVAL = 15.0
 
 
 # ---------------------------------------------------------------------------
@@ -219,6 +234,22 @@ async def _log_released_behind_idle_card(row: Dict[str, Any]) -> None:
     )
 
 
+async def _settle_dead_resume(row: Dict[str, Any]) -> None:
+    from src.server.services.report_back.restart import settle_unowed
+
+    try:
+        await settle_unowed(row)
+    except Exception:
+        logger.warning(
+            f"[HookOutbox] could not settle dead resume job={row.get('hook_outbox_id')}",
+            exc_info=True,
+        )
+        return
+    logger.warning(
+        f"[HookOutbox] settled the run of dead resume job={row.get('hook_outbox_id')}"
+    )
+
+
 async def _no_row(row: Dict[str, Any]) -> None:
     pass
 
@@ -257,7 +288,8 @@ class HookOutboxDrainer:
     the lease first), so a crash mid-effect leaves a claimed row whose
     lease expiry re-offers it — the reclaim path doubles as startup
     recovery, hence executors must be idempotent. Claimed jobs execute as
-    concurrent tasks (bounded by ``MAX_CONCURRENT_JOBS``) so a long-held
+    concurrent tasks (bounded by ``MAX_CONCURRENT_JOBS``, and a call waiting
+    on its turn by ``CALLS_INFLIGHT_MAX`` instead) so a long-held
     job — a report_back awaiting its summary run's terminal — never stalls
     unrelated chains; same-key ordering is enforced by the claim query,
     not by execution order here.
@@ -278,6 +310,8 @@ class HookOutboxDrainer:
         self._stopping = asyncio.Event()
         # task -> hook_type, so per-type quotas can count in-flight work.
         self._inflight: Dict[asyncio.Task, str] = {}
+        # Those of them that only wait for their turn to end.
+        self._waiting: set[asyncio.Task] = set()
         # Types this drainer handed a job of back, and until when it claims
         # none of them (``_unknown_type``).
         self._set_aside: Dict[str, float] = {}
@@ -353,6 +387,14 @@ class HookOutboxDrainer:
                 lambda: parking_db.close_stale_parked_reports(),
                 self._closed_stale_report,
             ),
+            # A restart's resume out of attempts, or whose process kept dying,
+            # settles its run as a declined one does. Found by the run still
+            # held for it, so one that fails here is tried on the next pass.
+            _Sweep(
+                "dead resume", DEAD_RESUME_INTERVAL,
+                lambda: restart_db.unsettled_dead_resumes(),
+                _settle_dead_resume,
+            ),
             # Retention: purge terminal rows past every read-back window so
             # the table (and the sweeps above) stays flat on a long-lived
             # deployment.
@@ -406,6 +448,7 @@ class HookOutboxDrainer:
             except Exception:
                 pass
         self._inflight.clear()
+        self._waiting.clear()
 
     async def _loop(self) -> None:
         while not self._stopping.is_set():
@@ -413,12 +456,18 @@ class HookOutboxDrainer:
 
             # Claim only what free slots can run: an over-claimed job would sit
             # here burning its lease while it waits for a task slot.
-            free = MAX_CONCURRENT_JOBS - len(self._inflight)
+            running = [t for task, t in self._inflight.items() if task not in self._waiting]
+            free = MAX_CONCURRENT_JOBS - len(running)
             jobs = []
             if free > 0:
-                running = list(self._inflight.values())
+                calls = CALLS_INFLIGHT_MAX - sum(
+                    t in _CALL_HOOKS for t in self._inflight.values()
+                )
                 room = {
-                    hook_type: quota - running.count(hook_type)
+                    hook_type: min(
+                        quota - running.count(hook_type),
+                        calls if hook_type in _CALL_HOOKS else quota,
+                    )
                     for hook_type, quota in _INFLIGHT_QUOTAS.items()
                 }
                 now = time.monotonic()
@@ -450,14 +499,24 @@ class HookOutboxDrainer:
                         name=f"hook-outbox-{job.get('hook_type')}-{job.get('hook_outbox_id')}",
                     )
                     self._inflight[task] = job.get("hook_type") or ""
-                    task.add_done_callback(
-                        lambda t: self._inflight.pop(t, None)
-                    )
+                    task.add_done_callback(self._ended)
 
                 if len(jobs) >= batch:
                     continue  # claimed to capacity; more are likely due right now
 
             await self._wait_for_nudge()
+
+    def _ended(self, task: asyncio.Task) -> None:
+        self._inflight.pop(task, None)
+        self._waiting.discard(task)
+
+    def _only_waits(self) -> None:
+        """``only_waits_now`` of the job running in the current task: its slot
+        is another job's, claimed now rather than at the next poll."""
+        task = asyncio.current_task()
+        if task in self._inflight:
+            self._waiting.add(task)
+            self._nudge.set()
 
     async def _run_due_sweeps(self) -> None:
         """Run each sweep that is due, in order. One that fails is logged and
@@ -521,6 +580,8 @@ class HookOutboxDrainer:
         if executor is None:
             await self._unknown_type(job)
             return
+        # In the job's own task, so it ends with it.
+        ONLY_WAITS.set(self._only_waits)
         try:
             await executor(job)
         except asyncio.CancelledError:

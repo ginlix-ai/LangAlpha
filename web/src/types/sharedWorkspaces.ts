@@ -12,6 +12,10 @@ export type SharedRole = 'manager' | 'member';
  *  not applied, while the workspace is open to everyone. */
 export type ShareOut = 'managers' | 'members' | 'none';
 
+/** Who may make a bot in a shared workspace: anyone it reaches, or its
+ *  managers alone. */
+export type BotMakers = 'members' | 'managers';
+
 /** A team a shared workspace may name, beside its listed people. */
 export interface TeamRef {
   id: string;
@@ -44,6 +48,11 @@ export interface SharedBlock {
   team_admin?: boolean;
   /** Members may bring their own bots into its chats. */
   member_bots: boolean;
+  /** Who may make a bot here. Absent from an older server. */
+  bot_makers?: BotMakers;
+  /** Its bots answer calls from other workspaces' group chats. Absent from
+   *  an older server, read as false. */
+  bot_outside_calls?: boolean;
 }
 
 export interface SharedWorkspaceEntry {
@@ -114,11 +123,19 @@ export interface WorkspaceEdits {
   sharing?: ShareOut;
   member_context?: boolean;
   member_bots?: boolean;
+  /** Managers and org admins only. */
+  bot_makers?: BotMakers;
+  /** Managers and org admins only. */
+  bot_outside_calls?: boolean;
   add: string[];
   roles: Record<string, SharedRole | null>;
   drive: Record<string, boolean | null>;
   drive_confirmation?: string;
 }
+
+/** The settings an organization admin may change without managing the
+ *  workspace, sent on their own. */
+export type BotSettings = Pick<WorkspaceEdits, 'bot_makers' | 'bot_outside_calls'>;
 
 export interface MembersView {
   name: string;
@@ -130,8 +147,17 @@ export interface MembersView {
   member_context: MemberContextView;
   /** Members may bring their own bots into its chats. */
   member_bots: boolean;
+  /** Who may make a bot here. Absent from an older server. */
+  bot_makers?: BotMakers;
+  /** As `SharedBlock.bot_outside_calls`. */
+  bot_outside_calls?: boolean;
   members: SharedMember[];
-  you: Pick<SharedBlock, 'role' | 'can_manage' | 'can_share_out' | 'can_change_links' | 'listed' | 'team_admin'>;
+  you: Pick<SharedBlock, 'role' | 'can_manage' | 'can_share_out' | 'can_change_links' | 'listed' | 'team_admin'> & {
+    /** May set who makes bots and calls from other workspaces, which an
+     *  organization admin may without managing it. Absent from an older
+     *  server: a manager may. */
+    can_set_bots?: boolean;
+  };
   teams?: TeamRef[];
   team?: TeamRef | null;
   access_revision?: number;

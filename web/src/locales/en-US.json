@@ -220,7 +220,11 @@
       "working": "Working…",
       "waiting": "Waiting for you",
       "you": "You: {{text}}",
-      "noMessages": "No messages yet"
+      "noMessages": "No messages yet",
+      "sharedTitle": "{{name}} in {{workspace}}",
+      "livesIn": "in {{workspace}}",
+      "unnamedWorkspace": "a shared workspace",
+      "openFailed": "Couldn't open your chat with {{name}}. Try again."
     }
   },
   "workspace": {
@@ -1630,7 +1634,9 @@
       "badName": "That name can't be used. Try another.",
       "generic": "That didn't work. Try again.",
       "teamNotYours": "You can only choose a team you're in.",
-      "teamNotFound": "That team no longer exists. Choose another."
+      "teamNotFound": "That team no longer exists. Choose another.",
+      "hasBots": "Move or remove its bots first: {{bots}}",
+      "hasBotsUnnamed": "Move or remove its bots first."
     },
     "shareOut": {
       "label": "Sharing outside this workspace",
@@ -1661,6 +1667,18 @@
       "noMatches": "No matching teams.",
       "alsoIn": "Also in {{team}}",
       "everyoneClears": "Anyone in the organization can open it. Turning this on removes all selected teams."
+    },
+    "botMakers": {
+      "label": "Who can make bots here",
+      "help": "A bot made here runs in this workspace, on its computer and with its memory, for everyone in it.",
+      "members": "Members",
+      "membersBody": "Anyone in this workspace can make a bot here.",
+      "managers": "Managers only",
+      "managersBody": "Only managers make bots here. Bots already made stay."
+    },
+    "botOutsideCalls": {
+      "label": "Calls from other workspaces",
+      "help": "Let this workspace's bots be called from other workspaces' group chats. There they can read this workspace's files and memory to answer, but can't run code or save anything."
     }
   },
   "cliApproval": {

@@ -232,7 +232,30 @@ async def test_a_rename_is_published_with_the_conversations_own_update_time():
         workspace_id="ws-1",
         title="Mira",
         updated_at="2026-12-13T10:00:00Z",
+        # A person's bot: its conversation's events are theirs alone.
+        shared_org=None,
     )
+
+
+@pytest.mark.asyncio
+async def test_a_shared_bots_rename_is_published_to_everyone_it_is_for():
+    row = {
+        "bot_id": BOT_ID,
+        "thread_id": "t-1",
+        "conversation": {"workspace_id": "ws-sage", "updated_at": "2026-12-13T10:00:00Z"},
+    }
+    org_of = AsyncMock(return_value="org-n")
+    with (
+        patch.object(service.bots_db, "update_bot", AsyncMock(return_value=row)),
+        patch("src.server.services.shared_workspaces.access.shared_org_of", org_of),
+        patch(
+            "src.server.services.thread_feed.publish_thread_title", AsyncMock()
+        ) as publish,
+    ):
+        await service.update_bot("shared-sage", BOT_ID, BotUpdateIn(name="Sage"))
+
+    org_of.assert_awaited_once_with("ws-sage")
+    assert publish.await_args.kwargs["shared_org"] == "org-n"
 
 
 def test_a_model_sent_on_the_bot_update_is_refused():
@@ -249,13 +272,15 @@ def test_a_model_sent_on_the_bot_update_is_refused():
 async def test_deleting_a_bot_ends_what_archiving_its_thread_ends_after_the_commit():
     archived = {"thread_id": "t-1", "workspace_id": "ws-1"}
     with (
-        patch.object(service.bots_db, "delete_bot", AsyncMock(return_value=(archived, []))),
+        patch.object(service.bots_db, "delete_bot", AsyncMock(return_value=([archived], []))),
         patch(
             "src.server.services.thread_archive.thread_archived", AsyncMock()
         ) as ended,
     ):
         await service.delete_bot(USER, BOT_ID)
-    ended.assert_awaited_once_with(user_id=USER, thread_id="t-1", workspace_id="ws-1")
+    ended.assert_awaited_once_with(
+        user_id=USER, thread_id="t-1", workspace_id="ws-1", shared_org=None
+    )
 
 
 @pytest.mark.asyncio
@@ -266,7 +291,7 @@ async def test_a_deleted_bots_photo_goes_after_what_archiving_ends():
     removed = [{"bot_id": BOT_ID, "avatar": {"kind": "photo", "url": "u"}}]
     order: list[str] = []
     with (
-        patch.object(service.bots_db, "delete_bot", AsyncMock(return_value=(archived, removed))),
+        patch.object(service.bots_db, "delete_bot", AsyncMock(return_value=([archived], removed))),
         patch(
             "src.server.services.thread_archive.thread_archived",
             AsyncMock(side_effect=lambda **_: order.append("archived")),
@@ -284,7 +309,7 @@ async def test_a_deleted_bots_photo_goes_after_what_archiving_ends():
 @pytest.mark.asyncio
 async def test_deleting_a_bot_with_no_thread_ends_nothing_and_a_missing_one_is_not_found():
     with (
-        patch.object(service.bots_db, "delete_bot", AsyncMock(return_value=({}, []))),
+        patch.object(service.bots_db, "delete_bot", AsyncMock(return_value=([], []))),
         patch(
             "src.server.services.thread_archive.thread_archived", AsyncMock()
         ) as ended,

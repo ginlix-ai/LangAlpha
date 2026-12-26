@@ -84,6 +84,7 @@ async def attach_request_files(
     config: Any,
     *,
     project: ProjectContext | None,
+    saves: bool = True,
 ) -> list[dict]:
     """Save the turn's attachments to the sandbox and describe them to the agent.
 
@@ -91,21 +92,23 @@ async def attach_request_files(
     has file access. Images the model accepts also go in as native content
     blocks; a PDF it accepts goes in as a note with its page count once it is
     saved, and inline only when it is not. ``attachments`` are the request's,
-    resolved for its user (``resolve_turn_attachments``).
+    resolved for its user (``resolve_turn_attachments``). A turn that saves
+    nothing (``saves`` off) writes none: what the model reads natively goes
+    inline, and the rest is named as left out.
     """
     files = attachments.files
     if files:
-        await _route_and_save(files, session, effective_model, config, project)
+        await _route_and_save(files, session if saves else None, effective_model, config, project)
         messages = inject_multimodal_context(messages, files)
         for att in files:
             att.release()
         native = sum(1 for a in files if a.route == "native")
         if native:
             logger.info(f"[AGENT_CHAT] Multimodal context injected: {native} supported attachment(s)")
-        unsupported = [file_note(a) for a in files if a.route == "unsupported"]
+        unsupported = [file_note(a, saves=saves) for a in files if a.route == "unsupported"]
         if unsupported:
             _append_to_last_user_message(messages, build_unsupported_reminder(unsupported))
-        file_only = [file_note(a) for a in files if a.route == "file"]
+        file_only = [file_note(a, saves=saves) for a in files if a.route == "file"]
         if file_only:
             _append_to_last_user_message(messages, build_file_reminder(file_only))
             logger.info(

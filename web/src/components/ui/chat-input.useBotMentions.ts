@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type RefObject, type SetStateAction } from 'react';
 import { flushSync } from 'react-dom';
 import { findTriggerIndex } from './chat-input.helpers';
-import { botInDraft, botToken, mentionBotMenu, menuRows, type BotMenu, type MentionBot } from './chat-input.botMentions';
+import { botsInDraft, botToken, mentionBotMenu, menuRows, type BotMenu, type MentionBot } from './chat-input.botMentions';
 
 const NO_MENU: BotMenu = { here: [], others: [], moreOf: null };
 
 /**
  * The `@` bot machine of a group chat's composer: trigger detection, the
- * menu (`chat-input.botMentions`), picking and its keys, and which bot the
- * draft calls. Rendering lives in `BotMentionList`. With no bots it never
+ * menu (`chat-input.botMentions`), picking and its keys, and which bots
+ * the draft calls. Rendering lives in `BotMentionList`. With no bots it never
  * opens. The keys are the menu's only while a row can be picked: over a
- * teammate's bot, or one the draft cannot call, Enter still sends.
+ * teammate's bot, or one past what a message calls, Enter still sends.
  */
 export function useBotMentions({ textareaRef, message, setMessage, bots }: {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
@@ -25,8 +25,8 @@ export function useBotMentions({ textareaRef, message, setMessage, bots }: {
   const [mentionStart, setMentionStart] = useState(-1);
   const listRef = useRef<HTMLDivElement>(null);
 
-  const calledBot = useMemo(() => botInDraft(message, bots), [message, bots]);
-  const menu = useMemo(() => (open ? mentionBotMenu(bots, query, calledBot) : NO_MENU), [open, bots, query, calledBot]);
+  const calledBots = useMemo(() => botsInDraft(message, bots), [message, bots]);
+  const menu = useMemo(() => (open ? mentionBotMenu(bots, query, calledBots) : NO_MENU), [open, bots, query, calledBots]);
   const rows = useMemo(() => menuRows(menu), [menu]);
   /** The indexes of the rows that can be picked. */
   const picks = useMemo(() => rows.flatMap((row, idx) => (row.blocked === null ? [idx] : [])), [rows]);
@@ -100,5 +100,5 @@ export function useBotMentions({ textareaRef, message, setMessage, bots }: {
     return false;
   }, [open, picks, activeIndex, select]);
 
-  return { open, menu, calledBot, activeIndex, setActiveIndex, listRef, select, detectTrigger, handleKeyDown, close };
+  return { open, menu, calledBots, activeIndex, setActiveIndex, listRef, select, detectTrigger, handleKeyDown, close };
 }

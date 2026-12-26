@@ -27,6 +27,7 @@ from src.server.services.shared_workspaces.access import Seat
 from src.server.services.turn_runtime import TurnRoute
 from src.server.handlers.chat.request_prep import PriorThread
 from tests.unit.server.handlers.conftest import spend  # noqa: F401
+from tests.unit.server.thread_rows import thread_row
 
 SENDER = "user-a"
 HOLDER = "shared-11111111-2222-3333-4444-555555555555"
@@ -399,10 +400,10 @@ async def test_a_call_between_turns_is_recorded_as_the_turns_account(spend):  # 
         stack.enter_context(patch("src.server.services.thread_mutation.ThreadMutationRunner.get_instance",
                                   return_value=MagicMock(exclusive=_exclusive)))
         stack.enter_context(patch("src.server.database.conversation.get_thread_auth_meta",
-                                  new=AsyncMock(return_value={"workspace_id": "ws-1", "user_id": HOLDER})))
+                                  new=AsyncMock(return_value=thread_row(workspace_id="ws-1", user_id=HOLDER))))
         stack.enter_context(patch("src.server.database.workspace.get_workspace", new=AsyncMock(return_value=_workspace(HOLDER))))
         stack.enter_context(patch("src.server.database.conversation.get_thread_by_id",
-                                  new=AsyncMock(return_value={"workspace_id": "ws-1"})))
+                                  new=AsyncMock(return_value=thread_row(workspace_id="ws-1"))))
         stack.enter_context(patch("src.server.services.workspace_manager.WorkspaceManager.get_instance",
                                   return_value=MagicMock(get_session_for_workspace=AsyncMock(return_value=MagicMock(sandbox=None)))))
         stack.enter_context(patch("src.server.services.thread_agent.AgentInputs.read", new=AsyncMock(return_value=inputs)))

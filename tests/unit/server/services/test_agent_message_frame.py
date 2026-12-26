@@ -140,3 +140,24 @@ async def test_a_receiving_thread_of_another_account_takes_no_message():
         got = await frame.receiving_thread(job)
 
     assert isinstance(got, NotOwed)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("shared_bot", "closed", "owed"),
+    [(True, {}, True), (True, {"archived_at": "2026-12-21"}, False), (False, {}, False)],
+)
+async def test_a_workspace_bots_conversation_takes_a_call_only_for_its_bot_while_open(shared_bot, closed, owed):
+    """A workspace bot's conversation sits in a shared workspace, which no
+    plain message reaches: only a call to its bot is taken there, and only
+    while the thread is open."""
+    from src.server.services.report_back.notify_turn import NotOwed
+
+    holder = "shared-0000"
+    thread = {"user_id": holder, "personal": False, "workspace_id": "w", **closed}
+    job = {"conversation_thread_id": "c-1", "payload": {"user_id": holder}}
+    with patch.object(frame, "read_thread", AsyncMock(return_value=thread)):
+        got = await frame.receiving_thread(job, shared_bot=shared_bot)
+
+    assert (got is thread) is owed
+    assert isinstance(got, NotOwed) is not owed

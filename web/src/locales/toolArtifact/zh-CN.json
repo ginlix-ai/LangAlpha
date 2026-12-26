@@ -135,6 +135,7 @@
       "listGroupChats": "已列出群聊",
       "listMessageTargets": "已列出可发送的会话",
       "readGroupChat": "已读取群聊",
+      "listGroupChatMembers": "已列出群聊成员",
       "getGroupChatFiles": "已下载群聊文件"
     }
   },
@@ -218,6 +219,7 @@
       "listGroupChats": "列出群聊...",
       "listMessageTargets": "列出可发送的会话...",
       "readGroupChat": "读取群聊...",
+      "listGroupChatMembers": "列出群聊成员...",
       "getGroupChatFiles": "下载群聊文件..."
     }
   },

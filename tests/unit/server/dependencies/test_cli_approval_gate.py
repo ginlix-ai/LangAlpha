@@ -53,6 +53,7 @@ from tests.unit.server.dependencies.test_principal_shared_reach import (
     UNREACHED_WORKSPACE,
     SharedWorld,
 )
+from tests.unit.server.thread_rows import thread_row
 
 USER = "user-gate-1"
 COMPUTER = "c0ffee00-0000-4000-8000-000000000001"
@@ -588,7 +589,7 @@ def rows(monkeypatch) -> SimpleNamespace:
 
     async def auth_meta(thread_id):
         thread = world.threads.get(thread_id)
-        return None if thread is None else {**thread, "user_id": world.owners[thread_id]}
+        return None if thread is None else thread_row(**thread | {"user_id": world.owners[thread_id]})
 
     async def thread_by_id(thread_id):
         return world.threads.get(thread_id)
@@ -1622,7 +1623,7 @@ async def test_the_request_names_the_calling_thread_only_while_it_is_the_users(
         return {"name": "Laptop"}
 
     async def meta(thread_id):
-        return {"user_id": owner, "workspace_id": WORKSPACE, "title": "Bonds"}
+        return thread_row(user_id=owner, workspace_id=WORKSPACE, title="Bonds")
 
     async def workspace(workspace_id):
         return {"workspace_id": workspace_id, "name": "Rates"}

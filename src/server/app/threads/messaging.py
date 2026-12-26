@@ -19,7 +19,7 @@ from src.server.utils.api import (
     is_server_request,
     service_token_matches,
 )
-from src.server.models.chat import ChatRequest
+from src.server.models.chat import ChatRequest, MentionReport
 from src.server.models.workflow import RetryRequest
 from src.server.database.conversation import (
     get_thread_auth_meta,
@@ -28,6 +28,7 @@ from src.server.database.conversation import (
     lookup_thread_by_external_id,
     get_replay_thread_data,
 )
+from src.server.contracts.group_chat import refuse_chat_conversation
 from src.server.contracts.group_chat import refuse_turn as refuse_group_chat_turn
 from src.server.contracts.run_times import run_completed_at
 from src.server.contracts.status import to_public
@@ -589,15 +590,32 @@ async def _handle_send_message(
         # gives the workspace when the request names none, and the thread's model.
         thread_meta = await get_thread_auth_meta(thread_id) if thread_id else None
         owner_id = thread_meta["user_id"] if thread_meta else None
+        reached = None
         if owner_id is not None and owner_id != user_id:
-            # A shared workspace's member sends into any of its threads.
-            await thread_access(thread_id, user_id, meta=thread_meta)
+            # A shared workspace's member sends into any of its threads they
+            # reach; a call's delivery is sent as its caller.
+            reached = await thread_access(thread_id, user_id, meta=thread_meta)
+        from src.server.models.bot import conversation_bot_id
+
+        if is_holder(owner_id) and conversation_bot_id(thread_meta) is not None:
+            # A workspace bot's model and tuning are its editors'
+            # (``/workspace-bots``): a member's turn runs on them and saves
+            # none of its own on the thread.
+            request = request.model_copy(
+                update={"llm_model": None, "reasoning_effort": None, "fast_mode": None}
+            )
         # No turn of any kind (a message, a steer, an edit, an answer, a
         # retry) runs in a group chat: refused before the send touches it.
         refuse_group_chat_turn(thread_meta)
+        if not is_dispatch:
+            # The chat's calls alone run turns there, dispatched by the server.
+            refuse_chat_conversation(thread_meta)
 
         if request.require_side_chat and not (thread_meta and thread_meta.get("is_side_chat")):
             raise HTTPException(status_code=404, detail="Side chat no longer available.")
+        if thread_meta is None and isinstance(request.report_source, MentionReport):
+            # A call's conversation went with its group chat.
+            raise HTTPException(status_code=404, detail="Thread not found")
 
         # A fork deletes rows from the turn it replaces, and that turn is the
         # one its checkpoint forks, not the number the client counted. Every
@@ -631,7 +649,7 @@ async def _handle_send_message(
         route = turn_route(user_id, workspace)
         refuse_crossing_workspaces(thread_meta, route.workspace_id, route.owner_id)
         workspace_id = route.workspace_id
-        identity = await TurnIdentity.of(user_id, route.owner_id)
+        identity = await TurnIdentity.of(user_id, route.owner_id, meta=thread_meta)
         # Here as well as in the workflow: the stream answers 200 before the
         # workflow runs, and this refusal is the request's 422.
         identity.refuse_other_roles(request)
@@ -662,7 +680,7 @@ async def _handle_send_message(
 
         # The bot whose own conversation it is, read once for the turn: its
         # config is resolved under the scope its agent is built and run with.
-        turn_bot = await TurnBot.read(conversation_bot_id(thread_meta), user_id=identity.owner)
+        turn_bot = await TurnBot.of_thread(thread_meta, user_id=identity.owner)
         # Likewise a turn naming no effort or fast mode runs the thread's own
         # (``thread_resolver`` says when the row decides).
         resolve = thread_resolver(
@@ -688,17 +706,20 @@ async def _handle_send_message(
             )
             or is_dispatch
         )
+        # A workspace bot's model is its editors', which no caller can
+        # change: one their account cannot run gives way to theirs for the turn.
+        fall_back = from_service or identity.bot_conversation
         config = await thread_model.resolve_turn_config(
             user_id,
             thread_id,
             named=requested_model,
             held=held_model,
-            fall_back=from_service,
+            fall_back=fall_back,
             resolve=resolve,
         )
 
         await thread_model.refuse_late_hosted_persistent(
-            thread_id, config, fall_back=from_service
+            thread_id, config, fall_back=fall_back
         )
 
         # is_byok is True only when the stamped credential_source confirms the user
@@ -768,6 +789,9 @@ async def _handle_send_message(
     )
 
     if not is_dispatch:
+        watch = ThreadWatch.of(thread_id, user_id, reached) if reached is not None else None
+        if watch is not None:
+            gen = _watched(gen, watch, setup_over)
         return SetupKeepaliveResponse(
             end_after_failure_frame(
                 observe_chat_stream(
@@ -796,6 +820,20 @@ async def _handle_send_message(
         effort=run_effort(config.llm_client, _model),
         runs_on=config.runs_on,
     )
+
+
+async def _watched(gen, watch: ThreadWatch, setup_over: asyncio.Event):
+    """A shared thread's turn stream, ended as a dropped one is once its
+    sender may no longer read the thread, as the reconnect stream ends: the
+    run goes on, and the client's reconnect meets the route's refusal. Asked
+    only once the run is streaming, so setup is never cut short."""
+    try:
+        async for frame in gen:
+            if setup_over.is_set() and not await watch.ok():
+                return
+            yield frame
+    finally:
+        await gen.aclose()
 
 
 async def _prime_dispatch(
@@ -1691,7 +1729,13 @@ async def retry_thread(
     scope = RunScope(user_id=auth.user_id, burst_slot_id=auth.burst_slot_id)
 
     try:
-        access = await turn_access(thread_id, auth.user_id)
+        access = await turn_access(
+            thread_id,
+            auth.user_id,
+            delivery=raw_request is not None
+            and is_server_request(raw_request)
+            and raw_request.headers.get("X-Dispatch") == "background",
+        )
 
         # I6: refuse before any durable row when the event transport is down.
         await _assert_stream_transport_ready()

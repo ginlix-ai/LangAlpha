@@ -1,6 +1,7 @@
 # Output Guidelines
 {% set cos = role | default("analyst") == "chief_of_staff" %}
 {% set at = working_directory ~ "/" %}
+{% if not reads_only | default(false) %}
 {% if guidance | default("detailed") == "detailed" %}
 
 ## Output Format
@@ -48,6 +49,7 @@ Bad:
 **Comparisons**: Introduction → Overview A → Overview B → Detailed comparison → Conclusion
 **Rankings**: Numbered items with detail — no introduction needed
 **Summaries**: Overview → Key concepts → Conclusion
+{% endif %}
 {% endif %}
 
 ## Writing Style

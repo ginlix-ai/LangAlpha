@@ -39,6 +39,7 @@ from src.server.services.shared_workspaces.turn import TurnIdentity
 from src.server.services.agent_profiles import TurnBot
 from src.server.services.forks.carry import ForkTurnStart
 from src.server.services.forks.start import ThreadStart
+from src.server.database import thread_posts as posts_db
 from src.server.database.runs.hook_jobs import BOT_RUN_META
 from src.server.services.report_back import mention as mention_rb
 from src.server.services.thread_posts import bot_copies
@@ -132,6 +133,7 @@ from src.server.services.credit_gate_port import build_run_credit_gate
 from src.server.services.metered_charges import charge_owed
 from src.server.services.report_back.handoff import carry
 from src.server.contracts.handoff_keys import BOT_HANDS_TO_CONFIG_KEY, ORIGIN_THREAD_META
+from src.server.contracts.group_chat import TEAMMATE_CALL_CONFIG_KEY
 from src.server.services.runs.admission import (
     RunScope,
     begin_run,
@@ -499,7 +501,8 @@ async def astream_agent_workflow(
             # admission is part of the history this run starts on, and one
             # that starts from here to START refuses it there.
             persistent_horizon = await thread_model.refuse_late_hosted_persistent(
-                thread_id, config, fall_back=from_server or dispatched
+                # A workspace bot's model is its editors', as the route's check reads it.
+                thread_id, config, fall_back=from_server or dispatched or identity.bot_conversation
             )
 
             # =====================================================================
@@ -568,7 +571,9 @@ async def astream_agent_workflow(
             # landed just after START, not as an ordinary agent on a config
             # resolved under the bot's profile.
             if bot is None:
-                bot = await TurnBot.read(prior_thread.bot_id, user_id=identity.owner)
+                bot = await TurnBot.read(
+                    prior_thread.bot_id, user_id=identity.owner, chat=prior_thread.chat
+                )
             if config is None:
                 # Under the bot's profile, as the route's resolve
                 # (``thread_resolver``): the roster names its parts' sets.
@@ -666,7 +671,12 @@ async def astream_agent_workflow(
                 # row shows them from the report, so the query row lists
                 # none of them, and none is an upload to stamp sent.
                 posted = await mention_rb.turn_files(
-                    request.report_source, user_id, prior_thread.bot_id, workspace_id, runs_in
+                    request.report_source,
+                    user_id,
+                    prior_thread.bot_id,
+                    workspace_id,
+                    runs_in,
+                    owner_id=identity.owner,
                 )
                 if posted:
                     await refuse_too_large(posted, user_id, runs_in)
@@ -715,13 +725,14 @@ async def astream_agent_workflow(
             carried = carry.carried_pair(request, prior)
             firing = carry.carried_firing(request, prior)
             # The group chat call the turn answers: its own, or the one of the
-            # turn it continues.
-            answering = (
-                mention_rb.run_metadata(request.report_source)
-                or carry.carried_mention(request, prior)
-                if prior_thread.bot_id
-                else {}
-            )
+            # turn it continues, whose calls it then takes over. A delivery
+            # of another call continues nothing.
+            answering, calls_of = {}, None
+            if prior_thread.bot_id:
+                carried_call = carry.carried_mention(request, prior)
+                answering = mention_rb.run_metadata(request.report_source) or carried_call
+                if mention_rb.answers(answering) == mention_rb.answers(carried_call):
+                    calls_of = carry.carried_run(request, prior)
             # A resume or a retry names no automation run of its own: it sends for
             # the one the turn it continues sent for.
             if automation_delivery.delivery_of_turn(extra_configurable or {}) is None:
@@ -745,6 +756,15 @@ async def astream_agent_workflow(
                 if turn_attachments
                 else None
             )
+            if calls_of:
+                admit_files = partial(
+                    posts_db.take_over_calls,
+                    bot_id=prior_thread.bot_id,
+                    from_run=calls_of,
+                    run_id=run_id,
+                    answering=mention_rb.answers(answering),
+                    then=admit_files,
+                )
             run_handle = await begin_run(
                 request,
                 scope=scope,
@@ -954,6 +974,7 @@ async def astream_agent_workflow(
             fork=prior_thread.fork,
             bot=bot,
             answers=mention_rb.answers(answering),
+            call=mention_rb.call_of(answering),
         )
         from src.server.services.report_back.steer import SteeredReportInbox
 
@@ -1122,9 +1143,14 @@ async def astream_agent_workflow(
 
         # Multimodal Context Injection
         messages = await attach_request_files(
-            messages, turn_attachments, session, effective_model, config, project=project
+            messages, turn_attachments, session, effective_model, config, project=project,
+            saves=not inputs.scope.saves_nothing,
         )
-        if prior_thread.bot_id and isinstance(request.report_source, MentionReport):
+        if (
+            prior_thread.bot_id
+            and isinstance(request.report_source, MentionReport)
+            and not inputs.scope.saves_nothing
+        ):
             await bot_copies.record_copied(turn_attachments, prior_thread.bot_id, runs_in)
 
         # Build input state or resume command
@@ -1249,6 +1275,9 @@ async def astream_agent_workflow(
         if inputs.bot is not None and inputs.bot.hands_to:
             # Where a hand-off naming no workspace goes (``delegate_to_analyst``).
             graph_config["configurable"][BOT_HANDS_TO_CONFIG_KEY] = inputs.bot.hands_to
+        if not identity.shared and (teammate := mention_rb.teammate_of(answering, user_id)):
+            # A teammate's call runs as the owner, with none of their say.
+            graph_config["configurable"][TEAMMATE_CALL_CONFIG_KEY] = teammate
         steer_input_id = await open_with_steers_ahead(
             thread_id, run_id, request, input_state, own_chat
         )
@@ -1273,7 +1302,8 @@ async def astream_agent_workflow(
             turn_index=run_handle.turn_index,
             announced={
                 **announced(query_metadata),
-                **identity.announced(user_profile),
+                # The sender's own name: a workspace bot's prompt states none.
+                **identity.announced(own_profile),
                 **_announced_model(effective_model, effective_effort),
                 # What `la` shows the thread by in the hints it prints.
                 **({"handle": prior_thread.handle} if prior_thread.handle else {}),

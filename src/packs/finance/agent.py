@@ -63,6 +63,7 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
             tools=tuple(tools),
             # The filing tool writes into the workspace, so it waits.
             free_of_computer=(*(tool.name for tool in market_data), watch_market.name),
+            saves_nothing=tuple(tool.name for tool in market_data),
         ),
         ToolSet(
             name="chart_layers",

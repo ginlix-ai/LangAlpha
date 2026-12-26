@@ -13,6 +13,7 @@ from httpx import ASGITransport, AsyncClient
 
 from harness.config.agent import CredentialSource
 from tests.conftest import create_test_app, pin_chat_limit
+from tests.unit.server.thread_rows import thread_row
 
 THREADS_MOD = "src.server.app.threads.messaging"
 
@@ -77,7 +78,7 @@ def _stub_downstream(owner_id, ws_owner=CALLER):
             f"{THREADS_MOD}.get_thread_auth_meta",
             new=AsyncMock(
                 return_value=(
-                    {"user_id": owner_id, "workspace_id": "ws-placeholder", "llm_model": None}
+                    thread_row(user_id=owner_id, workspace_id="ws-placeholder")
                     if owner_id is not None
                     else None
                 )

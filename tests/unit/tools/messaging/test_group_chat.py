@@ -40,7 +40,7 @@ def test_the_noun_and_the_address_are_said_in_one_place():
 
 def _row(number: int, parent: int | None = None, to_bot: str | None = None) -> dict:
     return {
-        "post_id": f"p-{number}", "number": number, "to_bot_id": to_bot,
+        "post_id": f"p-{number}", "number": number, "to_bots": [{"bot_id": to_bot}] if to_bot else [],
         "parent_id": f"p-{parent}" if parent else None, "parent_number": parent,
     }
 
@@ -104,8 +104,8 @@ async def test_a_post_to_a_group_chat_says_where_it_went_and_its_number(reach):
         "workspace_name": "Semis coverage", "parent_post_id": None,
         "files": [],
     }
-    reach.resolve.assert_awaited_once_with("u-alan", "tsmc-4821")
-    reach.may.assert_awaited_once_with("b-1", "u-alan", THREAD)
+    reach.resolve.assert_awaited_once_with("u-alan", "tsmc-4821", within=None)
+    reach.may.assert_awaited_once_with("b-1", "u-alan", THREAD, caller=None)
     # The seat alone lets it post: whether it was called is never read.
     reach.may_read.assert_not_awaited()
     reach.numbered.assert_not_awaited()

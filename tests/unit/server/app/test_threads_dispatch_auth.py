@@ -17,6 +17,7 @@ from httpx import ASGITransport, AsyncClient
 
 from harness.config.agent import CredentialSource
 from tests.conftest import create_test_app, pin_chat_limit
+from tests.unit.server.thread_rows import thread_row
 
 THREADS_MOD = "src.server.app.threads.messaging"
 RESERVE_MOD = "src.server.services.report_back.handoff.reserve"
@@ -104,7 +105,7 @@ def _stub_workflow(release_burst=None, admit=None):
         patch(
             f"{THREADS_MOD}.get_thread_auth_meta",
             new=AsyncMock(
-                return_value={"user_id": USER, "workspace_id": "ws-placeholder", "llm_model": None}
+                return_value=thread_row(user_id=USER, workspace_id="ws-placeholder")
             ),
         ),
         patch(

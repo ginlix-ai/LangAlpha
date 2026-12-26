@@ -105,6 +105,11 @@ DEFAULT_TOOLS = [
     "message_agent",
 ]
 
+#: The ones a turn that saves nothing still binds.
+SAVES_NOTHING_TOOLS = [
+    "Read", "Glob", "Grep", "WebSearch", "WebFetch", *MARKET_DATA, "send_message", "UpdatePlan",
+]
+
 # The main agent's middleware in a build with an order tool, a ledger and
 # market watch on, in the order a call passes through it.
 ORDER_BUILD_MIDDLEWARE = [
@@ -580,12 +585,16 @@ def _build(
     ceiling: Any = None,
     mcp_registry: Any = None,
     computers: Any = None,
+    attended: bool = True,
+    project: Any = None,
+    own_data: bool = True,
     **config: Any,
 ) -> SimpleNamespace:
     """A main agent's build in order: its tools, each subagent's, the tools
     the asset gate lets past, and its middleware. Messaging is on, so the
     main-only place has a neighbour after it. ``ceiling`` is the build's
-    ``tool_ceiling``, ``computers`` its other computers' reach."""
+    ``tool_ceiling``, ``computers`` its other computers' reach, ``attended``
+    whether someone sits in the thread."""
     from langchain_core.tools import tool
 
     from harness.agent.agent import AgentBuilder
@@ -661,6 +670,9 @@ def _build(
             role=role,
             tool_ceiling=ceiling,
             computers=computers,
+            attended=attended,
+            project=project,
+            own_data=own_data,
         )
     return SimpleNamespace(
         tools=[t.name for t in built[0]["tools"]],
@@ -670,6 +682,114 @@ def _build(
         prompt=str(built[0]["system_prompt"]),
         built=built[0],
     )
+
+
+def test_an_unattended_build_asks_nobody_and_sets_nothing_for_later():
+    """A workspace bot answering a group chat: the member whose call a turn answers is
+    gone once it ends, so nothing asks them or wakes the thread for them."""
+    attended, alone = _build(), _build(attended=False)
+    assert {"AskUserQuestion", "schedule_wakeup"} <= set(attended.tools)
+    assert not {"AskUserQuestion", "schedule_wakeup"} & set(alone.tools)
+    assert "AskUserMiddleware" not in alone.middleware
+    assert "AskUserQuestion" in attended.prompt and "AskUserQuestion" not in alone.prompt
+    # Everything else is the attended build's, in its order. The turn-end
+    # guard stays: a bot's final message ends the turn with nobody there.
+    gone = {"AskUserQuestion", "schedule_wakeup"}
+    assert alone.tools == [t for t in attended.tools if t not in gone]
+    assert alone.middleware == [m for m in attended.middleware if m != "AskUserMiddleware"]
+    assert "TurnEndGuardMiddleware" in alone.middleware
+
+
+def test_a_shared_bots_build_binds_no_message_agent():
+    """A workspace bot's turn (unattended, with none of the caller's own data)
+    messages none of the caller's conversations or bots."""
+    shared = _build(attended=False, own_data=False)
+    assert "message_agent" in _build().tools
+    assert "message_agent" not in shared.tools
+
+
+@finance
+def test_a_build_that_saves_nothing_binds_an_allowlist():
+    """A workspace bot answering another workspace's chat: reads, the web,
+    quotes and its own post, whole. A tool added to the agent or a part is
+    off here until the list names it, so adding one never fails this."""
+    from harness.agent.subagents.ceiling import ToolCeiling
+
+    whole, capped = _build(), _build(ceiling=ToolCeiling(saves_nothing=True))
+
+    assert sorted(capped.tools) == sorted(SAVES_NOTHING_TOOLS)
+    assert set(capped.tools) < set(whole.tools)
+    # Held at every request and call too, for one a middleware adds.
+    assert "OnlyToolsMiddleware" in capped.middleware
+    assert "OnlyToolsMiddleware" not in whole.middleware
+    # No subagent, whose own tools the list does not hold, and no scratchpad.
+    assert capped.subagent_tools == {} and "SubAgentMiddleware" not in capped.middleware
+    for gone in ("ExecuteCode", "ShowWidget", "scratchpad", "AskUserQuestion", "schedule_wakeup"):
+        assert gone in whole.prompt or gone in whole.tools, gone
+        assert gone not in capped.prompt, gone
+
+
+def test_a_build_that_saves_nothing_holds_its_allowlist_and_teaches_no_writing():
+    """In every deployment, a pack running or not: what the stack holds is
+    what the build bound, and the prompt has no section on what it cannot
+    do, one on reading in their place."""
+    from harness.agent.subagents.ceiling import ToolCeiling
+
+    whole, capped = _build(), _build(ceiling=ToolCeiling(saves_nothing=True))
+
+    (held,) = [
+        m for m in capped.built["middleware"] if type(m).__name__ == "OnlyToolsMiddleware"
+    ]
+    assert set(capped.tools) <= held.names
+    assert not {"Write", "Edit", "Bash", "ExecuteCode", "Task"} & held.names
+    for taught in (
+        "<task_workflow>", "<subagent_coordination>", "Task(", "<visualizations>",
+        "html-report", "Update agent.md", "Write a report",
+    ):
+        assert taught in whole.prompt, taught
+        assert taught not in capped.prompt, taught
+    assert "<reads_only>" in capped.prompt and "<reads_only>" not in whole.prompt
+
+
+@pytest.mark.parametrize("attended", [True, False])
+def test_an_unattended_builds_commands_stay_in_the_turn(attended):
+    """Nothing reports a command back after a workspace bot's turn: its Bash
+    and ExecuteCode hand nothing to the thread (``HandOff.background``), so
+    ``run_in_background`` is refused and a command still running at its
+    wait is stopped, and no arrival cuts a wait short to hand one off."""
+    from harness.agent.host import Host
+    from harness.core.project_context import ProjectContext
+
+    tools: dict[str, dict] = {}
+
+    def capture(name, real):
+        def make(*a, **kw):
+            # The main agent's, which hands off; a subagent's names none.
+            if kw.get("hand_off") is not None:
+                tools[name] = kw
+            return real(*a, **kw)
+
+        return make
+
+    from harness.agent import agent as agent_module
+
+    with (
+        patch("harness.agent.agent.host", return_value=Host(commands=MagicMock())),
+        patch.object(
+            agent_module,
+            "create_execute_bash_tool",
+            side_effect=capture("bash", agent_module.create_execute_bash_tool),
+        ),
+        patch.object(
+            agent_module,
+            "create_execute_code_tool",
+            side_effect=capture("code", agent_module.create_execute_code_tool),
+        ),
+    ):
+        _build(attended=attended, project=ProjectContext(workspace_id="w-1", dir_name="w"))
+    for kw in (tools["bash"], tools["code"]):
+        assert kw["hand_off"].background is attended
+        assert (kw["wake"] is not None) is attended
 
 
 @finance

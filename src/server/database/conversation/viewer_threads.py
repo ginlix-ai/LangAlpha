@@ -84,13 +84,18 @@ def member_baseline_sql(user: str) -> str:
     ), 0)"""
 
 
-def viewer_threads(user: str) -> str:
+def viewer_threads(user: str, *, outside: bool = False) -> str:
     """Every thread ``user`` (a placeholder) may see with its workspace's
     owner and status, its pin and seen cursor as they have them: the thread
     row's on their own workspace's threads, their read row's on anyone
     else's. Another's thread is one shared with its workspace or one they
     started (``visible_sql``); whether they reach that workspace is each
-    caller's filter."""
+    caller's filter. ``outside`` adds the workspace bots' conversations for
+    other workspaces' chats, for a read of one ``access.thread_access`` let
+    the viewer into: no list may ask for them."""
+    rule = visible_sql("ct", "w.user_id", user)
+    if outside:
+        rule = f"({rule} OR {_sql.outside_conversation('ct')})"
     cols = ", ".join(
         f"ct.{c}" for c in _sql._THREAD_COLUMN_NAMES if c not in _OWNER_ONLY
     )
@@ -107,7 +112,7 @@ def viewer_threads(user: str) -> str:
         LEFT JOIN shared_thread_reads sr
           ON sr.conversation_thread_id = ct.conversation_thread_id
          AND sr.user_id = {user} AND w.user_id <> {user}
-        WHERE {visible_sql("ct", "w.user_id", user)}
+        WHERE {rule}
     )"""
 
 
@@ -259,6 +264,7 @@ async def threads_with_shared(
 
 
 async def get_thread_for_viewer(thread_id: str, viewer: str, *, team_ids: Sequence[str] = ()) -> Optional[dict[str, Any]]:
+    """One thread as a caller ``access.thread_access`` let in reads it."""
     thread_id = normalize_uuid(thread_id)
     if thread_id is None:
         return None
@@ -266,7 +272,7 @@ async def get_thread_for_viewer(thread_id: str, viewer: str, *, team_ids: Sequen
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 f"SELECT t.*, {_sql.current_handle('t')} AS handle"
-                f" FROM {viewer_threads('%(viewer)s')} t"
+                f" FROM {viewer_threads('%(viewer)s', outside=True)} t"
                 " WHERE t.conversation_thread_id = %(thread)s",
                 {"viewer": viewer, "thread": thread_id, "teams": list(team_ids)},
             )

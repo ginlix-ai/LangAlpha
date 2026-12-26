@@ -35,6 +35,7 @@ from src.config.settings import (
     get_locale_config,
 )
 from src.observability.langsmith_tracer import with_run_tracer
+from src.server.contracts.group_chat import ChatFor, chat_for
 from src.server.contracts.run_times import run_settled_at
 from src.server.contracts.turn_kinds import (
     ANNOUNCED_KEYS,
@@ -55,7 +56,7 @@ from src.server.services.runs.pending_input import (
 from src.server.database.runs import lifecycle as tl_db
 from src.server.database.runs.hook_jobs import SURFACE_META
 from harness.agent.wire import Device
-from src.server.models.chat import CommandReport, summarize_hitl_response_map
+from src.server.models.chat import CommandReport, MentionReport, summarize_hitl_response_map
 from src.server.utils.skill_context import (
     detect_slash_commands,
     parse_skill_contexts,
@@ -434,6 +435,9 @@ class PriorThread(NamedTuple):
     # The bot whose own conversation the thread is; None for any other
     # thread, one a bot handed work to among them.
     bot_id: Optional[str] = None
+    # The group chat a workspace bot's conversation is for
+    # (``group_chat.chat_for``); None for any other thread.
+    chat: Optional[ChatFor] = None
     # The thread's handle, which the stream's first frame announces; a
     # thread too new to have one (its title call gives it one) has none.
     handle: Optional[str] = None
@@ -492,6 +496,7 @@ async def _read_prior_thread(
         fork=ForkLineage.of(row.get("metadata")),
         title=row.get("title"),
         bot_id=conversation_bot_id(row),
+        chat=chat_for(row),
         handle=row.get("handle"),
     )
     try:
@@ -556,9 +561,7 @@ async def ensure_thread(
         before_turn=_fork_predecessor_turn(request),
         notification=is_notification_turn(request),
     )
-    # A side chat was created by the fork endpoint. Deletion between
-    # authorization and START must never recreate it as an ordinary thread.
-    if row_ensured or request.require_side_chat is True:
+    if row_ensured or _never_makes_its_thread(request):
         await qr_db.touch_thread(thread_id)
         return prior
     created = await _ensure_thread_row(
@@ -589,13 +592,21 @@ async def ensure_thread(
     return prior
 
 
+def _never_makes_its_thread(request: ChatRequest) -> bool:
+    """Whether the send runs in a thread made before it: a side chat, which
+    the fork endpoint makes, or a bot's conversation taking a group chat's
+    call, which goes with that chat. Deleted between authorization and
+    START, neither may come back as an ordinary thread."""
+    return request.require_side_chat is True or isinstance(request.report_source, MentionReport)
+
+
 async def make_thread(
     request: ChatRequest, thread_id: str, workspace_id: str, user_id: str
 ) -> bool:
     """Make the thread a send needs before its admission, untitled. Whether
     this call made it; a thread it finds keeps its status, since the send
     may yet be refused. A thread this call made has no prior turn."""
-    if request.require_side_chat is True:
+    if _never_makes_its_thread(request):
         return False
     return await _ensure_thread_row(
         request, thread_id, workspace_id, user_id, initial_query=""

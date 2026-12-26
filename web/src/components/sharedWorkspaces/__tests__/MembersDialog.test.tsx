@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MembersDialog } from '../MembersDialog';
@@ -8,8 +8,9 @@ const onClose = vi.fn();
 const mutate = vi.hoisted(() => vi.fn());
 const refetch = vi.hoisted(() => vi.fn());
 const saved = vi.hoisted(() => ({
-  revision: 7, conflict: false, trading: true, listed: false, everyone: false, manager: true, memberBots: false, botsShared: true,
+  revision: 7, conflict: false, trading: true, listed: false, everyone: false, manager: true, memberBots: false, botsShared: true, workspaceBots: true, botMakers: 'members', botOutsideCalls: undefined as boolean | undefined, canSetBots: undefined as boolean | undefined,
 }));
+vi.mock('@/hooks/useWorkspaceBots', () => ({ useWorkspaceBotsOn: () => saved.workspaceBots }));
 vi.mock('@/api/sharedWorkspaces', () => ({ workspacePeople: async () => [
   { user_id: 'other', name: 'Maya Ma', email: 'maya@example.org' },
 ] }));
@@ -24,12 +25,14 @@ vi.mock('@/hooks/useSharedWorkspaces', () => ({
   useSharedEntry: () => null,
   useWorkspaceAudience: () => ({ teams: [], inTeam: () => false }),
   useWorkspaceMembers: () => ({ refetch, isError: saved.conflict, data: {
-    you: saved.manager ? { role: 'manager', can_manage: true } : { role: 'member', can_manage: false },
+    you: { ...(saved.manager ? { role: 'manager', can_manage: true } : { role: 'member', can_manage: false }), can_set_bots: saved.canSetBots },
     name: 'Lab', description: 'Reports', members: saved.listed ? [
       { user_id: 'm', email: 'Maya@example.org', role: 'member', active: true },
     ] : [], teams: [], workspace_id: 'ws', everyone: saved.everyone, sharing: 'managers', access_revision: saved.revision,
     member_context: { workspace: true, organization: true },
     member_bots: saved.memberBots,
+    bot_makers: saved.botMakers,
+    bot_outside_calls: saved.botOutsideCalls,
     drive: [{ space_id: 'org', name: 'Northfield', writable: true }],
   } }),
   useChangeMembers: () => ({
@@ -75,6 +78,10 @@ describe('Confirming workspace updates', () => {
     saved.manager = true;
     saved.memberBots = false;
     saved.botsShared = true;
+    saved.workspaceBots = false;
+    saved.botMakers = 'members';
+    saved.botOutsideCalls = undefined;
+    saved.canSetBots = undefined;
     onClose.mockReset();
     mutate.mockReset().mockResolvedValue({});
     const { rerender } = render(tree());
@@ -382,6 +389,145 @@ describe('Confirming workspace updates', () => {
       saved.botsShared = false;
       refresh();
       expect(screen.queryByRole('switch', { name: /Members can bring their bots/ })).toBeNull();
+    });
+  });
+
+  describe('who can make bots here', () => {
+    beforeEach(() => {
+      saved.workspaceBots = true;
+      refresh();
+    });
+    const group = () => within(screen.getByRole('radiogroup', { name: 'Who can make bots here' }));
+    const managers = () => group().getByRole('radio', { name: /Managers only/ });
+
+    it('is staged with the draft and sent with Confirm', async () => {
+      expect(group().getByRole('radio', { name: /Members/ })).toBeChecked();
+      expect(confirm()).toBeDisabled();
+      fireEvent.click(managers());
+      expect(managers()).toBeChecked();
+      expect(mutate).not.toHaveBeenCalled();
+      fireEvent.click(confirm());
+      await waitFor(() => expect(mutate).toHaveBeenCalledOnce());
+      expect(mutate.mock.calls[0][0].edits).toMatchObject({ bot_makers: 'managers', access_revision: 7 });
+    });
+
+    it('is absent while workspace bots are off', () => {
+      saved.workspaceBots = false;
+      refresh();
+      expect(screen.queryByText('Who can make bots here')).toBeNull();
+    });
+  });
+
+  describe('calls from other workspaces', () => {
+    beforeEach(() => {
+      saved.workspaceBots = true;
+      refresh();
+    });
+    const calls = () => screen.getByRole('switch', { name: /Calls from other workspaces/ });
+
+    it('reads off from a server that does not say', () => {
+      expect(calls()).not.toBeChecked();
+      expect(confirm()).toBeDisabled();
+    });
+
+    it('is staged with the draft and sent with Confirm', async () => {
+      fireEvent.click(calls());
+      expect(calls()).toBeChecked();
+      expect(mutate).not.toHaveBeenCalled();
+      fireEvent.click(confirm());
+      await waitFor(() => expect(mutate).toHaveBeenCalledOnce());
+      expect(mutate.mock.calls[0][0].edits).toMatchObject({ bot_outside_calls: true, access_revision: 7 });
+    });
+
+    it('turned back leaves nothing to save', () => {
+      saved.botOutsideCalls = true;
+      refresh();
+      expect(calls()).toBeChecked();
+      fireEvent.click(calls());
+      expect(confirm()).toBeEnabled();
+      fireEvent.click(calls());
+      expect(confirm()).toBeDisabled();
+    });
+
+    it('shows a member its state without letting them change it', () => {
+      saved.manager = false;
+      saved.botOutsideCalls = true;
+      refresh();
+      expect(calls()).toBeChecked();
+      expect(calls()).toBeDisabled();
+    });
+
+    it('is absent while workspace bots are off', () => {
+      saved.workspaceBots = false;
+      refresh();
+      expect(screen.queryByRole('switch', { name: /Calls from other workspaces/ })).toBeNull();
+    });
+  });
+
+  describe('who may change the bot settings', () => {
+    beforeEach(() => {
+      saved.workspaceBots = true;
+    });
+    const calls = () => screen.getByRole('switch', { name: /Calls from other workspaces/ });
+    const managers = () => {
+      const group = screen.queryByRole('radiogroup', { name: 'Who can make bots here' });
+      return group && within(group).getByRole('radio', { name: /Managers only/ });
+    };
+    const as = (manager: boolean, canSetBots: boolean | undefined) => {
+      saved.manager = manager;
+      saved.canSetBots = canSetBots;
+      refresh();
+    };
+
+    it('leaves a member reading both', () => {
+      as(false, false);
+      expect(managers()).toBeNull();
+      expect(calls()).toBeDisabled();
+      expect(screen.queryByRole('button', { name: 'Confirm changes' })).toBeNull();
+    });
+
+    it('lets an admin who is not a manager save only the bot fields', async () => {
+      as(false, true);
+      expect(screen.queryByLabelText('Name')).toBeNull();
+      expect(screen.queryByLabelText('Add someone by email')).toBeNull();
+      fireEvent.click(managers()!);
+      fireEvent.click(calls());
+      fireEvent.click(confirm());
+      await waitFor(() => expect(mutate).toHaveBeenCalledOnce());
+      expect(mutate.mock.calls[0][0]).toEqual({ bots: { bot_makers: 'managers', bot_outside_calls: true } });
+    });
+
+    it('falls back to the manager check on an older server', () => {
+      as(false, undefined);
+      expect(managers()).toBeNull();
+      expect(calls()).toBeDisabled();
+      as(true, undefined);
+      expect(managers()).not.toBeNull();
+      expect(calls()).toBeEnabled();
+    });
+
+    it("sends a manager's in the one revision-checked save with everything else", async () => {
+      as(true, true);
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed' } });
+      fireEvent.click(managers()!);
+      fireEvent.click(calls());
+      fireEvent.click(confirm());
+      await waitFor(() => expect(confirm()).toBeDisabled());
+      expect(mutate).toHaveBeenCalledOnce();
+      expect(mutate.mock.calls[0][0]).toEqual({
+        edits: expect.objectContaining({ name: 'Renamed', bot_makers: 'managers', bot_outside_calls: true, access_revision: 7 }),
+      });
+    });
+
+    it('keeps the whole draft when that save is refused', async () => {
+      as(true, true);
+      mutate.mockRejectedValueOnce({ response: { status: 409, data: { detail: { type: 'workspace_folder_moving' } } } });
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed' } });
+      fireEvent.click(calls());
+      fireEvent.click(confirm());
+      expect(await screen.findByText(/folder is being moved/)).toBeVisible();
+      expect(calls()).toBeChecked();
+      expect(screen.getByLabelText('Name')).toHaveValue('Renamed');
     });
   });
 });

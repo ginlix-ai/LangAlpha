@@ -7,7 +7,12 @@
     "emptyHint": "Say hello, or ask {{name}} for something.",
     "emptyLearns": "Just start. {{name}} works out what it's for from your first few messages.",
     "wroteDescription": "{{name}} wrote down what it's for",
-    "review": "Review"
+    "review": "Review",
+    "privateNote": "Only you see this chat, and it runs on your credits. Files and memory it saves belong to {{workspace}}.",
+    "yourChat": "Your chat",
+    "calls": "Calls",
+    "threadSwitch": "Your chat or its calls",
+    "inWorkspace": "In {{workspace}}"
   },
   "create": {
     "title": "New bot",
@@ -82,7 +87,14 @@
     "startsTools": "Uses only {{tools}}",
     "startsNoTools": "Uses no tools beyond its files",
     "profileLabel": "Profile",
-    "toneLabel": "Tone"
+    "toneLabel": "Tone",
+    "ownerLabel": "Who it's for",
+    "ownerMe": "Just me",
+    "sharedWhatLabel": "What should it do for {{workspace}}?",
+    "sharedWhatHint": "A few sentences is plenty. Everyone who calls it works from this, and you and the workspace's managers can change it later.",
+    "sharedShortNote": "It runs in {{workspace}}, on its computer.",
+    "sharedDisclosure": "Everyone in {{workspace}} can chat with it on their own and call it in group chats, each on their own credits. It works with {{workspace}}'s memory, and its answers stay in the chats it was called in. {{workspace}}'s managers can change it.",
+    "makersManagers": "Only managers of {{workspace}} can make bots there."
   },
   "fields": {
     "name": "Name",
@@ -357,19 +369,23 @@
     "postedTo": "Posted to {{thread}}",
     "ownersBot": "{{owner}}'s bot",
     "yourBot": "Your bot",
-    "sentToOwned": "Sent to {{owner}}'s {{name}}",
+    "ownedBot": "{{owner}}'s {{name}}",
     "noAnswer": "{{name}} didn't answer",
-    "noAnswerOwned": "{{owner}}'s {{name}} didn't answer",
+    "refused": "{{name}} couldn't answer: {{message}}",
     "waitingFor": "Waiting for {{owner}}",
     "chipOwner": "{{owner}}'s",
     "card": {
       "onlyOwner": "Only {{owner}} can call it",
+      "othersMayCall": "{{owner}} lets others here call it",
       "inThisChat": "In this group chat",
       "inWorkspace": "In every group chat",
       "notHere": "No longer in this group chat",
       "deleted": "This bot was deleted",
-      "openChat": "Open its chat"
-    }
+      "openChat": "Open its chat",
+      "shared": "Lives in {{workspace}}. Calls run on the caller's credits, and it works with {{workspace}}'s memory.",
+      "sharedForOthers": "Only people in {{workspace}} can call it"
+    },
+    "inWorkspace": "In {{workspace}}"
   },
   "groupChat": {
     "sectionTitle": "Group chats",
@@ -577,5 +593,82 @@
     "useCharacter": "Use a character instead",
     "photoHint": "The photo shows wherever the bot appears. Use a character to build one from parts again.",
     "uploading": "Uploading…"
+  },
+  "shared": {
+    "readOnly": "Only {{workspace}}'s managers and its maker can change this bot.",
+    "handleDesc": "How people mention it in group chats.",
+    "descriptionDesc": "What it does for everyone in {{workspace}}. It works from this.",
+    "modelDesc": "For its chats and calls. A person who cannot use this model gets another one.",
+    "replyStyleDesc": "How it answers in group chats.",
+    "memory": {
+      "title": "Memory",
+      "desc": "The workspace memory of {{workspace}}, read in every chat and call there. Its managers and the bot's maker can edit it here.",
+      "label": "What it remembers",
+      "empty": "Nothing yet. {{name}} writes here as it learns.",
+      "loading": "Loading its memory…",
+      "loadFailed": "Couldn't load its memory.",
+      "saveFailed": "Couldn't save its memory. Try again.",
+      "tooLarge": "Memory can be at most {{size}} KB. Shorten it and save again.",
+      "limit": "Up to {{size}} KB.",
+      "changed": "Changed {{time}}",
+      "moved": "This bot moved to {{workspace}}. Your draft was not saved.",
+      "changedSince": "The memory changed while you were editing. Anything new is now at the end of your draft. Check it, then save again."
+    },
+    "startOver": "Start over",
+    "startOverDesc": "Clears its conversations for every group chat. The workspace's memory and everyone's own chats with it stay.",
+    "startOverTitle": "Start {{name}} over?",
+    "startOverMessage": "It forgets what was said in every group chat, and the next call in each one starts fresh. The workspace's memory and everyone's own chats with it are kept.",
+    "startOverDone": "Started over. The next call in each group chat starts fresh.",
+    "startOverFailed": "Couldn't start it over. Try again.",
+    "deleteDesc": "Removes the bot for everyone in {{workspace}}. Its answers in group chats stay.",
+    "deleteMessage": "{{name}} goes away for everyone in {{workspace}}. Private chats stay with their people. Its work from this workspace's group chats is archived and still readable here. Its work from other workspaces' chats can no longer be opened. Its answers in group chats stay. This can't be undone.",
+    "calls": "Calls",
+    "callsDesc": "What people asked {{name}} in the group chats you can read, and what it answered.",
+    "openCalls": "Open",
+    "inWorkspace": "In {{workspace}}",
+    "workspace": "Workspace",
+    "workspaceDesc": "It runs in {{workspace}}, on its computer, for everyone there.",
+    "editors": "Who can change it",
+    "editorsDesc": "Managers of {{workspace}} and its maker",
+    "thisWorkspace": "this workspace"
+  },
+  "unavailable": {
+    "keptInside": "{{workspace}} keeps its work inside.",
+    "outsideCallsOff": "Lives in {{workspace}}. Call it there.",
+    "membersBotsOff": "Members' bots are off here.",
+    "notForYou": "Only people in {{workspace}} can call it."
+  },
+  "move": {
+    "open": "Move",
+    "title": "Move {{name}}",
+    "notice": "Its conversations and memory stay in {{workspace}}, except its work from other workspaces' chats, which can no longer be opened. In the new workspace it starts fresh, with that workspace's memory.",
+    "to": "Move to",
+    "choose": "Choose a workspace",
+    "nowhere": "There's no other workspace you can make bots in.",
+    "submit": "Move",
+    "failed": "Couldn't move it. Try again."
+  },
+  "calls": {
+    "title": "Calls to {{name}}",
+    "readOnly": "Calls are answered in their group chats.",
+    "openOwn": "Open your chat with {{name}}",
+    "emptyTitle": "No calls yet",
+    "emptyBody": "Type @{{handle}} in a group chat and ask for something. The call and its answer show up here.",
+    "loading": "Loading calls",
+    "loadFailed": "Couldn't load the calls.",
+    "loadingOlder": "Loading earlier calls",
+    "olderFailed": "Couldn't load earlier calls. Retry",
+    "goneTitle": "This bot isn't here",
+    "goneBody": "It was deleted, or it lives in a workspace you can't open.",
+    "inChat": "In {{chat}}",
+    "inOutsideChat": "In {{chat}}, {{workspace}}",
+    "anotherWorkspace": "another workspace",
+    "queued": "Waiting to start",
+    "failed": "Didn't finish",
+    "dropped": "Never started",
+    "work": "See the work",
+    "workNote": "This is the bot's work for a group chat. Write to it there.",
+    "openChat": "Open {{chat}}",
+    "workRefused": "This is the bot's work for a group chat, so messages can't be sent here. Write to it in the group chat."
   }
 }

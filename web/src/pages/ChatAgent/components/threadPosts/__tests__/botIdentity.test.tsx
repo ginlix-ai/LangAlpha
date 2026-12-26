@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import type { Bot, SeatedBot, ThreadPost } from '@/types/bots';
 import { BotMentionList } from '@/components/ui/chat-input.botMentionList';
@@ -28,10 +29,10 @@ const seated = (bot_id: string, name: string, handle: string, owner: typeof ALAN
 const call = (owner: typeof ALAN, bot_id: string, name = 'Ada', handle = 'ada'): ThreadPost => ({
   post_id: `m-${bot_id}`, thread_id: 't1', text: 'redo the comps', created_at: '',
   author: { kind: 'member', user_id: owner.user_id, name: owner.name },
-  to_bot: { bot_id, name, handle, owner },
+  to_bots: [{ bot_id, name, handle, owner }],
 });
 const answer = (owner: typeof ALAN, bot_id: string | null, name = 'Ada', handle = 'ada'): ThreadPost => ({
-  post_id: `r-${bot_id}-${handle}`, thread_id: 't1', text: 'Done.', created_at: '', to_bot: null,
+  post_id: `r-${bot_id}-${handle}`, thread_id: 't1', text: 'Done.', created_at: '', to_bots: [],
   author: { kind: 'bot', user_id: owner.user_id, name, bot_id, bot_name: name, bot_handle: handle, owner_name: owner.name },
 });
 const own = (bot_id: string, name = 'Ada', handle = 'ada') => ({ bot_id, name, handle, thread_id: `c-${bot_id}` }) as Bot;
@@ -40,12 +41,15 @@ const own = (bot_id: string, name = 'Ada', handle = 'ada') => ({ bot_id, name, h
 function chat(me: string, over: { seated?: SeatedBot[]; mine?: Bot[]; posts?: ThreadPost[]; emails?: Record<string, string | null> } = {}) {
   const seatedBots = over.seated ?? [seated('a-ada', 'Ada', 'ada', ALAN, me, 'workspace'), seated('b-ada', 'Ada', 'ada', BO, me)];
   const dir = chatBotDirectory({ seated: seatedBots, seatedRead: true, posts: over.posts ?? [], mine: over.mine ?? null, meId: me });
+  const client = new QueryClient();
   return ({ children }: { children: ReactNode }) => (
-    <MemoryRouter>
-      <SharedThreadContext.Provider value={view(me, over.emails)}>
-        <ChatBotsContext value={dir}>{children}</ChatBotsContext>
-      </SharedThreadContext.Provider>
-    </MemoryRouter>
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <SharedThreadContext.Provider value={view(me, over.emails)}>
+          <ChatBotsContext value={dir}>{children}</ChatBotsContext>
+        </SharedThreadContext.Provider>
+      </MemoryRouter>
+    </QueryClientProvider>
   );
 }
 
@@ -61,16 +65,16 @@ describe('two people’s bots of one name in one chat', () => {
 
   it('adds nothing where no other bot shares the name or handle', () => {
     const Wrapper = chat('u-alan', { seated: [seated('a-ada', 'Ada', 'ada', ALAN, 'u-alan'), seated('b-kai', 'Kai', 'kai', BO, 'u-alan')] });
-    render(<ThreadPostRow post={call(BO, 'b-kai', 'Kai', 'kai')} awaiting="sent" />, { wrapper: Wrapper });
+    render(<ThreadPostRow post={call(BO, 'b-kai', 'Kai', 'kai')} awaiting={{ state: 'sent', bots: ['b-kai'] }} />, { wrapper: Wrapper });
     expect(screen.queryByTestId('post-called-owner')).toBeNull();
     expect(screen.getByTestId('post-sent-to').textContent).toBe('Sent to Kai');
   });
 
   it("says whose bot a call went to while it waits", () => {
-    const { unmount } = render(<ThreadPostRow post={call(BO, 'b-ada')} awaiting="sent" />, { wrapper: chat('u-alan') });
+    const { unmount } = render(<ThreadPostRow post={call(BO, 'b-ada')} awaiting={{ state: 'sent', bots: ['b-ada'] }} />, { wrapper: chat('u-alan') });
     expect(screen.getByTestId('post-sent-to').textContent).toBe("Sent to Bo Bell's Ada");
     unmount();
-    render(<ThreadPostRow post={call(BO, 'b-ada')} awaiting="sent" />, { wrapper: chat('u-bo') });
+    render(<ThreadPostRow post={call(BO, 'b-ada')} awaiting={{ state: 'sent', bots: ['b-ada'] }} />, { wrapper: chat('u-bo') });
     expect(screen.getByTestId('post-sent-to').textContent).toBe('Sent to Ada');
   });
 
@@ -125,6 +129,11 @@ describe('the bot card', () => {
     expect(c.getByTestId('bot-card-callers').textContent).toBe('Only Bo Bell can call it');
     expect(c.getByTestId('bot-card-where').textContent).toBe('In this group chat');
     expect(c.queryByTestId('bot-card-open-chat')).toBeNull();
+  });
+
+  it('says its owner lets others call it, where they do', () => {
+    const c = card(ref('b-ada', BO), 'u-alan', { seated: [{ ...seated('b-ada', 'Ada', 'ada', BO, 'u-alan'), callable: true }] });
+    expect(c.getByTestId('bot-card-callers').textContent).toBe('Bo Bell lets others here call it');
   });
 
   it("keeps the viewer's own bot to its name, handle and a link to its chat", () => {
@@ -197,14 +206,14 @@ describe('the @ menu with two Adas', () => {
   });
 
   it("draws the person's own with no badge, badges the teammate's with its owner, dimmed and not pickable", () => {
-    const menu = mentionBotMenu([ada(BO, false, 'b-ada'), ada(ALAN, true, 'a-ada')], 'ad', null);
+    const menu = mentionBotMenu([ada(BO, false, 'b-ada'), ada(ALAN, true, 'a-ada')], 'ad', []);
     render(<BotMentionList listRef={null} menu={menu} activeIndex={0} onSelect={() => {}} onHover={() => {}} />);
     const rows = screen.getAllByRole('group')[0].querySelectorAll('[data-slot=menu-item]');
     expect(rows).toHaveLength(2);
     expect(rows[0].getAttribute('aria-disabled')).toBeNull();
     expect(rows[1].getAttribute('aria-disabled')).toBe('true');
     expect(rows[1].className).toContain('is-blocked');
-    expect(rows[1].textContent).toContain('Only Bo Bell can call Ada');
+    expect(rows[1].textContent).toContain("Its owner hasn't let others call it");
     expect(rows[0].querySelector('[data-testid=bot-owner-badge]')).toBeNull();
     expect(rows[0].textContent).toContain('Your bot');
     expect(rows[1].querySelector('[data-testid=bot-owner-badge]')).toBeTruthy();

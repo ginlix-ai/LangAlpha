@@ -65,13 +65,18 @@ def refuse_too_large() -> NoReturn:
 
 
 async def upload_photo(
-    user_id: str, bot_id: str, read: Callable[[], Awaitable[bytes]]
+    user_id: str,
+    bot_id: str,
+    read: Callable[[], Awaitable[bytes]],
+    *,
+    hold: Optional[Callable[[Any], Awaitable[None]]] = None,
 ) -> dict[str, Any]:
     """Store the photo ``read`` gives as the bot's photo and return the
     updated bot row. ``read`` is called only once storage is on and the bot is
     the person's, so a refused upload's body is never read; it gives at most
     ``MAX_BYTES + 1`` bytes or refuses itself. The bytes are what is checked;
-    the type the browser claimed says nothing."""
+    the type the browser claimed says nothing. ``hold`` is what the write
+    rests on beside the owner (``bots_db.update_bot``)."""
     require_storage()
     # The bot is the person's before anything is read or stored for it.
     row = await bots.get_bot(user_id, bot_id)
@@ -94,7 +99,7 @@ async def upload_photo(
         refuse(502, "avatar_upload_failed", "The photo could not be stored. Try again.")
     photo = {"kind": "photo", "url": storage.get_public_url(key)}
     try:
-        updated, replaced = await bots.set_avatar(user_id, bot_id, photo)
+        updated, replaced = await bots.set_avatar(user_id, bot_id, photo, hold=hold)
     except BaseException:
         # The bot went while the photo was stored, or the write failed, or
         # only its acknowledgement did.

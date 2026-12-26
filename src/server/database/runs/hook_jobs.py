@@ -111,9 +111,23 @@ BOT_RUN_META = "bot_id"
 #: (``services.thread_posts.fallback``).
 MENTION_FALLBACK_HOOK = "mention_fallback"
 
+#: The delivery and fallback of a call only this build's executors read
+#: right: one of a post calling several bots, a call to another person's bot,
+#: or to a workspace bot. The build before them registers neither type, so during
+#: a deploy's overlap its drainer hands such a job back uncounted for a build
+#: that runs it (``outbox.hand_back_unknown_type``), and its steer and parking
+#: statements, which list the types they touch, never see it. A call by a
+#: person to their own one bot stays ``bot_mention``, which both builds read
+#: alike. A rollback leaves the new types to die at the attempts ceiling, as
+#: any type a live drainer no longer runs (``thread_posts._enqueue_mention``).
+CALL_HOOK = "bot_call"
+CALL_FALLBACK_HOOK = "bot_call_fallback"
+
 #: Run metadata key START stamps on a turn that answers a call:
 #: ``{"post_id"}``, the call, with ``mixed`` once the turn took in anything
-#: owed an answer elsewhere (``report_holds``), whose words its text may carry.
+#: owed an answer elsewhere (``report_holds``), whose words its text may carry,
+#: and ``hook`` :data:`CALL_HOOK` for a call delivered as one, whose fallback is
+#: then :data:`CALL_FALLBACK_HOOK`.
 MENTION_RUN_META = "mention"
 #: The mark, as a SET of a run's row that holds the stamp.
 MIXED_CALL_SET_SQL = (
@@ -442,7 +456,13 @@ def build_finalize_jobs(
             # failure owes the chat nothing.
             jobs.append(
                 HookJob(
-                    hook_type=MENTION_FALLBACK_HOOK,
+                    # The key stays the old type's for both, which readers
+                    # of a call's fallback find it by.
+                    hook_type=(
+                        CALL_FALLBACK_HOOK
+                        if mention.get("hook") == CALL_HOOK
+                        else MENTION_FALLBACK_HOOK
+                    ),
                     idempotency_key=f"{run_id}:{MENTION_FALLBACK_HOOK}",
                     payload=MentionFallbackPayload(
                         run_id=run_id,

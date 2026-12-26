@@ -20,6 +20,8 @@ describe('readTurnFailure', () => {
       { banner: { message: 'Server words.', ruleStop: { kind: 'suspended', organization: 'Northfield' } }, answered: true, holdsDraft: false, reread: null }],
     ['a thread under another workspace', { type: 'thread_in_another_workspace' },
       { banner: { message: 'workspaces:sharedWorkspace.otherWorkspace', kind: 'notice' }, answered: false, holdsDraft: false, reread: null }],
+    ["a workspace bot's work for a group chat", { type: 'bot_chat_conversation', message: 'Write in the group chat.' },
+      { banner: { message: 'bots:calls.workRefused', kind: 'notice' }, answered: false, holdsDraft: false, reread: 'thread' }],
     ["another member's turn", { code: 'another_member', member: { user_id: 'u-maya', name: 'Maya Okafor' } },
       { banner: { message: 'workspaces:sharedWorkspace.othersTurn.running:Maya Okafor', kind: 'notice' }, answered: false, holdsDraft: true, reread: null }],
   ])('meets %s', (_name, errorInfo, expected) => {

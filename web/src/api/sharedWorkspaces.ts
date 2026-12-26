@@ -1,6 +1,6 @@
 import { apiErrorStatus } from '@/api/errors';
 import { api } from '@/api/client';
-import type { MembersView, WorkspaceEdits, SharedWorkspaceCreate, SharedWorkspaceEntry, SharedWorkspaceList, TeamView } from '@/types/sharedWorkspaces';
+import type { BotSettings, MembersView, WorkspaceEdits, SharedWorkspaceCreate, SharedWorkspaceEntry, SharedWorkspaceList, TeamView } from '@/types/sharedWorkspaces';
 
 const BASE = '/api/v1/shared-workspaces';
 const members = (workspaceId: string) => `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/members`;
@@ -23,6 +23,13 @@ export async function getMembers(workspaceId: string): Promise<MembersView> {
 export async function saveWorkspaceEdits(workspaceId: string, edits: WorkspaceEdits): Promise<MembersView | null | undefined> {
   const { data, status } = await api.put<MembersView | null>(members(workspaceId), edits);
   // A committed save without a refreshed view is distinct from losing access.
+  return status === 204 ? undefined : data;
+}
+
+/** For an organization admin who is not a manager, whom the server lets
+ *  through only when the body sets nothing but the bot fields. */
+export async function saveBotSettings(workspaceId: string, settings: BotSettings): Promise<MembersView | null | undefined> {
+  const { data, status } = await api.patch<MembersView | null>(members(workspaceId), settings);
   return status === 204 ? undefined : data;
 }
 

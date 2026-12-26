@@ -36,6 +36,7 @@ const EN: Record<LaStepKind, readonly [done: string, active: string]> = {
   listAutomations: ['Listed automations', 'listing automations...'],
   listGroupChats: ['Listed group chats', 'listing group chats...'],
   readGroupChat: ['Read group chat', 'reading group chat...'],
+  listGroupChatMembers: ['Listed group chat members', 'listing group chat members...'],
   getGroupChatFiles: ['Downloaded group chat files', 'downloading group chat files...'],
   listMessageTargets: ['Listed message targets', 'listing message targets...'],
 };

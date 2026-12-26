@@ -1,4 +1,5 @@
-"""Where a turn a request would start runs, and who sent a thread its turn.
+"""Where a turn a request would start runs, who sent a thread its turn, and
+which run a command's filing names.
 
 A computer's token reaches all of the user's computers and Home; where a turn
 would run decides only whether it waits for the user's OK first
@@ -150,3 +151,26 @@ async def turn_sender(user_id: str, thread_id: str) -> str | None:
     if row is None or row[0] != "agent" or row[1] not in ("cli", "chief_of_staff"):
         return None
     return str(row[2]) if row[2] else None
+
+
+async def filed_run(thread_id: str, run_id: str) -> dict | None:
+    """The run ``run_id`` of ``thread_id``, as a command's filing names it:
+    its ``status``, ``metadata`` and ``user_id`` (whom the turn was recorded
+    as); None for one that is not that thread's, or a malformed id."""
+    thread, run = normalize_uuid(thread_id), normalize_uuid(run_id)
+    if thread is None or run is None:
+        return None
+    async with get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                SELECT status, metadata, user_id FROM conversation_responses
+                WHERE conversation_response_id = %s::uuid
+                  AND conversation_thread_id = %s::uuid
+                """,
+                (run, thread),
+            )
+            row = await cur.fetchone()
+    if row is None:
+        return None
+    return {"status": row[0], "metadata": row[1] or {}, "user_id": row[2]}
