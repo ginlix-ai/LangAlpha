@@ -19,6 +19,7 @@ from harness.core.sandbox.runtime import SandboxTransientError
 from src.server.database.computer import (
     COMPUTER_STATUSES,
     get_computer,
+    settle_ssh_runtime,
 )
 from src.server.database.home_fold import fold_former_homes
 from src.server.database.livefs_links import drop_workspace_links
@@ -1321,7 +1322,7 @@ async def update_workspace_status(
         stopped_at_clause = ", stopped_at = %(now)s" if status == "stopped" else ""
         if _mirrors_to_computer(status):
             # As in update_computer_status: running ends any host outage and
-            # the last start's failure.
+            # the last start's failure, and either outcome a runtime switch.
             running_clause = (
                 ", host_unavailable_since = NULL, start_failure = NULL"
                 if status == "running"
@@ -1345,7 +1346,7 @@ async def update_workspace_status(
                 authority="workspace",
                 computer_set=(
                     f"status = %(status)s{stopped_at_clause}{running_clause}"
-                    f"{claim_clause}"
+                    f"{claim_clause}{settle_ssh_runtime(status)}"
                 ),
                 workspace_set=f"status = %(status)s{stopped_at_clause}",
                 workspace_fence=FENCE_NOT_DELETED,

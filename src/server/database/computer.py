@@ -187,10 +187,8 @@ def bind_provider_ref_statement(
             "                    platform_secret_version = %(platform_secret_version)s,\n"
             "                    host_unavailable_since = NULL,\n"
             "                    start_failure = NULL,\n"
-            "                    config = CASE WHEN c.kind = 'ssh' THEN\n"
-            "                        c.config - 'ssh_runtime_before_upgrade' ELSE c.config END,\n"
             "                    toolset_version = NULL,\n"
-            "                    start_claim_id = NULL"
+            f"                    start_claim_id = NULL{settle_ssh_runtime('running')}"
         ),
         "workspace_set": (
             "status = 'running',\n"
@@ -1149,6 +1147,26 @@ SSH_RUNTIME_ROLLBACK = """CASE
     ELSE c.provider_config END"""
 
 
+def settle_ssh_runtime(status: str, config: str = "c.config") -> str:
+    """The SET terms that end a switch of an ssh computer's runtime, for a
+    write over the computer ``c`` that ends its start.
+
+    Every such write carries them, so whichever start won the claim settles
+    the switch: running keeps the new choice, stopped takes back the one
+    before. A late worker cannot roll back a later choice. ``config`` is the
+    value the write would otherwise store.
+    """
+    if status not in ("running", "stopped"):
+        return ""
+    settled = (
+        f", config = CASE WHEN c.kind = 'ssh' THEN ({config}) - 'ssh_runtime_before_upgrade'"
+        f" ELSE {config} END"
+    )
+    if status == "stopped":
+        settled += f", provider_config = {SSH_RUNTIME_ROLLBACK}"
+    return settled
+
+
 async def update_computer_status(
     computer_id: str,
     status: str,
@@ -1223,20 +1241,9 @@ async def update_computer_status(
         )
     if merge_config:
         config_value = f"({config_value}) || %(merge)s::jsonb"
-    # Settle the upgrade in the same fenced write as the start (including
-    # cancellation and the abandoned-start reaper). A late worker cannot
-    # roll back a later choice. A fresh provider bind also settles success.
-    settle_upgrade = status in ("running", "stopped")
-    if settle_upgrade:
-        config_value = (
-            f"CASE WHEN c.kind = 'ssh' THEN ({config_value}) - 'ssh_runtime_before_upgrade'"
-            f" ELSE {config_value} END"
-        )
-    config_clause = (
-        f", config = {config_value}" if drop_config_key or merge_config or settle_upgrade else ""
-    )
-    if status == "stopped":
-        config_clause += f", provider_config = {SSH_RUNTIME_ROLLBACK}"
+    config_clause = settle_ssh_runtime(status, config_value)
+    if not config_clause and (drop_config_key or merge_config):
+        config_clause = f", config = {config_value}"
     # Running is a start that succeeded, which ends any host outage and the
     # last start's failure; a revert to stopped after a refused start keeps
     # the clock going and the failure shown, or says why it stopped.
