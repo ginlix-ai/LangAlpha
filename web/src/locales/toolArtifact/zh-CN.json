@@ -38,6 +38,7 @@
   "goToSubagentTab": "前往子 Agent 标签",
   "noResultContent": "无结果内容",
   "callRunning": "运行中",
+  "lookingFor": "要找的内容",
   "noOutputYet": "暂无输出，运行时会实时显示在这里。",
   "outputWhenDone": "运行结束后，输出会显示在这里。",
   "latestOutputOnly": "仅显示最新的输出。",

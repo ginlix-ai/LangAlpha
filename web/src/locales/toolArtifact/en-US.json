@@ -40,6 +40,7 @@
   "goToSubagentTab": "Go to subagent tab",
   "noResultContent": "No result content",
   "callRunning": "Running",
+  "lookingFor": "Looking for",
   "noOutputYet": "Nothing printed yet. Output shows here as it runs.",
   "outputWhenDone": "Output shows here when it finishes.",
   "latestOutputOnly": "Showing the latest output only.",

@@ -102,7 +102,7 @@ export default function ToolCallDetailView({
   const subagentType = isTask ? ((toolCallProcess.toolCall?.args?.subagent_type as string) || 'general-purpose') : '';
   const subagentDescription = isTask ? ((toolCallProcess.toolCall?.args?.description as string) || '') : '';
   const subagentId = isTask ? toolCallProcess.toolCall?.id ?? null : null;
-  const fetchedUrl = toolName === 'WebFetch' || toolName === 'web_fetch'
+  const fetchedUrl = isWebFetch(toolName)
     ? (toolCallProcess.toolCall?.args?.url as string | undefined)
     : undefined;
 
@@ -140,6 +140,8 @@ export default function ToolCallDetailView({
     </>
   );
 }
+
+const isWebFetch = (toolName: string | undefined): boolean => toolName === 'WebFetch' || toolName === 'web_fetch';
 
 // --- FetchedUrlBar ---
 
@@ -507,18 +509,28 @@ function ArtifactOrMarkdown(props: ArtifactOrMarkdownProps): React.ReactElement 
     return <SearchToolDisplay toolName={toolName} toolCallProcess={toolCallProcess} rawContent={rawContent} />;
   }
 
-  if (isCallRunning(toolCallProcess)) {
-    const args = toolCallProcess.toolCall?.args ?? {};
-    return (
-      <div className="space-y-4 px-1">
-        <RunningCall startedAt={callStartedAt(toolCallProcess)} />
-        {Object.keys(args).length > 0 && <ArgsTable args={args} emptyLabel="" />}
-      </div>
-    );
-  }
+  if (isCallRunning(toolCallProcess)) return <RunningToolDetail call={toolCallProcess} />;
 
   const displayContent = stripLineNumbers(rawContent || t(emptyResultKey(toolCallProcess)));
   return <Markdown variant="panel" content={displayContent || ''} className="text-sm" />;
+}
+
+/** A call still out, on a tool with no view of its own: what it was given, a fetch's question as prose. */
+function RunningToolDetail({ call }: { call: ToolCallProcessRecord }): React.ReactElement {
+  const { t } = useTranslation();
+  const args = call.toolCall?.args ?? {};
+  const question = isWebFetch(call.toolName) ? text(args.prompt) : undefined;
+  return (
+    <div className="space-y-4 px-1">
+      <RunningCall startedAt={callStartedAt(call)} />
+      {question ? (
+        <div>
+          <div className="text-xs font-medium uppercase tracking-wider mb-2 text-(--color-text-tertiary)">{t('toolArtifact:lookingFor')}</div>
+          <p className="text-sm whitespace-pre-wrap wrap-anywhere text-(--color-text-primary)">{question}</p>
+        </div>
+      ) : Object.keys(args).length > 0 && <ArgsTable args={args} emptyLabel="" />}
+    </div>
+  );
 }
 
 /**
@@ -559,6 +571,10 @@ function panelBody(
   if (toolName === 'WebSearch' || toolName === 'web_search') {
     const parsed = parseWebSearchResults(toolCallProcess, t);
     if (parsed) return <WebSearchPanel data={parsed} />;
+    const query = text(args?.query);
+    if (query && isCallRunning(toolCallProcess)) {
+      return <WebSearchPanel data={{ query, results: [] }} running={<RunningCall startedAt={callStartedAt(toolCallProcess)} />} />;
+    }
   }
   return null;
 }
@@ -618,14 +634,18 @@ function parseWebSearchResults(proc: ToolCallProcessRecord, t: TFunction): WebSe
  * site and date in the card's type, and its title and snippet set as prose.
  * The title is the way out to the page.
  */
-function WebSearchPanel({ data }: { data: WebSearchData }): React.ReactElement {
+function WebSearchPanel({ data, running }: {
+  data: WebSearchData;
+  /** What stands in the results' place while the search is still out. */
+  running?: React.ReactNode;
+}): React.ReactElement {
   const { t } = useTranslation();
   const { answer, query, results } = data;
 
   return (
     <TermCard
       title={t('toolArtifact:tool.webSearch')}
-      meta={t('toolArtifact:nResults', { count: results.length })}
+      meta={running ? undefined : t('toolArtifact:nResults', { count: results.length })}
     >
       {query && (
         <div className="term-web-query term-t2">
@@ -633,34 +653,36 @@ function WebSearchPanel({ data }: { data: WebSearchData }): React.ReactElement {
         </div>
       )}
       {answer && <p className="term-prose term-web-answer">{answer}</p>}
-      <ol className="term-web-results">
-        {results.map((item, i) => (
-          <li key={i}>
-            <span className="term-web-index">{String(i + 1).padStart(2, '0')}</span>
-            <div className="term-web-result">
-              <div className="term-web-site">
-                {(item.favicon || item.domain) && (
-                  <span className="term-web-favicon">
-                    <FaviconImg domain={item.domain} icon={item.favicon} size={12} />
-                  </span>
-                )}
-                <span className="term-web-host">{item.source || item.domain}</span>
-                {item.date && (
-                  <>
-                    <span className="term-kv-leader" aria-hidden="true" />
-                    <span className="term-web-date">{item.date}</span>
-                  </>
-                )}
+      {running ? <div className="mt-3">{running}</div> : (
+        <ol className="term-web-results">
+          {results.map((item, i) => (
+            <li key={i}>
+              <span className="term-web-index">{String(i + 1).padStart(2, '0')}</span>
+              <div className="term-web-result">
+                <div className="term-web-site">
+                  {(item.favicon || item.domain) && (
+                    <span className="term-web-favicon">
+                      <FaviconImg domain={item.domain} icon={item.favicon} size={12} />
+                    </span>
+                  )}
+                  <span className="term-web-host">{item.source || item.domain}</span>
+                  {item.date && (
+                    <>
+                      <span className="term-kv-leader" aria-hidden="true" />
+                      <span className="term-web-date">{item.date}</span>
+                    </>
+                  )}
+                </div>
+                <a className="term-prose term-web-title" href={webHref(item.url)} target="_blank" rel="noopener noreferrer">
+                  {item.title}
+                  <ArrowUpRight className="term-link-mark" aria-hidden="true" />
+                </a>
+                {item.snippet && <p className="term-prose term-web-snippet">{item.snippet}</p>}
               </div>
-              <a className="term-prose term-web-title" href={webHref(item.url)} target="_blank" rel="noopener noreferrer">
-                {item.title}
-                <ArrowUpRight className="term-link-mark" aria-hidden="true" />
-              </a>
-              {item.snippet && <p className="term-prose term-web-snippet">{item.snippet}</p>}
-            </div>
-          </li>
-        ))}
-      </ol>
+            </li>
+          ))}
+        </ol>
+      )}
     </TermCard>
   );
 }

@@ -65,6 +65,20 @@ describe('a running call', () => {
     expect(screen.getByText('notes.md')).toBeInTheDocument();
     expect(screen.queryByText('No result content')).not.toBeInTheDocument();
   });
+
+  it('shows what a fetch is looking for on its page', () => {
+    renderWithProviders(view(call({ toolName: 'WebFetch', toolCall: { id: 'c', args: { url: 'https://example.com/a', prompt: 'The gross margin guidance' } } })));
+    expect(screen.getByText('Running')).toBeInTheDocument();
+    expect(screen.getByRole('link')).toHaveAttribute('href', 'https://example.com/a');
+    expect(screen.getByText('The gross margin guidance')).toBeInTheDocument();
+  });
+
+  it('shows a search in the card its results fill, with no count yet', () => {
+    renderWithProviders(view(call({ toolName: 'WebSearch', toolCall: { id: 'c', args: { query: 'fed minutes' } } })));
+    expect(screen.getByText('Running')).toBeInTheDocument();
+    expect(screen.getByText('fed minutes')).toBeInTheDocument();
+    expect(screen.queryByText(/results?$/)).not.toBeInTheDocument();
+  });
 });
 
 it('a command that moved to the background shows its own output, not the note that it moved', async () => {
