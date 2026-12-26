@@ -4145,7 +4145,7 @@ class TestSandboxRecovery:
             result = await manager.get_session_for_workspace(ws_id, user_id="user-1")
 
         # Broken session should be proactively cleaned up (MCP + provider)
-        mock_session_mgr.cleanup_session.assert_awaited_with(_STUB_COMPUTER_ID)
+        mock_session_mgr.cleanup_session.assert_awaited_with(_STUB_COMPUTER_ID, ANY)
         # Recovery creates a new session
         new_session.initialize.assert_called_once()
         # Status updated
@@ -4183,7 +4183,7 @@ class TestSandboxRecovery:
             result = await manager.get_session_for_workspace(ws_id, user_id="user-1")
 
         # Broken session proactively cleaned up (MCP + provider)
-        mock_session_mgr.cleanup_session.assert_awaited_with(_STUB_COMPUTER_ID)
+        mock_session_mgr.cleanup_session.assert_awaited_with(_STUB_COMPUTER_ID, ANY)
         # Falls through to status-based handling (reconnect)
         assert result is not None
 
@@ -4215,7 +4215,7 @@ class TestSandboxRecovery:
         with pytest.raises(RuntimeError, match="restore boom"):
             await manager._recover_sandbox(_binding(ws_id), "user-1", MagicMock())
 
-        mock_session_mgr.cleanup_session.assert_awaited_once_with(_STUB_COMPUTER_ID)
+        mock_session_mgr.cleanup_session.assert_awaited_once_with(_STUB_COMPUTER_ID, ANY)
         # Broken session not left in the cache.
         assert manager._cached_session(_STUB_COMPUTER_ID) is None
 
@@ -4273,7 +4273,7 @@ class TestSandboxRecovery:
             result = await manager.get_session_for_workspace(ws_id, user_id="user-1")
 
         # Recovery triggered
-        mock_session_mgr.cleanup_session.assert_awaited_with(_STUB_COMPUTER_ID)
+        mock_session_mgr.cleanup_session.assert_awaited_with(_STUB_COMPUTER_ID, ANY)
         new_session.initialize.assert_called_once()
         assert result is not None
 
@@ -4341,8 +4341,8 @@ class TestSandboxRecovery:
     async def test_phase2_gone_after_a_restart_swapped_the_sandbox_leaves_it(
         self, mock_computer_status, mock_session_mgr, mock_get_ws, lazy, newer_ready
     ):
-        """A stop and restart on this worker keep the session and put a new
-        sandbox on it while an older Phase 2 syncs. That Phase 2's Gone is
+        """The session no longer holds the sandbox an older Phase 2 syncs (a
+        stop empties it; here it even holds another). That Phase 2's Gone is
         about the sandbox it synced: clearing the session would delete the new
         start's sandbox and recovering would build over it. It hands back its
         own claim and fails transient, even once the newer sandbox is ready:
@@ -4390,17 +4390,17 @@ class TestSandboxRecovery:
             mock_computer_status.assert_not_awaited()
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("restart", ["reused-session", "new-lazy-session"])
+    @pytest.mark.parametrize("promoted", [False, True], ids=["pending", "promoted"])
     @cm_patch("db_get_workspace")
     @cm_patch("SessionManager")
     @patch(f"{_MACHINES}.update_computer_status", new_callable=AsyncMock)
     async def test_phase2_gone_with_a_restart_during_the_teardown_leaves_it(
-        self, mock_computer_status, mock_session_mgr, mock_get_ws, restart
+        self, mock_computer_status, mock_session_mgr, mock_get_ws, promoted
     ):
         """A restart can land while this Phase 2 tears its gone sandbox down,
-        on the same session or on a new one with its own pending start. Its
-        sandbox is ready but this Phase 2 never prepared it, and its start may
-        not have promoted: the claim goes back and the call fails transient."""
+        on a session of its own. Pending, its sandbox is ready but the start may
+        yet revert: the claim goes back and the call fails transient. Promoted,
+        its session is handed out. Neither is recovered over."""
         from harness.core.sandbox.runtime import SandboxTransientError
 
         manager = self._make_manager()
@@ -4418,29 +4418,30 @@ class TestSandboxRecovery:
         machine.last_sync_at = None
         machine.lazy_start_claim = "claim-1"
 
-        async def restarted_during_teardown(_computer_id):
-            if restart == "reused-session":
-                # A full init promotes in the restart, so no start is pending.
-                session.sandbox = newer.sandbox
-                machine.lazy_start_claim = None
-            else:
-                machine.session = newer
-                machine.lazy_start_claim = "claim-2"
+        async def restarted_during_teardown(*_a):
+            machine.session = newer
+            machine.lazy_start_claim = None if promoted else "claim-2"
 
         mock_session_mgr.cleanup_session = AsyncMock(
             side_effect=restarted_during_teardown
         )
         manager._recover_sandbox = AsyncMock()
 
-        with _patch_identity(workspace), pytest.raises(SandboxTransientError):
-            await manager.get_session_for_workspace(ws_id, user_id="user-1")
+        with _patch_identity(workspace):
+            acquire = manager.get_session_for_workspace(ws_id, user_id="user-1")
+            if promoted:
+                assert await acquire is newer
+            else:
+                with pytest.raises(SandboxTransientError):
+                    await acquire
 
         manager._recover_sandbox.assert_not_awaited()
-        assert machine.session is (session if restart == "reused-session" else newer)
-        mock_computer_status.assert_awaited_once_with(
-            _STUB_COMPUTER_ID, "stopped", start_claim="claim-1", start_failure=ANY,
-            run_end_reason="start_failed",
-        )
+        assert machine.session is newer
+        if not promoted:
+            mock_computer_status.assert_awaited_once_with(
+                _STUB_COMPUTER_ID, "stopped", start_claim="claim-1", start_failure=ANY,
+                run_end_reason="start_failed",
+            )
 
     @pytest.mark.asyncio
     @cm_patch("db_get_workspace")
@@ -4533,7 +4534,7 @@ class TestSandboxRecovery:
         machine.lazy_start_claim = "claim-1"
         tearing_down, never = asyncio.Event(), asyncio.Event()
 
-        async def hung_teardown(_computer_id):
+        async def hung_teardown(*_a):
             tearing_down.set()
             await never.wait()
 
@@ -4728,7 +4729,7 @@ class TestSandboxRecovery:
             result = await manager.get_session_for_workspace(ws_id, user_id="user-1")
 
         # Recovery triggered
-        mock_session_mgr.cleanup_session.assert_awaited_with(_STUB_COMPUTER_ID)
+        mock_session_mgr.cleanup_session.assert_awaited_with(_STUB_COMPUTER_ID, ANY)
         recovered_session.initialize.assert_called_once()
         assert result is not None
 
@@ -4789,7 +4790,7 @@ class TestSandboxRecovery:
             result = await manager.get_session_for_workspace(ws_id, user_id="user-1")
 
         # Phase 2 caught SandboxGoneError and triggered recovery
-        mock_session_mgr.cleanup_session.assert_awaited_with(_STUB_COMPUTER_ID)
+        mock_session_mgr.cleanup_session.assert_awaited_with(_STUB_COMPUTER_ID, ANY)
         assert result is not None
 
     @pytest.mark.asyncio
@@ -5078,6 +5079,48 @@ class TestSandboxRecovery:
         # activity stamp. Reversing the order would leave a larger window
         # where cleanup_idle_workspaces could stop the workspace.
         assert call_order == ["status", "activity"]
+
+    @pytest.mark.asyncio
+    @patch(f"{_LIFECYCLE}.update_workspace_status", new_callable=AsyncMock)
+    async def test_a_restart_never_starts_on_a_session_already_connected(
+        self, mock_status, monkeypatch
+    ):
+        """Another worker stopped the sandbox this worker's session is still
+        connected to. Initializing that session returns early, so the restart
+        would hand out a stopped sandbox on the old settings. Retiring it must
+        not lose the tier recheck this start owes."""
+        from harness.core.session import Session, SessionManager
+
+        monkeypatch.setattr(SessionManager, "_sessions", {})
+        manager = self._make_manager()
+        workspace = _make_workspace(status="stopped")
+        ws_id = workspace["workspace_id"]
+        binding = replace(_binding(ws_id), resource_tier="large", start_claim="claim-1")
+        workspace["config"] = {
+            "sandbox_config_hash": manager._compute_sandbox_config_hash(
+                manager.config, binding
+            )
+        }
+        connected = Session("connected", MagicMock())
+        connected._initialized, connected.sandbox = True, MagicMock()
+        SessionManager._sessions[binding.computer_id] = connected
+        machine = manager._machine(binding.computer_id)
+        machine.session = connected
+        reconnected: list[Session] = []
+
+        async def initialize_lazy(session, **_k):
+            reconnected.append(session)
+
+        monkeypatch.setattr(Session, "initialize_lazy", initialize_lazy)
+
+        session = await manager._restart_workspace(
+            binding, workspace, user_id="user-1", lazy_init=True
+        )
+
+        assert reconnected == [session] and session is not connected
+        assert manager._cached_session(binding.computer_id) is session
+        assert machine.lazy_start_claim == "claim-1"
+        assert machine.pending_tier_recheck
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("always_on", [True, False])
@@ -5589,7 +5632,7 @@ class TestPhase2ErrorNarrowing:
         with pytest.raises(SandboxTransientError), _patch_identity(workspace):
             await manager.get_session_for_workspace(ws_id, user_id="user-1")
 
-        mock_session_mgr.cleanup_session.assert_awaited_with(_STUB_COMPUTER_ID)
+        mock_session_mgr.cleanup_session.assert_awaited_with(_STUB_COMPUTER_ID, ANY)
         assert manager._cached_session(_STUB_COMPUTER_ID) is None
 
     @pytest.mark.asyncio
@@ -5700,7 +5743,7 @@ class TestClearSessionHelper:
 
         await manager._clear_session(_STUB_COMPUTER_ID)
 
-        mock_sm.cleanup_session.assert_awaited_once_with(_STUB_COMPUTER_ID)
+        mock_sm.cleanup_session.assert_awaited_once_with(_STUB_COMPUTER_ID, None)
         assert manager._cached_session(_STUB_COMPUTER_ID) is None
         assert not manager._pending_lazy_start(_STUB_COMPUTER_ID)
 
@@ -5714,7 +5757,7 @@ class TestClearSessionHelper:
 
         await manager._clear_session(_STUB_COMPUTER_ID)  # must not raise
 
-        mock_sm.cleanup_session.assert_awaited_once_with(_STUB_COMPUTER_ID)
+        mock_sm.cleanup_session.assert_awaited_once_with(_STUB_COMPUTER_ID, None)
 
     @pytest.mark.asyncio
     @cm_patch("SessionManager")
@@ -8617,9 +8660,9 @@ class TestPhase2PromotesOnlyItsOwnClaim:
 
         session.sandbox.ensure_sandbox_ready = AsyncMock(side_effect=replaced)
 
-        async def promoted_restart(*_a, **_k):
+        async def promoted_restart(binding, *_a, **_k):
             machine.session = session
-            return session
+            return binding, _make_workspace(workspace_id=ws_id), session
 
         manager._claim_and_restart = AsyncMock(side_effect=promoted_restart)
 
@@ -8670,9 +8713,9 @@ class TestPhase2PromotesOnlyItsOwnClaim:
 
         session.sandbox.ensure_sandbox_ready = AsyncMock(side_effect=stop_meanwhile)
 
-        async def promoted_restart(*_a, **_k):
+        async def promoted_restart(binding, *_a, **_k):
             machine.session = session
-            return session
+            return binding, _make_workspace(workspace_id=ws_id), session
 
         manager._claim_and_restart = AsyncMock(side_effect=promoted_restart)
 

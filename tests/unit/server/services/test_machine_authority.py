@@ -798,7 +798,9 @@ class TestStartHeartbeatSpansTheRestart(_Base):
             _binding("ws-1"), "user-1", None, from_status="stopped", start_by=start_by
         )
 
-        assert got == "session"
+        # What the claim read, the binding holding no claim: a lazy start's
+        # Phase 2 takes it from the machine.
+        assert got == (_binding("ws-1"), {"status": "starting"}, "session")
         assert events == [("enter", COMPUTER_ID, "claim-1"), "restart", ("exit", COMPUTER_ID)]
 
         events.clear()
