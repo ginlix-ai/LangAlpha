@@ -6,7 +6,9 @@ import { useUser } from '@/hooks/useUser';
 import { SharedPeopleButton, SharedWorkspaceKind } from '@/components/sharedWorkspaces/SharedWorkspaceHeader';
 import { GroupChatsSection } from './groupChats/GroupChatsSection';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { ArrowLeft, Folder, FileText, Archive } from 'lucide-react';
+import { HeaderButton } from '@/components/mcp/HeaderButton';
+import { WorkspaceSettingsHost } from './workspaceSettings/WorkspaceSettingsHost';
+import { ArrowLeft, Blocks, Folder, FileText, Archive } from 'lucide-react';
 import { Loader } from '@/components/ui/loader';
 import { SwapCell } from '@/components/ui/crossfade';
 import { SkeletonBar } from '@/components/ui/skeleton';
@@ -110,6 +112,8 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
   const sharedEntry = useSharedEntry(workspaceId);
   const { machineSettings } = useWorkspaceCapabilities(workspaceId);
   const openComputer = workspaceComputerAction(wsData, machineSettings);
+  const hasSettings = !!wsData && machineSettings && !isHome;
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // Latched: losing the workspace drops it from the list too, and leaving
   // still has to say why.
   const [wasShared, setWasShared] = useState(false);
@@ -463,7 +467,14 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
               <ArrowLeft className="h-5 w-5" />
             </button>
           </div>
-          {isMobile && <PaletteSearchButton />}
+          <div className="flex items-center gap-2">
+            {hasSettings && (
+              <HeaderButton icon={Blocks} className="tap-target" onClick={() => setSettingsOpen(true)}>
+                {t('chatView:chat.workspaceSettings')}
+              </HeaderButton>
+            )}
+            {isMobile && <PaletteSearchButton />}
+          </div>
         </div>
 
         {/* Main Content - Centered with max width */}
@@ -717,6 +728,14 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
       </SidePanelColumn>
 
       {rows.dialogs}
+      {hasSettings && (
+        <WorkspaceSettingsHost
+          open={settingsOpen}
+          workspaceId={workspaceId}
+          workspaceName={workspaceName}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
     </div>
   );
 }

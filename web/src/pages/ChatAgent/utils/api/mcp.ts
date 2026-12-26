@@ -257,8 +257,9 @@ export type McpOauthStatus =
 /** One row in the effective per-workspace MCP list. */
 export interface EffectiveServer {
   name: string;
-  /** 'user' = one of the account's servers (removed at /plugins). */
-  origin: 'builtin' | 'user';
+  /** 'user' = one of the account's servers (removed at /plugins); 'org' =
+   *  one the organization provides. */
+  origin: 'builtin' | 'user' | 'org';
   transport: McpTransport;
   enabled: boolean;
   /** True on every account row: an edit here changes the account server, so
@@ -300,8 +301,7 @@ export interface EffectiveServer {
    * read-only here and points at Plugins.
    */
   disabled_scope?: 'workspace' | 'user' | null;
-  /** Set when the row was installed by an Agent Plugins package (badge only;
-   * the row is managed at /plugins). */
+  /** The plugin the row came with, installed or shipped with the app. */
   plugin_name?: string | null;
 }
 
@@ -436,8 +436,7 @@ export interface CatalogServer {
   /** Whether a workspace created later starts with this server on. False for
    * a server added from a workspace: it was wanted there, not everywhere, so
    * the next workspace should not start with it on. Changing it touches no
-   * existing workspace. Builtins and skills have no such setting and always
-   * start on. */
+   * existing workspace. */
   enabled_in_new_workspaces?: boolean;
   /** Set when the row was installed by an Agent Plugins package. Editing a
    * plugin-owned row detaches it (the badge clears; updates skip it). */

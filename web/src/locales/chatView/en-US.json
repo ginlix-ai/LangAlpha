@@ -718,6 +718,7 @@
     "loadingOlderHistory": "Loading earlier messages",
     "olderHistoryFailed": "Couldn't load earlier messages.",
     "workspaceFiles": "Workspace Files",
+    "workspaceSettings": "Workspace settings",
     "computerSettings": "Computer settings",
     "questionStarted": "Question started",
     "questionDeclined": "Question declined",

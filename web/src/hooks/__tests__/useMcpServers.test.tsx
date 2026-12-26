@@ -11,7 +11,6 @@ import {
   useCreateMcpCatalogServer,
   useImportMcpCatalogServers,
   useMcpCatalog,
-  useDelayedFalse,
 } from '../useMcpServers';
 import type {
   CatalogServer,
@@ -202,54 +201,6 @@ describe('useToggleWorkspaceMcpServer — optimistic with rollback', () => {
     // After rollback the cached row is back to enabled=true.
     const cached = client.getQueryData<EffectiveServerList>(queryKeys.mcp.workspace(WS));
     expect(cached?.servers[0].enabled).toBe(true);
-  });
-});
-
-describe('useDelayedFalse — apply-axis anti-flicker', () => {
-  it('holds true through a sub-delay dip to false, but lets a lasting false through', () => {
-    vi.useFakeTimers();
-    try {
-      const { result, rerender } = renderHook(({ v }) => useDelayedFalse(v, 2600), {
-        initialProps: { v: true },
-      });
-      expect(result.current).toBe(true);
-
-      // A bump dips synced false; the row must NOT flash out of "Connected".
-      act(() => { rerender({ v: false }); });
-      expect(result.current).toBe(true);
-
-      // Apply lands within the window → never showed the dip.
-      act(() => { rerender({ v: true }); });
-      act(() => { vi.advanceTimersByTime(3000); });
-      expect(result.current).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('propagates a false that outlasts the delay (a genuinely lagging apply)', () => {
-    vi.useFakeTimers();
-    try {
-      const { result, rerender } = renderHook(({ v }) => useDelayedFalse(v, 2600), {
-        initialProps: { v: true },
-      });
-      act(() => { rerender({ v: false }); });
-      expect(result.current).toBe(true); // still held
-      act(() => { vi.advanceTimersByTime(2700); });
-      expect(result.current).toBe(false); // outlasted the window → honest "Applying…"
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('propagates an initial-mount false immediately (no spurious "synced")', () => {
-    vi.useFakeTimers();
-    try {
-      const { result } = renderHook(() => useDelayedFalse(false, 2600));
-      expect(result.current).toBe(false);
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });
 

@@ -103,15 +103,6 @@
   color: var(--color-text-secondary);
   white-space: pre-line;
 }
-.connector-switch-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 12px;
-  font-size: 0.78125rem;
-  color: var(--color-text-secondary);
-}
 .connector-aside-note {
   margin: 8px 0 0;
   font-size: 0.75rem;

@@ -64,25 +64,6 @@ export function useSkillActions() {
     }
   }
 
-  async function setWorkspaceDisabled(
-    skill: SkillInfo,
-    workspaceId: string,
-    disabled: boolean,
-  ) {
-    setTogglingName(skillRowKey(skill));
-    try {
-      await wsToggleMutation.mutateAsync({
-        workspaceId,
-        name: skill.name,
-        enabled: !disabled,
-      });
-    } catch (err) {
-      failed('plugins:skills.toggleFailed', err);
-    } finally {
-      setTogglingName(null);
-    }
-  }
-
   async function saveCommand(skill: SkillInfo, command: string | null) {
     setTogglingName(skillRowKey(skill));
     try {
@@ -139,7 +120,6 @@ export function useSkillActions() {
     cancelDelete: () => setDeleting(null),
     confirmDelete,
     toggle,
-    setWorkspaceDisabled,
     saveCommand,
     move,
   };

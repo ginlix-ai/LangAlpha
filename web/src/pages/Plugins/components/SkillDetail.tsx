@@ -23,6 +23,7 @@ import { CommandChip } from './surface/Surface';
 import { useSectionNav } from '../hooks/useSectionNav';
 import { scopeOff } from '../utils/scopeOff';
 import { ScopeControl, type ScopeWorkspace } from './ScopeControl';
+import { WorkspaceReach } from './WorkspaceReach';
 import { MetaLine, OnOffControl, PageButton } from './pluginsPage/parts';
 import { skillSourceLabel } from './pluginsPage/pluginStatus';
 import { useCatalogPlugins } from '../hooks/useCatalogPlugins';
@@ -34,9 +35,9 @@ import { SkillFiles } from './pluginsPage/SkillFiles';
 /**
  * A skill's page. Its tile is the skill kind's glyph, never a vendor's: a
  * skill is its instructions, so the SKILL.md sits at the center, rendered,
- * with the raw file a click away. Beside it, the files that come with it
- * (references, scripts), the command that runs it, the workspaces it reaches,
- * and where it came from.
+ * with the raw file a click away. Beside it, the workspaces it reaches, the
+ * files that come with it (references, scripts), the command that runs it, and
+ * where it came from.
  *
  * The switch stays live while the skill's plugin is off. A suppressed row
  * still owns its own `enabled`, and that flag decides whether it comes back
@@ -221,43 +222,35 @@ export function SkillDetail({
   const publishable = (skill.origin === 'user' || skill.origin === 'workspace') && !pluginOwned && catalogOn;
   const source = skillSourceLabel(t, skill, plugin, catalogPlugins);
 
-  const scope =
+  const reach =
     skill.origin === 'workspace' && wsId ? (
-      <ScopeControl
+      <DetailAsideBlock title={t('plugins:reach.title')}>
+        <ScopeControl
+          workspaces={workspaces}
+          loading={workspacesLoading}
+          scopeWorkspaceId={wsId}
+          busy={actions.movingName === key}
+          moveToAllBlockedReason={
+            // The move 409s on the known destination collision, so a shadowing
+            // row is not offered a move that is certain to fail.
+            skill.shadows_inherited ? t('plugins:scope.moveShadowBlocked') : null
+          }
+          onMove={(to) => void actions.move(skill, to)}
+        />
+      </DetailAsideBlock>
+    ) : skill.shadowed_by_org ? null : (
+      // A shadowed row's workspace switch would reach the organization's
+      // skill, as its own switch would, so it gets none.
+      <WorkspaceReach
+        kind="skill"
+        name={skill.name}
         workspaces={workspaces}
+        home={home}
         loading={workspacesLoading}
-        scopeWorkspaceId={wsId}
-        busy={actions.movingName === key}
-        moveToAllBlockedReason={
-          // The move 409s on the known destination collision, so a shadowing
-          // row is not offered a move that is certain to fail.
-          skill.shadows_inherited ? t('plugins:scope.moveShadowBlocked') : null
-        }
-        onMove={(to) => void actions.move(skill, to)}
-      />
-    ) : (
-      <ScopeControl
-        workspaces={workspaces}
-        loading={workspacesLoading}
-        scopeWorkspaceId={null}
-        disabledWorkspaceIds={skill.disabled_workspace_ids ?? []}
+        disabledWorkspaceIds={skill.disabled_workspace_ids}
+        newWorkspacesOn={skill.enabled_in_new_workspaces}
         off={scopeOff(skill)}
-        homeWorkspace={home}
-        busy={toggling || actions.movingName === key}
-        moveBlockedReason={
-          // A package's skills live at the account tier; moving one into a
-          // workspace would detach it from its owner as a side effect.
-          pluginOwned ? t('plugins:scope.movePluginBlocked', { plugin: skill.plugin_name }) : null
-        }
-        // A shadowed row's workspace switch would reach the organization's skill, as its own switch would.
-        onSetWorkspaceDisabled={
-          skill.shadowed_by_org
-            ? undefined
-            : (id, disabled) => void actions.setWorkspaceDisabled(skill, id, disabled)
-        }
-        onMove={
-          skill.origin === 'user' && !pluginOwned ? (to) => void actions.move(skill, to) : undefined
-        }
+        hasSwitch={skill.origin !== 'org'}
       />
     );
 
@@ -331,6 +324,7 @@ export function SkillDetail({
       }
       aside={
         <>
+          {reach}
           {files.length > 1 && (
             <DetailAsideBlock title={t('plugins:skillsPage.files')}>
               <SkillFiles files={files} selected={file} onSelect={setFile} />
@@ -339,7 +333,6 @@ export function SkillDetail({
           <DetailAsideBlock title={t('plugins:skillsPage.command')}>
             {slots.command}
           </DetailAsideBlock>
-          <DetailAsideBlock title={t('plugins:skillsPage.workspacesTitle')}>{scope}</DetailAsideBlock>
           {publishable && (
             <DetailAsideBlock title={t('plugins:orgCatalog.publish.title')}>
               <PublishToOrgRow skill={skill} />

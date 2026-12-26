@@ -35,6 +35,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
 from src.server.database import pool
+from src.server.database.new_workspace_disables import forget_skill
 from src.server.database.pool import get_db_connection
 from src.server.database.session_lock import await_settled
 from src.server.database.user_lock import lock_user_writes
@@ -872,6 +873,7 @@ async def move_user_skill(
                         "WHERE user_id = %s)",
                         (name, user_id),
                     )
+                    await forget_skill(cur, user_id, name)
                 else:
                     for ws in (from_workspace_id, to_workspace_id):
                         await cur.execute(
@@ -999,6 +1001,11 @@ async def delete_user_skill(
             async with db.cursor(row_factory=dict_row) as cur:
                 if workspace_id is not None:
                     await _lock_skill_sync_xact(cur, workspace_id)
+                else:
+                    # A workspace create copies the skill's choice into markers
+                    # this delete could not see until it commits, so the two
+                    # take turns.
+                    await lock_user_writes(cur, user_id)
                 await cur.execute(
                     f"DELETE FROM user_skills WHERE user_id = %s AND name = %s "
                     f"AND workspace_id IS NOT DISTINCT FROM %s "
@@ -1026,6 +1033,7 @@ async def delete_user_skill(
                             "WHERE user_id = %s)",
                             (name, user_id),
                         )
+                        await forget_skill(cur, user_id, name)
                     logger.info(
                         "[user_skills] delete user_id=%s workspace_id=%s name=%s",
                         user_id, workspace_id, name,

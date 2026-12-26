@@ -60,7 +60,9 @@ import { useChangedFiles } from './filePanel/useChangedFiles';
 import { countLines } from '../utils/fileLocation';
 import { TabStrip } from './filePanel/TabStrip';
 import { AnimatePresence } from '@/lib/framer';
+import { isHomeWorkspace } from '@/lib/homeWorkspace';
 import { TreeColumn } from './filePanel/TreeColumn';
+import { WorkspaceSettingsHost } from './workspaceSettings/WorkspaceSettingsHost';
 import { FileCrumbs } from './filePanel/FileCrumbs';
 import { BrowserCrumbs } from './filePanel/BrowserCrumbs';
 import { PreviewCrumbs } from './filePanel/PreviewCrumbs';
@@ -830,6 +832,8 @@ function WorkspacePanel({
   // The thread's Status is one tab, so picking it again brings that tab
   // forward. A panel with no thread (the gallery's) has no Status to show.
   const openSettings = workspaceComputerAction(wsData, !readOnly && capabilities.machineSettings);
+  const settingsWorkspace = !readOnly && capabilities.machineSettings && wsData && !isHomeWorkspace(wsData) ? wsData : null;
+  const [workspaceSettingsOpen, setWorkspaceSettingsOpen] = useState(false);
   const openStatus = threadId ? () => { cancelPending(); tabs.openStatus(); } : null;
 
   // A right click on the new tab button picks what the tab opens on: the
@@ -1123,6 +1127,7 @@ function WorkspacePanel({
               previews={previews.previews}
               onOpenPreview={openPreviewTab}
               pinned={pinned}
+              onOpenWorkspaceSettings={settingsWorkspace ? () => { cancelPending(); setWorkspaceSettingsOpen(true); } : null}
               onOpenSettings={openSettings ? () => { cancelPending(); openSettings(); } : null}
               filesRestoreIncomplete={filesRestoreIncomplete}
               truncatedAt={filesTruncated ? files.length : null}
@@ -1136,6 +1141,11 @@ function WorkspacePanel({
         </div>
 
       <input ref={fileInputRef} type="file" className="hidden" onChange={handleFileInputChange} />
+
+      {settingsWorkspace && (
+        <WorkspaceSettingsHost open={workspaceSettingsOpen} workspaceId={settingsWorkspace.workspace_id}
+          workspaceName={settingsWorkspace.name} onClose={() => setWorkspaceSettingsOpen(false)} />
+      )}
 
       {contextMenu && (
         <FileContextMenu

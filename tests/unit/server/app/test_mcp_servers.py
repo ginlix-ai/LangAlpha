@@ -517,6 +517,34 @@ async def test_list_keeps_disabled_builtin_visible(client):
 
 
 @pytest.mark.asyncio
+async def test_list_names_the_plugin_that_ships_a_builtin(client):
+    # The workspace's list groups by plugin. A user's own server that shares a
+    # built-in's name is not that plugin's.
+    ws = _ws()
+    base = _agent_config([_builtin("shipped")])
+    resolved = resolved_mcp(
+        builtins=[_builtin("shipped"), _builtin("loose")],
+        tombstoned=[_user_server(name="mine")],
+        version=6,
+    )
+    owners = ComponentOwners(
+        servers={"shipped": "market-data", "mine": "market-data"}, skills={}
+    )
+    with (
+        patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
+        patch("src.server.runtime.agent_config", base),
+        patch("src.server.app.mcp_servers.resolve_mcp_config", new=AsyncMock(return_value=resolved)),
+        patch("src.server.app.mcp_servers.get_tool_schemas", new=AsyncMock(return_value=[])),
+        patch("src.server.app.mcp_servers.component_owners", return_value=owners),
+    ):
+        resp = await client.get(f"/api/v1/workspaces/{ws['workspace_id']}/mcp/servers")
+
+    assert {s["name"]: s["plugin_name"] for s in resp.json()["servers"]} == {
+        "shipped": "market-data", "loose": None, "mine": None,
+    }
+
+
+@pytest.mark.asyncio
 async def test_list_keeps_a_server_switched_off_here_visible(client):
     # A server tombstoned in this workspace is dropped from the effective set
     # but must still render (greyed, with its toggle) so it can be switched

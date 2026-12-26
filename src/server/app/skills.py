@@ -31,6 +31,7 @@ from harness.agent.middleware.skills import (
 )
 from src.server.database.computer import get_computer_for_workspace
 from src.server.database.home_workspace import get_home_stand_in_id, is_home_id
+from src.server.database.new_workspace_disables import set_new_workspace_disable
 from src.server.database.user_skills import (
     delete_user_skill,
     get_user_skill,
@@ -45,6 +46,7 @@ from src.server.models.skill import (
     SkillInfo,
     SkillLimitsResponse,
     SkillMoveInput,
+    SkillNewWorkspacesInput,
     SkillSaveResult,
     SkillsResponse,
 )
@@ -284,6 +286,29 @@ async def patch_skill(
     # A rename an organization's skill holds gives way, as in the listings.
     overrides = free_overrides(await get_skill_command_overrides(user_id), catalog.names)
     return builtin_info(skill, enabled=name not in disabled, overrides=overrides)
+
+
+@router.patch("/{name}/new-workspaces")
+@handle_api_exceptions("set skill default for new workspaces", logger)
+async def set_skill_new_workspace_default(
+    name: str, body: SkillNewWorkspacesInput, user_id: CurrentUserId
+) -> dict:
+    """Choose whether workspaces created from now on start with this skill on.
+
+    For any skill every workspace gets: platform, the user's own or the
+    organization's. Each existing workspace keeps its own switch.
+    """
+    _validate_name_param(name)
+    own = False
+    if builtin_skill(name) is None:
+        own = await get_user_skill(user_id, name) is not None
+        if not own and (await catalog_delivery(user_id)).get(name) is None:
+            raise HTTPException(status_code=404, detail="Skill not found")
+    if not await set_new_workspace_disable(
+        user_id, "skill", name, disabled=not body.enabled, own_skill=own
+    ):
+        raise HTTPException(status_code=404, detail="Skill not found")
+    return {"name": name, "enabled_in_new_workspaces": body.enabled}
 
 
 @router.post("/{name}/move", response_model=SkillInfo)

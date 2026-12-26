@@ -72,7 +72,7 @@ import { useGroupChatPosts } from './useGroupChatPosts';
 
 // Preloadable, as a thread's: a lazy panel suspends on its first render even with its code in.
 // `mcp` and `plugins` are spare where a pack's code already loaded them, and needed where none did.
-const FilePanel = preloadableLazy(withCopy(() => import('../FilePanel'), ['mcp', 'plugins', 'publish', 'vault', ...__PACK_COPY_FILE_PANEL__]));
+const FilePanel = preloadableLazy(withCopy(() => import('../FilePanel'), ['publish', ...__PACK_COPY_FILE_PANEL__]));
 const loadFilePanel = FilePanel.preload;
 
 const NO_POSTS: never[] = [];

@@ -5,7 +5,7 @@ import { formatApiErrorDetail } from '@/api/errors';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { queryKeys } from '@/lib/queryKeys';
-import { getSandboxStats, installSandboxPackages, refreshWorkspace } from '../utils/api';
+import { getSandboxStats, installSandboxPackages } from '../utils/api';
 
 type Target = { id: string; workspaceId: string };
 
@@ -16,28 +16,6 @@ function useStats({ id, workspaceId }: Target) {
     staleTime: 30_000,
     retry: false,
   });
-}
-
-export function RefreshTools({ id, workspaceId }: Target) {
-  const { t } = useTranslation();
-  const client = useQueryClient();
-  const refresh = useMutation({
-    mutationFn: () => refreshWorkspace(workspaceId),
-    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.computers.workspaceStats(id, workspaceId) }),
-  });
-  return (
-    <div className="flex flex-wrap items-center gap-3 py-3 text-sm">
-      <Button size="sm" variant="outline" disabled={refresh.isPending} onClick={() => refresh.mutate()}>
-        {t('computer.options.refreshTools')}
-      </Button>
-      {refresh.isSuccess && <span role="status">
-        {refresh.data.refreshed_tools
-          ? t(refresh.data.skills_uploaded ? 'computer.options.refreshDone' : 'computer.options.toolsOnly')
-          : t(refresh.data.skills_uploaded ? 'computer.options.skillsOnly' : 'computer.options.refreshSkipped')}
-      </span>}
-      {refresh.isError && <span role="alert">{t('computer.options.refreshFailed')}</span>}
-    </div>
-  );
 }
 
 export function WorkspaceStats(target: Target) {

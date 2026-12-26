@@ -13,9 +13,8 @@ import { clearDenyPlan, onlyInPlan } from '../utils/scopeTargets';
  * everywhere minus its deny markers, so "everywhere" and "only in X" both
  * reduce to the per-workspace toggles whose current state differs from the
  * wanted one, and rows the action can't reach are left out of the run rather
- * than failed. On a row with a setting of its own for workspaces not created
- * yet, both also decide that: "everywhere" includes them, and "only in X"
- * excludes them. Only the endpoints and the eligibility rules differ per tab,
+ * than failed. Both also decide workspaces not created yet: "everywhere"
+ * includes them, and "only in X" excludes them. Only the endpoints and the eligibility rules differ per tab,
  * and those are what the adapter names.
  */
 
@@ -51,13 +50,12 @@ export interface ScopeBulkAdapter<T> {
   ) => Promise<unknown>;
   /**
    * Set whether workspaces created later start with a deny-eligible row on,
-   * or null when that is already the answer. "All workspaces" asks for on and
+   * or null when that is already the answer or the server cannot set it. "All workspaces" asks for on and
    * "only in" for off, each in the same target as the row's deny flips, so
    * the badge it leaves behind says what the button promised and a failure
-   * counts once, against the row. Absent on a tab whose rows always start on
-   * in a new workspace.
+   * counts once, against the row.
    */
-  newWorkspaces?: (row: T, on: boolean) => (() => Promise<unknown>) | null;
+  newWorkspaces: (row: T, on: boolean) => (() => Promise<unknown>) | null;
   /** Surface a workspace row to the user tier, or null if this row cannot.
    *  Absent on a tab with no workspace-tier rows. */
   promote?: (row: T) => (() => Promise<unknown>) | null;
@@ -92,7 +90,7 @@ export function useScopeBulk<T>(
     const homeId = adapter.homeWorkspaceId?.(row) ?? null;
     const reach = homeId ? [...liveWsIds, homeId] : liveWsIds;
     const plan = chosen ? onlyInPlan(markers, reach, chosen) : clearDenyPlan(markers, reach);
-    const setNew = adapter.newWorkspaces?.(row, chosen === null) ?? null;
+    const setNew = adapter.newWorkspaces(row, chosen === null);
     if (plan.length === 0 && !setNew) return null;
     return {
       key: adapter.key(row),

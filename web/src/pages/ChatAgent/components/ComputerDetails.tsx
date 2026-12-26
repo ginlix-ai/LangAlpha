@@ -1,9 +1,8 @@
 /** Shared by the Settings page and the in-chat computer dialog. */
-import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AppWindow, Blocks, BookOpen, ChevronLeft, ChevronRight, Cpu, Ellipsis, HardDrive, Network, Pencil, PackageSearch, SquareTerminal, Terminal, type LucideIcon } from 'lucide-react';
+import { AppWindow, ChevronLeft, ChevronRight, Cpu, Ellipsis, HardDrive, Network, Pencil, PackageSearch, SquareTerminal, Terminal, type LucideIcon } from 'lucide-react';
 
-import { withCopy } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { SettingsGroup } from '@/pages/Settings/components/SettingsLayout';
 import '@/pages/Settings/Settings.css';
@@ -28,7 +27,7 @@ import { SystemDependencies } from './SystemDependencies';
 import { RuntimeOptions } from './RuntimeOptions';
 import { RuntimeHealth } from './RuntimeHealth';
 import { RuntimeUpdateNote } from './RuntimeUpdateNote';
-import { PackageManager, RefreshTools, WorkspaceStats } from './WorkspaceControls';
+import { PackageManager, WorkspaceStats } from './WorkspaceControls';
 import { RuntimeSetting } from './RuntimeChoice';
 import { BrowserQualitySetting } from './BrowserQualitySetting';
 import { BrowserSigninsSetting } from './BrowserSigninsSetting';
@@ -61,9 +60,6 @@ import {
 } from './computerParts';
 import { railOrdinal } from './computerRailState';
 
-const McpTab = lazy(withCopy(async () => ({ default: (await import('./mcp/McpTab')).McpTab }), ['mcp', 'plugins', 'vault']));
-const SkillsTab = lazy(withCopy(async () => ({ default: (await import('./SkillsTab')).SkillsTab }), ['mcp', 'plugins']));
-
 type Translate = ReturnType<typeof useTranslation>['t'];
 
 interface ComputerDetailsProps {
@@ -74,7 +70,7 @@ interface ComputerDetailsProps {
   onBack: () => void;
   /** A direct opening names its origin in place of the computer rail. */
   backLabel?: string;
-  /** Only workspace entry points can configure this workspace's tools. */
+  /** The workspace it was opened from, whose packages and usage it can show. */
   workspaceId?: string;
   thisMac: ThisMac | null;
   showProvider: boolean;
@@ -141,8 +137,6 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
   ].filter(Boolean).join(' · ');
   const labels = {
     overview: computer.name,
-    mcp: t('computers:computer.page.mcp'),
-    skills: t('computers:computer.page.skills'),
     manage: t('computers:computer.page.manage'),
     runtime: t('computer.ssh.runtime'),
     dependencies: t('computers:computer.dependencies.title'),
@@ -223,12 +217,6 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
         </>
       ) : <h2 className="computer-page-title">{labels[page]}</h2>}
 
-      {workspace && page === 'mcp' && <RefreshTools {...workspace} />}
-      {workspaceId && (page === 'mcp' || page === 'skills') && (
-        <Suspense fallback={<Loader size={16} />}>
-          {page === 'mcp' ? <McpTab workspaceId={workspaceId} /> : <SkillsTab workspaceId={workspaceId} />}
-        </Suspense>
-      )}
       {page === 'dependencies' && (
         canInspectSystem
           ? <SystemDependencies id={computer.computer_id} />
@@ -277,12 +265,6 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
               : t('computers:computer.disk.unknown'))}
             {row('system', Cpu, summary || system)}
           </SettingsGroup>
-          {workspaceId && (
-            <SettingsGroup title={t('thread.workspace')}>
-              {row('mcp', Blocks, null)}
-              {row('skills', BookOpen, null)}
-            </SettingsGroup>
-          )}
         </div>
       )}
 
@@ -400,7 +382,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
   );
 }
 
-type DetailPage = 'overview' | 'manage' | 'runtime' | 'dependencies' | 'browser' | 'claude' | 'storage' | 'connection' | 'system' | 'check' | 'mcp' | 'skills';
+type DetailPage = 'overview' | 'manage' | 'runtime' | 'dependencies' | 'browser' | 'claude' | 'storage' | 'connection' | 'system' | 'check';
 
 function DetailRow({ icon: Icon, label, value, target, onOpen }: {
   icon: LucideIcon; label: string; value: ReactNode; target: DetailPage; onOpen: (page: DetailPage) => void;

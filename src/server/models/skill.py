@@ -33,6 +33,9 @@ class SkillInfo(BaseModel):
     # Workspaces where an all-workspaces skill is switched off (deny-list) —
     # populated in the all-scopes view only, for the "active in" checklist.
     disabled_workspace_ids: list[str] = Field(default_factory=list)
+    # Whether a workspace created from now on starts with it on: likewise the
+    # all-scopes view only, and never of a workspace-tier row.
+    enabled_in_new_workspaces: bool = True
     # An organization catalog skill (origin "org"): the item and the version
     # delivered, a draft for the item's maintainers.
     catalog_item_id: str | None = None
@@ -54,6 +57,14 @@ class SkillEnabledInput(BaseModel):
 
     enabled: bool | None = None
     command: str | None = None
+
+
+class SkillNewWorkspacesInput(BaseModel):
+    """PATCH body: whether workspaces created from now on start with it on."""
+
+    enabled: bool
+
+    model_config = {"extra": "forbid"}
 
 
 class SkillFile(BaseModel):

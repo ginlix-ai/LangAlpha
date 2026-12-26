@@ -763,9 +763,9 @@ class EffectiveServer(BaseModel):
     # row or the account-wide user disable — the latter renders read-only here
     # ("disabled for your account", managed in Plugins).
     disabled_scope: Optional[Literal["workspace", "user"]] = None
-    # Inherited rows installed by a plugin: the owning plugin's name, display
-    # only. Deliberately never on MCPServerConfig — provenance must not enter
-    # the config blob round-trip.
+    # The plugin a row came with, installed or shipped with the app, display
+    # only: the workspace's list groups by it. Deliberately never on
+    # MCPServerConfig — provenance must not enter the config blob round-trip.
     plugin_name: Optional[str] = None
 
 
@@ -914,6 +914,9 @@ class BuiltinServer(BaseModel):
     plugin_enabled: Optional[bool] = None
     # Workspaces with a disable-marker for this builtin — all-scopes view only.
     disabled_workspace_ids: list[str] = Field(default_factory=list)
+    # Whether a workspace created from now on starts with it on, as a catalog
+    # row says of itself — all-scopes view only.
+    enabled_in_new_workspaces: bool = True
 
 
 class BuiltinServerList(BaseModel):

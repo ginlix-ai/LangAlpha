@@ -9,11 +9,13 @@ import type { PluginListSurface } from '../hooks/usePluginListSurface';
 const api = vi.hoisted(() => ({
   setWorkspaceMcpServerEnabled: vi.fn(async () => ({})),
   setMcpCatalogServerNewWorkspaces: vi.fn(async () => ({})),
+  setBuiltinMcpServerNewWorkspaces: vi.fn(async () => ({})),
 }));
 vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   setWorkspaceMcpServerEnabled: api.setWorkspaceMcpServerEnabled,
   setMcpCatalogServerNewWorkspaces: api.setMcpCatalogServerNewWorkspaces,
+  setBuiltinMcpServerNewWorkspaces: api.setBuiltinMcpServerNewWorkspaces,
 }));
 vi.mock('@/pages/ChatAgent/utils/api/workspaces', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -26,15 +28,35 @@ import { useMcpBulkActions } from '../hooks/useMcpBulkActions';
 beforeEach(() => {
   api.setWorkspaceMcpServerEnabled.mockClear();
   api.setMcpCatalogServerNewWorkspaces.mockClear();
+  api.setBuiltinMcpServerNewWorkspaces.mockClear();
 });
 
 /**
  * Bulk "All workspaces" has to reach the workspaces not created yet too, or a
  * server added from a workspace keeps a badge reading "2 workspaces" after the
- * button promised all of them. Only user rows have the setting, and only the
- * ones whose flag is off need the call.
+ * button promised all of them. Only the rows whose flag is off need the call.
  */
 describe('useMcpBulkActions: All workspaces', () => {
+  it("sets a built-in's choice for new workspaces, and leaves a server that cannot keep one", async () => {
+    const builtin = (name: string, kept?: boolean): BuiltinMcpServer => ({
+      name, description: '', transport: 'stdio', enabled: true, enabled_in_new_workspaces: kept,
+    });
+    const run = vi.fn<(targets: BulkTarget[]) => void>();
+    const surface = {
+      selection: { selected: new Set(['builtin:kept_out', 'builtin:older']) },
+      run,
+    } as unknown as PluginListSurface;
+    const { result } = renderHookWithProviders(() =>
+      useMcpBulkActions({
+        builtins: [builtin('kept_out', false), builtin('older')], catalog: [], surface, workspaces: [],
+      }),
+    );
+    expect(result.current.scope.everywhereCount).toBe(1);
+    result.current.scope.onEverywhere();
+    for (const target of run.mock.calls[0][0]) await target.run();
+    expect(api.setBuiltinMcpServerNewWorkspaces.mock.calls).toEqual([['kept_out', true]]);
+  });
+
   it('turns new workspaces on beside the deny clears, on user rows that start off', async () => {
     const workspaces = [
       { id: 'ws-a', name: 'Alpha' },

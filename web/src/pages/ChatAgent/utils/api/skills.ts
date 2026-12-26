@@ -35,6 +35,9 @@ export interface SkillInfo {
   /** Workspaces where an all-workspaces skill is switched off (deny-list);
    * populated in the all-scopes view only. */
   disabled_workspace_ids?: string[];
+  /** Whether a workspace created later starts with it on; all-scopes view
+   * only, and absent from a server that cannot set it. */
+  enabled_in_new_workspaces?: boolean;
   /** An `org` row's catalog item and the version delivered. */
   catalog_item_id?: string | null;
   catalog_version?: number | null;
@@ -117,6 +120,15 @@ export async function uploadSkill(
 export async function setSkillEnabled(name: string, enabled: boolean): Promise<SkillInfo> {
   const { data } = await api.patch<SkillInfo>(
     `/api/v1/skills/${encodeURIComponent(name)}`,
+    { enabled },
+  );
+  return data;
+}
+
+/** What a workspace created later starts with; touches no existing one. */
+export async function setSkillNewWorkspaces(name: string, enabled: boolean) {
+  const { data } = await api.patch(
+    `/api/v1/skills/${encodeURIComponent(name)}/new-workspaces`,
     { enabled },
   );
   return data;

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   argsChanged,
+  configWithEdits,
   discoverySecretsForced,
   draftArgv,
   draftBlankKeyPath,
@@ -20,6 +21,7 @@ import {
   type Draft,
   type DraftMeta,
 } from '../mcpServerDraft';
+import { parseMcpServersJson } from '../mcpImport';
 import { newHeaderRow, nextRowId, type HeaderRow } from '../McpKeyValueEditor';
 
 const META: DraftMeta = {
@@ -377,5 +379,59 @@ describe('mcpServerDraft: what blocks a save as an unfilled stand-in', () => {
     // A stand-in typed into the edit is still one.
     const typed = envChanged(edited, [...edited.env, { id: nextRowId(), key: 'NEW', value: 'your-token' }]);
     expect(draftStandIns(typed, saved).env.size).toBe(1);
+  });
+});
+
+describe('configWithEdits', () => {
+  const config = JSON.stringify({
+    mcpServers: {
+      one: { url: 'https://one.example.com/mcp', headers: { 'X-Key': 'old' }, note: 'kept' },
+      two: { command: 'npx', args: ['-y', 'two'] },
+    },
+  });
+  const open = () => {
+    const draft = entryChanged(initialDraft(null), config);
+    if (draft.kind !== 'remote' || !draft.filled) throw new Error('not filled');
+    return { draft, filled: draft.filled };
+  };
+  const servers = (text: string) => JSON.parse(text).mcpServers;
+
+  it('passes an untouched config on as it was pasted', () => {
+    const { draft, filled } = open();
+    expect(configWithEdits(filled, draftPayload(draft, { ...META, name: 'one' }))).toBe(config);
+  });
+
+  it('carries what the form changed, and leaves the other servers alone', () => {
+    const { draft, filled } = open();
+    const edited = headersChanged(draft, [
+      { id: nextRowId(), choice: 'custom', customName: 'X-Key', inner: 'new' },
+    ]);
+    const out = servers(configWithEdits(filled, draftPayload(edited, { ...META, name: 'uno' })));
+    expect(Object.keys(out)).toEqual(['uno', 'two']);
+    expect(out.uno).toMatchObject({ url: 'https://one.example.com/mcp', headers: { 'X-Key': 'new' } });
+    expect(out.two).toEqual({ command: 'npx', args: ['-y', 'two'] });
+  });
+
+  it('never takes the name of another server in the config', () => {
+    const { draft, filled } = open();
+    const out = servers(configWithEdits(filled, draftPayload(draft, { ...META, name: 'two' })));
+    expect(Object.keys(out)).toEqual(['one', 'two']);
+    expect(out.two.command).toBe('npx');
+  });
+
+  it.each(['two_api', 'two-api'])('counts %s as taken by what the import would make of it', (name) => {
+    const text = JSON.stringify({ mcpServers: { one: { url: 'https://one.example.com/mcp' }, 'two-api': { command: 'npx' } } });
+    const draft = entryChanged(initialDraft(null), text);
+    if (draft.kind !== 'remote' || !draft.filled) throw new Error('not filled');
+    const out = servers(configWithEdits(draft.filled, draftPayload(draft, { ...META, name })));
+    expect(Object.keys(out)).toEqual(['one', 'two-api']);
+  });
+
+  it.each(['servers', 'mcpServers', 'mcp_servers'])('keeps the others when one of a bare map is named %s', (name) => {
+    const text = JSON.stringify({ one: { url: 'https://one.example.com/mcp' }, two: { command: 'npx' } });
+    const draft = entryChanged(initialDraft(null), text);
+    if (draft.kind !== 'remote' || !draft.filled) throw new Error('not filled');
+    const out = configWithEdits(draft.filled, draftPayload(draft, { ...META, name }));
+    expect(parseMcpServersJson(out).servers.map((s) => s.originalName)).toEqual([name, 'two']);
   });
 });
