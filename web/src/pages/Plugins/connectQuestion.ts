@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { registerAuthReset } from '@/lib/authResets';
 import type { ResolvedConnect } from './hooks/useMcpOauthActions';
+import type { OwnClientAsk, OwnOauthClient } from '@/pages/ChatAgent/utils/api/mcpOauth';
 import { withCopy } from '@/i18n';
 
 /**
@@ -21,8 +22,11 @@ export interface ConnectQuestion {
   /** The answer is in and the sign-in is starting: the dialog stays up, busy,
    *  until the page leaves or the start fails. */
   starting: boolean;
+  /** Set once the vendor turned out to take only a client the user registered
+   *  there: the question is then for that client. */
+  ownClient?: OwnClientAsk;
   /** Go ahead, on the terms the dialog collected. */
-  answer: (grantedCapabilities?: string[]) => void;
+  answer: (grantedCapabilities?: string[], oauthClient?: OwnOauthClient) => void;
   /** Take the question back. */
   cancel: () => void;
 }
@@ -60,7 +64,7 @@ export function useConnectQuestion(): ConnectQuestion | null {
 }
 
 /** The dialog that answers, in its own chunk: most sessions never ask. */
-export const loadConnectConsent = withCopy(() => import('./components/ConnectConsent'), ['mcp', 'plugins']);
+export const loadConnectConsent = withCopy(() => import('./components/ConnectConsent'), ['mcp', 'models', 'plugins', 'setup', 'vault']);
 
 /** Warm the dialog's chunk, so a question opens on the click that raised it. */
 export function preloadConnectConsent(): void {

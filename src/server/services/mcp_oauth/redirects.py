@@ -37,6 +37,8 @@ class CallbackError(StrEnum):
     ISSUER_MISMATCH = "issuer_mismatch"
     BLOCKED_ENDPOINT = "blocked_endpoint"
     TOKEN_EXCHANGE_FAILED = "token_exchange_failed"
+    # The same, for a client the user registered: theirs to correct.
+    OWN_CLIENT_REFUSED = "own_client_refused"
     SERVER_CHANGED = "server_changed"
     # A sign-in that was to save its server could not: the server refused the
     # new token, the name was taken meanwhile, the install failed. The

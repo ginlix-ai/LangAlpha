@@ -201,6 +201,8 @@ async def upsert_connection(
                              <> 'refresh_ambiguous'
                          AND user_mcp_oauth_connections.as_metadata->>'issuer'
                              IS NOT DISTINCT FROM EXCLUDED.as_metadata->>'issuer'
+                         AND user_mcp_oauth_connections.as_metadata->>'token_endpoint'
+                             IS NOT DISTINCT FROM EXCLUDED.as_metadata->>'token_endpoint'
                          AND user_mcp_oauth_connections.server_url
                              = EXCLUDED.server_url
                          AND user_mcp_oauth_connections.client_info->>'client_id'
@@ -227,11 +229,8 @@ async def upsert_connection(
                     -- reconnect lands on this same row and must go
                     -- revoked→connected, which is why a freshly consented
                     -- bundle is written here rather than through mark_status
-                    -- and its terminal guard. The residual interleaving —
-                    -- a revoke between the callback's catalog re-read and this
-                    -- write, ~1ms — is accepted: the resurrected row cannot
-                    -- serve (its grants stay revoked and URL binding fails at
-                    -- resolution), it is only visible to the refresh sweeper.
+                    -- and its terminal guard. The callback refuses one the
+                    -- user gave up meanwhile (``connect._given_up``).
                     status = EXCLUDED.status,
                     updated_at = NOW()
                 RETURNING connection_id
@@ -478,7 +477,8 @@ async def mark_status(
     ``revoked`` also drops every credential the row holds: both tokens and the
     client secret, and the registration that secret belongs to, which is no use
     without it. A public client's registration is kept for the next connect to
-    reuse. Nothing reads a revoked row's tokens, so keeping them only kept them
+    reuse, unless the user entered it: a disconnect is how they change it.
+    Nothing reads a revoked row's tokens, so keeping them only kept them
     exposed.
     """
     status = ConnectionStatus(status)  # rejects anything outside the vocabulary
@@ -493,8 +493,10 @@ async def mark_status(
                     refresh_token = CASE WHEN %s THEN NULL ELSE refresh_token END,
                     -- The right-hand sides read the row as it was, so this
                     -- tests the secret being dropped beside it.
-                    client_info = CASE WHEN %s AND client_secret IS NOT NULL
-                        THEN NULL ELSE client_info END,
+                    client_info = CASE WHEN %s AND (
+                            client_secret IS NOT NULL
+                            OR client_info->>'user_provided' = 'true'
+                        ) THEN NULL ELSE client_info END,
                     client_secret = CASE WHEN %s THEN NULL ELSE client_secret END
                 WHERE connection_id = %s
                   AND (status <> 'revoked' OR %s::text = 'revoked')

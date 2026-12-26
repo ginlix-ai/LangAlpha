@@ -339,3 +339,40 @@ describe('useMcpBulkActions: a plugin that is off', () => {
     ]);
   });
 });
+
+/**
+ * Removing a Google server forgets its sign-in here and leaves the access
+ * standing at Google, which only the user can end, so the bulk confirm has to
+ * say so as the row's own does.
+ */
+describe('useMcpBulkActions: removing a Google server', () => {
+  const google = 'https://drivemcp.googleapis.com/mcp/v1';
+  const confirmFor = (...catalog: ReturnType<typeof catalogServer>[]) => {
+    const surface = {
+      selection: { selected: new Set(catalog.map((s) => `catalog:${s.name}`)) },
+      run: vi.fn(),
+    } as unknown as PluginListSurface;
+    const { result } = renderHookWithProviders(() =>
+      useMcpBulkActions({ builtins: [], catalog, surface, workspaces: [] }),
+    );
+    return result.current.actions.find((action) => action.id === 'delete')?.confirmMessage;
+  };
+
+  it('says the access stays at Google when a signed-in one is going', () => {
+    expect(
+      confirmFor(
+        catalogServer({ name: 'other' }),
+        catalogServer({ name: 'drive', url: google, oauth_status: 'connected' }),
+      ),
+    ).toMatch(/^Remove 2 connectors\?.*myaccount\.google\.com\/connections/);
+  });
+
+  it('leaves it out for one never signed in to, or one that is kept', () => {
+    expect(
+      confirmFor(
+        catalogServer({ name: 'unsigned', url: google }),
+        catalogServer({ name: 'kept', url: google, oauth_status: 'connected', plugin_name: 'wind' }),
+      ),
+    ).toBe('Remove 1 connector? Every workspace stops using it right away.');
+  });
+});

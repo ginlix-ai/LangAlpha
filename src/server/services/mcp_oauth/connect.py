@@ -55,6 +55,8 @@ from src.server.database.egress_grants import apply_consent_to_active_grants
 from src.server.database.mcp_config_version import bump_user_workspaces_mcp_version
 from src.server.database.mcp_descriptions import drop_descriptions
 from src.server.database.mcp_oauth import (
+    ConnectionStatus,
+    ConnectionSummary,
     RefreshBundle,
     Unreadable,
     get_connection,
@@ -89,6 +91,14 @@ from src.server.services.mcp_oauth.http import (
     oauth_http_client,
     pinned_request,
     pinned_send,
+)
+from src.server.services.mcp_oauth.own_client import (
+    OwnClient,
+    authorize_extras,
+    client_info_for,
+    guide_for,
+    is_own_client,
+    scope_to_ask,
 )
 from src.server.services.mcp_oauth.redirects import (
     DEFAULT_RETURN_TO,
@@ -133,6 +143,34 @@ _PROBE_HEADERS = {
 
 class McpOAuthError(Exception):
     """A connect-flow step failed in a way the caller should surface."""
+
+
+class OwnClientNeeded(McpOAuthError):
+    """The sign-in needs a client the user registers at the vendor.
+
+    ``detail`` is what the form that asks for one shows: the callback address
+    to register, where the client's secret will be sent (the server's own
+    metadata names it, so a look-alike's shows here; the form sends it back and
+    a start that finds another asks again), and what is known of the vendor.
+    """
+
+    def __init__(
+        self, server_url: str, redirect_uri: str, as_metadata: OAuthMetadata
+    ) -> None:
+        super().__init__(
+            f"{_SIGN_IN_NOT_SET_UP}: its authorization server only takes an "
+            "OAuth client registered there in advance."
+        )
+        guide = guide_for(server_url)
+        self.detail = {
+            "code": "mcp_oauth_client_required",
+            "message": str(self),
+            "redirect_uri": redirect_uri,
+            "token_endpoint": str(as_metadata.token_endpoint),
+            "vendor": guide.vendor if guide else None,
+            "docs_url": guide.docs_url if guide else None,
+            "scope": guide.scope if guide else None,
+        }
 
 
 class McpServerNotFound(McpOAuthError):
@@ -228,6 +266,10 @@ class ConnectState(BaseModel):
     # ``services.mcp_saves``). A build without the field reads such a record as
     # a reconnect, finds no row, and answers SERVER_CHANGED, writing nothing.
     pending: bool = False
+    # When the row had been disconnected as this started, "" for one that had
+    # not. A later disconnect is told by it (``_given_up``). None is a record
+    # from a build that did not say, which is not held to it.
+    revoked_at: str | None = None
     # ``code_verifier`` and a non-empty ``client_secret`` are held encrypted
     # with the at-rest key (``seal_texts``) and opened by the claim, so Redis
     # never holds either in the clear. False reads a record from a build that
@@ -540,13 +582,19 @@ _REGISTRATION_BINDING = (
     "token_endpoint",
 )
 
+# What still binds a client nobody registers here, the user's own.
+_SPENT_AT = ("issuer", "authorization_endpoint", "token_endpoint")
+
 # A registration answered with one of these needs its secret at the token
 # endpoint; ``none`` and an unstated method do not say.
 _SECRET_AUTH_METHODS = frozenset({"client_secret_basic", "client_secret_post"})
 
 
 def _registered_elsewhere(
-    existing, server_url: str, as_metadata: OAuthMetadata
+    existing,
+    server_url: str,
+    as_metadata: OAuthMetadata,
+    binding: tuple[str, ...] = _REGISTRATION_BINDING,
 ) -> str | None:
     """What differs between a stored registration's binding and this connect's,
     or None when all of it matches. A value the row does not record differs:
@@ -559,13 +607,48 @@ def _registered_elsewhere(
     if not existing.server_url or existing.server_url != server_url:
         return "server URL"
     current = as_metadata.model_dump(mode="json", exclude_none=True)
-    for field in _REGISTRATION_BINDING:
+    for field in binding:
         if field == "registration_endpoint" and not current.get(field):
             continue
         stored = existing.as_metadata.get(field)
         if not stored or stored != current.get(field):
             return field
     return None
+
+
+def _saved_own_client(
+    existing: RefreshBundle | Unreadable | None,
+    server_url: str,
+    as_metadata: OAuthMetadata,
+    redirect_uri: str,
+) -> OwnClient | None:
+    """The client the user entered on an earlier connect, where it still fits.
+
+    Whether the server registers clients by now is not asked: the user's choice
+    outlives that. A callback the client was not entered for is, since the
+    vendor refuses one it does not list; loopback ports differ on every start
+    and count as one (RFC 8252 section 7.3).
+    """
+    if existing is None or isinstance(existing, Unreadable):
+        return None
+    if not is_own_client(existing.client_info):
+        return None
+    if _registered_elsewhere(existing, server_url, as_metadata, _SPENT_AT) is not None:
+        return None
+    stored = OAuthClientInformationFull.model_validate(existing.client_info)
+    if stored.token_endpoint_auth_method in _SECRET_AUTH_METHODS and not existing.client_secret:
+        return None
+    entered_for = [str(u) for u in stored.redirect_uris or []]
+    if redirect_uri not in entered_for and not (
+        sanitize_loopback_redirect(redirect_uri)
+        and any(map(sanitize_loopback_redirect, entered_for))
+    ):
+        return None
+    return OwnClient(
+        client_id=stored.client_id or "",
+        client_secret=existing.client_secret,
+        scope=stored.scope,
+    )
 
 
 async def _register_client(
@@ -577,10 +660,13 @@ async def _register_client(
     as_metadata: OAuthMetadata,
     client_metadata: OAuthClientMetadata,
     auth_base_url: str,
+    own_client: OwnClient | None = None,
 ) -> _Registration:
-    """Identify this client to the AS: by hosted document where it takes one, else DCR.
+    """Identify this client to the AS: by the user's own client, just entered
+    or saved (``_saved_own_client``), by hosted document where the AS takes one,
+    else DCR.
 
-    CIMD comes first and consults nothing stored. A URL-based client_id is one
+    CIMD comes before DCR and reuses nothing stored. A URL-based client_id is one
     value for every user and every authorization server, so there is no
     registration to reuse, and a client_id left over from DCR against a server
     that has since advertised CIMD is precisely what must not be reused.
@@ -595,6 +681,27 @@ async def _register_client(
     callback and the AS rejects every authorize request with no path back
     in-product.
     """
+    redirect_uri = str((client_metadata.redirect_uris or [""])[0])
+    if own_client and own_client.token_endpoint != str(as_metadata.token_endpoint):
+        raise OwnClientNeeded(server_url, redirect_uri, as_metadata)
+    existing = await get_refresh_bundle(user_id, server_name)
+    own = own_client or _saved_own_client(
+        existing, server_url, as_metadata, redirect_uri
+    )
+    if own is not None:
+        return _Registration(
+            client_info_for(own, as_metadata, redirect_uri),
+            scope_to_ask(own.scope, client_metadata.scope, as_metadata),
+        )
+    stored_row = existing.summary if isinstance(existing, Unreadable) else existing
+    if (
+        stored_row is not None
+        and is_own_client(stored_row.client_info)
+        and same_consented_url(stored_row.server_url, server_url)
+    ):
+        # One that no longer fits is theirs to replace, not ours: a client
+        # this app makes may be one they do not allow. A disconnect clears it.
+        raise OwnClientNeeded(server_url, redirect_uri, as_metadata)
     metadata_url = _client_metadata_url()
     if should_use_client_metadata_url(as_metadata, metadata_url):
         logger.info(
@@ -607,7 +714,6 @@ async def _register_client(
                 redirect_uris=client_metadata.redirect_uris,
             )
         )
-    existing = await get_refresh_bundle(user_id, server_name)
     if isinstance(existing, Unreadable):
         # Stored under an earlier key: its secret is lost, so the client is no
         # use, and a new registration lets the reconnect replace the row.
@@ -618,7 +724,7 @@ async def _register_client(
             server_name, user_id, key=(user_id, server_name),
         )
         existing = None
-    if existing and existing.client_info:
+    if existing and existing.client_info and not is_own_client(existing.client_info):
         try:
             stored = OAuthClientInformationFull.model_validate(existing.client_info)
             if _is_metadata_document_id(stored.client_id):
@@ -694,11 +800,15 @@ async def _register_client(
                 server_name,
             )
     if as_metadata.registration_endpoint is None:
-        raise McpOAuthError(
-            "This authorization server does not support Dynamic Client "
-            "Registration. If it advertises a client metadata document, set "
-            "MCP_CLIENT_METADATA_URL to one this deployment serves."
+        # For the operator: a server that reads client metadata documents needs
+        # no client from the user once MCP_CLIENT_METADATA_URL is set.
+        logger.info(
+            "[mcp_oauth] %s registers no clients (reads metadata documents: %s); "
+            "asking the user for one",
+            server_name,
+            bool(as_metadata.client_id_metadata_document_supported),
         )
+        raise OwnClientNeeded(server_url, redirect_uri, as_metadata)
     request = create_client_registration_request(
         as_metadata, client_metadata, auth_base_url
     )
@@ -927,6 +1037,22 @@ async def _supersede_inflight(user_id: str, scope: str, state: str) -> None:
         )
 
 
+def _revoked_at(row: ConnectionSummary | None) -> str:
+    if row is None or row.status != ConnectionStatus.REVOKED:
+        return ""
+    return row.updated_at.isoformat()
+
+
+def _given_up(record: ConnectState, row: ConnectionSummary | None) -> bool:
+    """Whether the user disconnected, or deleted, the server while this connect
+    was out. Finishing would put back the client's secret and the tokens they
+    gave up. Read off the row, which outlives a disconnect, a delete and a
+    same-name recreate, so it holds whichever worker took either request."""
+    if record.revoked_at is None:
+        return False
+    return _revoked_at(row) not in ("", record.revoked_at)
+
+
 async def _is_superseded(user_id: str, scope: str, state: str) -> bool:
     """Whether a newer connect for this scope started while this one was out.
 
@@ -1075,6 +1201,7 @@ async def start_connect(
     loopback_redirect: str | None = None,
     expected_url: str | None = None,
     granted_capabilities: Sequence[str] | None = None,
+    own_client: OwnClient | None = None,
 ) -> StartedConnect:
     """Phase 1: discovery + DCR + state/PKCE persist.
 
@@ -1108,6 +1235,7 @@ async def start_connect(
         web_origin=web_origin,
         loopback_redirect=loopback_redirect,
         granted_capabilities=granted_capabilities,
+        own_client=own_client,
     )
 
 
@@ -1119,6 +1247,7 @@ async def start_pending_connect(
     web_origin: str | None = None,
     loopback_redirect: str | None = None,
     granted_capabilities: Sequence[str] | None = None,
+    own_client: OwnClient | None = None,
 ) -> StartedConnect:
     """Phase 1 for a server the sign-in itself saves (see ``services.mcp_saves``).
 
@@ -1134,6 +1263,7 @@ async def start_pending_connect(
         loopback_redirect=loopback_redirect,
         granted_capabilities=granted_capabilities,
         pending=prepared,
+        own_client=own_client,
     )
 
 
@@ -1152,6 +1282,7 @@ async def start_sign_in(
     loopback_redirect: str | None,
     granted_capabilities: Sequence[str] | None,
     pending: PreparedSignIn | None = None,
+    own_client: OwnClient | None = None,
 ) -> StartedConnect:
     # Before the first packet leaves, not at the end beside the record it
     # feeds. This raises for a caller that named no selection, and raising it
@@ -1172,6 +1303,21 @@ async def start_sign_in(
     # state record alike — an AS is entitled to compare all three, and the token
     # exchange in phase 2 reads it back from that record.
     redirect_uri = sanitize_loopback_redirect(loopback_redirect) or callback_uri()
+    # The state record's secrets are sealed with the at-rest key, and the
+    # connection is stored under it.
+    if not encryption_configured():
+        refused(
+            logger, "mcp_oauth.encryption_key",
+            "[mcp_oauth] refusing the sign-in for %s: no at-rest encryption key "
+            "is configured; set BYOK_ENCRYPTION_KEY",
+            server_name, key="BYOK_ENCRYPTION_KEY",
+        )
+        raise McpOAuthError(
+            f"{_SIGN_IN_NOT_SET_UP}: this deployment has no at-rest "
+            "encryption key (BYOK_ENCRYPTION_KEY) to store it under."
+        )
+    # Before the stored client is read, so a disconnect after either is seen.
+    revoked_at = _revoked_at(await get_connection(user_id, server_name))
     async with oauth_http_client() as client:
         try:
             prm, as_metadata, auth_server_url, www_scope = await _discover(
@@ -1244,19 +1390,6 @@ async def start_sign_in(
                 key=urlsplit(authorize_endpoint).hostname,
             )
             raise McpOAuthError(f"Refusing authorization endpoint: {e}")
-        # The state record's secrets are sealed with the at-rest key, and the
-        # connection is stored under it.
-        if not encryption_configured():
-            refused(
-                logger, "mcp_oauth.encryption_key",
-                "[mcp_oauth] refusing the sign-in for %s: no at-rest encryption key "
-                "is configured; set BYOK_ENCRYPTION_KEY",
-                server_name, key="BYOK_ENCRYPTION_KEY",
-            )
-            raise McpOAuthError(
-                f"{_SIGN_IN_NOT_SET_UP}: this deployment has no at-rest "
-                "encryption key (BYOK_ENCRYPTION_KEY) to store it under."
-            )
 
         client_info, authorize_scope = await _register_client(
             client,
@@ -1266,6 +1399,7 @@ async def start_sign_in(
             as_metadata=as_metadata,
             client_metadata=client_metadata,
             auth_base_url=context.get_authorization_base_url(server_url),
+            own_client=own_client,
         )
 
     pkce = PKCEParameters.generate()
@@ -1305,6 +1439,7 @@ async def start_sign_in(
         # explicit consent so the grant is durable.
         if "offline_access" in effective_scope.split():
             params["prompt"] = "consent"
+    params.update(authorize_extras(as_metadata))
 
     record = await _seal(ConnectState(
         user_id=user_id,
@@ -1333,7 +1468,14 @@ async def start_sign_in(
         client_secret=client_info.client_secret or "",
         granted_capabilities=consented,
         pending=pending is not None,
+        revoked_at=revoked_at,
     ))
+    # Discovery and registration are round trips, room for a disconnect and a new
+    # connect after it, which parking this one would retire.
+    if _given_up(record, await get_connection(user_id, server_name)):
+        raise McpOAuthError(
+            "This server was disconnected while the sign-in was starting. Try again."
+        )
     if pending is not None:
         # Before the state record, so no callback can claim a state whose
         # payload is not there yet.
@@ -1453,6 +1595,8 @@ class ReconnectFinish:
     async def write(self, store: StoreConnection) -> None:
         try:
             await store()
+        except CallbackFailed:
+            raise
         except Exception:
             logger.exception(
                 "[mcp_oauth] could not settle consent for user=%s server=%s; "
@@ -1657,6 +1801,8 @@ async def complete_callback(
         # up pointing at, which is the whole failure the marker exists to prevent.
         if await _is_superseded(record.user_id, scope, state):
             return _fail(CallbackError.INVALID_STATE)
+        if _given_up(record, await get_connection(record.user_id, server_name)):
+            return _fail(CallbackError.INVALID_STATE)
 
         as_metadata = OAuthMetadata.model_validate(record.as_metadata)
         try:
@@ -1710,6 +1856,8 @@ async def complete_callback(
                 logger.warning("[mcp_oauth] token hop blocked: %s", e)
                 return _fail(CallbackError.BLOCKED_ENDPOINT)
             logger.warning("[mcp_oauth] token exchange for %s: %s", server_name, e)
+            if e.client_refused and is_own_client(record.client_info):
+                return _fail(CallbackError.OWN_CLIENT_REFUSED)
             return _fail(CallbackError.TOKEN_EXCHANGE_FAILED)
         except Exception:
             logger.exception("[mcp_oauth] token exchange errored for %s", server_name)
@@ -1773,6 +1921,10 @@ async def complete_callback(
                     # An unreadable bundle is revoked by this read, before the
                     # write below could keep its old refresh token.
                     replaced = await settled_bundle(before.connection_id, conn=db)
+                    # Under the same key a disconnect takes, so one that came
+                    # during the exchange is seen here or waits for this write.
+                    if _given_up(record, replaced):
+                        raise CallbackFailed(CallbackError.INVALID_STATE)
                 connection_id = await upsert_connection(
                     record.user_id,
                     server_name,

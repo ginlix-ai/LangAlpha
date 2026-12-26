@@ -30,7 +30,7 @@ import re
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Iterable, Literal, Mapping
-from urllib.parse import unquote_plus, urlsplit
+from urllib.parse import parse_qsl, unquote_plus, urlsplit
 
 import httpx2
 from mcp.client import Client
@@ -51,6 +51,7 @@ from src.server.services.mcp_oauth.http import (
     pinned_discovery_client,
     pinned_request,
 )
+from src.server.services.mcp_oauth.own_client import lists_before_sign_in
 from src.server.services.mcp_oauth.tokens import PROTOCOL_VERSION
 from src.utils.egress_guard import (
     EgressBlockedError,
@@ -215,6 +216,10 @@ def resolve_header_refs(
         resolved[key] = expanded
     return resolved, missing
 
+
+# Google takes a credential in the query under these, and then no sign-in. By
+# name, since its other parameters can hold a long value too.
+_GOOGLE_QUERY_CREDENTIALS = frozenset({"key", "access_token"})
 
 # Header names that carry a credential beside the ones ``looks_like_secret``
 # reads as one: "key" anywhere in the name (its test wants the bare word), and
@@ -493,6 +498,19 @@ async def _preflight(
                 error=f"the server refused the handshake: {refusal}",
             ),
             auth,
+        )
+    if (
+        not credential
+        and lists_before_sign_in(url)
+        and not any(k in _GOOGLE_QUERY_CREDENTIALS for k, _ in parse_qsl(urlsplit(url).query))
+        and await _oauth_metadata_behind(url, secrets)
+    ):
+        return (
+            ProbeOutcome(
+                ok=False, auth="oauth", http_status=status,
+                error="it lists its tools openly but wants an OAuth connection to use them",
+            ),
+            "oauth",
         )
     return None, ("credential" if credential else "none")
 

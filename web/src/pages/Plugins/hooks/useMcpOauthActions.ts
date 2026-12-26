@@ -1,4 +1,4 @@
-import { createElement, useEffect, useState } from 'react';
+import { createElement, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { ToastAction } from '@/components/ui/toast';
@@ -14,11 +14,13 @@ import {
   LoopbackRequiredError,
   apiErrorStatus,
   formatApiErrorDetail,
+  mcpOwnClientNeeded,
   mcpSignInNeeded,
   startMcpOauth,
   startPendingMcpOauth,
   type McpOauthStart,
   type McpPendingStart,
+  type OwnOauthClient,
   type PendingSignIn,
 } from '@/pages/ChatAgent/utils/api';
 import {
@@ -34,6 +36,7 @@ import {
   setConnectQuestion,
   useConnectQuestion,
 } from '../connectQuestion';
+import { atGoogle } from '../googleAccess';
 import { useVendorOf } from './useVendorOf';
 
 /** One row's request to connect, and the steps that belong to that row alone. */
@@ -300,13 +303,16 @@ export function useMcpOauthActions({
   // surface that can ask warms it, so the first question opens on the click.
   useEffect(preloadConnectConsent, []);
   // A surface that goes takes its question with it. A run already answered
-  // goes on, as one always has: it owns the row, not the surface.
-  useEffect(
-    () => () => {
+  // goes on, as one always has: it owns the row, not the surface. What it can
+  // no longer do is ask something new, which nobody is there to have asked.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
       if (readConnectQuestion()?.owner === me) setConnectQuestion(null);
-    },
-    [me],
-  );
+    };
+  }, [me]);
 
   // A connect leaves its row connecting across the navigation on purpose, and
   // a bfcache restore brings that state back with the page. The flow it shows
@@ -391,11 +397,15 @@ export function useMcpOauthActions({
    * on screen, and mirroring it into state here would be a second copy that
    * could disagree with the toggles the user is looking at.
    */
-  function answer(request: ResolvedConnect, grantedCapabilities?: string[]) {
+  function answer(
+    request: ResolvedConnect,
+    grantedCapabilities?: string[],
+    oauthClient?: OwnOauthClient,
+  ) {
     const open = readConnectQuestion();
     if (open?.request !== request || open.starting) return;
     setConnectQuestion({ ...open, starting: true });
-    void run(request, grantedCapabilities);
+    void run(request, grantedCapabilities, oauthClient);
   }
 
   /** Take this surface's question back, for a surface about to ask one of
@@ -429,7 +439,11 @@ export function useMcpOauthActions({
     return true;
   }
 
-  async function run(request: ResolvedConnect, grantedCapabilities?: string[]) {
+  async function run(
+    request: ResolvedConnect,
+    grantedCapabilities?: string[],
+    oauthClient?: OwnOauthClient,
+  ) {
     const { name, vendor, url, pending, onNotStarted, onHandedOff } = request;
     const token = Symbol(name);
     owner.set(name, token);
@@ -462,6 +476,7 @@ export function useMcpOauthActions({
         vendorRefusesHostedCallback: !!vendor?.native_callback_only,
         stillWanted: ours,
         grantedCapabilities,
+        oauthClient,
       };
       const landTo = request.returnTo ?? returnTo;
       const started = await onlyStartAfter<McpOauthStart | McpPendingStart | null>(name, () =>
@@ -541,14 +556,33 @@ export function useMcpOauthActions({
       // caller to that connect, as `standDown` does: its refusal would land in
       // a form the newer attempt now owns.
       if (superseded()) return;
+      const ownClient = mcpOwnClientNeeded(err);
+      if (ownClient) {
+        // Not a failure yet: the vendor takes only a client the user registered
+        // there, so ask for it and start again on the same terms. Not over a
+        // question another connect has open: that is the user having moved on,
+        // and replacing it would strand its caller.
+        const open = readConnectQuestion();
+        if (!ours() || !mounted.current || (open && open.request !== request)) {
+          standDown();
+          return;
+        }
+        setConnectingName(null);
+        setConnectQuestion({
+          owner: me,
+          request,
+          starting: false,
+          ownClient,
+          answer: (_, client) => answer(request, grantedCapabilities, client),
+          cancel: () => cancelQuestion(request),
+        });
+        return;
+      }
       setConnectingName(null);
-      settleQuestion(request);
-      reportNotStarted(
-        request,
-        err,
-        // A loopback refusal never reached the server, so it has no API detail
-        // to format -- and the four reasons have four different remedies,
-        // which is the whole point of carrying the reason instead of a string.
+      // A loopback refusal never reached the server, so it has no API detail
+      // to format -- and the four reasons have four different remedies,
+      // which is the whole point of carrying the reason instead of a string.
+      const detail =
         err instanceof LoopbackRequiredError
           ? t(`plugins:oauth.loopback.${err.reason}`)
           : // A reconnect's 409 is the row having moved off the address this
@@ -559,17 +593,35 @@ export function useMcpOauthActions({
             // name, a cap), which the API's words already say.
             apiErrorStatus(err) === 409 && !pending
             ? t('plugins:oauth.serverMoved')
-            : formatApiErrorDetail(err, t),
-      );
+            : formatApiErrorDetail(err, t);
+      const form = readConnectQuestion();
+      if (form?.request === request && form.ownClient) {
+        // What was typed is the user's to correct, so the form stays.
+        setConnectQuestion({ ...form, starting: false });
+        toast({
+          variant: 'destructive',
+          title: t('plugins:oauth.connectFailed'),
+          description: detail,
+        });
+        return;
+      }
+      settleQuestion(request);
+      reportNotStarted(request, err, detail);
     }
   }
 
-  async function disconnect(name: string) {
+  async function disconnect(name: string, url?: string | null) {
+    const google = atGoogle(url);
     try {
       await disconnectMutation.mutateAsync(name);
       toast({
         title: t('plugins:oauth.disconnectedTitle'),
-        description: t('plugins:oauth.disconnectedDesc', { server: name }),
+        description: t(
+          google ? 'plugins:oauth.disconnectedGoogleDesc' : 'plugins:oauth.disconnectedDesc',
+          { server: name },
+        ),
+        // Three sentences and an address to visit.
+        ...(google ? { duration: 15000 } : {}),
       });
     } catch (err) {
       toast({

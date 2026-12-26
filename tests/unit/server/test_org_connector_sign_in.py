@@ -142,6 +142,7 @@ async def test_the_callback_picks_the_organization_finish():
         user_id="u", server_name=org_key("c-wiki"), server_url=WIKI.url,
         return_to=None, web_origin=None, pending=False, browser_nonce="",
         granted_capabilities=None, token_endpoint="https://auth.wiki.test/token",
+        revoked_at="",
     )
     seen = []
 
@@ -154,6 +155,7 @@ async def test_the_callback_picks_the_organization_finish():
         patch.object(connect, "_claim_state", AsyncMock(return_value=record)),
         patch.object(org_connect, "OrgConnectorFinish", _Spy),
         patch.object(connect, "_is_superseded", AsyncMock(return_value=False)),
+        patch.object(connect, "get_connection", AsyncMock(return_value=None)),
         patch.object(connect, "validate_authorization_response_iss", lambda *a: None),
         patch.object(connect.OAuthMetadata, "model_validate", lambda *_: None),
     ):
