@@ -19,6 +19,7 @@ function Harness({ bots, onSend }: { bots: MentionBot[]; onSend: () => void }) {
   const mentions = useBotMentions({ textareaRef: ref, message, setMessage, bots });
   return (
     <>
+      <output>{mentions.calledBots.map((b) => b.bot_id).join(' ')}</output>
       {mentions.open && (
         <BotMentionList
           listRef={mentions.listRef}
@@ -90,5 +91,53 @@ describe('the @ bot menu over rows that cannot be picked', () => {
     fireEvent.keyDown(field(), { key: 'Enter' });
     expect(onSend).not.toHaveBeenCalled();
     expect(field()).toHaveValue('@ada ');
+  });
+});
+
+describe('a picked bot whose word changes', () => {
+  const mine: MentionBot = { ...ada, yours: true };
+  const desk: MentionBot = { ...bo, bot_id: 'b-desk-ada', name: 'Ada', handle: 'ada', kind: 'workspace', ownerName: 'Desk', mine: true };
+  const alone = [...toldApart([desk])];
+  const both = [...toldApart([mine, desk])];
+  const called = () => document.querySelector('output')!.textContent;
+  const change = (value: string) => fireEvent.change(field(), { target: { value, selectionStart: value.length } });
+
+  /** Picks the row at `idx` for a first `@ada`, then writes on. */
+  function picked(bots: MentionBot[], idx = 0) {
+    const view = render(<Harness bots={bots} onSend={vi.fn()} />);
+    change('@ada');
+    for (let i = 0; i < idx; i += 1) fireEvent.keyDown(field(), { key: 'ArrowDown' });
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    change(`${field().value}how so`);
+    return (next: MentionBot[]) => view.rerender(<Harness bots={next} onSend={vi.fn()} />);
+  }
+
+  it('is still the one called once another bot has its handle', () => {
+    const list = picked(alone);
+    field().focus();
+    field().setSelectionRange(8, 8);
+    list(both);
+    expect(field()).toHaveValue('@ada.Desk how so');
+    expect(called()).toBe('b-desk-ada');
+    expect(field().selectionStart).toBe(13);
+  });
+
+  it('is still the one called once the other bot is gone', () => {
+    const list = picked(both, 1);
+    expect(field()).toHaveValue('@ada.Desk how so');
+    list(alone);
+    expect(field()).toHaveValue('@ada how so');
+    expect(called()).toBe('b-desk-ada');
+  });
+
+  it("does not pass its word to another bot when it is gone itself", () => {
+    const list = picked(both);
+    expect(called()).toBe('b-ada');
+    list(alone);
+    expect(called()).toBe('');
+    // Typed again, the word calls whoever has it now.
+    change('');
+    change('@ada how so');
+    expect(called()).toBe('b-desk-ada');
   });
 });

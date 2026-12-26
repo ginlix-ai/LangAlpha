@@ -164,6 +164,19 @@ export function botsInDraft(text: string, bots: readonly MentionBot[]): MentionB
   return found.sort((a, b) => a.at - b.at).slice(0, CALLS_MAX).map(({ bot }) => bot);
 }
 
+/** The draft with words changed, `moves` from each old token to its new one,
+ *  all at once since two may trade. `at` gives where a caret stands after. */
+export function reworded(text: string, moves: ReadonlyMap<string, string>): { text: string; at: (pos: number) => number } {
+  const edits: { end: number; by: number }[] = [];
+  const next = text.replace(/(?<=^|\s)@\S+/g, (word: string, start: number) => {
+    const to = moves.get(word);
+    if (to === undefined) return word;
+    edits.push({ end: start + word.length, by: to.length - word.length });
+    return to;
+  });
+  return { text: next, at: (pos) => edits.reduce((now, e) => (pos >= e.end ? now + e.by : now), pos) };
+}
+
 /** The post's text: the draft without each called bot's word and the space
  *  after it, since the post names its bots apart (`to_bots`). Empty when the
  *  draft held nothing else. */
