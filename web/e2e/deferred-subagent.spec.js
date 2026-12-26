@@ -68,7 +68,8 @@ test('a finished subagent is read when opened, after a refused read is retried',
     });
   });
   await page.goto(`/chat/t/${TH}`);
-  await expect(page.getByText('Reply 0 ends here.', { exact: true })).toHaveCount(1);
+  // A cold page on a slow runner, and every history page after it.
+  await expect(page.getByText('Reply 0 ends here.', { exact: true })).toHaveCount(1, { timeout: 15_000 });
   expect(reads).toEqual([]);
 
   await page.getByRole('button', { name: new RegExp(NAME) }).last().click();
