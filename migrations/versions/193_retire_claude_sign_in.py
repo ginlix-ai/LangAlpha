@@ -51,9 +51,9 @@ _log = logging.getLogger("alembic.runtime.migration")
 
 _PROVIDER = "claude-oauth"
 _NOTICE = "claude_sign_in_retired"
-#: Every model name the provider had, those retired before it included. One
-#: spelling for Python and PostgreSQL.
-_NAME = "^claude-[a-z0-9.-]+-oauth$"
+#: Every model name the provider had, those retired before it included, some of
+#: them with the 1M context window. One spelling for Python and PostgreSQL.
+_NAME = "^claude-[a-z0-9.-]+-oauth(-1m)?$"
 
 _SLOTS = (
     "preferred_model",

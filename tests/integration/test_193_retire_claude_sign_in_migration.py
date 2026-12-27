@@ -19,6 +19,8 @@ from tests.integration.test_113_claude_code_no_api_key_migration import _alembic
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 SIGNED = "claude-opus-5-6-oauth"
+#: One retired before the sign-in was, with the 1M context window.
+LONG = "claude-opus-4-6-oauth-1m"
 OTHER = "claude-opus-5-6"
 CUSTOM = [{"name": SIGNED, "provider": "anthropic"}]
 #: A name two users gave a custom model, on the sign-in and on a key.
@@ -29,7 +31,7 @@ OWN_PROVIDER = [{"name": SIGNED, "parent_provider": "anthropic"}]
 
 #: user -> (their sign-ins, model_preference, other_preference), None for no row
 USERS = {
-    "u-both": (("claude-oauth", "claude-code"), {"preferred_model": SIGNED}, {"starred_models": [SIGNED]}),
+    "u-both": (("claude-oauth", "claude-code"), {"preferred_model": SIGNED}, {"starred_models": [SIGNED, LONG]}),
     "u-no-prefs": (("claude-oauth",), None, None),
     "u-codex": (("codex-oauth",), {"preferred_model": OTHER}, {}),
     "u-custom": ((), {"preferred_model": SIGNED, "custom_models": CUSTOM}, {}),
@@ -54,7 +56,7 @@ USERS = {
     ),
 }
 #: What each user's thread, automation, subagent and workspace bot name.
-NAMED = {user: ALIAS if "alias" in user else SIGNED for user in USERS} | {"u-provider-name": BUILT}
+NAMED = {user: ALIAS if "alias" in user else SIGNED for user in USERS} | {"u-no-prefs": LONG, "u-provider-name": BUILT}
 
 
 async def _seed(conn) -> dict[str, dict[str, uuid.UUID]]:
