@@ -10,18 +10,20 @@
  * cannot close over anything in Node, and what it needs goes in `arg` (anything
  * Playwright can serialize) and arrives as its one parameter. Each sample is
  * what `read` returned, an object, stamped with `t`, the milliseconds since
- * this call.
+ * this call on the frames' own clock, which is the one the page's animations
+ * run on: read off the wall clock, a frame that started late seemed to stretch
+ * them.
  */
 export async function sampleFrames(page, read, arg) {
   await page.evaluate(({ source, arg }) => {
     const readFrame = new Function('arg', `return (${source})(arg);`);
     const samples = [];
-    const start = performance.now();
+    const start = document.timeline.currentTime;
     window.__samples = samples;
     window.__sampling = true;
-    const tick = () => {
+    const tick = (now) => {
       if (!window.__sampling) return;
-      samples.push({ t: performance.now() - start, ...readFrame(arg) });
+      samples.push({ t: now - start, ...readFrame(arg) });
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);

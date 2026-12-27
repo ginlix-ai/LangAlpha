@@ -182,12 +182,14 @@ test.describe('turn start and end', () => {
       expect(label).toBeGreaterThan(collapsed + 100);
       expect(pill).toBeGreaterThan(label);
       expect(deck).toBeGreaterThan(pill);
-      expect(indicatorGone).toBeLessThanOrEqual(label);
       // The pill and the deck wait for the fold that actually runs, however
       // long the process takes to close: neither lands over it. A frame's
       // grace, since the fold's last tick and the pill's first can share one.
       expect(folded).not.toBeNull();
       const frameOf = (t) => frames.findIndex((f) => f.t === t);
+      // The indicator is gone by the time the label shows, with the same grace.
+      expect(indicatorGone).not.toBeNull();
+      expect(frameOf(indicatorGone)).toBeLessThanOrEqual(frameOf(label) + 1);
       expect(frameOf(pill)).toBeGreaterThanOrEqual(frameOf(folded) - 1);
       expect(frameOf(deck)).toBeGreaterThan(frameOf(folded));
     });

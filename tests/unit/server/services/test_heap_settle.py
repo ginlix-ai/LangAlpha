@@ -39,14 +39,8 @@ async def _settles(executor, tasks, until) -> None:
             await asyncio.gather(settle, return_exceptions=True)
 
 
-@pytest.fixture
-def thawed():
-    yield
-    gc.unfreeze()
-
-
 @pytest.mark.asyncio
-async def test_a_cycle_that_dies_after_a_freeze_is_freed_at_the_next(thawed):
+async def test_a_cycle_that_dies_after_a_freeze_is_freed_at_the_next():
     executor = SimpleNamespace(runs_started=0, has_live_runs=lambda: False)
     tasks = SimpleNamespace(has_live_tasks=lambda: False)
     held = _Cycle()
@@ -61,7 +55,7 @@ async def test_a_cycle_that_dies_after_a_freeze_is_freed_at_the_next(thawed):
 
 
 @pytest.mark.asyncio
-async def test_nothing_is_frozen_while_a_turn_runs(thawed):
+async def test_nothing_is_frozen_while_a_turn_runs():
     executor = SimpleNamespace(runs_started=0, has_live_runs=lambda: True)
     tasks = SimpleNamespace(has_live_tasks=lambda: False)
     frozen = gc.get_freeze_count()

@@ -80,7 +80,11 @@ export default defineConfig({
   // before workers race to. A build has nothing left to compile.
   globalSetup: './e2e/global-setup.js',
   metadata: { devServerOrigins },
-  timeout: 30_000,
+  // On a loaded CI runner a page can take over the default 5 seconds to draw its
+  // first content, and which test met such a page changed with every run. A
+  // wait that succeeds costs no more for being allowed longer.
+  timeout: CI ? 60_000 : 30_000,
+  expect: { timeout: CI ? 15_000 : 5_000 },
   retries: CI ? 1 : 0,
   // Workers never share scenario state (each owns a mock server, and every
   // test sets the scenario it reads), so tests run in parallel one by one, not

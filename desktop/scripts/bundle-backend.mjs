@@ -27,6 +27,7 @@ import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { parseEnv } from 'node:util'
 import { laterThan, nativeFiles, readNative, walkFiles } from './native-files.mjs'
+import { retrying } from './retrying.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const desktop = path.join(here, '..')
@@ -237,6 +238,17 @@ async function fetchPinned(url, wanted, cacheDir, name) {
   if (existsSync(target) && sha256(target) === wanted) return target
   mkdirSync(cacheDir, { recursive: true })
   log(`downloading ${url}`)
+  // A dropped connection or a busy mirror ends one download of the many a build
+  // makes. A file whose hash is wrong is not asked for again: it would repeat.
+  await retrying(`downloading ${name}`, () => fetchTo(url, wanted, target, name), {
+    attempts: 4, delayMs: 5_000, tag: 'bundle', when: (err) => !(err instanceof WrongHash),
+  })
+  return target
+}
+
+class WrongHash extends Error {}
+
+async function fetchTo(url, wanted, target, name) {
   const response = await fetch(url)
   if (!response.ok) throw new Error(`${url} answered ${response.status}`)
   // A name of this build's own, made exclusively, since builds can share the cache.
@@ -244,12 +256,11 @@ async function fetchPinned(url, wanted, cacheDir, name) {
   try {
     await pipeline(Readable.fromWeb(response.body), createWriteStream(partial, { flags: 'wx' }))
     const got = sha256(partial)
-    if (got !== wanted) throw new Error(`${name} has sha256 ${got}, expected ${wanted}`)
+    if (got !== wanted) throw new WrongHash(`${name} has sha256 ${got}, expected ${wanted}`)
     renameSync(partial, target)
   } finally {
     rmSync(partial, { force: true })
   }
-  return target
 }
 
 function sizeOf(dir) {

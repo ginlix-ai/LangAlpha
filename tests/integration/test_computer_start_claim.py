@@ -7,6 +7,7 @@ they match on the claim. These run the single statements on Postgres: the old
 start is refused and the row stays the new start's.
 """
 
+import asyncio
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
@@ -479,6 +480,8 @@ async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
     async def unavailable(*args, **kwargs):
         raise worker.SSHConnectError("timeout", "offline")
 
+    raced = asyncio.Event()
+
     async def lose_race(key, *, on_start_claimed, claim_guard):
         # A competing start already failed after our read, restoring Minimal.
         claim = await try_claim_computer_for_start(key)
@@ -487,6 +490,7 @@ async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
             start_failure={"code": "auth_failed", "message": "denied"},
         )
         assert await try_claim_computer_for_start(key, guard=claim_guard) is None
+        raced.set()
 
     async def fail_fast(key, *, on_start_claimed, claim_guard):
         claim = await try_claim_computer_for_start(key, guard=claim_guard)
@@ -540,6 +544,9 @@ async def test_upgrade_restart_failure(seed_user, test_db_pool, failure):
                 policy.side_effect = HTTPException(403)
             elif failure in {"lost_race", "recovered"}:
                 await worker.resume(cid)
+                # The scanner moves on once it sees the competing claim, which
+                # can be before that start has failed.
+                await asyncio.wait_for(raced.wait(), 10)
                 manager.start_computer.assert_awaited_once()
                 assert (await get_computer(cid))["status"] == "stopped"
                 if failure == "recovered":

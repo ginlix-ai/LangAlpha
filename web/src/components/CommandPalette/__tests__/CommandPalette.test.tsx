@@ -329,8 +329,9 @@ describe('scopes', () => {
       const { answer } = await pasteAndEnter();
       answer({ kind: 'file', name: 'q3.md', audience: 'public', audience_name: null, shared_by: null, place });
       await gone();
+      // The palette closes first, and the address follows in a render of its own.
+      await waitFor(() => expect(Object.fromEntries(new URLSearchParams(query()!))).toEqual(beside));
       expect(path()).toBe('/chat/t/t1');
-      expect(Object.fromEntries(new URLSearchParams(query()!))).toEqual(beside);
       expect(getOpens).toHaveBeenCalledTimes(1);
     });
 
@@ -338,7 +339,7 @@ describe('scopes', () => {
       const { fail } = await pasteAndEnter();
       fail(Object.assign(new Error('down'), { response: { status: 503 } }));
       await gone();
-      expect(path()).toBe('/shared/TnVftlXfU0nN');
+      await waitFor(() => expect(path()).toBe('/shared/TnVftlXfU0nN'));
     });
 
     it('stays, and says so, when the link does not open for the person', async () => {

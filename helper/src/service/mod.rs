@@ -522,7 +522,9 @@ mod tests {
         let held = service.held.as_ref().unwrap();
         assert!(held.live.is_none(), "it still holds the removed tunnel");
         drop(service);
-        // What the first run said before it was removed.
+        // What the first run said before it was removed: all of it is in once
+        // the gateway has seen that login's control channel end.
+        tokio::time::timeout(Duration::from_secs(10), fake.closed.recv()).await?;
         while fake.seen.try_recv().is_ok() {}
 
         let mut service = start();

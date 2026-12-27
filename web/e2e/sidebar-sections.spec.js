@@ -51,6 +51,10 @@ async function sectionsDrawn(page, work = WORK) {
   await expect(row(page, work.title)).toBeVisible({ timeout: 15_000 });
   await expect(row(page, 'Desk 0')).toBeAttached();
   await expect(head(page, 'Shared')).toBeAttached();
+  // The tree paints static and swaps in its drag layer at idle, replacing the
+  // rows, and a row measured across that swap has no box. The drag layer's rows
+  // carry aria-describedby, the static ones do not.
+  await expect(row(page, 'Desk 0')).toHaveAttribute('aria-describedby', /.+/);
 }
 
 /** Opens the app with the sidebar's list drawn. */

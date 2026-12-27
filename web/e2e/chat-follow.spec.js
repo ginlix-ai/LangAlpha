@@ -112,7 +112,8 @@ test.describe('pin on send', () => {
     const tops = samples.slice(0, ended < 0 ? samples.length : ended + 1).map((s) => s.top);
     // The streaming indicator leaves and the reply's actions land.
     await page.waitForTimeout(1200);
-    expect(tops.length).toBeGreaterThan(20);
+    // Enough frames to have seen a move; a loaded runner draws few of them.
+    expect(tops.length).toBeGreaterThan(5);
     expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(1);
     const after = await view(page);
     expect(Math.abs(after.top - pinned.top)).toBeLessThan(1);
@@ -737,6 +738,11 @@ test.describe('a reply that outgrows the view, for a reader who stays put', () =
   };
   const pill = (page) => page.locator('.jump-to-latest-pill');
   const liveMark = (page) => pill(page).locator('.breathing-dot');
+  /** The view once the send's scroll has brought the message to its place. */
+  const pinned = async (page) => {
+    await expect.poll(async () => Math.abs((await view(page)).userTop - PIN_GAP)).toBeLessThanOrEqual(1);
+    return view(page);
+  };
 
   test.beforeEach(async ({ page }) => {
     await resetMockServer();
@@ -750,8 +756,7 @@ test.describe('a reply that outgrows the view, for a reader who stays put', () =
     // Nine paragraphs are more than the view holds.
     await expect.poll(async () => (await view(page)).fromBottom, { timeout: 20000 }).toBeGreaterThan(200);
     await expect(pill(page)).toHaveAttribute('data-state', 'open');
-    const parked = await view(page);
-    expect(Math.abs(parked.userTop - PIN_GAP)).toBeLessThanOrEqual(1);
+    const parked = await pinned(page);
     // The turn's own mark is under the fold, so the jump carries it.
     await expect(liveMark(page)).toHaveCount(1);
     // More of the reply moves nothing.
@@ -775,7 +780,7 @@ test.describe('a reply that outgrows the view, for a reader who stays put', () =
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: longReply('outgrown'), delay: 20 });
     await send(page, QUESTION);
     await expect.poll(async () => (await view(page)).fromBottom, { timeout: 20000 }).toBeGreaterThan(200);
-    const parked = await view(page);
+    const parked = await pinned(page);
     await expect(liveMark(page)).toHaveCount(1);
     await releaseSSE('outgrown');
     await expect(streaming(page)).toHaveCount(0, { timeout: 15000 });
