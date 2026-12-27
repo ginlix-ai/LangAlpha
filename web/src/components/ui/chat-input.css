@@ -273,10 +273,10 @@
   transition: background-color var(--motion-quick) var(--ease-out);
 }
 
-/* Focus stays in the composer. Mark the row that Enter will choose. */
+/* The row Enter will choose. Focus stays in the composer, so the fill is the
+   only mark: stronger than a hover, which barely shows on this raised menu. */
 .mention-autocomplete-item.is-active {
-  background-color: var(--color-bg-hover);
-  box-shadow: inset 3px 0 var(--color-graphite);
+  background-color: color-mix(in srgb, var(--color-text-primary) 10%, transparent);
 }
 
 @media (forced-colors: active) {
