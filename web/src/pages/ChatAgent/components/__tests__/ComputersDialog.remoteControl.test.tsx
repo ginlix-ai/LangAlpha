@@ -263,7 +263,7 @@ describe('the rows', () => {
     getStatus.mockResolvedValue({ ...STATUS, service: 'off', helper: null });
     open();
     const mac = await rowNamed('alex-mac');
-    expect(await within(mac).findByText('Remote control is paused. Resume it from the LangAlpha menu.')).toBeInTheDocument();
+    expect(await within(mac).findByText('Remote control is paused on this Mac')).toBeInTheDocument();
     expect(within(await rowNamed('build box')).queryByText(/Remote control is paused/)).not.toBeInTheDocument();
   });
 
