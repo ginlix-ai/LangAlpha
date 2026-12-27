@@ -56,7 +56,7 @@ requires `--server` so the computer cannot choose where to send your token.
 A different distribution refuses the job.
 The server also sets `LANGALPHA_PRODUCT_NAME`, the name help and messages call
 the product by; it changes nothing else.
-Run `login` and `logout` outside jobs to manage personal sign-ins.
+Run `login`, `logout` and `connect` outside jobs.
 Upgrade every CLI on the job's PATH. Older releases ignore the job marker
 and can still use personal sign-ins.
 
@@ -74,6 +74,25 @@ when the server names an issuer, whose metadata must name that issuer too,
 asking it for the API scopes the server lists where it reads them from the
 token, and otherwise reads a personal access token (`la_pat_...`) from stdin;
 `--with-token` forces the latter, for CI.
+
+## Adding the computer you are on
+
+On Linux or WSL, `npx langalpha connect` adds the computer it runs on, with
+nothing installed first but Node.js. It asks before letting the agent in, then
+signs in with a link to open on any device (RFC 8628), so the computer goes to
+whoever approves it. A saved sign-in is used only where the server offers no
+such link; `--token` or `LANGALPHA_TOKEN` takes its place. The new token stays
+in the process and is never saved, since the agent can read the files of the
+user this runs as. It then runs the
+server's own helper installer, the script the app shows for a machine without
+Node.js ([Linux and WSL helper](https://github.com/ginlix-ai/LangAlpha/blob/main/helper/linux.md)), and adds the
+computer. Run again, it says the computer is already added and changes nothing. If
+the helper there serves a computer that is not in your account, it asks before
+replacing that connection, and stops under `--yes`.
+
+A server shows this command in the app with `--server` naming itself, since a
+saved sign-in or `LANGALPHA_URL` would otherwise choose another
+([Choosing the server](#choosing-the-server)).
 
 ## Choosing the server
 
@@ -126,6 +145,7 @@ refused. The docs cover [computers](https://docs.langalpha.ai/cli/computers/), [
 langalpha login [--with-token] [--no-browser]
 langalpha logout
 langalpha whoami
+langalpha connect [--name N] [-y]
 langalpha computers list
 langalpha computers add [--name N] [--kind K] [--tier T] [--ssh USER@HOST[:PORT]] [--root DIR] [--host-key-fingerprint FP] [-y]
 langalpha computers start <id>

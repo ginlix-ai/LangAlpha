@@ -26,6 +26,8 @@ export interface Credential {
   loginHint?: string;
   /** Whether nothing named this server: no flag, no `LANGALPHA_URL`, no saved sign-in. */
   fromDefault?: boolean;
+  /** Whether it is a sign-in saved here earlier, not a token named for this run. */
+  saved?: boolean;
   token(): Promise<string | undefined>;
   /** After a 401: whether a different token is now on hand to retry with. */
   renew(): Promise<boolean>;
@@ -73,8 +75,8 @@ export function resolveCredential(opts: CredentialOptions = {}): Credential {
   const named = server ?? store.current;
   const baseUrl = trimUrl(named ?? defaultServer());
   const login = store.servers[baseUrl];
-  if (login?.kind === "pat") return overTls({ ...fixed(baseUrl, login.token), loginHint: SIGN_IN_AGAIN });
-  if (login?.kind === "oauth") return overTls(oauth(baseUrl, login));
+  if (login?.kind === "pat") return overTls({ ...fixed(baseUrl, login.token), loginHint: SIGN_IN_AGAIN, saved: true });
+  if (login?.kind === "oauth") return overTls({ ...oauth(baseUrl, login), saved: true });
   return {
     baseUrl,
     fromDefault: !named,
@@ -396,7 +398,11 @@ export async function exchange(
     if (e instanceof CliError) throw e;
     throw unreachable(new URL(tokenEndpoint).origin, e);
   }
-  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = (await res.json().catch((e: unknown) => {
+    // An answer that is not JSON is the issuer's; one cut off is the network's.
+    if (e instanceof SyntaxError) return {};
+    throw unreachable(new URL(tokenEndpoint).origin, e);
+  })) as Record<string, unknown>;
   if (!res.ok || typeof body.access_token !== "string") {
     const why = String(body.error_description ?? body.error ?? res.status);
     const reason = typeof body.error === "string" ? body.error : undefined;

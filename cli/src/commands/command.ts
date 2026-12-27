@@ -118,8 +118,11 @@ export function flagList(flags: Flags): string {
 }
 
 /** At a terminal, ask; with no one there, a delete must say ``--yes``. */
-async function confirm(args: Args, warning: string): Promise<void> {
-  if (args.has("yes")) return;
+export async function confirm(args: Args, warning: string): Promise<void> {
+  if (!args.has("yes")) await ask(warning);
+}
+
+export async function ask(warning: string): Promise<void> {
   if (!process.stdin.isTTY) throw usage(`${warning}: pass --yes to confirm`);
   const rl = createInterface({ input: process.stdin, output: process.stderr });
   const answer = await new Promise<string>((resolve) => rl.question(`${warning}. Continue? [y/N] `, resolve));

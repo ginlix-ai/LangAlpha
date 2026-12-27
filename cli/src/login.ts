@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { displayName } from "./name.js";
 import { exchange, requireSecretSafe, secretSafe } from "./credentials.js";
-import { CliError, Exit } from "./errors.js";
+import { CliError, Exit, unreachable } from "./errors.js";
 import { type Api, fetchSameOrigin, RedirectRefused } from "./http.js";
 import { printable } from "./output.js";
 import { saveLogin } from "./store.js";
@@ -85,6 +85,8 @@ interface Endpoints {
   issuer: string;
   authorization_endpoint: string;
   token_endpoint: string;
+  /** Where a sign-in finished on another device starts (RFC 8628), if offered. */
+  device_authorization_endpoint?: string;
 }
 
 /** The issuer's endpoints, from a metadata document that names the issuer
@@ -118,7 +120,9 @@ async function endpoints(issuer: string): Promise<Endpoints> {
     // verifier go to the token endpoint: never in the clear from an issuer
     // reached over TLS, nor to a host that ``secretSafe`` refuses from one that is not.
     const tls = new URL(base).protocol === "https:";
-    const offWeb = [meta.authorization_endpoint, meta.token_endpoint].some((u) => {
+    const named = [meta.authorization_endpoint, meta.token_endpoint, meta.device_authorization_endpoint];
+    const offWeb = named.some((u) => {
+      if (u === undefined) return false;
       const scheme = URL.canParse(u) ? new URL(u).protocol : "";
       return tls ? scheme !== "https:" : !secretSafe(u);
     });
@@ -126,6 +130,46 @@ async function endpoints(issuer: string): Promise<Endpoints> {
     return meta as Endpoints;
   }
   throw new CliError(`Cannot read the sign-in settings of ${base}`, Exit.error);
+}
+
+/** Sign in from any device (RFC 8628), for a machine that may have no browser:
+ *  the user opens a link and approves the code it shows. Answers an access
+ *  token and saves nothing, or undefined where the issuer has no such sign-in. */
+export async function deviceLogin({ issuer, clientId, scopes = [] }: Issuer, say: (line: string) => void): Promise<string | undefined> {
+  const { device_authorization_endpoint: start, token_endpoint } = await endpoints(issuer);
+  if (!start) return undefined;
+  // Its answer holds the code the token is given for.
+  requireSecretSafe(start);
+  // No refresh token is asked for: the sign-in ends with the command.
+  const scope = [...new Set([...OIDC_SCOPES.filter((s) => s !== "offline_access"), ...scopes])].join(" ");
+  const res = await fetchSameOrigin(start, {
+    method: "POST",
+    body: new URLSearchParams({ client_id: clientId, scope }),
+    signal: AbortSignal.timeout(METADATA_TIMEOUT_MS),
+  }).catch((e: unknown) => {
+    throw e instanceof CliError ? e : unreachable(new URL(start).origin, e);
+  });
+  const asked = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  const { device_code, user_code, verification_uri, verification_uri_complete } = asked;
+  if (!res.ok || typeof device_code !== "string" || typeof user_code !== "string" || typeof verification_uri !== "string") {
+    throw new CliError(`Sign-in failed: ${asked.error_description ?? asked.error ?? res.status}`, Exit.auth, { status: res.status });
+  }
+  say(`\nOpen this page on any device to sign in:\n\n  ${verification_uri_complete ?? verification_uri}\n\nCheck that it shows the code ${user_code}.\n`);
+  let every = typeof asked.interval === "number" ? asked.interval : 5;
+  const until = Date.now() + (typeof asked.expires_in === "number" ? asked.expires_in : 300) * 1000;
+  while (Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, every * 1000));
+    try {
+      const grant = { grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code };
+      return (await exchange(token_endpoint, clientId, grant)).access_token;
+    } catch (e) {
+      if (!(e instanceof CliError)) throw e;
+      if (e.reason === "slow_down") every += 5;
+      // A network that drops while the user is on another device is not an answer.
+      else if (e.reason !== "authorization_pending" && e.reason !== "unreachable") throw e;
+    }
+  }
+  throw new CliError("The sign-in link expired. Run the command again.", Exit.auth);
 }
 
 /** Sign in through the browser: authorization code with PKCE, answered on a
