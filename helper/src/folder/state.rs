@@ -1,9 +1,9 @@
 //! `state`, which the helper writes for the app and for `status`, and reads
 //! back for `status` and `doctor`.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+use std::{fs, io};
 
 use anyhow::Result;
 
@@ -121,8 +121,9 @@ pub enum Outcome {
     Failed(String),
 }
 
-/// What the app reads in `state`: the connection, the last pairing asked for
-/// and how it went, and what tells this machine's computer apart. The rest is
+/// What the app reads in `state`: the connection with the logins tried for it,
+/// the last pairing asked for and how it went, what tells this machine's
+/// computer apart, and which helper wrote it, by pid and version. The rest is
 /// for `langalpha-helper status`, which a person runs on the machine.
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
@@ -164,9 +165,7 @@ impl Written {
     pub fn running(&self) -> Option<u32> {
         let pid = self.pid;
         let stopped = self.state.connection == Connection::Stopped;
-        // Signal 0 asks only whether the process is there.
-        let alive = pid > 1 && unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
-        (alive && !stopped).then_some(pid)
+        (pid > 1 && !stopped && alive(pid)).then_some(pid)
     }
 
     /// The helper that wrote this, if it still runs and serves.
@@ -176,6 +175,22 @@ impl Written {
             supervised: self.supervised,
         })
     }
+}
+
+/// Whether process `pid` is there.
+fn alive(pid: u32) -> bool {
+    // SAFETY: signal 0 is sent to nothing; it asks only whether it could be.
+    let signaled = match unsafe { libc::kill(pid as libc::pid_t, 0) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    };
+    there(signaled)
+}
+
+/// Whether signal 0's answer names a process: EPERM is one that is there and
+/// not this account's to signal.
+fn there(signaled: io::Result<()>) -> bool {
+    signaled.map_or_else(|e| e.raw_os_error() == Some(libc::EPERM), |()| true)
 }
 
 impl State {
@@ -364,6 +379,15 @@ mod tests {
             State::parse("state=gone\nsince=2026-12-08T13:50:02Z\n"),
             None
         );
+    }
+
+    #[test]
+    fn a_process_not_ours_to_signal_is_there() {
+        let refused = |errno| Err(io::Error::from_raw_os_error(errno));
+        assert!(there(Ok(())));
+        assert!(there(refused(libc::EPERM)));
+        assert!(!there(refused(libc::ESRCH)));
+        assert!(alive(std::process::id()));
     }
 
     #[test]
