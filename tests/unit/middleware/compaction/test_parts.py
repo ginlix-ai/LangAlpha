@@ -19,7 +19,6 @@ from harness.agent.middleware.compaction import parts
 from harness.agent.middleware.compaction.middleware import CompactionMiddleware
 from harness.agent.middleware.compaction.usage_event import token_usage_fields
 from harness.agent.middleware.model_resilience import FALLBACK_KEY
-from src.llms.extension.anthropic_oauth import ChatAnthropicOAuth
 
 SYSTEM = SystemMessage("s" * 200)
 
@@ -130,13 +129,12 @@ class TestAheadParts:
     @pytest.mark.parametrize(
         "model",
         [
-            pytest.param(lambda new: new(cls=ChatAnthropicOAuth), id="a subscription's token"),
             pytest.param(lambda new: new(anthropic_api_url="https://api.deepseek.com/anthropic"), id="another host"),
             pytest.param(lambda new: new(model="deepseek-flash"), id="another model"),
             pytest.param(lambda new: new(metadata={"provider_route": "anthropic@proxy.example.com"}), id="a repointed key"),
         ],
     )
-    async def test_only_claude_on_its_own_api_under_a_key_is_counted_there(self, monkeypatch, model):
+    async def test_only_claude_on_its_own_api_is_counted_there(self, monkeypatch, model):
         def counted(self, messages, tools=None):
             raise AssertionError("asked the provider")
 

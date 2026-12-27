@@ -548,7 +548,7 @@ class ModelResilienceMiddleware(AgentMiddleware):
         another model on credits, never across, whoever saved the list: who
         pays for a turn stays what the user chose. The turn's list was built
         for the main model, so a subagent on another payer's model filters it
-        too. A subscription (a ChatGPT, Claude or Grok sign-in, or Claude Code)
+        too. A subscription (a ChatGPT or Grok sign-in, or Claude Code)
         answers for itself: its limit or outage ends the call with its own
         card, and the user picks the next model, as Claude Code's plan limit
         always has.
@@ -584,10 +584,10 @@ class ModelResilienceMiddleware(AgentMiddleware):
         chunk is emitted or any token billed.
 
         Deliberately does *not* also disable thinking. Measured against
-        api.anthropic.com and the claude-oauth route across enabled, adaptive and
-        interleaved modes: replaying an assistant turn whose thinking block was
-        stripped is accepted while thinking is on. Disabling it would buy nothing
-        and would mask genuine config 400s — ``max_tokens`` below
+        api.anthropic.com across enabled, adaptive and interleaved modes:
+        replaying an assistant turn whose thinking block was stripped is
+        accepted while thinking is on. Disabling it would buy nothing and
+        would mask genuine config 400s — ``max_tokens`` below
         ``thinking.budget_tokens`` succeeds once thinking is off, turning a
         surfaced error into a silently thinking-free answer.
         """

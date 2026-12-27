@@ -16,10 +16,9 @@ from tests.unit.harness.agent.prefix_stability import BINDING_BETA, Wire, anthro
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("route", ["claude-fable-5-2", "claude-fable-5-2-oauth"])
-async def test_both_fable_routes_drop_a_mismatched_block(monkeypatch, route):
+async def test_fable_drops_a_mismatched_block(monkeypatch):
     wire = Wire([reply(1, text="Hello.", model_name="claude-fable-5-2")]).install(monkeypatch, stream=False)
-    agent = create_agent(model=anthropic_model(route), system_prompt="Answer plainly.")
+    agent = create_agent(model=anthropic_model("claude-fable-5-2"), system_prompt="Answer plainly.")
     await agent.ainvoke({"messages": [HumanMessage("Hi.")]})
 
     assert wire.payloads[0]["thinking"]["block_binding"] == {"prefix_mismatch_behavior": "drop_block"}

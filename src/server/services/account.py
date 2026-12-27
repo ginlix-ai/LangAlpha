@@ -37,6 +37,7 @@ from src.server.services.account_contract import (
     Org,
     parse_account,
 )
+from src.server.services.oauth_providers import SUBSCRIPTIONS
 from src.server.services.policy import (
     OWN_MACHINES,
     PUBLIC_LINKS,
@@ -360,7 +361,7 @@ async def own_access(
         policy = await require_policy(user_id)
     if sign_ins:
         is_byok, has_oauth = await asyncio.gather(
-            api_keys.is_byok_active(user_id), oauth_tokens.has_any_oauth_token(user_id)
+            api_keys.is_byok_active(user_id), oauth_tokens.has_any_oauth_token(user_id, SUBSCRIPTIONS)
         )
         return OwnAccess(policy, policy.byok(is_byok), policy.oauth(has_oauth))
     return OwnAccess(policy, policy.byok(await api_keys.is_byok_active(user_id)), None)

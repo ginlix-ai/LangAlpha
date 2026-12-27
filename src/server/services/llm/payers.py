@@ -28,7 +28,6 @@ from src.server.services.platform_client import platform_gating_active
 from src.server.services.claude_code.flow import rows_on
 from src.server.services.claude_code.hosted import saved_token_runs
 from src.server.services.claude_code.saved import usable_token
-from src.server.services.claude_oauth import CLAUDE_PROVIDER
 from src.server.services.oauth_providers import SUBSCRIPTIONS
 from src.server.services.policy import MODELS_ALLOWED
 from src.server.services.account import own_access
@@ -71,11 +70,8 @@ class ModelPayer(BaseModel):
     rule: str | None = None
 
 
-def _plan_name(provider: str, mc) -> str:
-    """A subscription named as its maker sells it, a coding plan by its catalog name."""
-    subscription = SUBSCRIPTIONS.get(provider)
-    return subscription.account_name if subscription else mc.get_display_name(provider)
-
+#: The account Claude Code's turns bill, as its maker sells it.
+_CLAUDE_CODE_ACCOUNT = "Claude"
 
 #: A subscription tier as its maker sells it, where title case gets it wrong.
 _PLAN_TIERS = {"prolite": "Pro Lite"}
@@ -114,7 +110,7 @@ def route_payer(route: Route, mc) -> CredentialPayer | None:
     nobody's account. None for the deployment's route, or no route, which
     the caller words."""
     if isinstance(route, ClaudeCodeRoute):
-        return CredentialPayer("subscription", _plan_name(CLAUDE_PROVIDER, mc))
+        return CredentialPayer("subscription", _CLAUDE_CODE_ACCOUNT)
     if isinstance(route, SubscriptionRoute):
         return CredentialPayer("subscription", route.subscription.account_name)
     if isinstance(route, NoRoute):
@@ -127,7 +123,7 @@ def route_payer(route: Route, mc) -> CredentialPayer | None:
         holder = route.holding or route.provider
         info = mc.get_provider_info(holder)
         if info.get("access_type") == "coding_plan":
-            return CredentialPayer("subscription", _plan_name(holder, mc))
+            return CredentialPayer("subscription", mc.get_display_name(holder))
         # A provider the user added is named as they named it.
         return CredentialPayer("own_key", mc.get_display_name(holder) if info else holder)
     return None

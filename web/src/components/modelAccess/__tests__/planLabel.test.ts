@@ -21,6 +21,6 @@ describe('planLabel', () => {
   });
 
   it('labels no Claude plan', () => {
-    expect(planLabel('claude-oauth', 'max')).toBeNull();
+    expect(planLabel('grok-oauth', 'max')).toBeNull();
   });
 });

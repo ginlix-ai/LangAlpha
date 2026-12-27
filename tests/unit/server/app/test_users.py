@@ -1038,7 +1038,7 @@ async def test_update_preferences_refuses_feature_overrides(client, column):
     ):
         resp = await client.put(
             "/api/v1/users/me/preferences",
-            json={column: {"feature_overrides": {"claude_oauth": True}}},
+            json={column: {"feature_overrides": {"org_connectors": True}}},
         )
 
     assert resp.status_code == 422

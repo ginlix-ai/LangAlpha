@@ -23,7 +23,7 @@ from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_openai import ChatOpenAI
 
-from src.llms.extension import ChatAnthropicOAuth, ChatCodexOpenAI
+from src.llms.extension import ChatCodexOpenAI
 from src.llms.llm import LLM
 from src.llms.operator_channel import (
     OPERATOR_CHANNEL_KEY,
@@ -481,13 +481,6 @@ def test_windowed_payload_carries_the_system_message_in_messages():
         {"role": "user", "content": "second question"},
         {"role": "system", "content": [{"type": "text", "text": "envelope body"}]},
     ]
-
-
-def test_oauth_client_splices_under_its_identity_block():
-    client = ChatAnthropicOAuth(model="claude-opus-5", api_key="test-key", max_tokens=1024)
-    payload = _payload(_conversation(), model=client)
-    assert [block["text"] for block in payload["system"]][-1] == "base prompt"
-    assert payload["messages"][-1]["role"] == "system"
 
 
 def test_windowed_payload_keeps_position_before_an_assistant_turn():

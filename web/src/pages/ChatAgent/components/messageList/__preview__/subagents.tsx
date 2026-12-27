@@ -248,7 +248,6 @@ const GROUP3_MODELS = members('g3', [SIX[0], SIX[1], { ...SIX[3], telemetry: { .
  *  deployment's default: each wears the mark the model menu gives its row. */
 const ROUTES = members('routes', ([
   ['Claude Opus 5.5 on its API', 'claude-opus-5-5', 'anthropic', 'high'],
-  ['Claude Opus 5.5 on a Claude subscription', 'claude-opus-5-5-oauth', 'claude-oauth', 'high'],
   ['Claude Opus 5.5 on Claude Code', 'claude-opus-5-5-code', 'claude-code', 'max'],
   ['DeepSeek, the built-in default', 'deepseek-flash', 'deepseek', 'high'],
 ] as const).map(([description, id, provider, effort]) => ({
@@ -308,7 +307,6 @@ queryClient.setQueryData(queryKeys.models.all, {
     'gpt-6.2-sol': { display_name: 'GPT-6.2 Sol', provider: 'openai' },
     'qwen-local': { display_name: 'Qwen 4 Local', provider: 'my-endpoint' },
     'deepseek-v5-flash': { display_name: 'DeepSeek V5 Flash', provider: 'deepseek' },
-    'claude-opus-5-5-oauth': { display_name: 'Claude Opus 5.5', provider: 'claude-oauth' },
     'claude-opus-5-5-code': { display_name: 'Claude Opus 5.5', provider: 'claude-code' },
     'deepseek-flash': { display_name: 'DeepSeek-V4.1-Flash', provider: 'deepseek' },
   },

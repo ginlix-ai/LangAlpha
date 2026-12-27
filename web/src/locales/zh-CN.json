@@ -1283,11 +1283,12 @@
     "near": "{{window}}已用 {{percent}}%，将于 {{time}} 重置。",
     "limitDetail": "{{short}}限额已用完，{{time}} 重置"
   },
-  "claudeCodeAnnouncement": {
-    "title": "原生 Claude Code 模式上线了",
-    "body": "它直接运行 Claude Code，和你自己运行一样，也是我们推荐的用法。",
-    "endsOn": "旧的登录方式将于 {{date}} 停用。如需继续使用你的 Claude 套餐，请在此之前切换。",
-    "switch": "切换到 Claude Code",
+  "claudeSignInRetired": {
+    "title": "Claude 登录方式已停用",
+    "body": "原先选用其模型的地方，现在改用默认模型。",
+    "bodyKeepPlan": "原先选用其模型的地方，现在改用默认模型。如需继续使用你的 Claude 套餐，请设置 Claude Code。",
+    "setUp": "设置 Claude Code",
+    "pickModel": "选择模型",
     "learnMore": "了解更多",
     "dismiss": "关闭"
   },

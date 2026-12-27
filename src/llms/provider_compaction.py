@@ -77,14 +77,14 @@ def native_compaction_kind(
     for it. On by default wherever it is offered.
 
     Claude's where the entry sends the beta; OpenAI's on the official
-    Responses endpoint. Of the subscription routes, Claude's and Codex's were
-    proven to serve it.
+    Responses endpoint. Of the subscription routes, Codex's was proven to
+    serve it.
     """
     if not entry or not provider:
         return None
     sdk = provider.get("sdk")
     access = provider.get("access_type")
-    if sdk == "anthropic" and access in ("api_key", "oauth"):
+    if sdk == "anthropic" and access == "api_key":
         if not is_official_anthropic_endpoint(provider.get("base_url")):
             return None
         return "anthropic" if COMPACTION_BETA in (entry.get("additional_betas") or ()) else None
@@ -134,19 +134,15 @@ def native_kind(model: Any) -> NativeKind | None:
 
 def token_counting_client(model: Any, *, timeout: float) -> ChatAnthropic | None:
     """A client that counts a request's tokens as ``model``'s provider does,
-    or None where the provider counts none: Claude on Anthropic's own API
-    under an API key, where the count endpoint is free and exact. Not another
-    host that speaks the same wire, which may not serve it, and not a
-    subscription's token, whose requests carry an identity block the count
-    would go without.
+    or None where the provider counts none: Claude on Anthropic's own API,
+    where the count endpoint is free and exact. Not another host that speaks
+    the same wire, which may not serve it.
 
     A copy of ``model`` with a client of its own, because a turn's client
     retries a request for minutes and a count is waited on: each is sent
     once and gives up within ``timeout`` seconds.
     """
-    from src.llms.extension.anthropic_oauth import ChatAnthropicOAuth
-
-    if _repointed(model) or isinstance(model, ChatAnthropicOAuth) or not _on_anthropic_api(model):
+    if _repointed(model) or not _on_anthropic_api(model):
         return None
     if "claude" not in (model.model or "").lower():
         return None

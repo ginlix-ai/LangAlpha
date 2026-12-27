@@ -6,7 +6,7 @@ import { nameBesideMark } from '../providerArt';
 describe('nameBesideMark', () => {
   it('drops the brand word its mark stands for, keeping it for a screen reader', () => {
     expect(nameBesideMark('Claude Opus 5.5', 'anthropic')).toEqual({ shown: 'Opus 5.5', brand: 'Claude' });
-    expect(nameBesideMark('Claude Opus 5.5', 'claude-oauth').shown).toBe('Opus 5.5');
+    expect(nameBesideMark('Claude Opus 5.5', 'claude-code').shown).toBe('Opus 5.5');
   });
 
   it('drops it before a version, whether a space, a hyphen or nothing comes between', () => {

@@ -281,7 +281,7 @@ async def _refuse_base_urls(base_urls: Dict[str, Optional[str]]) -> None:
 def _get_allowed_providers(custom_providers: list) -> set[str]:
     """Return the set of provider names allowed for API key operations.
 
-    Excludes OAuth-only providers (codex-oauth, claude-oauth) since those
+    Excludes OAuth-only providers (codex-oauth, grok-oauth) since those
     are authenticated via OAuth flow, not user-supplied API keys.
     Excludes platform variants (system-only proxy routes), and a gateway's
     routes, whose key is the gateway's (``_get_supported_providers``).

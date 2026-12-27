@@ -42,7 +42,7 @@ const metadata = {
     pricing: { input: 2, output: 10 },
   },
   'sonnet-plan': {
-    display_name: 'Claude Sonnet', provider: 'claude-oauth',
+    display_name: 'Claude Sonnet', provider: 'claude-code',
     reasoning_efforts: ['low', 'medium', 'high'], reasoning_effort_default: 'medium',
     task_cost: { medium: { value: 1, measured: true } },
     pricing: { input: 2, output: 10 },
@@ -59,7 +59,7 @@ const metadata = {
   },
 };
 const payers: Record<string, Payer> = {
-  sonnet: 'credits', 'sonnet-plan': 'subscription:claude-oauth', haiku: 'credits', luna: 'own_key', local: 'server_key',
+  sonnet: 'credits', 'sonnet-plan': 'subscription:claude-code', haiku: 'credits', luna: 'own_key', local: 'server_key',
 };
 const groups = modelGroups({
   models: {

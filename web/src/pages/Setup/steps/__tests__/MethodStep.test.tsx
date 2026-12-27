@@ -21,7 +21,6 @@ vi.mock('@/api/user', () => ({ getCurrentUser }));
 vi.mock('@/pages/Dashboard/utils/api', () => ({
   deleteUserApiKey: vi.fn(),
   disconnectCodexOAuth: vi.fn(),
-  disconnectClaudeOAuth: vi.fn(),
 }));
 // A signed-in user with no platform access and no provider yet: the one state
 // that offers the invitation code.

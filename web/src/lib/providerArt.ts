@@ -50,7 +50,6 @@ const LLM_PROVIDER_ART: Record<string, BrandArt> = {
   openai: OPENAI,
   'codex-oauth': OPENAI,
   anthropic: ANTHROPIC,
-  'claude-oauth': ANTHROPIC,
   'claude-code': mark(iconClaude, false, 'Claude'),
   gemini: mark(iconGemini, false, 'Gemini'),
   xai: XAI,

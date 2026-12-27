@@ -145,9 +145,9 @@
     },
     "idle_compaction": {
       "label": "空闲时压缩",
-      "description": "长的 Claude 对话空闲时，在它一小时的提示词缓存过期之前先做好摘要，这样你下次发消息时既不用等摘要，也不必把整段对话重新发送一遍。只在缓存能保留一小时的情况下生效：Claude Code 模式，以及通过 Claude 登录（旧版）使用时。",
+      "description": "长的 Claude 对话空闲时，在它一小时的提示词缓存过期之前先做好摘要，这样你下次发消息时既不用等摘要，也不必把整段对话重新发送一遍。只在 Claude Code 模式下生效，那里的缓存能保留一小时。",
       "cost": "每次摘要约等于一轮的费用",
-      "on_if": "你使用 Claude Code 模式或 Claude 登录，并且常在休息之后回到长对话。",
+      "on_if": "你使用 Claude Code 模式，并且常在休息之后回到长对话。",
       "off_if": "你经常把长对话放下就不再回来：无论你是否回来，摘要都会运行。",
       "good_to_know": "每次摘要都要从仍有效的缓存中读取整个对话，再写出摘要，费用和一轮对话相当。"
     },
@@ -158,10 +158,6 @@
     "claude_code_runtime": {
       "label": "Claude Code 模式",
       "description": "通过 Claude Code 运行你的 Claude 对话，用量计入你自己的 Claude 套餐。它用专为 {{brand}} 生成的 setup token 登录。Claude Code 在你自己的电脑上运行；如果此服务器提供该选项，也可以在云端计算机上运行，使用你的 setup token。请在设置的“模型接入”中选择运行位置。"
-    },
-    "claude_oauth": {
-      "label": "Claude 登录（旧版）",
-      "description": "通过登录你的 Claude 账户使用 Claude Pro 或 Max 套餐，由 {{brand}} 直接调用 Claude。Claude Code 模式将取代它。"
     },
     "page_tabs": {
       "label": "页面标签",

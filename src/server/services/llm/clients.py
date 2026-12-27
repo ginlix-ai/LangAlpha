@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     from src.server.services.oauth_providers import SubscriptionProvider
 
 #: Providers that accept a request-time service tier. The rule had no owner:
-#: an ``access_type == "oauth"`` gate, a ``claude-oauth`` exclusion and four
+#: an ``access_type == "oauth"`` gate, a per-provider exclusion and four
 #: routes that hard-coded ``None`` between them meant one route could emit the
 #: setting while the rest silently dropped it. Nothing in the manifest declares
 #: tier support, so a provider is assumed not to accept one until it is added

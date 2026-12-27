@@ -83,7 +83,7 @@ class TestModelPriority:
             # an old model setting that conflicts with the server's Browser flag.
             return {
                 "other_preference": {"feature_overrides": {"browser": cached, "bots": cached}},
-                "model_preference": {"feature_overrides": {"browser": True, "claude_oauth": True}},
+                "model_preference": {"feature_overrides": {"browser": True, "org_connectors": True}},
             }
 
         with (
@@ -94,7 +94,7 @@ class TestModelPriority:
             config = await resolve_llm_config(base_config, "user-1", None, False)
         assert config.feature_enabled("browser") is False
         assert config.feature_enabled("bots") is False
-        assert config.feature_enabled("claude_oauth") is False
+        assert config.feature_enabled("org_connectors") is False
 
     @pytest.mark.asyncio
     async def test_system_default_used(self, base_config):

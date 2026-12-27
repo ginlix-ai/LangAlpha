@@ -305,7 +305,8 @@ compaction:
   # Reached only where token_threshold is higher. 0: off.
   cold_compact_tokens: 300000
   # For a user who opted in to idle compaction (Settings > Experiments), on a
-  # route whose cache entries live an hour (the Claude sign-in), the two
+  # route whose cache entries live an hour (of those here, only Claude Code,
+  # whose CLI compacts its own session on the same schedule), the two
   # summaries above run while the thread is idle after a completed turn
   # instead, lead_seconds before the cache entry they read expires, so they
   # read the history at the cached rate and the next turn does not wait.

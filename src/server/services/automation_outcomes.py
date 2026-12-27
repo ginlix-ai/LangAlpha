@@ -69,9 +69,9 @@ class Outcome(StrEnum):
     # firing or stopped its run, until it resets: a usage limit, but the
     # user's Claude plan rather than their LangAlpha plan, so it is told apart.
     PLAN_LIMITED = "plan_limited"
-    # Another subscription's limit (ChatGPT, a Claude sign-in, Grok) refused
-    # the run's model call until it resets: the same wait, told apart because
-    # it is not the Claude Code plan.
+    # Another subscription's limit (ChatGPT, Grok) refused the run's model
+    # call until it resets: the same wait, told apart because it is not the
+    # Claude Code plan.
     SUBSCRIPTION_LIMITED = "subscription_limited"
     # Our outage, such as the credit gate's 503 when the quota service gives
     # no verdict, or a provider refusing the platform's own key. A restart

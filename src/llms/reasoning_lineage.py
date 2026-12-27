@@ -58,8 +58,7 @@ def lineage_for_route(route: str | None, config: ModelConfig | None = None) -> s
     # (``_flatten_providers`` merges group fields into each), so declaring it on
     # a group whose variants are different upstreams — ``moonshot`` vs
     # ``moonshot-coding``, ``minimax`` vs ``minimax-coding`` — silently
-    # merges them. ``claude-oauth`` inherits ``anthropic`` correctly because
-    # both reach api.anthropic.com; ``codex-oauth`` opts out with its own key.
+    # merges them. ``codex-oauth`` opts out of its group with a key of its own.
     # ``test_reasoning_lineage`` locks the partition so a bad merge fails there.
     group = info.get("reasoning_compat_group")
     return group if isinstance(group, str) and group else route

@@ -13,7 +13,7 @@ describe('getModelDisplayName', () => {
   });
 
   it("names a subscription's twin as the model itself", () => {
-    expect(getModelDisplayName('claude-opus-5-5-oauth')).toBe(getModelDisplayName('claude-opus-5-5'));
+    expect(getModelDisplayName('gpt-6.2-sol-oauth')).toBe(getModelDisplayName('gpt-6.2-sol'));
   });
 
   it('keeps the suffix of a name the user gave a model of their own', () => {

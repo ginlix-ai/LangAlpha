@@ -92,20 +92,28 @@ _CACHE_KEYED_FIELDS = (
     "context_management",
     "inference_geo",
 )
+#: Where a client keeps the address it calls, by the names they use.
+_ADDRESS_FIELDS = ("anthropic_api_url", "openai_api_base", "base_url")
 
 
 def request_digest(request: ModelRequest) -> str:
     """sha256 of what keys a request's prompt cache besides its system and
-    messages: its tools, which the API caches ahead of the system, and the
-    model and settings it is sent with (thinking, effort, fast mode, betas).
-    A call between turns that differs from the turn's in any of them reads
-    none of the prefix the turn cached."""
+    messages: its tools, which the API caches ahead of the system, the model
+    and settings it is sent with (thinking, effort, fast mode, betas), and the
+    account it is sent on, as far as its client says. A call between turns
+    that differs from the turn's in any of them reads none of the prefix the
+    turn cached."""
     model = getattr(request.model, "bound", request.model)
     keyed = {
         "tools": [tool if isinstance(tool, dict) else convert_to_openai_tool(tool) for tool in request.tools],
         "settings": request.model_settings,
         "model": {name: getattr(model, name, None) for name in _CACHE_KEYED_FIELDS},
         "bound": getattr(request.model, "kwargs", None),
+        "account": [
+            type(model).__name__,
+            *(str(getattr(model, name, None)) for name in _ADDRESS_FIELDS),
+            (getattr(model, "metadata", None) or {}).get("billing_type"),
+        ],
     }
     return hashlib.sha256(json.dumps(keyed, sort_keys=True, default=str).encode()).hexdigest()
 

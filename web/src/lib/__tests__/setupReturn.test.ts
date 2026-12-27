@@ -199,8 +199,8 @@ describe('returnFromSetup', () => {
   });
 
   it('keeps the existing query and fragment', () => {
-    expect(goBack(`${GOOD}?step=2&from=setup#top`, 'claude-oauth')).toBe(
-      `${GOOD}?step=2&from=setup&connected=claude-oauth#top`,
+    expect(goBack(`${GOOD}?step=2&from=setup#top`, 'grok-oauth')).toBe(
+      `${GOOD}?step=2&from=setup&connected=grok-oauth#top`,
     );
   });
 

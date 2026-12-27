@@ -115,37 +115,23 @@ async def _switch(monkeypatch, turns: list[str]) -> SimpleNamespace:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("route", ["", "-oauth"], ids=["api-key", "oauth"])
-async def test_every_claude_request_sends_every_claude_block(monkeypatch, route):
+async def test_every_claude_request_sends_every_claude_block(monkeypatch):
     # Across Claude generations, with an OpenAI turn and an Anthropic-protocol
     # non-Claude turn in between.
     turns = [
-        f"claude-opus-5-6{route}",
-        f"claude-sonnet-5-6{route}",
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
         "gpt-6-luna",
-        f"claude-haiku-5-5{route}",
+        "claude-haiku-5-5",
         "deepseek-flash",
-        f"claude-fable-5-2{route}",
-        f"claude-opus-5-6{route}",
+        "claude-fable-5-2",
+        "claude-opus-5-6",
     ]
     view = await _switch(monkeypatch, turns)
 
     assert len(view.payloads) == 10
     _sends_every_earlier_block(view)
     assert all_breaks(view) == []
-
-
-@pytest.mark.asyncio
-async def test_a_route_switch_still_sends_every_claude_block(monkeypatch):
-    # The OAuth route puts its identity block in front of the system prompt,
-    # so a switch between the routes edits every block's prefix whatever is
-    # sent; leaving the blocks out would lose them for the way back too.
-    view = await _switch(
-        monkeypatch, ["claude-opus-5-6", "claude-opus-5-6-oauth", "claude-sonnet-5-6", "claude-fable-5-2-oauth"]
-    )
-
-    assert len(view.payloads) == 8
-    _sends_every_earlier_block(view)
 
 
 @pytest.mark.asyncio

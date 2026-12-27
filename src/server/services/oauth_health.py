@@ -1,5 +1,5 @@
-"""Keeping a subscription connection (Codex, Claude, Grok) usable, and saying
-so when it is not.
+"""Keeping a subscription connection (Codex, Grok) usable, and saying so
+when it is not.
 
 A refresh failure is one of two things. Permanent: the provider will never
 accept this refresh token again (revoked, expired, or, for Codex's single-use

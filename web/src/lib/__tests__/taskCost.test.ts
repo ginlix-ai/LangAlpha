@@ -63,7 +63,7 @@ describe('costMarks', () => {
 
   it('marks nothing on a subscription, nor with neither figure nor price', () => {
     const meta = { task_cost: { any: { value: 1, measured: true } }, task_cost_estimate: 1 };
-    expect(costMarks(meta, 'subscription:claude-oauth')).toBeNull();
+    expect(costMarks(meta, 'subscription:grok-oauth')).toBeNull();
     expect(costMarks({}, 'credits')).toBeNull();
     expect(costMarks(undefined, 'credits')).toBeNull();
   });

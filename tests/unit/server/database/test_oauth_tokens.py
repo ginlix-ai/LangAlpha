@@ -64,10 +64,10 @@ async def test_has_any_oauth_token_cache_hit():
     ):
         from src.server.database.oauth_tokens import has_any_oauth_token
 
-        result = await has_any_oauth_token("user-1")
+        result = await has_any_oauth_token("user-1", ("codex-oauth",))
 
     assert result is True
-    cache.client.get.assert_awaited_once_with("oauth_active:v2:user-1")
+    cache.client.get.assert_awaited_once_with("oauth_active:v3:user-1")
     # DB should NOT have been called
     cursor.execute.assert_not_awaited()
 
@@ -86,14 +86,15 @@ async def test_has_any_oauth_token_cache_miss():
     ):
         from src.server.database.oauth_tokens import has_any_oauth_token
 
-        result = await has_any_oauth_token("user-1")
+        result = await has_any_oauth_token("user-1", ("codex-oauth",))
 
     assert result is True
-    # DB was queried
+    # DB was queried, for the providers asked about alone
     cursor.execute.assert_awaited_once()
+    assert cursor.execute.await_args.args[1] == ("user-1", ["codex-oauth"])
     # Cache was populated
     cache.client.set.assert_awaited_once_with(
-        "oauth_active:v2:user-1", b"1", ex=86400
+        "oauth_active:v3:user-1", b"1", ex=600
     )
 
 
@@ -109,7 +110,7 @@ async def test_invalidate_oauth_active_cache():
 
         await invalidate_oauth_active_cache("user1")
 
-    cache.client.delete.assert_awaited_once_with("oauth_active:v2:user1", "oauth_active:user1")
+    cache.client.delete.assert_awaited_once_with("oauth_active:v3:user1", "oauth_active:v2:user1")
 
 
 @pytest.mark.asyncio

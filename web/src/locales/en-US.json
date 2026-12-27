@@ -1290,11 +1290,12 @@
     "near": "You've used {{percent}}% of your Claude plan's {{window}} limit. It resets at {{time}}.",
     "limitDetail": "{{short}} limit used up, resets {{time}}"
   },
-  "claudeCodeAnnouncement": {
-    "title": "Native Claude Code mode is here",
-    "body": "It runs Claude Code itself, the same as running it yourself, and it's the way we recommend.",
-    "endsOn": "The old sign-in ends on {{date}}. To keep using your Claude plan, switch before then.",
-    "switch": "Switch to Claude Code",
+  "claudeSignInRetired": {
+    "title": "The Claude sign-in has ended",
+    "body": "Where you had picked one of its models, the default model runs now.",
+    "bodyKeepPlan": "Where you had picked one of its models, the default model runs now. To keep using your Claude plan, set up Claude Code.",
+    "setUp": "Set up Claude Code",
+    "pickModel": "Choose a model",
     "learnMore": "Learn more",
     "dismiss": "Dismiss"
   },

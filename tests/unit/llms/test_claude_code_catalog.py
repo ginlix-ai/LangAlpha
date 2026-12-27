@@ -31,7 +31,7 @@ def test_a_deployment_that_does_not_run_claude_code_lists_none_of_it():
     metadata, grouped, providers = _listed(False)
     assert not CODE_ROWS & metadata and not CODE_ROWS & set().union(*grouped.values())
     assert "claude-code" not in grouped and "claude-code" not in providers
-    assert "claude-sonnet-5-6-oauth" in metadata, "the subscription rows beside them stay listed"
+    assert "claude-sonnet-5-6" in metadata, "the rows beside them stay listed"
 
 
 def test_a_deployment_that_runs_claude_code_lists_it_as_a_provider_of_its_own():
@@ -53,7 +53,7 @@ def test_an_unlisted_row_still_resolves_so_a_saved_pick_is_never_read_as_removed
     with patch.object(claude_code, "rows_available", return_value=False):
         assert all(LLM.get_model_config().get_model_config(name) for name in CODE_ROWS)
         assert all(is_claude_code_model(name) for name in CODE_ROWS)
-    assert not is_claude_code_model("claude-sonnet-5-6-oauth") and not is_claude_code_model({"not": "a name"})
+    assert not is_claude_code_model("claude-sonnet-5-6") and not is_claude_code_model({"not": "a name"})
 
 
 @pytest.mark.parametrize(
@@ -90,5 +90,5 @@ def test_a_claude_code_row_builds_a_target_that_refuses_to_be_called():
         target.invoke("hi")
 
 
-def test_claude_codes_replies_replay_to_the_anthropic_api_as_the_subscription_rows_do():
-    assert lineage_for_route("claude-code") == lineage_for_route("claude-oauth") == ANTHROPIC_LINEAGE
+def test_claude_codes_replies_replay_to_the_anthropic_api():
+    assert lineage_for_route("claude-code") == ANTHROPIC_LINEAGE

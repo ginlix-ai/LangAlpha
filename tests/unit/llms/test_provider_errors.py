@@ -98,31 +98,6 @@ def test_a_codex_plan_without_codex_is_a_plan_that_excludes_it():
     assert read_refusal(_openai(429, {"error": {"type": "usage_not_included"}})).reason == "plan_excludes"
 
 
-_CLAUDE_429 = {"type": "error", "error": {
-    "type": "rate_limit_error", "message": "This request would exceed your account's rate limit.",
-}}
-
-
-def test_a_claude_sign_in_refused_at_its_plan_limit_reads_the_headers():
-    exc = _anthropic(429, _CLAUDE_429, {
-        "anthropic-ratelimit-unified-status": "rejected",
-        "anthropic-ratelimit-unified-representative-claim": "seven_day",
-        "anthropic-ratelimit-unified-reset": str(RESET),
-    })
-    refusal = read_refusal(exc)
-    assert (refusal.reason, refusal.window) == ("plan_limit", "seven_day")
-    assert refusal.until == datetime.fromtimestamp(RESET, tz=timezone.utc)
-
-
-def test_a_claude_429_with_usage_credits_paying_is_only_a_rate_limit():
-    exc = _anthropic(429, _CLAUDE_429, {
-        "anthropic-ratelimit-unified-status": "rejected",
-        "anthropic-ratelimit-unified-overage-status": "allowed",
-    })
-    assert read_refusal(exc).reason == "rate_limited"
-    assert read_refusal(_anthropic(429, _CLAUDE_429)).reason == "rate_limited"
-
-
 @pytest.mark.parametrize(("text", "reason"), [
     # Status alone would read each of these wrong.
     ("Error code: 429 - {'error': {'code': '1113', 'message': 'Insufficient balance or no resource package. Please recharge.'}}", "out_of_credit"),
@@ -222,7 +197,7 @@ def test_an_error_the_provider_named_no_reason_for_is_none(text):
 def test_a_used_up_plan_is_not_retried_and_a_burst_limit_is():
     """A plan or balance does not come back in the seconds a retry waits."""
     assert is_terminal_refusal(_openai(429, _CODEX_LIMIT)) is True
-    assert is_terminal_refusal(_anthropic(429, _CLAUDE_429)) is False
+    assert is_terminal_refusal(_anthropic(429, {"type": "error", "error": {"type": "rate_limit_error"}})) is False
 
 
 def test_a_claude_code_turn_its_plan_stopped_is_that_plans_limit():
