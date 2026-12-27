@@ -87,6 +87,12 @@ Menus, pickers and autocomplete lists use `--color-bg-hover` for the row
 under the pointer or highlighted by the keyboard. Keep the inset focus
 outline on menu items and options for keyboard navigation.
 
+The composer's suggestion lists (bots, files, commands) differ, because focus
+stays in the text field and the row Enter will choose has no focus outline.
+Its fill is the only mark, and `--color-bg-hover` barely shows on the raised
+menu, so it takes 10% of `--color-text-primary`. It never takes an edge
+stripe: those are for navigation.
+
 The rule governs the product's own surfaces. Illustrations that *depict* the
 product are not one of them: the onboarding intro panels draw a miniature of the
 app rather than being part of it, and they carry the accent structurally, in
