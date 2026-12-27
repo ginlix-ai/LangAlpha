@@ -1,16 +1,21 @@
 # Linux and WSL helper
 
-Open **New computer → Your machine (SSH) → Linux / WSL helper**.
+Open **New computer → Your machine (SSH)** and run the command it shows on
+the Linux or WSL computer, as the user the agent should work as.
 
-- **Ubuntu / Debian** uses the [signed APT feed](debian/README.md).
-  Expand **Install with APT** to install or update the helper.
-  Then run `langalpha-helper connect` as your regular user. Paste the
-  private pairing link only when prompted. Check the server and Linux
-  username and confirm in the terminal. Enter the pairing code from your
-  own Settings page. Upgrade older packages to 0.3.0 or later before pairing.
-- **Standalone · no sudo** is available when your server hosts the helper
-  download. Copy the command into the target Linux terminal. You can read
-  it first with **View script**.
+- **With Node.js** (20 or newer) runs `npx langalpha connect`. The CLI signs
+  you in through a link you can open on any device, installs the helper and
+  adds the computer. The sign-in is never saved on the computer.
+- **Without Node.js** runs the server's script. You can read it first with
+  **View script**. Return to the app to add the computer.
+
+Both leave the same standalone helper: no sudo, updated by the server. The
+app shows them when your server hosts the helper download. Without it, the
+app walks through the [signed APT feed](debian/README.md) and
+`langalpha-helper connect` instead, which asks for a private link and code.
+
+- **Already running the helper from APT?** Either command pairs that helper as
+  it is and leaves it to APT.
 - **Already connected with the standalone helper?** In the existing
   computer’s **System dependencies**, use **Install with APT**, then expand
   **Switch a standalone helper to APT**. Run `langalpha-helper adopt` to keep

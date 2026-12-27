@@ -627,7 +627,15 @@
         "rateLimited_one": "This account has tried too many SSH connections in the last hour. Try again in {{count}} minute.",
         "rateLimited_other": "This account has tried too many SSH connections in the last hour. Try again in {{count}} minutes.",
         "generic": "Could not connect. Try again."
-      }
+      },
+      "addLinux": "Connect a Linux or WSL computer",
+      "runThere": "Run this in a terminal on that computer.",
+      "withNode": "With Node.js",
+      "withoutNode": "Without Node.js",
+      "npxNote": "It asks you to sign in, then the computer appears here. No sudo. Needs Node.js 20 or newer.",
+      "scriptNote": "Our script installs the helper for your user only. Works on any Linux or WSL with systemd. No sudo.",
+      "helperRuns": "The helper runs in the background and updates itself. On WSL, keep WSL running.",
+      "useSshServer": "Use an SSH server instead"
     },
     "remoteControl": {
       "cardTitle": "This Mac",

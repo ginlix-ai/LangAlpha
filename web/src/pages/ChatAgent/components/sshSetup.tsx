@@ -13,8 +13,9 @@ import { AlertTriangle, Check } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
-import { LinuxHelperSetup } from './LinuxHelperSetup';
+import { AddLinuxComputer } from './AddLinuxComputer';
 import { CopyBox } from './CopyBox';
+import { LinuxHelperSetup } from './LinuxHelperSetup';
 import { CheckboxChoice } from '@/components/ui/choice';
 import { Input } from '@/components/ui/input';
 import { Loader } from '@/components/ui/loader';
@@ -22,9 +23,10 @@ import { formatBytes } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useClaudeCodeStatus } from '@/hooks/useClaudeCode';
 import { useLocale } from '@/hooks/useLocale';
-import type { SshTarget } from '@/types/api';
+import type { Computer, SshTarget } from '@/types/api';
 
 import { apiErrorStatus } from '@/api/errors';
+import { useHelperComputerAdded } from '../hooks/useComputers';
 import { HELPER_COMMAND } from '../utils/connectionLine';
 import { RuntimeChoice } from './RuntimeChoice';
 import { failureText, type SshFailure, type SshReadyStep, type SshSetupState } from './sshSetupState';
@@ -228,11 +230,17 @@ function HelperPairingUnavailable({ state, busy }: { state: SshSetupState; busy:
   );
 }
 
+/** How the machine is reached: the CLI on npm, which pairs the helper itself,
+ *  the helper by this pairing, or what runs there already (an SSH server, or
+ *  the helper being reconnected). */
+type Method = 'npx' | 'helper' | 'ssh';
+
 function PairingView({
   state,
   busy,
   focusTarget,
   reconnecting,
+  cli,
 }: {
   state: SshSetupState;
   busy: boolean;
@@ -240,11 +248,22 @@ function PairingView({
   focusTarget: (el: HTMLElement | null) => void;
   /** The pairing reconnects a computer, whose login it should run as; `helper` pairs its Linux helper. */
   reconnecting?: { username: string; helper?: boolean };
+  cli?: CliAdds;
 }) {
   const { t } = useTranslation();
   const { pairing } = state;
   const status = pairing.status;
-  const failed = status?.status === 'failed' && !pairing.expired ? status : null;
+  const helper = !!reconnecting?.helper;
+  const offerLinux = (!!pairing.packageCode || !!pairing.installer) && (!reconnecting || helper);
+  // One command puts the helper on a new machine, so that is where adding one starts.
+  const adding = reconnecting ? null : pairing.installer;
+  const [picked, setPicked] = useState<Method | null>(null);
+  // Null shows no command until the user picks: each carries the private link's credential.
+  const method = !offerLinux ? 'ssh'
+    : picked ?? (adding ? (adding.cliCommand && cli ? 'npx' : 'helper') : pairing.packageCode ? null : 'ssh');
+  useHelperComputerAdded(method === 'npx' && cli ? cli.onAdded : null);
+  // The CLI pairs on its own, so how this pairing went is no news beside its command.
+  const failed = method !== 'npx' && status?.status === 'failed' && !pairing.expired ? status : null;
   const failure: SshFailure | null = failed?.error
     ? { code: failed.error.code, message: failed.error.message, target: failed.target, username: failed.machine?.username ?? null, os: failed.machine?.os || null }
     : failed
@@ -252,13 +271,7 @@ function PairingView({
       : null;
   // A refused key or an unsupported machine was reached at the right address,
   // so typing another one cannot help.
-  const helper = !!reconnecting?.helper;
-  const [method, setMethod] = useState<'existing' | 'linux' | null>(null);
-  const offerLinux = (!!pairing.packageCode || !!pairing.linuxCommand) && (!reconnecting || helper);
-  const linux = offerLinux && method === 'linux';
-  // Both commands contain the same credential as the private package link.
-  const chooseMethod = offerLinux && !!pairing.packageCode && method === null;
-  const canEnterAddress = !helper && !linux && !!failed && !!pairing.machine
+  const canEnterAddress = !helper && method !== 'helper' && !!failed && !!pairing.machine
     && failure?.code !== 'unsupported' && failure?.code !== 'auth_failed'
     && failure?.code !== 'key_line_refused' && failure?.code !== 'key_type_refused';
   // What the status row says. A connect from the failed state says so on its
@@ -279,7 +292,13 @@ function PairingView({
       hostname: machine.hostname || machine.addresses[0] || '',
     });
   };
-  const working = chooseMethod ? null : progressText();
+  // A pairing keeps the host key of the machine that checked in, and the SSH
+  // server's is not the helper's: a failed one is replaced for the other way.
+  const switchMethod = (next: Method | null) => {
+    setPicked(next);
+    if (method && status?.status === 'failed') state.readyStep.startOver();
+  };
+  const working = method ? progressText() : null;
 
   return (
     <div
@@ -288,25 +307,28 @@ function PairingView({
       className="flex flex-col gap-2 text-xs"
       data-testid="ssh-pairing"
     >
-      {offerLinux && (
+      {offerLinux && !adding && (
         <div className="flex gap-1">
-          <Button type="button" size="sm" variant={linux || chooseMethod ? 'outline' : 'default'} aria-pressed={!linux && !chooseMethod} onClick={() => setMethod('existing')}>
+          <Button type="button" size="sm" variant={method === 'ssh' ? 'default' : 'outline'} aria-pressed={method === 'ssh'} onClick={() => switchMethod('ssh')}>
             {helper ? t('computer.ssh.existingHelper', 'Existing helper') : t('computer.ssh.existingSSH', 'SSH server')}
           </Button>
-          <Button type="button" size="sm" variant={linux ? 'default' : 'outline'} aria-pressed={linux} onClick={() => setMethod('linux')}>
+          <Button type="button" size="sm" variant={method === 'helper' ? 'default' : 'outline'} aria-pressed={method === 'helper'} onClick={() => switchMethod('helper')}>
             {t('computer.ssh.linuxHelper', 'Linux / WSL helper')}
           </Button>
         </div>
       )}
-      {chooseMethod ? <p style={labelStyle}>{t('computer.ssh.chooseMethod')}</p> : helper && reconnecting && !linux ? (
+      {!method ? <p style={labelStyle}>{t('computer.ssh.chooseMethod')}</p> : helper && reconnecting && method === 'ssh' ? (
         <HelperPairing url={pairing.scriptUrl} username={reconnecting.username} />
       ) : (
         <>
           {pairing.localOnly && (
             <p style={labelStyle}>{t('computer.ssh.pairIntroLocal', 'Run this in a terminal on the computer running {{brand}}, as the user the agent should work as. To add another machine, set it up by hand.')}</p>
           )}
-          {linux && pairing.scriptUrl ? (
-            <LinuxHelperSetup url={pairing.scriptUrl} command={pairing.linuxCommand}
+          {method !== 'ssh' && adding ? (
+            <AddLinuxComputer installer={adding} cliName={cli?.name ?? null} npx={method === 'npx'}
+              onPickNpx={(npx) => setPicked(npx ? 'npx' : 'helper')} busy={busy} />
+          ) : method === 'helper' && pairing.scriptUrl ? (
+            <LinuxHelperSetup url={pairing.scriptUrl} installer={pairing.installer}
               code={pairing.packageCode} failed={!!failure} busy={busy} onRefresh={state.readyStep.startOver} />
           ) : (
             <>
@@ -352,14 +374,19 @@ function PairingView({
                 busy={busy}
               />
             </>
-          ) : !linux && (
+          ) : (adding || method !== 'helper') && (
             <p style={labelStyle}>{t('computer.ssh.pairRerun', 'Fix it and run the command again.')}</p>
           )}
         </div>
       )}
 
+      {adding && (
+        <LinkButton onClick={() => switchMethod(method === 'ssh' ? null : 'ssh')} disabled={busy}>
+          {t(method === 'ssh' ? 'computer.ssh.addLinux' : 'computer.ssh.useSshServer')}
+        </LinkButton>
+      )}
       {/* A helper's machine has no SSH server to reach by hand. */}
-      {!helper && (
+      {!helper && (!adding || method === 'ssh' || pairing.localOnly) && (
         <LinkButton onClick={() => state.switchTo('manual')} disabled={busy}>
           {t('computer.ssh.manualLink', 'Set it up by hand instead')}
         </LinkButton>
@@ -632,10 +659,18 @@ export function PreviewNotice({ children, className, testId }: { children: React
   );
 }
 
+/** A host that can show a computer the CLI adds, which never comes back through this pairing. */
+interface CliAdds {
+  /** What the user calls the new computer, blank for its own name. */
+  name: string;
+  onAdded: (computer: Computer) => void;
+}
+
 export function SshSetup({
   state,
   busy,
   reconnecting,
+  cli,
 }: {
   state: SshSetupState;
   busy: boolean;
@@ -645,6 +680,8 @@ export function SshSetup({
    * the ready step offers no choices it already made.
    */
   reconnecting?: { username: string; folder: string; moving?: boolean; helper?: boolean };
+  /** Offers the CLI's command beside the script. */
+  cli?: CliAdds;
 }) {
   const { t } = useTranslation();
   return (
@@ -666,7 +703,7 @@ export function SshSetup({
           moving={reconnecting?.moving}
         />
       ) : state.view === 'pairing' ? (
-        <PairingView state={state} busy={busy} focusTarget={state.setEntry} reconnecting={reconnecting} />
+        <PairingView state={state} busy={busy} focusTarget={state.setEntry} reconnecting={reconnecting} cli={cli} />
       ) : reconnecting?.helper ? (
         <HelperPairingUnavailable state={state} busy={busy} />
       ) : (

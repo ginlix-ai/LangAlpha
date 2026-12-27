@@ -37,6 +37,15 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 export type SshMode = 'pairing' | 'manual';
 
 /** A refusal as the server coded it, with what we know about where it happened. */
+/** One command that puts the Linux helper on a machine, where this server hosts it. */
+export interface HelperInstaller {
+  command: string;
+  /** The script it runs, for reading first. */
+  scriptUrl: string;
+  /** The same through the CLI on npm, where that reaches this server. */
+  cliCommand: string | null;
+}
+
 export interface SshFailure {
   code: SshErrorCode | null;
   message: string;
@@ -215,6 +224,11 @@ export function useSshSetup(
   });
   const status = useSshPairingStatus(token, { enabled: active && view === 'pairing', paused: connect.isPending });
   const packageCode = token ? mint.data?.linux_helper_pairing_code ?? null : null;
+  const installer: HelperInstaller | null = token && mint.data?.linux_helper_command ? {
+    command: mint.data.linux_helper_command,
+    scriptUrl: mint.data.script_url.replace(/\/script$/, '/linux-helper'),
+    cliCommand: mint.data.cli_command ?? null,
+  } : null;
   const reported = token ? status.data : undefined;
   // The server reached the machine, but answered the helper with 422.
   // Keep the package retry available for this computer, including reconnect.
@@ -366,7 +380,7 @@ export function useSshSetup(
       limitMessage: mint.isError ? sshLimitMessage(mint.error, t) : null,
       command: token ? mint.data?.command ?? null : null,
       localOnly: mint.data?.local_only ?? false,
-      linuxCommand: token ? mint.data?.linux_helper_command ?? null : null,
+      installer,
       packageCode,
       scriptUrl: token ? mint.data?.script_url ?? null : null,
       status: pairing,
