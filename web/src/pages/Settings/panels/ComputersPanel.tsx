@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { useSearchParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, Plus } from 'lucide-react';
@@ -12,9 +13,10 @@ import { newComputerNote } from '@/pages/ChatAgent/components/providerUi';
 import { DiskPercent } from '@/pages/ChatAgent/components/workspaceGallery/DiskPercent';
 import { openComputersPanel } from '@/pages/ChatAgent/hooks/computerPanelStore';
 import { prefetchComputerProviders, useComputerProviders, useComputers } from '@/pages/ChatAgent/hooks/useComputers';
-import { useThisMac } from '@/pages/ChatAgent/hooks/useRemoteControl';
+import { useThisMac, type ThisMac } from '@/pages/ChatAgent/hooks/useRemoteControl';
 import { prefetchTierQuota } from '@/pages/ChatAgent/hooks/useTierQuota';
 import { liveComputers } from '@/pages/ChatAgent/utils/computerStatus';
+import { RestoreMacButton } from '@/pages/ChatAgent/components/MacTroubleNotice';
 import { SettingsGroup } from '../components/SettingsLayout';
 import { useSettingCopy } from '../components/useSettingCopy';
 import { FinderRow } from './FinderRow';
@@ -56,7 +58,7 @@ export function ComputersPanel() {
           <MachineRow
             key={computer.computer_id}
             computer={computer}
-            isThisMac={thisMac.of(computer) !== null}
+            thisMac={thisMac.of(computer)}
           />
         ))
       )}
@@ -82,40 +84,50 @@ export function ComputersPanel() {
   );
 }
 
-/** One machine: its kind's glyph, its name and pills, and what it is doing. */
-function MachineRow({ computer, isThisMac }: { computer: Computer; isThisMac: boolean }) {
+/**
+ * One machine: its kind's glyph, its name and pills, and what it is doing.
+ * The whole row opens it, by a button stretched over it, so the one thing
+ * that puts this Mac right can sit on the row as a button of its own.
+ */
+function MachineRow({ computer, thisMac }: { computer: Computer; thisMac: ThisMac | null }) {
   const { t } = useTranslation();
   const [, setParams] = useSearchParams();
+  const isThisMac = thisMac !== null;
   const Icon = computerIdentity(t, computer, isThisMac).icon;
   const workspaces = computer.workspace_count;
+  const openRef = useRef<HTMLButtonElement>(null);
   return (
-    <button
-      type="button"
-      className="settings-machine"
-      onClick={() => setParams({ tab: 'computers', computer: computer.computer_id })}
-      data-testid="settings-computer"
-      data-computer-id={computer.computer_id}
-    >
-      <span className="settings-machine-icon" aria-hidden="true"><Icon /></span>
-      <span className="settings-machine-text">
-        <span className="settings-machine-name">
-          <span className="settings-machine-label truncate">{computer.name}</span>
-          <RolePills computer={computer} />
+    <div className="settings-machine is-split">
+      <button
+        ref={openRef}
+        type="button"
+        className="settings-machine-open"
+        onClick={() => setParams({ tab: 'computers', computer: computer.computer_id })}
+        data-testid="settings-computer"
+        data-computer-id={computer.computer_id}
+      >
+        <span className="settings-machine-icon" aria-hidden="true"><Icon /></span>
+        <span className="settings-machine-text">
+          <span className="settings-machine-name">
+            <span className="settings-machine-label truncate">{computer.name}</span>
+            <RolePills computer={computer} />
+          </span>
+          <span className="settings-machine-desc settings-machine-facts">
+            <ComputerStatusIndicator computer={computer} glyphSize={10} />
+            <ComputerBadge computer={computer} isThisMac={isThisMac} name={computer.name} variant="plain" />
+            {/* The dot goes with its fact, so a wrap never leaves one at a line's end. */}
+            {typeof workspaces === 'number' && (
+              <span className="inline-flex gap-1.5 whitespace-nowrap">
+                <span aria-hidden="true">·</span>
+                {t('computer.workspaceCount', '{{count}} workspaces', { count: workspaces })}
+              </span>
+            )}
+          </span>
         </span>
-        <span className="settings-machine-desc settings-machine-facts">
-          <ComputerStatusIndicator computer={computer} glyphSize={10} />
-          <ComputerBadge computer={computer} isThisMac={isThisMac} name={computer.name} variant="plain" />
-          {/* The dot goes with its fact, so a wrap never leaves one at a line's end. */}
-          {typeof workspaces === 'number' && (
-            <span className="inline-flex gap-1.5 whitespace-nowrap">
-              <span aria-hidden="true">·</span>
-              {t('computer.workspaceCount', '{{count}} workspaces', { count: workspaces })}
-            </span>
-          )}
-        </span>
-      </span>
-      <DiskPercent computer={computer} className="text-xs" />
+        <DiskPercent computer={computer} className="text-xs" />
+      </button>
+      {thisMac?.trouble && <RestoreMacButton trouble={thisMac.trouble} onPress={() => openRef.current?.focus()} />}
       <ChevronRight className="settings-row-chevron" aria-hidden="true" />
-    </button>
+    </div>
   );
 }

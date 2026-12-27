@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Building2, Lock, type LucideIcon } from 'lucide-react';
+import { NoticePanel } from '@/components/ui/notice-panel';
 import { cn } from '@/lib/utils';
 
 /**
@@ -8,9 +9,9 @@ import { cn } from '@/lib/utils';
  * and at most one action, the one that fixes it. Nothing broke and trying
  * again gets the same answer, so it never takes the error colors or offers a
  * report. A limit the user can work around (a plan's) offers its ways round
- * it as a row of `buttons` under the sentence instead.
+ * it as `buttons` beside the sentence instead.
  */
-export function RuleRow({ title, body, action, buttons, className, icon: Icon = Lock }: {
+export function RuleRow({ title, body, action, buttons, className, icon = Lock }: {
   title: string;
   /** A limit reached rather than a rule met reads with its own mark. */
   icon?: LucideIcon;
@@ -20,39 +21,22 @@ export function RuleRow({ title, body, action, buttons, className, icon: Icon = 
   className?: string;
 }) {
   return (
-    <div
-      role="status"
-      className={cn('flex items-start gap-2.5 rounded-lg border px-3.5 py-3 text-sm', className)}
-      style={{
-        backgroundColor: 'var(--color-bg-card)',
-        borderColor: 'var(--color-border-muted)',
-        color: 'var(--color-text-primary)',
-      }}
-    >
-      <Icon aria-hidden="true" className="h-4 w-4 shrink-0 mt-0.5" style={{ color: 'var(--color-text-tertiary)' }} />
-      <div className="min-w-0 flex flex-col gap-0.5">
-        <span className="font-medium wrap-break-word">{title}</span>
-        {(body || action) && (
-          <span className="wrap-break-word" style={{ color: 'var(--color-text-secondary)' }}>
-            {body}
-            {action && (
-              <>
-                {body ? ' ' : null}
-                <button
-                  type="button"
-                  onClick={() => action.onPress()}
-                  className="tap-target underline underline-offset-2 font-medium"
-                  style={{ color: 'var(--color-text-primary)' }}
-                >
-                  {action.label}
-                </button>
-              </>
-            )}
-          </span>
-        )}
-        {buttons && <div className="mt-2 flex flex-wrap gap-2">{buttons}</div>}
-      </div>
-    </div>
+    <NoticePanel role="status" icon={icon} title={title} actions={buttons} className={className}>
+      {body}
+      {action && (
+        <>
+          {body ? ' ' : null}
+          <button
+            type="button"
+            onClick={() => action.onPress()}
+            className="tap-target underline underline-offset-2 font-medium"
+            style={{ color: 'var(--color-text-primary)' }}
+          >
+            {action.label}
+          </button>
+        </>
+      )}
+    </NoticePanel>
   );
 }
 

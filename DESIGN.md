@@ -149,6 +149,11 @@ page's own borders in either.
   bar) may keep a celebratory check.
 - Exceptional terminal states keep informative glyphs (error = alert,
   cancelled = stop, spawned-idle = hollow circle).
+- A notice in a chat or in settings (a failure, a limit, a rule, a machine that
+  is away) is one neutral panel, `NoticePanel`: its glyph alone carries the
+  tone, red for a failure, amber for something the reader can put right, and
+  the button that does it sits beside the words. The panel is
+  never filled with the tone.
 - A running turn shows its tool calls on the status line: one line naming the
   current step under the counts of the finished ones, in the same glyphs and
   shimmer. Settings can switch it to a row per call

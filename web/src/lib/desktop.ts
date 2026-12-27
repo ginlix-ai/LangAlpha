@@ -82,6 +82,13 @@ export type RemoteControlStatus =
       fingerprint: string | null;
       /** The macOS account the agent acts as. */
       account: string;
+      /**
+       * A restart of the helper: under way, or given up on after the shell's
+       * own tries left it gone. Absent, with `attempts`, on an older shell.
+       */
+      recovery?: 'restarting' | 'failed' | null;
+      /** Logins tried since the tunnel was last up, while `helper` is connecting. */
+      attempts?: number;
     };
 
 export type RemoteControlError =
@@ -377,6 +384,12 @@ export interface DesktopBridge {
   enableRemoteControl?(scriptUrl: string): Promise<RemoteControlResult | null>;
   /** Turn the helper off and delete its folder, keys and tunnel with it. Idempotent. */
   disableRemoteControl?(): Promise<RemoteControlStatus | null>;
+  /**
+   * Get remote control running again, whatever stopped it: restart the helper,
+   * resume a paused one once the user confirms it in the shell's own dialog,
+   * or open Login Items where macOS holds it. Absent on an older shell.
+   */
+  restartRemoteControl?(): Promise<RemoteControlStatus | null>;
   /** The app's own update. Asking also tells the shell this page shows it, so it holds back its own prompt. */
   getUpdateState?(): Promise<DesktopUpdateState | null>;
   /** Restart into the ready update, download an available one, or in notify mode open the download page. */
@@ -687,6 +700,16 @@ export async function enableRemoteControl(scriptUrl: string): Promise<RemoteCont
 /** The status it leaves, or null when the shell could not be asked. */
 export function disableRemoteControl(): Promise<RemoteControlStatus | null> {
   return ask('disableRemoteControl');
+}
+
+/** Whether this shell can bring remote control back by itself; an older one leaves it to the app menu. */
+export function canRestartRemoteControl(): boolean {
+  return has('restartRemoteControl');
+}
+
+/** The status it leaves, or null when the shell could not be asked. */
+export function restartRemoteControl(): Promise<RemoteControlStatus | null> {
+  return ask('restartRemoteControl');
 }
 
 /**

@@ -28,6 +28,7 @@ import {
   useComputerProviders,
   useComputers,
 } from './useComputers';
+import { macTrouble, type MacTrouble } from '../utils/macTrouble';
 
 /**
  * How often the status is read again while a computer surface shows it.
@@ -56,6 +57,8 @@ export function useRemoteControl(options: RemoteControlReader) {
     enabled: options.enabled && canRemoteControl(),
     staleTime: 0,
     retry: false,
+    // The shell answers with no link too, which is when a Mac is in trouble.
+    networkMode: 'always',
     refetchOnMount: options.reread !== false,
     refetchInterval: options.poll === false ? false : REMOTE_CONTROL_POLL_MS,
   });
@@ -65,9 +68,9 @@ export function setRemoteControlStatus(queryClient: QueryClient, status: RemoteC
   if (status) queryClient.setQueryData(queryKeys.desktop.remoteControl(), status);
 }
 
-/** A row that is this Mac, and whether its remote control is paused from the app menu. */
+/** A row that is this Mac, and what keeps its remote control from working now, if anything does. */
 export interface ThisMac {
-  paused: boolean;
+  trouble: MacTrouble | null;
 }
 
 /** Whether a computer row is this Mac: its pinned host key is the helper's. */
@@ -83,8 +86,8 @@ export function isThisMac(computer: Pick<Computer, 'ssh'>, fingerprint: string |
 export function useThisMac(options: RemoteControlReader) {
   const { data: status } = useRemoteControl(options);
   const fingerprint = status?.fingerprint;
-  const paused = status?.service === 'off';
-  const of = (computer: Pick<Computer, 'ssh'>): ThisMac | null => (isThisMac(computer, fingerprint) ? { paused } : null);
+  const of = (computer: Pick<Computer, 'ssh'>): ThisMac | null =>
+    (isThisMac(computer, fingerprint) ? { trouble: macTrouble(status, computer.ssh?.health) } : null);
   return { status, of };
 }
 

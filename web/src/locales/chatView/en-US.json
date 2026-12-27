@@ -268,7 +268,17 @@
       "checkMac": "Wake your Mac and check that it's online, then try again.",
       "checkNamed": "Check that {{name}} is on and online, then try again.",
       "check": "Check that the computer is on and online, then try again.",
-      "checkService": "The service that connects your computers isn't answering right now. Try again in a moment."
+      "checkService": "The service that connects your computers isn't answering right now. Try again in a moment.",
+      "sinceMac": "Your Mac has been offline since {{time}}",
+      "sinceNamed": "{{name}} has been offline since {{time}}",
+      "backMac": "Your Mac is connected again",
+      "backNamed": "{{name}} is connected again",
+      "backDetail": "Send your message again to continue.",
+      "sendAgain": "Send again",
+      "elsewhereMac": "Your Mac is connected to another account",
+      "elsewhereNamed": "{{name}} is connected to another account",
+      "elsewhereDetail": "Reconnect it to use it here.",
+      "openDetails": "Open details"
     },
     "autoRetryExhausted": "This reply didn't go through after a few tries. Try again in a moment.",
     "forkStaleEdit": "This chat changed somewhere else, so it was refreshed. Your edited message is ready to send again.",

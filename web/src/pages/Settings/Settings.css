@@ -356,7 +356,7 @@ label.settings-row-label { cursor: pointer; }
 }
 
 /* A computer in the Computers section: the whole row opens its details, so
-   it is one button, laid out as a row with the machine's glyph ahead of the
+   it is one button (or `is-split`, one with another beside it), laid out as a row with the machine's glyph ahead of the
    name and a chevron at the end. Its own shape and text classes rather than
    .settings-row's, whose narrow layout reorders them around a control. */
 .settings-machine {
@@ -376,6 +376,21 @@ label.settings-row-label { cursor: pointer; }
   transition: background-color var(--motion-quick) var(--ease-out);
 }
 .settings-machine:hover { background: var(--color-bg-hover); }
+/* A row with a button of its own beside what opens it: the opener's target is
+   stretched over the row, and the other button sits above it. */
+.settings-machine.is-split { position: relative; }
+.settings-machine-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  text-align: left;
+}
+.settings-machine-open::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.settings-machine-open ~ button { position: relative; z-index: 1; flex-shrink: 0; }
+.settings-machine-open:focus-visible { outline: none; }
+.settings-machine-open:focus-visible::after { outline: 2px solid var(--color-focus-ring); outline-offset: -2px; }
 /* Inside the card's edge: outside it, the ring would cross the rows either side. */
 .settings-machine:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: -2px; }
 .settings-machine.is-static { cursor: default; }

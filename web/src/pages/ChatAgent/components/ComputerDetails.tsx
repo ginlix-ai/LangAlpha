@@ -18,6 +18,7 @@ import type { Computer } from '@/types/api';
 
 import { useBrowserHere } from '../hooks/useBrowserHere';
 import { useComputerProviders, useComputerStorage } from '../hooks/useComputers';
+import type { DetailsFocus } from '../hooks/computerPanelStore';
 import type { ThisMac } from '../hooks/useRemoteControl';
 import { CLAUDE_CODE_CONNECTION } from '@/lib/claudeCode';
 import { MachineArt } from './machineArt/MachineArt';
@@ -37,6 +38,7 @@ import {
   homeEligibility,
   isComputerPreparing,
   isComputerStatusTransitional,
+  ownMachineOffline,
   statusIsConnection,
 } from '../utils/computerStatus';
 import { DiskBar, DiskUsageText, diskLevelColor } from './computerDiskUi';
@@ -79,8 +81,8 @@ interface ComputerDetailsProps {
   thisMac: ThisMac | null;
   showProvider: boolean;
   actions: MachineActions;
-  /** A setting to land on in place of the way back. */
-  focus?: 'keepAwake';
+  /** What it opens on, in place of the overview. */
+  focus?: DetailsFocus;
 }
 
 /** Brings a setting drawn under `root` into view and focus; false where it is not drawn. */
@@ -121,7 +123,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
   const [checkFrom, setCheckFrom] = useState<DetailPage>('overview');
   const parent = page === 'check' ? checkFrom : 'overview';
   const rootRef = useRef<HTMLDivElement>(null);
-  const initialFocus = useRef(focus);
+  const initialFocus = useRef(focus === 'keepAwake' ? focus : undefined);
   const previous = useRef<DetailPage>('overview');
   const overview = page === 'overview';
   const machine = computer.kind === 'local' ? localMachine(computer) : computer.ssh;
@@ -132,7 +134,9 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
   const upgrading = useUpgradingRuntime(computer.computer_id);
   const workspace = workspaceId && computer.status === 'running' && !upgrading
     ? { id: computer.computer_id, workspaceId } : null;
-  const canCheck = !upgrading && profile && ['running', 'error', 'stopped'].includes(computer.status);
+  // Its checks run on the machine, so one that is away offers none.
+  const away = ownMachineOffline(computer) || !!thisMac?.trouble;
+  const canCheck = !upgrading && !away && profile && ['running', 'error', 'stopped'].includes(computer.status);
   const browserPage = page === 'browser' && browserHere && computer.status === 'running';
   const quality = useBrowserQuality(browserHere ? computer : null);
   const summary = [
@@ -218,7 +222,8 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
             onKeepAwake={() => {
               initialFocus.current = 'keepAwake';
               setPage('connection');
-            }} />
+            }}
+            onSeeWhy={() => setPage('connection')} />
           <StartFailureAction computer={computer} actions={actions} />
         </>
       ) : <h2 className="computer-page-title">{labels[page]}</h2>}

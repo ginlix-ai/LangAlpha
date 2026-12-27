@@ -646,11 +646,17 @@
       "thisMacBadge": "This Mac",
       "provider": "Remote control",
       "asAccount": "as {{account}}",
-      "paused": "Remote control is paused. Resume it from the {{brand}} menu.",
       "cardTitlePc": "This PC",
       "windowsSoon": "Windows support is coming soon",
       "needsApp": "Needs the desktop app",
       "needsAppHint": "To add this Mac, <download>get the desktop app</download> and open this form there."
+    },
+    "thisMac": {
+      "stopped": "Connection stopped",
+      "reconnecting": "Reconnecting",
+      "paused": "Paused",
+      "held": "Blocked by macOS",
+      "noRoute": "Can't connect"
     },
     "card": {
       "spec": "Spec",

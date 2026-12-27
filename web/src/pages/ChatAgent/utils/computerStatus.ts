@@ -34,6 +34,8 @@ export interface ComputerStatusUi {
   fallback: string;
   shape: Shape;
   color: string;
+  /** The words take the glyph's color, for a state that asks to be acted on. */
+  tinted?: true;
   icon?: LucideIcon;
 }
 

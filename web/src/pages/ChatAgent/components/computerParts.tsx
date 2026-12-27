@@ -36,6 +36,7 @@ import { MachineArt } from './machineArt/MachineArt';
 import { machineArtOf, machineModelOf, machineStateOf } from './machineArt/machine';
 import { railOrdinal } from './computerRailState';
 import { ConnectionNotes, HelperCrashNote } from './connectionNote';
+import { MacTroubleLine, MacTroubleNotice } from './MacTroubleNotice';
 import { startFailureView } from './startFailure';
 import type { SheetAction } from '@/components/modelAccess/tokenTarget';
 
@@ -161,6 +162,8 @@ interface ComputerNotesProps {
   prepareHintId?: string;
   /** Where an asleep Mac's connection line takes the person to keep it awake; left out, it offers nothing. */
   onKeepAwake?: () => void;
+  /** Where this Mac's notice takes the person to see its checks, on a surface that does not show them. */
+  onSeeWhy?: () => void;
 }
 
 /**
@@ -203,7 +206,7 @@ function useOwnMachineHeld(computer: Pick<Computer, 'kind'>): { held: boolean; w
 }
 
 /** The lines under a machine's name that say why it is not doing more, most pressing first. */
-export function ComputerNotes({ computer, thisMac, variant, prepareHintId, onKeepAwake }: ComputerNotesProps) {
+export function ComputerNotes({ computer, thisMac, variant, prepareHintId, onKeepAwake, onSeeWhy }: ComputerNotesProps) {
   const { t } = useTranslation();
   const shown = startFailureView(computer);
   const own = useOwnMachineHeld(computer);
@@ -225,12 +228,11 @@ export function ComputerNotes({ computer, thisMac, variant, prepareHintId, onKee
       <StartFailureNote key="failure" failure={shown.failure} computer={computer} stale={shown.stale} className="computer-card-note" />,
     );
   }
-  if (thisMac?.paused) {
-    notes.push(
-      <p key="paused" className="computer-card-note">
-        {t('computer.remoteControl.paused', 'Remote control is paused. Resume it from the {{brand}} menu.')}
-      </p>,
-    );
+  const trouble = thisMac?.trouble ?? null;
+  if (trouble) {
+    notes.push(variant === 'card'
+      ? <MacTroubleLine key="thisMac" trouble={trouble} className="computer-card-note" />
+      : <MacTroubleNotice key="thisMac" trouble={trouble} computer={computer} onSeeWhy={onSeeWhy} className="mt-4" />);
   }
   const settingUpPython = computer.status === 'starting' && !!computer.ssh?.runtime_profile;
   if (settingUpPython) {
@@ -258,7 +260,8 @@ export function ComputerNotes({ computer, thisMac, variant, prepareHintId, onKee
       {notes}
       {!settingUpPython && (
         <ConnectionNotes computer={computer} className="computer-card-note" onKeepAwake={onKeepAwake}
-          alertsOnly={!details && computer.status === 'running'} />
+          // This Mac's notice is read from the shell, which knows more than its line.
+          alertsOnly={!!trouble || (!details && computer.status === 'running')} />
       )}
       {/* The server's own sentence: the machine cannot hold our key to what
           the service asks of it. */}

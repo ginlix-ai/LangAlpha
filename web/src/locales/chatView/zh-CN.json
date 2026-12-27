@@ -260,7 +260,17 @@
       "checkMac": "请唤醒你的 Mac，确认它已联网，然后重试。",
       "checkNamed": "请确认 {{name}} 已开机并联网，然后重试。",
       "check": "请确认这台电脑已开机并联网，然后重试。",
-      "checkService": "负责连接电脑的服务暂时没有响应，请稍后重试。"
+      "checkService": "负责连接电脑的服务暂时没有响应，请稍后重试。",
+      "sinceMac": "你的 Mac 从 {{time}} 起一直离线",
+      "sinceNamed": "{{name}} 从 {{time}} 起一直离线",
+      "backMac": "你的 Mac 已重新连接",
+      "backNamed": "{{name}} 已重新连接",
+      "backDetail": "重新发送消息即可继续。",
+      "sendAgain": "重新发送",
+      "elsewhereMac": "你的 Mac 已连接到另一个账号",
+      "elsewhereNamed": "{{name}} 已连接到另一个账号",
+      "elsewhereDetail": "重新连接后才能在这里使用。",
+      "openDetails": "查看详情"
     },
     "autoRetryExhausted": "多次尝试后回复仍未完成，请稍后重试。",
     "forkStaleEdit": "此对话已在别处更改，现已刷新。你编辑的消息已保留，可以重新发送。",

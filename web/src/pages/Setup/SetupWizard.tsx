@@ -40,7 +40,7 @@ const ModelStep = React.lazy(() => import('./steps/ModelStep'));
 const DefaultStep = React.lazy(withCopy(() => import('./steps/DefaultStep'), ['settings']));
 // The Mac route's pages.
 const MacHandoffStep = React.lazy(() => import('./mac/MacHandoffStep'));
-const ThisMacStep = React.lazy(() => import('./mac/ThisMacStep'));
+const ThisMacStep = React.lazy(withCopy(() => import('./mac/ThisMacStep'), ['computers']));
 const ContinueStep = React.lazy(() => import('./mac/ContinueStep'));
 
 /** Macro stepper i18n keys (4 dots for user clarity) */
