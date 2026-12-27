@@ -90,9 +90,10 @@ describe("sshTarget", () => {
 });
 
 describe("the name hints use", () => {
-  const load = async (name: string | undefined) => {
+  const load = async (name: string | undefined, npm = "") => {
     vi.resetModules();
     vi.stubEnv("LANGALPHA_CLI_NAME", name ?? "");
+    vi.stubEnv("npm_command", npm);
     return (await import("../src/name.js")).CLI_NAME;
   };
 
@@ -100,6 +101,8 @@ describe("the name hints use", () => {
     expect(await load("la")).toBe("la");
     expect(await load("langalpha")).toBe("langalpha");
     expect(await load(undefined)).toBe("langalpha");
+    // npx leaves neither name on the PATH.
+    expect(await load(undefined, "exec")).toBe("npx langalpha");
     vi.unstubAllEnvs();
   });
 
