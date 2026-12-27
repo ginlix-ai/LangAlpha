@@ -19,7 +19,8 @@ def rewrite():
 
 
 SIGNED = "claude-opus-5-6-oauth"
-RETIRED = "claude-opus-4-6-oauth"
+#: Retired before the sign-in was, one of those with the 1M context window.
+RETIRED = "claude-opus-4-6-oauth-1m"
 
 
 def test_every_slot_holding_one_is_cleared_and_the_rest_kept(rewrite):
