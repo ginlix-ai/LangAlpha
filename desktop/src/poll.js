@@ -14,8 +14,8 @@ const pause = (ms, signal) => sleep(ms, undefined, { signal, ref: false })
  * pause between asks, for a test to run them at once.
  */
 async function pollUntil(check, { ms = Infinity, tries = Infinity, every, signal, alive = () => true, wait = pause }) {
-  // A monotonic clock, which on a Mac stands still while it sleeps, so a lid closed
-  // mid-wait does not spend it.
+  // A monotonic clock, so setting the time mid-wait does not spend it. It runs on
+  // while a Mac sleeps.
   const deadline = performance.now() + ms
   for (let i = 0; i < tries && performance.now() < deadline && alive(); i++) {
     signal?.throwIfAborted()

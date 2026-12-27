@@ -958,9 +958,10 @@ lifecycle.onWillQuit(() => {
   // leaving.
   oauth.stopCallbackServer()
   updater.stop()
-  remoteControl.unwatch()
   browserHost.stop()
 })
+// And for a login item a restart has away, put back so it is not left paused.
+lifecycle.onDrain(() => remoteControl.unwatch())
 // The exit waits for the bundled stack: the server first, which writes its
 // running turns' resume records on the way down, then Postgres's clean shutdown.
 // The windows have closed by then, through their pages' unload guards.

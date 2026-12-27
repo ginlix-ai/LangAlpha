@@ -194,6 +194,14 @@ contextBridge.exposeInMainWorld('langalphaDesktop', {
   /** Turn the helper off and delete its folder, keys and tunnel with it. Safe to repeat. */
   disableRemoteControl: () => ipcRenderer.invoke('shell:remote-control-disable'),
 
+  /**
+   * Get remote control running again, whatever stopped it: restart the helper,
+   * resume one the user paused once they agree in a native dialog, or open Login
+   * Items where macOS holds it for approval. Nothing for a Mac that is not
+   * paired. Answers the status it leaves.
+   */
+  restartRemoteControl: () => ipcRenderer.invoke('shell:remote-control-restart'),
+
   // --- Menu bar window only. Main answers these for the menu bar window's page
   // and ignores them from any other, so the app's main window cannot post a
   // notification or move the icon's text.
