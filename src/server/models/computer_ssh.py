@@ -191,6 +191,14 @@ class ComputerSSHPairingResponse(BaseModel):
         description="One line to run on the machine as the account the agent will use"
     )
     linux_helper_command: str | None = None
+    cli_command: str | None = Field(
+        None,
+        description=(
+            "The Linux helper's install through the CLI on npm, for a machine "
+            "with Node.js. It signs in and adds the computer itself, so it "
+            "holds nothing of this pairing"
+        ),
+    )
     linux_helper_pairing_code: str | None = None
     script_url: str = Field(
         description="The script the command runs, for reading first"

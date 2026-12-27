@@ -30,6 +30,8 @@ CLI_COMMAND = "la" if "la" in CLI_NAMES else CLI_NAMES[0]
 # Only CLI_NAMES belongs on the computer's PATH.
 RECORDED_CLI_NAMES = tuple(dict.fromkeys((*CLI_NAMES, "langalpha", "la")))
 CLI_NAMESPACE = _identity["namespace"]
+# The npm package this build's CLI is published as.
+CLI_PACKAGE = _identity.get("packageName", "langalpha")
 if not re.fullmatch("[a-z][a-z0-9]*", CLI_NAMESPACE):
     raise ValueError("Invalid CLI credential namespace")
 CLI_TOKEN_ENV = (
