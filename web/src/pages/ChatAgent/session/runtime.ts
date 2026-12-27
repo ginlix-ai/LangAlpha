@@ -192,6 +192,9 @@ export interface StreamRuntime {
   /** A delivery of a steer this view sent settles its key. */
   requestKeyRef: Ref<RequestKeyTracker>;
   offloadBatchRef: Ref<OffloadBatch>;
+  /** The reader the view follows, owned by the recovery lane; absent where no
+   *  stream of the view's own feeds the processor. */
+  mainStreamAbortRef?: Ref<AbortController | null>;
   /** The stream left the next send's summary unsaid: a run started (which
    *  clears it) and no closing frame has told it since. */
   nextSummaryOwedRef: Ref<boolean>;

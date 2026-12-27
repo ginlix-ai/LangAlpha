@@ -1020,7 +1020,7 @@ def _tool_results_sent(api: FakeMessagesAPI) -> dict[str, tuple]:
 
 @pytest.mark.needs_host("loopback")
 async def test_a_call_the_cli_refuses_never_runs_and_keeps_the_answer_claude_was_given():
-    ran = []
+    ran, answered = [], []
 
     @tool("Bash")
     async def bash(command: str) -> str:
@@ -1028,8 +1028,12 @@ async def test_a_call_the_cli_refuses_never_runs_and_keeps_the_answer_claude_was
         ran.append(command)
         return f"ran: {command}"
 
+    async def on_answer(message):
+        answered.append(message)
+
     async with FakeMessagesAPI() as api:
-        values = await turn(api, build_claude_code_graph(ToolNode([bash]), checkpointer=InMemorySaver()), "t-refused-call",
+        graph = build_claude_code_graph(ToolNode([bash]), checkpointer=InMemorySaver(), on_answer=on_answer)
+        values = await turn(api, graph, "t-refused-call",
                             [HumanMessage("CALLS Nope:never Bash:one")])
         sent = _tool_results_sent(api)
     call, refused, result = values["messages"][1:4]
@@ -1037,6 +1041,8 @@ async def test_a_call_the_cli_refuses_never_runs_and_keeps_the_answer_claude_was
     assert refused.tool_call_id == call.tool_calls[0]["id"]
     assert (refused.content, refused.status) == (sent[refused.tool_call_id][0], "error") and sent[refused.tool_call_id][1]
     assert "No such tool available: Nope" in refused.content
+    # Only the refused one: a result its tool returned reaches the middleware.
+    assert [(m.tool_call_id, m.content) for m in answered] == [(refused.tool_call_id, refused.content)]
     assert (result.content, result.status) == ("ran: one", "success")
 
 

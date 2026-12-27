@@ -42,3 +42,17 @@ export interface CommandStopResponse {
   /** The row after the stop; absent or null when it could not be read. */
   command?: CommandRun | null;
 }
+
+/** What a command has printed so far: the newest of its log, from the
+ *  start of a line. */
+export interface CommandOutput {
+  running: boolean;
+  output: string;
+  /** The log holds more, before what is here. */
+  truncated: boolean;
+  /** How long it has run, by server time; only for a call still waiting on it. */
+  elapsed_s?: number | null;
+}
+
+/** Whose output to read: a call still waiting on its command, named with its lane, or a command that moved to the background. */
+export type CommandOutputSource = { toolCallId: string; agent: string } | { commandId: string };

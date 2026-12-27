@@ -33,6 +33,7 @@ vi.mock('../../utils/api', async () => (await import('./chatHookHarness')).apiMo
 
 import { getWorkflowStatus, getReportBackStatus, replayThreadHistory, reconnectToWorkflowStream, watchThread, sendChatMessageStream, openThreadMuxStream } from '../../utils/api';
 import { useChatMessages } from '../useChatMessages';
+import type { AssistantMessage } from '@/types/chat';
 import { REPORT_BACK_IDLE_MAX_REARMS } from '../useReportBackWatch';
 import { queryKeys } from '@/lib/queryKeys';
 
@@ -1359,6 +1360,16 @@ describe('useChatMessages: report-back watch (hand-off → report-back)', () => 
     });
     await waitFor(() => expect(closers.has('rb-1')).toBe(true));
     expect(result.current.isLoading).toBe(true); // the chained stream owns loading
+    // It attached while the ended turn's reader was still registered, and a
+    // call it puts out is its own, still running.
+    const onEvent = mockReconnect.mock.calls.find((c) => c[1] === 'rb-1')![3] as (e: Record<string, unknown>) => void;
+    await act(async () => {
+      onEvent({ event: 'tool_calls', agent: 'model', id: 'm1', role: 'assistant', tool_calls: [{ id: 'c1', name: 'Bash', args: {}, type: 'tool_call' }] });
+      onEvent({ event: 'caught_up' });
+    });
+    const call = () => result.current.messages.map((m) => (m as AssistantMessage).toolCallProcesses?.c1).find(Boolean);
+    await waitFor(() => expect(call()).toBeTruthy());
+    expect(call()).toMatchObject({ isInProgress: true });
 
     // rb-1 drains the queue; its stream ends. Pre-fix its finally saw the
     // nulled abort ref, skipped cleanup, and isLoading stayed true forever.

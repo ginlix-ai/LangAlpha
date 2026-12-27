@@ -11,6 +11,7 @@ import type { PlanStep } from '@/types/chat';
 import { clip, flattenMarkdown } from '@/lib/plainLine';
 import { readWebSearch } from '../charts/cardReaders';
 import { planProgress } from '../messageList/requestPlans';
+import { isCallRunning } from '../callState';
 import { isFailedCall } from '../toolDisplayConfig';
 import { isUserDataReadmePath } from '../../utils/agentPaths';
 import { MESSAGE_TOOL } from '../../session/stream/toolCallChunks';
@@ -100,7 +101,7 @@ export function turnSteps(replies: readonly Loose[], root?: string | null): BotS
         const toolName = String(call.toolName ?? '');
         const activity = callActivity(toolName, call.toolCall as Loose | undefined, root);
         if (!activity || (toolName === 'Read' && readsSchemaDoc(call, root))) continue;
-        const live = call.isInProgress === true && !call.toolCallResult;
+        const live = isCallRunning(call);
         const failed = !live && (isFailedCall(call) || reportsError(call, toolName, activity.kind));
         steps.push({ ...activity, key: id, live, ...(failed ? { failed: true } : {}), order, call });
       }

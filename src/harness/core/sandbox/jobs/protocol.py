@@ -599,7 +599,8 @@ def states_script(
         f"{_PREAMBLE}N={nonce}\n{_STATUS_SH}",
         'jo() { js "$1"; local x=-; [ ! -e "$1/stop" ] || x=stop; '
         'printf "\\n%s S %s %s %s %s\\n" "$N" "$3" "$s" "${e:--}" "$x"; '
-        f'tail -c {int(tail_bytes)} "$2"; }}\n',
+        # A report that reaps it moves its log (``jr``), maybe as this reads.
+        f'tail -c {int(tail_bytes)} "$2" || tail -c {int(tail_bytes)} "$1/log"; }}\n',
     ]
     if hold_s > 0:
         # Once a second, a look at each job's records with no process forked

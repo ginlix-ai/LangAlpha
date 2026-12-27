@@ -6,7 +6,7 @@ import { authSessionCheck } from '@/lib/authResets';
 import { apiErrorStatus } from '@/api/errors';
 import type { Thread, ThreadHandleHit, ThreadsResponse } from '@/types/api';
 import type { WakeupCancelResponse, WakeupsResponse } from '@/types/wakeups';
-import type { CommandStopResponse, CommandsResponse } from '@/types/commands';
+import type { CommandOutput, CommandOutputSource, CommandStopResponse, CommandsResponse } from '@/types/commands';
 import type { Automation } from '@/types/automation';
 
 export interface ThreadCreatedInfo {
@@ -263,6 +263,15 @@ export async function cancelWakeups(
 export async function fetchCommands(threadId: string): Promise<CommandsResponse> {
   if (!threadId) throw new Error('Thread ID is required');
   const { data } = await api.get<CommandsResponse>(`/api/v1/threads/${threadId}/commands`);
+  return data;
+}
+
+/** What a running call's command, or a background command, has printed so far. */
+export async function fetchCommandOutput(threadId: string, source: CommandOutputSource, signal?: AbortSignal): Promise<CommandOutput> {
+  const thread = `/api/v1/threads/${threadId}`;
+  const { data } = 'commandId' in source
+    ? await api.get<CommandOutput>(`${thread}/commands/${encodeURIComponent(source.commandId)}/output`, { signal })
+    : await api.get<CommandOutput>(`${thread}/call-output`, { params: { tool_call_id: source.toolCallId, agent: source.agent }, signal });
   return data;
 }
 

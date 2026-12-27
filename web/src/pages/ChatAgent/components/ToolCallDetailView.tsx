@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useContext, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useIsMobile } from '@/hooks/useIsMobile';
@@ -19,8 +19,16 @@ import { parseDisplayableResults, buildRichResultMap, resolveSnippet } from './w
 import { isDirectToolName } from '../utils/directTools';
 import { ranElsewhere } from '../utils/agentPaths';
 import { webHref } from '@/lib/webHref';
+import type { CommandOutputSource } from '@/types/commands';
+import { useCommandOutput } from '../hooks/useCommandOutput';
+import { terminalText } from '../utils/terminalText';
+import { callStartedAt, isCallOut, isCallRunning } from './callState';
+import { RunningCall } from './RunningCall';
+import { ArgsTable } from './mcp/ArgsTable';
 import { DirectToolDetail } from './mcp/DirectToolDetail';
 import { ToolCallCommandState } from './commands/CommandState';
+import { LiveOutput, OutputNote } from './commands/LiveOutput';
+import { ThreadCommandsContext, useCommandForToolCall } from './commands/threadCommandsContext';
 import { ToolCallProgress } from '@/components/jobProgress/JobProgressSlots';
 import { isCommandTool } from './commands/commandWords';
 import { filePathOf } from './messageList/groupFileToolRuns';
@@ -49,6 +57,8 @@ export interface ToolCallProcessRecord {
   toolCall?: ToolCallData | null;
   toolCallResult?: ToolCallResultData | null;
   isInProgress?: boolean;
+  /** Still out, but its turn stopped for the user's answer. */
+  isPaused?: boolean;
   isComplete?: boolean;
   isFailed?: boolean;
   _subagentStatus?: string | null;
@@ -68,6 +78,8 @@ interface ToolCallDetailViewProps {
   toolCallProcess: ToolCallProcessRecord;
   onOpenFile?: (filePath: string, workspaceId?: string) => void;
   onOpenSubagentTask?: (info: SubagentInfo) => void;
+  /** Whether it is on screen: a chat kept mounted behind another stops reading a running call's output. */
+  active?: boolean;
 }
 
 /**
@@ -79,6 +91,7 @@ export default function ToolCallDetailView({
   toolCallProcess,
   onOpenFile,
   onOpenSubagentTask,
+  active = true,
 }: ToolCallDetailViewProps): React.ReactElement {
   const isMobile = useIsMobile();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -91,7 +104,7 @@ export default function ToolCallDetailView({
   const subagentType = isTask ? ((toolCallProcess.toolCall?.args?.subagent_type as string) || 'general-purpose') : '';
   const subagentDescription = isTask ? ((toolCallProcess.toolCall?.args?.description as string) || '') : '';
   const subagentId = isTask ? toolCallProcess.toolCall?.id ?? null : null;
-  const fetchedUrl = toolName === 'WebFetch' || toolName === 'web_fetch'
+  const fetchedUrl = isWebFetch(toolName)
     ? (toolCallProcess.toolCall?.args?.url as string | undefined)
     : undefined;
 
@@ -122,12 +135,15 @@ export default function ToolCallDetailView({
             toolCallProcess={toolCallProcess}
             onOpenFile={onOpenFile}
             scrollContainerRef={scrollContainerRef}
+            active={active}
           />
         )}
       </div>
     </>
   );
 }
+
+const isWebFetch = (toolName: string | undefined): boolean => toolName === 'WebFetch' || toolName === 'web_fetch';
 
 // --- FetchedUrlBar ---
 
@@ -285,34 +301,42 @@ function formatToolInput(toolName: string, args: ToolCallArgs | undefined): Form
   return null;
 }
 
-// --- CodeToolDisplay ---
+// --- Code and search tools ---
 
-interface CodeToolDisplayProps {
-  toolName: string;
-  toolCallProcess: ToolCallProcessRecord;
-  rawContent: string;
+/** What a call with nothing to show says: it answered with nothing, or ended before it could answer. */
+function emptyResultKey(proc: ToolCallProcessRecord): string {
+  return proc.toolCallResult ? 'toolArtifact:noResultContent' : 'toolArtifact:endedWithoutResult';
 }
 
-function CodeToolDisplay({ toolName, toolCallProcess, rawContent }: CodeToolDisplayProps): React.ReactElement {
-  const { t } = useTranslation();
-  const [inputExpanded, setInputExpanded] = useState(false);
-  const input = formatToolInput(toolName, toolCallProcess.toolCall?.args);
-  const toolCallId = toolCallProcess.toolCall?.id;
+interface CodeToolLayoutProps {
+  toolName: string;
+  toolCallProcess: ToolCallProcessRecord;
+  /** Where the call stands, above what it was given. */
+  lead?: React.ReactNode;
+  /** What it returned, or its place while it has not. */
+  output: React.ReactNode;
+  /** The output takes the height the rest leaves, and scrolls in it. */
+  fill?: boolean;
+}
 
-  let displayContent = rawContent || t('toolArtifact:noResultContent');
-  if (toolName === 'ExecuteCode') displayContent = displayContent.replace(/^SUCCESS\n?/, '');
+/** A code or search tool's detail: where it stands, its input folded away, its output. */
+function CodeToolLayout({ toolName, toolCallProcess, lead, output, fill = false }: CodeToolLayoutProps): React.ReactElement {
+  const { t } = useTranslation();
+  // A call opened while it is out peeks at its input: a few lines, so its
+  // output stays in sight, and left so once it ends rather than moving what is
+  // being read. Opened by the reader, it is whole.
+  const [inputView, setInputView] = useState<'closed' | 'peek' | 'open'>(() => (isCallOut(toolCallProcess) ? 'peek' : 'closed'));
+  const inputExpanded = inputView !== 'closed';
+  const input = formatToolInput(toolName, toolCallProcess.toolCall?.args);
 
   return (
-    <div className="space-y-4">
-      {/* The output of a call that moved to the background says only that
-          it did; where its command stands now leads the card, with its job's
-          live progress under it. */}
-      {isCommandTool(toolName) && toolCallId && <ToolCallCommandState toolCallId={toolCallId} className="px-1" />}
-      {isCommandTool(toolName) && <ToolCallProgress toolCallId={toolCallId} agent={toolCallProcess._agent ?? 'main'} density="regular" className="px-1" />}
+    <div className={cn('flex flex-col gap-4', fill && 'h-full')}>
+      {lead}
       {input && (
-        <div>
+        <div className="shrink-0">
           <button
-            onClick={() => setInputExpanded(!inputExpanded)}
+            onClick={() => setInputView(inputExpanded ? 'closed' : 'open')}
+            aria-expanded={inputExpanded}
             className="flex items-center gap-1.5 mb-2 px-1 group"
           >
             <ChevronRight
@@ -330,21 +354,125 @@ function CodeToolDisplay({ toolName, toolCallProcess, rawContent }: CodeToolDisp
             </span>
           </button>
           {inputExpanded && (
-            <CodeBlock language={input.language} code={input.code} />
+            <div className={cn(inputView === 'peek' && '[&_pre]:max-h-36 [&_pre]:overflow-auto')}>
+              <CodeBlock language={input.language} code={input.code} />
+            </div>
           )}
         </div>
       )}
 
-      <div>
-        <div
-          className="text-xs font-medium uppercase tracking-wider mb-2 px-1"
-          style={{ color: 'var(--color-text-tertiary)' }}
-        >
-          {t('toolArtifact:output')}
+      {output && (
+        <div className={cn(fill && 'flex min-h-48 flex-1 flex-col')}>
+          <div
+            className="text-xs font-medium uppercase tracking-wider mb-2 px-1"
+            style={{ color: 'var(--color-text-tertiary)' }}
+          >
+            {t('toolArtifact:output')}
+          </div>
+          {output}
         </div>
-        <Markdown variant="panel" content={`\`\`\`\n${displayContent}\n\`\`\``} className="text-sm" />
-      </div>
+      )}
     </div>
+  );
+}
+
+/** What a call returned, or one line that it returned nothing. */
+function SettledOutput({ text, call }: { text: string; call: ToolCallProcessRecord }): React.ReactElement {
+  const { t } = useTranslation();
+  if (!text) return <OutputNote>{t(emptyResultKey(call))}</OutputNote>;
+  return <CodeBlock language={null} code={text.replace(/\n$/, '')} />;
+}
+
+interface CodeToolDisplayProps {
+  toolName: string;
+  toolCallProcess: ToolCallProcessRecord;
+  rawContent: string;
+}
+
+/** A search over files (Grep, Glob). */
+function SearchToolDisplay({ toolName, toolCallProcess, rawContent }: CodeToolDisplayProps): React.ReactElement {
+  const out = isCallOut(toolCallProcess);
+  return (
+    <CodeToolLayout
+      toolName={toolName}
+      toolCallProcess={toolCallProcess}
+      lead={out && <RunningCall call={toolCallProcess} className="px-1" />}
+      output={out ? null : <SettledOutput text={rawContent} call={toolCallProcess} />}
+    />
+  );
+}
+
+/**
+ * A Bash or ExecuteCode call: what its command has printed so far while the
+ * call waits on it, then its result. A call that moved to the background
+ * returned only that it did, so it shows its command's own output too, for as
+ * long as the computer still has it.
+ */
+function CommandToolDisplay({ toolName, toolCallProcess, rawContent, active }: CodeToolDisplayProps & { active: boolean }): React.ReactElement {
+  const { t } = useTranslation();
+  const threadId = useContext(ThreadCommandsContext);
+  const toolCallId = toolCallProcess.toolCall?.id;
+  const agent = toolCallProcess._agent ?? 'main';
+  const waiting = isCallOut(toolCallProcess);
+  const command = useCommandForToolCall(toolCallId ?? '');
+  // Named by the result, not the listing: a provider may give a later call the same id.
+  const { command_id: handedOffTo, set_aside: setAside } = toolCallProcess.toolCallResult?.artifact ?? {};
+  const inBackground = typeof handedOffTo === 'string' && setAside !== true;
+  const running = waiting || (inBackground && command?.command_id === handedOffTo && command.status === 'running');
+
+  let source: CommandOutputSource | null = null;
+  // A subagent's call may wait again on a command it set aside, by its id.
+  const waitsFor = text(toolCallProcess.toolCall?.args?.wait_for);
+  if (isCallRunning(toolCallProcess)) source = waitsFor ? { commandId: waitsFor } : toolCallId ? { toolCallId, agent } : null;
+  // One a subagent set aside has no row, but can be read while it runs.
+  else if (typeof handedOffTo === 'string') source = { commandId: handedOffTo };
+  const { data, dataUpdatedAt, isError, isPending } = useCommandOutput(threadId, source, active);
+  const printed = source && data ? terminalText(data.output) : '';
+  const result = terminalText(toolName === 'ExecuteCode' ? rawContent.replace(/^SUCCESS\n?/, '') : rawContent);
+  // Opened while it ran, it keeps the box it was watched in.
+  const [watched] = useState(running);
+  const isMobile = useIsMobile();
+  const shown = printed || (running ? '' : result);
+  const live = watched && !!shown;
+
+  let output: React.ReactNode;
+  if (live) {
+    output = <LiveOutput text={shown} truncated={!!printed && !!data?.truncated} fill={!isMobile} />;
+  } else if (printed) {
+    output = (
+      <>
+        <SettledOutput text={printed} call={toolCallProcess} />
+        {data?.truncated && <p className="mt-2 px-1 text-xs text-(--color-text-tertiary)">{t('toolArtifact:latestOutputOnly')}</p>}
+      </>
+    );
+  } else if (running) {
+    // No read to wait for (a share, an older server), or one that failed:
+    // promise only the result.
+    const unread = !threadId || isError;
+    output = <OutputNote>{unread ? t('toolArtifact:outputWhenDone') : !isPending && t('toolArtifact:noOutputYet')}</OutputNote>;
+  } else {
+    output = <SettledOutput text={result} call={toolCallProcess} />;
+  }
+
+  const startedAt = callStartedAt(toolCallProcess)
+    ?? (data?.elapsed_s != null ? dataUpdatedAt - data.elapsed_s * 1000 : undefined);
+
+  return (
+    <CodeToolLayout
+      toolName={toolName}
+      toolCallProcess={toolCallProcess}
+      lead={(
+        <>
+          {/* A call that moved to the background says so once; where its
+              command stands now leads the card, with its job's live progress
+              under it. */}
+          {waiting ? <RunningCall call={toolCallProcess} startedAt={startedAt} className="px-1" /> : toolCallId && <ToolCallCommandState toolCallId={toolCallId} className="px-1" />}
+          <ToolCallProgress toolCallId={toolCallId} agent={agent} density="regular" className="px-1" />
+        </>
+      )}
+      output={output}
+      fill={live && !isMobile}
+    />
   );
 }
 
@@ -357,6 +485,7 @@ interface ArtifactOrMarkdownProps {
   toolCallProcess: ToolCallProcessRecord;
   onOpenFile?: (filePath: string, workspaceId?: string) => void;
   scrollContainerRef?: React.RefObject<HTMLDivElement | null>;
+  active: boolean;
 }
 
 function ArtifactOrMarkdown(props: ArtifactOrMarkdownProps): React.ReactElement {
@@ -380,18 +509,35 @@ function ArtifactOrMarkdown(props: ArtifactOrMarkdownProps): React.ReactElement 
     );
   }
 
-  if (toolName === 'ExecuteCode' || toolName === 'Bash' || toolName === 'Glob' || toolName === 'Grep') {
-    return (
-      <CodeToolDisplay
-        toolName={toolName}
-        toolCallProcess={toolCallProcess}
-        rawContent={rawContent}
-      />
-    );
+  if (isCommandTool(toolName)) {
+    return <CommandToolDisplay toolName={toolName} toolCallProcess={toolCallProcess} rawContent={rawContent} active={props.active} />;
+  }
+  if (toolName === 'Glob' || toolName === 'Grep') {
+    return <SearchToolDisplay toolName={toolName} toolCallProcess={toolCallProcess} rawContent={rawContent} />;
   }
 
-  const displayContent = stripLineNumbers(rawContent || t('toolArtifact:noResultContent'));
+  if (isCallOut(toolCallProcess)) return <RunningToolDetail call={toolCallProcess} />;
+
+  const displayContent = stripLineNumbers(rawContent || t(emptyResultKey(toolCallProcess)));
   return <Markdown variant="panel" content={displayContent || ''} className="text-sm" />;
+}
+
+/** A call still out, on a tool with no view of its own: what it was given, a fetch's question as prose. */
+function RunningToolDetail({ call }: { call: ToolCallProcessRecord }): React.ReactElement {
+  const { t } = useTranslation();
+  const args = call.toolCall?.args ?? {};
+  const question = isWebFetch(call.toolName) ? text(args.prompt) : undefined;
+  return (
+    <div className="space-y-4 px-1">
+      <RunningCall call={call} />
+      {question ? (
+        <div>
+          <div className="text-xs font-medium uppercase tracking-wider mb-2 text-(--color-text-tertiary)">{t('toolArtifact:lookingFor')}</div>
+          <p className="text-sm whitespace-pre-wrap wrap-anywhere text-(--color-text-primary)">{question}</p>
+        </div>
+      ) : Object.keys(args).length > 0 && <ArgsTable args={args} emptyLabel="" />}
+    </div>
+  );
 }
 
 /**
@@ -426,12 +572,16 @@ function panelBody(
   // card this panel was opened from, still in the thread beside it, and a
   // second copy of it reads as a second order.
   if (isDirectToolName(toolName)) {
-    return <DirectToolDetail toolName={toolName} args={args} content={content} artifact={artifact} isFailed={toolCallProcess.isFailed} />;
+    return <DirectToolDetail toolName={toolName} args={args} content={content} artifact={artifact} isFailed={toolCallProcess.isFailed} running={isCallOut(toolCallProcess) && <RunningCall call={toolCallProcess} />} />;
   }
 
   if (toolName === 'WebSearch' || toolName === 'web_search') {
     const parsed = parseWebSearchResults(toolCallProcess, t);
     if (parsed) return <WebSearchPanel data={parsed} />;
+    const query = text(args?.query);
+    if (query && isCallOut(toolCallProcess)) {
+      return <WebSearchPanel data={{ query, results: [] }} running={<RunningCall call={toolCallProcess} />} />;
+    }
   }
   return null;
 }
@@ -491,14 +641,18 @@ function parseWebSearchResults(proc: ToolCallProcessRecord, t: TFunction): WebSe
  * site and date in the card's type, and its title and snippet set as prose.
  * The title is the way out to the page.
  */
-function WebSearchPanel({ data }: { data: WebSearchData }): React.ReactElement {
+function WebSearchPanel({ data, running }: {
+  data: WebSearchData;
+  /** What stands in the results' place while the search is still out. */
+  running?: React.ReactNode;
+}): React.ReactElement {
   const { t } = useTranslation();
   const { answer, query, results } = data;
 
   return (
     <TermCard
       title={t('toolArtifact:tool.webSearch')}
-      meta={t('toolArtifact:nResults', { count: results.length })}
+      meta={running ? undefined : t('toolArtifact:nResults', { count: results.length })}
     >
       {query && (
         <div className="term-web-query term-t2">
@@ -506,34 +660,36 @@ function WebSearchPanel({ data }: { data: WebSearchData }): React.ReactElement {
         </div>
       )}
       {answer && <p className="term-prose term-web-answer">{answer}</p>}
-      <ol className="term-web-results">
-        {results.map((item, i) => (
-          <li key={i}>
-            <span className="term-web-index">{String(i + 1).padStart(2, '0')}</span>
-            <div className="term-web-result">
-              <div className="term-web-site">
-                {(item.favicon || item.domain) && (
-                  <span className="term-web-favicon">
-                    <FaviconImg domain={item.domain} icon={item.favicon} size={12} />
-                  </span>
-                )}
-                <span className="term-web-host">{item.source || item.domain}</span>
-                {item.date && (
-                  <>
-                    <span className="term-kv-leader" aria-hidden="true" />
-                    <span className="term-web-date">{item.date}</span>
-                  </>
-                )}
+      {running ? <div className="mt-3">{running}</div> : (
+        <ol className="term-web-results">
+          {results.map((item, i) => (
+            <li key={i}>
+              <span className="term-web-index">{String(i + 1).padStart(2, '0')}</span>
+              <div className="term-web-result">
+                <div className="term-web-site">
+                  {(item.favicon || item.domain) && (
+                    <span className="term-web-favicon">
+                      <FaviconImg domain={item.domain} icon={item.favicon} size={12} />
+                    </span>
+                  )}
+                  <span className="term-web-host">{item.source || item.domain}</span>
+                  {item.date && (
+                    <>
+                      <span className="term-kv-leader" aria-hidden="true" />
+                      <span className="term-web-date">{item.date}</span>
+                    </>
+                  )}
+                </div>
+                <a className="term-prose term-web-title" href={webHref(item.url)} target="_blank" rel="noopener noreferrer">
+                  {item.title}
+                  <ArrowUpRight className="term-link-mark" aria-hidden="true" />
+                </a>
+                {item.snippet && <p className="term-prose term-web-snippet">{item.snippet}</p>}
               </div>
-              <a className="term-prose term-web-title" href={webHref(item.url)} target="_blank" rel="noopener noreferrer">
-                {item.title}
-                <ArrowUpRight className="term-link-mark" aria-hidden="true" />
-              </a>
-              {item.snippet && <p className="term-prose term-web-snippet">{item.snippet}</p>}
-            </div>
-          </li>
-        ))}
-      </ol>
+            </li>
+          ))}
+        </ol>
+      )}
     </TermCard>
   );
 }

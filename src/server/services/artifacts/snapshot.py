@@ -27,7 +27,7 @@ import html
 import logging
 import posixpath
 import re
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -77,7 +77,7 @@ from src.server.services.transcripts import INLINE_FILE_MAX_BYTES
 from src.server.services.workspace_file_containment import EXEC_READ_MAX_BYTES
 from src.server.utils.secret_redactor import (
     get_redactor,
-    get_vault_secrets_for_redaction,
+    get_vault_secrets_of,
 )
 from src.utils.mime import resolve_content_type
 from src.utils.storage import is_storage_enabled
@@ -451,7 +451,7 @@ async def capture(
         _seal,
         [(e.path, data) for e, data in zip(entries, contents)],
         get_redactor(),
-        await _secrets(people),
+        await get_vault_secrets_of(people),
         not is_storage_enabled(),
     )
     files = [
@@ -479,17 +479,6 @@ async def capture(
         absent=manifest.absent,
         secrets_of=frozenset(people) if artifact.space_id else frozenset(),
     )
-
-
-async def _secrets(people: Iterable[str]) -> dict[str, str]:
-    secrets: dict[str, str] = {}
-    for person in sorted(people):
-        for name, value in (await get_vault_secrets_for_redaction(person)).items():
-            # Two people's secrets may share a name, and both are kept out.
-            while secrets.get(name, value) != value:
-                name += "'"
-            secrets[name] = value
-    return secrets
 
 
 async def _read_all(

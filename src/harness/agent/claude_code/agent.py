@@ -39,7 +39,10 @@ from harness.agent.claude_code.launcher import Launcher
 from harness.agent.claude_code.mid_turn import TaskSteering
 from harness.agent.claude_code.runtime import TURN_KEY, Baseline, ClaudeTurn, build_claude_code_graph
 from harness.agent.middleware import ask_user
-from harness.agent.middleware.background_subagent.event_capture import SubagentEventCaptureMiddleware
+from harness.agent.middleware.background_subagent.event_capture import (
+    SubagentEventCaptureMiddleware,
+    SubagentToolResultCaptureMiddleware,
+)
 from harness.agent.middleware.comment_guidance import CommentGuidanceMiddleware
 from harness.agent.middleware.credit_gate import CreditGateMiddleware
 from harness.agent.middleware.file_mount_notice import FileMountNoticeMiddleware
@@ -213,6 +216,7 @@ def claude_code_graph(
 
     holds = [m for m in middleware if isinstance(m, _HOLDS) or any(m is guard for guard in guards)]
     capture = next((m for m in middleware if isinstance(m, SubagentEventCaptureMiddleware)), None)
+    results = next((m for m in middleware if isinstance(m, SubagentToolResultCaptureMiddleware)), None)
     graph = build_claude_code_graph(
         tool_node,
         entry=hooks(entry, "before_agent") + hooks([m for m in middleware if isinstance(m, _OPENING_ROWS)], "before_model"),
@@ -220,6 +224,7 @@ def claude_code_graph(
         checkpointer=checkpointer,
         abandon=_abandon(guards),
         on_reply=capture.capture if capture else None,
+        on_answer=results.capture if results else None,
         plan=plan,
     ).with_config({"recursion_limit": agent.config["recursion_limit"]})
     builder = agent.builder

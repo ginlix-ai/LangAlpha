@@ -668,6 +668,15 @@ async def test_a_wrapper_killed_in_the_wait_reads_137_and_vanished(shell, comput
     assert again.exit_code == 137 and not again.killed
 
 
+@pytest.mark.asyncio
+async def test_a_reaped_jobs_state_still_reads_its_log(shell, computer):
+    spec = computer.spec("echo last line")
+    await jobs.run_job(shell, spec, 10)
+    assert not Path(spec.ref.log_path).exists()
+    state = (await jobs.read_job_states(shell, [spec.ref]))[spec.ref.command_id]
+    assert (state.exit_code, state.tail) == (0, "last line\n")
+
+
 @pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_hand_off_then_wait_across_chunks(shell, computer, monkeypatch):

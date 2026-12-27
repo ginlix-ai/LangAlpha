@@ -5,22 +5,26 @@ import { useTranslation } from 'react-i18next';
 import { TextShimmer } from '@/components/ui/text-shimmer';
 import { Loader } from '@/components/ui/loader';
 import { DURATION, TWEEN } from '@/lib/motion';
+import { cn } from '@/lib/utils';
 import { useMotionSafe } from '@/lib/reducedMotion';
 import { SwapCell } from '@/components/ui/crossfade';
 import { MoreInFlightContext, RunningGlyphContext } from './runningGlyph';
 
-export function RunningTitle({ label }: { label: string }): React.ReactElement {
-  return (
-    <span className="titem-title inline-flex min-w-0" style={{ flexShrink: 1 }}>
-      <TextShimmer
-        as="span"
-        className="truncate [--base-color:var(--Labels-Secondary)] [--base-gradient-color:var(--color-text-primary)]"
-        duration={1.5}
-      >
-        {label}
-      </TextShimmer>
-    </span>
+/** A running step's name; a button where the step opens (`onOpen`). */
+export function RunningTitle({ label, onOpen }: { label: string; onOpen?: () => void }): React.ReactElement {
+  const shimmer = (
+    <TextShimmer
+      as="span"
+      className="truncate [--base-color:var(--Labels-Secondary)] [--base-gradient-color:var(--color-text-primary)]"
+      duration={1.5}
+    >
+      {label}
+    </TextShimmer>
   );
+  const className = 'titem-title inline-flex min-w-0';
+  return onOpen
+    ? <button type="button" onClick={onOpen} className={cn(className, 'titem-title-button tap-target [--tap-target-h:34px]')} style={{ flexShrink: 1 }}>{shimmer}</button>
+    : <span className={className} style={{ flexShrink: 1 }}>{shimmer}</span>;
 }
 
 export function RunningIcon({ running, children }: { running: boolean; children: React.ReactNode }): React.ReactElement {

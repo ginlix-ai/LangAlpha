@@ -110,7 +110,7 @@ const ActivityBlock = memo(function ActivityBlock({
     if (GROUPABLE_FILE_TOOLS.has(item.toolName)) {
       return <FileToolGroupRow items={[item]} onOpenFile={onOpenFile} onToolCallClick={onToolCallClick} isStreaming={isRunning(item)} />;
     }
-    return <ToolCallRow item={item} running={isRunning(item)} onClick={() => onToolCallClick?.(item)} />;
+    return <ToolCallRow item={item} running={isRunning(item)} onClick={onToolCallClick && (() => onToolCallClick(item))} />;
   };
 
   // `others` is the "+N" the line draws, none on a lead step the line does not
@@ -130,7 +130,7 @@ const ActivityBlock = memo(function ActivityBlock({
   const stepNode = (row: Exclude<Row, { kind: 'line' }>): React.ReactNode => {
     if (row.kind === 'call') return inline ? <PreparingToolCallRow tc={row.call} /> : <PreparingTimelineRow tc={row.call} />;
     const [item] = row.run;
-    if (inline && row.live && item.type === 'tool_call') return <ToolCallLiveRow tc={item} liveState={item._liveState} />;
+    if (inline && row.live && item.type === 'tool_call') return <ToolCallLiveRow tc={item} liveState={item._liveState} onOpen={onToolCallClick && (() => onToolCallClick(item))} />;
     if (item.type === 'reasoning') {
       return <ReasoningRow item={item} isStreaming={isRunning(item)}
         defaultExpanded={isRunning(item) ? liveReasoningOpen : inline} />;
@@ -139,7 +139,7 @@ const ActivityBlock = memo(function ActivityBlock({
       return <FileToolGroupRow items={row.run.filter((entry) => entry.type === 'tool_call')}
         onOpenFile={onOpenFile} onToolCallClick={onToolCallClick} isStreaming={row.run.some(isRunning)} />;
     }
-    return <ToolCallRow item={item} running={isRunning(item)} onClick={() => onToolCallClick?.(item)} />;
+    return <ToolCallRow item={item} running={isRunning(item)} onClick={onToolCallClick && (() => onToolCallClick(item))} />;
   };
   const rowNode = (row: Row): React.ReactNode => {
     if (row.kind === 'line') return lineNode(row.line.key, row.line.step, more);

@@ -103,12 +103,15 @@ export function DirectToolDetail({
   content,
   artifact,
   isFailed,
+  running,
 }: {
   toolName: string;
   args: Record<string, unknown> | undefined;
   content: unknown;
   artifact?: unknown;
   isFailed?: boolean;
+  /** What stands in the answer's place while the call is still out. */
+  running?: React.ReactNode;
 }): React.ReactElement {
   const { t } = useTranslation();
   const parsed = directToolIdentity(toolName, artifact) || { server: '', tool: toolName };
@@ -145,7 +148,7 @@ export function DirectToolDetail({
 
       <TermCard title={t('toolArtifact:output')} meta={copyText ? <TermCopy text={copyText} /> : undefined}>
         <div className="term-direct-body">
-          <DirectToolResultView result={result} />
+          {running || <DirectToolResultView result={result} />}
         </div>
       </TermCard>
     </>

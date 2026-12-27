@@ -194,57 +194,26 @@ describe('MessageContentSegments, immediate fold on stream end', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Always-live tools survive stream end while still in progress
+// A running call outlives its bubble's stream
 // ---------------------------------------------------------------------------
 
-describe('MessageContentSegments, always-live in-progress tools', () => {
-  it('keeps an in-progress TaskOutput in the live zone after isStreaming flips false (subagent still running)', () => {
-    const now = Date.now();
-    const props: SegmentsProps = {
+describe('MessageContentSegments, a call its bubble stopped streaming under', () => {
+  it('stays in the live zone until its own record ends, then folds', () => {
+    // A drop mid-command moves the stream to a new bubble, and the call stays
+    // on this one: folded, its row would read as finished while it runs.
+    const props = (call: Record<string, unknown>): SegmentsProps => ({
       ...baseProps,
-      segments: [{ type: 'tool_call', order: 0, toolCallId: 'tc-task' }],
+      segments: [{ type: 'tool_call', order: 0, toolCallId: 'tc' }],
       toolCallProcesses: {
-        // TaskOutput is in ALWAYS_LIVE_TOOLS. In-progress = the agent is waiting
-        // on a background subagent. The main stream may end before the subagent
-        // finishes, the indicator must stay visible, not fold into the accordion.
-        'tc-task': {
-          toolName: 'TaskOutput',
-          toolCall: { args: {} },
-          isInProgress: true,
-          isComplete: false,
-          isFailed: false,
-          _createdAt: now,
-        },
+        tc: { toolName: 'Bash', toolCall: { args: {} }, isInProgress: true, isComplete: false, _createdAt: Date.now(), ...call },
       },
-      isStreaming: true,
-    };
-
-    const view = render(<ProjectedSegments {...props} />);
-
-    // Streaming: live row present, no accordion.
-    expect(view.container.querySelector('.nrow')).not.toBeNull();
-    expect(view.container.querySelector('[id^="activity-summary-"]')).toBeNull();
-
-    // Main stream ends but the tool is still in progress (subagent running).
-    // It must STAY in the live zone, not fold into the accordion.
-    view.rerender(<ProjectedSegments {...props} isStreaming={false} />);
-
-    expect(view.container.querySelector('.nrow')).not.toBeNull();
-    expect(view.container.querySelector('[id^="activity-summary-"]')).toBeNull();
-
-    // When the subagent finishes, the tool completes → it folds to the accordion.
-    const completedProps: SegmentsProps = {
-      ...props,
       isStreaming: false,
-      toolCallProcesses: {
-        'tc-task': {
-          toolName: 'TaskOutput', toolCall: { args: {} },
-          isInProgress: false, isComplete: true, isFailed: false, _createdAt: now,
-        },
-      },
-    };
-    view.rerender(<ProjectedSegments {...completedProps} />);
+    });
+    const view = render(<ProjectedSegments {...props({})} />);
+    expect(view.container.querySelector('.nrow')).not.toBeNull();
+    expect(view.container.querySelector('[id^="activity-summary-"]')).toBeNull();
 
+    view.rerender(<ProjectedSegments {...props({ isInProgress: false, isComplete: true })} />);
     expect(view.container.querySelector('.nrow')).toBeNull();
     expect(view.container.querySelector('[id^="activity-summary-"]')).toBeInTheDocument();
   });

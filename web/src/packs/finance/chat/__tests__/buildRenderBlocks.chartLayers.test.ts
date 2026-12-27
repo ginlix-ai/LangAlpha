@@ -62,7 +62,7 @@ describe('buildRenderBlocks, published chart layers', () => {
   });
 
   it('draws no card beside a call still running', () => {
-    const running = { ...proc('ExecuteCode', [published('a', 'A')]), isInProgress: true, _createdAt: 1_000 };
+    const running = { ...proc('ExecuteCode'), isInProgress: true, isComplete: false, toolCallResult: undefined, _createdAt: 1_000 };
     const { blocks } = buildRenderBlocks(segs(['t1']), {
       reasoningProcesses: {}, toolCallProcesses: { t1: running }, isStreaming: true, now: 2_000,
     });

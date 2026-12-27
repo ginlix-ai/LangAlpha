@@ -9,6 +9,7 @@ src/harness/agent/middleware/tool/leak_detection.py.
 
 import os
 import re
+from collections.abc import Iterable
 
 import structlog
 
@@ -54,8 +55,7 @@ class SecretRedactor:
                 elif isinstance(value, str) and len(value) >= 8:
                     secrets[key] = value
 
-        # Sort by value length descending so longer matches replace first
-        self._secrets = sorted(secrets.items(), key=lambda kv: len(kv[1]), reverse=True)
+        self._secrets = list(secrets.items())
 
         if self._secrets:
             logger.info(
@@ -63,6 +63,14 @@ class SecretRedactor:
                 secret_count=len(self._secrets),
                 names=[name for name, _ in self._secrets],
             )
+
+    def _known(self, vault_secrets: dict[str, str] | None) -> list[tuple[str, str]]:
+        """Both sources' secrets, the longest first, each value once."""
+        names: dict[str, str] = {}
+        for name, value in [*self._secrets, *(vault_secrets or {}).items()]:
+            if value and len(value) >= 8:
+                names.setdefault(value, name)
+        return sorted(((name, v) for v, name in names.items()), key=lambda kv: len(kv[1]), reverse=True)
 
     def redact(
         self, text: str, vault_secrets: dict[str, str] | None = None,
@@ -74,18 +82,26 @@ class SecretRedactor:
             vault_secrets: The owner's vault secrets ({name: value}).
                 Merged into the scan alongside global MCP secrets.
         """
-        for name, value in self._secrets:
-            if value in text:
-                text = text.replace(value, f"[REDACTED:{name}]")
-        if vault_secrets:
-            for name, value in sorted(
-                vault_secrets.items(), key=lambda kv: len(kv[1]), reverse=True,
-            ):
-                if value and len(value) >= 8 and value in text:
-                    text = text.replace(value, f"[REDACTED:{name}]")
-        text = _SANDBOX_TOKEN_RE.sub("[REDACTED:SANDBOX_TOKEN]", text)
-        text = _SETUP_TOKEN_RE.sub("[REDACTED:CLAUDE_SETUP_TOKEN]", text)
-        return text
+        return _replaced(text, _secret_spans(text, self._known(vault_secrets)))
+
+    def redact_excerpt(self, text: str, vault_secrets: dict[str, str]) -> str:
+        """``redact`` for a piece of a text still being written. Either end may
+        cut a secret, which no whole value matches, so what is left of one
+        there is dropped, with any whole one it overlaps, most of which would
+        be left. Runs on the event loop, so its work must stay bounded."""
+        # A character cut in two decodes as this, and would hide the start of
+        # a secret before it.
+        text = text.strip("\ufffd")
+        secrets = self._known(vault_secrets)
+        end = min((_partial_at(text, v) for _, v in secrets), default=len(text))
+        backwards = text[::-1]
+        start = len(text) - min((_partial_at(backwards, v[::-1]) for _, v in secrets), default=len(text))
+        spans = _secret_spans(text, secrets)
+        for first, last, _ in spans:
+            start = last if first < start < last else start
+            end = first if first < end < last else end
+        inside = [(first - start, last - start, name) for first, last, name in spans if start <= first and last <= end]
+        return _replaced(text[start:end], inside)
 
     def redact_bytes(
         self, data: bytes, encoding: str = "utf-8",
@@ -105,6 +121,61 @@ class SecretRedactor:
         except (UnicodeDecodeError, LookupError):
             text = data.decode("latin-1")
             return self.redact(text, vault_secrets=vault_secrets).encode("latin-1")
+
+
+#: The least of a cut secret worth dropping: a shorter piece gives nothing
+#: away, and ordinary text often ends with one.
+_CUT_MIN = 4
+
+
+def _replaced(text: str, spans: list[tuple[int, int, str]]) -> str:
+    """``text`` with each span as its secret's name, and without the tokens
+    their shape tells."""
+    kept, at = [], 0
+    for start, end, name in spans:
+        kept += (text[at:start], f"[REDACTED:{name}]")
+        at = end
+    text = "".join(kept) + text[at:]
+    text = _SANDBOX_TOKEN_RE.sub("[REDACTED:SANDBOX_TOKEN]", text)
+    return _SETUP_TOKEN_RE.sub("[REDACTED:CLAUDE_SETUP_TOKEN]", text)
+
+
+def _secret_spans(text: str, secrets: list[tuple[str, str]]) -> list[tuple[int, int, str]]:
+    """Where ``text`` holds a secret, in order, those that overlap as one span
+    under the first's name: replacing one alone would leave the rest of the
+    other showing. ``secrets`` are the longest first."""
+    found: list[tuple[int, int, str]] = []
+    backwards = ""
+    for name, value in secrets:
+        end = 0
+        while (start := text.find(value, end)) != -1:
+            backwards = backwards or text[::-1]
+            size, reach, end = len(value), start, start + len(value)
+            # One that repeats within itself: on to the last that starts
+            # inside this one, so a long run takes steps of its length. Sought
+            # backwards, since ``rfind`` alone is slow on repeated text.
+            while (at := backwards.find(value[::-1], max(len(text) - end - size + 1, 0), len(text) - reach - 1)) != -1:
+                reach = len(text) - at - size
+                end = reach + size
+            found.append((start, end, name))
+    spans: list[tuple[int, int, str]] = []
+    for start, end, name in sorted(found, key=lambda span: span[0]):
+        if spans and start < spans[-1][1]:
+            spans[-1] = (spans[-1][0], max(end, spans[-1][1]), spans[-1][2])
+        else:
+            spans.append((start, end, name))
+    return spans
+
+
+def _partial_at(text: str, value: str) -> int:
+    """Where ``text`` starts to end with the start of ``value``, its length
+    where it does not. The whole of ``value`` is no part of it."""
+    at = text.find(value[:_CUT_MIN], max(len(text) - len(value) + 1, 0))
+    while at != -1:
+        if value.startswith(text[at:]):
+            return at
+        at = text.find(value[:_CUT_MIN], at + 1)
+    return len(text)
 
 
 _instance: SecretRedactor | None = None
@@ -166,6 +237,19 @@ async def get_vault_secrets_for_redaction(user_id: str) -> dict[str, str]:
     literals = await _connector_secret_literals(str(user_id))
     vault = await get_user_secrets_decrypted(str(user_id))
     return {**literals, **vault}
+
+
+async def get_vault_secrets_of(people: Iterable[str]) -> dict[str, str]:
+    """``get_vault_secrets_for_redaction`` for several people at once. Two
+    people's secrets may share a name, and both values are kept, the second
+    under its name with a mark."""
+    secrets: dict[str, str] = {}
+    for person in sorted(set(people)):
+        for name, value in (await get_vault_secrets_for_redaction(person)).items():
+            while secrets.get(name, value) != value:
+                name += "'"
+            secrets[name] = value
+    return secrets
 
 
 async def _connector_secret_literals(user_id: str) -> dict[str, str]:

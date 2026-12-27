@@ -29,7 +29,7 @@ async def client():
 
 
 def _followed(command_id, agent="main"):
-    return JobAddress(
+    address = JobAddress(
         command_id=command_id,
         computer_id="c1",
         job_ref={"command_id": command_id},
@@ -37,6 +37,7 @@ def _followed(command_id, agent="main"):
         tool_call_id=f"call_{command_id}",
         agent=agent,
     )
+    return registry.Followed(address, at=100.0)
 
 
 @pytest.mark.asyncio

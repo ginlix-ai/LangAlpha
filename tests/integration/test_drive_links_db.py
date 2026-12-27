@@ -29,6 +29,7 @@ from src.server.database.drive import trash as trash_rows
 from src.server.database.drive.records import Actor
 from src.server.database.share_links import get_link
 from src.server.services.artifacts import drive_files, drive_links, following, snapshot
+from src.server.utils import secret_redactor
 from tests.integration.drive_helpers import (  # noqa: F401
     LIMITS,
     person_of,
@@ -343,7 +344,7 @@ async def test_a_version_keeps_out_the_secrets_of_everyone_who_saved_its_files(s
     async def vault(user_id):
         return vaults.get(user_id, {})
 
-    monkeypatch.setattr(snapshot, "get_vault_secrets_for_redaction", vault)
+    monkeypatch.setattr(secret_redactor, "get_vault_secrets_for_redaction", vault)
     link, _ = await _follow(space, page)
     held = await artifacts.get_shared_version_file(
         code=link.code, artifact_id=link.artifact_id, revision=link.revision,
@@ -388,7 +389,7 @@ async def test_a_link_keeps_out_the_secrets_of_whoever_saved_an_identical_file_p
     async def vault(user_id):
         return {"API_KEY": '{"n": 1}'} if user_id == "mate" else {}
 
-    monkeypatch.setattr(snapshot, "get_vault_secrets_for_redaction", vault)
+    monkeypatch.setattr(secret_redactor, "get_vault_secrets_for_redaction", vault)
     assert await _behind(space) == [link.artifact_id]
     after, _ = await _follow(space, page)
     held = await artifacts.get_shared_version_file(
@@ -426,7 +427,7 @@ async def test_a_publishers_secrets_stay_out_of_the_versions_after(space, monkey
     async def vault(user_id):
         return vaults.get(user_id, {})
 
-    monkeypatch.setattr(snapshot, "get_vault_secrets_for_redaction", vault)
+    monkeypatch.setattr(secret_redactor, "get_vault_secrets_for_redaction", vault)
     link = await artifacts.ensure_drive_link(page.entry_id, audience=None, team_id=None)
     link = (await _review(space, link, keep_updated=True, actor="publisher")).artifact
     assert set(link.secrets_of) == {"publisher", space.user_id}

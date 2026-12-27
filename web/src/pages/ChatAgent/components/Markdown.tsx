@@ -109,6 +109,41 @@ function Bare({ children }: { children?: React.ReactNode }): React.ReactElement 
   return <>{children}</>;
 }
 
+/** Copies a block's text, saying so in place once it has. */
+export function CopyCodeButton({ code }: { code: string }): React.ReactElement {
+  const { t } = useTranslation();
+  const [copied, setCopied] = useState(false);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (copiedTimer.current) clearTimeout(copiedTimer.current);
+  }, []);
+
+  // Confirmed once the write lands (it rejects when the document has lost
+  // focus); a second copy restarts the one timer rather than racing it.
+  const handleCopy = (): void => {
+    copyText(code).then(() => {
+      setCopied(true);
+      if (copiedTimer.current) clearTimeout(copiedTimer.current);
+      copiedTimer.current = setTimeout(() => setCopied(false), CODE_COPIED_MS);
+    }).catch(() => {});
+  };
+
+  return (
+    // Both labels hold the one cell, so the button is as wide as the wider of
+    // them in every language and the header never shifts.
+    <button onClick={handleCopy}
+      className="tap-target press text-xs text-(--color-text-tertiary) hover:text-(--color-text-secondary)"
+      style={{ background: 'none', border: 'none', cursor: 'pointer' }}>
+      <InPlaceSwap
+        swapped={copied}
+        className="justify-items-end"
+        from={<><Copy className="h-3 w-3" /> {t('common.copy')}</>}
+        to={<><Check className="h-3 w-3" /> {t('common.copied')}</>}
+      />
+    </button>
+  );
+}
+
 // --- CodeBlock component ---
 // Memoized on its primitive props: prism re-tokenizes and rebuilds an element
 // per token on every render, which was the single largest cost of a streaming
@@ -125,11 +160,6 @@ const CodeBlock = React.memo(function CodeBlock({ language, code, compact = fals
   const { t } = useTranslation();
   const { theme } = useTheme();
   const effectiveTheme = codeTheme ?? theme;
-  const [copied, setCopied] = useState(false);
-  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (copiedTimer.current) clearTimeout(copiedTimer.current);
-  }, []);
   const lang = language || 'text';
   const prismStyle = effectiveTheme === 'light' ? oneLight : oneDark;
   const cut = live ? code.lastIndexOf('\n') + 1 : code.length;
@@ -152,16 +182,6 @@ const CodeBlock = React.memo(function CodeBlock({ language, code, compact = fals
   const typingLine = typing
     ? <SyntaxHighlighter language={lang} style={prismStyle} PreTag={Bare} CodeTag={Bare} wrapLongLines>{typing}</SyntaxHighlighter>
     : null;
-
-  // Confirmed once the write lands (it rejects when the document has lost
-  // focus); a second copy restarts the one timer rather than racing it.
-  const handleCopy = (): void => {
-    copyText(code).then(() => {
-      setCopied(true);
-      if (copiedTimer.current) clearTimeout(copiedTimer.current);
-      copiedTimer.current = setTimeout(() => setCopied(false), CODE_COPIED_MS);
-    }).catch(() => {});
-  };
 
   // When codeTheme is set, use explicit colors instead of CSS vars.
   // CSS vars resolve to the current theme at render time and get baked into
@@ -212,18 +232,7 @@ const CodeBlock = React.memo(function CodeBlock({ language, code, compact = fals
             <span className="text-xs font-mono" style={{ color: labelColor }}>
               {language || 'text'}
             </span>
-            {/* Both labels hold the one cell, so the button is as wide as the
-                wider of them in every language and the header never shifts. */}
-            <button onClick={handleCopy}
-              className="tap-target press text-xs text-(--color-text-tertiary) hover:text-(--color-text-secondary)"
-              style={{ background: 'none', border: 'none', cursor: 'pointer' }}>
-              <InPlaceSwap
-                swapped={copied}
-                className="justify-items-end"
-                from={<><Copy className="h-3 w-3" /> {t('common.copy')}</>}
-                to={<><Check className="h-3 w-3" /> {t('common.copied')}</>}
-              />
-            </button>
+            <CopyCodeButton code={code} />
           </div>
         )}
         <TypingLine.Provider value={live ? { line: typingLine } : null}>

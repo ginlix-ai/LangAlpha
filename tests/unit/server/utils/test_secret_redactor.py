@@ -89,24 +89,13 @@ class TestSecretDiscovery:
             r = SecretRedactor()
         assert r._secrets == []
 
-    def test_secrets_sorted_by_length(self):
-        """Longer secrets should be replaced first to avoid partial matches."""
-        cfg = _make_agent_config([_make_server(env={
-            "SHORT": "abcdefgh",
-            "LONG": "abcdefghijklmnop",
-        })])
-        with patch(_GAC, return_value=cfg):
-            r = SecretRedactor()
-        assert len(r._secrets) == 2
-        assert len(r._secrets[0][1]) >= len(r._secrets[1][1])
-
 
 class TestRedact:
     """Verify redact() replaces secrets in text."""
 
     def _make_redactor(self, secrets: dict[str, str]) -> SecretRedactor:
         r = SecretRedactor.__new__(SecretRedactor)
-        r._secrets = sorted(secrets.items(), key=lambda kv: len(kv[1]), reverse=True)
+        r._secrets = list(secrets.items())
         return r
 
     def test_redacts_single_secret(self):
@@ -162,13 +151,32 @@ class TestRedact:
         result = r.redact("value is abcdefghijkl end")
         assert result == "value is [REDACTED:LONG] end"
 
+    @pytest.mark.parametrize(
+        ("text", "shown"),
+        [
+            ("log xabcdefgh12345678TOPSECRET end", "log [REDACTED:A] end"),
+            ("xabcdefgh1234567812345678TOPSECRET", "[REDACTED:A][REDACTED:B]"),
+            ("abababababab end", "[REDACTED:LOOP] end"),
+        ],
+    )
+    def test_secrets_that_overlap_leave_nothing_of_either(self, text, shown):
+        r = self._make_redactor({"A": "xabcdefgh12345678", "B": "12345678TOPSECRET", "LOOP": "abababab"})
+        assert r.redact(text) == shown
+
+    @pytest.mark.parametrize("longer", ["ours", "vault"])
+    def test_longer_secret_replaced_first_whichever_source_holds_it(self, longer):
+        long, short = {"LONG": "abcdefgh?token=1234"}, {"SHORT": "abcdefgh"}
+        ours, vault = (long, short) if longer == "ours" else (short, long)
+        result = self._make_redactor(ours).redact("value is abcdefgh?token=1234 end", vault_secrets=vault)
+        assert result == "value is [REDACTED:LONG] end"
+
 
 class TestRedactBytes:
     """Verify redact_bytes() works on byte content."""
 
     def _make_redactor(self, secrets: dict[str, str]) -> SecretRedactor:
         r = SecretRedactor.__new__(SecretRedactor)
-        r._secrets = sorted(secrets.items(), key=lambda kv: len(kv[1]), reverse=True)
+        r._secrets = list(secrets.items())
         return r
 
     def test_redacts_text_bytes(self):

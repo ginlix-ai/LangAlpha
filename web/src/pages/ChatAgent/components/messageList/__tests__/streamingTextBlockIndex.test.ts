@@ -21,4 +21,10 @@ describe('streamingTextBlockIndex', () => {
   it('is the text written after the card', () => {
     expect(streamingTextBlockIndex([text, card('agent_message'), { ...text, key: 'text-2' } as RenderBlock])).toBe(2);
   });
+
+  it('is the text written after a step still running', () => {
+    const running = { type: 'activity', key: 'activity-0', items: [{ type: 'tool_call', _liveState: 'active' }] } as unknown as RenderBlock;
+    expect(streamingTextBlockIndex([running, text])).toBe(1);
+    expect(streamingTextBlockIndex([text, running])).toBe(-1);
+  });
 });

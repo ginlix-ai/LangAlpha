@@ -16,6 +16,8 @@ interface DetailPanelProps {
   toolCallProcess: ToolCallProcessRecord | null;
   onOpenFile?: (filePath: string, workspaceId?: string) => void;
   onOpenSubagentTask?: (info: SubagentInfo) => void;
+  /** Whether it is on screen (`ToolCallDetailView`). */
+  active?: boolean;
 }
 
 /**
@@ -23,7 +25,7 @@ interface DetailPanelProps {
  * already names it; on mobile it is the body of a bottom sheet, which has no
  * strip, so the header names it here and the sheet owns dismissal.
  */
-function DetailPanel({ toolCallProcess, onOpenFile, onOpenSubagentTask }: DetailPanelProps): React.ReactElement | null {
+function DetailPanel({ toolCallProcess, onOpenFile, onOpenSubagentTask, active }: DetailPanelProps): React.ReactElement | null {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const root = useWorkspaceFolders()?.rootDir;
@@ -95,6 +97,7 @@ function DetailPanel({ toolCallProcess, onOpenFile, onOpenSubagentTask }: Detail
         toolCallProcess={toolCallProcess}
         onOpenFile={onOpenFile}
         onOpenSubagentTask={onOpenSubagentTask}
+        active={active}
       />
     </div>
   );

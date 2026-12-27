@@ -33,6 +33,7 @@ import {
   type WorkflowLifecycleFrame,
   type WorkflowRunState,
 } from './workflowRunState';
+import { endCalls } from '../stream/openCalls';
 import type { SubagentHistoryData, SubagentHistoryEntry, StreamProcessorRefs, TaskRefs } from '../types';
 import type { SubagentRuntime } from '../runtime';
 
@@ -239,15 +240,7 @@ export function projectSubagentHistory(
       const aMsg = msg as AssistantMessage;
       // Only finalize the last assistant message (or all, to be safe)
       const m = { ...aMsg, isStreaming: false as const };
-      if (m.toolCallProcesses) {
-        const procs = { ...m.toolCallProcesses };
-        for (const [id, proc] of Object.entries(procs)) {
-          if (proc.isInProgress) {
-            procs[id] = { ...proc, isInProgress: false, isComplete: true };
-          }
-        }
-        m.toolCallProcesses = procs;
-      }
+      if (m.toolCallProcesses) m.toolCallProcesses = endCalls(m.toolCallProcesses);
       if (m.reasoningProcesses) {
         const rps = { ...m.reasoningProcesses };
         for (const [id, rp] of Object.entries(rps)) {

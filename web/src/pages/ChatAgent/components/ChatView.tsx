@@ -2317,9 +2317,11 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
         >
           <Suspense fallback={null}>
             <DetailPanel
+              key={detailToolCall?.toolCall?.id}
               toolCallProcess={detailToolCall}
               onOpenFile={handleOpenFileFromChat}
               onOpenSubagentTask={handleOpenSubagentTask}
+              active={isActive}
             />
           </Suspense>
         </MobileBottomSheet>
