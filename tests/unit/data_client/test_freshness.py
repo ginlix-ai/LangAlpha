@@ -302,15 +302,15 @@ class TestDeclaredTierBeatsABlindMeasurement:
 
 class TestNoExpectationIsNoMeasurement:
     def test_a_cn_quote_past_the_published_calendar_is_measured_against_a_session(self):
-        # 2027-01-20 16:00 in Beijing, past the installed holiday list: the
+        # 2028-01-20 16:00 in Beijing, past the published calendar: the
         # venue still has a 15:00 close to hold the print against, so a print
         # three weeks old reads stale rather than realtime.
-        now = datetime(2027, 1, 20, 8, 0, tzinfo=timezone.utc)
-        as_of = int(datetime(2026, 12, 31, 15, 0, tzinfo=SH).timestamp() * 1000)
+        now = datetime(2028, 1, 20, 8, 0, tzinfo=timezone.utc)
+        as_of = int(datetime(2027, 12, 31, 15, 0, tzinfo=SH).timestamp() * 1000)
         for printed in (as_of, 2):
             f = measure_quote("920300.BJ", printed, None, now=now)
             assert (f.label, f.measured, f.closed) == ("stale", True, True), printed
-            assert f.expected_latest == int(datetime(2027, 1, 20, 15, 0, tzinfo=SH).timestamp() * 1000)
+            assert f.expected_latest == int(datetime(2028, 1, 20, 15, 0, tzinfo=SH).timestamp() * 1000)
 
     def test_a_clock_with_no_anchor_never_reads_live(self, monkeypatch):
         # A calendar with no session to expect a print from anchors at 0; a lag

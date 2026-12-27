@@ -316,6 +316,122 @@ class TestXHKG:
             assert cal.next_phase_change_ms(at) == ms(expected), at.isoformat()
 
 
+class TestAnnouncedClosures:
+    """XSHG's 2027 holidays, announced after the installed exchange_calendars shipped."""
+
+    CLOSURES_2027 = [
+        date(2027, 1, 1),
+        date(2027, 2, 5), date(2027, 2, 8), date(2027, 2, 9), date(2027, 2, 10),
+        date(2027, 2, 11), date(2027, 2, 12),
+        date(2027, 4, 5),
+        date(2027, 5, 3), date(2027, 5, 4), date(2027, 5, 5),
+        date(2027, 6, 9),
+        date(2027, 9, 15),
+        date(2027, 10, 1), date(2027, 10, 4), date(2027, 10, 5), date(2027, 10, 6),
+        date(2027, 10, 7),
+    ]
+    # Make-up working days fall on weekends, which the exchanges never trade.
+    MAKE_UP_DAYS = [
+        date(2027, 1, 31), date(2027, 2, 14), date(2027, 5, 8), date(2027, 9, 26),
+        date(2027, 10, 9),
+    ]
+
+    @pytest.fixture
+    def fresh_projection_state(self, monkeypatch):
+        monkeypatch.setattr(calendars, "_PROJECTION_WARNED", set())
+        calendars._session_bounds.cache_clear()
+        calendars._day.cache_clear()
+        yield
+        calendars._session_bounds.cache_clear()
+        calendars._day.cache_clear()
+
+    def test_the_range_runs_through_the_announced_year(self):
+        assert calendar_range("XSHG")[1] == date(2027, 12, 31)
+
+    def test_closures_are_not_sessions(self):
+        cal = get_calendar("XSHG")
+        for d in self.CLOSURES_2027 + self.MAKE_UP_DAYS:
+            assert not cal.is_trading_day(d), d
+            assert session_bounds("XSHG", d.isoformat()) is None, d
+            assert sessions_between("XSHG", d, d) == (), d
+        assert cal.is_trading_day(date(2027, 1, 4))
+        assert cal.is_trading_day(date(2027, 2, 4))
+
+    def test_walks_step_over_the_spring_festival(self):
+        cal = get_calendar("XSHG")
+        assert cal.previous_session(date(2027, 2, 15)) == date(2027, 2, 4)
+        assert cal.previous_session(date(2027, 1, 4)) == date(2026, 12, 31)
+        assert cal.previous_session(date(2027, 10, 8)) == date(2027, 9, 30)
+        eve_close = datetime(2027, 2, 4, 15, 30, tzinfo=CST)
+        reopen = datetime(2027, 2, 15, 9, 30, tzinfo=CST)
+        assert cal.next_session_open_ms(eve_close) == int(reopen.timestamp() * 1000)
+        assert cal.seconds_until_next_open(eve_close) == int((reopen - eve_close).total_seconds())
+        holiday = datetime(2027, 2, 10, 11, 0, tzinfo=CST)
+        assert cal.phase_at(holiday) == MarketPhase.CLOSED
+        assert cal.latest_trading_date(holiday) == date(2027, 2, 4)
+        assert cal.expected_latest_daily_date(holiday) == date(2027, 2, 4)
+
+    def test_sessions_between_spans_the_spring_festival(self):
+        assert sessions_between("XSHG", date(2027, 2, 1), date(2027, 2, 19)) == (
+            date(2027, 2, 1), date(2027, 2, 2), date(2027, 2, 3), date(2027, 2, 4),
+            date(2027, 2, 15), date(2027, 2, 16), date(2027, 2, 17), date(2027, 2, 18),
+            date(2027, 2, 19),
+        )
+        # Across the package's own last session and the whole announced year.
+        cal = get_calendar("XSHG")
+        days = [date(2026, 12, 1) + timedelta(days=i) for i in range(400)]
+        assert sessions_between("XSHG", days[0], days[-1]) == tuple(
+            d for d in days if cal.is_trading_day(d)
+        )
+        window = sessions_between("XSHG", date(2027, 1, 1), date(2027, 12, 31))
+        assert len(window) == 261 - len(self.CLOSURES_2027)
+
+    def test_session_hours_hold_through_the_announced_year(self):
+        cal = get_calendar("XSHG")
+        day = date(2027, 6, 10)
+        assert session_bounds("XSHG", day.isoformat()) == (
+            int(datetime.combine(day, time(9, 30), tzinfo=CST).timestamp() * 1000),
+            int(datetime.combine(day, time(15, 0), tzinfo=CST).timestamp() * 1000),
+            int(datetime.combine(day, time(11, 30), tzinfo=CST).timestamp() * 1000),
+            int(datetime.combine(day, time(13, 0), tzinfo=CST).timestamp() * 1000),
+        )
+        assert cal.phase_at(datetime(2027, 6, 10, 12, 0, tzinfo=CST)) == MarketPhase.LUNCH
+
+    def test_the_announced_year_logs_no_projection(self, fresh_projection_state, caplog):
+        caplog.set_level(logging.WARNING, logger=calendars.__name__)
+        cal = get_calendar("XSHG")
+        for d in (date(2027, 1, 1), date(2027, 2, 15), date(2027, 12, 31)):
+            cal.is_trading_day(d)
+        cal.previous_session(date(2027, 2, 15))
+        sessions_between("XSHG", date(2026, 12, 1), date(2027, 12, 31))
+        assert not [r for r in caplog.records if "calendar.projected" in r.getMessage()]
+        # The day after still projects, closures or not.
+        assert cal.is_trading_day(date(2028, 1, 3))
+        warnings = [r.getMessage() for r in caplog.records if "calendar.projected" in r.getMessage()]
+        assert len(warnings) == 1
+        assert "last_session=2027-12-31" in warnings[0]
+        assert "date=2028-01-03" in warnings[0]
+
+    @pytest.mark.parametrize("calendar_id", sorted(calendars._ANNOUNCED_CLOSURES))
+    def test_entries_reach_past_exchange_calendars_and_only_name_weekdays(self, calendar_id):
+        """Fails once an exchange_calendars release lists an entry's year, which
+        takes the entry out of use: delete it then, if the release has every closure."""
+        end, closed = calendars._ANNOUNCED_CLOSURES[calendar_id]
+        xcal = calendars._xcals(calendar_id)
+        listed = xcal.last_session.date()
+        missed = [d.isoformat() for d in sorted(closed) if d <= listed and xcal.is_session(d.isoformat())]
+        assert not missed, (
+            f"exchange_calendars now lists {calendar_id} through {listed} but trades on "
+            f"announced closures {missed}; hold the upgrade"
+        )
+        for d in sorted(closed):
+            assert listed.year < d.year, (
+                f"exchange_calendars now lists {calendar_id} through {listed} with every "
+                f"announced closure; delete the {d.year} entry"
+            )
+            assert d <= end and d.weekday() < 5, d
+
+
 class TestPastThePublishedHorizon:
     """A venue keeps trading where its published holiday list stops.
 
