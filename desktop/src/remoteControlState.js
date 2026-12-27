@@ -21,6 +21,10 @@
  * @property {boolean} paired Whether the helper holds a paired tunnel.
  * @property {string|null} fingerprint The helper's SSH host key fingerprint; null before pairing.
  * @property {string} account The macOS account the agent acts as.
+ * @property {'restarting'|'failed'|null} recovery `restarting` while the helper is being restarted, by
+ *   the app or for the person; `failed` once the app's own restarts ran out with the helper still gone.
+ * @property {number} attempts Logins the helper has tried since its tunnel was last up, while it is
+ *   `connecting`; otherwise 0.
  */
 
 // `not-registered` and `not-found` both read as off. The second is also what
@@ -113,17 +117,77 @@ function pidOf(state) {
  * SIGKILL or a crash leaves `connected` behind, and only the pid can tell. A
  * state with no usable pid cannot be checked, so it is taken at its word. With
  * the item on, launchd is about to start another, which writes afresh.
+ *
+ * `recovery` is what the last look found, and a helper seen running since has
+ * not failed.
  */
-function toStatus(service, state, isAlive) {
+function toStatus(service, state, isAlive, recovery = null) {
   const pid = pidOf(state)
   const running = service !== 'off' && !!state && HELPER_STATES.has(state.state) && (pid === null || isAlive(pid))
+  const failed = recovery === 'failed' && service === 'on' && !running
   return {
     supported: true,
     service,
     helper: running ? state.state : null,
     paired: !!state?.tunnel_id,
     fingerprint: state?.fingerprint || null,
+    recovery: recovery === 'restarting' || failed ? recovery : null,
+    attempts: running && state.state === 'connecting' && /^\d+$/.test(state.attempts || '') ? Number(state.attempts) : 0,
   }
+}
+
+const RECOVERY = {
+  /** How long a helper is gone before the app restarts it: launchd starts one that exited within 10 seconds. */
+  gone: 15_000,
+  /** Restarts by the app itself in one run of trouble. */
+  tries: 3,
+  /** How long a helper stays up for that run to be over. */
+  settled: 10 * 60_000,
+  /** How long an older helper is left alone: one whose own file was updated restarts within about a minute. */
+  older: 2 * 60_000,
+  /** How long it is then waited on to have no command running, as long as the helper gives its own update. */
+  patience: 60 * 60_000,
+}
+
+/** What the looks at a helper have found so far: nothing yet. */
+const freshWatch = () => ({ pid: null, upSince: null, goneSince: null, tries: 0, spent: false })
+
+/**
+ * One look at the helper: what to remember for the next, and whether the app
+ * restarts it now. `spent` is a helper still gone after every try, until one is
+ * seen running. An item off or held, or a Mac not paired, starts afresh.
+ */
+function watchHelper(memory, { now, status, pid }) {
+  if (status.service !== 'on' || !status.paired) return { memory: freshWatch(), restart: false }
+  if (status.helper !== null) {
+    // Another helper than the last look's has only just come up.
+    const upSince = memory.upSince !== null && memory.pid === pid ? memory.upSince : now
+    const tries = now - upSince >= RECOVERY.settled ? 0 : memory.tries
+    return { memory: { pid, upSince, goneSince: null, tries, spent: false }, restart: false }
+  }
+  const gone = { ...memory, pid: null, upSince: null, goneSince: memory.goneSince ?? now }
+  if (now - gone.goneSince < RECOVERY.gone) return { memory: gone, restart: false }
+  if (gone.tries >= RECOVERY.tries) return { memory: { ...gone, spent: true }, restart: false }
+  return { memory: { ...gone, goneSince: null, tries: gone.tries + 1 }, restart: true }
+}
+
+/** Whether a helper seen to be older for `ms` is replaced yet: not at all, once it runs no command, or whatever it runs. */
+function olderHelperDue(ms) {
+  if (ms < RECOVERY.older) return 'wait'
+  return ms < RECOVERY.older + RECOVERY.patience ? 'when_idle' : 'now'
+}
+
+/** The version in what a helper calls itself, as numbers; null for one that names none. */
+function parseVersion(text) {
+  const found = /\b(\d+)\.(\d+)\.(\d+)/.exec(text || '')
+  return found && found.slice(1).map(Number)
+}
+
+/** Whether version `a` came before `b`. Not where either is unknown. */
+function isOlder(a, b) {
+  if (!a || !b) return false
+  const at = a.findIndex((part, i) => part !== b[i])
+  return at !== -1 && a[at] < b[at]
 }
 
 /**
@@ -147,12 +211,14 @@ function menuState(status) {
   if (status.service === 'needs_approval') return 'needsApproval'
   // The deployment refuses a tunnel only once it is gone, so `refused` is a Mac
   // removed from LangAlpha somewhere else: the app turns it off the next time
-  // it lists computers, and until then nothing can reach it.
-  if (!status.paired || status.helper === 'refused') return 'notConnected'
+  // it lists computers, and until then nothing can reach it. Nor can anything
+  // once the app gave up restarting the helper.
+  if (!status.paired || status.helper === 'refused' || status.recovery === 'failed') return 'notConnected'
   return status.helper === 'connected' ? 'on' : 'connecting'
 }
 
 module.exports = {
   isLoopbackHost,
   unsupportedReason, serviceOf, scriptUrlFrom, parseState, pidOf, toStatus, unsupportedStatus, menuState,
+  freshWatch, watchHelper, olderHelperDue, parseVersion, isOlder,
 }

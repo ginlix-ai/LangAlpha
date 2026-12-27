@@ -29,9 +29,12 @@ import { createValueStore } from '@/lib/valueStore';
 export type ComputersPanelView =
   // The list is the rail itself, so it has nothing to return to.
   | { view: 'list'; computerId?: string | null; returnTo?: never }
-  // `focus` lands on one setting rather than the way back, for a link that names it.
-  | { view: 'details'; computerId: string; returnTo?: ComputersReturn; focus?: 'keepAwake' }
+  // `focus` lands on the connection page, and on the setting it names there if any, rather than the overview.
+  | { view: 'details'; computerId: string; returnTo?: ComputersReturn; focus?: DetailsFocus }
   | { view: 'create'; pick?: 'thisMac'; returnTo?: ComputersReturn };
+
+/** What a link into a machine's details is about. */
+export type DetailsFocus = 'connection' | 'keepAwake';
 
 /** Where the panel closes back to, in place of its rail. */
 export type ComputersReturn = 'settings' | 'claudeCode' | { workspaceId: string; name: string };

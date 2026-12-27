@@ -422,5 +422,44 @@
   },
   "workspace": {
     "quotaNoneLeft": "已用完"
+  },
+  "thisMac": {
+    "restart": "重启连接",
+    "restartAndSend": "重启并重新发送",
+    "resume": "恢复",
+    "resumeAndSend": "恢复并重新发送",
+    "openLoginItems": "打开登录项",
+    "openLoginItemsAndSend": "打开登录项并重新发送",
+    "tryAgain": "重试",
+    "seeWhy": "查看原因",
+    "sendsOnceConnected": "连上后会自动发送你的消息。",
+    "notSent": "等待时间过长，你的消息没有发送。",
+    "stopped": {
+      "title": "这台 Mac 上的 {{brand}} 连接已停止",
+      "body": "你的 Mac 没有问题，重启连接即可继续使用。",
+      "manual": "你的 Mac 没有问题。请在 {{brand}} 菜单中先暂停远程控制，再恢复。更新应用后会自动处理。"
+    },
+    "reconnecting": {
+      "title": "正在重新连接这台 Mac",
+      "body": "通常只需几秒。"
+    },
+    "keepsStopping": {
+      "title": "这台 Mac 上的连接反复中断",
+      "body": "重启连接没有解决问题。请重启你的 Mac，然后重试。"
+    },
+    "paused": {
+      "title": "这台 Mac 的远程控制已暂停",
+      "body": "恢复后，{{brand}} 就能继续在这里工作。",
+      "manual": "请在 {{brand}} 菜单中恢复。"
+    },
+    "held": {
+      "title": "macOS 不允许 {{brand}} 在后台运行",
+      "body": "请在“登录项”中打开 {{brand}}，它才能在这里工作。",
+      "manual": "请在“系统设置”的“通用”>“登录项”中打开 {{brand}}。"
+    },
+    "noRoute": {
+      "title": "{{brand}} 在这台 Mac 上无法连接",
+      "body": "请先确认已联网，再换个网络或关闭 VPN 试试。"
+    }
   }
 }

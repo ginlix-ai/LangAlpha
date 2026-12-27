@@ -80,15 +80,17 @@ A tunneled machine comes back by itself once its tunnel is up; nobody needs to s
 **Mac with Remote control**, pasted into Terminal:
 
 ```sh
-APP="<app name>"
-H="/Applications/$APP.app/Contents/MacOS/langalpha-helper"
-D="$HOME/Library/Application Support/$APP/helper"
-"$H" status --dir "$D"
-"$H" doctor --dir "$D"
+cd "/Applications/<app name>.app/Contents"
+D=$(plutil -extract ProgramArguments.3 raw Library/LaunchAgents/*.plist)
+L=$(plutil -extract ProgramArguments.5 raw Library/LaunchAgents/*.plist)
+MacOS/langalpha-helper status --dir "$D"
+MacOS/langalpha-helper doctor --dir "$D"
+tail -n 50 "$HOME${L#\~}"
 ```
 
-- `<app name>` is the desktop app's name as the Applications folder shows it, without `.app`; with the app outside Applications, use its path in `H`. The log is `~/Library/Logs/<app name>/helper.log`.
-- `status`, Helper line "not running": Remote control is paused or macOS does not allow it. The app's menu, Remote Control, Resume Remote Control; if macOS asks, System Settings, General, Login Items, allow the app in the background. Pause then Resume restarts a running helper.
+- `<app name>` is the desktop app's name as the Applications folder shows it, without `.app`; with the app outside Applications, `cd` to its own `Contents`. `D` is the helper's folder and `L` its log, which can be named differently from the app; both start with `~`, which `--dir` takes.
+- While the app is open it restarts a helper that is gone by itself, three times at most, and the user can restart it from Settings, Computers (Restart).
+- `status`, Helper line "not running": Remote control is paused, macOS does not allow it, or the helper stopped with the app closed. Open the app, then its menu, Remote Control, Resume Remote Control, or Restart as above; if macOS asks, System Settings, General, Login Items, allow the app in the background. Pause then Resume also restarts a running helper.
 - `status`, Tunnel line "refused by the gateway" or "removed by the deployment": see "Pairing again". "not paired": turn Remote control on again in the app.
 - `doctor` prints ✓ or ✗, the check's name and, for a failure, its kind (see "Checks").
 

@@ -91,6 +91,16 @@ export function planStopOf(err: StructuredError): PlanStop | null {
 export const isReportable = (err: StructuredError): boolean =>
   (err.kind === 'upstream' || err.kind === 'internal') && !planStopOf(err);
 
+/** The hints that send the reader to an account or a server of their own. */
+const THEIRS_TO_FIX: ReadonlySet<UpstreamErrorHint> = new Set([
+  'api_key', 'model_access', 'provider_balance', 'provider_quota', 'reconnect_account', 'local_server',
+]);
+
+/** The mark a failure's card takes: amber for one the reader can put right,
+ *  as its hints say, red for any other. */
+export const failureTone = (err: StructuredError): 'warning' | 'danger' =>
+  (err.hints?.some((hint) => THEIRS_TO_FIX.has(hint)) ? 'warning' : 'danger');
+
 /**
  * A plan stop's headline and sentence, the reset in the reader's zone and
  * language, and whether that reset has come (`settled`): the card stays in

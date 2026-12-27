@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 import { isDesktopShell } from '@/lib/desktop';
 import { useModelName } from '@/hooks/useModelName';
 import {
-  isReportable, planStopCopy, planStopOf, UPSTREAM_HINT_I18N_KEY, upstreamFailureCopy, type PlanStop,
+  failureTone, isReportable, planStopCopy, planStopOf, UPSTREAM_HINT_I18N_KEY, upstreamFailureCopy, type PlanStop, type UpstreamErrorHint,
 } from '@/lib/upstreamFailure';
 import { ReportDialog } from '@/components/report/ReportDialog';
 import { useReportsEnabled } from '@/hooks/useReportsEnabled';
@@ -17,6 +17,7 @@ import { MediumActionLink } from '@/pages/ChatAgent/components/MediumActionLink'
 import { RuleStopRow } from '@/components/organization/RuleStopRow';
 import { RuleRow } from '@/components/organization/RuleRow';
 import { Button } from './button';
+import { NoticePanel } from './notice-panel';
 import { ComputerRefusal } from '@/pages/ChatAgent/components/ComputerRefusal';
 
 interface ErrorBannerProps {
@@ -94,8 +95,8 @@ export function NoticeLine({ message, action, className, style }: {
 
 /** What a stopped turn's card offers where the turn can be run again:
  *  retry it now (the user may have fixed the cause: another account, usage
- *  credits on), or on a model picked first. */
-export interface PlanStopActions {
+ *  credits on, their computer back), or on a model picked first. */
+export interface TurnErrorActions {
   retry: () => void;
   otherModel?: () => void;
 }
@@ -115,7 +116,7 @@ const transcriptNotice = (text: string, action?: React.ReactNode): React.ReactNo
 export function PlanStopRow({ stop, className, actions, settled = transcriptNotice }: {
   stop: PlanStop;
   className?: string;
-  actions?: PlanStopActions;
+  actions?: TurnErrorActions;
   settled?: (text: string, action?: React.ReactNode) => React.ReactNode;
 }): React.ReactElement {
   const { t } = useTranslation();
@@ -186,6 +187,18 @@ export function ReportFailure({ error, threadId, unloaded = false }: {
   );
 }
 
+/** What to check or try, under a failure the server classified. */
+export function FailureHints({ hints }: { hints: readonly UpstreamErrorHint[] }): React.ReactElement {
+  const { t } = useTranslation();
+  return (
+    <ul className="list-disc pl-4 flex flex-col gap-0.5 text-xs">
+      {hints.map((h) => (
+        <li key={h}>{t(UPSTREAM_HINT_I18N_KEY[h] ?? h)}</li>
+      ))}
+    </ul>
+  );
+}
+
 export function ErrorBanner({ error, className, style, reportThreadId }: ErrorBannerProps): React.ReactElement | null {
   const { t } = useTranslation();
   const name = useModelName();
@@ -200,18 +213,6 @@ export function ErrorBanner({ error, className, style, reportThreadId }: ErrorBa
   const notice = (message: string) => <NoticeLine message={message} className={cn('px-3 py-1.5', className)} style={style} />;
   if (typeof error === 'object' && error.kind === 'notice') return notice(error.message);
 
-  // In the composer stack the corner and the text's inset are the stack's
-  // (ChatView); anywhere else, these.
-  const baseClass = cn('flex items-start gap-2 py-2 pr-3 pl-[var(--stack-row-pad,0.75rem)] rounded-[var(--stack-row-radius,var(--radius-md))] text-sm', className);
-  // Opaque: the tint is layered over the page surface, so the answer's text
-  // scrolling under the banner above the composer does not read through it.
-  const baseStyle: React.CSSProperties = {
-    backgroundColor: 'var(--color-bg-page)',
-    backgroundImage: 'linear-gradient(var(--color-loss-soft), var(--color-loss-soft))',
-    color: 'var(--color-loss)',
-    ...style,
-  };
-
   if (typeof error === 'object' && 'message' in error) {
     const err = error as StructuredError;
     const stop = planStopOf(err);
@@ -222,47 +223,34 @@ export function ErrorBanner({ error, className, style, reportThreadId }: ErrorBa
     const message = upstream ? (upstream.detail ?? '') : err.message;
     const hasHints = err.kind === 'upstream' && err.hints && err.hints.length > 0;
     return (
-      <div className={baseClass} style={baseStyle}>
-        <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" style={{ color: 'var(--color-loss)' }} />
-        <div className="flex flex-col gap-1 min-w-0">
-          {headline && <span className="font-medium">{headline}</span>}
-          {upstream?.source && <span>{upstream.source}</span>}
-          {/* A failure the server reports by its outcome alone has no text,
-              and its headline is the whole message. */}
-          {(message || (err.links && err.links.length > 0)) && (
-            <span className="wrap-break-word">
-              {message}
-              {err.links?.map((l, i) => (
-                <React.Fragment key={errorLinkKey(l)}>
-                  {i === 0 ? ' ' : <span aria-hidden="true"> · </span>}
-                  <ErrorLink {...l} />
-                </React.Fragment>
-              ))}
-            </span>
-          )}
-          {hasHints && (
-            <ul className="mt-1 list-disc pl-4 flex flex-col gap-0.5 text-xs opacity-90">
-              {err.hints!.map((h) => (
-                <li key={h}>{t(UPSTREAM_HINT_I18N_KEY[h] ?? h)}</li>
-              ))}
-            </ul>
-          )}
-          {reportThreadId && isReportable(err) && (
-            <ReportFailure error={err} threadId={reportThreadId} />
-          )}
-        </div>
-      </div>
+      <NoticePanel role="alert" icon={AlertTriangle} tone={failureTone(err)} title={headline} className={className} style={style}>
+        {upstream?.source && <div>{upstream.source}</div>}
+        {/* A failure the server reports by its outcome alone has no text,
+            and its headline is the whole message. */}
+        {(message || (err.links && err.links.length > 0)) && (
+          <div>
+            {message}
+            {err.links?.map((l, i) => (
+              <React.Fragment key={errorLinkKey(l)}>
+                {i === 0 ? ' ' : <span aria-hidden="true"> · </span>}
+                <ErrorLink {...l} />
+              </React.Fragment>
+            ))}
+          </div>
+        )}
+        {hasHints && <FailureHints hints={err.hints!} />}
+        {reportThreadId && isReportable(err) && (
+          <ReportFailure error={err} threadId={reportThreadId} />
+        )}
+      </NoticePanel>
     );
   }
 
   const parsed = parseErrorMessage(error as string, t);
   return (
-    <div className={baseClass} style={baseStyle}>
-      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" style={{ color: 'var(--color-loss)' }} />
-      <span className="wrap-break-word">
-        {parsed.detail ? `${parsed.title}: ${parsed.detail}` : parsed.title}
-      </span>
-    </div>
+    <NoticePanel role="alert" icon={AlertTriangle} tone="danger" title={parsed.detail ? parsed.title : undefined} className={className} style={style}>
+      {parsed.detail || parsed.title}
+    </NoticePanel>
   );
 }
 

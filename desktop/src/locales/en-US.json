@@ -45,7 +45,11 @@
     "confirmMessage": "Let LangAlpha Agent use this Mac as {{who}}?",
     "confirmDetail": "This Mac will connect to {{host}}. The agent can run commands and change files as {{who}}, even while LangAlpha is closed. Turn it off any time from the LangAlpha menu.",
     "confirmReplacing": "This Mac is already connected to LangAlpha, perhaps for another account. Continuing connects it here instead, and any computer using it there stops working until it is reconnected.",
-    "turnOn": "Turn On"
+    "turnOn": "Turn On",
+    "resumeTitle": "Resume remote control?",
+    "resumeMessage": "Let LangAlpha Agent use this Mac as {{who}} again?",
+    "resumeDetail": "Remote control is paused on this Mac. The agent will be able to run commands and change files as {{who}}, even while LangAlpha is closed. Pause it any time from the LangAlpha menu.",
+    "resume": "Resume"
   },
   "tray": {
     "portfolio": "Portfolio",

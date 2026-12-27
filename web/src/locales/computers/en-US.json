@@ -423,5 +423,44 @@
   },
   "workspace": {
     "quotaNoneLeft": "None left"
+  },
+  "thisMac": {
+    "restart": "Restart connection",
+    "restartAndSend": "Restart and send again",
+    "resume": "Resume",
+    "resumeAndSend": "Resume and send again",
+    "openLoginItems": "Open Login Items",
+    "openLoginItemsAndSend": "Open Login Items and send again",
+    "tryAgain": "Try again",
+    "seeWhy": "See what failed",
+    "sendsOnceConnected": "Your message sends once it connects.",
+    "notSent": "That took too long, so your message wasn't sent.",
+    "stopped": {
+      "title": "{{brand}}'s connection on this Mac stopped",
+      "body": "Your Mac is fine. Restart the connection to use it again.",
+      "manual": "Your Mac is fine. In the {{brand}} menu, pause remote control, then resume it. A newer version of the app does this for you."
+    },
+    "reconnecting": {
+      "title": "Reconnecting this Mac",
+      "body": "This usually takes a few seconds."
+    },
+    "keepsStopping": {
+      "title": "The connection on this Mac keeps stopping",
+      "body": "Restarting it didn't help. Restart your Mac, then try again."
+    },
+    "paused": {
+      "title": "Remote control is paused on this Mac",
+      "body": "Resume it so {{brand}} can work here again.",
+      "manual": "Resume it from the {{brand}} menu."
+    },
+    "held": {
+      "title": "macOS is blocking {{brand}} in the background",
+      "body": "Turn on {{brand}} in Login Items so it can work here.",
+      "manual": "Turn on {{brand}} in System Settings, under General, Login Items."
+    },
+    "noRoute": {
+      "title": "{{brand}} can't connect from this Mac",
+      "body": "Check that you're online, then try another network or turn off your VPN."
+    }
   }
 }

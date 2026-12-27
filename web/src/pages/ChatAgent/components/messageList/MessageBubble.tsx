@@ -321,8 +321,10 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // answer however often it is sent, so it has none.
   const canRetry = ownActions && isAssistant && hasError && !unloaded && !!onRetry && isLatestReply && !failure?.ruleStop && shared.canRewrite;
   const planStop = !!failure && !!planStopOf(failure);
-  // What a plan's stop offers, on its card: retry now, or on a model picked first.
-  const planActions = canRetry && planStop && onRetry
+  // What a card offers itself, beside the footer's Retry: a plan's stop,
+  // retry now or on a model picked first; a computer that did not answer,
+  // retry once it is back.
+  const cardActions = canRetry && (planStop || failure?.kind === 'computer_unreachable') && onRetry
     ? { retry: onRetry, otherModel: onRetryOnPickedModel }
     : undefined;
   // The footer buttons this bubble draws. The row shows, takes the focus and
@@ -672,7 +674,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
           its reply. A turn that produced nothing has the card for its reply. */}
       {failure && (!bot || failureKeepsCard(failure) || !!botTurn?.workOpen) && (
         <div className={hasBody ? 'mt-3' : undefined}>
-          <TurnErrorCard err={failure} planActions={planActions} />
+          <TurnErrorCard err={failure} actions={cardActions} />
           {reportThreadId && isReportable(failure) && (
             <div className="mt-1.5 flex">
               <ReportFailure error={failure} threadId={reportThreadId} unloaded={unloaded} />

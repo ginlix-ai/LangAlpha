@@ -13,12 +13,14 @@ import type { ThreadUsage } from '../../utils/api';
 import type { TokenUsage } from '../../session/tokenUsage';
 import { connectionLineShows, statusIsConnection } from '../../utils/computerStatus';
 import { openComputersPanel } from '../../hooks/computerPanelStore';
+import { useThisMac } from '../../hooks/useRemoteControl';
 import { useMachinePower } from '../../hooks/useComputerActions';
 import { useThreadUsage } from '../../hooks/useThreadUsage';
 import { computerIdentity } from '../ComputerBadge';
 import { ComputerStatusIndicator } from '../computerStatusUi';
 import { PowerButton, StartFailureAction, StartFailureNote } from '../computerParts';
 import { ConnectionNotes } from '../connectionNote';
+import { MacTroubleNotice } from '../MacTroubleNotice';
 import { startFailureView } from '../startFailure';
 import { denialMessage } from '../../utils/denialMessage';
 import '../computerCards.css';
@@ -88,6 +90,8 @@ function ComputerButton({ computer, starting }: { computer: Computer | null; sta
   // Open, the popover's lines announce the connection, so the trigger's dot
   // does not say it a second time.
   const [open, setOpen] = useState(false);
+  const thisMac = useThisMac({ enabled: computer?.kind === 'ssh' });
+  const trouble = computer && thisMac.of(computer)?.trouble;
   const noteSpeaks = !!computer && !shown?.failure && connectionLineShows(computer);
 
   return (
@@ -153,6 +157,8 @@ function ComputerButton({ computer, starting }: { computer: Computer | null; sta
                 the reason and its fix come first, as in the details. */}
             {shown?.failure ? (
               <StartFailureNote failure={shown.failure} computer={computer} stale={shown.stale} className="mt-2" />
+            ) : trouble ? (
+              <MacTroubleNotice trouble={trouble} computer={computer} className="mt-2 px-3" />
             ) : statusIsConnection(computer) ? (
               <ConnectionNotes
                 computer={computer}

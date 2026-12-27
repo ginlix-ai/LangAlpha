@@ -26,7 +26,7 @@ const TOKEN = '0123456789abcdef0123456789abcdef'
 // Shaped like production: the pairing is served from the API host, which is not
 // the host the app is on (https://app.example.com in the saas test config).
 const SCRIPT = `https://api.example.com/api/v1/computers/ssh/pairings/${TOKEN}/script`
-const FAST = { poll: 5, start: 150, pair: 400, exit: 150 }
+const FAST = { poll: 5, start: 150, pair: 400, exit: 150, restart: 60, register: 5 }
 const ACCOUNT = os.userInfo().username
 // The folder's files as each side writes them, shared with the helper's tests.
 const CONTRACT = path.join(__dirname, '..', '..', 'helper', 'contract')
@@ -57,6 +57,10 @@ function onMac(overrides = {}) {
     agentPlist,
     timing: FAST,
     machine: THIS_MAC,
+    // No test here runs launchctl; remote-control-recovery.test.js plays it.
+    run: async () => ({ code: null, stdout: '' }),
+    // The helpers here are processes of the suite's own.
+    isHelper: () => true,
     ...overrides,
   })
 }
@@ -164,10 +168,12 @@ describe('which Macs can run it', () => {
     writeState(remote.dir, { state: 'connected', tunnel_id: 'tun_1', fingerprint: 'SHA256:x' })
     const expected = {
       supported: false, reason: 'platform', service: 'off', helper: null, paired: false, fingerprint: null, account: ACCOUNT,
+      recovery: null, attempts: 0,
     }
     assert.deepEqual(remote.status(), expected)
     assert.deepEqual(await remote.enable(SCRIPT), { ok: false, error: 'unsupported', status: expected })
     assert.deepEqual(await remote.disable(), expected)
+    assert.deepEqual(await remote.restart(), expected)
     assert.deepEqual(remote.pause(), expected)
     assert.deepEqual(remote.resume(), expected)
     assert.equal(remote.menuState(), null)
@@ -207,8 +213,17 @@ describe('what the status says', () => {
       ['a state it does not know', ['on', { state: 'exploded', tunnel_id: '' }, alive],
         { service: 'on', paired: false, fingerprint: null }],
     ]) {
-      assert.deepEqual(state.toStatus(...args), { supported: true, helper: null, ...expected }, why)
+      assert.deepEqual(state.toStatus(...args), { supported: true, helper: null, recovery: null, attempts: 0, ...expected }, why)
     }
+  })
+
+  test('the logins tried since the tunnel was up, only while it is being brought up', () => {
+    const attempts = (fields, service = 'on', alive = true) => state.toStatus(service, { tunnel_id: 'tun_1', pid: '4242', ...fields }, () => alive).attempts
+    assert.equal(attempts({ state: 'connecting', attempts: '7' }), 7)
+    assert.equal(attempts({ state: 'connected', attempts: '7' }), 0)
+    assert.equal(attempts({ state: 'connecting', attempts: '7' }, 'off'), 0)
+    assert.equal(attempts({ state: 'connecting', attempts: '7' }, 'on', false), 0, 'a helper that is gone')
+    for (const unread of ['', undefined, '-1', 'many']) assert.equal(attempts({ state: 'connecting', attempts: unread }), 0)
   })
 
   test('a status is the login item and the folder as they are now', () => {
@@ -217,6 +232,7 @@ describe('what the status says', () => {
     writeState(remote.dir, { state: 'connected', tunnel_id: 'tun_1', fingerprint: 'SHA256:abc' })
     assert.deepEqual(remote.status(), {
       supported: true, service: 'on', helper: 'connected', paired: true, fingerprint: 'SHA256:abc', account: ACCOUNT,
+      recovery: null, attempts: 0,
     })
   })
 
@@ -226,6 +242,7 @@ describe('what the status says', () => {
     fs.writeFileSync(path.join(remote.dir, 'machine'), '00000000-0000-4000-8000-00000000000B\n')
     assert.deepEqual(remote.status(), {
       supported: true, service: 'off', helper: null, paired: false, fingerprint: null, account: ACCOUNT,
+      recovery: null, attempts: 0,
     })
     // The helper made it here, or before it named a machine at all.
     fs.writeFileSync(path.join(remote.dir, 'machine'), contract('machine'))
@@ -276,6 +293,7 @@ describe('reading the state file', () => {
     })
     assert.deepEqual(state.toStatus('on', parsed, () => true), {
       supported: true, service: 'on', helper: 'connected', paired: true, fingerprint: parsed.fingerprint,
+      recovery: null, attempts: 0,
     })
   })
 
@@ -873,6 +891,8 @@ describe('the menu', () => {
       ['on', { ...on, helper: 'connected' }, 'on'],
       ['connecting', { ...on, helper: 'connecting' }, 'connecting'],
       ['between helpers', on, 'connecting'],
+      ['its helper restarting', { ...on, recovery: 'restarting' }, 'connecting'],
+      ['its helper gone for good', { ...on, recovery: 'failed' }, 'notConnected'],
       ['paired, its helper just started', { ...on, helper: 'unpaired' }, 'connecting'],
       ['refused', { ...on, helper: 'refused' }, 'notConnected'],
       ['on and unpaired', { ...on, paired: false, helper: 'unpaired' }, 'notConnected'],
@@ -1027,6 +1047,7 @@ describe('who may ask', () => {
     const status = ipcHandlers.get('shell:remote-control-status')
     const enable = ipcHandlers.get('shell:remote-control-enable')
     const disable = ipcHandlers.get('shell:remote-control-disable')
+    const restart = ipcHandlers.get('shell:remote-control-restart')
 
     assert.equal(status(from('https://app.example.com/chat').event).supported, true)
     for (const url of ['https://platform.example.com/account', 'https://evil.example.com/', 'file:///tmp/x.html', '']) {
@@ -1034,6 +1055,7 @@ describe('who may ask', () => {
       assert.equal(status(event), null, url)
       assert.equal(await enable(event, SCRIPT), null, url)
       assert.equal(await disable(event), null, url)
+      assert.equal(await restart(event), null, url)
     }
     assert.equal(messageBoxes.length, 0)
     assert.ok(fs.existsSync(path.join(remote.dir, 'state')), 'a refused caller deleted the folder')
@@ -1056,6 +1078,13 @@ describe('who may ask', () => {
     const result = await ipcHandlers.get('shell:remote-control-enable')(event, SCRIPT)
     assert.equal(result.error, 'cancelled')
     assert.equal(messageBoxes[0][0], win)
+
+    // As is the one before a paused Mac is resumed.
+    const remote = onMac()
+    writeState(remote.dir, { state: 'stopped', tunnel_id: 'tun_1' })
+    rc.registerIpc(remote)
+    assert.equal((await ipcHandlers.get('shell:remote-control-restart')(event)).service, 'off')
+    assert.equal(messageBoxes[1][0], win)
   })
 })
 

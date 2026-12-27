@@ -59,6 +59,9 @@ pub async fn run(dir: &Path) -> Result<()> {
     // Before anything else, while a shell that started it may still be its
     // parent.
     supervision::record();
+    // While the app's bundle is still where this process was started from.
+    #[cfg(target_os = "macos")]
+    crate::tls::keep_policy_past_a_move();
     folder::prepare(dir)?;
     let facts = marker::begin(dir)?;
     marker::on_panic(dir.to_path_buf());

@@ -642,11 +642,17 @@
       "thisMacBadge": "这台 Mac",
       "provider": "远程控制",
       "asAccount": "以 {{account}} 身份",
-      "paused": "远程控制已暂停，可在 {{brand}} 菜单中恢复。",
       "cardTitlePc": "这台电脑",
       "windowsSoon": "即将支持 Windows",
       "needsApp": "需要桌面应用",
       "needsAppHint": "要添加这台 Mac，请<download>下载桌面应用</download>，并在应用中打开此表单。"
+    },
+    "thisMac": {
+      "stopped": "连接已停止",
+      "reconnecting": "正在重新连接",
+      "paused": "已暂停",
+      "held": "被 macOS 阻止",
+      "noRoute": "无法连接"
     },
     "card": {
       "spec": "配置",
