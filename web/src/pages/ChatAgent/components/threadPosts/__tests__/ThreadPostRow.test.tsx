@@ -99,6 +99,28 @@ describe('ThreadPostRow', () => {
     );
     expect(screen.getByTestId('post-sent-to').textContent).toBe("Sent to Alan's Ada, Cy's Ada, and Rex");
   });
+
+  it('draws two called bots with one handle each as its own', () => {
+    const twins: ThreadPost = {
+      ...member,
+      to_bots: [
+        { bot_id: 'b-desk', name: 'Ada', handle: 'ada', owner: { user_id: 'shared-desk', name: 'Desk', kind: 'workspace' } },
+        { bot_id: 'b-ada', name: 'Ada', handle: 'ada', owner: { user_id: 'u-alan', name: 'Alan' } },
+      ],
+    };
+    const dir = chatBotDirectory({ seated: [], seatedRead: true, posts: [twins], mine: [], meId: 'u-alan' });
+    render(
+      <MemoryRouter>
+        <SharedThreadContext.Provider value={view('u-alan')}>
+          <ChatBotsContext value={dir}><ThreadPostRow post={twins} /></ChatBotsContext>
+        </SharedThreadContext.Provider>
+      </MemoryRouter>,
+    );
+    const chips = screen.getAllByTestId('post-called-bot');
+    expect(chips.map((chip) => chip.textContent)).toEqual(['@ada', '@ada']);
+    expect(chips.map((chip) => chip.dataset.mine)).toEqual([undefined, 'true']);
+    expect(screen.getByTestId('post-called-owner').textContent).toBe("Desk's");
+  });
 });
 
 describe('ThreadPostRow quotes', () => {

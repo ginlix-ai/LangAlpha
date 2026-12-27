@@ -157,8 +157,11 @@ function useCalledBot(post: ThreadPost, awaiting: Awaiting): {
   const dir = useContext(ChatBotsContext);
   const called = calledRefs(post);
   const handles = called.map((ref) => `@${ref.handle}`);
+  // Two owners' bots may share a handle: a repeat carries its place, which no
+  // handle can hold, so each is drawn as its own bot.
+  const tokens = handles.map((handle, at) => (handles.indexOf(handle) === at ? handle : `${handle}#${at}`));
   // Words sent by a client that kept the handle in them carry it already.
-  const content = handles.length && !post.text.startsWith(handles[0]) ? `${handles.join(' ')} ${post.text}` : post.text;
+  const content = handles.length && !post.text.startsWith(handles[0]) ? `${tokens.join(' ')} ${post.text}` : post.text;
   const yours = (ref: BotRef) => !!view && view.me.userId === ref.owner.userId;
   // Named with its owner only where another person's bot here could be taken for it.
   const clashes = (ref: BotRef) => ownerClash(dir, ref) && !yours(ref);
@@ -166,11 +169,11 @@ function useCalledBot(post: ThreadPost, awaiting: Awaiting): {
   const chipOwner = (ref: BotRef) => (clashes(ref)
     ? t('bots:threadPost.chipOwner', { owner: shortOwnerName(ownerOf(ref), clashingOwners(dir, ref)) || t('sharedWorkspace.someone') })
     : null);
-  const byToken = new Map(called.map((ref, at) => [handles[at], ref]));
+  const byToken = new Map(called.map((ref, at) => [tokens[at], ref]));
   const renderToken: DraftTokenRenderer | null = byToken.size
     ? (text) => {
       const ref = byToken.get(text);
-      return ref ? <CalledBot bot={ref} token={text} mine={yours(ref)} owner={chipOwner(ref)} /> : null;
+      return ref ? <CalledBot bot={ref} token={`@${ref.handle}`} mine={yours(ref)} owner={chipOwner(ref)} /> : null;
     }
     : null;
   // A post may call bots of several owners (a teammate's, the
