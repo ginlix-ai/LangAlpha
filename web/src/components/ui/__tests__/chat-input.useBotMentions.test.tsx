@@ -85,6 +85,16 @@ describe('the @ bot menu over rows that cannot be picked', () => {
     expect(field()).toHaveValue('@ada.Desk ');
   });
 
+  it('picks the first row under a pointer at rest, and the row a moving pointer is on', () => {
+    typed([ada, axe], '@a');
+    const rows = () => document.querySelectorAll('[data-slot=menu-item]');
+    fireEvent.mouseEnter(rows()[1]);
+    expect(rows()[0].className).toContain('is-active');
+    fireEvent.mouseMove(rows()[1]);
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    expect(field()).toHaveValue('@axe ');
+  });
+
   it('keeps the keys while a row can be picked', () => {
     const onSend = typed([bo, ada], '@');
     expect(fireEvent.keyDown(field(), { key: 'ArrowDown' })).toBe(false);

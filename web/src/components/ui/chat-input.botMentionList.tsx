@@ -74,7 +74,7 @@ function BotItem({ row, active, onSelect, onHover }: {
       aria-disabled={blocked !== null || undefined}
       className={cn('mention-autocomplete-item', active && blocked === null && 'is-active', blocked !== null && 'is-blocked')}
       onMouseDown={(e) => { e.preventDefault(); if (blocked === null) onSelect(); }}
-      onMouseEnter={() => { if (blocked === null) onHover(); }}
+      onMouseMove={() => { if (blocked === null) onHover(); }}
     >
       {bot.owner || bot.yours
         ? <OwnedBotAvatar name={bot.name} owner={bot.owner ?? null} mine={!!bot.yours} size={22} look={bot.avatar} />

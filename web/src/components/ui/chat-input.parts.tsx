@@ -504,7 +504,7 @@ export function MentionAutocompleteList({
               data-slot="menu-item"
               className={cn('mention-autocomplete-item', idx === activeIndex && 'is-active')}
               onMouseDown={(e) => { e.preventDefault(); onSelect(filePath); }}
-              onMouseEnter={() => onHover(idx)}
+              onMouseMove={() => onHover(idx)}
             >
               <FileText className="h-4 w-4 shrink-0 text-(--color-icon-muted)" />
               <span className="file-name">{name}</span>
@@ -543,7 +543,7 @@ export function SlashCommandList({
             data-slot="menu-item"
             className={cn('mention-autocomplete-item', idx === activeIndex && 'is-active')}
             onMouseDown={(e) => { e.preventDefault(); onSelect(cmd); }}
-            onMouseEnter={() => onHover(idx)}
+            onMouseMove={() => onHover(idx)}
           >
             {getSlashCommandIcon(cmd, 'h-4 w-4 shrink-0 text-(--color-icon-muted)')}
             <span className="slash-cmd-name">/{cmd.name}</span>
