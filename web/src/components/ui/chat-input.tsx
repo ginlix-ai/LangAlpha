@@ -183,6 +183,9 @@ export interface ChatInputProps {
   tuning?: ThreadTuning;
   onPickReasoningEffort?: ((effort: string | null) => void) | null;
   onPickFastMode?: ((fast: boolean | null) => void) | null;
+  /** No model menu: a thread whose model is not its sender's to pick (a
+   *  workspace bot runs on its editors' choice, and the server drops a pick). */
+  modelHidden?: boolean;
   threadModels?: string[];
   /** The model and level each turn on screen ran, where the server named it. */
   threadTurnModels?: TurnModel[];
@@ -281,6 +284,7 @@ function ChatInput({
   tuning: hostTuning,
   onPickReasoningEffort = null,
   onPickFastMode = null,
+  modelHidden = false,
   // All models used in this thread (listed under the favorites)
   threadModels: threadModelsProp = [],
   threadTurnModels = NO_TURN_MODELS,
@@ -944,8 +948,8 @@ function ChatInput({
     fixedLeft: CONTAINER_BORDER + CONTAINER_PX + ICON_BUTTON_W
       + (ringSlot ? TOOLBAR_GAP + ICON_BUTTON_W : 0)
       + (onCaptureChart ? TOOLBAR_GAP + ICON_BUTTON_W : 0),
-    rightReserve: (widths) => rightGroup(widths.model ?? 0),
-    rightFloor: (widths) => rightGroup(widths.modelFloor ?? 0),
+    rightReserve: (widths) => rightGroup(modelHidden ? 0 : widths.model ?? 0),
+    rightFloor: (widths) => rightGroup(modelHidden ? 0 : widths.modelFloor ?? 0),
   });
   const inlineItems = toolbarItems.filter((i) => fold.inline.has(i.id));
   const foldedItems = toolbarItems.filter((i) => fold.folded.includes(i.id));
@@ -1192,7 +1196,7 @@ function ChatInput({
 
             {/* Right Tools */}
             <div className="flex flex-row items-center min-w-0 gap-1">
-              <ChatInputModelMenu
+              {!modelHidden && <ChatInputModelMenu
                 selectedModel={pillModel}
                 {...list}
                 recent={recentModels}
@@ -1205,7 +1209,7 @@ function ChatInput({
                 levelHidden={fold.levelHidden}
                 notice={notices?.model ?? null}
                 tuning={modelTuning}
-              />
+              />}
               {/* Voice input, when enabled in settings. */}
               {micReserved && (
                 <VoiceButton

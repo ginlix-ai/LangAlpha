@@ -65,6 +65,12 @@ defaults:
   # subagent, which never binds the tool, keeps this default.
   plan_enabled: false
 
+  # AskUserQuestion (main agent only). Gates the ask-user section and the
+  # line that names the tool. The agent render passes whether the build binds
+  # it, which an unattended build (AgentBuilder.build(attended=False), a
+  # workspace bot's calls turn) does not; a subagent keeps this default.
+  ask_user_enabled: false
+
   # Scratchpad (opt-out feature). Gates every scratchpad mention in the system
   # prompt, which names only the folders' pattern; this thread's own folder
   # rides the runtime-context baseline, so the prompt is the same across threads.

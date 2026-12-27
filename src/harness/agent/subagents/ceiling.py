@@ -94,10 +94,16 @@ class ToolCeiling:
     A name the
     turn's parts do not give is ignored. Made by ``of``, which is None where
     nothing is off.
+
+    ``saves_nothing`` is a turn that may leave nothing behind for others to
+    read: it runs no code, reaches no server, starts no subagent, and binds
+    only the tools on an allowlist (``CeilingPlan.allowed``), reads and what
+    a part names (``ToolSet.saves_nothing``).
     """
 
     words_off: frozenset[str] = frozenset()
     switches_off: frozenset[str] = frozenset()
+    saves_nothing: bool = False
 
     @classmethod
     def of(
@@ -184,8 +190,11 @@ def turn_reach(
     out declare, and those of a class only such a part tells apart, since
     that part's gates do not run (``harness.agent.parts.left_out``); the
     bundled servers that name a word the ``ceiling`` switches off; and the
-    servers its switches take away (``ToolCeiling``).
+    servers its switches take away (``ToolCeiling``). A turn that saves
+    nothing calls none: what a server keeps is its own affair.
     """
+    if ceiling is not None and ceiling.saves_nothing:
+        return frozenset()
     classes = server_classes()
     words_off = ceiling.words_off if ceiling is not None else frozenset()
     switches_off = (
@@ -218,13 +227,19 @@ def turn_reach(
     return allowed - worded_off - (bundle_servers(bundles) if bundles else frozenset())
 
 
+#: The agent's own sets that run code on the computer.
+_RUNS_CODE = frozenset({"execute_code", "bash"})
+
+
 def sets_off(ceiling: ToolCeiling | None) -> frozenset[str]:
     """The switchable sets ``ceiling`` takes off, which no agent of its turn
-    binds: those of the words it switches off that the turn's parts give."""
+    binds: those of the words it switches off that the turn's parts give, and
+    the ones that run code on a turn that saves nothing."""
     if ceiling is None:
         return frozenset()
     words = tool_word_sets()
-    return frozenset(words[word] for word in ceiling.words_off if word in words)
+    off = frozenset(words[word] for word in ceiling.words_off if word in words)
+    return off | _RUNS_CODE if ceiling.saves_nothing else off
 
 
 def shell_reach(reach: frozenset[str] | None, *, code: bool) -> frozenset[str] | None:
@@ -245,13 +260,16 @@ class CeilingPlan:
     writers read (``PromptBuild.tool_sets``, ``RowBuild.tool_sets``). ``off``
     names the switchable sets the ceiling takes off, which no agent of the
     turn binds, and ``above`` the tools of those the build had already made.
-    ``classes_off`` names the server classes it switches off.
+    ``classes_off`` names the server classes it switches off. ``allowed``
+    names the parts' tools a turn that saves nothing binds, which the build
+    adds its own reads to, and is None on every other turn.
     """
 
     kept: frozenset[str]
     off: frozenset[str] = frozenset()
     above: frozenset[str] = frozenset()
     classes_off: frozenset[str] = frozenset()
+    allowed: frozenset[str] | None = None
 
     @property
     def code(self) -> bool:
@@ -279,7 +297,8 @@ class CeilingPlan:
         parts withheld theirs: a set gated on a skill the registry lacks is
         not bound."""
         off = sets_off(ceiling)
-        given = tuple(given)
+        saves_nothing = ceiling is not None and ceiling.saves_nothing
+        given = tuple(s for s in given if not saves_nothing or s.saves_nothing)
         bound = (
             *(name for name in own_tool_sets() if name != "web_search" or web_tools() is not None),
             *(s.name for s in given if s.skill is None or s.skill in skills),
@@ -295,6 +314,11 @@ class CeilingPlan:
                 ceiling.switches_off & server_classes().keys()
                 if ceiling is not None
                 else frozenset()
+            ),
+            allowed=(
+                frozenset(name for s in given if s.name not in off for name in s.saves_nothing)
+                if saves_nothing
+                else None
             ),
         )
 

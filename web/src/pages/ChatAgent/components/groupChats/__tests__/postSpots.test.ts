@@ -12,7 +12,7 @@ import { spotAuthors, spotChains, spotComments } from '../postSpots';
 const anchor = { kind: 'text', quote: 'q', prefix: '', suffix: '' } as never;
 const KIT = { bot_id: 'kit', name: 'Kit', handle: 'kit' };
 const post = (id: string, minute: number, root: string, extra: Partial<ThreadPost> = {}): ThreadPost => ({
-  post_id: id, thread_id: 'g1', text: 'words', to_bot: null, parent_id: id === root ? null : root,
+  post_id: id, thread_id: 'g1', text: 'words', to_bots: [], parent_id: id === root ? null : root,
   created_at: `2026-12-16T15:${String(minute).padStart(2, '0')}:00Z`,
   author: { kind: 'member', user_id: 'u1', name: 'Alan' },
   spot: { root_post_id: root, file: null, file_on: null, label: null, quote: 'q', anchor: id === root ? anchor : null },
@@ -31,14 +31,20 @@ describe('a file\'s spots', () => {
 
   it('numbers the records, says a call by name once, and keeps a stand-in\'s row', () => {
     const [first, second] = spotComments([
-      post('a1', 1, 'a1', { to_bot: KIT }),
-      post('b1', 2, 'b1', { to_bot: KIT, text: '@kit kept by its client' }),
+      post('a1', 1, 'a1', { to_bots: [KIT] }),
+      post('b1', 2, 'b1', { to_bots: [KIT], text: '@kit kept by its client' }),
       post('b2', 3, 'b1'),
     ], 'm1/f1', new Map([['b2', { key: 'pending-x' }]]));
     expect([first.number, second.number]).toEqual([1, 2]);
     expect(first.messages[0].body).toBe('@kit words');
     expect(second.messages.map((m) => [m.message_id, m.body])).toEqual([['b1', '@kit kept by its client'], ['pending-x', 'words']]);
     expect(second.path).toBe('m1/f1');
+  });
+
+  it('says every bot a post called by name, in its order', () => {
+    const MAX = { bot_id: 'max', name: 'Max', handle: 'max' };
+    const [only] = spotComments([post('a1', 1, 'a1', { to_bots: [KIT, MAX] })], 'm1/f1');
+    expect(only.messages[0].body).toBe('@kit @max words');
   });
 
   it('draws a post the feed brought ahead of its send\'s answer in its stand-in\'s place', () => {

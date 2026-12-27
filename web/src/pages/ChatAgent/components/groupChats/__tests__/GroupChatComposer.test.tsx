@@ -7,7 +7,7 @@ import { GroupChatComposer, type GroupChatComposerHandle } from '../GroupChatCom
 
 // A fresh thread each time: a draft kept under one thread would fill the next test's box.
 let n = 0;
-const ada: MentionBot = { bot_id: 'b-ada', name: 'Ada', handle: 'ada', ownerName: 'Alan', mine: true };
+const ada: MentionBot = { bot_id: 'b-ada', name: 'Ada', handle: 'ada', ownerName: 'Alan', mine: true, yours: true };
 
 const box = () => screen.getByTestId('group-chat-input') as HTMLTextAreaElement;
 
@@ -35,7 +35,7 @@ describe('GroupChatComposer', () => {
     const user = userEvent.setup();
     const onSend = setup();
     await user.type(box(), 'numbers are in{Enter}');
-    expect(onSend).toHaveBeenCalledWith({ text: 'numbers are in', bot: null });
+    expect(onSend).toHaveBeenCalledWith({ text: 'numbers are in', bots: [] });
     expect(box()).toHaveValue('');
   });
 
@@ -45,7 +45,25 @@ describe('GroupChatComposer', () => {
     await user.type(box(), '@ada redo the comps');
     await user.keyboard('{Enter}');
     await waitFor(() => expect(onSend).toHaveBeenCalled());
-    expect(onSend).toHaveBeenCalledWith({ text: 'redo the comps', bot: expect.objectContaining({ bot_id: 'b-ada' }) });
+    expect(onSend).toHaveBeenCalledWith({ text: 'redo the comps', bots: [expect.objectContaining({ bot_id: 'b-ada' })] });
+  });
+
+  it('sends every bot the words call, in their order, and the words without their @handles', async () => {
+    const user = userEvent.setup();
+    const rex: MentionBot = { bot_id: 'b-rex', name: 'Rex', handle: 'rex', ownerName: 'Alan', mine: true, yours: true };
+    const onSend = setup([ada, rex]);
+    await user.type(box(), '@rex @ada compare the comps');
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(onSend).toHaveBeenCalled());
+    expect(onSend).toHaveBeenCalledWith({ text: 'compare the comps', bots: [rex, ada] });
+  });
+
+  it('names every bot that joins the chat as the message goes', async () => {
+    const user = userEvent.setup();
+    const joiner = (name: string): MentionBot => ({ bot_id: `b-${name}`, name, handle: name.toLowerCase(), ownerName: 'Alan', mine: true, yours: true, joins: true });
+    setup([joiner('Kit'), joiner('Rex')]);
+    await user.type(box(), '@kit @rex ');
+    expect(screen.getByTestId('group-chat-joins-note')).toHaveTextContent('Kit and Rex join this group chat when you send.');
   });
 
   it('gives the words back to the box when the message did not go', async () => {
@@ -86,7 +104,7 @@ describe('GroupChatComposer quotes', () => {
     const { onSend } = withQuote();
     expect(screen.getByTestId('composer-quote').textContent).toContain('HBM is sold out');
     await user.type(box(), 'this part{Enter}');
-    expect(onSend).toHaveBeenCalledWith({ text: 'this part', bot: null, quote });
+    expect(onSend).toHaveBeenCalledWith({ text: 'this part', bots: [], quote });
     expect(screen.queryByTestId('composer-quote')).toBeNull();
   });
 
@@ -136,7 +154,7 @@ describe("GroupChatComposer under the person's own bot's message", () => {
     expect(comment()).toHaveAttribute('placeholder', 'Reply to Ada');
     expect(comment()).toHaveAccessibleDescription('Goes to Ada');
     await user.type(comment(), 'and for 2027?{Enter}');
-    expect(onSend).toHaveBeenCalledWith({ text: 'and for 2027?', bot: ada });
+    expect(onSend).toHaveBeenCalledWith({ text: 'and for 2027?', bots: [ada] });
   });
 
   it('leaves the bot out once turned off, until turned on again', async () => {
@@ -145,10 +163,21 @@ describe("GroupChatComposer under the person's own bot's message", () => {
     await user.click(screen.getByRole('button', { name: 'Comment only' }));
     expect(comment()).toHaveAccessibleDescription('Not sent to Ada');
     await user.type(comment(), 'Bo, your view?{Enter}');
-    expect(onSend).toHaveBeenLastCalledWith({ text: 'Bo, your view?', bot: null });
+    expect(onSend).toHaveBeenLastCalledWith({ text: 'Bo, your view?', bots: [] });
     await user.click(screen.getByRole('button', { name: 'Send to Ada' }));
     await user.type(comment(), 'go on{Enter}');
-    expect(onSend).toHaveBeenLastCalledWith({ text: 'go on', bot: ada });
+    expect(onSend).toHaveBeenLastCalledWith({ text: 'go on', bots: [ada] });
+  });
+
+  it("names a teammate's bot the words call with its owner", async () => {
+    const user = userEvent.setup();
+    const cal: MentionBot = { bot_id: 'b-cal', name: 'Cal', handle: 'cal', ownerName: 'Bo', mine: true, yours: false };
+    const onSend = vi.fn().mockResolvedValue({ ok: true });
+    render(<GroupChatComposer draftKey={`comments:a${++n}`} place="comments" active bots={[ada, cal]} answersTo={ada} onSend={onSend} />);
+    await user.type(comment(), '@cal check this');
+    expect(comment()).toHaveAccessibleDescription('Goes to Cal (Bo)');
+    await user.keyboard('{Enter}');
+    expect(onSend).toHaveBeenCalledWith({ text: 'check this', bots: [cal] });
   });
 
   it('goes to the bot the words call instead, when they call one', async () => {
@@ -157,6 +186,6 @@ describe("GroupChatComposer under the person's own bot's message", () => {
     await user.type(comment(), '@kit check this');
     expect(comment()).toHaveAccessibleDescription('Goes to Kit');
     await user.keyboard('{Enter}');
-    await waitFor(() => expect(onSend).toHaveBeenCalledWith({ text: 'check this', bot: expect.objectContaining({ bot_id: 'b-kit' }) }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith({ text: 'check this', bots: [expect.objectContaining({ bot_id: 'b-kit' })] }));
   });
 });

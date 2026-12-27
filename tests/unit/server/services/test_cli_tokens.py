@@ -439,7 +439,7 @@ async def test_a_live_token_authenticates_as_its_computer_and_user_with_every_sc
 
     identity = await cli_tokens.authenticate(f"lac1.{COMPUTER}.secret")
 
-    assert identity == cli_tokens.CliIdentity(COMPUTER, USER, cli_tokens.SCOPES)
+    assert identity == cli_tokens.CliIdentity(COMPUTER, USER, cli_tokens.COMPUTER_SCOPES)
 
 
 @pytest.mark.asyncio
@@ -482,7 +482,7 @@ async def test_a_token_the_mirror_admits_acts_for_the_user_it_holds(monkeypatch)
 
     identity = await cli_tokens.authenticate(f"lac1.{COMPUTER}.secret")
 
-    assert identity == cli_tokens.CliIdentity(COMPUTER, USER, cli_tokens.SCOPES)
+    assert identity == cli_tokens.CliIdentity(COMPUTER, USER, cli_tokens.COMPUTER_SCOPES)
 
 
 @pytest.mark.asyncio
@@ -490,3 +490,65 @@ async def test_keep_reports_when_rotation_supersedes_the_sandbox_write(h, monkey
     monkeypatch.setattr(h.db, "mark_held", AsyncMock(return_value=False))
     assert await h.keep() is False
     assert "write" in h.events
+
+
+HOLDER = "shared-6a3c1f3e-0000-4000-8000-0000000000aa"
+
+
+def test_a_persons_token_holds_every_scope_and_la_groups_but_signs_in_asking_none_of_it():
+    """``groups:read`` reads only for a bot's conversation a command runs in,
+    so a person's sign-in never asks for it (``SCOPES``)."""
+    assert cli_tokens.COMPUTER_SCOPES == (*cli_tokens.SCOPES, cli_tokens.GROUPS_READ)
+    assert cli_tokens.GROUPS_READ not in cli_tokens.SCOPES
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("holds_bot", "scopes"),
+    [
+        (True, ("drive:read", "drive:write", "groups:read")),
+        (False, ("drive:read", "drive:write")),
+        (None, ("drive:read", "drive:write")),
+    ],
+)
+async def test_a_holders_token_holds_only_what_its_holder_serves(stored, holds_bot, scopes):
+    """A shared workspace's computer reaches its Drive, and while bots live
+    in it the group chats they are called in, and nothing else."""
+    stored[COMPUTER] = {**_row("secret"), "user_id": HOLDER, "holds_bot": holds_bot}
+
+    identity = await cli_tokens.authenticate(f"lac1.{COMPUTER}.secret")
+
+    assert identity == cli_tokens.CliIdentity(COMPUTER, HOLDER, scopes)
+
+
+@pytest.mark.asyncio
+async def test_a_holder_the_mirror_admits_is_scoped_by_its_row(monkeypatch):
+    """A holder is always read again from its row (``recheck_cached``), so
+    what it holds is the row's word, never the mirror's."""
+    row = {**_row("secret"), "user_id": HOLDER, "holds_bot": True}
+    load = AsyncMock(return_value=row)
+    monkeypatch.setattr(cli_tokens, "db", type("Db", (), {"load_token": load}))
+
+    async def admit(kind, computer_id, digest, load_row, who_of_row, *, recheck_cached):
+        assert recheck_cached(HOLDER) and not recheck_cached(USER)
+        return core.Admitted(computer_id, who_of_row(await load_row()))
+
+    monkeypatch.setattr(core, "admit", admit)
+
+    identity = await cli_tokens.authenticate(f"lac1.{COMPUTER}.secret")
+
+    assert identity.scopes == cli_tokens.BOT_HOLDER_SCOPES
+    load.assert_awaited_once_with(COMPUTER)
+
+
+def test_a_workspace_with_bots_is_owed_a_token_as_one_with_drive_is():
+    """The mint's fence and the sweep's claim let in a person, and a shared
+    workspace's holder while its Drive is on or bots live in it; the load
+    says whether bots do, for its scope."""
+    owed = table._owed_tokens("t.user_id")
+    assert "t.user_id NOT LIKE 'shared-%%'" in owed
+    assert "shared_workspace_drive" in owed
+    assert table._holds_bot("t.user_id") in owed
+    assert table._holds_bot("t.user_id") == (
+        "EXISTS (SELECT 1 FROM bots b WHERE b.user_id = t.user_id)"
+    )

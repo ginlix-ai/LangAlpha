@@ -195,6 +195,7 @@ langalpha vault import <file> [--only A,B] [--skip A,B] [--reason R] [--remove]
 langalpha vault delete <name>
 langalpha groups list
 langalpha groups read [chat] [--from WHO] [--grep TEXT] [-C N] [--since WHEN] [--until WHEN] [--after N] [--before N] [--around N] [--files] [--limit N]
+langalpha groups members <chat>
 langalpha groups get <message> [--to DIR]
 langalpha message targets
 langalpha message agents [--workspace WS] [--limit N] [--offset N]
@@ -221,7 +222,9 @@ secrets in the app.
 
 `groups` reads the group chats the bot running it was called in, so it works only from a
 bot's conversation; anyone else gets a 403. The server words every result and refusal, and
-message numbers are taken as `41` or `#41`. `groups get` saves a message's files under the
+message numbers are taken as `41` or `#41`. `groups members` prints who is in one chat: the
+people who can open it, marked manager, your user or has posted, and the bots there with where
+each was added. `groups get` saves a message's files under the
 current folder, at the same path for the same file each time, or in `--to DIR` under their
 own names, and prints where each one is. A file already there at the same size is kept, and
 a path that would leave the folder is refused; after a failure the others are still tried,

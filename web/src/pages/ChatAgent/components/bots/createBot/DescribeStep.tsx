@@ -1,8 +1,10 @@
 /**
  * The New bot dialog's first step: what the bot should do, or "Not sure yet",
- * which goes on with no description and lets the bot work it out.
+ * which goes on with no description and lets the bot work it out. For a bot
+ * made in a shared workspace there is no "Not sure yet": its description is
+ * its editors' to write.
  */
-import { useId } from 'react';
+import { useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -14,8 +16,12 @@ import { FIELD_LABEL, StickyFooter } from './layout';
 import type { BotPreset } from './presets';
 
 export function DescribeStep({
-  description, onDescription, presets, preset, onPreset, asking, onContinue, onNotSure, onCancel,
+  description, onDescription, presets, preset, onPreset, asking, onContinue, onNotSure, onCancel, owner, sharedWith,
 }: {
+  /** Where it lives, above everything, for someone who may make a workspace bot. */
+  owner?: ReactNode;
+  /** The shared workspace a workspace bot is made in; null for the person's own. */
+  sharedWith?: string | null;
   description: string;
   onDescription: (description: string) => void;
   /** Starting points that fill the fields; `preset` is the one last picked. */
@@ -35,6 +41,7 @@ export function DescribeStep({
       className="flex flex-col gap-2"
       onSubmit={(e) => { e.preventDefault(); onContinue(); }}
     >
+      {owner}
       {presets.length > 0 && (
         <div className="mb-2 flex flex-col gap-2">
           <span id={ids.presets} className={FIELD_LABEL} style={{ color: 'var(--color-text-primary)' }}>
@@ -64,7 +71,7 @@ export function DescribeStep({
         </div>
       )}
       <label htmlFor={ids.description} className={FIELD_LABEL} style={{ color: 'var(--color-text-primary)' }}>
-        {t('bots:create.whatLabel')}
+        {sharedWith ? t('bots:create.sharedWhatLabel', { workspace: sharedWith }) : t('bots:create.whatLabel')}
       </label>
       <Textarea
         id={ids.description}
@@ -90,9 +97,9 @@ export function DescribeStep({
             <Loader size={12} className="text-(--color-accent-primary)" />
             {t('bots:create.suggesting')}
           </span>
-        ) : t('bots:create.whatHint')}
+        ) : t(sharedWith ? 'bots:create.sharedWhatHint' : 'bots:create.whatHint')}
       </p>
-      <button
+      {!sharedWith && <button
         type="button"
         onClick={onNotSure}
         disabled={!!asking}
@@ -113,7 +120,7 @@ export function DescribeStep({
           className="h-4 w-4 shrink-0 transition-transform group-hover:translate-x-0.5"
           style={{ color: 'var(--color-text-tertiary)' }}
         />
-      </button>
+      </button>}
       <StickyFooter>
         <Button type="button" variant="ghost" onClick={onCancel} disabled={!!asking}>
           {t('common.cancel')}

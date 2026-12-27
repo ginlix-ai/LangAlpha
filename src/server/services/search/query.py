@@ -34,6 +34,8 @@ from typing import Any, Protocol
 
 import psycopg
 
+from src.server.contracts.group_chat import is_outside_conversation
+from src.server.database.conversation.threads_read import get_thread_auth_meta
 from src.server.database.search import read as db
 from src.server.database.search.scope import Scope
 from src.server.database.search.sql import BadKey
@@ -48,7 +50,7 @@ from src.server.models.search import (
     TurnPreview,
 )
 from src.server.services.bots import seats
-from src.server.services.forks.segments import segment_states
+from src.server.services.forks.segments import reaches, segment_states
 from src.server.services.history.branch import read_borrowing
 from src.server.services.served_paths import (
     STORED_FILE_EXCLUDED_LIKES,
@@ -114,10 +116,18 @@ async def _scope(
         # off.
         posts=seats.may_read(),
         borrowed=await _borrowed(thread_id, user_id) if thread_id else (),
+        outside=bool(thread_id and shared) and await _opens_outside(thread_id, user_id),
         excluded=STORED_FILE_EXCLUDED_LIKES,
         root_excluded=STORED_FILE_ROOT_EXCLUDED_LIKE,
         **asked,
     )
+
+
+async def _opens_outside(thread_id: str, reader: str) -> bool:
+    """Whether the thread is a workspace bot's conversation for another
+    workspace's group chat that ``reader`` may open."""
+    meta = await get_thread_auth_meta(thread_id)
+    return is_outside_conversation(meta) and await reaches(thread_id, reader, meta=meta)
 
 
 async def _borrowed(thread_id: str, reader: str) -> tuple[tuple[str, int, int], ...]:

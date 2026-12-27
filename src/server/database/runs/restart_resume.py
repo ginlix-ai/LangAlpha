@@ -12,6 +12,7 @@ from src.server.contracts.status import (
     COMPUTER_LOST_REASON,
     RESTART_INTERRUPTED_META,
     RESTART_REASON_META,
+    RESTART_RESUME_TTL,
     is_restart_interrupted,
 )
 from src.server.database import pool
@@ -25,20 +26,37 @@ from src.server.database.runs.notification_parking import release_deferred_notif
 from src.server.database.runs.outbox import enqueue_hooks
 
 
+def resume_due_sql(run: str) -> str:
+    """Whether the run ``run`` (a ``conversation_responses`` row) was stopped
+    by a restart and its resume may still come: ``holds_notifications``'s
+    reading, for a statement that shows what became of the run. False once a
+    newer run took it over, or its resume was declined (``settle_declined``)."""
+    return f"""({run}.status = 'cancelled'
+        AND {run}.metadata->>'{RESTART_INTERRUPTED_META}' = 'true'
+        AND {run}.cancel_requested_at
+            > NOW() - make_interval(secs => {RESTART_RESUME_TTL.total_seconds():.0f})
+        AND NOT EXISTS (
+            SELECT 1 FROM conversation_responses newer
+             WHERE newer.conversation_thread_id = {run}.conversation_thread_id
+               AND newer.run_seq > {run}.run_seq))"""
+
+
 async def read_resume_state(thread_id: str, run_id: str) -> Optional[Dict[str, Any]]:
-    """The thread's owner, workspace, whether a turn may still come to it, its
-    latest run, and the status, metadata and start of the run a resume job
-    names, under their row names, with whether that run is itself the
-    resume of a turn that lost its computer (``resumes_lost_computer``);
-    None when the thread is gone."""
+    """The thread's owner, workspace, bot (``bot_id``, ``bot_role``), whether a
+    turn may still come to it, its latest run, and the status, metadata, start,
+    stop (``cancel_requested_at``) and sender (``sender_id``) of the run a
+    resume job names, with whether that run is itself the resume of a turn
+    that lost its computer (``resumes_lost_computer``); None when the thread
+    is gone."""
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 """
-                SELECT w.user_id, c.workspace_id,
+                SELECT w.user_id, c.workspace_id, c.bot_id, c.bot_role,
                        (c.archived_at IS NOT NULL OR w.status = 'deleted') AS no_turn,
                        latest.conversation_response_id AS latest_run_id,
-                       r.status, r.metadata, r.created_at,
+                       r.status, r.metadata, r.created_at, r.cancel_requested_at,
+                       r.user_id AS sender_id,
                        EXISTS (
                            SELECT 1 FROM hook_outbox j
                            JOIN conversation_responses lost
@@ -70,13 +88,14 @@ async def list_restart_stopped_tasks(
     thread_id: str, since: datetime
 ) -> List[Dict[str, Any]]:
     """The thread's subagent tasks whose latest run a restart stopped at or
-    after ``since``, with the turn that launched that run. A resume of one
-    starts a newer run, which takes it off. A workflow run is never resumed."""
+    after ``since``, with the turn that launched that run and its sender
+    (``user_id``). A resume of one starts a newer run, which takes it off. A
+    workflow run is never resumed."""
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 """
-                SELECT t.task_id, t.subagent_type, t.description, r.parent_run_id
+                SELECT t.task_id, t.subagent_type, t.description, r.parent_run_id, r.user_id
                 FROM subagent_tasks t
                 JOIN subagent_runs r ON r.task_run_id = t.latest_run_id
                 WHERE t.thread_id = %s
@@ -136,6 +155,31 @@ async def enqueue_for_stopped_tasks(thread_id: str) -> None:
             )
 
 
+async def unsettled_dead_resumes(limit: int = 50) -> List[Dict[str, Any]]:
+    """The resume jobs that went dead with their run still the thread's last
+    and still held for them: what is parked behind it would wait for good."""
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                f"""
+                SELECT o.hook_outbox_id, o.hook_type, o.conversation_thread_id, o.payload
+                FROM hook_outbox o
+                JOIN conversation_responses r ON r.conversation_response_id = o.run_id
+                WHERE o.hook_type = '{RESTART_RESUME_HOOK}' AND o.status = 'dead'
+                  AND r.status = 'cancelled'
+                  AND r.metadata->>'{RESTART_INTERRUPTED_META}' = 'true'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM conversation_responses newer
+                      WHERE newer.conversation_thread_id = r.conversation_thread_id
+                        AND newer.run_seq > r.run_seq)
+                ORDER BY o.completed_at
+                LIMIT %s
+                """,
+                (limit,),
+            )
+            return [dict(row) for row in await cur.fetchall()]
+
+
 async def settle_declined(thread_id: str, run_id: str, *, refire: bool = False) -> bool:
     """Settle a run whose resume will not come, when it is still the thread's
     last: it becomes an ordinary stop, which no later turn carries on, its
@@ -147,12 +191,15 @@ async def settle_declined(thread_id: str, run_id: str, *, refire: bool = False) 
     async with pool.get_db_connection() as conn:
         async with conn.transaction():
             async with conn.cursor(row_factory=dict_row) as cur:
+                # Not FOR SHARE: a job that parked behind this run reads it again
+                # FOR SHARE, and must wait here rather than read the stamp this
+                # is about to drop, which would park it with no one to release it.
                 await cur.execute(
                     """
                     SELECT * FROM conversation_responses
                     WHERE conversation_thread_id = %s
                     ORDER BY run_seq DESC LIMIT 1
-                    FOR SHARE
+                    FOR NO KEY UPDATE
                     """,
                     (thread_id,),
                 )

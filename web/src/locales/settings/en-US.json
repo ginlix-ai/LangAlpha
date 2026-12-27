@@ -105,6 +105,12 @@
   "subagentsDefaultDesc": "Let the agent hand work to subagents. Threads follow this unless you switch one the other way in its chat input.",
   "ownContext": "Use my preferences and memory in shared workspaces",
   "ownContextDesc": "On your own messages in a shared workspace, the agent follows your answer preferences and can read your memory. In a conversation shared with the workspace, its answers are visible to the workspace's members.",
+  "othersCallBots": "Let others call my bots",
+  "othersCallBotsDesc": "They can call your bots in group chats you share. It runs on your credits.",
+  "othersCallBotsDenied": {
+    "organization": "Your organization doesn't allow this",
+    "deployment": "This deployment doesn't allow this"
+  },
   "defaultModelChange": {
     "title": "Make {{model}} your default model?",
     "title_pair": "Make {{model}} your default models?",

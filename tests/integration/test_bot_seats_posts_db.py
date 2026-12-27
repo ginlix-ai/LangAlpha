@@ -164,7 +164,8 @@ async def _set(conn, sql: str, *params) -> None:
 def _post(text: str, bot_id: str | None = None, key: str | None = None, **more):
     from src.server.models.thread_post import ThreadPostIn
 
-    return ThreadPostIn(text=text, bot_id=bot_id, request_key=key, **more)
+    more.setdefault("bot_ids", [bot_id] if bot_id else [])
+    return ThreadPostIn(text=text, request_key=key, **more)
 
 
 async def _write(ws: str, thread: str, user: str, *, calls: str | None = None, join: bool = False):
@@ -174,7 +175,7 @@ async def _write(ws: str, thread: str, user: str, *, calls: str | None = None, j
 
     try:
         await posts_db.write_post(posts_db.NewPost(
-            thread_id=thread, workspace_id=ws, author=posts_db.Member(user, calls, join),
+            thread_id=thread, workspace_id=ws, author=posts_db.Member(user, (calls,) if calls else (), join),
             reach=posts_db.Reach(HOLDER, ORG), text="x",
         ))
     except posts_db.PostRefused as refused:
@@ -506,7 +507,7 @@ async def test_a_post_follows_the_thread_rule_and_the_seat(
     assert first.created and not again.created
     assert again.post.post_id == first.post.post_id
     assert first.post.author.kind == "member" and first.post.author.name == "St-Maya"
-    assert first.post.to_bot.name == "Mira" and first.post.to_bot.handle == "mira"
+    assert first.post.to_bots[0].name == "Mira" and first.post.to_bots[0].handle == "mira"
     # Handed to the bot and sent out once, the retry neither.
     assert len(nudged) == 1 and feed.await_count == 1
     event = feed.await_args
@@ -577,7 +578,7 @@ async def test_a_call_puts_the_callers_bot_in_the_chat_with_the_post(
         assert await _rows(conn, s.mira) == []
 
     joined = await service.post_as_member(MAYA, s.shared, _post("@mira?", s.mira, join_bot=True))
-    assert joined.created and joined.post.to_bot.handle == "mira"
+    assert joined.created and joined.post.to_bots[0].handle == "mira"
     async with patched_get_db_connection() as conn:
         assert await _rows(conn, s.mira) == [s.shared]
     # Already in: joining again changes nothing.
@@ -740,8 +741,9 @@ async def _converses(conn, s, bot_id: str) -> str:
     await conn.execute(
         "INSERT INTO conversation_threads (conversation_thread_id, workspace_id, current_status,"
         " thread_index, title, created_by, bot_id, bot_role)"
-        " VALUES (%s, %s, 'completed', 9, 'Mira', %s, %s, 'conversation')",
-        (conversation, s.ws, MAYA, bot_id),
+        " VALUES (%s, %s, 'completed', (SELECT COALESCE(max(thread_index), 0) + 1"
+        " FROM conversation_threads WHERE workspace_id = %s), 'Mira', %s, %s, 'conversation')",
+        (conversation, s.ws, s.ws, MAYA, bot_id),
     )
     return conversation
 
@@ -769,12 +771,14 @@ async def _turn_run(
 
 async def _taken(conn, run: str, *posts) -> None:
     """The calls' deliveries read into ``run`` mid-turn, as a steer is."""
+    from src.server.database.thread_posts import mention_key
+
     for post in posts:
         await conn.execute(
             "UPDATE hook_outbox SET status = 'done',"
             " payload = payload || jsonb_build_object('steered_run_id', %s::text)"
             " WHERE idempotency_key = %s",
-            (run, f"bot_mention:{post.post_id}"),
+            (run, mention_key(post.post_id, post.to_bots[0].bot_id)),
         )
 
 
@@ -1039,6 +1043,7 @@ async def test_a_call_is_open_until_the_turn_that_took_it_ends(
     patched_get_db_connection, cleanup_tables, accounts, feed
 ):
     from src.server.database.thread_post_calls import open_calls
+    from src.server.database.thread_posts import mention_key
     from src.server.services.bots import seats
     from src.server.services.thread_posts import service
 
@@ -1055,7 +1060,7 @@ async def test_a_call_is_open_until_the_turn_that_took_it_ends(
 
     async def is_open(post_id: str) -> str | None:
         found = {c["post_id"]: c for c in await open_calls(s.shared)}
-        assert all(c["to_bot_name"] == "Mira" for c in found.values())
+        assert all(c["name"] == "Mira" for c in found.values())
         call = found.get(post_id)
         return None if call is None else "waiting" if call["waits"] else "working"
 
@@ -1083,7 +1088,7 @@ async def test_a_call_is_open_until_the_turn_that_took_it_ends(
                 "UPDATE hook_outbox SET status = 'done',"
                 " payload = payload || jsonb_build_object(%s::text, %s::text)"
                 " WHERE idempotency_key = %s",
-                (key, run_id, f"bot_mention:{post_id}"),
+                (key, run_id, mention_key(post_id, s.mira)),
             )
 
     # Not delivered yet: at work already, each in the place it is answered.
@@ -1107,9 +1112,68 @@ async def test_a_call_is_open_until_the_turn_that_took_it_ends(
     assert await open_calls(s.shared) == []
 
 
+async def test_one_post_calls_several_bots_each_on_its_own(
+    patched_get_db_connection, cleanup_tables, accounts, feed
+):
+    """Each bot gets a call row, its own job and its own open call, in the
+    post's order; the column the build before 189 reads names the first.
+    One bot the caller may not call refuses the whole post."""
+    from src.server.database import thread_posts as posts_db
+    from src.server.database.thread_post_calls import open_calls
+    from src.server.services.bots import seats
+    from src.server.services.thread_posts import service
+
+    nova = str(uuid.uuid4())
+    async with patched_get_db_connection() as conn:
+        s = await _seed(conn)
+        await conn.execute(
+            "INSERT INTO bots (bot_id, user_id, name, handle, description, reach)"
+            " VALUES (%s, %s, 'Nova', 'nova', 'Watch memory.', 'all')",
+            (nova, MAYA),
+        )
+        for bot in (s.mira, nova):
+            await _converses(conn, s, bot)
+    for bot in (s.mira, nova):
+        await seats.seat_bot(MAYA, bot, s.ws)
+
+    refused = _post("@nova @lex", None, bot_ids=[nova, s.lex])
+    assert (await _refusal(service.post_as_member(MAYA, s.shared, refused)))[1] == "not_your_bot"
+    assert (await posts_db.page(s.shared, limit=5))[0] == []
+
+    post = (
+        await service.post_as_member(MAYA, s.shared, _post("@nova @mira", None, bot_ids=[nova, s.mira]))
+    ).post
+    assert [b.handle for b in post.to_bots] == ["nova", "mira"]
+    async with patched_get_db_connection() as conn:
+        cur = await conn.execute(
+            "SELECT bot_id::text AS bot_id, ordinal FROM thread_post_calls WHERE post_id = %s"
+            " ORDER BY ordinal",
+            (post.post_id,),
+        )
+        assert [(r["bot_id"], r["ordinal"]) for r in await cur.fetchall()] == [(nova, 0), (s.mira, 1)]
+        cur = await conn.execute(
+            "SELECT to_bot_id::text AS bot FROM thread_posts WHERE post_id = %s", (post.post_id,)
+        )
+        assert (await cur.fetchone())["bot"] == nova
+        # A post calling several bots is queued as a call the previous build
+        # would hand back, under the keys it spells.
+        cur = await conn.execute(
+            "SELECT hook_type, idempotency_key FROM hook_outbox"
+            " WHERE hook_type IN ('bot_mention', 'bot_call') ORDER BY idempotency_key"
+        )
+        assert [(r["hook_type"], r["idempotency_key"]) for r in await cur.fetchall()] == sorted(
+            ("bot_call", posts_db.mention_key(post.post_id, b)) for b in (nova, s.mira)
+        )
+    assert [(c["post_id"], c["handle"]) for c in await open_calls(s.shared)] == [
+        (post.post_id, "nova"), (post.post_id, "mira"),
+    ]
+    assert await posts_db.was_called(nova, s.shared) and await posts_db.was_called(s.mira, s.shared)
+
+
 async def test_a_call_stays_open_until_its_closing_words_are_posted(
     patched_get_db_connection, cleanup_tables, accounts, feed
 ):
+    from src.server.database import thread_posts as posts_db
     from src.server.database.thread_post_calls import open_calls
     from src.server.services.bots import seats
     from src.server.services.thread_posts import service
@@ -1136,7 +1200,7 @@ async def test_a_call_stays_open_until_its_closing_words_are_posted(
             "UPDATE hook_outbox SET status = 'done',"
             " payload = payload || jsonb_build_object('dispatched_run_id', %s::text)"
             " WHERE idempotency_key = %s",
-            (run, f"bot_mention:{call.post_id}"),
+            (run, posts_db.mention_key(call.post_id, s.mira)),
         )
         await conn.execute(
             "INSERT INTO hook_outbox (run_id, conversation_thread_id, hook_type, idempotency_key)"
@@ -1161,7 +1225,9 @@ async def test_a_members_request_key_never_stands_for_a_bots_answer(
         s = await _seed(conn)
     await seats.seat_bot(MAYA, s.mira, s.ws)
     call = await service.post_as_member(MAYA, s.shared, _post("@mira margins?", s.mira))
-    key = f"fallback:{call.post.post_id}"
+    from src.server.database.thread_posts import fallback_key
+
+    key = fallback_key(call.post.post_id, s.mira)
     await service.post_as_member(MAYA, s.shared, _post("mine", None, key=key))
     answer = await service.write_bot_post(
         _bot(s.mira, MAYA, call.post.post_id), s.shared, "61%.", request_key=key
@@ -1244,7 +1310,7 @@ async def test_a_seated_bot_posts_reads_once_called_and_outlives_its_delete(
     assert answer.post.author.model_dump() == {
         "kind": "bot", "user_id": MAYA, "name": "Mira", "bot_id": s.mira,
         "bot_name": "Mira", "bot_handle": "mira", "owner_name": "St-Maya",
-        "bot_avatar": None,
+        "bot_avatar": None, "owner_kind": "person", "home_workspace": None,
     }
     assert [p["text"] for p in (await posts_db.page(s.shared, limit=1))[0]] == [
         "Margins held at 61%."
@@ -1255,7 +1321,7 @@ async def test_a_seated_bot_posts_reads_once_called_and_outlives_its_delete(
     assert [p.post_id for p in posts] == [
         unasked.post.post_id, call.post.post_id, answer.post.post_id
     ]
-    assert posts[1].to_bot is None
+    assert posts[1].to_bots == []
     assert all(p.author.bot_id is None and p.author.name == "Mira" for p in (posts[0], posts[2]))
     async with patched_get_db_connection() as conn:
         cur = await conn.execute("SELECT count(*) AS n FROM bot_seats")
@@ -1282,3 +1348,42 @@ async def test_a_deleted_workspace_takes_its_seats(
     assert await seats_db.seats_of_owner(MAYA) == []
     with pytest.raises(bots_db.WorkspaceGone):
         await seats_db.place_bot(s.mira, MAYA, s.ws)
+
+
+async def test_others_call_a_bot_once_its_owner_lets_them(
+    patched_get_db_connection, cleanup_tables, accounts, feed, monkeypatch
+):
+    """Lee calls Maya's Mira where it sits once Maya lets others call her
+    bots: the job names Lee as the caller and Maya as the owner. Only Maya
+    places Mira, so a join where Mira is not is refused."""
+    from src.server.database.user import upsert_user_preferences
+    from src.server.services.bots import calling, seats
+    from src.server.services.thread_posts import service
+
+    monkeypatch.setattr(service, "_nudge", lambda: None)
+    # The organization's rule, as the auth service would answer it.
+    monkeypatch.setattr(calling, "organization_allows", AsyncMock(return_value=True))
+    async with patched_get_db_connection() as conn:
+        s = await _seed(conn)
+        conversation = await _converses(conn, s, s.mira)
+    await seats.seat_bot(MAYA, s.mira, s.ws, s.shared)
+
+    assert await _refusal(service.post_as_member(LEE, s.shared, _post("@mira", s.mira))) == (
+        403, "not_your_bot",
+    )
+    await upsert_user_preferences(MAYA, other_preference={calling.OWN_SWITCH: True})
+
+    called = await service.post_as_member(LEE, s.shared, _post("@mira margins?", s.mira))
+    assert called.created and called.post.to_bots[0].handle == "mira"
+    async with patched_get_db_connection() as conn:
+        cur = await conn.execute(
+            "SELECT payload FROM hook_outbox WHERE conversation_thread_id = %s", (conversation,)
+        )
+        (payload,) = [r["payload"] for r in await cur.fetchall()]
+    assert (payload["owner_id"], payload["caller_id"]) == (MAYA, LEE)
+
+    assert await _refusal(service.post_as_member(
+        LEE, s.other, _post("@mira", s.mira, join_bot=True)
+    )) == (403, "join_not_your_bot")
+    async with patched_get_db_connection() as conn:
+        assert await _rows(conn, s.mira) == [s.shared]

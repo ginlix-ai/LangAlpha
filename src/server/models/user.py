@@ -199,6 +199,15 @@ class OtherPreference(BaseModel):
             "in shared workspaces whose organization allows it; absent means on."
         ),
     )
+    # Strict: on lets others spend the user's credits, so only a real
+    # boolean turns it on.
+    others_may_call_my_bots: Optional[StrictBool] = Field(
+        None,
+        description=(
+            "Let others call the user's bots in group chats they share, on the "
+            "user's credits, where their organization allows it; absent means off."
+        ),
+    )
     # Strict too: a value that is not one of the two would read as Stop,
     # so it is refused rather than saved as if it meant something.
     claude_code_plan_out: Optional[PlanOut] = Field(

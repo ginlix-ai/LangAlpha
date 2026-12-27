@@ -82,6 +82,30 @@ describe("groups read", () => {
   });
 });
 
+describe("groups members", () => {
+  it("asks for the chat as typed and prints the text, or the whole body under --json", async () => {
+    const body = {
+      text: "People: 1\n  Bo Bell (e950ac): your user\nBots: 1\n  Ada (@ada): you, added to this chat",
+      people: [{ label: "Bo Bell (e950ac)", manager: false, your_user: true, posted: false }],
+      people_count: 1,
+      complete: true,
+      bots: [{ label: "Ada (@ada)", handle: "ada", you: true, place: "chat", kind: "person" }],
+    };
+    const json = vi.fn(async (..._a: unknown[]) => body as never);
+    await find("groups members").run(ctx({ json }, [["chat", "group:ada-bots"]]));
+    expect(json).toHaveBeenCalledWith("GET", "/api/v1/group-chats/members", { query: { chat: "group:ada-bots" } });
+    expect(printed()).toBe(`${body.text}\n`);
+    out.mockClear();
+    await find("groups members").run(ctx({ json }, [["chat", "ada-bots"]], [], true));
+    expect(JSON.parse(printed())).toEqual(body);
+  });
+
+  it("needs a chat", () => {
+    const c = find("groups members");
+    expect(() => bind(c, parseFor(c, []))).toThrow(CliError);
+  });
+});
+
 describe("groups read --grep -i", () => {
   const bound = (...argv: string[]) => {
     const c = find("groups read");

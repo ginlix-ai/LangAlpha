@@ -138,6 +138,14 @@ def _build_app() -> FastAPI:
     ):
         return ok(principal)
 
+    @app.get("/groups")
+    async def read_groups(
+        principal: Principal = Depends(
+            require_scopes(cli_tokens.GROUPS_READ, holder_computers=True)
+        ),
+    ):
+        return ok(principal)
+
     @app.get("/both")
     async def needs_both(
         principal: Principal = Depends(require_scopes("agent:read", "agent:run"))
@@ -644,3 +652,47 @@ async def test_a_computer_call_carries_the_workspace_it_filed(
 
     assert with_call.scope["state"][_CLI_CALL].workspace_id == WORKSPACE
     assert without_call.scope["state"][_CLI_CALL].workspace_id is None
+
+
+# -- a holder's computer -------------------------------------------------------------
+
+HOLDER = "shared-6a3c1f3e-0000-4000-8000-0000000000aa"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("user", "scopes", "status"),
+    [
+        # A person's computer runs ``la groups`` from their own bot's
+        # conversation, its scope held among the rest.
+        (USER, cli_tokens.COMPUTER_SCOPES, 200),
+        # A shared workspace's computer holds it while bots live there.
+        (HOLDER, cli_tokens.BOT_HOLDER_SCOPES, 200),
+        # And only its Drive while none does.
+        (HOLDER, cli_tokens.DRIVE_HOLDER_SCOPES, 403),
+    ],
+)
+async def test_la_groups_takes_its_own_scope(client, monkeypatch, user, scopes, status):
+    monkeypatch.setattr(
+        cli_tokens, "authenticate", AsyncMock(return_value=CliIdentity(COMPUTER, user, scopes))
+    )
+    resp = await client.get("/groups", headers=_computer())
+    assert resp.status_code == status
+    if status == 403:
+        assert resp.json()["detail"]["type"] == "insufficient_scope"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/t/" + THREAD, "/w/" + WORKSPACE, "/threads", "/c/" + COMPUTER])
+async def test_a_workspace_with_bots_reaches_nothing_but_its_drive_and_group_chats(
+    client, world, monkeypatch, path
+):
+    """Its token is its holder's, which is nobody to act as anywhere else:
+    refused before any scope is read."""
+    monkeypatch.setattr(
+        cli_tokens,
+        "authenticate",
+        AsyncMock(return_value=CliIdentity(COMPUTER, HOLDER, cli_tokens.BOT_HOLDER_SCOPES)),
+    )
+    resp = await client.get(path, headers=_computer())
+    assert resp.status_code in (401, 403)

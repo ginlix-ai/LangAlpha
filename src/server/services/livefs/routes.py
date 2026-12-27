@@ -260,7 +260,8 @@ class _StoreRoute:
             ok = await self._route.awrite_text(path, content, check=check)
         if not ok:
             raise LivefsError(Refusal.UNAVAILABLE, f"{path} was not saved; retry", path)
-        return Saved(version_of(content), len(content.encode()), path, None, True)
+        report = self._route.save_note_for(path) if isinstance(self._route, StoreBackend) else None
+        return Saved(version_of(content), len(content.encode()), path, report, True)
 
     async def delete(self, path: str, version: str | None = None) -> Removed | None:
         def check(current: str | None) -> None:

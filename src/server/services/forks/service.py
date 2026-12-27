@@ -35,6 +35,7 @@ from src.server.database.conversation import create_thread, threads_read
 from src.server.database.pool import get_db_connection
 from src.server.utils.pg_sanitize import normalize_uuid
 from src.server.database.shared_workspaces import is_holder
+from src.server.models.bot import conversation_bot_id
 from src.server.services import writer_guard
 from src.server.services.llm import thread_model
 from src.server.services.thread_handles import issue_new
@@ -76,7 +77,13 @@ async def fork_thread(req: ForkRequest) -> ForkResult:
     if canonical and canonical != req.source_thread_id:
         req = replace(req, source_thread_id=canonical)
     source = await threads_read.get_thread_auth_meta(req.source_thread_id)
-    await thread_access(req.source_thread_id, req.user_id, meta=source)
+    found = await thread_access(req.source_thread_id, req.user_id, meta=source)
+    if is_holder(found.owner_id) and conversation_bot_id(source) is not None:
+        # A fork would be the holder's thread outside the bot's two kinds of
+        # conversation, so neither the thread rule nor the bot would govern it.
+        raise ForkRefused(
+            409, "bot_conversation", "A workspace bot's conversation cannot be branched."
+        )
     # A lost response is recoverable even while the parent's tip is moving.
     # On a miss the transactional claim below still serializes concurrent opens.
     if req.kind == SIDE_CHAT and req.creation_key:

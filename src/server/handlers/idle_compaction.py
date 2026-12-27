@@ -130,9 +130,9 @@ async def _precheck(row: dict[str, Any]) -> _Thread:
     configuration made due (``forced_under_threshold``, on the turn's own
     ``floor_tokens``, in the thread's scope), or something set to report
     back before the entry expires."""
+    from src.server.contracts.group_chat import is_outside_conversation
     from src.server.database.computer import get_computer_for_workspace
     from src.server.database.conversation import get_thread_by_id, threads_read
-    from src.server.models.bot import conversation_bot_id
     from src.server.services.agent_profiles import read_turn_scope
     from src.server.services.home_placement import runs_in
     from src.server.services.thread_agent import thread_route
@@ -146,8 +146,11 @@ async def _precheck(row: dict[str, Any]) -> _Thread:
         raise _Skip("skip", "moved")
     if await _returned(thread_id, row["armed_by_run_id"]):
         raise _Skip("skip", "superseded")
-    if (await get_thread_by_id(thread_id) or {}).get("archived_at"):
+    thread = await get_thread_by_id(thread_id)
+    if (thread or {}).get("archived_at"):
         raise _Skip("skip", "archived")
+    if is_outside_conversation(thread):
+        raise _Skip("skip", "outside_chat")
     saved = await get_checkpointer().aget_tuple(build_checkpoint_config(thread_id, base))
     if saved is None:
         raise _Skip("skip", "moved")
@@ -155,7 +158,7 @@ async def _precheck(row: dict[str, Any]) -> _Thread:
         raise _Skip("skip", "waiting_on_user")
     values = saved.checkpoint.get("channel_values") or {}
     meta, route = await thread_route(thread_id, row["user_id"])
-    scope = await read_turn_scope(conversation_bot_id(meta), user_id=route.owner_id)
+    scope = await read_turn_scope(meta, user_id=route.owner_id)
     if row["kind"] == "I1":
         floor = as_dict(values.get(LAST_ANSWER_KEY)).get("floor_tokens") or 0
         # In the thread's scope: its pin is compared with the configuration its turns run with.
@@ -295,7 +298,6 @@ async def _detached_agent(row: dict[str, Any], thread: _Thread, config: Any, lau
     from harness.agent.claude_code.compaction import CompactionRules
     from harness.agent.claude_code.runtime import BETWEEN_TURNS_NODE, ClaudeTurn, session_graph
     from src.server.handlers.thread_maintenance import ThreadAgent, _previous_run
-    from src.server.models.bot import conversation_bot_id
     from src.server.services.agent_profiles import read_turn_scope
     from src.server.services.shared_workspaces.turn import TurnIdentity
     from src.server.utils.checkpoint_helpers import build_checkpoint_config, get_checkpointer
@@ -306,9 +308,9 @@ async def _detached_agent(row: dict[str, Any], thread: _Thread, config: Any, lau
         asyncio.wait_for(graph.aget_state(build_checkpoint_config(thread_id, row["base_checkpoint_id"])), timeout=10.0),
         _transcripts(thread_id, thread.computer),
         _previous_run(thread_id),
-        TurnIdentity.of(user_id, thread.route.owner_id),
+        TurnIdentity.of(user_id, thread.route.owner_id, meta=thread.meta),
         # A bot's conversation compacts with the parts its turns run with.
-        read_turn_scope(conversation_bot_id(thread.meta), user_id=thread.route.owner_id),
+        read_turn_scope(thread.meta, user_id=thread.route.owner_id),
     )
     messages = (state.values or {}).get("messages") or []
     if not messages:
@@ -357,7 +359,10 @@ async def _transcripts(thread_id: str, computer: dict[str, Any] | None) -> Reach
 
 async def _announce(row: dict[str, Any], thread: _Thread, write: SummaryWrite) -> None:
     """Tell the user's open tabs the summary landed, as a manual /compact's
-    answer tells the tab that asked."""
+    answer tells the tab that asked. A shared workspace's thread is announced
+    through its organization, which says who may read it, or to nobody while
+    that cannot be read."""
+    from src.server.database.shared_workspaces import is_holder
     from src.server.services.shared_workspaces.access import shared_org_of
     from src.server.services.idle_compaction import publish_thread_compacted
 
@@ -367,6 +372,8 @@ async def _announce(row: dict[str, Any], thread: _Thread, write: SummaryWrite) -
         shared_org = await shared_org_of(workspace_id)
     except Exception:
         shared_org = None
+    if shared_org is None and is_holder(thread.route.owner_id):
+        return
     await publish_thread_compacted(
         user_id=row["user_id"],
         thread_id=row["thread_id"],

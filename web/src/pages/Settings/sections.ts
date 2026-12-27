@@ -245,6 +245,7 @@ const BASE_SETTINGS = {
   reachingOut: { section: 'agent', anchor: 'reaching-out', labelKey: 'settings:reachingOut', descKey: 'settings:reachingOutDesc' },
   subagents: { section: 'agent', anchor: 'subagents', labelKey: 'settings:subagentsDefault', descKey: 'settings:subagentsDefaultDesc' },
   ownContext: { section: 'agent', anchor: 'own-context', labelKey: 'settings:ownContext', descKey: 'settings:ownContextDesc', feature: 'shared_workspaces_member_context' },
+  othersCallBots: { section: 'agent', anchor: 'others-call-bots', labelKey: 'settings:othersCallBots', descKey: 'settings:othersCallBotsDesc', feature: 'bots_in_shared_workspaces' },
   approveHandoffs: { section: 'agent', anchor: 'approve-handoffs', labelKey: 'settings:autoApproveHandoffs', descKey: 'settings:autoApproveHandoffsDesc' },
   approveWorkspaces: { section: 'agent', anchor: 'approve-workspaces', labelKey: 'settings:autoApproveWorkspaceCreation', descKey: 'settings:autoApproveWorkspaceCreationDesc' },
   searchProvider: { section: 'agent', anchor: 'search-provider', labelKey: 'settings:searchProvider', descKey: 'settings:searchProviderDesc', alsoKeys: ['settings:searchDepth'] },

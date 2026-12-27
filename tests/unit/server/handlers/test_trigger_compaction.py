@@ -31,6 +31,8 @@ from fastapi import HTTPException
 from src.server.database.workspace_folders import WorkspaceFolderMoving
 from src.server.services.turn_runtime import TurnRoute
 
+from tests.unit.server.thread_rows import thread_row as plain_row
+
 
 HANDLER = "src.server.handlers.thread_maintenance"
 USER_MODELS = "src.server.services.llm.user_models"
@@ -163,13 +165,7 @@ def thread_row():
     """The thread's row and its workspace, as ``thread_route`` reads them: an
     analyst's workspace, no model, effort or fast mode of its own. Tests
     change the dict in place, or patch the reads themselves."""
-    meta = {
-        "workspace_id": "ws-1",
-        "llm_model": None,
-        "reasoning_effort": None,
-        "fast_mode": None,
-        "msg_type": "agent",
-    }
+    meta = plain_row(workspace_id="ws-1")
     workspace = {"workspace_id": "ws-1", "user_id": "user-1", "status": "running"}
     with (
         patch(THREAD_META, new=AsyncMock(side_effect=lambda _t: meta)),
@@ -365,7 +361,7 @@ async def _compact_on_thread_model(base_config, resolve_stub):
         patch(
             THREAD_META,
             new_callable=AsyncMock,
-            return_value={"llm_model": "m-thread", "msg_type": "agent", "workspace_id": "ws-1"},
+            return_value=plain_row(llm_model="m-thread", workspace_id="ws-1"),
         ),
         patch(f"{THREAD_MODEL}.turn_model", new_callable=AsyncMock, side_effect=lambda *a, held, **k: held),
         patch(f"{LLM_HANDLER}.resolve_llm_config", new=_resolve),
@@ -1158,7 +1154,7 @@ class TestSessionAcquireIdentity:
             patch(
                 "src.server.database.conversation.get_thread_by_id",
                 new_callable=AsyncMock,
-                return_value={"workspace_id": "ws-1"},
+                return_value=plain_row(workspace_id="ws-1"),
             ),
             patch(
                 "src.server.services.workspace_manager.WorkspaceManager.get_instance",
@@ -1214,7 +1210,7 @@ class TestSessionAcquireIdentity:
         with (
             patch(
                 "src.server.database.conversation.get_thread_by_id",
-                new=AsyncMock(return_value={"workspace_id": "ws-1"}),
+                new=AsyncMock(return_value=plain_row(workspace_id="ws-1")),
             ),
             patch(
                 "src.server.services.workspace_manager.WorkspaceManager.get_instance",
@@ -1295,7 +1291,7 @@ class TestTheBackendsFolder:
         with ExitStack() as stack:
             for target, new in (
                 ("src.server.database.conversation.get_thread_by_id",
-                 AsyncMock(return_value={"workspace_id": "ws-1"})),
+                 AsyncMock(return_value=plain_row(workspace_id="ws-1"))),
                 ("src.server.services.workspace_manager.WorkspaceManager.get_instance",
                  MagicMock(return_value=manager)),
                 ("src.server.services.agent_build.build_agent_graph_with_session", AsyncMock(return_value=graph)),
@@ -1369,7 +1365,7 @@ async def test_the_session_is_acquired_with_the_workspace_id_as_a_str(base_confi
     with (
         patch(
             "src.server.database.conversation.get_thread_by_id",
-            new=AsyncMock(return_value={"workspace_id": workspace_id}),
+            new=AsyncMock(return_value=plain_row(workspace_id=workspace_id)),
         ),
         patch(
             "src.server.services.workspace_manager.WorkspaceManager.get_instance",
@@ -1437,7 +1433,7 @@ async def _compact_claude_code_thread(base_config, held_model, *, compaction=Non
         patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub),
         patch(ASK, new=ask),
-        patch(THREAD_META, new_callable=AsyncMock, return_value={"llm_model": held_model, "msg_type": "agent", "workspace_id": "ws-1"}),
+        patch(THREAD_META, new_callable=AsyncMock, return_value=plain_row(llm_model=held_model, workspace_id="ws-1")),
         patch(f"{HANDLER}._resolver", new_callable=AsyncMock),
         patch(f"{THREAD_MODEL}.resolve_turn_config", new=resolve),
     ):
@@ -1585,7 +1581,7 @@ async def test_a_thread_claude_code_last_replied_on_is_not_summarized_by_another
         patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub),
         patch(ASK, new=ask),
-        patch(THREAD_META, new_callable=AsyncMock, return_value={"llm_model": None, "msg_type": "agent", "workspace_id": "ws-1"}),
+        patch(THREAD_META, new_callable=AsyncMock, return_value=plain_row(llm_model=None, workspace_id="ws-1")),
         patch(f"{HANDLER}._resolver", new_callable=AsyncMock),
         patch(f"{THREAD_MODEL}.resolve_turn_config", new=AsyncMock(side_effect=RuntimeError("db blip"))),
         pytest.raises(HTTPException) as refused,
@@ -1604,7 +1600,7 @@ async def test_a_claude_code_thread_is_not_offloaded(base_config):
     with (
         patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub),
-        patch(THREAD_META, new_callable=AsyncMock, return_value={"llm_model": "claude-haiku-5-5-code"}),
+        patch(THREAD_META, new_callable=AsyncMock, return_value=plain_row(llm_model="claude-haiku-5-5-code")),
         pytest.raises(HTTPException) as refused,
     ):
         await trigger_offload("thread-1")
@@ -1626,7 +1622,7 @@ async def test_a_thread_claude_code_last_replied_on_is_not_offloaded(base_config
     with (
         patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub),
-        patch(THREAD_META, new_callable=AsyncMock, return_value={"llm_model": None}),
+        patch(THREAD_META, new_callable=AsyncMock, return_value=plain_row(llm_model=None)),
         pytest.raises(HTTPException) as refused,
     ):
         await trigger_offload("thread-1")

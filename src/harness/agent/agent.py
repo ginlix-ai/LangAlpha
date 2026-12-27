@@ -104,6 +104,7 @@ from harness.agent.middleware.background_subagent.workflow.prebuilt import (
 )
 from harness.agent.middleware.image_capture import ImageCaptureMiddleware
 from harness.agent.middleware.system_prompt_caching import SystemPromptCacheMiddleware
+from harness.agent.middleware.only_tools import OnlyToolsMiddleware
 from harness.agent.middleware.tool_surface import ToolSurfaceMiddleware
 from harness.agent.middleware.runtime_context.frozen_prompt import SystemPinMiddleware
 from harness.agent.middleware.runtime_context import (
@@ -290,6 +291,8 @@ class AgentBuilder:
         claude_code: bool = False,
         langalpha_doc_enabled: bool = False,
         part_build: PromptBuild | None = None,
+        ask_user_enabled: bool = True,
+        saves_nothing: bool = False,
     ) -> str:
         """Build the static system prompt (excludes time/profile for cacheability).
 
@@ -310,7 +313,10 @@ class AgentBuilder:
         its section names files only a workspace with the skill holds.
         ``web_enabled`` is whether the build binds the web tools,
         ``bash_enabled`` whether it binds Bash, and ``code_enabled`` whether
-        it binds ExecuteCode, the only way into the MCP wrappers.
+        it binds ExecuteCode, the only way into the MCP wrappers;
+        ``saves_nothing`` puts one section on reading in place of those on
+        doing and keeping work, and takes the widget text out, which is
+        otherwise the part's that gives the tool.
         ``drive`` is what of the Drive the section names: the team and
         organization spaces only a user in an organization has, and the
         knowledge bases.
@@ -326,7 +332,7 @@ class AgentBuilder:
                 legacy_layout=legacy_layout,
             ),
             max_concurrent_task_units=DEFAULT_MAX_CONCURRENT_TASK_UNITS,
-            ask_user_enabled=True,
+            ask_user_enabled=ask_user_enabled,
             include_examples=True,
             include_anti_patterns=True,
             thread_id=thread_id or "",
@@ -347,6 +353,7 @@ class AgentBuilder:
             channels_enabled=channels_enabled,
             claude_code=claude_code,
             langalpha_doc_enabled=langalpha_doc_enabled,
+            **({"reads_only": True, "show_widget_enabled": False} if saves_nothing else {}),
         )
         part_vars = (
             part_prompt_vars(part_build, taken=dict.fromkeys(own, "the agent"))
@@ -403,14 +410,26 @@ class AgentBuilder:
         transcript_origin: TranscriptOrigin | None = None,
         member_context: MemberContext | None = None,
         tool_ceiling: ToolCeiling | None = None,
+        attended: bool = True,
     ) -> Any:
         """Create a deepagent with PTC pattern capabilities.
 
         Key non-obvious parameters:
+            attended: Whether someone sits in the thread to answer the agent
+                and take what it sets for later. False builds no
+                ``AskUserQuestion`` and no wakeups, and its prompt names
+                neither, and keeps every command in the turn (``HandOff``
+                ``background`` false: ``run_in_background`` is refused and a
+                command still running at its wait is stopped): a
+                conversation many people call in turn, where the one whose
+                call a turn answers is gone once it ends.
             tool_ceiling: The most this turn's main agent and every subagent
                 it starts may use (``ToolCeiling``); None is no limit. The
                 servers it and the turn's parts scope leave the turn
-                (``turn_reach``) are neither listed nor callable.
+                (``turn_reach``) are neither listed nor callable. One that
+                saves nothing also builds no subagents, scratchpad or
+                transcript pointer, is unattended, and keeps the harness's
+                own writes off the computer (``SandboxBackend``).
             disable_subagents: Build the agent WITHOUT the subagent machinery
                 (no Task/TaskOutput tools, no SubAgentMiddleware) — the
                 structural recursion gate for synthetic notification turns.
@@ -490,6 +509,9 @@ class AgentBuilder:
         Returns:
             Configured BackgroundSubagentOrchestrator wrapping the deepagent.
         """
+        saves_nothing = tool_ceiling is not None and tool_ceiling.saves_nothing
+        if saves_nothing:
+            disable_subagents, attended = True, False
         turn = turn_model(self.config, llm, self.llm, background=False)
         claude_code = isinstance(turn.client, ClaudeCodeTarget)
         # Where a Claude Code CLI here runs and what it signs in with: the
@@ -507,7 +529,7 @@ class AgentBuilder:
         # Compute short thread ID for thread-scoped storage
         short_thread_id = thread_id[:8] if thread_id else ""
         # A wakeup belongs to a thread, so a build outside one has none.
-        wakeups_on = bool(thread_id) and self.config.feature_enabled("wakeups")
+        wakeups_on = attended and bool(thread_id) and self.config.feature_enabled("wakeups")
 
         preview_owner = project.workspace_id if project else None
         backend = SandboxBackend(
@@ -516,14 +538,17 @@ class AgentBuilder:
             preview_owner=preview_owner,
             history=thread_history,
             transcript_origin=transcript_origin,
+            saves_nothing=saves_nothing,
         )
         # The one workspace root this build uses, read off the live computer
         # root plus the turn's folder rather than the config default.
         workspace_layout = sandbox.workspace(project)
         # The scratchpad is named after its thread, so a build with no thread
         # gets neither the prompt section nor the folder.
-        scratchpad = ThreadScratchpad.resolve(
-            self.config, workspace_layout.workspace, thread_id
+        scratchpad = (
+            ThreadScratchpad.resolve(self.config, workspace_layout.workspace, thread_id)
+            if not saves_nothing
+            else None
         )
 
         # Memory is opt-in: disabled entirely when identity is missing rather
@@ -655,6 +680,9 @@ class AgentBuilder:
                 # folder is on.
                 workspace_id=folder_workspace_id,
                 wakeups=wakeups_on,
+                # An unattended turn's commands stay in it: nothing may run on
+                # to report after the turn, to someone gone once it ends.
+                background=attended,
                 # In Home's stand-in, the log stays on the stand-in's
                 # computer, which Home's later turns reach by name.
                 **(
@@ -687,7 +715,7 @@ class AgentBuilder:
         # What cuts a command's wait short for each: what its next model call
         # would take in.
         main_wake = (
-            ThreadWake(_bg_registry, thread_id, steer_kinds) if thread_id else None
+            ThreadWake(_bg_registry, thread_id, steer_kinds) if thread_id and attended else None
         )
         task_wake = TaskWake(_bg_registry)
 
@@ -1164,7 +1192,8 @@ class AgentBuilder:
             shared_tools.extend(background_middleware.tools)
 
         ask_user_middleware = AskUserMiddleware()
-        main_only_middleware.append(ask_user_middleware)
+        if attended:
+            main_only_middleware.append(ask_user_middleware)
 
         # Holds the plan UpdatePlan resolves its ``advance`` against, and
         # checks in when a running step stops moving. Wraps no tool call, so
@@ -1194,7 +1223,8 @@ class AgentBuilder:
             if plan_on and thread_id
             else None
         )
-        shared_tools.extend(ask_user_middleware.tools)
+        if attended:
+            shared_tools.extend(ask_user_middleware.tools)
         # A subagent's own calls wait at the gate it shares; starting one,
         # reading its result and asking the user reach only the server.
         asset_gate.free_of_computer(
@@ -1224,7 +1254,7 @@ class AgentBuilder:
                         hand_off,
                         computer=target.name,
                         computer_id=target.computer_id,
-                        background=target.background,
+                        background=hand_off.background and target.background,
                     )
                     if hand_off is not None
                     else None
@@ -1310,6 +1340,8 @@ class AgentBuilder:
             claude_code=claude_code,
             langalpha_doc_enabled=langalpha_doc,
             part_build=part_build_prompt,
+            ask_user_enabled=attended,
+            saves_nothing=saves_nothing,
         )
         # Read once: the baseline freezes this value per epoch, and the
         # prompt is sent with the frozen one (FrozenPromptMiddleware).
@@ -1684,6 +1716,15 @@ class AgentBuilder:
         # On the wire that is: tools (bp1), static system (bp2), baseline block
         # (bp3), messages ending in the turn's rows (bp4), the four Anthropic
         # allows.
+        # A turn that saves nothing binds an allowlist, checked again on every
+        # request and call for a tool a middleware adds.
+        only = (
+            ceiling.allowed
+            | {tool.name for tool in (read_file, *search_tools, *web_main_tools)}
+            | ({plan_tool.name} if plan_on else frozenset())
+            if ceiling.allowed is not None
+            else None
+        )
         deepagent_middleware = [
             m
             for m in [
@@ -1703,7 +1744,7 @@ class AgentBuilder:
                 TimeUpToolStopMiddleware(),
                 UnfinishedCallMiddleware(),
                 LargeResultEvictionMiddleware(
-                    backend=backend, eviction_dir=eviction_dir
+                    backend=backend, eviction_dir=eviction_dir, saves=not saves_nothing
                 ),
                 subagent_task_middleware,
                 # Ends the run after a step whose results end the turn (a
@@ -1729,6 +1770,9 @@ class AgentBuilder:
                 multimodal_read,
                 AnthropicPromptCachingMiddleware(unsupported_model_behavior="ignore"),
                 SystemPromptCacheMiddleware(),
+                # Outside the tool array's keeper, which sends what it is
+                # offered.
+                OnlyToolsMiddleware(only) if only is not None else None,
                 ToolSurfaceMiddleware(),
                 EmptyToolCallRetryMiddleware(),
                 PatchToolCallsMiddleware(),
@@ -1782,10 +1826,13 @@ class AgentBuilder:
             # Dialed from the server through the relay, never from the computer.
             asset_gate.free_of_computer(tool.name for tool in direct_tools)
 
+        tools = [tool for tool in tools if tool.name not in ceiling.above]
+        if only is not None:
+            tools = [tool for tool in tools if tool.name in only]
         agent: Any = create_agent(
             turn.client,
             system_prompt=system_prompt,
-            tools=[tool for tool in tools if tool.name not in ceiling.above],
+            tools=tools,
             middleware=deepagent_middleware,
             checkpointer=checkpointer,
             store=store,

@@ -7,9 +7,10 @@
  * is mended by the same reads on focus and on the feed's reconnect.
  */
 import type { QueryClient } from '@tanstack/react-query';
-import { getSharedStanding } from '@/api/sharedWorkspaces';
+import { getSharedStanding, listSharedWorkspaces } from '@/api/sharedWorkspaces';
 import { createEmitter } from '@/lib/emitter';
 import { isThreadDeleted } from '@/lib/deletedThreads';
+import { botCallWorkspaces, dropBotCalls, leaveBotCalls, startBotCallsOver } from '@/lib/botCallsCache';
 import { queryKeys } from '@/lib/queryKeys';
 import { refreshArtifactThreads } from '@/lib/artifactCache';
 import { threadStanding } from '@/lib/sharedThreads';
@@ -152,6 +153,7 @@ function leave(qc: QueryClient, workspaceId: string, reason: WorkspaceGone): voi
   qc.removeQueries({ queryKey: queryKeys.sharedWorkspaces.team(workspaceId) });
   qc.removeQueries({ queryKey: queryKeys.sharedWorkspaces.bots(workspaceId) });
   forgetSearches(qc);
+  leaveBotCalls(qc, workspaceId);
   void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.list() });
   // The person's bots no longer sit there.
   void qc.invalidateQueries({ queryKey: queryKeys.bots.list() });
@@ -163,9 +165,16 @@ function leave(qc: QueryClient, workspaceId: string, reason: WorkspaceGone): voi
   }
 }
 
-function cachedSharedIds(qc: QueryClient): Set<string> {
-  const list = qc.getQueryData<SharedWorkspaceList>(queryKeys.sharedWorkspaces.list());
-  return new Set(list?.workspaces.map((e) => e.workspace.workspace_id) ?? []);
+const idsOf = (list: SharedWorkspaceList | undefined): string[] => list?.workspaces.map((e) => e.workspace.workspace_id) ?? [];
+
+/** The workspace of the group chat a cached thread is a bot's work for. */
+const workChatOf = (data: unknown): string | undefined => (data as Partial<Thread> | null | undefined)?.bot_chat?.workspace_id;
+
+/** The workspaces of the group chats whose words are held outside them: the
+ *  calls on a bot's page, and a bot's work for a chat, open as a thread. */
+function heldChatWorkspaces(qc: QueryClient): string[] {
+  const work = qc.getQueriesData({ queryKey: queryKeys.threads.all }).map(([, data]) => workChatOf(data));
+  return [...botCallWorkspaces(qc), ...work.filter((id) => typeof id === 'string')];
 }
 
 /** A feed connection just attached, and the feed has no replay: any shared
@@ -173,18 +182,32 @@ function cachedSharedIds(qc: QueryClient): Set<string> {
  *  everything shown of those workspaces again, and leave each workspace the
  *  list no longer names, as its own event would have, asking the server
  *  whether it was deleted (anyone it would tell nothing is told only that it
- *  is no longer theirs). Nothing for an account whose list was never read. */
+ *  is no longer theirs). Those are the ones the list named before and, since
+ *  another read may have dropped one from it already, the ones a chat's words
+ *  are held from. Where the list cannot be read, the calls held are let go
+ *  and the newest asked for again. Nothing for an account that holds neither. */
 export async function resyncSharedWorkspaces(qc: QueryClient): Promise<void> {
-  if (qc.getQueryData(queryKeys.sharedWorkspaces.list()) === undefined) return;
-  const before = cachedSharedIds(qc);
-  for (const id of before) void qc.invalidateQueries({ queryKey: queryKeys.workspaces.detail(id) });
+  const listKey = queryKeys.sharedWorkspaces.list();
+  const listed = qc.getQueryData<SharedWorkspaceList>(listKey);
+  if (listed === undefined && !heldChatWorkspaces(qc).length) return;
+  // A read begun before the gap may answer from before it.
+  void qc.cancelQueries({ queryKey: listKey });
+  dropBotCalls(qc, () => false);
+  for (const id of idsOf(listed)) void qc.invalidateQueries({ queryKey: queryKeys.workspaces.detail(id) });
+  void qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.all });
+  let now: Set<string>;
   try {
-    await qc.invalidateQueries({ queryKey: queryKeys.sharedWorkspaces.all }, { throwOnError: true });
+    // Alone, and joining the read just asked for: a lost workspace's members
+    // read is refused, which says nothing of the list.
+    now = new Set(idsOf(await qc.fetchQuery({ queryKey: listKey, queryFn: listSharedWorkspaces })));
   } catch {
+    startBotCallsOver(qc);
+    // An open bot's work is read again: its own answer says whether it is still theirs.
+    void qc.invalidateQueries({ queryKey: queryKeys.threads.all, predicate: ({ state }) => !!workChatOf(state.data) });
     return; // Unread: the next attach or a focus reads it again.
   }
-  const after = cachedSharedIds(qc);
-  await Promise.all([...before].filter((id) => !after.has(id)).map(async (id) => {
+  const lost = new Set([...idsOf(listed), ...heldChatWorkspaces(qc)].filter((id) => !now.has(id)));
+  await Promise.all([...lost].map(async (id) => {
     const state = await getSharedStanding(id).catch(() => 'gone' as const);
     if (state !== 'active') leave(qc, id, state === 'deleted' ? 'deleted' : 'removed');
   }));

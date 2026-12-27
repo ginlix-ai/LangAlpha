@@ -20,7 +20,7 @@ from starlette.requests import ClientDisconnect
 
 from src.config.settings import HOST_MODE
 from src.server.app.threads.items import thread_list_item
-from src.server.dependencies.principal import ReadUserId
+from src.server.dependencies.principal import ReadPrincipal, ReadUserId
 from src.server.models.bot import (
     BotCreateIn,
     BotLastMessage,
@@ -33,6 +33,7 @@ from src.server.models.bot import (
     BotSuggestIn,
     BotSuggestOut,
     BotUpdateIn,
+    SharedBotInfo,
     settings_of,
 )
 from src.server.models.conversation import WorkspaceThreadsListResponse
@@ -99,7 +100,7 @@ def _settings(row: dict[str, Any]) -> BotSettings:
 
 def _last_message(row: dict[str, Any]) -> Optional[BotLastMessage]:
     """The bot's reply in its latest turn with words, else what the person
-    typed in it, as one line."""
+    typed in it, or its newer answer in a group chat, as one line."""
     reply = plain_excerpt(row.get("last_reply_text") or "")
     said = "" if reply else plain_excerpt(typed_words(row.get("last_user_text") or ""))
     if not (reply or said):
@@ -127,6 +128,7 @@ def _out(row: dict[str, Any]) -> BotOut:
         ),
         conversation=thread_list_item(conversation) if conversation is not None else None,
         seats=[BotSeat.model_validate(s) for s in row.get("seats", ())],
+        shared=SharedBotInfo.model_validate(row["shared"]) if row.get("shared") else None,
         last_message=_last_message(row),
         last_message_pending=bool(row.get("last_message_pending")),
         created_at=row["created_at"],
@@ -139,9 +141,25 @@ async def _out_seated(user_id: str, row: dict[str, Any]) -> BotOut:
 
 
 @router.get("", response_model=BotsOut)
-async def list_bots(user_id: Reader) -> BotsOut:
-    rows = await seats.with_seats(user_id, await bots.list_bots(user_id))
-    return BotsOut(bots=[_out(r) for r in rows])
+async def list_bots(principal: ReadPrincipal) -> BotsOut:
+    """The caller's bots and those of the shared workspaces they reach
+    (``shared``), the latest active first. A workspace bot's conversation is
+    the caller's own private chat with it (none before they open one), its
+    senders named as a shared thread's are (``conversation.shared``). A
+    computer's token, which reaches no shared workspace's thread, lists the caller's own."""
+    from src.server.services.shared_workspaces.viewer import name_thread_senders
+
+    user_id = await _gate(principal.user_id)
+    rows = await bots.list_bots(user_id, workspace_bots=principal.computer_id is None)
+    seated = {
+        r["bot_id"]: r
+        for r in await seats.with_seats(user_id, [r for r in rows if not r.get("shared")])
+    }
+    out = [_out(seated.get(r["bot_id"], r)) for r in rows]
+    conversations = [b.conversation for b in out if b.shared and b.conversation]
+    if conversations:
+        await name_thread_senders(conversations, user_id)
+    return BotsOut(bots=out)
 
 
 @router.get("/options", response_model=BotOptionsOut)

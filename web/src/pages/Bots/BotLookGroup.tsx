@@ -30,15 +30,19 @@ function photoRefusal(file: File, options: BotOptions, t: TFunction): string | n
   return null;
 }
 
-export function LookGroup({ bot, options, save, errorFor }: {
+export function LookGroup({ bot, options, save, errorFor, uploadPhoto }: {
   bot: Bot;
   /** The server's options; until they come no photo can be uploaded. */
   options: BotOptions | undefined;
   save: (row: string, patch: BotPatch) => Promise<boolean>;
   errorFor: (row: string) => string | null;
+  /** Stores a photo for a bot that is not the person's own (a shared one);
+   *  absent, the person's bot's upload. */
+  uploadPhoto?: (file: File) => Promise<unknown>;
 }) {
   const { t } = useTranslation();
-  const upload = useUploadBotPhoto(bot.bot_id);
+  const ownUpload = useUploadBotPhoto(bot.bot_id);
+  const upload = uploadPhoto ?? ownUpload.mutateAsync;
   const [photoError, setPhotoError] = useState<string | null>(null);
   // Which appearance action spoke last, so one error shows at a time, and
   // the count that lets an older photo failure find it was overtaken.
@@ -100,7 +104,7 @@ export function LookGroup({ bot, options, save, errorFor }: {
               if (refused) return;
               unsent.current = null;
               setPending(null);
-              return upload.mutateAsync(file).then(() => undefined, photoFailed(run));
+              return upload(file).then(() => undefined, photoFailed(run));
             },
           }}
         />

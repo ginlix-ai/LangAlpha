@@ -17,6 +17,7 @@ from httpx import ASGITransport, AsyncClient
 
 from harness.config.agent import CredentialSource
 from tests.conftest import create_test_app, pin_chat_limit
+from tests.unit.server.thread_rows import thread_row
 from src.server.database.conversation.thread_settings import Pick
 from src.server.handlers.chat.thread_picks import ThreadPicks
 
@@ -66,15 +67,13 @@ def _send_stubs(
     wm_singleton = MagicMock()
     wm_singleton.has_ready_session.return_value = True
     meta = (
-        {
-            "user_id": owner_id,
-            "is_shared": False,
-            "msg_type": "agent",
-            "workspace_id": "ws-placeholder",
-            "llm_model": stored_model,
-            "reasoning_effort": stored_effort,
-            "fast_mode": stored_fast,
-        }
+        thread_row(
+            user_id=owner_id,
+            workspace_id="ws-placeholder",
+            llm_model=stored_model,
+            reasoning_effort=stored_effort,
+            fast_mode=stored_fast,
+        )
         if owner_id is not None
         else None
     )

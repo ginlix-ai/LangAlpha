@@ -19,6 +19,7 @@ from src.server.database import pool
 from src.server.database.conversation._sql import (
     CURRENT_HANDLE_JOIN,
     bot_conversation,
+    any_conversation_of,
     conversation_of,
     not_side_chat,
 )
@@ -73,17 +74,20 @@ _THREAD_COLUMNS = f"""t.conversation_thread_id::text AS thread_id, t.title,
     (t.metadata->'fork'->>'closed') IS NOT DISTINCT FROM 'true' AS side_chat_closed,
     {personal_workspace_sql('w.workspace_id')} AS personal,
     tb.bot_id::text AS bot_id, tb.name AS bot_name, tb.handle AS bot_handle,
+    t.bot_chat_id::text AS bot_chat_id,
     {_STARTED_BY} AS started_by"""
 #: The joins ``_THREAD_COLUMNS`` reads, after ``conversation_threads t``.
 _THREAD_JOINS = f"""JOIN workspaces w ON w.workspace_id = t.workspace_id
-    LEFT JOIN bots tb ON {conversation_of('tb.bot_id')}"""
+    LEFT JOIN bots tb ON {any_conversation_of('tb.bot_id')} AND t.bot_member_id IS NULL"""
 
 
 async def read_thread(thread_id: str) -> Optional[dict[str, Any]]:
     """A thread as a send weighs it: its owner, title, workspace (name,
     status), whether it is archived or a closed side chat, whether its
-    workspace is personal, the thread whose agent started it, and the bot whose conversation it is (``bot_id``,
-    ``bot_name``, ``bot_handle``; null for any other thread). None for no
+    workspace is personal, the thread whose agent started it, and the bot
+    whose conversation it is (``bot_id``, ``bot_name``, ``bot_handle``; null
+    for any other thread and for a private chat with a workspace bot), with
+    the group chat a workspace bot's is for (``bot_chat_id``). None for no
     such thread."""
     thread_id = normalize_uuid(thread_id)
     if thread_id is None:

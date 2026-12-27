@@ -19,13 +19,15 @@ from src.server.services.account_contract import Team
 from src.server.services.shared_workspaces.access import Access, Seat, SharedAccess
 from src.server.services.thread_posts import service
 
+from tests.unit.server.thread_rows import thread_row
+
 THREAD = "11111111-1111-4111-8111-111111111111"
 WS = "22222222-2222-4222-8222-222222222222"
 BOT = "33333333-3333-4333-8333-333333333333"
 ME, OTHER = "u-me", "u-other"
 
 
-CHAT = {"workspace_id": WS, "group_chat": True, "user_id": "shared-x"}
+CHAT = thread_row(workspace_id=WS, group_chat=True, user_id="shared-x")
 SHARED = SharedRow(WS, "shared-x", "org-1", False, ME, "members")
 
 
@@ -33,8 +35,8 @@ def _row(**overrides) -> dict:
     row = {
         "post_id": "44444444-4444-4444-8444-444444444444", "post_seq": 7, "number": 7, "thread_id": THREAD,
         "author_kind": "member", "user_id": ME, "user_name": "Me", "bot_id": None,
-        "bot_name": None, "bot_handle": None, "to_bot_id": BOT, "to_bot_name": "Mira",
-        "to_bot_handle": "mira", "text": "@mira hi", "created_at": datetime.now(timezone.utc),
+        "bot_name": None, "bot_handle": None, "to_bots": [{"bot_id": BOT, "name": "Mira",
+        "handle": "mira"}], "text": "@mira hi", "created_at": datetime.now(timezone.utc),
     }
     row.update(overrides)
     return row
@@ -50,10 +52,13 @@ def reached():
         patch.object(service, "get_thread_auth_meta", AsyncMock(return_value=CHAT)),
         patch.object(service.access, "shared_access", AsyncMock(return_value=_access())),
         patch.object(service.seats, "may_act", AsyncMock(return_value=True)),
+        patch.object(service.seats, "may_read", return_value=True),
+        # Every bot the caller's unless a test says otherwise.
+        patch.object(service.posts_db, "bot_owners", AsyncMock(return_value={})) as owners,
         patch.object(service, "_publish", AsyncMock()),
         patch.object(service, "_nudge") as nudge,
     ):
-        yield SimpleNamespace(nudge=nudge)
+        yield SimpleNamespace(nudge=nudge, owners=owners)
 
 
 def _written(**overrides) -> service.posts_db.Written:
@@ -78,7 +83,7 @@ async def test_a_member_writes_under_their_own_reach_of_the_workspace(reached):
         await service.post_as_member(ME, THREAD, ThreadPostIn(text="hi", bot_id=BOT))
     (post,) = write.await_args.args
     assert post.reach == service.posts_db.Reach("shared-x", "org-1", ("t-1",))
-    assert post.author == service.posts_db.Member(ME, calls=BOT, join=False)
+    assert post.author == service.posts_db.Member(ME, calls=(BOT,), join=False)
     reached.nudge.assert_called_once()
 
 
@@ -122,7 +127,108 @@ async def test_joining_a_bot_goes_with_the_post(reached):
     body = ThreadPostIn(text="hi", bot_id=BOT, join_bot=True)
     with patch.object(service.posts_db, "write_post", AsyncMock(return_value=_written())) as write:
         await service.post_as_member(ME, THREAD, body)
-    assert write.await_args.args[0].author == service.posts_db.Member(ME, calls=BOT, join=True)
+    assert write.await_args.args[0].author == service.posts_db.Member(ME, calls=(BOT,), join=True)
+
+
+@pytest.mark.asyncio
+async def test_a_member_calls_several_bots_each_once_in_the_order_named(reached):
+    """Ids are compared as the column holds them, so one bot named twice in
+    two spellings is called once."""
+    rex = "88888888-8888-4888-8888-888888888888"
+    body = ThreadPostIn(text="hi", bot_ids=[rex, BOT.upper(), BOT], join_bot=True)
+    with patch.object(service.posts_db, "write_post", AsyncMock(return_value=_written())) as write:
+        await service.post_as_member(ME, THREAD, body)
+    assert write.await_args.args[0].author == service.posts_db.Member(
+        ME, calls=(rex, BOT), join=True
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_bot_id_that_is_no_id_refuses_the_whole_post(reached):
+    body = ThreadPostIn(text="hi", bot_ids=[BOT, "not-an-id"])
+    with patch.object(service.posts_db, "write_post", AsyncMock()) as write:
+        assert await _refused(service.post_as_member(ME, THREAD, body)) == (403, "bot_not_seated")
+    write.assert_not_awaited()
+
+
+@pytest.fixture
+def others_bot(reached):
+    """BOT is OTHER's, seated where it covers the chat; ``allows`` says
+    whether OTHER lets others call it."""
+    reached.owners.return_value = {BOT: OTHER}
+    seat = {"owner_id": OTHER, "bot_name": "Mira", "bot_handle": "mira"}
+    with (
+        patch.object(service.seats, "seat_counts", AsyncMock(return_value=seat)) as counts,
+        patch.object(service.calling, "others_may_call", AsyncMock(return_value=True)) as allows,
+    ):
+        yield SimpleNamespace(counts=counts, allows=allows)
+
+
+@pytest.mark.asyncio
+async def test_a_member_calls_anothers_bot_its_owner_lets_them_call(others_bot):
+    """No bots of their own needed: only the chat, the seat and the owner's
+    leave, which the write is told of."""
+    with (
+        patch.object(service.seats, "may_act", AsyncMock(return_value=False)) as may_act,
+        patch.object(service.posts_db, "write_post", AsyncMock(return_value=_written())) as write,
+    ):
+        await service.post_as_member(ME, THREAD, ThreadPostIn(text="hi", bot_ids=[BOT]))
+    assert write.await_args.args[0].author == service.posts_db.Member(
+        ME, calls=(BOT,), others=frozenset({BOT})
+    )
+    may_act.assert_not_awaited()
+    others_bot.allows.assert_awaited_once_with(OTHER)
+    others_bot.counts.assert_awaited_once_with(BOT, WS, THREAD)
+
+
+@pytest.mark.asyncio
+async def test_anothers_bot_whose_owner_does_not_let_others_call_it_is_refused(others_bot):
+    others_bot.allows.return_value = False
+    with patch.object(service.posts_db, "write_post", AsyncMock()) as write:
+        with pytest.raises(HTTPException) as caught:
+            await service.post_as_member(ME, THREAD, ThreadPostIn(text="hi", bot_ids=[BOT]))
+    assert (caught.value.status_code, caught.value.detail["type"]) == (403, "not_your_bot")
+    assert "has not let others call it" in caught.value.detail["message"]
+    write.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "join, answer", [(True, (403, "join_not_your_bot")), (False, (403, "bot_not_seated"))]
+)
+async def test_anothers_bot_is_called_only_where_it_sits(others_bot, join, answer):
+    """Only its owner places it, so a join that would seat it is refused as
+    such, and without one it is not in the chat."""
+    others_bot.counts.return_value = None
+    body = ThreadPostIn(text="hi", bot_ids=[BOT], join_bot=join)
+    with patch.object(service.posts_db, "write_post", AsyncMock()) as write:
+        assert await _refused(service.post_as_member(ME, THREAD, body)) == answer
+    write.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_join_with_anothers_bot_already_here_seats_only_the_callers(others_bot):
+    rex = "88888888-8888-4888-8888-888888888888"
+    body = ThreadPostIn(text="hi", bot_ids=[rex, BOT], join_bot=True)
+    with patch.object(service.posts_db, "write_post", AsyncMock(return_value=_written())) as write:
+        await service.post_as_member(ME, THREAD, body)
+    assert write.await_args.args[0].author == service.posts_db.Member(
+        ME, calls=(rex, BOT), join=True, others=frozenset({BOT})
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_call_of_the_callers_own_bot_still_needs_their_bots_on(others_bot):
+    """Calling another's bot beside one's own does not lift the own bot's rule."""
+    rex = "88888888-8888-4888-8888-888888888888"
+    with (
+        patch.object(service.seats, "may_act", AsyncMock(return_value=False)),
+        patch.object(service.posts_db, "write_post", AsyncMock()) as write,
+    ):
+        with pytest.raises(HTTPException) as caught:
+            await service.post_as_member(ME, THREAD, ThreadPostIn(text="hi", bot_ids=[rex, BOT]))
+    assert caught.value.status_code == 404
+    write.assert_not_awaited()
 
 
 def test_joining_takes_a_bot_to_call():
@@ -148,7 +254,7 @@ async def test_a_retry_gets_the_first_post_and_writes_nothing(reached):
         got = await service.post_as_member(
             ME, THREAD, ThreadPostIn(text="hi", bot_id=BOT, request_key="k")
         )
-    assert not got.created and got.post.to_bot.handle == "mira"
+    assert not got.created and got.post.to_bots[0].handle == "mira"
     write.assert_not_awaited()
     service._publish.assert_not_awaited()
 
@@ -156,7 +262,7 @@ async def test_a_retry_gets_the_first_post_and_writes_nothing(reached):
 @pytest.mark.asyncio
 async def test_a_plain_post_calls_no_bot_and_asks_nothing_of_the_bots_feature(reached):
     """A message to the room needs no seat, so a person with bots off posts."""
-    plain = _written(to_bot_id=None, to_bot_name=None, to_bot_handle=None)
+    plain = _written(to_bots=[])
     with (
         patch.object(service.seats, "may_act", AsyncMock(return_value=False)) as may_act,
         patch.object(service.posts_db, "write_post", AsyncMock(return_value=plain)) as write,
@@ -285,7 +391,7 @@ async def test_a_bots_post_is_written_under_its_owners_reach_and_names_its_call(
     """Its seat, the call and its owner's reach are checked once, where the
     post is written, and the post names the call it answers."""
     answer = _written(author_kind="bot", bot_id=BOT, bot_name="Mira", bot_handle="mira",
-                      to_bot_id=None, to_bot_name=None, to_bot_handle=None)
+                      to_bots=[])
     with (
         patch.object(service.seats, "seat_counts", AsyncMock()) as counts,
         patch.object(service.posts_db, "was_called", AsyncMock()) as called,
@@ -306,7 +412,7 @@ async def test_a_bots_post_is_written_under_its_owners_reach_and_names_its_call(
 async def test_a_bots_post_carries_the_post_it_quotes_and_the_message_it_is_under(
     bot_reaches, quote_id, parent_id
 ):
-    answer = _written(author_kind="bot", bot_id=BOT, to_bot_id=None, to_bot_name=None, to_bot_handle=None)
+    answer = _written(author_kind="bot", bot_id=BOT, to_bots=[])
     with patch.object(service.posts_db, "write_post", AsyncMock(return_value=answer)) as write:
         await service.write_bot_post(GROUP_BOT, THREAD, "done", quote_id=quote_id, parent_id=parent_id)
     (post,) = write.await_args.args
@@ -483,7 +589,7 @@ async def test_an_id_that_is_no_post_is_refused_before_the_write(reached, body):
 @pytest.mark.asyncio
 async def test_a_comment_goes_out_with_its_messages_new_line():
     parent = "55555555-5555-4555-8555-555555555555"
-    row = _row(to_bot_id=None, to_bot_name=None, to_bot_handle=None, parent_id=parent)
+    row = _row(to_bots=[], parent_id=parent)
     summary = {
         "count": 3, "last_at": datetime.now(timezone.utc), "last_post_id": row["post_id"],
         "last_seq": 7, "people": [],
@@ -504,7 +610,7 @@ async def test_a_members_post_goes_out_with_the_key_its_page_sent_it_under():
     the key, that page knows the post for the message it is still sending.
     The key rides beside the post, never in it, as the post's own fields
     are what every reader is shown."""
-    row = _row(to_bot_id=None, to_bot_name=None, to_bot_handle=None)
+    row = _row(to_bots=[])
     with patch.object(service, "publish_user_event", AsyncMock()) as publish:
         await service._publish(service.thread_post(row), WS, "org-1", request_key="k-1")
         keyed = publish.await_args.args[1]
@@ -517,7 +623,7 @@ async def test_a_members_post_goes_out_with_the_key_its_page_sent_it_under():
 
 @pytest.mark.asyncio
 async def test_a_member_post_publishes_its_key_and_a_bot_post_none(reached):
-    plain = _written(to_bot_id=None, to_bot_name=None, to_bot_handle=None)
+    plain = _written(to_bots=[])
     with (
         patch.object(service.posts_db, "by_request_key", AsyncMock(return_value=None)),
         patch.object(service.posts_db, "write_post", AsyncMock(return_value=plain)),
@@ -526,7 +632,7 @@ async def test_a_member_post_publishes_its_key_and_a_bot_post_none(reached):
     assert service._publish.await_args.kwargs == {"request_key": "k-1"}
 
     answer = _written(author_kind="bot", bot_id=BOT, bot_name="Mira", bot_handle="mira",
-                      to_bot_id=None, to_bot_name=None, to_bot_handle=None)
+                      to_bots=[])
     with (
         patch.object(service, "get_thread_auth_meta", AsyncMock(return_value=CHAT)),
         patch.object(service.seats, "seat_of",

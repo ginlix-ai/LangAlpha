@@ -1965,6 +1965,29 @@ async def test_deleting_homes_stand_in_is_refused_before_the_user_is_asked(clien
 
 
 @pytest.mark.asyncio
+async def test_deleting_a_shared_workspace_bots_live_in_names_them(client):
+    """The app moves or removes them first, so the refusal says which."""
+    from src.server.database.workspace import WorkspaceHasBots
+    from src.server.services.shared_workspaces.access import Access
+
+    ws = _ws(user_id="shared-holder")
+    shared = Access("shared-holder", SimpleNamespace())
+    refused = WorkspaceHasBots(["b-1", "b-2"], ["Desk", "Macro"])
+    with (
+        patch("src.server.app.workspaces.db_get_workspace", AsyncMock(return_value=ws)),
+        patch("src.server.app.workspaces.workspace_access", AsyncMock(return_value=shared)),
+        patch("src.server.app.workspaces.shared_service.delete", AsyncMock(side_effect=refused)),
+    ):
+        resp = await client.delete(f"/api/v1/workspaces/{ws['workspace_id']}")
+
+    assert resp.status_code == 409
+    detail = resp.json()["detail"]
+    assert detail["type"] == "workspace_has_bots"
+    assert (detail["bot_ids"], detail["bot_names"]) == (["b-1", "b-2"], ["Desk", "Macro"])
+    assert detail["message"]
+
+
+@pytest.mark.asyncio
 async def test_delete_workspace_not_found(client):
     with patch(
         "src.server.app.workspaces.db_get_workspace",

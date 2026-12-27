@@ -1,17 +1,23 @@
 /**
  * Whose bot is whose in a shared chat. Names and handles may repeat across
  * owners (one person's handles are unique), and nobody is made to rename: a
- * bot is always shown with its owner, and `@ada` calls the writer's own Ada.
+ * bot is always shown with its owner, and `@ada` calls the writer's own Ada
+ * before a teammate's they may call.
  * What tells two bots apart is read here, once, from what the chat already
  * holds: the bots that can be called in it now (`GET /shared-workspaces/{id}/bots`
  * for the chat) and the bots its posts name.
  */
 import { createContext } from 'react';
-import type { Bot, SeatedBot, StoredBotLook, ThreadPost } from '@/types/bots';
+import { isWorkspaceBotKind, type Bot, type BotOwnerKind, type SeatedBot, type StoredBotLook, type ThreadPost } from '@/types/bots';
 
 export interface BotOwner {
+  /** For a workspace's bot, the account that holds the workspace, which is
+   *  nobody in the chat. */
   userId: string;
+  /** For a workspace's bot, the workspace's name. */
   name: string | null;
+  /** Absent where the server does not say, which is a person's. */
+  kind?: BotOwnerKind;
 }
 
 /** A bot as a post or the chat's list names it. */
@@ -53,27 +59,50 @@ export function authorRef(post: ThreadPost): BotRef | null {
     botId: author.bot_id ?? null,
     name: author.bot_name || author.name || author.bot_handle || '',
     handle: author.bot_handle ?? '',
-    owner: { userId: author.user_id, name: author.owner_name ?? null },
+    owner: {
+      userId: author.user_id,
+      name: author.owner_name ?? author.home_workspace?.name ?? null,
+      ...(author.owner_kind ? { kind: author.owner_kind } : {}),
+    },
     avatar: author.bot_avatar,
   };
 }
 
-/** The bot a member's post calls. Its owner is the post's writer where an
- *  older server leaves it out, since a member calls only their own bots. */
-export function calledRef(post: ThreadPost): BotRef | null {
-  const bot = post.to_bot;
-  if (!bot) return null;
-  const owner = bot.owner
-    ? { userId: bot.owner.user_id, name: bot.owner.name }
-    : { userId: post.author.user_id, name: post.author.name };
-  return { botId: bot.bot_id, name: bot.name, handle: bot.handle, owner, avatar: bot.avatar };
+/** A workspace's bot, which the chat names by its workspace. */
+export const isWorkspaceBot = (ref: BotRef): boolean => isWorkspaceBotKind(ref.owner.kind);
+
+/** The bots a member's post calls, in its order. Each one's owner is the
+ *  post's writer where an older server leaves it out, since a member then
+ *  called only their own bots. */
+export function calledRefs(post: ThreadPost): BotRef[] {
+  return post.to_bots.map((bot) => {
+    const owner: BotOwner = bot.owner
+      ? {
+        userId: bot.owner.user_id,
+        name: bot.owner.name ?? bot.owner.home_workspace?.name ?? null,
+        ...(bot.owner.kind ? { kind: bot.owner.kind } : {}),
+      }
+      : { userId: post.author.user_id, name: post.author.name };
+    return { botId: bot.bot_id, name: bot.name, handle: bot.handle, owner, avatar: bot.avatar };
+  });
 }
+
+/** The bots a post names: the one that wrote it, or the ones it calls. */
+const refsOf = (post: ThreadPost): BotRef[] => {
+  const author = authorRef(post);
+  return author ? [author] : calledRefs(post);
+};
 
 const seatedRef = (bot: SeatedBot): BotRef => ({
   botId: bot.bot_id,
   name: bot.name,
   handle: bot.handle,
-  owner: { userId: bot.owner.user_id, name: bot.owner.name },
+  owner: {
+    userId: bot.owner.user_id,
+    // A workspace's name, where the server gives it apart only.
+    name: bot.owner.name ?? bot.home_workspace?.name ?? null,
+    ...(bot.kind ? { kind: bot.kind } : {}),
+  },
   avatar: bot.avatar,
 });
 
@@ -86,8 +115,7 @@ export function chatBotDirectory({ seated, seatedRead, posts, mine, meId }: {
 }): ChatBotDirectory {
   const known = new Map<string, BotRef>();
   for (const post of posts) {
-    const ref = authorRef(post) ?? calledRef(post);
-    if (ref?.botId) known.set(ref.botId, ref);
+    for (const ref of refsOf(post)) if (ref.botId) known.set(ref.botId, ref);
   }
   const seatedById = new Map<string, SeatedBot>();
   for (const bot of seated) {
@@ -109,8 +137,7 @@ export function withBotsOf(dir: ChatBotDirectory | undefined, posts: readonly Th
   if (!dir) return dir;
   const known = new Map<string, BotRef>();
   for (const post of posts) {
-    const ref = authorRef(post) ?? calledRef(post);
-    if (ref?.botId && !dir.known.has(ref.botId)) known.set(ref.botId, ref);
+    for (const ref of refsOf(post)) if (ref.botId && !dir.known.has(ref.botId)) known.set(ref.botId, ref);
   }
   return known.size ? { ...dir, known: new Map([...dir.known, ...known]) } : dir;
 }

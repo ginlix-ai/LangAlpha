@@ -244,7 +244,7 @@ def test_the_console_deletes_as_the_admin(client, db, recorded):
     assert got.status_code == 204
     # Its members are told it was deleted, on the organization's channel.
     published.assert_awaited_once_with(ORG, WS, "deleted")
-    manager.remove_computer_with_workspaces.assert_awaited_once_with("c-1", [WS], delete_files=False)
+    manager.remove_computer_with_workspaces.assert_awaited_once_with("c-1", [WS], delete_files=False, force_bots=True)
     assert recorded.call_args.args == ("admin", service.Action.SHARED_WORKSPACE_DELETED)
     assert recorded.call_args.kwargs["detail"] == {"from_console": True}
 

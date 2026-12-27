@@ -5,6 +5,7 @@
  */
 import { handleFromName } from '@/lib/bots';
 import type { CharacterLook } from '@/components/botCharacter/look';
+import type { WorkspaceBotCreate } from '@/types/workspaceBots';
 import type {
   BotCreate, BotNameStyle, BotNameSuggestion, BotReplyStyle, BotSettings, BotTone, BotTools, BotWorkStyle,
 } from '@/types/bots';
@@ -110,6 +111,29 @@ export function botCreateBody(draft: BotDraft): BotCreate {
     handle: draft.handle,
     ...(draft.livesIn ? { reach: 'workspace' as const } : {}),
     ...(workspaceId ? { workspace_id: workspaceId } : {}),
+    ...(Object.keys(settings).length > 0 ? { settings } : {}),
+    ...(draft.model ? { model: draft.model } : {}),
+    ...(draft.effort ? { effort: draft.effort } : {}),
+  };
+}
+
+/**
+ * The create request for a bot made in a shared workspace. It lives in that
+ * workspace, so it has no reach, workspace pick or work style of its own,
+ * and its description is always its editors' own.
+ */
+export function workspaceBotCreateBody(draft: BotDraft, workspaceId: string): WorkspaceBotCreate {
+  const settings: NonNullable<WorkspaceBotCreate['settings']> = {};
+  if (draft.replyStyle !== DEFAULT_REPLY_STYLE) settings.reply_style = draft.replyStyle;
+  if (draft.avatar) settings.avatar = draft.avatar;
+  if (draft.profile) settings.profile = draft.profile;
+  if (draft.tone) settings.tone = draft.tone;
+  if (draft.tools) settings.tools = draft.tools;
+  return {
+    workspace_id: workspaceId,
+    name: draft.name,
+    handle: draft.handle,
+    description: draft.description?.trim() ?? '',
     ...(Object.keys(settings).length > 0 ? { settings } : {}),
     ...(draft.model ? { model: draft.model } : {}),
     ...(draft.effort ? { effort: draft.effort } : {}),

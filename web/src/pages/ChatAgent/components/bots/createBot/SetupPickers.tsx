@@ -9,8 +9,12 @@ import type { BotModelChoice } from '../botModel';
 import { BotModelMenu, BotWorkspaceMenu } from '../BotPickers';
 import { FIELD_LABEL } from './layout';
 
-export function SetupPickers({ disabled, livesIn, model, modelError, onLivesIn, onModel, onLeave }: {
+export function SetupPickers({ disabled, livesIn, model, modelError, onLivesIn, onModel, onLeave, shared = false, sharedWith = null }: {
   disabled: boolean;
+  /** A bot made in a shared workspace, which runs there: it has no
+   *  workspace to pick. `sharedWith` names that workspace. */
+  shared?: boolean;
+  sharedWith?: string | null;
   livesIn: BotSetup['livesIn'];
   model: BotModelChoice;
   /** The server's refusal of the model or effort, said under the pair. */
@@ -24,8 +28,8 @@ export function SetupPickers({ disabled, livesIn, model, modelError, onLivesIn, 
   const ids = { where: useId(), whereLabel: useId(), model: useId(), modelLabel: useId(), note: useId() };
   return (
     <fieldset disabled={disabled} className="@container min-w-0">
-      <div className="grid grid-cols-1 gap-3 @md:grid-cols-2">
-        <div className="flex min-w-0 flex-col gap-1.5">
+      <div className={shared ? 'grid grid-cols-1 gap-3' : 'grid grid-cols-1 gap-3 @md:grid-cols-2'}>
+        {!shared && <div className="flex min-w-0 flex-col gap-1.5">
           <span id={ids.whereLabel} className={FIELD_LABEL} style={{ color: 'var(--color-text-primary)' }}>
             {t('bots:create.whereLabel')}
           </span>
@@ -36,7 +40,7 @@ export function SetupPickers({ disabled, livesIn, model, modelError, onLivesIn, 
             onChange={onLivesIn}
             describedBy={ids.note}
           />
-        </div>
+        </div>}
         <div className="flex min-w-0 flex-col gap-1.5">
           <span id={ids.modelLabel} className={FIELD_LABEL} style={{ color: 'var(--color-text-primary)' }}>
             {t('bots:model.label')}
@@ -46,7 +50,7 @@ export function SetupPickers({ disabled, livesIn, model, modelError, onLivesIn, 
             labelledBy={`${ids.modelLabel} ${ids.model}`}
             value={model}
             onChange={onModel}
-            inHome={!livesIn}
+            inHome={!livesIn && !shared}
             describedBy={ids.note}
             invalid={!!modelError}
             onLeave={onLeave}
@@ -54,7 +58,7 @@ export function SetupPickers({ disabled, livesIn, model, modelError, onLivesIn, 
         </div>
       </div>
       <p id={ids.note} className="mt-1.5 text-xs leading-relaxed" style={{ color: 'var(--color-text-tertiary)' }}>
-        {t(livesIn ? 'bots:create.shortNoteInWorkspace' : 'bots:create.shortNote')}
+        {shared ? t('bots:create.sharedShortNote', { workspace: sharedWith ?? '' }) : t(livesIn ? 'bots:create.shortNoteInWorkspace' : 'bots:create.shortNote')}
       </p>
       {modelError && (
         <p role="alert" className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--color-loss)' }}>{modelError}</p>

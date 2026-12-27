@@ -1,9 +1,10 @@
 /**
  * A group chat's composer, for the chat itself or the comments under one of
- * its messages: words, a quote, files, and `@` to call one of the person's
- * bots (the chat's own, or one of their others, which joins as the message
- * goes). Every send is a post to its place, with the bot it calls or none.
- * No model, commands or stop: nothing runs here but the bot called. Under
+ * its messages: words, a quote, files, and `@` to call some of the person's
+ * bots (the chat's own, or their others, which join as the message goes), up
+ * to `CALLS_MAX`, each answering on its own. Every send is a post to its
+ * place, with the bots it calls or none. No model, commands or stop: nothing
+ * runs here but the bots called. Under
  * one of the person's own bot's messages the send goes to that bot with no
  * `@` (`answersTo`); the line over the box says so and turns it off.
  *
@@ -26,6 +27,8 @@ import { Plus } from 'lucide-react';
 import { AnimatePresence } from '@/lib/framer';
 import { useTranslation } from 'react-i18next';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useLocale } from '@/hooks/useLocale';
+import { formatList } from '@/lib/format';
 import { readDraft, type DraftPostQuote } from '@/lib/composerDrafts';
 import { isImeComposing } from '@/lib/ime';
 import { cn } from '@/lib/utils';
@@ -50,8 +53,8 @@ export interface GroupChatComposerHandle {
   quote: (quote: DraftPostQuote) => void;
 }
 
-/** Hands the place the words without the bot's `@handle`, the bot it calls,
- *  and the quote and the uploaded files where there are some. */
+/** Hands the place the words without the bots' `@handle`s, the bots it
+ *  calls, and the quote and the uploaded files where there are some. */
 export type GroupChatSend = (draft: PostDraft) => Promise<SendOutcome>;
 
 /** Files one message takes. */
@@ -76,6 +79,7 @@ export function GroupChatComposer({ ref, draftKey, place = 'chat', active, bots,
   disabled?: boolean;
 }) {
   const { t } = useTranslation();
+  const locale = useLocale();
   const isMobile = useIsMobile();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -98,9 +102,10 @@ export function GroupChatComposer({ ref, draftKey, place = 'chat', active, bots,
   const mentions = useBotMentions({ textareaRef, message, setMessage, bots });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const attach = useFileAttachments({ disabled, maxFiles: POST_MAX_FILES });
-  const { calledBot } = mentions;
-  const goesTo = useGoesTo(calledBot, answersTo);
-  const { toBot } = goesTo;
+  const { calledBots } = mentions;
+  const joining = calledBots.filter((b) => b.joins);
+  const goesTo = useGoesTo(calledBots, answersTo);
+  const { toBots } = goesTo;
   const noteId = useId();
   const tokens = useMemo(() => bots.filter((b) => b.mine).map(botToken), [bots]);
   const { tokenLayerRef } = useTextareaFit({ textareaRef, chatContainerRef: boxRef, chatContainer: box, message, chipCount: 0, tokenCount: tokens.length });
@@ -121,7 +126,7 @@ export function GroupChatComposer({ ref, draftKey, place = 'chat', active, bots,
     forgetFiles: attach.forgetFiles,
   });
 
-  const words = calledBot ? postText(message, calledBot) : message.trim();
+  const words = postText(message, calledBots);
   const hasFiles = attach.attachedFiles.length > 0;
   // A file uploading or failed holds the send, and says so beside it; so do
   // a draft's files on their way back.
@@ -154,7 +159,7 @@ export function GroupChatComposer({ ref, draftKey, place = 'chat', active, bots,
     mentions.close();
     dropDraft();
     if (onScreenKeyboardUp()) textareaRef.current?.blur();
-    void onSend({ text: words, bot: toBot, ...(quoted ? { quote: quoted } : {}), ...(files.length ? { files } : {}) }).then((outcome) => {
+    void onSend({ text: words, bots: toBots, ...(quoted ? { quote: quoted } : {}), ...(files.length ? { files } : {}) }).then((outcome) => {
       if (outcome.ok || storageUser() !== writer) return;
       // Uploads the server no longer holds go up again, under new ids.
       const back = files.map((f) => ({ file: f.file, type: f.type, ...(outcome.filesGone ? {} : { attachmentId: f.attachmentId, readyAt: f.readyAt }) }));
@@ -171,7 +176,7 @@ export function GroupChatComposer({ ref, draftKey, place = 'chat', active, bots,
         saveDraftBack(draftKey, { text: draft, quote: quoted, files: back });
       }
     });
-  }, [canSend, attach, message, toBot, quote, mentions, dropDraft, onSend, words, draftKey]);
+  }, [canSend, attach, message, toBots, quote, mentions, dropDraft, onSend, words, draftKey]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (isImeComposing(e)) return;
@@ -202,12 +207,12 @@ export function GroupChatComposer({ ref, draftKey, place = 'chat', active, bots,
     <div className="relative w-full">
       {/* Over the box, so it stays level with the chat's beside it; filled,
           since messages scroll under it. */}
-      {answersTo && !calledBot?.joins && (
+      {answersTo && !joining.length && (
         <GoesToLine
           id={noteId}
           answersTo={answersTo}
-          toBot={toBot}
-          called={!!calledBot}
+          toBots={toBots}
+          called={calledBots.length > 0}
           onToggle={() => { goesTo.toggle(); textareaRef.current?.focus(); }}
           className="bg-(--color-bg-page) px-4 pt-1 pb-1.5"
         />
@@ -282,12 +287,12 @@ export function GroupChatComposer({ ref, draftKey, place = 'chat', active, bots,
               onScroll={(e) => { if (tokenLayerRef.current) tokenLayerRef.current.scrollTop = e.currentTarget.scrollTop; }}
               aria-label={place === 'comments' ? t('bots:groupChat.commentLabel') : t('bots:groupChat.messageLabel')}
               placeholder={place === 'comments'
-                ? answersTo && toBot === answersTo ? t('bots:groupChat.answerPlaceholder', { name: answersTo.name }) : (bots.length ? t('bots:groupChat.commentPlaceholderBots') : t('bots:groupChat.commentPlaceholder'))
+                ? answersTo && toBots.length === 1 && toBots[0] === answersTo ? t('bots:groupChat.answerPlaceholder', { name: answersTo.name }) : (bots.length ? t('bots:groupChat.commentPlaceholderBots') : t('bots:groupChat.commentPlaceholder'))
                 : (bots.length ? t('bots:groupChat.placeholderBots') : t('bots:groupChat.placeholder'))}
               className={cn(text, 'relative block w-full resize-none overflow-y-auto border-0 bg-transparent text-(--color-text-primary) placeholder:text-(--color-text-tertiary)')}
               rows={1}
               disabled={disabled}
-              aria-describedby={answersTo && !calledBot?.joins ? noteId : undefined}
+              aria-describedby={answersTo && !joining.length ? noteId : undefined}
               style={{ minHeight: '1.5em' }}
               data-testid={place === 'comments' ? 'comment-input' : 'group-chat-input'}
             />
@@ -310,9 +315,9 @@ export function GroupChatComposer({ ref, draftKey, place = 'chat', active, bots,
         }}
         data-testid={place === 'comments' ? 'comment-file-input' : 'group-chat-file-input'}
       />
-      {calledBot?.joins && (
+      {joining.length > 0 && (
         <p className="px-4 pt-1.5 text-xs text-(--color-text-tertiary)" data-testid="group-chat-joins-note">
-          {t('chatView:chat.mention.joinsNote', { name: calledBot.name })}
+          {t('chatView:chat.mention.joinsNote', { name: formatList(joining.map((b) => b.name), locale), count: joining.length })}
         </p>
       )}
     </div>

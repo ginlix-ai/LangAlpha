@@ -20,6 +20,8 @@ from src.server.services import thread_feed
 from src.server.services.shared_workspaces import feed, thread_visibility
 from src.server.services.shared_workspaces.feed import Reach, SharedFeed
 
+from tests.unit.server.thread_rows import thread_row
+
 pytestmark = pytest.mark.asyncio
 
 ORG, W = "org-n", "ws-desk"
@@ -34,6 +36,14 @@ async def test_the_rule_is_theirs_shared_or_started_by_them():
 
 
 # --- sharing and making private -------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _no_bot_conversation(monkeypatch):
+    # The thread's row, read for whether it is a bot's conversation.
+    monkeypatch.setattr(
+        thread_visibility, "get_thread_auth_meta", AsyncMock(return_value={"bot_id": None})
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -89,6 +99,32 @@ async def test_only_a_shared_workspaces_thread_can_be_shared():
     got, detail, publish = await _set("done", shared_ws=False, to=True)
     assert (got, detail["type"]) == (400, thread_visibility.NOT_SHARED_WORKSPACE)
     publish.assert_not_called()
+
+
+@pytest.mark.parametrize("to", [True, False])
+async def test_a_bots_conversation_keeps_who_sees_it(monkeypatch, to):
+    # One for a group chat stays the workspace's and a private chat its person's.
+    monkeypatch.setattr(
+        thread_visibility, "get_thread_auth_meta",
+        AsyncMock(return_value={"bot_id": "b1", "bot_role": "conversation"}),
+    )
+    flip = AsyncMock()
+    with patch.object(thread_reach, "set_shared", flip):
+        got, detail, publish = await _set_unflipped(to)
+    assert (got, detail["type"]) == (409, thread_visibility.BOT_CONVERSATION)
+    flip.assert_not_called()
+    publish.assert_not_called()
+
+
+async def _set_unflipped(to: bool):
+    publish = AsyncMock()
+    with patch.object(thread_visibility, "turn_access", AsyncMock(return_value=_access())), \
+         patch.object(thread_visibility, "publish_user_event", publish):
+        try:
+            await thread_visibility.set_shared(T, MAYA, to)
+        except HTTPException as e:
+            return e.status_code, e.detail, publish
+    return 200, None, publish
 
 
 async def test_a_thread_the_caller_does_not_reach_is_refused_before_anything_is_read():
@@ -282,7 +318,8 @@ async def test_start_refuses_a_turn_in_a_thread_made_private_meanwhile():
     from src.server.services.runs import admission
 
     then = AsyncMock()
-    with patch.object(thread_reach, "hidden", AsyncMock(return_value={T})):
+    outside = patch.object(thread_reach, "is_outside_conversation", AsyncMock(return_value=False))
+    with patch.object(thread_reach, "hidden", AsyncMock(return_value={T})), outside:
         with pytest.raises(HTTPException) as e:
             await admission._refuse_private_thread(T, LEE, "conn", then=then)
     assert (e.value.status_code, e.value.detail) == (404, "Thread not found")
@@ -358,6 +395,7 @@ async def _streamed(viewer: str, *, private_after: int, step: float) -> tuple[li
     with patch.object(messaging, "thread_access", AsyncMock(return_value=access)), \
          patch.object(access_mod.time, "monotonic", lambda: clock[0]), \
          patch.object(thread_reach, "hidden", reaches), \
+         patch.object(access_mod.conversation_db, "get_thread_auth_meta", AsyncMock(return_value=thread_row())), \
          patch("src.server.handlers.chat.reconnect_to_workflow_stream", run_stream), \
          patch("src.server.handlers.chat.reconnect_admission.classify_reconnect", AsyncMock(return_value="r")):
         response = await messaging.reconnect_to_stream(T, viewer, None, None, None)

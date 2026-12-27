@@ -28,7 +28,7 @@ CARRIED_MAX = 10
 CARRIED_EXTRA_BYTES = 50 * 1024 * 1024
 
 #: The mark on a file the bot posted itself, named at the path it came
-#: from: the bot may have changed or removed it since (draft wording, which
+#: from: the bot may have changed or removed it since (which
 #: the user approves).
 CARRIED_OWN = "you posted it from there; it may have changed since"
 

@@ -327,12 +327,34 @@ async def test_an_installed_summary_reaches_the_tabs_that_show_the_thread(monkey
     monkeypatch.setattr("src.server.services.shared_workspaces.access.shared_org_of", AsyncMock(return_value=org))
     write = SummaryWrite({}, {"original_message_count": 214}, "the summary")
 
-    await handler._announce(ROW, SimpleNamespace(meta={"workspace_id": "ws-1"}), write)
+    owner = "shared-1" if org else "u-1"
+    thread = SimpleNamespace(meta={"workspace_id": "ws-1"}, route=SimpleNamespace(owner_id=owner))
+    await handler._announce(ROW, thread, write)
 
     publish.assert_awaited_once_with(
         user_id="u-1", thread_id="t-1", workspace_id="ws-1",
         original_message_count=214, summary_text="the summary", shared_org=org,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read", [{"side_effect": RuntimeError}, {"return_value": None}], ids=["failed", "none"])
+@pytest.mark.parametrize(("owner", "told"), [("shared-1", 0), ("u-1", 1)])
+async def test_a_shared_thread_is_announced_to_nobody_while_its_organization_is_unread(
+    monkeypatch, read, owner, told
+):
+    """Never to the person the row names, who may have left since; one's own
+    thread is still announced to them."""
+    from src.server.handlers.thread_maintenance import SummaryWrite
+
+    publish = AsyncMock()
+    monkeypatch.setattr("src.server.services.idle_compaction.publish_thread_compacted", publish)
+    monkeypatch.setattr("src.server.services.shared_workspaces.access.shared_org_of", AsyncMock(**read))
+    thread = SimpleNamespace(meta={"workspace_id": "ws-1"}, route=SimpleNamespace(owner_id=owner))
+
+    await handler._announce(ROW, thread, SummaryWrite({}, {"original_message_count": 2}, "s"))
+
+    assert publish.await_count == told
 
 
 # -- the workspace's computer a summary uses -------------------------------------
@@ -613,7 +635,8 @@ async def test_the_detached_agent_compacts_on_the_sessions_pin_and_writes_with_n
     monkeypatch.setattr("src.server.database.conversation.threads_write.advance_thread_checkpoint_id", advance)
     config = SimpleNamespace(compaction=CompactionConfig(), llm_client=ClaudeCodeTarget(model="claude-sonnet-5-6"))
     thread = SimpleNamespace(
-        meta={"workspace_id": "ws-0"}, route=SimpleNamespace(owner_id="u-1"), computer={"computer_id": "c-1"}, runs_in="ws-1"
+        meta={"workspace_id": "ws-0", "bot_chat_id": None, "workspace_shared_at": None},
+        route=SimpleNamespace(owner_id="u-1"), computer={"computer_id": "c-1"}, runs_in="ws-1"
     )
     launcher = object()
 

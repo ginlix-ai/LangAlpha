@@ -189,7 +189,7 @@ async def test_a_plain_post_needs_only_the_chat(
     again = await service.post_as_member(LEE, s.shared, _post("Morning all", key="k"))
     assert first.created and not again.created
     assert again.post.post_id == first.post.post_id
-    assert first.post.to_bot is None and first.post.author.kind == "member"
+    assert first.post.to_bots == [] and first.post.author.kind == "member"
     assert await _refusal(service.post_as_member(LEE, s.shared, _post("x", s.lex))) == (
         404, "Not Found",
     )
@@ -493,9 +493,12 @@ async def _call_mira_unseen(conn, s) -> None:
     top-level row nobody reads as a comment and no cursor moves for."""
     await _set(
         conn,
-        "INSERT INTO thread_posts (thread_id, number, author_kind, user_id, text, to_bot_id)"
-        f" VALUES (%s, {_NEXT}, 'member', %s, '@mira', %s)",
-        s.shared, s.shared, MAYA, s.mira,
+        "WITH p AS (INSERT INTO thread_posts (thread_id, number, author_kind, user_id, text,"
+        " to_bot_id)"
+        f" VALUES (%s, {_NEXT}, 'member', %s, '@mira', %s) RETURNING post_id, thread_id)"
+        " INSERT INTO thread_post_calls (post_id, bot_id, thread_id, ordinal)"
+        " SELECT post_id, %s, thread_id, 0 FROM p ON CONFLICT DO NOTHING",
+        s.shared, s.shared, MAYA, s.mira, s.mira,
     )
 
 

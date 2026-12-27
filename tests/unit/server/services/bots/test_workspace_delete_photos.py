@@ -78,6 +78,7 @@ async def test_retired_bots_photos_go_after_the_deletes_other_effects(
         order.append("photos")
 
     with (
+        patch("src.server.services.workspace_manager.refuse_if_bots", AsyncMock(return_value=None)),
         patch(f"{_RETIREMENT}.get_computer", AsyncMock(return_value=_STUB_COMPUTER)),
         _patch_live_ids(),
         patch(

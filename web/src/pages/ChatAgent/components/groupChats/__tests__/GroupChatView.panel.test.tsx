@@ -56,19 +56,19 @@ vi.mock('../groupChatRead', () => ({ readGroupChat: vi.fn() }));
 
 const pdf: ThreadPostFile = { file_id: 'f-pdf', name: 'deck.pdf', mime_type: 'application/pdf', size: 1500 };
 const kitPost: ThreadPost = {
-  post_id: 'p-kit', thread_id: 'g1', text: 'The plan is 141,600 wafers.', to_bot: null, created_at: '2026-12-16T15:57:00Z', seq: 1,
+  post_id: 'p-kit', thread_id: 'g1', text: 'The plan is 141,600 wafers.', to_bots: [], created_at: '2026-12-16T15:57:00Z', seq: 1,
   author: { kind: 'bot', user_id: 'u-alan', name: 'Alan', bot_id: 'kit', bot_name: 'Kit' },
   comments: { count: 2, last_at: '2026-12-16T15:59:00Z', last_seq: 3, last_post_id: 'c2', people: [] },
   files: [pdf],
 };
 const boPost: ThreadPost = {
-  post_id: 'p-bo', thread_id: 'g1', text: 'My notes.', to_bot: null, created_at: '2026-12-16T16:01:00Z', seq: 4,
+  post_id: 'p-bo', thread_id: 'g1', text: 'My notes.', to_bots: [], created_at: '2026-12-16T16:01:00Z', seq: 4,
   author: { kind: 'member', user_id: 'u-bo', name: 'Bo Bell' },
 };
 const html: ThreadPostFile = { file_id: 'f-plan', name: 'plan.html', mime_type: 'text/html', size: 900 };
 // A message about a place in a file: its comments open that file at the place.
 const spotPost: ThreadPost = {
-  post_id: 'p-spot', thread_id: 'g1', text: 'Is this right?', to_bot: null, created_at: '2026-12-16T16:02:00Z', seq: 5,
+  post_id: 'p-spot', thread_id: 'g1', text: 'Is this right?', to_bots: [], created_at: '2026-12-16T16:02:00Z', seq: 5,
   author: { kind: 'member', user_id: 'u-bo', name: 'Bo Bell' },
   comments: { count: 3, last_at: '2026-12-16T16:04:00Z', last_seq: 8, last_post_id: 'c9', people: [] },
   files: [html],
@@ -83,7 +83,7 @@ vi.mock('../useGroupChatPosts', () => ({
     posts: [kitPost, boPost, ...(place.withSpot ? [spotPost] : [])].map((p) => ({ ...p, key: p.post_id })),
     unseenComments: place.unseen,
     latestComment: null,
-    calls: { here: [], under: () => [], open: new Set() },
+    calls: { here: [], under: () => [], open: new Set(), refused: new Map() },
     isPending: false,
     send: vi.fn(),
   }),

@@ -24,6 +24,8 @@ from src.server.database.conversation import (
     get_thread_by_id,
     update_thread_sharing,
 )
+from src.server.database.shared_workspaces import is_holder
+from src.server.models.bot import conversation_bot_id
 from src.server.services import activity
 from src.server.services.activity import Action
 from src.server.services.share_audience import (
@@ -113,6 +115,16 @@ async def update_thread_share(
     thread = await get_thread_by_id(thread_id)
     if not thread:
         raise HTTPException(status_code=404, detail="Thread not found")
+    if request.is_shared and is_holder(owner_id) and conversation_bot_id(thread) is not None:
+        # A workspace bot's conversation is for the people its workspace
+        # reaches; a link would carry it past them. Turning one off stays open.
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "type": "bot_conversation",
+                "message": "A workspace bot's conversation can't be shared by link.",
+            },
+        )
     chosen = (
         request.permissions.audience
         if request.permissions is not None

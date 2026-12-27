@@ -120,9 +120,16 @@ def _edited(text: str | None, old_string: str, new_string: str, replace_all: boo
     return resolution.apply(text, new_string)
 
 
-def _with_note(message: str, admission: Admission | None) -> str:
-    note = admission.text if admission is not None else None
-    return f"{message}\n\n{note}" if note else message
+def _with_notes(message: str, admission: Admission | None, *notes: str | None) -> str:
+    said = [message, admission.text if admission is not None else None, *notes]
+    return "\n\n".join(n for n in said if n)
+
+
+def _save_note(backend: FilesystemBackend, normalized_path: str) -> str | None:
+    """What the route that holds the file has said of a save to it, if any."""
+    route_for = getattr(backend, "route_for", None)
+    note_for = getattr(route_for(normalized_path), "save_note_for", None) if route_for else None
+    return note_for(normalized_path) if note_for else None
 
 
 def read_clipped_marker(cap: int, first: int, next_line: int, file_path: str, max_lines: int) -> str:
@@ -426,7 +433,7 @@ def create_filesystem_tools(
             else:
                 bytes_written = len(content.encode("utf-8"))
                 message = f"Wrote {bytes_written} bytes to {lexical_path(normalized_path)}"
-            return _with_note(message, admission)
+            return _with_notes(message, admission, _save_note(backend, normalized_path))
 
         except Exception as e:
             mark_sandbox_raised(e)
@@ -507,7 +514,7 @@ def create_filesystem_tools(
             if result.get("folded"):
                 logger.info("Edit folded old_string", file_path=logged_path(file_path))
                 message = f"{message}\n{FOLDED_EDIT_NOTE}"
-            return _with_note(message, admission)
+            return _with_notes(message, admission, _save_note(backend, normalized_path))
 
         except Exception as e:
             mark_sandbox_raised(e)

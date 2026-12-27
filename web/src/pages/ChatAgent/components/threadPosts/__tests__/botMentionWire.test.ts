@@ -31,6 +31,14 @@ describe('readMentionSource', () => {
     ]);
   });
 
+  it("reads who called a shared bot, and names nobody without an id", () => {
+    const at = (caller: unknown) => readMentionSource({ kind: 'mention', thread_id: 't1', caller } as Parameters<typeof readMentionSource>[0]);
+    expect(at({ user_id: 'u-bo', name: 'Bo Bell' })?.caller).toEqual({ userId: 'u-bo', name: 'Bo Bell' });
+    expect(at({ user_id: 'u-bo' })?.caller).toEqual({ userId: 'u-bo', name: null });
+    expect(at({ name: 'Bo Bell' })).not.toHaveProperty('caller');
+    expect(at(null)).not.toHaveProperty('caller');
+  });
+
   it('draws nothing for a mention that names no thread', () => {
     expect(readMentionSource({ kind: 'mention', thread_id: '' })).toBeNull();
   });

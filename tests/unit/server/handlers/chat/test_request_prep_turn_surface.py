@@ -23,6 +23,9 @@ from src.server.handlers.chat.request_prep import (
 )
 from src.server.models.chat import ChatRequest, ThreadOrigin
 
+from tests.unit.server.thread_rows import thread_row
+
+
 PREP = "src.server.handlers.chat.request_prep"
 
 SLACK_THREAD = PriorThread(attempt_platform="slack")
@@ -218,7 +221,7 @@ class TestThePriorReadCarriesTheLatestAttemptsSurface:
             patch(
                 f"{PREP}.qr_db.get_thread_by_id",
                 new_callable=AsyncMock,
-                return_value={"platform": "imessage"},
+                return_value=thread_row(platform="imessage"),
             ),
             patch(f"{PREP}.qr_db.ensure_thread_exists", new_callable=AsyncMock),
             patch(
@@ -243,7 +246,7 @@ class TestThePriorReadCarriesTheLatestAttemptsSurface:
             patch(
                 f"{PREP}.qr_db.get_thread_by_id",
                 new_callable=AsyncMock,
-                return_value={"platform": "slack"},
+                return_value=thread_row(platform="slack"),
             ),
             patch(f"{PREP}.qr_db.ensure_thread_exists", new_callable=AsyncMock),
             patch(
@@ -267,7 +270,7 @@ class TestThePriorReadCarriesTheLatestAttemptsSurface:
             patch(
                 f"{PREP}.qr_db.get_thread_by_id",
                 new_callable=AsyncMock,
-                return_value={"platform": None},
+                return_value=thread_row(platform=None),
             ),
             patch(f"{PREP}.qr_db.ensure_thread_exists", new_callable=AsyncMock),
             patch(
@@ -308,7 +311,7 @@ class TestANotificationTakesTheSurfaceOfTheRulesItInherits:
             patch(
                 f"{PREP}.qr_db.get_thread_by_id",
                 new_callable=AsyncMock,
-                return_value={"platform": None},
+                return_value=thread_row(platform=None),
             ),
             patch(f"{PREP}.qr_db.ensure_thread_exists", new_callable=AsyncMock),
             patch(f"{PREP}.tl_db.get_latest_attempt", side_effect=latest_attempt),

@@ -116,6 +116,12 @@ features:
 #                                    still works. A plugin's skills still
 #                                    install. Brokerages are governed by
 #                                    trading instead.
+#   bots.others_may_call:            others in a group chat calling the
+#                                    user's bots there, on the user's
+#                                    credits, once the user lets them
+#                                    (default true). False keeps every bot
+#                                    to its owner, and calls by others not
+#                                    yet delivered are dropped.
 # policy:
 #   models:
 #     allowed: [claude-sonnet-5-6, claude-haiku-5-5]
@@ -126,6 +132,8 @@ features:
 #   trading: false
 #   own_machines: false
 #   user_connectors: false
+#   bots:
+#     others_may_call: false
 
 # SSE Event Logging
 sse_event_log_enabled: false

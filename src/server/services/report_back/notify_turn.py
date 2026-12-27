@@ -265,6 +265,14 @@ class ReportPipeline:
     #: verdict decides when it may post: a refused POST asks again by the
     #: clock instead.
     parks: bool = True
+    #: Tell the drainer once the job only waits for its turn to end, so it
+    #: holds no slot other work needs (``ports.outbox.only_waits_now``): for
+    #: calls people make, whose turns are bounded as any send's are.
+    waits_apart: bool = False
+    #: Writes the run a job's turn is to its payload, in place of
+    #: ``outbox.merge_job_payload``, for a report that records its run on a
+    #: row of its own in the same transaction.
+    dispatched: Optional[Callable[[str, dict[str, Any]], Awaitable[Any]]] = None
 
     def request_key(self, job_id: str) -> str:
         """The request key a job's notification turn is admitted under."""
@@ -287,7 +295,7 @@ async def run_report_back(job: dict, p: ReportPipeline) -> Optional[NotOwed]:
     from src.server.database.runs import notification_parking as parking_db
     from src.server.database.runs import outbox as outbox_db
     from src.server.database.runs import outbox_alerts as outbox_alerts_db
-    from src.server.ports.outbox import LEASE_SECONDS, MAX_ATTEMPTS
+    from src.server.ports.outbox import LEASE_SECONDS, MAX_ATTEMPTS, only_waits_now
     from src.server.services.report_back.handoff import wake
     from src.server.services.report_back.subagent import publish_cleared_wake
     from src.utils.cache.redis_cache import get_cache_client
@@ -392,13 +400,25 @@ async def run_report_back(job: dict, p: ReportPipeline) -> Optional[NotOwed]:
                 # delivered at all, which an unanswered POST does not settle.
                 recheck_unanswered=p.still_due is not None,
                 on_unanswered=taken.on_unanswered,
-                room_fails_fast=True,
+                room_fails_fast=not getattr(verdict, "closes_when_full", False),
+                room_refuses=getattr(verdict, "closes_when_full", False),
                 route=route,
+                on_refusal=(
+                    verdict.refused if getattr(verdict, "closes_on_refusal", False) else None
+                ),
             )
             taken.settle(outcome, rb_run_id)
         if outcome == "lost":
             return None  # reclaimed: the live owner resumes; no teardown
+        if outcome == "refused":
+            return NotOwed("its turn was refused for the account it runs as", wake=False)
         if outcome == "full":
+            # A report whose turn runs on an account other than the thread's
+            # steps behind the thread's other reports first (``held``), so
+            # one account's wait holds up nobody else's.
+            held = getattr(verdict, "held", None)
+            if held is not None:
+                await held(job_id, attempts)
             await outbox_alerts_db.wait_for_room(job_id, attempts=attempts, wait_s=TURN_ROOM_WAIT_S)
             return None
         if outcome == "superseded":
@@ -435,7 +455,9 @@ async def run_report_back(job: dict, p: ReportPipeline) -> Optional[NotOwed]:
         # rows, so acking without it erases the notification from wake-miss
         # recovery.
         try:
-            await outbox_db.merge_job_payload(job_id, {"dispatched_run_id": rb_run_id})
+            await (p.dispatched or outbox_db.merge_job_payload)(
+                job_id, {"dispatched_run_id": rb_run_id}
+            )
         except Exception:
             logger.warning(
                 f"{log} Failed persisting dispatched_run_id {rb_run_id} on job "
@@ -460,6 +482,8 @@ async def run_report_back(job: dict, p: ReportPipeline) -> Optional[NotOwed]:
     if p.terminal_cap is None:
         return None
 
+    if p.waits_apart:
+        only_waits_now()
     outcome = await await_run_terminal(
         job_id, attempts, rb_run_id, wait_cap=p.terminal_cap, log_prefix=log
     )
@@ -699,8 +723,10 @@ async def post_notification_turn(
     on_unanswered=None,
     on_plan_limited=None,
     room_fails_fast: bool = False,
+    room_refuses: bool = False,
     suspension_waits: bool = False,
     route: str = "messages",
+    on_refusal=None,
 ) -> tuple[str, str | None]:
     """POST a synthetic turn to ``thread_id``, deferring through admission.
 
@@ -738,6 +764,11 @@ async def post_notification_turn(
     user's Claude Code turns at once (``too_many_turns``), for a caller that
     asks again by the clock (``outbox_alerts.wait_for_room``) rather than waiting
     here for turns on other threads to end.
+    ``on_refusal`` (async, given the refusal's detail) runs on the first
+    refusal of the account's own (``_account_refusal``), which then returns
+    ``"refused"``, for a caller that tells someone why; any other terminal
+    4xx is ``"drop"`` as without it.
+    ``room_refuses`` counts ``too_many_turns`` among those refusals.
     ``subject`` is a short label for log lines (e.g. the source analyst thread
     or task id). ``route`` is the thread route posted to: ``messages``, or
     ``retry`` with a retry body.
@@ -871,6 +902,17 @@ async def post_notification_turn(
                             f"asking again in {TURN_ROOM_WAIT_S}s"
                         )
                         return "full", None
+                    if on_refusal is not None and (
+                        await _account_refusal(resp)
+                        or (room_refuses and await _too_many_turns(resp))
+                    ):
+                        logger.info(
+                            f"{log_prefix} Thread {thread_id} refused the "
+                            f"notification for {subject or 'background work'} "
+                            f"({resp.status}) on the account's own limit"
+                        )
+                        await on_refusal(await _detail(resp))
+                        return "refused", None
                     if refusal_fails_fast and await _lasting_refusal(resp):
                         logger.info(
                             f"{log_prefix} Thread {thread_id} refused the "
@@ -925,6 +967,18 @@ async def post_notification_turn(
                     f"on thread {thread_id}"
                 )
                 return "cap", None
+
+
+async def _detail(resp) -> dict:
+    """A refusal's detail as a dict (``type``/``code`` and ``message``),
+    empty where its body has none."""
+    try:
+        detail = (await resp.json()).get("detail")
+    except Exception:
+        return {}
+    if isinstance(detail, str):
+        return {"message": detail}
+    return detail if isinstance(detail, dict) else {}
 
 
 async def _account_suspended(resp) -> bool:
@@ -1002,6 +1056,28 @@ async def _lasting_refusal(resp) -> bool:
     except Exception:
         return False
     return isinstance(detail, dict) and detail.get("type") not in _CAPACITY_429_TYPES
+
+
+async def _no_provider(resp) -> bool:
+    """A turn refused because the account has no model provider set up."""
+    if resp.status != 403:
+        return False
+    try:
+        detail = (await resp.json()).get("detail")
+    except Exception:
+        return False
+    return isinstance(detail, dict) and detail.get("type") == "no_provider"
+
+
+async def _account_refusal(resp) -> bool:
+    """A refusal only the account's own person can lift: a lasting one
+    (``_lasting_refusal``), its Claude plan used up (``_plan_limited``), or
+    no provider set up (``_no_provider``)."""
+    return (
+        await _lasting_refusal(resp)
+        or await _plan_limited(resp) is not None
+        or await _no_provider(resp)
+    )
 
 
 async def await_run_terminal(

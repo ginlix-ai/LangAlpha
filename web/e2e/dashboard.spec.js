@@ -104,6 +104,23 @@ function holdingsWidget(page) {
 }
 
 /**
+ * Preferences that keep what is saved, for `GET` and `PUT` alike. The tab a
+ * reader picks in the holdings widget is saved a moment later: with no answer
+ * for the save the widget goes back to its old tab, and takes a row's open
+ * menu with it.
+ */
+function savedPreferences() {
+  let prefs = defaultResponses['GET /users/me/preferences'];
+  return (route) => {
+    if (route.request().method() === 'PUT') {
+      const patch = route.request().postDataJSON();
+      prefs = { ...prefs, ...patch, other_preference: { ...prefs.other_preference, ...patch.other_preference } };
+    }
+    return route.fulfill({ json: prefs });
+  };
+}
+
+/**
  * Waits for the grid to stop moving. Each cell fits its content, so a widget
  * whose data lands after first paint resizes its cell and the cells below it
  * slide to their new places. A click is a press and a release: a row that
@@ -320,14 +337,7 @@ for (const width of [390, 1280]) {
     });
 
     test('switching to Holdings remembers the selected tab’s height', async ({ page }) => {
-      let prefs = defaultResponses['GET /users/me/preferences'];
-      await page.route('**/users/me/preferences', (route) => {
-        if (route.request().method() === 'PUT') {
-          const patch = route.request().postDataJSON();
-          prefs = { ...prefs, ...patch, other_preference: { ...prefs.other_preference, ...patch.other_preference } };
-        }
-        return route.fulfill({ json: prefs });
-      });
+      await page.route('**/users/me/preferences', savedPreferences());
       await page.goto('/dashboard');
       await expect(holdingsWidget(page).getByTitle('TSLA')).toBeVisible();
       await gridSettled(page);
@@ -668,7 +678,10 @@ test.describe('Portfolio CRUD', () => {
   /** Switch to the Holdings tab and set up portfolio with a sample holding. */
   function portfolioOverrides(holdingOverrides = {}, extraOverrides = {}) {
     const holding = samplePortfolioHolding(holdingOverrides);
+    const preferences = savedPreferences();
     return dashboardOverrides({
+      'GET /users/me/preferences': preferences,
+      'PUT /users/me/preferences': preferences,
       'GET /users/me/portfolio': { holdings: [holding] },
       'GET /market-data/snapshots/stocks': {
         snapshots: [

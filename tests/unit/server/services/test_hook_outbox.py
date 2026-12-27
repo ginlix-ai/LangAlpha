@@ -1227,6 +1227,91 @@ class TestDrainerQuotas:
         assert running.count("steer") == 4
 
 
+    @pytest.mark.asyncio
+    async def test_calls_waiting_on_their_turns_hold_up_nothing(self, monkeypatch):
+        """Ten calls to slow bots in ten chats all start on one drainer, and
+        an agent message and a push still go through. Two calls in one chat
+        stay in order, and past the ceiling no further call is claimed."""
+        import asyncio
+
+        from src.server.database.runs import outbox as outbox_db
+        from src.server.ports import outbox as outbox_port
+
+        def job(job_id: str, hook_type: str, key: str) -> dict:
+            return {**_job(hook_type, ordering_key=key), "hook_outbox_id": job_id}
+
+        monkeypatch.setattr(hook_outbox, "CALLS_INFLIGHT_MAX", 11)
+        due = [
+            job(f"call-{n}", "bot_call" if n % 2 else "bot_mention", f"chat-{n}") for n in range(10)
+        ]
+        due.append(job("call-0-next", "bot_call", "chat-0"))
+        due += [job(f"late-{n}", "bot_call", f"late-{n}") for n in range(3)]
+        held: dict[str, str] = {}
+
+        async def claim(limit, *, excluded_hook_types=None, **_):
+            """The chain rule and the exclusions of ``claim_outbox_jobs``."""
+            skip, picked = set(excluded_hook_types or []), []
+            for each in list(due):
+                key = each["ordering_key"]
+                if len(picked) < limit and each["hook_type"] not in skip and key not in held:
+                    held[key] = each["hook_outbox_id"]
+                    due.remove(each)
+                    picked.append(each)
+            return picked
+
+        started, ran, turns = [], [], {}
+
+        async def call(job):
+            started.append(job["hook_outbox_id"])
+            await asyncio.sleep(0)  # the POST that starts its turn
+            outbox_port.only_waits_now()
+            await turns.setdefault(job["hook_outbox_id"], asyncio.Event()).wait()
+
+        async def quick(job):
+            ran.append(job["hook_outbox_id"])
+
+        async def ack(job_id, **_):
+            for key in [k for k, v in held.items() if v == job_id]:
+                del held[key]
+            return True
+
+        drainer = HookOutboxDrainer()
+        drainer._sweeps = ()
+        monkeypatch.setattr(outbox_db, "claim_outbox_jobs", claim)
+        monkeypatch.setattr(outbox_db, "ack_outbox_job", ack)
+        monkeypatch.setattr(hook_outbox, "POLL_INTERVAL", 0.01, raising=False)
+        monkeypatch.setattr(outbox_port, "_EXECUTORS", {
+            "bot_call": call, "bot_mention": call, "agent_message": quick, "push": quick,
+        })
+        monkeypatch.setattr(hook_outbox, "_EXECUTORS", outbox_port._EXECUTORS)
+
+        async def until(done):
+            async with asyncio.timeout(5):
+                while not done():
+                    drainer._nudge.set()
+                    await asyncio.sleep(0.01)
+
+        loop = asyncio.create_task(drainer._loop())
+        try:
+            await until(lambda: len(started) == 11)
+            assert set(started) >= {f"call-{n}" for n in range(10)}
+            assert "call-0-next" not in started
+            due.append(job("message", "agent_message", "m"))
+            due.append(job("push", "push", "p"))
+            await until(lambda: len(ran) == 2)
+            # At the ceiling, no other call starts.
+            assert len(started) == 11
+            turns["call-0"].set()
+            for wait in list(turns.values()):
+                wait.set()
+            await until(lambda: "call-0-next" in started)
+        finally:
+            loop.cancel()
+            for task in list(drainer._inflight):
+                task.cancel()
+            await asyncio.gather(loop, *drainer._inflight, return_exceptions=True)
+
+
 class TestAlertSweeps:
     """Market-target alerts: an older build's dead ones made due again,
     untakeable ones closed, each on its own drainer clock rather than every
@@ -1237,8 +1322,10 @@ class TestAlertSweeps:
         from src.server.database.runs import notification_parking as parking_db
         from src.server.database.runs import outbox as outbox_db
         from src.server.database.runs import outbox_alerts as outbox_alerts_db
+        from src.server.database.runs import restart_resume as restart_db
 
         homes = {
+            "unsettled_dead_resumes": restart_db,
             "revive_dead_alerts": outbox_alerts_db,
             "close_unowed_waiting_alerts": outbox_alerts_db,
             "release_for_reachable_computers": parking_db,
@@ -1256,6 +1343,7 @@ class TestAlertSweeps:
             "close_for_lost_computers": AsyncMock(return_value=[]),
             "close_stale_parked_reports": AsyncMock(return_value=[]),
             "release_reports_behind_idle_cards": AsyncMock(return_value=[]),
+            "unsettled_dead_resumes": AsyncMock(return_value=[]),
             "purge_terminal_jobs": AsyncMock(return_value=0),
             "claim_outbox_jobs": AsyncMock(return_value=[]),
             **overrides,

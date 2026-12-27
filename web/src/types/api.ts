@@ -384,6 +384,10 @@ export type ReportSource =
       post_id?: string | null;
       /** The member who called it, as the thread names them. */
       sender_name?: string | null;
+      /** Who called it, whenever that is not the bot's owner: a teammate
+       *  calling a person's bot, or anyone calling a workspace's. Absent for
+       *  the owner's own call. */
+      caller?: { user_id: string; name?: string | null } | null;
       /** What they wrote, without the bot's handle. */
       text?: string | null;
       /** The post's files, read through that post's file routes. */
@@ -520,11 +524,23 @@ export interface Thread {
    *  in it, and the workspace's agent never runs there. Absent from an older
    *  server, which has none. */
   group_chat?: boolean;
+  /** For a workspace bot's conversation for one group chat, that chat: calls
+   *  made there are its only messages, and nobody types in it. Null on every
+   *  other thread; the thread's own record says it, no list does. */
+  bot_chat?: BotGroupChat | null;
   /** The thread's handle (`nvda-margins-4821`), which an agent calls it
    *  by. Null where a deployment has handles off, and absent from an older
    *  server. */
   handle?: string | null;
   [key: string]: unknown;
+}
+
+/** The group chat a workspace bot's conversation answers. */
+export interface BotGroupChat {
+  thread_id: string;
+  title: string | null;
+  workspace_id: string;
+  workspace_name: string | null;
 }
 
 /** A thread a handle resolves to (`GET /threads/by-handle/{handle}`). */

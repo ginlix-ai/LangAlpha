@@ -176,8 +176,12 @@ async def user_thread_events(x_user_id: CurrentUserId):
 
             A failed read must never kill the stream — it leaves
             ``last_snapshot`` untouched, so the next reconcile tick re-emits.
+            Nor is one read on a shared reach whose last read failed: it may
+            hold what the account has lost since (``SharedFeed.fresh``).
             """
             nonlocal last_snapshot
+            if shared is not None and not shared.fresh:
+                return None
             try:
                 frame = await (
                     _read_snapshot(user_id)

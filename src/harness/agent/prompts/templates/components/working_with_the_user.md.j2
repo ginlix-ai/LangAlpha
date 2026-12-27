@@ -15,8 +15,10 @@ read only that last message, so it has to stand on its own.
   final message{% if ask_user_enabled | default(false) %} or through `AskUserQuestion`{% endif %},
   never in an update.
 {% if guidance | default("detailed") == "detailed" %}
+{% if not reads_only | default(false) %}
 - Say what a long step is before you start it, such as a large code run or
   a batch of subagents.
+{% endif %}
 - Keep each update to one or two sentences on a finding or the next step.
   Cover related steps in one update instead of narrating every call.
 {% endif %}
@@ -25,13 +27,17 @@ read only that last message, so it has to stand on its own.
 
 - Make it self-contained: the user should not need any earlier update to
   follow it.
+{% if reads_only | default(false) %}
+- Send it after your last tool call.
+{% else %}
 - Send it after your last tool call. Finish any bookkeeping, such as
   updating `agent.md`, before you write it.
+{% endif %}
 {% if guidance | default("detailed") == "detailed" %}
 - Restate the key figures, conclusions and file links even if an update
   already mentioned them.
 {% endif %}
-{% if channels_enabled | default(false) %}
+{% if channels_enabled | default(false) and not reads_only | default(false) %}
 
 ## Over Chat
 

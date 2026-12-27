@@ -28,6 +28,7 @@ from src.server.models.additional_context import AdditionalContext
 from src.server.models.chart_view import ChartViews
 from src.server.models.chart_layer import PublishedLayer
 from src.server.models.command import FailureReason
+from src.server.models.conversation import ThreadSender
 from src.server.models.thread_post import ThreadPostFile
 from src.server.utils.pg_sanitize import uuid_text
 
@@ -472,7 +473,15 @@ class MentionReport(BaseModel):
     reads them from the post itself, never from here. ``place_files`` are
     the files the call carries that its turn copies onto the bot's
     computer, as the verdict found them; the turn finds them again from
-    the post and copies only those it still carries."""
+    the post and copies only those it still carries. ``caller_id`` is the
+    member who wrote it, which its turn's stamp keeps (``mention.run_metadata``).
+    ``caller`` names them where they are not the bot's owner (a workspace bot's
+    caller, or a teammate calling a person's bot), so its row can say whose
+    call it was. ``hook`` is ``bot_call`` for a call delivered as one, which
+    the turn's stamp keeps so its fallback goes the same way
+    (``hook_jobs.CALL_HOOK``). ``recalled_to`` is how far a workspace bot's
+    turn is told what the bot answered in other chats, which its stamp keeps so
+    the next is told only what is newer (``thread_posts.answers_elsewhere``)."""
 
     kind: Literal["mention"]
     thread_id: str
@@ -483,6 +492,7 @@ class MentionReport(BaseModel):
     post_id: str
     number: int
     sender_name: Optional[str] = None
+    caller_id: Optional[str] = None
     text: str
     parent_post_id: Optional[str] = None
     parent_number: Optional[int] = None
@@ -490,6 +500,9 @@ class MentionReport(BaseModel):
     spot_post_id: Optional[str] = None
     spot_number: Optional[int] = None
     place_files: List[ThreadPostFile] = Field(default_factory=list)
+    caller: Optional[ThreadSender] = None
+    hook: Optional[Literal["bot_call"]] = None
+    recalled_to: Optional[int] = None
 
 
 # What a report-back turn announces, kept on its query row for display only.

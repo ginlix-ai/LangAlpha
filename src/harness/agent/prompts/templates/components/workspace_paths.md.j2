@@ -34,12 +34,15 @@ The paths below are relative to it.
 {% if user_data_enabled | default(true) %}
 | `{{ workspace_paths.user }}/` | User profile and memory; follows the user everywhere |
 {% endif %}
+{% if not reads_only | default(false) %}
 
 Always organize data and charts into their subdirectories, never scatter loose files. The working directory itself holds only `{{ workspace_paths.agent_md }}`, `{{ workspace_paths.data }}/` and the task directories; a task file never sits loose here.
+{% endif %}
 
 ## Path Rules
 
 Write a path absolute, as tool results give it: `{{ working_directory }}/amd_analysis/charts/revenue_trend.png`. That goes for tool calls{% if code_enabled | default(true) or bash_enabled | default(true) %}, code you run once{% endif %}, your replies and links in Markdown files: it works in every tool from any directory, and the app still opens it after the workspace is renamed.
+{% if not reads_only | default(false) %}
 
 The one exception is {% if code_enabled | default(true) or bash_enabled | default(true) %}a script or {% else %}an {% endif %}HTML page you keep. A rename moves this folder and code does not follow it, so a path in one is relative:
 {% if code_enabled | default(true) or bash_enabled | default(true) %}
@@ -48,6 +51,7 @@ The one exception is {% if code_enabled | default(true) or bash_enabled | defaul
 - in HTML, to the page's own folder: `<img src="charts/revenue_trend.png">`
 
 A relative path starts with a folder name, never with `/`.
+{% endif %}
 {% if legacy_layout %}
 
 ## Older Files Here

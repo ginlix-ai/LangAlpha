@@ -7,7 +7,12 @@
     "emptyHint": "打个招呼，或者请 {{name}} 帮你做点什么。",
     "emptyLearns": "直接开始吧。{{name}} 会从你最初的几条消息里弄清楚自己要做什么。",
     "wroteDescription": "{{name}} 写下了自己要做的事",
-    "review": "查看"
+    "review": "查看",
+    "privateNote": "只有你能看到这个聊天，用的是你自己的积分。它保存的文件和记忆属于 {{workspace}}。",
+    "yourChat": "你的聊天",
+    "calls": "调用",
+    "threadSwitch": "你的聊天或它的调用",
+    "inWorkspace": "在 {{workspace}}"
   },
   "create": {
     "title": "新建 Bot",
@@ -82,7 +87,14 @@
     "startsTools": "只使用{{tools}}",
     "startsNoTools": "除文件外不使用工具",
     "profileLabel": "配置",
-    "toneLabel": "语气"
+    "toneLabel": "语气",
+    "ownerLabel": "给谁用",
+    "ownerMe": "只给我",
+    "sharedWhatLabel": "它要为 {{workspace}} 做什么？",
+    "sharedWhatHint": "几句话就够了。调用它的每个人都按这段描述来，你和工作区的管理者之后都能修改。",
+    "sharedShortNote": "它在 {{workspace}} 里运行，用这个工作区的电脑。",
+    "sharedDisclosure": "{{workspace}} 的每个人都能单独和它聊，也能在群聊里调用它，用的都是自己的积分。它使用 {{workspace}} 的记忆，它的回答留在调用它的群聊里。{{workspace}} 的管理者可以修改它。",
+    "makersManagers": "只有 {{workspace}} 的管理者可以在那里创建 Bot。"
   },
   "fields": {
     "name": "名称",
@@ -355,19 +367,23 @@
     "postedTo": "已发到 {{thread}}",
     "ownersBot": "{{owner}} 的 Bot",
     "yourBot": "你的 Bot",
-    "sentToOwned": "已发给 {{owner}} 的 {{name}}",
+    "ownedBot": "{{owner}} 的 {{name}}",
     "noAnswer": "{{name}} 没有回答",
-    "noAnswerOwned": "{{owner}} 的 {{name}} 没有回答",
+    "refused": "{{name}} 没能回答：{{message}}",
     "waitingFor": "正在等 {{owner}}",
     "chipOwner": "{{owner}} 的",
     "card": {
       "onlyOwner": "只有 {{owner}} 能调用它",
+      "othersMayCall": "{{owner}} 允许这里的其他人调用它",
       "inThisChat": "在此群聊中",
       "inWorkspace": "在所有群聊中",
       "notHere": "已不在此群聊中",
       "deleted": "此 Bot 已删除",
-      "openChat": "打开它的聊天"
-    }
+      "openChat": "打开它的聊天",
+      "shared": "在 {{workspace}} 里。调用用的是调用者自己的积分，它使用 {{workspace}} 的记忆。",
+      "sharedForOthers": "只有 {{workspace}} 的人能调用它"
+    },
+    "inWorkspace": "在 {{workspace}}"
   },
   "groupChat": {
     "sectionTitle": "群聊",
@@ -569,5 +585,82 @@
     "useCharacter": "改用角色",
     "photoHint": "这张照片会出现在机器人出现的每个地方。改用角色即可重新用部件拼一个。",
     "uploading": "正在上传…"
+  },
+  "shared": {
+    "readOnly": "只有 {{workspace}} 的管理者和创建者可以修改这个 Bot。",
+    "handleDesc": "大家在群聊里提到它时用的名字。",
+    "descriptionDesc": "它为 {{workspace}} 的所有人做的事，它会照此工作。",
+    "modelDesc": "用于它的聊天和调用。用不了这个模型的人会换成另一个。",
+    "replyStyleDesc": "它在群聊里怎么回答。",
+    "memory": {
+      "title": "记忆",
+      "desc": "{{workspace}} 的工作区记忆，那里的每次聊天和调用都会读取。管理者和这个 Bot 的创建者可以在这里编辑。",
+      "label": "它记住的内容",
+      "empty": "还没有内容。{{name}} 会在学习过程中写在这里。",
+      "loading": "正在加载记忆…",
+      "loadFailed": "无法加载它的记忆。",
+      "saveFailed": "无法保存它的记忆，请重试。",
+      "tooLarge": "记忆最多 {{size}} KB。请删减后再保存。",
+      "limit": "最多 {{size}} KB。",
+      "changed": "{{time}}修改",
+      "moved": "这个 Bot 已移到 {{workspace}}，你的草稿没有保存。",
+      "changedSince": "你编辑期间记忆有了更新。新增的内容已加到草稿末尾，请检查后再次保存。"
+    },
+    "startOver": "重新开始",
+    "startOverDesc": "清除它在所有群聊里的对话。工作区的记忆和每个人与它的单独聊天都会保留。",
+    "startOverTitle": "让 {{name}} 重新开始？",
+    "startOverMessage": "它会忘记所有群聊里说过的内容，之后每个群聊里的下次调用都会重新开始。工作区的记忆和每个人与它的单独聊天都会保留。",
+    "startOverDone": "已重新开始。每个群聊里的下次调用都会从头开始。",
+    "startOverFailed": "无法重新开始，请重试。",
+    "deleteDesc": "为 {{workspace}} 的所有人移除这个 Bot。它在群聊里的回复会保留。",
+    "deleteMessage": "{{name}} 会从 {{workspace}} 的所有人那里移除。单独聊天仍归各自本人。它为本工作区群聊做的工作会归档，仍可在这里查看。它为其他工作区群聊做的工作将无法再打开。它在群聊里的回复会保留。此操作无法撤销。",
+    "calls": "调用",
+    "callsDesc": "大家在你能看到的群聊里问了 {{name}} 什么，以及它的回答。",
+    "openCalls": "打开",
+    "inWorkspace": "在 {{workspace}}",
+    "workspace": "工作区",
+    "workspaceDesc": "它在 {{workspace}} 里运行，用这个工作区的电脑，为那里的每个人服务。",
+    "editors": "谁可以修改它",
+    "editorsDesc": "{{workspace}} 的管理者和它的创建者",
+    "thisWorkspace": "这个工作区"
+  },
+  "unavailable": {
+    "keptInside": "{{workspace}} 不对外分享工作内容。",
+    "outsideCallsOff": "属于 {{workspace}}，请在那里调用。",
+    "membersBotsOff": "这里关闭了成员的 Bot。",
+    "notForYou": "只有 {{workspace}} 的人能调用它。"
+  },
+  "move": {
+    "open": "移动",
+    "title": "移动 {{name}}",
+    "notice": "它的对话和记忆会留在 {{workspace}}，但它为其他工作区群聊做的工作将无法再打开。在新的工作区里，它会重新开始，并使用那个工作区的记忆。",
+    "to": "移到",
+    "choose": "选择工作区",
+    "nowhere": "没有其他你可以创建 Bot 的工作区。",
+    "submit": "移动",
+    "failed": "没能移动，请重试。"
+  },
+  "calls": {
+    "title": "对 {{name}} 的调用",
+    "readOnly": "调用在各自的群聊里回答。",
+    "openOwn": "打开你和 {{name}} 的聊天",
+    "emptyTitle": "还没有调用",
+    "emptyBody": "在群聊里输入 @{{handle}} 并提出请求，调用和回答就会显示在这里。",
+    "loading": "正在加载调用",
+    "loadFailed": "无法加载调用。",
+    "loadingOlder": "正在加载更早的调用",
+    "olderFailed": "无法加载更早的调用，点此重试",
+    "goneTitle": "找不到这个 Bot",
+    "goneBody": "它已被删除，或者属于你无法打开的工作区。",
+    "inChat": "来自 {{chat}}",
+    "inOutsideChat": "来自 {{workspace}} 的 {{chat}}",
+    "anotherWorkspace": "其他工作区",
+    "queued": "等待开始",
+    "failed": "没有完成",
+    "dropped": "没有开始",
+    "work": "查看工作过程",
+    "workNote": "这是 Bot 为群聊做的工作，请在群聊里给它发消息。",
+    "openChat": "打开 {{chat}}",
+    "workRefused": "这是 Bot 为群聊做的工作，不能在这里发消息。请在群聊里给它发消息。"
   }
 }

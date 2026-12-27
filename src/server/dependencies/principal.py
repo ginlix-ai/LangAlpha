@@ -210,8 +210,10 @@ async def get_principal(
 async def _drive_principal(
     request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)
 ) -> Principal:
-    # Only the Drive routes opt in. A holder has no account to admit.
-    # Drive.open checks the workspace's organization and grant on each call.
+    # Only the Drive routes and a bot's group chat reads opt in. A holder
+    # has no account to admit. Drive.open checks the workspace's
+    # organization and grant on each call, and a workspace bot's reads check
+    # the bot whose live turn filed the command (``bot_group_chats``).
     principal = await _principal(request, credentials)
     if principal.auth == "computer" and is_holder(principal.user_id):
         return principal
@@ -400,6 +402,7 @@ def require_scopes(
     adds_computer: bool = False,
     gated: bool = False,
     workspace_drive: bool = False,
+    holder_computers: bool = False,
 ):
     """A dependency answering the caller once it holds every one of ``scopes``.
 
@@ -411,13 +414,19 @@ def require_scopes(
     which would loop the conversation into itself, and ``adds_computer=True``
     one it may not take at all. A delete is refused unless ``gated`` says
     its route holds it for the user's OK itself (``cli_approval``), so a
-    delete route that forgets the gate refuses rather than deletes. Cached
+    delete route that forgets the gate refuses rather than deletes.
+    ``workspace_drive`` and ``holder_computers`` let a holder's computer in,
+    which has no account to admit, for a route that checks what it acts for
+    itself (``_drive_principal``). Cached
     per arguments, so FastAPI runs it once a request however many parameters
     name it.
     """
 
     async def dependency(
-        request: Request, principal: Principal = Depends(_drive_principal if workspace_drive else get_principal)
+        request: Request,
+        principal: Principal = Depends(
+            _drive_principal if workspace_drive or holder_computers else get_principal
+        ),
     ) -> Principal:
         if principal.unlimited:
             return principal
@@ -469,6 +478,12 @@ _COMPUTER_END = require_scopes("computer:write", own_computer=False)
 _COMPUTER_ADD = require_scopes("computer:write", adds_computer=True)
 
 ReadPrincipal = Annotated[Principal, Depends(_READ)]
+#: ``la groups``: a person's computer's token holds its scope among the
+#: rest, and a shared workspace's computer's while bots live in it
+#: (``cli_tokens.BOT_HOLDER_SCOPES``).
+GroupsReadPrincipal = Annotated[
+    Principal, Depends(require_scopes(cli_tokens.GROUPS_READ, holder_computers=True))
+]
 RunPrincipal = Annotated[Principal, Depends(_RUN)]
 WorkspaceWritePrincipal = Annotated[Principal, Depends(_WORKSPACE_WRITE)]
 WorkspaceSendPrincipal = Annotated[Principal, Depends(_WORKSPACE_SEND)]

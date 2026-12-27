@@ -135,6 +135,11 @@ class ToolSet:
     skill, so a user who switched the skill off gets none of its tools. Only
     a ``main_only`` set may name one.
 
+    ``saves_nothing`` names the tools a turn that may leave nothing behind
+    still binds (``ToolCeiling.saves_nothing``): they run on the server, and
+    write no file, memory or setting. A tool left out is not bound there, so
+    a new one starts out refused.
+
     ``place`` puts the set at one of the named places (``PLACES``) instead,
     in part order among the sets there. A set at a named place is never one
     a subagent asks for by name, names no ``skill``, and is ``main_only``
@@ -150,6 +155,7 @@ class ToolSet:
     main_only: bool = False
     skill: str | None = None
     place: str = ""
+    saves_nothing: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

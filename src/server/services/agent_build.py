@@ -118,11 +118,14 @@ async def _seated_computers(
     """The shared workspaces' computers a bot's turn may reach, as a reader
     each call asks again, and what it answers now; none for any other turn,
     for a turn in a shared workspace itself, and when the read fails, which
-    leaves the turn without them."""
-    if group_bot is None or not user_id or group_bot.owner_id != user_id or not own_data:
-        return None, []
+    leaves the turn without them. A workspace bot sits nowhere: its turns
+    have its own workspace's computer and no other."""
     from src.server.services.computer_reach import SeatedComputers
 
+    if group_bot is None or not user_id:
+        return None, []
+    if group_bot.shared or group_bot.owner_id != user_id or not own_data:
+        return None, []
     seated = SeatedComputers(group_bot.owner_id, group_bot.bot_id)
     try:
         return seated, list(await seated())
@@ -131,6 +134,17 @@ async def _seated_computers(
             "Could not read the shared computers of bot %s", group_bot.bot_id, exc_info=True
         )
         return None, []
+
+
+async def _answers_a_chat(group_bot: "GroupBot | None", thread_id: str | None) -> bool:
+    """Whether the turn is in a workspace bot's conversation for a group
+    chat, which only a workspace bot's turn reads."""
+    if group_bot is None or not group_bot.shared or not thread_id:
+        return False
+    from src.server.contracts.group_chat import is_chat_conversation
+    from src.server.database.conversation import get_thread_auth_meta
+
+    return is_chat_conversation(await get_thread_auth_meta(thread_id))
 
 
 def _home_where_the_turn_runs(
@@ -343,10 +357,21 @@ async def build_agent_graph_with_session(
         else:
             vault_secrets = dict(getattr(session.sandbox, "vault_secrets", None) or {})
 
+        # A workspace bot's conversation for a group chat is called by many
+        # in turn, and the one whose call a turn answers is gone once it ends:
+        # nothing may ask them, and nothing may run on past the turn to answer
+        # later, so ``attended=False`` builds no question, no wakeup, no
+        # subagent, and keeps every command in the turn (no
+        # ``run_in_background``, no hand-off of a command still running at
+        # its wait). Decided by the thread, so the prompt of each thread
+        # stays one for its cache; a private chat is its person's, attended
+        # as a person's bot is.
+        unattended = await _answers_a_chat(group_bot, thread_id)
         inner_agent = builder.build(
             sandbox=session.sandbox,
             mcp_registry=mcp_registry,
-            disable_subagents=disable_subagents,
+            disable_subagents=disable_subagents or unattended,
+            attended=not unattended,
             operation_callback=operation_callback,
             checkpointer=checkpointer,
             background_registry=background_registry,

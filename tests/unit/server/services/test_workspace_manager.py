@@ -103,6 +103,13 @@ def _no_stand_in():
 
 
 @pytest.fixture(autouse=True)
+def _no_bots_in_the_workspace():
+    """A delete first refuses a workspace that still holds bots; none do here."""
+    with patch(f"{_WORKSPACE_MANAGER}.refuse_if_bots", AsyncMock(return_value=None)):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _stub_computer_minting():
     """Creating a project resolves the user's machine and reads it back.
 
@@ -2155,7 +2162,7 @@ class TestDeleteWorkspace:
 
         assert result is True
         mock_db_delete.assert_awaited_once_with(
-            ws_id, bound_to=_STUB_COMPUTER_ID, keep_folder=False, retired_bots=retired
+            ws_id, bound_to=_STUB_COMPUTER_ID, keep_folder=False, retired_bots=retired, force_bots=False
         )
         dropped.assert_awaited_once_with(retired)
         wm._remove_workspace_folder.assert_awaited_once()
@@ -2347,7 +2354,7 @@ class TestDeleteOnASharedMachine:
 
         wm.backup_project_files.assert_not_awaited()
         mock_db_delete.assert_awaited_once_with(
-            ws_id, bound_to=_STUB_COMPUTER_ID, keep_folder=True, retired_bots=ANY
+            ws_id, bound_to=_STUB_COMPUTER_ID, keep_folder=True, retired_bots=ANY, force_bots=False
         )
         wm._remove_workspace_folder.assert_not_awaited()
 
@@ -2570,7 +2577,7 @@ class TestDeleteKeepsTheFolderOnTheOwnersMachine:
         ws_id, db_delete, remove = await self._delete("ssh")
 
         db_delete.assert_awaited_once_with(
-            ws_id, bound_to=_STUB_COMPUTER_ID, keep_folder=True, retired_bots=ANY
+            ws_id, bound_to=_STUB_COMPUTER_ID, keep_folder=True, retired_bots=ANY, force_bots=False
         )
         remove.assert_not_awaited()
 
@@ -2579,7 +2586,7 @@ class TestDeleteKeepsTheFolderOnTheOwnersMachine:
         ws_id, db_delete, remove = await self._delete("ssh", delete_files=True)
 
         db_delete.assert_awaited_once_with(
-            ws_id, bound_to=_STUB_COMPUTER_ID, keep_folder=False, retired_bots=ANY
+            ws_id, bound_to=_STUB_COMPUTER_ID, keep_folder=False, retired_bots=ANY, force_bots=False
         )
         remove.assert_awaited_once()
 
@@ -2592,7 +2599,7 @@ class TestDeleteKeepsTheFolderOnTheOwnersMachine:
         ws_id, db_delete, remove = await self._delete(kind, delete_files=delete_files)
 
         db_delete.assert_awaited_once_with(
-            ws_id, bound_to=_STUB_COMPUTER_ID, keep_folder=False, retired_bots=ANY
+            ws_id, bound_to=_STUB_COMPUTER_ID, keep_folder=False, retired_bots=ANY, force_bots=False
         )
         remove.assert_awaited_once()
 

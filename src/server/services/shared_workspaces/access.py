@@ -10,6 +10,16 @@ and the admins of any team it names. Checked on every request against the caller
 current account, whose teams ride the same cached read as its organization,
 so a removal from the workspace or the team, or a suspension, takes effect
 at the next request on every worker.
+
+A workspace bot's conversations are threads of its workspace, answered by the
+thread rule as any other: a private chat kept private by the person who opened
+it, and the one for a group chat of the workspace shared with it, as the chat
+is. One for another workspace's group chat is nobody's by that rule, and
+:func:`thread_access` alone (with :class:`ThreadWatch`, which repeats it) lets
+in those who reach both workspaces, so no list, search or file of the bot's
+workspace shows its people a chat they cannot open. Nobody manages any of
+them (``manage=True`` is refused): the bot's editors change the bot in its
+settings instead.
 """
 
 from __future__ import annotations
@@ -22,7 +32,7 @@ from typing import Any, Literal, Optional
 
 from fastapi import HTTPException
 
-from src.server.contracts.group_chat import refuse_turn
+from src.server.contracts.group_chat import is_chat_conversation, is_group_chat, is_outside_conversation, refuse_chat_conversation, refuse_turn
 from src.server.database import conversation as conversation_db
 from src.server.database.conversation import thread_reach
 from src.server.database import shared_workspaces as db
@@ -127,6 +137,19 @@ def _forbidden() -> NoAccess:
 
 def _not_found(noun: str) -> NoAccess:
     return NoAccess(status_code=404, detail=f"{noun} not found")
+
+
+def bot_conversation_managed() -> NoAccess:
+    """The refusal of a manager's act on a workspace bot's conversation,
+    which nobody manages: its editors change the bot in its settings."""
+    return NoAccess(
+        status_code=403,
+        detail={
+            "type": "bot_conversation",
+            "message": "This conversation belongs to a bot. Its editors change it "
+            "in the bot's settings.",
+        },
+    )
 
 
 def manager_only() -> NoAccess:
@@ -325,9 +348,13 @@ async def thread_access(
 ) -> Access:
     """:func:`workspace_access` for the workspace a thread is in, and in a
     shared workspace the thread's own rule: shared with the workspace, or
-    started by the caller (``thread_reach``). A manager reaches no further
+    started by the caller (``thread_reach``), or the conversation of a
+    workspace bot for another workspace's group chat the caller can open
+    (:func:`_opens_its_chat`). A manager reaches no further
     into a thread than anyone. A shared workspace's thread the caller does
-    not reach answers as no thread at all, so its id says nothing. ``meta``
+    not reach answers as no thread at all, so its id says nothing, and so
+    does every thread of a deleted one, whose members' rows stay: that it
+    was deleted is the workspace's to say (:func:`standing`). ``meta``
     is a ``get_thread_auth_meta`` read the caller already holds."""
     if meta is None:
         meta = await conversation_db.get_thread_auth_meta(thread_id)
@@ -338,28 +365,75 @@ async def thread_access(
         return Access(caller)
     if not is_holder(owner):
         raise _forbidden()
+    if meta["workspace_status"] == "deleted":
+        raise _not_found("Thread")
     try:
         access = await shared_access(str(meta["workspace_id"]), owner, caller)
     except NoAccess:
         raise _not_found("Thread") from None
-    if await thread_reach.hidden([thread_id], caller):
+    if await _out_of_reach(thread_id, caller, meta):
         raise _not_found("Thread")
     # Asked only once the thread is known to be theirs to see, so a refusal
     # to a member says nothing of a thread they do not reach.
-    return Access(owner, await _as_manager(access.shared)) if manage else access
+    if not manage:
+        return access
+    from src.server.models.bot import conversation_bot_id
+
+    if conversation_bot_id(meta) is not None:
+        # A holder's thread that is a bot's conversation is a workspace
+        # bot's.
+        raise bot_conversation_managed()
+    return Access(owner, await _as_manager(access.shared))
+
+
+async def _out_of_reach(thread_id: str, caller: str, meta: dict[str, Any]) -> bool:
+    return bool(await thread_reach.hidden([thread_id], caller)) and not await _opens_its_chat(
+        meta, caller
+    )
+
+
+def _answers_outside(meta: dict[str, Any]) -> bool:
+    """Whether the thread is where a workspace bot answers another
+    workspace's group chat now, whoever can open that chat."""
+    return is_chat_conversation(meta) and is_outside_conversation(meta)
+
+
+async def _opens_its_chat(meta: dict[str, Any], caller: str) -> bool:
+    """Whether the thread ``meta`` is where a workspace bot answers another
+    workspace's group chat now, and ``caller`` can open that chat: it is
+    there, its workspace is live and they reach it."""
+    if not _answers_outside(meta):
+        return False
+    chat = await conversation_db.get_thread_auth_meta(str(meta["bot_chat_id"]))
+    if not is_group_chat(chat) or chat["workspace_status"] == "deleted":
+        return False
+    try:
+        await shared_access(str(chat["workspace_id"]), chat["user_id"], caller)
+    except NoAccess:
+        return False
+    return True
 
 
 async def turn_access(
-    thread_id: str, caller: str, *, meta: Optional[dict[str, Any]] = None
+    thread_id: str,
+    caller: str,
+    *,
+    meta: Optional[dict[str, Any]] = None,
+    delivery: bool = False,
 ) -> Access:
     """:func:`thread_access` for a route that starts or changes a turn of
     the thread's agent or its checkpoint, which a group chat never has, or
     that would make it private or open it by link, which a group chat never
-    is: such a thread the caller reaches is refused (``contracts.group_chat``)."""
+    is: such a thread the caller reaches is refused (``contracts.group_chat``).
+    So is a workspace bot's conversation for a group chat, where only the
+    chat's calls run turns, unless ``delivery`` says the server's own
+    dispatch of one asks."""
     if meta is None:
         meta = await conversation_db.get_thread_auth_meta(thread_id)
     found = await thread_access(thread_id, caller, meta=meta)
     refuse_turn(meta)
+    if not delivery:
+        refuse_chat_conversation(meta)
     return found
 
 
@@ -411,7 +485,9 @@ class ThreadWatch:
     frames, read from Postgres as every worker sees it: the thread's rule
     every ``THREAD_RECHECK_S``, so a stream ends within seconds of the thread
     going private, and the whole check every ``STREAM_RECHECK_S`` or when
-    forced. An outage keeps the stream, as it stops nothing elsewhere; the
+    forced. Whether they still reach the group chat a bot's conversation
+    answers is membership, so it is the whole check's, as it is for any
+    shared thread. An outage keeps the stream, as it stops nothing elsewhere; the
     next request asks again."""
 
     thread_id: str
@@ -432,7 +508,10 @@ class ThreadWatch:
                 return await verdict(thread_access(self.thread_id, self.caller)) != "not"
             if now - self._rule_checked >= THREAD_RECHECK_S:
                 self._rule_checked = now
-                return not await thread_reach.hidden([self.thread_id], self.caller)
+                if not await thread_reach.hidden([self.thread_id], self.caller):
+                    return True
+                meta = await conversation_db.get_thread_auth_meta(self.thread_id)
+                return meta is not None and _answers_outside(meta)
         except Exception:
             logger.warning(
                 "[shared] stream access check failed thread=%s", self.thread_id, exc_info=True

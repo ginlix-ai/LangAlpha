@@ -365,16 +365,23 @@ async def end_workspace_commands(workspace_id: str) -> None:
     await asyncio.gather(*(on(c, g) for c, g in by_computer.items()))
 
 
+#: What runs in a thread's delete transaction before its rows go, on that
+#: transaction's connection, and the further threads to delete with it, each
+#: held by then (``ThreadMutationRunner.hold_too``).
+BeforeDelete = Callable[[Any], Awaitable[Optional[Sequence[str]]]]
+
+
 async def delete_thread_ending_commands(
-    thread_id: str, *, before_delete: Optional[Callable[[Any], Awaitable[Any]]] = None
+    thread_id: str, *, before_delete: Optional[BeforeDelete] = None
 ) -> None:
     """Delete a thread and its checkpoints under its mutation fence, then
     end its commands' jobs.
 
     The delete takes the command rows with it, so inside the fence only
     their job refs are read, on the fence's session; ``before_delete`` runs
-    in the row deletion transaction. The jobs are ended once the delete has
-    committed, in the background, one exec per computer: remote I/O inside
+    in the row deletion transaction, and the threads it returns go in it too,
+    their checkpoints and commands with them. The jobs are ended once the
+    delete has committed, in the background, one exec per computer: remote I/O inside
     the fence would hold its pinned connection for as long as a computer
     takes. A job that end misses has no row, and the reconcile at its
     computer's next connect ends it once nothing has waited on it. Raises
@@ -392,7 +399,7 @@ async def delete_thread_ending_commands(
                 exc_info=True,
             )
             rows = []
-        await _delete_thread_and_checkpoints(thread_id, mutation.conn, before_delete)
+        rows += await _delete_thread_and_checkpoints(thread_id, mutation.conn, before_delete)
     if rows:
         task = asyncio.ensure_future(_end_deleted(rows, thread_id))
         _ending.add(task)
@@ -400,11 +407,12 @@ async def delete_thread_ending_commands(
 
 
 async def _delete_thread_and_checkpoints(
-    thread_id: str, conn: Any, before_delete: Optional[Callable[[Any], Awaitable[Any]]] = None
-) -> None:
+    thread_id: str, conn: Any, before_delete: Optional[BeforeDelete] = None
+) -> List[Mapping[str, Any]]:
     """Delete the thread's row and every checkpoint under its id (the main
-    agent's and its task lanes'). Checkpoints left behind would be read again
-    by any row made later under the id, deleted conversation and all. Its
+    agent's and its task lanes'), and those of the threads ``before_delete``
+    returns, whose running commands this gives back. Checkpoints left behind
+    would be read again by any row made later under the id, deleted conversation and all. Its
     usage stays: ``conversation_usages`` holds no key to the thread.
 
     One transaction when the checkpoints share the fence's database, as they
@@ -423,15 +431,23 @@ async def _delete_thread_and_checkpoints(
     from src.server.utils.checkpoint_helpers import get_checkpointer
 
     together = conn is not None and writer_guard.guard_enabled()
+    deleted, commands = [thread_id], []
     if before_delete is not None or together:
         # A separate checkpoint store leaves the fence without a connection.
         # Still hold the eligibility check's row lock until the delete commits.
         async with get_db_connection(conn) as db, db.transaction():
             if before_delete is not None:
-                await before_delete(db)
-            await delete_thread(thread_id, conn=db)
-            if together:
-                await thread_fork.delete_checkpoints(db, thread_id)
+                deleted += await before_delete(db) or ()
+            for further in deleted[1:]:
+                commands += await cr_db.list_running(thread_id=further, conn=db)
+            # The further threads first: a group chat's calls go with it,
+            # and the jobs that deliver them with the bots' conversations,
+            # and a delivery marks its job and then its call
+            # (``mention._dispatched``).
+            for gone in reversed(deleted):
+                await delete_thread(gone, conn=db)
+                if together:
+                    await thread_fork.delete_checkpoints(db, gone)
     else:
         await delete_thread(thread_id, conn=conn)
     if not together:
@@ -440,13 +456,16 @@ async def _delete_thread_and_checkpoints(
             saver_pool = getattr(get_checkpointer(), "conn", None)
             if isinstance(saver_pool, AsyncConnectionPool):
                 async with saver_pool.connection() as cp, cp.transaction():
-                    await thread_fork.delete_checkpoints(cp, thread_id)
+                    for gone in deleted:
+                        await thread_fork.delete_checkpoints(cp, gone)
         except Exception:
             logger.error(
                 f"{_LOG} deleted thread {thread_id}: its checkpoints were left behind",
                 exc_info=True,
             )
-    await forget_thread_exists(thread_id)
+    for gone in deleted:
+        await forget_thread_exists(gone)
+    return commands
 
 
 async def _end_deleted(rows: Sequence[Mapping[str, Any]], thread_id: str) -> None:

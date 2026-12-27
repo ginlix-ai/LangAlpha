@@ -1,7 +1,7 @@
 """A group chat's messages (``/api/v1/threads/{thread_id}/posts``).
 
 A post is a message in a shared workspace's group chat, none of which is a
-turn: a member's, which may call one of their bots there, or that bot's
+turn: a member's, which may call some of their bots there, or a bot's
 answer under its own name.
 """
 
@@ -22,7 +22,8 @@ from pydantic import (
 )
 
 from src.server.contracts.group_chat import ANCHOR_MAX_BYTES
-from src.server.models.bot import BotAvatar, stored_look
+from src.server.database.shared_workspaces import is_holder
+from src.server.models.bot import BotAvatar, BotHome, BotOwnerKind, stored_look
 
 
 #: The longest post; migration 179 holds the same check.
@@ -34,6 +35,8 @@ REQUEST_KEY_MAX = 255
 QUOTE_WHOLE_CHARS = 500
 #: The longest workspace path a copy names.
 PATH_MAX = 1024
+#: The most bots one post calls; migration 189 holds the same check.
+CALLS_MAX = 5
 
 PostAuthorKind = Literal["member", "bot"]
 
@@ -112,15 +115,24 @@ class ThreadPostIn(BaseModel):
         max_length=POST_MAX,
         description="The message. May be blank only for a message of files alone.",
     )
+    bot_ids: list[Annotated[str, Field(max_length=64)]] = Field(
+        default_factory=list,
+        description=f"The bots the post calls, at most {CALLS_MAX}, each answering on its own: "
+        "the caller's in this group chat, or another member's there whose owner lets others "
+        "call it (callable on the workspace's bots). Empty, the post is for everyone and no "
+        "one answers it.",
+    )
     bot_id: Optional[str] = Field(
         None,
-        description="The bot the post calls: one of the caller's in this group chat. "
-        "Omitted, the post is for everyone and no one answers it.",
+        max_length=64,
+        description="One bot the post calls, as pages loaded before bot_ids send it; never "
+        "with bot_ids.",
     )
     join_bot: bool = Field(
         False,
-        description="With bot_id: put the caller's bot in this chat first when no seat of it "
-        "covers the chat, in the post's own transaction.",
+        description="With bot_ids: put each of the caller's bots in this chat first when no "
+        "seat of it covers the chat, in the post's own transaction. Another's bot is never "
+        "put anywhere: only its owner places it.",
     )
     request_key: Optional[str] = Field(
         None,
@@ -168,9 +180,17 @@ class ThreadPostIn(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def _joins_the_bot_called(self) -> "ThreadPostIn":
-        if self.join_bot and self.bot_id is None:
-            raise ValueError("join_bot goes with bot_id.")
+    def _bots_called(self) -> "ThreadPostIn":
+        if self.bot_id is not None:
+            if self.bot_ids:
+                raise ValueError("Send bot_ids or bot_id, not both.")
+            self.bot_ids = [self.bot_id]
+            self.bot_id = None
+        self.bot_ids = list(dict.fromkeys(self.bot_ids))
+        if len(self.bot_ids) > CALLS_MAX:
+            raise ValueError(f"A message calls at most {CALLS_MAX} bots.")
+        if self.join_bot and not self.bot_ids:
+            raise ValueError("join_bot goes with bot_ids.")
         return self
 
     @model_validator(mode="after")
@@ -199,12 +219,32 @@ class ThreadPostAuthor(BaseModel):
         description="The bot's look as its owner set it now; null draws one from its name, "
         "as for a deleted bot.",
     )
-    owner_name: Optional[str] = Field(None, description="For a bot's post, its owner's name.")
+    owner_name: Optional[str] = Field(
+        None,
+        description="For a bot's post, its owner's name: a person's, or for a workspace bot "
+        "its workspace's.",
+    )
+    owner_kind: Optional[BotOwnerKind] = Field(
+        None,
+        description="For a bot's post, whose bot it is: a person's or a workspace's; null for "
+        "a member's post and once the bot is deleted.",
+    )
+    home_workspace: Optional[BotHome] = Field(
+        None, description="For a workspace bot's post, the shared workspace it lives in."
+    )
 
 
 class ThreadPostOwner(BaseModel):
     user_id: str
     name: Optional[str] = None
+    kind: BotOwnerKind = Field(
+        "person",
+        description="A person, or a shared workspace whose bot it is; ``name`` is then the "
+        "workspace's.",
+    )
+    home_workspace: Optional[BotHome] = Field(
+        None, description="For a workspace bot, the shared workspace it lives in."
+    )
 
 
 class ThreadPostBot(BaseModel):
@@ -290,8 +330,14 @@ class ThreadPost(BaseModel):
     files: list[ThreadPostFile] = Field(
         default_factory=list, description="In the order attached."
     )
+    to_bots: list[ThreadPostBot] = Field(
+        default_factory=list,
+        description="The bots a member's post calls, in the order it names them; a deleted "
+        "bot is left out.",
+    )
     to_bot: Optional[ThreadPostBot] = Field(
-        None, description="The bot a member's post calls; null once that bot is deleted."
+        None,
+        description="Deprecated, for pages loaded before to_bots: the first of to_bots, or null.",
     )
     created_at: datetime
     parent_id: Optional[str] = Field(None, description="For a comment, the message it is on.")
@@ -302,6 +348,12 @@ class ThreadPost(BaseModel):
     spot: Optional[ThreadPostSpot] = Field(
         None, description="For a message that opened a spot on a file, or a comment on one."
     )
+
+    @model_validator(mode="after")
+    def _first_called(self) -> "ThreadPost":
+        # Kept for one release: a page loaded before to_bots reads to_bot.
+        self.to_bot = self.to_bots[0] if self.to_bots else None
+        return self
 
 
 class ThreadSpotsOut(BaseModel):
@@ -327,18 +379,28 @@ class ThreadPostsOut(BaseModel):
     )
 
 
+class ThreadPostCallRefusal(BaseModel):
+    type: str = Field(description="The refusal's type, as the turn's admission gave it.")
+    message: str = Field(description="What to tell the caller, in English.")
+
+
 class ThreadPostCall(BaseModel):
-    """A call its bot has yet to finish with."""
+    """A call its bot has yet to finish with, or for its caller alone, one
+    its turn was refused for."""
 
     post_id: str
     answered_in: Optional[str] = Field(
         None, description="The message whose comments it is answered in; null for the chat itself."
     )
     bot: ThreadPostBot
-    state: Literal["working", "waiting"] = Field(
-        description="``waiting`` while the bot waits on its owner, in its own chat."
+    state: Literal["working", "waiting", "refused"] = Field(
+        description="``waiting`` while the bot waits on its owner, in its own chat; "
+        "``refused`` for a call to a workspace bot that the caller's own "
+        "account could not run (``refusal`` says why), which only the caller is shown and "
+        "which is over."
     )
     since: datetime
+    refusal: Optional[ThreadPostCallRefusal] = None
 
 
 class ThreadPostCallsOut(BaseModel):
@@ -361,10 +423,23 @@ def _look(look: Any) -> Optional[dict[str, Any]]:
     return stored_look({"avatar": look}) if look is not None else None
 
 
+def _home(row: Mapping[str, Any], prefix: str = "") -> Optional[BotHome]:
+    """A workspace bot's workspace off a row's ``home_workspace_id`` and
+    ``home_workspace_name``; None for a person's bot."""
+    workspace_id = row.get(f"{prefix}home_workspace_id")
+    if not workspace_id:
+        return None
+    return BotHome(workspace_id=str(workspace_id), name=row.get(f"{prefix}home_workspace_name"))
+
+
 def post_author(row: Mapping[str, Any], prefix: str = "") -> ThreadPostAuthor:
     """The writer of a post read as ``database.thread_posts`` reads it, its
     columns under ``prefix`` (``quote_`` for the quoted post's)."""
     bot = row[f"{prefix}author_kind"] == "bot"
+    home = _home(row, f"{prefix}bot_") if bot else None
+    # A workspace bot's post names its home only where the read may
+    # (``thread_posts.home_workspace_sql``); it is still the workspace's.
+    workspace_bot = home is not None or (bot and is_holder(row[f"{prefix}user_id"]))
     return ThreadPostAuthor(
         kind=row[f"{prefix}author_kind"],
         user_id=row[f"{prefix}user_id"],
@@ -373,7 +448,9 @@ def post_author(row: Mapping[str, Any], prefix: str = "") -> ThreadPostAuthor:
         bot_name=row.get(f"{prefix}bot_name") if bot else None,
         bot_handle=row.get(f"{prefix}bot_handle") if bot else None,
         bot_avatar=_look(row.get(f"{prefix}bot_look")) if bot else None,
-        owner_name=row.get(f"{prefix}user_name") if bot else None,
+        owner_name=(home.name if home else row.get(f"{prefix}user_name")) if bot else None,
+        owner_kind=("workspace" if workspace_bot else "person") if bot else None,
+        home_workspace=home,
     )
 
 
@@ -453,19 +530,34 @@ def post_spot(row: Mapping[str, Any]) -> Optional[ThreadPostSpot]:
 
 
 def called_bot(row: Mapping[str, Any]) -> Optional[ThreadPostBot]:
-    """The bot a post calls, off its row's ``to_bot_*``; None once deleted."""
-    if not row.get("to_bot_id") or row.get("to_bot_name") is None:
+    """A bot a post calls, as ``database.thread_posts`` reads each of
+    ``to_bots`` (and an open call its bot); None once deleted."""
+    if not row.get("bot_id") or row.get("name") is None:
         return None
-    owner_id = row.get("to_bot_owner_id")
+    owner_id = row.get("owner_id")
+    home = _home(row)
+    # A workspace bot whose home the read may not name (it moved since the
+    # call) is named by no workspace: its holder's name is one's too.
+    workspace_bot = home is not None or is_holder(owner_id)
     return ThreadPostBot(
-        bot_id=row["to_bot_id"],
-        name=row["to_bot_name"],
-        handle=row["to_bot_handle"],
-        avatar=_look(row.get("to_bot_look")),
-        owner=ThreadPostOwner(user_id=owner_id, name=row.get("to_bot_owner_name"))
+        bot_id=row["bot_id"],
+        name=row["name"],
+        handle=row["handle"],
+        avatar=_look(row.get("look")),
+        owner=ThreadPostOwner(
+            user_id=owner_id,
+            name=home.name if home else None if workspace_bot else row.get("owner_name"),
+            kind="workspace" if workspace_bot else "person",
+            home_workspace=home,
+        )
         if owner_id
         else None,
     )
+
+
+def called_bots(row: Mapping[str, Any]) -> list[ThreadPostBot]:
+    """The bots a post calls, off its row's ``to_bots``, in its order."""
+    return [b for b in map(called_bot, row.get("to_bots") or ()) if b is not None]
 
 
 def thread_post(
@@ -481,7 +573,7 @@ def thread_post(
         author=post_author(row),
         text=row["text"],
         files=post_files(row),
-        to_bot=called_bot(row),
+        to_bots=called_bots(row),
         created_at=row["created_at"],
         parent_id=row.get("parent_id"),
         quote=_quote(row),

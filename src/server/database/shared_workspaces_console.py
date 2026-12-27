@@ -71,6 +71,14 @@ async def list_for_org(
                    cu.name AS created_by_name, cu.email AS created_by_email,
                    c.status AS computer_status,
                    {live_runs_exist('w.workspace_id')} AS turn_running,
+                   -- Its own bots, which deleting it from the console deletes
+                   -- with it, so the confirm can name them.
+                   COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                                 'bot_id', b.bot_id::text, 'name', b.name, 'handle', b.handle)
+                                 ORDER BY b.created_at, b.bot_id)
+                               FROM bots b
+                              WHERE b.workspace_id = s.workspace_id
+                                AND b.user_id = s.holder_id), '[]'::jsonb) AS bots,
                    GREATEST(
                        w.updated_at, c.last_activity_at,
                        (SELECT max(t.updated_at) FROM conversation_threads t

@@ -39,6 +39,7 @@ OWN_MACHINES = "own_machines"
 USER_CONNECTORS = "user_connectors"
 ORG_LIBRARY_PUBLISH = "org_library.publish"
 SHARED_WORKSPACES_CREATE = "shared_workspaces.create"
+BOTS_OTHERS_MAY_CALL = "bots.others_may_call"
 
 
 @dataclass(frozen=True)
@@ -98,6 +99,13 @@ RULES: dict[str, Rule] = {
         ),
         Rule(
             SHARED_WORKSPACES_CREATE, "it", act="Creating a shared workspace", reported=False
+        ),
+        # Read for a bot's owner, never its caller (``services.bots.calling``).
+        Rule(
+            BOTS_OTHERS_MAY_CALL,
+            "others calling your bots",
+            act="Letting others call your bots",
+            reported=False,
         ),
     )
 }

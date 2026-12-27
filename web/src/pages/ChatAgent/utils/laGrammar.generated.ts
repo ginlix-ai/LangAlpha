@@ -257,6 +257,7 @@ export const LA_COMMANDS: readonly CommandSpec[] = [
   {"words":["vault","delete"],"operands":["name"],"flags":{}},
   {"words":["groups","list"],"operands":[],"flags":{}},
   {"words":["groups","read"],"operands":["chat?"],"flags":{"from":{"type":"string"},"grep":{"type":"string"},"context":{"type":"int","short":"C"},"since":{"type":"string"},"until":{"type":"string"},"after":{"type":"string"},"before":{"type":"string"},"around":{"type":"string"},"files":{"type":"bool"},"limit":{"type":"int"}}},
+  {"words":["groups","members"],"operands":["chat"],"flags":{}},
   {"words":["groups","get"],"operands":["message"],"flags":{"to":{"type":"string"}}},
   {"words":["message","targets"],"operands":[],"flags":{}},
   {"words":["message","agents"],"operands":[],"flags":{"workspace":{"type":"string","short":"w"},"limit":{"type":"int"},"offset":{"type":"int"}}},

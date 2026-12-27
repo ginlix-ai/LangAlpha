@@ -60,9 +60,21 @@ class HandedOff(NamedTuple):
 
 
 class BotConversation(NamedTuple):
-    """The thread is ``bot_id``'s own conversation."""
+    """The thread is ``bot_id``'s own conversation: a person's bot's one
+    with neither of the rest, a workspace bot's (migration 190) with one.
+
+    ``member_id`` is a private chat with that person, who alone reads it:
+    the caller passes them as ``created_by`` too, so the thread reads as
+    theirs and kept private (``thread_reach``). ``chat_id`` is the group chat
+    whose calls run in it. ``shared`` opens that one to the bot's whole
+    workspace from the start, by no one person, as a group chat of that
+    workspace is; without it, another workspace's chat, it is nobody's by
+    the ordinary rule (``access.thread_access``)."""
 
     bot_id: str
+    member_id: Optional[str] = None
+    chat_id: Optional[str] = None
+    shared: bool = False
 
 
 # The bot of the thread that handed a new thread its first message, while
@@ -192,6 +204,15 @@ async def create_thread(
     if isinstance(bot, BotConversation):
         columns.extend(("bot_id", "bot_role"))
         params.extend((bot.bot_id, _sql.BOT_CONVERSATION))
+        if bot.member_id is not None:
+            columns.append("bot_member_id")
+            params.append(bot.member_id)
+        if bot.chat_id is not None:
+            columns.append("bot_chat_id")
+            params.append(bot.chat_id)
+        if bot.shared and "workspace_shared_at" not in columns:
+            columns.append("workspace_shared_at")
+            params.append(datetime.now(timezone.utc))
     elif isinstance(bot, HandedOff) and normalize_uuid(bot.thread_id):
         columns.extend(("bot_id", "bot_role"))
         expressions["bot_id"] = _HANDED_OFF_BOT

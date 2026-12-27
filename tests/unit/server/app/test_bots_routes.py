@@ -4,7 +4,7 @@ contract's rules a client meets first (handle, settings, a taken handle)."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import pytest_asyncio
@@ -500,3 +500,156 @@ async def test_what_the_person_typed_after_a_long_quote_is_theirs(client, bots_o
         user=f'<quote source="msg:1">{quote}</quote><reply>That is wrong.</reply>',
     ))
     assert bot["last_message"]["text"] == "That is wrong."
+
+
+# Workspace bots on GET /bots: each of a shared workspace the caller reaches is
+# listed with their own, its workspace beside it and its conversation read as
+# a shared thread.
+
+HOLDER = "shared-5f193e9b-ead2-45b8-8b78-d5b8c2668cc6"
+SHARED_ID = "33333333-3333-4333-8333-333333333333"
+SHARED_THREAD = "66666666-6666-4666-8666-666666666666"
+WORKSPACE = "77777777-7777-4777-8777-777777777777"
+
+
+def _shared_row(**overrides):
+    return _bot_row(**{
+        "bot_id": SHARED_ID, "user_id": HOLDER, "name": "Desk", "handle": "desk",
+        "reach": "workspace", "workspace_id": WORKSPACE, "created_by": None,
+        "thread_id": SHARED_THREAD,
+        "conversation": _conversation(conversation_thread_id=SHARED_THREAD, bot_id=SHARED_ID),
+        **overrides,
+    })
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_bot_is_listed_with_its_workspace_and_its_conversation_shared(client, bots_on):
+    shared = _shared_row(shared={
+        "workspace_id": WORKSPACE, "workspace_name": "Semis", "may_edit": False,
+    })
+    senders = {SHARED_THREAD: {
+        "created_by": None, "last_sender": "u-cy", "last_sender_name": "Cy",
+        "shared_with_workspace": True, "others_sent": True,
+    }}
+    seated = AsyncMock(side_effect=lambda _u, rows: [{**r, "seats": []} for r in rows])
+    with (
+        patch(f"{SERVICE}.list_bots", new=AsyncMock(return_value=[shared, _bot_row()])),
+        patch("src.server.services.bots.seats.with_seats", seated),
+        patch(
+            "src.server.services.shared_workspaces.viewer.thread_senders",
+            AsyncMock(return_value=senders),
+        ),
+    ):
+        response = await client.get("/api/v1/bots")
+    shared_out, own = response.json()["bots"]
+    # Only the caller's own bots are read for seats: a workspace bot sits nowhere.
+    assert [r["bot_id"] for r in seated.await_args.args[1]] == [BOT_ID]
+    assert shared_out["shared"] == {
+        "workspace_id": WORKSPACE, "workspace_name": "Semis", "may_edit": False,
+    }
+    assert shared_out["seats"] == []
+    assert shared_out["conversation"]["shared"] == {
+        "created_by": None,
+        "last_sender": {"user_id": "u-cy", "name": "Cy"},
+        "shared_with_workspace": True,
+        "others_sent": True,
+    }
+    assert own["shared"] is None and own["conversation"].get("shared") is None
+
+
+@pytest.mark.asyncio
+async def test_a_computers_token_lists_no_workspace_bots(client, bots_on):
+    """A computer's token never reaches a workspace bot's threads, so the
+    list it reads leaves workspace bots off."""
+    from src.server.dependencies import principal as principal_mod
+    from src.server.dependencies.principal import Principal
+
+    client._transport.app.dependency_overrides[principal_mod._READ] = lambda: Principal(
+        USER, "computer", computer_id="c-1"
+    )
+    listed = AsyncMock(return_value=[_bot_row()])
+    with (
+        patch(f"{SERVICE}.list_bots", new=listed),
+        patch("src.server.services.bots.seats.with_seats", AsyncMock(side_effect=lambda _u, rows: rows)),
+    ):
+        response = await client.get("/api/v1/bots")
+    assert response.status_code == 200
+    listed.assert_awaited_once_with(USER, workspace_bots=False)
+
+
+def _viewer(editable: set[str]):
+    """A stand-in for the caller's viewer: edits the bots whose id is in ``editable``."""
+    viewer = MagicMock()
+    viewer.org_id = "org-1"
+    viewer.seat.team_ids = ("t2", "t1")
+    viewer.may_edit = AsyncMock(side_effect=lambda bot: bot["bot_id"] in editable)
+    return viewer
+
+
+def _home(workspace_id: str = WORKSPACE, **overrides):
+    return {
+        "workspace_id": workspace_id, "workspace_name": "Semis",
+        "row": None, **overrides,
+    }
+
+
+@pytest.mark.asyncio
+async def test_the_list_reads_the_workspace_bots_the_caller_reaches_and_who_may_edit_them():
+    from src.server.services.bots import service
+
+    rows = [
+        _shared_row(shared=_home()),
+        _shared_row(
+            bot_id="b-2", user_id="shared-two", workspace_id="ws-2", created_by=USER,
+            shared=_home("ws-2", workspace_name="Acme"),
+        ),
+        _bot_row(),
+    ]
+    read = AsyncMock(return_value=rows)
+    viewer = _viewer({"b-2"})
+    with (
+        patch("src.server.services.bots.shared_rights.audience_of", AsyncMock(return_value=viewer)),
+        patch.object(service.bots_db, "list_bots", read),
+    ):
+        listed = await service.list_bots(USER)
+    assert read.await_args.kwargs == {"shared": bots_db.SharedReach("org-1", ("t1", "t2"))}
+    # Editing is asked of the viewer for each workspace bot, never for the caller's own.
+    assert [c.args[0]["bot_id"] for c in viewer.may_edit.await_args_list] == [SHARED_ID, "b-2"]
+    assert [r.get("shared") for r in listed] == [
+        {"workspace_id": WORKSPACE, "workspace_name": "Semis", "may_edit": False},
+        {"workspace_id": "ws-2", "workspace_name": "Acme", "may_edit": True},
+        None,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_with_workspace_bots_off_the_list_reads_none():
+    from src.server.services.bots import service
+
+    audience = AsyncMock(return_value=_viewer(set()))
+    read = AsyncMock(return_value=[_bot_row()])
+    with (
+        patch("src.server.services.bots.shared_rights.audience_of", audience),
+        patch.object(service.bots_db, "list_bots", read),
+    ):
+        listed = await service.list_bots(USER, workspace_bots=False)
+    audience.assert_not_awaited()
+    assert read.await_args.kwargs == {"shared": None}
+    assert [r.get("shared") for r in listed] == [None]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("audience", [None, "unknown"])
+async def test_with_no_organization_or_an_account_unread_the_list_is_the_callers_own(audience):
+    from src.server.services import account
+    from src.server.services.bots import service
+
+    found = AsyncMock(side_effect=account.AccountUnknown()) if audience else AsyncMock(return_value=None)
+    read = AsyncMock(return_value=[_bot_row()])
+    with (
+        patch("src.server.services.bots.shared_rights.audience_of", found),
+        patch.object(service.bots_db, "list_bots", read),
+    ):
+        listed = await service.list_bots(USER)
+    assert read.await_args.kwargs == {"shared": None}
+    assert [r.get("shared") for r in listed] == [None]

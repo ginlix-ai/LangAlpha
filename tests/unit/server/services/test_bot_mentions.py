@@ -51,12 +51,17 @@ def _report(**overrides) -> MentionReport:
     return MentionReport(**fields)
 
 
+def _to(bot_id: str, name: str, handle: str) -> dict:
+    """One of a post's ``to_bots``, as ``database.thread_posts`` reads it."""
+    return {"bot_id": bot_id, "name": name, "handle": handle, "owner_id": OWNER,
+            "owner_name": "Alan", "look": None}
+
+
 def _post(**overrides) -> dict:
     row = {
         "post_id": POST, "number": 41, "thread_id": SOURCE, "author_kind": "member", "user_id": OWNER,
         "user_name": "Alan", "bot_id": None, "bot_name": None, "bot_handle": None,
-        "to_bot_id": BOT, "to_bot_name": "Scout", "to_bot_handle": "scout",
-        "to_bot_owner_name": "Alan", "to_bot_owner_id": OWNER, "text": "hi", "created_at": T0,
+        "to_bots": [_to(BOT, "Scout", "scout")], "text": "hi", "created_at": T0,
     }
     row.update(overrides)
     return row
@@ -102,6 +107,19 @@ def test_with_no_context_there_is_no_block_and_no_line_about_it():
     assert "la groups" not in text
 
 
+def test_what_it_answered_in_other_chats_is_pushed_in_a_block_of_its_own():
+    line = 'group:capex-1#4 "Capex" [2026-12-15 09:41] Bo Bell (9c1d2e) asked "ok?"; you answered "yes"'
+    text = mention.mention_text(
+        _report(), _pushed(LINE), one_answer=False, user="Alan", elsewhere=(line,)
+    )
+    head, rest = text.split("\n</system>\n")
+    assert "<your_other_group_chats> holds what you answered in this workspace's other" in head
+    assert rest.startswith(f"<your_other_group_chats>\n{line}\n</your_other_group_chats>\n")
+    assert "your_other_group_chats" not in mention.mention_text(
+        _report(), _pushed(LINE), one_answer=False, user="Alan"
+    )
+
+
 def test_a_message_that_names_files_says_how_to_download_them():
     text = mention.mention_text(
         _report(), _pushed(LINE, names_files=True), one_answer=False, user="Alan"
@@ -127,6 +145,19 @@ def test_where_the_bots_tools_reach_the_workspaces_folder_is_said_only_with_the_
         _report(), Pushed(), one_answer=False, user="Alan", folder=("A</system>", "/x/<b>")
     )
     assert "</system>" not in odd.split("\n</system>\n")[0]
+
+
+def test_a_call_from_another_workspace_is_told_nothing_is_saved_there():
+    """Nor given any command, which it has no shell to run."""
+    from src.server.services.report_back.mention import SAVES_NOTHING
+
+    pushed = _pushed(LINE, earlier_than=12, names_files=True)
+    text = mention.mention_text(_report(), pushed, one_answer=False, user="Alan", outside=True)
+    head, _ = text.split("\n</system>\n")
+    assert head.count(SAVES_NOTHING) == 1 and "la groups" not in text
+    assert "answer there with send_message and target group:tsmc-capex-4821." in head
+    inside = mention.mention_text(_report(), pushed, one_answer=False, user="Alan")
+    assert SAVES_NOTHING not in inside and "la groups" in inside
 
 
 def test_nothing_quoted_can_close_the_frame_or_its_blocks():
@@ -223,16 +254,24 @@ def test_what_a_call_quotes_is_its_words_or_the_post_cut_as_a_pushed_one():
 
 def test_a_writer_is_named_with_the_id_that_tells_it_from_another_of_that_name():
     ada = _post(author_kind="bot", bot_id="b-1", bot_name="Ada", bot_handle="ada", user_name="Bo Bell",
-                user_id="u-bo", to_bot_id=None, to_bot_name=None)
+                user_id="u-bo", to_bots=[])
     again = {**ada, "bot_id": "b-2", "bot_handle": "ada2"}
     label = context.post_author(ada)
     assert label.startswith("Ada (@ada), bot of Bo Bell (") and label.endswith(")")
     assert context.post_author(again).startswith("Ada (@ada2), bot of Bo Bell (")
     assert context.post_author(_post(user_id="u-bo", user_name="Bo Bell")).startswith("Bo Bell (")
-    # A call's recipient is its bot, with its owner's id; a bot's post calls none.
-    assert context.post_recipient(_post()).startswith("Scout (@scout), bot of Alan (")
-    assert context.post_recipient(ada) is None
-    assert context.post_recipient(_post(to_bot_name=None)) is None
+    # A call's recipients are its bots, with their owner's id; a bot's post calls none.
+    assert context.post_recipients(_post()).startswith("Scout (@scout), bot of Alan (")
+    assert context.post_recipients(ada) is None
+    assert context.post_recipients(_post(to_bots=[])) is None
+
+
+def test_the_bots_a_call_names_are_grouped_by_owner_in_its_order():
+    post = _post(to_bots=[_to(BOT, "Scout", "scout"), _to("b-rex", "Rex", "rex")])
+    both = context.post_recipients(post)
+    assert both.startswith("Scout (@scout) and Rex (@rex), bots of Alan (")
+    assert context.post_recipients(post, leave_out=BOT).startswith("Rex (@rex), bot of Alan (")
+    assert context.post_recipients(_post(), leave_out=BOT) is None
 
 
 # -- whether it is still owed -------------------------------------------------
@@ -294,7 +333,8 @@ async def test_an_owed_mention_runs_as_the_owner_in_the_bots_conversation(owed):
     assert verdict.report_source["thread_handle"] == "tsmc-4821"
     assert set(verdict.report_source) == {
         "kind", "thread_id", "thread_handle", "thread_title", "workspace_id",
-        "workspace_name", "post_id", "number", "sender_name", "text", "files", "place_files",
+        "workspace_name", "post_id", "number", "sender_name", "caller_id", "text", "files",
+        "place_files",
     }
     assert verdict.report_source["files"] == []
     # The report source is what a hidden turn's request carries.
@@ -304,6 +344,21 @@ async def test_an_owed_mention_runs_as_the_owner_in_the_bots_conversation(owed):
     assert (thread, str(zone), kwargs) == (
         SOURCE, "Asia/Shanghai", {"leave_out": POST, "handle": "tsmc-4821"}
     )
+
+
+@pytest.mark.asyncio
+async def test_a_bot_called_with_others_is_told_who_else_answers(owed):
+    """Each bot reads itself as the one it is and the others by name, so the
+    two answering one message do not take each other's place."""
+    owed["get_post"].return_value = _post(
+        to_bots=[_to("b-rex", "Rex", "rex"), _to(BOT, "Scout", "scout")]
+    )
+    text = (await mention.mention_verdict(_job())).text
+    assert "You are Scout (@scout), bot of Alan (" in text
+    assert "It called Rex (@rex), bot of Alan (" in text
+    assert "too; each of you answers it separately." in text
+    owed["get_post"].return_value = _post()
+    assert "It called" not in (await mention.mention_verdict(_job())).text
 
 
 @pytest.mark.asyncio
@@ -329,12 +384,96 @@ async def test_a_mention_while_the_owners_account_cannot_be_read_is_retried(owed
     owed["bot_may_post"].side_effect = AccountUnknown()
     with pytest.raises(AccountUnknown):
         await mention.mention_verdict(_job())
-    owed["bot_may_post"].assert_awaited_once_with(BOT, OWNER, SOURCE, unknown_raises=True)
+    owed["bot_may_post"].assert_awaited_once_with(
+        BOT, OWNER, SOURCE, unknown_raises=True, caller=OWNER
+    )
 
 
 @pytest.mark.asyncio
 async def test_a_mention_for_another_owner_is_not_owed(owed):
     assert isinstance(await mention.mention_verdict(_job(owner_id="u-other")), NotOwed)
+
+
+BO = "u-bo"
+
+
+@pytest.mark.asyncio
+async def test_a_teammates_call_is_their_request_never_the_users(owed):
+    """The caller is a member of the chat: their words are context from a
+    teammate, and the bot's user is named only as its owner."""
+    owed["get_post"].return_value = _post(user_id=BO, user_name="Bo Bell", text="Size the risk")
+    with patch(
+        "src.server.services.bots.calling.others_may_call", AsyncMock(return_value=True)
+    ) as allows:
+        text = (await mention.mention_verdict(_job(caller_id=BO))).text
+    allows.assert_awaited_once_with(OWNER, unknown_raises=True)
+    head = text.split("\n</system>\n")[0]
+    from src.server.services.shared_workspaces.turn import member_label
+
+    assert head.startswith(
+        f"<system>\nYou are Scout (@scout), bot of {member_label(OWNER, 'Alan')}. "
+        f"{member_label(BO, 'Bo Bell')}, a teammate, not the user, called you in message #41 "
+        "of group chat group:tsmc-4821 "
+    )
+    assert "The user," not in head and "the user's request" not in head
+    assert mention.TEAMMATE_ASKS in head
+
+
+def test_a_teammates_call_says_whose_words_they_are_with_no_context_too():
+    text = mention.mention_text(_report(), Pushed(), one_answer=True, user="Alan", caller="Bo")
+    assert "Bo, a teammate, not the user, called you" in text
+    assert mention.TEAMMATE_ASKS in text
+    with_context = mention.mention_text(
+        _report(), _pushed(LINE), one_answer=True, user="Alan", caller="Bo",
+        quoted=("#3 Alan", "capex"),
+    )
+    assert with_context.count(mention.TEAMMATE_ASKS) == 1
+    assert "<quoted> holds the words they quoted." in with_context
+    files = mention.mention_text(
+        _report(text="", files=[_FILE]), Pushed(), one_answer=True, user="Alan", caller="Bo"
+    )
+    assert mention.TEAMMATE_FILES_ASK in files and mention.FILES_ASK not in files
+    # The owner's own call reads as it always has.
+    own = mention.mention_text(_report(), Pushed(), one_answer=True, user="Alan")
+    assert "teammate" not in own and mention.TEAMMATE_ASKS not in own
+
+
+@pytest.mark.asyncio
+async def test_a_teammates_call_is_not_owed_once_the_owner_stops_letting_others_call(owed):
+    owed["get_post"].return_value = _post(user_id=BO, user_name="Bo Bell")
+    with patch(
+        "src.server.services.bots.calling.others_may_call", AsyncMock(return_value=False)
+    ):
+        verdict = await mention.mention_verdict(_job(caller_id=BO))
+        assert isinstance(verdict, NotOwed)
+        assert not await mention.still_due(_job(caller_id=BO))
+
+
+@pytest.mark.asyncio
+async def test_a_teammates_call_while_the_owners_account_cannot_be_read_is_retried(owed):
+    owed["get_post"].return_value = _post(user_id=BO, user_name="Bo Bell")
+    with patch(
+        "src.server.services.bots.calling.others_may_call",
+        AsyncMock(side_effect=AccountUnknown()),
+    ):
+        with pytest.raises(AccountUnknown):
+            await mention.mention_verdict(_job(caller_id=BO))
+
+
+@pytest.mark.asyncio
+async def test_a_job_from_before_it_named_its_caller_reads_the_posts_writer(owed):
+    owed["get_post"].return_value = _post(user_id=BO, user_name="Bo Bell")
+    with patch(
+        "src.server.services.bots.calling.others_may_call", AsyncMock(return_value=False)
+    ):
+        assert isinstance(await mention.mention_verdict(_job()), NotOwed)
+
+
+@pytest.mark.asyncio
+async def test_the_owners_own_call_asks_nothing_of_who_else_may_call(owed):
+    with patch("src.server.services.bots.calling.others_may_call", AsyncMock()) as allows:
+        assert not isinstance(await mention.mention_verdict(_job(caller_id=OWNER)), NotOwed)
+    allows.assert_not_awaited()
 
 
 #: The bot a live turn that can answer in group chats answers calls as.
@@ -376,6 +515,42 @@ async def test_a_live_turn_takes_in_a_call_only_where_it_can_answer_it(owed):
     # A bot that gives one answer a turn answers only by a turn of its own.
     _one_answer(owed)
     assert await mention.live_verdict(_job(), LIVE) is None
+
+
+@pytest.mark.asyncio
+async def test_a_teammates_call_never_joins_the_owners_own_live_turn(owed):
+    """The owner's turn runs on their say, which a teammate's words must not
+    borrow: the call waits for a turn of its own, stamped as the teammate's
+    (``teammate_of``). Decided before anything is read when the job names
+    its caller."""
+    owed["get_post"].return_value = _post(user_id=BO, user_name="Bo Bell")
+    with patch(
+        "src.server.services.bots.calling.others_may_call", AsyncMock(return_value=True)
+    ):
+        with patch.object(mention, "mention_verdict", AsyncMock()) as verdict:
+            assert await mention.live_verdict(_job(caller_id=BO), LIVE) is None
+            owners_call = GroupBot(BOT, OWNER, workspace_id="home-1", caller=OWNER)
+            assert await mention.live_verdict(_job(caller_id=BO), owners_call) is None
+        verdict.assert_not_awaited()
+        # A job from before it named its caller is decided by its post's writer.
+        assert await mention.live_verdict(_job(), LIVE) is None
+
+
+@pytest.mark.asyncio
+async def test_a_teammates_live_turn_takes_in_their_calls_alone(owed):
+    """Nor does the owner's call ride a turn answering a teammate, which
+    refuses what only the owner may ask for."""
+    teammates = GroupBot(BOT, OWNER, workspace_id="home-1", caller=BO)
+    with patch.object(mention, "mention_verdict", AsyncMock()) as verdict:
+        assert await mention.live_verdict(_job(caller_id=OWNER), teammates) is None
+    verdict.assert_not_awaited()
+    assert await mention.live_verdict(_job(), teammates) is None
+    owed["get_post"].return_value = _post(user_id=BO, user_name="Bo Bell")
+    with patch(
+        "src.server.services.bots.calling.others_may_call", AsyncMock(return_value=True)
+    ):
+        joined = await mention.live_verdict(_job(caller_id=BO), teammates)
+    assert isinstance(joined, mention.OwedMention)
 
 
 @pytest.mark.asyncio
@@ -450,11 +625,19 @@ async def test_before_each_post_only_whether_the_bot_may_answer_is_read(owed):
     assert not await mention.still_due(_job())
 
 
-def test_a_turn_a_call_opened_is_stamped_with_the_call_alone():
-    assert mention.run_metadata(_report()) == {MENTION_RUN_META: {"post_id": POST}}
-    assert mention.run_metadata(_report(parent_post_id=PARENT, parent_number=38)) == {
-        MENTION_RUN_META: {"post_id": POST}
+def test_a_turn_a_call_opened_is_stamped_with_the_call_its_caller_and_its_chat():
+    ws = _report().workspace_id
+    assert mention.run_metadata(_report()) == {
+        MENTION_RUN_META: {"post_id": POST, "workspace_id": ws}
     }
+    assert mention.run_metadata(_report(parent_post_id=PARENT, parent_number=38)) == {
+        MENTION_RUN_META: {"post_id": POST, "workspace_id": ws}
+    }
+    stamp = mention.run_metadata(_report(caller_id="u-cy"))
+    assert stamp == {MENTION_RUN_META: {"post_id": POST, "caller_id": "u-cy", "workspace_id": ws}}
+    assert mention.call_of(stamp) == (POST, "u-cy", ws)
+    # A stamp from before they were kept names the call alone.
+    assert mention.call_of({MENTION_RUN_META: {"post_id": POST}}) == (POST, None, None)
     assert mention.run_metadata(None) == {}
     assert mention.answers(mention.run_metadata(_report())) == POST
     assert mention.answers({}) is None
@@ -539,6 +722,11 @@ def unanswered():
         patch.object(fallback.posts_db, "answered", AsyncMock(return_value=False)) as answered,
         patch.object(fallback.posts_db, "moved_on", AsyncMock(return_value=False)) as moved,
         patch.object(fallback, "_final_text", AsyncMock(return_value="the answer")) as text,
+        # The bot is the conversation's, as a call may go to several.
+        patch.object(
+            fallback, "get_thread_auth_meta",
+            AsyncMock(return_value={"bot_id": BOT, "user_id": OWNER}),
+        ),
         patch(
             "src.server.services.thread_posts.service.write_bot_post",
             AsyncMock(return_value=Posted(post=AsyncMock(post_id="p-9"), created=True)),
@@ -554,9 +742,10 @@ def unanswered():
 async def test_the_fallback_posts_the_final_text_once_as_the_calls_answer(unanswered):
     await fallback.execute(_FALLBACK_JOB)
     unanswered["answered"].assert_awaited_once_with(BOT, POST)
-    # Keyed by the call: two turns answering it post one answer.
+    # Keyed by the call and the bot: two turns answering it post one answer,
+    # and two bots of one owner answering it post one each.
     unanswered["write"].assert_awaited_once_with(
-        ANSWERING, SOURCE, "the answer", request_key=f"fallback:{POST}", unknown_raises=True,
+        ANSWERING, SOURCE, "the answer", request_key=f"fallback:{POST}:{BOT}", unknown_raises=True,
         parent_id=None, quote_id=None,
     )
 
@@ -606,6 +795,21 @@ async def test_the_fallback_posts_nothing_without_an_answer_or_a_call(unanswered
 
 
 @pytest.mark.asyncio
+async def test_the_fallback_answers_as_its_conversations_bot_alone(unanswered):
+    """A call to two bots is answered by each from its own conversation; a
+    conversation whose bot the call did not name posts nothing."""
+    unanswered["get_post"].return_value = _post(
+        to_bots=[_to("b-rex", "Rex", "rex"), _to(BOT, "Scout", "scout")]
+    )
+    await fallback.execute(_FALLBACK_JOB)
+    assert unanswered["write"].await_args.args[0] == ANSWERING
+    unanswered["write"].reset_mock()
+    unanswered["get_post"].return_value = _post(to_bots=[_to("b-rex", "Rex", "rex")])
+    await fallback.execute(_FALLBACK_JOB)
+    unanswered["write"].assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_a_fallback_the_bot_may_no_longer_post_ends_quietly(unanswered):
     unanswered["write"].side_effect = BotMayNotPost("not_seated")
     await fallback.execute(_FALLBACK_JOB)
@@ -614,7 +818,7 @@ async def test_a_fallback_the_bot_may_no_longer_post_ends_quietly(unanswered):
 
 @pytest.mark.asyncio
 async def test_a_call_from_comments_pushes_its_message_and_names_it(owed):
-    parent = _post(post_id=PARENT, number=38, to_bot_id=None, to_bot_name=None)
+    parent = _post(post_id=PARENT, number=38, to_bots=[])
     owed["get_post"].return_value = _post(parent_id=PARENT, parent_number=38)
     with (
         patch("src.server.database.thread_posts.top_post", AsyncMock(return_value=parent)) as top,
@@ -637,7 +841,7 @@ async def test_a_call_from_comments_pushes_its_message_and_names_it(owed):
 
 @pytest.mark.asyncio
 async def test_a_call_in_the_comments_on_a_spot_message_names_that_message_as_its_spot(owed):
-    parent = _post(post_id=PARENT, number=38, to_bot_id=None, to_bot_name=None)
+    parent = _post(post_id=PARENT, number=38, to_bots=[])
     owed["get_post"].return_value = _post(
         parent_id=PARENT, parent_number=38, spot_root_id=PARENT, spot_root_number=38,
         spot_opens=False, spot_file_name="deck.pdf", spot_anchor={"kind": "text", "quote": "x"},
@@ -765,7 +969,7 @@ async def test_a_mention_turn_finds_its_posts_files_from_the_post(post_files):
     # Where a later call finds it again.
     assert att.save_as == bot_copies.carried_path(_file_row())
     assert att.save_as == "work/uploads/deck_f1.pdf"
-    post_files["bot_may_post"].assert_awaited_once_with(BOT, OWNER, SOURCE)
+    post_files["bot_may_post"].assert_awaited_once_with(BOT, OWNER, SOURCE, caller=OWNER)
     post_files["files_of_post"].assert_awaited_once_with(POST, BOT)
 
 
@@ -824,7 +1028,7 @@ async def test_bytes_postgres_holds_are_read_from_the_post(post_files):
         {"get_post": None},
         # A post of another chat, or one calling another bot.
         {"get_post": _post(thread_id="77777777-7777-4777-8777-777777777777", files=[_FILE])},
-        {"get_post": _post(to_bot_id="b-other", files=[_FILE])},
+        {"get_post": _post(to_bots=[_to("b-other", "Rex", "rex")], files=[_FILE])},
         # The bot can no longer answer there, or its owner no longer reaches it.
         {"bot_may_post": "not_seated"},
         {"bot_may_post": "thread_not_found"},
@@ -922,3 +1126,295 @@ def test_a_bot_reads_a_message_by_its_number_and_the_marks_after_its_writer():
     assert [line.index(m) for m in marks] == sorted(line.index(m) for m in marks)
     comment = history.entry(history.ChatMessage(42, T0, "Bo", "hi", "group:t#42", comment_on=41), timezone.utc)
     assert comment == "#42 [2026-12-15 00:00] Bo [comment on #41]: hi"
+
+
+# -- a mixed-version rollout ---------------------------------------------------
+
+
+class _Cursor:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict]] = []
+
+    async def execute(self, sql, params=None):
+        self.calls.append((" ".join(str(sql).split()), params))
+
+    async def fetchone(self):
+        return (1,)
+
+
+@pytest.mark.asyncio
+async def test_only_a_persons_call_to_their_own_one_bot_keeps_the_old_type():
+    """The build before ``bot_call`` reads a post's first bot as the one
+    called and its writer as the owner: a call to a workspace bot (holder
+    ``user_id``) or any other call goes as a type it
+    does not run, under the same key, which readers find the call's job by."""
+    from src.server.database import thread_posts as posts_db
+    from src.server.database.runs.hook_jobs import CALL_HOOK
+
+    cur = _Cursor()
+    assert await posts_db._enqueue_mention(cur, post_id=POST, bot_id=BOT, thread_id=SOURCE)
+    sql, params = cur.calls[0]
+    assert (params["hook"], params["call_hook"]) == ("bot_mention", CALL_HOOK)
+    assert params["key"] == posts_db.mention_key(POST, BOT)
+    assert (
+        "CASE WHEN b.user_id NOT LIKE 'shared-%%' AND b.user_id = p.user_id"
+        " AND NOT EXISTS (SELECT 1 FROM thread_post_calls k"
+        " WHERE k.post_id = p.post_id AND k.bot_id <> b.bot_id)"
+        " THEN %(hook)s ELSE %(call_hook)s END"
+    ) in sql
+    assert posts_db.MENTION_HOOKS == ("bot_mention", CALL_HOOK)
+
+
+def test_a_new_type_call_is_reported_steered_and_held_as_the_old_one():
+    from src.server.database.runs import alerts, report_holds
+    from src.server.database.runs.hook_jobs import CALL_FALLBACK_HOOK, CALL_HOOK
+    from src.server.services.hook_outbox import _INFLIGHT_QUOTAS
+
+    assert CALL_HOOK in alerts.REPORT_HOOK_TYPES
+    assert alerts.THREAD_CHAIN_REPORT_KINDS[CALL_HOOK] == "message"
+    assert CALL_HOOK in alerts.table().revived_owed
+    assert CALL_FALLBACK_HOOK in alerts._RESERVED
+    assert f"'{CALL_HOOK}'" in report_holds._OWED_ELSEWHERE_SQL
+    assert _INFLIGHT_QUOTAS[CALL_HOOK] == _INFLIGHT_QUOTAS["bot_mention"]
+
+
+def test_this_build_runs_both_types_of_delivery_and_of_fallback():
+    from src.server.database.runs.hook_jobs import CALL_FALLBACK_HOOK, CALL_HOOK
+    from src.server.ports.outbox import _EXECUTORS
+
+    mention.register_outbox_executors()
+    fallback.register_outbox_executors()
+    assert _EXECUTORS["bot_mention"] is _EXECUTORS[CALL_HOOK] is mention._execute
+    assert _EXECUTORS[MENTION_FALLBACK_HOOK] is _EXECUTORS[CALL_FALLBACK_HOOK] is fallback.execute
+
+
+@pytest.mark.asyncio
+async def test_a_live_turn_takes_in_a_new_type_call_as_a_mention():
+    from src.server.database.runs.hook_jobs import CALL_HOOK
+
+    offer = AsyncMock(return_value=None)
+    with patch.object(steer, "_pipeline_offer", offer):
+        await steer._decide({"hook_type": CALL_HOOK, "hook_outbox_id": 1}, CONVERSATION)
+    assert offer.await_args.args[1] is mention.PIPELINE
+
+
+@pytest.mark.asyncio
+async def test_a_call_delivered_as_the_new_type_stamps_its_turn_so_its_fallback_follows(owed):
+    from src.server.database.runs.hook_jobs import CALL_FALLBACK_HOOK, CALL_HOOK
+
+    new = await mention.mention_verdict({**_job(), "hook_type": CALL_HOOK})
+    old = await mention.mention_verdict({**_job(), "hook_type": "bot_mention"})
+    assert new.report_source["hook"] == CALL_HOOK and "hook" not in old.report_source
+    # The request a hidden turn posts still parses with it.
+    ChatRequest(messages=[], report_source=new.report_source)
+    stamp = mention.run_metadata(new.report)
+    assert stamp[MENTION_RUN_META]["hook"] == CALL_HOOK
+    assert "hook" not in mention.run_metadata(old.report)[MENTION_RUN_META]
+
+    def fallback_of(meta: dict):
+        (job,) = [
+            j for j in build_finalize_jobs_from_run_row(_run(meta))("completed")
+            if j.hook_type in (MENTION_FALLBACK_HOOK, CALL_FALLBACK_HOOK)
+        ]
+        return job
+
+    assert fallback_of(stamp).hook_type == CALL_FALLBACK_HOOK
+    assert fallback_of(mention.run_metadata(old.report)).hook_type == MENTION_FALLBACK_HOOK
+    # One key for both, which a call's readers find its fallback by.
+    assert fallback_of(stamp).idempotency_key == f"r-1:{MENTION_FALLBACK_HOOK}"
+
+
+@pytest.mark.asyncio
+async def test_a_teammates_call_to_a_persons_bot_names_its_caller_on_the_row(owed):
+    """Not only a workspace bot's: the owner reads their bot's conversation and
+    must see whose call it answered, never read it as their own."""
+    owed["get_post"].return_value = _post(user_id=BO, user_name="Bo Bell")
+    with patch("src.server.services.bots.calling.others_may_call", AsyncMock(return_value=True)):
+        verdict = await mention.mention_verdict(_job(caller_id=BO))
+    assert verdict.report_source["caller"] == {"user_id": BO, "name": "Bo Bell"}
+    owed["get_post"].return_value = _post()
+    assert "caller" not in (await mention.mention_verdict(_job())).report_source
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_bots_held_call_steps_behind_the_other_callers():
+    """One caller's account (full, unreadable) holds up only their call: it
+    moves behind the conversation's other calls. A person's bot runs every
+    call as its owner, whose calls keep their order."""
+    shared = mention.OwedMention(_report(), "u-cy", "w-bot", "text", bot_id=BOT, shared=True)
+    own = mention.OwedMention(_report(), OWNER, "w-bot", "text", bot_id=BOT)
+    with patch("src.server.database.thread_posts.step_aside", AsyncMock()) as aside:
+        await shared.held("job-1", 3)
+        await own.held("job-2", 1)
+    aside.assert_awaited_once_with("job-1", attempts=3)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("owner", "payload", "steps"),
+    [
+        ("shared-5f19e0c2", {}, True),
+        (OWNER, {}, False),
+        ("shared-5f19e0c2", {"dispatched_run_id": "r-1"}, False),
+    ],
+    ids=["workspace-bot", "person", "dispatched"],
+)
+async def test_a_workspace_bots_call_that_cannot_be_read_retries_behind_the_others(owner, payload, steps):
+    job = {**_job(owner_id=owner, **payload), "attempts": 2}
+    with (
+        patch.object(mention, "run_report_back", AsyncMock(side_effect=AccountUnknown())),
+        patch("src.server.database.thread_posts.step_aside", AsyncMock()) as aside,
+    ):
+        with pytest.raises(AccountUnknown):
+            await mention._execute(job)
+    assert aside.await_count == (1 if steps else 0)
+    if steps:
+        aside.assert_awaited_once_with("1", attempts=2)
+
+
+@pytest.mark.asyncio
+async def test_a_report_held_for_its_accounts_room_steps_aside_before_it_waits():
+    from src.server.services.report_back import notify_turn
+
+    owed_call = mention.OwedMention(_report(), "u-cy", "w-bot", "text", bot_id=BOT, shared=True)
+    pipeline = notify_turn.ReportPipeline(
+        log_prefix="[t]", request_ns=mention.PIPELINE.request_ns, busy_cap=1.0,
+        terminal_cap=None, verdict=AsyncMock(return_value=owed_call), subject=lambda j: "s",
+    )
+    order: list[str] = []
+    with (
+        patch.object(notify_turn, "park_unless_ready", AsyncMock(return_value=False)),
+        patch.object(notify_turn, "card_to_set_aside", AsyncMock(return_value=None)),
+        patch("src.server.database.runs.lifecycle.get_latest_attempt", AsyncMock(return_value=None)),
+        patch.object(notify_turn, "post_notification_turn", AsyncMock(return_value=("full", None))),
+        patch.object(owed_call.__class__, "held", AsyncMock(side_effect=lambda *a: order.append("aside"))),
+        patch(
+            "src.server.database.runs.outbox_alerts.wait_for_room",
+            AsyncMock(side_effect=lambda *a, **k: order.append("wait")),
+        ),
+    ):
+        assert await notify_turn.run_report_back({**_job(), "attempts": 1}, pipeline) is None
+    assert order == ["aside", "wait"]
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_bots_call_asks_the_rule_again_not_its_owners_switch(owed):
+    # A holder owns it: the caller's reach is bot_may_post's, not others_may_call's.
+    holder = "shared-5f19e0c2"
+    owed["receiving_thread"].return_value = {
+        "user_id": holder, "workspace_id": "w-bot", "bot_id": BOT, "bot_chat_id": SOURCE,
+    }
+    owed["get_turn_bot"].return_value = {"bot_id": BOT, "user_id": holder}
+    owed["get_post"].return_value = _post(user_id=BO)
+    with patch(
+        "src.server.services.bots.calling.others_may_call", AsyncMock(return_value=False)
+    ) as switch:
+        due = await mention._due(_job(owner_id=holder, caller_id=BO))
+    assert isinstance(due, tuple)
+    switch.assert_not_awaited()
+    owed["bot_may_post"].return_value = "not_seated"
+    gone = await mention._due(_job(owner_id=holder, caller_id=BO))
+    assert isinstance(gone, mention.NotOwed)
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_bots_call_pointing_at_another_thread_of_its_holder_is_not_owed(owed):
+    """A job naming a private chat with the bot, its conversation for
+    another chat, one started over since, or another bot's thread of the same
+    holder is dropped before anything reads the post."""
+    holder = "shared-5f19e0c2"
+    owed["get_turn_bot"].return_value = {"bot_id": BOT, "user_id": holder}
+    for bot, chat in ((BOT, None), (BOT, "another-chat"), (None, SOURCE), ("another-bot", SOURCE)):
+        owed["receiving_thread"].return_value = {
+            "user_id": holder, "workspace_id": "w-bot", "bot_id": bot, "bot_chat_id": chat,
+        }
+        due = await mention._due(_job(owner_id=holder, caller_id=BO))
+        assert isinstance(due, mention.NotOwed) and "conversation for that chat" in due.reason
+    owed["get_post"].assert_not_awaited()
+
+
+
+# -- a call from another workspace's chat, read again at delivery ------------------
+
+
+@pytest.fixture
+def outside_call(monkeypatch):
+    """A workspace bot of ``w-bot`` called by Bo from a chat of ``w-chat``,
+    judged at delivery by the real rule (``bot_may_post`` through
+    ``shared_calls.reached``): only the reads are stood in."""
+    from dataclasses import replace as _replace
+
+    from src.server.database.shared_workspaces import SharedRow
+    from src.server.services.bots import shared_calls
+    from src.server.services.shared_workspaces import access
+    from src.server.services.thread_posts import service as posts
+
+    holder = "shared-5f19e0c2"
+    home = SharedRow(
+        "w-bot", holder, "org-1", everyone=False, created_by=BO, share_out="members",
+        bot_outside_calls=True,
+    )
+    chat = _replace(home, workspace_id="w-chat", holder_id="shared-chat", bot_outside_calls=False)
+    callee = {"bot_id": BOT, "holder_id": holder, "workspace_id": "w-bot", "name": "Desk"}
+    meta = {"user_id": "shared-chat", "workspace_id": "w-chat", "group_chat": True,
+            "workspace_status": "active"}
+    state = {"home": home, "meta": meta}
+    thread = AsyncMock(
+        return_value=access.Access("shared-chat", access.SharedAccess(chat, BO, "member"))
+    )
+    monkeypatch.setattr(shared_calls, "deployment_on", lambda: True)
+    monkeypatch.setattr(posts.shared_db, "callees", AsyncMock(return_value={BOT: callee}))
+    monkeypatch.setattr(
+        shared_calls, "get_thread_auth_meta", AsyncMock(side_effect=lambda _t: state["meta"])
+    )
+    monkeypatch.setattr(access, "thread_access", thread)
+    monkeypatch.setattr(
+        access, "shared_access",
+        AsyncMock(side_effect=lambda *_: access.Access(
+            holder, access.SharedAccess(state["home"], BO, "member")
+        )),
+    )
+    monkeypatch.setattr(shared_calls, "org_allows", AsyncMock(return_value=True))
+
+    # The real one, read before ``owed`` stands in for it.
+    real = posts.bot_may_post
+
+    async def deliver():
+        return await real(BOT, holder, SOURCE, unknown_raises=True, caller=BO)
+
+    state.update(deliver=deliver, thread=thread)
+    return state
+
+
+@pytest.mark.asyncio
+async def test_a_call_from_another_workspace_is_delivered_while_its_rule_holds(outside_call):
+    assert await outside_call["deliver"]() is None
+
+
+@pytest.mark.asyncio
+async def test_a_call_whose_bots_workspace_turned_outside_calls_off_is_dropped(outside_call):
+    """Turned off after the post: the call is not retried (``_due`` drops a
+    refusal; an account that cannot be read alone retries)."""
+    from dataclasses import replace as _replace
+
+    outside_call["home"] = _replace(outside_call["home"], bot_outside_calls=False)
+    assert await outside_call["deliver"]() == "not_seated"
+
+
+@pytest.mark.asyncio
+async def test_a_call_from_a_deleted_workspaces_chat_is_dropped_with_nothing_read(
+    outside_call, owed
+):
+    outside_call["meta"] = {**outside_call["meta"], "workspace_status": "deleted"}
+    assert await outside_call["deliver"]() == "thread_not_found"
+    outside_call["thread"].assert_not_awaited()
+    # And the job ends there: no turn, and no file is planned or carried.
+    owed["bot_may_post"].return_value = "thread_not_found"
+    holder = "shared-5f19e0c2"
+    owed["receiving_thread"].return_value = {
+        "user_id": holder, "workspace_id": "w-bot", "bot_id": BOT, "bot_chat_id": SOURCE,
+    }
+    owed["get_turn_bot"].return_value = {"bot_id": BOT, "user_id": holder}
+    verdict = await mention.mention_verdict(_job(owner_id=holder, caller_id=BO))
+    assert isinstance(verdict, NotOwed)
+    owed["carried_files"].assert_not_awaited()

@@ -19,14 +19,15 @@ and runs.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from harness.agent.parts import AgentPart
     from harness.agent.subagents.ceiling import ToolCeiling
+    from src.server.contracts.group_chat import ChatFor
     from src.server.models.bot import BotToolsSettings
     from src.server.services.bots.profile import BotTurn
 
@@ -167,16 +168,29 @@ class TurnScope:
     work to included. ``bound`` sets the parts and the ceiling for the
     block (``harness.agent.parts.scope``), so whatever it resolves, reads,
     builds and runs sees one set of parts, and a reader between turns the
-    configuration the thread's pin is compared with."""
+    configuration the thread's pin is compared with. A workspace bot's
+    conversation for another workspace's chat saves nothing
+    (``ToolCeiling.saves_nothing``), its bot deleted since or not: the
+    bot's whole workspace reads what a turn leaves there, and that chat is
+    not theirs to read."""
 
     parts: tuple[AgentPart, ...] | None = None
     ceiling: ToolCeiling | None = None
 
     @classmethod
-    def of(cls, bot: BotTurn | None) -> TurnScope:
-        if bot is None:
-            return EVERY_PART
-        return cls(scope_parts(bot.profile_name), tool_ceiling(bot.tools))
+    def of(cls, bot: BotTurn | None, *, saves_nothing: bool = False) -> TurnScope:
+        scope = EVERY_PART if bot is None else cls(
+            scope_parts(bot.profile_name), tool_ceiling(bot.tools)
+        )
+        if not saves_nothing:
+            return scope
+        from harness.agent.subagents.ceiling import ToolCeiling
+
+        return replace(scope, ceiling=replace(scope.ceiling or ToolCeiling(), saves_nothing=True))
+
+    @property
+    def saves_nothing(self) -> bool:
+        return self.ceiling is not None and self.ceiling.saves_nothing
 
     @contextmanager
     def bound(self) -> Iterator[None]:
@@ -184,6 +198,10 @@ class TurnScope:
 
         with parts.scope(self.parts, ceiling=self.ceiling):
             yield
+
+
+def _outside(chat: ChatFor | None) -> bool:
+    return chat is not None and chat.outside
 
 
 #: A thread with no bot's.
@@ -197,44 +215,68 @@ class TurnBot:
     builds and runs: the scope its config is resolved under is the one its
     agent is built and run with, and the bot its build reads is the one that
     scope came from, whatever a settings save or a delete writes in between. ``bot`` is
-    None for a thread no bot holds and for a bot deleted since."""
+    None for a thread no bot holds and for a bot deleted since.
+    ``chat`` is the group chat the thread is for (``group_chat.chat_for``),
+    its bot deleted since or not, which every reader states, so none can
+    build a turn for another workspace's chat with the bot's whole tools by
+    leaving it out."""
 
     bot_id: str | None = None
     bot: BotTurn | None = None
+    chat: ChatFor | None = None
 
     @property
     def scope(self) -> TurnScope:
-        return TurnScope.of(self.bot)
+        return TurnScope.of(self.bot, saves_nothing=_outside(self.chat))
 
     @classmethod
-    async def read(cls, bot_id: str | None, *, user_id: str) -> TurnBot:
+    async def read(
+        cls, bot_id: str | None, *, user_id: str, chat: ChatFor | None
+    ) -> TurnBot:
         """One read of the bot and its seat (``read_bot_turn``); none for a
         thread no bot holds. A failed read raises: the turn is refused rather
         than run as an ordinary agent."""
         if not bot_id:
-            return NO_BOT
+            return cls(chat=chat) if chat is not None else NO_BOT
         from src.server.services.bots.profile import read_bot_turn
 
-        return cls(str(bot_id), await read_bot_turn(bot_id, user_id=user_id))
+        bot = await read_bot_turn(bot_id, user_id=user_id)
+        if bot is not None and _outside(chat):
+            bot = replace(bot, reads_only=True)
+        return cls(str(bot_id), bot, chat)
+
+    @classmethod
+    async def of_thread(cls, thread: Mapping[str, Any] | None, *, user_id: str) -> TurnBot:
+        """The same from the thread's row (``get_thread_auth_meta``)."""
+        from src.server.contracts.group_chat import chat_for
+        from src.server.models.bot import conversation_bot_id
+
+        return await cls.read(
+            conversation_bot_id(thread), user_id=user_id, chat=chat_for(thread)
+        )
 
 
 #: A thread no bot holds.
 NO_BOT = TurnBot()
 
 
-async def read_turn_scope(bot_id: str | None, *, user_id: str) -> TurnScope:
-    """The scope of a turn on the conversation of ``bot_id`` (None for a
-    thread no bot holds), read where nothing has read the bot yet: before a
+async def read_turn_scope(thread: Mapping[str, Any] | None, *, user_id: str) -> TurnScope:
+    """The scope of a turn on ``thread`` (``get_thread_auth_meta``), a bot's
+    conversation or not, read where nothing has read the bot yet: before a
     turn's config is resolved. One read of the bot's row, which gives the
     profile and switches the turn's own read does (``read_bot_turn``, which
     reads its seat too); a failed read raises, as that one does."""
-    if not bot_id:
-        return EVERY_PART
+    from src.server.contracts.group_chat import chat_for
     from src.server.database.bots import get_turn_bot
+    from src.server.models.bot import conversation_bot_id
     from src.server.services.bots.profile import BotTurn
 
-    row = await get_turn_bot(bot_id, user_id)
-    return TurnScope.of(BotTurn.of_row(row) if row is not None else None)
+    bot_id = conversation_bot_id(thread)
+    row = await get_turn_bot(bot_id, user_id) if bot_id is not None else None
+    return TurnScope.of(
+        BotTurn.of_row(row) if row is not None else None,
+        saves_nothing=_outside(chat_for(thread)),
+    )
 
 
 async def read_thread_scope(thread_id: str) -> TurnScope:
@@ -244,10 +286,8 @@ async def read_thread_scope(thread_id: str) -> TurnScope:
     conversation it is, every part for any other thread. One read of the
     thread's row, and one of the bot's for a bot's conversation."""
     from src.server.database.conversation.threads_read import get_thread_auth_meta
-    from src.server.models.bot import conversation_bot_id
 
     row = await get_thread_auth_meta(thread_id)
-    bot_id = conversation_bot_id(row)
-    if bot_id is None:
+    if row is None:
         return EVERY_PART
-    return await read_turn_scope(bot_id, user_id=str(row["user_id"]))
+    return await read_turn_scope(row, user_id=str(row["user_id"]))

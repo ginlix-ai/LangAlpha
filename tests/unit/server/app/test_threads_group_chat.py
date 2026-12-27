@@ -269,3 +269,27 @@ async def test_a_group_chat_is_refused_by_every_route_that_changes_a_turn(method
     ):
         resp = await _request(method, path, body)
     _refused(resp)
+
+
+@pytest.mark.asyncio
+async def test_a_message_to_a_shared_bots_conversation_from_someone_it_is_not_for_is_no_thread():
+    """Who the bot is for is the access rule's to say: anyone else is answered
+    as no thread, and nothing of the turn runs."""
+    from fastapi import HTTPException
+
+    app = _app_for(CALLER)
+    holder = "shared-5f19e0c2-1b5c-4c7d-9a0b-9e3f2a1d8cc6"
+    conversation = {
+        **CHAT, "user_id": holder, "group_chat": False, "bot_id": "b-1", "bot_role": "conversation",
+    }
+    refused = HTTPException(status_code=404, detail="Thread not found")
+    with (
+        _stub_downstream(owner_id=holder),
+        patch(f"{MESSAGING}.get_thread_auth_meta", AsyncMock(return_value=conversation)),
+        patch(f"{MESSAGING}.thread_access", new=AsyncMock(side_effect=refused)) as reached,
+        patch(f"{MESSAGING}._settle_against_branch", new=AsyncMock()) as settle,
+    ):
+        resp = await _post(app, "/api/v1/threads/tid-bot/messages")
+    assert resp.status_code == 404
+    reached.assert_awaited_once()
+    settle.assert_not_awaited()

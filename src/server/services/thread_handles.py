@@ -259,7 +259,9 @@ class HandledThread:
     title: Optional[str]
 
 
-async def resolve(caller: str, ref: str, *, shared: bool = True) -> Optional[HandledThread]:
+async def resolve(
+    caller: str, ref: str, *, shared: bool = True, within: Optional[Iterable[str]] = None
+) -> Optional[HandledThread]:
     """The thread ``ref`` names for ``caller``, if they may see it.
 
     ``ref`` is a thread id, which names itself, or a handle, current or a
@@ -268,15 +270,17 @@ async def resolve(caller: str, ref: str, *, shared: bool = True) -> Optional[Han
     may see, such as another member's thread shared in a shared workspace,
     when exactly one such thread holds it. ``shared`` False looks in the
     caller's own workspaces alone, as a computer's token reaches no shared
-    workspace. None otherwise, the same whether the handle exists or not.
+    workspace; ``within`` names the shared workspaces to look in instead of
+    those the caller reaches, for a workspace bot reading as itself. None
+    otherwise, the same whether the handle exists or not.
     """
     text = (ref or "").strip()
     thread_id = normalize_uuid(text)
     handle = None if thread_id is not None else text.lower()
     if handle is not None and not HANDLE_PATTERN.match(handle):
         return None
-    reached: Iterable[str] = ()
-    if shared:
+    reached: Iterable[str] = sorted(within) if within is not None else ()
+    if shared and within is None:
         from src.server.services.shared_workspaces.feed import reach_of
 
         reach = await reach_of(caller)

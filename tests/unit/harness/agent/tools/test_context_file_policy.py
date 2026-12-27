@@ -381,3 +381,21 @@ async def test_a_failed_read_leaves_the_write_unmeasured():
     backend.aedit_text.assert_awaited_once()
     assert not wrote.startswith("ERROR")
     assert edited == "Edited agent.md"
+
+
+@pytest.mark.asyncio
+async def test_a_save_carries_what_the_files_route_says_of_it():
+    """A shared workspace's memory asks for the save to be said in the reply."""
+    detail = f"{WORK_DIR}/.agents/memory/no_friday_launches.md"
+    backend = _make_backend(current="x")
+    backend.route_for = lambda p: (
+        SimpleNamespace(save_note_for=lambda _p: "Say it.") if p == detail else None
+    )
+    write, edit = _tools(backend)
+    for result in (
+        await write.ainvoke({"file_path": detail, "content": "rule"}),
+        await edit.ainvoke({"file_path": detail, "old_string": "x", "new_string": "y"}),
+    ):
+        assert result.endswith("\n\nSay it.")
+    plain = await write.ainvoke({"file_path": f"{WORK_DIR}/report.md", "content": "x"})
+    assert "Say it." not in plain

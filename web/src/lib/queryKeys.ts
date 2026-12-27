@@ -91,6 +91,20 @@ export const queryKeys = {
     /** A bot's saves, as a mutation key (`useUpdateBot`, `useUploadBotPhoto`). */
     save: (botId: string) => [...queryKeys.bots.all, 'save', botId],
   },
+  // The workspace bots of the viewer's shared workspaces
+  // (`/api/v1/workspace-bots`).
+  workspaceBots: {
+    all:    ['workspaceBots'],
+    list:   () => [...queryKeys.workspaceBots.all, 'list'],
+    /** A workspace bot's memory file. */
+    memory: (botId: string) => [...queryKeys.workspaceBots.all, 'memory', botId],
+    /** Every bot's calls feed, for an event that names no bot. */
+    allCalls: () => [...queryKeys.workspaceBots.all, 'calls'],
+    /** The calls to one bot the viewer may see. */
+    calls:  (botId: string) => [...queryKeys.workspaceBots.allCalls(), botId],
+    /** A workspace bot's saves, as a mutation key. */
+    save:   (botId: string) => [...queryKeys.workspaceBots.all, 'save', botId],
+  },
   // The thread a handle resolves to (`/threads/by-handle/{handle}`), by the
   // handle lowercased. Not under `threads`: a handle keeps naming its thread,
   // so the prefix invalidations a rename or an archive sends would only ask
@@ -589,7 +603,8 @@ export const queryKeys = {
     // The bots in it (`/shared-workspaces/{id}/bots`), and under it those
     // that can be called in one of its chats (`?thread_id=`), so reading the
     // workspace's again reads its chats' too.
-    bots:    (wsId: string) => [...queryKeys.sharedWorkspaces.all, 'bots', wsId],
+    allBots: () => [...queryKeys.sharedWorkspaces.all, 'bots'],
+    bots:    (wsId: string) => [...queryKeys.sharedWorkspaces.allBots(), wsId],
     botsIn:  (wsId: string, threadId: string) => [...queryKeys.sharedWorkspaces.bots(wsId), 'thread', threadId],
   },
   // A group chat's messages (`/threads/{id}/posts`), written live by the feed's

@@ -50,7 +50,7 @@ def _session(*, uploads: bool = True):
     return SimpleNamespace(sandbox=sandbox)
 
 
-async def _attach(files: list[tuple[str, str]], session, config=PDF_MODEL) -> list:
+async def _attach(files: list[tuple[str, str]], session, config=PDF_MODEL, **more) -> list:
     request = ChatRequest(
         messages=[{"role": "user", "content": "look"}],
         additional_context=[
@@ -60,7 +60,9 @@ async def _attach(files: list[tuple[str, str]], session, config=PDF_MODEL) -> li
     )
     messages = [{"role": "user", "content": "look"}]
     attachments = await resolve_turn_attachments(request.additional_context, "user-1")
-    out = await attach_request_files(messages, attachments, session, "model", config, project=None)
+    out = await attach_request_files(
+        messages, attachments, session, "model", config, project=None, **more
+    )
     return out[-1]["content"]
 
 
@@ -118,3 +120,18 @@ async def test_a_model_without_pdf_input_keeps_the_unsupported_reminder():
     assert isinstance(content, str)
     assert "The user attached a file (report.pdf, application/pdf). It has been saved to" in content
     assert "cannot view the attached file(s) directly" in content
+
+
+async def test_a_turn_that_saves_nothing_takes_an_image_inline_and_names_the_rest():
+    """A call from another workspace's chat: the file is written nowhere on
+    the bot's computer, and the model is told it was left out."""
+    session = _session()
+    config = SimpleNamespace(input_modalities=["text", "image"])
+    content = await _attach(
+        [("chart.png", _png()), ("report.pdf", _pdf(3))], session, config, saves=False
+    )
+    session.sandbox.aupload_file_bytes.assert_not_awaited()
+    assert [b["type"] for b in content if b["type"] != "text"] == ["image_url"]
+    (note,) = [t for t in _texts(content) if "report.pdf" in t]
+    assert "which was left out: no file can be saved in this conversation." in note
+    assert "saved to" not in str(_texts(content))

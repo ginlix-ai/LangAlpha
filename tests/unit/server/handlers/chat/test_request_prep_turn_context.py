@@ -20,6 +20,9 @@ from src.server.handlers.chat.request_prep import (
     provenance_metadata,
 )
 
+from tests.unit.server.thread_rows import thread_row
+
+
 PREP = "src.server.handlers.chat.request_prep"
 
 
@@ -243,7 +246,7 @@ class TestEnsureThread:
 
         async def _read(_thread_id):
             calls.append("read")
-            return {"updated_at": stamp, "metadata": {"origin": {"type": "automation"}}}
+            return thread_row(updated_at=stamp, metadata={"origin": {"type": "automation"}})
 
         async def _ensure(**_kwargs):
             calls.append("ensure")
@@ -284,7 +287,7 @@ class TestEnsureThread:
             patch(
                 f"{PREP}.qr_db.get_thread_by_id",
                 new_callable=AsyncMock,
-                return_value={"updated_at": renamed_at},
+                return_value=thread_row(updated_at=renamed_at),
             ),
             patch(f"{PREP}.qr_db.ensure_thread_exists", new_callable=AsyncMock),
             patch(
@@ -314,7 +317,7 @@ class TestEnsureThread:
             patch(
                 f"{PREP}.qr_db.get_thread_by_id",
                 new_callable=AsyncMock,
-                return_value={"updated_at": datetime(2026, 3, 1, 14, 30)},
+                return_value=thread_row(updated_at=datetime(2026, 3, 1, 14, 30)),
             ),
             patch(f"{PREP}.qr_db.ensure_thread_exists", new_callable=AsyncMock),
             patch(
@@ -347,7 +350,7 @@ class TestEnsureThread:
             patch(
                 f"{PREP}.qr_db.get_thread_by_id",
                 new_callable=AsyncMock,
-                return_value={"updated_at": settled},
+                return_value=thread_row(updated_at=settled),
             ),
             patch(f"{PREP}.qr_db.ensure_thread_exists", new_callable=AsyncMock),
             patch(
@@ -393,7 +396,7 @@ class TestEnsureThread:
             patch(
                 f"{PREP}.qr_db.get_thread_by_id",
                 new_callable=AsyncMock,
-                return_value={"updated_at": refused},
+                return_value=thread_row(updated_at=refused),
             ),
             patch(f"{PREP}.qr_db.ensure_thread_exists", new_callable=AsyncMock),
             patch(f"{PREP}.tl_db.get_latest_attempt", new=_latest),
@@ -429,7 +432,7 @@ class TestEnsureThread:
             patch(
                 f"{PREP}.qr_db.get_thread_by_id",
                 new_callable=AsyncMock,
-                return_value={"updated_at": discarded},
+                return_value=thread_row(updated_at=discarded),
             ),
             patch(f"{PREP}.qr_db.ensure_thread_exists", new_callable=AsyncMock),
             patch(f"{PREP}.tl_db.get_latest_attempt", new=_latest),
@@ -455,7 +458,7 @@ class TestEnsureThread:
             patch(
                 f"{PREP}.qr_db.get_thread_by_id",
                 new_callable=AsyncMock,
-                return_value={"updated_at": started},
+                return_value=thread_row(updated_at=started),
             ),
             patch(f"{PREP}.qr_db.ensure_thread_exists", new_callable=AsyncMock),
             patch(
@@ -489,7 +492,7 @@ class TestEnsureThread:
             patch(
                 f"{PREP}.qr_db.get_thread_by_id",
                 new_callable=AsyncMock,
-                return_value={"updated_at": datetime(2026, 3, 4, 9, 0, tzinfo=UTC)},
+                return_value=thread_row(updated_at=datetime(2026, 3, 4, 9, 0, tzinfo=UTC)),
             ),
             patch(f"{PREP}.qr_db.ensure_thread_exists", new_callable=AsyncMock),
             patch(
@@ -524,7 +527,7 @@ class TestEnsureThread:
             patch(
                 f"{PREP}.qr_db.get_thread_by_id",
                 new_callable=AsyncMock,
-                return_value={"updated_at": datetime(2026, 3, 4, 9, 0, tzinfo=UTC)},
+                return_value=thread_row(updated_at=datetime(2026, 3, 4, 9, 0, tzinfo=UTC)),
             ),
             patch(f"{PREP}.qr_db.ensure_thread_exists", new_callable=AsyncMock),
             patch(
@@ -553,7 +556,7 @@ class TestEnsureThread:
             patch(
                 f"{PREP}.qr_db.get_thread_by_id",
                 new_callable=AsyncMock,
-                return_value={"updated_at": datetime(2026, 3, 1, 14, 30, tzinfo=UTC)},
+                return_value=thread_row(updated_at=datetime(2026, 3, 1, 14, 30, tzinfo=UTC)),
             ),
             patch(f"{PREP}.qr_db.ensure_thread_exists", new_callable=AsyncMock),
             patch(f"{PREP}.tl_db.get_latest_attempt", new_callable=AsyncMock, return_value=None),
@@ -597,7 +600,7 @@ class TestEnsureThread:
             patch(
                 f"{PREP}.qr_db.get_thread_by_id",
                 new_callable=AsyncMock,
-                return_value={"title": "t", "handle": "bright-owl"},
+                return_value=thread_row(title="t", handle="bright-owl"),
             ),
             patch(
                 f"{PREP}.tl_db.get_latest_attempt",
@@ -631,11 +634,11 @@ class TestEnsureThread:
             patch(
                 f"{PREP}.qr_db.get_thread_by_id",
                 new_callable=AsyncMock,
-                return_value={
-                    "title": "Scout",
-                    "bot_id": "b-1",
-                    "bot_role": "conversation",
-                },
+                return_value=thread_row(
+                    title="Scout",
+                    bot_id="b-1",
+                    bot_role="conversation",
+                ),
             ),
             patch(
                 f"{PREP}.tl_db.get_latest_attempt",

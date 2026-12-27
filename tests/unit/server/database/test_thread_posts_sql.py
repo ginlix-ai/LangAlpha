@@ -34,6 +34,11 @@ def _params(mock_cursor, marker: str):
     )
 
 
+def _bot(user_id: str, **more) -> dict:
+    """A ``bots`` row as a call holds it (``_hold_called``)."""
+    return {"user_id": user_id, "workspace_id": None, **more}
+
+
 def _written(**more) -> dict:
     return {
         "post_id": POST, "post_seq": 31, "thread_id": THREAD, "author_kind": "member",
@@ -124,7 +129,8 @@ async def test_a_seated_bot_nobody_called_writes_its_post(mock_db_connection, mo
 
     statements = _statements(mock_cursor)
     assert any("INSERT INTO thread_posts" in s for s in statements)
-    assert not any("to_bot_id = %s" in s for s in statements)
+    assert not any("thread_post_calls WHERE bot_id" in s or "INTO thread_post_calls" in s
+                   for s in statements)
 
 
 @pytest.mark.asyncio
@@ -157,7 +163,10 @@ async def test_a_post_with_no_bot_holds_no_seat_and_calls_no_one(
     assert (await _write()).created
 
     statements = _statements(mock_cursor)
-    assert not any("bot_seats" in s or "FROM bots" in s or "hook_outbox" in s for s in statements)
+    assert not any(
+        "bot_seats" in s or "FROM bots" in s or "hook_outbox" in s or "INTO thread_post_calls" in s
+        for s in statements
+    )
 
 
 @pytest.mark.asyncio
@@ -191,7 +200,7 @@ async def test_a_retry_moves_no_cursor_and_checks_nothing_more(
     mock_cursor.rowcount = 1
     mock_cursor.fetchone.side_effect = [_written()]
 
-    got = await _write(Member("u-alan", calls=BOT), request_key="k", parent_id=POST)
+    got = await _write(Member("u-alan", calls=(BOT,)), request_key="k", parent_id=POST)
 
     assert not got.created
     held[1].assert_not_awaited()
@@ -204,23 +213,26 @@ async def test_a_retry_moves_no_cursor_and_checks_nothing_more(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "bot, refusal", [(None, "seat"), ({"user_id": "u-bo"}, "not_your_bot")]
+    "bot, refusal", [(None, "seat"), (_bot("u-bo"), "not_your_bot")]
 )
 async def test_a_member_calls_only_a_bot_of_their_own(mock_db_connection, mock_cursor, bot, refusal):
     mock_cursor.rowcount = 1
     mock_cursor.fetchone.side_effect = [bot]
 
-    assert await _refusal(Member("u-alan", calls=BOT, join=True)) == refusal
+    assert await _refusal(Member("u-alan", calls=(BOT,), join=True)) == refusal
 
     statements = _statements(mock_cursor)
     # A join holds the bot as any placing of it does, so two of them queue.
-    assert statements[-1] == "SELECT user_id FROM bots WHERE bot_id = %s FOR NO KEY UPDATE"
+    assert statements[-1] == (
+        "SELECT user_id, workspace_id::text AS workspace_id FROM bots WHERE bot_id = %s"
+        " FOR NO KEY UPDATE"
+    )
     assert not any("INSERT" in s for s in statements)
 
 
 def _called(*seat) -> list:
     """The bot is Alan's; then what its seat reads, the post and the job."""
-    return [{"user_id": "u-alan"}, *seat, {"post_id": POST}, _written(), {"?column?": 1}]
+    return [_bot("u-alan"), *seat, {"post_id": POST}, _written(), {"?column?": 1}]
 
 
 @pytest.mark.asyncio
@@ -231,7 +243,7 @@ async def test_a_seat_that_covers_the_chat_is_kept_as_it_is(mock_db_connection, 
     mock_cursor.rowcount = 1
     mock_cursor.fetchone.side_effect = _called({"name": "Scout", "handle": "scout"})
 
-    assert (await _write(Member("u-alan", calls=BOT, join=join))).created
+    assert (await _write(Member("u-alan", calls=(BOT,), join=join))).created
 
     statements = _statements(mock_cursor)
     assert not any("INSERT INTO bot_seats" in s for s in statements)
@@ -242,9 +254,9 @@ async def test_a_seat_that_covers_the_chat_is_kept_as_it_is(mock_db_connection, 
 @pytest.mark.asyncio
 async def test_a_bot_with_no_seat_here_is_called_only_when_it_joins(mock_db_connection, mock_cursor):
     mock_cursor.rowcount = 1
-    mock_cursor.fetchone.side_effect = [{"user_id": "u-alan"}, None]
+    mock_cursor.fetchone.side_effect = [_bot("u-alan"), None]
 
-    assert await _refusal(Member("u-alan", calls=BOT)) == "seat"
+    assert await _refusal(Member("u-alan", calls=(BOT,))) == "seat"
     assert not any("INSERT" in s for s in _statements(mock_cursor))
 
 
@@ -253,9 +265,9 @@ async def test_joining_is_refused_while_the_workspace_keeps_members_bots_out(
     mock_db_connection, mock_cursor
 ):
     mock_cursor.rowcount = 1
-    mock_cursor.fetchone.side_effect = [{"user_id": "u-alan"}, None, {"member_bots": False}]
+    mock_cursor.fetchone.side_effect = [_bot("u-alan"), None, {"member_bots": False}]
 
-    assert await _refusal(Member("u-alan", calls=BOT, join=True)) == "member_bots_off"
+    assert await _refusal(Member("u-alan", calls=(BOT,), join=True)) == "member_bots_off"
     assert not any("INSERT" in s for s in _statements(mock_cursor))
 
 
@@ -268,7 +280,7 @@ async def test_joining_seats_the_bot_in_this_chat_in_the_posts_transaction(
     mock_cursor.rowcount = 1
     mock_cursor.fetchone.side_effect = _called(None, {"member_bots": True})
 
-    assert (await _write(Member("u-alan", calls=BOT, join=True))).created
+    assert (await _write(Member("u-alan", calls=(BOT,), join=True))).created
 
     statements = _statements(mock_cursor)
     seated = next(i for i, s in enumerate(statements) if "INSERT INTO bot_seats" in s)
@@ -279,18 +291,21 @@ async def test_joining_seats_the_bot_in_this_chat_in_the_posts_transaction(
 
 @pytest.mark.asyncio
 async def test_a_call_writes_its_job_with_the_post(mock_db_connection, mock_cursor):
-    """In the post's transaction, keyed by the post, on the bot's own
+    """In the post's transaction, keyed by the post and the bot, on the bot's own
     conversation's chain, so a retry of either is one delivery."""
     mock_cursor.rowcount = 1
     mock_cursor.fetchone.side_effect = _called({"name": "Scout", "handle": "scout"})
 
-    await _write(Member("u-alan", calls=BOT))
+    await _write(Member("u-alan", calls=(BOT,)))
 
     statement = next(s for s in _statements(mock_cursor) if "INSERT INTO hook_outbox" in s)
     assert "ON CONFLICT (idempotency_key) DO NOTHING" in statement
-    assert "jsonb_build_object('owner_id', b.user_id)" in statement
+    # The bot's owner and the call's writer, read off their rows.
+    assert "jsonb_build_object('owner_id', b.user_id, 'caller_id', p.user_id)" in statement
+    assert "JOIN thread_posts p ON p.post_id = %(post)s" in statement
     params = _params(mock_cursor, "INSERT INTO hook_outbox")
-    assert params["key"] == f"bot_mention:{POST}" and params["bot"] == BOT
+    assert params["key"] == f"bot_mention:{POST}:{BOT}" and params["bot"] == BOT
+    assert params["post"] == POST
     assert params["payload"].obj == {"post_id": POST, "bot_id": BOT, "source_thread_id": THREAD}
 
 
@@ -299,7 +314,78 @@ async def test_a_bot_with_no_conversation_still_gets_the_post(mock_db_connection
     mock_cursor.rowcount = 1
     mock_cursor.fetchone.side_effect = [*_called({"name": "Scout", "handle": "scout"})[:-1], None]
 
-    assert (await _write(Member("u-alan", calls=BOT))).created
+    assert (await _write(Member("u-alan", calls=(BOT,)))).created
+
+
+REX = "88888888-8888-4888-8888-888888888888"
+SEATED = {"name": "Scout", "handle": "scout"}
+
+
+@pytest.mark.asyncio
+async def test_a_post_calling_two_bots_writes_a_call_and_a_job_for_each(
+    mock_db_connection, mock_cursor
+):
+    """The bots are held in id order, so two posts calling the same bots
+    queue rather than deadlock; the calls keep the post's order, and the
+    column the build before 189 reads names the first."""
+    mock_cursor.rowcount = 1
+    mock_cursor.fetchone.side_effect = [
+        _bot("u-alan"), SEATED, _bot("u-alan"), SEATED,
+        {"post_id": POST}, _written(), {"?column?": 1}, {"?column?": 1},
+    ]
+
+    assert (await _write(Member("u-alan", calls=(REX, BOT)))).created
+
+    calls = mock_cursor.execute.call_args_list
+    held = [c.args[1] for c in calls if "SELECT user_id, workspace_id" in c.args[0]]
+    assert held == [(BOT,), (REX,)]
+    assert _params(mock_cursor, "INSERT INTO thread_posts")["to_bot"] == REX
+    rows = _params(mock_cursor, "INSERT INTO thread_post_calls")
+    assert (rows["post"], rows["thread"], rows["bots"]) == (POST, THREAD, [REX, BOT])
+    jobs = [c.args[1] for c in calls if "INSERT INTO hook_outbox" in c.args[0]]
+    assert [(j["key"], j["bot"]) for j in jobs] == [
+        (f"bot_mention:{POST}:{REX}", REX), (f"bot_mention:{POST}:{BOT}", BOT),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_one_bot_refused_refuses_the_whole_post(mock_db_connection, mock_cursor):
+    mock_cursor.rowcount = 1
+    mock_cursor.fetchone.side_effect = [_bot("u-alan"), SEATED, _bot("u-bo")]
+
+    assert await _refusal(Member("u-alan", calls=(REX, BOT))) == "not_your_bot"
+    assert not any("INSERT" in s for s in _statements(mock_cursor))
+
+
+@pytest.mark.asyncio
+async def test_another_members_bot_is_called_where_it_sits_when_its_owner_lets_them(
+    mock_db_connection, mock_cursor
+):
+    """A bot of Bo's the service found Bo lets others call: held under Bo's
+    seat, never Alan's, and its job written like any other."""
+    mock_cursor.rowcount = 1
+    mock_cursor.fetchone.side_effect = [
+        _bot("u-bo"), SEATED, {"post_id": POST}, _written(), {"?column?": 1},
+    ]
+
+    assert (await _write(Member("u-alan", calls=(BOT,), others=frozenset({BOT})))).created
+
+    seat = _params(mock_cursor, "FROM bot_seats s")
+    assert (seat["bot"], seat["owner"]) == (BOT, "u-bo")
+    assert _params(mock_cursor, "INSERT INTO hook_outbox")["bot"] == BOT
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("join", [False, True])
+async def test_another_members_bot_is_never_seated_by_a_call(mock_db_connection, mock_cursor, join):
+    """Only its owner places it: where no seat of it covers the chat the
+    post is refused, a join asked or not, and no seat is made."""
+    mock_cursor.rowcount = 1
+    mock_cursor.fetchone.side_effect = [_bot("u-bo"), None]
+
+    member = Member("u-alan", calls=(BOT,), join=join, others=frozenset({BOT}))
+    assert await _refusal(member) == "seat"
+    assert not any("INSERT" in s for s in _statements(mock_cursor))
 
 
 # -- pages ---------------------------------------------------------------------------
@@ -363,7 +449,8 @@ async def test_called_threads_cover_whole_workspaces_and_single_chats(
         "(t.workspace_id = ANY(%(workspaces)s::uuid[])"
         " OR t.conversation_thread_id = ANY(%(threads)s::uuid[]))"
     ) in statement
-    assert "p.to_bot_id = %(bot)s" in statement and "t.group_chat" in statement
+    assert "c.bot_id = %(bot)s AND c.thread_id = t.conversation_thread_id" in statement
+    assert "t.group_chat" in statement
     assert (params["workspaces"], params["threads"]) == ([WORKSPACE], [THREAD])
 
 
@@ -761,3 +848,131 @@ async def test_an_anchor_past_its_cap_as_postgres_writes_it_is_refused(
         await _spot()
     assert caught.value.reason == "anchor_too_large"
     assert not any("INSERT INTO thread_posts" in s for s in _statements(mock_cursor))
+
+
+# -- calls to several bots -----------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_chats_open_calls_are_one_per_post_and_bot(mock_db_connection, mock_cursor):
+    """Each bot's job is found by its own key, and a job queued before 189
+    by the post's alone, for the bot its payload names."""
+    from src.server.database.thread_post_calls import open_calls
+
+    mock_cursor.fetchall.return_value = []
+    await open_calls(THREAD)
+    (statement,) = _statements(mock_cursor)
+    assert "JOIN thread_post_calls k ON k.post_id = p.post_id" in statement
+    assert "%(hook)s || ':' || c.post_id || ':' || c.bot_id," in statement
+    assert "%(hook)s || ':' || c.post_id, %(hook)s || ':' || c.post_id || ':again')" in statement
+    assert "AND o.payload->>'bot_id' = c.bot_id::text" in statement
+    assert statement.rstrip().endswith("ORDER BY c.post_seq, c.ordinal")
+
+
+@pytest.mark.asyncio
+async def test_a_call_left_unanswered_goes_again_to_the_bot_its_job_named(
+    mock_db_connection, mock_cursor
+):
+    mock_cursor.fetchall.return_value = [{"post_id": POST, "bot_id": BOT, "thread_id": THREAD}]
+    mock_cursor.fetchone.return_value = {"?column?": 1}
+
+    assert await thread_posts.call_again_if_left(mock_db_connection, "conv-1", "run-1") == 1
+
+    read, job = _statements(mock_cursor)
+    assert "k.bot_id = (o.payload->>'bot_id')::uuid" in read
+    assert "a.bot_id = k.bot_id" in read
+    assert mock_cursor.execute.call_args.args[1]["key"] == f"bot_mention:{POST}:{BOT}:again"
+
+
+def test_a_post_reads_the_bots_it_calls_in_its_order():
+    assert "ORDER BY c.ordinal) FROM thread_post_calls c" in re.sub(
+        r"\s+", " ", thread_posts._POST_SELECT
+    )
+
+
+# -- a call to another workspace's bot, held at the revisions its verdict read ----
+
+HOME_HOLDER = "shared-home"
+HOME_WS = "88888888-8888-4888-8888-888888888888"
+
+
+def _outside(**revisions) -> Member:
+    return Member("u-alan", calls=(BOT,), revisions=revisions)
+
+
+@pytest.mark.asyncio
+async def test_a_call_to_another_workspaces_bot_holds_both_revisions_to_its_commit(
+    mock_db_connection, mock_cursor
+):
+    """After both rows are share-locked (the chat's by the writer's reach,
+    the bot's workspace's by the caller's), each workspace's access is held
+    at the revision the verdict was read at, in id order; one that moved
+    since refuses the post for the service to judge again."""
+    from src.server.database.shared_workspaces import AccessChanged
+
+    mock_cursor.rowcount = 1
+    mock_cursor.fetchone.side_effect = [
+        {"user_id": HOME_HOLDER, "workspace_id": HOME_WS}, {"member_bots": True},
+    ]
+    with patch.object(
+        thread_posts, "hold_access", AsyncMock(side_effect=[None, AccessChanged()])
+    ) as hold:
+        assert await _refusal(_outside(**{WORKSPACE: 3, HOME_WS: 7})) == "access_changed"
+    assert [c.args[1:] for c in hold.await_args_list] == [(WORKSPACE, 3), (HOME_WS, 7)]
+
+
+@pytest.mark.asyncio
+async def test_a_call_whose_bot_moved_since_its_verdict_is_judged_again(
+    mock_db_connection, mock_cursor
+):
+    """The verdict read no revision of the workspace the bot lives in now."""
+    mock_cursor.rowcount = 1
+    mock_cursor.fetchone.side_effect = [
+        {"user_id": HOME_HOLDER, "workspace_id": HOME_WS}, {"member_bots": True},
+    ]
+    with patch.object(thread_posts, "hold_access", AsyncMock()) as hold:
+        assert await _refusal(_outside(**{WORKSPACE: 3})) == "access_changed"
+    hold.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_bots_answer_in_another_workspaces_chat_needs_outside_calls_on(
+    mock_db_connection, mock_cursor
+):
+    """Read under the share lock its caller's reach holds on the bot's
+    workspace's row, so an answer never lands after it was turned off."""
+    desk = GroupBot(BOT, HOME_HOLDER, HOME_WS, answers=CALL, caller="u-alan", shared=True)
+    mock_cursor.rowcount = 1
+    mock_cursor.fetchone.side_effect = [
+        {"name": "Desk", "handle": "desk", "user_id": HOME_HOLDER, "workspace_id": HOME_WS},
+        {"member_bots": True},
+        {"bot_outside_calls": False},
+    ]
+    with pytest.raises(PostRefused) as caught:
+        await thread_posts.write_post(NewPost(
+            thread_id=THREAD, workspace_id=WORKSPACE, author=desk, text="hi",
+            reach=Reach("holder", "org-1", ("t-1",), user_id="u-alan"),
+        ))
+    assert caught.value.reason == "seat"
+    assert any(
+        "SELECT bot_outside_calls FROM shared_workspaces WHERE workspace_id = %s" in s
+        for s in _statements(mock_cursor)
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_bots_bulk_read_is_bound_to_its_holder_and_workspace(
+    mock_db_connection, mock_cursor
+):
+    mock_cursor.fetchall.return_value = []
+    await thread_posts.called_threads(
+        BOT, [{"workspace_id": WORKSPACE, "thread_id": None}], limit=21,
+        bound=(HOME_HOLDER, HOME_WS),
+    )
+    (statement,) = _statements(mock_cursor)
+    params = mock_cursor.execute.call_args.args[1]
+    assert (
+        "EXISTS (SELECT 1 FROM bots hb WHERE hb.bot_id = %(bot)s AND hb.user_id = %(holder)s"
+        " AND hb.workspace_id = %(home)s::uuid)"
+    ) in statement
+    assert (params["holder"], params["home"]) == (HOME_HOLDER, HOME_WS)

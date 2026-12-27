@@ -138,6 +138,7 @@
       "listGroupChats": "Listed group chats",
       "listMessageTargets": "Listed message targets",
       "readGroupChat": "Read group chat",
+      "listGroupChatMembers": "Listed group chat members",
       "getGroupChatFiles": "Downloaded group chat files"
     }
   },
@@ -221,6 +222,7 @@
       "listGroupChats": "listing group chats...",
       "listMessageTargets": "listing message targets...",
       "readGroupChat": "reading group chat...",
+      "listGroupChatMembers": "listing group chat members...",
       "getGroupChatFiles": "downloading group chat files..."
     }
   },

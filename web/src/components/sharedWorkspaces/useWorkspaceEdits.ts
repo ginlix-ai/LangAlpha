@@ -27,7 +27,14 @@ function changed(view: MembersView, edits: WorkspaceEdits) {
     || teamsChanged || edits.sharing !== undefined
     || edits.member_context !== undefined
     || edits.member_bots !== undefined
+    || edits.bot_makers !== undefined
+    || edits.bot_outside_calls !== undefined
     || edits.add.length > 0 || Object.keys(edits.roles).length > 0 || Object.keys(edits.drive).length > 0;
+}
+
+/** An older server does not say, and lets only a manager. */
+export function maySetBots(you: MembersView['you']) {
+  return you.can_set_bots ?? you.can_manage;
 }
 
 /** Pin the revision on the first edit. A background refresh must never silently
@@ -39,7 +46,8 @@ export function useWorkspaceEdits(current: MembersView | undefined, onEdit: () =
   const view = draft?.base ?? current;
   const edits = draft?.edits ?? (view && initial(view));
   const stale = !!draft && (draft.base.access_revision !== current?.access_revision
-    || draft.base.you.can_manage !== current?.you.can_manage);
+    || draft.base.you.can_manage !== current?.you.can_manage
+    || draft.base.you.can_set_bots !== current?.you.can_set_bots);
 
   // A search is transient. An address awaiting Enter belongs to the reviewed draft.
   const addresses = (text: string) => /[^\s,;@]@/.test(text) ? parseEmails(text.toLowerCase()) : [];

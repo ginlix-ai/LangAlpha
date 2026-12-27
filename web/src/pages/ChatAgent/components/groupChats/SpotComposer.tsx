@@ -1,7 +1,7 @@
 /**
  * The box a group chat's comment on a file is written in: the comment
  * layer's own box (its head, field, discard question and focus), with the
- * chat's `@` to call a bot and, under a reply, the line saying which bot it
+ * chat's `@` to call bots and, under a reply, the line saying which bot it
  * goes to with none (`GoesToLine`). A new spot holds its words until the
  * server has the post; a reply lets go of them as it goes and gets them back
  * should it fail, as the chat's box does: only where nothing was written
@@ -9,6 +9,8 @@
  */
 import { use, useId, useLayoutEffect, useRef, type Dispatch, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useLocale } from '@/hooks/useLocale';
+import { formatList } from '@/lib/format';
 import { AnimatePresence } from '@/lib/framer';
 import { draftKeys, readDraft } from '@/lib/composerDrafts';
 import { storageUser } from '@/lib/userStorage';
@@ -32,6 +34,7 @@ const NO_BOTS: readonly MentionBot[] = [];
 
 export default function SpotComposer({ value, onChange, placeholder, onSubmit, mode, replyTo }: StoreComposerProps) {
   const { t } = useTranslation();
+  const locale = useLocale();
   const host = use(GroupChatPanelContext);
   const bots = host?.bots ?? NO_BOTS;
   const rootRef = useRef<HTMLDivElement>(null);
@@ -44,16 +47,17 @@ export default function SpotComposer({ value, onChange, placeholder, onSubmit, m
   });
   const setMessage: Dispatch<SetStateAction<string>> = (next) => onChange(typeof next === 'function' ? next(latest.current) : next);
   const mentions = useBotMentions({ textareaRef: fieldRef, message: value, setMessage, bots });
-  const { calledBot } = mentions;
+  const { calledBots } = mentions;
+  const joining = calledBots.filter((b) => b.joins);
   const { busy, run } = useSubmitting();
 
   // Under a reply, the writer's own bot that spoke last in the chain answers
   // with no `@`; a new spot calls none.
   const chain = replyTo && isSpotComment(replyTo) ? replyTo : null;
   const answersTo = chain ? answeringBot(null, spotAuthors(chain), bots, host?.me?.user_id ?? null) : null;
-  const goesTo = useGoesTo(calledBot, answersTo);
-  const { toBot } = goesTo;
-  const shownLine = (answersTo ?? calledBot) && !calledBot?.joins ? (answersTo ?? calledBot) : null;
+  const goesTo = useGoesTo(calledBots, answersTo);
+  const { toBots } = goesTo;
+  const shownLine = joining.length ? null : answersTo ?? calledBots[0] ?? null;
   const noteId = useId();
 
   const drafting = mode.kind === 'reply' ? null : mode;
@@ -63,8 +67,8 @@ export default function SpotComposer({ value, onChange, placeholder, onSubmit, m
 
   const submit = () => {
     if (empty || busy) return;
-    // The words without the `@` that called a bot, which the post names.
-    const call: CommentCall = { text: calledBot ? postText(value, calledBot) : value.trim(), bot: toBot };
+    // The words without the `@`s that called bots, which the post names.
+    const call: CommentCall = { text: postText(value, calledBots), bots: toBots };
     if (!replyTo) {
       void run(() => onSubmit(call));
       return;
@@ -83,7 +87,7 @@ export default function SpotComposer({ value, onChange, placeholder, onSubmit, m
     });
   };
 
-  const shownPlaceholder = answersTo && toBot === answersTo
+  const shownPlaceholder = answersTo && toBots.length === 1 && toBots[0] === answersTo
     ? t('bots:groupChat.answerPlaceholder', { name: answersTo.name })
     : bots.length ? t('bots:groupChat.commentPlaceholderBots') : placeholder;
   const buttonSize = embedded ? 'h-6 rounded-md' : 'h-7 rounded-lg';
@@ -131,9 +135,9 @@ export default function SpotComposer({ value, onChange, placeholder, onSubmit, m
           data-testid="spot-input"
         />
       </div>
-      {calledBot?.joins && (
+      {joining.length > 0 && (
         <p className="text-xs text-(--color-text-tertiary)" data-testid="spot-joins-note">
-          {t('chatView:chat.mention.joinsNote', { name: calledBot.name })}
+          {t('chatView:chat.mention.joinsNote', { name: formatList(joining.map((b) => b.name), locale), count: joining.length })}
         </p>
       )}
       <div className="flex min-h-7 flex-wrap items-center gap-1">
@@ -145,8 +149,8 @@ export default function SpotComposer({ value, onChange, placeholder, onSubmit, m
               <GoesToLine
                 id={noteId}
                 answersTo={shownLine}
-                toBot={toBot}
-                called={!!calledBot}
+                toBots={toBots}
+                called={calledBots.length > 0}
                 onToggle={() => { goesTo.toggle(); fieldRef.current?.focus({ preventScroll: true }); }}
                 className="mr-auto"
               />

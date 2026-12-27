@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -36,9 +36,12 @@ const PANEL = 'rounded-xl border-(--color-border-elevated) bg-(--color-bg-elevat
 /**
  * The line under the composer: the computer the thread runs on, and what the
  * thread has used. It sits on the composer's ground, so it has no surface of
- * its own, and each side opens a popover with the rest.
+ * its own, and each side opens a popover with the rest. A `note` takes the
+ * computer's place: in a workspace bot's chat what the reader needs there is
+ * who reads the chat and who pays. While the computer starts, the note gives
+ * way to saying so, since a turn waits on it.
  */
-export function ComposerStatusBar({ computer, starting, threadId, tokenUsage, running }: {
+export function ComposerStatusBar({ computer, starting, threadId, tokenUsage, running, note }: {
   computer: Computer | null;
   /** Said here rather than as a line in the transcript, since the start is
    *  the computer's. It shows before the computer's row is read, too. */
@@ -48,12 +51,17 @@ export function ComposerStatusBar({ computer, starting, threadId, tokenUsage, ru
    *  written only once the run settles. */
   tokenUsage: TokenUsage | null;
   running: boolean;
+  note?: ReactNode;
 }) {
   const usageQuery = useThreadUsage(threadId);
-  if (!computer && !starting && !threadId) return null;
+  if (!computer && !starting && !threadId && !note) return null;
   return (
     <div className="flex w-full items-center justify-between gap-3 px-1 pt-1.5 text-xs text-(--color-text-tertiary) tabular-nums">
-      <div className="min-w-0">{(computer || starting) && <ComputerButton computer={computer} starting={starting} />}</div>
+      <div className="min-w-0">
+        {note
+          ? starting ? <StartingChip archived={starting === 'archived'} /> : note
+          : (computer || starting) && <ComputerButton computer={computer} starting={starting} />}
+      </div>
       {threadId && <UsageButton query={usageQuery} tokenUsage={tokenUsage} running={running} />}
     </div>
   );

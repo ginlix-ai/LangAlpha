@@ -11,8 +11,11 @@ while its card was pending does not run.
 import logging
 from typing import Any
 
+from langgraph.config import get_config
+
 from harness.agent.middleware.preapproval import PreapprovalMiddleware
 from harness.agent.pending_calls import runnable_calls
+from src.server.contracts.group_chat import teammate_call
 from src.tools.secretary._commands import HANDOFF_TOOL_NAME
 
 logger = logging.getLogger(__name__)
@@ -59,6 +62,17 @@ class StandingApprovalMiddleware(PreapprovalMiddleware):
         handoffs = [call["id"] for call in calls if call.get("name") in self.held_tools]
         if not handoffs:
             return None
-        approved = await standing_approval(self._user_id, AUTO_APPROVE_HANDOFFS)
+        # A teammate's call to the user's bot runs as the user, but the user
+        # approved in advance only their own agents' hand-offs.
+        approved = not teammate_call(_run_config()) and await standing_approval(
+            self._user_id, AUTO_APPROVE_HANDOFFS
+        )
         return {"preapproved_calls": handoffs if approved else []}
 
+
+def _run_config() -> dict[str, Any]:
+    """The config of the run this is called in; empty outside one."""
+    try:
+        return get_config()
+    except RuntimeError:
+        return {}
