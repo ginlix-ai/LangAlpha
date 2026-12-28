@@ -16,8 +16,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import pytest_asyncio
 
+from src.server.database.artifacts import ClaimedComment
 from src.server.database.search import index, read, tasks, vocabulary
 from src.server.database.search.scope import Scope
+from src.server.services.artifacts import comments
 from src.server.services.search import query
 from tests.integration.thread_fixtures import app_rows
 
@@ -486,6 +488,146 @@ async def test_a_turn_indexed_before_its_messages_were_read_is_read_again_once(w
     # Read, it held nothing a person sent, which is known from then on.
     await index.write_turns(thread, [index.IndexedTurn(run, "go", "", True, DAY)], read_at=read_at)
     assert await stale() == []
+
+
+def _send(note: str, words: list[str]) -> tuple[str, dict]:
+    """A send of file comments as its writer stores it: the block written for
+    the agent, and beside it what a reader is shown."""
+    claimed = [
+        ClaimedComment(
+            comment_id=str(n), artifact_id="a1", workspace_id="w1", kind="file",
+            path="reports/q3.html", place="reports/q3.html", title="Q3", number=n,
+            anchor={"kind": "element", "path": "#margin", "quote": "41%"}, delivered=[text],
+        )
+        for n, text in enumerate(words, 1)
+    ]
+    shown = comments.shown_send(note, claimed, reading="chat", parts=[])
+    return comments.render_message(note, claimed).text, shown.model_dump(mode="json")
+
+
+async def _comment_send(w, thread: str, index_: int, note: str, words: list[str]) -> str:
+    """One stored as a turn's message."""
+    content, shown = _send(note, words)
+    await w.run(
+        "INSERT INTO conversation_queries (conversation_query_id, conversation_thread_id,"
+        " turn_index, content, type, metadata, created_at)"
+        " VALUES (%s, %s, %s, %s, 'initial', %s::jsonb, %s)",
+        str(uuid.uuid4()), thread, index_, content, json.dumps({"artifact_comments": shown}), DAY,
+    )
+    return content
+
+
+async def _sent_to(w, thread: str, body: str) -> None:
+    """A comment a send carried to ``thread``, as the send leaves it."""
+    link, comment = str(uuid.uuid4()), str(uuid.uuid4())
+    await w.run(
+        "INSERT INTO share_links (code, workspace_id, kind, path, artifact_id)"
+        " VALUES (%s, %s, 'file', 'reports/q3.html', %s)", link[:12], w.own, link,
+    )
+    await w.run(
+        "INSERT INTO artifact_comments (comment_id, artifact_id, user_id, number, path, anchor,"
+        " delivery, sent_from, thread_id)"
+        " VALUES (%s, %s, %s, 1, 'reports/q3.html', '{}', 'sent', 'note', %s)", comment, link, MAYA, thread,
+    )
+    await w.run(
+        "INSERT INTO artifact_comment_messages (comment_id, seq, author, body, sent_at, request_key, thread_id)"
+        " VALUES (%s, 1, 'user', %s, NOW(), %s, %s)", comment, body, str(uuid.uuid4()), thread,
+    )
+
+
+async def test_a_send_of_comments_is_found_by_its_words_alone_and_read_again_once(world, monkeypatch):
+    from src.server.services.history import committed
+    from src.server.services.search.index import clean_text, index_turns
+
+    w = world
+    thread = await w.thread(w.own, "Memo")
+    long = "Say why the margin moved. " * 30 + "Cite the footnote."
+    quoted = '<quote source="chat">' + "cost " * 6_500 + "</quote> Compare these"
+    for n, (note, words) in enumerate([
+        ("Tighten the section", [long, "Check the filing"]),
+        ("", ["Round this to one decimal"]),
+        # The words themselves hold the tag, or lost some of a quote: neither
+        # says whether the row was read as words.
+        ("", ["Why does <file-comments> show here?"]),
+        (quoted, ["Shorten the caption"]),
+        # Cut inside the block's own tag.
+        ("x" * 31_988, ["Too far to reach"]),
+    ]):
+        # Indexed before the words were read: the row holds the block.
+        await w.turn(thread, n, clean_text(await _comment_send(w, thread, n, note, words)))
+    # Sent while a turn ran, where only the note was kept: here there was none.
+    during, other = await w.thread(w.own, "Chart"), await w.thread(w.own, "Notes")
+    ran = await w.turn(during, 0, "go")
+    block, shown = _send("", ["Label the axis"])
+    await _sent_to(w, during, "Label the axis")
+    await w.run("UPDATE thread_search_turns SET sent_during = '[]'::jsonb")
+    await w.turn(other, 0, "Why does <file-comments> show here?")
+
+    async def committed_texts(*_args, **_kwargs):
+        sent = committed.SentDuring("k-1", comments.sent_words(block, shown), MAYA, DAY)
+        return committed.CommittedTexts({}, frozenset(), sent={ran: [sent]})
+
+    monkeypatch.setattr(committed, "read_committed_texts", committed_texts)
+
+    async def stale() -> dict[str, list[int]]:
+        return {t.thread_id: t.turns for t in await index.walk_threads(limit=50) if t.turns}
+
+    assert await stale() == {thread: [0, 1, 2, 3, 4], during: [0]}
+    assert await _turns("anchor", thread_id=thread), "the tags are found while the rows are stale"
+
+    for each, turns in (await stale()).items():
+        await index_turns(each, turn_indexes=turns)
+
+    assert await stale() == {}
+    for tag in ("anchor", "41%", "reports"):
+        assert await _turns(tag, thread_id=thread) == []
+    # A long comment is found past where its chip is clipped.
+    for word, turn in (("tighten", 0), ("footnote", 0), ("filing", 0), ("caption", 3)):
+        assert [h.turn_index for h in await _turns(word, thread_id=thread)] == [turn], word
+    [alone] = await _turns("decimal", thread_id=thread)
+    assert (alone.turn_index, alone.snippet) == (1, "Round this to one decimal")
+    assert [h.thread_id for h in await _turns("axis")] == [during]
+
+    # A previous build still running writes the block back, and moves only the
+    # time it knows of.
+    await w.run(
+        "UPDATE thread_search_turns SET user_text = %s, read_at = read_at + interval '1 second'"
+        " WHERE conversation_thread_id = %s AND turn_index = 1", block, thread,
+    )
+    assert await stale() == {thread: [1]}
+
+
+async def test_a_walk_a_previous_build_saved_starts_over(world):
+    fresh = index.Walk(None, 0.0, False)
+    await world.run("UPDATE thread_search_walk SET words_slice_at = NULL")
+    assert await index.read_walk() == fresh, "one from before the words were read"
+
+    at = (DAY, str(uuid.uuid4()))
+    await index.save_walk(at, rest_s=60, finished=False)
+    assert (await index.read_walk()).after == at
+    await index.save_walk(None, rest_s=3600, finished=True)
+    walk = await index.read_walk()
+    assert walk.finished and walk.wait_s > 3000
+
+    # A previous build ends its own walk, and moves only the time it knows of.
+    await world.run(
+        "UPDATE thread_search_walk SET next_slice_at = now() + interval '1 day', finished_at = now()"
+    )
+    assert await index.read_walk() == fresh
+
+
+async def test_an_untitled_thread_is_named_by_the_words_sent_with_its_comments(world):
+    from src.server.database.conversation.threads_read import get_threads_for_user
+
+    w = world
+    noted, bare = await w.thread(w.own, ""), await w.thread(w.own, "")
+    await _comment_send(w, noted, 0, "Tighten this", ["Say why"])
+    await _comment_send(w, bare, 0, "", ["Say why", "Cite it"])
+    listed, _ = await get_threads_for_user(MAYA)
+    named = {str(t["conversation_thread_id"]): t["first_query_content"] for t in listed}
+    assert named == {noted: "Tighten this\n\nSay why", bare: "Say why\n\nCite it"}
+    found = (await query.search(MAYA, "cite", kinds=["threads"], limit=5)).threads
+    assert [(t.thread_id, t.title) for t in found] == [(bare, "Say why\n\nCite it")]
 
 
 async def test_without_tasks_a_report_neither_answers_nor_corrects(world):

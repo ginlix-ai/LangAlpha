@@ -248,7 +248,7 @@ async def threads_with_shared(
             LIMIT %(limit)s OFFSET %(offset)s
         ) t
         LEFT JOIN LATERAL (
-            SELECT q.content
+            SELECT {_sql.message_words()} AS content
             FROM conversation_queries q
             WHERE q.conversation_thread_id = t.conversation_thread_id
             ORDER BY q.turn_index ASC

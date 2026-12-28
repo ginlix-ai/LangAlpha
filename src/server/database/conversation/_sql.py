@@ -196,6 +196,21 @@ def not_side_chat(alias: str = "t") -> str:
         )))"""
 
 
+def message_words(alias: str = "q") -> str:
+    """What the person wrote in the message of query row ``alias``, as a list
+    or a title shows it. One sent with comments is stored as the block written
+    for the agent, so its words are the note and each comment's, from the
+    ``ShownSend`` beside it, which clips a long comment (``sent_words`` reads
+    them whole)."""
+    shown = f"{alias}.metadata->'artifact_comments'"
+    return f"""CASE WHEN jsonb_typeof({shown}) = 'object' THEN concat_ws(E'\\n\\n',
+            NULLIF(btrim({shown}->>'note', E' \\n\\t'), ''),
+            (SELECT string_agg(c.words #>> '{{}}', E'\\n\\n' ORDER BY c.place)
+             FROM jsonb_path_query({shown}, 'lax $.comments[*].text')
+                  WITH ORDINALITY AS c(words, place)))
+        ELSE {alias}.content END"""
+
+
 def first_query(*, untitled_only: bool = False) -> str:
     """The first message of thread ``t``, which an untitled thread shows as
     its title: a query for one row of one column, ``content``.
@@ -203,7 +218,7 @@ def first_query(*, untitled_only: bool = False) -> str:
     whose ``ON`` would read it for every thread first."""
     gate = "NULLIF(t.title, '') IS NULL AND " if untitled_only else ""
     return f"""
-        SELECT left(q.content, 120) AS content FROM conversation_queries q
+        SELECT left({message_words()}, 120) AS content FROM conversation_queries q
         WHERE {gate}q.conversation_thread_id = t.conversation_thread_id
         ORDER BY q.turn_index ASC LIMIT 1"""
 

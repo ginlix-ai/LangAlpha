@@ -49,6 +49,7 @@ from src.server.database.conversation.replay_rows import (
 )
 from src.server.database.pool import DATABASE_UNAVAILABLE
 from src.server.database.replay_facts import archived_stream
+from src.server.services.artifacts.comments import sent_words
 from src.server.services.history import slices
 from src.server.services.history.projector import (
     NOTICE_OPEN,
@@ -342,13 +343,16 @@ def _sent_during(items: Iterable[dict[str, Any]]) -> Iterator[SentDuring]:
         if entry_sender(entry) != "user" or not sent_as.isprintable():
             continue
         # A comment send's content is the block the agent read; its bubble
-        # shows the note alone.
+        # shows the note, and a chip for each comment.
         shown = entry.get("artifact_comments")
-        text = shown.get("note") if isinstance(shown, dict) else entry.get("content")
+        text = entry.get("content")
+        if isinstance(text, str) and isinstance(shown, dict):
+            text = sent_words(text, shown)
         if not isinstance(text, str) or not text.strip():
             continue
-        # One recorded as a member's is theirs whatever it says (``people_wrote``).
-        if text.startswith(NOTICE_OPEN) and MemberSender.of(entry) is None:
+        # A send of comments, or one recorded as a member's, is a person's
+        # whatever it says (``people_wrote``).
+        if text.startswith(NOTICE_OPEN) and not isinstance(shown, dict) and MemberSender.of(entry) is None:
             continue
         user_id, at = entry.get("user_id"), entry.get("timestamp")
         yield SentDuring(
