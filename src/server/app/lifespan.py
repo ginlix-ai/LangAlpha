@@ -984,6 +984,12 @@ async def _lifespan(
         await restart_drain.stop()
     except Exception as e:
         logger.warning(f"Error draining for restart: {e}")
+    # Then let those runs settle, before the steps below take the subagent
+    # registry, the computers and the sessions their endings still use.
+    try:
+        await LocalRunExecutor.get_instance().shutdown()
+    except Exception as e:
+        logger.error(f"Error settling runs for shutdown: {e}")
     # The packs' services next, in the reverse of the order they started,
     # while everything of the server's but its turn starters still runs.
     try:
@@ -1176,7 +1182,7 @@ async def _lifespan(
     except Exception as e:
         logger.debug(f"Error clearing global MCP registry: {e}")
 
-    # 6. Gracefully shutdown background workflows
+    # 6. Again, for a turn that slipped in while the steps above ran.
     try:
         manager = LocalRunExecutor.get_instance()
         await manager.shutdown()  # Uses shutdown_timeout from config.yaml

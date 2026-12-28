@@ -182,6 +182,8 @@ class LocalRunExecutor:
         # A stopped run's shielded teardown and finalize, which outlive its
         # task when a second cancel lands mid-teardown (``_shielded``).
         self._shielded_tasks: set[asyncio.Task] = set()
+        # When a shutdown stops waiting, set by its first call.
+        self._shutdown_deadline: float | None = None
 
         # Compaction/mutation admission gating is owned by ThreadMutationRunner
         # (v4 Phase 2.4): exclusive T(thread) + a Redis op-liveness key replace
@@ -390,67 +392,84 @@ class LocalRunExecutor:
                 pass
             logger.info("[LocalRunExecutor] Stopped cleanup task")
 
+    def _unsettled(self) -> set[asyncio.Task]:
+        """Every task that may still write a run's ending or its usage. By
+        task, not status: a run reads terminal before its finalize has written
+        what follows, its subagents' usage among it."""
+        from src.server.services.background_registry_store import (
+            BackgroundRegistryStore,
+        )
+
+        return {
+            *(
+                info.task
+                for info in self.executions.values()
+                if info.task is not None and not info.task.done()
+            ),
+            *self._shielded_tasks,
+            *(t for bucket in self._orphan_collectors.values() for t in bucket),
+            *subagent_collection.unfinished_collectors(),
+            *BackgroundRegistryStore.unfinished_bills(),
+        }
+
     async def shutdown(self, timeout: float | None = None):
-        """Gracefully shutdown background task manager."""
+        """Settle what this process still runs and record what it used.
+
+        A second call catches what started after the first, by the deadline
+        the first one set: whoever kills this process allows for one."""
         if timeout is None:
             timeout = get_shutdown_timeout()
+        loop = asyncio.get_running_loop()
+        if self._shutdown_deadline is None:
+            self._shutdown_deadline = loop.time() + timeout
         logger.info("[LocalRunExecutor] Starting graceful shutdown...")
 
         await self.stop_cleanup_task()
 
         async with self.task_lock:
-            running_tasks = [
-                (key, info)
+            running = [
+                key
                 for key, info in self.executions.items()
                 if info.status is LocalRunStatus.RUNNING
             ]
-
-        if not running_tasks:
-            logger.info("[LocalRunExecutor] No running workflows to cancel")
-            return
-
-        logger.info(
-            f"[LocalRunExecutor] Cancelling {len(running_tasks)} running workflows"
-        )
-
-        for (thread_id, run_id), _info in running_tasks:
+        for thread_id, run_id in running:
             # System shutdown, NOT a user stop: flush + kill subagents, but do
             # not persist the interrupted turn as a user-cancelled "Stopped".
             await self.signal_cancel(thread_id, run_id, user_initiated=False)
 
-        try:
-            async with asyncio.timeout(timeout):
-                for _key, info in running_tasks:
-                    if info.task and not info.task.done():
-                        try:
-                            await info.task
-                        except (asyncio.CancelledError, Exception):
-                            pass
-        except asyncio.TimeoutError:
-            logger.warning(
-                f"[LocalRunExecutor] Shutdown timeout after {timeout}s, "
-                f"forcing cancellation of stuck tasks"
+        while unsettled := self._unsettled():
+            _, waiting = await asyncio.wait(
+                unsettled, timeout=max(0.0, self._shutdown_deadline - loop.time())
             )
-            stuck_tasks = []
-            for key, info in running_tasks:
-                if info.task and not info.task.done():
-                    logger.warning(
-                        f"[LocalRunExecutor] Force-cancelling stuck task: {key}"
-                    )
-                    info.task.cancel()
-                    stuck_tasks.append(info.task)
-            if stuck_tasks:
-                try:
-                    async with asyncio.timeout(5.0):
-                        await asyncio.gather(*stuck_tasks, return_exceptions=True)
-                    logger.info(
-                        f"[LocalRunExecutor] Force-cancelled {len(stuck_tasks)} stuck tasks"
-                    )
-                except asyncio.TimeoutError:
+            if not waiting:
+                continue
+            # Forced only where the run has not ended: past that, a cancel
+            # could only cut off what it is writing. Read now, not from the
+            # list above: a run may have been admitted since.
+            stuck = [
+                info.task
+                for info in self.executions.values()
+                if info.status is LocalRunStatus.RUNNING
+                and info.task is not None
+                and not info.task.done()
+            ]
+            logger.warning(
+                f"[LocalRunExecutor] {len(waiting)} task(s) not settled in "
+                f"time; forcing {len(stuck)} stuck run(s)"
+            )
+            for task in stuck:
+                task.cancel()
+            if stuck:
+                _, hung = await asyncio.wait(
+                    stuck,
+                    timeout=max(0.0, self._shutdown_deadline + 5.0 - loop.time()),
+                )
+                if hung:
                     logger.error(
-                        f"[LocalRunExecutor] {len(stuck_tasks)} tasks did not respond "
-                        f"to force cancellation after 5s"
+                        f"[LocalRunExecutor] {len(hung)} tasks did not respond "
+                        f"to force cancellation"
                     )
+            break
 
         logger.info("[LocalRunExecutor] Shutdown complete")
 

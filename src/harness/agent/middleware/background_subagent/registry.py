@@ -551,6 +551,11 @@ class BackgroundTaskRegistry:
         bill.add_done_callback(_in_flight_bills.discard)
         await asyncio.shield(bill)
 
+    @staticmethod
+    def unfinished_bills() -> set[asyncio.Task]:
+        """The bills, of any thread's resumes, still being written."""
+        return set(_in_flight_bills)
+
     async def _bill(self, take: UsageTake) -> None:
         try:
             await self.usage_biller(self.thread_id, take)
