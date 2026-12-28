@@ -262,13 +262,16 @@ class Fetcher:
                 self.counts["block_refused"] += 1
                 return self._into_memory(fetch, start, stop, buf)
 
-            def sink(at: int, chunk: memoryview) -> None:
+            def wanted() -> None:
                 if self._cancel(fetch):
                     raise _Cancelled
+
+            def sink(at: int, chunk: memoryview) -> None:
+                wanted()
                 write_at(item.fd, chunk, at)
 
             try:
-                self.source.fetch(fetch.space, item.sha, start, stop, sink, buf)
+                self.source.fetch(fetch.space, item.sha, start, stop, sink, buf, wanted=wanted)
             except BaseException as exc:
                 # Nothing of a fetch that did not finish stays held.
                 cache.cut(item, fetch.first, fetch.last, fetch, n)
