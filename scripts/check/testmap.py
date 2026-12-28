@@ -32,6 +32,7 @@ from scripts.check.values import EFFECT, Holders, added_to, changed_names, descr
 
 # A map of another version is made again: raise it when what a map holds changes.
 # testmon starts over for another Python too.
+NO_MAP = "there is no test map yet"
 VERSION = f"11-{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
 # A change to one of these can change any test.
 EVERYTHING = ("pyproject.toml", "uv.lock")
@@ -140,7 +141,7 @@ class TestMap:
 
     def choose(self) -> Choice:
         if not self.usable():
-            return Choice(everything="there is no test map yet")
+            return Choice(everything=NO_MAP)
         added, removed = self.now.keys() - self.before.keys(), self.before.keys() - self.now.keys()
         changed = self.changed - added - removed
         tracked = {p for p in self.before.keys() & self.now.keys() if self.before[p].sha != self.now[p].sha} - changed

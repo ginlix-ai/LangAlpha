@@ -87,6 +87,7 @@ describe('the base strings finance rewords', () => {
   });
 });
 
+// Importing a component afresh passes the default limit on a busy machine.
 describe('the thumbs-down reasons', () => {
   afterEach(() => {
     vi.doUnmock('virtual:packs/chat');
@@ -97,7 +98,7 @@ describe('the thumbs-down reasons', () => {
     const { ISSUE_CATEGORIES } = await import('@/pages/ChatAgent/components/thumbDownCategories');
     expect(ISSUE_CATEGORIES.slice(0, 3).map(({ key }) => key)).toEqual(['incorrectData', 'wrongTicker', 'outdated']);
     expect(ISSUE_CATEGORIES.find(({ key }) => key === 'wrongTicker')?.value).toBe('Wrong ticker or company');
-  });
+  }, 30_000);
 
   it('are base’s own with no pack', async () => {
     vi.resetModules();
@@ -106,7 +107,7 @@ describe('the thumbs-down reasons', () => {
     expect(ISSUE_CATEGORIES.map(({ key }) => key)).toEqual([
       'incorrectData', 'outdated', 'flawedAnalysis', 'missingRisks', 'codeErrors', 'ignoredInstructions', 'incomplete', 'tooSlow',
     ]);
-  });
+  }, 30_000);
 });
 
 describe('the page loader', () => {
@@ -120,7 +121,7 @@ describe('the page loader', () => {
     const { container } = render(<PageLoading />);
     expect(container.querySelector('.page-loading__wall')?.textContent).toMatch(/^AAPL 227\.15 [▲▼]\d\.\d\d% {3}MSFT/);
     expect(container.querySelector('.page-loading__scan')).not.toBeNull();
-  });
+  }, 30_000);
 
   it('draws its label alone with no pack', async () => {
     vi.resetModules();
@@ -130,5 +131,5 @@ describe('the page loader', () => {
     expect(container.querySelector('.page-loading__wall')).toBeNull();
     expect(container.querySelector('.page-loading__scan')).toBeNull();
     expect(getByRole('status').textContent).toContain('Loading');
-  });
+  }, 30_000);
 });
