@@ -14,6 +14,7 @@ from harness.agent.middleware.model_resilience import (
     build_fallback_pairs,
 )
 from harness.config import AgentConfig
+from src.llms.client_copy import at_standard_speed
 from src.llms.model_identity import client_effort, client_label
 
 
@@ -25,9 +26,8 @@ class TurnModel:
     client: Any
     name: str
     guidance: str
-    #: What a subagent with no model of its own runs: ``client``, or on a
-    #: persistent turn the same model at its default level
-    #: (``AgentConfig.steady_llm_client``).
+    #: What a subagent with no model of its own runs: ``client``, or its
+    #: steady twin where it has one (``AgentConfig.steady_llm_client``).
     role_client: Any = None
 
     @property
@@ -65,6 +65,8 @@ def turn_model(
 
     guidance = turn_guidance(config, name)
     steady = None if background or llm_override is not None else config.steady_llm_client
+    if steady is None:
+        steady = at_standard_speed(client)
     for each in (client, steady):
         if each is not None:
             stamp_call_metadata(

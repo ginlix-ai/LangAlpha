@@ -588,8 +588,11 @@ class CompactionMiddleware(AgentMiddleware):
         prompt, tools and reasoning the transcript summarizer leaves out, and
         the summarizer stays the fallback. Its request is about half again the
         transcript's size, so on a cache gone cold it costs that much more;
-        that is taken for the warm case, the common one. A model picked for
-        compaction is the user's choice, and writes it instead.
+        that is taken for the warm case, the common one. A fast turn's is
+        written fast for the same reason: a model's two speeds keep separate
+        caches, so standard would read the whole conversation at full price.
+        A model picked for compaction is the user's choice, and writes it
+        instead.
         """
         return self._self_summary_on and not is_other_model(
             self._summarizer.model, request.model

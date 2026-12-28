@@ -36,6 +36,7 @@ from src.llms.endpoints import (
     url_host,
 )
 from src.llms.anthropic_betas import client_betas
+from src.llms.client_copy import copy_client
 from src.llms.operator_channel import tool_change_betas
 from src.llms.reasoning_lineage import ROUTE_ENDPOINT_SEP, lineage_for_route
 
@@ -146,11 +147,7 @@ def token_counting_client(model: Any, *, timeout: float) -> ChatAnthropic | None
         return None
     if "claude" not in (model.model or "").lower():
         return None
-    counting = model.model_copy(update={"max_retries": 0, "default_request_timeout": timeout})
-    # A copy carries the clients its source has built, with their retries.
-    for built in ("_client", "_async_client", "_client_params"):
-        counting.__dict__.pop(built, None)
-    return counting
+    return copy_client(model, max_retries=0, default_request_timeout=timeout)
 
 
 def _repointed(model: Any) -> bool:

@@ -620,11 +620,12 @@ class AgentConfig(BaseModel):
     # Who that credential bills, as a failed turn names it; set beside it.
     credential_payer: CredentialPayer | None = Field(default=None, exclude=True)
     subsidiary_llm_clients: dict[str, Any] = Field(default_factory=dict, exclude=True)
-    # The main model at its own default level, set only when the main client
-    # runs persistent reasoning. A persistent turn is the person's own: every
-    # role that would otherwise run a copy of the main client (a subagent with
-    # no model of its own, a summary, fetch) runs this instead, so one turn's
-    # day-long mode is never multiplied across its helpers.
+    # The main model without what only the person's own turn should run, set
+    # only when the main client has it: persistent reasoning (this is at the
+    # model's default level instead) or fast speed (this is at standard).
+    # Every role that would otherwise run a copy of the main client (a subagent
+    # with no model of its own, a summary, fetch) runs this, so one turn's
+    # day-long mode or higher price is never multiplied across its helpers.
     steady_llm_client: Any | None = Field(default=None, exclude=True)
     # Scaffolding level per role key, for the model that role actually runs.
     # Written alongside the clients above, because a role without a client of
@@ -890,8 +891,11 @@ class AgentConfig(BaseModel):
             background_auto_wait=kwargs.pop("background_auto_wait", False),
         )
 
+        from src.llms.client_copy import at_standard_speed
+
         # Set runtime data - store the LLM client directly
         config.llm_client = llm
+        config.steady_llm_client = at_standard_speed(llm)
 
         return config
 
@@ -958,7 +962,7 @@ class AgentConfig(BaseModel):
 
     def role_base_client(self) -> Any | None:
         """The client a role runs a copy of when it has none of its own: the
-        main client, or its steady twin on a persistent turn."""
+        main client, or its steady twin where it has one."""
         return self.steady_llm_client if self.steady_llm_client is not None else self.llm_client
 
     def prompt_guidance_for_role(self, role: str) -> str | None:

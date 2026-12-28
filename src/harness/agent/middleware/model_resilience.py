@@ -9,6 +9,8 @@ pair so that:
 - a context overflow moves on only to a fallback with a larger window, and
   otherwise goes up to compaction, the one thing that makes the request
   smaller, when the stack has compaction,
+- a call the model's fast id has no room for, or keeps failing, moves to the
+  same model at standard speed, and the turn stays there,
 - every retry and fallback switch is emitted as a custom stream event
   (``model_retry`` / ``model_fallback``) for the client to render, and
 - on total exhaustion the PRIMARY model's exception is re-raised with the full
@@ -58,7 +60,8 @@ from src.llms.error_classification import (
     is_stalled_stream,
     refuses_input,
 )
-from src.llms.provider_errors import is_terminal_refusal
+from src.llms.client_copy import at_standard_speed, runs_fast_id
+from src.llms.provider_errors import is_terminal_refusal, read_refusal
 from src.llms.input_transformations import (
     BY_DESIGN_DROPS,
     INPUT_TRANSFORMATIONS,
@@ -92,6 +95,11 @@ logger = structlog.get_logger(__name__)
 RESILIENCE_TRACE_ATTR = "__model_resilience__"
 
 _ERROR_SUMMARY_MAX_CHARS = 300
+
+# Why a fast id refuses a call it has no room for, whether its status says so
+# or an error inside a stream it had opened. Standard speed has limits of its
+# own, so the call moves there at once rather than waiting out a retry.
+_NO_ROOM = frozenset({"overloaded", "rate_limited"})
 
 _as_sent: ContextVar[bool] = ContextVar("model_resilience_as_sent", default=False)
 _fallback: ContextVar[Any] = ContextVar("model_resilience_fallback", default=None)
@@ -203,14 +211,18 @@ def _summarize_error(exc: BaseException) -> str:
 
 @dataclass(slots=True)
 class _Recovery:
-    """One more attempt on the same candidate: back off, or send a fixed request.
+    """One more attempt on the same candidate: back off, send a fixed request,
+    or leave its fast speed.
 
     ``request`` set means the payload was repaired rather than merely retried,
     which the caller records so it only escalates once per candidate.
+    ``slowed`` is the request at standard speed, which starts the candidate's
+    attempts over.
     """
 
     delay: float = 0.0
     request: ModelRequest | None = None
+    slowed: ModelRequest | None = None
 
 
 def _stamped(model: Any, key: str) -> str | None:
@@ -297,7 +309,10 @@ class ModelResilienceMiddleware(AgentMiddleware):
     """Retry + fallback across models with client-visible progress events.
 
     One instance is shared across the main and subagent stacks, so all loop
-    state is call-local.
+    state is call-local. The exception is ``_slowed``, the standard clients of
+    the models a turn left the fast speed of: an instance serves one turn, only
+    its main agent runs fast, and a fast id that failed one call would fail the
+    next.
     """
 
     state_schema = UnsentThinkingState
@@ -335,6 +350,7 @@ class ModelResilienceMiddleware(AgentMiddleware):
         # Whether a call on this model may take no fallback at all, judged per
         # call since the instance serves subagents on other models too.
         self.stands_alone = stands_alone
+        self._slowed: dict[str, Any] = {}
 
     # ------------------------------------------------------------------
     # Helpers
@@ -412,6 +428,7 @@ class ModelResilienceMiddleware(AgentMiddleware):
         request: ModelRequest,
         *,
         from_is_primary: bool,
+        to_speed: str | None = None,
     ) -> None:
         # Unlike retries, fallbacks must survive replay: push_ui_message
         # dual-writes the record to the custom stream (live SSE) and the
@@ -426,6 +443,9 @@ class ModelResilienceMiddleware(AgentMiddleware):
             "status_code": record.status_code,
             "attempts_on_from": record.attempts,
         }
+        # The model did not change, only how fast it runs.
+        if to_speed is not None:
+            props["to_speed"] = to_speed
         # A switch can change who pays, so the notice says who pays for the
         # model it moved to.
         if (paid_by := _stamped(to_client, "billing_type")) is not None:
@@ -481,6 +501,28 @@ class ModelResilienceMiddleware(AgentMiddleware):
             attempted=[r.model for r in records],
         )
         raise exc
+
+    def _at_open_speed(self, request: ModelRequest, target: ModelRequest, name: str) -> ModelRequest:
+        """``target``, the call ``request`` makes to candidate ``name``, at the
+        speed it may run. Fast is the main agent's alone: a subagent's own
+        model comes at standard speed, and so does a fallback it takes. The
+        main agent leaves it for the turn once a call on it failed."""
+        own = self.primary_client is None or request.model is self.primary_client
+        if own and name not in self._slowed:
+            return target
+        standard = self._slowed.get(name) if own else at_standard_speed(target.model)
+        return target if standard is None else target.override(model=standard)
+
+    def _leave_fast(
+        self, record: _AttemptRecord, req: ModelRequest, slowed: ModelRequest, *, from_is_primary: bool
+    ) -> None:
+        """Keeps the rest of the turn off a fast id that failed a call, and says
+        so in the transcript, since the composer still shows the speed picked."""
+        self._slowed[record.model] = slowed.model
+        self._emit_fallback(
+            record, record.model, slowed.model, req,
+            from_is_primary=from_is_primary, to_speed="standard",
+        )
 
     def _hands_up(self, exc: Exception) -> bool:
         return self.compacts_overflow and is_context_overflow(exc)
@@ -638,15 +680,29 @@ class ModelResilienceMiddleware(AgentMiddleware):
         reasoning, and a provider's summary read as its text instead is no
         smaller for certain. Whether the chain then moves on or hands it to
         compaction is the loop's call.
+
+        A fast id that fails for want of room, or for good, leaves the model at
+        standard speed to try before another model is. A refusal of the request
+        or the account is not about speed, so it is no reason to.
         """
         status, retryable = self._classify(exc)
         if is_context_overflow(exc):
             return status, None
-        if retryable and attempts > 1 and (is_stalled_stream(exc) or is_cut_stream(exc)):
-            retryable = False
-        if retryable and attempts <= self.max_retries:
-            return status, _Recovery(delay=self._calculate_delay(attempts - 1))
         missing_item = status == 404 and refuses_input(exc)
+        retry = (
+            retryable
+            and attempts <= self.max_retries
+            and not (attempts > 1 and (is_stalled_stream(exc) or is_cut_stream(exc)))
+        )
+        standard = at_standard_speed(req.model) if runs_fast_id(req.model) else None
+        if standard is not None:
+            refusal = read_refusal(exc)
+            unserved = status == 404 and not missing_item
+            full = refusal is not None and refusal.reason in _NO_ROOM
+            if unserved or (retryable and (full or not retry)):
+                return status, _Recovery(slowed=req.override(model=standard))
+        if retry:
+            return status, _Recovery(delay=self._calculate_delay(attempts - 1))
         if (
             not escalated
             and (status == 400 or missing_item)
@@ -720,7 +776,8 @@ class ModelResilienceMiddleware(AgentMiddleware):
         for index, (name, client) in enumerate(candidates):
             if not self._worth_trying(request, candidates[index], refused_at):
                 continue
-            req = request if client is None else request.override(model=client)
+            target = request if client is None else request.override(model=client)
+            req = self._at_open_speed(request, target, name)
             attempts = 0
             escalated = False
             stripped: list[str] = []
@@ -741,6 +798,13 @@ class ModelResilienceMiddleware(AgentMiddleware):
                             overflow = exc
                             refused_at = max(refused_at or 0, _window(req.model) or math.inf)
                         break
+                    if recovery.slowed is not None:
+                        self._leave_fast(
+                            _AttemptRecord(name, exc, status, attempts), req, recovery.slowed,
+                            from_is_primary=index == 0,
+                        )
+                        req, attempts = recovery.slowed, 0
+                        continue
                     self._emit_retry(name, attempts, exc, status, recovery.delay)
                     if recovery.request is not None:
                         stripped = _stripped_ids(req.messages, recovery.request.messages)
@@ -779,7 +843,8 @@ class ModelResilienceMiddleware(AgentMiddleware):
         for index, (name, client) in enumerate(candidates):
             if not self._worth_trying(request, candidates[index], refused_at):
                 continue
-            req = request if client is None else request.override(model=client)
+            target = request if client is None else request.override(model=client)
+            req = self._at_open_speed(request, target, name)
             attempts = 0
             escalated = False
             stripped: list[str] = []
@@ -800,6 +865,13 @@ class ModelResilienceMiddleware(AgentMiddleware):
                             overflow = exc
                             refused_at = max(refused_at or 0, _window(req.model) or math.inf)
                         break
+                    if recovery.slowed is not None:
+                        self._leave_fast(
+                            _AttemptRecord(name, exc, status, attempts), req, recovery.slowed,
+                            from_is_primary=index == 0,
+                        )
+                        req, attempts = recovery.slowed, 0
+                        continue
                     self._emit_retry(name, attempts, exc, status, recovery.delay)
                     if recovery.request is not None:
                         stripped = _stripped_ids(req.messages, recovery.request.messages)
