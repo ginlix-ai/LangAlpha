@@ -561,6 +561,46 @@ describe('Reconnect of a Linux helper', () => {
     expect(within(dialog).getByText('curl helper | sh')).toBeInTheDocument();
   });
 
+  it.each([
+    ['Windows (Ubuntu 24.04 LTS)', false, 'on-windows'],
+    // Added before its probe named Windows.
+    ['Ubuntu 24.04 LTS', true, 'on-windows'],
+    ['Ubuntu 24.04 LTS', false, 'npx it'],
+  ])('starts on the command for %s (WSL: %s)', async (distro, wsl, shown) => {
+    const health = { reason: 'silent', since: null, detail: { wsl }, helper_version: null, crashes_24h: 0, reported_at: null };
+    listWith(box({
+      start_failure: null,
+      ssh: { host: 'box', port: 22, username: 'dev', fingerprint: OLD_KEY, tunnel: true, tunnel_connected: false, helper: true, os: 'Linux', distro, health },
+    }));
+    mockMint.mockResolvedValue({
+      token: 'tok-re', linux_helper_pairing_code: 'abcd1234', script_url: 'https://api.example.com/s/script', command: 'curl one | sh',
+      linux_helper_command: 'curl helper | sh', cli_command: 'npx it', windows_command: 'on-windows',
+      expires_at: '2026-10-25T17:00:00Z', local_only: false,
+    });
+    mockPairing.mockResolvedValue(WAITING);
+    const user = userEvent.setup();
+    open();
+    await user.click(within(await boxCard()).getByRole('button', { name: 'Reconnect…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Reconnect build box' });
+    expect(await within(dialog).findByText(shown)).toBeInTheDocument();
+    // A Linux machine has no Windows to run one in.
+    expect(!!within(dialog).queryByRole('button', { name: 'Windows' })).toBe(shown === 'on-windows');
+  });
+
+  it('shows no commands for a service while the one to run is on its way', async () => {
+    listWith(box({
+      start_failure: null,
+      ssh: { host: 'box', port: 22, username: 'dev', fingerprint: OLD_KEY, tunnel: true, tunnel_connected: false, helper: true, os: 'Linux', distro: 'Windows (Ubuntu 24.04 LTS)' },
+    }));
+    mockMint.mockReturnValue(new Promise(() => {}));
+    const user = userEvent.setup();
+    open();
+    await user.click(within(await boxCard()).getByRole('button', { name: 'Reconnect…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Reconnect build box' });
+    expect(await within(dialog).findByText('Getting your command...')).toBeInTheDocument();
+    expect(within(dialog).queryByTestId('reconnect-helper')).toBeNull();
+  });
+
   it("shows the helper's own commands with the minted URL, where the server hosts no helper", async () => {
     listWith(box({
       start_failure: NOT_CONNECTED,

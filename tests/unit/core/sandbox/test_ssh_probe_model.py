@@ -20,6 +20,7 @@ from harness.core import claude_code_managed
 from harness.core.claude_code_managed import claude_code_managed_sh
 from harness.core.sandbox.providers.ssh import (
     _PROBE_SCRIPT,
+    MACHINE_FACTS_SCRIPT,
     IS_MUSL_SH,
     musl_unsupported,
     _mac_model,
@@ -108,6 +109,21 @@ def test_a_glibc_machine_is_supported():
 def test_the_libc_line_says_nothing_on_a_glibc_machine():
     out = subprocess.run(["sh", "-c", IS_MUSL_SH + _LIBC_LINE], capture_output=True, text=True, check=True)
     assert out.stdout == ""
+
+
+@pytest.mark.parametrize(
+    ("release", "windows"),
+    [("6.6.87.2-microsoft-standard-WSL2", True), ("4.4.0-19041-Microsoft", True), ("6.8.0-51-generic", False)],
+)
+def test_a_wsl_machine_is_told_as_the_windows_pc_it_is(tmp_path, release, windows):
+    uname = tmp_path / "uname"
+    uname.write_text(f'#!/bin/sh\n[ "$1" = -r ] && echo {release} || echo Linux\n')
+    uname.chmod(0o755)
+    out = subprocess.run(
+        ["sh", "-c", MACHINE_FACTS_SCRIPT], capture_output=True, text=True, env={"PATH": f"{tmp_path}:/usr/bin:/bin"}
+    )
+    distro = next(line for line in out.stdout.splitlines() if line.startswith("distro="))
+    assert distro.startswith("distro=Windows (") is windows
 
 
 @pytest.fixture
