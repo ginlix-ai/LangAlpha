@@ -172,7 +172,7 @@ describe('a feed replay\'s own bars', () => {
     fetchReplayTape.mockResolvedValue({ bars: bars(500) });
     // The chart's own bars start well after the window.
     const liveTape = { current: bars(1000).slice(450) };
-    const request = (): ReplayRequest => ({ feed: FEED, status: 'ready', onExit: () => {} });
+    const request = (): ReplayRequest => ({ account: 'run-12', feed: FEED, status: 'ready', onExit: () => {} });
     const { rerender } = mount(request(), liveTape);
     await act(async () => {});
     expect(session().getState()).toMatchObject({ status: 'ready', idx: 400 });
@@ -184,6 +184,38 @@ describe('a feed replay\'s own bars', () => {
     expect(session().getState()).toMatchObject({ status: 'ready', idx: 400 });
     expect(fetchReplayTape).toHaveBeenCalledTimes(1);
   });
+
+  it('reads nothing again on coming back to a symbol', async () => {
+    fetchReplayTape.mockImplementation(() => Promise.resolve({ bars: bars(500), priceTreatment: 'split_adjusted' }));
+    mount({ account: 'run-12', feed: FEED, status: 'ready', onExit: () => {} }, { current: bars(1000).slice(450) });
+    await act(async () => {});
+    for (const symbol of ['MSFT', 'AAPL']) {
+      await act(async () => {
+        session().setContext({ symbol, interval: '1day' });
+        session().liveLoaded('split_adjusted');
+        session().redraw();
+      });
+      expect(session().getState()).toMatchObject({ status: 'ready', idx: 400, symbol });
+    }
+    expect(fetchReplayTape.mock.calls.map(([ask]) => ask.symbol)).toEqual(['AAPL', 'MSFT']);
+  });
+});
+
+it('reads the bars of an account still going on again each time, keeping none', async () => {
+  fetchReplayTape.mockImplementation(() => Promise.resolve({ bars: bars(500) }));
+  const feed: ReplayFeed = {
+    title: 'Run', interval: '1day', currency: 'USD', start: at(400), end: at(420), symbols: ['AAPL'],
+    fills: { time: [], symbol: [], qty: [] }, ledger: { time: [at(400)], equity: [10000] }, open: { since: at(420), asOf: at(420), refresh: 60 },
+  };
+  const request = (): ReplayRequest => ({ account: 'run-12', feed, status: 'ready', onExit: () => {} });
+  const { rerender } = mount(request(), { current: bars(1000).slice(450) });
+  await act(async () => {});
+  expect(session().getState()).toMatchObject({ status: 'ready', idx: 400 });
+  rerender(null);
+  rerender(request());
+  await act(async () => {});
+  expect(session().getState()).toMatchObject({ status: 'ready', idx: 400 });
+  expect(fetchReplayTape).toHaveBeenCalledTimes(2);
 });
 
 it('does not read bars that failed again, whatever the app retries', async () => {
@@ -195,7 +227,7 @@ it('does not read bars that failed again, whatever the app retries', async () =>
     title: 'Run', interval: '1day', start: at(400), end: at(420), symbols: ['AAPL'],
     fills: { time: [], symbol: [], qty: [] }, ledger: { time: [at(400)], equity: [10000] },
   };
-  const request: ReplayRequest = { feed, status: 'ready', onExit: () => {} };
+  const request: ReplayRequest = { account: 'run-12', feed, status: 'ready', onExit: () => {} };
   render(<QueryClientProvider client={client}><Chart request={request} liveTape={{ current: bars(1000).slice(450) }} /></QueryClientProvider>);
   for (let i = 0; i < 5; i++) await act(async () => { await vi.advanceTimersByTimeAsync(10); });
   expect(session().getState()).toMatchObject({ status: 'error', error: 'bars' });
@@ -207,7 +239,7 @@ describe('charts sharing a read of their bars', () => {
     title: 'Run', interval: '1day', currency: 'USD', start: at(400), end: at(420), symbols: ['AAPL'],
     fills: { time: [], symbol: [], qty: [] }, ledger: { time: [at(400)], equity: [10000] },
   };
-  const request = (): ReplayRequest => ({ feed: FEED, status: 'ready', onExit: () => {} });
+  const request = (): ReplayRequest => ({ account: 'run-12', feed: FEED, status: 'ready', onExit: () => {} });
 
   function two() {
     let resolve!: (tape: ReplayTape) => void;

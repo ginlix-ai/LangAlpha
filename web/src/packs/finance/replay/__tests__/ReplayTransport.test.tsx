@@ -300,7 +300,7 @@ describe('feed replay', () => {
     const { host, session } = setup(FEED_BARS);
     const onExit = vi.fn(() => session.setRequest(null));
     const onSymbol = vi.fn();
-    act(() => session.setRequest({ feed: FEED, status: 'ready', onExit, onSymbol }));
+    act(() => session.setRequest({ account: 'run-12', feed: FEED, status: 'ready', onExit, onSymbol }));
     return { host, session, onExit, onSymbol };
   }
 
@@ -386,10 +386,10 @@ describe('feed replay', () => {
 
   it('waits on a feed still loading and says when it failed', () => {
     const { session } = setup();
-    act(() => session.setRequest({ feed: null, status: 'loading', onExit: () => {} }));
+    act(() => session.setRequest({ account: 'run-12', feed: null, status: 'loading', onExit: () => {} }));
     render(<ReplayTransport session={session} colors={COLORS} />);
     expect(screen.getByText('Loading the replay…')).toBeTruthy();
-    act(() => session.setRequest({ feed: null, status: 'error', onExit: () => {} }));
+    act(() => session.setRequest({ account: 'run-12', feed: null, status: 'error', onExit: () => {} }));
     expect(screen.getByText('This replay could not be loaded.')).toBeTruthy();
   });
 });

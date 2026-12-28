@@ -23,14 +23,14 @@ import { queryKeys } from '@/lib/queryKeys';
 import { createValueStore } from '@/lib/valueStore';
 import { createThemeResolver, useThemeTokens } from '@/lib/themeTokens';
 import type { ResolvedTheme } from '@/contexts/ThemeContext';
-import { ReplaySession, type ReplayRequest, type ReplayTapeLoader } from './ReplaySession';
+import { ReplaySession, type ReplayRequest } from './ReplaySession';
 import type { ReplayLabels } from './ReplayBrackets';
 import { ReplayTransport } from './ReplayTransport';
 import { ReplayReadout } from './ReplayReadout';
 import { formatBarTime, formatReplayPercent, formatReplayQty } from './replayFormat';
 import { releaseClicked } from './replayKeys';
 import { quoteAsOf } from './replayQuote';
-import { fetchDailyCloses, fetchReplayTape } from './replayTape';
+import { fetchDailyCloses, fetchReplayTape, type ReplayTapeLoader } from './replayTape';
 import { isDailyInterval, type ReplayQuote } from './replayModel';
 import type { ChartReplayView, ChartReplayViewStore } from './chartReplayView';
 import type { TimelineColors } from './ReplayTimeline';
@@ -62,6 +62,8 @@ function cachedTapeLoader(queryClient: QueryClient): ReplayTapeLoader {
   if (!counts) tapeConsumers.set(queryClient, (counts = new Map()));
   const waiting = counts;
   return ({ signal, ...ask }) => {
+    // The newest bars of an account still going on are still forming: kept, they would freeze.
+    if (ask.fresh) return fetchReplayTape({ ...ask, signal });
     const queryKey: QueryKey = queryKeys.chartReplay.tape(ask.symbol, ask.interval, ask.chartTz ?? null, ask.start, ask.end, ask.priceTreatment ?? null);
     const hash = hashKey(queryKey);
     waiting.set(hash, (waiting.get(hash) ?? 0) + 1);

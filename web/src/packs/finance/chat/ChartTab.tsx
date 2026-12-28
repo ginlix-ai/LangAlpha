@@ -106,15 +106,17 @@ export function ChartTab({ spec, tabId: id, workspaceId, onChange, onRetarget, o
     const { replay: _left, ...live } = spec;
     onChange(live);
   }, [spec, onChange]);
+  const account = fed?.account;
   const status = fed?.status;
   const feedError = fed?.error ?? null;
-  const replayRequest = useMemo<ReplayRequest | null>(() => (status ? {
+  const replayRequest = useMemo<ReplayRequest | null>(() => (account && status ? {
+    account,
     feed,
     status,
     error: feedError,
     onExit: leaveReplay,
     onSymbol: onSwitchSymbol,
-  } : null), [status, feed, feedError, leaveReplay, onSwitchSymbol]);
+  } : null), [account, status, feed, feedError, leaveReplay, onSwitchSymbol]);
 
   const headerActions = useMemo(() => (
     <>

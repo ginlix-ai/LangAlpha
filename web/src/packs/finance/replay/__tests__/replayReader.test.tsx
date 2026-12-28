@@ -79,7 +79,7 @@ const series = {
 
 function Chart({ feed, bars, interval, code }: { feed: ReplayFeed; bars: ChartBar[]; interval: string; code: string }) {
   const [liveTape] = React.useState(() => ({ current: bars }));
-  const [request] = React.useState(() => ({ feed, status: 'ready' as const, onExit: () => {} }));
+  const [request] = React.useState(() => ({ account: 'run-12', feed, status: 'ready' as const, onExit: () => {} }));
   const replay = useChartReplay({
     request, symbol: 'AAPL', interval, theme: 'dark', chartRef: refs.chart, seriesRef: refs.series, containerRef: refs.container,
     liveTape, enabled: true, priceFormat: { code, places: 2 },

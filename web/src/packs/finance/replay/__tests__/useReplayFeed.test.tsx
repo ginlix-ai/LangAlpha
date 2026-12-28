@@ -46,7 +46,7 @@ describe('a replay feed', () => {
     load.mockResolvedValue(feed('run'));
     const c = client();
     const { result } = renderHook(() => useReplayFeed(ASK, 'ws'), { wrapper: wrap(c) });
-    expect(result.current).toEqual({ status: 'loading', feed: null });
+    expect(result.current).toEqual({ account: expect.any(String), status: 'loading', feed: null });
     expect(load).not.toHaveBeenCalled();
     act(() => { c.setQueryData(queryKeys.features.list(), { packs: ['finance'] }); });
     await waitFor(() => expect(result.current?.status).toBe('ready'));
@@ -65,7 +65,7 @@ describe('a replay feed', () => {
     load.mockResolvedValue({ ...feed('run'), symbols: ['700.HK', '0700.HK'] });
     const c = client(['finance']);
     const { result } = renderHook(() => useReplayFeed(ASK, 'ws'), { wrapper: wrap(c) });
-    await waitFor(() => expect(result.current).toEqual({ status: 'error', feed: null, error: null }));
+    await waitFor(() => expect(result.current).toEqual({ account: expect.any(String), status: 'error', feed: null, error: null }));
     expect(load).toHaveBeenCalledTimes(1);
   });
 
@@ -73,15 +73,15 @@ describe('a replay feed', () => {
     load.mockRejectedValueOnce(new TabFeedNotFound('run-12', 'Run 12 was deleted.'));
     const c = client(['finance']);
     const missing = renderHook(() => useReplayFeed(ASK, 'ws'), { wrapper: wrap(c) });
-    await waitFor(() => expect(missing.result.current).toEqual({ status: 'error', feed: null, error: 'Run 12 was deleted.' }));
+    await waitFor(() => expect(missing.result.current).toEqual({ account: expect.any(String), status: 'error', feed: null, error: 'Run 12 was deleted.' }));
     expect(load).toHaveBeenCalledTimes(1);
 
     load.mockRejectedValueOnce(new TabFeedNotFound('run-14'));
     const wordless = renderHook(() => useReplayFeed({ ...ASK, ref: 'run-14' }, 'ws'), { wrapper: wrap(c) });
-    await waitFor(() => expect(wordless.result.current).toEqual({ status: 'error', feed: null, error: null }));
+    await waitFor(() => expect(wordless.result.current).toEqual({ account: expect.any(String), status: 'error', feed: null, error: null }));
 
     load.mockRejectedValue(new Error('socket closed'));
     const failed = renderHook(() => useReplayFeed({ ...ASK, ref: 'run-13' }, 'ws'), { wrapper: wrap(c) });
-    await waitFor(() => expect(failed.result.current).toEqual({ status: 'error', feed: null, error: null }), { timeout: 3000 });
+    await waitFor(() => expect(failed.result.current).toEqual({ account: expect.any(String), status: 'error', feed: null, error: null }), { timeout: 3000 });
   });
 });

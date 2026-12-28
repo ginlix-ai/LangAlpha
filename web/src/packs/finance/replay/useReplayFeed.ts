@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { hashKey, useQuery } from '@tanstack/react-query';
 import { useSettledServerPacks } from '@/hooks/useServerPacks';
 import { queryKeys } from '@/lib/queryKeys';
 import { TabFeedNotFound, tabSource, type TabFeedAsk } from '@/lib/tabSources';
@@ -6,6 +6,8 @@ import { CHART_TAB } from '../chat/chartTabName';
 import { loadReplayFeed, replayFeedRetryable, type ReplayFeed } from './replayFeed';
 
 export interface ReplayFeedState {
+  /** What the feed is of: its (workspace, source, ref), as one string. */
+  account: string;
   status: 'loading' | 'ready' | 'error';
   feed: ReplayFeed | null;
   /** With `error`, the source's own words, from a feed it does not have (`TabFeedNotFound`); null for any other failure. */
@@ -24,17 +26,19 @@ export interface ReplayFeedState {
  */
 export function useReplayFeed(ask: TabFeedAsk | undefined, workspaceId: string | undefined): ReplayFeedState | null {
   const offered = useSettledServerPacks();
+  const queryKey = ask ? queryKeys.chartReplay.feed(workspaceId ?? null, ask.source, ask.ref) : queryKeys.chartReplay.all;
   const query = useQuery({
-    queryKey: ask ? queryKeys.chartReplay.feed(workspaceId ?? null, ask.source, ask.ref) : queryKeys.chartReplay.all,
+    queryKey,
     queryFn: ({ signal }) => loadReplayFeed(ask!, { offered, workspaceId, signal }),
     enabled: !!ask && offered !== undefined,
     staleTime: Infinity,
     retry: (count, error) => replayFeedRetryable(error) && count < 1,
   });
   if (!ask) return null;
-  if (offered === undefined) return { status: 'loading', feed: null };
-  if (!tabSource(CHART_TAB, ask.source, offered)) return { status: 'error', feed: null, error: null };
-  if (query.data) return { status: 'ready', feed: query.data };
-  if (!query.isError) return { status: 'loading', feed: null };
-  return { status: 'error', feed: null, error: query.error instanceof TabFeedNotFound ? query.error.words ?? null : null };
+  const account = hashKey(queryKey);
+  if (offered === undefined) return { account, status: 'loading', feed: null };
+  if (!tabSource(CHART_TAB, ask.source, offered)) return { account, status: 'error', feed: null, error: null };
+  if (query.data) return { account, status: 'ready', feed: query.data };
+  if (!query.isError) return { account, status: 'loading', feed: null };
+  return { account, status: 'error', feed: null, error: query.error instanceof TabFeedNotFound ? query.error.words ?? null : null };
 }
