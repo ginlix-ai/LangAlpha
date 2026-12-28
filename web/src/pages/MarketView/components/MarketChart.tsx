@@ -886,6 +886,9 @@ const MarketChart = React.memo(function MarketChart({
         borderColor: t0.grid,
         // Only very short daily histories need space before the first bar.
         fixLeftEdge: true,
+        // A panel opening beside the chart keeps the dates in view, not the
+        // width of a candle, which would push them out of a narrower plot.
+        lockVisibleTimeRangeOnResize: true,
         timeVisible: true,
         secondsVisible: false,
       },

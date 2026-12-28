@@ -2,16 +2,10 @@ import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { mapSnapshotToStockQuote, fetchCompanyOverview, fetchAnalystData } from '../utils/api';
 import { useQuote } from '@/lib/quotes';
-import { isIndexFamilySpelling, isUSEquity } from '@/lib/bars/exchanges';
+import { isIndexFamilySpelling } from '@/lib/bars/exchanges';
 import { marketStatusQuery, type MarketStatusData } from '@/lib/marketUtils';
 import type { StockInfo, RealTimePrice, SnapshotData } from '@/types/market';
 import type { CompanyOverviewArtifact } from '@/lib/quotes/overview';
-
-interface UseStockDataOptions {
-    selectedStock: string | null;
-    /** The socket is connected and has a current print for this symbol. */
-    streamsLive: boolean;
-}
 
 interface AnalystOverlayData {
     priceTargets: {
@@ -44,20 +38,15 @@ export interface UseStockDataReturn {
  * Uses TanStack Query to automatically handle AbortControllers, background refetching,
  * polling intervals, and aggressive caching out-of-the-box.
  */
-export function useStockData({
-    selectedStock,
-    streamsLive,
-}: UseStockDataOptions): UseStockDataReturn {
+export function useStockData(selectedStock: string | null): UseStockDataReturn {
     // 1. Stock Quote & Snapshot — sourced from the unified quote layer so this
     //    symbol shares one cache entry (and one poll) with the sidebar watchlist
     //    / portfolio showing it, and stays consistent with WS write-through.
     const { quote, isLoading: quoteLoading } = useQuote(selectedStock, {
         isIndex: isIndexFamilySpelling(selectedStock),
-        // The socket streams US equities only, so it stands in for the poll
-        // only there, and only while it is printing this symbol: once its
-        // print ages out the header reads this row again, which must be fresh.
-        // A CN/HK listing or an index keeps polling every 60s.
-        refetchInterval: streamsLive && isUSEquity(selectedStock) ? false : 60000,
+        // Polled while the socket streams the symbol too: a tick carries no
+        // volume or previous close, and the header shows the tick's own price.
+        refetchInterval: 60000,
         staleTime: 1000 * 10, // 10s fresh cache
     });
 

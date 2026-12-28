@@ -136,6 +136,44 @@ describe('QuoteBatcher', () => {
   });
 });
 
+describe('a snapshot that answers after a trade streamed', () => {
+  const key = queryKeys.quote.detail('AAPL');
+  const answer = async (held: object, wire: object) => {
+    const client = new QueryClient();
+    client.setQueryData(key, { symbol: 'AAPL', ...held });
+    mockGetSnapshotStocks.mockResolvedValue({ snapshots: [{ symbol: 'AAPL', ...wire }] });
+    const resolved = await getQuoteBatcher(client).request('AAPL');
+    expect(client.getQueryData(key)).toEqual(resolved);
+    return resolved;
+  };
+  const held = { price: 112, change: 12, change_percent: 12, volume: 1, liveTrade: { timestamp: 2_000, price: 112 } };
+
+  it('keeps the newer trade and brings the figures a trade does not carry', async () => {
+    expect(await answer(held, { price: 100, change: 0, change_percent: 0, volume: 9, as_of: 1_000 }))
+      .toMatchObject({ price: 112, change: 12, change_percent: 12, volume: 9, liveTrade: { price: 112 }, snapshotPrice: 100 });
+  });
+
+  it('orders itself by its last trade, not by a later bid or ask', async () => {
+    expect(await answer(held, { price: 110, as_of: 3_000, last_trade_at: 1_000 })).toMatchObject({ price: 112, change: 12 });
+  });
+
+  it('stands whole once its previous close moves to a new session', async () => {
+    expect(await answer({ ...held, previous_close: 100 }, { price: 109, change: -1, previous_close: 110, as_of: 1_000 }))
+      .toMatchObject({ price: 109, change: -1 });
+  });
+
+  it('replaces a trade no newer than itself', async () => {
+    const row = await answer(held, { price: 113, change: 13, change_percent: 13, volume: 9, as_of: 2_000 });
+    expect(row).toMatchObject({ price: 113, change: 13 });
+    expect(row?.liveTrade).toBeUndefined();
+  });
+
+  it('takes the close of a regular-only row from the snapshot under an after-hours trade', async () => {
+    expect(await answer({ ...held, regular_only: true, regular_close: 109 }, { price: 110, regular_only: true, as_of: 1_000 }))
+      .toMatchObject({ price: 112, regular_close: 110 });
+  });
+});
+
 describe('writeQuoteFromWs', () => {
   let client: QueryClient;
 

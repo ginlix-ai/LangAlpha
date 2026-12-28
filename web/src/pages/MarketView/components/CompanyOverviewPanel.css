@@ -1,5 +1,4 @@
 .company-overview-panel {
-  width: 380px;
   flex-shrink: 0;
   height: 100%;
   /* On the page's ground beside the open card styles' edge. */
@@ -53,6 +52,12 @@
   color: var(--color-text-secondary);
   font-size: 0.8125rem;
   gap: 8px;
+}
+
+.company-overview-as-of {
+  margin: 10px 0 4px;
+  font-size: 0.6875rem;
+  color: var(--color-text-tertiary);
 }
 
 .company-overview-note {

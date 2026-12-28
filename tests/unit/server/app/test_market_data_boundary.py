@@ -133,6 +133,35 @@ class TestListingSymbol:
 
 class TestOverviewCacheHit:
     @pytest.mark.asyncio
+    async def test_a_cached_overview_keeps_the_time_it_was_read(self, monkeypatch):
+        from src.server.app import market_data
+        from src.tools.market_data import company
+        from src.utils.cache import redis_cache
+
+        async def _fetch(symbol):
+            return {"symbol": symbol, "performance": {"1D": 1.2}}
+
+        class _Cache:
+            entry = None
+
+            async def get(self, key):
+                return self.entry
+
+            async def set(self, key, value, ttl):
+                self.entry = value
+
+        cache = _Cache()
+        monkeypatch.setattr(company, "fetch_company_overview_data", _fetch)
+        monkeypatch.setattr(redis_cache, "get_cache_client", lambda: cache)
+
+        monkeypatch.setattr(market_data.time, "time", lambda: 1000.0)
+        await market_data.get_company_overview("AAPL", user_id="u1")
+        monkeypatch.setattr(market_data.time, "time", lambda: 1200.0)
+        hit = await market_data.get_company_overview("AAPL", user_id="u1")
+
+        assert hit.asOfTs == 1_000_000
+
+    @pytest.mark.asyncio
     async def test_a_cached_quote_is_measured_when_served(self, monkeypatch):
         """A label measured when the overview was cached would keep calling an
         aging print live for the entry's whole lifetime."""

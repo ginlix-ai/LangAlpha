@@ -1,9 +1,15 @@
 import { QueryClient } from '@tanstack/react-query';
 import { act, waitFor } from '@testing-library/react';
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { queryKeys } from '@/lib/queryKeys';
 import { renderHookWithProviders } from '@/test/utils';
+import { writeQuoteFromWs } from '../quoteWriteThrough';
 import { useQuotes } from '../useQuotes';
+
+const fetchSnapshotBatch = vi.hoisted(() => vi.fn());
+vi.mock('../snapshotApi', () => ({ fetchSnapshotBatch }));
+
+afterEach(() => { vi.useRealTimers(); });
 
 it('shows the latest price when two updates share a timestamp', async () => {
   const queryClient = new QueryClient();
@@ -21,4 +27,23 @@ it('shows the latest price when two updates share a timestamp', async () => {
     queryClient.setQueryData(key, { symbol: 'AAPL', price: 11 }, { updatedAt });
   });
   await waitFor(() => expect(result.current.quotes.AAPL?.price).toBe(11));
+});
+
+it('polls a symbol on its interval while two sockets write each second\'s trade to its row', async () => {
+  vi.useFakeTimers();
+  let volume = 0;
+  fetchSnapshotBatch.mockImplementation(async () => ({ snapshots: [{ symbol: 'AAPL', price: 10, volume: ++volume }] }));
+  const queryClient = new QueryClient();
+  const symbols = ['AAPL'];
+  const { result } = renderHookWithProviders(() => useQuotes(symbols, { refetchInterval: 60_000 }), { queryClient });
+
+  const trade = () => writeQuoteFromWs(queryClient, 'AAPL', {
+    price: 11, change: 1, changePercent: 1, liveTrade: { timestamp: Math.floor(Date.now() / 1_000) * 1_000, price: 11 },
+  });
+  const sockets = [setInterval(trade, 1_000), setTimeout(() => sockets.push(setInterval(trade, 1_000)), 150)];
+  await act(() => vi.advanceTimersByTimeAsync(200_000));
+  sockets.forEach(clearInterval);
+
+  expect(fetchSnapshotBatch).toHaveBeenCalledTimes(4);
+  expect(result.current.quotes.AAPL?.volume).toBe(4);
 });

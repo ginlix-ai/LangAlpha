@@ -102,7 +102,6 @@ function MarketChartSurfaceInner({
   // reads it; the chart resets it to null on a symbol switch.
   const [marketPhase, setMarketPhase] = useState<string | null>(null);
   const wsHasData = wsPrices.has(symbol);
-  const streamsLive = wsStatus === 'connected' && wsHasData;
 
   const {
     stockInfo,
@@ -111,7 +110,7 @@ function MarketChartSurfaceInner({
     overviewData,
     overlayData,
     marketStatus,
-  } = useStockData({ selectedStock: symbol, streamsLive });
+  } = useStockData(symbol);
 
   // Subscribe to the live feed for this symbol.
   useEffect(() => {
