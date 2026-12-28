@@ -742,26 +742,19 @@
       "detail": {
         "asleep": "It reconnects when it wakes.",
         "shut_down": "It reconnects once it's turned on.",
-        "stopped": "Its helper stopped. It reconnects once the helper runs again.",
-        "silent": "It may be off or offline. If it's on, run {{command}} there.",
+        "stopped": "If the computer is on, reconnect it.",
+        "silent": "It may be off or offline. If it's on, reconnect it.",
         "updating": "It reconnects once the update finishes.",
-        "removed": "Its helper was removed, so it can't connect.",
-        "blocked": "It can't reach the connection server, which the network may block. Run {{command}} there.",
-        "failing": "Its helper says {{why}}. Run {{command}} there.",
-        "failingError": "Its last try failed ({{error}}). Run {{command}} there.",
-        "failingNoWhy": "Run {{command}} there to see why."
-      },
-      "folderPlaceholder": "folder",
-      "detailRemoteControl": {
-        "stopped": "Its helper stopped: the Mac restarted or shut down, or Remote control was turned off. It reconnects once someone logs in on the Mac and Remote control is on.",
-        "silent": "It may be off or offline. Check that it's on and online, and that {{brand}} is still installed there with Remote control on.",
+        "removed": "Its helper was removed. Reconnect it to put the helper back.",
         "blocked": "It can't reach the connection server, which the network may block. See its checks in the computer's details.",
         "failing": "Its helper says {{why}}. See its checks in the computer's details.",
         "failingError": "Its last try failed ({{error}}). See its checks in the computer's details.",
         "failingNoWhy": "See its checks in the computer's details to find out why."
       },
-      "detailScript": {
-        "silent": "It may be off or offline. If it's on, check that its tunnel's service is running, and see {{log}} there for why it can't connect."
+      "folderPlaceholder": "folder",
+      "detailRemoteControl": {
+        "stopped": "Its helper stopped: the Mac restarted or shut down, or Remote control was turned off. It reconnects once someone logs in on the Mac and Remote control is on.",
+        "silent": "It may be off or offline. Check that it's on and online, and that {{brand}} is still installed there with Remote control on."
       },
       "outdatedMac": "This Mac's {{brand}} app is out of date, so it can't say why it disconnects, stay awake or run diagnostics. Update {{brand}} on this Mac.",
       "outdated": "Its helper is out of date, so it can't say why it disconnects or run diagnostics. Update the helper on that machine.",
@@ -838,7 +831,7 @@
       "remoteControlUp": "It stays connected while your Mac is awake and online, even with the app closed.",
       "remoteControlDown": "Wake your Mac and check that it's online. It connects by itself, even with the app closed.",
       "tunnelUp": "It stays connected while it's on and online.",
-      "tunnelDown": "It connects by itself whenever it's on and online.",
+      "tunnelDown": "It connects by itself whenever it's on and online. If it's on and stays offline, reconnect it.",
       "directUp": "It is reached over SSH each time it is used.",
       "directDown": "It's tried again the next time it's used. Check that it's on and online."
     }

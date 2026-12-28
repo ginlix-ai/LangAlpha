@@ -150,7 +150,7 @@ function ComputersPanel({
   const [target, setTarget] = useState<{
     action: 'remove' | 'primary' | 'backupOff' | 'keepAwake' | 'reinstall' | 'reconnect';
     id: string;
-  } | null>(null);
+  } | null>(opened.view === 'details' && opened.reconnect ? { action: 'reconnect', id: opened.computerId } : null);
   // The machine whose Claude Code token a sheet adds or replaces, or a
   // confirmation removes.
   const [claudeCodeDialog, setClaudeCodeDialog] = useState<ClaudeCodeDialog | null>(null);
