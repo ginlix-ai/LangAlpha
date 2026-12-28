@@ -114,8 +114,11 @@ def test_the_public_query_actually_selects_the_settle_instant():
 
 
 async def test_settled_turn_carries_its_end(client):
-    payload = _user_message(await _replay(client, _row()))
+    began = _STARTED + timedelta(seconds=30)
+    payload = _user_message(await _replay(client, _row(created_at=began)))
     assert payload["run_completed_at"] == _SETTLED.isoformat()
+    # A reply regenerated later than its message is timed by its own run.
+    assert payload["run_started_at"] == began.isoformat()
 
 
 async def test_falls_back_to_start_plus_duration(client):

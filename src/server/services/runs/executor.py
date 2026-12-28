@@ -1136,6 +1136,7 @@ class LocalRunExecutor:
             images=settled.images,
             posted_nothing=settled.posted_nothing,
             reply_model=settled.model,
+            times=settled.times,
             closing_frames=closing_frames,
             stopped_by=stopped_by,
             redis_event_ttl=self.redis_event_ttl,

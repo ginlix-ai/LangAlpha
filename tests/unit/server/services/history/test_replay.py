@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 
 import psycopg
@@ -613,6 +614,17 @@ async def test_report_back_retried_names_the_run_going():
     )
     (user,) = [line.item()["data"] for line in stub.lines if line.event == "user_message"]
     assert user["report_run_id"] == "run-2"
+
+
+async def test_a_turn_retried_replays_nothing_of_the_attempt_it_replaces():
+    # The client names the reply by the run going, so a failed attempt's error
+    # and end would be taken for that run's.
+    at = datetime(2026, 9, 21, tzinfo=timezone.utc)
+    failed = {**_response(0, status="error"), "created_at": at, "usage_settled_at": at}
+    stub = await stub_page(thread_rows([_query(0)], {0: failed}, open_runs={0: "run-2"}))
+    (user,) = [line.item() for line in stub.lines]
+    assert user["data"]["open_run_id"] == "run-2"
+    assert not {"run_id", "run_started_at", "run_completed_at"} & user["data"].keys()
 
 
 async def test_inflight_windowed_keeps_absolute_pairing(monkeypatch):

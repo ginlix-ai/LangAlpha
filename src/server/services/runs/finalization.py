@@ -9,14 +9,15 @@ table, no locks.
 
 import asyncio
 import logging
-from dataclasses import dataclass, replace
-from typing import Literal, Optional
+from dataclasses import dataclass, field, replace
+from typing import Literal, Mapping, Optional
 
 from harness.agent.middleware.image_capture import CAPTURE_TIMEOUT_SECONDS
 from harness.core.sandbox.unreachable import unanswered_code
 from src.config.settings import get_checkpoint_flush_timeout
 from src.llms.claude_code import computer_lost
 from harness.agent.wire import INTERRUPT_REASON_CREDIT_PAUSE
+from src.server.contracts.run_times import run_times
 from src.server.contracts.status import (
     COMPUTER_LOST_REASON,
     GATEWAY_OUTAGE_META,
@@ -308,6 +309,7 @@ class SettledRun:
     images: dict[str, str] | None = None
     posted_nothing: bool | None = None
     model: ReplyModel | None | object = UNREAD
+    times: Mapping[str, int] = field(default_factory=dict)
 
 
 async def settled_run(run_id: str) -> SettledRun:
@@ -325,6 +327,7 @@ async def settled_run(run_id: str) -> SettledRun:
     return SettledRun(
         images_of(row.get("replay_facts")), drew_nothing(row),
         reply_model_fields(row).get("reply_model", UNREAD),
+        run_times(row),
     )
 
 

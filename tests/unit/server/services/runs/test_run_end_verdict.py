@@ -4,6 +4,7 @@ and a reload take one verdict: the one ``_silence`` wrote and a replay's
 ``user_message`` reads back (``drew_nothing``)."""
 
 import json
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -319,3 +320,39 @@ async def test_live_writer_travels_with_visible_text_and_successful_posts():
     handler._note_saved_messages({"tools": {"messages": [result]}})
     assert "reply_model" not in await emit(AIMessageChunk("bookkeeping", id="c"), **primary)
     assert handler.answer_model.reply == {"id": "poster"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["completed", "interrupted", "error", "cancelled"])
+async def test_run_end_times_the_turn_as_a_replay_does(status):
+    """A tab that hears the end late, or whose clock is off, still shows what a
+    reload will. A retry's own row starts later than the message it answers,
+    and the turn counts from the row."""
+    sent = datetime(2026, 9, 21, 15, 4, 0, 250_900, tzinfo=timezone.utc)
+    row = {
+        **await _settled_row(_handler(), status),
+        "created_at": sent + timedelta(seconds=30),
+        "usage_settled_at": sent + timedelta(seconds=78),
+        "execution_time": 48.0,
+        "sent_at": sent,
+    }
+    frame = await _run_end(row)
+    replayed = _user_message_item(_KEY[0], {"created_at": sent, "metadata": {}}, row)["data"]
+
+    def browser_ms(at: datetime) -> int:
+        """What ``Date.parse`` makes of the time replay sends: no part of a ms."""
+        return int(at.replace(microsecond=0).timestamp()) * 1000 + at.microsecond // 1000
+
+    assert frame["sent"] == browser_ms(replayed["timestamp"])
+    assert frame["started"] == browser_ms(datetime.fromisoformat(replayed["run_started_at"]))
+    assert frame["finished"] == browser_ms(datetime.fromisoformat(replayed["run_completed_at"]))
+    assert frame["finished"] - frame["started"] == 48_000
+
+
+@pytest.mark.asyncio
+async def test_run_end_sends_neither_time_when_one_is_unknown():
+    """A client measures one from the other, so half of the pair would be set
+    against its own clock."""
+    row = {**await _settled_row(_handler(), "completed"), "created_at": datetime.now(timezone.utc)}
+    frame = await _run_end(row)
+    assert "started" not in frame and "finished" not in frame

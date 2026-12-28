@@ -62,8 +62,13 @@ No cross-lane total order is promised. The promised causal chain per task run:
    admitted before every run recorded its model has none.
 3. Task content begins.
 4. The terminal CAS commits (ledger).
-5. Cursor-bearing `run_end{outcome, finished?}` is appended. A task run's writer adds
-   `finished` (its CAS's finalized_at, epoch ms); a main-lane `run_end` has none.
+5. Cursor-bearing `run_end{outcome, started?, finished?, sent?}` is appended.
+   `finished` is the settle the CAS saved, epoch ms: a task run's `finalized_at`, a main
+   run's `run_settled_at`. A main run's frame adds `started`, the run's own start, and
+   `sent`, when the message it answers was saved. All are the values replay sends, so a
+   client times the turn by them rather than by when it heard the frame. `started` never
+   comes without `finished`; without them, or without the frame, `GET
+   /threads/{id}/runs/{run_id}/times` answers.
 
 A mux or client must not render task frames before their anchor (2) is delivered or
 present in the snapshot.
