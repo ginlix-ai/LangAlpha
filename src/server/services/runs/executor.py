@@ -1362,7 +1362,9 @@ class LocalRunExecutor:
             verdict = FinalizeVerdict(
                 applied=True,
                 status=status,
-                bills_subagents=status == "cancelled" and cancelled_by_user,
+                bills_subagents=bills_subagents(
+                    {"status": status, "metadata": outcome.metadata}
+                ),
             )
 
         # ---- local terminal mark (after the CAS: a losing finalize adopts
@@ -1559,12 +1561,10 @@ class LocalRunExecutor:
             # completed/interrupted gets a collector. Any other ending has
             # them killed, claimed and archived: a lane the finalize did not
             # carry (no teardown ran, or its drain withheld the lane while a
-            # writer unwound) is archived once its writers settle. Only a
-            # user stop bills them, finished ones included: the stop is the
-            # user's choice, and the subagents' output may already be in use.
-            # A failure, a timeout or a shutdown is not, so its subagents go
-            # unbilled. The kill is run-scoped, so prior turns' orphan
-            # collectors and claims survive.
+            # writer unwound) is archived once its writers settle. Which
+            # endings bill them, finished ones included, is
+            # ``bills_subagents``'s to say. The kill is run-scoped, so prior
+            # turns' orphan collectors and claims survive.
             if collected:
                 self._spawn_subagent_collector(
                     thread_id, run_id, turn_subagents, metadata,

@@ -1,8 +1,8 @@
 """Subagent billing for a run that ends with no collector.
 
-A run the user stopped bills each of its subagents once, on a msg_type='task'
-row, whether the stop killed them or they had already finished; any other
-ending kills them unbilled. Every such ending archives each subagent's lane
+A run the user stopped, or a restart stopped to be resumed, bills each of its
+subagents once, on a msg_type='task' row, whether the stop killed them or they
+had already finished; any other ending kills them unbilled. Every such ending archives each subagent's lane
 once, in the finalize when a stop's drain carried it, else after it. Every
 case drives the real ``_finalize_run`` over a real registry, with the finalize
 CAS answering from a fake row, so the stop is read where production reads it:
@@ -23,6 +23,7 @@ from langchain_core.messages import ToolMessage
 from harness.agent.middleware.background_subagent.registry import (
     BackgroundTaskRegistry,
 )
+from src.server.contracts.status import RESTART_INTERRUPTED_META
 from src.server.database.runs.lifecycle import FinalizeResult
 from src.server.services.background_registry_store import BackgroundRegistryStore
 from src.server.services.runs import subagent_collection
@@ -309,6 +310,17 @@ ENDINGS = [
         False,
         set(),
         id="shutdown",
+    ),
+    pytest.param(
+        # Stopped to be resumed, so its work is kept.
+        dict(teardown=True, user_stop=False, kind="cancelled",
+             finalize=FinalizeResult(True, {
+                 "status": "cancelled",
+                 "metadata": {"cancelled_by_user": False, RESTART_INTERRUPTED_META: True},
+             })),
+        False,
+        {"finished", "live"},
+        id="restart",
     ),
     pytest.param(
         dict(teardown=False, user_stop=False, kind="failed",

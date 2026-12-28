@@ -83,6 +83,39 @@ async def test_a_restart_stops_every_running_subagent_resumably():
 
 
 @pytest.mark.asyncio
+async def test_a_restart_while_the_outcome_is_written_keeps_what_it_used():
+    settling = asyncio.Event()
+
+    class _SlowLedger(_Ledger):
+        async def finalize_task_run(self, *args, **kwargs):
+            settling.set()
+            await asyncio.Event().wait()
+
+    registry = BackgroundTaskRegistry()
+    registry.run_ledger = _SlowLedger()
+    task = await _register(registry, None)
+    task.task_run_id = "run-1"
+    tracker = PerCallTokenTracker()
+    tracker.per_call_records.append({"call": 1})
+
+    async def finished(_request):
+        return "done"
+
+    writer = task.asyncio_task = asyncio.create_task(
+        run_executor._run_background_task(
+            task, finished, None, tracker, "Subagent", registry=registry
+        )
+    )
+    await asyncio.wait_for(settling.wait(), 2)
+
+    assert writer in await registry.stop_writers_for_restart()
+    await asyncio.wait({writer}, timeout=2)
+
+    assert writer.done()
+    assert task.per_call_records == [{"call": 1}]
+
+
+@pytest.mark.asyncio
 async def test_a_settled_task_still_unwinding_is_not_relabelled():
     seen: list[asyncio.CancelledError] = []
 
