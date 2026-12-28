@@ -19,7 +19,7 @@ uv run python server.py --reload      # backend only, port 8000 (needs DB + Redi
 cd web && pnpm dev                    # frontend, port 5173
 
 uv run pytest tests/unit/                          # the default run is unit only
-LANGALPHA_TEST_PACKS= uv run pytest tests/unit/    # the same suite with no pack; CI runs both
+LANGALPHA_TEST_PACKS= uv run pytest tests/unit/    # the same suite with no pack; CI runs it on main and on PRs that touch packs
 uv run pytest -m integration          # real APIs: DB + Redis + API keys
 uv run pytest -m regression           # live market data: a running server + live providers
 cd web && pnpm test                   # Vitest; pnpm test:e2e = Playwright; pnpm typecheck = tsc -b

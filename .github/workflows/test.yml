@@ -39,6 +39,7 @@ jobs:
       chartkit: ${{ steps.filter.outputs.chartkit }}
       edgar_engine: ${{ steps.filter.outputs.edgar_engine }}
       claude_code_scripts: ${{ steps.filter.outputs.claude_code_scripts }}
+      packs: ${{ steps.filter.outputs.packs }}
     steps:
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
@@ -88,6 +89,21 @@ jobs:
               - tests/unit/harness/agent/claude_code/**
               - pyproject.toml
               - uv.lock
+            # The packs, the contract they rely on, and what picks and loads
+            # them for the suite.
+            packs:
+              - *workflow
+              - src/packs/**
+              - examples/packs/**
+              - src/harness/agent/parts.py
+              - src/harness/agent/host.py
+              - src/server/pack_api/**
+              - src/server/contracts/pack_schema.py
+              - src/server/agent_runtime/**
+              - config.yaml
+              - tests/conftest.py
+              - tests/unit/conftest.py
+              - tests/unit/packs/**
 
   backend-unit:
     runs-on: ubuntu-latest
@@ -126,8 +142,12 @@ jobs:
 
   # The unit suite as a deployment with no pack runs it; tests about a pack
   # skip. A job of its own, beside backend-unit: as a second pass in that job
-  # it doubled the longest job of the workflow.
+  # it doubled the longest job of the workflow. It repeats nearly all of
+  # backend-unit, so a PR runs it only when it touches the packs; every push
+  # to main runs it.
   backend-unit-no-packs:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.packs != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
