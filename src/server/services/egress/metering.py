@@ -167,10 +167,9 @@ class Meter(Protocol):
 
 async def _thread_of(computer_id: str | None, call_id: str | None) -> str | None:
     """The thread a paid call is charged to: the one the host filed its call
-    id under when the command started, kept for a day, which outlasts a
-    handed-off command on any computer the idle sweep stops. Unknown, it is
-    charged to the user's next turn, so a failed read costs only where the
-    charge lands."""
+    id under when the command started, kept while the command goes on using
+    it. Unknown, it is charged to the user's next turn, so a failed read costs
+    only where the charge lands."""
     if not call_id or not computer_id:
         return None
     try:

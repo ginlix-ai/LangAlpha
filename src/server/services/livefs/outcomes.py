@@ -27,13 +27,19 @@ from src.server.services.livefs import cache
 
 logger = logging.getLogger(__name__)
 
+# A call's own list, and the mark that its command has yet to collect it,
+# both renewed while the command runs (``open_call``). A command that never
+# collects (cancelled, its worker gone) loses the mark within the hour, and
+# what it left running reports late like any other.
 _CALL_TTL_S = 3600
 _LATE_TTL_S = 86400
-# Who a call runs for, and that it returned, are kept as long as a late
-# report: a process the call left running (a background job, anything
-# detached) saves under its id until it ends, and with either key gone its
-# save runs for no workspace and reports to the next command on the computer.
-_FILED_TTL_S = _LATE_TTL_S
+# Who a call runs for is kept from its last use: a process the call left
+# running (a background job, anything detached) calls and saves under its id
+# until it ends, and without it runs for no conversation and may start no
+# run. Past a week, so a process that acts once a week keeps it.
+_FILED_TTL_S = 8 * 86400
+# At most one renewal in this long, so a read is rarely a write.
+_RENEW_EVERY_S = 3600
 _LATE_CAP = 50
 # Code in the sandbox can save without end under one call, and the report
 # shows ten failures with a count of the rest.
@@ -42,11 +48,22 @@ _CALL_CAP = 200
 _TEXT_CAP = 512
 _CALL_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
-# Filed under the call unless it was already collected, in which case the
-# save came after its command returned and belongs to the late list. One
-# script, so a collect can never land between the check and the push.
+# Reads a filing and renews it. EXPIRE makes no key, so an id nothing filed
+# stays unfiled, and a renewal Redis refuses (``pcall``) still answers the
+# read.
+_READ_FILED = """
+local filed = redis.call('GET', KEYS[1])
+if filed and redis.call('TTL', KEYS[1]) < tonumber(ARGV[2]) then
+  redis.pcall('EXPIRE', KEYS[1], ARGV[1])
+end
+return filed
+"""
+
+# Filed under the call while its command has yet to collect it; after that
+# the save belongs to the late list. One script, so a collect can never land
+# between the check and the push.
 _RECORD = """
-if redis.call('EXISTS', KEYS[2]) == 0 then
+if redis.call('EXISTS', KEYS[2]) == 1 then
   redis.call('RPUSH', KEYS[1], ARGV[1])
   redis.call('LTRIM', KEYS[1], -tonumber(ARGV[5]), -1)
   redis.call('EXPIRE', KEYS[1], ARGV[2])
@@ -58,7 +75,7 @@ redis.call('EXPIRE', KEYS[3], ARGV[3])
 return 0
 """
 
-# ``_RECORD``, once per call and only for a call a command filed: a
+# ``_RECORD``, at most hourly and only for a call a command filed: a
 # throttled request is refused before it costs anything else, so an id the
 # sandbox made up must leave no keys either.
 _THROTTLED = """
@@ -84,7 +101,7 @@ def _keys(computer_id: str, call_id: str, thread_id: str | None) -> tuple[str, s
     tag = cache.tag(computer_id)
     return (
         f"{tag}:out:{call_id}",
-        f"{tag}:done:{call_id}",
+        f"{tag}:open:{call_id}",
         _late_key(computer_id, thread_id),
     )
 
@@ -94,28 +111,39 @@ def _context_key(computer_id: str, call_id: str) -> str:
 
 
 async def open_call(computer_id: str, call_id: str, context: CallContext) -> None:
-    """File who a command runs for, for the saves it makes. Lost to a Redis
-    outage, its saves run for no conversation or workspace, on the user's
-    own clock."""
+    """File who a command runs for, for the saves it makes; again while it
+    runs, so its reports wait for it. Lost to a Redis outage, its saves run
+    for no conversation or workspace, on the user's own clock."""
     client = cache.client()
     if client is None:
         return
+    out_key, open_key, _ = _keys(computer_id, call_id, None)
     try:
-        await client.set(
-            _context_key(computer_id, call_id),
-            json.dumps(asdict(context)),
-            ex=_FILED_TTL_S,
-        )
+        async with client.pipeline(transaction=True) as pipe:
+            pipe.set(
+                _context_key(computer_id, call_id),
+                json.dumps(asdict(context)),
+                ex=_FILED_TTL_S,
+            )
+            pipe.set(open_key, 1, ex=_CALL_TTL_S)
+            pipe.expire(out_key, _CALL_TTL_S)
+            await pipe.execute()
     except Exception:
         logger.warning("livefs call context not recorded", exc_info=True)
 
 
 async def call_context(computer_id: str, call_id: str | None) -> CallContext | None:
+    """Who a call runs for, as its command filed it; None when nothing did,
+    or the filing is gone. Reading it renews it, so a process keeps its
+    conversation for as long as it goes on calling."""
     client = cache.client()
     if not call_id or client is None:
         return None
     try:
-        raw = await client.get(_context_key(computer_id, call_id))
+        raw = await client.eval(
+            _READ_FILED, 1, _context_key(computer_id, call_id),
+            _FILED_TTL_S, _FILED_TTL_S - _RENEW_EVERY_S,
+        )
         filed = json.loads(raw) if raw else None
     except Exception:
         logger.warning("livefs call context not read", exc_info=True)
@@ -172,11 +200,11 @@ async def record(
     if context is None:
         call_id = None
     payload = json.dumps(_clipped(outcome))
-    out_key, done_key, late_key = _keys(computer_id, call_id or "-", _thread_of(context))
+    out_key, open_key, late_key = _keys(computer_id, call_id or "-", _thread_of(context))
     try:
         if call_id:
             await client.eval(
-                _RECORD, 3, out_key, done_key, late_key,
+                _RECORD, 3, out_key, open_key, late_key,
                 payload, _CALL_TTL_S, _LATE_TTL_S, _LATE_CAP, _CALL_CAP,
             )
             return True
@@ -192,9 +220,9 @@ async def record(
 
 
 async def throttled(computer_id: str, call_id: str) -> None:
-    """Note once per call that the computer was past its request rate: a
-    throttled command can be refused hundreds of times, and one line says
-    all the agent can act on."""
+    """Note, at most hourly per call, that the computer was past its request
+    rate: a throttled command can be refused hundreds of times, and one line
+    says all the agent can act on."""
     client = cache.client()
     if client is None:
         return
@@ -237,12 +265,12 @@ async def collect(
     client = cache.client()
     if client is None:
         return []
-    out_key, done_key, late_key = _keys(computer_id, call_id, thread_id)
+    out_key, open_key, late_key = _keys(computer_id, call_id, thread_id)
     shared_key = _late_key(computer_id, None)
     late_keys = [shared_key] if late_key == shared_key else [shared_key, late_key]
     try:
         async with client.pipeline(transaction=True) as pipe:
-            pipe.set(done_key, 1, ex=_FILED_TTL_S)
+            pipe.delete(open_key)
             pipe.lrange(out_key, 0, -1)
             pipe.delete(out_key)
             for key in late_keys:
