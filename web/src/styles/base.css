@@ -38,6 +38,20 @@ option {
   padding: revert;
 }
 
+/* Off macOS, Chromium draws a select's open list from the select's own colors,
+   and can show white through a transparent background even under a dark
+   color-scheme. So the list carries the fill and ink of the app's menus. */
+option,
+optgroup {
+  background-color: var(--color-shell-float, var(--color-bg-elevated));
+  color: var(--color-text-primary);
+}
+
+option:disabled,
+optgroup:disabled {
+  color: var(--color-text-quaternary);
+}
+
 /* v4's placeholder is half the text color; v3's was gray-400. */
 input::placeholder,
 textarea::placeholder {
