@@ -188,7 +188,7 @@ async def _refresh_allowed(user_id: str, provider: str) -> bool:
 _CATALOG_RETRY_S = 300
 
 
-async def _gateway_catalog(info: dict) -> GatewayCatalog | None:
+async def _gateway_catalog(provider: str, info: dict) -> GatewayCatalog | None:
     """A gateway's catalog (``model_catalog``), its section shared by every
     user for as long as a list is kept; None for any other provider."""
     config = info.get("model_catalog")
@@ -201,7 +201,7 @@ async def _gateway_catalog(info: dict) -> GatewayCatalog | None:
         try:
             raw = await client.get(key)
             if raw is not None:
-                return GatewayCatalog(config, json.loads(raw))
+                return GatewayCatalog(provider, config, json.loads(raw))
         except Exception:
             logger.debug("[provider_models] catalog cache read failed", exc_info=True)
     section = await fetch_section(config)
@@ -212,7 +212,7 @@ async def _gateway_catalog(info: dict) -> GatewayCatalog | None:
             await client.set(key, json.dumps(section), ex=CACHE_TTL_S if section is not None else _CATALOG_RETRY_S)
         except Exception:
             logger.debug("[provider_models] catalog cache write failed", exc_info=True)
-    return GatewayCatalog(config, section)
+    return GatewayCatalog(provider, config, section)
 
 
 async def invalidate_available_models(user_id: str) -> None:
@@ -267,14 +267,14 @@ async def available_models(user_id: str, provider: str, *, refresh: bool = False
         if entry is not None:
             result = build_result(
                 provider, entry["shape"], entry["models"], mc, fetched_at=entry["fetched_at"],
-                catalog=await _gateway_catalog(info), **match_kwargs,
+                catalog=await _gateway_catalog(provider, info), **match_kwargs,
             )
             return filter_others({**result, "cached": True}, q)
 
     req = build_list_request(info, api_key=cred.api_key, base_url=cred.base_url, token_headers=cred.token_headers)
     started = time.monotonic()
     # A gateway's catalog is read beside its list: neither waits on the other.
-    catalog_read = asyncio.create_task(_gateway_catalog(info))
+    catalog_read = asyncio.create_task(_gateway_catalog(provider, info))
     try:
         # A list on a base URL the user saved goes out as a key test does.
         try:

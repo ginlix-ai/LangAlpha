@@ -163,6 +163,14 @@ _ANTHROPIC_COMPATIBLE_HOSTS = frozenset(
 #: reads the same entry as a user message, so the split is per model, not per host.
 _ZAI_MIDTURN_SYSTEM_MODELS = frozenset({"glm-5.3"})
 
+#: Fireworks serves many vendors' models on one host, each through its own
+#: template, so the split is per model there too: these read the entry as system
+#: at its own position. GLM reads it as part of the user's message, and Muse
+#: Spark ignores it.
+_FIREWORKS_MIDTURN_SYSTEM_MODELS = re.compile(
+    r"accounts/fireworks/(?:models|routers)/(?:deepseek-v4p1-flash|kimi-k3|minimax-m4)(?:-|p\d|$)"
+)
+
 _DATE_SUFFIX = re.compile(r"-\d{8}$")
 
 
@@ -362,11 +370,17 @@ def _any_model(_model_id: Any) -> bool:
     return True
 
 
+def _fireworks_reads_midturn_system(model_id: Any) -> bool:
+    return isinstance(model_id, str) and bool(_FIREWORKS_MIDTURN_SYSTEM_MODELS.match(model_id))
+
+
 #: Host -> the rule a model id must pass for the mid-turn system role there.
 #: A table rather than a chain of ifs because the split is per host: Anthropic
-#: serves the role on part of its own fleet, the compatible hosts on all of it.
+#: serves the role on part of its own fleet, a gateway on some of the models it
+#: hosts, the compatible hosts on all of theirs.
 _ANTHROPIC_SYSTEM_HOSTS: dict[str, Callable[[Any], bool]] = {
     OFFICIAL_ANTHROPIC_HOST: _accepts_midturn_system,
+    "api.fireworks.ai": _fireworks_reads_midturn_system,
     **{host: _any_model for host in _ANTHROPIC_COMPATIBLE_HOSTS},
 }
 
