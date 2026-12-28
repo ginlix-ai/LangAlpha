@@ -22,10 +22,11 @@ What people sent while the turn ran (``sent_during``) is read with the answer
 and written with it.
 
 A turn is stale when its current response has no row, its row was read from
-another one (an older attempt, before a retry settled), or its row holds no
+another one (an older attempt, before a retry settled), its row holds no
 word of whether anything was sent while it ran and the response archived that
-something was (``steering_inputs``). An unread answer is not stale: its
-retries are its own (``due_retries``).
+something was (``steering_inputs``), or a comment was sent to its thread and
+its last write did not read a send's words (``words_read_at``). An unread
+answer is not stale: its retries are its own (``due_retries``).
 
 The backfill's walk over every thread keeps its place in
 ``thread_search_walk``'s one row, so the deployment walks once.
@@ -55,7 +56,8 @@ _CURRENT_ATTEMPTS = _sql.settled_attempts(
 
 # A response ``r`` that is its turn's current one, joined to its turn's row
 # ``s``, which is missing, was read from another response, or was written
-# before what was sent during the turn was read.
+# before what was sent during the turn, or the words of a send of comments,
+# were read.
 _STALE_TURN = """
     LEFT JOIN thread_search_turns s
       ON s.conversation_thread_id = r.conversation_thread_id
@@ -69,7 +71,17 @@ _STALE_TURN = """
             AND n.attempt_no > r.attempt_no
       )
       AND (s.conversation_response_id IS DISTINCT FROM r.conversation_response_id
-           OR (s.sent_during IS NULL AND s.answer_read AND r.metadata ? 'steering_inputs'))
+           OR (s.sent_during IS NULL AND s.answer_read AND r.metadata ? 'steering_inputs')
+           OR (s.words_read_at IS DISTINCT FROM s.read_at AND (
+               EXISTS (
+                   SELECT 1 FROM conversation_queries q
+                   WHERE q.conversation_thread_id = r.conversation_thread_id
+                     AND q.turn_index = r.turn_index
+                     AND q.metadata ? 'artifact_comments')
+               -- One sent while a turn ran leaves only its note on the turn.
+               OR EXISTS (
+                   SELECT 1 FROM artifact_comment_messages m
+                   WHERE m.thread_id = r.conversation_thread_id AND m.sent_at IS NOT NULL))))
 """
 
 # An unread answer's retries: the first after ``RETRY_BASE_S``, each after
@@ -118,6 +130,9 @@ class TurnSource:
     #: chat draws nothing of it (``drew_nothing``).
     status: str = "completed"
     stamps: dict | None = None
+    #: The ``ShownSend`` of a message sent with comments, whose ``user_text``
+    #: is the block written for the agent.
+    comments: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -195,6 +210,7 @@ async def turns_to_index(
                 f"""
                 SELECT r.turn_index, r.conversation_response_id::text AS response_id,
                        q.content AS user_text, q.type AS query_type,
+                       q.metadata->'artifact_comments' AS comments,
                        COALESCE(q.created_at, r.created_at) AS turn_at,
                        r.status,
                        jsonb_build_object(
@@ -237,7 +253,7 @@ async def write_turns(
                     conversation_thread_id, turn_index,
                     conversation_response_id, attempt_no, user_text,
                     answer_text, sent_during, answer_read, read_failures,
-                    retry_at, turn_at, read_at
+                    retry_at, turn_at, read_at, words_read_at
                 )
                 SELECT r.conversation_thread_id, r.turn_index,
                        r.conversation_response_id, r.attempt_no, u.user_text,
@@ -246,7 +262,7 @@ async def write_turns(
                        u.answer_read,
                        CASE WHEN u.answer_read THEN 0 ELSE 1 END,
                        {_retry_at("CASE WHEN u.answer_read THEN 0 ELSE 1 END")},
-                       u.turn_at, %(read_at)s
+                       u.turn_at, %(read_at)s, %(read_at)s
                 FROM unnest(%(response_ids)s::uuid[], %(user_texts)s::text[],
                             %(answer_texts)s::text[], %(sent_during)s::jsonb[],
                             %(answer_reads)s::boolean[], %(turn_ats)s::timestamptz[])
@@ -284,11 +300,13 @@ async def write_turns(
                     read_failures = {_FAILURES_AFTER},
                     retry_at = {_retry_at(_FAILURES_AFTER)},
                     turn_at = EXCLUDED.turn_at,
-                    read_at = EXCLUDED.read_at
+                    read_at = EXCLUDED.read_at,
+                    words_read_at = EXCLUDED.words_read_at
                 WHERE (EXCLUDED.attempt_no, EXCLUDED.read_at) >= (s.attempt_no, s.read_at)
                   AND (s.conversation_response_id <> EXCLUDED.conversation_response_id
                        OR s.user_text IS DISTINCT FROM EXCLUDED.user_text
                        OR s.turn_at IS DISTINCT FROM EXCLUDED.turn_at
+                       OR s.words_read_at IS DISTINCT FROM s.read_at
                        -- A failed read always counts.
                        OR NOT EXCLUDED.answer_read
                        OR (EXCLUDED.answer_read
@@ -369,6 +387,8 @@ class Walk:
 
 
 async def read_walk() -> Walk:
+    """The walk as last saved, or one starting now where a build that does not
+    read the words sent with comments saved it: what it passed is unread."""
     async with pool.get_db_connection() as conn:
         row = await (
             await conn.execute(
@@ -376,6 +396,7 @@ async def read_walk() -> Walk:
                 SELECT after_created_at, after_thread_id::text, finished_at IS NOT NULL,
                        GREATEST(0, EXTRACT(EPOCH FROM next_slice_at - now()))::float8
                 FROM thread_search_walk
+                WHERE words_slice_at = next_slice_at
                 """
             )
         ).fetchone()
@@ -396,15 +417,18 @@ async def save_walk(
         await conn.execute(
             """
             INSERT INTO thread_search_walk AS w (
-                one, after_created_at, after_thread_id, next_slice_at, finished_at
+                one, after_created_at, after_thread_id, next_slice_at, words_slice_at,
+                finished_at
             )
             VALUES (TRUE, %(created_at)s, %(thread_id)s::uuid,
+                    now() + make_interval(secs => %(rest_s)s),
                     now() + make_interval(secs => %(rest_s)s),
                     CASE WHEN %(finished)s THEN now() END)
             ON CONFLICT (one) DO UPDATE
             SET after_created_at = EXCLUDED.after_created_at,
                 after_thread_id = EXCLUDED.after_thread_id,
                 next_slice_at = EXCLUDED.next_slice_at,
+                words_slice_at = EXCLUDED.words_slice_at,
                 finished_at = EXCLUDED.finished_at
             """,
             {

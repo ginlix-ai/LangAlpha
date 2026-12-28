@@ -116,6 +116,7 @@ async def index_turns(
     few. A database fault raises. A turn whose answer cannot be read is
     indexed with its message alone and counted ``unread``; its row keeps an
     answer read before."""
+    from src.server.services.artifacts.comments import sent_words
     from src.server.services.history.committed import (
         CommittedTexts,
         read_committed_texts,
@@ -146,7 +147,9 @@ async def index_turns(
                 response_id=s.response_id,
                 user_text=""
                 if is_notification_type(s.query_type)
-                else clean_text(s.user_text),
+                else clean_text(
+                    sent_words(s.user_text or "", s.comments) if s.comments else s.user_text
+                ),
                 answer_text=clean_text(read.replies.get(s.response_id))
                 if s.response_id in told
                 else "",

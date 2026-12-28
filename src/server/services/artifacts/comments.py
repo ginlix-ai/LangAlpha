@@ -21,7 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Any, Literal, NamedTuple, get_args
 
 from fastapi import HTTPException
@@ -60,6 +60,9 @@ _EARLIER_CHARS = 1000
 # What a reader's chip shows of each comment; the full text is on the file.
 _SHOWN_CHARS = 500
 _SHOWN_ANCHOR_CHARS = 200
+
+_BLOCK_OPEN = "<file-comments>\n"
+_MESSAGE = re.compile(r"<message>([^<]*)</message>\n</comment>")
 
 _ANCHOR_KINDS = frozenset({"element", "text", "named", "block"})
 _ANCHOR_FIELDS = (
@@ -320,9 +323,19 @@ def render_message(
     blocks = "\n\n".join(
         _render_comment(c, _place(c, places), found) for c in claimed
     )
-    body = f"<file-comments>\n{blocks}\n</file-comments>"
+    body = f"{_BLOCK_OPEN}{blocks}\n</file-comments>"
     text = f"{note.rstrip()}\n\n{body}" if note.strip() else body
     return RenderedSend(text, [p for p in get_args(GuidancePart) if p in found])
+
+
+def sent_words(message: str, shown: Mapping[str, Any]) -> str:
+    """What the person wrote in a send, from the ``message`` rendered for the
+    agent and the ``ShownSend`` beside it: the note, then each comment's
+    words, whole where the chip clips them."""
+    # The note is as typed, but nothing a person wrote opens a tag in the block.
+    block = message.rpartition(_BLOCK_OPEN)[2]
+    comments = (words.replace("&lt;", "<") for words in _MESSAGE.findall(block))
+    return "\n\n".join(w.strip() for w in (shown.get("note") or "", *comments) if w.strip())
 
 
 def _cells_place(anchor: dict[str, Any]) -> str | None:
