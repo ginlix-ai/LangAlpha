@@ -99,6 +99,60 @@ async def test_failed_or_abandoned_rows_do_not_hold_the_type(insights, test_db_p
     assert (await _claim()).row is not None
 
 
+async def test_a_recent_brief_is_found_in_its_language_behind_a_newer_one(insights, test_db_pool):
+    from src.packs.finance.database.market_insight import get_user_recent_completed_insight
+
+    now = datetime.now(timezone.utc)
+    async with test_db_pool.connection() as conn:
+        for locale, minutes in (("zh-CN", 3), ("en-US", 1), ("ja-JP", 9)):
+            await conn.execute(
+                """
+                INSERT INTO market_insights
+                    (market_insight_id, user_id, type, status, model, metadata, created_at, completed_at)
+                VALUES (gen_random_uuid(), 'reader', 'personalized', 'completed', 'm',
+                        jsonb_build_object('locale', %s::text), %s, %s)
+                """,
+                (locale, now - timedelta(minutes=10), now - timedelta(minutes=minutes)),
+            )
+
+    async def found(locale):
+        row = await get_user_recent_completed_insight("reader", locale)
+        return row and row["metadata"]["locale"]
+
+    assert await found("zh-CN") == "zh-CN"
+    assert await found("zh-cn") == "zh-CN"
+    assert await found("en-US") == "en-US"
+    assert await found("ja-JP") is None  # Finished before the window.
+
+
+async def test_a_users_abandoned_run_gives_way_and_a_live_one_does_not(insights, test_db_pool):
+    from src.packs.finance.database import market_insight as db
+
+    async def ask():
+        return await db.create_market_insight_if_not_generating(
+            "m", in_flight_within=IN_FLIGHT, type="personalized", user_id="reader"
+        )
+
+    async def left(row, age: timedelta):
+        async with test_db_pool.connection() as conn:
+            await conn.execute(
+                "UPDATE market_insights SET created_at = %s WHERE market_insight_id = %s",
+                (datetime.now(timezone.utc) - age, row["market_insight_id"]),
+            )
+
+    first = await ask()
+    await left(first, timedelta(minutes=5))
+    assert await ask() is None
+
+    await left(first, timedelta(minutes=20))
+    # Asked for twice at once, one run takes its place.
+    second, third = await asyncio.gather(ask(), ask())
+    assert (second is None) != (third is None)
+    assert (await db.get_market_insight(first["market_insight_id"]))["status"] == "failed"
+    # Its worker, if only slow, publishes nothing over the new run.
+    assert not await db.complete_market_insight(first["market_insight_id"], "h", "", [], [], [], 1)
+
+
 async def test_types_claim_independently(insights, test_db_pool):
     assert (await _claim("market_update")).row is not None
     assert (await _claim("post_market")).row is not None

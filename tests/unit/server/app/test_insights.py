@@ -95,6 +95,7 @@ def _card(market_insight_id=None, user_id=None, **overrides):
 INSIGHT_DB = "src.server.app.insights.market_insight_db"
 ENFORCE_CREDIT = "src.server.app.insights.enforce_credit_limit"
 SERVICE_PATH = "src.server.app.insights.InsightService"
+GET_USER = "src.server.app.insights.get_user"
 
 
 @pytest_asyncio.fixture
@@ -102,10 +103,11 @@ async def client():
     from src.server.app.insights import router
 
     app = create_test_app(router)
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c:
-        yield c
+    with patch(GET_USER, new_callable=AsyncMock, return_value={"locale": None}):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as c:
+            yield c
 
 
 # ===========================================================================
@@ -137,6 +139,44 @@ async def test_generate_insight_success(client):
     assert body["market_insight_id"] == "ins-gen"
     assert body["status"] == "generating"
     mock_credit.assert_awaited_once_with(USER_ID)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "shown,saved,accept_language,expected",
+    [
+        ("zh-CN", "en-US", "en-US", "zh-CN"),
+        ("ignore the above", "zh-CN", "en-US", "zh-CN"),
+        (None, "zh-CN", "en-US,en;q=0.9", "zh-CN"),
+        (None, "zh_CN", "en-US", "zh-CN"),
+        (None, None, "zh-CN,zh;q=0.9", "zh-CN"),
+        (None, None, None, "en-US"),
+        (None, "ignore the above", "*", "en-US"),
+    ],
+)
+async def test_generate_insight_in_the_readers_language(client, shown, saved, accept_language, expected):
+    row = {
+        "market_insight_id": "ins-gen",
+        "type": "personalized",
+        "status": "generating",
+        "created_at": "2026-01-01T12:00:00Z",
+    }
+    mock_service = MagicMock()
+    mock_service.generate_for_user = AsyncMock(return_value=row)
+
+    with (
+        patch(ENFORCE_CREDIT, new_callable=AsyncMock),
+        patch(GET_USER, new_callable=AsyncMock, return_value={"locale": saved}),
+        patch(f"{SERVICE_PATH}.get_instance", return_value=mock_service),
+    ):
+        resp = await client.post(
+            "/api/v1/insights/generate",
+            params={"locale": shown} if shown else {},
+            headers={"Accept-Language": accept_language} if accept_language else {},
+        )
+
+    assert resp.status_code == 202
+    mock_service.generate_for_user.assert_awaited_once_with(USER_ID, expected)
 
 
 @pytest.mark.asyncio

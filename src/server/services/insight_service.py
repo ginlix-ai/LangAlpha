@@ -45,10 +45,14 @@ IN_FLIGHT_SLACK = timedelta(minutes=1)
 HOLDER_POLL_SECONDS = 15
 
 
-_TAIL = (
+# The language of a personalized brief whose reader's language is unknown.
+DEFAULT_LOCALE = "en-US"
+
+_FACTS_ONLY = (
     "Only include genuinely noteworthy stories. "
-    "Report facts, not predictions or recommendations. US market focus."
+    "Report facts, not predictions or recommendations."
 )
+_TAIL = f"{_FACTS_ONLY} US market focus."
 
 _JSON_GUIDELINES = """
 You MUST respond with ONLY a valid JSON object (no markdown, no explanation, no preamble).
@@ -116,8 +120,24 @@ def _build_personalized_instruction(
         f"and developments for these holdings:\n\n{symbols_context}\n\n"
         f"For each relevant story, provide a short headline and a 2-4 sentence "
         f"factual summary. Prioritize stories that directly affect the listed "
-        f"symbols. {_TAIL}"
+        f"symbols, and cover the markets those symbols trade on; bring in "
+        f"another market only where it moves them. {_FACTS_ONLY}"
     )
+
+
+def _language_rule(locale: str) -> str:
+    """Appended after ``_JSON_GUIDELINES``: the app reads the keys and trends."""
+    return (
+        f"Write the headline, the summary, every news item's title and body, and "
+        f"every topic's text in {locale}, whatever language your sources are in. "
+        f"Keep the JSON keys and the trend values (up, down, neutral) in English."
+    )
+
+
+def _written_in(row: dict, locale: str) -> bool:
+    """Whether a personalized brief's row was asked for in ``locale``."""
+    written = (row.get("metadata") or {}).get("locale") or ""
+    return written.lower() == locale.lower()
 
 
 def _extract_json_string(text: str) -> str | None:
@@ -181,12 +201,13 @@ def _extract_structured_output(raw_text: str) -> dict:
     )
 
 
-async def _llm_extract_fallback(raw_text: str, user_id: str | None) -> dict:
+async def _llm_extract_fallback(raw_text: str, user_id: str | None, locale: str) -> dict:
     """Extract structured insight data via the canonical one-shot LLM wrapper.
 
     Routes through ``LLMService.complete`` so BYOK / OAuth credentials are
     respected (or the platform default is used when ``user_id`` is None).
     ``user_id`` is required so callers must be explicit about the platform path.
+    ``locale`` is the language the brief is written in.
     """
     from src.server.models.market_insight import InsightOutputSchema
     from src.server.services.llm.service import LLMService
@@ -198,7 +219,7 @@ async def _llm_extract_fallback(raw_text: str, user_id: str | None) -> dict:
         system_prompt=(
             "You are a structured data extractor. Extract the market insight data "
             "from the provided text into the required JSON schema. "
-            "Include all news items and topics mentioned."
+            f"Include all news items and topics mentioned.\n\n{_language_rule(locale)}"
         ),
         user_prompt=raw_text,
         response_schema=InsightOutputSchema,
@@ -454,15 +475,19 @@ class InsightService:
     # Per-user on-demand generation
     # ------------------------------------------------------------------
 
-    async def generate_for_user(self, user_id: str) -> dict:
-        """Request personalized insight generation for a user.
+    async def generate_for_user(self, user_id: str, locale: str) -> dict:
+        """Request personalized insight generation for a user, written in ``locale``.
 
         Returns the DB row immediately (status='generating').
         The actual agent work runs in a background task.
+
+        A finished brief stays in the language it was written in: a language
+        change alone costs no generation. The next request writes in the new
+        language, unless a brief in it finished inside the dedup window.
         """
         # Dedup: check for recently completed personalized insight
         recent = await insight_db.get_user_recent_completed_insight(
-            user_id, within_minutes=self._dedup_window_minutes
+            user_id, locale, within_minutes=self._dedup_window_minutes
         )
         if recent:
             logger.info(
@@ -484,19 +509,27 @@ class InsightService:
         # Atomic idempotency: try to insert, handle conflict from partial unique index
         row = await insight_db.create_market_insight_if_not_generating(
             model="background",
+            in_flight_within=self._in_flight_within(),
             type="personalized",
             user_id=user_id,
-            metadata={"schema_version": 3, "has_context": bool(symbols_context)},
+            metadata={
+                "schema_version": 3,
+                "has_context": bool(symbols_context),
+                "locale": locale,
+            },
         )
         if row is None:
-            # Another request already created a generating row
+            # Another request already created a generating row. One in another
+            # language is not this request's brief, so the caller asks again.
             existing = await insight_db.get_user_generating_insight(user_id)
             if existing:
-                raise InsightAlreadyGeneratingError(existing)
+                raise InsightAlreadyGeneratingError(
+                    existing if _written_in(existing, locale) else {"retry": True}
+                )
             # Edge case: generating row completed between our conflict and here.
             # Check for the just-completed insight instead of returning None.
             recent = await insight_db.get_user_recent_completed_insight(
-                user_id, within_minutes=1
+                user_id, locale, within_minutes=1
             )
             if recent:
                 return recent
@@ -507,7 +540,14 @@ class InsightService:
 
         # Fire background task and return immediately
         asyncio.create_task(
-            self._run_personalized_generation(user_id, insight_id, prompt),
+            self._write_brief(
+                insight_id,
+                prompt,
+                insight_type="personalized",
+                user_id=user_id,
+                requested_by=user_id,
+                locale=locale,
+            ),
             name=f"insight_gen_{insight_id}",
         )
 
@@ -517,67 +557,68 @@ class InsightService:
         )
         return row
 
-    async def _run_personalized_generation(
-        self, user_id: str, insight_id: str, prompt: str
-    ) -> None:
-        """Background task: run the research graph and persist the result."""
+    async def _write_brief(
+        self,
+        insight_id: str,
+        prompt: str,
+        *,
+        insight_type: str,
+        user_id: str | None,
+        locale: str,
+        requested_by: str | None = None,
+    ) -> dict | None:
+        """Research a claimed row's brief and publish it, or mark the row failed.
+
+        Returns the brief, or None when this run published nothing.
+        """
         start_time = time.monotonic()
+        request = f"{prompt}\n\n{_JSON_GUIDELINES}\n{_language_rule(locale)}"
+
+        async def research_and_extract() -> dict:
+            raw_text = await _research(
+                request, user_id=user_id, insight_type=insight_type, requested_by=requested_by
+            )
+            return await self._extract_with_fallback(raw_text, user_id=user_id, locale=locale)
+
+        def elapsed_ms() -> int:
+            return int((time.monotonic() - start_time) * 1000)
+
         try:
-            raw_text = await asyncio.wait_for(
-                _research(
-                    prompt + "\n\n" + _JSON_GUIDELINES,
-                    user_id=user_id,
-                    insight_type="personalized",
-                    requested_by=user_id,
-                ),
-                timeout=self._generation_timeout,
+            # Extraction is inside the timeout so a run never outlives the
+            # hold its row has: a scheduled claim's, or a user's one run at a time.
+            brief = await asyncio.wait_for(
+                research_and_extract(), timeout=self._generation_timeout
             )
-            parsed = await self._extract_with_fallback(raw_text, user_id=user_id)
-            elapsed_ms = int((time.monotonic() - start_time) * 1000)
-
-            await insight_db.complete_market_insight(
+            published = await insight_db.complete_market_insight(
                 market_insight_id=insight_id,
-                headline=parsed["headline"],
-                summary=parsed["summary"],
-                content=parsed["news_items"],
-                topics=parsed["topics"],
+                headline=brief["headline"],
+                summary=brief["summary"],
+                content=brief["news_items"],
+                topics=brief["topics"],
                 sources=[],
-                generation_time_ms=elapsed_ms,
+                generation_time_ms=elapsed_ms(),
             )
-
             logger.info(
-                f"[MARKET_INSIGHT] Personalized insight completed for user {user_id}: "
-                f"id={insight_id}, time={elapsed_ms}ms"
+                f"[MARKET_INSIGHT] {insight_type} completed: "
+                f"id={insight_id}, time={elapsed_ms()}ms"
             )
-
+            return brief if published else None
         except (asyncio.TimeoutError, asyncio.CancelledError):
-            elapsed_ms = int((time.monotonic() - start_time) * 1000)
-            logger.error(
-                f"[MARKET_INSIGHT] Personalized insight timed out for {user_id}: "
-                f"id={insight_id}, time={elapsed_ms}ms"
-            )
-            try:
-                await asyncio.shield(
-                    insight_db.fail_market_insight(insight_id, f"Timeout after {elapsed_ms}ms")
-                )
-            except Exception:
-                logger.warning(f"[MARKET_INSIGHT] Failed to mark {insight_id} as failed")
+            reason = f"Timeout after {elapsed_ms()}ms"
+            logger.error(f"[MARKET_INSIGHT] {insight_type} timed out: id={insight_id}, {reason}")
         except Exception as e:
-            elapsed_ms = int((time.monotonic() - start_time) * 1000)
+            reason = str(e)
             logger.error(
-                f"[MARKET_INSIGHT] Personalized insight failed for {user_id}: "
-                f"id={insight_id}, error={e}",
-                exc_info=True,
+                f"[MARKET_INSIGHT] {insight_type} failed for {insight_id}: {e}", exc_info=True
             )
-            try:
-                await asyncio.shield(
-                    insight_db.fail_market_insight(insight_id, str(e))
-                )
-            except Exception:
-                logger.warning(f"[MARKET_INSIGHT] Failed to mark {insight_id} as failed")
+        try:
+            await asyncio.shield(insight_db.fail_market_insight(insight_id, reason))
+        except Exception:
+            logger.warning(f"[MARKET_INSIGHT] Failed to mark {insight_id} as failed")
+        return None
 
     async def _build_user_context(self, user_id: str) -> str:
-        """Build symbols context from user's watchlists and portfolio, capped."""
+        """The user's holdings and watched symbols, one line each, capped."""
         from src.packs.finance.database.portfolio import get_user_portfolio
         from src.packs.finance.activity import holding_position
         from src.packs.finance.database.watchlist import (
@@ -585,42 +626,37 @@ class InsightService:
             get_watchlist_items,
         )
 
-        seen_symbols: set[str] = set()
-        lines: list[str] = []
+        # One line per symbol. Holdings first: they are what the cap must keep.
+        lines: dict[str, str] = {}
 
-        # Watchlist items (concurrent fetch to avoid N+1)
+        def note(item: dict, where: str) -> None:
+            sym = (item.get("symbol") or "").upper()
+            if sym in lines:
+                lines[sym] += f" [{where}]"
+            elif sym and len(lines) < self._max_symbols:
+                kind = item.get("instrument_type")
+                lines[sym] = (
+                    f"- {sym} ({item.get('name') or ''})" + (f" [{kind}]" if kind else "") + f" [{where}]"
+                )
+
+        try:
+            for holding in await get_user_portfolio(user_id):
+                note(holding, f"portfolio: {holding_position(holding)}")
+        except Exception as e:
+            logger.warning(f"[MARKET_INSIGHT] Failed to fetch portfolio for {user_id}: {e}")
+
         try:
             watchlists = await get_user_watchlists(user_id)
             items_lists = await asyncio.gather(*[
                 get_watchlist_items(wl["watchlist_id"], user_id) for wl in watchlists
             ])
-            for items in items_lists:
-                for item in items:
-                    sym = item.get("symbol", "").upper()
-                    if sym and sym not in seen_symbols and len(seen_symbols) < self._max_symbols:
-                        seen_symbols.add(sym)
-                        name = item.get("name", "")
-                        itype = item.get("instrument_type", "")
-                        lines.append(f"- {sym} ({name}) [{itype}] [watchlist]")
+            watched = {(item.get("symbol") or "").upper(): item for items in items_lists for item in items}
+            for item in watched.values():
+                note(item, "watchlist")
         except Exception as e:
             logger.warning(f"[MARKET_INSIGHT] Failed to fetch watchlists for {user_id}: {e}")
 
-        # Portfolio holdings
-        try:
-            holdings = await get_user_portfolio(user_id)
-            for h in holdings:
-                sym = h.get("symbol", "").upper()
-                if sym and sym not in seen_symbols and len(seen_symbols) < self._max_symbols:
-                    seen_symbols.add(sym)
-                    name = h.get("name", "")
-                    lines.append(f"- {sym} ({name}) [portfolio: {holding_position(h)}]")
-                elif sym in seen_symbols:
-                    # Symbol already from watchlist — add portfolio info
-                    lines.append(f"  ^ also in portfolio: {holding_position(h)}")
-        except Exception as e:
-            logger.warning(f"[MARKET_INSIGHT] Failed to fetch portfolio for {user_id}: {e}")
-
-        return "\n".join(lines)
+        return "\n".join(lines.values())
 
     # ------------------------------------------------------------------
     # Schedule computation
@@ -796,65 +832,13 @@ class InsightService:
         insight_id = claim.row["market_insight_id"]
 
         logger.info(f"[MARKET_INSIGHT] Starting {job_type}: id={insight_id}")
-        start_time = time.monotonic()
-
-        async def research_and_extract() -> dict:
-            raw_text = await _research(
-                instruction + "\n\n" + _JSON_GUIDELINES,
-                user_id=system_user_id,
-                insight_type=job_type,
-            )
-            return await self._extract_with_fallback(raw_text, user_id=system_user_id)
-
-        try:
-            # Extraction is inside the timeout so a run never outlives the
-            # in-flight hold its claim gives it.
-            parsed = await asyncio.wait_for(
-                research_and_extract(), timeout=self._generation_timeout
-            )
-            elapsed_ms = int((time.monotonic() - start_time) * 1000)
-
-            await insight_db.complete_market_insight(
-                market_insight_id=insight_id,
-                headline=parsed["headline"],
-                summary=parsed["summary"],
-                content=parsed["news_items"],
-                topics=parsed["topics"],
-                sources=[],
-                generation_time_ms=elapsed_ms,
-            )
-
-            logger.info(
-                f"[MARKET_INSIGHT] {job_type} completed: "
-                f"id={insight_id}, time={elapsed_ms}ms"
-            )
-
-        except (asyncio.TimeoutError, asyncio.CancelledError):
-            elapsed_ms = int((time.monotonic() - start_time) * 1000)
-            logger.error(
-                f"[MARKET_INSIGHT] {job_type} timed out: "
-                f"id={insight_id}, time={elapsed_ms}ms"
-            )
-            try:
-                await asyncio.shield(
-                    insight_db.fail_market_insight(
-                        insight_id, f"Timeout after {elapsed_ms}ms"
-                    )
-                )
-            except Exception:
-                logger.warning(f"[MARKET_INSIGHT] Failed to mark {insight_id} as failed")
-        except Exception as e:
-            elapsed_ms = int((time.monotonic() - start_time) * 1000)
-            logger.error(
-                f"[MARKET_INSIGHT] {job_type} failed for {insight_id}: {e}",
-                exc_info=True,
-            )
-            try:
-                await asyncio.shield(
-                    insight_db.fail_market_insight(insight_id, str(e))
-                )
-            except Exception:
-                logger.warning(f"[MARKET_INSIGHT] Failed to mark {insight_id} as failed")
+        await self._write_brief(
+            insight_id,
+            instruction,
+            insight_type=job_type,
+            user_id=system_user_id,
+            locale=DEFAULT_LOCALE,
+        )
 
     def _in_flight_within(self) -> timedelta:
         return timedelta(seconds=self._generation_timeout) + IN_FLIGHT_SLACK
@@ -885,13 +869,15 @@ class InsightService:
             claim = await self._claim(job_type, instruction)
         return claim
 
-    async def _extract_with_fallback(self, raw_text: str, user_id: str | None) -> dict:
+    async def _extract_with_fallback(
+        self, raw_text: str, user_id: str | None, locale: str
+    ) -> dict:
         """Extract structured output from raw text, falling back to LLM if direct parse fails."""
         try:
             return _extract_structured_output(raw_text)
         except ValueError:
             logger.info("[MARKET_INSIGHT] Direct JSON parse failed, trying LLM fallback")
-            return await _llm_extract_fallback(raw_text, user_id=user_id)
+            return await _llm_extract_fallback(raw_text, user_id=user_id, locale=locale)
 
 
 class InsightAlreadyGeneratingError(Exception):

@@ -11,20 +11,18 @@ import secrets
 import unicodedata
 
 from src.server.services.prompt_suggestion.digest import USER
+from src.server.utils.locale import is_locale_tag
 
 #: What the model answers where nothing should be offered. A word, because a
 #: model told to reply with nothing sends a dash, an ellipsis or an excuse.
 NOTHING = "NONE"
 _MAX_CHARS = 240
 
-#: As ``users.locale`` holds it. The account's owner can write anything there.
-_LOCALE = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}")
-
 
 def _rules(locale: str | None, whose: str | None) -> str:
     chosen = (
         f"{locale}, the language they chose in the app"
-        if locale and _LOCALE.fullmatch(locale)
+        if is_locale_tag(locale)
         else "the language of the last answer"
     )
     others = (

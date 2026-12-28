@@ -92,6 +92,8 @@ async def claim_system_insight(
 
 async def create_market_insight_if_not_generating(
     model: str,
+    *,
+    in_flight_within: timedelta,
     type: str = "daily_brief",
     user_id: Optional[str] = None,
     metadata: Optional[dict] = None,
@@ -99,12 +101,24 @@ async def create_market_insight_if_not_generating(
     """Atomically insert a generating insight, respecting the partial unique index.
 
     Returns the new row, or None if a generating row already exists for this user
-    (ON CONFLICT from idx_market_insights_user_generating).
+    (ON CONFLICT from idx_market_insights_user_generating). A row older than
+    ``in_flight_within`` was left by a worker that died, so it is failed first
+    rather than holding the user's one run for good.
     """
     insight_id = str(uuid4())
     now = datetime.now(timezone.utc)
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                UPDATE market_insights
+                SET status = 'failed', error_message = 'Abandoned by its worker'
+                WHERE user_id = %s AND status = 'generating' AND created_at <= %s
+                """,
+                (user_id, now - in_flight_within),
+            )
+            if cur.rowcount:
+                logger.warning(f"[MARKET_INSIGHT] Failed an abandoned run of user {user_id}")
             await cur.execute(
                 """
                 INSERT INTO market_insights
@@ -292,9 +306,10 @@ async def get_user_generating_insight(user_id: str) -> Optional[dict]:
 
 
 async def get_user_recent_completed_insight(
-    user_id: str, within_minutes: int = 5
+    user_id: str, locale: str, within_minutes: int = 5
 ) -> Optional[dict]:
-    """Get a recently completed personalized insight for dedup."""
+    """Get a recently completed personalized insight in ``locale`` for dedup.
+    A newer one in another language does not hide it."""
     cutoff = datetime.now(timezone.utc) - timedelta(minutes=within_minutes)
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -305,11 +320,12 @@ async def get_user_recent_completed_insight(
                 WHERE user_id = %s
                   AND status = 'completed'
                   AND type = 'personalized'
+                  AND lower(metadata->>'locale') = lower(%s)
                   AND completed_at >= %s
                 ORDER BY completed_at DESC
                 LIMIT 1
                 """,
-                (user_id, cutoff),
+                (user_id, locale, cutoff),
             )
             row = await cur.fetchone()
             return dict(row) if row else None

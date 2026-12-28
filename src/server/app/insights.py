@@ -1,16 +1,19 @@
 """API routes for AI market insights."""
 
 import logging
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Query
 
 from src.packs.finance.database import market_insight as market_insight_db
+from src.server.database.user import get_user
 from src.server.dependencies.usage_limits import enforce_credit_limit
 from src.server.models.market_insight import (
     MarketInsightDetailResponse,
     MarketInsightListResponse,
 )
 from src.server.services.insight_service import (
+    DEFAULT_LOCALE,
     InsightAlreadyGeneratingError,
     InsightService,
 )
@@ -20,10 +23,26 @@ from src.server.utils.api import (
     handle_api_exceptions,
     raise_not_found,
 )
+from src.server.utils.locale import reader_locale
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1", tags=["Insights"])
+
+
+# The language to answer in, from a client that knows what it is showing: an
+# open page keeps its language after the account's changes on another device.
+ShownLocale = Annotated[str | None, Query(alias="locale")]
+AcceptLanguage = Annotated[str | None, Header()]
+
+
+async def _reader_locale(
+    shown: str | None, accept_language: str | None, user_id: str
+) -> str | None:
+    if locale := reader_locale(shown, None):
+        return locale
+    user = await get_user(user_id)
+    return reader_locale((user or {}).get("locale"), accept_language)
 
 
 @router.get("/insights/today", response_model=MarketInsightListResponse)
@@ -57,8 +76,11 @@ async def get_insight_detail(market_insight_id: str, user_id: DataReadUserId):
     status_code=202,
 )
 @handle_api_exceptions("generate personalized insight", logger)
-async def generate_personalized_insight(user_id: CurrentUserId):
-    """Request personalized insight generation.
+async def generate_personalized_insight(
+    user_id: CurrentUserId, shown: ShownLocale = None, accept_language: AcceptLanguage = None
+):
+    """Request personalized insight generation, in the language the user reads
+    the app in.
 
     Returns 202 immediately with the generating row.
     The actual agent work runs in the background.
@@ -66,10 +88,11 @@ async def generate_personalized_insight(user_id: CurrentUserId):
     """
     await enforce_credit_limit(user_id)
 
+    locale = await _reader_locale(shown, accept_language, user_id)
     service = InsightService.get_instance()
 
     try:
-        result = await service.generate_for_user(user_id)
+        result = await service.generate_for_user(user_id, locale or DEFAULT_LOCALE)
     except InsightAlreadyGeneratingError as e:
         if e.existing_insight.get("retry"):
             raise HTTPException(status_code=409, detail="Please try again")
