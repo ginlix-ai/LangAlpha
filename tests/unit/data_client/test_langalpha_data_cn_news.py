@@ -171,3 +171,32 @@ async def test_ascending_order_pages_from_the_oldest_article():
     assert [a["id"] for a in first["results"]] == ["ts-0004", "ts-0003"]
     second = await source.get_news(limit=2, order="asc", cursor=first["next_cursor"])
     assert [a["id"] for a in second["results"]] == ["ts-0002", "ts-0001"]
+
+
+@pytest.mark.asyncio
+async def test_a_share_class_name_matches_without_its_suffix_and_tags_the_story():
+    # HKEX lists 某某集团-W; headlines print 某某集团.
+    window = [
+        {**_article(1), "title": "某某集团发布新车", "tickers": []},
+        {**_article(2), "title": "大盘震荡", "tickers": []},
+    ]
+    client = _Client(window, {"1810.XHKG": {"name_local": "某某集团-W"}})
+
+    page = await LangAlphaDataCnNewsSource(client).get_news(tickers=["1810.HK"])
+
+    assert [(a["id"], a["tickers"]) for a in page["results"]] == [("ts-0001", ["1810.HK"])]
+
+
+@pytest.mark.asyncio
+async def test_a_short_name_with_its_share_class_counts_in_the_text():
+    # 某某 alone is an ordinary word, so only the title counts; 某某-W is the listing.
+    window = [
+        {**_article(1), "title": "行业动态", "description": "某某-W发布财报"},
+        {**_article(2), "title": "行业动态", "description": "某某公司表示"},
+        {**_article(3), "title": "某某发布财报"},
+    ]
+    client = _Client(window, {"3690.XHKG": {"name_local": "某某-W"}})
+
+    page = await LangAlphaDataCnNewsSource(client).get_news(tickers=["3690.HK"])
+
+    assert [a["id"] for a in page["results"]] == ["ts-0001", "ts-0003"]
