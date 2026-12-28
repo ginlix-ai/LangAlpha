@@ -12,6 +12,7 @@ import {
   substitutePlaceholders,
   type Placeholder,
 } from './mcpImportPlaceholders';
+import { STACKED_FORM_LAYER } from './mcpState';
 import {
   formatApiErrorDetail,
   type McpImportResult,
@@ -47,6 +48,10 @@ const PLACEHOLDER = `{
 }`;
 
 export interface McpImportModalProps {
+  /** What the paste box opens holding. */
+  initialText?: string;
+  /** Opened over another dialog, which dims the page for both. */
+  stacked?: boolean;
   onClose: () => void;
   onImport: (payload: unknown) => Promise<McpImportResult>;
   /** Switch one created row on from the result view. Absent where rows start on. */
@@ -122,6 +127,8 @@ const NOOP = () => {};
 type Step = 'paste' | 'credentials';
 
 export function McpImportModal({
+  initialText = '',
+  stacked = false,
   onClose,
   onImport,
   onEnable,
@@ -130,7 +137,7 @@ export function McpImportModal({
   onFix,
 }: McpImportModalProps) {
   const { t } = useTranslation();
-  const [text, setText] = useState('');
+  const [text, setText] = useState(initialText);
   const [step, setStep] = useState<Step>('paste');
   const [values, setValues] = useState<Record<string, string>>({});
   const [importing, setImporting] = useState(false);
@@ -250,6 +257,8 @@ export function McpImportModal({
       subtitle={step === 'credentials' && !result ? undefined : t('mcp:import.hint')}
       onClose={onClose}
       closeDisabled={importing}
+      stacked={stacked}
+      zIndex={stacked ? STACKED_FORM_LAYER : undefined}
       footer={footer}
     >
           {!result && step === 'paste' && (

@@ -43,13 +43,17 @@ for (const [width, height] of [[1280, 560], [390, 844]]) {
     await dialog.getByRole('button', { name: 'Python environment', exact: true }).click();
     await expect(results).toBeFocused();
     await dialog.getByRole('button', { name: computer.name }).click();
-    await dialog.getByRole('button', { name: 'MCP servers' }).click();
-    const add = dialog.getByRole('button', { name: 'Add connector' });
-    await expect(add).toBeInViewport({ ratio: 1 });
-    await dialog.getByRole('button', { name: computer.name }).click();
     await dialog.getByRole('button', { name: workspace.name }).click();
     await expect(dialog).toHaveCount(0);
     await expect(opener).toBeFocused();
+    // Connectors belong to the workspace, in a window of their own.
+    const settings = page.getByRole('button', { name: 'Workspace settings', exact: true });
+    await settings.click();
+    const own = page.getByRole('dialog');
+    await expect(own.getByRole('button', { name: 'Add connector' })).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Escape');
+    await expect(own).toHaveCount(0);
+    await expect(settings).toBeFocused();
   });
 
   test(`Computer details open in Settings and return to the list at ${width}px`, async ({ page }) => {

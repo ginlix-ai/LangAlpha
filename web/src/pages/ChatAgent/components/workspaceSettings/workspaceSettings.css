@@ -1,0 +1,102 @@
+/* A workspace's connectors and skills (WorkspaceSettings). */
+.wss-head { margin-bottom: -1rem; }
+.wss-head h2 { padding-right: 32px; font-size: 1.125rem; font-weight: 600; overflow-wrap: anywhere; }
+.wss-tabs { display: flex; gap: 24px; margin-top: 10px; outline: none; }
+.wss-tabs button {
+  min-height: 40px;
+  padding: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.wss-tabs button:hover { color: var(--color-text-primary); }
+.wss-tabs button[aria-selected='true'] {
+  border-bottom-color: var(--color-text-primary);
+  color: var(--color-text-primary);
+}
+.wss-count { font-size: 0.8125rem; font-weight: 400; color: var(--color-text-tertiary); }
+
+/* The body's own padding is above it, so it covers that too as rows pass. */
+.wss-toolbar {
+  position: sticky;
+  top: -1.25rem;
+  z-index: 1;
+  margin: -1.25rem 0 0;
+  padding: 1rem 0 8px;
+  background: var(--color-shell-float, var(--color-bg-elevated));
+}
+.wss-search {
+  flex: 1 1 180px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border-muted);
+  border-radius: 8px;
+  background: var(--color-bg-input);
+  color: var(--color-text-primary);
+  font-size: 0.8125rem;
+}
+.wss-search::placeholder { color: var(--color-text-tertiary); }
+.wss-status { margin-top: 10px; font-size: 0.75rem; color: var(--color-text-tertiary); }
+
+.wss-group { margin-top: 8px; }
+.wss-group-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--color-border-muted);
+}
+.wss-group-head h3 { flex: 1; min-width: 0; }
+.wss-group-head h3 button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 42px;
+  color: var(--color-text-primary);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-align: left;
+}
+.wss-group-head .wss-count { flex-shrink: 0; }
+.wss-chevron {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--color-text-tertiary);
+  transition: rotate var(--motion-quick) var(--ease-out);
+}
+[aria-expanded='true'] > .wss-chevron { rotate: 90deg; }
+
+.wss-rows > li { border-bottom: 1px solid var(--color-border-subtle); }
+.wss-rows > li:last-child { border-bottom: 0; }
+.wss-row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 0 6px 22px; }
+.wss-row-main { flex: 1; min-width: 0; }
+.wss-row-name { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; }
+.wss-row-name > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-text-primary);
+  font-size: 0.84375rem;
+  font-weight: 500;
+  text-align: left;
+}
+.wss-row-name > button:hover { text-decoration: underline; text-underline-offset: 2px; }
+.wss-tag { font-size: 0.75rem; color: var(--color-text-tertiary); }
+.wss-row-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.78125rem;
+  color: var(--color-text-tertiary);
+}
+.wss-row-trouble { font-size: 0.75rem; overflow-wrap: anywhere; color: var(--color-loss); }
+.wss-attention { border-color: var(--color-warning); color: var(--color-warning); }
+@media (pointer: coarse) {
+  .wss-tabs button,
+  .wss-search,
+  .wss-toolbar button,
+  .wss-group-head h3 button,
+  .wss-attention { min-height: 44px; }
+}

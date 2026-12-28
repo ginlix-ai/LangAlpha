@@ -1,4 +1,5 @@
 import { commandLine, parseEntry, shellSplit, suggestName } from './mcpEntry';
+import { coerceMcpName, mapImportServers, normalizeMcpServers } from './mcpImport';
 import { isPlaceholder, placeholderArgIndexes } from './mcpImportPlaceholders';
 import {
   headersToMap,
@@ -39,6 +40,8 @@ export interface FilledFrom {
   from: string;
   /** How many more servers that config held. */
   more: number;
+  /** The config as it was pasted, for the import that takes them all. */
+  config: string;
   /** The legal name coerced from that key, offered as this server's name. */
   name: string;
   /** The prompt-tuning fields it carried, absent where it carried none. */
@@ -158,6 +161,7 @@ export function entryChanged(draft: Draft, raw: string): Draft {
     const filled: FilledFrom = {
       from: s.originalName,
       more: parsed.more,
+      config: raw,
       name: s.name,
       meta: {
         ...(s.description ? { description: s.description } : {}),
@@ -426,6 +430,43 @@ export function draftPayload(draft: Draft, meta: DraftMeta): McpServerInput | nu
   return null;
 }
 
+/**
+ * A pasted config for the import that takes all of it, with what the form
+ * changed since written into the server it was filled from. Untouched, it goes
+ * on exactly as pasted.
+ */
+export function configWithEdits(filled: FilledFrom, payload: McpServerInput | null): string {
+  if (!payload) return filled.config;
+  const pasted = draftPayload(entryChanged(initialDraft(null), filled.config), {
+    name: filled.name,
+    description: filled.meta.description ?? '',
+    instruction: filled.meta.instruction ?? '',
+    exposure: filled.meta.exposure ?? 'summary',
+    discoveryUsesSecrets: false,
+  });
+  // Not a choice an import carries.
+  const said = (body: McpServerInput | null) =>
+    JSON.stringify({ ...body, discovery_uses_secrets: undefined });
+  if (said(payload) === said(pasted)) return filled.config;
+
+  const { name: typed, discovery_uses_secrets: _, ...def } = payload;
+  const config: unknown = JSON.parse(filled.config);
+  // Compared as the import cleans them up: two servers that end up with one
+  // name there would cost one of the two.
+  const { name } = coerceMcpName(typed);
+  const { servers } = normalizeMcpServers(config);
+  const free = !servers.some((s) => s.name === name && s.originalName !== filled.from);
+  return JSON.stringify(
+    mapImportServers(
+      config,
+      (raw, was) => (raw === filled.from ? def : was),
+      (raw) => (raw === filled.from && free && name ? name : raw),
+    ),
+    null,
+    2,
+  );
+}
+
 // ---------------------------------------------------------------------------
 // The form
 // ---------------------------------------------------------------------------
@@ -438,6 +479,9 @@ export function draftPayload(draft: Draft, meta: DraftMeta): McpServerInput | nu
 export interface FormState {
   draft: Draft;
   meta: Omit<DraftMeta, 'name'>;
+  /** The last config pasted in, kept through edits of the address it filled so
+   *  its other servers can still be imported. Emptying the field drops it. */
+  paste?: FilledFrom;
   /**
    * The addresses a key may go to without the user saying so again: ones
    * committed with a key already in the form, ones that asked for a key
@@ -471,13 +515,14 @@ export function formReducer(state: FormState, action: FormAction): FormState {
     case 'entry': {
       const draft = entryChanged(state.draft, action.raw);
       const filled = draft.kind === 'remote' || draft.kind === 'stdio' ? draft.filled : undefined;
-      if (!filled) return { ...state, draft };
+      if (!filled) return { ...state, draft, paste: draft.kind === 'empty' ? undefined : state.paste };
       // A pasted config also carries the fields that live outside the draft,
       // and its address arrives whole with its key beside it: nothing about
       // it is half-typed, so it is checked as it stands.
       const remote = draft.kind === 'remote';
       return {
         draft,
+        paste: filled,
         meta: { ...state.meta, ...filled.meta },
         trusted: remote ? trusting(state.trusted, draftUrl(draft)) : state.trusted,
         headersSettled: state.headersSettled || remote,

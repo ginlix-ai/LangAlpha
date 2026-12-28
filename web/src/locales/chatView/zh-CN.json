@@ -779,6 +779,7 @@
     "loadingOlderHistory": "正在加载更早的消息",
     "olderHistoryFailed": "无法加载更早的消息。",
     "workspaceFiles": "工作区文件",
+    "workspaceSettings": "工作区设置",
     "computerSettings": "计算机设置",
     "questionStarted": "问题已开始",
     "questionDeclined": "问题已跳过",
@@ -1104,8 +1105,7 @@
       "readOnly": "这是分享的对话，仅供查看",
       "poweredBy": "由 <1>{{brand}}</1> 提供支持"
     },
-    "openChat": "打开对话",
-    "workspaceSettings": "工作区设置"
+    "openChat": "打开对话"
   },
   "report": {
     "bannerAction": "报告此问题",
