@@ -97,6 +97,7 @@ jobs:
               - examples/packs/**
               - src/harness/agent/parts.py
               - src/harness/agent/host.py
+              - src/config/pack_roots.py
               - src/server/pack_api/**
               - src/server/contracts/pack_schema.py
               - src/server/agent_runtime/**
@@ -104,6 +105,8 @@ jobs:
               - tests/conftest.py
               - tests/unit/conftest.py
               - tests/unit/packs/**
+              - pyproject.toml
+              - uv.lock
 
   backend-unit:
     runs-on: ubuntu-latest
