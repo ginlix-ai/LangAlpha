@@ -42,6 +42,7 @@ from src.server.models.bot import (
     BotUpdateIn,
     stored_tools,
 )
+from src.server.models.thread_usage import BotUsageResponse
 from src.server.services.features import user_feature_enabled
 from src.server.services.llm.thread_model import require_selectable_model
 from src.server.services.thread_handles import issue_new
@@ -492,6 +493,16 @@ async def bot_work_threads(
     return await get_threads_for_user(
         user_id, limit=limit, offset=offset, sort_by="created_at", work_of_bot=bot_id
     )
+
+
+async def bot_usage(user_id: str, bot_id: str) -> BotUsageResponse:
+    """All the person's bot has used, the threads it handed work to included."""
+    from src.server.services.thread_usage import read_bot_usage
+
+    usage = await read_bot_usage(_bot_id(bot_id), user_id)
+    if usage is None:
+        _not_found()
+    return usage
 
 
 async def set_avatar(

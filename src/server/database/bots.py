@@ -416,6 +416,55 @@ async def has_bot(bot_id: str, user_id: str, *, conn=None) -> bool:
         return await cur.fetchone() is not None
 
 
+class BotUsageThreads(NamedTuple):
+    name: str
+    threads: list[dict[str, Any]]
+    deleted: list[str]
+
+
+async def usage_threads(bot_id: str, user_id: str) -> Optional[BotUsageThreads]:
+    """The name of the person's bot, every thread that is its own (its
+    conversation, ``is_conversation``, and each it handed work to, archived or
+    not), and the ids of those since deleted, all of whose usage counts. None
+    when they have no such bot. ``can_open`` is false for a thread of a
+    deleted workspace.
+
+    One statement, so a thread deleted meanwhile is in one list or the other.
+    One made again under a deleted id is whoever's its row says."""
+    async with pool.get_db_connection() as db:
+        async with db.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                f"""
+                SELECT b.name, u.*
+                FROM bots b
+                LEFT JOIN LATERAL (
+                    SELECT t.conversation_thread_id::text AS thread_id, FALSE AS deleted,
+                           {_sql.TITLE_OR_FIRST_QUERY} AS title, t.created_at,
+                           {_sql.bot_conversation("t")} AS is_conversation,
+                           w.status <> 'deleted' AS can_open
+                    FROM conversation_threads t
+                    JOIN workspaces w ON w.workspace_id = t.workspace_id
+                    WHERE t.bot_id = b.bot_id AND w.user_id = b.user_id
+                    UNION ALL
+                    SELECT d.thread_id::text, TRUE, NULL, NULL, NULL, NULL
+                    FROM bot_deleted_threads d
+                    WHERE d.bot_id = b.bot_id AND NOT EXISTS (
+                        SELECT 1 FROM conversation_threads again
+                        WHERE again.conversation_thread_id = d.thread_id)
+                ) u ON TRUE
+                WHERE b.bot_id = %s AND b.user_id = %s
+                """,
+                (bot_id, user_id),
+            )
+            rows = await cur.fetchall()
+    if not rows:
+        return None
+    # A bot with neither still has its one row, for the name.
+    threads = [r for r in rows if r["deleted"] is False]
+    deleted = [r["thread_id"] for r in rows if r["deleted"]]
+    return BotUsageThreads(rows[0]["name"], threads, deleted)
+
+
 async def get_turn_bot(bot_id: str, user_id: str) -> Optional[dict[str, Any]]:
     """The bot as a turn in its conversation reads it: the row without its
     conversation, ``workspace_name``, the name of its workspace, which

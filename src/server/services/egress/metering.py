@@ -138,6 +138,11 @@ class Meter(Protocol):
 
     def refusal(self, tool: str, arguments: Mapping[str, Any]) -> RelayRejection | None: ...
 
+    #: What the call's ledger row names it, which is what a thread's usage and
+    #: a command's report list it as: the tool, unless one tool fronts many.
+    #: Never an argument as sent: a caller's own text must not land there.
+    def listed_as(self, tool: str, arguments: Mapping[str, Any]) -> str: ...
+
     async def load_catalog(
         self, tool: str, arguments: Mapping[str, Any], *, url: str, headers: Mapping[str, str]
     ) -> Mapping[str, Any]: ...
@@ -636,7 +641,7 @@ async def admit(
             call_id=call_id,
             thread_id=thread_id,
             vendor=meter.vendor,
-            tool=tool,
+            tool=meter.listed_as(tool, arguments),
             estimate=estimate,
             owed_cap=meter.owed_cap,
             allowed=allowed,

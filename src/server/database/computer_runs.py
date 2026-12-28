@@ -21,6 +21,7 @@ from psycopg.rows import dict_row
 
 from harness.core.sandbox.runtime import RuntimeState, SandboxAllocation
 
+from src.server.database.home_workspace import STAND_IN_COMPUTER
 from src.server.database.pool import get_db_connection
 
 logger = logging.getLogger(__name__)
@@ -671,6 +672,86 @@ async def claim_runs_for_metrics(
                 },
             )
             return [dict(r) for r in await cur.fetchall()]
+
+
+# The threads' finished work, each stretch on the computer it ran on: the one
+# its row names, else the workspace's at the time, which is the source of the
+# first move committed after it began. Overlapping work on one computer (a
+# turn and its subagents) merges, so a minute counts once. A run ends where it
+# was first recorded to (``first_ended_at``): the provider's delay in stopping
+# is no part of the work. A fork's copies of its source's subagent runs keep
+# their start, before the fork existed, and are the source's work. An
+# ``in_progress`` turn is left out, as the usage rows the time is shown beside
+# are written only once it settles.
+_COMPUTER_TIME_SQL = """
+WITH home AS (
+    SELECT t.conversation_thread_id AS thread_id, w.workspace_id, w.computer_id
+    FROM conversation_threads t
+    JOIN workspaces w USING (workspace_id)
+    WHERE t.conversation_thread_id = ANY(%(thread_ids)s::uuid[])
+),
+work AS (
+    SELECT r.conversation_thread_id AS thread_id,
+           (r.metadata->>%(stand_in)s)::uuid AS computer_id, r.created_at AS began,
+           COALESCE(
+               r.usage_settled_at,
+               r.created_at + r.execution_time * INTERVAL '1 second'
+           ) AS finished
+    FROM conversation_responses r
+    WHERE r.conversation_thread_id = ANY(%(thread_ids)s::uuid[]) AND r.status <> 'in_progress'
+    UNION ALL
+    SELECT s.thread_id, (s.replay_facts->>%(stand_in)s)::uuid, s.started_at, s.finalized_at
+    FROM subagent_runs s
+    JOIN conversation_threads t ON t.conversation_thread_id = s.thread_id
+    WHERE s.thread_id = ANY(%(thread_ids)s::uuid[]) AND s.status <> 'in_progress'
+      AND s.started_at >= t.created_at
+    UNION ALL
+    SELECT c.conversation_thread_id, c.computer_id, c.started_at, c.ended_at
+    FROM command_runs c
+    WHERE c.conversation_thread_id = ANY(%(thread_ids)s::uuid[]) AND c.status <> 'running'
+),
+busy AS (
+    SELECT COALESCE(
+               work.computer_id,
+               (SELECT m.source_computer_id FROM workspace_moves m
+                WHERE m.workspace_id = home.workspace_id AND m.committed_at > work.began
+                ORDER BY m.committed_at LIMIT 1),
+               home.computer_id
+           ) AS computer_id,
+           range_agg(tstzrange(work.began, work.finished)) AS spans
+    FROM work JOIN home USING (thread_id)
+    WHERE work.finished > work.began
+    GROUP BY 1
+)
+SELECT r.resource_tier,
+       SUM(EXTRACT(EPOCH FROM upper(up) - lower(up)))::float8 AS seconds
+FROM busy
+JOIN computer_runs r USING (computer_id)
+CROSS JOIN LATERAL unnest(busy.spans * tstzmultirange(tstzrange(
+    r.started_at,
+    GREATEST(r.started_at, COALESCE(r.first_ended_at, r.ended_at, NOW()))
+))) AS up
+GROUP BY r.resource_tier
+ORDER BY seconds DESC, r.resource_tier
+"""
+
+
+async def get_thread_computer_time(thread_ids: Sequence[str]) -> List[Dict[str, Any]]:
+    """Seconds a metered computer was up while any of the threads worked, by
+    the size it had, most first.
+
+    A computer serves every thread of its workspaces and stays up a while
+    after the last one, so no run belongs to a thread. This is the part of its
+    runs the threads' own work filled. Read together, threads working at once
+    count a minute once; read one by one, each counts it.
+    """
+    async with get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                _COMPUTER_TIME_SQL,
+                {"thread_ids": list(thread_ids), "stand_in": STAND_IN_COMPUTER},
+            )
+            return await cur.fetchall()
 
 
 async def get_computer_run(run_id: str, *, conn=None) -> Optional[Dict[str, Any]]:
