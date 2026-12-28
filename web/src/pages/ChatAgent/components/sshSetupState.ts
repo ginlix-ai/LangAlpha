@@ -36,16 +36,16 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 
 export type SshMode = 'pairing' | 'manual';
 
-/** A refusal as the server coded it, with what we know about where it happened. */
 /** One command that puts the Linux helper on a machine, where this server hosts it. */
 export interface HelperInstaller {
   command: string;
   /** The script it runs, for reading first. */
   scriptUrl: string;
-  /** The same through the CLI on npm, where that reaches this server. */
+  /** The same through the CLI on npm, where this server's is that one. */
   cliCommand: string | null;
 }
 
+/** A refusal as the server coded it, with what we know about where it happened. */
 export interface SshFailure {
   code: SshErrorCode | null;
   message: string;

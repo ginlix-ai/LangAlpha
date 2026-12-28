@@ -6,7 +6,7 @@
  * fans the transition out, instead of opening one connection per project to
  * hear the same news several times.
  */
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 
 import { QueryClient, queryOptions, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -95,35 +95,6 @@ export function computersList() {
 
 export function useComputers(options: { enabled?: boolean } = {}) {
   return useQuery({ ...computersList(), enabled: options.enabled ?? true });
-}
-
-/**
- * Tells `onAdded`, while there is one, of a helper's computer that joins the
- * list, as the CLI adds one from the machine itself. What was there first is
- * read from the server, so a list cached before it is never taken for an arrival.
- * One that joins while `onAdded` is null is told once it is back: the command
- * may already have been run when the user looked at another way.
- */
-export function useHelperComputerAdded(onAdded: ((computer: Computer) => void) | null) {
-  const watching = !!onAdded;
-  const queryClient = useQueryClient();
-  // Success as well: a failed read counts as fetched, and leaves the cached list.
-  const { data, isSuccess, isFetchedAfterMount } = useQuery({
-    ...computersList(),
-    enabled: watching,
-    refetchOnMount: 'always',
-    refetchInterval: SSH_PAIRING_POLL_MS,
-  });
-  const before = useRef<Set<string> | null>(null);
-  const tell = useEffectEvent((computer: Computer) => onAdded?.(computer));
-  useEffect(() => {
-    if (!watching || !isSuccess || !isFetchedAfterMount) return;
-    const added = before.current && data.computers.find((c) => c.ssh?.helper && !before.current?.has(c.computer_id));
-    before.current = new Set(data.computers.map((c) => c.computer_id));
-    if (!added) return;
-    invalidateMachine(queryClient);
-    tell(added);
-  }, [watching, isSuccess, isFetchedAfterMount, data, queryClient]);
 }
 
 /**
