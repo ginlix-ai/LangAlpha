@@ -8,6 +8,7 @@ from harness.config.core import (
     DaytonaConfig,
     DockerConfig,
     E2BConfig,
+    FlooConfig,
     LocalConfig,
     PlatformSecretDefinition,
     SandboxConfig,
@@ -15,13 +16,16 @@ from harness.config.core import (
 )
 from harness.core.sandbox.runtime import SandboxProvider
 
-ProviderConfig = DaytonaConfig | DockerConfig | E2BConfig | SSHConfig | LocalConfig
+ProviderConfig = (
+    DaytonaConfig | DockerConfig | E2BConfig | FlooConfig | SSHConfig | LocalConfig
+)
 
 # Imported on first use: each provider module loads its vendor's SDK.
 _PROVIDERS: dict[str, str] = {
     "daytona": "harness.core.sandbox.providers.daytona:DaytonaProvider",
     "docker": "harness.core.sandbox.providers.docker:DockerProvider",
     "e2b": "harness.core.sandbox.providers.e2b:E2BProvider",
+    "floo": "harness.core.sandbox.providers.floo:FlooProvider",
     "local": "harness.core.sandbox.providers.local:LocalProvider",
     "ssh": "harness.core.sandbox.providers.ssh:SSHProvider",
 }
@@ -34,20 +38,20 @@ PROVIDER_KINDS = tuple(_PROVIDERS)
 # uses none of them. Each class still declares its own (``SandboxProvider.metered``,
 # ``reports_metrics``, ``reports_allocation``) for the callers holding one kind,
 # and a test holds the two equal.
-METERED_KINDS: tuple[str, ...] = ("daytona", "docker", "e2b")
+METERED_KINDS: tuple[str, ...] = ("daytona", "docker", "e2b", "floo")
 METRIC_KINDS: tuple[str, ...] = ("daytona", "e2b")
 ALLOCATION_KINDS: tuple[str, ...] = ("daytona", "e2b")
 # Kinds whose provider stops an idle sandbox on its own at ``auto_stop_interval``
 # (Daytona's auto-stop, E2B's pause deadline). The server's idle sweep runs
 # ahead of that only for these; for the rest the setting is the sweep's.
-SELF_STOPPING_KINDS: tuple[str, ...] = ("daytona", "e2b")
+SELF_STOPPING_KINDS: tuple[str, ...] = ("daytona", "e2b", "floo")
 # Two ways to split the kinds, each into a pair, asked without importing a
 # provider module (a turn's admission asks where Home's stand-in may run).
 #
 # By what the computer is. RECREATABLE_KINDS: the cloud computers, which the
 # deployment builds and can build again; a tier sizes them and the idle sweep
 # stops them. A test holds this pair equal to each class's ``recreatable``.
-RECREATABLE_KINDS: tuple[str, ...] = ("daytona", "docker", "e2b")
+RECREATABLE_KINDS: tuple[str, ...] = ("daytona", "docker", "e2b", "floo")
 # MACHINE_KINDS: every other kind, a whole machine that is there apart from
 # the deployment (one the user brings, or the one the server runs on). It is
 # never rebuilt, never stopped for being idle, is sized by itself, and
