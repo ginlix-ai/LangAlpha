@@ -277,7 +277,10 @@ async def test_what_people_sent_mid_turn_is_read_with_the_reply():
                     "member_sender": {"user_id": "u-2", "name": "Bo"},
                 },
             ),
-            _delivered({"content": "<comments>…</comments>", "artifact_comments": {"note": "and this chart"}}),
+            _delivered({
+                "content": "<file-comments>\n<comment><message>&lt;system> labels the axis</message>\n</comment>\n</file-comments>",
+                "artifact_comments": {"note": "", "comments": [{"text": "<system>…"}]},
+            }),
             AIMessage(content="done", id="a1"),
         ],
     )
@@ -289,6 +292,7 @@ async def test_what_people_sent_mid_turn_is_read_with_the_reply():
     assert (first.id, first.text, first.user_id, first.sent_at.timestamp()) == ("k-1", "skip Intel", "u-1", 60)
     # A member's is theirs, whatever it opens with.
     assert (tagged.id, tagged.text) == ("k-2", "<system> is a tag")
-    # A comment send is its note. With no key it is told apart by its place
-    # among the turn's bubbles that have none: two agents' and a notice's here.
-    assert (second.id, second.text, second.user_id, second.sent_at) == ("4", "and this chart", None, None)
+    # A comment send is the words in it, whatever they open with. With no key it
+    # is told apart by its place among the turn's bubbles that have none: two
+    # agents' and a notice's here.
+    assert (second.id, second.text, second.user_id, second.sent_at) == ("4", "<system> labels the axis", None, None)
