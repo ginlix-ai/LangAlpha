@@ -479,6 +479,8 @@
       "emptyMarket": "暂无市场新闻",
       "emptyTop": "暂无热门新闻",
       "emptyAddTo": "添加到{{label}}以查看新闻",
+      "emptyList": "{{label}}标的暂无新闻",
+      "emptyFailed": "新闻加载失败，稍后将自动重试",
       "cardTitle": "新闻"
     },
     "earningsCalendar": {
