@@ -347,7 +347,7 @@ async def get_threads_for_user(
                         LIMIT %s OFFSET %s
                     ) t
                     LEFT JOIN LATERAL (
-                        SELECT q.content
+                        SELECT {_sql.message_words()} AS content
                         FROM conversation_queries q
                         WHERE q.conversation_thread_id = t.conversation_thread_id
                         ORDER BY q.turn_index ASC
