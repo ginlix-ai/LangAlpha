@@ -34,6 +34,7 @@ function mentionBotOf(bot: SeatedBot, canAct: boolean, face: BotOwnerFace | null
     ownerId: bot.owner.user_id,
     ...(bot.home_workspace ? { homeWorkspace: bot.home_workspace } : {}),
     ...(bot.unavailable ? { unavailable: bot.unavailable } : {}),
+    ...(bot.denied_by ? { deniedBy: bot.denied_by } : {}),
     owner: face,
     mine: callable(bot, canAct),
     yours: bot.mine,

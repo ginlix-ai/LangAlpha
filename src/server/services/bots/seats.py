@@ -252,7 +252,8 @@ async def workspace_bots(
     """Whether a shared workspace the caller reaches lets members bring
     their bots, and the bots whose seats there count, oldest seat first:
     each with ``mine``, ``callable`` (the caller's, or one whose owner lets
-    others call it, ``bots.calling``), ``place`` (``workspace`` or
+    others call it, ``bots.calling``), ``denied_by`` (who set the rule that
+    closes another person's to the caller, None when its owner does), ``place`` (``workspace`` or
     ``chats``) and ``chat_count``. With ``thread_id``, a thread of it the
     caller reaches, only those that may be called there; 404 for any other
     thread."""
@@ -267,11 +268,20 @@ async def workspace_bots(
             return shared.row.member_bots, []
         thread_id = normalize_uuid(thread_id)
     found = await seated_bots(shared.workspace_id, caller, thread_id)
-    allowing = await calling.owners_allowing(
-        b["owner_id"] for b in found if not b["mine"] and b.get("kind", "person") == "person"
-    )
+    theirs = {
+        b["bot_id"]: b["owner_id"]
+        for b in found
+        if not b["mine"] and b.get("kind", "person") == "person"
+    }
+    allowing = await calling.owners_allowing(theirs.values())
+    closed = {bot for bot, owner in theirs.items() if owner not in allowing}
+    denied_by = await calling.denied_by(caller) if closed else None
     return shared.row.member_bots, [
-        {**b, "callable": b.get("callable") or b["mine"] or b["owner_id"] in allowing}
+        {
+            **b,
+            "callable": b.get("callable") or b["mine"] or b["owner_id"] in allowing,
+            "denied_by": denied_by if b["bot_id"] in closed else None,
+        }
         for b in found
     ]
 

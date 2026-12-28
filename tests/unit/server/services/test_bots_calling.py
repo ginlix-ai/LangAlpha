@@ -82,6 +82,17 @@ async def test_others_may_call_while_the_org_allows_and_the_owner_opts_in(org, o
 
 
 @pytest.mark.asyncio
+async def test_a_refusal_can_name_the_rule_that_blocks():
+    with standing_under(_policy(False)):
+        assert await calling.denied_by(OWNER) == "organization"
+    with standing_under(P.merge(PolicyLayer.model_validate({"bots": {"others_may_call": False}}), None)):
+        assert await calling.denied_by(OWNER) == "deployment"
+    for policy in (_policy(True), None):
+        with standing_under(policy):
+            assert await calling.denied_by(OWNER) is None
+
+
+@pytest.mark.asyncio
 async def test_an_owner_who_never_turned_it_on_is_not_asked_of_the_auth_service():
     with _switch(None), standing_under(_policy(True)) as read:
         assert not await calling.others_may_call(OWNER)
@@ -138,10 +149,12 @@ async def test_the_workspaces_bots_say_which_the_viewer_may_call():
     ]
     shared = SimpleNamespace(workspace_id="w-1", row=SimpleNamespace(member_bots=True))
     asked = AsyncMock(return_value=frozenset({"u-open"}))
+    rule = AsyncMock(return_value="organization")
     with (
         patch.object(seats, "_reached_shared", AsyncMock(return_value=shared)),
         patch.object(seats, "seated_bots", AsyncMock(return_value=found)),
         patch.object(seats.calling, "owners_allowing", asked),
+        patch.object(seats.calling, "denied_by", rule),
     ):
         allowed, bots = await seats.workspace_bots("u-me", "w-1")
     assert allowed
@@ -149,3 +162,8 @@ async def test_the_workspaces_bots_say_which_the_viewer_may_call():
         "b-mine": True, "b-open": True, "b-shut": False,
     }
     assert sorted(asked.await_args.args[0]) == ["u-open", "u-shut"]
+    # Why, on the closed one alone, read once off the viewer's account.
+    assert {b["bot_id"]: b["denied_by"] for b in bots} == {
+        "b-mine": None, "b-open": None, "b-shut": "organization",
+    }
+    rule.assert_awaited_once_with("u-me")

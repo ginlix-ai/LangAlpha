@@ -320,6 +320,13 @@ async def _others_called(
     )
     for bot, seat in zip(theirs, counted):
         if owners[bot] not in allowing:
+            if (setter := await calling.denied_by(caller)) is not None:
+                who = "Your organization" if setter == "organization" else "This deployment"
+                _refuse(
+                    403,
+                    "not_your_bot",
+                    f"{who} does not let people call each other's bots. Call one of your own.",
+                )
             _refuse_member("not_your_bot", shared)
         if seat is None or seat["owner_id"] != owners[bot]:
             if join:

@@ -22,7 +22,7 @@ from collections.abc import Iterable
 
 from src.server.database.user import get_user_preferences
 from src.server.services import account
-from src.server.services.policy import BOTS_OTHERS_MAY_CALL
+from src.server.services.policy import BOTS_OTHERS_MAY_CALL, Setter
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +55,17 @@ async def organization_allows(owner_id: str, *, unknown_raises: bool = False) ->
             raise account.AccountUnknown()
         return False
     return not standing.suspended and standing.policy.allows(BOTS_OTHERS_MAY_CALL)
+
+
+async def denied_by(member_id: str) -> Setter | None:
+    """Who keeps the people of ``member_id``'s organization from calling each
+    other's bots, whatever an owner chose; None when no rule does or the
+    account cannot be read. Asked of the caller, never the owner: the answer
+    is said to the caller, whose organization the owner may have left."""
+    policy = (await account.read_standing(member_id)).policy
+    if policy is None or policy.allows(BOTS_OTHERS_MAY_CALL):
+        return None
+    return policy.set_by(BOTS_OTHERS_MAY_CALL)
 
 
 async def others_may_call(owner_id: str, *, unknown_raises: bool = False) -> bool:

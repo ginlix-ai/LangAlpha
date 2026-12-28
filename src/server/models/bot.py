@@ -445,6 +445,11 @@ class WorkspaceBot(BaseModel):
         description="For a workspace bot of another workspace, why it cannot be called here; "
         "null when it can.",
     )
+    denied_by: Optional[Literal["organization", "deployment"]] = Field(
+        None,
+        description="For another person's bot that is not callable, who set the rule that keeps "
+        "people from calling each other's bots; null when that is its owner's choice.",
+    )
     added_at: datetime
     place: SeatPlace = Field(
         description="workspace: in the whole workspace; chats: in some of its chats."

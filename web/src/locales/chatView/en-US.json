@@ -227,6 +227,10 @@
       "noMatching": "No matching files",
       "noFiles": "No files available",
       "ownerNotLetting": "Its owner hasn't let others call it",
+      "ruleNotLetting": {
+        "organization": "Blocked by your organization",
+        "deployment": "Blocked by this deployment"
+      },
       "callsFull": "Up to {{max}} bots per message",
       "inThisChat": "In this group chat",
       "otherBots": "Your other bots",

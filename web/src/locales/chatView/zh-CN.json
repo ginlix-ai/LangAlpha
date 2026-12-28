@@ -221,6 +221,10 @@
       "noMatching": "无匹配文件",
       "noFiles": "暂无可用文件",
       "ownerNotLetting": "它的主人没有允许别人调用",
+      "ruleNotLetting": {
+        "organization": "你的组织不允许这样做",
+        "deployment": "此部署不允许这样做"
+      },
       "callsFull": "每条消息最多调用 {{max}} 个 Bot",
       "inThisChat": "此群聊中",
       "otherBots": "你的其他 Bot",

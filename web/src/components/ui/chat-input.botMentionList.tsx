@@ -63,7 +63,7 @@ function BotItem({ row, active, onSelect, onHover }: {
   const { bot, blocked } = row;
   const workspace = bot.homeWorkspace?.name || bot.ownerName || t('sharedWorkspace.someone');
   const note = blocked === 'others'
-    ? t('chatView:chat.mention.ownerNotLetting')
+    ? t(bot.deniedBy ? `chatView:chat.mention.ruleNotLetting.${bot.deniedBy}` : 'chatView:chat.mention.ownerNotLetting')
     : blocked === 'unavailable' ? t(unavailableKey(bot.unavailable), { workspace })
       : blocked === 'callsFull' ? t('chatView:chat.mention.callsFull', { max: CALLS_MAX })
         : bot.joins ? t('chatView:chat.mention.joinsOnSend')

@@ -13,6 +13,7 @@
  */
 import { escapeToken } from './chat-input.quoteTokens';
 import type { BotOwnerFace } from '@/pages/ChatAgent/components/bots/OwnedBotAvatar';
+import type { RuleSetter } from '@/types/api';
 import type { BotOwnerKind, BotUnavailable, HomeWorkspace, StoredBotLook } from '@/types/bots';
 
 /** A bot the composer can offer, as the thread's workspace seats it. */
@@ -33,6 +34,9 @@ export interface MentionBot {
   homeWorkspace?: HomeWorkspace | null;
   /** For a workspace's bot this chat may not reach, why. */
   unavailable?: BotUnavailable | null;
+  /** Who keeps people from calling each other's bots here, for a person's
+   *  bot the writer may not call; absent when that is its owner's choice. */
+  deniedBy?: RuleSetter;
   /** Its owner's picture, for the badge on a bot in this chat; absent for
    *  the person's other bots, which are all theirs. */
   owner?: BotOwnerFace | null;
@@ -57,9 +61,9 @@ export interface MentionBot {
 export const CALLS_MAX = 5;
 
 /** Why a bot in the menu cannot be picked: another person's whose owner has
- *  not let others call it, a workspace's this chat may not reach (its
- *  `unavailable` says why), or the draft already calls as many bots as a
- *  message takes. */
+ *  not let others call it or that a rule keeps closed (`deniedBy`), a
+ *  workspace's this chat may not reach (its `unavailable` says why), or the
+ *  draft already calls as many bots as a message takes. */
 export type BotRowBlock = 'others' | 'unavailable' | 'callsFull';
 
 /** Why a bot the person may not call is closed to them. */
