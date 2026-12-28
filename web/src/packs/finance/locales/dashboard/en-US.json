@@ -479,6 +479,8 @@
       "emptyMarket": "No market news",
       "emptyTop": "No top news",
       "emptyAddTo": "Add to {{label}} to see news",
+      "emptyList": "No recent news for your {{label}}",
+      "emptyFailed": "Couldn't load news. Retrying shortly.",
       "cardTitle": "News"
     },
     "earningsCalendar": {

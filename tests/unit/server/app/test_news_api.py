@@ -631,3 +631,21 @@ async def test_a_list_of_only_uncovered_symbols_is_an_empty_feed_not_the_general
     assert resp.json() == {"results": [], "count": 0, "next_cursor": None}
     source.get_news.assert_not_awaited()
     cache.get.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("query", "routed"),
+    [("tickers=1810.HK", True), ("tickers=1810.HK&cursor=abc", False), ("limit=5", False)],
+)
+async def test_a_named_source_shares_a_ticker_list_with_the_chain(client, query, routed):
+    """Tickers the named source does not cover go to the chain; a cursor is that source's own."""
+    source, cache = _passthrough_source()
+    with (
+        patch("src.server.app.news._cache", cache),
+        patch("src.data_client.get_ticker_news_source", AsyncMock(return_value=source)) as shared,
+        patch("src.data_client.get_news_source", AsyncMock(return_value=source)) as alone,
+    ):
+        resp = await client.get(f"/api/v1/news?provider=tickertick&{query}")
+
+    assert resp.status_code == 200
+    assert (shared.await_count, alone.await_count) == ((1, 0) if routed else (0, 1))

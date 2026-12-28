@@ -674,15 +674,23 @@ class FMPClient:
         return result[:limit] if isinstance(result, list) else result
 
     async def get_stock_news(
-        self, tickers: str, limit: int = 20, page: int = 0
+        self,
+        tickers: str,
+        limit: int = 20,
+        page: int = 0,
+        from_date: Optional[str] = None,
+        to_date: Optional[str] = None,
     ) -> List[Dict]:
         """Stock-specific news. Stable renames ``stock_news`` to
-        ``news/stock`` and ``tickers`` to ``symbols``.
+        ``news/stock`` and ``tickers`` to ``symbols``. The dates are
+        ``YYYY-MM-DD``, both days included.
         """
-        result = await self._make_request(
-            "news/stock",
-            params={"symbols": tickers, "limit": limit, "page": page},
-        )
+        params: Dict[str, Any] = {"symbols": tickers, "limit": limit, "page": page}
+        if from_date:
+            params["from"] = from_date
+        if to_date:
+            params["to"] = to_date
+        result = await self._make_request("news/stock", params=params)
         return result[:limit] if isinstance(result, list) else result
 
     async def get_press_releases(
