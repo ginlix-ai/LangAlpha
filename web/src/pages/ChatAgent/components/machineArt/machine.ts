@@ -66,13 +66,27 @@ export function ownMachineArt({ model, os }: { model?: string | null; os?: strin
   return 'linux';
 }
 
+interface MachineSystem {
+  distro?: string | null;
+  health?: { detail?: { wsl?: boolean | null } | null } | null;
+}
+
+/**
+ * A Windows PC, whose Linux environment is what the server reaches. One added
+ * before its probe named Windows is told by its helper, which says it is in WSL.
+ */
+export function isWindows(machine: MachineSystem | null | undefined): boolean {
+  return !!machine?.distro?.startsWith('Windows') || !!machine?.health?.detail?.wsl;
+}
+
 /**
  * What a machine the user brings is called by what its probe read: its model,
- * else "Mac" or "Linux", else null for the caller's own fallback.
+ * else "Mac", "Windows" or "Linux", else null for the caller's own fallback.
  */
-export function ownMachineModel({ model, os }: { model?: string | null; os?: string | null }): string | null {
+export function ownMachineModel({ model, os, ...system }: MachineSystem & { model?: string | null; os?: string | null }): string | null {
   if (model) return model;
   if (os === 'Darwin') return 'Mac';
+  if (isWindows(system)) return 'Windows';
   return os === 'Linux' ? 'Linux' : null;
 }
 
@@ -81,7 +95,7 @@ export function machineModelOf(computer: Pick<Computer, 'kind' | 'ssh' | 'config
   if (computer.kind === 'local') return ownMachineModel(localMachine(computer));
   if (computer.kind !== 'ssh') return null;
   const ssh = computer.ssh;
-  return ownMachineModel({ model: ssh?.model, os: ssh?.os });
+  return ownMachineModel(ssh ?? {});
 }
 
 /** What the drawing shows: the machine's light follows its status line. */

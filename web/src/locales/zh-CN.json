@@ -617,7 +617,7 @@
         "rateLimited_other": "这个账号在过去一小时内尝试的 SSH 连接过多。请在 {{count}} 分钟后重试。",
         "generic": "无法连接，请重试。"
       },
-      "addLinux": "使用 Linux 或 WSL 命令",
+      "addLinux": "改用辅助程序",
       "runThere": "在你的 Linux 或 WSL 计算机上运行",
       "runHere": "在运行 {{brand}} 的这台计算机上运行",
       "withNode": "已安装 Node.js",
@@ -642,7 +642,6 @@
       "provider": "远程控制",
       "asAccount": "以 {{account}} 身份",
       "cardTitlePc": "这台电脑",
-      "windowsSoon": "即将支持 Windows",
       "needsApp": "需要桌面应用",
       "needsAppHint": "要添加这台 Mac，请<download>下载桌面应用</download>，并在应用中打开此表单。"
     },

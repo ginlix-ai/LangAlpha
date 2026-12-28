@@ -580,12 +580,11 @@ export const SSH_PAIRING_POLL_MS = 2000;
  * own: a new command replaces the one the user may already have pasted, so
  * only an expiry or "use a different machine" asks for one. Dropped on unmount,
  * so the next opening starts a fresh pairing. With `computerId` it is a
- * pairing that reconnects that computer, cached apart from a new machine's.
+ * pairing that reconnects that computer. `of` is what it is cached by.
  */
-export function useSshPairingMint(options: { enabled: boolean; computerId?: string | null }) {
-  const computerId = options.computerId ?? null;
+export function useSshPairingMint({ of, computerId, ...options }: { of: string; enabled: boolean; computerId: string | null }) {
   return useQuery({
-    queryKey: queryKeys.sshPairings.mint(computerId),
+    queryKey: queryKeys.sshPairings.mint(of),
     queryFn: () => createSshPairing({ computerId }),
     enabled: options.enabled,
     staleTime: Infinity,

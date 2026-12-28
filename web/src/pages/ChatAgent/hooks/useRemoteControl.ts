@@ -109,6 +109,11 @@ export function serverTakesRemoteControl(providers: ComputerProvidersResponse | 
   return !!ssh && ssh.allowed !== false && providers?.tunnels === true;
 }
 
+/** Whether it takes SSH computers and can set a Windows PC up as one. */
+export function serverTakesWindows(providers: ComputerProvidersResponse | undefined): boolean {
+  return providers?.windows === true && serverTakesRemoteControl(providers);
+}
+
 /**
  * Whether this Mac is offered as a computer here, and whether a computer
  * already is it: undefined while the list that says so is still loading.

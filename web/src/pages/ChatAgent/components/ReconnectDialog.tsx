@@ -26,6 +26,7 @@ import { useRemoteControlSetup } from './remoteControlSetupState';
 import { SshSetup } from './sshSetup';
 import { useSshSetup } from './sshSetupState';
 import { THIS_MAC_OPTION } from './providerUi';
+import { isWindows } from './machineArt/machine';
 import { formatSshAddress, sshReconnectTarget } from './sshTarget';
 import { reconnectWay, restartRefusal, sameReconnectTarget, startFailureView } from './startFailure';
 
@@ -132,7 +133,7 @@ function ReconnectDialog({ computer, thisMacIs, onClose, onSubmit, busy, error, 
     >
       <div className="flex flex-col gap-4">
         {failure && <StartFailureNote failure={failure} computer={computer} className="text-sm" />}
-        {pairs && <SshSetup state={ssh} busy={busy} reconnecting={reconnecting} />}
+        {pairs && <SshSetup state={ssh} busy={busy} reconnecting={reconnecting} only={isWindows(computer.ssh) ? undefined : 'linux'} />}
         {way === 'thisMac' && (
           <RemoteControlSetup
             state={mac}

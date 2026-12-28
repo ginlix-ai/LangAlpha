@@ -265,6 +265,13 @@
     },
     "ssh": {
       "newCommand": "获取新命令",
+      "anyMachine": "任何 Windows、Linux 或 Mac 计算机",
+      "runOnPc": "在你的 Windows 电脑上用 PowerShell 运行",
+      "windowsNote": "需要 WSL，即 Windows 自带的 Linux 支持。如果没有，命令可以帮你安装，装完需要重启电脑。",
+      "helperUnreachable": "连接没有建立。请确认这台电脑已唤醒并联网，并且没有被 VPN 或防火墙拦截。",
+      "whichCommand": "计算机的系统",
+      "linuxWithNode": "Linux，已安装 Node.js",
+      "linuxWithoutNode": "Linux，没有 Node.js",
       "checkRuntime": "检查安装",
       "checkingRuntime": "检查中…",
       "repairRuntime": "修复安装",
@@ -338,6 +345,7 @@
     },
     "reconnect": {
       "runThere": "以 {{username}} 身份在那台计算机上运行",
+      "runOnPc": "在那台电脑上用 PowerShell 运行",
       "reinstalls": "如果辅助程序损坏或丢失，这条命令会重新安装它。",
       "title": "重新连接 {{name}}",
       "desc": "将这台计算机重新连接到它的机器。它的文件夹和工作区保持不变。",
