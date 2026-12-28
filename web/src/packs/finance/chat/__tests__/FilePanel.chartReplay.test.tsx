@@ -145,7 +145,7 @@ describe('a chart tab opened in replay', () => {
     renderWithProviders(<FilePanel workspaceId="ws" onClose={() => {}} files={[]}
       target={chart({ symbol: 'AAPL', replay: { source: 'backtest', ref: 'run-12' } })} />);
     await waitFor(() => expect(replayProp()?.status).toBe('ready'));
-    act(() => replayProp()!.onExit());
+    act(() => replayProp()!.onExit!());
     await waitFor(() => expect(replayProp()).toBeNull());
   });
 

@@ -336,3 +336,24 @@ describe('the daily closes an intraday replay is measured from', () => {
     expect(fetchStockData).not.toHaveBeenCalled();
   });
 });
+
+it('offers no way out of a replay a page is about, and keeps the rest of the controls', async () => {
+  fetchReplayTape.mockImplementation(() => Promise.resolve({ bars: bars(500) }));
+  const feed: ReplayFeed = {
+    title: 'Run', interval: '1day', currency: 'USD', start: at(400), end: at(420), symbols: ['AAPL', 'MSFT'],
+    fills: { time: [], symbol: [], qty: [] }, ledger: { time: [at(400)], equity: [10000] }, open: { since: at(420), asOf: at(420), refresh: 60 },
+  };
+  const view = mount({ account: 'ws|demo|run', feed, status: 'ready', onExit: null, onSymbol: () => {} }, { current: bars(1000).slice(450) });
+  await act(async () => {});
+  expect(session().getState()).toMatchObject({ active: true, status: 'ready' });
+  const names = Array.from(document.querySelectorAll('button')).map((b) => b.getAttribute('aria-label') ?? b.textContent);
+  expect(names.some((n) => /Exit|Start a replay/.test(n ?? ''))).toBe(false);
+  expect(document.querySelector('.replay-btn')).toBeNull();
+  for (const kept of [/Follow/, /Show future/, /Live/]) expect(names.some((n) => kept.test(n ?? ''))).toBe(true);
+  expect(document.querySelector('select')).not.toBeNull();
+  act(() => session().exit());
+  expect(session().getState().active).toBe(true);
+  // Where leaving goes back to the live chart, Exit is there.
+  view.rerender({ account: 'ws|demo|run', feed, status: 'ready', onExit: () => {} });
+  expect(Array.from(document.querySelectorAll('button')).some((b) => /Exit/.test(b.getAttribute('aria-label') ?? b.textContent ?? ''))).toBe(true);
+});

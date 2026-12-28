@@ -9,7 +9,7 @@ import { SPEEDS, type ReplaySession } from './ReplaySession';
 import { ReplayTimeline } from './ReplayTimeline';
 import type { TimelineColors } from './timelinePaint';
 import { formatBarTime } from './replayFormat';
-import { isInOtherDialog, isKeyedControl, isTypingTarget, releaseClicked } from './replayKeys';
+import { isInOtherDialog, isKeyedControl, isOnChart, isTypingTarget, releaseClicked } from './replayKeys';
 import { replayErrorText, replayStaleText } from './replayErrors';
 
 interface Props {
@@ -24,6 +24,10 @@ interface Props {
   narrow?: boolean;
   /** Answer the replay's keys; off while the host is hidden, so only the replay in front takes them. */
   keys?: boolean;
+  /** The chart is among a page's own content, which scrolls by the same keys: they are the replay's only on its chart (`isOnChart`). */
+  embedded?: boolean;
+  /** Offer Exit; off where there is nothing to leave to (`ReplayRequest.onExit`). */
+  exit?: boolean;
 }
 
 /**
@@ -69,7 +73,7 @@ function Pick({ label, shown, value, onPick, children }: {
  * stretch, and its value names the stretch at the playhead, or that there is
  * no account there.
  */
-export function ReplayTransport({ session, colors, symbols, onSymbol, futureToggle = true, narrow = false, keys = true }: Props): React.ReactElement {
+export function ReplayTransport({ session, colors, symbols, onSymbol, futureToggle = true, narrow = false, keys = true, embedded = false, exit = true }: Props): React.ReactElement {
   const { t } = useTranslation();
   const locale = useLocale();
   const s = useSyncExternalStore(session.subscribe, session.getState);
@@ -80,6 +84,7 @@ export function ReplayTransport({ session, colors, symbols, onSymbol, futureTogg
     if (!keys) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target) || isInOtherDialog(e.target, root.current)) return;
+      if (embedded && !isOnChart(root.current)) return;
       const space = e.key === ' ' || e.code === 'Space';
       if ((space || e.key === 'ArrowLeft' || e.key === 'ArrowRight') && isKeyedControl(e.target)) return;
       if (space) {
@@ -93,7 +98,7 @@ export function ReplayTransport({ session, colors, symbols, onSymbol, futureTogg
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [session, keys]);
+  }, [session, keys, embedded]);
 
   const ready = s.status === 'ready';
   const choices = symbols ? [...new Set(symbols.map(displaySpelling))] : [];
@@ -155,7 +160,7 @@ export function ReplayTransport({ session, colors, symbols, onSymbol, futureTogg
       {button(t('marketView:replay.followHint'), () => session.setFollow(!s.follow), <LocateFixed size={13} />, { word: t('marketView:replay.follow'), active: s.follow })}
       {futureToggle && button(t('marketView:replay.showFutureHint'), () => session.setShowFuture(!s.showFuture), <Eye size={13} />,
         { word: t('marketView:replay.showFuture'), active: s.showFuture })}
-      {button(t('marketView:replay.exit'), () => session.exit(), <X size={13} />, { word: t('marketView:replay.exitShort') })}
+      {exit && button(t('marketView:replay.exit'), () => session.exit(), <X size={13} />, { word: t('marketView:replay.exitShort') })}
     </div>
   );
 

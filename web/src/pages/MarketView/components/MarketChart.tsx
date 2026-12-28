@@ -174,6 +174,8 @@ interface MarketChartProps {
    * keyboard to the chart in front.
    */
   active?: boolean;
+  /** Drawn among a page's own content (`PackTabEmbed`), whose keys a replay leaves alone unless the reader is on the chart. */
+  embedded?: boolean;
 }
 
 export interface MarketChartHandle {
@@ -278,6 +280,7 @@ const MarketChart = React.memo(function MarketChart({
   replay: replayRequest,
   replayView,
   active = true,
+  embedded = false,
   ref,
 }: MarketChartProps & { ref?: React.Ref<MarketChartHandle> }) {
   const { t } = useTranslation();
@@ -511,7 +514,7 @@ const MarketChart = React.memo(function MarketChart({
     request: replayRequest, symbol, interval, chartTz, theme: theme === 'light' ? 'light' : 'dark',
     chartRef, seriesRef: candlestickSeriesRef, containerRef: chartContainerRef, liveTape: allDataRef,
     enabled: effectiveChartMode === 'custom', futureToggle: !showBaseline, viewStore: replayView,
-    hostActive: active, priceFormat: { code: displayCurrency.code, places: displayCurrency.decimals },
+    hostActive: active, embedded, priceFormat: { code: displayCurrency.code, places: displayCurrency.decimals },
   });
   const replaySession = replay.session;
   // The host's slots were built from the live quote; under a replay they read the playhead's.

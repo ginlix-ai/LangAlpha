@@ -12,8 +12,8 @@ import type { LayerAskRequest } from '@/pages/MarketView/utils/layerAsk';
  * - Asks: "ask about this layer" goes to whichever handler the host
  *   registered (a context pill, or a draft where the composer has no pill).
  *
- * Without a provider (the chart render page) a chart registers nowhere and
- * an ask is refused.
+ * Without a provider (the chart render page, a page that only shows a chart) a
+ * chart registers nowhere and offers no ask.
  */
 export interface ChartComposer {
   registerView(read: () => ChartView | null): () => void;
@@ -63,13 +63,12 @@ export function createChartComposer(): ChartComposer {
 
 export const ChartComposerContext = createContext<ChartComposer | null>(null);
 
-const NO_COMPOSER: Pick<ChartComposer, 'ask' | 'collectViews'> = {
-  ask: () => false,
-  collectViews: () => [],
-};
+type ComposerReach = Pick<ChartComposer, 'collectViews'> & Partial<Pick<ChartComposer, 'ask'>>;
 
-/** The composer beside this chart, or one that takes nothing. */
-export function useChartComposer(): Pick<ChartComposer, 'ask' | 'collectViews'> {
+const NO_COMPOSER: ComposerReach = { collectViews: () => [] };
+
+/** The composer beside this chart; where there is none, `ask` is absent. */
+export function useChartComposer(): ComposerReach {
   return useContext(ChartComposerContext) ?? NO_COMPOSER;
 }
 

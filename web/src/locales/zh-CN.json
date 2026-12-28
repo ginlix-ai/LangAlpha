@@ -4,6 +4,8 @@
     "challenge": "服务器前的防火墙暂时拦下了这个请求，刷新页面后再试。"
   },
   "common": {
+    "viewUnavailable": "此处无法使用该视图。",
+    "viewFailed": "无法加载该视图，请重新加载页面后再试。",
     "submit": "提交",
     "staleBuild": {
       "title": "有新版本可用",

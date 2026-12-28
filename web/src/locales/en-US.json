@@ -4,6 +4,8 @@
     "challenge": "A firewall in front of the server stopped this request until the page is reloaded. Reload it and try again."
   },
   "common": {
+    "viewUnavailable": "This view isn't available here.",
+    "viewFailed": "Couldn't load this view. Reload the page to try again.",
     "submit": "Submit",
     "staleBuild": {
       "title": "A new version is available",

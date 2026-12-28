@@ -1271,6 +1271,7 @@ web.wire.PackAutomationTriggers: interface
 web.wire.PackCommandReport: interface
 web.wire.PackCommandReportProvenance: interface
 web.wire.PackRequestContext: interface
+web.wire.PackTabAsks: interface
 web.wire.PackTabFeeds: interface
 web.wire.PackThreadReadings: interface
 web.wire.PackWakeupFields: interface

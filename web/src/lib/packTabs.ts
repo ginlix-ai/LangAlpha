@@ -2,8 +2,10 @@ import type { ComponentType } from 'react';
 import filePanelParts from 'virtual:packs/filePanel';
 import { KeyOwners } from '@/packs/merge';
 import { BASE_OWNER, PackClash } from '@/packs/types';
+import type { OfferedPacks } from '@/packs/offered';
 import type { PackTabKind, PackTabProps } from '@/packs/slots/filePanel';
-import { tabSources } from '@/lib/tabSources';
+import type { PackTabFeeds } from '@/packs/wire';
+import { tabSource, tabSources } from '@/lib/tabSources';
 import { BASE_TAB_KINDS } from '@/pages/ChatAgent/components/filePanel/types';
 
 /**
@@ -49,3 +51,15 @@ export function packTabKind(name: string): PackTabKind | undefined {
 export const PACK_TAB_BODIES: Readonly<Record<string, ComponentType<PackTabProps>>> = Object.fromEntries(
   [...TABS].map(([name, { Body }]) => [name, Body]),
 );
+
+/**
+ * Whether these packs offer what an ask of a kind shows: the kind's own pack,
+ * and the pack serving the source the ask reads, if it reads one
+ * (`PackTabKind.sourceOf`). An ask the kind could open no tab for is not offered.
+ */
+export function packTabOffered(name: string, ask: object, offered: OfferedPacks): boolean {
+  const tab = TABS.get(name);
+  if (!tab || !offered.has(tab.pack) || tab.kind.viewOf(ask) == null) return false;
+  const source = tab.kind.sourceOf?.(ask);
+  return source == null || !!tabSource(name as keyof PackTabFeeds, source, offered);
+}

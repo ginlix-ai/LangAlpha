@@ -49,6 +49,12 @@ export interface PackTabKind<S extends object = object, A extends object = objec
   open(ask: A, existing: S | null, panelWorkspaceId?: string): S;
   /** The comment an ask brings forward once its tab is up. */
   focusOf?(ask: A): CommentAsk | null;
+  /**
+   * The source an ask reads its feed from (`FilePanelPart.sources`), if it
+   * reads one: a host leaves out an ask whose source no offered pack serves
+   * (`packTabOffered`, `@/lib/packTabs`).
+   */
+  sourceOf?(ask: A): string | null;
   /** Told the view the reader picked (an open, a switch, a step back), on a strip that is kept. */
   picked?(view: string, workspaceId: string): void;
   label(spec: S, t: TFunction): TabLabel;
@@ -75,6 +81,13 @@ export interface PackTabProps<S extends object = object> {
   commentUi: CommentUi | null;
   /** The panel is the one in front. */
   active: boolean;
+  /**
+   * Drawn on a page about what it was asked for (`PackTabEmbed`): nothing in
+   * the body leaves that view, such as a replay's Exit, since leaving it would
+   * leave the page nothing. The body may still move within it (another
+   * symbol, another interval).
+   */
+  fixedView?: true;
 }
 
 /** A body for one kind, typed by its spec: the panel hands it only specs its kind's `parse` or `open` made. */

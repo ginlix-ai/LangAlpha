@@ -26,6 +26,18 @@ export function isInOtherDialog(target: EventTarget | null, replay: Element | nu
 }
 
 /**
+ * Whether the reader is on the chart `replay`'s controls belong to: by the
+ * focus where anything has it, else by the pointer, so of two charts one
+ * answers.
+ */
+export function isOnChart(replay: Element | null): boolean {
+  const chart = replay?.closest('.market-chart-container');
+  if (!chart) return false;
+  const focused = document.activeElement;
+  return focused && focused !== document.body ? chart.contains(focused) : chart.matches(':hover');
+}
+
+/**
  * A focused control that Space or the arrows already mean something to (a
  * button, a checkbox, a slider, a tab, a menu item, a field), so the
  * replay leaves those keys to it. The replay's own timeline is not one.

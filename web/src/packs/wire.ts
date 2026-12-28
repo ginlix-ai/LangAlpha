@@ -74,6 +74,14 @@ export interface PackAutomationFormFields {}
  */
 export interface PackTabFeeds {}
 
+/**
+ * What an ask for a pack's kind of tab says, by the kind's name, for a host
+ * that names one itself rather than receive it from the chat: a page drawing
+ * another pack's tab body (`PackTabEmbed`) is typed by it without importing
+ * that pack. Empty here; the pack that adds the kind declares its ask.
+ */
+export interface PackTabAsks {}
+
 /** A field with nothing in it is left off the body, as an empty list always was. */
 function carries(value: unknown): boolean {
   return value != null && !(Array.isArray(value) && value.length === 0);

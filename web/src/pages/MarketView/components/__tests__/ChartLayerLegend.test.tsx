@@ -160,9 +160,18 @@ describe('ChartLayerLegend', () => {
     expect(toastMock).not.toHaveBeenCalled();
   });
 
-  it('tells the user when no composer is there to take it', async () => {
+  it('offers no ask on a page with no composer', async () => {
     seed(1);
     mount();
+    await screen.findByRole('button', { name: /Layer 0/ });
+    open('Layer 0');
+    expect(screen.getByRole('button', { name: 'Remove layer' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Ask agent about this layer' })).toBeNull();
+  });
+
+  it('tells the user when the composer beside it is not open to take it', async () => {
+    seed(1);
+    mount(<ChartComposerContext value={createChartComposer()}><ChartLayerLegend chartKey={KEY} /></ChartComposerContext>);
     await screen.findByRole('button', { name: /Layer 0/ });
     open('Layer 0');
     fireEvent.click(screen.getByRole('button', { name: 'Ask agent about this layer' }));
@@ -171,7 +180,7 @@ describe('ChartLayerLegend', () => {
 
   it('gives every small control a touch hit area, kept off the neighbors beside it', async () => {
     seed(1);
-    mount();
+    mount(<ChartComposerContext value={createChartComposer()}><ChartLayerLegend chartKey={KEY} /></ChartComposerContext>);
     const chip = await screen.findByRole('button', { name: /Layer 0/ });
     expect(chip).toHaveClass('tap-target');
     open('Layer 0');

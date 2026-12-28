@@ -93,8 +93,8 @@ export interface ReplayRequest {
   status: 'loading' | 'ready' | 'error';
   /** With `error`, the feed's own words for why, when it has any worth showing; else the replay says it generically. */
   error?: string | null;
-  /** Leave the replay; the host drops its request. */
-  onExit(): void;
+  /** Leave the replay; the host drops its request. Null on a page about the replay, which leaving would leave with nothing: no Exit is offered. */
+  onExit: (() => void) | null;
   /** Move the chart to another of the feed's symbols. */
   onSymbol?(symbol: string): void;
 }
@@ -490,7 +490,7 @@ export class ReplaySession {
   exit(): void {
     if (!this.state.active) return;
     if (this.state.mode === 'feed' && this.request) {
-      this.request.onExit();
+      this.request.onExit?.();
       return;
     }
     this.stop();
