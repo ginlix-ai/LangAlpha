@@ -88,8 +88,8 @@ function apiError(code: number, detail: unknown) {
   return Object.assign(new Error(`Request failed with status code ${code}`), { response: { status: code, data: { detail } } });
 }
 
-function open(onSubmit = vi.fn(), onAdded = vi.fn()) {
-  renderWithProviders(<CreateComputerDialog onClose={() => {}} onAdded={onAdded} onSubmit={onSubmit} busy={false} error={null} />);
+function open(onSubmit = vi.fn()) {
+  renderWithProviders(<CreateComputerDialog onClose={() => {}} onSubmit={onSubmit} busy={false} error={null} />);
   return onSubmit;
 }
 
@@ -176,66 +176,36 @@ describe('pairing', () => {
     expect(mockStatus).toHaveBeenLastCalledWith('tok2');
   });
 
-  const HELPER = { linux_helper_pairing_code: 'abcd1234', linux_helper_command: 'install-helper', cli_command: 'npx langalpha connect' };
+  const HELPER = { linux_helper_pairing_code: 'abcd1234', linux_helper_command: 'install-helper', cli_command: 'LANGALPHA_CODE=tok1 npx langalpha@latest connect' };
 
   it('starts on the command for a machine with Node.js and has the script beside it, on one pairing', async () => {
     mockMint.mockResolvedValueOnce({ ...pairing('tok1'), ...HELPER });
     const user = userEvent.setup();
     open();
     await pickSsh(user);
-    expect(await screen.findByText('npx langalpha connect')).toBeVisible();
-    expect(screen.getByTestId('ssh-pairing').innerHTML).not.toContain('tok1');
+    expect(await screen.findByText(HELPER.cli_command)).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Without Node.js' }));
     expect(screen.getByText('install-helper')).toBeVisible();
     expect(screen.getByRole('link', { name: 'View script' })).toHaveAttribute('href', pairing('tok1').script_url.replace('/script', '/linux-helper'));
-    await user.click(screen.getByRole('button', { name: 'Use an SSH server instead' }));
+    await user.click(screen.getByRole('button', { name: 'Use SSH instead' }));
     expect(screen.getByText(pairing('tok1').command)).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Connect a Linux or WSL computer' }));
-    expect(screen.getByText(/connect$/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Use the Linux or WSL command' }));
+    expect(screen.getByText(HELPER.cli_command)).toBeVisible();
     expect(mockMint).toHaveBeenCalledTimes(1);
   });
 
-  it('puts the name typed into the command that adds the computer, as one shell word', async () => {
+  it('ends the npm command on the machine it paired, for the user to add', async () => {
     mockMint.mockResolvedValueOnce({ ...pairing('tok1'), ...HELPER });
+    mockStatus.mockResolvedValueOnce(status({})).mockResolvedValue({ ...READY, probe: probe({ helper: true }) });
     const user = userEvent.setup();
-    open();
+    const onSubmit = open();
     await pickSsh(user);
-    await screen.findByText('npx langalpha connect');
-    await user.type(screen.getByLabelText(/^Name/), "Sam's box; rm x");
-    expect(screen.getByText(String.raw`npx langalpha connect --name 'Sam'\''s box; rm x'`)).toBeVisible();
-  });
-
-  it('shows the computer the command adds, and none that was there before it', async () => {
-    const row = (computer_id: string, helper = true) => ({ computer_id, name: computer_id, kind: 'ssh', status: 'running', ssh: { helper } });
-    mockMint.mockResolvedValueOnce({ ...pairing('tok1'), ...HELPER });
-    mockComputers.mockResolvedValue({ computers: [row('old')] });
-    const user = userEvent.setup();
-    const onAdded = vi.fn();
-    open(vi.fn(), onAdded);
-    await pickSsh(user);
-    await screen.findByText('npx langalpha connect');
-    await waitFor(() => expect(mockComputers.mock.calls.length).toBeGreaterThan(2), { timeout: 5000 });
-    expect(onAdded).not.toHaveBeenCalled();
-    mockComputers.mockResolvedValue({ computers: [row('old'), row('plain', false), row('new')] });
-    await waitFor(() => expect(onAdded).toHaveBeenCalledTimes(1), { timeout: 5000 });
-    expect(onAdded.mock.calls[0]![0].computer_id).toBe('new');
-  }, 15_000);
-
-  it('leaves the script to its own pairing when a helper is added elsewhere', async () => {
-    const row = (computer_id: string) => ({ computer_id, name: computer_id, kind: 'ssh', status: 'running', ssh: { helper: true } });
-    mockMint.mockResolvedValueOnce({ ...pairing('tok1'), ...HELPER });
-    mockComputers.mockResolvedValue({ computers: [row('old')] });
-    const user = userEvent.setup();
-    const onAdded = vi.fn();
-    open(vi.fn(), onAdded);
-    await pickSsh(user);
-    await screen.findByText('npx langalpha connect');
-    await user.click(screen.getByRole('button', { name: 'Without Node.js' }));
-    const reads = mockComputers.mock.calls.length;
-    mockComputers.mockResolvedValue({ computers: [row('old'), row('elsewhere')] });
-    await new Promise((resolve) => setTimeout(resolve, 2500));
-    expect(mockComputers.mock.calls.length).toBe(reads);
-    expect(onAdded).not.toHaveBeenCalled();
+    await screen.findByText(HELPER.cli_command);
+    expect(await screen.findByTestId('ssh-ready', {}, { timeout: 5000 })).toBeVisible();
+    expect(screen.getByText('as me')).toBeVisible();
+    expect(screen.queryByText(/^Host key/)).toBeNull();
+    expect(mockStatus).toHaveBeenLastCalledWith('tok1');
+    expect(onSubmit).not.toHaveBeenCalled();
   }, 15_000);
 
   it('replaces a failed pairing when the user turns to the other way in', async () => {
@@ -244,13 +214,23 @@ describe('pairing', () => {
     const user = userEvent.setup();
     open();
     await pickSsh(user);
-    // How the script's pairing went is no news beside the CLI's command.
-    await screen.findByText('npx langalpha connect');
-    await waitFor(() => expect(mockStatus).toHaveBeenCalled());
-    expect(screen.queryByRole('alert')).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Use an SSH server instead' }));
+    expect(await screen.findByRole('alert')).toBeVisible();
+    expect(screen.getByText(HELPER.cli_command)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Use SSH instead' }));
     expect(await screen.findByText(pairing('tok2').command)).toBeVisible();
     expect(mockMint).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives a new command where one failed, as the first machine to run it keeps it', async () => {
+    mockMint.mockResolvedValueOnce({ ...pairing('tok1'), ...HELPER })
+      .mockResolvedValueOnce({ ...pairing('tok2'), ...HELPER, cli_command: HELPER.cli_command.replace('tok1', 'tok2') });
+    mockStatus.mockResolvedValueOnce({ ...status({}), status: 'failed', error: null });
+    const user = userEvent.setup();
+    open();
+    await pickSsh(user);
+    await user.click(await screen.findByRole('button', { name: 'Get a new command' }));
+    expect(await screen.findByText(HELPER.cli_command.replace('tok1', 'tok2'))).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Get a new command' })).toBeNull();
   });
 
   it('has only the script where this server offers no CLI for it', async () => {
@@ -261,22 +241,20 @@ describe('pairing', () => {
     expect(await screen.findByText('install-helper')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'With Node.js' })).toBeNull();
     expect(screen.getByText(/on the computer running/)).toBeInTheDocument();
-    expect(screen.getByText(/Using a mirror/)).toBeInTheDocument();
     // The note above it sends another machine there.
-    expect(screen.getByRole('button', { name: 'Set it up by hand instead' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Set it up by hand' })).toBeVisible();
   });
 
   it('mints one command once SSH is picked and waits for the machine', async () => {
     const user = userEvent.setup();
     open();
-    // The name field sits at the top for every provider, SSH included.
     expect(await screen.findByRole('textbox', { name: /^Name/ })).toBeInTheDocument();
     expect(mockMint).not.toHaveBeenCalled();
 
     await pickSsh(user);
 
-    // Until the machine answers, the field says it will be named after it.
-    expect(screen.getByRole('textbox', { name: /^Name/ })).toHaveAttribute('placeholder', "Defaults to the machine's name");
+    // The machine names itself once it answers, so there is nothing to fill in yet.
+    expect(screen.queryByRole('textbox', { name: /^Name/ })).toBeNull();
     expect(await screen.findByText(pairing('tok1').command)).toBeInTheDocument();
     const script = screen.getByRole('link', { name: 'View script' });
     expect(script).toHaveAttribute('href', pairing('tok1').script_url);
@@ -307,29 +285,46 @@ describe('pairing', () => {
     const user = userEvent.setup();
     open();
     await pickSsh(user);
-    expect(await screen.findByText('Full 519 MB · Minimal 75 MB')).toBeVisible();
-    expect(screen.getByText(/We recommend reuse/)).toBeVisible();
-    expect(screen.getByText(/System Python 3.12 detected.*58 package matches.*109 MB/)).toBeVisible();
-    await user.click(screen.getByRole('checkbox', { name: 'Reuse Python and local packages' }));
-    expect(screen.getByText('Full 411 MB · Minimal 33 MB')).toBeVisible();
+    expect(await screen.findByText(/browser tools\. About 519 MB\./)).toBeVisible();
+    await user.click(screen.getByRole('checkbox', { name: /already on this computer \(saves about 109 MB\)/ }));
+    expect(screen.getByText(/About 411 MB\./)).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Minimal' }));
-    expect(screen.getByText(/26 package matches.*41 MB/)).toBeVisible();
+    expect(screen.getByText(/About 33 MB\./)).toBeVisible();
+    expect(screen.getByRole('checkbox', { name: /saves about 41 MB/ })).toBeChecked();
   });
 
-  it('defaults to Full and submits Minimal with opt-in reuse on supported machines', async () => {
+  it('offers reuse only where it saves enough, and keeps it once ticked', async () => {
+    mockStatus.mockResolvedValue({ ...READY, probe: probe({
+      runtime_profiles: true,
+      runtime_estimate: {
+        system_python: false,
+        full: { download_bytes: 544577749, reuse_bytes: 430512344, matches: 58 },
+        minimal: { download_bytes: 78216932, reuse_bytes: 77000000, matches: 1 },
+      },
+    }) });
+    const user = userEvent.setup();
+    open();
+    await pickSsh(user);
+    await user.click(await screen.findByRole('button', { name: 'Minimal' }));
+    expect(screen.queryByRole('checkbox', { name: /already on this computer/ })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Full' }));
+    await user.click(screen.getByRole('checkbox', { name: /already on this computer/ }));
+    await user.click(screen.getByRole('button', { name: 'Minimal' }));
+    expect(screen.getByRole('checkbox', { name: /already on this computer/ })).toBeChecked();
+  });
+
+  it('defaults to Full and submits Minimal, with no word of reuse where the savings are unknown', async () => {
     mockStatus.mockResolvedValue({ ...READY, probe: probe({ runtime_profiles: true }) });
     const user = userEvent.setup();
     const submit = open();
     await pickSsh(user);
     expect(await screen.findByRole('button', { name: 'Full' })).toHaveAttribute('aria-pressed', 'true');
-    const reuse = screen.getByRole('checkbox', { name: 'Reuse Python and local packages' });
-    expect(reuse).not.toBeChecked();
+    expect(screen.getByText(/About 520 MB\./)).toBeVisible();
+    expect(screen.queryByRole('checkbox', { name: /already on this computer/ })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Minimal' }));
-    await user.click(reuse);
-    expect(screen.getByText(/~\/.langalpha\/wheels/)).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Add computer' }));
     expect(submit).toHaveBeenCalledWith(expect.objectContaining({
-      ssh: expect.objectContaining({ runtime_profile: 'minimal', reuse_dependencies: true }),
+      ssh: expect.objectContaining({ runtime_profile: 'minimal', reuse_dependencies: false }),
     }));
   });
 
@@ -436,7 +431,6 @@ describe('pairing', () => {
     renderWithProviders(
       <CreateComputerDialog
         onClose={() => {}}
-        onAdded={vi.fn()}
         onSubmit={onSubmit}
         busy={false}
         error="/home/me/langalpha on devbox is the folder of a LangAlpha computer this account does not have."
@@ -459,7 +453,7 @@ describe('pairing', () => {
     mockStatus.mockResolvedValue(READY);
     const user = userEvent.setup();
     renderWithProviders(
-      <CreateComputerDialog onClose={() => {}} onAdded={vi.fn()} onSubmit={vi.fn()} busy={false} error="/home/me/langalpha on devbox already holds files." />,
+      <CreateComputerDialog onClose={() => {}} onSubmit={vi.fn()} busy={false} error="/home/me/langalpha on devbox already holds files." />,
     );
     await pickSsh(user);
     await screen.findByTestId('ssh-ready');
@@ -605,7 +599,7 @@ describe('by hand', () => {
     const onSubmit = open();
     await pickSsh(user);
 
-    await user.click(await screen.findByRole('button', { name: 'Set it up by hand instead' }));
+    await user.click(await screen.findByRole('button', { name: 'Set it up by hand' }));
     const field = screen.getByRole('textbox', { name: 'Host or SSH command' });
     expect(field).toHaveFocus();
     // No key step before the first Connect.
@@ -643,7 +637,7 @@ describe('by hand', () => {
     const user = userEvent.setup();
     open();
     await pickSsh(user);
-    await user.click(await screen.findByRole('button', { name: 'Set it up by hand instead' }));
+    await user.click(await screen.findByRole('button', { name: 'Set it up by hand' }));
     await user.type(screen.getByRole('textbox', { name: 'Host or SSH command' }), 'me@box.example.com{Enter}');
     await screen.findByTestId('ssh-ready');
 
@@ -660,7 +654,7 @@ describe('by hand', () => {
     const user = userEvent.setup();
     open();
     await pickSsh(user);
-    await user.click(await screen.findByRole('button', { name: 'Set it up by hand instead' }));
+    await user.click(await screen.findByRole('button', { name: 'Set it up by hand' }));
     await user.type(screen.getByRole('textbox', { name: 'Host or SSH command' }), 'me@box.example.com{Enter}');
 
     expect(await screen.findByText('This machine is not supported.')).toBeInTheDocument();
@@ -673,7 +667,7 @@ describe('by hand', () => {
     const user = userEvent.setup();
     open();
     await pickSsh(user);
-    await user.click(await screen.findByRole('button', { name: 'Set it up by hand instead' }));
+    await user.click(await screen.findByRole('button', { name: 'Set it up by hand' }));
     await user.type(screen.getByRole('textbox', { name: 'Host or SSH command' }), 'me@box.example.com{Enter}');
 
     expect(await screen.findByText('me@box.example.com could not run bash.')).toBeInTheDocument();
@@ -683,7 +677,7 @@ describe('by hand', () => {
     const user = userEvent.setup();
     open();
     await pickSsh(user);
-    await user.click(await screen.findByRole('button', { name: 'Set it up by hand instead' }));
+    await user.click(await screen.findByRole('button', { name: 'Set it up by hand' }));
     await user.click(screen.getByRole('button', { name: 'Use the one-line command instead' }));
 
     expect(screen.getByTestId('ssh-pairing')).toHaveFocus();

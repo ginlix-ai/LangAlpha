@@ -274,6 +274,37 @@ describe('from another device', () => {
     expect(screen.queryByText(/Wake your Mac/)).not.toBeInTheDocument();
   });
 
+  it('opens a Linux machine on its reconnect command, which a Mac under Remote control has none of', async () => {
+    const view = await open();
+    expect(screen.queryByRole('button', { name: 'Reconnect…' })).not.toBeInTheDocument();
+    view.unmount();
+    (getComputers as Mock).mockResolvedValue({ computers: [mac({ name: 'my-linux-box' }, { os: 'Linux' })], total: 1 });
+    renderHook(useComputersHost);
+    await open();
+    await press('Reconnect…');
+    expect(renderHook(useComputersPanel).result.current.panel).toEqual({ view: 'details', computerId: 'mac', reconnect: true });
+  });
+
+  it('offers the same for one dialed directly, known to be away by its last dial', async () => {
+    const start_failure = { code: 'timeout', message: 'The connection timed out.', owner: null, remedy: 'retry', at: '2026-06-02T11:00:00Z' };
+    (getComputers as Mock).mockResolvedValue({
+      computers: [mac({ name: 'my-linux-box', start_failure } as Partial<Computer>, { os: 'Linux', tunnel: false, tunnel_connected: null, helper: false })],
+      total: 1,
+    });
+    await open({ code: 'timeout' });
+    expect(screen.getByRole('button', { name: 'Reconnect…' })).toBeInTheDocument();
+    await press('Try again');
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves Reconnect out where the machine needs its folder back instead', async () => {
+    const start_failure = { code: 'folder_marked', message: "Another computer's folder.", owner: 'c2', remedy: 'reinstall', at: '2026-06-02T11:00:00Z' };
+    (getComputers as Mock).mockResolvedValue({ computers: [mac({ name: 'my-linux-box', start_failure } as Partial<Computer>, { os: 'Linux' })], total: 1 });
+    await open();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reconnect…' })).not.toBeInTheDocument();
+  });
+
   it('follows it back', async () => {
     await open();
     (getComputers as Mock).mockResolvedValue({ computers: [mac({ status: 'running' })], total: 1 });

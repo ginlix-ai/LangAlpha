@@ -27,7 +27,35 @@ function machine(over: Partial<Computer> = {}): Computer {
 
 describe('startFailureView', () => {
   it("leaves a disconnected own machine's failed connection to its connection line", () => {
-    expect(startFailureView(machine({ start_failure: TIMEOUT }))).toBeNull();
+    expect(startFailureView(machine({ start_failure: TIMEOUT }))?.failure).toBeNull();
+  });
+
+  // Its helper may be gone, which reads the same as a machine that is off.
+  it('offers Reconnect while an own machine is offline, unless that cannot mend it', () => {
+    const offered = (over: Partial<Computer>) => startFailureView(machine(over))?.remedy ?? null;
+    const failed = (code: string): ComputerStartFailure => ({ ...TIMEOUT, code });
+    const ssh = machine().ssh!;
+    expect(offered({})).toBe('reconnect');
+    expect(offered({ ssh: { ...ssh, helper: true, os: 'Linux' } })).toBe('reconnect');
+    expect(offered({ start_failure: failed('start_failed') })).toBe('reconnect');
+    // Dialed directly, it is only known to be away by its last dial.
+    expect(offered({ ssh: { ...ssh, tunnel: false } })).toBeNull();
+    expect(offered({ ssh: { ...ssh, tunnel: false }, start_failure: TIMEOUT })).toBe('reconnect');
+    expect(offered({ status: 'running' })).toBeNull();
+    expect(offered({ start_failure: failed('gateway_unreachable') })).toBeNull();
+    expect(offered({ start_failure: failed('use_refused') })).toBeNull();
+    expect(offered({ start_failure: failed('start_failed'), ssh: { ...ssh, tunnel_connected: true } })).toBeNull();
+    // The desktop app on that Mac puts it right.
+    expect(offered({ ssh: { ...ssh, helper: true, os: 'Darwin' } })).toBeNull();
+  });
+
+  // Reconnecting puts back a connection, not a folder another computer holds.
+  it('keeps the fix a failure names, whether or not the machine is away', () => {
+    const marked: ComputerStartFailure = { ...AUTH, code: 'folder_marked', remedy: 'reinstall' };
+    for (const tunnel_connected of [false, null, true]) {
+      const held = machine({ start_failure: marked, ssh: { ...machine().ssh!, tunnel_connected } });
+      expect(startFailureView(held)?.remedy).toBe('reinstall');
+    }
   });
 
   it('shows an own machine its failure when it needs a repair, or is in error', () => {
@@ -43,7 +71,7 @@ describe('startFailureView', () => {
     const failedThere: ComputerStartFailure = { ...refused, code: 'start_failed', message: 'The disk is full.' };
     for (const failure of [refused, failedThere]) {
       const held = machine({ start_failure: failure });
-      expect(startFailureView(held)).toEqual({ failure, stale: false, remedy: null });
+      expect(startFailureView(held)).toMatchObject({ failure, stale: false });
       expect(heldStopped(held)).toBe(true);
       // Its status stays stopped either way, so only the tunnel says whether
       // Home or a removal's files could reach it.

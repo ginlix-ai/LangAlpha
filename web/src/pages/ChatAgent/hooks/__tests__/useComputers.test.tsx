@@ -27,7 +27,7 @@ vi.mock('../../utils/api', () => ({
 }));
 
 import { getComputers, streamComputerEvents, streamWorkspaceEvents } from '../../utils/api';
-import { removeComputerRow, useComputerStatusFanout, useHelperComputerAdded } from '../useComputers';
+import { removeComputerRow, useComputerStatusFanout } from '../useComputers';
 import { usePrepareStage, useRuntimeProgress } from '../computerPreparation';
 
 const mockGetComputers = getComputers as Mock;
@@ -420,48 +420,5 @@ describe('removeComputerRow', () => {
     const before = queryClient.getQueryData(key);
     removeComputerRow(queryClient, 'second');
     expect(queryClient.getQueryData(key)).toBe(before);
-  });
-});
-
-describe('a computer the CLI adds', () => {
-  const list = (...ids: string[]) => ({ computers: ids.map((id) => ({ computer_id: id, kind: 'ssh', name: id, ssh: { helper: true } })), total: ids.length });
-  /** Watches the list, once its first read has ended as `status`. */
-  const watch = async (queryClient: QueryClient, status: 'success' | 'error') => {
-    const added = vi.fn();
-    renderHookWithProviders(() => useHelperComputerAdded(added), { queryClient });
-    // A read reaches the hook a tick after it settles.
-    const settled = () => act(() => new Promise<void>((resolve) => { setTimeout(resolve, 0); }));
-    await waitFor(() => expect(queryClient.getQueryState(queryKeys.computers.lists())).toMatchObject({ status, fetchStatus: 'idle' }));
-    await settled();
-    const reread = async () => {
-      await queryClient.refetchQueries({ queryKey: queryKeys.computers.lists() });
-      await settled();
-    };
-    return { added, reread };
-  };
-  const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
-
-  it('is not one that was there already when the first read failed', async () => {
-    const queryClient = client();
-    queryClient.setQueryData(queryKeys.computers.lists(), list('a'));
-    mockGetComputers.mockReset().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(list('a', 'b'));
-    const { added, reread } = await watch(queryClient, 'error');
-    await reread();
-    expect(added).not.toHaveBeenCalled();
-    mockGetComputers.mockResolvedValue(list('a', 'b', 'c'));
-    await reread();
-    expect(added).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ computer_id: 'c' }));
-  });
-
-  it('has Claude Code read its computers again', async () => {
-    const queryClient = client();
-    const reads = [queryKeys.features.claudeCodeComputers(), queryKeys.features.claudeCodeSetup()];
-    for (const key of reads) queryClient.setQueryData(key, {});
-    mockGetComputers.mockReset().mockResolvedValue(list('a'));
-    const { added, reread } = await watch(queryClient, 'success');
-    mockGetComputers.mockResolvedValue(list('a', 'b'));
-    await reread();
-    expect(added).toHaveBeenCalledOnce();
-    for (const key of reads) expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
   });
 });

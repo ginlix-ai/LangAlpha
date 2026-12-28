@@ -64,7 +64,7 @@ const OPEN_QUOTA: WorkspaceQuota = {
 };
 
 function open(onSubmit = vi.fn()) {
-  renderWithProviders(<CreateComputerDialog onClose={() => {}} onAdded={vi.fn()} onSubmit={onSubmit} busy={false} error={null} />);
+  renderWithProviders(<CreateComputerDialog onClose={() => {}} onSubmit={onSubmit} busy={false} error={null} />);
   return onSubmit;
 }
 
