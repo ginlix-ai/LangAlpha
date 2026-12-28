@@ -9,8 +9,10 @@ import shlex
 from importlib.resources import files
 
 from src.config.cli import CLI_PACKAGE
+from src.config.product import get_product
 from src.config.ssh_release import helper_release
 from src.server.database.computer import get_computers_for_user
+from src.server.services.ssh_computers import ensure_client_key
 from src.server.services.ssh_pairing import state
 from src.server.services.ssh_tunnel_reach import tunnel_of
 from src.server.services.ssh_tunnels import deployment_tunnel_name, tunnels_enabled
@@ -69,8 +71,9 @@ def cli_command(token: str, base: str) -> str | None:
 async def _keeps(pairing: state.PairingState) -> str:
     """The tunnels whose pairing the installer leaves alone, as an ERE of their ids.
 
-    Reconnecting takes the place of any but the owner's other computers', so
-    the command run on the wrong machine does not cut that one off.
+    Reconnecting takes the place of any of the owner's but their other
+    computers', so the command run on the wrong machine does not cut that one
+    off. The script tells another account's by the key its record keeps.
     """
     if not pairing.computer_id:
         return ".+"
@@ -86,6 +89,7 @@ async def render(pairing: state.PairingState) -> str:
     url = state.script_url(pairing.token, pairing.base)
     deployment = await deployment_tunnel_name()
     artifacts = [helper_release(arch) for arch in ARCHES]
+    owner_key = (await ensure_client_key(pairing.user_id))["public_key"]
     values = {
         "AMD_DIGEST": artifacts[0].digest if artifacts[0] else "",
         "ARM_DIGEST": artifacts[1].digest if artifacts[1] else "",
@@ -98,6 +102,9 @@ async def render(pairing: state.PairingState) -> str:
         ),
         "REQUEST_ID": secrets.token_hex(12),
         "KEEPS": await _keeps(pairing),
+        # Without its comment, which the record's line need not share.
+        "OWNER_KEY": " ".join(owner_key.split()[:2]),
+        "PRODUCT": get_product().name,
     }
     template = (files(__package__) / "scripts/linux_helper.sh").read_text()
     return re.sub(

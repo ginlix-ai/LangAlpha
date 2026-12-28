@@ -174,6 +174,6 @@ The same checks appear in `health.detail.checks`, in Get diagnostics and in `doc
 - For a Mac, the user opens the desktop app on that Mac and chooses Reconnect… there.
 - A server that offers no helper to install shows two steps instead, with that pairing's URL filled in: `systemctl --user start langalpha-helper`, then a command that leaves a `pairing` request in `<folder>`, as in "Pairing, first time or again".
 - On a machine that holds nothing of the computer, as after its system was reinstalled, the dialog asks before moving the computer there. With file backup on, workspace files come back from their last backup; anything never backed up is lost with the old system.
-- Reconnecting a machine paired elsewhere takes it from the other account.
-- The command asks before replacing a pairing that is in use: any, when it came from New computer; that of another of the user's computers, when it came from Reconnect…. A helper that is not running is repaired first and keeps that pairing.
+- Reconnecting a machine paired elsewhere takes it from the other account, whose computer goes offline.
+- The Linux helper's command asks before replacing a pairing that is in use: any, when it came from New computer; that of another of the user's computers or of another account, when it came from Reconnect…. The script cannot ask: it leaves that pairing and prints how to replace it. A helper that is not running is repaired first and keeps that pairing.
 - If the command failed or was interrupted, the user runs the same one again; where that is refused, one copied anew from the app.

@@ -369,8 +369,10 @@ Rerun a fresh install command to update or repair it in place. The service
 keeps the same pairing. If the computer is offline and that does not bring it
 back, or the helper is gone, choose **Reconnect** on the computer and run the
 command it shows on the machine. It installs the helper again and connects the
-same computer, with its folder and workspaces. If that machine was reset, the
-app asks before moving the computer there. With file backup on, workspace
+same computer, with its folder and workspaces. If the machine is connected to
+another of your computers or to another account, the command asks before it
+replaces that connection, and the script leaves it and prints how to replace
+it. If that machine was reset, the app asks before moving the computer there. With file backup on, workspace
 files come back from their last backup.
 
 If you run the helper from a service of your own, that command installs

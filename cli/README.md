@@ -90,9 +90,9 @@ installer, the script the app shows for a machine without Node.js
 ([Linux and WSL helper](https://github.com/ginlix-ai/LangAlpha/blob/main/helper/linux.md)).
 The computer then shows in the app, where you add it. No sign-in is used or
 saved here. If the helper already has a connection, it asks before replacing
-it, and stops under `--yes`. A command from **Reconnect** replaces the
-connection without asking, unless another of your computers uses it. Run the
-same command again if it was interrupted or failed.
+it, and stops under `--yes`. A command from **Reconnect** asks only where the
+connection is another of your computers' or another account's. Run the same
+command again if it was interrupted or failed.
 
 `@latest` is there because npx otherwise runs an older copy already installed.
 
