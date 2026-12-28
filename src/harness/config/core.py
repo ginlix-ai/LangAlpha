@@ -42,9 +42,11 @@ class ResourceTier(BaseModel):
 
 # Daytona's largest sandbox; a tier above it is refused at create.
 DAYTONA_TIER_CEILING = ResourceTier(cpu=4, memory=8, disk=10)
-# E2B Pro's largest template. Its disk is free space on top of the image, and a
-# 20 GiB build is accepted (2026-10: 25 GiB root, 21 GiB free).
-E2B_TIER_CEILING = ResourceTier(cpu=8, memory=8, disk=20)
+# E2B Pro's largest template without asking E2B for more; above 8 vCPU or 8 GiB
+# the build is refused. Its disk is free space on top of the image, and a 50 GiB
+# build is accepted (2026-12: 53 GiB root, 51 GiB free, 48 GiB written). Hobby
+# stops at 25, so a tier past that is a Pro deployment's to set.
+E2B_TIER_CEILING = ResourceTier(cpu=8, memory=8, disk=50)
 
 
 def _default_resource_tiers() -> dict[str, ResourceTier]:

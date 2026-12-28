@@ -265,8 +265,8 @@ class E2BProvider(SandboxProvider):
 
     async def allocation(self, sandbox_id: str) -> SandboxAllocation:
         # The same lookup ``get`` makes, which leaves a paused sandbox paused.
-        # A template fixes cpu and memory. Disk comes with the plan, not the
-        # template, and only the sandbox's own samples report its size: an
+        # A template fixes cpu and memory. Its disk is free space on top of the
+        # image, which only the sandbox's own samples report the size of: an
         # unranged read returns its latest run's, paused or not (checked
         # 2026-11-12). A paused sandbox is kept until it is killed, never
         # archived.
