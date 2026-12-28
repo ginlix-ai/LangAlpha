@@ -93,7 +93,6 @@ class LLMService:
                 is_byok=is_byok,
                 slot=slot,
                 reasoning_effort=reasoning_effort,
-                fast_mode=None,
                 user_facing=False,
             )
             llm = resolved_config.llm_client

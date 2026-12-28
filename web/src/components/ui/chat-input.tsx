@@ -25,7 +25,8 @@ import './chat-input.css';
 import type { TurnModel } from '@/types/chat';
 import type { ComposerDraft, ComposerScope, ComposerSend, ContextPayload, HeldFile, ModelOptions, SlashCommand, ThreadTuning, Workspace } from './chat-input.types';
 import { isLargePaste, getModelDisplayName, sideChatPrompt, withGivenBack } from './chat-input.helpers';
-import { isCodexModel, offersPersistent, persistentClosed, resolveEffort } from '@/lib/modelTuning';
+import { useTierAllows } from '@/hooks/useTierAllows';
+import { fastOffPlan, offersFast, offersPersistent, persistentClosed, resolveEffort } from '@/lib/modelTuning';
 import { PERSISTENT } from '@/lib/effortLabels';
 import { ChatInputWidgetDeck, MentionAutocompleteList, SlashCommandList } from './chat-input.parts';
 import {
@@ -340,6 +341,7 @@ function ChatInput({
     claudeCodeAllowed: capabilities.claudeCode,
   });
   const { metadata: modelMetadata, payers: modelPayers } = list;
+  const tierAllows = useTierAllows();
   const [ownModel, setOwnModel] = useSeededModel(defaultModel);
   const pillModel = hostModel === undefined ? ownModel : hostModel;
   const sentModel = hostSendModel === undefined ? pillModel : hostSendModel;
@@ -388,7 +390,10 @@ function ChatInput({
       : tuning.reasoningEffort === PERSISTENT
         ? (pillModel && offersPersistent(modelMetadata[pillModel], modelPayers[pillModel]) ? PERSISTENT : settingsEffort)
         : resolveEffort(tuning.reasoningEffort, reasoningEfforts);
-  const resolvedFastMode = tuning.fastMode === undefined ? null : tuning.fastMode ?? settingsFast;
+  // Fast on credits can need a higher plan than the model; short of it the
+  // composer shows the standard speed the server runs.
+  const fastLocked = !!pillModel && fastOffPlan(modelMetadata[pillModel], modelPayers[pillModel], tierAllows);
+  const resolvedFastMode = fastLocked ? false : tuning.fastMode === undefined ? null : tuning.fastMode ?? settingsFast;
   // A composer with no thread behind it hands its picks to the thread its
   // send starts, which keeps them as its own.
   const ownOverrides = useMemo(() => (hostTuning === undefined ? {
@@ -420,7 +425,7 @@ function ChatInput({
     else onPickModel?.(model);
   }, [pillModel, hostModel, setOwnModel, onPickModel]);
 
-  const codexModel = isCodexModel(pillModel ? modelMetadata[pillModel] : undefined);
+  const hasSpeeds = offersFast(pillModel ? modelMetadata[pillModel] : undefined);
 
   // Widget context deck state. Snapshots arrive via ContextBus.attach (when
   // the user clicks "+" on any widget on the page) or via addWidgetSnapshot
@@ -919,8 +924,9 @@ function ChatInput({
     onReasoningEffortChange: handleReasoningEffortChange,
     fastMode: resolvedFastMode,
     onFastModeChange: handleFastModeChange,
+    fastBlocked: fastLocked ? t('chatView:chat.modelSelector.speedFastNeedsPlan') : undefined,
     persistent,
-  }), [resolvedEffort, settingsEffort, handleReasoningEffortChange, resolvedFastMode, handleFastModeChange, persistent]);
+  }), [t, fastLocked, resolvedEffort, settingsEffort, handleReasoningEffortChange, resolvedFastMode, handleFastModeChange, persistent]);
 
   // A compaction just landed counts too: the ring stays, empty, until the
   // next call reports the window it left.
@@ -942,7 +948,7 @@ function ChatInput({
     // The model pill is measured too, but it isn't foldable. Its label joins
     // the key because an authored display_name comes with the models request,
     // which can land after the pill was first measured under the key's label.
-    measureKey: `${pillModel}|${getModelDisplayName(pillModel, modelMetadata)}|${reasoningEfforts.join(',')}|${resolvedEffort}|${codexModel}`,
+    measureKey: `${pillModel}|${getModelDisplayName(pillModel, modelMetadata)}|${reasoningEfforts.join(',')}|${resolvedEffort}|${hasSpeeds}`,
     // Left of the first pill: container border + px-3, the attach button, and
     // the optional ring / chart-capture button (see the action bar below).
     fixedLeft: CONTAINER_BORDER + CONTAINER_PX + ICON_BUTTON_W

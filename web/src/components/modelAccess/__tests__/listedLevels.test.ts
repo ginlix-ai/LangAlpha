@@ -21,6 +21,12 @@ describe('effort levels from a provider list', () => {
     expect(entryForListed({ id: 'foo' }, 'openai', new Set(['foo', 'openai/foo', 'openai/foo-2'])).name).toBe('openai/foo-3');
   });
 
+  it('two routes of one model keep names of their own under a long resource path', () => {
+    const routers = 'accounts/fireworks/routers/deepseek-v4p1-flash-1214';
+    const names = ['ultrafast', 'us'].map((r) => entryForListed({ id: `${routers}-${r}`, route: 'fireworks' }, 'fireworks', new Set()).name);
+    expect(names).toEqual(['fireworks/deepseek-v4p1-flash-1214-ultrafast', 'fireworks/deepseek-v4p1-flash-1214-us']);
+  });
+
   it('a saved pick takes the levels listed now, and one the list does not name stays as saved', () => {
     const old = { name: 'a', model_id: 'deepseek/deepseek-v4-flash', provider: 'openrouter' };
     const manual = { name: 'b', model_id: 'acme/house', provider: 'openrouter', reasoning: { efforts: ['low'], write: 'parameters.reasoning.effort' } };

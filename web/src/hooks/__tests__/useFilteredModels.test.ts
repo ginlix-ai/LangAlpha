@@ -554,13 +554,14 @@ describe('buildVisibleModels', () => {
     // settings must not offer a choice that does nothing.
     const rawApiModels = { 'parent-prov': { models: ['model-shared'], display_name: 'Parent' } };
     const rawMetadata: Record<string, ModelMetadataEntry> = {
-      'model-shared': { provider: 'parent-prov', native_compaction: 'anthropic', prompt_guidance: 'lean' },
+      'model-shared': { provider: 'parent-prov', native_compaction: 'anthropic', fast: { cost: 2.5 }, prompt_guidance: 'lean' },
     };
     const customModels = [{ name: 'model-shared', model_id: 'model-shared', provider: 'byok-variant' }];
 
     const result = buildVisibleModels(rawApiModels, rawMetadata, customModels, {}, null, []);
 
     expect(result.metadata['model-shared'].native_compaction).toBeUndefined();
+    expect(result.metadata['model-shared'].fast).toBeUndefined();
     expect(result.metadata['model-shared'].prompt_guidance).toBe('lean');
   });
 
@@ -641,6 +642,8 @@ describe('withCustomModels on a gateway pick', () => {
   it('reads an id as the server does', () => {
     expect(gatewaySlug('anthropic/claude-sonnet-5.5:beta')).toBe('claude-sonnet-5-5');
     expect(gatewaySlug('GLM-5.3')).toBe('glm-5-3');
+    expect(gatewaySlug('accounts/fireworks/models/kimi-k3p1-pro')).toBe('kimi-k3-1-pro');
+    expect(gatewaySlug('deepseek-pro')).toBe('deepseek-pro');
   });
 
   it("takes the matched built-in's tuning defaults, on its own provider", () => {

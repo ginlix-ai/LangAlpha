@@ -297,11 +297,11 @@ def subagent_models(
     an effort with no pin runs the turn's model at that effort. A role with no
     client of its own runs the turn's (``demote_clientless`` has already
     unpinned one whose client could not be built), as ``config.runs_on``
-    names it, or the steady twin's on a persistent turn.
+    names it, or its steady twin's where it has one.
     """
     models: dict[str, RunModel] = {}
-    # On a persistent turn a subagent with no client of its own runs the
-    # steady twin, not the persistent client ``runs_on`` names.
+    # A subagent with no client of its own runs the steady twin where the turn
+    # has one, not the client ``runs_on`` names.
     steady = getattr(config, "steady_llm_client", None)
     unpinned = card_model(model_pref, steady, turn_model) if steady is not None else config.runs_on
     for defn in turn_roster(config.subagents).for_role(role):

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from typing import Any
 
 from src.llms.gateway_names import gateway_slug, manifest_slug_index
@@ -95,9 +96,21 @@ def _dict(value: Any) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-def _route(catalog: dict, section: dict | None, described: dict | None) -> str:
+def _route(provider: str, catalog: dict, section: dict | None, described: dict | None) -> str:
+    """The API of ``provider``'s connection a model is called on: the provider
+    itself where the declaration names no other."""
     npm = _dict(_dict(described).get("provider")).get("npm") or _dict(section).get("npm")
-    return (catalog["routes"].get(npm) if isinstance(npm, str) else None) or catalog["fallback_route"]
+    named = catalog.get("routes", {}).get(npm) if isinstance(npm, str) else None
+    return named or catalog.get("fallback_route", provider)
+
+
+def _route_name(name: str, route: str, mc) -> str:
+    """The model's name as a pick on ``route`` shows it. Every API key the user
+    holds is tagged alike ("Your key"), so a pick on one says which provider
+    serves it, as the manifest's own rows do; a plan's tag already names it."""
+    if mc.get_provider_info(route).get("access_type") != "api_key":
+        return name
+    return f"{name} ({mc.get_display_name(route)})"
 
 
 def _pricing(cost: Any) -> dict | None:
@@ -108,11 +121,13 @@ def _pricing(cost: Any) -> dict | None:
     return out or None
 
 
-def described_model(listed: dict, catalog: dict, section: dict | None, mc, slugs: dict[str, str]) -> dict:
+def described_model(
+    listed: dict, provider: str, catalog: dict, section: dict | None, mc, slugs: dict[str, str]
+) -> dict:
     """``listed`` as a whole entry: the route it runs on, and what the catalog
     and the manifest's own row of the same model say about it."""
     described = _dict(_dict(section).get("models")).get(listed["id"])
-    route = _route(catalog, section, described)
+    route = _route(provider, catalog, section, described)
     out = {**listed, "route": route}
     if not isinstance(described, dict):
         return out
@@ -120,7 +135,7 @@ def described_model(listed: dict, catalog: dict, section: dict | None, mc, slugs
     # Tuned by the catalog's own description, which the picker lists as ready.
     out["described"] = True
     if isinstance(described.get("name"), str) and described["name"]:
-        out["display_name"] = described["name"]
+        out["display_name"] = _route_name(described["name"], route, mc)
     limit = _dict(described.get("limit"))
     if type(limit.get("context")) is int and limit["context"] > 0:
         out["context_window"] = limit["context"]
@@ -169,18 +184,31 @@ def described_model(listed: dict, catalog: dict, section: dict | None, mc, slugs
 
 @dataclass(frozen=True)
 class GatewayCatalog:
-    """A gateway's ``model_catalog`` declaration and its section, as read."""
+    """The ``model_catalog`` declaration of a connection to a gateway, and its
+    section, as read."""
 
+    provider: str
     config: dict
     section: dict | None
 
     def describe(self, models: list[dict] | None, mc) -> list[dict] | None:
         """``models`` each as ``described_model`` makes it. Where the gateway's
         own list could not be read, the catalog's stands in for it; None where
-        neither could be."""
+        neither could be. A model the declaration's ``skip`` patterns match is
+        left out: one its list names that a turn cannot run on, or should not
+        wait for (Fireworks' spot and flex routes). So is the fast id of a
+        built-in model, which is that model's speed rather than another one."""
         if models is None:
             if self.section is None:
                 return None
             models = [{"id": model_id, "display_name": model_id} for model_id in self.section["models"]]
+        skip = self.config.get("skip") or ()
+        fast_ids = {
+            (entry.get("fast") or {}).get("model_id") for entry in mc.llm_config.values() if entry
+        }
         slugs = manifest_slug_index(mc)
-        return [described_model(m, self.config, self.section, mc, slugs) for m in models]
+        return [
+            described_model(m, self.provider, self.config, self.section, mc, slugs)
+            for m in models
+            if m["id"] not in fast_ids and not any(fnmatchcase(m["id"], pattern) for pattern in skip)
+        ]

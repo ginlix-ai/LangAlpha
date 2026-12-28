@@ -168,7 +168,6 @@ class TestUserIdProvided:
             is_byok=False,
             slot="background",
             reasoning_effort="medium",
-            fast_mode=None,
             user_facing=False,
         )
         # llm_client was present on the resolved config — no create_llm fallback

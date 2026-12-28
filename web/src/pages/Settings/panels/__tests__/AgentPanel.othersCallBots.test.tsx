@@ -31,7 +31,7 @@ const mutation = { mutateAsync: h.mutateAsync };
 vi.mock('@/hooks/useUpdatePreferences', () => ({ useUpdatePreferences: () => mutation }));
 vi.mock('@/hooks/useModels', () => ({ useModels: () => ({ models: null }) }));
 vi.mock('../components/SearchProviderSelect', () => ({ SearchProviderSelect: () => null }));
-vi.mock('@/hooks/useSearchTierAllows', () => ({ useSearchTierAllows: () => () => true }));
+vi.mock('@/hooks/useTierAllows', () => ({ useTierAllows: () => () => true }));
 vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 vi.mock('../AutoApproveSettings', () => ({ AutoApproveSettings: () => null }));
 vi.mock('../OutputFormatRanking', () => ({ OutputFormatRanking: () => null }));

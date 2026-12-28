@@ -15,18 +15,42 @@ export function tuningMenuLevels(efforts: readonly string[]): string[] {
   return efforts.filter((level) => EFFORT_LABELS[level]);
 }
 
-/** A Codex model, the one kind with a speed to pick (its priority tier). */
-export function isCodexModel(meta: { sdk?: string } | null | undefined): boolean {
-  return meta?.sdk === 'codex';
+/** What decides whether a model has a speed to pick, and what fast costs. */
+interface SpeedModel {
+  sdk?: string;
+  fast?: { cost?: number; tier?: number };
+}
+
+/** A model with a speed to pick: a Codex one (its priority tier), or one its
+ *  provider also serves faster (`fast`). */
+export function offersFast(meta: SpeedModel | null | undefined): boolean {
+  return meta?.sdk === 'codex' || !!meta?.fast;
+}
+
+/** How many times the standard speed's price or usage fast takes; undefined
+ *  where nothing says. The priority tier spends a ChatGPT plan twice as fast. */
+export function fastCost(meta: SpeedModel | null | undefined): number | undefined {
+  if (meta?.fast) return meta.fast.cost;
+  return meta?.sdk === 'codex' ? 2 : undefined;
+}
+
+/** Whether credits pay for this model but the plan does not reach its fast
+ *  speed, which the server then runs at standard. */
+export function fastOffPlan(
+  meta: SpeedModel | null | undefined,
+  payer: string | undefined,
+  tierAllows: (minTier: number) => boolean,
+): boolean {
+  return payer === 'credits' && meta?.fast?.tier !== undefined && !tierAllows(meta.fast.tier);
 }
 
 /** Whether the composer's model picker has anything to tune on a model: a
- *  level to pick, or a Codex model's speed. */
+ *  level to pick, or a speed. */
 export function modelHasTuning(
-  meta: { reasoning_efforts?: string[]; sdk?: string } | null | undefined,
+  meta: (SpeedModel & { reasoning_efforts?: string[] }) | null | undefined,
   canSetSpeed = true,
 ): boolean {
-  return tuningMenuLevels(meta?.reasoning_efforts ?? []).length > 0 || (canSetSpeed && isCodexModel(meta));
+  return tuningMenuLevels(meta?.reasoning_efforts ?? []).length > 0 || (canSetSpeed && offersFast(meta));
 }
 
 /**

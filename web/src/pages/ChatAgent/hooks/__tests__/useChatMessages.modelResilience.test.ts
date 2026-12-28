@@ -200,6 +200,34 @@ describe('useChatMessages — model retry/fallback resilience', () => {
     });
   });
 
+  it('a drop to standard speed is noted, but is no other model to switch to', async () => {
+    const hang = mockHangingStreamWith([
+      // The retries on the fast id are over once the speed changes, so their
+      // status goes too.
+      { event: 'model_retry', agent: 'main', model: 'model-alpha', attempt: 3, max_retries: 3 },
+      {
+        event: 'model_fallback',
+        agent: 'main',
+        from_model: 'model-alpha',
+        to_model: 'model-alpha',
+        to_speed: 'standard',
+        error: 'placeholder rate limit',
+        status_code: 429,
+        attempts_on_from: 1,
+      },
+    ]);
+    const { result } = renderHookWithProviders(() => useChatMessages('ws-mf-speed'));
+    const { send } = await startHungSend(result);
+
+    const noted = () => (assistantOf(result)?.contentSegments || []).filter((s) => s.type === 'notification');
+    await waitFor(() => expect(noted()).toHaveLength(1));
+    expect(noted()[0]).toMatchObject({ notice: { kind: 'fallback', to: 'model-alpha', speed: 'standard' } });
+    expect(result.current.modelStatus).toBeNull();
+    expect(result.current.fallbackSuggestion).toBeNull();
+
+    await releaseHungSend(hang, send);
+  });
+
   it('redelivered model_fallback (same _eventId) does not duplicate the divider', async () => {
     const fallbackEvent = {
       event: 'model_fallback',

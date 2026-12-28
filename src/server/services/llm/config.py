@@ -763,7 +763,8 @@ async def resolve_llm_config(
     them, and ``role`` is the agent the turn builds, whose subagents alone get
     clients. ``user_facing=False`` is a call no user is waiting on (a title):
     nobody would see the ``model_removed`` CTA, so its own saved
-    model is read like a role and nothing is scrubbed.
+    model is read like a role and nothing is scrubbed, and it runs at standard
+    speed whatever the user saved, since fast is for the user's own turns.
     """
     reads: asyncio.Task | None = None
     try:
@@ -937,7 +938,7 @@ async def resolve_llm_config(
         config, user_id, selection.effective_model, model_pref, roles,
         is_byok=is_byok, thread_id=thread_id,
         reasoning_effort=reasoning_effort,
-        fast_mode=fast_mode,
+        fast_mode=fast_mode if user_facing else False,
         user_defined=user_defined,
         policy=policy,
     )

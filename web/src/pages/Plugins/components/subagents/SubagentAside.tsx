@@ -15,7 +15,7 @@ import type { useAllModels } from '@/hooks/useAllModels';
 import { useClaudeCodeSetup } from '@/hooks/useClaudeCode';
 import { useLocale } from '@/hooks/useLocale';
 import { usePreferences } from '@/hooks/usePreferences';
-import { useSearchTierAllows } from '@/hooks/useSearchTierAllows';
+import { useTierAllows } from '@/hooks/useTierAllows';
 import { useSkills } from '@/hooks/useSkills';
 import { cn } from '@/lib/utils';
 import { accountClaudeCodeHold, isClaudeCodeModel } from '@/lib/claudeCode';
@@ -266,7 +266,7 @@ function PresetMenu({ view, write }: Pick<AsideProps, 'view' | 'write'>) {
  */
 function SearchSettings({ view, data, models, write }: AsideProps) {
   const { t } = useTranslation();
-  const tierAllows = useSearchTierAllows();
+  const tierAllows = useTierAllows();
   const catalog = models.searchProviders ?? {};
   const providerName = (name: string) => catalog[name]?.display_name ?? name;
   const levelName = (provider: string | null, level: string) => {

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import { usePreferences } from '@/hooks/usePreferences';
 import { useFeatureEnabled } from '@/hooks/useFeatures';
+import { useLocale } from '@/hooks/useLocale';
 import { useModelProfileWriter } from '@/hooks/useModelProfile';
 import { modelPrefs } from '@/lib/modelPreferences';
 import { Select } from '@/components/ui/select';
@@ -12,8 +13,9 @@ import {
   EFFORT_LABELS,
   GUIDANCE_LEVELS,
   SPEED_LABELS,
+  fastCost,
   hasEffortOptions,
-  isCodexModel,
+  offersFast,
   resolveTuning,
 } from '@/lib/modelTuning';
 import { GUIDANCE_LABELS } from './guidanceLabels';
@@ -21,6 +23,7 @@ import type { GuidanceLevel } from '@/lib/modelTuning';
 import type { CompactionProfileCatalog, CompactionProfileName } from '@/hooks/useAllModels';
 import type { ModelMetadataEntry } from '@/hooks/useFilteredModels';
 import { modelLabel } from '@/lib/modelLabel';
+import { formatCostMultiple } from '@/lib/taskCost';
 
 export interface PerModelMatrixProps {
   metadata: Record<string, ModelMetadataEntry>;
@@ -55,6 +58,7 @@ export function PerModelMatrix({
   pinnedGuidance = null,
 }: PerModelMatrixProps) {
   const { t } = useTranslation();
+  const locale = useLocale();
   const { preferences } = usePreferences();
   const { writeProfile, clearProfile } = useModelProfileWriter();
   // Rows the user opened but has not set anything on yet. They carry no server
@@ -196,7 +200,10 @@ export function PerModelMatrix({
                 );
                 const storedEffort = profile.reasoning_effort ?? '';
                 const storedSpeed = profile.fast_mode ?? null;
-                const supportsSpeed = isCodexModel(meta) || storedSpeed !== null;
+                // Picking it here saves at once, so the option says its cost.
+                const cost = fastCost(meta);
+                const fastLabel = t(SPEED_LABELS.fast) + (cost ? ` · ${formatCostMultiple(cost, locale)}×` : '');
+                const supportsSpeed = offersFast(meta) || storedSpeed !== null;
                 const storedNative = profile.native_compaction ?? null;
                 // A stored choice stays listed where the provider no longer
                 // offers it, so it can still be cleared.
@@ -254,11 +261,11 @@ export function PerModelMatrix({
                           onChange={(v) => writeProfile(model, { fast_mode: v === '' ? null : v === 'fast' })}
                           ariaLabel={`${model} ${t('settings:modelTuning.colSpeed')}`}
                           defaultLabel={defaultLabelFor(
-                            t(SPEED_LABELS[inherited.fast_mode ? 'fast' : 'standard']),
+                            inherited.fast_mode ? fastLabel : t(SPEED_LABELS.standard),
                           )}
                           options={[
                             { value: 'standard', label: t(SPEED_LABELS.standard) },
-                            { value: 'fast', label: t(SPEED_LABELS.fast) },
+                            { value: 'fast', label: fastLabel },
                           ]}
                         />
                       ) : (

@@ -260,6 +260,8 @@ export interface ModelFallbackEvent extends BaseSSEEvent {
   error?: string;
   status_code?: number | null;
   attempts_on_from?: number;
+  /** Set where only the speed changed: `to_model` is `from_model`. */
+  to_speed?: 'standard';
 }
 
 /**

@@ -32,6 +32,7 @@ from typing import Any, Literal
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from langgraph.constants import TAG_NOSTREAM
 
+from src.llms.client_copy import standard_model_id
 from src.llms.content_utils import format_llm_content
 from src.llms.model_identity import api_model_id
 from harness.agent.middleware.compaction.model import max_input_tokens
@@ -128,10 +129,10 @@ Progress = Callable[[int], None]
 
 def is_other_model(model: Any, other: Any) -> bool:
     """Whether ``other`` is worth a try after ``model`` failed: the same
-    model would most likely fail the same way."""
+    model would most likely fail the same way, at either of its speeds."""
     if other is None or other is model:
         return False
-    name, other_name = api_model_id(model), api_model_id(other)
+    name, other_name = standard_model_id(model), standard_model_id(other)
     return name is None or other_name is None or name != other_name
 
 

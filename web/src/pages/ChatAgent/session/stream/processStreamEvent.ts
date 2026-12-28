@@ -651,8 +651,14 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
         const toModel = (event.to_model as string) || '';
         const paidBy = typeof event.to_paid_by === 'string' ? event.to_paid_by : undefined;
         const provider = typeof event.to_provider === 'string' ? event.to_provider : undefined;
-        deps.applyModelStatus({ kind: 'fallback', fromModel, toModel, paidBy, provider });
-        deps.applyFallbackSuggestion(event);
+        // A change of speed is still the model the user picked: nothing to
+        // name as answering instead, and no other model to offer.
+        if (event.to_speed) {
+          deps.clearModelStatus();
+        } else {
+          deps.applyModelStatus({ kind: 'fallback', fromModel, toModel, paidBy, provider });
+          deps.applyFallbackSuggestion(event);
+        }
         // Persistent transcript notification — survives reload via the
         // persisted model_fallback replay in loadConversationHistory.
         const order = eventOrder(event, nextCount);

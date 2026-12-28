@@ -682,8 +682,8 @@ class ChatRequest(BaseModel):
 
     fast_mode: Optional[bool] = Field(
         default=None,
-        description="When True, enables priority service tier for faster "
-        "responses (Codex OAuth models only), for this turn only. Omitted, the "
+        description="When True, runs this turn's model at its fast speed, which "
+        "usually costs more. Ignored on a model with one speed. Omitted, the "
         "turn runs the thread's own, else the user's Settings.",
     )
 

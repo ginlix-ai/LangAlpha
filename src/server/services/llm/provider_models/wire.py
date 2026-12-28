@@ -330,6 +330,10 @@ def _normalize_openai(payload: Any) -> list[dict]:
         domain = item.get("domain")
         if isinstance(domain, str) and domain not in _CHAT_DOMAINS:
             continue
+        # Fireworks marks each model; one that takes no tools (an embedding, a
+        # reranker) runs no turn. Its ``supports_chat`` is wrong on live models.
+        if item.get("supports_tools") is False:
+            continue
         out.append(_model(
             model_id,
             item.get("display_name") or item.get("name"),

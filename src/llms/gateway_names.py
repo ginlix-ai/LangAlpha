@@ -5,6 +5,11 @@ list is tuned as the model it matched."""
 
 from __future__ import annotations
 
+import re
+
+#: A decimal point as Fireworks spells it: ``glm-5p3``, ``kimi-k3p1-pro``.
+_POINT_AS_P = re.compile(r"(?<=\d)p(?=\d)")
+
 
 def gateway_slug(model_id: str) -> str:
     """``vendor/name.with.dots:suffix`` -> ``name-with-dots``, lowercased.
@@ -13,7 +18,8 @@ def gateway_slug(model_id: str) -> str:
     mapping, so ``anthropic/claude-sonnet-5.6`` meets ``claude-sonnet-5-6`` and
     ``openai/gpt-6.2-sol`` meets ``gpt-6.2-sol``.
     """
-    return model_id.split(":", 1)[0].rsplit("/", 1)[-1].lower().replace(".", "-")
+    name = model_id.split(":", 1)[0].rsplit("/", 1)[-1].lower().replace(".", "-")
+    return _POINT_AS_P.sub("-", name)
 
 
 def names_models_its_own_way(provider_info: dict) -> bool:
@@ -24,13 +30,17 @@ def names_models_its_own_way(provider_info: dict) -> bool:
 
 def manifest_slug_index(mc) -> dict[str, str]:
     """``gateway_slug -> manifest key`` over the models a user can pick,
-    preferring a vendor's own entry over a regional or plan variant of it."""
+    preferring a vendor's own entry over a regional or plan variant of it. A
+    gateway's rows are left out: they say how that gateway serves a model, so
+    another endpoint's copy of it must not take their name."""
     candidates = []
     for order, (key, entry) in enumerate(mc.llm_config.items()):
         if not entry or not entry.get("visible"):
             continue
         info = mc.get_provider_info(entry.get("provider"))
         if not info or info.get("platform") or info.get("access_type") == "oauth":
+            continue
+        if names_models_its_own_way(info):
             continue
         rank = 1 if info.get("parent_provider") else 0
         candidates.append((rank, order, gateway_slug(entry.get("model_id") or key), key))

@@ -23,7 +23,7 @@ import { useInDesktopApp } from '@/hooks/useServerSetup';
 
 // The subscriptions and coding plans the subscription card takes, in the order
 // people know them, and the three of them its tile holds, one a coding plan.
-const MAKERS = ['openai', 'xai', 'moonshot', 'z-ai', 'minimax', 'opencode-go'] as const;
+const MAKERS = ['openai', 'xai', 'moonshot', 'z-ai', 'minimax', 'opencode-go', 'fireworks-nexus'] as const;
 const STACKED = ['openai', 'xai', 'opencode-go'] as const;
 
 /** Grey and quiet at rest, in their own colours on a hovered or picked card. */

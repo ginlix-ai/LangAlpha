@@ -1,7 +1,7 @@
 /** Where room is short, a model's name beside its maker's mark drops the
  *  brand word the mark already shows. */
 import { describe, it, expect } from 'vitest';
-import { nameBesideMark } from '../providerArt';
+import { nameBesideHost, nameBesideMark } from '../providerArt';
 
 describe('nameBesideMark', () => {
   it('drops the brand word its mark stands for, keeping it for a screen reader', () => {
@@ -27,5 +27,11 @@ describe('nameBesideMark', () => {
     expect(nameBesideMark('Claude Opus 5.5', 'openrouter').shown).toBe('Claude Opus 5.5');
     expect(nameBesideMark('Claude Opus 5.5', 'my-gateway').shown).toBe('Claude Opus 5.5');
     expect(nameBesideMark('Claude Opus 5.5', undefined).shown).toBe('Claude Opus 5.5');
+  });
+
+  it('drops the host its mark names, and only beside that mark', () => {
+    expect(nameBesideHost('GLM-5.4 (Fireworks)', 'fireworks')).toEqual({ shown: 'GLM-5.4', host: ' (Fireworks)' });
+    expect(nameBesideHost('GLM-5.3 (CN)', 'z-ai-cn')).toEqual({ shown: 'GLM-5.3 (CN)' });
+    expect(nameBesideHost('GLM-5.4 (Fireworks)', undefined).shown).toBe('GLM-5.4 (Fireworks)');
   });
 });

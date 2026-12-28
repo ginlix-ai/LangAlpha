@@ -169,6 +169,39 @@ async def test_non_byok_no_reasoning_is_none():
 
 
 @pytest.mark.asyncio
+async def test_a_fast_platform_turn_builds_its_client_up_front():
+    """With no level asked for, the turn would build its model by name later,
+    at standard speed: Fast would be shown and never run."""
+    from src.server.services.llm.config import resolve_llm_config
+
+    platform_client = _FakeClient("platform")
+    with _entered(_common_patches(platform_client=platform_client)):
+        cfg = await resolve_llm_config(_make_config(), "u", "main-model", False, fast_mode=True)
+
+    assert cfg.credential_source == CredentialSource.PLATFORM
+    assert cfg.llm_client is platform_client
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("own_key", [False, True])
+async def test_a_role_with_no_model_of_its_own_runs_a_fast_turn_at_standard_speed(own_key):
+    """Speed is bought per call, so a fast turn's price stays the person's own
+    turn's: a subagent, a fetch or a summary copies the model, not its speed."""
+    from src.llms.llm import create_llm
+    from src.server.services.llm.config import resolve_llm_config
+
+    model = "deepseek-v4.1-flash-fireworks"
+    fast, standard = (create_llm(model, api_key="k", fast=f).model for f in (True, False))
+    client = create_llm(model, api_key="k", fast=True)
+    patches = _common_patches(**({"byok": client} if own_key else {"platform_client": client}))
+    with _entered(patches):
+        cfg = await resolve_llm_config(_make_config(), "u", "main-model", own_key, fast_mode=True)
+
+    assert cfg.llm_client.model == fast
+    assert cfg.client_for_role("subagent:desk", fallback_to_main=True).model == standard
+
+
+@pytest.mark.asyncio
 async def test_byok_on_system_model_is_byok_source():
     """Orthogonality: BYOK key on a SYSTEM-catalog model → cred=BYOK."""
     from src.server.services.llm.config import resolve_llm_config
@@ -401,7 +434,7 @@ def test_role_registry_buys_no_priority_tier():
 
     roles = role_registry(cfg, model_pref)
 
-    assert [r.service_tier for r in roles] == [None, None]
+    assert [r.fast for r in roles] == [False, False]
 
 
 def test_role_registry_compacts_on_the_turns_model_when_none_is_named():

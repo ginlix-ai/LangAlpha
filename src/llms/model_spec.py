@@ -345,6 +345,10 @@ class ModelSpec:
     #: which most models are missing from. Compaction sizes its summary input
     #: to ``max_input_tokens``.
     profile: dict[str, Any] = field(default_factory=dict)
+    #: The id the provider serves this same model under at its fast speed
+    #: (``fast.model_id``). None for a model with one speed, or one whose speed
+    #: is a request parameter rather than an id.
+    fast_model_id: str | None = None
 
     @property
     def persistent_mode(self) -> str | None:
@@ -373,6 +377,7 @@ class ModelSpec:
             reasoning_surface=_checked_surface(model_name, reasoning),
             system_provider=info.get("system_provider"),
             profile=profile_overrides(info),
+            fast_model_id=(info.get("fast") or {}).get("model_id"),
         )
 
     @classmethod
