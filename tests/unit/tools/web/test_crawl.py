@@ -697,6 +697,21 @@ class TestWebCrawlTool:
             await tools[0].coroutine(url=SITE)
         assert adapter.cancelled
 
+    async def test_a_stop_while_a_batch_is_written_still_counts_it(self, monkeypatch):
+        tools, backend = _make_tools(monkeypatch, FakeAdapter(statuses=self._statuses()))
+
+        async def stopped_write(p, content):
+            raise asyncio.CancelledError()
+
+        backend.awrite_text = stopped_write
+        tracker = start_tool_tracking()
+        try:
+            with pytest.raises(asyncio.CancelledError):
+                await tools[0].coroutine(url=SITE)
+        finally:
+            set_tool_tracker(None)
+        assert tracker.get_summary() == {"FirecrawlCrawlTool": 1}
+
     async def test_repeated_poll_failures_abort_and_cancel(self, monkeypatch):
         adapter = FakeAdapter()
 
