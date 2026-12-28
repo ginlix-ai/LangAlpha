@@ -474,7 +474,7 @@ def test_a_helper_connected_a_while_without_a_hello_is_outdated(helper):
     [
         (None, "The machine is not connected."),
         ("asleep", "The machine has been asleep since"),
-        ("silent-helper", "with Remote control on."),
+        ("silent-helper", "with Remote control on, or, on Linux, reconnect it"),
         ("silent-script", "check that it has internet; it reconnects by itself."),
     ],
 )

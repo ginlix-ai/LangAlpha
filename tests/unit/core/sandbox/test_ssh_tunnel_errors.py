@@ -200,7 +200,8 @@ def test_a_silent_machine_with_a_helper_is_pointed_at_it():
     exc = not_connected_error("mac", away=TunnelAway("silent", _SINCE, helper=True))
 
     assert str(exc).endswith(
-        "If it is on, check that LangAlpha is still installed there with Remote control on."
+        "If it is on, check that LangAlpha is still installed there with Remote control "
+        "on, or, on Linux, reconnect it from the computer's details."
     )
 
 
