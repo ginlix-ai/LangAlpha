@@ -14,7 +14,7 @@ import './focusTurn.css';
 const ENTER_CLASS = 'turn-focus-enter';
 // How long a drawn message may take to reach the DOM after it is in the
 // transcript's state (a list chunk mounting), before the jump gives up.
-const DRAW_BUDGET_MS = 1500;
+export const DRAW_BUDGET_MS = 1500;
 // How long a jump waits before asking once more for a page that did not
 // arrive: a dropped connection or a busy replay mostly answers the second time.
 const RETRY_AFTER_MS = 1000;

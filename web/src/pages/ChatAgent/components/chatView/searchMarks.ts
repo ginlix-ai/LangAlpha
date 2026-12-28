@@ -170,6 +170,7 @@ export function markWords(
   let index = -1;
   let own: Highlight[] = [];
   let frame = 0;
+  let cleared = false;
 
   const pick = (): number => {
     const leads = lead();
@@ -182,7 +183,8 @@ export function markWords(
     ranges = wordRanges(drawn, query, lead());
   };
   const show = () => {
-    if (!canMark()) return;
+    // A jump still on its way asks where the words are after a click cleared them.
+    if (cleared || !canMark()) return;
     const all = new Highlight(...ranges);
     const current = new Highlight(...(kept && index >= 0 ? [ranges[index]] : []));
     current.priority = 1;
@@ -214,6 +216,7 @@ export function markWords(
   });
   observer.observe(root, { childList: true, characterData: true, subtree: true });
   const clear = () => {
+    cleared = true;
     cancelAnimationFrame(frame);
     observer.disconnect();
     root.removeEventListener('click', clear);
