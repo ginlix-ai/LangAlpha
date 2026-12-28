@@ -218,8 +218,8 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
     }
     session.volume += volume || 0;
 
-    // A row from an earlier day (a tab left open overnight stops polling the
-    // symbol it streams) closed that day at its regular close; a regular-only
+    // A row from an earlier day (a tab left hidden overnight does not poll)
+    // closed that day at its regular close; a regular-only
     // row's is its price until an extended tick pins it (`regularOnlyClose`).
     // Truthiness (not != null): a 0 prevClose would divide to Infinity and
     // poison the shared quote cache via the write-through.

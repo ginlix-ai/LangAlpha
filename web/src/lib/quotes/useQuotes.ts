@@ -12,7 +12,7 @@
  * keeps the last row on screen and its `dataUpdatedAt` where it was.
  */
 import { useCallback, useMemo } from 'react';
-import { queryOptions, useQueries, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { focusManager, queryOptions, useQueries, useQueryClient, type Query, type QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
 import { getQuoteBatcher, quoteKey, type QuoteRow } from './quoteBatcher';
 
@@ -39,6 +39,8 @@ export interface UseQuotesResult {
 
 const DEFAULT_STALE_MS = 30_000;
 const DEFAULT_REFETCH_MS = 60_000;
+/** How soon to look again at a poll that is due but must wait: its read is out, or the tab is hidden. */
+const HELD_POLL_MS = 1_000;
 
 /** One quote row's query, shared by the hooks and by readers outside React that must hit the same entry. */
 export function quoteQueryOptions(
@@ -51,6 +53,18 @@ export function quoteQueryOptions(
     queryFn: () => getQuoteBatcher(queryClient).request(key, { isIndex }),
     staleTime,
   });
+}
+
+/**
+ * How long until a quote's next poll, counted from its last read. A tick writes
+ * to the row, which restarts React Query's timer, so a fixed interval would
+ * never poll a symbol that trades every second.
+ */
+function untilPoll(query: Pick<Query, 'state'>, every: number, sinceAnswer: number): number {
+  const left = every - sinceAnswer;
+  if (left > 0) return left;
+  // Zero would turn the poll off.
+  return query.state.fetchStatus === 'idle' && focusManager.isFocused() ? 1 : HELD_POLL_MS;
 }
 
 /**
@@ -83,7 +97,9 @@ export function useQuotes(symbols: string[], options: UseQuotesOptions = {}): Us
     queries: keys.map((key) => ({
       ...quoteQueryOptions(queryClient, key, { isIndex, staleTime }),
       enabled,
-      refetchInterval: enabled ? refetchInterval : (false as const),
+      refetchInterval: enabled && refetchInterval !== false
+        ? (query: Pick<Query, 'state'>) => untilPoll(query, refetchInterval, getQuoteBatcher(queryClient).sinceAnswer(key, isIndex))
+        : (false as const),
       refetchIntervalInBackground: false,
     })),
     combine: (results) => {

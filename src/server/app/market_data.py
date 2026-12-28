@@ -6,6 +6,7 @@ Provides cached access to FMP intraday data for stocks and indexes.
 
 import logging
 import re
+import time
 from datetime import date, timedelta
 from typing import NamedTuple, Optional
 
@@ -624,6 +625,7 @@ async def get_company_overview(symbol: str, user_id: DataReadUserId) -> CompanyO
             currency=artifact.get("currency") or _currency_of(symbol_upper, equity=True),
             reportedCurrency=artifact.get("reportedCurrency"),
             assetClass=artifact.get("assetClass"),
+            asOfTs=int(time.time() * 1000),
             quote=artifact.get("quote"),
             performance=artifact.get("performance"),
             analystRatings=artifact.get("analystRatings"),

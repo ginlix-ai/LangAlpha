@@ -1,8 +1,8 @@
 /**
- * ``useStockData``'s quote half: which symbols keep polling while the socket is
- * up, and that a ticker switch never shows the previous symbol's row. The quote
- * layer is mocked at ``useQuote`` so each test states exactly what the cache
- * holds; the overview, analyst and market-status fetches are stubbed out.
+ * ``useStockData``'s quote half: that every symbol keeps polling, and that a
+ * ticker switch never shows the previous symbol's row. The quote layer is
+ * mocked at ``useQuote`` so each test states exactly what the cache holds; the
+ * overview, analyst and market-status fetches are stubbed out.
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -44,10 +44,10 @@ function wrapper({ children }: { children: React.ReactNode }) {
   return React.createElement(QueryClientProvider, { client: qc }, children);
 }
 
-function renderStock(selectedStock: string, streamsLive = true) {
+function renderStock(selectedStock: string) {
   return renderHook(
-    (props: { selectedStock: string; streamsLive: boolean }) => useStockData(props),
-    { wrapper, initialProps: { selectedStock, streamsLive } },
+    (props: { selectedStock: string }) => useStockData(props.selectedStock),
+    { wrapper, initialProps: { selectedStock } },
   );
 }
 
@@ -64,23 +64,13 @@ beforeEach(() => {
 });
 
 describe('useStockData quote polling', () => {
-  it('leaves a US equity to the socket while it is connected', () => {
-    renderStock('AAPL');
-    expect(lastRefetchInterval()).toBe(false);
-  });
-
-  it.each(['600519.SH', '0700.HK', '^GSPC', '000300.SH'])(
-    'keeps polling %s while the socket is connected, since the socket does not carry it',
+  it.each(['AAPL', '600519.SH', '0700.HK', '^GSPC', '000300.SH'])(
+    'polls %s, streamed or not, since a tick carries no volume',
     (symbol) => {
       renderStock(symbol);
       expect(lastRefetchInterval()).toBe(60000);
     },
   );
-
-  it('polls a US equity once the socket is down or its print has aged out', () => {
-    renderStock('AAPL', false);
-    expect(lastRefetchInterval()).toBe(60000);
-  });
 });
 
 describe('useStockData on a ticker switch', () => {
@@ -91,7 +81,7 @@ describe('useStockData on a ticker switch', () => {
     expect(result.current.snapshotData?.currency).toBe('USD');
 
     quoteState.bySymbol.set('600519.SH', { quote: undefined, isLoading: true });
-    rerender({ selectedStock: '600519.SH', streamsLive: true });
+    rerender({ selectedStock: '600519.SH' });
 
     expect(result.current.stockInfo).toBeNull();
     expect(result.current.realTimePrice).toBeNull();
@@ -104,7 +94,7 @@ describe('useStockData on a ticker switch', () => {
 
     const row: SnapshotData = { symbol: '600519.SH', price: 1500, currency: 'CNY', name: '贵州茅台' };
     quoteState.bySymbol.set('600519.SH', { quote: row, isLoading: false });
-    rerender({ selectedStock: '600519.SH', streamsLive: true });
+    rerender({ selectedStock: '600519.SH' });
 
     expect(result.current.stockInfo?.Symbol).toBe('600519.SH');
     expect(result.current.realTimePrice?.price).toBe(1500);

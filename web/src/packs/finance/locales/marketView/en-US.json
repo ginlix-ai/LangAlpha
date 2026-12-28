@@ -478,6 +478,7 @@
   },
   "overview": {
     "noData": "No data available",
+    "asOf": "Figures below updated {{time}}",
     "indexNoFundamentals": "Fundamentals, earnings and analyst data apply to companies, not to an index."
   },
   "sidebar": {

@@ -56,6 +56,33 @@ export function quoteKey(symbol: string, isIndex = false): string {
   return isIndex ? indexKey(symbol) : stockKey(symbol);
 }
 
+/** Prefixed, so a stock and an index sharing a spelling (a ticker equal to an index alias) never collide. */
+const flightKeyOf = (key: string, isIndex: boolean): string => (isIndex ? 'i:' : 's:') + key;
+
+/**
+ * A snapshot answer laid under a streamed trade newer than it, which would
+ * otherwise go back to an older price until the next one. The trade keeps what
+ * a tick writes (`writeQuoteFromWs`); the snapshot brings the rest. One with
+ * another previous close starts a session the trade's change was not measured
+ * in, so it stands whole.
+ */
+function underNewerTrade(row: QuoteRow, held: QuoteRow | null | undefined): QuoteRow {
+  // `as_of` may be a later bid or ask than the trade the price is from.
+  const printed = row.last_trade_at ?? row.as_of;
+  if (!held?.liveTrade || printed == null || held.liveTrade.timestamp <= printed) return row;
+  if (row.previous_close !== held.previous_close) return row;
+  return {
+    ...row,
+    price: held.price,
+    change: held.change,
+    change_percent: held.change_percent,
+    last_minute_close: held.last_minute_close,
+    liveTrade: held.liveTrade,
+    // An extended-hours trade pinned the close, which this row's own price is.
+    ...(row.regular_only === true && held.regular_close != null && { regular_close: row.regular_close ?? row.price }),
+  };
+}
+
 interface Deferred {
   resolve: (row: QuoteRow | null) => void;
   reject: (err: unknown) => void;
@@ -70,9 +97,9 @@ export class QuoteBatcher {
   private readonly queryClient: QueryClient;
   private pendingStocks = new Map<string, Deferred>();
   private pendingIndexes = new Map<string, Deferred>();
-  // flight key is prefixed ('s:'/'i:') so a stock and an index sharing a spelling
-  // (e.g. a ticker equal to an index alias) never collide.
   private readonly inFlight = new Map<string, Promise<QuoteRow | null>>();
+  /** When each flight key last had an answer from REST, a failed one included. */
+  private readonly answeredAt = new Map<string, number>();
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(queryClient: QueryClient) {
@@ -83,7 +110,7 @@ export class QuoteBatcher {
   request(symbol: string, opts: { isIndex?: boolean } = {}): Promise<QuoteRow | null> {
     const isIndex = !!opts.isIndex;
     const key = quoteKey(symbol, isIndex);
-    const flightKey = (isIndex ? 'i:' : 's:') + key;
+    const flightKey = flightKeyOf(key, isIndex);
 
     const existing = this.inFlight.get(flightKey);
     if (existing) return existing;
@@ -95,6 +122,12 @@ export class QuoteBatcher {
     this.inFlight.set(flightKey, promise);
     this.schedule();
     return promise;
+  }
+
+  /** Time since REST last answered for a symbol, which a tick's write to its row leaves alone. */
+  sinceAnswer(symbol: string, isIndex = false): number {
+    const at = this.answeredAt.get(flightKeyOf(quoteKey(symbol, isIndex), isIndex));
+    return at === undefined ? 0 : Date.now() - at;
   }
 
   private schedule(): void {
@@ -149,29 +182,34 @@ export class QuoteBatcher {
 
     for (const [key, deferred] of pool) {
       const row = byKey.get(key);
+      const held = this.queryClient.getQueryData<QuoteRow | null>(queryKeys.quote.detail(key));
       // A batch can leave out a symbol it answered last time. Blanking the
       // known price would empty a holding's row and take it out of its
       // portfolio's total; keeping it as if refreshed would hide its age.
-      if (!row && this.queryClient.getQueryData<QuoteRow | null>(queryKeys.quote.detail(key))) {
+      if (!row && held) {
         this.settle(key, isIndex, deferred, { error: new Error(`No quote for ${key} in this refresh`) });
         continue;
       }
       // Missing / unknown symbol → null (not undefined): React Query rejects an
       // `undefined` queryFn result, and the hooks map null → `quote: undefined`.
-      const value: QuoteRow | null = row ?? null;
+      const value: QuoteRow | null = row ? underNewerTrade(row, held) : null;
       this.queryClient.setQueryData(queryKeys.quote.detail(key), value);
       // A row shown under another spelling also seeds that key, so a page
       // adopting the shown spelling lands on a warm entry.
       const shown = value ? quoteKey(String(value.symbol), isIndex) : key;
       if (shown !== key && !pool.has(shown)) {
-        this.queryClient.setQueryData(queryKeys.quote.detail(shown), value);
+        // Before the row lands, which schedules its next poll.
+        this.answeredAt.set(flightKeyOf(shown, isIndex), Date.now());
+        this.queryClient.setQueryData<QuoteRow | null>(queryKeys.quote.detail(shown), (prev) => (row ? underNewerTrade(row, prev) : null));
       }
       this.settle(key, isIndex, deferred, { value });
     }
   }
 
   private settle(key: string, isIndex: boolean, deferred: Deferred, outcome: { value: QuoteRow | null } | { error: unknown }): void {
-    this.inFlight.delete((isIndex ? 'i:' : 's:') + key);
+    const flightKey = flightKeyOf(key, isIndex);
+    this.inFlight.delete(flightKey);
+    this.answeredAt.set(flightKey, Date.now());
     if ('error' in outcome) deferred.reject(outcome.error);
     else deferred.resolve(outcome.value);
   }

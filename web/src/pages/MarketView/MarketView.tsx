@@ -131,7 +131,6 @@ function MarketViewInner() {
   const [selectedStockDisplay, setSelectedStockDisplay] = useState<SymbolDisplayOverride | null>(null);
   usePageTabTitle(selectedStock);
   const wsHasData = wsPrices.has(selectedStock);
-  const streamsLive = wsStatus === 'connected' && wsHasData;
 
   const {
     stockInfo,
@@ -141,7 +140,7 @@ function MarketViewInner() {
     overviewLoading,
     overlayData,
     marketStatus,
-  } = useStockData({ selectedStock, streamsLive });
+  } = useStockData(selectedStock);
 
   const [chartMeta, setChartMeta] = useState<Record<string, unknown> | null>(null);
   // Venue market phase reported by the chart's bars responses (calendar-derived
@@ -790,6 +789,7 @@ function MarketViewInner() {
     <CompanyOverviewPanel
       symbol={selectedStock}
       onClose={() => setShowOverview(false)}
+      quote={quote}
       data={overviewData}
       loading={overviewLoading}
     />

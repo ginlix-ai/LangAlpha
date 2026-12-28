@@ -477,6 +477,7 @@
   },
   "overview": {
     "noData": "暂无数据",
+    "asOf": "以下数据更新于 {{time}}",
     "indexNoFundamentals": "指数没有公司基本面、财报和分析师数据。"
   },
   "sidebar": {

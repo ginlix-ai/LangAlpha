@@ -54,6 +54,12 @@
   gap: 8px;
 }
 
+.company-overview-as-of {
+  margin: 10px 0 4px;
+  font-size: 0.6875rem;
+  color: var(--color-text-tertiary);
+}
+
 .company-overview-note {
   color: var(--color-text-secondary);
   font-size: 0.8125rem;
