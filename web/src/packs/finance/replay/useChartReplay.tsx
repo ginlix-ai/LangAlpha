@@ -13,7 +13,7 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { History } from 'lucide-react';
-import { hashKey, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query';
+import { hashKey, useQuery, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import type { IChartApi, ISeriesApi, SeriesMarker, Time } from 'lightweight-charts';
 import type { ChartBar } from '@/lib/bars';
 import { useLocale } from '@/hooks/useLocale';
@@ -30,7 +30,7 @@ import { ReplayReadout } from './ReplayReadout';
 import { formatBarTime, formatReplayPercent, formatReplayQty } from './replayFormat';
 import { releaseClicked } from './replayKeys';
 import { quoteAsOf } from './replayQuote';
-import { fetchReplayTape } from './replayTape';
+import { fetchDailyCloses, fetchReplayTape } from './replayTape';
 import { isDailyInterval, type ReplayQuote } from './replayModel';
 import type { ChartReplayView, ChartReplayViewStore } from './chartReplayView';
 import type { TimelineColors } from './ReplayTimeline';
@@ -195,6 +195,14 @@ export function useChartReplay({
 
   // Before the chart's load effect, so a switch reaches the session ahead of the bars it brings.
   useEffect(() => session.setContext({ symbol, interval, chartTz }), [session, symbol, interval, chartTz]);
+  // An intraday bar's change is measured from the session before's close; a daily one's is the bar before.
+  const { data: daily } = useQuery({
+    queryKey: queryKeys.chartReplay.closes(symbol),
+    queryFn: ({ signal }) => fetchDailyCloses(symbol, signal),
+    enabled: active && !isDailyInterval(interval),
+    staleTime: TAPE_STALE_MS,
+  });
+  useEffect(() => session.setDailyCloses(daily ?? null), [session, daily]);
   useEffect(() => session.setRequest(enabled ? request ?? null : null), [session, request, enabled]);
   useEffect(() => {
     if (!enabled && session.active) session.exit();

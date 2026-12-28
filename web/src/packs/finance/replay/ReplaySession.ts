@@ -27,6 +27,8 @@ import type { RefObject } from 'react';
 import type { ChartBar } from '@/lib/bars';
 import { INTERVAL_SECONDS } from '@/lib/bars/chartConstants';
 import { timezoneForSymbol } from '@/lib/bars/exchanges';
+import { isRebuilt } from '@/lib/bars/seriesBasis';
+import { previousCloses, type DailyCloses } from './previousClose';
 import type { ReplayFeed } from './replayFeed';
 import {
   barIndexAt, chartClock, DAY, isDailyInterval, layFeed, coverageNote,
@@ -228,6 +230,9 @@ export class ReplaySession {
   private coverage: CoverageNote | null = null;
   /** The adjustment the chart's own bars are on, which the replay's own must share. */
   private priceTreatment: string | undefined;
+  /** The symbol's daily closes, once read, and what they make of an intraday tape (`previousCloses`). */
+  private daily: DailyCloses | null = null;
+  private closes: { tape: ChartBar[]; length: number; daily: DailyCloses | null; before: (number | null)[] } | null = null;
   /** The chart's first load for this context has settled, with bars or without (`liveLoaded`). */
   private liveSettled = false;
   private timeline: TimelineMarks | null = null;
@@ -665,6 +670,30 @@ export class ReplaySession {
 
   // ── The playhead ──
 
+  /**
+   * The symbol's daily closes, which an intraday bar's change is measured
+   * from; null while they are read or could not be. The quote on screen is
+   * measured again.
+   */
+  setDailyCloses(daily: DailyCloses | null): void {
+    if (daily === this.daily) return;
+    this.daily = daily;
+    if (this.state.quote) this.publish({ quote: this.quoteOn(this.state.idx) });
+  }
+
+  private quoteOn(idx: number): ReplayQuote | null {
+    const { tape, context: { symbol, interval, chartTz } } = this;
+    if (isDailyInterval(interval)) return quoteAt(tape, idx, interval);
+    const basis = this.own && this.own.bars === tape ? this.own.priceTreatment : this.priceTreatment;
+    const usable = this.daily?.symbol === symbol && !isRebuilt({ priceTreatment: basis }, { priceTreatment: this.daily.priceTreatment });
+    const daily = usable ? this.daily : null;
+    // Once per tape and set of closes, not per bar played.
+    if (this.closes?.tape !== tape || this.closes.length !== tape.length || this.closes.daily !== daily) {
+      this.closes = { tape, length: tape.length, daily, before: previousCloses(tape, symbol, chartTz, daily) };
+    }
+    return quoteAt(tape, idx, interval, this.closes.before);
+  }
+
   /** Put the playhead on bar `target` of the window. */
   private present(target: number): void {
     const { lo, hi } = this.bounds();
@@ -713,7 +742,7 @@ export class ReplaySession {
       idx,
       time,
       readout: model ? readoutAt(model, idx) : null,
-      quote: quoteAt(tape, idx, this.context.interval),
+      quote: this.quoteOn(idx),
       hasPrevTrade: model ? tradeBarFrom(model, idx, -1) != null : false,
       hasNextTrade: model ? tradeBarFrom(model, idx, 1) != null : false,
     });

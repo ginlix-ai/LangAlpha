@@ -765,7 +765,7 @@ export interface QuoteBar extends TapeBar {
 
 export interface ReplayQuote {
   bar: QuoteBar;
-  /** The close of the bar before, which the change is measured against. */
+  /** The close of the session before the bar's, which the change is measured against. */
   prevClose: number | null;
   /** High and low over the year to the bar; null when the bars do not reach back a year, or are intraday. */
   high52: number | null;
@@ -775,14 +775,16 @@ export interface ReplayQuote {
 const YEAR = 365 * DAY;
 
 /**
- * The quote as of bar `idx`: the bar, the close before it and the 52-week
- * range over the bars at or before it. A minute replay carries days of bars,
- * not a year, so its range is left out rather than guessed short.
+ * The quote as of bar `idx`: the bar, the close of the session before and the
+ * 52-week range over the bars at or before it. A daily bar's session before is
+ * the bar before; an intraday one's is in `closes` (`previousCloses`). A minute
+ * replay carries days of bars, not a year, so its range is left out rather
+ * than guessed short.
  */
-export function quoteAt(tape: readonly QuoteBar[], idx: number, interval: string): ReplayQuote | null {
+export function quoteAt(tape: readonly QuoteBar[], idx: number, interval: string, closes?: readonly (number | null)[] | null): ReplayQuote | null {
   const bar = tape[idx];
   if (!bar) return null;
-  const prevClose = idx > 0 ? tape[idx - 1].close : null;
+  const prevClose = isDailyInterval(interval) ? tape[idx - 1]?.close ?? null : closes?.[idx] ?? null;
   if (!isDailyInterval(interval) || tape[0].time > bar.time - YEAR + 7 * DAY) {
     return { bar, prevClose, high52: null, low52: null };
   }

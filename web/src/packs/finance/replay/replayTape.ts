@@ -10,6 +10,8 @@
 import { dedupeMergeByTime, barRequestDate } from '@/lib/bars/chartDataLoaders';
 import { BARS_PER_DAY } from '@/lib/bars/chartConstants';
 import { isRebuilt } from '@/lib/bars/seriesBasis';
+import { chartSecToDateStr } from '@/lib/utils';
+import type { DailyCloses } from './previousClose';
 import { fetchStockData, type ChartBar, type StockDataResult } from '@/lib/bars';
 import { DAY, isDailyInterval, REPLAY_LOOKBACK_BARS, tradesWeekdaysOnly } from './replayModel';
 
@@ -151,4 +153,15 @@ export async function fetchReplayTape({ symbol, interval, start, end, chartTz, p
   const { merged: bars } = dedupeMergeByTime<ChartBar>([], pages.flat());
   if (!bars.length) throw new ReplayTapeError('empty', `No ${symbol} ${interval} bars from ${from} to ${to}`, { from, to });
   return { bars, priceTreatment: basis };
+}
+
+/** `symbol`'s daily closes over the span the server gives unasked, longer than any intraday chart opens with. */
+export async function fetchDailyCloses(symbol: string, signal?: AbortSignal): Promise<DailyCloses> {
+  const { data, meta, error } = await fetchStockData(symbol, '1day', undefined, undefined, { signal });
+  if (error) throw new Error(error);
+  return {
+    symbol,
+    days: data.map((bar) => ({ date: chartSecToDateStr(bar.tradeDay ?? bar.time), close: bar.close })),
+    priceTreatment: meta?.priceTreatment,
+  };
 }

@@ -136,12 +136,12 @@ describe('a capture of a chart in replay', () => {
 });
 
 describe('a baseline chart in replay', () => {
-  it('measures from the close before the playhead, not the live quote\'s, years and hundreds of dollars away', () => {
+  it('measures from the close before the playhead\'s session, not the live quote\'s, years and hundreds of dollars away', () => {
     const at = { bar: { time: 1588550400, open: 72.29, high: 73.42, low: 71.58, close: 73.29 }, prevClose: 72.27, high52: null, low52: null };
     expect(live.previousClose).toBe(328.73);
-    expect(replayBaseline(at)).toBe(72.27);
-    // The first bar has no close before it: its own open.
-    expect(replayBaseline({ ...at, prevClose: null })).toBe(72.29);
-    expect(replayBaseline(null)).toBeNull();
+    expect(replayBaseline(at, 71)).toBe(72.27);
+    // The first session has none before it: its first open, for every bar of it.
+    expect(replayBaseline({ ...at, prevClose: null }, 71)).toBe(71);
+    expect(replayBaseline(null, 71)).toBeNull();
   });
 });

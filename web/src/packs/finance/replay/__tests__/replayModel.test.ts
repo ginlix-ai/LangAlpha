@@ -493,7 +493,7 @@ describe('the quote at the playhead', () => {
   it('leaves the range out when the bars do not reach back a year, or are intraday', () => {
     const daily = bars(500);
     expect(quoteAt(daily, 100, '1day')).toMatchObject({ prevClose: daily[99].close, high52: null, low52: null });
-    expect(quoteAt(bars(2000, 300), 1500, '5min')).toMatchObject({ high52: null, low52: null });
+    expect(quoteAt(bars(2000, 300), 1500, '5min')).toMatchObject({ prevClose: null, high52: null, low52: null });
     expect(quoteAt(daily, 0, '1day')!.prevClose).toBeNull();
     expect(quoteAt(daily, 600, '1day')).toBeNull();
   });

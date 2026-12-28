@@ -12,6 +12,8 @@ import type { ReplaySession } from '../ReplaySession';
 import type { ReplayTape } from '../replayTape';
 
 const { fetchReplayTape } = vi.hoisted(() => ({ fetchReplayTape: vi.fn() }));
+const { fetchStockData } = vi.hoisted(() => ({ fetchStockData: vi.fn() }));
+vi.mock('@/lib/bars/legacyBars', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/bars/legacyBars')>()), fetchStockData }));
 vi.mock('../replayTape', async (importOriginal) => ({ ...(await importOriginal<typeof import('../replayTape')>()), fetchReplayTape }));
 
 const DAY = 86400;
@@ -75,6 +77,7 @@ beforeEach(() => {
   renders.chart.mockClear();
   renders.legend.mockClear();
   fetchReplayTape.mockReset();
+  fetchStockData.mockReset().mockResolvedValue({ data: [] });
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
 });
 afterEach(() => vi.useRealTimers());
@@ -273,5 +276,31 @@ describe('a chart kept mounted out of sight', () => {
     fireEvent.keyDown(window, { key: ' ', code: 'Space' });
     expect(b.getState().playing).toBe(true);
     expect(a.getState()).toMatchObject({ playing: false, idx: at });
+  });
+});
+
+describe('the daily closes an intraday replay is measured from', () => {
+  const mounted = (interval: string) => {
+    const client = createTestQueryClient();
+    render(<QueryClientProvider client={client}><Chart request={null} liveTape={{ current: bars(300) }} interval={interval} /></QueryClientProvider>);
+  };
+
+  it('are read once a replay starts, not before', async () => {
+    fetchStockData.mockResolvedValue({ data: bars(300).map((b) => ({ ...b, close: 7 })) });
+    mounted('1hour');
+    await act(async () => {});
+    expect(fetchStockData).not.toHaveBeenCalled();
+    act(() => session().startPlain());
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(fetchStockData).toHaveBeenCalledTimes(1);
+    expect(fetchStockData.mock.calls[0].slice(0, 2)).toEqual(['AAPL', '1day']);
+    expect(session().getState().quote?.prevClose).toBe(7);
+  });
+
+  it('are not read for a daily chart', async () => {
+    mounted('1day');
+    act(() => session().startPlain());
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(fetchStockData).not.toHaveBeenCalled();
   });
 });

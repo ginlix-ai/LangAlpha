@@ -1122,10 +1122,10 @@ const MarketChart = React.memo(function MarketChart({
         if (s) s.applyOptions({ visible: false });
       });
 
-      // Under a replay, the close before the playhead, as the replayed header
-      // measures its change (the effect below follows it); else the live quote's.
+      // Under a replay, the session's previous close, as the replayed header
+      // measures its change (the effect below follows it), never the live quote's.
       const prevClose = replaySession.active
-        ? replayBaseline(replaySession.getState().quote)
+        ? replayBaseline(replaySession.getState().quote, shownRef.current.bars[0]?.open)
         : (quoteData?.previousClose || quoteData?.open) as number | undefined;
       const basePrice: number = prevClose || (shownBars()[0]?.open ?? 0);
 
@@ -1176,7 +1176,7 @@ const MarketChart = React.memo(function MarketChart({
     if (!showBaseline || !replay.active) return;
     let base: number | null = null;
     const follow = () => {
-      const next = replayBaseline(replaySession.getState().quote);
+      const next = replayBaseline(replaySession.getState().quote, shownRef.current.bars[0]?.open);
       if (next == null || next === base) return;
       base = next;
       baselineSeriesRef.current?.applyOptions({ baseValue: { type: 'price', price: next } });
