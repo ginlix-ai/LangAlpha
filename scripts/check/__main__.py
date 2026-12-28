@@ -25,7 +25,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from scripts.check.testmap import Choice, TestMap, copy_map, map_lock
+from scripts.check.testmap import NO_MAP, Choice, TestMap, copy_map, map_lock
 from scripts.check.turn import Turn, alone
 
 WORKERS = 8
@@ -317,6 +317,9 @@ def backend(root: Path, turn: Turn, workers: int, everything: bool) -> Report:
         if not everything:
             tests.mark(choice.tests)
         say(f"backend: {f'every test ({reason})' if reason else 'the tests this change can affect'}, progress in {report.log.relative_to(root)}")
+        if reason == NO_MAP:
+            say("this first run takes about 6 minutes, or 20 and more on a busy machine, and saves its map only when it finishes. "
+                "Run it in the background if your tool stops a call sooner. Meanwhile, TESTS= runs the files you name beside it")
 
         since = time.monotonic()
         with contextlib.ExitStack() as running:

@@ -131,6 +131,7 @@ def checked(tmp_path_factory) -> Path:
     first = made.check(CHECK_WORKERS="2")
     assert first.returncode == 0, first.stdout + first.stderr
     assert "every test (there is no test map yet)" in first.stdout
+    assert "saves its map only when it finishes" in first.stdout
     assert made.ran() == EVERY
     return made.root
 
@@ -671,6 +672,7 @@ def test_another_worktree_starts_from_the_last_complete_run(repo: Repo):
     done = other.check()
     assert done.returncode == 0, done.stdout + done.stderr
     assert "starting from the test map" in done.stdout
+    assert "saves its map only when it finishes" not in done.stdout
     assert other.ran() == {"test_greet"}
 
 
