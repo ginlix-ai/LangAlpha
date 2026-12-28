@@ -58,8 +58,28 @@ function lastAtOrBelow(sorted: ArrayLike<number>, v: number): number {
   return lo - 1;
 }
 
-/** A date's time stands for the end of its UTC date, whatever hour the producer stamped it at. */
-const dateClock = (t: number): number => Math.floor(t / DAY) * DAY + DAY - 1;
+/**
+ * A feed time as the order of events has it: its instant, or in a daily feed
+ * the end of its UTC date, whatever hour the producer stamped it at.
+ */
+export function feedMoment(feedInterval: string): (t: number) => number {
+  return isDailyInterval(feedInterval) ? (t) => Math.floor(t / DAY) * DAY + DAY - 1 : (t) => t;
+}
+
+/**
+ * The stretch holding a feed time, by date in a daily feed; -1 for none. A
+ * feed without `stretches` is one that holds every time.
+ */
+export function stretchFinder({ interval, stretches }: Pick<ReplayFeed, 'interval' | 'stretches'>): (t: number) => number {
+  if (!stretches) return () => 0;
+  const at = feedMoment(interval);
+  const starts = stretches.map((s) => at(s.start));
+  const ends = stretches.map((s) => at(s.end));
+  return (t) => {
+    const k = lastAtOrBelow(starts, at(t));
+    return k >= 0 && at(t) <= ends[k] ? k : -1;
+  };
+}
 
 /**
  * A feed time (epoch seconds, UTC) on the chart's clock, by the FEED's
@@ -71,7 +91,7 @@ const dateClock = (t: number): number => Math.floor(t / DAY) * DAY + DAY - 1;
  * so its second pass reads as the hour's end: late, never early or out of order.
  */
 export function chartClock(feedInterval: string, tz: string): (t: number) => number {
-  if (isDailyInterval(feedInterval)) return dateClock;
+  if (isDailyInterval(feedInterval)) return feedMoment(feedInterval);
   // The zone's offset holds for the hour, and an Intl read per row is slow on a long ledger.
   const offsets = new Map<number, number>();
   const offsetAt = (hour: number) => {
@@ -95,6 +115,19 @@ export function onClock(t: number, from: string, to: string): number {
   let utc = t;
   for (let i = 0; i < 2; i++) utc = t - (utcMsToChartSec(utc * 1000, from) - utc);
   return utcMsToChartSec(utc * 1000, to);
+}
+
+/**
+ * Whether `next`, read of the same account as `before`, is it brought up to
+ * date: `before` was still going on (`open`), and `next` has its interval, its
+ * start and its stretches, each starting where it did. The window's end and
+ * the last stretch's may have moved, the words may read otherwise, and `next`
+ * may have stopped. A chart keeps its place over such a feed.
+ */
+export function continuesFeed(before: ReplayFeed, next: ReplayFeed): boolean {
+  if (!before.open || before.interval !== next.interval || before.start !== next.start) return false;
+  const [was, now] = [before.stretches ?? [], next.stretches ?? []];
+  return was.length === now.length && was.every((s, i) => s.start === now[i].start);
 }
 
 // ── The feed on the chart's clock ──
@@ -124,11 +157,20 @@ export interface PreparedFeed {
   end: number;
   /** Fills and ledger rows after the feed's `end`. */
   beyond: number;
-  /** Running peak of equity per ledger row. */
+  /** Running peak of equity per ledger row, from its stretch's first row. */
   peak: Float64Array;
+  /**
+   * The stretch each kept ledger row is in, and each stretch's first row (-1
+   * where it has none). A feed without `stretches` is one stretch that holds
+   * every row.
+   */
+  ledgerStretch: Int32Array;
+  firstRow: Int32Array;
+  /** Of a ledger row, whether it is provisional (`ReplayFeed.open`). */
+  provisional: (row: number) => boolean;
   /** A feed time on the chart's clock. */
   clock: (t: number) => number;
-  /** A feed time as the order of events has it: its instant, or in a daily feed its date. */
+  /** A feed time as the order of events has it (`feedMoment`). */
   moment: (t: number) => number;
   /** Whether a feed time is after the feed's `end`. */
   past: (t: number) => boolean;
@@ -143,22 +185,35 @@ export interface PreparedFeed {
  */
 export function prepareFeed(feed: ReplayFeed, clock: (t: number) => number, interval: string): PreparedFeed {
   const dated = isDailyInterval(feed.interval);
-  const at = dated ? dateClock : clock;
+  const moment = feedMoment(feed.interval);
+  const at = dated ? moment : clock;
   // The window's end is inclusive, by date for a daily feed. Times are sorted, so what is past it is a tail.
-  const past = (t: number) => (dated ? dateClock(t) > dateClock(feed.end) : t > feed.end);
+  const past = (t: number) => moment(t) > moment(feed.end);
   const kept = (times: readonly number[], as: (t: number) => number) => {
     const k = times.findIndex(past);
     return Float64Array.from(k < 0 ? times : times.slice(0, k), as);
   };
-  const moment = dated ? dateClock : (t: number) => t;
   const fillTime = kept(feed.fills.time, at);
   const ledgerTime = kept(feed.ledger.time, at);
+  const ledgerAt = kept(feed.ledger.time, moment);
+  const stretchOf = stretchFinder(feed);
+  const ledgerStretch = Int32Array.from(ledgerTime, (_, r) => stretchOf(feed.ledger.time[r]));
+  const firstRow = new Int32Array(feed.stretches?.length ?? 1).fill(-1);
   const peak = new Float64Array(ledgerTime.length);
   let high = -Infinity;
-  for (let r = 0; r < peak.length; r++) peak[r] = high = Math.max(high, feed.ledger.equity[r]);
+  for (let r = 0; r < peak.length; r++) {
+    const k = ledgerStretch[r];
+    if (k >= 0 && firstRow[k] < 0) {
+      firstRow[k] = r;
+      high = -Infinity;
+    }
+    peak[r] = high = Math.max(high, feed.ledger.equity[r]);
+  }
+  const since = feed.open ? moment(feed.open.since) : Infinity;
   return {
     feed, interval, span: isDailyInterval(interval) ? DAY : INTERVAL_SECONDS[interval] ?? 60, dated, clock: at, moment, past,
-    fillTime, ledgerTime, fillAt: kept(feed.fills.time, moment), ledgerAt: kept(feed.ledger.time, moment), peak, start: at(feed.start), end: at(feed.end),
+    fillTime, ledgerTime, fillAt: kept(feed.fills.time, moment), ledgerAt, peak, ledgerStretch, firstRow, start: at(feed.start), end: at(feed.end),
+    provisional: (row) => ledgerAt[row] >= since,
     beyond: feed.fills.time.length - fillTime.length + feed.ledger.time.length - ledgerTime.length,
   };
 }
@@ -244,6 +299,8 @@ interface Trade {
   exitBar: number;
   /** Opened before the first bar. */
   before: boolean;
+  /** The stretch it is in (`PreparedFeed.ledgerStretch`). */
+  stretch: number;
 }
 
 /** A prepared feed laid on one tape, for one chart symbol. */
@@ -261,6 +318,9 @@ export interface ReplayModel {
   hi: number;
   /** No bar of the tape falls in the feed's window: nothing to replay. */
   empty: boolean;
+  /** Tape indexes of each stretch's first and last bar, as `lo` and `hi` are the window's; empty without `stretches`. */
+  stretchLo: Int32Array;
+  stretchHi: Int32Array;
   /** The bar each fill and ledger row is visible from; the tape's length for one past its last bar. */
   fillBar: Int32Array;
   ledgerBar: Int32Array;
@@ -279,8 +339,8 @@ export interface ReplayModel {
   /** The closed ones that can be drawn, by the bar they close on, and those bars. */
   closed: ClosedBracket[];
   closedBars: Int32Array;
-  /** The first bar on which a closed trip is left out because its prices do not fit the chart's; Infinity for none. */
-  leftOutFrom: number;
+  /** Per stretch (one, of a feed without them), the first bar on which a closed trip is left out because its prices do not fit the chart's; Infinity for none. */
+  leftOutFrom: number[];
 }
 
 function holdingOf({ prepared: { feed }, symbol }: Pick<ReplayModel, 'prepared' | 'symbol'>) {
@@ -366,37 +426,38 @@ function rangeAt({ prepared, tape }: Pick<ReplayModel, 'prepared' | 'tape'>, b: 
 
 /**
  * Whether the account's prices are on the chart's scale: `rows` around each
- * ledger row, `before` ahead of the first. A row whose bar contains its time says so by its mark, which must lie
+ * ledger row, `before` ahead of each stretch's first. A row whose bar contains its time says so by its mark, which must lie
  * within the bar; one that cannot be checked keeps the verdict before it, and
  * prices are taken as given until the first. A split after the feed was saved
- * fails here: its size is not guessed at, the lines are left out.
+ * fails here: its size is not guessed at, the lines are left out. Each
+ * stretch is checked on its own, being another account.
  *
  * Bars with dividends taken out fit an account run on those same prices and
  * no other: one run on prices as traded drifts off them a dividend at a time,
  * too little at once to tell by a row. There every row has to fit closely, at
- * least one be checked, and the one verdict is every price's, `before` too.
+ * least one be checked, and the one verdict is every price's in the stretch,
+ * `before` too.
  */
-function checkPrices(laid: Pick<ReplayModel, 'prepared' | 'tape' | 'symbol' | 'priceTreatment' | 'ledgerBar' | 'ledgerOnTime'>): { rows: Uint8Array; before: boolean } {
+function checkPrices(laid: Pick<ReplayModel, 'prepared' | 'tape' | 'symbol' | 'priceTreatment' | 'ledgerBar' | 'ledgerOnTime'>): { rows: Uint8Array; before: boolean[] } {
   const mark = holdingOf(laid)?.mark;
   const whole = laid.priceTreatment === 'dividend_adjusted';
   const margin = whole ? SAME_PRICES_MARGIN : MARK_MARGIN;
-  let checked = 0;
-  let missed = 0;
-  let fits = 1;
+  const { feed: { stretches }, ledgerStretch } = laid.prepared;
+  const checks = Array.from({ length: stretches?.length ?? 1 }, () => ({ checked: 0, missed: 0, fits: 1 }));
   const rows = Uint8Array.from(laid.ledgerBar, (b, r) => {
+    const check = checks[ledgerStretch[r]];
     const m = mark?.[r];
     if (m != null && laid.ledgerOnTime[r]) {
       const { low, high } = rangeAt(laid, b);
       const price = onChart(laid, m, laid.prepared.ledgerAt[r]);
-      fits = price >= low - margin * Math.abs(low) && price <= high + margin * Math.abs(high) ? 1 : 0;
-      checked++;
-      missed += 1 - fits;
+      check.fits = price >= low - margin * Math.abs(low) && price <= high + margin * Math.abs(high) ? 1 : 0;
+      check.checked++;
+      check.missed += 1 - check.fits;
     }
-    return fits;
+    return check.fits;
   });
-  if (!whole) return { rows, before: true };
-  const before = checked > 0 && missed === 0;
-  return { rows: rows.fill(before ? 1 : 0), before };
+  const before = checks.map((c) => !whole || (c.checked > 0 && c.missed === 0));
+  return { rows: whole ? rows.map((_, r) => (before[ledgerStretch[r]] ? 1 : 0)) : rows, before };
 }
 
 /**
@@ -420,6 +481,10 @@ export function layFeed(
   const last = barIndexAt(tape, prepared.end);
   const lo = Math.max(0, Math.min(n - 1, first));
   const hi = Math.max(lo, Math.min(n - 1, last));
+  const stretches = feed.stretches ?? [];
+  const stretchOf = stretchFinder(feed);
+  const stretchLo = Int32Array.from(stretches, (s) => visibleBar(bed, clock(s.start)));
+  const stretchHi = Int32Array.from(stretches, (s) => barIndexAt(tape, clock(s.end)));
   // What was over before the first bar has no bar to be drawn at.
   const over = (t: number) => t < tape[0].time;
   const fills: ReplayFill[] = [];
@@ -436,14 +501,14 @@ export function layFeed(
   });
   changes.sort((a, b) => a.at - b.at);
 
-  // The verdict of the last row by the moment `t`.
-  const fitsAt = (t: number) => {
+  // The verdict of stretch `k`'s last row by the moment `t`.
+  const fitsAt = (t: number, k: number) => {
     const row = lastAtOrBelow(prepared.ledgerAt, t);
-    return row < 0 ? fitBefore : pricesFit[row] !== 0;
+    return row < 0 || prepared.ledgerStretch[row] !== k ? fitBefore[k] : pricesFit[row] !== 0;
   };
   const trades: Trade[] = [];
   const closed: ClosedBracket[] = [];
-  let leftOutFrom = Infinity;
+  const leftOutFrom: number[] = fitBefore.map(() => Infinity);
   const { symbol: of = [], openTime = [], closeTime = [], side = [], entry = [], exit = [], ret = [] } = feed.trades ?? {};
   of.forEach((s, i) => {
     if (s !== symbol || past(openTime[i])) return;
@@ -455,11 +520,12 @@ export function layFeed(
     const exitBar = closes < Infinity ? visibleBar(bed, closes) : n;
     const openAt = moment(openTime[i]);
     const closeAt = closes < Infinity ? moment(close!) : Infinity;
-    trades.push({ side: side[i], openAt, closeAt, entryBar, exitBar, before: over(opened) });
+    const stretch = stretchOf(openTime[i]);
+    trades.push({ side: side[i], openAt, closeAt, entryBar, exitBar, before: over(opened), stretch });
     const [into, out] = [entry[i], exit[i]];
     if (exitBar >= n || over(closes) || into == null || out == null) return;
-    if (!fitsAt(openAt) || !fitsAt(closeAt)) {
-      leftOutFrom = Math.min(leftOutFrom, exitBar);
+    if (!fitsAt(openAt, stretch) || !fitsAt(closeAt, stretch)) {
+      leftOutFrom[stretch] = Math.min(leftOutFrom[stretch], exitBar);
       return;
     }
     closed.push({
@@ -469,7 +535,7 @@ export function layFeed(
   });
   closed.sort((a, b) => a.exitBar - b.exitBar);
   return {
-    ...laid, sessionClose, lo, hi, empty: first > last, fillBar, pricesFit, fills, trades, closed, leftOutFrom,
+    ...laid, sessionClose, lo, hi, empty: first > last, stretchLo, stretchHi, fillBar, pricesFit, fills, trades, closed, leftOutFrom,
     symbolFillBars: Int32Array.from(fills, (f) => f.bar),
     changedAt: Float64Array.from(changes, (c) => c.at),
     changedBar: Int32Array.from(changes, (c) => c.bar),
@@ -477,15 +543,33 @@ export function layFeed(
   };
 }
 
-/** The ledger row the playhead reads at bar `idx`: the last one visible by it; -1 before the first. */
+/**
+ * The ledger row the playhead reads at bar `idx`: the last one visible by it;
+ * -1 before the first. With stretches, only a row of the stretch the bar is
+ * in (`stretchAt`), so a gap shows no account and one begun with no record
+ * yet shows none of the last one's.
+ */
 function ledgerRowAt(model: ReplayModel, idx: number): number {
-  return lastAtOrBelow(model.ledgerBar, idx);
+  const row = lastAtOrBelow(model.ledgerBar, idx);
+  if (row < 0 || !model.stretchHi.length) return row;
+  const k = stretchAt(model, idx);
+  return k >= 0 && model.prepared.ledgerStretch[row] === k ? row : -1;
+}
+
+/**
+ * The stretch whose bars hold bar `idx`: where a coarse bar holds the end of
+ * one and the start of the next, the next, the one the bar ends in. -1 in a
+ * gap, outside them all, or in a feed without `stretches`.
+ */
+export function stretchAt(model: ReplayModel, idx: number): number {
+  const k = lastAtOrBelow(model.stretchLo, idx);
+  return k >= 0 && idx <= model.stretchHi[k] ? k : -1;
 }
 
 /** The account at the playhead, every figure from one ledger row, null where the producer does not know it. */
 export interface ReplayReadout {
   equity: number;
-  /** Since the first ledger row; the share null where that row held nothing. */
+  /** Since the first ledger row of its stretch; the share null where that row held nothing. */
   change: number;
   changePct: number | null;
   cash: number | null;
@@ -512,6 +596,8 @@ export interface ReplayReadout {
   asOf: number | null;
   /** The account's prices cannot be placed on the chart's, here or at a trip closed by here, so lines are left out. */
   pricesOff: boolean;
+  /** The row is provisional (`ReplayFeed.open`): priced, not settled. */
+  provisional?: true;
 }
 
 /** Whether a fill or split of the chart symbol after ledger row `row` shows by bar `idx`. */
@@ -523,9 +609,9 @@ function changedAfter(model: ReplayModel, row: number, idx: number): boolean {
 export function readoutAt(model: ReplayModel, idx: number): ReplayReadout | null {
   const row = ledgerRowAt(model, idx);
   if (row < 0) return null;
-  const { feed: { ledger }, peak, ledgerTime, ledgerAt, fillAt } = model.prepared;
+  const { feed: { ledger }, peak, ledgerTime, ledgerAt, fillAt, ledgerStretch, firstRow } = model.prepared;
   const equity = ledger.equity[row];
-  const first = ledger.equity[0];
+  const first = ledger.equity[firstRow[ledgerStretch[row]]];
   const holding = holdingOf(model);
   const avgCost = holding?.avgCost?.[row] ?? null;
   const fits = model.pricesFit[row] !== 0;
@@ -547,7 +633,8 @@ export function readoutAt(model: ReplayModel, idx: number): ReplayReadout | null
     } : null,
     drawdown: peak[row] > 0 ? Math.min(0, equity / peak[row] - 1) : 0,
     asOf: current ? null : ledgerTime[row],
-    pricesOff: (!fits && avgCost != null && holding?.qty[row] !== 0) || idx >= model.leftOutFrom,
+    pricesOff: (!fits && avgCost != null && holding?.qty[row] !== 0) || idx >= model.leftOutFrom[ledgerStretch[row]],
+    provisional: model.prepared.provisional(row) || undefined,
   };
 }
 
@@ -576,9 +663,10 @@ export function openBracketAt(model: ReplayModel, idx: number): OpenBracket | nu
   const at = model.prepared.ledgerAt[row];
   if (changedAfter(model, row, idx)) return null;
   const side = position.qty > 0 ? 1 : -1;
-  // Round trips of one symbol do not overlap, so the last opened by the row is the one it could be in.
+  // Round trips of one symbol do not overlap, so the last opened by the row is the one it could be in;
+  // one still open where its account stopped is not the next account's.
   const trade = model.trades.findLast((t) => t.openAt <= at);
-  if (!trade || trade.side !== side || trade.closeAt <= at || trade.exitBar <= idx) return null;
+  if (!trade || trade.stretch !== model.prepared.ledgerStretch[row] || trade.side !== side || trade.closeAt <= at || trade.exitBar <= idx) return null;
   return {
     side, qty: Math.abs(position.qty), price: position.chartCost, ret: holdingOf(model)?.ret?.[row] ?? null,
     bars: trade.before ? null : idx - trade.entryBar,
@@ -657,14 +745,26 @@ export function tradeBarFrom(model: ReplayModel, idx: number, dir: 1 | -1): numb
   return k >= 0 && bars[k] >= model.lo ? bars[k] : null;
 }
 
-/** What the timeline draws: drawdown per ledger row and a tick per fill, by tape index; none for a fill before the first bar. */
+/** A stretch on the timeline: its first and last bar, its label and tone. */
+export interface TimelineBand {
+  lo: number;
+  hi: number;
+  label: string;
+  muted: boolean;
+}
+
+/** What the timeline draws: drawdown per ledger row, a tick per fill and a band per stretch, by tape index; none for a fill before the first bar. */
 export interface TimelineMarks {
   ddBar: Int32Array;
   dd: Float64Array;
+  /** The stretch each row is of (`PreparedFeed.ledgerStretch`). */
+  ddStretch: Int32Array;
   fillBar: Int32Array;
   fillSide: Int8Array;
   /** The fill is in the chart symbol. */
   fillMine: Uint8Array;
+  /** Absent for a feed without `stretches`. */
+  bands?: TimelineBand[];
 }
 
 export function timelineMarks(model: ReplayModel): TimelineMarks {
@@ -681,7 +781,8 @@ export function timelineMarks(model: ReplayModel): TimelineMarks {
     fillSide[k] = feed.fills.qty[skip + k] >= 0 ? 1 : -1;
     fillMine[k] = feed.fills.symbol[skip + k] === model.symbol ? 1 : 0;
   }
-  return { ddBar: model.ledgerBar, dd, fillBar, fillSide, fillMine };
+  const bands = feed.stretches?.map((s, k) => ({ lo: model.stretchLo[k], hi: model.stretchHi[k], label: s.label, muted: !!s.muted }));
+  return { ddBar: model.ledgerBar, dd, ddStretch: model.prepared.ledgerStretch, fillBar, fillSide, fillMine, ...(bands && { bands }) };
 }
 
 /**

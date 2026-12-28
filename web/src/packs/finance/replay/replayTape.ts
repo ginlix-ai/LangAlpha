@@ -93,6 +93,13 @@ export interface ReplayTapeRequest {
   chartTz?: string;
   /** The adjustment the chart's own bars are on, when it has them; every window must agree with it. */
   priceTreatment?: string;
+  /**
+   * The bars of an account still going on, whose newest are still forming:
+   * read fresh, kept by no cache. Of a `tail`, only those from `start` on, for
+   * a tape that holds the ones before: no lookback, and none at all is no
+   * failure.
+   */
+  fresh?: 'whole' | 'tail';
   signal?: AbortSignal;
 }
 
@@ -101,6 +108,8 @@ export interface ReplayTape {
   bars: ChartBar[];
   priceTreatment?: string;
 }
+
+export type ReplayTapeLoader = (request: ReplayTapeRequest) => Promise<ReplayTape>;
 
 /**
  * The bars for a feed replay. Every window must answer whole: one that fails
@@ -112,8 +121,9 @@ export interface ReplayTape {
  * (`coverageNote`); a tape with no bar in the window at all fails as `empty`
  * once the feed is laid on it.
  */
-export async function fetchReplayTape({ symbol, interval, start, end, chartTz, priceTreatment, signal }: ReplayTapeRequest): Promise<ReplayTape> {
-  const from = barRequestDate(symbol, start - lookbackDays(interval) * DAY, chartTz);
+export async function fetchReplayTape({ symbol, interval, start, end, chartTz, priceTreatment, fresh, signal }: ReplayTapeRequest): Promise<ReplayTape> {
+  const tail = fresh === 'tail';
+  const from = barRequestDate(symbol, tail ? start : start - lookbackDays(interval) * DAY, chartTz);
   const to = barRequestDate(symbol, end, chartTz);
   const windows = chunkWindows(from, to, interval, tradesWeekdaysOnly(symbol));
   const pages: ChartBar[][] = new Array(windows.length);
@@ -151,7 +161,7 @@ export async function fetchReplayTape({ symbol, interval, start, end, chartTz, p
     throw new ReplayTapeError('basis', `${symbol} ${interval} bars from ${w.from} to ${w.to} are ${bases[odd]}, the rest ${basis}`, w);
   }
   const { merged: bars } = dedupeMergeByTime<ChartBar>([], pages.flat());
-  if (!bars.length) throw new ReplayTapeError('empty', `No ${symbol} ${interval} bars from ${from} to ${to}`, { from, to });
+  if (!bars.length && !tail) throw new ReplayTapeError('empty', `No ${symbol} ${interval} bars from ${from} to ${to}`, { from, to });
   return { bars, priceTreatment: basis };
 }
 

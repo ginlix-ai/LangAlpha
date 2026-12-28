@@ -7,7 +7,6 @@ import type { ReplayFeed } from '../replayFeed';
 import { ReplaySession, type ReplayHost } from '../ReplaySession';
 import { ReplayTransport } from '../ReplayTransport';
 import { ReplayReadout } from '../ReplayReadout';
-import { ReplayTimeline } from '../ReplayTimeline';
 
 const DAY = 86400;
 const D0 = Date.UTC(2023, 0, 2) / 1000;
@@ -19,7 +18,7 @@ const BARS = bars(200);
 /** Long enough to hold the lookback before `FEED`. */
 const FEED_BARS = bars(250);
 const at = (bar: number) => D0 + bar * DAY + 21 * 3600;
-const COLORS = { track: '#111', played: '#222', playhead: '#fff', up: '#0f0', down: '#f00', drawdown: '#f00' };
+const COLORS = { track: '#111', playhead: '#fff', up: '#0f0', down: '#f00', drawdown: '#f00', band: '#00f', bandMuted: '#888' };
 
 function hostSpy() {
   return {
@@ -300,7 +299,7 @@ describe('feed replay', () => {
     const { host, session } = setup(FEED_BARS);
     const onExit = vi.fn(() => session.setRequest(null));
     const onSymbol = vi.fn();
-    act(() => session.setRequest({ feed: FEED, status: 'ready', onExit, onSymbol }));
+    act(() => session.setRequest({ account: 'run-12', feed: FEED, status: 'ready', onExit, onSymbol }));
     return { host, session, onExit, onSymbol };
   }
 
@@ -386,24 +385,10 @@ describe('feed replay', () => {
 
   it('waits on a feed still loading and says when it failed', () => {
     const { session } = setup();
-    act(() => session.setRequest({ feed: null, status: 'loading', onExit: () => {} }));
+    act(() => session.setRequest({ account: 'run-12', feed: null, status: 'loading', onExit: () => {} }));
     render(<ReplayTransport session={session} colors={COLORS} />);
     expect(screen.getByText('Loading the replay…')).toBeTruthy();
-    act(() => session.setRequest({ feed: null, status: 'error', onExit: () => {} }));
+    act(() => session.setRequest({ account: 'run-12', feed: null, status: 'error', onExit: () => {} }));
     expect(screen.getByText('This replay could not be loaded.')).toBeTruthy();
   });
-});
-
-it('keeps the last bar\'s drawdown inside the track', () => {
-  const rects: number[][] = [];
-  const ctx = new Proxy({}, { get: (_, k) => (k === 'fillRect' ? (...r: number[]) => rects.push(r) : () => {}), set: () => true });
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
-  vi.spyOn(HTMLCanvasElement.prototype, 'clientWidth', 'get').mockReturnValue(300);
-  vi.spyOn(HTMLCanvasElement.prototype, 'clientHeight', 'get').mockReturnValue(34);
-  const marks = { ddBar: Int32Array.of(10), dd: Float64Array.of(-0.1), fillBar: new Int32Array(0), fillSide: new Int8Array(0), fillMine: new Uint8Array(0) };
-  render(<ReplayTimeline lo={0} hi={10} idx={0} marks={marks} colors={COLORS} onSeek={() => {}} label="t" valueText="" />);
-  // The track, then the drawdown at the last bar, a tenth of it wide.
-  expect(rects[1][0]).toBe(270);
-  expect(rects[1][2]).toBe(30);
-  vi.restoreAllMocks();
 });

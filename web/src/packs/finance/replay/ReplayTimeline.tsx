@@ -1,15 +1,9 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { TimelineMarks } from './replayModel';
-
-export interface TimelineColors {
-  track: string;
-  played: string;
-  playhead: string;
-  up: string;
-  down: string;
-  drawdown: string;
-}
+import { cn } from '@/lib/utils';
+import type { TimelineBand, TimelineMarks } from './replayModel';
+import { paintPlayhead, paintStrip, STRIP_PAD, type TimelineColors } from './timelinePaint';
+import { timelineScale } from './timelineScale';
 
 interface Props {
   lo: number;
@@ -17,64 +11,39 @@ interface Props {
   idx: number;
   marks: TimelineMarks | null;
   colors: TimelineColors;
-  /** A share of the way from `lo` to `hi`. */
-  onSeek: (fraction: number) => void;
+  /** Go to a bar, `lo` to `hi`. */
+  onSeek: (bar: number) => void;
   label: string;
   valueText: string;
-}
-
-const TRACK_TOP = 10;
-const TRACK_H = 14;
-
-function paintBackdrop(
-  ctx: CanvasRenderingContext2D,
-  { w, dpr, x, span, lo, hi, marks, colors }: {
-    w: number; dpr: number; x: (i: number) => number; span: number; lo: number; hi: number;
-    marks: TimelineMarks | null; colors: TimelineColors;
-  },
-): void {
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = colors.track;
-  ctx.fillRect(0, TRACK_TOP, w, TRACK_H);
-  if (!marks) return;
-  let worst = 0;
-  for (let r = 0; r < marks.dd.length; r++) worst = Math.min(worst, marks.dd[r]);
-  if (worst < 0) {
-    ctx.fillStyle = colors.drawdown;
-    const bar = Math.max(1, w / span);
-    for (let r = 0; r < marks.dd.length; r++) {
-      const d = marks.dd[r];
-      const b = marks.ddBar[r];
-      if (d > -0.0005 || b < lo || b > hi) continue;
-      const hh = (TRACK_H * d) / worst;
-      ctx.fillRect(Math.min(x(b), w - bar), TRACK_TOP + TRACK_H - hh, bar, hh);
-    }
-  }
-  for (let k = 0; k < marks.fillBar.length; k++) {
-    const b = marks.fillBar[k];
-    if (b < lo || b > hi) continue;
-    const buy = marks.fillSide[k] > 0;
-    ctx.globalAlpha = marks.fillMine[k] ? 1 : 0.35;
-    ctx.fillStyle = buy ? colors.up : colors.down;
-    ctx.fillRect(x(b) - 1, buy ? TRACK_TOP + TRACK_H + 1 : TRACK_TOP - 8, 2, 7);
-  }
-  ctx.globalAlpha = 1;
+  /** A stretch's label was pressed. */
+  onBand?: (band: TimelineBand) => void;
+  /** The band the playhead is in (`ReplayState.stretch`); -1 for none. */
+  here?: number;
 }
 
 /**
- * The replay's window as a strip: the part played lit, the feed's drawdown
- * shaded under the track, a tick per fill (buys below, sells above; the chart
- * symbol's in full color, the rest faint), and the playhead. It covers the
- * whole window, past the playhead too, to pick a moment from. Drag or click to
+ * The replay's window as a strip (`paintStrip`): each account's stretch and
+ * drawdown, a mark per fill, and the playhead, what is past it faint. It
+ * covers the whole window, to pick a moment from. Drag or click to
  * seek. The arrow keys step as they do anywhere in the replay, focused here
  * too, where they would be left to any other control; Home and End go to the
  * window's first and last bar.
+ *
+ * A feed of several accounts draws a band per stretch, a gap where there is
+ * none, each wide enough to pick a day from (`timelineScale`), and labels them
+ * above the strip: a label is a button to the start of its stretch and stands
+ * over it. One that starts in the last fifth hangs from its band's end
+ * instead, so a short last stretch keeps its label on the strip. A label too
+ * long for the room before the next is cut short, whole in its tooltip.
  */
-export function ReplayTimeline({ lo, hi, idx, marks, colors, onSeek, label, valueText }: Props): React.ReactElement {
+export function ReplayTimeline({ lo, hi, idx, marks, colors, onSeek, label, valueText, onBand, here = -1 }: Props): React.ReactElement {
   const { t } = useTranslation();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const seekFrame = useRef(0);
   const pending = useRef<number | null>(null);
+  const bands = marks?.bands;
+  const labelled = !!bands?.length;
+  const scale = useMemo(() => timelineScale(lo, hi, bands), [lo, hi, bands]);
 
   // The track, drawdown and ticks change only with the feed, the window or the size; the playhead every step.
   const backdrop = useRef<{ key: unknown[]; canvas: HTMLCanvasElement } | null>(null);
@@ -94,41 +63,29 @@ export function ReplayTimeline({ lo, hi, idx, marks, colors, onSeek, label, valu
         canvas.width = Math.round(w * dpr);
         canvas.height = Math.round(h * dpr);
       }
-      const span = Math.max(1, hi - lo);
-      const x = (i: number) => ((i - lo) / span) * w;
       const key = [marks, lo, hi, w, h, dpr, colors];
       if (!backdrop.current || backdrop.current.key.some((v, i) => v !== key[i])) {
         const back = document.createElement('canvas');
         back.width = canvas.width;
         back.height = canvas.height;
         const b = back.getContext('2d');
-        if (b) paintBackdrop(b, { w, dpr, x, span, lo, hi, marks, colors });
+        b?.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (b) paintStrip(b, { w, scale, lo, hi, marks, colors });
         backdrop.current = { key, canvas: back };
       }
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(backdrop.current.canvas, 0, 0);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = colors.played;
-      ctx.fillRect(0, TRACK_TOP, Math.max(0, x(idx)), TRACK_H);
-      const px = Math.max(0, x(idx));
-      ctx.fillStyle = colors.playhead;
-      ctx.fillRect(px - 1, TRACK_TOP - 4, 2, TRACK_H + 8);
-      ctx.beginPath();
-      ctx.arc(px, TRACK_TOP + TRACK_H / 2, 5, 0, Math.PI * 2);
-      ctx.fill();
+      paintPlayhead(ctx, backdrop.current.canvas, { w, dpr, scale, idx, colors });
     };
     paintRef.current = paint;
     paint();
-  }, [lo, hi, idx, marks, colors]);
-  // One observer for the canvas's life, not one per frame.
+  }, [lo, hi, idx, marks, colors, scale]);
+  // One observer for the canvas's life, not one per frame; under labels it is another canvas.
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ro = new ResizeObserver(() => paintRef.current());
     ro.observe(canvas);
     return () => ro.disconnect();
-  }, []);
+  }, [labelled]);
 
   useEffect(() => () => cancelAnimationFrame(seekFrame.current), []);
 
@@ -137,7 +94,7 @@ export function ReplayTimeline({ lo, hi, idx, marks, colors, onSeek, label, valu
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
-    pending.current = rect.width ? (clientX - rect.left) / rect.width : 0;
+    pending.current = rect.width ? Math.round(scale.barAt((clientX - rect.left - STRIP_PAD) / (rect.width - 2 * STRIP_PAD))) : lo;
     if (seekFrame.current) return;
     seekFrame.current = requestAnimationFrame(() => {
       seekFrame.current = 0;
@@ -146,7 +103,7 @@ export function ReplayTimeline({ lo, hi, idx, marks, colors, onSeek, label, valu
     });
   };
 
-  return (
+  const canvas = (
     <canvas
       ref={canvasRef}
       className="replay-timeline"
@@ -162,7 +119,7 @@ export function ReplayTimeline({ lo, hi, idx, marks, colors, onSeek, label, valu
       onKeyDown={(e) => {
         if (e.key !== 'Home' && e.key !== 'End') return;
         e.preventDefault();
-        onSeek(e.key === 'Home' ? 0 : 1);
+        onSeek(e.key === 'Home' ? lo : hi);
       }}
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -172,5 +129,34 @@ export function ReplayTimeline({ lo, hi, idx, marks, colors, onSeek, label, valu
         if (e.currentTarget.hasPointerCapture(e.pointerId)) seekAt(e.clientX);
       }}
     />
+  );
+  if (!bands?.length) return canvas;
+  const hangs = (k: number) => scale.bands[k].from > 0.8;
+  /** Where label `k`'s room ends and the next one's begins: the next stretch, or, where that label hangs back over it, halfway. */
+  const edge = (k: number) => {
+    if (k < 0) return 0;
+    if (k + 1 >= bands.length) return 1;
+    if (!hangs(k + 1)) return scale.bands[k + 1].from;
+    return hangs(k) ? scale.bands[k].to : (scale.bands[k].from + scale.bands[k + 1].to) / 2;
+  };
+  return (
+    <div className="replay-strip">
+      <div className="replay-bands">
+        {bands.map((band, k) => {
+          const { from, to } = scale.bands[k];
+          const right = hangs(k);
+          const room = right ? to - edge(k - 1) : edge(k) - from;
+          return (
+            <button key={k} type="button" className={cn('replay-band tap-target', band.muted && 'replay-band-muted', here === k && 'replay-band-here')}
+              style={{ ...(right ? { right: `${(1 - to) * 100}%` } : { left: `${from * 100}%` }), maxWidth: `${room * 100}%` }}
+              title={t('marketView:replay.goToStretch', { label: band.label })} aria-label={t('marketView:replay.goToStretch', { label: band.label })}
+              onClick={() => onBand?.(band)}>
+              <span className="block truncate">{band.label}</span>
+            </button>
+          );
+        })}
+      </div>
+      {canvas}
+    </div>
   );
 }

@@ -75,6 +75,45 @@
   height: 34px;
 }
 
+/* A feed of several accounts: their labels over the timeline. */
+.replay-strip {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  min-width: 160px;
+}
+.replay-strip .replay-timeline { flex: none; width: 100%; min-width: 0; }
+.replay-bands {
+  position: relative;
+  height: 16px;
+  /* The strip's own margin (`STRIP_PAD`), so a label stands over its account. */
+  margin-inline: 6px;
+  --tap-target-h: 32px;
+}
+.replay-band {
+  position: absolute;
+  top: 0;
+  font-size: 0.6875rem;
+  line-height: 16px;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
+}
+.replay-band-muted { color: var(--color-text-tertiary); }
+.replay-band-here { font-weight: 600; }
+.replay-band:hover { text-decoration: underline; }
+
+/* Live: lit while the playhead is at the account's moving end. */
+.replay-live-dot {
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+}
+.replay-transport .replay-live-here { color: var(--color-warning); font-weight: 600; }
+.replay-live-here .replay-live-dot { background: currentColor; }
+.replay-readout-grid .replay-readout-account { font-family: inherit; font-weight: 600; }
+.replay-readout-toggle .replay-readout-account { color: var(--color-text-secondary); }
+
 .replay-timeline {
   display: block;
   cursor: pointer;
@@ -204,7 +243,9 @@
 .replay-transport-narrow .replay-pick { flex-shrink: 0; }
 /* They give up 4px each before the smallest phone's row would overflow. */
 .replay-transport-narrow .replay-text-btn { flex: 0 1 32px; }
-.replay-transport-narrow :is(.replay-timeline, .replay-status) { flex: none; width: 100%; margin-block: 0; }
+/* Live keeps its word: the light on it says where the playhead is. */
+.replay-transport-narrow .replay-live { flex: none; }
+.replay-transport-narrow :is(.replay-timeline, .replay-status, .replay-strip) { flex: none; width: 100%; margin-block: 0; }
 .replay-transport-narrow .replay-controls { gap: 6px; }
 .replay-transport-narrow .replay-controls > * { flex: 1 1 0; height: 34px; }
 

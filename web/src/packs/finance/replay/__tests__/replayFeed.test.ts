@@ -9,6 +9,7 @@ vi.mock('virtual:packs/filePanel', () => ({
 
 import { INTERVALS } from '@/lib/bars/chartConstants';
 import { TabFeedNotFound, TabSourceMissing } from '@/lib/tabSources';
+import { continuesFeed } from '../replayModel';
 import { loadReplayFeed, ReplayFeedInvalid, replayFeedRetryable, validateReplayFeed } from '../replayFeed';
 
 const FEED: ReplayFeed = {
@@ -137,6 +138,103 @@ describe('a feed checked at the boundary', () => {
     expect(error).toBeInstanceOf(ReplayFeedInvalid);
     expect((error as Error).message).toBe('Replay feed is malformed: ledger.equity[0] is not a finite number');
     expect(replayFeedRetryable(error)).toBe(false);
+  });
+});
+
+/** Two accounts with a gap between them, the second still going on: a backtest to 300, paper from 500. */
+const stretched = (): ReplayFeed => ({
+  ...full(), interval: '1hour', start: 100, end: 1000,
+  stretches: [{ label: 'Backtest', start: 100, end: 300, muted: true }, { label: 'Paper', start: 500, end: 1000 }],
+  fills: { time: [100, 200, 600], symbol: [0, 1, 0], qty: [10, -3, 5] },
+  ledger: { time: [100, 200, 500, 600], equity: [1000, 1040, 100, 102] },
+  holdings: { AAPL: { qty: [10, 0, 0, 5] } },
+  trades: { symbol: [0, 0], openTime: [100, 600], closeTime: [200, null], side: [1, 1], entry: [50, 20], exit: [55, null], ret: [0.09, null] },
+  splits: undefined,
+  open: { since: 900, asOf: 950, refresh: 60 },
+});
+
+describe('a feed of several accounts', () => {
+  const problem = (mutate: (f: ReplayFeed) => void) => {
+    const f = stretched();
+    mutate(f);
+    try {
+      validateReplayFeed(f);
+    } catch (error) {
+      return (error as ReplayFeedInvalid).problem;
+    }
+    return null;
+  };
+
+  it('takes stretches with a gap between them, and records after the end in none', () => {
+    expect(problem(() => {})).toBeNull();
+    expect(problem((f) => { f.fills = { time: [100, 200, 600, 1200], symbol: [0, 1, 0, 0], qty: [10, -3, 5, 1] }; })).toBeNull();
+  });
+
+  it('refuses stretches that overlap, are out of order or leave the window', () => {
+    expect(problem((f) => { f.stretches![1].start = 300; })).toBe('stretches[1] starts before stretches[0] ends');
+    expect(problem((f) => { f.stretches!.reverse(); })).toBe('stretches[1] starts before stretches[0] ends');
+    expect(problem((f) => { f.stretches![0].start = 50; })).toBe('stretches[0] is not inside start to end');
+    expect(problem((f) => { f.stretches![1].end = 1001; })).toBe('stretches[1] is not inside start to end');
+    expect(problem((f) => { f.stretches![0].end = 90; })).toBe('stretches[0] starts after it ends');
+    expect(problem((f) => { (f.stretches![0] as { label: unknown }).label = 3; })).toBe('stretches[0].label is not a string');
+    expect(problem((f) => { (f.stretches![0] as { muted: unknown }).muted = false; })).toBe('stretches[0].muted is not true');
+    expect(problem((f) => { f.stretches![1].end = 1.7e12; })).toBe('stretches[1].end is 1700000000000, not epoch seconds from 1970 to 2100');
+  });
+
+  it('reads a daily feed\'s stretches by date, so two on one date overlap', () => {
+    const day = 86400;
+    expect(problem((f) => {
+      Object.assign(f, { interval: '1day', start: 0, end: 10 * day, open: undefined });
+      f.stretches = [{ label: 'A', start: 0, end: 2 * day }, { label: 'B', start: 2 * day + 3600, end: 10 * day }];
+      f.fills = { time: [], symbol: [], qty: [] };
+      f.ledger = { time: [0], equity: [1] };
+      f.holdings = undefined;
+      f.trades = undefined;
+    })).toBe('stretches[1] starts before stretches[0] ends');
+  });
+
+  it('refuses a record in no stretch', () => {
+    expect(problem((f) => { f.ledger.time[2] = 400; })).toBe('ledger.time[2] is in no stretch');
+    expect(problem((f) => { f.fills.time[1] = 400; })).toBe('fills.time[1] is in no stretch');
+    // History before the first stretch is another account's.
+    expect(problem((f) => { f.stretches![0].start = 150; })).toBe('fills.time[0] is in no stretch');
+  });
+
+  it('refuses a round trip from one stretch into the next', () => {
+    expect(problem((f) => { f.trades!.closeTime[0] = 600; })).toBe('trades.closeTime[0] is in another stretch than its openTime');
+    // One still open where its account stopped crosses nothing.
+    expect(problem((f) => { f.trades!.closeTime[0] = null; f.trades!.exit[0] = null; f.trades!.ret[0] = null; })).toBeNull();
+  });
+
+  it('checks what an account still going on says', () => {
+    expect(problem((f) => { f.open!.refresh = 0.001; })).toBe('open.refresh is 0.001, not 1 to 86400 seconds');
+    // A browser timer set further off than some 25 days goes off at once.
+    expect(problem((f) => { f.open!.refresh = 3e6; })).toBe('open.refresh is 3000000, not 1 to 86400 seconds');
+    expect(problem((f) => { f.open!.refresh = 1; })).toBeNull();
+    expect(problem((f) => { f.open!.refresh = 86400; })).toBeNull();
+    expect(problem((f) => { f.open!.asOf = 1.7e12; })).toBe('open.asOf is 1700000000000, not epoch seconds from 1970 to 2100');
+    expect(problem((f) => { (f as { open: unknown }).open = 'yes'; })).toBe('open is not an object');
+    expect(problem((f) => { delete (f.open as Partial<NonNullable<ReplayFeed['open']>>).since; })).toBe('open.since is not a finite number');
+    expect(problem((f) => { f.open = undefined; })).toBeNull();
+  });
+});
+
+describe('the same account brought up to date', () => {
+  const later = (): ReplayFeed => ({ ...stretched(), end: 2000, stretches: [stretched().stretches![0], { label: 'Paper', start: 500, end: 2000 }] });
+
+  it('is an open feed with its interval, start and stretches, whose end or words have moved', () => {
+    expect(continuesFeed(stretched(), later())).toBe(true);
+    expect(continuesFeed(stretched(), { ...later(), open: undefined })).toBe(true);
+    const [backtest, paper] = later().stretches!;
+    expect(continuesFeed(stretched(), { ...later(), title: 'Renamed', stretches: [backtest, { ...paper, label: '模拟盘' }] })).toBe(true);
+  });
+
+  it('is not a feed that had stopped, another interval, or other stretches', () => {
+    expect(continuesFeed({ ...stretched(), open: undefined }, later())).toBe(false);
+    expect(continuesFeed(stretched(), { ...later(), interval: '1day' })).toBe(false);
+    expect(continuesFeed(stretched(), { ...later(), start: 50 })).toBe(false);
+    expect(continuesFeed(stretched(), { ...later(), stretches: [...later().stretches!, { label: 'Paper 2', start: 2500, end: 2500 }] })).toBe(false);
+    expect(continuesFeed(stretched(), { ...later(), stretches: [later().stretches![0], { label: 'Paper', start: 600, end: 2000 }] })).toBe(false);
   });
 });
 

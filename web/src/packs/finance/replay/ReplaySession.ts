@@ -17,6 +17,15 @@
  * has settled (`liveLoaded`), so the ask carries the chart's price basis and
  * the chart's bars get their chance to cover the window first. Playback
  * state is a plain store the transport and readout subscribe to.
+ *
+ * A replay of an account still going on (`ReplayFeed.open`) plays a tape of
+ * its own, never the chart's, since its newest bars are still forming. The
+ * same account brought up to date (`ReplayRequest.account`, `continuesFeed`)
+ * replaces the feed in place: the playhead, the view and the bars drawn stay,
+ * a playhead at the end moves on with it, and the tape is brought to the new
+ * end (`OwnTape.reach`). A newer answer of the same feed
+ * (`ReplayRequest.updatedAt`) asks again too, since bars late at the last one
+ * may be in by now. Once the account stops, the replay keeps that tape.
  */
 
 import {
@@ -28,15 +37,17 @@ import type { ChartBar } from '@/lib/bars';
 import { INTERVAL_SECONDS } from '@/lib/bars/chartConstants';
 import { timezoneForSymbol } from '@/lib/bars/exchanges';
 import { isRebuilt } from '@/lib/bars/seriesBasis';
+import { utcMsToChartSec } from '@/lib/utils';
+import { OwnTape, type TapeReach } from './OwnTape';
 import { previousCloses, type DailyCloses } from './previousClose';
 import type { ReplayFeed } from './replayFeed';
 import {
-  barIndexAt, chartClock, DAY, isDailyInterval, layFeed, coverageNote,
-  onClock, prepareFeed, quoteAt, readoutAt, sessionCloseFor, tapeCovers, timelineMarks, tradeBarFrom,
+  barIndexAt, chartClock, continuesFeed, DAY, isDailyInterval, layFeed, coverageNote,
+  onClock, prepareFeed, quoteAt, readoutAt, sessionCloseFor, stretchAt, tapeCovers, timelineMarks, tradeBarFrom,
   type PreparedFeed, type ReplayModel, type ReplayQuote, type ReplayReadout,
   type CoverageNote, type TimelineMarks,
 } from './replayModel';
-import { fetchReplayTape, ReplayTapeError, type ReplayTape, type ReplayTapeProblem, type ReplayTapeRequest } from './replayTape';
+import { fetchReplayTape, type ReplayTape, type ReplayTapeLoader } from './replayTape';
 import { ReplayBrackets, type ReplayLook } from './ReplayBrackets';
 
 /** What the chart does for the session. */
@@ -68,8 +79,17 @@ export interface ReplayContext {
 
 /** A replay a host asks for, with an account to play back. */
 export interface ReplayRequest {
+  /** Names what is replayed, whatever its title says: a feed under another name is another replay. */
+  account: string;
   /** Null while the feed loads, or when it could not be loaded. */
   feed: ReplayFeed | null;
+  /**
+   * When the feed was last read, in ms. A newer read of a feed still going on
+   * asks for its newest bars, whether or not the feed itself changed.
+   */
+  updatedAt?: number;
+  /** A feed still going on could not be read again: its newest records may be missing. */
+  stale?: boolean;
   status: 'loading' | 'ready' | 'error';
   /** With `error`, the feed's own words for why, when it has any worth showing; else the replay says it generically. */
   error?: string | null;
@@ -104,7 +124,7 @@ export interface ReplayState {
   /** With `error: 'feed'`, the feed's own words for why (`ReplayRequest.error`). */
   feedError: string | null;
   /** With `error: 'bars'`, what was wrong with them and the request window it concerns (`ReplayTapeError`). */
-  tapeError: { problem: ReplayTapeProblem; window?: { from: string; to: string } } | null;
+  tapeError: OwnTape['problem'];
   idx: number;
   time: number | null;
   lo: number;
@@ -124,17 +144,26 @@ export interface ReplayState {
   coverage: CoverageNote | null;
   hasPrevTrade: boolean;
   hasNextTrade: boolean;
+  /** When an account still going on was priced (`ReplayFeed.open.asOf`), on the chart's clock; null for one that is not. */
+  openAsOf: number | null;
+  /** What of an account still going on is missing, so the end shown is not the newest: its feed (`ReplayRequest.stale`), or the bars its newest records show on (`OwnTape.behind`, or none there yet). */
+  stale: 'records' | 'prices' | null;
+  /** The stretch the playhead is in (`stretchAt`), whose figures the readout shows; -1 for none. */
+  stretch: number;
 }
 
 const IDLE: ReplayState = {
   active: false, mode: 'plain', status: 'ready', error: null, feedError: null, tapeError: null, idx: -1, time: null, lo: 0, hi: 0,
   playing: false, speed: 4, follow: true, showFuture: false, interval: '1day', symbol: '',
-  feed: null, readout: null, quote: null, timeline: null, coverage: null, hasPrevTrade: false, hasNextTrade: false,
+  feed: null, readout: null, quote: null, timeline: null, coverage: null, hasPrevTrade: false, hasNextTrade: false, openAsOf: null, stale: null, stretch: -1,
 };
+
+/** What is published of a replay with no bars to play: on the way, or why there are none. */
+type NoTape = Pick<ReplayState, 'status' | 'error' | 'feedError' | 'tapeError'>;
 
 /** What a ready replay publishes about its playhead, blank. */
 const NO_PLAYHEAD = {
-  idx: -1, time: null, lo: 0, hi: 0, readout: null, quote: null, timeline: null, coverage: null, hasPrevTrade: false, hasNextTrade: false,
+  idx: -1, time: null, lo: 0, hi: 0, readout: null, quote: null, timeline: null, coverage: null, hasPrevTrade: false, hasNextTrade: false, stretch: -1,
 } as const satisfies Partial<ReplayState>;
 
 /**
@@ -193,8 +222,6 @@ export function restoreAxes(chart: IChartApi | null, axes: readonly FixedAxis[])
   }
 }
 
-export type ReplayTapeLoader = (request: ReplayTapeRequest) => Promise<ReplayTape>;
-
 /**
  * The moment the reader last put the playhead on, kept apart from the bar it
  * shows as: another symbol's bars may only come near it, and it is where the
@@ -206,6 +233,12 @@ interface Playhead {
   clock: string;
   /** The bar stood for its whole date: a daily bar, or with a daily feed a date's last. */
   whole: boolean;
+  /**
+   * Put at the window's last bar, by the reader or by playback. Of an account
+   * still going on, it stays at the end as the end moves; a move to other
+   * bars keeps it, since the bar it lands on there says nothing of the reader.
+   */
+  end: boolean;
 }
 
 /** The zone a chart's times are written in. */
@@ -217,13 +250,14 @@ export class ReplaySession {
   private request: ReplayRequest | null = null;
 
   private tape: ChartBar[] = [];
-  /** The replay's own tape, under the key it was asked for, which names its price basis (`tapeKey`). */
-  private own: ({ key: string } & ReplayTape) | null = null;
-  private fetching: { key: string; abort: AbortController } | null = null;
-  /** Bumped by every tape request and every cancel; a reply from an older one is dropped. */
-  private tapeGen = 0;
-  /** The tape whose read failed: not asked for again until the chart's own bars, the feed or the chart changes. */
-  private failedKey: string | null = null;
+  /** The adjustment the tape's prices are on. */
+  private basis: string | undefined;
+  /**
+   * The replay's own tape, loading, loaded or failed, for a feed the chart's
+   * bars do not cover. It is of this chart, feed and price basis: what changes
+   * one of them drops it (`dropOwn`).
+   */
+  private own: OwnTape | null = null;
   private prepared: { key: string; value: PreparedFeed } | null = null;
   private model: ReplayModel | null = null;
   /** The model's records its tape cannot show on time (`coverageNote`), found once per model. */
@@ -236,6 +270,12 @@ export class ReplaySession {
   /** The chart's first load for this context has settled, with bars or without (`liveLoaded`). */
   private liveSettled = false;
   private timeline: TimelineMarks | null = null;
+  /**
+   * Seconds between reads of the feed, of an account still going on or one
+   * that was when its replay began: it plays a tape of its own to the end,
+   * where a finished one takes the chart's bars. Undefined for a finished one.
+   */
+  private pace: number | undefined;
 
   private playhead: Playhead | null = null;
   private drawn: { tape: ChartBar[]; idx: number; future: boolean } | null = null;
@@ -334,8 +374,7 @@ export class ReplaySession {
     const was = this.context;
     this.context = context;
     if (was.symbol === context.symbol && was.interval === context.interval && was.chartTz === context.chartTz) return;
-    this.cancelFetch();
-    this.failedKey = null;
+    this.dropOwn();
     this.priceTreatment = undefined;
     this.liveSettled = false;
     this.model = null;
@@ -353,17 +392,19 @@ export class ReplaySession {
    */
   liveLoaded(priceTreatment: string | undefined): void {
     this.liveSettled = true;
+    if (priceTreatment !== this.priceTreatment) this.dropOwn();
     this.priceTreatment = priceTreatment;
   }
 
   /**
    * The chart dropped its bars to load them again: a replay on them stops and
    * waits at its time for the next `liveLoaded`, asking for no tape of its own
-   * until then. One on its own tape plays on.
+   * until then. One on its own tape plays on; one whose own bars are not in,
+   * on the way or failed, asks for them again then.
    */
   liveCleared(): void {
     this.liveSettled = false;
-    this.failedKey = null;
+    if (!this.own?.bars.length) this.dropOwn();
     this.redraw();
   }
 
@@ -385,19 +426,31 @@ export class ReplaySession {
       this.begin('feed');
       changed = true;
     }
-    if (request.feed !== before?.feed) {
-      this.cancelFetch();
-      this.failedKey = null;
+    const sameAccount = request.account === before?.account;
+    const same = sameAccount && request.feed === before.feed;
+    // The same account read again: of one still going on, any newer read; of one that stopped, only a new feed.
+    const newer = same
+      ? !!request.feed?.open && (request.updatedAt ?? 0) > (before.updatedAt ?? 0)
+      : sameAccount && !!before.feed && !!request.feed && continuesFeed(before.feed, request.feed);
+    if (!changed && newer && request.feed) {
+      this.pace = request.feed.open?.refresh ?? this.pace;
+      if (this.own?.problem) this.dropOwn();
+      this.own?.reach(this.reachOf(request.feed));
+      changed = !same || !this.own;
+    } else if (!same) {
+      this.pace = request.feed?.open?.refresh;
+      this.dropOwn();
       this.prepared = null;
       this.model = null;
       this.timeline = null;
-      this.own = null;
       this.playhead = null;
       this.drawn = null;
       this.blank({ feed: request.feed });
       changed = true;
     }
     if (changed || request.status !== before?.status || request.error !== before?.error) this.refresh();
+    const stale = this.staleness();
+    if (this.state.stale !== stale) this.publish({ stale });
   }
 
   // ── Entering and leaving ──
@@ -445,12 +498,11 @@ export class ReplaySession {
 
   private stop(): void {
     this.pause();
-    this.cancelFetch();
+    this.dropOwn();
     this.brackets.clear();
     const entry = this.entry;
     this.entry = null;
     this.tape = [];
-    this.own = null;
     this.model = null;
     this.timeline = null;
     this.drawn = null;
@@ -504,32 +556,35 @@ export class ReplaySession {
 
   /** Pick the tape and show the playhead on it: on bar `from` of it, else where it was, else at the window's start. */
   private refresh(from?: number): void {
-    const tape = this.pickTape();
+    const picked = this.pickTape();
+    const tape = 'bars' in picked ? picked.bars : [];
     if (tape !== this.tape) {
       this.tape = tape;
       this.model = null;
       this.timeline = null;
       this.drawn = null;
     }
-    if (!tape.length) {
-      if (this.host && this.drawn?.tape !== tape) {
-        this.host.draw([]);
-        this.drawn = { tape, idx: -1, future: false };
-      }
-      if (this.state.idx >= 0 || this.state.playing || this.state.quote || this.state.readout) this.blank();
-      else this.brackets.clear();
+    if (!('bars' in picked) || !tape.length) {
+      this.host?.draw([]);
+      this.drawn = { tape, idx: -1, future: false };
+      // Last, since what hears it may end the replay, and the chart is its own again then.
+      this.blank('bars' in picked ? {} : picked);
       return;
     }
+    this.basis = picked.priceTreatment;
     this.layModel();
     if (this.model?.empty && this.refuse()) return;
     const { lo, hi } = this.bounds();
     const { playhead } = this;
-    const idx = from ?? (playhead ? this.barFor(playhead, lo, hi) : lo);
+    const toEnd = from == null && this.state.mode === 'feed' && this.pace != null && !!playhead?.end;
+    const idx = from ?? (toEnd ? hi : playhead ? this.barFor(playhead, lo, hi) : lo);
+    const feed = this.request?.feed ?? null;
     this.publish({
-      status: 'ready', error: null, feedError: null, tapeError: null, lo, hi, timeline: this.timeline, coverage: this.coverage,
-      feed: this.request?.feed ?? null,
+      status: 'ready', error: null, feedError: null, tapeError: null, lo, hi, timeline: this.timeline, coverage: this.coverage, feed,
+      openAsOf: feed?.open ? utcMsToChartSec(feed.open.asOf * 1000, clockOf(this.context)) : null,
+      stale: this.staleness(),
     });
-    this.show(idx, true, from == null && playhead != null);
+    this.show(idx, true, from == null && playhead != null && !toEnd);
     if (!playhead && this.state.mode === 'feed') this.placeCamera(idx, true);
   }
 
@@ -556,72 +611,53 @@ export class ReplaySession {
     return true;
   }
 
-  /** The window, and the basis its bars are asked on: a tape on another basis is another tape. */
-  private tapeKey(feed: ReplayFeed): string {
-    return `${this.contextKey()}|${feed.start}|${feed.end}|${this.priceTreatment ?? ''}`;
+  /** How far the replay's own bars are wanted, and at what pace, for `feed`. */
+  private reachOf(feed: ReplayFeed): TapeReach {
+    return { end: this.prepare(feed).end, pace: this.pace, stopped: !feed.open };
   }
 
-  private pickTape(): ChartBar[] {
-    const live = this.liveTape();
+  private dropOwn(): void {
+    this.own?.dispose();
+    this.own = null;
+  }
+
+  /** `ReplayState.stale` as things stand. Records whose bars are on their way are not called behind, unless they were already, so no update blinks. */
+  private staleness(): ReplayState['stale'] {
+    const { request, own } = this;
+    if (request?.stale) return 'records';
+    if (!own?.bars.length) return null;
+    if (own.behind) return 'prices';
+    const ahead = !!request?.feed?.open && !!this.coverage?.past;
+    return ahead && (!own.reading || this.state.stale === 'prices') ? 'prices' : null;
+  }
+
+  /** The bars to play and the basis they are on, or why there are none. */
+  private pickTape(): ReplayTape | NoTape {
+    const live: ReplayTape = { bars: this.liveTape(), priceTreatment: this.priceTreatment };
     if (this.state.mode === 'plain') return live;
     const request = this.request;
     if (!request || request.status !== 'ready' || !request.feed) {
       const failed = request?.status === 'error';
-      this.publish({ status: failed ? 'error' : 'loading', error: failed ? 'feed' : null, feedError: failed ? request.error ?? null : null });
-      return [];
+      return { status: failed ? 'error' : 'loading', error: failed ? 'feed' : null, feedError: failed ? request.error ?? null : null, tapeError: null };
     }
-    const key = this.tapeKey(request.feed);
-    const prepared = this.prepare(request.feed);
-    // The chart's own bars, once they reach back far enough, over a tape of the replay's own. Until
-    // its load for this context settles, what it holds may still be the last symbol's.
-    if (this.liveSettled && tapeCovers(live, prepared, INTERVAL_SECONDS[this.context.interval] ?? 60)) {
-      this.cancelFetch();
-      return live;
-    }
-    if (this.own?.key === key) return this.own.bars;
-    // Not before the chart's own load has said what basis its bars are on, and whether they cover the window.
-    if (!this.liveSettled) {
-      this.publish({ status: 'loading', error: null, feedError: null, tapeError: null });
-      return [];
-    }
-    if (this.failedKey === key) return [];
-    if (this.fetching?.key !== key) {
-      this.cancelFetch();
-      const gen = ++this.tapeGen;
-      const abort = new AbortController();
-      this.fetching = { key, abort };
-      const current = () => !abort.signal.aborted && gen === this.tapeGen;
+    // Not before the chart's own load has said what basis its bars are on, and whether they cover the
+    // window: until then, what it holds may still be the last symbol's.
+    if (this.liveSettled) {
+      const prepared = this.prepare(request.feed);
       const { symbol, interval, chartTz } = this.context;
-      const { priceTreatment } = this;
-      this.loadTape({ symbol, interval, chartTz, priceTreatment, start: prepared.start, end: prepared.end, signal: abort.signal }).then(
-        (read) => {
-          if (!current()) return;
-          this.fetching = null;
-          this.own = { key, ...read };
-          this.drawn = null;
-          this.refresh();
-        },
-        (error: unknown) => {
-          if (!current()) return;
-          console.warn('Replay bars failed to load:', error);
-          this.fetching = null;
-          this.failedKey = key;
-          const tapeError = error instanceof ReplayTapeError
-            ? { problem: error.problem, window: error.window }
-            : { problem: 'failed' as const };
-          this.blank({ status: 'error', error: 'bars', tapeError });
-        },
+      if (this.pace == null && tapeCovers(live.bars, prepared, INTERVAL_SECONDS[interval] ?? 60)) {
+        // Its own, once in, stays for when the chart loads its bars again (`liveCleared`).
+        if (!this.own?.bars.length) this.dropOwn();
+        return live;
+      }
+      const { start } = prepared;
+      this.own ??= new OwnTape(
+        this.loadTape, { symbol, interval, chartTz, start, priceTreatment: this.priceTreatment }, this.reachOf(request.feed), () => this.redraw(),
       );
     }
-    this.publish({ status: 'loading', error: null, feedError: null, tapeError: null });
-    return [];
-  }
-
-  /** Let go of the tape request in flight, if any; its reply, should one still come, is dropped. */
-  private cancelFetch(): void {
-    this.fetching?.abort.abort();
-    this.fetching = null;
-    this.tapeGen++;
+    if (this.own?.bars.length) return this.own;
+    const problem = this.own?.problem ?? null;
+    return { status: problem ? 'error' : 'loading', error: problem && 'bars', feedError: null, tapeError: problem };
   }
 
   /**
@@ -648,15 +684,14 @@ export class ReplaySession {
   }
 
   private layModel(): void {
+    const { basis: priceTreatment } = this;
     const feed = this.request?.feed;
     if (this.state.mode !== 'feed' || !feed) {
       this.model = null;
       this.coverage = null;
       return;
     }
-    // The replay's own bars say their own basis: the chart may have none to go by.
-    const priceTreatment = this.own && this.own.bars === this.tape ? this.own.priceTreatment : this.priceTreatment;
-    if (this.model?.tape === this.tape && this.model.priceTreatment === priceTreatment) return;
+    if (this.model?.tape === this.tape && this.model.priceTreatment === priceTreatment && this.model.prepared === this.prepare(feed)) return;
     const { symbol, chartTz } = this.context;
     this.model = layFeed(this.prepare(feed), this.tape, symbol, sessionCloseFor(symbol, chartTz), priceTreatment);
     this.coverage = coverageNote(this.model);
@@ -684,8 +719,7 @@ export class ReplaySession {
   private quoteOn(idx: number): ReplayQuote | null {
     const { tape, context: { symbol, interval, chartTz } } = this;
     if (isDailyInterval(interval)) return quoteAt(tape, idx, interval);
-    const basis = this.own && this.own.bars === tape ? this.own.priceTreatment : this.priceTreatment;
-    const usable = this.daily?.symbol === symbol && !isRebuilt({ priceTreatment: basis }, { priceTreatment: this.daily.priceTreatment });
+    const usable = this.daily?.symbol === symbol && !isRebuilt({ priceTreatment: this.basis }, { priceTreatment: this.daily.priceTreatment });
     const daily = usable ? this.daily : null;
     // Once per tape and set of closes, not per bar played.
     if (this.closes?.tape !== tape || this.closes.length !== tape.length || this.closes.daily !== daily) {
@@ -712,7 +746,7 @@ export class ReplaySession {
       const { interval } = this.context;
       const datedFeed = isDailyInterval(this.request?.feed?.interval ?? '');
       const endsDate = idx + 1 >= tape.length || Math.floor(tape[idx + 1].time / DAY) !== Math.floor(time / DAY);
-      this.playhead = { time, clock: clockOf(this.context), whole: isDailyInterval(interval) || (datedFeed && endsDate) };
+      this.playhead = { time, clock: clockOf(this.context), whole: isDailyInterval(interval) || (datedFeed && endsDate), end: idx >= hi };
     }
     const future = this.state.showFuture;
     const drawn = this.drawn;
@@ -742,6 +776,7 @@ export class ReplaySession {
       idx,
       time,
       readout: model ? readoutAt(model, idx) : null,
+      stretch: model ? stretchAt(model, idx) : -1,
       quote: this.quoteOn(idx),
       hasPrevTrade: model ? tradeBarFrom(model, idx, -1) != null : false,
       hasNextTrade: model ? tradeBarFrom(model, idx, 1) != null : false,
@@ -792,12 +827,6 @@ export class ReplaySession {
   seek(idx: number): void {
     if (!this.state.active || !this.tape.length) return;
     this.present(idx);
-  }
-
-  /** Seek a share of the way through the replay's window. */
-  seekFraction(fraction: number): void {
-    const { lo, hi } = this.state;
-    this.seek(Math.round(lo + Math.max(0, Math.min(1, fraction)) * (hi - lo)));
   }
 
   stepBy(bars: number): void {
@@ -902,7 +931,7 @@ export class ReplaySession {
     if (this.viewFrame) cancelAnimationFrame(this.viewFrame);
     this.viewFrame = 0;
     this.viewAsked = null;
-    this.cancelFetch();
+    this.dropOwn();
     this.brackets.dispose();
   }
 }

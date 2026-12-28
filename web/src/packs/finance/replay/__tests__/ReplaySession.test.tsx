@@ -4,10 +4,10 @@ import { act, render, screen } from '@testing-library/react';
 import { PriceScaleMode, type IChartApi, type LogicalRange } from 'lightweight-charts';
 import type { ChartBar } from '@/lib/bars';
 import type { ReplayFeed } from '../replayFeed';
-import { ReplaySession, restoreAxes, type ReplayHost, type ReplayRequest, type ReplayState, type ReplayTapeLoader } from '../ReplaySession';
+import { ReplaySession, restoreAxes, type ReplayHost, type ReplayRequest, type ReplayState } from '../ReplaySession';
 import { ReplayReadout } from '../ReplayReadout';
 import { ReplayTransport } from '../ReplayTransport';
-import { ReplayTapeError, type ReplayTape } from '../replayTape';
+import { ReplayTapeError, type ReplayTape, type ReplayTapeLoader } from '../replayTape';
 
 const DAY = 86400;
 const D0 = Date.UTC(2023, 0, 2) / 1000;
@@ -106,7 +106,7 @@ function setup({ live = BARS, loadTape, chart = null, settled = true }: {
   return { host, session, liveTape, states };
 }
 
-const request = (feed: ReplayFeed, onExit = () => {}): ReplayRequest => ({ feed, status: 'ready', onExit });
+const request = (feed: ReplayFeed, onExit = () => {}): ReplayRequest => ({ account: 'run-12', feed, status: 'ready', onExit });
 /** The first bar of the last full draw, by identity: which tape it came from. */
 const drawnFrom = (host: ReturnType<typeof hostSpy>) => host.draw.mock.lastCall?.[0][0];
 
@@ -171,6 +171,34 @@ describe('a feed replay\'s own tape and the chart\'s', () => {
     act(() => { session.redraw(); });
     expect(drawnFrom(host)).toBe(BARS[0]);
     expect(session.getState()).toMatchObject({ status: 'ready', idx: 220 });
+  });
+
+  it('plays on its own tape again while the chart loads its bars again', async () => {
+    const { host, session, liveTape } = setup({ live: SHORT, loadTape: () => Promise.resolve({ bars: OWN }) });
+    await act(async () => session.setRequest(request(FEED)));
+    act(() => session.seek(220));
+    liveTape.current = BARS;
+    act(() => { session.redraw(); });
+    expect(drawnFrom(host)).toBe(BARS[0]);
+    liveTape.current = [];
+    act(() => session.liveCleared());
+    expect(drawnFrom(host)).toBe(OWN[0]);
+    expect(session.getState()).toMatchObject({ status: 'ready', idx: 220 });
+  });
+
+  it('leaves the chart its own bars when a reader ends the replay on hearing they failed', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const reply = deferred<ReplayTape>();
+    const { host, session } = setup({ live: SHORT, loadTape: () => reply.promise });
+    act(() => session.setRequest(request(FEED)));
+    const order: string[] = [];
+    host.draw.mockImplementation(() => { order.push('draw'); });
+    host.restore.mockImplementation(() => { order.push('restore'); });
+    session.subscribe(() => { if (session.getState().status === 'error') session.setRequest(null); });
+    await act(async () => reply.reject(new Error('upstream down')));
+    expect(order.at(-1)).toBe('restore');
+    expect(session.getState().active).toBe(false);
+    warn.mockRestore();
   });
 
   it('keeps playing when a request it no longer needs fails', async () => {
@@ -507,7 +535,7 @@ describe('history missing from the bars', () => {
     const loadTape = vi.fn<ReplayTapeLoader>(() => reply.promise);
     const { session } = setup({ live: BARS.slice(100), loadTape });
     act(() => session.setRequest(request(FEED)));
-    render(<ReplayTransport session={session} colors={{ track: '#111', played: '#222', playhead: '#fff', up: '#0f0', down: '#f00', drawdown: '#f00' }} />);
+    render(<ReplayTransport session={session} colors={{ track: '#111', playhead: '#fff', up: '#0f0', down: '#f00', drawdown: '#f00', band: '#00f', bandMuted: '#888' }} />);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await act(async () => reply.reject(new ReplayTapeError('truncated', 'cut short', { from: '2023-05-01', to: '2023-06-30' })));
     warn.mockRestore();
@@ -526,11 +554,11 @@ describe('a feed that failed', () => {
   it('shows the feed\'s own words for why, else a line of its own', () => {
     const { session } = setup();
     render(<ReplayReadout session={session} />);
-    const colors = { track: '#111', played: '#222', playhead: '#fff', up: '#0f0', down: '#f00', drawdown: '#f00' };
+    const colors = { track: '#111', playhead: '#fff', up: '#0f0', down: '#f00', drawdown: '#f00', band: '#00f', bandMuted: '#888' };
     const { unmount } = render(<ReplayTransport session={session} colors={colors} />);
-    act(() => session.setRequest({ feed: null, status: 'error', error: 'Run 12 was deleted.', onExit: () => {} }));
+    act(() => session.setRequest({ account: 'run-12', feed: null, status: 'error', error: 'Run 12 was deleted.', onExit: () => {} }));
     expect(screen.getByText('Run 12 was deleted.')).toBeInTheDocument();
-    act(() => session.setRequest({ feed: null, status: 'error', error: null, onExit: () => {} }));
+    act(() => session.setRequest({ account: 'run-12', feed: null, status: 'error', error: null, onExit: () => {} }));
     expect(screen.getByText('This replay could not be loaded.')).toBeInTheDocument();
     unmount();
   });
@@ -617,7 +645,7 @@ describe('the price basis of a feed replay\'s own tape', () => {
 });
 
 describe('a window of one bar', () => {
-  const COLORS = { track: '#111', played: '#222', playhead: '#fff', up: '#0f0', down: '#f00', drawdown: '#f00' };
+  const COLORS = { track: '#111', playhead: '#fff', up: '#0f0', down: '#f00', drawdown: '#f00', band: '#00f', bandMuted: '#888' };
 
   it('offers no Play, and play() does not start a clock that never stops', () => {
     const { session } = setup({ live: BARS.slice(0, 1) });
@@ -652,7 +680,7 @@ describe('trade jumps at the window\'s edges', () => {
     ['a long live tape', { live: BARS }],
   ])('offers only the trades inside it on %s', async (_, options) => {
     const { session } = setup(options);
-    render(<ReplayTransport session={session} colors={{ track: '#111', played: '#222', playhead: '#fff', up: '#0f0', down: '#f00', drawdown: '#f00' }} />);
+    render(<ReplayTransport session={session} colors={{ track: '#111', playhead: '#fff', up: '#0f0', down: '#f00', drawdown: '#f00', band: '#00f', bandMuted: '#888' }} />);
     act(() => session.setRequest(request(EDGES)));
     await act(async () => {});
     expect(session.getState()).toMatchObject({ status: 'ready', lo: 210, hi: 240, hasPrevTrade: false, hasNextTrade: true });
@@ -733,7 +761,7 @@ describe('the playhead\'s moment over a change of chart', () => {
   it('puts an instant on a daily bar no later than it, whichever venue it was picked on', () => {
     const { session, go } = on(SOLD, NY);
     go('0700.HK', HK);
-    act(() => session.seekFraction(0));
+    act(() => session.seek(session.getState().lo));
     while (session.getState().time! < wall(9, '09:30')) act(() => session.stepBy(1));
     // 09:30 on the 9th in Hong Kong is the evening of the 8th in New York, a day before the fill.
     go('AAPL', NY_DAYS, '1day');
@@ -751,7 +779,7 @@ describe('the playhead\'s moment over a change of chart', () => {
     const { session, go } = on(INTRADAY, NY);
     act(() => session.stepBy(1));
     go('AAPL', NY_DAYS, '1day');
-    act(() => session.seekFraction(0));
+    act(() => session.seek(session.getState().lo));
     go('AAPL', NY, '5min');
     expect(session.getState().time).toBe(wall(8, '15:55'));
   });
@@ -850,6 +878,479 @@ it('labels a daily rebalancer\'s markers only where they have room', () => {
   act(() => session.setRequest(request({ ...FEED, holdings: undefined, fills: { time: days.map(at), symbol: days.map(() => 0), qty: days.map(() => 1) } })));
   act(() => session.seek(220));
   expect(session.getMarkers().map((m) => m.text)).toEqual(['', '', '', '', '', '+1']);
+});
+
+describe('an account still going on', () => {
+  const OPEN: ReplayFeed = { ...FEED, open: { since: at(240), asOf: at(240), refresh: 60 } };
+  const later = (end: number): ReplayFeed => ({ ...OPEN, end: at(end), open: { since: at(end), asOf: at(end), refresh: 60 } });
+  /** Its own bars through bar `to`, new objects, so a draw tells them from the chart's. */
+  const own = (to: number) => bars(to + 1);
+  /** The bars an update brings: bar `from` again, its close moved on, and the ones after it to `to`. */
+  const newer = (from: number, to: number) => bars(to - from + 1, 100, from).map((b, k) => (k === 0 ? { ...b, close: 999 } : b));
+
+  /** A loader that answers each ask when the test says, in the order asked. */
+  function scripted() {
+    const asks: { ask: Parameters<ReplayTapeLoader>[0]; reply: ReturnType<typeof deferred<ReplayTape>> }[] = [];
+    const loadTape = vi.fn<ReplayTapeLoader>((ask) => {
+      const reply = deferred<ReplayTape>();
+      asks.push({ ask, reply });
+      return reply.promise;
+    });
+    return { loadTape, asks };
+  }
+  async function started(live = BARS) {
+    const loader = scripted();
+    const ctx = setup({ live, loadTape: loader.loadTape });
+    act(() => ctx.session.setRequest(request(OPEN)));
+    await act(async () => loader.asks[0].reply.resolve({ bars: own(240) }));
+    return { ...ctx, ...loader };
+  }
+  const update = (session: ReplaySession, end: number) => act(() => session.setRequest(request(later(end))));
+  const times = (shown: ChartBar[]) => shown.map((b) => b.time);
+
+  it('plays bars of its own, never the chart\'s, and keeps them out of the shared cache', async () => {
+    const { host, asks } = await started();
+    expect(asks[0].ask).toMatchObject({ fresh: 'whole' });
+    expect(drawnFrom(host)).not.toBe(BARS[0]);
+    expect(drawnFrom(host)).toEqual(BARS[0]);
+  });
+
+  it('joins what an update brings to its own bars, with none lost between', async () => {
+    // The chart's bars stop short of the window's end; its own reach it.
+    const { host, session, asks } = await started(BARS.slice(0, 239));
+    act(() => session.seek(236));
+    update(session, 247);
+    expect(asks[1].ask).toMatchObject({ fresh: 'tail', start: BARS[240].time });
+    await act(async () => asks[1].reply.resolve({ bars: newer(240, 247) }));
+    const shown = host.draw.mock.lastCall![0];
+    expect(times(shown)).toEqual(times(bars(248)).slice(0, 237));
+    expect(session.getState()).toMatchObject({ idx: 236, hi: 247 });
+    act(() => session.seek(247));
+    expect(times(host.step.mock.lastCall![0])).toEqual(times(bars(248)));
+  });
+
+  it('keeps the playhead, the view and the bars drawn', async () => {
+    const chart = fakeChart({ from: 150, to: 230 }, () => 241);
+    const loader = scripted();
+    const { host, session, states } = setup({ chart, loadTape: loader.loadTape });
+    act(() => session.setRequest(request(OPEN)));
+    await act(async () => loader.asks[0].reply.resolve({ bars: own(240) }));
+    act(() => session.seek(220));
+    const view = chart.timeScale().getVisibleLogicalRange();
+    states.length = 0;
+    host.draw.mockClear();
+    update(session, 245);
+    expect(session.getState()).toMatchObject({ status: 'ready', idx: 220, feed: later(245) });
+    expect(states.every((s) => s.status === 'ready' && s.idx === 220)).toBe(true);
+    expect(host.draw.mock.calls.every(([shown]) => shown.length === 221)).toBe(true);
+    expect(chart.timeScale().getVisibleLogicalRange()).toEqual(view);
+  });
+
+  it('moves a playhead at the end on with it, the newest bar replaced rather than doubled', async () => {
+    const { host, session, asks } = await started();
+    act(() => session.seek(240));
+    update(session, 242);
+    await act(async () => asks[1].reply.resolve({ bars: newer(240, 242) }));
+    const shown = host.draw.mock.lastCall![0];
+    expect(shown).toHaveLength(243);
+    expect(new Set(times(shown)).size).toBe(243);
+    expect(shown[240].close).toBe(999);
+    expect(session.getState()).toMatchObject({ idx: 242, hi: 242 });
+  });
+
+  it('starts again for another account', async () => {
+    const { session, asks } = await started();
+    act(() => session.seek(230));
+    act(() => session.setRequest({ ...request(later(245)), account: 'run-14' }));
+    expect(asks).toHaveLength(2);
+    expect(asks[1].ask.fresh).toBe('whole');
+    await act(async () => asks[1].reply.resolve({ bars: own(245) }));
+    expect(session.getState()).toMatchObject({ idx: 210 });
+  });
+
+  it('starts again for another account that reads just as this one', async () => {
+    const { session, asks } = await started();
+    act(() => session.seek(230));
+    // A source may hand both the one object.
+    act(() => session.setRequest({ ...request(OPEN), account: 'run-14' }));
+    expect(asks[1].ask).toMatchObject({ fresh: 'whole' });
+    expect(session.getState()).toMatchObject({ status: 'loading', idx: -1 });
+  });
+
+  it('keeps its place when the account is renamed', async () => {
+    const { session } = await started();
+    act(() => session.seek(230));
+    act(() => session.setRequest(request({ ...later(241), title: 'Run #12, renamed' })));
+    expect(session.getState()).toMatchObject({ status: 'ready', idx: 230, feed: { title: 'Run #12, renamed' } });
+  });
+
+  it('keeps one update in flight, and asks for the newest end once it settles', async () => {
+    const { host, session, asks } = await started();
+    update(session, 242);
+    update(session, 244);
+    update(session, 246);
+    expect(asks).toHaveLength(2);
+    expect(asks[1].ask.signal?.aborted).toBe(false);
+    await act(async () => asks[1].reply.resolve({ bars: newer(240, 242) }));
+    expect(times(host.draw.mock.lastCall![0]).length).toBeGreaterThan(0);
+    expect(asks).toHaveLength(3);
+    expect(asks[2].ask).toMatchObject({ fresh: 'tail', start: BARS[242].time });
+    expect(asks[2].ask.end).toBe(asks[0].ask.end + 6 * DAY);
+  });
+
+  it('reads the whole tape again when an update comes on another basis', async () => {
+    const { session, asks } = await started();
+    update(session, 242);
+    await act(async () => asks[1].reply.resolve({ bars: newer(240, 242), priceTreatment: 'raw' }));
+    expect(asks).toHaveLength(3);
+    expect(asks[2].ask.fresh).toBe('whole');
+    await act(async () => asks[2].reply.resolve({ bars: own(242), priceTreatment: 'raw' }));
+    update(session, 244);
+    expect(asks[3].ask).toMatchObject({ fresh: 'tail', priceTreatment: 'raw' });
+    await act(async () => asks[3].reply.reject(new ReplayTapeError('basis', 'split_adjusted against raw')));
+    expect(asks).toHaveLength(5);
+    expect(asks[4].ask.fresh).toBe('whole');
+  });
+
+  it('holds a tape read again on another basis to no basis, not to the one its first bars were asked for on', async () => {
+    const loader = scripted();
+    const { session } = setup({ loadTape: loader.loadTape });
+    act(() => { session.liveLoaded('raw'); session.setRequest(request(OPEN)); });
+    expect(loader.asks[0].ask).toMatchObject({ fresh: 'whole', priceTreatment: 'raw' });
+    await act(async () => loader.asks[0].reply.resolve({ bars: own(240), priceTreatment: 'raw' }));
+    update(session, 242);
+    await act(async () => loader.asks[1].reply.reject(new ReplayTapeError('basis', 'split_adjusted against raw')));
+    expect(loader.asks[2].ask).toMatchObject({ fresh: 'whole' });
+    expect(loader.asks[2].ask.priceTreatment).toBeUndefined();
+    await act(async () => loader.asks[2].reply.resolve({ bars: own(242), priceTreatment: 'split_adjusted' }));
+    expect(session.getState()).toMatchObject({ status: 'ready', hi: 242 });
+    update(session, 244);
+    expect(loader.asks[3].ask).toMatchObject({ fresh: 'tail', priceTreatment: 'split_adjusted' });
+  });
+
+  it('brings an update that came while its bars loaded once they are in', async () => {
+    const loader = scripted();
+    const { session } = setup({ loadTape: loader.loadTape });
+    act(() => session.setRequest(request(OPEN)));
+    update(session, 245);
+    expect(loader.asks).toHaveLength(1);
+    await act(async () => loader.asks[0].reply.resolve({ bars: own(240) }));
+    expect(loader.asks[1].ask).toMatchObject({ fresh: 'tail', start: BARS[240].time });
+    await act(async () => loader.asks[1].reply.resolve({ bars: newer(240, 245) }));
+    expect(session.getState()).toMatchObject({ status: 'ready', hi: 245 });
+  });
+
+  it('asks again on the next update for bars that failed to load', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const loader = scripted();
+    const { session } = setup({ loadTape: loader.loadTape });
+    act(() => session.setRequest(request(OPEN)));
+    await act(async () => loader.asks[0].reply.reject(new Error('upstream down')));
+    expect(session.getState()).toMatchObject({ status: 'error', error: 'bars' });
+    update(session, 245);
+    expect(loader.asks).toHaveLength(2);
+    expect(loader.asks[1].ask.fresh).toBe('whole');
+    await act(async () => loader.asks[1].reply.resolve({ bars: own(245) }));
+    expect(session.getState()).toMatchObject({ status: 'ready', hi: 245 });
+    warn.mockRestore();
+  });
+
+  it('keeps what is drawn when an update fails, and says its prices are behind until one is read', async () => {
+    const { session, asks } = await started();
+    act(() => session.seek(235));
+    update(session, 242);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await act(async () => asks[1].reply.reject(new Error('upstream down')));
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+    expect(session.getState()).toMatchObject({ status: 'ready', error: null, idx: 235, feed: later(242), stale: 'prices' });
+    // The feed's own failure is told first: its records are what the figures are from.
+    act(() => session.setRequest({ ...request(later(242)), stale: true }));
+    expect(session.getState().stale).toBe('records');
+    update(session, 244);
+    expect(session.getState().stale).toBe('prices');
+    await act(async () => asks[2].reply.resolve({ bars: newer(240, 244) }));
+    expect(session.getState()).toMatchObject({ status: 'ready', idx: 235, hi: 244, stale: null });
+  });
+
+  it('keeps its own bars once the account stops', async () => {
+    const { host, session, asks } = await started();
+    act(() => session.setRequest(request({ ...later(242), open: undefined })));
+    await act(async () => asks[1].reply.resolve({ bars: newer(240, 242) }));
+    expect(drawnFrom(host)).not.toBe(BARS[0]);
+    expect(session.getState()).toMatchObject({ status: 'ready', hi: 242 });
+  });
+
+  it('takes nothing from an update asked of a tape since read again on the chart\'s new basis', async () => {
+    const { host, session, asks } = await started();
+    update(session, 242);
+    expect(asks[1].ask).toMatchObject({ fresh: 'tail' });
+    act(() => { session.liveLoaded('raw'); session.redraw(); });
+    expect(asks[2].ask).toMatchObject({ priceTreatment: 'raw' });
+    await act(async () => asks[2].reply.resolve({ bars: own(242), priceTreatment: 'raw' }));
+    await act(async () => asks[1].reply.resolve({ bars: newer(240, 242) }));
+    expect(session.getState()).toMatchObject({ status: 'ready', hi: 242 });
+    expect(asks).toHaveLength(3);
+    act(() => session.seek(242));
+    expect(host.draw.mock.lastCall![0][240].close).not.toBe(999);
+  });
+
+  it('does not wait for an update of a tape it has let go of', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { session, asks } = await started();
+    update(session, 242);
+    act(() => { session.liveLoaded('raw'); session.redraw(); });
+    expect(asks[1].ask.signal?.aborted).toBe(true);
+    await act(async () => asks[2].reply.resolve({ bars: own(242), priceTreatment: 'raw' }));
+    update(session, 244);
+    expect(asks[3].ask).toMatchObject({ fresh: 'tail', start: BARS[242].time, priceTreatment: 'raw' });
+    await act(async () => asks[1].reply.reject(new Error('upstream down')));
+    await act(async () => asks[3].reply.resolve({ bars: newer(242, 244), priceTreatment: 'raw' }));
+    expect(session.getState()).toMatchObject({ status: 'ready', hi: 244 });
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('reads its bars afresh on coming back to a symbol', async () => {
+    const { session, asks } = await started();
+    for (const symbol of ['MSFT', 'AAPL']) {
+      act(() => session.setContext({ symbol, interval: '1day' }));
+      act(() => { session.liveLoaded(undefined); session.redraw(); });
+      expect(asks[asks.length - 1].ask).toMatchObject({ symbol, fresh: 'whole' });
+      await act(async () => asks[asks.length - 1].reply.resolve({ bars: own(240) }));
+    }
+    expect(asks).toHaveLength(3);
+  });
+
+  it('reads its bars once more when the first read fails while the last update waits', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const loader = scripted();
+    const { session } = setup({ loadTape: loader.loadTape });
+    act(() => session.setRequest(request(OPEN)));
+    // The account stops before its bars are in: its feed is read no more.
+    act(() => session.setRequest(request({ ...later(245), open: undefined })));
+    await act(async () => loader.asks[0].reply.reject(new Error('upstream down')));
+    expect(loader.asks).toHaveLength(2);
+    expect(loader.asks[1].ask.fresh).toBe('whole');
+    // Once: a source that keeps failing is not asked on and on.
+    await act(async () => loader.asks[1].reply.reject(new Error('upstream down')));
+    await act(async () => { vi.advanceTimersByTime(600_000); });
+    expect(loader.asks).toHaveLength(2);
+    expect(session.getState()).toMatchObject({ status: 'error', error: 'bars' });
+    warn.mockRestore();
+  });
+
+  it('waits for the chart to load its bars again before that one more read', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const loader = scripted();
+    const { session } = setup({ loadTape: loader.loadTape });
+    act(() => session.setRequest(request(OPEN)));
+    act(() => session.setRequest(request({ ...later(245), open: undefined })));
+    act(() => session.liveCleared());
+    await act(async () => loader.asks[0].reply.reject(new Error('upstream down')));
+    expect(loader.asks).toHaveLength(1);
+    expect(session.getState()).toMatchObject({ status: 'loading' });
+    act(() => { session.liveLoaded(undefined); session.redraw(); });
+    await act(async () => loader.asks[1].reply.resolve({ bars: own(245) }));
+    expect(session.getState()).toMatchObject({ status: 'ready', hi: 245 });
+    warn.mockRestore();
+  });
+
+  it('asks a few more times for the last bars of an account that stopped before they were in', async () => {
+    const { session, asks } = await started();
+    act(() => session.setRequest(request({ ...later(245), open: undefined })));
+    await act(async () => asks[1].reply.resolve({ bars: newer(240, 242) }));
+    expect(asks).toHaveLength(2);
+    // At the pace the feed was read.
+    await act(async () => { vi.advanceTimersByTime(59_000); });
+    expect(asks).toHaveLength(2);
+    await act(async () => { vi.advanceTimersByTime(1_000); });
+    expect(asks[2].ask).toMatchObject({ fresh: 'tail', start: BARS[242].time });
+    await act(async () => asks[2].reply.resolve({ bars: newer(242, 242) }));
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    await act(async () => asks[3].reply.resolve({ bars: newer(242, 243) }));
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    await act(async () => asks[4].reply.resolve({ bars: newer(243, 243) }));
+    await act(async () => { vi.advanceTimersByTime(600_000); });
+    expect(asks).toHaveLength(5);
+    expect(session.getState().hi).toBe(243);
+  });
+
+  it('asks again when the last update of an account that stopped fails over a bar still forming', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { session, asks } = await started();
+    act(() => session.setRequest(request({ ...later(240), open: undefined })));
+    await act(async () => asks[1].reply.reject(new Error('upstream down')));
+    expect(session.getState().stale).toBe('prices');
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    expect(asks).toHaveLength(3);
+    await act(async () => asks[2].reply.resolve({ bars: newer(240, 240) }));
+    expect(session.getState().stale).toBeNull();
+    await act(async () => { vi.advanceTimersByTime(600_000); });
+    expect(asks).toHaveLength(3);
+    warn.mockRestore();
+  });
+
+  it('says its prices are behind while the newest records have no bar yet, not while one is on its way', async () => {
+    const { session, asks } = await started();
+    act(() => session.seek(240));
+    const ahead = (end: number): ReplayFeed => { const f = later(end); return { ...f, ledger: { time: [...f.ledger.time, at(end)], equity: [...f.ledger.equity, 12345 + end] }, holdings: undefined }; };
+    act(() => session.setRequest(request(ahead(242))));
+    expect(session.getState()).toMatchObject({ coverage: { past: { count: 1 } }, stale: null });
+    await act(async () => asks[1].reply.resolve({ bars: [] }));
+    expect(session.getState()).toMatchObject({ hi: 240, stale: 'prices' });
+    // Still behind while the next ask is out.
+    act(() => session.setRequest(request(ahead(243))));
+    expect(session.getState().stale).toBe('prices');
+    await act(async () => asks[2].reply.resolve({ bars: newer(240, 243) }));
+    expect(session.getState()).toMatchObject({ hi: 243, stale: null });
+  });
+
+  it('is still behind after an answer with no bars, which refreshes none', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { session, asks } = await started();
+    const read = (updatedAt: number) => act(() => session.setRequest({ ...request(OPEN), updatedAt }));
+    read(1);
+    await act(async () => asks[1].reply.reject(new Error('upstream down')));
+    read(2);
+    await act(async () => asks[2].reply.resolve({ bars: [] }));
+    expect(session.getState().stale).toBe('prices');
+    read(3);
+    await act(async () => asks[3].reply.resolve({ bars: newer(240, 240) }));
+    expect(session.getState().stale).toBeNull();
+    warn.mockRestore();
+  });
+
+  it('leaves the pace of an account behind: a plain replay after it stays where it was put', async () => {
+    const { session, liveTape } = await started();
+    act(() => session.setRequest(null));
+    act(() => session.startPlain());
+    act(() => session.seek(session.getState().hi));
+    const { idx } = session.getState();
+    liveTape.current = own(liveTape.current.length + 2);
+    act(() => { session.redraw(); });
+    expect(session.getState()).toMatchObject({ mode: 'plain', idx });
+  });
+
+  it('does not ask for late bars that a tape read again has brought', async () => {
+    const { session, asks } = await started();
+    act(() => session.setRequest(request({ ...later(245), open: undefined })));
+    await act(async () => asks[1].reply.resolve({ bars: newer(240, 242) }));
+    act(() => { session.liveLoaded('raw'); session.redraw(); });
+    await act(async () => asks[2].reply.resolve({ bars: own(245), priceTreatment: 'raw' }));
+    await act(async () => { vi.advanceTimersByTime(600_000); });
+    expect(asks).toHaveLength(3);
+    expect(session.getState().hi).toBe(245);
+  });
+
+  it('stops asking for late bars with the replay', async () => {
+    const { session, asks } = await started();
+    act(() => session.setRequest(request({ ...later(245), open: undefined })));
+    await act(async () => asks[1].reply.resolve({ bars: newer(240, 242) }));
+    act(() => session.setRequest(null));
+    await act(async () => { vi.advanceTimersByTime(600_000); });
+    expect(asks).toHaveLength(2);
+  });
+
+  it('asks for the newest bars on a newer read of the same feed', async () => {
+    const loader = scripted();
+    const { session } = setup({ loadTape: loader.loadTape });
+    act(() => session.setRequest({ ...request(OPEN), updatedAt: 1 }));
+    await act(async () => loader.asks[0].reply.resolve({ bars: own(240) }));
+    act(() => session.seek(230));
+    act(() => session.setRequest({ ...request(OPEN), updatedAt: 2 }));
+    expect(loader.asks[1]?.ask).toMatchObject({ fresh: 'tail', start: BARS[240].time });
+    await act(async () => loader.asks[1].reply.resolve({ bars: newer(240, 240) }));
+    expect(session.getState()).toMatchObject({ status: 'ready', idx: 230 });
+  });
+
+  it('reads bars that failed to load again on a newer read of the same feed', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const loader = scripted();
+    const { session } = setup({ loadTape: loader.loadTape });
+    act(() => session.setRequest({ ...request(OPEN), updatedAt: 1 }));
+    await act(async () => loader.asks[0].reply.reject(new Error('upstream down')));
+    act(() => session.setRequest({ ...request(OPEN), updatedAt: 2 }));
+    expect(loader.asks[1]?.ask.fresh).toBe('whole');
+    await act(async () => loader.asks[1].reply.resolve({ bars: own(240) }));
+    expect(session.getState()).toMatchObject({ status: 'ready', hi: 240 });
+    warn.mockRestore();
+  });
+
+  it('keeps its place over a newer read of a feed that has stopped', async () => {
+    const loadTape = vi.fn<ReplayTapeLoader>(() => Promise.resolve({ bars: BARS }));
+    const { session } = setup({ loadTape });
+    act(() => session.setRequest({ ...request(FEED), updatedAt: 1 }));
+    act(() => session.seek(225));
+    act(() => session.setRequest({ ...request(FEED), updatedAt: 2 }));
+    expect(session.getState().idx).toBe(225);
+    expect(loadTape).not.toHaveBeenCalled();
+  });
+
+  it('says when an account still going on was priced, on the chart\'s clock', async () => {
+    const { session } = await started();
+    // 21:00 UTC is 17:00 in New York in August.
+    expect(session.getState().openAsOf).toBe(at(240) - 4 * 3600);
+    act(() => session.setRequest(request(FEED)));
+    expect(session.getState().openAsOf).toBeNull();
+  });
+});
+
+describe('the end of an account still going on, over a change of chart', () => {
+  const wall = (hhmm: string) => Date.UTC(2024, 0, 8, Number(hhmm.slice(0, 2)), Number(hhmm.slice(3))) / 1000;
+  /** Bars every `step` seconds from `open` up to `close`, on the chart's clock (New York). */
+  const every = (step: number, open: string, close: string): ChartBar[] => Array.from(
+    { length: Math.ceil((wall(close) - wall(open)) / step) },
+    (_, i) => ({ time: wall(open) + i * step, open: 100, high: 101, low: 99, close: 100, volume: 1 }),
+  );
+  // 10:00 to 11:00 in New York, in January (UTC-5).
+  const feed = (end: string): ReplayFeed => ({
+    title: 'Run', interval: '1min', start: wall('15:00'), end: wall(end), symbols: ['AAPL'],
+    fills: { time: [], symbol: [], qty: [] }, ledger: { time: [wall('15:00')], equity: [1000] },
+    open: { since: wall(end), asOf: wall(end), refresh: 60 },
+  });
+
+  it('asks again for the last bar alone, and no more once it is in', async () => {
+    const loadTape = vi.fn<ReplayTapeLoader>();
+    // Through 10:59 at first; the 11:00 bar, which holds the feed's end, is a minute late.
+    loadTape.mockResolvedValueOnce({ bars: every(60, '09:30', '11:00') }).mockResolvedValueOnce({ bars: every(60, '10:59', '11:00') })
+      .mockResolvedValue({ bars: every(60, '10:59', '11:01') });
+    const { session } = setup({ live: [], loadTape });
+    act(() => session.setContext({ symbol: 'AAPL', interval: '1min' }));
+    await act(async () => { session.liveLoaded(undefined); });
+    await act(async () => session.setRequest(request(feed('16:00'))));
+    await act(async () => session.setRequest(request({ ...feed('16:00'), open: undefined })));
+    expect(loadTape).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(loadTape).toHaveBeenCalledTimes(3);
+    act(() => session.seek(session.getState().hi));
+    expect(session.getState().time).toBe(wall('11:00'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(600_000); });
+    expect(loadTape).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps a playhead short of the end where it was, though a coarser chart puts it on the last bar', async () => {
+    const loadTape = vi.fn<ReplayTapeLoader>(({ interval, fresh }) => {
+      if (interval === '1hour') return Promise.resolve({ bars: fresh === 'tail' ? every(3600, '10:30', '11:30') : every(3600, '09:30', '11:30') });
+      return Promise.resolve({ bars: every(60, '09:30', '11:01') });
+    });
+    const ctx = setup({ live: [], loadTape });
+    const go = async (interval: string) => {
+      act(() => ctx.session.setContext({ symbol: 'AAPL', interval }));
+      await act(async () => { ctx.session.liveLoaded(undefined); ctx.session.redraw(); });
+    };
+    await go('1min');
+    await act(async () => ctx.session.setRequest(request(feed('16:00'))));
+    const at1040 = every(60, '09:30', '11:01').findIndex((b) => b.time === wall('10:40'));
+    act(() => ctx.session.seek(at1040));
+    expect(ctx.session.getState().time).toBe(wall('10:40'));
+    await go('1hour');
+    expect(ctx.session.getState().time).toBe(wall('10:30'));
+    // A poll while there.
+    await act(async () => ctx.session.setRequest(request(feed('16:01'))));
+    await go('1min');
+    expect(ctx.session.getState().time).toBe(wall('10:40'));
+  });
 });
 
 describe('the change of an intraday bar', () => {

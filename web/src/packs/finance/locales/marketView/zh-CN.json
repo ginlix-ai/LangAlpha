@@ -588,6 +588,19 @@
     "returnUnknown": "收益未知",
     "openLineUncounted": "{{side}} {{qty}} · {{ret}}",
     "openLine_other": "{{side}} {{qty}} · {{ret}} · {{count}} 根",
-    "closedTrip_other": "{{ret}} · {{count}} 根"
+    "closedTrip_other": "{{ret}} · {{count}} 根",
+    "goToStretch": "跳到{{label}}的开头",
+    "live": "实时",
+    "liveHint": "跳到最新记录",
+    "liveHere": "正在显示最新记录",
+    "account": "账户",
+    "gap": "{{before}}与{{after}}之间没有账户",
+    "gapAfter": "{{before}}之后没有账户",
+    "noAccount": "无账户",
+    "provisional": "截至 {{time}}，尚未结算",
+    "notSettled": "尚未结算",
+    "stale": "无法读取最新记录，数据停在 {{time}}。",
+    "stalePrices": "最新价格尚未到达，最后几根 K 线可能不是最新的。",
+    "notUpdating": "未能更新"
   }
 }

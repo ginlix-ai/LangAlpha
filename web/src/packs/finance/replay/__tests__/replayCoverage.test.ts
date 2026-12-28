@@ -101,7 +101,7 @@ async function replay(s: Scenario, tape: 'live' | 'fetched', liveCovers = true) 
   session.connect(host);
   session.setContext({ symbol: s.symbol, interval: s.interval, chartTz: s.chartTz });
   session.liveLoaded(undefined);
-  session.setRequest({ feed: feedOf(s), status: 'ready', onExit: () => {} });
+  session.setRequest({ account: 'run-12', feed: feedOf(s), status: 'ready', onExit: () => {} });
   await vi.waitFor(() => expect(session.getState().status).not.toBe('loading'));
   if (tape === 'fetched' || !liveCovers) expect(fetchStockData).toHaveBeenCalled();
   else expect(fetchStockData).not.toHaveBeenCalled();

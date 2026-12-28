@@ -23,17 +23,17 @@ import { queryKeys } from '@/lib/queryKeys';
 import { createValueStore } from '@/lib/valueStore';
 import { createThemeResolver, useThemeTokens } from '@/lib/themeTokens';
 import type { ResolvedTheme } from '@/contexts/ThemeContext';
-import { ReplaySession, type ReplayRequest, type ReplayTapeLoader } from './ReplaySession';
+import { ReplaySession, type ReplayRequest } from './ReplaySession';
 import type { ReplayLabels } from './ReplayBrackets';
 import { ReplayTransport } from './ReplayTransport';
 import { ReplayReadout } from './ReplayReadout';
 import { formatBarTime, formatReplayPercent, formatReplayQty } from './replayFormat';
 import { releaseClicked } from './replayKeys';
 import { quoteAsOf } from './replayQuote';
-import { fetchDailyCloses, fetchReplayTape } from './replayTape';
+import { fetchDailyCloses, fetchReplayTape, type ReplayTapeLoader } from './replayTape';
 import { isDailyInterval, type ReplayQuote } from './replayModel';
 import type { ChartReplayView, ChartReplayViewStore } from './chartReplayView';
-import type { TimelineColors } from './ReplayTimeline';
+import type { TimelineColors } from './timelinePaint';
 import './Replay.css';
 
 /** A feed's bars are history: kept a while, so leaving a replay and coming back reads none again. */
@@ -62,6 +62,8 @@ function cachedTapeLoader(queryClient: QueryClient): ReplayTapeLoader {
   if (!counts) tapeConsumers.set(queryClient, (counts = new Map()));
   const waiting = counts;
   return ({ signal, ...ask }) => {
+    // The newest bars of an account still going on are still forming: kept, they would freeze.
+    if (ask.fresh) return fetchReplayTape({ ...ask, signal });
     const queryKey: QueryKey = queryKeys.chartReplay.tape(ask.symbol, ask.interval, ask.chartTz ?? null, ask.start, ask.end, ask.priceTreatment ?? null);
     const hash = hashKey(queryKey);
     waiting.set(hash, (waiting.get(hash) ?? 0) + 1);
@@ -99,21 +101,23 @@ type ReplayColorKey = keyof TimelineColors | 'future' | 'futureVolume';
 const SOURCES: Record<ResolvedTheme, Record<ReplayColorKey, string>> = {
   dark: {
     track: '--color-border-default',
-    played: 'rgba(230,230,228,0.16)',
     playhead: '--color-text-primary',
     up: '--color-profit',
     down: '--color-loss',
     drawdown: 'rgba(248,81,73,0.5)',
+    band: 'rgba(155,159,166,0.6)',
+    bandMuted: 'rgba(155,159,166,0.3)',
     future: 'rgba(155,159,166,0.3)',
     futureVolume: 'rgba(155,159,166,0.12)',
   },
   light: {
     track: '--color-border-default',
-    played: 'rgba(31,31,30,0.12)',
     playhead: '--color-text-primary',
     up: '--color-profit',
     down: '--color-loss',
     drawdown: 'rgba(207,34,46,0.4)',
+    band: 'rgba(95,94,90,0.42)',
+    bandMuted: 'rgba(95,94,90,0.18)',
     future: 'rgba(95,94,90,0.28)',
     futureVolume: 'rgba(95,94,90,0.1)',
   },

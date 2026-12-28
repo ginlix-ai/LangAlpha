@@ -4,7 +4,7 @@ import type { ReplayFeed } from '../replayFeed';
 import {
   barIndexAt, chartClock, closedCountAt, coverageNote, fillCountAt, fillMarkers, layFeed,
   onClock, openBracketAt, prepareFeed, quoteAt, readoutAt, REPLAY_LOOKBACK_BARS, tapeCovers,
-  timelineMarks, tradeBarFrom, sessionCloseFor, shownMarkers,
+  timelineMarks, tradeBarFrom, sessionCloseFor, shownMarkers, stretchAt,
 } from '../replayModel';
 
 const DAY = 86400;
@@ -760,10 +760,121 @@ describe('bars less their dividends', () => {
     expect(laid(f(147)).closed).toEqual([]);
     expect(laid(f(118)).closed).toHaveLength(1);
     const bare = laid(traded([], { ledger: { time: [], equity: [] }, trades: trade }));
-    expect([bare.closed, bare.leftOutFrom]).toEqual([[], 4]);
+    expect([bare.closed, bare.leftOutFrom]).toEqual([[], [4]]);
   });
 
   it('say nothing of prices for a symbol the account has no position or trade in', () => {
     expect(readoutAt(laid(feed(), 'TSLA'), 5)).toMatchObject({ position: null, pricesOff: false });
+  });
+});
+
+describe('accounts one after another', () => {
+  /**
+   * A backtest over bars 1 to 6, holding 10 AAPL from bar 2 in a trade still
+   * open where it stops; no account over bars 7 to 9; paper from bar 10 to 15,
+   * on a tenth of the cash, holding 5 from bar 12 with no trade of its own
+   * sent. Its last row is provisional.
+   */
+  const closes = Array.from({ length: 16 }, () => 100);
+  const rows = [1, 2, 3, 4, 5, 6, 10, 11, 12, 13, 14, 15];
+  const two = (over: Partial<ReplayFeed> = {}): ReplayFeed => ({
+    title: 'Backtest then paper', interval: '1day', currency: 'USD', start: at(1), end: at(15), symbols: ['AAPL'],
+    stretches: [{ label: 'Backtest', start: at(1), end: at(6), muted: true }, { label: 'Paper', start: at(10), end: at(15) }],
+    fills: { time: [at(2), at(12)], symbol: [0, 0], qty: [10, 5] },
+    ledger: {
+      time: rows.map(at),
+      equity: [10000, 10500, 11000, 10000, 10200, 10300, 1000, 1100, 990, 1050, 1080, 1200],
+      realized: [0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 3, 3],
+    },
+    holdings: { AAPL: { qty: [0, 10, 10, 10, 10, 10, 0, 0, 5, 5, 5, 5], avgCost: [null, 100, 100, 100, 100, 100, null, null, 100, 100, 100, 100], mark: rows.map(() => 100) } },
+    trades: { symbol: [0], openTime: [at(2)], closeTime: [null], side: [1], entry: [100], exit: [null], ret: [null] },
+    open: { since: at(15), asOf: at(15), refresh: 60 },
+    ...over,
+  });
+  const model = () => lay(two(), tape(closes));
+
+  it('tells which stretch a bar is in, and none in the gap', () => {
+    const m = model();
+    expect([1, 6, 7, 9, 10, 15].map((i) => stretchAt(m, i))).toEqual([0, 0, -1, -1, 1, 1]);
+    expect(stretchAt(lay(), 3)).toBe(-1);
+  });
+
+  it('measures change, peak and drawdown from each stretch\'s own first row', () => {
+    const m = model();
+    expect(readoutAt(m, 4)).toMatchObject({ equity: 10000, change: 0, drawdown: 10000 / 11000 - 1 });
+    const paper = readoutAt(m, 12)!;
+    expect(paper).toMatchObject({ equity: 990, change: -10, realized: 0 });
+    expect(paper.changePct).toBeCloseTo(-0.01);
+    // Against the backtest's peak it would read -91%.
+    expect(paper.drawdown).toBeCloseTo(990 / 1100 - 1);
+    expect(readoutAt(m, 13)?.realized).toBe(3);
+  });
+
+  it('shows no account in the gap', () => {
+    const m = model();
+    for (const i of [7, 8, 9]) {
+      expect(readoutAt(m, i)).toBeNull();
+      expect(openBracketAt(m, i)).toBeNull();
+    }
+  });
+
+  it('draws no open line from one account into the next', () => {
+    const m = model();
+    expect(openBracketAt(m, 4)).toMatchObject({ side: 1, qty: 10, price: 100 });
+    // Paper holds AAPL too, but the open trade is the backtest's.
+    expect(readoutAt(m, 12)?.position?.qty).toBe(5);
+    expect(openBracketAt(m, 12)).toBeNull();
+  });
+
+  it('checks each account\'s prices on their own', () => {
+    // The backtest's marks are 4% off the chart's bars, paper's on them, each with a trade that closed.
+    const f = two({
+      holdings: { AAPL: { qty: [0, 10, 10, 10, 10, 10, 0, 0, 5, 5, 5, 5], avgCost: [null, 104, 104, 104, 104, 104, null, null, 100, 100, 100, 100], mark: rows.map((b) => (b < 10 ? 104 : 100)) } },
+      trades: { symbol: [0, 0], openTime: [at(2), at(12)], closeTime: [at(4), at(14)], side: [1, 1], entry: [104, 100], exit: [104, 100], ret: [0, 0] },
+    });
+    const m = layFeed(prepareFeed(f, chartClock('1day', 'America/New_York'), '1day'), tape(closes), 'AAPL', null, 'dividend_adjusted');
+    expect(m.closed.map((c) => c.exitBar)).toEqual([14]);
+    expect(openBracketAt(m, 3)).toBeNull();
+    expect(openBracketAt(m, 13)).toMatchObject({ price: 100 });
+    expect([4, 13, 15].map((i) => readoutAt(m, i)!.pricesOff)).toEqual([true, false, false]);
+  });
+
+  it('takes no price check over from the account before', () => {
+    const mark = rows.map((b) => (b < 10 ? 200 : null));
+    const m = lay(two({ holdings: { AAPL: { qty: rows.map(() => 5), mark } } }), tape(closes));
+    expect([...m.pricesFit]).toEqual(rows.map((b) => (b < 10 ? 0 : 1)));
+  });
+
+  it('bands the timeline by stretch, its drawdown each stretch\'s own', () => {
+    const marks = timelineMarks(model());
+    expect(marks.bands).toEqual([{ lo: 1, hi: 6, label: 'Backtest', muted: true }, { lo: 10, hi: 15, label: 'Paper', muted: false }]);
+    expect(marks.dd[8]).toBeCloseTo(990 / 1100 - 1);
+    expect(timelineMarks(lay()).bands).toBeUndefined();
+  });
+
+  it('marks rows from the open account\'s `since` on as provisional', () => {
+    const m = model();
+    expect(readoutAt(m, 15)?.provisional).toBe(true);
+    expect(readoutAt(m, 14)?.provisional).toBeUndefined();
+    expect(readoutAt(lay(two({ open: undefined }), tape(closes)), 15)?.provisional).toBeUndefined();
+  });
+});
+
+describe('an account whose first bar it shares with the one before', () => {
+  // A minute feed on hourly bars: the backtest runs 09:30 to 09:39, paper from 09:45, first recorded at 10:30.
+  const ny = (hhmm: string) => Date.parse(`2024-01-08T${hhmm}:00Z`) / 1000 + 5 * 3600;
+  const wall = (hhmm: string) => Date.parse(`2024-01-08T${hhmm}:00Z`) / 1000;
+  const f: ReplayFeed = {
+    title: 'Run', interval: '1min', currency: 'USD', start: ny('09:30'), end: ny('11:45'), symbols: ['AAPL'],
+    stretches: [{ label: 'Backtest', start: ny('09:30'), end: ny('09:39') }, { label: 'Paper', start: ny('09:45'), end: ny('11:45') }],
+    fills: { time: [], symbol: [], qty: [] },
+    ledger: { time: [ny('09:30'), ny('10:30'), ny('11:30')], equity: [100000, 1000, 1010] },
+  };
+  const m = layFeed(prepareFeed(f, chartClock('1min', 'America/New_York'), '1hour'), barsAt(['09:30', '10:30', '11:30'].map(wall)), 'AAPL');
+
+  it('shows the account the bar ends in, with no record yet, never the last one\'s', () => {
+    expect(stretchAt(m, 0)).toBe(1);
+    expect(readoutAt(m, 0)).toBeNull();
+    expect(readoutAt(m, 1)).toMatchObject({ equity: 1000, change: 0 });
   });
 });
