@@ -252,9 +252,6 @@ class RunSSEProducer:
         self.workflow_timeout = workflow_timeout or WORKFLOW_TIMEOUT
         self.agent_config = agent_config
 
-        # Cache for tool usage result (for cross-context access)
-        self._tool_usage_result: Optional[Dict[str, int]] = None
-
         # Track displayed tool IDs to prevent duplicates
         self.seen_tool_ids: Set[str] = set()
 
@@ -883,7 +880,6 @@ class RunSSEProducer:
                 if self.token_callback:
                     per_call_records = self.token_callback.get_per_call_records()
 
-                # Get tool usage (non-destructive read, can be called multiple times)
                 tool_usage = self.get_tool_usage()
 
                 # Calculate credits if we have usage data
@@ -1715,31 +1711,10 @@ class RunSSEProducer:
         return resolve_token_threshold(self.agent_config)
 
     def get_tool_usage(self) -> Optional[Dict[str, int]]:
-        """Return tool-name → count usage map, or None. Result is cached for cross-context access."""
-        # Return cached result if already retrieved (for cross-context access)
-        if self._tool_usage_result is not None:
-            logger.debug(
-                f"[RunSSEProducer] Returning cached tool usage for thread_id={self.thread_id}: "
-                f"{len(self._tool_usage_result)} tool types, {sum(self._tool_usage_result.values())} total calls"
-            )
-            return self._tool_usage_result
-
-        # Try to read from ContextVar (may fail if called from different async context)
-        from src.utils.tracking.tool_usage import get_tool_tracker
-        tracker = get_tool_tracker()
-        tool_usage = tracker.get_summary() if tracker else None
-
-        # Cache result for future calls (enables cross-context access)
-        if tool_usage is not None:
-            self._tool_usage_result = tool_usage
-            logger.debug(
-                f"[RunSSEProducer] Retrieved and cached tool usage for thread_id={self.thread_id}: "
-                f"{len(tool_usage)} tool types, {sum(tool_usage.values())} total calls - {tool_usage}"
-            )
-        else:
-            logger.debug(f"[RunSSEProducer] No tool usage found for thread_id={self.thread_id}")
-
-        return tool_usage
+        """Tool name to count so far, or None when the run is not tracked.
+        Read off the run's own tracker: the task that settles a run does not
+        share the context it streamed in."""
+        return self.tool_tracker.get_summary() if self.tool_tracker else None
 
 
 def _message_writes(update: dict) -> Iterator[list]:
