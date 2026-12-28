@@ -20,7 +20,8 @@ vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'dark' }) 
 
 import FilePanel from '@/pages/ChatAgent/components/FilePanel';
 import { ActiveTabBody } from '@/pages/ChatAgent/components/filePanel/ActiveTabBody';
-import { PACK_TAB_BODIES, liveViewsFor, packTabKind } from '@/pages/ChatAgent/components/filePanel/tabKinds';
+import { liveViewsFor } from '@/pages/ChatAgent/components/filePanel/tabKinds';
+import { PACK_TAB_BODIES, packTabKind } from '@/lib/packTabs';
 import { packTabView } from '@/pages/ChatAgent/components/filePanel/tabViews';
 import { panelWidthFor, panelWidthKind } from '@/pages/ChatAgent/components/filePanel/panelWidths';
 import { useFileTabs, threadTabsStorageKey, type FileTab } from '@/pages/ChatAgent/components/filePanel/useFileTabs';

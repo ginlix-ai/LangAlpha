@@ -8,7 +8,7 @@ import { fileGlyph } from './fileMeta';
 import { isHtmlFile } from '../../utils/filePaths';
 import { getCompletedRowTitle, getCompletedSummary, getToolIcon, isTaskTool } from '../toolDisplayConfig';
 import { isOnLoan, type FileTab } from './useFileTabs';
-import { packTabKind } from './tabKinds';
+import { packTabKind } from '@/lib/packTabs';
 import type { DriveTabSpec } from './types';
 import { fillLocation } from '@/lib/driveLinks';
 import { nameOf, parentOf } from '@/pages/Drive/drivePaths';

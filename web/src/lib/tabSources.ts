@@ -12,7 +12,7 @@ let merged: Sources | undefined;
  * Every pack's sources by the tab kind they serve, then by name, merged on
  * first read: a kind that reads them is itself in a file panel part, so a merge
  * at this module's load would read the parts while they are still loading. The
- * panel's tables read it at their own load (`tabKinds.ts`), which is where a
+ * tab kinds' table reads it at its own load (`packTabs.ts`), which is where a
  * clash fails.
  */
 export function tabSources(): Sources {

@@ -10,7 +10,7 @@ import type { CommentUi } from '../viewers/html/comments/useCommentUi';
 import { CommentStoreContext, type CommentStore } from '../viewers/html/comments/commentStore';
 import { BrowserViewer } from '../viewers/BrowserViewer';
 import { StoreTab } from './StoreTab';
-import { PACK_TAB_BODIES } from './tabKinds';
+import { PACK_TAB_BODIES } from '@/lib/packTabs';
 import { FileViewer, type FileViewerProps } from './FileViewer';
 import { EmptyTab } from './EmptyTab';
 import { DeferredRunsStatus } from '../chatView/DeferredRunsStatus';
