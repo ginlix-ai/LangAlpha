@@ -122,23 +122,33 @@ function filledInstruction(form: FormState): string {
   return INSTRUCTION_RULES.reduce((text, rule) => rule.fill(form, text), form.instruction);
 }
 
+/** What is wrong with a one-time run's moment, by its message. `initial` is
+ *  what an edit opened with: a moment left alone is not the edit's to judge,
+ *  so a finished run can still be renamed. */
+export function onceProblem(
+  form: FormState,
+  now: number,
+  initial?: FormState,
+): 'automation:onceHint' | 'automation:oncePassed' | null {
+  if (form.trigger_type !== 'once' || form.next_run_at === initial?.next_run_at) return null;
+  const at = Date.parse(form.next_run_at);
+  if (Number.isNaN(at)) return 'automation:onceHint';
+  return at <= now ? 'automation:oncePassed' : null;
+}
+
 /**
  * The server's own rules, checked before the round trip so the reader gets
  * a sentence and the field instead of a 422. `initial` is what an edit
- * opened with: a one-time moment left alone is not the edit's to judge, so
- * a finished run can still be renamed. The place picker offers All
- * workspaces beside the workspaces, so a missing place is asked for as either.
+ * opened with (`onceProblem`). The place picker offers All workspaces beside
+ * the workspaces, so a missing place is asked for as either.
  */
 export function validateForm(
   form: FormState,
   now = Date.now(),
   initial?: FormState,
 ): FormProblem | null {
-  if (form.trigger_type === 'once' && form.next_run_at !== initial?.next_run_at) {
-    const at = Date.parse(form.next_run_at);
-    if (Number.isNaN(at)) return { messageKey: 'automation:onceHint', section: 'when' };
-    if (at <= now) return { messageKey: 'automation:oncePassed', section: 'when' };
-  }
+  const once = onceProblem(form, now, initial);
+  if (once) return { messageKey: once, section: 'when' };
   const kindProblem = triggerForm(form.trigger_type)?.validate(form);
   if (kindProblem) return kindProblem;
   for (const rule of INSTRUCTION_RULES) {

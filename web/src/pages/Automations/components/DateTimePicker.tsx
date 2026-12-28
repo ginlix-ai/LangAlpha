@@ -29,6 +29,8 @@ interface DateTimePickerProps {
   onChange: (iso: string) => void;
   /** The IANA zone whose clock the days and times are read on. */
   timeZone: string;
+  /** The moment set has gone, so the panel asks for a later one. */
+  passed?: boolean;
   labelledBy?: string;
 }
 
@@ -44,7 +46,7 @@ interface DateTimePickerProps {
  * field above the list most of all: closing on a quarter hour would hide
  * that any time can be typed there.
  */
-export default function DateTimePicker({ value, onChange, timeZone, labelledBy }: DateTimePickerProps) {
+export default function DateTimePicker({ value, onChange, timeZone, passed, labelledBy }: DateTimePickerProps) {
   const { t } = useTranslation();
   const locale = useLocale();
   const valueId = useId();
@@ -73,16 +75,24 @@ export default function DateTimePicker({ value, onChange, timeZone, labelledBy }
     onChange(d.toISOString());
   };
 
+  // Both read the clock as they are clicked: the panel may have been open a while.
   // A day keeps the time already set (nine in the morning before there is
   // one); today with that hour gone takes the next quarter hour instead.
   const pickDay = (day: CalendarDate) => {
-    commit(nextOnDay(day, atTime ?? MORNING, timeZone, now) ?? nextSlot(now));
+    const clicked = new Date();
+    commit(nextOnDay(day, atTime ?? MORNING, timeZone, clicked) ?? nextSlot(clicked));
   };
 
-  // A time keeps the day already set (today before there is one); a time
-  // that has passed on that day means the same time the next day.
+  // A time keeps the day already set, even one it has passed on: the reader
+  // chose that day, so `passed` says so rather than the day moving. Before a
+  // day is set it is the next time the clock reads it, today or tomorrow.
   const pickTime = (time: TimeOfDay) => {
-    commit(nextOnDay(atDay ?? today, time, timeZone, now) ?? instantAt(today.add({ days: 1 }), time, timeZone));
+    const clicked = new Date();
+    const clickedDay = dayIn(clicked, timeZone);
+    commit(
+      nextOnDay(atDay ?? clickedDay, time, timeZone, clicked) ??
+        instantAt(atDay ?? clickedDay.add({ days: 1 }), time, timeZone),
+    );
   };
 
   const firstOpen = nextSlot(now, 1);
@@ -149,7 +159,12 @@ export default function DateTimePicker({ value, onChange, timeZone, labelledBy }
             </div>
           </div>
           <div className="automation-moment-foot">
-            <span className="automation-mono automation-moment-zone">{formatTimezoneName(timeZone, locale)}</span>
+            {/* The panel covers the form's own line, so it says it here too. */}
+            {passed ? (
+              <span role="alert" className="automation-moment-passed">{t('automation:oncePassed')}</span>
+            ) : (
+              <span className="automation-mono automation-moment-zone">{formatTimezoneName(timeZone, locale)}</span>
+            )}
             <button type="button" className="automation-moment-done" onClick={() => setOpen(false)}>
               {t('common.done')}
             </button>
