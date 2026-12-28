@@ -19,11 +19,12 @@ concurrency:
 
 jobs:
   claude:
-    # Allow pull_request_review to pass through for inline comment checking
+    # A review's inline comments arrive as pull_request_review_comment events of
+    # their own, so for the review itself only its body is read.
     if: |
       (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
       (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review') ||
+      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
       (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -47,41 +48,8 @@ jobs:
           # anything Claude runs could read it.
           persist-credentials: false
 
-      - name: Check review comments for @claude
-        id: check_review
-        if: github.event_name == 'pull_request_review'
-        run: |
-          # Fetch all inline comments from this review
-          echo "Fetching review comments..."
-          REVIEW_COMMENTS=$(gh api \
-            "repos/$REPO/pulls/$PR_NUMBER/reviews/$REVIEW_ID/comments" \
-            --jq '.[].body' 2>/dev/null || echo "")
-
-          # Combine the review body (passed via env so it is never interpolated
-          # into this script) with the inline comments, then check for @claude.
-          ALL_TEXT="$REVIEW_COMMENTS $REVIEW_BODY"
-
-          if echo "$ALL_TEXT" | grep -q "@claude"; then
-            echo "has_claude=true" >> "$GITHUB_OUTPUT"
-            echo "Found @claude in review"
-          else
-            echo "has_claude=false" >> "$GITHUB_OUTPUT"
-            echo "No @claude found in review"
-          fi
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REVIEW_BODY: ${{ github.event.review.body }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          REVIEW_ID: ${{ github.event.review.id }}
-
       - name: Run Claude Code
         id: claude
-        if: |
-          (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
-          (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
-          (github.event_name == 'pull_request_review' && steps.check_review.outputs.has_claude == 'true') ||
-          (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

@@ -8,9 +8,6 @@ name: Sandbox Integration Tests
 # server code driving it, the dependency lock (a Daytona SDK bump), and the
 # tests and fixtures themselves. Nightly runs the full Daytona tier, slow tests
 # included, to catch provider drift no change triggers.
-#
-# fork-integration.yml keeps the same list for forks;
-# tests/unit/ci/test_workflow_paths.py fails when the two drift.
 on:
   pull_request:
     branches: [main]
@@ -126,8 +123,8 @@ jobs:
 
   # -----------------------------------------------------------------------
   # Daytona: the production provider (~5 min)
-  # Same-repo PRs, pushes to main and nightly; fork PRs run it through
-  # fork-integration.yml, which can read the key. A Dependabot PR is skipped:
+  # Same-repo PRs, pushes to main and nightly. A fork's PR has no key, so its
+  # change first meets Daytona on main. A Dependabot PR is skipped:
   # GitHub gives its runs no secrets, so the job could only fail on the empty
   # key, and an action bump that reaches this job is first run by the push to
   # main. Postgres and Redis are for the message hot path. A Daytona outage

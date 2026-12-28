@@ -7,7 +7,9 @@ name: Helper
 # HELPER_SIGN_IDENTITY names one.
 
 on:
+  # Only main: a branch with a pull request would run everything twice.
   push:
+    branches: [main]
     paths: [helper/**, web/src/lib/__tests__/__fixtures__/inventory.json, .github/workflows/helper.yml]
   pull_request:
     paths: [helper/**, web/src/lib/__tests__/__fixtures__/inventory.json, .github/workflows/helper.yml]
