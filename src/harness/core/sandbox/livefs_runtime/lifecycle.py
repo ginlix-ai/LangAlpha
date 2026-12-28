@@ -405,6 +405,8 @@ def _launch(
     command = [sys.executable, "-S", "-m", __package__, serve, "--root", args.root, "--mount", served]
     if serve == "drive-serve" and getattr(args, "spaces", None):
         command.extend(["--spaces", args.spaces])
+    if serve == "drive-serve" and getattr(args, "shared_disk", False):
+        command.append("--shared-disk")
     child = subprocess.Popen(
         [*command, "--gated"] if gate else command,
         stdin=subprocess.PIPE if gate else subprocess.DEVNULL,

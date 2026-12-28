@@ -83,7 +83,7 @@ def is_text(data: bytes) -> bool:
 KNOBS = {
     "quota": int, "file_cap": int, "busy_writes": int, "drop_writes": int, "drop_after": int,
     "status_writes": list, "stall_writes": float, "stall_content": float, "answer_delay": float,
-    "feed_hold": bool, "notices_down": bool, "blob_base": str, "link_life": int, "link_told": int,
+    "feed_hold": bool, "notices_down": bool, "blob_base": str, "link_life": int, "link_told": int, "source_down": bool,
     "part_size": int, "verify_s": float, "upload_cap": int, "abort_verifying": bool, "status_fails": int,
     "reopen_part": int, "fail_ends": list, "open_cap": int,
 }
@@ -163,6 +163,8 @@ class Drive:
         #: link sooner than it was told is what a reader waiting long meets.
         self.link_life = 900
         self.link_told = 0
+        #: ``source`` answers as a proxy does while the server restarts.
+        self.source_down = False
         #: Bytes the ``content`` route sent.
         self.content_bytes = 0
         #: Notices the daemon sent, in order.
@@ -775,6 +777,8 @@ class Handler(BaseHTTPRequestHandler):
                 with drive.lock:
                     drive.content_bytes += end - start
                 return None
+            if action == "source" and method == "GET" and drive.source_down:
+                return self._json(502, {"error": "bad gateway"})
             if action == "source" and method == "GET":
                 src, size = drive.file_of(q["sha256"])
                 if not drive.blob_base:

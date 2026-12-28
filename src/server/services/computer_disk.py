@@ -7,6 +7,10 @@ beneath it do not count against it. Levels are set by free bytes alone, because
 what fails at the edge is an absolute amount (an install, a download, a temp
 file), not a percentage of a disk whose size depends on the tier.
 
+The Drive mount caches the large files it reads on that disk and gives them back
+within about a second of anything else needing the room, so the reading counts
+them as free: a computer that has read a dataset is not a full one.
+
 Pure functions only; taking a reading is ``ComputerManager.refresh_computer_disk``.
 """
 
@@ -17,6 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional
 
+from harness.core.sandbox.livefs_runtime.protocol import DRIVE_RECLAIMABLE
 from src.server.models.computer import ComputerDisk, DiskLevel, WorkspaceStorage
 
 _KIB = 1024
@@ -45,6 +50,10 @@ STORAGE_BREAKDOWN_MAX_AGE_SECONDS = 60
 _DF_TIMEOUT = 10
 _DU_TIMEOUT = 20
 _SPLIT = "---du---"
+# Leads the line with the bytes the Drive's cache would give back. A number
+# older than a minute was left by a mount that is gone, and none is read.
+_CACHE = "drive-cache"
+_CACHE_COMMAND = f"echo {_CACHE} $(find {DRIVE_RECLAIMABLE} -maxdepth 0 -type f -mmin -1 -exec head -c 20 {{}} + 2>/dev/null)"
 
 
 def disk_breakdown_key(computer_id: str) -> str:
@@ -121,7 +130,13 @@ class DiskReading:
 
 def parse_df(stdout: str) -> Optional[DiskReading]:
     """Parse ``df -Pk``: a header, then filesystem, size, used, available
-    (KiB), capacity and mount point."""
+    (KiB), capacity and mount point; and after it the Drive cache's line,
+    whose bytes count as free."""
+    cached = 0
+    for line in stdout.strip().splitlines():
+        name, _, value = line.partition(" ")
+        if name == _CACHE and value.strip().isdigit():
+            cached = int(value)
     for line in stdout.strip().splitlines()[1:]:
         parts = line.split()
         # A filesystem name or mount point may hold spaces, so the numbers are
@@ -130,7 +145,12 @@ def parse_df(stdout: str) -> Optional[DiskReading]:
             numbers = parts[i : i + 3]
             if all(p.isdigit() for p in numbers) and parts[i + 3].endswith("%"):
                 total, used, free = (int(p) * _KIB for p in numbers)
-                return DiskReading(total_bytes=total, used_bytes=used, free_bytes=free)
+                # The mount writes its number every two seconds: never more
+                # than what is used.
+                cached = min(cached, used)
+                return DiskReading(
+                    total_bytes=total, used_bytes=used - cached, free_bytes=free + cached
+                )
     return None
 
 
@@ -152,7 +172,7 @@ def disk_command(root_dir: str, *, breakdown: bool) -> tuple[str, int]:
     """One shell command for the reading, and the exec timeout it needs."""
     root = shlex.quote(root_dir.rstrip("/") or "/")
     # KiB and POSIX columns, which BSD df (a macOS machine) reads as GNU does.
-    df = f"df -Pk {root}"
+    df = f"df -Pk {root}; {_CACHE_COMMAND}"
     if not breakdown:
         return df, _DF_TIMEOUT
     # Real directories only, on the root's filesystem: an agent's symlink to

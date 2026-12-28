@@ -27,7 +27,12 @@ When a save is refused because the Drive is full, tell the user: they can delete
 
 ## Reading
 
-Read shows text, PDFs and images. For anything else (a spreadsheet, a parquet file), open it with code at the same path where Bash reaches the Drive. Code reads it in place, fetching only the parts it touches, so query a large dataset where it sits (DuckDB or Polars on a Parquet or CSV file) rather than copying it first. Where Bash does not reach the Drive, copy it out with `la drive get models/model.xlsx -o task/model.xlsx`; run it again to continue an interrupted download.
+Read shows text, PDFs and images. For anything else (a spreadsheet, a parquet file), open it with code at the same path where Bash reaches the Drive. Code reads it in place, fetching only the parts it touches, so query a large dataset where it sits (DuckDB or Polars on a Parquet or CSV file) rather than copying it first. What it fetches stays cached on the computer while there is room, so the next pass over the same file is quick. Where Bash does not reach the Drive, copy it out with `la drive get models/model.xlsx -o task/model.xlsx`; run it again to continue an interrupted download.
+
+A dataset of gigabytes is read at the speed of the network, so what a query fetches decides how long it takes:
+
+- Write it as Parquet with about a million rows to a row group (`ROW_GROUP_SIZE 1000000` in DuckDB's `COPY`), sorted by the column you filter on most, and split by year or month past a few gigabytes. Name the columns you need rather than `SELECT *`.
+- Save an aggregate you will use again (daily bars built from minute bars) as a file of its own, and run each variant of an analysis on that.
 
 ## Search
 

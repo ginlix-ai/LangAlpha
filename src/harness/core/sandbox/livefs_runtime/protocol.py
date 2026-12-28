@@ -20,6 +20,12 @@ MOUNT = "/mnt/livefs"
 #: points at.
 GENERATIONS = "/mnt/.livefs"
 
+#: One number: the bytes of the computer root's disk that the Drive mount's
+#: cache holds and gives back as soon as anything else needs them. Written
+#: every few seconds while the mount runs, so an old one means nothing, and
+#: where any user can read it, since a disk reading runs as the computer's own.
+DRIVE_RECLAIMABLE = "/run/livefs-drive-reclaimable"
+
 #: The server's endpoint; each action is a path under it (``/list``, ``/write``).
 PREFIX = "/api/v1/livefs"
 

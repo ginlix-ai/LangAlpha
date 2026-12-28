@@ -4,7 +4,11 @@
 - a 5 GB file read end to end through a store on a 3 GiB disk with a budget
   near 500 MB: right bytes, the disk never filled, the budget never passed;
 - a read ahead cancelled when its reader stops, its claim given back;
-- a fetch cut off part way leaves nothing behind;
+- fetches cut off part way, a hundred of them, and the read still right;
+- a program filling the disk under a full cache gets its room, whole, even
+  while a file of gigabytes is being checked against its digest;
+- a store that answers "slow down" for seconds, and a server that is down when
+  a link comes due for renewal, fail no read;
 - a file replaced while a reader is partway through: that reader, and one
   starting meanwhile, see only the old version; once they are done the new
   one shows; a version the server no longer holds fails, never turns into
@@ -27,9 +31,10 @@ import os
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 
 from checks import Results, case
-from fixtures import BLOB, PRIVATE, TOP, USER, Env, drop_caches, log, sh, wait_for
+from fixtures import BLOB, DRIVE_RECLAIMABLE, PRIVATE, TOP, USER, Env, as_user, drop_caches, log, sh, wait_for
 from fixtures import blob as _blob
 
 DATA = "/var/tmp/drive_large/data"
@@ -191,13 +196,13 @@ def ahead_cancelled(r: Results, env: Env) -> None:
 
 @case("blocks")
 def cut_fetch_leaves_nothing(r: Results, env: Env) -> None:
-    """Fetches cut off part way: their partial bytes punched out, the read
-    sent again, the right bytes in the end."""
+    """Fetches cut off part way go on from where they stopped: the reader
+    sees none of it, and nothing is held twice or left over."""
     _links(env, True)
     _import(env, "blocks/v1.bin", "v1.bin")
     _restart(env, {"binary_budget": 2 * GiB})
     wait_for(lambda: os.path.exists(f"{TOP}/blocks/v1.bin"), 30, 0.2)
-    _blob("POST", "/admin/net", {"ttfb": 0.0, "rate": 0, "connect": 0.0, "cut_after": 3 * MiB, "cuts": 6})
+    _blob("POST", "/admin/net", {"ttfb": 0.0, "rate": 0, "connect": 0.0, "cut_after": 3 * MiB, "cuts": 100})
     drop_caches()
     out = _hash_as_user(f"{TOP}/blocks/v1.bin").communicate(timeout=600)[0].strip()
     stats = _blob("GET", "/admin/stats")
@@ -205,9 +210,8 @@ def cut_fetch_leaves_nothing(r: Results, env: Env) -> None:
     again = _hash_as_user(f"{TOP}/blocks/v1.bin").communicate(timeout=600)[0].strip()
     b = _blocks(env)
     used = _binaries_allocated(f"{PRIVATE}/store/objects")
-    r.pin("fetches were cut", stats.get("cut", 0) > 0, f"{stats.get('cut')} cut")
-    r.pin("the file read right after cuts", out == _sha("v1.bin") or out.startswith("error"),
-          out[:40])
+    r.pin("fetches were cut", stats.get("cut", 0) >= 20, f"{stats.get('cut')} cut")
+    r.pin("the file read right through the cuts", out == _sha("v1.bin"), out[:40])
     r.pin("read again with the fault cleared, the file is whole", again == _sha("v1.bin"), again[:40])
     r.pin("nothing of a cut fetch is held", abs(used - (b.get("held") or 0)) <= 8 * MiB and b.get("claimed") == 0,
           f"disk {used / 1e6:.0f} MB, counted {(b.get('held') or 0) / 1e6:.0f} MB, claimed {b.get('claimed')}")
@@ -375,7 +379,7 @@ def gone_version_fails(r: Results, env: Env) -> None:
 def link_runs_out(r: Results, env: Env) -> None:
     """Links that last 3 s, a read that takes longer: asked for again, the
     bytes right. Then the same file through the server's route."""
-    _blob("POST", "/admin/net", {"ttfb": 0.0, "rate": 20e6, "connect": 0.0})
+    _blob("POST", "/admin/net", {"ttfb": 0.0, "rate": 5e6, "connect": 0.0})
     _links(env, True, life=3)
     _import(env, "blocks/link.bin", "v1.bin")
     _restart(env, {"binary_budget": 2 * GiB})
@@ -430,3 +434,293 @@ def link_runs_out_while_a_reader_waits(r: Results, env: Env) -> None:
     r.pin("the old link was refused and a fresh one asked for", bool(refused) and ops.get("source", 0) >= 2,
           f"refused {refused}, source {ops.get('source')}")
     _links(env, True, life=900)
+
+
+def _write_beside(store: str, size: int, rate: float) -> str:
+    """Another program writing ``size`` bytes on the cache's disk, at ``rate``
+    a second (300e6 is about what a cloud computer's disk takes)."""
+    code = (
+        "import os,time\n"
+        f"f=open({store + '/other-program'!r},'wb'); b=os.urandom(8<<20); t=time.monotonic()\n"
+        "try:\n"
+        f"  for i in range({size >> 23}):\n"
+        f"    f.write(b); f.flush(); time.sleep(max(0, t+(i+1)*(8<<20)/{rate}-time.monotonic()))\n"
+        "  print('wrote all')\n"
+        "except OSError as e:\n"
+        "  print('error', e.errno, 'after', i * 8, 'MiB')\n"
+    )
+    return subprocess.run(["python3", "-c", code], capture_output=True, text=True).stdout.strip()
+
+
+def _reclaimable() -> int | None:
+    """What a disk reading would count as free, read as it is: by the
+    computer's own user."""
+    said = as_user(f"cat {DRIVE_RECLAIMABLE}", check=False).stdout.strip()
+    return int(said) if said.isdigit() else None
+
+
+@case("blocks")
+def the_cache_gives_way_to_another_program(r: Results, env: Env) -> None:
+    """A cache grown to its share of a 4 GiB disk, on its own budget, and a
+    program then writing 3 GiB beside it: the program finishes, the cache
+    shrinks, and the file it held still reads right."""
+    _blob("POST", "/admin/net", {"ttfb": 0.0, "rate": 0, "connect": 0.0})
+    _links(env, True)
+    _import(env, "blocks/big.bin", "big.bin")
+    store = f"{PRIVATE}/store"
+    env.mount.stop()
+    sh(["sh", "-c", f"rm -rf {store}; mkdir -p {store}"])
+    sh(["mount", "-t", "tmpfs", "-o", "size=4g", "tmpfs", store], check=True)
+    try:
+        env.mount.start({"warm": False}, wait_ready=True)
+        wait_for(lambda: os.path.exists(f"{TOP}/blocks/big.bin"), 30, 0.2)
+        drop_caches()
+        first = _hash_as_user(f"{TOP}/blocks/big.bin").communicate(timeout=1800)[0].strip()
+        full = _blocks(env)
+        wrote = _write_beside(store, 3 * GiB, 300e6)
+        after = _blocks(env)
+        r.pin("the cache took its share of the disk", (full["held"] or 0) > 2 * GiB, json.dumps(full))
+        r.pin("another program's 3 GiB fit beside it", wrote == "wrote all", wrote)
+        r.pin("the cache gave its room back", (after["held"] or 0) < (full["held"] or 0) - GiB, json.dumps(after))
+        drop_caches()
+        again = _hash_as_user(f"{TOP}/blocks/big.bin").communicate(timeout=1800)[0].strip()
+        r.pin("the file reads right before and after", first == again == _sha("big.bin"), f"{first[:16]} {again[:16]}")
+        wait_for(lambda: _reclaimable() == 0, 10, 0.5)
+        r.pin("a cache on another disk frees nothing for the computer's", _reclaimable() == 0, f"{_reclaimable()}")
+    finally:
+        env.mount.stop()
+        sh(["umount", "-l", store])
+        env.mount.start({"warm": False}, wait_ready=True)
+
+
+@case("blocks")
+def a_file_being_checked_gives_way(r: Results, env: Env) -> None:
+    """The last block of a 5 GiB file has landed and its digest is being
+    checked, on a CPU shared with other work, when a program fills the disk:
+    the room comes back before the check would have ended."""
+    _blob("POST", "/admin/net", {"ttfb": 0.0, "rate": 0, "connect": 0.0})
+    _links(env, True)
+    _import(env, "blocks/big.bin", "big.bin")
+    store = f"{PRIVATE}/store"
+    env.mount.stop()
+    sh(["sh", "-c", f"rm -rf {store}; mkdir -p {store}"])
+    image = "/var/tmp/checked.img"  # a disk of its own: more than the container's memory
+    sh(f"truncate -s 10G {image} && mkfs.ext4 -q {image} && mount -o loop {image} {store}", check=True)
+    hogs: list[subprocess.Popen] = []
+    try:
+        env.mount.start({"warm": False}, wait_ready=True)
+        wait_for(lambda: os.path.exists(f"{TOP}/blocks/big.bin"), 30, 0.2)
+        drop_caches()
+        daemon = sh("pgrep -f drive-serve").stdout.split()
+        out = _hash_as_user(f"{TOP}/blocks/big.bin").communicate(timeout=1800)[0].strip()
+        cpu = str(min(os.sched_getaffinity(0)))
+        for pid in daemon:
+            sh(["taskset", "-acp", cpu, pid], check=True)
+        hogs = [subprocess.Popen(["taskset", "-c", cpu, "sh", "-c", "while :; do :; done"]) for _ in range(6)]
+        before, held = _ops(env).get("promoted", 0), _blocks(env)["held"]
+        wrote = _write_beside(store, 6 * GiB, 600e6)
+        ops = _ops(env)
+        # Every block here and the file not whole yet: only the check is left.
+        r.pin("the file was still being checked when the program began, the CPU shared",
+              before == 0 and held == 5 * GiB and all(hog.poll() is None for hog in hogs),
+              f"{before} promoted, {held} held")
+        r.pin("a program's 6 GiB fit beside a file being checked", wrote == "wrote all", wrote)
+        r.pin("the cache gave room back", ops.get("yielded_bytes", 0) > 0, f"{ops.get('yielded_bytes')}")
+        for hog in hogs:
+            hog.kill()
+        again = _hash_as_user(f"{TOP}/blocks/big.bin").communicate(timeout=1800)[0].strip()
+        r.pin("the file reads right before and after its check", out == again == _sha("big.bin"),
+              f"{out[:16]} {again[:16]}")
+    finally:
+        for hog in hogs:
+            hog.kill()
+        env.mount.stop()
+        sh(["umount", "-l", store])
+        os.unlink(image)
+        env.mount.start({"warm": False}, wait_ready=True)
+
+
+@case("blocks")
+def a_disk_reading_sees_the_cache(r: Results, env: Env) -> None:
+    """On the computer's own disk, its user reads what the cache would give
+    back; taken down, the mount leaves no number."""
+    _blob("POST", "/admin/net", {"ttfb": 0.0, "rate": 0, "connect": 0.0})
+    _links(env, True)
+    _import(env, "blocks/v1.bin", "v1.bin")
+    _restart(env, {"binary_budget": 2 * GiB})
+    wait_for(lambda: os.path.exists(f"{TOP}/blocks/v1.bin"), 30, 0.2)
+    _hash_as_user(f"{TOP}/blocks/v1.bin").communicate(timeout=600)
+    wait_for(lambda: (_reclaimable() or 0) >= 256 * MiB, 10, 0.5)
+    r.pin("the computer's user reads the cache's size", (_reclaimable() or 0) >= 256 * MiB, f"{_reclaimable()}")
+
+
+@case("blocks")
+def a_store_busy_for_seconds(r: Results, env: Env) -> None:
+    """Every request to the store is answered 503 for 4 s, twice, in the
+    middle of a read."""
+    _blob("POST", "/admin/net", {"ttfb": 0.0, "rate": 1e6, "connect": 0.0})
+    _links(env, True)
+    _import(env, "blocks/busy.bin", "v1.bin")
+    _restart(env, {"binary_budget": 2 * GiB})
+    path = f"{TOP}/blocks/busy.bin"
+    wait_for(lambda: os.path.exists(path), 30, 0.2)
+    drop_caches()
+    reader = _hash_as_user(path)
+    going = []
+    for _ in range(2):
+        time.sleep(2)
+        going.append(reader.poll() is None)
+        _blob("POST", "/admin/net", {"busy_until": time.time() + 4})
+        time.sleep(4)
+    out = reader.communicate(timeout=600)[0].strip()
+    ops = _ops(env)
+    r.pin("the read met the busy store", bool(ops.get("link_503")), f"{ops.get('link_503')} answers, {going}")
+    r.pin("a store busy for seconds fails no read", out == _sha("v1.bin"), out[:40])
+    _blob("POST", "/admin/net", {"ttfb": 0.0, "rate": 0, "connect": 0.0, "busy_until": 0})
+
+
+@case("blocks")
+def a_server_down_when_a_link_is_due(r: Results, env: Env) -> None:
+    """Links last 90 s and the server is down from 20 s to 75 s into a slow
+    read, across the time any daemon would renew them."""
+    _blob("POST", "/admin/net", {"ttfb": 0.0, "rate": 0, "connect": 0.0})
+    _links(env, True, life=90)
+    _import(env, "blocks/away.bin", "v1.bin")
+    _restart(env, {"binary_budget": 2 * GiB})
+    path = f"{TOP}/blocks/away.bin"
+    wait_for(lambda: os.path.exists(path), 30, 0.2)
+    drop_caches()
+    reader = _hash_as_user(path, delay=2.0)  # 64 chunks of 4 MiB: about 130 s
+    time.sleep(20)
+    env.server.admin("POST", "limits", body=json.dumps({"source_down": True}).encode())
+    time.sleep(55)
+    env.server.admin("POST", "limits", body=json.dumps({"source_down": False}).encode())
+    out = reader.communicate(timeout=600)[0].strip()
+    ops = _ops(env)
+    r.pin("a renewal failed, and a later one did not", ops.get("source_failed", 0) > 0 and ops.get("source", 0) >= 2,
+          f"source {ops.get('source')} failed {ops.get('source_failed')}")
+    r.pin("a server down when a link is due fails no read", out == _sha("v1.bin"), out[:40])
+    _links(env, True, life=900)
+
+
+@case("blocks")
+def a_replaced_daemon_serves_on(r: Results, env: Env) -> None:
+    """A daemon replaced (a release) while a program holds two large files
+    open on it. Reading them it evicts what the new one counted, stores a
+    file and leaves another half read: the new one's number is what the disk
+    holds all the same, and says so alone."""
+    _blob("POST", "/admin/net", {"ttfb": 0.0, "rate": 0, "connect": 0.0})
+    _links(env, True)
+    # Not the size of the file it evicts, or a count left stale looks right.
+    sh(f"cd {DATA} && head -c 200M v2.bin > part.bin && sha256sum part.bin | cut -c1-64 > part.bin.sha256", check=True)
+    for path, name in (("on1", "v1.bin"), ("on2", "part.bin"), ("on3", "big.bin")):
+        _import(env, f"blocks/{path}.bin", name)
+    _restart(env, {"binary_budget": 300 * MiB})
+    paths = [f"{TOP}/blocks/on{n}.bin" for n in (1, 2, 3)]
+    wait_for(lambda: all(os.path.exists(p) for p in paths), 30, 0.2)
+    drop_caches()
+    _hash_as_user(paths[0]).communicate(timeout=600)
+    wait_for(lambda: _reclaimable() == 256 * MiB, 15, 0.5)
+    before = _reclaimable()
+    code = ("import hashlib,sys\n"
+            f"a,b=[open(p,'rb') for p in {paths[1:]!r}]\n"
+            "sys.stdin.readline(); h=hashlib.sha256()\n"
+            f"while c:=a.read({4 * MiB}): h.update(c)\n"
+            "print(h.hexdigest(), flush=True)\n"
+            f"sys.stdin.readline(); b.read({20 * MiB}); print('part', flush=True)\n"
+            "sys.stdin.readline()\n")
+    reader = subprocess.Popen(["runuser", "-u", USER, "--", "python3", "-c", code],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+    def go() -> str:
+        reader.stdin.write("\n")
+        reader.stdin.flush()
+        return reader.stdout.readline().strip()
+
+    def says(held: Callable[[], int]) -> tuple[bool, list]:
+        """Its number settles on what the disk holds, and stays there."""
+        wait_for(lambda: _reclaimable() == held(), 20, 0.5)
+        seen = {(_reclaimable(), time.sleep(0.5))[0] for _ in range(12)}
+        return seen == {held()}, [sorted(x or 0 for x in seen), held()]
+
+    objects = f"{PRIVATE}/store/objects"
+
+    def whole() -> int:
+        return sum(os.stat(os.path.join(top, name)).st_size for top, _, names in os.walk(objects)
+                   for name in names if "partial" not in top and os.stat(os.path.join(top, name)).st_size > MiB)
+
+    old = env.mount.pid()
+
+    def serving() -> bool:
+        # Ended, it stays in /proc until the container's first process reaps it.
+        try:
+            with open(f"/proc/{old}/cmdline") as f:
+                return bool(f.read())
+        except OSError:
+            return False
+
+    time.sleep(1)
+    with open(f"{PRIVATE}/state.json", "w") as f:
+        f.write("{}")  # what a release changes: the code the daemon runs is not the current one
+    env.mount.start({"warm": False, "binary_budget": 2 * GiB}, wait_ready=True)
+    time.sleep(62)  # what was used within the last minute is not evicted for the budget's sake
+    r.pin("the old daemon serves on beside the new one", serving() and env.mount.pid() != old)
+    digest = go()
+    r.pin("the file open on it reads right", digest == _sha("part.bin"), digest[:24])
+    ok, detail = says(whole)
+    r.pin("the number is what the disk holds after the old one evicted and stored",
+          ok and before == 256 * MiB and whole() == 200 * MiB,
+          f"{before} before, then {detail}")
+    go()
+    part = _allocated(f"{objects}/partial")
+    go()
+    wait_for(lambda: not serving(), 30, 0.1)
+    left = _allocated(f"{objects}/partial")
+    r.pin("a file it read in part goes with it", part > MiB > left and not serving(),
+          f"{part} bytes, then {left}; serving {serving()}")
+    env.mount.start({"warm": False}, wait_ready=True)
+
+
+@case("blocks")
+def the_drive_goes_off_while_files_are_open(r: Results, env: Env) -> None:
+    """A program part way through one large file, a second open and not read
+    yet, when the Drive is turned off: the daemon serves both to the end,
+    then leaves nothing in the store."""
+    _blob("POST", "/admin/net", {"ttfb": 0.0, "rate": 0, "connect": 0.0})
+    _import(env, "blocks/off1.bin", "v1.bin")
+    _import(env, "blocks/off2.bin", "v2.bin")
+    _restart(env, {"binary_budget": 2 * GiB})
+    paths = [f"{TOP}/blocks/off{n}.bin" for n in (1, 2)]
+    wait_for(lambda: all(os.path.exists(p) for p in paths), 30, 0.2)
+    drop_caches()
+
+    def held() -> int:
+        return sum(len(names) for _, _, names in os.walk(f"{PRIVATE}/store/objects"))
+
+    code = ("import hashlib,time\n"
+            f"files=[open(p,'rb') for p in {paths!r}]\n"
+            f"start=files[0].read({4 * MiB}); print('open', flush=True)\n"
+            "for f in files:\n"
+            "  h=hashlib.sha256(start); start=b''\n"
+            "  try:\n"
+            f"    while b:=f.read({4 * MiB}):\n"
+            "      h.update(b); time.sleep(0.1)\n"
+            "    print(h.hexdigest(), flush=True)\n"
+            "  except OSError as e:\n"
+            "    print('error', e.errno, flush=True)\n"
+            "time.sleep(5)\n")
+    reader = subprocess.Popen(["runuser", "-u", USER, "--", "python3", "-c", code],
+                              stdout=subprocess.PIPE, text=True)
+    opened = reader.stdout.readline().strip()
+    env.mount.run("drive-stop")
+    first = reader.stdout.readline().strip()
+    second = reader.stdout.readline().strip()
+    during, said = held(), _reclaimable()
+    reader.wait(60)
+    r.pin("files open when the Drive goes off are read to their end",
+          [opened, first, second] == ["open", _sha("v1.bin"), _sha("v2.bin")], f"{first[:24]} {second[:24]}")
+    r.pin("it says no more what the cache would give back", said is None, f"{said}")
+    ended = wait_for(lambda: env.mount.pid() is None, 30, 0.1)
+    r.pin("nothing is left in the store once its daemon ends", bool(ended) and during > 0 and held() == 0,
+          f"held {held()}, {during} while the program had them open")
+    env.mount.start({"warm": False}, wait_ready=True)

@@ -89,18 +89,15 @@ class Reads:
         """A file's whole head, for a writer starting from it."""
         sha = entry.sha256
         assert sha is not None
-        if not self.cache.has(sha):
+        data = self._held(sha, entry.size, 0)
+        if data is None:
             self.counts["fetch"] += 1
             if entry.is_text:
                 with contextlib.suppress(Refused):
                     self.fetch_texts(space, [entry])
-            if not self.cache.has(sha):
-                with self._mu:
-                    spilled = self._spill.get(sha)
-                if spilled is not None:
-                    return spilled
-                self._keep(sha, self.client.content(space.ref, sha), text=entry.is_text)
-        data = self._held(sha, entry.size, 0)
+                data = self._held(sha, entry.size, 0)
+        if data is None:
+            data = self._by_digest(space, entry, entry.size, 0)
         if data is None or len(data) != entry.size:
             raise fail(errno.EIO)
         return data
@@ -146,20 +143,25 @@ class Reads:
                 self._spill.move_to_end(sha)
         return None if spilled is None else spilled[offset : offset + size]
 
-    def _keep(self, sha: str, data: bytes, *, text: bool) -> None:
-        """Into the cache, or memory when the cache has no room for it."""
+    def _keep(self, sha: str, data: bytes, *, text: bool) -> bool:
+        """Into the cache, or memory when the cache has no room for it; False
+        when it is not the content of ``sha``. Not a promise it is still held:
+        the cache gives a binary back as soon as something else needs the disk."""
         if self.cache.put(sha, data, text=text):
-            return
-        if hashlib.sha256(data).hexdigest() != sha or len(data) > SPILL_BYTES:
-            return
+            return True
+        if hashlib.sha256(data).hexdigest() != sha:
+            return False
+        if len(data) > SPILL_BYTES:
+            return True
         with self._mu:
             if sha in self._spill:
-                return
+                return True
             self._spill[sha] = data
             self._spilled += len(data)
             while self._spilled > SPILL_BYTES:
                 _, old = self._spill.popitem(last=False)
                 self._spilled -= len(old)
+        return True
 
     # --- from the server ---------------------------------------------------------
 
@@ -175,14 +177,22 @@ class Reads:
         data = self._held(sha, size, offset)
         if data is None:
             # Text the server now holds other bytes for (``texts`` sends a
-            # file's current head), or a small binary: by its digest, which
-            # the server answers for any version it keeps.
+            # file's current head), or a small binary.
             self.counts["fetch_sha"] += 1
-            self._keep(sha, self.client.content(space.ref, sha), text=entry.is_text)
-            data = self._held(sha, size, offset)
+            data = self._by_digest(space, entry, size, offset)
         if data is None:
             raise fail(errno.EIO)
         return data
+
+    def _by_digest(self, space: Space, entry: Entry, size: int, offset: int) -> bytes | None:
+        """Bytes of a file fetched whole by its digest, which the server
+        answers for any version it keeps; None when what came is not it.
+        Taken from what came, never from the cache, which may have let it go."""
+        assert entry.sha256 is not None
+        whole = self.client.content(space.ref, entry.sha256)
+        if not self._keep(entry.sha256, whole, text=entry.is_text):
+            return None
+        return whole[offset : offset + size]
 
     def _text_batch(self, space: Space, entry: Entry) -> list[Entry]:
         if self.cache.missing_text:

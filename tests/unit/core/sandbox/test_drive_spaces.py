@@ -15,7 +15,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from harness.core.sandbox.livefs_runtime import drive_daemon, lifecycle
+from harness.core.sandbox import drive_mount
+from harness.core.sandbox.livefs_runtime import drive_daemon, lifecycle, protocol
 from harness.core.sandbox.livefs_runtime.drive_client import Refused
 from harness.core.sandbox.livefs_runtime.drive_journal import Journal
 from harness.core.sandbox.livefs_runtime.drive_names import Names
@@ -29,6 +30,41 @@ def test_the_digest_is_of_ids_and_folders_in_any_order():
     assert one == spaces_digest([("b", "team-x"), ("a", "personal")])
     assert one != spaces_digest([("a", "personal"), ("b", "team-y")]), "a rename"
     assert one != spaces_digest([("a", "personal")]), "a team left"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("remote", [True, False])
+async def test_a_sandbox_on_the_servers_machine_says_its_disk_is_shared(monkeypatch, remote):
+    ran = []
+
+    async def run(sandbox, action, args, **_):
+        ran.append(args)
+
+    monkeypatch.setattr(drive_mount.mount_commands, "run", run)
+    sandbox = SimpleNamespace(provider=SimpleNamespace(runs_remote=remote))
+    await drive_mount.start(sandbox, base_url="http://s", spaces="d")
+    assert ("--shared-disk" in ran[0]) is not remote
+
+
+def test_the_flag_reaches_the_serving_daemon(monkeypatch, tmp_path):
+    ran = []
+
+    def popen(command, **_):
+        ran.append(command)
+        raise OSError("not started")
+
+    monkeypatch.setattr(lifecycle.subprocess, "Popen", popen)
+    monkeypatch.setattr(lifecycle, "_envelop", lambda generation: generation)
+    paths = drive_daemon.DrivePaths(private=str(tmp_path), generations=str(tmp_path))
+    for shared in (True, False):
+        args = SimpleNamespace(root="/", spaces="d", shared_disk=shared)
+        with pytest.raises(OSError):
+            lifecycle._launch(args, paths, None, "drive-serve", "code")
+    assert ["--shared-disk" in command for command in ran] == [True, False]
+
+
+def test_the_daemon_writes_its_cache_size_where_the_disk_reading_looks():
+    assert drive_daemon.DrivePaths().reclaimable == protocol.DRIVE_RECLAIMABLE
 
 
 class TestStart:

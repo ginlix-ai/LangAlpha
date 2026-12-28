@@ -57,6 +57,14 @@ sandbox:
     max_timeout: 3600 # longest continuous run your plan allows (Hobby 3600, Pro 86400); caps every timeout
     template_name: "langalpha" # prefix of the per-tier templates: <template_name>-<tier>-<hash>
     template_auto_create: true # build a tier's template on first use if missing (takes minutes); false requires `make e2b-templates`
+    # Each size's vCPU, memory (GiB) and free disk (GiB). Set, the map must name
+    # every size offered. Disk may go to 25 on Hobby and 50 on Pro, and gives the
+    # Drive more room to keep a large dataset on the computer between passes:
+    # resource_tiers:
+    #   standard: {cpu: 1, memory: 2, disk: 5}
+    #   performance: {cpu: 2, memory: 4, disk: 10}
+    #   max: {cpu: 2, memory: 8, disk: 10}
+    #   xlarge: {cpu: 4, memory: 8, disk: 50}
     # false makes ports answer only the preview proxy (needs PREVIEW_PROXY_BASE_URL).
     # A computer keeps the value it was created with, so turning this back on
     # still needs the proxy until the computers created while it was off are gone.

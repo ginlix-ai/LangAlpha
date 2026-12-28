@@ -1376,7 +1376,12 @@ def test_the_set_version_follows_the_revision_the_order_and_every_unit_but_not_k
 #: Every table that has shipped, by revision. A change to the table takes a
 #: new revision and a new line here; an existing line never changes, since a
 #: machine that took a revision refuses any table numbered below it.
-_SHIPPED = {1: "7980d11cd0ddf85c", 2: "3963570cfb817ca4", 3: "d8756f9486586c71"}
+_SHIPPED = {
+    1: "7980d11cd0ddf85c",
+    2: "3963570cfb817ca4",
+    3: "d8756f9486586c71",
+    4: "cd5287b44a70453a",
+}
 
 
 def test_every_change_to_the_shipped_table_raises_its_revision():
@@ -1392,6 +1397,9 @@ def test_the_guard_installs_before_what_it_guards():
         "chrome-for-testing",
         "agent-browser",
         "pyav",
+        "duckdb",
+        "polars-runtime",
+        "polars",
     ]
 
 
@@ -1407,10 +1415,29 @@ def test_the_shipped_pyav_is_a_wheel_for_every_image_python():
         assert f"av-{pyav['version']}-cp312-abi3-manylinux" in release["url"]
 
 
+def test_the_shipped_query_engines_are_wheels_for_every_image_python():
+    """DuckDB and Polars read a Parquet file on the Drive with nothing else
+    installed: neither needs pyarrow, which a pack may ship as its own. Polars
+    is Python over a compiled runtime of the very same version."""
+    shipped = {u["name"]: u for u in units.load().units}
+    builds = {"duckdb": "duckdb-{}-cp312-abi3-manylinux", "polars-runtime": "polars_runtime_32-{}-cp311-abi3-manylinux",
+              "polars": "polars-{}-py3-none-any"}
+    for name, build in builds.items():
+        assert shipped[name]["expose"] == [f"/usr/local/lib/python3.12/dist-packages/langalpha-{name}.pth"]
+        assert set(shipped[name]["platforms"]) == {"linux-x64", "linux-arm64"}
+        for release in shipped[name]["platforms"].values():
+            assert build.format(shipped[name]["version"]) in release["url"]
+        assert shipped[name]["yields"] is True, "a version the agent installs with pip is the one its code gets"
+    assert shipped["polars"]["version"] == shipped["polars-runtime"]["version"]
+    assert "pyarrow" not in shipped
+
+
 def test_the_shipped_table_is_the_engine_and_policy_the_browser_uses():
     shipped = {unit["name"]: unit for unit in units.load().units}
 
-    assert set(shipped) == {"agent-browser", "chrome-for-testing", "chrome-policy", "pyav"}
+    assert set(shipped) == {
+        "agent-browser", "chrome-for-testing", "chrome-policy", "pyav", "duckdb", "polars-runtime", "polars",
+    }
     engine = shipped["agent-browser"]
     for name, release in engine["platforms"].items():
         assert protocol.engine_release(name) == protocol.EngineRelease(
@@ -1505,6 +1532,26 @@ def test_a_wheel_unpacks_into_its_version_and_comes_first_on_the_path(box):
     assert stat.S_IMODE(os.stat(site / "toypkg" / "__init__.py").st_mode) == 0o644
     assert not (box.folder("toypkg", "1.0.0") / ".wheel").exists()
     assert box.converge()[1]["units"] == {"toypkg": "current"}
+
+
+def test_a_wheel_that_yields_leaves_the_agents_own_install_first(box):
+    """With no copy of its own the agent's code gets the pinned release; once
+    it installs another version, that one, as the installer said."""
+    wheel = {**box.wheel("1.0.0"), "yields": True}
+    box.write(wheel)
+    assert box.converge()[0] == 0
+    assert _import_toypkg(box) == str(box.folder("toypkg", "1.0.0") / units.WHEEL_SITE / "toypkg" / "__init__.py")
+    own = box.site_packages / "toypkg" / "__init__.py"
+    own.parent.mkdir()
+    own.write_text("VERSION = 'agent'\n")
+    assert _import_toypkg(box) == str(own)
+    assert box.converge()[1]["units"] == {"toypkg": "current"}
+
+
+@pytest.mark.parametrize("value", [False, "yes", 1])
+def test_yields_is_said_or_left_out(box, value):
+    with pytest.raises(units.UnitsError, match="yields"):
+        box.write({**box.wheel("1.0.0"), "yields": value})
 
 
 def test_a_wheel_bump_keeps_the_release_a_running_process_started_on(box):
