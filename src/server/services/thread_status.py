@@ -191,6 +191,7 @@ async def read_thread_runtime_status(
         from src.server.contracts.status import to_public
 
         run_id = None
+        running_ms = None
         can_reconnect = False
         row_ts = None
         latest = await tl_db.get_latest_attempt(thread_id)
@@ -206,6 +207,8 @@ async def read_thread_runtime_status(
             # appends the visible run_end.
             can_reconnect = status in ("running", "stopping")
             row_ts = latest.get("created_at")
+            if row_ts is not None:
+                running_ms = max(0.0, (time.time() - row_ts.timestamp()) * 1000)
         else:
             status = to_public(latest["status"]) if latest is not None else "idle"
             row_ts = latest.get("created_at") if latest is not None else None
@@ -271,7 +274,13 @@ async def read_thread_runtime_status(
             "run_id": run_id,
             "status": status,
             "can_reconnect": can_reconnect,
+            # How long the live run has run as of this read. A length, not a
+            # time, so a client whose own clock is off still counts from it.
+            "running_ms": running_ms,
             "latest_turn_index": latest_turn_index,
+            # The newest run, ended ones too: a regenerate or a retry replaces
+            # a reply without moving the turn count.
+            "latest_run_id": str(latest["conversation_response_id"]) if latest is not None else None,
             "token_totals": token_totals,
             "next_summary": next_summary,
             "last_update": last_update,

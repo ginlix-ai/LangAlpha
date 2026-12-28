@@ -41,6 +41,7 @@ vi.mock('../../ChatAgent/contexts/WorkspaceContext', () => ({
 }));
 
 const STARTED = '2026-09-21T15:04:00.000Z';
+const RUN_STARTED = '2026-09-21T15:04:30.000Z';
 const SETTLED = '2026-09-21T15:05:18.000Z';
 
 const replayEvents = [
@@ -50,6 +51,7 @@ const replayEvents = [
     role: 'user',
     content: 'how long did that take',
     timestamp: STARTED,
+    run_started_at: RUN_STARTED,
     run_completed_at: SETTLED,
   },
   {
@@ -108,16 +110,17 @@ describe('SharedChatView turn duration', () => {
     capturedMessages.length = 0;
   });
 
-  it('stamps the turn end on the bubble that closes it', async () => {
+  it('stamps the run\'s start and end on the bubble that closes the turn', async () => {
     render(<SharedChatView shareToken="tok" metadata={metadata} />);
     await waitFor(() => expect(capturedMessages.length).toBeGreaterThan(0));
 
     await waitFor(() => {
       const assistant = latest().find((m) => m.role === 'assistant');
       expect(assistant?.completedAt).toBe(Date.parse(SETTLED));
+      expect(assistant?.startedAt).toBe(Date.parse(RUN_STARTED));
     });
 
-    // The other end of the subtraction, which the fold reads off the user bubble.
+    // What a turn from a server that names no start is measured from.
     const user = latest().find((m) => m.role === 'user');
     expect((user?.timestamp as Date).getTime()).toBe(Date.parse(STARTED));
   });

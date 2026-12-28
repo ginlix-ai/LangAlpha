@@ -107,6 +107,9 @@ interface ReconnectToStreamOptions {
   resetSubagentProjection?: boolean;
 }
 
+/** Reloads asked for a newest run the transcript lacks: one can fail. */
+const MISSING_RUN_RELOADS = 3;
+
 export interface UseReportBackWatchParams {
   /** The visible thread id (prop). */
   threadId: string;
@@ -118,6 +121,10 @@ export interface UseReportBackWatchParams {
   isStreamingRef: MutableRefObject<boolean>;
   /** The active run id on screen (the attach dedup key). */
   currentRunIdRef: MutableRefObject<string | null>;
+  /** Counts the runs a live frame named here (session/latestRun.ts). */
+  latestRunEpochRef: MutableRefObject<number>;
+  /** Whether the transcript shows a reply of this run, more than a placeholder. */
+  showsRun: (runId: string) => boolean;
   /**
    * Highest turn_index the host view has rendered (null = no history load
    * yet). Compared against `/status.latest_turn_index` on reactivation to
@@ -231,6 +238,8 @@ export function useReportBackWatch(params: UseReportBackWatchParams): ReportBack
     threadIdRef,
     isStreamingRef,
     currentRunIdRef,
+    latestRunEpochRef,
+    showsRun,
     lastRenderedTurnIndexRef,
     historyLoadedKeyRef,
     threadLoadingRef,
@@ -705,6 +714,8 @@ export function useReportBackWatch(params: UseReportBackWatchParams): ReportBack
     void reportBackReconcileRef.current?.('streamEnd');
   };
 
+  const missingRunRef = useRef<{ runId: string | null; asked: number }>({ runId: null, asked: 0 });
+
   // Reconnect a cached, re-shown view to a run that started while it was hidden.
   // ChatView instances stay mounted in an LRU cache (useChatViewCache), so
   // revisiting a thread does NOT remount or re-fire the thread-load effect;
@@ -729,6 +740,7 @@ export function useReportBackWatch(params: UseReportBackWatchParams): ReportBack
       return false;
     }
     let status: WorkflowStatusResponse;
+    const runsNamed = latestRunEpochRef.current;
     try {
       status = await getWorkflowStatus(threadId, { timeout: STATUS_READ_TIMEOUT_MS });
     } catch (err) {
@@ -740,6 +752,8 @@ export function useReportBackWatch(params: UseReportBackWatchParams): ReportBack
     // race this reconnect for the message state.
     if (disposedRef.current || threadIdRef.current !== threadId) return true;
     if (isStreamingRef.current || threadLoadingRef.current || isLoadingRef.current) return false;
+    // A run this view ran start to end meanwhile is newer than the read.
+    if (latestRunEpochRef.current !== runsNamed) return false;
     // A turn this view did not stream moved it, and nothing else reads it here.
     setNextSummary(status.next_summary ?? null);
     // A report-back run announced to an armed watch is the watch's, live or
@@ -781,9 +795,12 @@ export function useReportBackWatch(params: UseReportBackWatchParams): ReportBack
       return false;
     }
     // Terminal staleness: the missed run already FINISHED, so the branch above
-    // never opens (can_reconnect=false, no reconnectable run_id). The persisted
-    // turn counter diverging from what this view rendered is the only remaining
-    // signal that the transcript changed. Divergence in EITHER direction is
+    // never opens (can_reconnect=false, no reconnectable run_id). Two signals
+    // are left. A newest run whose reply is not here: a regenerate or a retry
+    // elsewhere replaces a reply under the count it had. One this view streamed
+    // counts as here however it ended, and a replay that draws nothing of the
+    // run is not asked for again and again. And the persisted turn counter
+    // diverging from what this view rendered. Divergence in EITHER direction is
     // stale: higher means turns were missed while hidden; lower means a fork/
     // edit elsewhere truncated rows this view still renders. The reload's
     // replay re-records the watermark, closing this gate against re-entry (no
@@ -795,6 +812,15 @@ export function useReportBackWatch(params: UseReportBackWatchParams): ReportBack
     // asks for it again, while one that settled closes both gates.
     const rendered = lastRenderedTurnIndexRef.current;
     const latest = status.latest_turn_index;
+    const newest = status.latest_run_id;
+    if (newest && newest !== currentRunIdRef.current && !showsRun(newest)) {
+      const asked = missingRunRef.current.runId === newest ? missingRunRef.current.asked : 0;
+      if (asked < MISSING_RUN_RELOADS) {
+        missingRunRef.current = { runId: newest, asked: asked + 1 };
+        requestHistoryReload();
+        return false;
+      }
+    }
     if (typeof latest === 'number' && rendered !== null && latest !== rendered) {
       requestHistoryReload();
       return false;

@@ -101,12 +101,19 @@ interface SSEEvent {
    *  attach draws, since no user message comes with it. */
   report_source?: ReportSource;
   /** ISO instant the turn's run settled, on a terminal `user_message` only.
-   *  Live turns carry none — their tail bubble is stamped when it finalizes. */
+   *  A live turn hears it on its run's `run_end`. */
   run_completed_at?: string;
   /** The server's measured thinking time, on a `reasoning_signal` close. Both
    *  replay paths and the live stream read it, so it is stated rather than
    *  left to the index signature below. */
   elapsed_ms?: number;
+  /** ISO instant that run began, beside `run_completed_at`. */
+  run_started_at?: string;
+  /** When the run began and settled, and when the message it answers was
+   *  saved, epoch ms, on a `run_end` frame. Older servers send none. */
+  started?: number;
+  finished?: number;
+  sent?: number;
   /** What the thread has used, on a `run_end` frame. */
   token_totals?: ThreadTokenTotals | null;
   /** What the thread's next send summarizes first, on a `run_end` frame. */

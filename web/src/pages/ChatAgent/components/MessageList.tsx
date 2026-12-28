@@ -34,7 +34,7 @@ import { planReportBlocks } from './messageList/blockKinds';
 import { conversationVoice, postedTurns, threadVoice } from './messageList/conversationMessage';
 import { HandoffPlacesContext, placeHandoffs, samePlaces } from './analystHandoff/reportLinks';
 import {
-  computeReplyEnds, computeTurnTails, hasTurn, hiddenOpenerTurns, liveTurns, messageTimeMs, projectTurns, turnSpans, turnStartTimes, type ProjectedMessage,
+  computeReplyEnds, computeTurnTails, hasTurn, hiddenOpenerTurns, liveTurns, messageTimeMs, projectTurns, turnSpans, turnTimes, type ProjectedMessage,
 } from './messageList/turnProjection';
 import { planQuietChecks, planStoppedTurns, quietEndsByTurn } from './messageList/quietChecks';
 import type { QuietEnd } from '../session/wakeupEvents';
@@ -400,24 +400,15 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
     const ends = new Map<number, number>();
     const turnModels = new Map<number, TurnModel>();
 
-    const startedAt = turnStartTimes(visible);
-
-    // The turn's end is stamped on its tail bubble, and that bubble is not
-    // always painted: a steering continuation that settled empty is dropped
-    // from `visible` by `isOrphanAssistantMessage` while still carrying the
-    // stamp stream finalization and both replay paths wrote to it. Read from
-    // the raw list, so a turn that ended on one is still timed. Last write
-    // wins, which is the latest stamped bubble of the turn.
-    const endStamps = new Map<number, MessageRecord>();
+    // Read from the raw list, not `visible`: the bubble that closes a turn is
+    // not always painted (a steering continuation that settled empty is
+    // dropped by `isOrphanAssistantMessage`), and it carries the turn's times.
     for (const { message, turnIndex } of turned) {
-      if ((message.role as string) !== 'assistant') continue;
       // The run announces its model on the first bubble. A steer can
       // leave the footer on a different one, even hiding the first.
-      if (isTurnModel(message.turnModel)) turnModels.set(turnIndex, message.turnModel);
-      if (message.completedAt !== undefined || message.completionObservedAt !== undefined) {
-        endStamps.set(turnIndex, message);
-      }
+      if ((message.role as string) === 'assistant' && isTurnModel(message.turnModel)) turnModels.set(turnIndex, message.turnModel);
     }
+    const times = turnTimes(turned, running);
 
     for (let i = 0; i < visible.length; i++) {
       // The turn's end is stamped on its tail bubble, which is also the only
@@ -428,12 +419,9 @@ function MessageList({ messages: latest, isLoading, isLoadingHistory, isSubagent
       const { opener = null, replies: bubbles = [] } = spans.get(turnIndex) ?? {};
       const contents = bubbles.map((b) => project(visible[b].message));
       const isLive = running.has(turnIndex);
-      const endStamp = endStamps.get(turnIndex) ?? message;
-      const completedAt = live.has(turnIndex)
-        ? undefined
-        : messageTimeMs(endStamp.completedAt) ?? messageTimeMs(endStamp.completionObservedAt);
+      const { startedAt: start, endedAt } = times.get(turnIndex) ?? {};
+      const completedAt = live.has(turnIndex) ? undefined : endedAt;
       if (completedAt !== undefined) ends.set(turnIndex, completedAt);
-      const start = startedAt.get(turnIndex);
       const pos = bubbles[0];
       if (start === undefined || pos === undefined) continue;
       // A running turn has its row from the first frame, whatever it has done

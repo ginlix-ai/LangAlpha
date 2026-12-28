@@ -7,6 +7,8 @@ Pins the optimizations layered onto this endpoint:
   full status computation entirely.
 """
 
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from unittest.mock import AsyncMock, patch
 
@@ -89,3 +91,49 @@ async def test_status_404_for_missing_thread(threads_client):
     with patch("src.server.database.conversation.get_thread_auth_meta", meta):
         resp = await threads_client.get(f"/api/v1/threads/{TID}/status")
     assert resp.status_code == 404
+
+
+RID = "22222222-2222-2222-2222-222222222222"
+_SENT = datetime(2026, 9, 21, 15, 4, tzinfo=timezone.utc)
+_LIVE = {
+    "status": "in_progress", "created_at": _SENT + timedelta(seconds=2), "sent_at": _SENT,
+    "usage_settled_at": None, "execution_time": None,
+}
+_STOPPED = {**_LIVE, "status": "cancelled", "usage_settled_at": _SENT + timedelta(seconds=9)}
+
+
+async def _times(client, reads: list, settles: bool = True, owner: str = CALLER):
+    meta = AsyncMock(return_value={"user_id": owner, "is_shared": False})
+    rows = AsyncMock(side_effect=reads)
+    wait = AsyncMock(return_value=settles)
+    with (
+        patch("src.server.services.shared_workspaces.access.conversation_db.get_thread_auth_meta", meta),
+        patch("src.server.database.runs.lifecycle.get_run_times", rows),
+        patch("src.server.services.runs.settled.wait_run_settled", wait),
+    ):
+        return await client.get(f"/api/v1/threads/{TID}/runs/{RID}/times"), wait
+
+
+@pytest.mark.asyncio
+async def test_run_times_waits_for_a_run_still_ending(threads_client):
+    """``/cancel`` answers before the run settles, so the ask that follows it
+    has to wait for the time it asks for."""
+    resp, wait = await _times(threads_client, [_LIVE, _STOPPED])
+    wait.assert_awaited_once_with(RID)
+    sent = _SENT.timestamp() * 1000
+    assert resp.json() == {"run_id": RID, "started": sent + 2000, "finished": sent + 9000, "sent": sent}
+
+
+@pytest.mark.asyncio
+async def test_run_times_of_a_run_that_never_settled_names_neither(threads_client):
+    resp, _ = await _times(threads_client, [_LIVE], settles=False)
+    assert resp.status_code == 200
+    assert resp.json() == {"run_id": RID}
+
+
+@pytest.mark.asyncio
+async def test_run_times_refuses_another_threads_run_and_another_users_thread(threads_client):
+    missing, _ = await _times(threads_client, [None])
+    assert missing.status_code == 404
+    foreign, _ = await _times(threads_client, [_STOPPED], owner="someone-else")
+    assert foreign.status_code == 403

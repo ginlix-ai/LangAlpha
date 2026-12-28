@@ -80,7 +80,10 @@ const FRESH_SEND_MS = 1000;
  *  ask. */
 export function isFreshSend(sentHere: boolean, sentAt: unknown): boolean {
   const at = messageTimeMs(sentAt);
-  return sentHere && at !== undefined && Date.now() - at < FRESH_SEND_MS;
+  if (!sentHere || at === undefined) return false;
+  // Ahead of this clock is the server's time on a settled turn, not a send.
+  const since = Date.now() - at;
+  return since >= 0 && since < FRESH_SEND_MS;
 }
 
 /**

@@ -59,6 +59,7 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import type { MessageRecord, SetMessages } from '../ChatAgent/hooks/utils/types';
 import { applyPlanSnapshot, readPlanSteps } from '@/pages/ChatAgent/session/planUpdate';
 import { eventOrder } from '@/pages/ChatAgent/session/eventOrder';
+import { replayedRunTimes, stampReplayedTimes, type ReplayedTimes } from '@/pages/ChatAgent/session/stream/runTimes';
 import { threadPlans } from '../ChatAgent/components/messageList/requestPlans';
 
 
@@ -142,10 +143,10 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
 
     const assistantMessagesByPair = new Map<number, string>();
     const pairStateByPair = new Map<number, PairState>();
-    // The turn's end, paired with the user bubble's timestamp to give the fold
-    // row its duration. This view replays the public stream itself rather than
+    // When each turn's run began and ended, which give the fold row its
+    // duration. This view replays the public stream itself rather than
     // going through `replayHistory`, so it has to do this pass on its own.
-    const runSettledAtByPair = new Map<number, number>();
+    const runTimesByPair = new Map<number, ReplayedTimes>();
     let _currentActivePairIndex: number | null = null;
     let _currentActivePairState: PairState | undefined = undefined;
 
@@ -158,20 +159,6 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
 
     // Cast setMessages to the narrower type expected by historyEventHandlers
     const setMessagesCompat: SetMessages = setMessages;
-
-    const stampSettledTurns = () => {
-      if (runSettledAtByPair.size === 0) return;
-      const settledAtByMessageId = new Map<string, number>();
-      for (const [pairIndex, settledAt] of runSettledAtByPair) {
-        const tailId = assistantMessagesByPair.get(pairIndex);
-        if (tailId) settledAtByMessageId.set(tailId, settledAt);
-      }
-      if (settledAtByMessageId.size === 0) return;
-      setMessages(prev => prev.map(msg => {
-        const settledAt = settledAtByMessageId.get(msg.id as string);
-        return msg.role === 'assistant' && settledAt !== undefined ? { ...msg, completedAt: settledAt } : msg;
-      }));
-    };
 
     (async () => {
       try {
@@ -188,7 +175,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
           }
 
           if (eventType === 'replay_done') {
-            stampSettledTurns();
+            setMessages(prev => stampReplayedTimes(prev, assistantMessagesByPair, runTimesByPair));
             setLoading(false);
             return;
           }
@@ -207,10 +194,8 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
 
           // user_message
           if (eventType === 'user_message' && hasPairIndex) {
-            if (typeof event.run_completed_at === 'string') {
-              const settledAt = Date.parse(event.run_completed_at);
-              if (Number.isFinite(settledAt)) runSettledAtByPair.set(event.turn_index as number, settledAt);
-            }
+            const times = replayedRunTimes(event);
+            if (times) runTimesByPair.set(event.turn_index as number, times);
             handleHistoryUserMessage({
               event,
               pairIndex: event.turn_index as number,

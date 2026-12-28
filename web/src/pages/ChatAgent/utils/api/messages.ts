@@ -279,6 +279,25 @@ export async function cancelWorkflow(
   return data;
 }
 
+/** A settled run's times, epoch ms on the server's clock, as a replay gives
+ *  them: the run's own start and end, and when the message it answers was
+ *  saved, earlier than the start for a reply regenerated or retried. */
+export interface RunTimes {
+  started: number;
+  finished: number;
+  sent?: number;
+}
+
+/**
+ * The saved times of a run whose `run_end` this view did not hear. The server
+ * holds the request while the run is still ending, up to ten seconds, and
+ * answers without them if it has not settled by then.
+ */
+export async function getRunTimes(threadId: string, runId: string): Promise<Partial<RunTimes>> {
+  const { data } = await api.get(`/api/v1/threads/${threadId}/runs/${runId}/times`, { timeout: 15_000 });
+  return data;
+}
+
 /**
  * The report-back slice shared by {@link ReportBackStatusResponse} and
  * {@link WorkflowStatusResponse}. `pending_report_back` is TRI-STATE — decode it
@@ -361,11 +380,16 @@ export type WorkflowStatusResponse = Partial<ThreadReportBackStatus> & {
   active_tasks?: string[];
   is_shared?: boolean;
   run_id?: string | null;
+  // How long the live run had run when the server read this, ms. null
+  // with no live run; absent on older backends.
+  running_ms?: number | null;
   // Highest persisted turn_index for the thread (terminal AND live threads).
   // null = no persisted turns (or the backend's DB read failed); absent on
   // older backends. The staleness signal for cached views whose missed run
   // already finished (can_reconnect=false carries no run_id to compare).
   latest_turn_index?: number | null;
+  // The thread's newest run, live or ended; absent on older backends.
+  latest_run_id?: string | null;
   // Tokens the thread has used, over every model call of every run except the
   // live one, whose calls the reconnect replays from its stream. null when the
   // backend's read failed.

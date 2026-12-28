@@ -105,6 +105,8 @@ import {
   cleanupAfterStreamEnd as cleanupAfterStreamEndImpl,
   type RecoveryDeps, type ReconnectOptions, type RetryOptions,
 } from '../session/stream/lifecycle';
+import { fetchRunTimes } from '../session/stream/fetchRunTimes';
+import { holdsContent } from '../session/stream/continuedBubbles';
 import { collectRenderedInterruptIds } from './utils/messageFinalizers';
 export { mapToolCallIdToAgentId } from './utils/messageFinalizers';
 
@@ -641,6 +643,9 @@ export function useChatMessages(
     threadIdRef,
     isStreamingRef,
     currentRunIdRef,
+    latestRunEpochRef,
+    showsRun: (runId) => liveMessages.get().some((m) => m.role === 'assistant' && m.replayRunId === runId
+      && (holdsContent(m) || m.completedAt !== undefined || m.completionObservedAt !== undefined)),
     lastRenderedTurnIndexRef,
     historyLoadedKeyRef,
     threadLoadingRef,
@@ -1625,6 +1630,9 @@ export function useChatMessages(
         );
       }
 
+      // Counted back from when the status was read, never from the server's
+      // time for the run, which this browser's clock can be minutes from.
+      const clockFrom = typeof status.running_ms === 'number' ? snapshotAtMs - status.running_ms : undefined;
       // The report-back watch attaches its runs on a wake, which can land
       // while this load reads; a second reader would stream the run twice.
       const watchStreamsRun =
@@ -1647,7 +1655,7 @@ export function useChatMessages(
         // Workflow is active → interrupt was answered, reconnect will deliver resolution
         console.log('[Reconnect] Unresolved interrupt from history, reconnecting to get resolution events');
         historyHasUnresolvedInterruptRef.current = false;
-        await reconnectToStream({ activeTasks: status.active_tasks || [], runId: status.run_id ?? null, resetCursor: true, snapshotAtMs });
+        await reconnectToStream({ activeTasks: status.active_tasks || [], runId: status.run_id ?? null, resetCursor: true, snapshotAtMs, clockFrom });
         unresolvedHistoryInterruptRef.current = [];
       } else if (historyHasUnresolvedInterruptRef.current && !status.can_reconnect) {
         // Workflow genuinely paused → make interrupt(s) interactive
@@ -1678,7 +1686,7 @@ export function useChatMessages(
         historyHasUnresolvedInterruptRef.current = false;
       } else if (status.can_reconnect && !watchStreamsRun) {
         console.log('[Reconnect] Workflow status:', status.status, 'can_reconnect:', status.can_reconnect, 'active_tasks:', status.active_tasks);
-        await reconnectToStream({ activeTasks: status.active_tasks || [], runId: status.run_id ?? null, resetCursor: true, snapshotAtMs });
+        await reconnectToStream({ activeTasks: status.active_tasks || [], runId: status.run_id ?? null, resetCursor: true, snapshotAtMs, clockFrom });
       } else if ((status.active_tasks || []).some((t) => !isSettledTask(t))) {
         // Main workflow completed, or the report-back watch streams it, but
         // subagent tasks still running; this load's cleanup detached the mux.
@@ -2007,6 +2015,9 @@ export function useChatMessages(
       if (!outcome || outcome.state === 'another_run_active') {
         toast({ description: t('chatView:chat.stopFailed'), variant: 'destructive' });
       }
+      // This tab closed the stream before the run ended, so the end it showed
+      // is its own; the server's takes its place once the run settles.
+      if (outcome) void fetchRunTimes(runtime, tid, { runId: stoppedRunId, bubbleId: finalId });
       giveBackStoppedSteers(outcome?.returned_steers ?? [], unsent, atStop);
       // The aborted reader never hears the run_end that rereads the plan.
       refreshClaudeCodePlan();
@@ -3444,6 +3455,8 @@ export function useChatMessages(
     const reopensHidden = plainSend && rerunsHidden;
     const assistantMessage: AssistantMessage = {
       ...createAssistantMessage(assistantMessageId, turnIndex),
+      // The message above can be an hour old: this run counts from here.
+      clockFrom: Date.now(),
       ...(rerunsHidden ? { hiddenOpener: true } : {}),
     };
     if (rerunsHidden) holdHiddenOpenerRetry(assistantMessageId, request.additionalContext);
@@ -3937,7 +3950,7 @@ export function useChatMessages(
     const assistantId = `assistant-${Date.now()}`;
     setMessages((prev) => [
       ...prev.slice(0, truncateIndex),
-      createAssistantMessage(assistantId, turnIndex),
+      { ...createAssistantMessage(assistantId, turnIndex), clockFrom: Date.now() },
     ]);
 
     const turnsData = await getTurnCheckpoints();

@@ -17,6 +17,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
 import { act, waitFor } from '@testing-library/react';
+import { newestTurnStart } from '../../components/messageList/turnProjection';
 import { renderHookWithProviders } from '@/test/utils';
 
 // ---------------------------------------------------------------------------
@@ -279,6 +280,28 @@ describe('useChatMessages – workspace_status SSE handling', () => {
     });
 
     expect(result.current.turnStatus.turnHeld).toBeNull();
+  });
+
+  // A brief is written once the run has started, so the wait for it is the run's.
+  it.each([['compact', true], ['brief', false]])('counts a send held for %s from the end of the wait: %s', async (reason, restarts) => {
+    let emit: StreamCallback = () => {};
+    mockSendStream.mockImplementation(async (_msg: string, _ws: string, _tid: string | null, { onEvent }: { onEvent: StreamCallback }) => {
+      emit = onEvent;
+      onEvent({ event: 'thread_id', thread_id: 'thread-1' });
+      onEvent({ event: 'turn_held', status: 'held', reason });
+      return new Promise<{ disconnected: false }>(() => {});
+    });
+    const { result } = renderHookWithProviders(() => useChatMessages('ws-test'));
+    act(() => { void result.current.handleSendMessage('hello'); });
+    await waitFor(() => expect(result.current.turnStatus.turnHeld).toBe(reason));
+
+    const later = Date.now() + 120_000;
+    const now = vi.spyOn(Date, 'now').mockReturnValue(later);
+    act(() => { emit({ event: 'turn_held', status: 'released' }); });
+    now.mockRestore();
+    const start = newestTurnStart(result.current.messages);
+    if (restarts) expect(start).toBe(later);
+    else expect(start).toBeLessThan(later);
   });
 
   it('a drop before released clears turnHeld and sends the message again', async () => {

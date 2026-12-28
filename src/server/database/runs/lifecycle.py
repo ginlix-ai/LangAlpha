@@ -1163,14 +1163,46 @@ async def get_run(run_id: str) -> Optional[Dict[str, Any]]:
             return dict(row) if row else None
 
 
-async def get_run_settled(run_id: str) -> Optional[Dict[str, Any]]:
-    """A run's status, metadata and replay facts: what its ``run_end`` reads
-    off the row the finalize wrote, in one read."""
+# What ``run_times`` reads: the run's own times, and when the message it
+# answers was saved, which a retry shares with the attempt before it.
+_RUN_TIME_COLUMNS = """
+    cr.created_at, cr.usage_settled_at, cr.execution_time,
+    (
+        SELECT q.created_at FROM conversation_queries q
+        WHERE q.conversation_thread_id = cr.conversation_thread_id
+          AND q.turn_index = cr.turn_index
+    ) AS sent_at
+"""
+
+
+async def get_run_times(thread_id: str, run_id: str) -> Optional[Dict[str, Any]]:
+    """A run's status and times (``run_times``), if it is ``thread_id``'s."""
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                "SELECT status, metadata, replay_facts FROM conversation_responses "
-                "WHERE conversation_response_id = %s",
+                f"""
+                SELECT cr.status, {_RUN_TIME_COLUMNS}
+                FROM conversation_responses cr
+                WHERE cr.conversation_response_id = %s
+                  AND cr.conversation_thread_id = %s
+                """,
+                (run_id, thread_id),
+            )
+            row = await cur.fetchone()
+            return dict(row) if row else None
+
+
+async def get_run_settled(run_id: str) -> Optional[Dict[str, Any]]:
+    """A run's status, metadata, replay facts and times (``run_times``): what
+    its ``run_end`` reads off the row the finalize wrote, in one read."""
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                f"""
+                SELECT cr.status, cr.metadata, cr.replay_facts, {_RUN_TIME_COLUMNS}
+                FROM conversation_responses cr
+                WHERE cr.conversation_response_id = %s
+                """,
                 (run_id,),
             )
             row = await cur.fetchone()

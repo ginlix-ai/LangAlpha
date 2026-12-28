@@ -69,6 +69,11 @@ def _user_message_item(
     completed_at = run_completed_at(response)
     if completed_at is not None:
         payload["run_completed_at"] = completed_at
+        # The run's own start, which a regenerated or retried reply has later
+        # than the message above it (``timestamp``).
+        started_at = response.get("created_at") if response else None
+        if isinstance(started_at, datetime):
+            payload["run_started_at"] = started_at.isoformat()
     return {"event": "user_message", "data": payload}
 
 
