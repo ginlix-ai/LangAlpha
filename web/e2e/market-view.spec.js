@@ -138,6 +138,66 @@ test('hiding market chat gives the chart the whole row and keeps the draft', asy
   await expect(composer).toHaveValue(/interactive layouts/);
 });
 
+test('the company overview never squeezes the chart away, whatever the chat and window take', async ({ page }) => {
+  const days = Array.from({ length: 400 }, (_, i) => ({
+    time: Date.UTC(2025, 6, i + 1, 16), open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1000,
+  }));
+  await mockAPI(page, {
+    'GET /market-data/daily/stocks/AAPL': route => route.fulfill({
+      json: { data: new URL(route.request().url()).searchParams.has('to') ? [] : days },
+    }),
+  });
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.goto('/market?symbol=AAPL');
+  const plot = page.locator('.chart-wrapper');
+  const tooltip = page.locator('.crosshair-tooltip-grid');
+  // A little left of the middle, where the default view puts the latest bar.
+  const candleInView = async () => {
+    const { width } = await plot.boundingBox();
+    await expect(async () => {
+      await page.mouse.move(0, 0);
+      await plot.hover({ position: { x: width * 0.3, y: 80 } });
+      await expect(tooltip).toBeVisible({ timeout: 500 });
+    }).toPass({ timeout: 15000 });
+  };
+  await candleInView();
+
+  const chart = page.locator('.market-chart-container');
+  const overview = page.locator('.company-overview-panel');
+  const toggle = page.getByRole('button', { name: 'Company Overview', exact: true });
+  await toggle.click();
+  await expect(overview).toBeVisible();
+  await candleInView();
+
+  // Beside the chart where both fit, over it (sharing its span) where not.
+  const layout = async () => {
+    const [c, o] = [await chart.boundingBox(), await overview.boundingBox()];
+    return { width: Math.round(c.width), beside: o.x + o.width <= c.x + 1 };
+  };
+  for (const width of [1440, 1280, 1100, 1024, 960, 854, 768]) {
+    await page.setViewportSize({ width, height: 800 });
+    const area = (await page.locator('.market-chart-area').boundingBox()).width;
+    await expect.poll(async () => (await layout()).beside).toBe(area >= 610);
+    expect((await layout()).width).toBeGreaterThanOrEqual(Math.min(310, Math.floor(area)));
+    // Neither button is under another panel: a trial click fails if it is.
+    await overview.getByRole('button', { name: 'Close' }).click({ trial: true });
+    await page.getByRole('button', { name: 'Hide chat', exact: true }).click({ trial: true });
+  }
+
+  // Dragging the chat as wide as it goes moves the panel over the chart.
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await expect.poll(async () => (await layout()).beside).toBe(true);
+  const handle = await page.locator('.market-resize-handle').boundingBox();
+  await page.mouse.move(handle.x + 2, 400);
+  await page.mouse.down();
+  await page.mouse.move(300, 400, { steps: 8 });
+  await page.mouse.up();
+  expect((await layout()).width).toBeGreaterThanOrEqual(310);
+  await overview.getByRole('button', { name: 'Close' }).click();
+  await expect(overview).toBeHidden();
+  await candleInView();
+});
+
 test('five daily bars stay near 80% and show the first date only after an empty page', async ({ page }) => {
   let release;
   const pending = new Promise(resolve => { release = resolve; });

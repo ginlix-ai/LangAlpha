@@ -785,6 +785,15 @@ function MarketViewInner() {
       replayView={replayView}
     />
   );
+  // Over the chart on a phone, beside or over it on a desktop.
+  const overviewPanel = (
+    <CompanyOverviewPanel
+      symbol={selectedStock}
+      onClose={() => setShowOverview(false)}
+      data={overviewData}
+      loading={overviewLoading}
+    />
+  );
 
   return (
     <div className="market-center-container">
@@ -910,13 +919,7 @@ function MarketViewInner() {
             sizing="fixed"
             style={{ paddingBottom: 'calc(var(--bottom-tab-height, 0px) + 16px)' }}
           >
-            <CompanyOverviewPanel
-              symbol={selectedStock}
-              visible={true}
-              onClose={() => setShowOverview(false)}
-              data={overviewData}
-              loading={overviewLoading}
-            />
+            {overviewPanel}
           </MobileBottomSheet>
         </div>
       ) : (
@@ -924,15 +927,7 @@ function MarketViewInner() {
           <div className="market-content-wrapper">
             <div className="market-left-panel">
               <div className="market-chart-area">
-                {showOverview && (
-                  <CompanyOverviewPanel
-                    symbol={selectedStock}
-                    visible={showOverview}
-                    onClose={() => setShowOverview(false)}
-                    data={overviewData}
-                    loading={overviewLoading}
-                  />
-                )}
+                {showOverview && overviewPanel}
                 <ArtifactCommentSendContext value={chatSends?.sender ?? null}>
                   {chartContent}
                 </ArtifactCommentSendContext>

@@ -17,7 +17,7 @@ vi.mock('@/packs/finance/chat/CompanyCharts', () => {
 
 import CompanyOverviewPanel from '../CompanyOverviewPanel';
 
-const props = { symbol: '000300.SH', visible: true, onClose: () => {}, loading: false };
+const props = { symbol: '000300.SH', onClose: () => {}, loading: false };
 
 afterEach(async () => {
   await act(() => i18n.changeLanguage('en-US'));

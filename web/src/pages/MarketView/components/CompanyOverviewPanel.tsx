@@ -27,6 +27,8 @@ const NAME_CLIP: React.CSSProperties = { minWidth: 0, overflow: 'hidden', textOv
 interface QuoteStatProps {
   label: string;
   value: string;
+  /** Two prices, which half a narrow panel would break over lines. */
+  wide?: boolean;
 }
 
 interface QuoteSummaryProps {
@@ -36,15 +38,14 @@ interface QuoteSummaryProps {
 
 interface CompanyOverviewPanelProps {
   symbol: string;
-  visible: boolean;
   onClose: () => void;
   data: CompanyOverviewArtifact | null;
   loading: boolean;
 }
 
-function QuoteStat({ label, value }: QuoteStatProps) {
+function QuoteStat({ label, value, wide = false }: QuoteStatProps) {
   return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '2px 0', gridColumn: wide ? '1 / -1' : undefined }}>
       <span style={{ fontSize: '0.75rem', color: TEXT_COLOR, opacity: 0.7 }}>{label}</span>
       <span style={{ fontSize: '0.75rem', color: 'var(--color-text-primary)' }}>{value}</span>
     </div>
@@ -104,10 +105,10 @@ function QuoteSummary({ data, symbol }: QuoteSummaryProps) {
         {quote.open != null && <QuoteStat label={t('toolArtifact:open')} value={quoteMoney(quote.open)} />}
         {quote.previousClose != null && <QuoteStat label={t('toolArtifact:prevClose')} value={quoteMoney(quote.previousClose)} />}
         {quote.dayLow != null && quote.dayHigh != null && (
-          <QuoteStat label={t('toolArtifact:dayRange')} value={`${quoteMoney(quote.dayLow)} - ${quoteMoney(quote.dayHigh)}`} />
+          <QuoteStat wide label={t('toolArtifact:dayRange')} value={`${quoteMoney(quote.dayLow)} - ${quoteMoney(quote.dayHigh)}`} />
         )}
         {quote.yearLow != null && quote.yearHigh != null && (
-          <QuoteStat label={t('toolArtifact:52wRange')} value={`${quoteMoney(quote.yearLow)} - ${quoteMoney(quote.yearHigh)}`} />
+          <QuoteStat wide label={t('toolArtifact:52wRange')} value={`${quoteMoney(quote.yearLow)} - ${quoteMoney(quote.yearHigh)}`} />
         )}
         {quote.volume != null && <QuoteStat label={t('toolArtifact:volume')} value={compactNumberFixed2(quote.volume, locale)} />}
         {quote.marketCap != null && <QuoteStat label={t('toolArtifact:marketCap')} value={formatMoney(quote.marketCap, currency, locale, { compact: true })} />}
@@ -118,10 +119,8 @@ function QuoteSummary({ data, symbol }: QuoteSummaryProps) {
   );
 }
 
-export default function CompanyOverviewPanel({ symbol, visible, onClose, data, loading }: CompanyOverviewPanelProps) {
+export default function CompanyOverviewPanel({ symbol, onClose, data, loading }: CompanyOverviewPanelProps) {
   const { t } = useTranslation();
-  if (!visible) return null;
-
   const shownSymbol = data?.symbol || symbol;
   // Revenue, earnings and cash flow are in the issuer's reporting currency.
   const { isIndex, statementCurrency, earningsCurrency } = deriveOverviewQuote(data ?? {}, shownSymbol);
