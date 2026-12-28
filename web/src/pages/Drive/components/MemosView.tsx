@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import type React from 'react';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import { HeaderButton, ListError } from '@/components/mcp/McpPrimitives';
@@ -90,27 +90,29 @@ function MemoRow({ memo, compact, active, onTicker }: {
 /**
  * Every memo in the Drive, whatever folder it sits in: its name and folder,
  * status, tickers, and who last revised it and when. Sorted by a column,
- * filtered by status or by a ticker picked from a row.
+ * filtered by status or by a ticker picked from a row. The place keeps how
+ * (`query`), so the list is the same once come back to.
  */
-export function MemosView({ openPath, compact, foot }: {
+export function MemosView({ openPath, compact, query, onQuery, foot }: {
   openPath: string | null;
   compact: boolean;
+  query: DriveMemoQuery;
+  onQuery: (query: DriveMemoQuery) => void;
   /** Pinned under the rows, as under the files (`DriveList`). */
   foot?: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const { here: { ref: space } } = useDriveContext();
-  const [query, setQuery] = useState<DriveMemoQuery>({ sort: 'revised', order: 'desc', status: null, ticker: null });
   const memos = useDriveMemos(space, query);
   const rows = memos.data?.pages.flatMap((p) => p.memos) ?? [];
   const openKey = openPath === null ? null : drivePathKey(openPath);
 
-  const sortBy = (sort: DriveMemoSort) => setQuery((q) => ({
-    ...q,
+  const sortBy = (sort: DriveMemoSort) => onQuery({
+    ...query,
     sort,
     // The same column again turns the order round; a new one starts where it reads best.
-    order: q.sort === sort ? (q.order === 'asc' ? 'desc' : 'asc') : sort === 'revised' ? 'desc' : 'asc',
-  }));
+    order: query.sort === sort ? (query.order === 'asc' ? 'desc' : 'asc') : sort === 'revised' ? 'desc' : 'asc',
+  });
   const filtered = !!query.status || !!query.ticker;
 
   let body: React.ReactNode;
@@ -159,7 +161,7 @@ export function MemosView({ openPath, compact, foot }: {
               memo={memo}
               compact={compact}
               active={openKey !== null && drivePathKey(memo.entry.path) === openKey}
-              onTicker={(ticker) => setQuery((q) => ({ ...q, ticker }))}
+              onTicker={(ticker) => onQuery({ ...query, ticker })}
             />
           ))}
         </div>
@@ -187,7 +189,7 @@ export function MemosView({ openPath, compact, foot }: {
             size="compact"
             label={t('drive:memos.columns.status')}
             value={query.status ?? 'all'}
-            onChange={(status) => setQuery((q) => ({ ...q, status: status === 'all' ? null : status }))}
+            onChange={(status) => onQuery({ ...query, status: status === 'all' ? null : status })}
             options={[
               { value: 'all', label: t('drive:memos.all') },
               { value: 'draft', label: t('drive:memo.status.draft') },
@@ -198,7 +200,7 @@ export function MemosView({ openPath, compact, foot }: {
             <button
               type="button"
               className="drive-tag drive-ticker is-button is-filter"
-              onClick={() => setQuery((q) => ({ ...q, ticker: null }))}
+              onClick={() => onQuery({ ...query, ticker: null })}
               aria-label={t('drive:memos.clearTicker', { ticker: query.ticker })}
             >
               {query.ticker}

@@ -1,7 +1,9 @@
+import { useState } from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/client';
 import { getAttribution, getRecord, getVersionText, listMemos, listVersions } from '@/api/drive';
+import { MEMO_LIST } from '@/lib/driveLinks';
 import { renderWithProviders } from '@/test/utils';
 import type { DriveEntry, DriveMemo, DriveRecordVersion, DriveTextSource, DriveVersion } from '@/types/drive';
 import { MemoAuthors } from '../components/MemoAuthors';
@@ -346,6 +348,12 @@ describe('MemoMarkDialog', () => {
   });
 });
 
+/** The list, its place kept as the page's address keeps it. */
+function Memos() {
+  const [query, setQuery] = useState(MEMO_LIST);
+  return <MemosView openPath={null} compact={false} query={query} onQuery={setQuery} />;
+}
+
 describe('MemosView', () => {
   const row = (name: string, over: Partial<DriveEntry> = {}): DriveMemo => ({ entry: { ...memo, id: name, name, path: `research/${name}`, ...over } });
 
@@ -357,7 +365,7 @@ describe('MemosView', () => {
       memos: [aapl, msft].filter((m) => !query.ticker || m.entry.memo?.tickers.includes(query.ticker)),
       next: null,
     }));
-    const ctx = withContext(<MemosView openPath={null} compact={false} />);
+    const ctx = withContext(<Memos />);
     const rows = await screen.findAllByRole('row');
     // The header, then a row per memo.
     expect(rows).toHaveLength(3);
@@ -382,7 +390,7 @@ describe('MemosView', () => {
 
   it('keeps the sort controls and the opener as buttons inside their table roles, the sort state on the header', async () => {
     vi.mocked(listMemos).mockResolvedValue({ memos: [row('aapl.md')], next: null });
-    const ctx = withContext(<MemosView openPath={null} compact={false} />);
+    const ctx = withContext(<Memos />);
     await screen.findAllByRole('row');
     const revised = screen.getByRole('columnheader', { name: 'Revised' });
     expect(revised).toHaveAttribute('aria-sort', 'descending');
@@ -400,7 +408,7 @@ describe('MemosView', () => {
 
   it('says how to make a memo when there are none, and offers no new one', async () => {
     vi.mocked(listMemos).mockResolvedValue({ memos: [], next: null });
-    withContext(<MemosView openPath={null} compact={false} />);
+    withContext(<Memos />);
     expect(await screen.findByText('No memos yet. Mark any file as a memo from its menu.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'New memo' })).toBeNull();
   });

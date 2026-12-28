@@ -1,12 +1,15 @@
+import type { DriveMemoQuery } from '@/types/drive';
+
 /**
  * Addresses of the Drive page. The folder or file in view lives in the URL,
  * so a link from a chat, a tool row or another tab opens the same place.
  *
  * `?dir=a/b` is a folder, `?file=a/b/x.md` a file (shown in its folder),
- * `?trash=1` the trash, `?memos=1` every memo (beside a file it opens). On a
- * memo, `?tab=` picks the record, the changes or who wrote what, `?v=` the
- * version shown or compared and `?vs=` what it is compared with. On any
- * file, `?comment=` opens one of its comments, once, and `?comments=open`
+ * `?trash=1` the trash, `?memos=1` every memo (beside a file it opens), with
+ * `&status=`, `&ticker=`, `&sort=` and `&order=` where the list is narrowed or
+ * sorted. On a memo, `?tab=` picks the record, the changes or who wrote what,
+ * `?v=` the version shown or compared and `?vs=` what it is compared with. On
+ * any file, `?comment=` opens one of its comments, once, and `?comments=open`
  * its comment list, once, at the first answer not read yet. `?section=` is
  * the section of an HTML file it opens at. `?pane=1`
  * keeps the file's pane beside a folder or the memo list with nothing in
@@ -24,6 +27,8 @@ export interface DriveLocation {
   trash?: boolean;
   /** The list of every memo, in place of a folder. */
   memos?: boolean;
+  /** How that list is narrowed and sorted; as it opens when left out. */
+  memoList?: DriveMemoQuery | null;
   /** The files shared with the person, in place of a folder of theirs. */
   shared?: boolean;
   /** The share link open beside that list, by its code; read only there. */
@@ -68,6 +73,9 @@ export type MemoTab = (typeof MEMO_TABS)[number];
 
 export const DRIVE_ROUTE = '/drive';
 
+/** The memo list as it opens: every memo, the last revised first. */
+export const MEMO_LIST: DriveMemoQuery = { sort: 'revised', order: 'desc', status: null, ticker: null };
+
 export function driveHref(loc: DriveLocation = {}): string {
   const query = driveParams(loc).toString();
   return query ? `${DRIVE_ROUTE}?${query}` : DRIVE_ROUTE;
@@ -83,7 +91,14 @@ export function driveParams(loc: DriveLocation): URLSearchParams {
     if (loc.link) params.set('link', loc.link);
   }
   else {
-    if (loc.memos) params.set('memos', '1');
+    if (loc.memos) {
+      params.set('memos', '1');
+      const { status, ticker, sort, order } = loc.memoList ?? MEMO_LIST;
+      if (status) params.set('status', status);
+      if (ticker) params.set('ticker', ticker);
+      if (sort !== MEMO_LIST.sort) params.set('sort', sort);
+      if (order !== MEMO_LIST.order) params.set('order', order);
+    }
     if (loc.file) {
       params.set('file', loc.file);
       if (loc.tab) params.set('tab', loc.tab);
@@ -117,6 +132,7 @@ export interface ReadLocation {
   file: string | null;
   trash: boolean;
   memos: boolean;
+  memoList: DriveMemoQuery;
   shared: boolean;
   link: string | null;
   pane: boolean;
@@ -130,6 +146,18 @@ export interface ReadLocation {
 function seqParam(value: string | null): number | null {
   const n = Number(value);
   return value && Number.isInteger(n) && n > 0 ? n : null;
+}
+
+/** What the address says of the memo list; a value it does not know is the list's default. */
+function readMemoList(params: URLSearchParams): DriveMemoQuery {
+  const status = params.get('status');
+  const sort = params.get('sort');
+  return {
+    sort: sort === 'name' || sort === 'status' ? sort : MEMO_LIST.sort,
+    order: params.get('order') === 'asc' ? 'asc' : MEMO_LIST.order,
+    status: status === 'draft' || status === 'final' ? status : null,
+    ticker: params.get('ticker') || null,
+  };
 }
 
 export function readDriveLocation(params: URLSearchParams): ReadLocation {
@@ -147,6 +175,7 @@ export function readDriveLocation(params: URLSearchParams): ReadLocation {
     file: cleanDrivePath(params.get('file')) || null,
     trash: params.get('trash') === '1',
     memos: params.get('memos') === '1',
+    memoList: readMemoList(params),
     shared: false,
     link: null,
     pane,
@@ -166,6 +195,7 @@ export function fillLocation(loc: DriveLocation): ReadLocation {
     file: cleanDrivePath(loc.file) || null,
     trash: !!loc.trash,
     memos: !!loc.memos,
+    memoList: loc.memoList ?? MEMO_LIST,
     shared: !!loc.shared,
     link: (loc.shared && loc.link) || null,
     pane: !!loc.pane,
