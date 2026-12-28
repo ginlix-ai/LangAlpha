@@ -1290,6 +1290,34 @@ describe("threadLifecycleFeed — a bot's conversation", () => {
     expect(queryClient.getQueryState(queryKeys.bots.list())?.isInvalidated).toBe(true);
   });
 
+  it('rereads a bot\'s usage as a turn settles, which its own chat may not have run', async () => {
+    const usage = queryKeys.threads.botUsage('b1');
+    queryClient.setQueryData(usage, {});
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    const event = { event: 'thread_lifecycle', thread_id: 't-work', workspace_id: 'w1', run_id: 'r5', run_seq: 5 };
+    conns[0].emit({ ...event, type: 'run_started', status: 'in_progress' });
+    await flush(400);
+    expect(queryClient.getQueryState(usage)?.isInvalidated).toBe(false);
+    conns[0].emit({ ...event, type: 'run_settled', status: 'completed' });
+    await flush(400);
+    expect(queryClient.getQueryState(usage)?.isInvalidated).toBe(true);
+  });
+
+  it('rereads a bot\'s usage as a thread is deleted, but not as one is archived', async () => {
+    const usage = queryKeys.threads.botUsage('b1');
+    queryClient.setQueryData(usage, {});
+    startThreadLifecycleFeed(queryClient);
+    await flush();
+    const event = { event: 'thread_lifecycle', thread_id: 't-work', workspace_id: 'w1' };
+    conns[0].emit({ ...event, type: 'thread_archived' });
+    await flush(400);
+    expect(queryClient.getQueryState(usage)?.isInvalidated).toBe(false);
+    conns[0].emit({ ...event, type: 'thread_deleted' });
+    await flush(400);
+    expect(queryClient.getQueryState(usage)?.isInvalidated).toBe(true);
+  });
+
   it('refreshes the bot list that supplies the conversation metadata after a turn', async () => {
     queryClient.setQueryData(key, bots());
     queryClient.setQueryData(queryKeys.bots.list(), []);

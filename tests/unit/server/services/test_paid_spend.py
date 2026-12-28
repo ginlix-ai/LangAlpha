@@ -445,7 +445,7 @@ async def test_a_monid_call_is_shrunk_and_sends_its_hold_as_the_ceiling():
         seen.update(kwargs)
         return Reservation("ok", 5, 300.0)
 
-    card = SimpleNamespace(max_cost_micro_usd=1_000_000)
+    card = SimpleNamespace(id="reddit.search", max_cost_micro_usd=1_000_000)
     with (
         patch("src.server.services.egress.monid_meter.channel", lambda name: card),
         patch.object(metering, "read_balance", AsyncMock(return_value=Balance(0.3, rate=1.0, read_at=1.0))),
@@ -456,6 +456,8 @@ async def test_a_monid_call_is_shrunk_and_sends_its_hold_as_the_ceiling():
         call = await metering.admit(prepared, {}, metering.paid_meter(prepared))
 
     assert seen["shrink"] is True and seen["estimate"] == 1_000_000.0
+    # The ledger names the channel, not the one tool every channel runs on.
+    assert (seen["vendor"], seen["tool"]) == ("monid", "reddit.search")
     assert call.estimate == 300.0
     assert call.ceiling_headers() == {"x-relay-max-cost-micro-usd": "300"}
 
@@ -511,7 +513,7 @@ def _near_limit(reservation, *, fresh_read, confirmed=None):
     read = AsyncMock(side_effect=_read)
     confirm = AsyncMock(return_value=confirmed)
     release = AsyncMock()
-    card = SimpleNamespace(max_cost_micro_usd=1_000_000)
+    card = SimpleNamespace(id="reddit.search", max_cost_micro_usd=1_000_000)
     with (
         patch("src.server.services.egress.monid_meter.channel", lambda name: card),
         patch.object(metering, "read_balance", read),
