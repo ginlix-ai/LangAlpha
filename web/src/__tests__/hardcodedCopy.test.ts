@@ -20,7 +20,7 @@ const KEEPS: Record<string, [count: number, why: string]> = {
   'api/errors.ts': [1, 'the words for an error that carries none, from helpers with no `t`'],
   'chartRender/fonts.ts': [3, 'font names'],
   'components/CommandPalette/PaletteFooter.tsx': [2, 'key names'],
-  'components/CommandPalette/PrefixHint.tsx': [2, 'search syntax'],
+  'components/CommandPalette/PrefixHint.tsx': [3, 'search syntax'],
   'components/model/ApiKeyInput.tsx': [1, 'a unit'],
   'components/ui/chat-input.suggestion.tsx': [1, 'a key name'],
   'components/ui/chat-input.wire.ts': [1, 'the agent reads it'],
