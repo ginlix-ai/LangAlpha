@@ -757,6 +757,8 @@ export interface TimelineBand {
 export interface TimelineMarks {
   ddBar: Int32Array;
   dd: Float64Array;
+  /** The stretch each row is of (`PreparedFeed.ledgerStretch`). */
+  ddStretch: Int32Array;
   fillBar: Int32Array;
   fillSide: Int8Array;
   /** The fill is in the chart symbol. */
@@ -780,7 +782,7 @@ export function timelineMarks(model: ReplayModel): TimelineMarks {
     fillMine[k] = feed.fills.symbol[skip + k] === model.symbol ? 1 : 0;
   }
   const bands = feed.stretches?.map((s, k) => ({ lo: model.stretchLo[k], hi: model.stretchHi[k], label: s.label, muted: !!s.muted }));
-  return { ddBar: model.ledgerBar, dd, fillBar, fillSide, fillMine, ...(bands && { bands }) };
+  return { ddBar: model.ledgerBar, dd, ddStretch: model.prepared.ledgerStretch, fillBar, fillSide, fillMine, ...(bands && { bands }) };
 }
 
 /**

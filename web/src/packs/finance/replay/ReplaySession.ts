@@ -43,7 +43,7 @@ import { previousCloses, type DailyCloses } from './previousClose';
 import type { ReplayFeed } from './replayFeed';
 import {
   barIndexAt, chartClock, continuesFeed, DAY, isDailyInterval, layFeed, coverageNote,
-  onClock, prepareFeed, quoteAt, readoutAt, sessionCloseFor, tapeCovers, timelineMarks, tradeBarFrom,
+  onClock, prepareFeed, quoteAt, readoutAt, sessionCloseFor, stretchAt, tapeCovers, timelineMarks, tradeBarFrom,
   type PreparedFeed, type ReplayModel, type ReplayQuote, type ReplayReadout,
   type CoverageNote, type TimelineMarks,
 } from './replayModel';
@@ -88,6 +88,8 @@ export interface ReplayRequest {
    * asks for its newest bars, whether or not the feed itself changed.
    */
   updatedAt?: number;
+  /** A feed still going on could not be read again: its newest records may be missing. */
+  stale?: boolean;
   status: 'loading' | 'ready' | 'error';
   /** With `error`, the feed's own words for why, when it has any worth showing; else the replay says it generically. */
   error?: string | null;
@@ -144,12 +146,16 @@ export interface ReplayState {
   hasNextTrade: boolean;
   /** When an account still going on was priced (`ReplayFeed.open.asOf`), on the chart's clock; null for one that is not. */
   openAsOf: number | null;
+  /** What of an account still going on is missing, so the end shown is not the newest: its feed (`ReplayRequest.stale`), or the bars its newest records show on (`OwnTape.behind`, or none there yet). */
+  stale: 'records' | 'prices' | null;
+  /** The stretch the playhead is in (`stretchAt`), whose figures the readout shows; -1 for none. */
+  stretch: number;
 }
 
 const IDLE: ReplayState = {
   active: false, mode: 'plain', status: 'ready', error: null, feedError: null, tapeError: null, idx: -1, time: null, lo: 0, hi: 0,
   playing: false, speed: 4, follow: true, showFuture: false, interval: '1day', symbol: '',
-  feed: null, readout: null, quote: null, timeline: null, coverage: null, hasPrevTrade: false, hasNextTrade: false, openAsOf: null,
+  feed: null, readout: null, quote: null, timeline: null, coverage: null, hasPrevTrade: false, hasNextTrade: false, openAsOf: null, stale: null, stretch: -1,
 };
 
 /** What is published of a replay with no bars to play: on the way, or why there are none. */
@@ -157,7 +163,7 @@ type NoTape = Pick<ReplayState, 'status' | 'error' | 'feedError' | 'tapeError'>;
 
 /** What a ready replay publishes about its playhead, blank. */
 const NO_PLAYHEAD = {
-  idx: -1, time: null, lo: 0, hi: 0, readout: null, quote: null, timeline: null, coverage: null, hasPrevTrade: false, hasNextTrade: false,
+  idx: -1, time: null, lo: 0, hi: 0, readout: null, quote: null, timeline: null, coverage: null, hasPrevTrade: false, hasNextTrade: false, stretch: -1,
 } as const satisfies Partial<ReplayState>;
 
 /**
@@ -443,6 +449,8 @@ export class ReplaySession {
       changed = true;
     }
     if (changed || request.status !== before?.status || request.error !== before?.error) this.refresh();
+    const stale = this.staleness();
+    if (this.state.stale !== stale) this.publish({ stale });
   }
 
   // ── Entering and leaving ──
@@ -568,12 +576,13 @@ export class ReplaySession {
     if (this.model?.empty && this.refuse()) return;
     const { lo, hi } = this.bounds();
     const { playhead } = this;
-    const toEnd = from == null && this.pace != null && !!playhead?.end;
+    const toEnd = from == null && this.state.mode === 'feed' && this.pace != null && !!playhead?.end;
     const idx = from ?? (toEnd ? hi : playhead ? this.barFor(playhead, lo, hi) : lo);
     const feed = this.request?.feed ?? null;
     this.publish({
       status: 'ready', error: null, feedError: null, tapeError: null, lo, hi, timeline: this.timeline, coverage: this.coverage, feed,
       openAsOf: feed?.open ? utcMsToChartSec(feed.open.asOf * 1000, clockOf(this.context)) : null,
+      stale: this.staleness(),
     });
     this.show(idx, true, from == null && playhead != null && !toEnd);
     if (!playhead && this.state.mode === 'feed') this.placeCamera(idx, true);
@@ -610,6 +619,16 @@ export class ReplaySession {
   private dropOwn(): void {
     this.own?.dispose();
     this.own = null;
+  }
+
+  /** `ReplayState.stale` as things stand. Records whose bars are on their way are not called behind, unless they were already, so no update blinks. */
+  private staleness(): ReplayState['stale'] {
+    const { request, own } = this;
+    if (request?.stale) return 'records';
+    if (!own?.bars.length) return null;
+    if (own.behind) return 'prices';
+    const ahead = !!request?.feed?.open && !!this.coverage?.past;
+    return ahead && (!own.reading || this.state.stale === 'prices') ? 'prices' : null;
   }
 
   /** The bars to play and the basis they are on, or why there are none. */
@@ -757,6 +776,7 @@ export class ReplaySession {
       idx,
       time,
       readout: model ? readoutAt(model, idx) : null,
+      stretch: model ? stretchAt(model, idx) : -1,
       quote: this.quoteOn(idx),
       hasPrevTrade: model ? tradeBarFrom(model, idx, -1) != null : false,
       hasNextTrade: model ? tradeBarFrom(model, idx, 1) != null : false,
@@ -807,12 +827,6 @@ export class ReplaySession {
   seek(idx: number): void {
     if (!this.state.active || !this.tape.length) return;
     this.present(idx);
-  }
-
-  /** Seek a share of the way through the replay's window. */
-  seekFraction(fraction: number): void {
-    const { lo, hi } = this.state;
-    this.seek(Math.round(lo + Math.max(0, Math.min(1, fraction)) * (hi - lo)));
   }
 
   stepBy(bars: number): void {

@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 import type { ReplayState } from './ReplaySession';
 import type { ReplayTapeProblem } from './replayTape';
+import { formatBarTime } from './replayFormat';
 
 const TAPE_PROBLEM: Record<ReplayTapeProblem, string> = {
   failed: 'marketView:replay.tapeError.failed',
@@ -19,4 +20,10 @@ export function replayErrorText(t: TFunction, { error, feedError, tapeError }: P
   const text = t(TAPE_PROBLEM[tapeError?.problem ?? 'failed']);
   const window = tapeError?.window;
   return window ? t('marketView:replay.tapeErrorWindow', { text, from: window.from, to: window.to }) : text;
+}
+
+/** That an account still going on is shown as of its last good read (`ReplayState.stale`), and what is missing; null when it is up to date. */
+export function replayStaleText(t: TFunction, { stale, openAsOf }: Pick<ReplayState, 'stale' | 'openAsOf'>, locale: string): string | null {
+  if (stale === 'prices') return t('marketView:replay.stalePrices');
+  return stale && openAsOf != null ? t('marketView:replay.stale', { time: formatBarTime(openAsOf, '1min', locale) }) : null;
 }

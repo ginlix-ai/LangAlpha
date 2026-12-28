@@ -20,15 +20,15 @@ export interface TapeReach {
  * The bars a replay reads for itself: of one symbol, interval, clock and start
  * for its whole life, first asked for on the chart's price basis, so a replay
  * that needs others drops it (`dispose`) and makes another. It reads the whole
- * of its window at once. `changed` is called when `bars` or `problem` is new,
- * never after `dispose`.
+ * of its window at once. `changed` is called when `bars`, `problem` or `behind`
+ * is new, never after `dispose`.
  *
  * Of an account still going on, `reach` brings it to the feed's new end: the
  * bars from its last one on, joined by time, so the newest is replaced rather
  * than doubled or kept stale. One read at a time; one asked meanwhile is made
  * once it settles. An answer on another basis has the whole read again, on
  * whichever the source is on now, and a failed update leaves the bars as they
- * were.
+ * were, `behind`.
  */
 export class OwnTape implements ReplayTape {
   /** Empty until the first read is in. */
@@ -38,8 +38,12 @@ export class OwnTape implements ReplayTape {
   /** Why the first read failed; there are no bars then, and none will come. */
   problem: { problem: ReplayTapeProblem; window?: { from: string; to: string } } | null = null;
 
+  /** The last update failed, so the newest bars are missing or out of date. */
+  behind = false;
+  /** A read is on its way. */
+  reading = false;
+
   private readonly life = new AbortController();
-  private reading = false;
   /** Asked to reach further while a read was in flight. */
   private again = false;
   private late: ReturnType<typeof setTimeout> | null = null;
@@ -89,6 +93,8 @@ export class OwnTape implements ReplayTape {
         }
         this.bars = whole ? read.bars : dedupeMergeByTime(this.bars, read.bars).merged;
         if (whole) this.priceTreatment = read.priceTreatment;
+        // One with no bars refreshed none.
+        if (read.bars.length) this.behind = false;
         this.next();
         this.changed();
       },
@@ -101,7 +107,10 @@ export class OwnTape implements ReplayTape {
         console.warn(`Replay bars failed to ${this.bars.length ? 'update' : 'load'}:`, error);
         // What asked for more meanwhile may have been the feed's last word: a first read is made once more for it.
         if (this.bars.length || this.again) {
+          const told = this.behind;
+          this.behind = this.bars.length > 0;
           this.next();
+          if (this.behind !== told) this.changed();
           return;
         }
         this.reading = false;
@@ -114,7 +123,7 @@ export class OwnTape implements ReplayTape {
   /**
    * After a read: the one asked for meanwhile, if any. Else, of an account
    * that has stopped while its last bars are still missing, as a source a
-   * little behind leaves them, ask again at the pace its feed was read, a few
+   * little behind leaves them, or its last update failed, ask again at the pace its feed was read, a few
    * times; what is missing then is left to the coverage note.
    */
   private next(): void {
@@ -125,7 +134,7 @@ export class OwnTape implements ReplayTape {
     }
     const { end, pace, stopped } = this.to;
     if (!pace || !stopped || this.lateTries >= LATE_TRIES) return;
-    if (this.bars[this.bars.length - 1].time + (INTERVAL_SECONDS[this.of.interval] ?? 60) > end) return;
+    if (!this.behind && this.bars[this.bars.length - 1].time + (INTERVAL_SECONDS[this.of.interval] ?? 60) > end) return;
     this.late = setTimeout(() => {
       this.lateTries++;
       this.read();

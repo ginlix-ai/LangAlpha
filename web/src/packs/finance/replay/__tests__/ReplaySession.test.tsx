@@ -535,7 +535,7 @@ describe('history missing from the bars', () => {
     const loadTape = vi.fn<ReplayTapeLoader>(() => reply.promise);
     const { session } = setup({ live: BARS.slice(100), loadTape });
     act(() => session.setRequest(request(FEED)));
-    render(<ReplayTransport session={session} colors={{ track: '#111', played: '#222', playhead: '#fff', up: '#0f0', down: '#f00', drawdown: '#f00' }} />);
+    render(<ReplayTransport session={session} colors={{ track: '#111', playhead: '#fff', up: '#0f0', down: '#f00', drawdown: '#f00', band: '#00f', bandMuted: '#888' }} />);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await act(async () => reply.reject(new ReplayTapeError('truncated', 'cut short', { from: '2023-05-01', to: '2023-06-30' })));
     warn.mockRestore();
@@ -554,7 +554,7 @@ describe('a feed that failed', () => {
   it('shows the feed\'s own words for why, else a line of its own', () => {
     const { session } = setup();
     render(<ReplayReadout session={session} />);
-    const colors = { track: '#111', played: '#222', playhead: '#fff', up: '#0f0', down: '#f00', drawdown: '#f00' };
+    const colors = { track: '#111', playhead: '#fff', up: '#0f0', down: '#f00', drawdown: '#f00', band: '#00f', bandMuted: '#888' };
     const { unmount } = render(<ReplayTransport session={session} colors={colors} />);
     act(() => session.setRequest({ account: 'run-12', feed: null, status: 'error', error: 'Run 12 was deleted.', onExit: () => {} }));
     expect(screen.getByText('Run 12 was deleted.')).toBeInTheDocument();
@@ -645,7 +645,7 @@ describe('the price basis of a feed replay\'s own tape', () => {
 });
 
 describe('a window of one bar', () => {
-  const COLORS = { track: '#111', played: '#222', playhead: '#fff', up: '#0f0', down: '#f00', drawdown: '#f00' };
+  const COLORS = { track: '#111', playhead: '#fff', up: '#0f0', down: '#f00', drawdown: '#f00', band: '#00f', bandMuted: '#888' };
 
   it('offers no Play, and play() does not start a clock that never stops', () => {
     const { session } = setup({ live: BARS.slice(0, 1) });
@@ -680,7 +680,7 @@ describe('trade jumps at the window\'s edges', () => {
     ['a long live tape', { live: BARS }],
   ])('offers only the trades inside it on %s', async (_, options) => {
     const { session } = setup(options);
-    render(<ReplayTransport session={session} colors={{ track: '#111', played: '#222', playhead: '#fff', up: '#0f0', down: '#f00', drawdown: '#f00' }} />);
+    render(<ReplayTransport session={session} colors={{ track: '#111', playhead: '#fff', up: '#0f0', down: '#f00', drawdown: '#f00', band: '#00f', bandMuted: '#888' }} />);
     act(() => session.setRequest(request(EDGES)));
     await act(async () => {});
     expect(session.getState()).toMatchObject({ status: 'ready', lo: 210, hi: 240, hasPrevTrade: false, hasNextTrade: true });
@@ -1055,7 +1055,7 @@ describe('an account still going on', () => {
     warn.mockRestore();
   });
 
-  it('keeps what is drawn when an update fails', async () => {
+  it('keeps what is drawn when an update fails, and says its prices are behind until one is read', async () => {
     const { session, asks } = await started();
     act(() => session.seek(235));
     update(session, 242);
@@ -1063,7 +1063,14 @@ describe('an account still going on', () => {
     await act(async () => asks[1].reply.reject(new Error('upstream down')));
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
-    expect(session.getState()).toMatchObject({ status: 'ready', error: null, idx: 235, feed: later(242) });
+    expect(session.getState()).toMatchObject({ status: 'ready', error: null, idx: 235, feed: later(242), stale: 'prices' });
+    // The feed's own failure is told first: its records are what the figures are from.
+    act(() => session.setRequest({ ...request(later(242)), stale: true }));
+    expect(session.getState().stale).toBe('records');
+    update(session, 244);
+    expect(session.getState().stale).toBe('prices');
+    await act(async () => asks[2].reply.resolve({ bars: newer(240, 244) }));
+    expect(session.getState()).toMatchObject({ status: 'ready', idx: 235, hi: 244, stale: null });
   });
 
   it('keeps its own bars once the account stops', async () => {
@@ -1167,6 +1174,62 @@ describe('an account still going on', () => {
     await act(async () => { vi.advanceTimersByTime(600_000); });
     expect(asks).toHaveLength(5);
     expect(session.getState().hi).toBe(243);
+  });
+
+  it('asks again when the last update of an account that stopped fails over a bar still forming', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { session, asks } = await started();
+    act(() => session.setRequest(request({ ...later(240), open: undefined })));
+    await act(async () => asks[1].reply.reject(new Error('upstream down')));
+    expect(session.getState().stale).toBe('prices');
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    expect(asks).toHaveLength(3);
+    await act(async () => asks[2].reply.resolve({ bars: newer(240, 240) }));
+    expect(session.getState().stale).toBeNull();
+    await act(async () => { vi.advanceTimersByTime(600_000); });
+    expect(asks).toHaveLength(3);
+    warn.mockRestore();
+  });
+
+  it('says its prices are behind while the newest records have no bar yet, not while one is on its way', async () => {
+    const { session, asks } = await started();
+    act(() => session.seek(240));
+    const ahead = (end: number): ReplayFeed => { const f = later(end); return { ...f, ledger: { time: [...f.ledger.time, at(end)], equity: [...f.ledger.equity, 12345 + end] }, holdings: undefined }; };
+    act(() => session.setRequest(request(ahead(242))));
+    expect(session.getState()).toMatchObject({ coverage: { past: { count: 1 } }, stale: null });
+    await act(async () => asks[1].reply.resolve({ bars: [] }));
+    expect(session.getState()).toMatchObject({ hi: 240, stale: 'prices' });
+    // Still behind while the next ask is out.
+    act(() => session.setRequest(request(ahead(243))));
+    expect(session.getState().stale).toBe('prices');
+    await act(async () => asks[2].reply.resolve({ bars: newer(240, 243) }));
+    expect(session.getState()).toMatchObject({ hi: 243, stale: null });
+  });
+
+  it('is still behind after an answer with no bars, which refreshes none', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { session, asks } = await started();
+    const read = (updatedAt: number) => act(() => session.setRequest({ ...request(OPEN), updatedAt }));
+    read(1);
+    await act(async () => asks[1].reply.reject(new Error('upstream down')));
+    read(2);
+    await act(async () => asks[2].reply.resolve({ bars: [] }));
+    expect(session.getState().stale).toBe('prices');
+    read(3);
+    await act(async () => asks[3].reply.resolve({ bars: newer(240, 240) }));
+    expect(session.getState().stale).toBeNull();
+    warn.mockRestore();
+  });
+
+  it('leaves the pace of an account behind: a plain replay after it stays where it was put', async () => {
+    const { session, liveTape } = await started();
+    act(() => session.setRequest(null));
+    act(() => session.startPlain());
+    act(() => session.seek(session.getState().hi));
+    const { idx } = session.getState();
+    liveTape.current = own(liveTape.current.length + 2);
+    act(() => { session.redraw(); });
+    expect(session.getState()).toMatchObject({ mode: 'plain', idx });
   });
 
   it('does not ask for late bars that a tape read again has brought', async () => {

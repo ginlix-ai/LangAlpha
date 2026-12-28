@@ -6,10 +6,11 @@ import { useLocale } from '@/hooks/useLocale';
 import { displaySpelling } from '@/lib/bars/exchanges';
 import { cn } from '@/lib/utils';
 import { SPEEDS, type ReplaySession } from './ReplaySession';
-import { ReplayTimeline, type TimelineColors } from './ReplayTimeline';
+import { ReplayTimeline } from './ReplayTimeline';
+import type { TimelineColors } from './timelinePaint';
 import { formatBarTime } from './replayFormat';
 import { isInOtherDialog, isKeyedControl, isTypingTarget, releaseClicked } from './replayKeys';
-import { replayErrorText } from './replayErrors';
+import { replayErrorText, replayStaleText } from './replayErrors';
 
 interface Props {
   session: ReplaySession;
@@ -62,6 +63,11 @@ function Pick({ label, shown, value, onPick, children }: {
  * symbols as the chart spells them, so `700.HK` in a feed is the `0700.HK` chart.
  * On a `narrow` chart the date and the switches, the timeline and the play
  * controls take a row each, in that order, and the switches show icons alone.
+ *
+ * Replaying an account still going on, Live goes to its moving end and is
+ * pressed while the playhead is there. The timeline's labels go to a
+ * stretch, and its value names the stretch at the playhead, or that there is
+ * no account there.
  */
 export function ReplayTransport({ session, colors, symbols, onSymbol, futureToggle = true, narrow = false, keys = true }: Props): React.ReactElement {
   const { t } = useTranslation();
@@ -93,6 +99,10 @@ export function ReplayTransport({ session, colors, symbols, onSymbol, futureTogg
   const choices = symbols ? [...new Set(symbols.map(displaySpelling))] : [];
   const chosen = displaySpelling(s.symbol);
   const date = s.time != null ? formatBarTime(s.time, s.interval, locale) : '';
+  const bands = s.timeline?.bands;
+  const account = bands && s.idx >= 0 ? bands[s.stretch]?.label ?? t('marketView:replay.noAccount') : null;
+  const live = ready && s.idx >= s.hi && !s.stale;
+  const stale = replayStaleText(t, s, locale);
   /** Icon alone, or with a `word` beside it, which is then its name; a narrow chart leaves the word out. */
   const button = (label: string, onClick: () => void, icon: React.ReactNode, opts: { word?: string; disabled?: boolean; active?: boolean; className?: string } = {}) => (
     <button type="button" className={cn('chart-tool-btn tap-target', opts.word && 'replay-text-btn', opts.active && 'chart-tool-btn-active', opts.className)}
@@ -116,7 +126,8 @@ export function ReplayTransport({ session, colors, symbols, onSymbol, futureTogg
   );
   const strip = ready ? (
     <ReplayTimeline key="strip" lo={s.lo} hi={s.hi} idx={s.idx} marks={s.timeline} colors={colors}
-      onSeek={(f) => session.seekFraction(f)} label={t('marketView:replay.timeline')} valueText={date} />
+      onSeek={(bar) => session.seek(bar)} label={t('marketView:replay.timeline')} valueText={account ? `${date}, ${account}` : date} here={s.stretch}
+      onBand={(band) => { session.pause(); session.seek(band.lo); }} />
   ) : (
     <div key="strip" className="replay-status">
       {s.status === 'error'
@@ -126,6 +137,13 @@ export function ReplayTransport({ session, colors, symbols, onSymbol, futureTogg
   );
   const right = (
     <div key="right" className="replay-right">
+      {feedMode && s.feed?.open && (
+        <button type="button" className={cn('chart-tool-btn tap-target replay-text-btn replay-live', live && 'replay-live-here')}
+          title={stale ?? (live ? t('marketView:replay.liveHere') : t('marketView:replay.liveHint'))} aria-pressed={live} disabled={!ready}
+          onClick={() => { session.pause(); session.seek(s.hi); }}>
+          <span className="replay-live-dot" aria-hidden="true" />{t('marketView:replay.live')}
+        </button>
+      )}
       <span className="replay-date">{date}</span>
       {feedMode && choices.some((sym) => sym !== chosen) && onSymbol && (
         <Pick label={t('marketView:replay.symbol')} shown={choices.includes(chosen) ? chosen : s.symbol} value={choices.includes(chosen) ? chosen : ''}

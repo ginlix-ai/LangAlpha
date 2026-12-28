@@ -5,7 +5,7 @@ import { Disclosure } from '@/components/ui/Disclosure';
 import { useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';
 import type { ReplaySession } from './ReplaySession';
-import { replayErrorText } from './replayErrors';
+import { replayErrorText, replayStaleText } from './replayErrors';
 import { releaseClicked } from './replayKeys';
 import type { ReplayReadout as ReplayReadoutFigures } from './replayModel';
 import { formatBarTime, formatReplayMoney, formatReplayPercent, formatReplayPrice, formatReplayQty } from './replayFormat';
@@ -36,6 +36,10 @@ function tone(value: number | null | undefined): string | undefined {
  * On a `narrow` chart it would hide the candles, so it is one line, the equity
  * and its change, dated where they are from before the bar, or that the account
  * has no record yet, and a tap opens the rest, the notes too.
+ *
+ * A feed of several accounts names the one at the playhead, and between two
+ * says there is none. Figures of an account still going on that are not
+ * settled say so, with when they were priced.
  */
 export function ReplayReadout({ session, narrow = false, priceFormat }: {
   session: ReplaySession;
@@ -104,8 +108,24 @@ export function ReplayReadout({ session, narrow = false, priceFormat }: {
   const asOfDate = r?.asOf != null ? formatBarTime(r.asOf, feed.interval, locale) : null;
   /** The feed's own times are read by its interval: a daily feed's are dates. */
   const asOf = asOfDate && { date: asOfDate, said: t('marketView:replay.asOf', { date: asOfDate }) };
+  // When it was priced is an instant, so it reads with its time of day whatever the interval.
+  const unsettled = r?.provisional && state.openAsOf != null
+    && { date: t('marketView:replay.notSettled'), said: t('marketView:replay.provisional', { time: formatBarTime(state.openAsOf, '1min', locale) }) };
+  const behind = replayStaleText(t, state, locale);
+  /** What the folded line says of when its figures are from. */
+  const dated = (behind && state.idx >= state.hi && { date: t('marketView:replay.notUpdating'), said: behind }) || unsettled || asOf || null;
+  const bands = ready ? state.timeline?.bands : undefined;
+  const stretch = bands?.[state.stretch]?.label ?? null;
+  // Outside every stretch, the one before names the gap.
+  const before = bands && state.idx >= 0 && state.stretch < 0 ? bands.findLastIndex((b) => b.lo <= state.idx) : -1;
+  const none = !r && before >= 0 && (before + 1 < bands!.length
+    ? t('marketView:replay.gap', { before: bands![before].label, after: bands![before + 1].label })
+    : t('marketView:replay.gapAfter', { before: bands![before].label }));
+  const empty = none || t('marketView:replay.beforeStart');
   const coverage = ready ? state.coverage : null;
   const notes = [
+    behind,
+    unsettled && unsettled.said,
     asOf && asOf.said,
     r?.pricesOff && t('marketView:replay.pricesOff'),
     coverage?.late && t('marketView:replay.coverage.late', {
@@ -135,6 +155,7 @@ export function ReplayReadout({ session, narrow = false, priceFormat }: {
         </div>
       ) : r ? (
         <dl className="replay-readout-grid">
+          {stretch && <><dt>{t('marketView:replay.account')}</dt><dd className="replay-readout-account">{stretch}</dd></>}
           <dt>{t('marketView:replay.equity')}</dt>
           <dd>{equity}</dd>
           {amount(t('marketView:replay.cash'), r.cash, false)}
@@ -154,7 +175,7 @@ export function ReplayReadout({ session, narrow = false, priceFormat }: {
           <dd className={cn(r.drawdown < -0.0005 && 'replay-down')}>{formatReplayPercent(r.drawdown, locale)}</dd>
         </dl>
       ) : (
-        <div className="replay-readout-empty">{t('marketView:replay.beforeStart')}</div>
+        <div className="replay-readout-empty">{empty}</div>
       )}
       {(folds || !narrow) && notes.length > 0 && (
         <ul className="replay-readout-notes">{notes.map((note, i) => <li key={i}>{note}</li>)}</ul>
@@ -168,11 +189,12 @@ export function ReplayReadout({ session, narrow = false, priceFormat }: {
           <button type="button" className="replay-readout-toggle" aria-expanded={open} aria-controls={bodyId} onClick={(e) => { releaseClicked(e); setOpen(!open); }}>
             {open ? title : r ? (
               <>
+                {stretch && <><span className="sr-only">{t('marketView:replay.account')}</span><span className="replay-readout-account">{stretch}</span></>}
                 <span className="sr-only">{t('marketView:replay.equity')}</span>
                 <span className="replay-readout-equity">{equity}</span>
-                {asOf && <><span className="sr-only">{asOf.said}</span><span className="replay-readout-at" aria-hidden="true">{asOf.date}</span></>}
+                {dated && <><span className="sr-only">{dated.said}</span><span className="replay-readout-at" aria-hidden="true">{dated.date}</span></>}
               </>
-            ) : <span className="replay-readout-empty">{t('marketView:replay.beforeStart')}</span>}
+            ) : <span className="replay-readout-empty">{empty}</span>}
             <ChevronDown size={14} aria-hidden="true" />
           </button>
           <Disclosure open={open} id={bodyId}>{body}</Disclosure>

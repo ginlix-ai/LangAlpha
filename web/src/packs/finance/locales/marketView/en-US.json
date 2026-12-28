@@ -594,6 +594,19 @@
     "openLine_one": "{{side}} {{qty}} · {{ret}} · {{count}} bar",
     "openLine_other": "{{side}} {{qty}} · {{ret}} · {{count}} bars",
     "closedTrip_one": "{{ret}} · {{count}} bar",
-    "closedTrip_other": "{{ret}} · {{count}} bars"
+    "closedTrip_other": "{{ret}} · {{count}} bars",
+    "goToStretch": "Go to the start of {{label}}",
+    "live": "Live",
+    "liveHint": "Go to the latest records",
+    "liveHere": "Showing the latest records",
+    "account": "Account",
+    "gap": "No account between {{before}} and {{after}}",
+    "gapAfter": "No account after {{before}}",
+    "noAccount": "no account",
+    "provisional": "As of {{time}}, not settled",
+    "notSettled": "Not settled",
+    "stale": "The newest records could not be read, so this stops at {{time}}.",
+    "stalePrices": "The newest prices are not in yet, so the last bars may be out of date.",
+    "notUpdating": "Not updating"
   }
 }
