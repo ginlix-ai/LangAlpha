@@ -24,11 +24,16 @@ import {
   type OwnMachineWay,
 } from '../utils/computerStatus';
 
+/** A lead standing alone as a title, which takes no full stop. */
+export function asTitle(lead: string): string {
+  return lead.replace(/[.。]$/, '');
+}
+
 /** The line's words; inside an unseen sizing copy its button is inert, as nothing hidden takes focus or a click. */
-function Line({ words, onAction }: { words: LineWords; onAction?: () => void }) {
+function Line({ words, titled, onAction }: { words: LineWords; titled?: boolean; onAction?: () => void }) {
   return (
     <>
-      <span className="computer-card-failure-lead">{words.lead}</span> {words.detail}
+      <span className="computer-card-failure-lead">{titled ? asTitle(words.lead) : words.lead}</span> {words.detail}
       {words.action && (
         <>
           {' '}
@@ -52,10 +57,12 @@ function Line({ words, onAction }: { words: LineWords; onAction?: () => void }) 
  * word from its helper, the line leads with why (asleep, shut down, blocked)
  * and says what brings it back, in place of the plain disconnected.
  */
-function ConnectionLine({ connection, state, className, onKeepAwake }: {
+function ConnectionLine({ connection, state, className, titled, onKeepAwake }: {
   connection: OwnConnection;
   state: string;
   className?: string;
+  /** Its lead is a panel's title, and the panel goes once it connects, so no height is held for its other wordings. */
+  titled?: boolean;
   onKeepAwake?: () => void;
 }) {
   const { t } = useTranslation();
@@ -65,7 +72,7 @@ function ConnectionLine({ connection, state, className, onKeepAwake }: {
   const when = Number.isNaN(ms) ? '' : chatTime(ms, locale, now);
   const shown = lineWords(t, connection, when, !!onKeepAwake);
   if (!shown) return null;
-  const others = lineSizers(t, connection, when, chatTime(now, locale, now), !!onKeepAwake);
+  const others = titled ? [] : lineSizers(t, connection, when, chatTime(now, locale, now), !!onKeepAwake);
   // A live region: the machine connects and disconnects with nobody acting
   // here. The sizing copies below are hidden from it.
   return (
@@ -84,7 +91,7 @@ function ConnectionLine({ connection, state, className, onKeepAwake }: {
         style={{ color: 'var(--color-text-tertiary)', visibility: connection.phase === 'up' ? 'hidden' : 'visible' }}
       />
       <span className="computer-card-failure-text grid min-w-0">
-        <span className="[grid-area:1/1]"><Line words={shown} onAction={onKeepAwake} /></span>
+        <span className="[grid-area:1/1]"><Line words={shown} titled={titled} onAction={onKeepAwake} /></span>
         {/* The other wordings, laid under the shown one unseen, so the line is
             as tall as its longest at this width and nothing below it moves as
             the machine comes and goes. */}
@@ -139,10 +146,12 @@ function HelperOutdatedNote({ way, className }: { way: OwnMachineWay; className?
 }
 
 /** Where a machine's connection is said in full: the line, and beside it a helper that is out of date or keeps restarting. */
-export function ConnectionNotes({ computer, className, onKeepAwake, alertsOnly }: {
+export function ConnectionNotes({ computer, className, titled, onKeepAwake, alertsOnly }: {
   alertsOnly?: boolean;
   computer: Computer;
   className?: string;
+  /** Shown in a panel whose title is the line's lead. */
+  titled?: boolean;
   /** Where an asleep Mac's line takes the person to keep it awake; left out, it offers nothing. */
   onKeepAwake?: () => void;
 }) {
@@ -158,6 +167,7 @@ export function ConnectionNotes({ computer, className, onKeepAwake, alertsOnly }
             connection={connection}
             state={computer.status}
             className={className}
+            titled={titled}
             onKeepAwake={onKeepAwake}
           />
         );

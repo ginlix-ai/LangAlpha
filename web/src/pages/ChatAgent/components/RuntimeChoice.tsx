@@ -7,19 +7,29 @@ import { useLocale } from '@/hooks/useLocale';
 import { formatBytes } from '@/lib/format';
 import type { Computer, RuntimeEstimate, SshRuntimeChoice } from '@/types/api';
 
+const MIB = 1024 ** 2;
+/** What a first setup downloads, for a machine that could not say. */
+const TYPICAL_BYTES = { full: 520 * MIB, minimal: 75 * MIB };
+/** Less than this is not worth a choice while adding a computer. */
+const WORTH_REUSING = 25 * MIB;
 
-export function RuntimeChoice({ value, onChange, disabled, estimate, diskFree }: {
+export function RuntimeChoice({ value, onChange, disabled, estimate, diskFree, settings = false }: {
+  /** What the machine would download, with and without what it already has. */
   estimate?: RuntimeEstimate | null;
   diskFree?: number | null;
   value: SshRuntimeChoice;
   onChange: (value: SshRuntimeChoice) => void;
   disabled: boolean;
+  /** In a computer's settings, where reuse is always on offer and explained. */
+  settings?: boolean;
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
   const size = (bytes: number) => formatBytes(bytes, locale);
   const selected = estimate?.[value.runtime_profile];
-  const bytes = value.reuse_dependencies ? 'reuse_bytes' : 'download_bytes';
+  const bytes = selected
+    ? selected[value.reuse_dependencies ? 'reuse_bytes' : 'download_bytes']
+    : TYPICAL_BYTES[value.runtime_profile];
   const savings = selected ? selected.download_bytes - selected.reuse_bytes : 0;
   const label = useId();
   const hint = useId();
@@ -39,49 +49,33 @@ export function RuntimeChoice({ value, onChange, disabled, estimate, diskFree }:
           ]}
         />
       </div>
-      <p style={{ color: 'var(--color-text-secondary)' }}>
+      <p style={{ color: 'var(--color-text-secondary)' }} aria-live="polite">
         {value.runtime_profile === 'full'
-          ? t('computer.ssh.fullTools', 'Includes data analysis, document and browser tools.')
-          : t('computer.ssh.minimalTools', 'Basic Python tools. Switch to Full in computer details for pandas, document and browser tools.')}
+          ? t('computer.ssh.fullTools', 'Data analysis, document and browser tools.')
+          : t('computer.ssh.minimalTools', 'Basic Python only. You can switch to Full later.')}
+        {' '}
+        {bytes === 0
+          ? t('computer.ssh.alreadyHere', 'Already on this computer.')
+          : t('computer.ssh.aboutSize', 'About {{size}}.', { size: size(bytes) })}
       </p>
-      {estimate && selected ? (
-        <>
-          <div className="flex flex-wrap justify-between gap-x-2 font-medium tabular-nums" aria-live="polite">
-            <span>{t('computer.ssh.estimatedDownload', 'Estimated download')}</span>
-            <span>{t('computer.ssh.compareDownloads', 'Full {{full}} · Minimal {{minimal}}', {
-              full: size(estimate.full[bytes]), minimal: size(estimate.minimal[bytes]),
-            })}</span>
-          </div>
-          {selected[bytes] === 0 ? (
-            <p>{t('computer.ssh.alreadyHere', 'The files for this option appear to be available locally.')}</p>
-          ) : diskFree != null && diskFree < 3 * 1024 ** 3 && value.runtime_profile === 'full' ? (
-            <p>{t('computer.ssh.preferMinimal', 'Disk space is low. Consider Minimal and leave room for installation.')}</p>
-          ) : null}
-          {savings > 0 && (
-            <p style={{ color: 'var(--color-text-secondary)' }}>
-              {estimate.system_python && t('computer.ssh.pythonFound', 'System Python 3.12 detected. ')}
-              {selected.matches > 0 && t('computer.ssh.localMatches', '{{matches}} package matches. ', { matches: selected.matches })}
-              {savings >= 25 * 1024 ** 2 && !value.reuse_dependencies
-                ? t('computer.ssh.recommendReuse', 'We recommend reuse to save about {{size}}.', { size: size(savings) })
-                : t('computer.ssh.estimatedSavings', 'Estimated savings with reuse: {{size}}.', { size: size(savings) })}
-            </p>
-          )}
-        </>
-      ) : (
-        <p style={{ color: 'var(--color-text-secondary)' }}>
-          {t('computer.ssh.typicalSizes', 'Typical first download is 520 MiB for Full or 75 MiB for Minimal.')}
-        </p>
+      {estimate && bytes > 0 && diskFree != null && diskFree < 3 * 1024 ** 3 && value.runtime_profile === 'full' && (
+        <p>{t('computer.ssh.preferMinimal', 'Disk space is low. Consider Minimal and leave room for installation.')}</p>
       )}
-      <CheckboxChoice
-        checked={value.reuse_dependencies}
-        onCheckedChange={(reuse_dependencies) => onChange({ ...value, reuse_dependencies })}
-        disabled={disabled}
-        aria-describedby={value.reuse_dependencies ? hint : undefined}
-        className="items-center gap-2 text-xs"
-      >
-        {t('computer.ssh.reuse', 'Reuse Python and local packages')}
-      </CheckboxChoice>
-      {value.reuse_dependencies && (
+      {/* Ticked, it stays to be unticked, whatever the other size would save. */}
+      {(settings || savings >= WORTH_REUSING || value.reuse_dependencies) && (
+        <CheckboxChoice
+          checked={value.reuse_dependencies}
+          onCheckedChange={(reuse_dependencies) => onChange({ ...value, reuse_dependencies })}
+          disabled={disabled}
+          aria-describedby={settings ? hint : undefined}
+          className="items-center gap-2 text-xs"
+        >
+          {savings > 0
+            ? t('computer.ssh.reuseSaves', 'Use Python and packages already on this computer (saves about {{size}})', { size: size(savings) })
+            : t('computer.ssh.reuse', 'Use Python and packages already on this computer')}
+        </CheckboxChoice>
+      )}
+      {settings && (
         <p id={hint} className="[overflow-wrap:anywhere]" style={{ color: 'var(--color-text-secondary)' }}>
           {t('computer.ssh.reuseHint', 'Checks system Python, pip and uv caches, local environments and ~/.langalpha/wheels/. Only verified files are reused. Missing files download automatically.')}
         </p>
@@ -117,7 +111,7 @@ export function RuntimeSetting({ computer }: { computer: Computer }) {
   return (
     <section className="computer-details-group">
       <RuntimeChoice value={{ runtime_profile: profile, reuse_dependencies: !!reuse }} onChange={save.mutate}
-        disabled={save.isPending} />
+        disabled={save.isPending} settings />
       {!!computer.ssh.runtime_options?.length && <p className="computer-detail-copy">
         {t('computer.options.custom')} · {computer.ssh.runtime_options.map(key => t(`computer.options.${key}`)).join(' · ')}
       </p>}

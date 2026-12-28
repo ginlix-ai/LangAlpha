@@ -9,7 +9,7 @@ import type { Computer, ComputerReconnectTarget, ComputerStartFailure, StartFail
 
 import { apiErrorDetailMessage, apiErrorObject, apiErrorReason, apiErrorStatus } from '@/api/errors';
 import { folderMarkedOwner } from '../utils/sshLimit';
-import { connectionExplains, ownConnection, statusIsConnection } from '../utils/computerStatus';
+import { connectionExplains, ownConnection, ownMachineOffline, statusIsConnection } from '../utils/computerStatus';
 import { underRemoteControl } from '../utils/underRemoteControl';
 import { activeSpecChange } from './specChangeUi';
 
@@ -45,8 +45,8 @@ export interface StartFailureView {
  * reached it and failed there) holds it stopped however it connects, and is
  * the one line that says why. Reinstall and Reconnect are its own; a computer in
  * error is past them, as the routes take only a stopped one. A machine that
- * paired again elsewhere needs no failed start to offer Reconnect: Start
- * alone cannot bring it back, and the server repairs one still running.
+ * paired again elsewhere, or that is away, needs no failed start to offer
+ * Reconnect (`offlineReconnects`): Start alone cannot bring it back.
  */
 export function startFailureView(computer: Computer): StartFailureView | null {
   const { status } = computer;
@@ -62,11 +62,29 @@ export function startFailureView(computer: Computer): StartFailureView | null {
   const connects = statusIsConnection(computer);
   const repair = connects && (failure?.remedy === 'reinstall' || failure?.remedy === 'reconnect') ? failure.remedy : null;
   if (failure && connects && !repair && !elsewhere && status !== 'error' && connectionExplains(failure.code)) failure = null;
-  const remedy = elsewhere && (status === 'stopped' || status === 'running')
-    ? 'reconnect'
-    : repair && (status === 'stopped' || attempting) ? repair : null;
+  const remedy = elsewhere && (status === 'stopped' || status === 'running') ? 'reconnect'
+    : repair && (status === 'stopped' || attempting) ? repair
+      : offlineReconnects(computer) ? 'reconnect' : null;
   if (!failure && !remedy) return null;
   return { failure, stale: !!failure && attempting, remedy };
+}
+
+/** What reconnecting the machine cannot mend: the service's own gateway being down, or an account that may not use it. */
+const NOT_THE_MACHINES: ReadonlySet<string> = new Set(['gateway_unreachable', 'use_refused']);
+
+/**
+ * Whether a machine that is offline offers Reconnect, whose command puts back
+ * a helper or tunnel that is broken or gone. The server cannot tell that from a
+ * machine that is off, so both offer it. Not a Mac under Remote control, which
+ * its app puts right. One dialed directly is offline only as its last dial
+ * failed.
+ */
+function offlineReconnects(computer: Computer): boolean {
+  const { ssh } = computer;
+  const code = computer.start_failure?.code ?? '';
+  if (!ssh || computer.status !== 'stopped' || underRemoteControl(ssh)
+    || activeSpecChange(computer) || NOT_THE_MACHINES.has(code)) return false;
+  return ssh.tunnel ? ownMachineOffline(computer) : connectionExplains(code);
 }
 
 /** Whether the machine paired again with another account, which only Reconnect undoes. */

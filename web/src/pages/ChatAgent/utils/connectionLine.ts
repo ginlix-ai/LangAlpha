@@ -28,15 +28,6 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 export const HELPER_COMMAND = 'langalpha-helper';
 
 /**
- * A helper subcommand as the person types it, `sub` with its arguments. Each
- * needs the folder the helper runs with, which only the person knows, so it
- * is a placeholder.
- */
-export function helperCommand(t: Translate, sub: string): string {
-  return `${HELPER_COMMAND} ${sub} --dir <${t('computer.health.folderPlaceholder', 'folder')}>`;
-}
-
-/**
  * What a reason's words need beyond its keys, which are all
  * `computer.health.<part>.<reason>`.
  */
@@ -58,25 +49,13 @@ const AWAY: Record<AwayReason, AwayRow> = {
   failing: {},
 };
 
-/** Where the pairing script's tunnel logs every try, `<id>` being its folder's (`ls ~/.langalpha`). */
-const TUNNEL_LOG = '~/.langalpha/tunnel-<id>/tunnel.log';
-
 /**
- * The reasons a way of reaching the machine words its own way, and the part
- * of `computer.health` holding those words; every other reads `detail`, which
- * tells a helper's owner to run it. A remote-control Mac's helper runs inside
- * the desktop app, whose command is not on the person's PATH, so its words say
- * what to check, or point at the checks its details already show; a stopped
- * one is a login item, which after a restart runs only once someone logs in.
- * A pairing script's tunnel has no helper to run and says nothing of itself,
- * so it only goes silent, and that points at its service and its log.
+ * The reasons a Mac under Remote control words its own way: its helper is a
+ * login item of the desktop app, so a stopped one runs once someone logs in,
+ * and a silent one is checked in the app. Any other machine that is on and
+ * stays away is reconnected, whose command puts its helper or tunnel back.
  */
-const OWN_DETAIL: Record<OwnMachineWay, { part: string; reasons: ReadonlySet<AwayReason> } | null> = {
-  remoteControl: { part: 'detailRemoteControl', reasons: new Set(['stopped', 'silent', 'blocked', 'failing']) },
-  script: { part: 'detailScript', reasons: new Set(['silent']) },
-  helper: null,
-  direct: null,
-};
+const MAC_REASONS: ReadonlySet<AwayReason> = new Set(['stopped', 'silent']);
 
 /** The line's lead for a reason; `when` is since when, empty when not known. */
 export function awayLead(t: Translate, away: ShownAway, when: string): string {
@@ -87,17 +66,15 @@ export function awayLead(t: Translate, away: ShownAway, when: string): string {
 
 /** What the reason means and what brings the machine back, for how the machine is reached. */
 export function awayDetail(t: Translate, away: ShownAway, way: OwnMachineWay): string {
-  const own = OWN_DETAIL[way];
-  const part = own?.reasons.has(away.reason) ? own.part : 'detail';
-  const command = helperCommand(t, away.reason === 'silent' ? 'status' : 'doctor');
-  if (away.reason !== 'failing') return t(`computer.health.${part}.${away.reason}`, { command, log: TUNNEL_LOG });
+  const part = way === 'remoteControl' && MAC_REASONS.has(away.reason) ? 'detailRemoteControl' : 'detail';
+  if (away.reason !== 'failing') return t(`computer.health.${part}.${away.reason}`);
   const { why } = away;
   if (why && 'checks' in why) {
     const phrase = why.checks.map((check) => failedCheckPhrase(t, check)).join(t('computer.health.why.and'));
-    return t(`computer.health.${part}.failing`, { why: phrase, command });
+    return t('computer.health.detail.failing', { why: phrase });
   }
-  if (why) return t(`computer.health.${part}.failingError`, { error: why.error, command });
-  return t(`computer.health.${part}.failingNoWhy`, { command });
+  if (why) return t('computer.health.detail.failingError', { error: why.error });
+  return t('computer.health.detail.failingNoWhy');
 }
 
 /** The line's lead for a phase; `when` is since when it is down, empty when not known. */
@@ -131,7 +108,7 @@ function connectionDetail(t: Translate, phase: ConnectionPhase, way: OwnMachineW
     case 'script':
       return up
         ? t('computer.connection.tunnelUp', "It stays connected while it's on and online.")
-        : t('computer.connection.tunnelDown', "It connects by itself whenever it's on and online.");
+        : t('computer.connection.tunnelDown', "It connects by itself whenever it's on and online. If it's on and stays offline, reconnect it.");
     default:
       return up
         ? t('computer.connection.directUp', 'It is reached over SSH each time it is used.')

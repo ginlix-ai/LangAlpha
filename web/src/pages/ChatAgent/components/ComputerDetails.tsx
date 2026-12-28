@@ -28,6 +28,7 @@ import { useUpgradingRuntime } from '../hooks/useComputerRuntime';
 import { SystemDependencies } from './SystemDependencies';
 import { RuntimeOptions } from './RuntimeOptions';
 import { RuntimeHealth } from './RuntimeHealth';
+import { startFailureView } from './startFailure';
 import { RuntimeUpdateNote } from './RuntimeUpdateNote';
 import { PackageManager, RefreshTools, WorkspaceStats } from './WorkspaceControls';
 import { RuntimeSetting } from './RuntimeChoice';
@@ -136,6 +137,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
     ? { id: computer.computer_id, workspaceId } : null;
   // Its checks run on the machine, so one that is away offers none.
   const away = ownMachineOffline(computer) || !!thisMac?.trouble;
+  const remedy = startFailureView(computer)?.remedy;
   const canCheck = !upgrading && !away && profile && ['running', 'error', 'stopped'].includes(computer.status);
   const browserPage = page === 'browser' && browserHere && computer.status === 'running';
   const quality = useBrowserQuality(browserHere ? computer : null);
@@ -218,13 +220,18 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
             </div>
             <PowerButton computer={computer} actions={actions} />
           </header>
-          <ComputerNotes computer={computer} thisMac={thisMac} variant="overview" prepareHintId={prepareHintId}
-            onKeepAwake={() => {
-              initialFocus.current = 'keepAwake';
-              setPage('connection');
-            }}
-            onSeeWhy={() => setPage('connection')} />
-          <StartFailureAction computer={computer} actions={actions} />
+          {/* A fix sits beside what it fixes, in the panel the installation check takes once connected. */}
+          <div className={remedy ? 'computer-remedy' : 'contents'}>
+            <div className="min-w-0">
+              <ComputerNotes computer={computer} thisMac={thisMac} variant={remedy ? 'panel' : 'overview'} prepareHintId={prepareHintId}
+                onKeepAwake={() => {
+                  initialFocus.current = 'keepAwake';
+                  setPage('connection');
+                }}
+                onSeeWhy={() => setPage('connection')} />
+            </div>
+            <StartFailureAction computer={computer} actions={actions} />
+          </div>
         </>
       ) : <h2 className="computer-page-title">{labels[page]}</h2>}
 

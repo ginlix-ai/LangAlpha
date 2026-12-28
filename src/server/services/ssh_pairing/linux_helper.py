@@ -9,10 +9,10 @@ import shlex
 from importlib.resources import files
 
 from src.config.cli import CLI_PACKAGE
-from src.config.settings import HOST_MODE
 from src.config.ssh_release import helper_release
-from src.server.auth.oauth_resource import cli_signs_in
+from src.server.database.computer import get_computers_for_user
 from src.server.services.ssh_pairing import state
+from src.server.services.ssh_tunnel_reach import tunnel_of
 from src.server.services.ssh_tunnels import deployment_tunnel_name, tunnels_enabled
 
 ARCHES = ("x86_64", "aarch64")
@@ -49,18 +49,37 @@ def command(url: str) -> str:
     return f"printf '%s\\n' {config} | curl -q -fsS -K - | sh"
 
 
-def cli_command(base: str) -> str | None:
-    """The same install through the CLI on npm, which signs in on its own.
+def cli_command(token: str, base: str) -> str | None:
+    """The same install through the CLI on npm, for the same pairing.
 
-    It names this server, since a machine's saved sign-in or LANGALPHA_URL
-    would otherwise send it to another.
+    ``@latest``, since npx runs an older copy already installed if the name
+    alone would do. It names this server, since a saved sign-in or
+    LANGALPHA_URL would otherwise send the machine to another.
 
-    None in a build whose CLI goes by another name, since npm's is not that
-    one, and where a new machine's CLI has no way to sign in.
+    The token is in the environment, which only the login that runs it can
+    read: any other could take it from an argument, and npm logs those.
+
+    None in a build whose CLI goes by another name, since npm's is not that one.
     """
-    if CLI_PACKAGE != "langalpha" or not (HOST_MODE == "oss" or cli_signs_in()):
+    if CLI_PACKAGE != "langalpha":
         return None
-    return f"npx {CLI_PACKAGE} connect --server {shlex.quote(base)}"
+    return f"LANGALPHA_CODE={token} npx {CLI_PACKAGE}@latest connect --server {shlex.quote(base)}"
+
+
+async def _keeps(pairing: state.PairingState) -> str:
+    """The tunnels whose pairing the installer leaves alone, as an ERE of their ids.
+
+    Reconnecting takes the place of any but the owner's other computers', so
+    the command run on the wrong machine does not cut that one off.
+    """
+    if not pairing.computer_id:
+        return ".+"
+    return "|".join(
+        tunnel
+        for computer in await get_computers_for_user(pairing.user_id)
+        if str(computer["computer_id"]) != pairing.computer_id
+        and (tunnel := tunnel_of(computer))
+    )
 
 
 async def render(pairing: state.PairingState) -> str:
@@ -73,11 +92,12 @@ async def render(pairing: state.PairingState) -> str:
         "DEPLOYMENT": deployment,
         "MIRROR": next(a.mirror for a in artifacts if a),
         "PAIR_URL": url,
+        "PAIR_TUNNEL": pairing.tunnel_id or "",
         "DOWNLOAD_CONFIG": state.curl_url_line(
             url.removesuffix("/script") + "/linux-helper/download"
         ),
         "REQUEST_ID": secrets.token_hex(12),
-        "RECONNECT": "yes" if pairing.computer_id else "no",
+        "KEEPS": await _keeps(pairing),
     }
     template = (files(__package__) / "scripts/linux_helper.sh").read_text()
     return re.sub(

@@ -50,11 +50,9 @@ describe('a reason from the helper', () => {
     expect(shownLine()).not.toMatch(/Disconnected/);
   });
 
-  it('names the helper command on Linux, where the person paired it by hand', () => {
-    renderWithProviders(<ConnectionNotes computer={machine('stopped', health('blocked'), 'Linux')} />);
-    expect(shownLine()).toBe(
-      "Blocked. It can't reach the connection server, which the network may block. Run langalpha-helper doctor --dir <folder> there.",
-    );
+  it('says to reconnect a Linux machine, whose helper may be gone', () => {
+    renderWithProviders(<ConnectionNotes computer={machine('stopped', health('silent'), 'Linux')} />);
+    expect(shownLine()).toMatch(/If it's on, reconnect it\.$/);
   });
 
   it('says since when, from what the helper said', () => {

@@ -301,9 +301,9 @@
   color: var(--color-text-tertiary);
 }
 .computer-summary > button { margin-left: auto; }
-.computer-check {
+/* The overview's panel: the installation check, or what a machine needs fixed. */
+.computer-check, .computer-remedy {
   display: grid;
-  grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: 12px;
   padding: 16px;
@@ -311,7 +311,21 @@
   border-radius: 10px;
   margin-top: 20px;
 }
+.computer-check { grid-template-columns: auto 1fr auto; }
+.computer-remedy { grid-template-columns: 1fr auto; }
 .computer-check strong { font-weight: 500; }
+.computer-remedy .computer-card-failure {
+  align-items: center;
+  gap: 12px;
+  margin-top: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+  text-wrap: pretty;
+}
+.computer-remedy .computer-card-failure + .computer-card-failure { margin-top: 12px; }
+.computer-remedy .computer-card-failure-glyph { width: 18px; height: 18px; margin-top: 0; }
+.computer-remedy .computer-card-failure-lead { display: block; margin-bottom: 2px; font-size: 14px; }
 .computer-check p {
   font-size: 13px;
   color: var(--color-text-secondary);
@@ -343,6 +357,7 @@
   .computer-links { margin-top: 24px; }
   .computer-check { grid-template-columns: auto 1fr; }
   .computer-check button { grid-column: 1 / -1; width: 100%; }
+  .computer-remedy { grid-template-columns: 1fr; }
   .computer-detail-value { max-width: 43%; }
 }
 .computer-details-rarer {

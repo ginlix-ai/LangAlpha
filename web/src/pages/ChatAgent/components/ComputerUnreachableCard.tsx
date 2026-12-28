@@ -8,6 +8,7 @@
  * (`onRetry`) follows the machine from there: what is wrong with it now, and
  * the way on. An earlier one keeps what was true of it, in general words.
  */
+import type { ReactNode } from 'react';
 import { AlertTriangle, CircleCheck, Clock, Unplug } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -31,6 +32,7 @@ import {
 } from '../utils/computerAway';
 import { awayDetail } from '../utils/connectionLine';
 import { macTroublePanel } from './MacTroubleNotice';
+import { startFailureView } from './startFailure';
 
 export function ComputerUnreachableCard({ err, onRetry }: { err: StructuredError; onRetry?: () => void }) {
   const workspaceId = useWorkspaceId();
@@ -61,7 +63,13 @@ export function ComputerUnreachableCard({ err, onRetry }: { err: StructuredError
 }
 
 /** What the failure itself says, wherever nothing more is known of the machine. */
-function PastCard({ code, machine, onRetry }: { code: string | undefined; machine: AwayMachine; onRetry?: () => void }) {
+function PastCard({ code, machine, onRetry, reconnect }: {
+  code: string | undefined;
+  machine: AwayMachine;
+  onRetry?: () => void;
+  /** The button that reconnects the machine, where that may bring it back. */
+  reconnect?: ReactNode;
+}) {
   const { t } = useTranslation();
   const { title, detail } = unreachableTurnCopy(t, code, machine);
   // The service's own gateway being down is a failure; a machine that is
@@ -72,7 +80,7 @@ function PastCard({ code, machine, onRetry }: { code: string | undefined; machin
       icon={service ? AlertTriangle : Unplug}
       tone={service ? 'danger' : 'warning'}
       title={title}
-      actions={onRetry && <Button size="sm" className="tap-target" onClick={onRetry}>{t('computers:thisMac.tryAgain')}</Button>}
+      actions={onRetry && <><Button size="sm" className="tap-target" onClick={onRetry}>{t('computers:thisMac.tryAgain')}</Button>{reconnect}</>}
     >
       {detail}
     </NoticePanel>
@@ -114,9 +122,14 @@ function LiveCard({ computerId, listed, code, machine, onRetry }: {
     );
   }
 
+  const reconnect = computer?.status === 'stopped' && startFailureView(computer)?.remedy === 'reconnect' && (
+    <Button size="sm" variant="outline" className="tap-target" onClick={() => openComputers({ view: 'details', computerId, reconnect: true })}>
+      {t('computer.startFailure.reconnect')}
+    </Button>
+  );
   // The shell sees this Mac connect before the server's list says so.
   const state = here && thisMac.status?.helper === 'connected' ? { kind: 'back' as const } : unreachableNow(computer);
-  if (!state || (state.kind === 'back' && code !== NOT_CONNECTED_CODE)) return <PastCard code={code} machine={machine} onRetry={onRetry} />;
+  if (!state || (state.kind === 'back' && code !== NOT_CONNECTED_CODE)) return <PastCard code={code} machine={machine} onRetry={onRetry} reconnect={reconnect} />;
   const name = machine.mac ? null : machine.name;
   const say = (key: string, values?: Record<string, string>) =>
     t(`chatView:chat.computerUnreachable.${key}${name ? 'Named' : 'Mac'}`, { name, ...values });
@@ -141,7 +154,7 @@ function LiveCard({ computerId, listed, code, machine, onRetry }: {
   return (
     <NoticePanel role="status" icon={Clock}
       title={say('since', { time: chatTime(state.since, locale, now) })}
-      actions={button(t('computers:thisMac.tryAgain'), onRetry)}>
+      actions={<>{button(t('computers:thisMac.tryAgain'), onRetry)}{reconnect}</>}>
       {state.away ? awayDetail(t, state.away, state.way) : unreachableTurnCopy(t, code, machine).detail}
     </NoticePanel>
   );

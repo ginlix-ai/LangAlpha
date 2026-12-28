@@ -30,7 +30,8 @@ export type ComputersPanelView =
   // The list is the rail itself, so it has nothing to return to.
   | { view: 'list'; computerId?: string | null; returnTo?: never }
   // `focus` lands on the connection page, and on the setting it names there if any, rather than the overview.
-  | { view: 'details'; computerId: string; returnTo?: ComputersReturn; focus?: DetailsFocus }
+  // `reconnect` opens the reconnect dialog over them, for a button that already says so.
+  | { view: 'details'; computerId: string; returnTo?: ComputersReturn; focus?: DetailsFocus; reconnect?: true }
   | { view: 'create'; pick?: 'thisMac'; returnTo?: ComputersReturn };
 
 /** What a link into a machine's details is about. */

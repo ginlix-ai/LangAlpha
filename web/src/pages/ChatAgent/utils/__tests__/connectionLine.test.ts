@@ -51,18 +51,18 @@ describe('the connection line', () => {
     expect(line(away('asleep', SINCE))).toBe('Asleep since 2:02 PM. It reconnects when it wakes.');
     expect(line(away('shut_down', SINCE))).toBe("Shut down at 2:02 PM. It reconnects once it's turned on.");
     expect(line(away('stopped', SINCE))).toBe(
-      'Went offline at 2:02 PM. Its helper stopped. It reconnects once the helper runs again.',
+      'Went offline at 2:02 PM. If the computer is on, reconnect it.',
     );
     expect(line(away('silent', SINCE))).toBe(
-      "No word since 2:02 PM. It may be off or offline. If it's on, run langalpha-helper status --dir <folder> there.",
+      "No word since 2:02 PM. It may be off or offline. If it's on, reconnect it.",
     );
     expect(line(away('updating'))).toBe('Updating its helper. It reconnects once the update finishes.');
-    expect(line(away('removed'))).toBe("Helper removed. Its helper was removed, so it can't connect.");
+    expect(line(away('removed'))).toBe("Helper removed. Its helper was removed. Reconnect it to put the helper back.");
     expect(line(away('blocked'))).toBe(
-      "Blocked. It can't reach the connection server, which the network may block. Run langalpha-helper doctor --dir <folder> there.",
+      "Blocked. It can't reach the connection server, which the network may block. See its checks in the computer's details.",
     );
     expect(line(failing({ checks: [{ name: 'clock', ok: false, failure: 'skew' }] }))).toBe(
-      "Can't connect. Its helper says its clock is off. Run langalpha-helper doctor --dir <folder> there.",
+      "Can't connect. Its helper says its clock is off. See its checks in the computer's details.",
     );
   });
 
@@ -73,22 +73,15 @@ describe('the connection line', () => {
 
   it('falls back to the last error, then to no reason, for a failing report', () => {
     expect(line(failing({ error: 'connect timed out' }))).toBe(
-      "Can't connect. Its last try failed (connect timed out). Run langalpha-helper doctor --dir <folder> there.",
+      "Can't connect. Its last try failed (connect timed out). See its checks in the computer's details.",
     );
     expect(line(failing())).toBe(
-      "Can't connect. Run langalpha-helper doctor --dir <folder> there to see why.",
+      "Can't connect. See its checks in the computer's details to find out why.",
     );
   });
 
-  // Both commands need the helper's folder, which only the person knows.
-  it("names the folder as a placeholder in the reader's language", () => {
-    expect(awayDetail(zh, away('blocked'), 'helper')).toBe(
-      '它连不上连接服务器，可能被网络拦截了。请在那台机器上运行 langalpha-helper doctor --dir <目录>。',
-    );
-  });
-
-  // The desktop app's helper is not on the person's PATH, so no command is named.
-  it("tells a remote-control Mac what to check rather than a command it can't run", () => {
+  // No helper the app installs is on the person's PATH, so no command is named.
+  it("tells the person what to do rather than a command they can't run", () => {
     const tcp = { name: 'tcp_gateway', ok: false, failure: 'timed_out' };
     const shown = [
       away('silent'),
@@ -98,7 +91,9 @@ describe('the connection line', () => {
       failing(),
     ];
     for (const each of shown) {
-      for (const t of [en, zh]) expect(awayDetail(t, each, 'remoteControl')).not.toMatch(/langalpha-helper/);
+      for (const t of [en, zh]) {
+        for (const way of ['remoteControl', 'helper'] as const) expect(awayDetail(t, each, way)).not.toMatch(/langalpha-helper/);
+      }
     }
     expect(awayDetail(en, failing({ checks: [tcp] }), 'remoteControl')).toBe(
       "Its helper says the connection server can't be reached. See its checks in the computer's details.",
@@ -127,29 +122,24 @@ describe('the connection line', () => {
     }
   });
 
-  // A pairing script's tunnel has no helper to run, and only ever goes silent.
-  it("points a silent script tunnel at its service and log, not a helper's command", () => {
-    expect(awayDetail(en, away('silent'), 'script')).toBe(
-      "It may be off or offline. If it's on, check that its tunnel's service is running, and see ~/.langalpha/tunnel-<id>/tunnel.log there for why it can't connect.",
-    );
-    expect(awayDetail(zh, away('silent'), 'script')).toBe(
-      '它可能已关机或离线。如果它开着，请确认隧道服务正在运行，并在那台机器上查看 ~/.langalpha/tunnel-<id>/tunnel.log，了解它连不上的原因。',
-    );
-    expect(awayDetail(en, away('silent'), 'helper')).toBe(
-      "It may be off or offline. If it's on, run langalpha-helper status --dir <folder> there.",
-    );
+  // Its app puts a Mac right; any other machine's command does.
+  it('says to reconnect a silent machine, but not a Mac under Remote control', () => {
+    for (const way of ['helper', 'script'] as const) {
+      expect(awayDetail(en, away('silent'), way)).toBe("It may be off or offline. If it's on, reconnect it.");
+    }
+    expect(awayDetail(en, away('silent'), 'remoteControl')).toMatch(/with Remote control on\.$/);
   });
 
   it("says the connection server's key doesn't match only when the helper saw a mismatch", () => {
     const key = (failure: string) => failing({ checks: [{ name: 'gateway_host_key', ok: false, failure }] });
     expect(awayDetail(en, key('mismatch'), 'helper')).toMatch(/key doesn't match the pairing/);
     const timedOut = awayDetail(en, key('timed_out'), 'helper');
-    expect(timedOut).toBe("Its helper says the connection server's key check failed (Timed out). Run langalpha-helper doctor --dir <folder> there.");
+    expect(timedOut).toBe("Its helper says the connection server's key check failed (Timed out). See its checks in the computer's details.");
   });
 
   it('words an unknown failed check by its name and failure kind', () => {
     const unknown = failing({ checks: [{ name: 'disk_space', ok: false, failure: 'too_full' }] });
-    expect(awayDetail(en, unknown, 'helper')).toBe('Its helper says the disk space check failed (too full). Run langalpha-helper doctor --dir <folder> there.');
+    expect(awayDetail(en, unknown, 'helper')).toBe("Its helper says the disk space check failed (too full). See its checks in the computer's details.");
   });
 
   it('has Chinese words for every reason, with and without a time', () => {

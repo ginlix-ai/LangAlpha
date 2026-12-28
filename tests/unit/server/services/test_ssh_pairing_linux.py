@@ -48,7 +48,7 @@ def test_unconfigured_or_invalid_release_preserves_ssh(package, monkeypatch, tmp
 async def test_download_requires_pairing_and_matching_digest(package, monkeypatch):
     load = AsyncMock(
         return_value=SimpleNamespace(
-            base="https://example.com", token="abc", computer_id=None
+            base="https://example.com", token="abc", computer_id=None, tunnel_id=None
         )
     )
     monkeypatch.setattr(routes.state, "load", load)
@@ -71,101 +71,183 @@ async def test_download_requires_pairing_and_matching_digest(package, monkeypatc
     assert expired.value.status_code == 404
 
 
+def _computer(computer_id, tunnel):
+    return {
+        "computer_id": computer_id,
+        "kind": "ssh",
+        "provider_config": {"tunnel": tunnel},
+    }
+
+
+_MINE, _OTHER, _GIVEN = (f"{n}f8fad5b-d9cb-469f-a165-70867728950e" for n in range(3))
+
+
+@pytest.fixture
+def install(package, tmp_path, monkeypatch):
+    """Runs the installer over a helper already there, with no systemd or
+    download, and says what it did: the steps it took and what it left."""
+    monkeypatch.setattr(
+        helper,
+        "get_computers_for_user",
+        AsyncMock(return_value=[_computer("c", _MINE), _computer("d", _OTHER)]),
+    )
+    root = tmp_path / ".langalpha/helpers/tunnel-12345678"
+
+    async def run(
+        record, *, up, reconnect=False, caller="cli", again="", package_starts=None, result="done"
+    ):
+        script = await helper.render(
+            SimpleNamespace(
+                base="https://example.com",
+                token="abc",
+                user_id="u",
+                computer_id="c" if reconnect else None,
+                tunnel_id=_GIVEN,
+            )
+        )
+        script = script.replace("\ninstall_helper() {", """
+step() { echo "$*" >> "$HOME/steps"; }
+uname() { echo Linux; }; id() { echo 1000; }; flock() { :; }
+systemctl() {
+  case "$2 ${3:-}" in
+    is-active*) [ -e "$HOME/up" ] ;;
+    "enable --now") step start-package; [ -z "$PACKAGE_STARTS" ] || touch "$HOME/up" ;;
+    stop*) rm -f "$HOME/up" ;;
+  esac
+}
+install_release() { step install; running || retire true; touch "$HOME/up"; }
+retire() { [ "$(saved_pairing)" != replace ] || step retire; }
+sleep() { printf 'pairing_id=%s\npairing=%s\n' "$(sed -n s/^id=//p "$dir/pairing")" "$RESULT" > "$dir/state"; }
+install_helper() {""", 1)
+        (root / "state").mkdir(parents=True, exist_ok=True)
+        (root / "state/paired").write_text(record + "\n")
+        if up:
+            (tmp_path / "up").touch()
+        if package_starts is not None:
+            (root / "package-id").touch()
+        ran = subprocess.run(
+            ["sh"],
+            input=script,
+            text=True,
+            capture_output=True,
+            env={
+                **os.environ,
+                "HOME": str(tmp_path),
+                "LANGALPHA_PAIR_AGAIN": again,
+                "LANGALPHA_INSTALLER_CALLER": caller,
+                "PACKAGE_STARTS": "yes" if package_starts else "",
+                "RESULT": result,
+            },
+        )
+        steps = tmp_path / "steps"
+        return SimpleNamespace(
+            code=ran.returncode,
+            said=ran.stdout + ran.stderr,
+            steps=steps.read_text().split("\n")[:-1] if steps.exists() else [],
+            asked=(root / "state/pairing").exists(),
+            packaged=(root / "package-id").exists(),
+        )
+
+    return run
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("caller", ["", "cli"])
 @pytest.mark.parametrize(
-    ("record", "reconnect", "again", "expected"),
+    ("record", "reconnect", "again", "replaced"),
     [
-        ("tunnel_id=old", False, "", False),
-        ("removed=", False, "", False),
-        ("removed=2026-12-08T13:50:02Z", False, "", True),
-        ("tunnel_id=old", True, "", True),
+        (f"tunnel_id={_MINE}", False, "", False),
+        (f"tunnel_id={_MINE}\nremoved=", False, "", False),
+        (f"tunnel_id={_MINE}\nremoved=2026-12-08T13:50:02Z", False, "", True),
+        # Unreadable, so the helper serves nothing on it.
+        ("garbage", False, "", True),
         # Asked for by the person at the machine, since its computer is not listed.
-        ("tunnel_id=old", False, "yes", True),
+        (f"tunnel_id={_MINE}", False, "yes", True),
+        (f"tunnel_id={_MINE}", True, "", True),
+        # Another account's, which a reconnect takes the machine from.
+        ("tunnel_id=elsewhere", True, "", True),
+        # The command of one computer, run on the machine of another.
+        (f"tunnel_id={_OTHER}", True, "", False),
+        (f"tunnel_id={_OTHER}", True, "yes", True),
     ],
 )
-async def test_installed_helper_pairing(
-    package, tmp_path, record, reconnect, again, expected, caller
+async def test_which_pairing_the_installer_replaces(
+    install, record, reconnect, again, replaced, caller
 ):
-    script = await helper.render(
-        SimpleNamespace(
-            base="https://example.com",
-            token="abc",
-            computer_id="c" if reconnect else None,
-        )
-    )
-    # The installer up to its request, with no systemd service or download.
-    script = script[: script.index('  advise "Waiting for pairing..."')]
-    script = script.replace("install_helper() {", """
-uname() { echo Linux; }; id() { echo 1000; }; systemctl() { :; }; flock() { :; }
-install_release() { touch "$HOME/installed"; }
-install_helper() {""", 1)
-    state = tmp_path / ".langalpha/helpers/tunnel-12345678/state"
-    state.mkdir(parents=True)
-    (state / "paired").write_text(record + "\n")
-    ran = subprocess.run(
-        ["sh"],
-        input=script + "}\ninstall_helper\n",
-        text=True,
-        capture_output=True,
-        env={
-            **os.environ,
-            "HOME": str(tmp_path),
-            "LANGALPHA_PAIR_AGAIN": again,
-            "LANGALPHA_INSTALLER_CALLER": caller,
-        },
-    )
-    kept = bool(caller) and not expected
-    # On this status alone the CLI asks before replacing a connection, whose
-    # helper it has not touched. Run by hand, it is updated all the same.
-    assert ran.returncode == (3 if kept else 0), ran.stderr
-    assert (tmp_path / "installed").exists() == (not kept)
-    assert ("already connected" in ran.stdout) == (not expected and not caller)
-    assert (state / "pairing").exists() == expected
+    ran = await install(record, up=False, reconnect=reconnect, again=again, caller=caller)
+    # A helper that is down is repaired either way, and starts on its pairing
+    # only where that one stays: the app cannot reconnect a computer that the
+    # old one is starting.
+    assert ran.steps == ["install"] + ["retire"] * replaced, ran.said
+    assert ran.asked == replaced
+    # On this status alone the CLI asks before replacing a connection.
+    assert ran.code == (3 if caller and not replaced else 0)
+    assert ("already connected" in ran.said) == (not replaced and not caller)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("running", [True, False])
-async def test_helper_from_apt_is_paired_and_never_installed_over(
-    package, tmp_path, running
+async def test_a_helper_that_works_is_not_touched_before_the_person_agrees(install):
+    ran = await install(f"tunnel_id={_MINE}", up=True)
+    assert (ran.code, ran.steps) == (3, [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("up", [True, False])
+@pytest.mark.parametrize("reconnect", [True, False])
+async def test_the_same_command_again_keeps_what_it_connected(install, reconnect, up):
+    ran = await install(f"tunnel_id={_GIVEN}", up=up, reconnect=reconnect)
+    # The code is bound to the machine's keys by now, so a helper that stopped
+    # since is started on this pairing: another could not be made with it.
+    assert (ran.code, ran.steps, ran.asked) == (0, [] if up else ["install"], False)
+    assert "already connected this computer" in ran.said
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("landed", "code"), [(_GIVEN, 0), (_OTHER, 3)])
+async def test_a_pairing_the_helper_had_yet_to_move_in_is_the_one_that_counts(
+    install, tmp_path, landed, code
 ):
-    script = await helper.render(
-        SimpleNamespace(base="https://example.com", token="abc", computer_id=None)
-    )
-    start = script.index('  if [ -e "$root/package-id" ]')
-    stop = script.index("  if grep -qi microsoft", start)
-    (tmp_path / "package-id").touch()
-    ran = subprocess.run(
-        [
-            "sh",
-            "-ec",
-            'fail() { echo "$*" >&2; exit 1; }; install_release() { exit 9; }\n'
-            f"systemctl() {{ {'true' if running else 'false'}; }}\n"
-            f"root=.; deployment=tunnel-1\n{script[start:stop]}",
-        ],
-        cwd=tmp_path,
-        text=True,
-        capture_output=True,
-    )
-    assert ran.returncode == (0 if running else 1)
-    assert ("start langalpha-helper@tunnel-1" in ran.stderr) == (not running)
+    # Retiring moves it in first, so the older record would have it retired.
+    following = tmp_path / ".langalpha/helpers/tunnel-12345678/state/next"
+    following.mkdir(parents=True)
+    (following / "paired").write_text(f"tunnel_id={landed}\n")
+    ran = await install(f"tunnel_id={_MINE}", up=False, reconnect=True)
+    assert (ran.code, ran.steps, ran.asked) == (code, ["install"], False)
 
 
-def test_cli_command_names_the_server_and_needs_a_sign_in(monkeypatch):
+@pytest.mark.asyncio
+async def test_a_refused_pairing_says_why(install):
+    ran = await install("garbage", up=True, result="failed\npairing_detail=Computer not found")
+    assert ran.code == 1
+    assert "Pairing failed: Computer not found\n" in ran.said
+
+
+@pytest.mark.asyncio
+async def test_a_pairing_the_server_removed_is_not_called_connected(install):
+    ran = await install(f"tunnel_id={_GIVEN}\nremoved=2026-12-08T13:50:02Z", up=True)
+    assert ran.asked
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("starts", [True, False])
+async def test_a_package_helper_that_cannot_start_gives_way_to_the_release(install, starts):
+    ran = await install(f"tunnel_id={_MINE}", up=False, reconnect=True, package_starts=starts)
+    assert ran.code == 0
+    assert ran.packaged == starts
+    assert ran.steps[:2] == ["retire", "start-package"]
+    assert ("install" in ran.steps) == (not starts)
+
+
+def test_cli_command_carries_the_pairing_to_this_server(monkeypatch):
     base = "https://example.com/app"
     monkeypatch.setattr(helper, "CLI_PACKAGE", "langalpha")
-    monkeypatch.setattr(helper, "HOST_MODE", "oss")
-    named = f"npx langalpha connect --server {base}"
-    assert helper.cli_command(base) == named
-    # Nothing a new machine's CLI could sign in with.
-    monkeypatch.setattr(helper, "HOST_MODE", "platform")
-    monkeypatch.setattr(helper, "cli_signs_in", lambda: False)
-    assert helper.cli_command(base) is None
-    monkeypatch.setattr(helper, "cli_signs_in", lambda: True)
-    assert helper.cli_command(base) == named
+    assert (
+        helper.cli_command("abc", base)
+        == f"LANGALPHA_CODE=abc npx langalpha@latest connect --server {base}"
+    )
     # Another distribution's CLI is not the package npm has under this name.
     monkeypatch.setattr(helper, "CLI_PACKAGE", "quillbox-cli")
-    assert helper.cli_command(base) is None
+    assert helper.cli_command("abc", base) is None
 
 
 @pytest.mark.asyncio

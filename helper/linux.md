@@ -3,11 +3,12 @@
 Open **New computer → Your machine (SSH)** and run the command it shows on
 the Linux or WSL computer, as the user the agent should work as.
 
-- **With Node.js** (20 or newer) runs `npx langalpha connect`. The CLI signs
-  you in through a link you can open on any device, installs the helper and
-  adds the computer. The sign-in is never saved on the computer.
+- **With Node.js** (20 or newer) runs `npx langalpha@latest connect` with a
+  code the app made for this connection.
 - **Without Node.js** runs the server's script. You can read it first with
-  **View script**. Return to the app to add the computer.
+  **View script**.
+
+Then return to the app to add the computer. Both commands work for 15 minutes.
 
 Both leave the same standalone helper: no sudo, updated by the server. The
 app shows them when your server hosts the helper download. Without it, the
@@ -136,10 +137,10 @@ Free space or correct the cache permissions before retrying.
 
 During pairing, a supported Linux machine has up to two seconds to report
 what it can reuse. This read-only check uses the existing SSH connection.
-Setup shows estimated downloads for both profiles and updates the numbers
-when you select **Reuse Python and local packages**. Full stays selected
-and reuse starts off. Setup recommends reuse for estimated savings of
-at least 25 MiB. While setup is running, the computer shows the transfer
+Setup shows the estimated download for the profile you pick. Full stays
+selected and reuse starts off. **Use Python and packages already on this
+computer** appears when it would save at least 25 MiB, and is always in the
+computer's details while it is stopped. While setup is running, the computer shows the transfer
 size and the number of packages verified locally when progress is available. A timeout, an older release or no system Python
 leaves the typical first-install sizes visible. Pairing can continue.
 
@@ -364,10 +365,20 @@ in place. Keep custom code in your workspace because a reinstall can overwrite
 edits under `_internal/src`.
 
 One service per gateway lives under ~/.langalpha/helpers/tunnel-<id>/.
-Rerun a fresh install command to update in place. The service keeps the same
-pairing. Use Reconnect on the existing computer to request a new pairing.
-For an older manually managed helper use Existing helper. Check the named
-service with systemctl --user status and journalctl --user -u. Run the
+Rerun a fresh install command to update or repair it in place. The service
+keeps the same pairing. If the computer is offline and that does not bring it
+back, or the helper is gone, choose **Reconnect** on the computer and run the
+command it shows on the machine. It installs the helper again and connects the
+same computer, with its folder and workspaces. If that machine was reset, the
+app asks before moving the computer there. With file backup on, workspace
+files come back from their last backup.
+
+If you run the helper from a service of your own, that command installs
+another beside it and moves the computer there, so stop and disable your
+service afterwards. Where the server hosts no helper to install, choose
+**Existing helper** to pair the one you run.
+
+Check the named service with systemctl --user status and journalctl --user -u. Run the
 printed uninstall.sh with sh to disable this service and remove its pairing
 state. Workspace data and shared downloads remain.
 

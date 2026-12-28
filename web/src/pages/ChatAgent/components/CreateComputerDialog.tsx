@@ -21,7 +21,7 @@ import { isPlatformMode } from '@/config/hostMode';
 import { clientOs } from '@/lib/clientOs';
 import { isDesktopShell } from '@/lib/desktop';
 import { DesktopDownloadLink } from '@/pages/Plugins/components/DesktopDownloadLink';
-import type { Computer, ComputerCreate, ComputerProviderOption, ResourceTier, WorkspaceQuota } from '@/types/api';
+import type { ComputerCreate, ComputerProviderOption, ResourceTier, WorkspaceQuota } from '@/types/api';
 
 import { useComputerProviders, useComputers } from '../hooks/useComputers';
 import { serverTakesRemoteControl, useThisMacAvailability } from '../hooks/useRemoteControl';
@@ -106,8 +106,6 @@ interface CreateComputerDialogProps {
   /** The computer whose mark refused the folder, one this account does not
    *  have: the user may take the folder from it. */
   takeOver?: string | null;
-  /** The CLI, run on the machine, added this computer while the form waited for it. */
-  onAdded: (computer: Computer) => void;
   /** The source picked as it opens; one not on offer falls back as any pick does. */
   initialPick?: string | null;
 }
@@ -120,7 +118,6 @@ function CreateComputerDialog({
   nameError = null,
   onNameEdit,
   takeOver = null,
-  onAdded,
   initialPick = null,
 }: CreateComputerDialogProps) {
   const { t } = useTranslation();
@@ -186,6 +183,9 @@ function CreateComputerDialog({
   const tier: ResourceTier =
     offer.tiers.includes(pickedTier) && !isTierBlocked(tierCapacity(quota, pickedTier)) ? pickedTier : 'standard';
   const ssh = useSshSetup(source === 'ssh');
+  // Not connected yet: its picture and name wait for the machine, and the
+  // steps to reach it are all there is to do.
+  const reaching = source === 'ssh' && !ssh.ready;
   const addThisMac = useAddThisMac(source === 'thisMac');
   const mac = addThisMac.setup;
   // A machine the user brings is sized by them, so its tier is never a pick,
@@ -294,7 +294,7 @@ function CreateComputerDialog({
     <ModalShell
       labelId={titleId}
       title={t('computer.newComputer', 'New computer')}
-      subtitle={t(
+      subtitle={own ? undefined : t(
         'computer.createDesc',
         'A separate machine with its own files. Workspaces you put on it start and stop with it.',
       )}
@@ -306,13 +306,14 @@ function CreateComputerDialog({
       // Every provider shows the same name field and cards over a body of its
       // own, so a pick changes only that body: the panel holds its size and a
       // longer body (this Mac's disclosure) scrolls. Sized for the spec list.
-      fixedHeight={options.length > 1 ? FORM_HEIGHT : undefined}
+      // A machine reached by a command has neither field nor picture yet, and
+      // would leave that size half empty, so it takes its own.
+      fixedHeight={options.length > 1 && source !== 'ssh' ? FORM_HEIGHT : undefined}
       stacked
       footer={footer}
     >
       <form id={formId} onSubmit={submit} className="flex flex-col gap-4">
-        {/* Its machine is not known yet, and the steps to reach it need the room. */}
-        {(source !== 'ssh' || ssh.ready) && (
+        {!reaching && (
           <MachinePreview
             machine={
               own
@@ -323,50 +324,52 @@ function CreateComputerDialog({
             }
           />
         )}
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={nameId} className="text-xs font-medium" style={{ color: 'var(--color-text-secondary)' }}>
-            {t('computer.nameLabel', 'Name')}
-            {/* A field holding a name is not one to leave blank. */}
-            {suggested === null && (
-              <>
-                {' '}
-                <span className="font-normal" style={{ color: 'var(--color-text-tertiary)' }}>{t('common.optional')}</span>
-              </>
-            )}
-          </label>
-          <NameRefusal refusal={nameError} edge="var(--color-shell-edge, var(--color-border-muted))">
-            {(field, borderColor) => (
-              <Input
-                ref={nameRef}
-                id={nameId}
-                value={name}
-                maxLength={COMPUTER_NAME_MAX}
-                onChange={(e) => {
-                  setTyped(e.target.value);
-                  onNameEdit?.();
-                }}
-                // The suggested name is replaced by typing, as a rename field's is;
-                // the click that focused it would otherwise drop a caret into it.
-                onFocus={(e) => {
-                  if (typed === null) e.currentTarget.select();
-                }}
-                onMouseUp={(e) => {
-                  if (typed === null) e.preventDefault();
-                }}
-                disabled={busy}
-                autoComplete="off"
-                spellCheck={false}
-                {...field}
-                // Cleared, it still says what the computer will be called; a machine
-                // the user brings says so before it has answered with its name.
-                placeholder={suggested ?? (own ? t('computers:computer.nameFromMachine', "Defaults to the machine's name") : undefined)}
-                style={{ backgroundColor: 'var(--color-shell-fill, var(--color-bg-input))', borderColor, color: 'var(--color-text-primary)' }}
-              />
-            )}
-          </NameRefusal>
-        </div>
+        {!reaching && (
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor={nameId} className="text-xs font-medium" style={{ color: 'var(--color-text-secondary)' }}>
+              {t('computer.nameLabel', 'Name')}
+              {/* A field holding a name is not one to leave blank. */}
+              {suggested === null && (
+                <>
+                  {' '}
+                  <span className="font-normal" style={{ color: 'var(--color-text-tertiary)' }}>{t('common.optional')}</span>
+                </>
+              )}
+            </label>
+            <NameRefusal refusal={nameError} edge="var(--color-shell-edge, var(--color-border-muted))">
+              {(field, borderColor) => (
+                <Input
+                  ref={nameRef}
+                  id={nameId}
+                  value={name}
+                  maxLength={COMPUTER_NAME_MAX}
+                  onChange={(e) => {
+                    setTyped(e.target.value);
+                    onNameEdit?.();
+                  }}
+                  // The suggested name is replaced by typing, as a rename field's is;
+                  // the click that focused it would otherwise drop a caret into it.
+                  onFocus={(e) => {
+                    if (typed === null) e.currentTarget.select();
+                  }}
+                  onMouseUp={(e) => {
+                    if (typed === null) e.preventDefault();
+                  }}
+                  disabled={busy}
+                  autoComplete="off"
+                  spellCheck={false}
+                  {...field}
+                  // Cleared, it still says what the computer will be called; a machine
+                  // the user brings says so before it has answered with its name.
+                  placeholder={suggested ?? (own ? t('computers:computer.nameFromMachine', "Defaults to the machine's name") : undefined)}
+                  style={{ backgroundColor: 'var(--color-shell-fill, var(--color-bg-input))', borderColor, color: 'var(--color-text-primary)' }}
+                />
+              )}
+            </NameRefusal>
+          </div>
+        )}
 
-        {options.length > 1 && (
+        {options.length > 1 && !(source === 'ssh' && ssh.ready) && (
           <RadioCardGroup
             options={options}
             value={source === 'thisMac' ? THIS_MAC_OPTION : source === 'ssh' ? 'ssh' : hosted}
@@ -379,7 +382,7 @@ function CreateComputerDialog({
           />
         )}
 
-        {thisMacCard === 'needsApp' && (
+        {thisMacCard === 'needsApp' && source !== 'ssh' && (
           <p className="-mt-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }} data-testid="this-mac-needs-app">
             <Trans
               i18nKey="computer.remoteControl.needsAppHint"
@@ -390,7 +393,7 @@ function CreateComputerDialog({
         )}
 
         {/* Each Mac pairs itself, from the app running on it. */}
-        {thisMacCard === 'added' && (
+        {thisMacCard === 'added' && source !== 'ssh' && (
           <p className="-mt-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }} data-testid="this-mac-another">
             <Trans
               i18nKey="computers:computer.remoteControl.anotherMacHint"
@@ -403,7 +406,7 @@ function CreateComputerDialog({
         {source === 'thisMac' ? (
           <RemoteControlSetup state={mac} account={thisMac.status?.account ?? ''} busy={busy} />
         ) : source === 'ssh' ? (
-          <SshSetup state={ssh} busy={busy} cli={{ name: trimmedName, onAdded }} />
+          <SshSetup state={ssh} busy={busy} />
         ) : hostedMachine ? null : (
           // Before the list answers whether the size may be left to the plan,
           // a click on the size shown is a pick too, though the radio already

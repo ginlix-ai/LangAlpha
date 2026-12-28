@@ -150,7 +150,7 @@ function ComputersPanel({
   const [target, setTarget] = useState<{
     action: 'remove' | 'primary' | 'backupOff' | 'keepAwake' | 'reinstall' | 'reconnect';
     id: string;
-  } | null>(null);
+  } | null>(opened.view === 'details' && opened.reconnect ? { action: 'reconnect', id: opened.computerId } : null);
   // The machine whose Claude Code token a sheet adds or replaces, or a
   // confirmation removes.
   const [claudeCodeDialog, setClaudeCodeDialog] = useState<ClaudeCodeDialog | null>(null);
@@ -352,21 +352,24 @@ function ComputersPanel({
     setCreateForm('fromRail');
   };
 
-  const showAdded = (row: Computer) => {
-    // This Mac, just paired: asked once whether it stays awake.
-    const asks = ownConnection(row)?.keepAwake === 'unasked';
-    if (asks) setTarget({ action: 'keepAwake', id: row.computer_id });
-    // The place it returns to shows the new machine, preparing, as its
-    // own row; a question still to ask keeps the panel until it is answered.
-    if (returnTo) {
-      if (!asks) onClose();
-      else setCreateForm('closed');
-      return;
-    }
-    setCreateForm('closed');
-    setArrivingId(row.computer_id);
+  const submitCreate = (body: ComputerCreate) => {
+    create.mutate(body, {
+      onSuccess: (row) => {
+        // This Mac, just paired: asked once whether it stays awake.
+        const asks = ownConnection(row)?.keepAwake === 'unasked';
+        if (asks) setTarget({ action: 'keepAwake', id: row.computer_id });
+        // The place it returns to shows the new machine, preparing, as its
+        // own row; a question still to ask keeps the panel until it is answered.
+        if (returnTo) {
+          if (!asks) onClose();
+          else setCreateForm('closed');
+          return;
+        }
+        setCreateForm('closed');
+        setArrivingId(row.computer_id);
+      },
+    });
   };
-  const submitCreate = (body: ComputerCreate) => create.mutate(body, { onSuccess: showAdded });
 
   // The computers a workspace could move to instead of going with this one.
   const moveTargets = removeTarget
@@ -560,7 +563,6 @@ function ComputersPanel({
                 setCreatePick(null);
               }}
               onSubmit={submitCreate}
-              onAdded={showAdded}
               initialPick={
                 createPick
                 ?? (opened.view === 'create' && opened.pick === 'thisMac' && createForm === 'destination' ? THIS_MAC_OPTION : null)

@@ -296,6 +296,11 @@ describe("the token exchange", () => {
     await expect(exchange("https://issuer.test/token", "cli", { grant_type: "refresh_token", refresh_token: "r" })).rejects.toThrow(/redirected to https:\/\/elsewhere.test\./);
     expect(fetch).toHaveBeenCalledTimes(1);
   });
+
+  it("takes an answer cut off on the way for the network's fault, not the issuer's", async () => {
+    vi.stubGlobal("fetch", async () => new Response(new ReadableStream({ start: (c) => c.error(new TypeError("terminated")) })));
+    await expect(exchange("https://issuer.test/token", "cli", { grant_type: "refresh_token", refresh_token: "r" })).rejects.toMatchObject({ reason: "unreachable" });
+  });
 });
 
 describe("the default server", () => {

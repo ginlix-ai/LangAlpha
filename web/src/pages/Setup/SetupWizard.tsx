@@ -35,7 +35,7 @@ const DoneStep = React.lazy(withCopy(() => import('./steps/DoneStep'), ['setting
 const UseStep = React.lazy(() => import('./steps/UseStep'));
 const ServerStep = React.lazy(withCopy(() => import('./steps/ServerStep'), ['computers', 'settings', 'welcome']));
 const ComputerStep = React.lazy(withCopy(() => import('./steps/ComputerStep'), ['chatView', 'computers', 'filePanel']));
-const SshStep = React.lazy(() => import('./steps/SshStep'));
+const SshStep = React.lazy(withCopy(() => import('./steps/SshStep'), ['computers']));
 const ModelStep = React.lazy(() => import('./steps/ModelStep'));
 const DefaultStep = React.lazy(withCopy(() => import('./steps/DefaultStep'), ['settings']));
 // The Mac route's pages.

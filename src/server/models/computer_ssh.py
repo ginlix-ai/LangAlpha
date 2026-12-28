@@ -194,9 +194,8 @@ class ComputerSSHPairingResponse(BaseModel):
     cli_command: str | None = Field(
         None,
         description=(
-            "The Linux helper's install through the CLI on npm, for a machine "
-            "with Node.js. It signs in and adds the computer itself, so it "
-            "holds nothing of this pairing"
+            "The same install as linux_helper_command through the CLI on npm, "
+            "for a machine with Node.js"
         ),
     )
     linux_helper_pairing_code: str | None = None

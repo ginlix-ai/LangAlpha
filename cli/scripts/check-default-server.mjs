@@ -72,9 +72,7 @@ try {
     if (typeof meta.issuer !== "string" || meta.issuer.replace(/\/+$/, "") !== base) {
       problems.push(`the settings at ${base} are for another issuer (${meta.issuer})`);
     }
-    // `connect` signs in from another device, which `login` does not need.
-    if (!meta.device_authorization_endpoint) problems.push(`the settings at ${base} offer no device sign-in, which \`connect\` needs`);
-    for (const endpoint of [meta.authorization_endpoint, meta.token_endpoint, meta.device_authorization_endpoint].filter(Boolean)) {
+    for (const endpoint of [meta.authorization_endpoint, meta.token_endpoint]) {
       if (!URL.canParse(endpoint) || new URL(endpoint).protocol !== "https:") problems.push(`${endpoint} is not https`);
     }
   }

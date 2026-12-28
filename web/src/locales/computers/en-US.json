@@ -264,6 +264,7 @@
       "archive": "Archive"
     },
     "ssh": {
+      "newCommand": "Get a new command",
       "checkRuntime": "Check installation",
       "checkingRuntime": "Checking…",
       "repairRuntime": "Repair installation",
@@ -336,6 +337,8 @@
       "submitting": "Reinstalling..."
     },
     "reconnect": {
+      "runThere": "Run this on that computer as {{username}}",
+      "reinstalls": "It installs the helper again if that is broken or gone.",
       "title": "Reconnect {{name}}",
       "desc": "Connect this computer to its machine again. Its folder and workspaces stay as they are.",
       "onThatMac": "{{name}} is connected by the {{brand}} app on its Mac. Open {{brand}} on that Mac and choose Reconnect there.",

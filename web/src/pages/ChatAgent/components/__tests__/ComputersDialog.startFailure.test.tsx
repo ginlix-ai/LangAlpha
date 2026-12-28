@@ -130,14 +130,14 @@ describe('a failed start on the card', () => {
 
   // A failed try at a machine that comes back by itself says nothing its
   // connection line, in its details, does not.
-  it('shows no failure where trying again is the fix, which a next use does', async () => {
+  it('shows no failure for one that did not answer, and offers to reconnect it', async () => {
     listWith(box({ start_failure: { ...NOT_CONNECTED, code: 'timeout', message: 'The connection timed out.', remedy: 'retry' } }));
     open();
     const card = await boxCard();
     expect(within(card).queryByTestId('computer-start-failure')).not.toBeInTheDocument();
     expect(within(card).queryByTestId('computer-connection')).not.toBeInTheDocument();
     expect(within(card).queryByRole('button', { name: 'Reinstall…' })).not.toBeInTheDocument();
-    expect(within(card).queryByRole('button', { name: 'Reconnect…' })).not.toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Reconnect…' })).toBeInTheDocument();
     expect(within(card).queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
   });
 
@@ -178,6 +178,18 @@ describe('a failed start on the card', () => {
     expect(await screen.findByTestId('computer-start-failure')).toHaveTextContent(MARKED.message);
     expect(screen.getByRole('button', { name: 'Reinstall…' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
+  });
+
+  it('titles the panel beside the fix, and reads as a sentence on a page without it', async () => {
+    listWith(box({ ssh: { ...box().ssh!, tunnel: true, tunnel_connected: false, runtime_profile: 'full' } }));
+    const user = userEvent.setup();
+    open();
+    await openDetails(user, 'build box');
+    const lead = async () => (await screen.findByTestId('computer-connection')).querySelector('.computer-card-failure-lead')!.textContent;
+    const title = await lead();
+    expect(title).not.toMatch(/\.$/);
+    await user.click(screen.getByRole('button', { name: /^Python environment/ }));
+    expect(await lead()).toBe(`${title}.`);
   });
 });
 
@@ -523,7 +535,33 @@ describe('Reconnect of a Linux helper', () => {
     status: 'waiting', expires_at: '2026-10-25T17:00:00Z', machine: null, target: null, probe: null, error: null,
   };
 
-  it("shows the helper's own commands with the minted URL, and nothing to set up by hand", async () => {
+  it('shows the one command that also installs the helper, where the server hosts it', async () => {
+    listWith(box({
+      start_failure: null,
+      ssh: { host: 'box', port: 22, username: 'dev', fingerprint: OLD_KEY, tunnel: true, tunnel_connected: false, helper: true, os: 'Linux' },
+    }));
+    mockMint.mockResolvedValue({
+      token: 'tok-re', linux_helper_pairing_code: 'abcd1234', script_url: 'https://api.example.com/s/script', command: 'curl one | sh',
+      linux_helper_command: 'curl helper | sh', cli_command: 'LANGALPHA_CODE=tok-re npx langalpha@latest connect',
+      expires_at: '2026-10-25T17:00:00Z', local_only: false,
+    });
+    mockPairing.mockResolvedValue(WAITING);
+    const user = userEvent.setup();
+    open();
+    await user.click(within(await boxCard()).getByRole('button', { name: 'Reconnect…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Reconnect build box' });
+    await within(dialog).findByText('LANGALPHA_CODE=tok-re npx langalpha@latest connect');
+    expect(mockMint).toHaveBeenCalledWith({ computerId: ID });
+    expect(dialog).toHaveTextContent('Run this on that computer as dev');
+    // The one way: no older steps beside it, and no SSH server to turn to.
+    for (const name of ['Existing helper', 'Use SSH instead', 'Set it up by hand']) {
+      expect(within(dialog).queryByRole('button', { name })).not.toBeInTheDocument();
+    }
+    await user.click(within(dialog).getByRole('button', { name: 'Without Node.js' }));
+    expect(within(dialog).getByText('curl helper | sh')).toBeInTheDocument();
+  });
+
+  it("shows the helper's own commands with the minted URL, where the server hosts no helper", async () => {
     listWith(box({
       start_failure: NOT_CONNECTED,
       ssh: { host: 'box', port: 22, username: 'dev', fingerprint: OLD_KEY, tunnel: true, tunnel_connected: false, helper: true, os: 'Linux' },
@@ -556,7 +594,7 @@ describe('Reconnect of a Linux helper', () => {
       "<folder> is the folder after --dir in the helper's service (its ExecStart line), not the one workspaces stay in.",
     );
     expect(dialog).not.toHaveTextContent('curl');
-    expect(within(dialog).queryByRole('button', { name: 'Set it up by hand instead' })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Set it up by hand' })).not.toBeInTheDocument();
   });
 
   it.each(['failed', 'unsupported'])('retries a %s package pairing for the same computer', async (reason) => {
