@@ -2,9 +2,8 @@ import type { CSSProperties, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowUpRight, ChevronDown, Pause, Pencil, Plus, Trash2, Zap } from 'lucide-react';
 import { useLocale } from '@/hooks/useLocale';
-import { fixed2 } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { ALERT_LEVEL, BRIEF_EXCERPT, NVDA, on, useBook } from './automationBook';
+import { ALERT_LEVEL, BRIEF_EXCERPT, NVDA, on, usd, useBook } from './automationBook';
 import { VIEW } from './camera';
 import { ease, PAST, useSceneTime } from './clock';
 
@@ -283,9 +282,9 @@ export function PriceMeter({
       >
         <span>
           <span style={{ color: 'var(--color-text-secondary)' }}>{symbol}</span>{' '}
-          {fixed2(current, locale)}
+          {usd(current, locale)}
         </span>
-        <span>{t('automation:firesAt', { value: fixed2(threshold, locale) })}</span>
+        <span>{t('automation:firesAt', { value: usd(threshold, locale) })}</span>
       </div>
     </div>
   );

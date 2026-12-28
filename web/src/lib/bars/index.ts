@@ -35,6 +35,7 @@ export type { StockDataResult } from './legacyBars';
 export {
   chartPriceFormat,
   currencyForSymbol,
+  currencyMark,
   currencySymbol,
   fixedUpTo,
   formatMoney,

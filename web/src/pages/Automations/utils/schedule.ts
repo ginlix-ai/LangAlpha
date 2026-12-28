@@ -22,7 +22,7 @@ export function awayZoneName(tz: string | null | undefined, homeZone: string, lo
 /** The compact line under a name in a list: what makes this automation run.
  *  A type nothing in this build claims is named, and no more. */
 export function scheduleLine(a: Automation, t: TFunction, homeZone: string, locale: string): string {
-  if (!isBaseTriggerType(a.trigger_type)) return triggerKind(a.trigger_type)?.line(a.trigger_config, t) ?? a.trigger_type;
+  if (!isBaseTriggerType(a.trigger_type)) return triggerKind(a.trigger_type)?.line(a.trigger_config, t, locale) ?? a.trigger_type;
   let line: string;
   if (a.trigger_type === 'once') {
     const at = onceAt(a);
@@ -36,7 +36,7 @@ export function scheduleLine(a: Automation, t: TFunction, homeZone: string, loca
 
 /** The inspector's sentence: the schedule, then the next occurrence. */
 export function scheduleSentence(a: Automation, t: TFunction, locale: string, now: number): string {
-  if (!isBaseTriggerType(a.trigger_type)) return triggerKind(a.trigger_type)?.sentence(a.trigger_config, t) ?? a.trigger_type;
+  if (!isBaseTriggerType(a.trigger_type)) return triggerKind(a.trigger_type)?.sentence(a.trigger_config, t, locale) ?? a.trigger_type;
   if (a.trigger_type === 'once') {
     const at = onceAt(a);
     if (!at) return t('automation:once');

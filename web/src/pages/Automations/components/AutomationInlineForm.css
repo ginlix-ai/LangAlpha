@@ -139,6 +139,10 @@
   color: var(--color-text-tertiary);
 }
 
+.automation-form-problem {
+  color: var(--color-icon-danger);
+}
+
 /* A ticker's live price, shown as soon as one is picked. */
 .automation-form-quote {
   display: flex;

@@ -27,7 +27,7 @@ export function triggerNoun(automation: Automation, t: TFunction): string | unde
 /** When it runs, in words: what a pack's trigger waits for, the schedule, or the next run. */
 export function scheduleLabel(automation: Automation, t: TFunction, locale: string, now: number): string {
   const kind = automation.triggerType ? triggerKind(automation.triggerType) : undefined;
-  if (kind) return kind.line(automation.triggerConfig, t);
+  if (kind) return kind.line(automation.triggerConfig, t, locale);
   if (automation.triggerType === 'cron' && automation.schedule) return cronToHuman(automation.schedule, t, locale);
   if (automation.nextRunAt) return relativeTime(automation.nextRunAt, locale, now);
   return automation.schedule ?? '';

@@ -69,13 +69,14 @@ function TriggerChoice({
 
 /** What the trigger as set would do, in words: the schedule and its time
  *  zone, the moment of a one-time run, or what a pack's trigger is set to. */
-function TriggerReadout({ form }: { form: FormState }) {
+function TriggerReadout({ form, passed }: { form: FormState; passed: boolean }) {
   const { t } = useTranslation();
   const locale = useLocale();
   const Readout = triggerView(form.trigger_type)?.Readout;
   if (Readout) return <Readout form={form} />;
   if (!isBaseTriggerType(form.trigger_type)) return null;
   if (form.trigger_type === 'once') {
+    if (passed) return <p className="automation-form-readout automation-form-problem">{t('automation:oncePassed')}</p>;
     // Until a moment is picked the field's own placeholder asks for one.
     const when = formatDateTimeShort(form.next_run_at, locale, form.timezone);
     if (!when) return null;
@@ -94,6 +95,8 @@ interface TriggerSectionProps {
   patch: FormPatch;
   /** Editing an automation, whose kind of trigger cannot change. */
   isEdit: boolean;
+  /** The one-time moment the form set has gone. */
+  passed: boolean;
   /** A zone change moves more than the zone (see `withZone`), so it is the
    *  form's to apply. */
   onZone: (timezone: string) => void;
@@ -101,7 +104,7 @@ interface TriggerSectionProps {
 
 /** The "When" row: which kind of trigger, its settings, and a line saying
  *  what they add up to. */
-export default function TriggerSection({ form, patch, isEdit, onZone }: TriggerSectionProps) {
+export default function TriggerSection({ form, patch, isEdit, passed, onZone }: TriggerSectionProps) {
   const { t } = useTranslation();
   const labelId = useId();
   const homeZone = useHomeTimezone();
@@ -141,6 +144,7 @@ export default function TriggerSection({ form, patch, isEdit, onZone }: TriggerS
               value={form.next_run_at}
               onChange={(iso) => patch('next_run_at', iso)}
               timeZone={form.timezone}
+              passed={passed}
               labelledBy={labelId}
             />
             <div className="flex items-center gap-2">
@@ -152,7 +156,7 @@ export default function TriggerSection({ form, patch, isEdit, onZone }: TriggerS
 
         {Fields && <Fields form={form} patch={patch} />}
 
-        <TriggerReadout form={form} />
+        <TriggerReadout form={form} passed={passed} />
       </div>
     </FormRow>
   );

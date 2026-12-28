@@ -76,7 +76,7 @@ _POST_NEWER = "(lp.created_at IS NOT NULL AND (lt.turn_at IS NULL OR lp.created_
 #: reads (``EXCERPT_RAW_CHARS``), so it still knows a longer one was cut. A
 #: message of the person's that quotes is read whole, since what they typed
 #: follows the quote and ``typed_words`` needs its closing tag.
-_READ = 801
+_READ = 1201
 
 
 def _bot_select(conversation: str) -> str:

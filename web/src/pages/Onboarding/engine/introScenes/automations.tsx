@@ -250,7 +250,7 @@ function PriceForm() {
               {t('automation:priceConditionAbove')}
             </Field>
             <Field focus={levelFocus} className="w-[52px] font-mono tabular-nums">
-              <span style={{ color: 'var(--color-text-tertiary)' }}>$</span>{' '}
+              <span style={{ color: 'var(--color-text-tertiary)' }}>{B.mark}</span>{' '}
               {now >= TRIG.typeLevel ? (
                 <Typed text="190" at={TRIG.typeLevel} cps={14} />
               ) : (

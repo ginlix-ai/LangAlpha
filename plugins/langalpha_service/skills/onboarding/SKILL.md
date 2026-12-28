@@ -73,7 +73,7 @@ When the answer comes:
 - **Any other pick, or a typed answer**: that is the task. When it is real research, such as a valuation, a model, a screen or a report, create a workspace for it with `la workspaces create <name>`, named after its subject, and hand it to that workspace's analyst with `delegate_to_analyst`. Answer a quick question yourself. For today's task, the brief's items and sources are your starting material, to check and build on like any other source.
 - **Skip**: end with one plain line: they can ask anything from the composer, and find what you imported on the dashboard. Leave the dashboard out when nothing was imported.
 
-After the first task's result or its hand-off, or after the skip line, offer one automation in a line when your Agent Preferences say they want to hear from you without having to ask: a weekday morning briefing on their markets, or price alerts on their largest holdings (alerts watch US stocks and indexes only). When they want to hear from you only when something needs their attention, offer only the alerts; otherwise offer none. It comes before the name question, and you set it up only when they say yes.
+After the first task's result or its hand-off, or after the skip line, offer one automation in a line when your Agent Preferences say they want to hear from you without having to ask: a weekday morning briefing on their markets, or price alerts on their largest holdings (alerts watch stocks and indexes, not crypto, currencies or futures). When they want to hear from you only when something needs their attention, offer only the alerts; otherwise offer none. It comes before the name question, and you set it up only when they say yes.
 
 The other actions:
 

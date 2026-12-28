@@ -163,12 +163,15 @@ A new one needs only what has no default, e.g. `aapl-below-200.json`:
 }
 ```
 
-- `symbol`: a bare US stock or index ticker (`AAPL`, `SPX`), no `^` or `I:` prefix.
-  There is no crypto, currency or futures feed, so no alert can watch those.
+- `symbol`: a stock or index ticker, no `^` or `I:` prefix. A US one is bare
+  (`AAPL`, `SPX`); a stock listed elsewhere keeps its exchange suffix (`0700.HK`,
+  `600519.SH`, `000001.SZ`). There is no crypto, currency or futures feed, so no
+  alert can watch those.
 - `conditions`: one or more, all of which must hold. `type` is `price_above`,
-  `price_below` (a dollar `value`), `pct_change_above` or `pct_change_below` (a
-  percent `value`, always positive). `reference` sets the base for a percent:
-  `previous_close` (default) or `day_open`.
+  `price_below` (`value` is a price in the currency the stock trades in, HKD for
+  `0700.HK`), `pct_change_above` or `pct_change_below` (a percent `value`, always
+  positive). `reference` sets the base for a percent: `previous_close` (default)
+  or `day_open`.
 - `retrigger.mode`: `one_shot` (default) fires once and completes. `recurring`
   re-arms after `cooldown_seconds` (at least 14400, i.e. 4 hours), or the next
   trading day when it is left out. Default to `one_shot` unless the user wants

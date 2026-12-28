@@ -15,6 +15,7 @@ import {
 import { applyTemplate, type TemplateId } from '../templates';
 import { timeIn } from '../moments';
 import type { Automation } from '@/types/automation';
+import { formToPriceConfig } from '@/packs/finance/automations/priceForm';
 import type { PriceTriggerConfig } from '@/packs/finance/automations/types';
 
 const en = i18n.getFixedT('en-US');
@@ -442,6 +443,20 @@ describe('formStateToUpdatePayload', () => {
     const once = makeAutomation({ trigger_type: 'once', cron_expression: null, next_run_at: '2026-10-28T18:15:00+00:00' });
     expect(edit(once, (f) => ({ ...f, name: 'x' }))).not.toHaveProperty('next_run_at');
     expect(edit(once, (f) => ({ ...f, next_run_at: '2026-10-29T18:15:00.000Z' })).next_run_at).toBe('2026-10-29T18:15:00.000Z');
+  });
+});
+
+describe('an alert saved as an index its name does not give away', () => {
+  const saved = makeAutomation({
+    trigger_type: 'price',
+    trigger_config: { symbol: 'HSI', market: 'index', conditions: [{ type: 'price_above', value: 30000 }], retrigger: { mode: 'one_shot' } },
+  });
+
+  it('is previewed as that index until the ticker changes', () => {
+    const form = automationToFormState(saved, 'UTC');
+    expect(formToPriceConfig({ ...form, price_value: '31000' }).market).toBe('index');
+    expect(formToPriceConfig({ ...form, price_symbol: 'AAPL' })).not.toHaveProperty('market');
+    expect(formToPriceConfig(INITIAL_FORM)).not.toHaveProperty('market');
   });
 });
 

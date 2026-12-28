@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { Input } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useLocale } from '@/hooks/useLocale';
-import { fixed2, signedFixed2 } from '@/lib/format';
+import { currencyMark } from '@/lib/bars';
+import { signedFixed2 } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import FormRow from '@/pages/Automations/components/FormRow';
 import OptionSelect from '@/pages/Automations/components/OptionSelect';
@@ -14,7 +15,9 @@ import {
   PRICE_REFERENCE_OPTIONS,
   RETRIGGER_MODES,
   distanceLabel,
+  formatQuoted,
   isPctCondition,
+  listedIn,
   quoteMove,
 } from './price';
 import { formToPriceConfig } from './priceForm';
@@ -37,7 +40,11 @@ export function MeterMark() {
 /** The ticker, the kind of move, and how far it has to go. */
 export function PriceFields({ form, patch }: { form: FormState; patch: FormPatch }) {
   const { t } = useTranslation();
+  const locale = useLocale();
   const pct = isPctCondition(form.price_condition_type);
+  // Read off the ticker alone, as the saved alert's line is, so the mark is
+  // there on the keystroke that names a listing.
+  const mark = currencyMark(listedIn(formToPriceConfig(form)).currency, locale);
   return (
     <div className="flex flex-wrap items-center gap-2">
       <TickerAutocomplete
@@ -62,10 +69,12 @@ export function PriceFields({ form, patch }: { form: FormState; patch: FormPatch
           onChange={(e) => patch('price_value', e.target.value)}
           placeholder={pct ? '5' : '150.00'}
           required
-          className={cn('automation-form-level font-mono tabular-nums', pct ? 'pr-7' : 'pl-6')}
+          className={cn('automation-form-level font-mono tabular-nums', pct && 'pr-7')}
+          // The field is monospaced, so the mark's length is its width.
+          style={!pct && mark ? { paddingLeft: `calc(1rem + ${mark.length}ch)` } : undefined}
         />
         <span className={cn('automation-mono automation-form-unit', pct ? 'right-2.5' : 'left-2.5')} aria-hidden="true">
-          {pct ? '%' : '$'}
+          {pct ? '%' : mark}
         </span>
       </div>
       {/* One unit, so a wrap never strands the reference on a line alone. */}
@@ -108,7 +117,9 @@ export function PriceReadout({ form }: { form: FormState }) {
     return (
       <p className="automation-form-readout automation-form-quote">
         <span className="automation-mono automation-form-quote-symbol">{watch.symbol}</span>
-        <span className="automation-mono automation-form-quote-price">{fixed2(watch.quote.price, locale)}</span>
+        <span className="automation-mono automation-form-quote-price">
+          {formatQuoted(watch.quote.price, listedIn(cfg, watch.quote), locale)}
+        </span>
         {move && (
           <span>
             <span
