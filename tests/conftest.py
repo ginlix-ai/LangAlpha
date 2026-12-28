@@ -233,11 +233,14 @@ if _live == "0":
     # Endpoint overrides the SDKs fall back to (``src/llms/endpoints.py``), and
     # proxies, which an agent's sandbox sets to route its own traffic: the
     # Claude Code CLI and httpx follow them, so the CLI tests' calls to their
-    # fake API on localhost went to the proxy and were refused.
+    # fake API on localhost went to the proxy and were refused. The Google flags put
+    # every Gemini client on Vertex AI, where a user's own key is refused.
     for _override in (
         "ANTHROPIC_API_URL",
         "OPENAI_BASE_URL",
         "OPENAI_API_BASE",
+        "GOOGLE_GENAI_USE_VERTEXAI",
+        "GOOGLE_GENAI_USE_ENTERPRISE",
         *(f"{scheme}_proxy" for scheme in ("http", "https", "all")),
         *(f"{scheme}_PROXY" for scheme in ("HTTP", "HTTPS", "ALL")),
     ):
