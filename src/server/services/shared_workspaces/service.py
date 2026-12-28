@@ -60,6 +60,7 @@ from src.server.services.shared_workspaces.access import (
     acts_as_manager,
     manager_only,
     caller_seat,
+    org_admin_reaches,
 )
 from src.server.services.shared_workspaces.feed import (
     publish_members_changed,
@@ -419,14 +420,12 @@ async def update_sharing(shared: SharedAccess, patch: SharingUpdate) -> None:
     ))
 
 
-async def may_set_bots(shared: SharedAccess) -> bool:
+async def may_set_bots(shared: SharedAccess, *, recheck: bool = False) -> bool:
     """Whether the caller may set who makes the workspace's bots and whether
     they answer other workspaces: one of its managers, or an admin of its
-    organization who reaches it."""
-    if await acts_as_manager(shared):
-        return True
-    org = await account.member_of(shared.caller)
-    return org is not None and org.id == shared.org_id and org.admin
+    organization who reaches it, asked of the auth service now with
+    ``recheck`` (:func:`org_admin_reaches`)."""
+    return await acts_as_manager(shared) or await org_admin_reaches(shared, recheck=recheck)
 
 
 async def set_bot_settings(
@@ -439,7 +438,7 @@ async def set_bot_settings(
     Neither grants reach, yet each advances the access revision, so a create
     or a post that read the old rule is refused at its commit
     (``db.set_bot_settings``)."""
-    if not await may_set_bots(shared):
+    if not await may_set_bots(shared, recheck=True):
         raise _refusal(
             403, "managers_only",
             "Only a manager of this workspace or an admin of its organization can "

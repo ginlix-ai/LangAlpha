@@ -320,6 +320,18 @@ async def team_now(shared: SharedAccess) -> SharedAccess:
     )
 
 
+async def org_admin_reaches(shared: SharedAccess, *, recheck: bool = False) -> bool:
+    """Whether the caller is an admin of the workspace's organization who
+    reaches it. ``recheck`` takes only what the auth service answers now
+    (``features.org_member``), the role and the teams they reach it through
+    alike, for a change about to be made; the 503 when it cannot answer."""
+    member = await features.org_member(shared.caller, FEATURE, recheck=recheck)
+    if member is None or not member.org.admin:
+        return False
+    seat = Seat(member.org.id, member.account.teams)
+    return seat.reaches(shared.row, shared.role if shared.listed else None)
+
+
 async def workspace_access(
     workspace: Optional[dict[str, Any]], caller: str, *, manage: bool = False
 ) -> Access:
