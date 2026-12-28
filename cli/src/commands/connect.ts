@@ -13,7 +13,9 @@ function refuseHere(): void {
   if (process.platform === "darwin") {
     throw new CliError(`On a Mac, add it from the ${displayName} desktop app instead.`, Exit.error);
   }
-  if (process.platform === "win32") throw new CliError("Run this inside WSL, not in Windows itself.", Exit.error);
+  if (process.platform === "win32") {
+    throw new CliError(`In Windows, run the command ${displayName} shows for Windows, in PowerShell. This one is for Linux and WSL.`, Exit.error);
+  }
   if (process.platform !== "linux") throw new CliError(`This needs Linux, not ${process.platform}.`, Exit.error);
   if (process.getuid?.() === 0) throw new CliError("Run this as your regular Linux user, without sudo.", Exit.error);
   if (spawnSync("systemctl", ["--user", "show-environment"], { stdio: "ignore" }).status !== 0) {

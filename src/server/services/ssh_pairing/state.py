@@ -496,7 +496,7 @@ async def create_pairing(
     Raises:
         SSHUnavailable: Keys cannot be stored here, or Redis is off.
     """
-    from src.server.services.ssh_pairing import linux_helper
+    from src.server.services.ssh_pairing import linux_helper, windows_helper
 
     await ensure_client_key(user_id)
     token = secrets.token_hex(16)
@@ -522,6 +522,7 @@ async def create_pairing(
         command=f"echo {shlex.quote(curl_url_line(url))} | curl -fsSL -K - | sh",
         linux_helper_command=linux_helper.command(url) if installs_helper else None,
         cli_command=linux_helper.cli_command(token, base) if installs_helper else None,
+        windows_command=windows_helper.command(url) if windows_helper.available() else None,
         script_url=url,
         linux_helper_pairing_code=pairing.get("package_code"),
         expires_at=expires_at,

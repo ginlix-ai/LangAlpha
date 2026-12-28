@@ -133,6 +133,7 @@ from src.server.services.system_dependencies import system_dependencies
 from src.server.services.ssh_computer_info import ssh_info, tunnels_for
 from src.server.services.ssh_dial_budget import SSHDialBudgetExceeded
 from src.server.services.ssh_tunnel_sweep import release_tunnel
+from src.server.services.ssh_pairing import windows_helper
 from src.server.services.ssh_tunnels import tunnels_enabled
 from src.server.services.workspace_move import (
     claim_workspace_move,
@@ -663,6 +664,7 @@ async def list_computer_providers(x_user_id: ReadUserId):
             for kind in kinds
         ],
         tunnels=tunnels_enabled(),
+        windows=windows_helper.available(),
     )
 
 

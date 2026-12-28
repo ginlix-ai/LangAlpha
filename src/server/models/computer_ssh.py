@@ -198,6 +198,13 @@ class ComputerSSHPairingResponse(BaseModel):
             "for a machine with Node.js"
         ),
     )
+    windows_command: str | None = Field(
+        None,
+        description=(
+            "One line for PowerShell on a Windows PC: it runs the "
+            "helper in a Linux environment there and keeps it running"
+        ),
+    )
     linux_helper_pairing_code: str | None = None
     script_url: str = Field(
         description="The script the command runs, for reading first"
@@ -529,7 +536,7 @@ class ComputerSSHInfo(BaseModel):
     )
     distro: Optional[str] = Field(
         None,
-        description='The system and its version ("macOS 15.4", "Ubuntu 24.04 LTS")',
+        description='The system and its version ("macOS 15.4", "Ubuntu 24.04 LTS", "Windows (Ubuntu 24.04 LTS)" in WSL)',
     )
     arch: Optional[str] = Field(
         None, description="The processor architecture, as uname -m names it"

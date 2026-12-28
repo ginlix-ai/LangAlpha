@@ -67,7 +67,7 @@ WantedBy=default.target
 UNIT
   install -m 600 "$tmp/unit" "$units/$unit.service"
   systemctl --user daemon-reload
-  systemctl --user enable "$unit"
+  systemctl --user enable --quiet "$unit"
   point "$digest"
   if [ "$old" != "$digest" ]; then action=restart; fi
   if [ "$action" = restart ] || ! running; then retire "$root/current/langalpha-helper"; fi
@@ -91,6 +91,8 @@ rm -f "\${XDG_CONFIG_HOME:-\$HOME/.config}/systemd/user/$unit.service" "\${XDG_C
 systemctl --user daemon-reload
 rm -rf -- "\$HOME/.langalpha/helpers/$deployment"
 REMOVE
+  # Windows keeps it running, and removes it, from outside.
+  if from_windows; then return; fi
   echo "To uninstall: sh \"$root/uninstall.sh\""
   loginctl show-user "$(id -un)" -p Linger 2>/dev/null | grep -qx Linger=yes ||
     echo "To run after logout, enable lingering with: loginctl enable-linger $(id -un)"
@@ -130,9 +132,11 @@ already_connected() {
 
 how_to_replace() { echo "To replace that connection, run the command again ending in: LANGALPHA_PAIR_AGAIN=yes sh"; }
 
-# The CLI reads this status as a pairing left as it was, its helper running, and
-# asks the person. Run by hand, the script goes on and only says so.
+# The CLI and the Windows command read this status as a pairing left as it was,
+# its helper running, and ask the person. Run by hand, the script only says so.
 leave() { [ -z "${LANGALPHA_INSTALLER_CALLER:-}" ] || exit "$1"; }
+
+from_windows() { [ "${LANGALPHA_INSTALLER_CALLER:-}" = windows ]; }
 
 running() { systemctl --user is-active --quiet "$unit"; }
 
@@ -179,7 +183,7 @@ install_helper() {
     fi
   fi
   if [ ! -e "$root/package-id" ]; then install_release; fi
-  if grep -qi microsoft /proc/sys/kernel/osrelease; then
+  if ! from_windows && grep -qi microsoft /proc/sys/kernel/osrelease; then
     echo "WSL must stay running. Keep a WSL terminal open or schedule wsl.exe -e sleep infinity in Windows."
   fi
   case "$(saved_pairing)" in

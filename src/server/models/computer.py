@@ -439,6 +439,10 @@ class ComputerProvidersResponse(BaseModel):
             "tunnel, which one with no SSH server of its own needs"
         ),
     )
+    windows: bool = Field(
+        False,
+        description="Whether a pairing here gives a command that adds a Windows PC",
+    )
 
 
 class ComputerSpecRequest(BaseModel):

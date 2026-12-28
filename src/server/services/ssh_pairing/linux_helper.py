@@ -6,6 +6,7 @@ import logging
 import re
 import secrets
 import shlex
+from collections.abc import Callable
 from importlib.resources import files
 
 from src.config.cli import CLI_PACKAGE
@@ -106,9 +107,12 @@ async def render(pairing: state.PairingState) -> str:
         "OWNER_KEY": " ".join(owner_key.split()[:2]),
         "PRODUCT": get_product().name,
     }
-    template = (files(__package__) / "scripts/linux_helper.sh").read_text()
+    return fill("linux_helper.sh", values, shlex.quote)
+
+
+def fill(script: str, values: dict[str, str], quote: Callable[[str], str]) -> str:
+    """One of ``scripts/`` with each name in *values*, a word there, put in quoted."""
+    template = (files(__package__) / "scripts" / script).read_text()
     return re.sub(
-        r"\b(" + "|".join(values) + r")\b",
-        lambda m: shlex.quote(values[m[0]]),
-        template,
+        r"\b(" + "|".join(values) + r")\b", lambda m: quote(values[m[0]]), template
     )
