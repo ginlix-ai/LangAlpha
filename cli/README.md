@@ -77,22 +77,24 @@ token, and otherwise reads a personal access token (`la_pat_...`) from stdin;
 
 ## Adding the computer you are on
 
-On Linux or WSL, `npx langalpha connect` adds the computer it runs on, with
-nothing installed first but Node.js. It asks before letting the agent in, then
-signs in with a link to open on any device (RFC 8628), so the computer goes to
-whoever approves it. A saved sign-in is used only where the server offers no
-such link; `--token` or `LANGALPHA_TOKEN` takes its place. The new token stays
-in the process and is never saved, since the agent can read the files of the
-user this runs as. It then runs the
-server's own helper installer, the script the app shows for a machine without
-Node.js ([Linux and WSL helper](https://github.com/ginlix-ai/LangAlpha/blob/main/helper/linux.md)), and adds the
-computer. Run again, it says the computer is already added and changes nothing. If
-the helper there serves a computer that is not in your account, it asks before
-replacing that connection, and stops under `--yes`.
+On Linux or WSL,
+`LANGALPHA_CODE=<code> npx langalpha@latest connect --server <url>` connects
+the computer it runs on, with nothing installed first but Node.js. Copy the
+whole command from the app (**New computer → Your machine (SSH)**), which makes
+the code for your account. It works for 15 minutes, and anyone who has it until
+then could connect a computer of theirs, so keep it to yourself. It is a
+variable because other logins on the computer can read a command's arguments.
 
-A server shows this command in the app with `--server` naming itself, since a
-saved sign-in or `LANGALPHA_URL` would otherwise choose another
-([Choosing the server](#choosing-the-server)).
+The command asks before letting the agent in, then runs the server's own helper
+installer, the script the app shows for a machine without Node.js
+([Linux and WSL helper](https://github.com/ginlix-ai/LangAlpha/blob/main/helper/linux.md)).
+The computer then shows in the app, where you add it. No sign-in is used or
+saved here. If the helper already has a connection, it asks before replacing
+it, and stops under `--yes`. A command from **Reconnect** replaces the
+connection without asking, unless another of your computers uses it. Run the
+same command again if it was interrupted or failed.
+
+`@latest` is there because npx otherwise runs an older copy already installed.
 
 ## Choosing the server
 
@@ -145,7 +147,7 @@ refused. The docs cover [computers](https://docs.langalpha.ai/cli/computers/), [
 langalpha login [--with-token] [--no-browser]
 langalpha logout
 langalpha whoami
-langalpha connect [--name N] [-y]
+LANGALPHA_CODE=<code> langalpha connect [-y]
 langalpha computers list
 langalpha computers add [--name N] [--kind K] [--tier T] [--ssh USER@HOST[:PORT]] [--root DIR] [--host-key-fingerprint FP] [-y]
 langalpha computers start <id>

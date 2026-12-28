@@ -33,16 +33,6 @@ const add = command({
   },
 });
 
-/** Refuse a machine the server found it cannot use, and pass on what works but
- *  needs the owner's attention, Node for the CLI among them. */
-export function checkSupported(probe: Row): void {
-  const problems = Array.isArray(probe.problems) ? (probe.problems as string[]) : [];
-  if (probe.supported === false) {
-    throw new CliError(`This machine cannot run a computer: ${problems.join("; ")}`, Exit.error);
-  }
-  for (const problem of problems) process.stderr.write(printable(`Note: ${problem}\n`));
-}
-
 /** Add a machine over SSH: the server logs in with its own key, which the
  *  machine must already accept, reports the host key to pin, then adds it. */
 async function addSsh(ctx: Ctx, spec: string): Promise<void> {
@@ -60,7 +50,14 @@ async function addSsh(ctx: Ctx, spec: string): Promise<void> {
       e,
     );
   }
-  checkSupported(probe);
+  if (probe.supported === false) {
+    const problems = Array.isArray(probe.problems) ? (probe.problems as string[]).join("; ") : "";
+    throw new CliError(`This machine cannot run a computer: ${problems}`, Exit.error);
+  }
+  // What works but needs the owner's attention, Node for the CLI among them.
+  for (const problem of Array.isArray(probe.problems) ? (probe.problems as string[]) : []) {
+    process.stderr.write(printable(`Note: ${problem}\n`));
+  }
   // Trust on first use, as `ssh` asks: the key the probe met is the one pinned.
   const pinned = args.str("host-key-fingerprint");
   if (pinned ? pinned !== probe.fingerprint : !args.has("yes")) {

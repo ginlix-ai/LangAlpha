@@ -26,8 +26,6 @@ export interface Credential {
   loginHint?: string;
   /** Whether nothing named this server: no flag, no `LANGALPHA_URL`, no saved sign-in. */
   fromDefault?: boolean;
-  /** Whether it is a sign-in saved here earlier, not a token named for this run. */
-  saved?: boolean;
   token(): Promise<string | undefined>;
   /** After a 401: whether a different token is now on hand to retry with. */
   renew(): Promise<boolean>;
@@ -75,8 +73,8 @@ export function resolveCredential(opts: CredentialOptions = {}): Credential {
   const named = server ?? store.current;
   const baseUrl = trimUrl(named ?? defaultServer());
   const login = store.servers[baseUrl];
-  if (login?.kind === "pat") return overTls({ ...fixed(baseUrl, login.token), loginHint: SIGN_IN_AGAIN, saved: true });
-  if (login?.kind === "oauth") return overTls({ ...oauth(baseUrl, login), saved: true });
+  if (login?.kind === "pat") return overTls({ ...fixed(baseUrl, login.token), loginHint: SIGN_IN_AGAIN });
+  if (login?.kind === "oauth") return overTls(oauth(baseUrl, login));
   return {
     baseUrl,
     fromDefault: !named,

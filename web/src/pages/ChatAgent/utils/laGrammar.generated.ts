@@ -190,7 +190,7 @@ export const LA_COMMANDS: readonly CommandSpec[] = [
   {"words":["login"],"operands":[],"flags":{"with-token":{"type":"bool"},"no-browser":{"type":"bool"}}},
   {"words":["logout"],"operands":[],"flags":{}},
   {"words":["whoami"],"operands":[],"flags":{}},
-  {"words":["connect"],"operands":[],"flags":{"name":{"type":"string"},"yes":{"type":"bool","short":"y"}}},
+  {"words":["connect"],"operands":[],"flags":{"yes":{"type":"bool","short":"y"}}},
   {"words":["computers","list"],"operands":[],"flags":{}},
   {"words":["computers","add"],"operands":[],"flags":{"name":{"type":"string"},"kind":{"type":"string"},"tier":{"type":"string"},"ssh":{"type":"string"},"root":{"type":"string"},"host-key-fingerprint":{"type":"string"},"yes":{"type":"bool","short":"y"}}},
   {"words":["computers","start"],"operands":["id"],"flags":{}},
