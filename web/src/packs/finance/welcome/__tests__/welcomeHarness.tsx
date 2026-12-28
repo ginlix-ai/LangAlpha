@@ -212,7 +212,7 @@ export const homeWorkspaceMock = () => ({
 
 export const marketBriefMock = () => ({
   fetchMarketBrief: () => readBrief(),
-  marketBriefQuery: { queryKey: ['test-brief'], queryFn: () => readBrief(), retry: false, staleTime: Infinity },
+  marketBriefQuery: (locale: string) => ({ queryKey: ['test-brief', locale], queryFn: () => readBrief(), retry: false, staleTime: Infinity }),
 });
 
 export const themeMock = () => ({ useTheme: () => ({ theme: 'light' }) });
@@ -229,7 +229,6 @@ export async function userApiMock(importOriginal: () => Promise<typeof import('@
   };
 }
 
-export const syncUserLocaleMock = () => ({ useSyncUserLocale: () => {} });
 export const userMock = () => ({ useUser: () => ({ user: { user_id: 'u1' } }) });
 export const onboardingProviderMock = () => ({ useOnboarding: () => ({ skipWelcome: () => {} }) });
 

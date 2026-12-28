@@ -24,7 +24,6 @@ import { homeWorkspaceQuery, resolveChatWorkspace } from '@/hooks/useHomeWorkspa
 import { waitForServerTools } from '@/hooks/useMcpServers';
 import { useLocale } from '@/hooks/useLocale';
 import { useKeepAccountLocale } from '@/hooks/useLocaleChoice';
-import { useSyncUserLocale } from '@/hooks/useSyncUserLocale';
 import { useUpdatePreferences } from '@/hooks/useUpdatePreferences';
 import { useUser } from '@/hooks/useUser';
 import { formatList } from '@/lib/format';
@@ -87,7 +86,6 @@ const PLACEHOLDER_NAME = 'Local User';
  * else the first.
  */
 export default function Welcome() {
-  useSyncUserLocale();
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const { user } = useUser();
@@ -342,12 +340,14 @@ export function WelcomeFlow({
   }, [mode, userId, step, profile, draftBase, went, otherName, method]);
 
   // What the hand-off starts runs on Home's computer, and starting one can
-  // take a minute; the questions in between are that minute. Today's brief
-  // is read in it too, for the agent to start from what moved today, and the
-  // chat's code is fetched, so the hand-off finds the thread ready to draw.
+  // take a minute; the questions in between are that minute. The chat's code
+  // is fetched in it too, so the hand-off finds the thread ready to draw, and
+  // today's brief is read, for the agent to start from what moved today.
+  useEffect(() => {
+    if (mode === 'new') void queryClient.prefetchQuery(marketBriefQuery(locale));
+  }, [mode, locale, queryClient]);
   useEffect(() => {
     if (mode !== 'new') return;
-    void queryClient.prefetchQuery(marketBriefQuery);
     preloadRouteChunk('/chat/t/__default__', queryClient);
     let live = true;
     void queryClient.ensureQueryData(homeWorkspaceQuery(queryClient)).then(
@@ -461,7 +461,7 @@ export function WelcomeFlow({
     // Today's brief may take as long as the rest of the hand-off does, and
     // no less than BRIEF_WAIT_MS; past both, the turn goes without it rather
     // than keep the user waiting on it.
-    const briefRead = queryClient.fetchQuery(marketBriefQuery).catch(() => null);
+    const briefRead = queryClient.fetchQuery(marketBriefQuery(locale)).catch(() => null);
     const briefDeadline = new Promise<null>((resolve) => setTimeout(() => resolve(null), BRIEF_WAIT_MS));
     // A thread's tools are fixed when it starts, and the agent's first move
     // is to read the holdings from the brokerage, so a turn sent before a

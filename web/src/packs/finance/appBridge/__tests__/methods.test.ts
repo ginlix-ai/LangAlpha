@@ -14,7 +14,7 @@ const fetchSnapshotBatch = vi.fn();
 vi.mock('@/lib/quotes/snapshotApi', () => ({ fetchSnapshotBatch: (...args: unknown[]) => fetchSnapshotBatch(...args) }));
 vi.mock('@/pages/Dashboard/utils/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/pages/Dashboard/utils/api')>()),
-  fetchTodayInsights: () => fetchTodayInsights(),
+  fetchTodayInsights: (language: string) => fetchTodayInsights(language),
   fetchEarningsCalendar: (args: unknown) => fetchEarningsCalendar(args),
   getCompanyProfiles: (symbols: string[]) => getCompanyProfiles(symbols),
   getNews: (args: unknown) => getNews(args),
@@ -99,6 +99,24 @@ describe('brief.today', () => {
     await expect(run('brief.today')).resolves.toEqual([
       { id: 'a', title: 'Futures flat', summary: null, createdAt: null },
     ]);
+  });
+
+  it('reads the briefs again in a new language', async () => {
+    const queryClient = new QueryClient();
+    const entry = methodEntry('brief.today');
+    if (entry?.kind !== 'read') throw new Error('brief.today is not a read');
+    fetchTodayInsights.mockReset();
+    fetchTodayInsights.mockResolvedValue([]);
+
+    const shown = i18n.language;
+    try {
+      await entry.run({}, queryClient);
+      i18n.language = 'zh-CN';
+      await entry.run({}, queryClient);
+    } finally {
+      i18n.language = shown;
+    }
+    expect(fetchTodayInsights.mock.calls).toEqual([['en-US'], ['zh-CN']]);
   });
 });
 

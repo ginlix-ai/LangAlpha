@@ -350,7 +350,7 @@ async def test_get_user_recent_completed_within_window(mi_mock_db, mock_cursor):
     )
     mock_cursor.fetchone.return_value = row
 
-    result = await get_user_recent_completed_insight("user-1", within_minutes=5)
+    result = await get_user_recent_completed_insight("user-1", "en-US", within_minutes=5)
 
     assert result is not None
     assert result["type"] == "personalized"
@@ -369,5 +369,5 @@ async def test_get_user_recent_completed_outside_window(mi_mock_db, mock_cursor)
 
     mock_cursor.fetchone.return_value = None
 
-    result = await get_user_recent_completed_insight("user-1", within_minutes=5)
+    result = await get_user_recent_completed_insight("user-1", "en-US", within_minutes=5)
     assert result is None

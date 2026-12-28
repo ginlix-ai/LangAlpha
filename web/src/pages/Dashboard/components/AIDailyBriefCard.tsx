@@ -1,11 +1,15 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { ChevronDown } from 'lucide-react';
 import { Disclosure } from '@/components/ui/Disclosure';
 import { SwapCell } from '@/components/ui/crossfade';
 import { SkeletonBar } from '@/components/ui/skeleton';
 import { Loader } from '@/components/ui/loader';
 import { useTranslation } from 'react-i18next';
-import { fetchTodayInsights, getInsightDetail, generatePersonalizedInsight } from '../utils/api';
+import { getInsightDetail, generatePersonalizedInsight } from '../utils/api';
+import { useTodayInsights, type InsightRow } from '@/packs/finance/hooks/useTodayInsights';
+import { authSessionCheck } from '@/lib/authResets';
+import { queryKeys } from '@/lib/queryKeys';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { clockTime, relativeTime } from '@/lib/format';
@@ -14,39 +18,12 @@ import { TermDivider } from '@/pages/ChatAgent/components/charts/TermCard';
 import { WidgetCardMeta, WidgetCardSub } from '../widgets/framework/widgetCardSlots';
 import { RowAttachButton } from './RowAttachButton';
 
-interface InsightTopic {
-  text: string;
-  trend: 'up' | 'down' | 'neutral';
-}
-
-interface Insight {
-  market_insight_id: string;
-  type: string;
-  headline: string;
-  summary: string;
-  completed_at?: string;
-  topics?: InsightTopic[];
-  [key: string]: unknown;
-}
+type InsightTopic = NonNullable<InsightRow['topics']>[number];
 
 interface AIDailyBriefCardProps {
   onReadFull?: (marketInsightId: string) => void;
   /** The widget instance: keys the row attach buttons. */
   instanceId: string;
-}
-
-
-// Module-level cache (survives navigation, clears on page refresh)
-let insightsCache: Insight[] | null = null;
-
-/**
- * Read the latest insight brief data from the module cache. Used by the
- * InsightBriefWidget's `useWidgetContextExport` snapshot serializer so the
- * agent gets the actual headline + summary + topics, not just the widget label.
- * Returns null if the brief hasn't loaded yet.
- */
-export function getCachedInsights(): Insight[] | null {
-  return insightsCache;
 }
 
 const TYPE_LABEL_KEY: Record<string, string> = {
@@ -55,7 +32,6 @@ const TYPE_LABEL_KEY: Record<string, string> = {
   post_market: 'dashboard:brief.typeLabel.postMarket',
   personalized: 'dashboard:brief.typeLabel.personalized',
 };
-
 
 function formatTime(timestamp: string | undefined, locale: string): string {
   if (!timestamp) return '';
@@ -82,8 +58,8 @@ function AIDailyBriefCard({ onReadFull, instanceId }: AIDailyBriefCardProps) {
   const { t } = useTranslation();
   const locale = useLocale();
   const now = useNow();
-  const [insights, setInsights] = useState<Insight[]>(insightsCache || []);
-  const [status, setStatus] = useState(insightsCache ? 'ready' : 'loading');
+  const queryClient = useQueryClient();
+  const { data: insights = [], isPending, isError } = useTodayInsights();
   const [expanded, setExpanded] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [generateError, setGenerateError] = useState<string | null>(null);
@@ -93,24 +69,7 @@ function AIDailyBriefCard({ onReadFull, instanceId }: AIDailyBriefCardProps) {
     return () => { mountedRef.current = false; };
   }, []);
 
-  useEffect(() => {
-    if (insightsCache) return;
-    let cancelled = false;
-    fetchTodayInsights().then((data) => {
-      if (cancelled) return;
-      const typedData = data as unknown as Insight[];
-      if (typedData?.length) {
-        insightsCache = typedData;
-        setInsights(typedData);
-      }
-      setStatus('ready');
-    }).catch(() => {
-      if (!cancelled) setStatus('error');
-    });
-    return () => { cancelled = true; };
-  }, []);
-
-  const latest: Insight | null = insights[0] || null;
+  const latest: InsightRow | null = insights[0] || null;
   const older = insights.slice(1);
 
   const handleCardClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
@@ -124,8 +83,11 @@ function AIDailyBriefCard({ onReadFull, instanceId }: AIDailyBriefCardProps) {
     if (generating) return;
     setGenerating(true);
     setGenerateError(null);
+    // A brief is about its account's holdings: one that lands after a sign-out
+    // or account switch must not reach the next account's lists.
+    const sameSession = authSessionCheck();
     try {
-      const row = await generatePersonalizedInsight() as unknown as Insight;
+      const row = await generatePersonalizedInsight() as unknown as InsightRow;
       if (!row?.market_insight_id) return;
       const insightId = row.market_insight_id;
 
@@ -135,17 +97,16 @@ function AIDailyBriefCard({ onReadFull, instanceId }: AIDailyBriefCardProps) {
         for (let i = 0; i < maxAttempts; i++) {
           if (!mountedRef.current) return;
           await new Promise((r) => setTimeout(r, 5000));
-          if (!mountedRef.current) return;
+          if (!mountedRef.current || !sameSession()) return;
           try {
-            const detail = await getInsightDetail(insightId) as unknown as Insight & { status?: string };
+            const detail = await getInsightDetail(insightId) as InsightRow & { status?: string };
+            if (!sameSession()) return;
             if (detail.status === 'completed') {
-              // Prepend to insights list (functional update to avoid stale closure)
-              setInsights(prev => {
-                const updated = [detail, ...prev.filter((ins) => ins.market_insight_id !== insightId)];
-                return updated;
-              });
-              // Update module cache outside the updater (side-effect-free updater)
-              insightsCache = null; // invalidate — next mount will refetch
+              // Into every language's list, since it reads the same in each,
+              // and shown whether or not the lists can be read again.
+              queryClient.setQueriesData<InsightRow[]>({ queryKey: queryKeys.insights.todays() },
+                (rows) => rows && [detail, ...rows.filter((r) => r.market_insight_id !== insightId)]);
+              void queryClient.invalidateQueries({ queryKey: queryKeys.insights.todays() });
               onReadFull?.(insightId);
               return;
             }
@@ -180,11 +141,11 @@ function AIDailyBriefCard({ onReadFull, instanceId }: AIDailyBriefCardProps) {
     } finally {
       setGenerating(false);
     }
-  }, [generating, onReadFull, t]);
+  }, [generating, onReadFull, queryClient, t]);
 
   // Each state below is a layer of one cell, so the brief crossfades from its
   // skeleton in place rather than cutting to a card that then rises in.
-  if (status === 'loading') {
+  if (isPending) {
     return (
       <SwapCell as="div" swapKey="loading">
         <div data-fit-hold className="widget-term">
@@ -206,7 +167,7 @@ function AIDailyBriefCard({ onReadFull, instanceId }: AIDailyBriefCardProps) {
   if (!latest) {
     return (
       <SwapCell as="div" swapKey="empty">
-        <div className="widget-term dash-empty" data-fit-error={status === 'error' || undefined}>
+        <div className="widget-term dash-empty" data-fit-error={isError || undefined}>
           <span>{t('dashboard:brief.generatingFirst')}</span>
         </div>
       </SwapCell>

@@ -38,6 +38,7 @@
     "done": "Done",
     "failed": "Failed",
     "language": "Language",
+    "languageNotSaved": "Your language was not saved to your account, so it may change back the next time you open the app.",
     "languageCurrent": "Language: {{language}}",
     "optional": "(Optional)",
     "sortable": {

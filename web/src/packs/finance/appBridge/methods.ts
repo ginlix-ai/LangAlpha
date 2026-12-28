@@ -288,10 +288,13 @@ export async function readNews({ tickers, limit: count }: NewsArgs): Promise<New
   }));
 }
 
+/** Each language is an answer of its own, as with the news. */
+export const parseBrief = (): string => i18n.language;
+
 // The market's briefs only. The same read carries the user's personalized
 // brief, which is written from their holdings and so is not `brief`'s to give.
-export async function readBrief(): Promise<BriefItem[]> {
-  return (await fetchTodayInsights()).filter((i) => i.type !== 'personalized').map((i) => ({
+export async function readBrief(language: string): Promise<BriefItem[]> {
+  return (await fetchTodayInsights(language)).filter((i) => i.type !== 'personalized').map((i) => ({
     id: String(i.market_insight_id ?? ''),
     title: String(i.headline ?? ''),
     summary: str(i.summary),

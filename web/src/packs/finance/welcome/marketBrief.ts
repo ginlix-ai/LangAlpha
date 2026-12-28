@@ -12,12 +12,12 @@ import { MAX_BRIEF_CHARS } from './kickoff';
  * today. Null when there is none yet (a fresh install, or none written today
  * or yesterday) and when either read fails: the turn goes without it.
  */
-export async function fetchMarketBrief(): Promise<string | null> {
+export async function fetchMarketBrief(locale: string): Promise<string | null> {
   try {
-    const card = (await getTodayInsights()).find((row) => row.type !== 'personalized');
+    const card = (await getTodayInsights(locale)).find((row) => row.type !== 'personalized');
     const id = card?.market_insight_id;
     if (typeof id !== 'string' || !id) return null;
-    const insight = normalizeInsight(await getInsightDetail(id));
+    const insight = normalizeInsight(await getInsightDetail(id, locale));
     if (!insight.headline) return null;
     return serializeInsightToMarkdown(insight).slice(0, MAX_BRIEF_CHARS);
   } catch {
@@ -25,10 +25,11 @@ export async function fetchMarketBrief(): Promise<string | null> {
   }
 }
 
-/** Read while the questions are answered, so the last one has it to hand. */
-export const marketBriefQuery = {
-  queryKey: queryKeys.insights.marketBrief(),
-  queryFn: fetchMarketBrief,
+/** Read while the questions are answered, so the last one has it to hand. In
+ *  the language on screen, so one switched to on the way is read again. */
+export const marketBriefQuery = (locale: string) => ({
+  queryKey: queryKeys.insights.marketBrief(locale),
+  queryFn: () => fetchMarketBrief(locale),
   staleTime: 10 * 60_000,
   retry: false,
-};
+});

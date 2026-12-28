@@ -699,8 +699,11 @@ export const queryKeys = {
   },
   insights: {
     all:         ['insights'],
+    // Today's briefs, in one language. `todays` is every language's.
+    todays:      () => [...queryKeys.insights.all, 'today'],
+    today:       (language: string) => [...queryKeys.insights.todays(), language],
     // Today's market-wide brief, as markdown for the agent.
-    marketBrief: () => [...queryKeys.insights.all, 'market-brief'],
+    marketBrief: (language: string) => [...queryKeys.insights.all, 'market-brief', language],
   },
   // The user's watchlists themselves (id, name), for picking one. What is on
   // the default list is read under `['watchlistData']` (packs/finance/hooks/membershipQueries).
