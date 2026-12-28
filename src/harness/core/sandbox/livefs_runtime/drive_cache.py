@@ -94,8 +94,8 @@ class Item:
         self.used = used
         #: Of a partial file, each block held (1) or not.
         self.have = have
-        #: Bytes a cut fetch left on a disk that cannot punch them out:
-        #: counted held, freed only with the whole file.
+        #: Bytes cut fetches left on a disk that cannot punch them out:
+        #: counted held, freed only with the whole file (``_count_dark``).
         self.dark = 0
         #: Blocks being fetched, to the fetch (``drive_fetch``'s).
         self.fetching: dict[int, Any] = {}
@@ -297,6 +297,10 @@ class Cache:
                 # No holes on this filesystem: only the whole file gives
                 # its disk back, once nothing reads or fills it.
                 self.counts["block_evicted"] += sum(item.have)
+                freed += self._drop(item)
+        for item in [x for x in self._items.values() if x.dark]:
+            # Nothing of it may be held, so nothing above led here.
+            if freed < need and not (item.fetching or +item.using or item.finishing):
                 freed += self._drop(item)
         if text and freed < need:
             for item in sorted((x for x in self._items.values() if x.text and x.have is None), key=lambda x: x.used):
@@ -507,14 +511,25 @@ class Cache:
                 self.binaries += self.span(item, i)
                 self._lru[(item.sha, i)] = None
         item.used = time.time()
+        if item.dark:
+            self._count_dark(item)
         return all(item.have)
+
+    def _count_dark(self, item: Item) -> None:
+        """What the disk gives a partial file beyond the blocks it holds.
+        With ``lock``."""
+        held = sum(self.span(item, i) for i, on in enumerate(item.have) if on)
+        dark = max(os.fstat(item.fd).st_blocks * 512 - held, 0)
+        self.binaries += dark - item.dark
+        item.dark = dark
 
     def cut(self, item: Item, first: int, last: int, owner: Any, claimed: int) -> None:
         """A fetch that did not finish: nothing it wrote stays held, and its
         blocks are let go in the same hold. A block it was cancelled off may
-        have been fetched again since, so only a block no other fetch holds or
-        has landed is punched. Where the disk cannot punch it out it is counted
-        held until the whole file goes."""
+        have been fetched again since, even as the last of a file whole by
+        now, so only a block no other fetch holds or has landed is punched.
+        Where the disk cannot punch it out it is counted held until the whole
+        file goes."""
         with self.lock:
             self.claimed = max(self.claimed - claimed, 0)
             fetching = item.fetching
@@ -525,7 +540,7 @@ class Cache:
                     del fetching[i]
                 elif mine is not None:
                     continue
-                if item.have is not None and item.have[i]:
+                if item.have is None or item.have[i]:
                     continue
                 start = i * self.block
                 stop = min(item.size, start + self.block)
@@ -535,17 +550,15 @@ class Cache:
                     spans.append([start, stop])
             if item.gone or item.fd is None:
                 return
-            for start, stop in spans:
-                if not punch(item.fd, start, stop - start):
-                    item.dark += stop - start
-                    self.binaries += stop - start
+            if not all([punch(item.fd, start, stop - start) for start, stop in spans]):
+                self._count_dark(item)
 
     def finish(self, item: Item) -> bool:
         """A partial file whose every block arrived: checked against its
         digest and renamed into place, from then on a whole file. Its blocks
         are dropped, to be read again, when the bytes are not the file."""
         with self.lock:
-            if item.gone or item.have is None or item.finishing:
+            if item.gone or item.have is None or item.finishing or not all(item.have):
                 return False
             item.users += 1
             item.finishing = True
