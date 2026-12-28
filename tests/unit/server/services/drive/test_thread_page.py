@@ -314,9 +314,14 @@ async def test_a_changed_source_whose_files_do_not_number_its_turns_is_left_out(
 async def test_a_sources_server_posted_turns_read_as_notices_not_the_persons_words(thread_reads):
     _forked(thread_reads)
     thread_reads.states = {"t0": "shown"}
-    thread_reads.queries = {"t0": [{"type": "wakeup", "content": "before the fork"}]}
+    posted = {"type": "wakeup", "content": "before the fork"}
+    thread_reads.queries = {"t0": [{**posted, "turn_index": 0}]}
     title, _, _ = await thread_page.thread_markdown("t1", "u1", max_bytes=CAP)
     assert title == "after the fork"
+    # One sent there after the fork says nothing of the turns it shows.
+    thread_reads.queries = {"t0": [{**posted, "turn_index": 1}]}
+    title, _, _ = await thread_page.thread_markdown("t1", "u1", max_bytes=CAP)
+    assert title == "before the fork"
 
 
 @pytest.mark.asyncio

@@ -3,13 +3,14 @@ said, by whom, and what the agent did, from the thread's stored transcript
 segments (``harness.agent.transcript.render``).
 
 Each turn shows its sender and the agent's visible text; each tool call is
-one line (its name and the short description its call gave, or the file
-it named), with no other arguments and no results; attachments are named,
-never embedded. A turn the server posted (a report-back, a wakeup, an alert
-a pack's watcher raised) is a one-line notice, since its message was
-written for the model, not by a person; a kind the base does not word reads
-as a plain notice. Pure: the caller reads the segments and the facts around
-them.
+one line (its name and the short description its call gave, or the file it
+named), with no other arguments and no results; attachments are named, never
+embedded. A person's message shows what they wrote, not what the agent read
+with it (``thread_words``). A turn the server posted (a report-back, a
+wakeup, an alert a pack's watcher raised) is a one-line notice, since its
+message was written for the model, not by a person; a kind the base does not
+word reads as a plain notice. Pure: the caller reads the segments, matches
+their stored queries and gathers the facts around them.
 """
 
 from __future__ import annotations
@@ -17,11 +18,12 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from src.server.utils.thread_stamp import stamped_title
+from src.server.services.drive.thread_words import Message, posted_type
+from src.server.utils.thread_stamp import typed_words
 
 TITLE_CHARS = 120
 _DESCRIPTION_CHARS = 100
@@ -45,9 +47,6 @@ _NOTICE = "A notice arrived."
 _SENDERS = {"chief_of_staff": "Chief of Staff", "agent": "Parent agent"}
 _AGENT = "Agent"
 
-_IMAGE = re.compile(r"^\[image\]$", re.MULTILINE)
-_FILE = re.compile(r"^\[file: (.+)\]$", re.MULTILINE)
-
 Partial = Literal["running", "behind"]
 
 
@@ -59,8 +58,6 @@ class ThreadFacts:
     workspace: str | None = None
     #: Who wrote a message that names no member: the workspace's owner.
     person: str = "User"
-    #: The message text of each turn the server posted, by its query type.
-    notices: Mapping[str, str] = field(default_factory=dict)
     #: Dates for the header when no segment carries a time.
     created_at: datetime | None = None
     updated_at: datetime | None = None
@@ -73,7 +70,8 @@ class ThreadFacts:
 def parse_segment(data: bytes) -> list[dict[str, Any]]:
     """A segment file's events; a line that is not an event is skipped."""
     events = []
-    for line in data.decode(errors="replace").splitlines():
+    # Not ``splitlines``: a message may hold a line break JSON leaves as is.
+    for line in data.decode(errors="replace").split("\n"):
         try:
             event = json.loads(line)
         except ValueError:
@@ -112,11 +110,6 @@ def describe_call(event: Mapping[str, Any]) -> str:
             if named:
                 return f"{line}: {one_line(named, _DESCRIPTION_CHARS)}"
     return line
-
-
-def _attachments_named(text: str) -> str:
-    text = _IMAGE.sub("*(image attached)*", text)
-    return _FILE.sub(lambda m: f"*(file attached: {m.group(1)})*", text)
 
 
 def _at(value: Any) -> datetime | None:
@@ -181,61 +174,39 @@ class _Page:
         self.listing = False
 
 
-def _steer_speaker(event: Mapping[str, Any], facts: ThreadFacts) -> str | None:
-    """Who sent a steer, or None for one nobody sent (a notice)."""
-    sender = event.get("from")
+def _speaker(event: Mapping[str, Any], facts: ThreadFacts) -> str:
+    """Who sent a message, or on whose behalf an agent did."""
     member = event.get("sender")
-    if sender in _NOTICES:
-        return None
-    if sender:
+    if sender := event.get("from"):
         label = _SENDERS.get(sender) or sender.replace("_", " ").capitalize()
         return f"{label} (for {member})" if member else label
     return member or facts.person
 
 
-def _is_notice(event: Mapping[str, Any], facts: ThreadFacts) -> bool:
-    """A turn the server posted: its text is one of ``facts.notices`` and no
-    member wrote it. A member who quotes a wakeup is still the member. The
-    transcript carries no query id, so a person alone in a workspace who
-    quotes one word for word cannot be told apart."""
-    return not event.get("sender") and str(event.get("text") or "").strip() in facts.notices
-
-
-def _steer_notice(event: Mapping[str, Any]) -> str | None:
-    if event.get("report") or (
-        # A report steered in before reports were marked: nobody types this.
-        not event.get("from")
-        and not event.get("sender")
-        and str(event.get("text", "")).lstrip().startswith("<system>")
-    ):
+def _notice(event: Mapping[str, Any]) -> str | None:
+    """The line shown for a message the server posted, or None for one a
+    person or an agent sent."""
+    if event.get("report"):
         return _NOTICES["system"]
-    return _NOTICES.get(event.get("from") or "")
+    if event.get("from"):
+        return _NOTICES.get(event["from"])
+    posted = posted_type(event)
+    return None if posted is None else _NOTICES.get(posted, _NOTICE)
 
 
-def first_message(segments: Iterable[list[dict[str, Any]]], facts: ThreadFacts) -> str | None:
-    """The first message a person wrote, as an untitled thread is titled."""
-    for events in segments:
-        for event in events:
-            text = event.get("text")
-            if (
-                event.get("type") == "user"
-                and not event.get("steering")
-                and isinstance(text, str)
-                and text.strip()
-                and not _is_notice(event, facts)
-            ):
-                return text
+def first_message(segments: Iterable[list[dict[str, Any]]]) -> str | None:
+    """The first message a person opened a turn with, as an untitled thread
+    is titled."""
+    for event in (e for events in segments for e in events):
+        if event.get("type") == "user" and not event.get("steering") and _notice(event) is None:
+            if words := Message.of(event).words:
+                return words
     return None
 
 
 def thread_title(segments: list[list[dict[str, Any]]], facts: ThreadFacts) -> str:
-    if facts.title and facts.title.strip():
-        return one_line(facts.title, TITLE_CHARS)
-    first = first_message(segments, facts)
-    if first:
-        words = _FILE.sub("", _IMAGE.sub("", stamped_title(first)))
-        return one_line(words, TITLE_CHARS) or "Thread"
-    return "Thread"
+    named = facts.title if facts.title and facts.title.strip() else None
+    return one_line(named or typed_words(first_message(segments) or ""), TITLE_CHARS) or "Thread"
 
 
 def render_thread(segments: list[list[dict[str, Any]]], facts: ThreadFacts) -> tuple[str, str]:
@@ -254,20 +225,10 @@ def render_thread(segments: list[list[dict[str, Any]]], facts: ThreadFacts) -> t
             if at is not None:
                 times.append(at)
             if kind == "user":
-                text = str(event.get("text") or "")
-                if event.get("steering"):
-                    notice = _steer_notice(event)
-                    if notice is not None:
-                        page.note(notice)
-                        continue
-                    speaker = _steer_speaker(event, facts)
-                elif _is_notice(event, facts):
-                    page.note(_NOTICES.get(facts.notices[text.strip()], _NOTICE))
-                    continue
-                else:
-                    speaker = event.get("sender") or facts.person
-                if text.strip():
-                    page.say(speaker or facts.person, _attachments_named(text), at)
+                if (notice := _notice(event)) is not None:
+                    page.note(notice)
+                elif said := Message.of(event).markdown:
+                    page.say(_speaker(event, facts), said, at)
             elif kind == "assistant":
                 text = str(event.get("text") or "")
                 if text.strip():

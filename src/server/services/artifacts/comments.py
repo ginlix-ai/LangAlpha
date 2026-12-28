@@ -21,7 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any, Literal, NamedTuple, get_args
 
 from fastapi import HTTPException
@@ -62,6 +62,9 @@ _SHOWN_CHARS = 500
 _SHOWN_ANCHOR_CHARS = 200
 
 _BLOCK_OPEN = "<file-comments>\n"
+_BLOCK_CLOSE = "\n</file-comments>"
+#: Nothing a person wrote opens a tag inside it.
+COMMENT_BLOCK = re.compile(f"{_BLOCK_OPEN}.*?{_BLOCK_CLOSE}", re.DOTALL)
 _MESSAGE = re.compile(r"<message>([^<]*)</message>\n</comment>")
 
 _ANCHOR_KINDS = frozenset({"element", "text", "named", "block"})
@@ -323,19 +326,23 @@ def render_message(
     blocks = "\n\n".join(
         _render_comment(c, _place(c, places), found) for c in claimed
     )
-    body = f"{_BLOCK_OPEN}{blocks}\n</file-comments>"
+    body = f"{_BLOCK_OPEN}{blocks}{_BLOCK_CLOSE}"
     text = f"{note.rstrip()}\n\n{body}" if note.strip() else body
     return RenderedSend(text, [p for p in get_args(GuidancePart) if p in found])
 
 
-def sent_words(message: str, shown: Mapping[str, Any]) -> str:
+def sent_words(message: str) -> str:
     """What the person wrote in a send, from the ``message`` rendered for the
-    agent and the ``ShownSend`` beside it: the note, then each comment's
-    words, whole where the chip clips them."""
-    # The note is as typed, but nothing a person wrote opens a tag in the block.
-    block = message.rpartition(_BLOCK_OPEN)[2]
-    comments = (words.replace("&lt;", "<") for words in _MESSAGE.findall(block))
-    return "\n\n".join(w.strip() for w in (shown.get("note") or "", *comments) if w.strip())
+    agent: the note, then each comment's words, whole where the ``ShownSend``
+    beside it clips them. A message with no comments in it is all theirs."""
+    # Nothing a person wrote opens a tag in the block, so the last one is it.
+    # An older one opens with how to answer it, ahead of the comments.
+    note, _, rest = message.rpartition(_BLOCK_OPEN)
+    block, closed, after = rest.partition(_BLOCK_CLOSE)
+    comments = [words.replace("&lt;", "<") for words in _MESSAGE.findall(block)]
+    if not (closed and comments):
+        return message
+    return "\n\n".join(w.strip() for w in (note, *comments, after) if w.strip())
 
 
 def _cells_place(anchor: dict[str, Any]) -> str | None:
