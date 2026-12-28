@@ -156,3 +156,26 @@ async def test_a_users_abandoned_run_gives_way_and_a_live_one_does_not(insights,
 async def test_types_claim_independently(insights, test_db_pool):
     assert (await _claim("market_update")).row is not None
     assert (await _claim("post_market")).row is not None
+
+
+async def test_a_translation_is_kept_beside_another(insights, test_db_pool):
+    from src.packs.finance.database.market_insight import get_market_insight, save_translation
+
+    row = (await _claim()).row
+    await save_translation(row["market_insight_id"], "zh-CN", {"headline": "芯片"})
+    await save_translation(row["market_insight_id"], "ja-JP", {"headline": "半導体"})
+
+    kept = (await get_market_insight(row["market_insight_id"]))["translations"]
+    assert kept == {"zh-CN": {"headline": "芯片"}, "ja-JP": {"headline": "半導体"}}
+
+
+async def test_a_card_reads_a_translation_without_its_stories(insights, test_db_pool):
+    from src.packs.finance.database import market_insight as db
+
+    text = {"headline": "芯片", "summary": "", "topics": ["芯片"], "news_items": [{"title": "", "body": ""}]}
+    row = (await _claim()).row
+    await db.save_translation(row["market_insight_id"], "zh-CN", text)
+    await db.complete_market_insight(row["market_insight_id"], "Chips", "", [{}], [{"text": "Chips"}], [], 1)
+
+    card = (await db.get_todays_market_insights())[0]
+    assert card["translations"] == {"zh-CN": {k: v for k, v in text.items() if k != "news_items"}}

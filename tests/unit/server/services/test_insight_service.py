@@ -948,6 +948,29 @@ class TestGenerateInsight:
         assert "Timeout" in call_args[0][1]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("published", [True, False])
+    @patch("src.server.services.insight_service.add_translations", new_callable=AsyncMock)
+    @patch("src.server.services.insight_service._research", new_callable=AsyncMock)
+    @patch("src.server.services.insight_service.insight_db")
+    async def test_a_brief_is_translated_once_it_is_published(
+        self, mock_db, mock_research, mock_translate, published
+    ):
+        mock_db.claim_system_insight = AsyncMock(
+            return_value=SystemInsightClaim(row={"market_insight_id": "ins-1"})
+        )
+        mock_db.complete_market_insight = AsyncMock(return_value=published)
+        mock_research.return_value = _valid_json_str()
+        svc = InsightService()
+        svc._translate_to = ["zh-CN"]
+
+        await svc._generate_insight("market_update", datetime(2025, 3, 14, 14, 0, tzinfo=ET))
+
+        if published:
+            assert mock_translate.await_args.args == ("ins-1", _valid_output(), ["zh-CN"])
+        else:
+            mock_translate.assert_not_awaited()
+
+    @pytest.mark.asyncio
     @patch("src.server.services.insight_service._research", new_callable=AsyncMock)
     @patch("src.server.services.insight_service.insight_db")
     async def test_claims_with_the_type_window_and_the_generation_bound(

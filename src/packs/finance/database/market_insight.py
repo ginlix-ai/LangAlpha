@@ -8,18 +8,21 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from psycopg.rows import dict_row
-from psycopg.types.json import Json
+from psycopg.types.json import Json, Jsonb
 
 from src.server.pack_api.db import get_db_connection
 
 logger = logging.getLogger(__name__)
 
+# A card shows no stories, so it leaves them out of the translations too.
 CARD_COLUMNS = (
-    "market_insight_id::text, type, headline, summary, topics, model, created_at, completed_at"
+    "market_insight_id::text, type, headline, summary, topics, "
+    "(SELECT jsonb_object_agg(key, value - 'news_items') FROM jsonb_each(translations)) "
+    "AS translations, model, created_at, completed_at"
 )
 ALL_COLUMNS = (
     "market_insight_id::text, user_id, type, status, headline, summary, content, "
-    "topics, sources, model, error_message, generation_time_ms, metadata, "
+    "topics, sources, translations, model, error_message, generation_time_ms, metadata, "
     "created_at, completed_at"
 )
 
@@ -176,6 +179,20 @@ async def complete_market_insight(
                 ),
             )
             return cur.rowcount > 0
+
+
+async def save_translation(market_insight_id: str, locale: str, text: dict) -> None:
+    """Keep a brief's text in ``locale``, beside any other language's."""
+    async with get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                UPDATE market_insights
+                SET translations = COALESCE(translations, '{}'::jsonb) || %s
+                WHERE market_insight_id = %s
+                """,
+                (Jsonb({locale: text}), market_insight_id),
+            )
 
 
 async def fail_market_insight(market_insight_id: str, error_message: str) -> None:

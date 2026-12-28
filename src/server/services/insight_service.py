@@ -21,6 +21,8 @@ from zoneinfo import ZoneInfo
 from src.config.settings import get_config, get_langsmith_metadata
 from src.llms.reply_end import early_end
 from src.packs.finance.database import market_insight as insight_db
+from src.packs.finance.insight_translation import add_translations
+from src.server.utils.locale import is_locale_tag
 
 logger = logging.getLogger(__name__)
 
@@ -392,6 +394,8 @@ class InsightService:
         self._update_start = datetime.strptime("10:00", "%H:%M").time()
         self._update_end = datetime.strptime("20:00", "%H:%M").time()
         self._update_interval_min = 60
+        # Languages each scheduled brief is translated into
+        self._translate_to: list[str] = []
 
     async def start(self) -> None:
         """Load config and start the schedule loop."""
@@ -404,6 +408,13 @@ class InsightService:
         self._dedup_window_minutes = config.get(
             "dedup_window_minutes", DEFAULT_DEDUP_WINDOW_MINUTES
         )
+
+        languages = config.get("translate_to") or []
+        self._translate_to = [tag for tag in languages if is_locale_tag(tag)]
+        if len(self._translate_to) < len(languages):
+            logger.warning(
+                f"[MARKET_INSIGHT] translate_to holds a name that is no language tag: {languages}"
+            )
 
         tz_name = config.get("timezone", "America/New_York")
         self._tz = ZoneInfo(tz_name)
@@ -832,13 +843,17 @@ class InsightService:
         insight_id = claim.row["market_insight_id"]
 
         logger.info(f"[MARKET_INSIGHT] Starting {job_type}: id={insight_id}")
-        await self._write_brief(
+        # In one language for every reader; their own comes from its translations.
+        brief = await self._write_brief(
             insight_id,
             instruction,
             insight_type=job_type,
             user_id=system_user_id,
             locale=DEFAULT_LOCALE,
         )
+        # After the brief is out, so no reader waits for a translation.
+        if brief:
+            await add_translations(insight_id, brief, self._translate_to, user_id=system_user_id)
 
     def _in_flight_within(self) -> timedelta:
         return timedelta(seconds=self._generation_timeout) + IN_FLIGHT_SLACK

@@ -319,6 +319,28 @@ async def test_todays_insights_yesterday_fallback(client):
     assert body["insights"][0]["headline"] == "Yesterday recap"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "accept_language,headline", [("zh-CN", "股市上涨"), ("en-US", "Markets rally on strong earnings")]
+)
+async def test_a_translated_brief_reads_in_the_readers_language(client, accept_language, headline):
+    text = {"headline": "股市上涨", "summary": "走高。", "topics": ["财报", "美联储"], "news_items": [{"title": "标普新高", "body": "收于新高。"}]}
+    card = _card(translations={"zh-CN": text})
+    detail = _insight(translations={"zh-CN": text})
+    headers = {"Accept-Language": accept_language}
+
+    with (
+        patch(f"{INSIGHT_DB}.get_todays_market_insights", new_callable=AsyncMock, return_value=[card]),
+        patch(f"{INSIGHT_DB}.get_market_insight", new_callable=AsyncMock, return_value=detail),
+    ):
+        today = await client.get("/api/v1/insights/today", headers=headers)
+        one = await client.get(f"/api/v1/insights/{INSIGHT_ID}", headers=headers)
+
+    assert today.json()["insights"][0]["headline"] == headline
+    assert one.json()["headline"] == headline
+    assert one.json()["content"][0]["url"] == "https://example.com/sp500"
+
+
 # ===========================================================================
 # GET /api/v1/insights/{id}
 # ===========================================================================
