@@ -1,5 +1,8 @@
 """Tests for ModelResilienceMiddleware — retry, fallback, events, error trace."""
 
+import json
+from types import SimpleNamespace
+
 import pytest
 from langchain.agents.middleware.types import ModelResponse
 from langchain_core.messages import AIMessage
@@ -1640,3 +1643,249 @@ class TestDroppedThinkingReport:
             await mw.awrap_model_call(_FakeRequest(client), handler)
 
         assert not [e for e in logs if "dropped" in e["event"]]
+
+
+def _fast_client(fast_id="maker/model-fast", standard="maker/model"):
+    from langchain_anthropic import ChatAnthropic
+
+    from src.llms.client_copy import mark_fast
+
+    client = ChatAnthropic(
+        model=fast_id, api_key="k", metadata={"pricing_model_id": fast_id, "pricing_provider": "maker"},
+    )
+    mark_fast(client, {"model": standard})
+    return client
+
+
+def _wire_client(answer):
+    """The real client of a model with a fast id, over a transport that asks
+    ``answer(fast)`` for each request, and the speeds it was asked at."""
+    import httpx2
+
+    from src.llms.llm import create_llm
+
+    asked = []
+
+    def respond(request):
+        fast = json.loads(request.content)["model"].endswith("-ultrafast")
+        asked.append("fast" if fast else "standard")
+        return answer(fast)
+
+    client = create_llm(
+        "deepseek-v4.1-flash-fireworks", api_key="k", fast=True,
+        egress_transport=lambda family: httpx2.MockTransport(respond),
+    )
+    return client, asked
+
+
+def _sse(*frames):
+    import httpx2
+
+    body = "".join(f"event: {f['type']}\ndata: {json.dumps(f)}\n\n" for f in frames)
+    return httpx2.Response(200, headers={"content-type": "text/event-stream"}, text=body)
+
+
+_OPENED = (
+    {"type": "message_start", "message": {
+        "id": "m", "type": "message", "role": "assistant", "model": "m", "content": [],
+        "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1},
+    }},
+    {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+    {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "done"}},
+)
+_CLOSED = (
+    {"type": "content_block_stop", "index": 0},
+    {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None}, "usage": {"output_tokens": 2}},
+    {"type": "message_stop"},
+)
+_OVERLOADED = {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}
+
+
+class TestFastId:
+    """A call the fast id cannot take runs on the same model at standard speed."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", [404, 429, 503, 529])
+    async def test_a_refused_fast_call_runs_at_standard_speed(self, events, status):
+        client = _fast_client()
+        mw = _make_middleware(client, [("other", _FakeModel("other"))])
+        called = []
+
+        async def handler(req):
+            called.append((req.model.model, req.model.metadata["pricing_model_id"]))
+            if req.model.model == "maker/model-fast":
+                raise _status_error("no room", status=status)
+            return "ok"
+
+        assert await mw.awrap_model_call(_FakeRequest(client), handler) == "ok"
+        # At once, on the same model, billed as the speed that answered.
+        assert called == [("maker/model-fast", "maker/model-fast"), ("maker/model", "maker/model")]
+        assert client.model == "maker/model-fast"
+        (notice,) = _fallback_props(events)
+        assert (notice["from_model"], notice["to_model"]) == ("primary-model", "primary-model")
+        assert notice["to_speed"] == "standard"
+
+    @pytest.mark.asyncio
+    async def test_the_rest_of_the_turn_stays_at_standard_speed(self, events):
+        client = _fast_client()
+        mw = _make_middleware(client)
+        called = []
+
+        async def handler(req):
+            called.append(req.model)
+            if req.model.model == "maker/model-fast":
+                raise _status_error("no room", status=429)
+            return "ok"
+
+        for _ in range(3):
+            await mw.awrap_model_call(_FakeRequest(client), handler)
+        assert [m.model for m in called] == ["maker/model-fast", "maker/model", "maker/model", "maker/model"]
+        # One client, so a long turn keeps its connection.
+        assert called[1] is called[2] is called[3]
+        assert len(_fallback_props(events)) == 1
+
+    @pytest.mark.asyncio
+    async def test_standard_speed_gets_its_own_retries_then_the_fallback(self, events):
+        client, other = _fast_client(), _FakeModel("other")
+        mw = _make_middleware(client, [("other", other)], max_retries=1)
+        called = []
+
+        async def handler(req):
+            called.append(req.model.model)
+            if req.model is not other:
+                raise _status_error("no room", status=429)
+            return "ok"
+
+        assert await mw.awrap_model_call(_FakeRequest(client), handler) == "ok"
+        assert called == ["maker/model-fast", "maker/model", "maker/model", "other"]
+        assert [p.get("to_speed") for p in _fallback_props(events)] == ["standard", None]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("failure", [
+        _status_error("upstream 500", status=500), TimeoutError("no answer"),
+    ])
+    async def test_a_fast_id_that_is_down_is_retried_then_left(self, events, failure):
+        client = _fast_client()
+        mw = _make_middleware(client, [("other", _FakeModel("other"))], max_retries=1)
+        called = []
+
+        async def handler(req):
+            called.append(req.model.model)
+            if req.model.model == "maker/model-fast":
+                raise failure
+            return "ok"
+
+        assert await mw.awrap_model_call(_FakeRequest(client), handler) == "ok"
+        assert called == ["maker/model-fast", "maker/model-fast", "maker/model"]
+        (notice,) = _fallback_props(events)
+        assert (notice["to_speed"], notice["attempts_on_from"]) == ("standard", 2)
+
+    @pytest.mark.asyncio
+    async def test_a_priority_tier_is_retried_as_any_model_is(self, events):
+        """It is asked for on the model's one id, so a refusal there says
+        nothing standard speed would answer differently."""
+        from src.llms.llm import create_llm
+
+        client = create_llm("gpt-6.1-terra-oauth", api_key="k", service_tier="priority")
+        mw = _make_middleware(client, max_retries=1)
+        tiers = []
+
+        async def handler(req):
+            tiers.append(req.model.service_tier)
+            raise _status_error("busy", status=429)
+
+        with pytest.raises(Exception, match="busy"):
+            await mw.awrap_model_call(_FakeRequest(client), handler)
+        assert tiers == ["priority", "priority"]
+        assert _fallback_props(events) == []
+
+    @pytest.mark.asyncio
+    async def test_a_passing_failure_keeps_the_speed(self, events):
+        client = _fast_client()
+        mw = _make_middleware(client)
+        called = []
+
+        async def handler(req):
+            called.append(req.model.model)
+            if len(called) == 1:
+                raise _status_error("upstream 500", status=500)
+            return "ok"
+
+        await mw.awrap_model_call(_FakeRequest(client), handler)
+        assert called == ["maker/model-fast", "maker/model-fast"]
+        assert not _fallback_props(events)
+
+    @pytest.mark.asyncio
+    async def test_a_refused_request_is_no_reason_to_slow_down(self, events):
+        client = _fast_client()
+        mw = _make_middleware(client)
+        called = []
+
+        async def handler(req):
+            called.append(req.model.model)
+            raise _status_error("bad request", status=400)
+
+        with pytest.raises(Exception, match="bad request"):
+            await mw.awrap_model_call(_FakeRequest(client), handler)
+        assert called == ["maker/model-fast"]
+
+    @pytest.mark.asyncio
+    async def test_an_empty_balance_is_no_reason_to_slow_down(self, events):
+        client = _fast_client()
+        mw = _make_middleware(client)
+        called = []
+
+        async def handler(req):
+            called.append(req.model.model)
+            exc = _status_error("insufficient_quota: you exceeded your current quota", status=429)
+            exc.body = {"error": {"code": "insufficient_quota", "type": "insufficient_quota"}}
+            raise exc
+
+        with pytest.raises(Exception):
+            await mw.awrap_model_call(_FakeRequest(client), handler)
+        assert set(called) == {"maker/model-fast"}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("refusal", ["status", "stream", "stream after text"])
+    async def test_a_full_fast_id_is_asked_once_over_the_wire(self, events, refusal):
+        """The SDK's own retries would wait it out first, and an error inside an
+        opened stream carries the status of the stream, 200."""
+        import httpx2
+
+        def answer(fast):
+            if not fast:
+                return _sse(*_OPENED, *_CLOSED)
+            if refusal == "status":
+                return httpx2.Response(429, headers={"retry-after": "30"}, json={
+                    "type": "error", "error": {"type": "rate_limit_error", "message": "full"},
+                })
+            return _sse(*(_OPENED if refusal == "stream after text" else ()), _OVERLOADED)
+
+        client, asked = _wire_client(answer)
+        mw = _make_middleware(client)
+
+        async def handler(req):
+            return SimpleNamespace(result=[await req.model.ainvoke("hi")])
+
+        response = await mw.awrap_model_call(_FakeRequest(client), handler)
+        assert asked == ["fast", "standard"]
+        assert response.result[0].text == "done"
+        assert [p["to_speed"] for p in _fallback_props(events)] == ["standard"]
+
+    @pytest.mark.asyncio
+    async def test_a_subagent_never_takes_a_fast_fallback(self, events):
+        """Speed is the main agent's alone, so a subagent neither pays for it
+        nor decides it for the turn."""
+        own, subagent, spare = _FakeModel("own"), _FakeModel("sub"), _fast_client()
+        mw = _make_middleware(own, [("spare", spare)], max_retries=0)
+        called = []
+
+        async def handler(req):
+            called.append(getattr(req.model, "model", None))
+            if req.model in (own, subagent):
+                raise _status_error("down", status=500)
+            return "ok"
+
+        await mw.awrap_model_call(_FakeRequest(subagent), handler)
+        await mw.awrap_model_call(_FakeRequest(own), handler)
+        assert [c for c in called if c.startswith("maker")] == ["maker/model", "maker/model-fast"]

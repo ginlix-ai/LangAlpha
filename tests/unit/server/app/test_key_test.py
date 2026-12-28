@@ -188,3 +188,31 @@ async def test_an_uncompressed_answer_is_read_and_asked_for_as_such():
     assert resp.status_code == 401
     assert resp.json() == {"error": {"message": "bad key"}}
     assert seen[0].headers["accept-encoding"] == "identity"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("on_plan", [True, False])
+async def test_a_plans_key_is_told_from_its_vendors_other_keys(on_plan):
+    """Both kinds of Fireworks key list the same models, so a Nexus key is
+    checked on the one model only that plan answers."""
+    import json
+
+    import httpx
+
+    from src.llms.llm import LLM
+    from src.server.services.llm.key_probe import check_key
+
+    asked = []
+
+    def respond(request):
+        asked.append((request.url.path, json.loads(request.content)["model"]))
+        if on_plan:
+            return httpx.Response(200, json={"content": []})
+        return httpx.Response(403, json={"error": {"message": "Only available on the plan."}})
+
+    info = LLM.get_model_config().get_provider_info("fireworks-nexus")
+    result = await check_key("fireworks-nexus", info, "k", None, transport=httpx.MockTransport(respond))
+
+    assert asked == [("/inference/v1/messages", "auto")]
+    assert result["success"] is on_plan
+    assert on_plan or result["error"] == "Only available on the plan."

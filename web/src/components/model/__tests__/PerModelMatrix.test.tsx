@@ -35,6 +35,7 @@ const metadata: Record<string, ModelMetadataEntry> = {
   'lean-model': { provider: 'p', prompt_guidance: 'lean' },
   'native-claude': { provider: 'p', native_compaction: 'anthropic' },
   'native-gpt': { provider: 'p', native_compaction: 'openai' },
+  'quick-model': { provider: 'p', fast: { cost: 2.5 } },
 };
 
 /** A row only appears for a model that already carries some override, so give
@@ -110,6 +111,14 @@ describe('PerModelMatrix guidance cell', () => {
   it('lets the account default outrank the model declaration', () => {
     renderMatrix({ prompt_guidance: 'lean' });
     expect(inheritedLabel('wide-model', 'Guidance')).toBe('Default (Concise)');
+  });
+});
+
+describe('PerModelMatrix speed cell', () => {
+  it('says what Fast costs before it is picked', () => {
+    renderMatrix({ fast_mode: true });
+    const cell = screen.getByLabelText('quick-model Speed') as HTMLSelectElement;
+    expect([...cell.options].map((o) => o.textContent)).toEqual(['Default (Fast · 2.5×)', 'Standard', 'Fast · 2.5×']);
   });
 });
 

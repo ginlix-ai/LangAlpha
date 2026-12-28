@@ -163,6 +163,21 @@ class TestManifestIntegrity:
             f"now priced, drop from _UNPRICED_KEYS: {sorted(_UNPRICED_KEYS - unpriced)}"
         )
 
+    def test_every_fast_id_has_a_price_card_of_its_own(self, model_config):
+        """A fast call is billed under its own id, so one with no card would
+        run at a higher price and record none."""
+        fast = {
+            name: entry for name, entry in model_config.llm_config.items() if entry.get("fast")
+        }
+        assert fast
+        for name, entry in fast.items():
+            card = find_model_pricing(entry["fast"]["model_id"], provider=entry["provider"])
+            standard = find_model_pricing(entry["model_id"], provider=entry["provider"])
+            assert card is not None, name
+            assert card["output"] > standard["output"], name
+            # ``client_copy`` moves a call to standard speed on this SDK alone.
+            assert model_config.get_provider_info(entry["provider"])["sdk"] == "anthropic", name
+
     def test_coding_variant_resolves_pricing_via_parent(self, model_config):
         """z-ai-coding carries no pricing list, so it must either price a model
         through its parent (z-ai) or, while it ships no models, keep the parent

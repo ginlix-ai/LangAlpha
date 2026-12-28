@@ -49,6 +49,11 @@ const metadata = {
   },
   haiku: { display_name: 'Claude Haiku', provider: 'anthropic', task_cost: { any: { value: 0.1, measured: true } } },
   luna: { display_name: 'GPT Luna', provider: 'openai', sdk: 'codex', reasoning_efforts: ['low', 'high'], reasoning_effort_default: 'high' },
+  // A model its provider also serves faster, at a price of its own.
+  quick: {
+    display_name: 'Quick', provider: 'fireworks', pricing: { input: 1, output: 4 },
+    fast: { cost: 2.5, pricing: { input: 2.5, output: 10 } },
+  },
   local: { display_name: 'Local Llama', provider: 'ollama', task_cost_estimate: 0.3 },
   // Selected only, never listed: a ladder of levels with unusual names.
   wide: { display_name: 'Claude Wide', provider: 'anthropic', reasoning_efforts: ['none', 'xhigh', 'max'], reasoning_effort_default: 'xhigh' },
@@ -200,6 +205,25 @@ describe('the pane', () => {
     fireEvent.click(fast);
     expect(onFastModeChange).toHaveBeenCalledWith(true);
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['credits', '2.5× credits'], ['own_key', '2.5× price'], ['subscription:codex-oauth', '2.5× usage'],
+  ] as [Payer, string][])('says what Fast costs a turn paid by %s', (payer, cost) => {
+    open({ selectedModel: 'quick', payers: { ...payers, quick: payer } });
+    expect(within(pane()).getAllByRole('menuitemradio').map((el) => el.textContent)).toEqual(['Standard', `Fast${cost}`]);
+  });
+
+  it('prices the speed the thread runs', () => {
+    open({ selectedModel: 'quick', payers: { ...payers, quick: 'own_key' }, tuning: tuningFor({ fastMode: true }) });
+    expect(screen.getByText(/\$2\.50.*\$10/)).toBeInTheDocument();
+  });
+
+  it('keeps Fast off with the reason where the plan does not reach it', () => {
+    open({ selectedModel: 'quick', payers: { ...payers, quick: 'credits' }, tuning: tuningFor({ fastBlocked: 'Needs a higher plan' }) });
+    const fast = within(pane()).getAllByRole('menuitemradio').find((el) => el.textContent?.startsWith('Fast'))!;
+    expect(fast).toHaveAttribute('aria-disabled', 'true');
+    expect(fast).toHaveTextContent('Needs a higher plan');
   });
 
   it('says a model has nothing to tune rather than leaving a hole', () => {
@@ -377,5 +401,15 @@ describe('the strip, where the composer has no room for the pane', () => {
     open({ selectedModel: 'luna' });
     fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Speed' })).getByRole('radio', { name: 'Fast' }));
     expect(onFastModeChange).toHaveBeenCalledWith(true);
+  });
+
+  it('writes out what Fast costs, which a phone has no tooltip for', () => {
+    open({ selectedModel: 'quick', payers: { ...payers, quick: 'own_key' } });
+    expect(screen.getByText('Speed · Fast 2.5× price')).toBeInTheDocument();
+  });
+
+  it('gives the reason in its place where Fast cannot be picked', () => {
+    open({ selectedModel: 'quick', payers: { ...payers, quick: 'credits' }, tuning: tuningFor({ fastBlocked: 'Needs a higher plan' }) });
+    expect(screen.getByText('Speed · Needs a higher plan')).toBeInTheDocument();
   });
 });

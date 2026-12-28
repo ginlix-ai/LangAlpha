@@ -100,7 +100,7 @@ def ladder(monkeypatch):
     state = SimpleNamespace(own={}, no_platform=set(), calls=[])
 
     async def _resolve(user_id, model_name, *, is_byok, cache_key=None, reasoning_effort=None,
-                       service_tier=None, allow_platform_fallback=False, _pref_cache=None,
+                       fast=False, allow_platform_fallback=False, _pref_cache=None,
                        _byok_cache=None, policy=None):
         state.calls.append((model_name, reasoning_effort, allow_platform_fallback))
         credential = state.own.get(model_name)

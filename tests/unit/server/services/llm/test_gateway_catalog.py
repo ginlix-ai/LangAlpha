@@ -6,10 +6,12 @@ under on the connection's key.
 
 import pytest
 
+from src.llms.gateway_names import manifest_slug_index
 from src.llms.llm import ModelConfig
 from src.llms.model_spec import shadowed_model
 from src.server.services.llm import provider_models as pm
 from src.server.services.llm.byok import call_endpoint, key_fits
+from src.server.services.llm.provider_models import wire
 from src.server.services.llm.provider_models.catalog import GatewayCatalog
 
 GATEWAY = "opencode-go"
@@ -47,7 +49,7 @@ def mc():
 
 @pytest.fixture(scope="module")
 def catalog(mc):
-    return GatewayCatalog(mc.get_provider_info(GATEWAY)["model_catalog"], SECTION)
+    return GatewayCatalog(GATEWAY, mc.get_provider_info(GATEWAY)["model_catalog"], SECTION)
 
 
 def _by_id(models):
@@ -102,7 +104,7 @@ class TestDescribe:
 
     def test_the_catalog_stands_in_for_an_unreadable_list(self, mc, catalog):
         assert {m["id"] for m in catalog.describe(None, mc)} == set(SECTION["models"])
-        assert GatewayCatalog(catalog.config, None).describe(None, mc) is None
+        assert GatewayCatalog(GATEWAY, catalog.config, None).describe(None, mc) is None
 
 
 class TestBuildResult:
@@ -173,7 +175,7 @@ def test_the_web_matches_a_pick_to_the_manifest_model_a_turn_is_tuned_as(mc):
 )
 def test_a_models_odd_field_leaves_it_listed_rather_than_failing_the_list(mc, catalog, odd):
     section = {"models": {"odd": {"name": "Odd", **odd} if odd else "oops"}}
-    (out,) = GatewayCatalog(catalog.config, section).describe([{"id": "odd"}], mc)
+    (out,) = GatewayCatalog(GATEWAY, catalog.config, section).describe([{"id": "odd"}], mc)
     assert out["route"] in {GATEWAY, *ROUTES}
 
 
@@ -220,3 +222,85 @@ def test_a_deployment_key_connects_no_gateway_and_lists_it_once_not_each_api(mon
     # Nor does a key go under one of its APIs, where no row would show it.
     assert GATEWAY in api_keys._get_allowed_providers([])
     assert not set(ROUTES) & api_keys._get_allowed_providers([])
+
+
+# Fireworks: a gateway with rows of its own, a plan beside its API, and one API
+# for every model it lists.
+FIREWORKS, NEXUS = "fireworks", "fireworks-nexus"
+_FW = "accounts/fireworks/models/"
+FW_SECTION = {
+    "npm": "@ai-sdk/openai-compatible",
+    "models": {
+        f"{_FW}glm-5p3": {
+            "name": "GLM 5.3",
+            "reasoning": True,
+            "reasoning_options": [{"type": "effort", "values": ["low", "high", "max"]}],
+            "limit": {"context": 1000000, "output": 131072},
+        },
+    },
+}
+
+
+def _fw_result(mc, provider, *ids):
+    listed = wire.normalize(pm.OPENAI, {"data": [{"id": i, "supports_tools": True} for i in ids]})
+    catalog = GatewayCatalog(provider, mc.get_provider_info(provider)["model_catalog"], FW_SECTION)
+    return pm.build_result(provider, pm.OPENAI, listed, mc, fetched_at="t", catalog=catalog)
+
+
+class TestFireworks:
+    @pytest.mark.parametrize("provider", [FIREWORKS, NEXUS])
+    def test_a_listed_model_runs_on_the_connection_it_was_listed_for(self, mc, provider):
+        (model,) = _fw_result(mc, provider, f"{_FW}glm-5p3")["others"]
+        assert model["route"] == provider
+        # Refused with ``enabled`` and no budget, which other Anthropic-shaped hosts take.
+        assert model["parameters"]["thinking"] == {"type": "adaptive"}
+        assert model["manifest_key"] == "glm-5.3"  # its ``5p3`` read as 5.3
+
+    @pytest.mark.parametrize(("provider", "name"), [(FIREWORKS, "GLM 5.3 (Fireworks)"), (NEXUS, "GLM 5.3")])
+    def test_a_pick_on_an_api_key_names_its_provider_and_a_plans_tag_does_that(self, mc, provider, name):
+        (model,) = _fw_result(mc, provider, f"{_FW}glm-5p3")["others"]
+        assert model["display_name"] == name
+
+    def test_routes_no_turn_should_run_on_are_not_offered(self, mc):
+        routers = "accounts/fireworks/routers/"
+        result = _fw_result(
+            mc, FIREWORKS, "auto", "firerouter/auto", f"{routers}glm-5p3-spot", f"{routers}spot-old",
+            f"{routers}glm-5p3-flex", f"{routers}glm-5p3-fast",
+        )
+        assert [m["id"] for m in result["others"]] == [f"{routers}glm-5p3-fast"]
+
+    def test_a_built_ins_fast_id_is_its_speed_not_another_model(self, mc):
+        routers = "accounts/fireworks/routers/"
+        result = _fw_result(
+            mc, FIREWORKS, f"{routers}deepseek-v4p1-flash-1214-ultrafast", f"{routers}glm-5p3-flash-ultrafast",
+        )
+        assert [m["id"] for m in result["others"]] == [f"{routers}glm-5p3-flash-ultrafast"]
+
+    @pytest.mark.parametrize("provider", [FIREWORKS, NEXUS])
+    def test_the_router_that_picks_a_model_per_turn_is_not_offered(self, mc, provider):
+        result = _fw_result(mc, provider, "auto")
+        assert not result["others"] and "auto" not in result["ready"]
+
+    def test_the_plan_offers_every_model_the_api_does(self, mc):
+        """The same model either way, so a row changed on one side only is a
+        mistake. The name is the exception: the plan's tag says who serves it."""
+        rows = {p: {} for p in (FIREWORKS, NEXUS)}
+        for entry in mc.llm_config.values():
+            if entry["provider"] in rows:
+                kept = {k: v for k, v in entry.items() if k not in ("provider", "display_name")}
+                rows[entry["provider"]][entry["model_id"]] = kept
+        assert rows[FIREWORKS] and rows[NEXUS] == rows[FIREWORKS]
+        ready = _fw_result(mc, NEXUS, *rows[NEXUS])["ready"]
+        assert len(ready) == len(rows[NEXUS])
+
+    def test_a_model_that_takes_no_tools_is_not_listed(self):
+        data = [{"id": "m", "supports_tools": True, "supports_chat": False}, {"id": "e", "supports_tools": False}, {"id": "n"}]
+        assert [m["id"] for m in wire.normalize(pm.OPENAI, {"data": data})] == ["m", "n"]
+
+    @pytest.mark.parametrize(("model", "holder"), [(FIREWORKS, NEXUS), (NEXUS, FIREWORKS)])
+    def test_the_plans_key_and_the_apis_never_stand_in_for_each_other(self, mc, model, holder):
+        assert not key_fits(model, holder, has_base_url=False, mc=mc)
+
+    def test_its_rows_never_name_another_endpoints_copy_of_the_model(self, mc):
+        keys = {k for k, e in mc.llm_config.items() if e["provider"] in (FIREWORKS, NEXUS)}
+        assert keys and not keys & set(manifest_slug_index(mc).values())

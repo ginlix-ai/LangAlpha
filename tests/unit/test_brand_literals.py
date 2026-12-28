@@ -141,7 +141,7 @@ KEEPS: dict[str, tuple[tuple[str, ...], str]] = {
         "the ~/LangAlpha folder, stored as a computer's root",
     ),
     "src/llms/manifest/providers.json": (
-        ('"User-Agent": "LangAlpha/1.0"',) * 3,
+        ('"User-Agent": "LangAlpha/1.0"',) * 4,
         "a User-Agent the vendor may allow-list",
     ),
     "src/tools/web/inhouse/extractors/base.py": (

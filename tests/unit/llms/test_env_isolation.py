@@ -16,6 +16,7 @@ import httpx2
 import pytest
 from langchain_core.exceptions import IncompleteStreamError
 
+from src.llms.client_copy import at_standard_speed, copy_client
 from src.llms.llm import create_llm, create_llm_from_custom
 
 USER_KEY = "user-key-placeholder"
@@ -114,6 +115,16 @@ def test_anthropic_user_key_sends_only_the_users_key(base_url, caplog):
         assert headers["X-Api-Key"] == USER_KEY
         assert "Authorization" not in headers
         assert str(sdk_client.base_url).rstrip("/") == expected
+
+
+def test_a_copied_user_key_client_sends_only_the_users_key():
+    """A copy builds SDK clients of its own, which read the environment again."""
+    fast = create_llm("deepseek-v4.1-flash-fireworks", api_key=USER_KEY, fast=True)
+    standard = at_standard_speed(fast)
+    for llm in (fast, standard, copy_client(standard, max_retries=0)):
+        for sdk_client in (llm._client, llm._async_client):
+            _assert_clean(_sent_headers(sdk_client))
+    assert (fast._async_client.max_retries, standard._async_client.max_retries) == (0, 5)
 
 
 def test_anthropic_user_key_ignores_a_langsmith_gateway(monkeypatch):

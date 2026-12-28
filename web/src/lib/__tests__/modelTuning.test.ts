@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { EFFORT_ORDER, TUNING_FIELDS, offersPersistent, persistentClosed, turnModelsOf, resolveEffort, resolveTuning, resolveTuningField } from '@/lib/modelTuning';
+import { EFFORT_ORDER, TUNING_FIELDS, fastCost, fastOffPlan, offersFast, offersPersistent, persistentClosed, turnModelsOf, resolveEffort, resolveTuning, resolveTuningField } from '@/lib/modelTuning';
 import type { ModelProfile, TuningField } from '@/lib/modelTuning';
 
 /**
@@ -179,5 +179,22 @@ describe('turnModelsOf', () => {
       { role: 'assistant' },
       { role: 'notification', turnModel: { id: 'x', effort: 'low' } },
     ])).toEqual([astra]);
+  });
+});
+
+describe('a model\'s fast speed', () => {
+  const quick = { sdk: 'anthropic', fast: { cost: 2.5, tier: 1 } };
+  const onPlan = (tier: number) => (min: number) => tier >= min;
+
+  it('is offered on a Codex model or one served faster, and nowhere else', () => {
+    expect([{ sdk: 'codex' }, quick, { sdk: 'anthropic' }, undefined].map(offersFast)).toEqual([true, true, false, false]);
+    expect([{ sdk: 'codex' }, quick, { sdk: 'anthropic', fast: {} }].map(fastCost)).toEqual([2, 2.5, undefined]);
+  });
+
+  it('asks the plan only where credits pay and it names a tier', () => {
+    expect(fastOffPlan(quick, 'credits', onPlan(0))).toBe(true);
+    expect(fastOffPlan(quick, 'credits', onPlan(1))).toBe(false);
+    expect(fastOffPlan(quick, 'own_key', onPlan(0))).toBe(false);
+    expect(fastOffPlan({ fast: { cost: 2 } }, 'credits', onPlan(-1))).toBe(false);
   });
 });

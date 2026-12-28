@@ -127,6 +127,11 @@ describe('payerLabel', () => {
     expect(payerLabel(t, payer!)).toBe('payer.claudeCode');
   });
 
+  it('tags Nexus with its own name, without the maker the picker already heads it with', () => {
+    expect(payerLabel(t, 'subscription:fireworks-nexus', () => 'Fireworks Nexus')).toBe('Nexus');
+    expect(payerLabel(t, 'subscription:moonshot-coding', () => 'Kimi Code')).toBe('payer.plan:{"plan":"Kimi Code"}');
+  });
+
   it("names a model the user added under a sign-in by that sign-in's plan", () => {
     const payer = resolver({ configured: [signIn('grok-oauth')] })({ provider: 'grok-oauth' }, 'grok-oauth', 'grok-model');
     expect(payerLabel(t, payer!)).toBe('payer.plan:{"plan":"Grok"}');
