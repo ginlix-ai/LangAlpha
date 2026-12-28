@@ -3,7 +3,7 @@
  * folds on its own, and its header stays on the list's edge while its rows
  * scroll. Sticky boxes and scroll offsets need a real layout.
  */
-import { resetMockServer, mockAPI, test, expect } from './fixtures.js';
+import { configureSSE, mockAPI, releaseSSE, resetMockServer, test, expect } from './fixtures.js';
 import { chatViewOverrides, replayNothing, TH } from './helpers/chatScenario.js';
 import { defaultResponses, sampleThread, sampleWorkspace } from './helpers/mockResponses.js';
 
@@ -54,8 +54,8 @@ async function sectionsDrawn(page, work = WORK) {
 }
 
 /** Opens the app with the sidebar's list drawn. */
-async function open(page, work = WORK) {
-  await mockAPI(page, responses(work));
+async function open(page, work = WORK, more = {}) {
+  await mockAPI(page, { ...responses(work), ...more });
   await page.goto('/chat');
   await sectionsDrawn(page, work);
 }
@@ -167,6 +167,64 @@ test('a thread reached by Tab stops clear of the header held on the bottom edge'
   await expect(thread).toBeFocused();
   const [reached, header] = [await thread.boundingBox(), await head(page, 'Workspaces').boundingBox()];
   expect(reached.y + reached.height).toBeLessThanOrEqual(header.y);
+});
+
+test.describe('a folded Bots section', () => {
+  const waiting = (page) => head(page, 'Bots').getByRole('img', { name: 'Waiting for your input' });
+  const interrupted = { run_status: 'interrupted', latest_run_id: 'run-1', latest_run_seq: 4, last_seen_run_seq: 0 };
+  const chat = sampleThread({ thread_id: 'b0000005-0000-4000-8000-000000000009', workspace_id: LAST.workspace_id, title: 'Rio', bot_id: 'b1', bot_role: 'conversation' });
+  /** Opens the app with Rio's own chat and Max's handed-off thread as given. */
+  const openWith = async (page, { rio = {}, work = {} }) => {
+    const bots = BOTS.map((bot) => (bot.bot_id === 'b1'
+      ? { ...bot, thread_id: chat.thread_id, thread_workspace_id: chat.workspace_id, conversation: { ...chat, ...rio } } : bot));
+    await open(page, { ...WORK, ...work }, { 'GET /bots': { bots } });
+  };
+
+  for (const [who, state] of [
+    ['a bot', { rio: interrupted }],
+    ['a thread a bot handed work to', { work: interrupted }],
+  ]) {
+    test(`says that ${who} waits on the person, and only while folded`, async ({ page }) => {
+      await openWith(page, state);
+      await expect(list(page).getByRole('img', { name: 'Waiting for your input' })).toHaveCount(1);
+      await expect(waiting(page)).toBeHidden();
+      await title(page, 'Bots').click();
+      await expect(waiting(page)).toBeVisible();
+      await title(page, /^Bots/).click();
+      await expect(waiting(page)).toBeHidden();
+    });
+  }
+
+  test('says so when the wait begins while it is folded, and stops when it ends', async ({ page }) => {
+    const run = { thread_id: chat.thread_id, workspace_id: chat.workspace_id, run_id: 'run-5' };
+    await configureSSE({
+      method: 'GET',
+      path: '/api/v1/users/me/thread-events',
+      delay: 10,
+      events: [
+        { event: 'thread_lifecycle', data: { ...run, type: 'run_settled', run_seq: 5, status: 'interrupted' }, holdUntil: 'waits' },
+        { event: 'thread_lifecycle', data: { ...run, type: 'run_started', run_id: 'run-6', run_seq: 6, status: 'running' }, holdUntil: 'answered' },
+      ],
+    });
+    await openWith(page, {});
+    await title(page, 'Bots').click();
+    await expect(row(page, 'Rio')).toBeHidden();
+    await expect(waiting(page)).toBeHidden();
+    await expect(head(page, 'Bots').getByRole('button').first()).toHaveAccessibleName('Bots');
+    await releaseSSE('waits');
+    await expect(waiting(page)).toBeVisible();
+    await expect(head(page, 'Bots').getByRole('button').first()).toHaveAccessibleName('Bots Waiting for your input');
+    await releaseSSE('answered');
+    await expect(waiting(page)).toBeHidden();
+  });
+
+  test('says nothing of a bot with something new to read', async ({ page }) => {
+    await openWith(page, { rio: { ...interrupted, run_status: 'completed' } });
+    await expect(row(page, 'Rio').getByRole('img', { name: 'Finished, not yet viewed' })).toBeVisible();
+    await title(page, 'Bots').click();
+    await expect(row(page, 'Rio')).toBeHidden();
+    await expect(waiting(page)).toBeHidden();
+  });
 });
 
 test.describe('Show in workspace', () => {

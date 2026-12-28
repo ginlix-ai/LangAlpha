@@ -182,7 +182,7 @@ export function BotsSection({ currentThreadId, onPicked }: BotsSectionProps) {
         aria-labelledby={titleId}
         data-testid="sidebar-bots"
       >
-        <NavSectionHeader section="bots" title={t('nav.bots.title')} titleId={titleId}>
+        <NavSectionHeader section="bots" title={t('nav.bots.title')} titleId={titleId} showsWaiting>
           <NavSectionAction icon={Plus} label={t('nav.bots.new')} onClick={openCreate} />
         </NavSectionHeader>
         {/* It leads the workspace tree's own scroll (NavigationPanel's

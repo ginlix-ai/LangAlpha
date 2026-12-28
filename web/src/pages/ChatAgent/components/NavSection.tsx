@@ -8,6 +8,7 @@ import { useRef, type ReactNode } from 'react';
 import { ChevronRight, type LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { setSectionFolded, useSectionFolded, type NavSectionName } from '../utils/navPrefs';
+import { NeedsInputMark } from './navRowMarks';
 import { headerPlace, NAV_SCROLLER, travelTo } from './navSectionScroll';
 import '@/components/Sidebar/Sidebar.css';
 
@@ -18,11 +19,13 @@ interface NavSectionHeaderProps {
   titleId?: string;
   /** Also stays on the list's bottom edge while its section is below it. */
   foot?: boolean;
+  /** Folded, says that a row it hides waits on the person. */
+  showsWaiting?: boolean;
   /** The section's own buttons, at the header's end. */
   children?: ReactNode;
 }
 
-export function NavSectionHeader({ section, title, titleId, foot = false, children }: NavSectionHeaderProps) {
+export function NavSectionHeader({ section, title, titleId, foot = false, showsWaiting = false, children }: NavSectionHeaderProps) {
   const folded = useSectionFolded(section);
   const headerRef = useRef<HTMLDivElement>(null);
 
@@ -47,6 +50,7 @@ export function NavSectionHeader({ section, title, titleId, foot = false, childr
         <button type="button" className="sidebar-section-title tap-target" aria-expanded={!folded} onClick={toggle}>
           <span id={titleId} className="truncate">{title}</span>
           <ChevronRight aria-hidden="true" className={cn('sidebar-section-chevron', !folded && 'rotate-90')} />
+          {showsWaiting && <span className="sidebar-section-waiting"><NeedsInputMark /></span>}
         </button>
       </h2>
       {children && <div className="sidebar-section-actions">{children}</div>}

@@ -40,20 +40,25 @@ export function ThreadStateMark({ tid, isCurrentThread, className, style }: {
           className="text-(--color-accent-primary)"
         />
       ) : needsInput ? (
-        <span
-          role="img"
-          aria-label={t('nav.threadNeedsInput')}
-          className="rounded-full"
-          style={{
-            width: 7,
-            height: 7,
-            border: '1.5px solid var(--color-accent-primary)',
-          }}
-        />
+        <NeedsInputMark />
       ) : (
         <UnseenMark label={t('nav.threadUnseen')} />
       )}
     </span>
+  );
+}
+
+/** A thread waiting on its person, or a folded section holding one, which
+ *  finds it among its rows by this class (Sidebar.css). */
+export function NeedsInputMark() {
+  const { t } = useTranslation();
+  return (
+    <span
+      role="img"
+      aria-label={t('nav.threadNeedsInput')}
+      className="nav-needs-input rounded-full"
+      style={{ width: 7, height: 7, border: '1.5px solid var(--color-accent-primary)' }}
+    />
   );
 }
 
