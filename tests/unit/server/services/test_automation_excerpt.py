@@ -7,7 +7,13 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from src.server.services.automation_excerpt import RunAnswer, plain_excerpt, read_run_answer
+from src.server.services.automation_excerpt import (
+    _HEAD_CHARS,
+    EXCERPT_RAW_CHARS,
+    RunAnswer,
+    plain_excerpt,
+    read_run_answer,
+)
 
 
 @pytest.mark.parametrize(
@@ -22,6 +28,17 @@ from src.server.services.automation_excerpt import RunAnswer, plain_excerpt, rea
         ("Text &lt;b&gt;bold&lt;/b&gt; &amp; more", "Text bold & more"),
         # Markup is recognised within a line only.
         ("Total\n-\nNext", "Total - Next"),
+        # Only a table's pipes are markup, and a table ends at a blank
+        # line, a list item or a heading.
+        ("A|OK|851\nB|LATE|12", "A|OK|851 B|LATE|12"),
+        ("a | b\n---\ntext", "a | b text"),
+        ("| a | b |\n|--|--|\n| 1 | 2 |\n\nA|OK|851", "a b 1 2 A|OK|851"),
+        ("a|b\n-|-\n1|2\n- A|OK", "a b 1 2 A|OK"),
+        ("a|b\n-|-\n1|2\n# A|OK", "a b 1 2 A|OK"),
+        ("a|b\r\n-|-\r\n1|2\r\n", "a b 1 2"),
+        # A cell's own characters are neither markup nor a border.
+        ("| # | x |\n|---|---|\n| - | p\\|q |", "# x - p|q"),
+        ("> | a | b |\n> |---|---|\n> | 1 | 2 |", "a b 1 2"),
     ],
 )
 def test_markup_flattens_to_prose(answer, excerpt):
@@ -38,6 +55,31 @@ def test_a_long_answer_is_cut_at_a_word():
 # ─── What a completed run said ────────────────────────────────────────
 
 _READER = "src.server.services.history.reader.CheckpointHistoryReader.get_instance"
+
+
+@pytest.mark.parametrize("cut", range(0, 45, 4))
+def test_a_table_across_the_cut_still_loses_its_borders(cut):
+    """Regression: the head can end before the dashes that tell a table from
+    text, once links have used it up."""
+    table = "| Name | Price |\n| --- | --- |\n| A | 1 |\n"
+    link = "[a](https://example.com/y) "
+    before = _HEAD_CHARS - cut - 1
+    answer = (link * (before // len(link))).ljust(before) + "\n" + table + "\nMore. " * 100
+
+    excerpt = plain_excerpt(answer)
+
+    assert "Name Price" in excerpt
+    assert "|" not in excerpt
+
+
+@pytest.mark.parametrize("start", ["A|OK|851 ", "|A|OK|851 "])
+def test_a_cut_answer_in_one_paragraph_keeps_its_pipes(start):
+    assert plain_excerpt(start + "word " * 300).startswith(start + "word")
+
+
+def test_an_answer_read_one_past_the_most_still_reads_as_cut():
+    assert plain_excerpt((" " * 200 + "word\n" + " " * 2000)[: EXCERPT_RAW_CHARS + 1]) == "word…"
+
 
 
 def _send(call_id, text="", files=None, target=None):
