@@ -76,6 +76,7 @@ node_modules/
 
 # Testing
 .pytest_cache/
+.check/
 .coverage
 htmlcov/
 

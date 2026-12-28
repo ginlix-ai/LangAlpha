@@ -1,4 +1,4 @@
-.PHONY: help config _ensure-env up down clean dev dev-web install test test-sandbox e2b-templates daytona-snapshots test-web test-bridge test-kit bridge-shared test-market-protocol test-chartkit test-edgar-engine test-all lint data-probe setup-db migrate
+.PHONY: help config _ensure-env up down clean dev dev-web install check check-backend check-web check-all test test-sandbox e2b-templates daytona-snapshots test-web test-bridge test-kit bridge-shared test-market-protocol test-chartkit test-edgar-engine test-all lint data-probe setup-db migrate
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-15s\033[0m %s\n", $$1, $$2}'
@@ -53,6 +53,19 @@ dev-web: ## Start frontend dev server
 # ---------------------------------------------------------------------------
 # Testing
 # ---------------------------------------------------------------------------
+check: export CHECK_TESTS = $(value TESTS)
+check: ## Run the unit tests your change can affect, backend and web (TESTS="path ..." runs just those files or folders)
+	uv run python -m scripts.check
+
+check-backend: ## The backend half of check
+	uv run python -m scripts.check --only backend
+
+check-web: ## The web half of check
+	uv run python -m scripts.check --only web
+
+check-all: ## Run every backend and web unit test the same way
+	uv run python -m scripts.check --all
+
 test: ## Run backend unit tests, on four processes as CI does
 	uv run pytest tests/unit/ -n 4 --dist load -rfE --tb=short
 
