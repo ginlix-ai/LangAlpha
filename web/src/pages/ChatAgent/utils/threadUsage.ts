@@ -3,18 +3,7 @@
  * only lays them out.
  */
 import { hitRate } from '../session/tokenUsage';
-import type { ThreadUsage, ThreadUsageModel, UsageBillingType } from './api';
-
-/** The models one payer paid for, with their totals. */
-export interface PayerGroup {
-  billing: UsageBillingType;
-  models: ThreadUsageModel[];
-  tokens: number;
-  /** At each model's list price: what the user's provider billed, roughly. */
-  listValueUsd: number;
-}
-
-export type ToolKind = 'search' | 'pages' | 'images' | 'research' | 'other';
+import type { BotUsage, ThreadUsage, ThreadUsageComputer, ThreadUsageModel, ThreadUsageVendor, UsageBillingType, UsageTotals, WebCallKind } from './api';
 
 /** A vendor account of the deployment's that the agent's code made paid calls on. */
 export interface VendorShare {
@@ -22,92 +11,110 @@ export interface VendorShare {
   label: string;
   credits: number;
   calls: number;
-  tools: { tool: string; count: number }[];
+  /** Its calls by what they were, most first. */
+  parts: { name: { tool: string } | { channel: string }; count: number }[];
 }
 
-/** What the deployment paid for, by part. */
-export interface DeploymentShare {
+/** A vendor's calls by tool, or by site where it has one: a thread may read a
+ *  dozen channels, and which sites it paid to read is what a person can weigh. */
+function vendorParts(calls: ThreadUsageVendor['calls']): VendorShare['parts'] {
+  const parts = new Map<string, VendorShare['parts'][number]>();
+  for (const { tool, site, count } of calls) {
+    const name = site ? { channel: site } : { tool };
+    const key = JSON.stringify(name);
+    parts.set(key, { name, count: (parts.get(key)?.count ?? 0) + count });
+  }
+  return [...parts.values()].sort((a, b) => b.count - a.count);
+}
+
+/** The agent's web calls, which run on the deployment's keys whichever model
+ *  a turn used. */
+export interface ToolShare {
   credits: number;
-  models: { credits: number; tokens: number };
-  tools: { credits: number; calls: number; kinds: [ToolKind, number][] };
-  vendors: VendorShare[];
-  /** Tools or data calls were charged beside the models, so the total reads
-   *  as its parts. Web search and the vendors run on the deployment's keys
-   *  whichever model a turn used. */
-  split: boolean;
+  calls: number;
+  kinds: [WebCallKind, number][];
+}
+
+/** What the user's own accounts served, at list price. It is no part of the
+ *  charge and, on a plan's flat fee, nobody's bill, so it is always shown under
+ *  whose accounts they are and never as a figure beside the charge. */
+export interface OwnUsage {
+  kind: 'oauth' | 'byok' | 'mixed';
+  valueUsd: number;
 }
 
 export interface ThreadUsageSummary {
   /** The share of the input read from cache; null with no input. */
   hit: number | null;
-  /** The payers of model calls, the deployment first, each with a model. */
-  payers: PayerGroup[];
-  /** Null when the deployment paid for nothing. */
-  deployment: DeploymentShare | null;
-  /** The user's own keys and plans that served calls. Nothing was charged for
-   *  them here, so they are priced as an estimate. */
-  ownPaid: PayerGroup[];
-  /** Other members' calls in a shared thread, by tokens alone. */
-  others: PayerGroup | null;
+  /** What the deployment served first, then the user's own keys and plans,
+   *  then other members' calls; the server's order (most tokens first) within
+   *  each. */
+  models: ThreadUsageModel[];
+  /** What the deployment charged; null when it served nothing. */
+  charged: number | null;
+  /** What the user's own keys and plans served; null when they served nothing. */
+  own: OwnUsage | null;
+  /** Null when no web call was made. One the deployment pays nothing for is
+   *  listed all the same, at no charge. */
+  tools: ToolShare | null;
+  vendors: VendorShare[];
+  /** Metered computer time by size, most first. */
+  computers: ThreadUsageComputer[];
 }
 
-const PAYER_ORDER: readonly UsageBillingType[] = ['platform', 'byok', 'oauth', 'member'];
+/** Paid by the user's own key or plan, so a cost of it is an estimate. */
+export const isOwnPaid = (billing: UsageBillingType): billing is 'byok' | 'oauth' => billing === 'byok' || billing === 'oauth';
+
+/** Which of the user's own accounts are among the payers; null when none is. */
+export function ownKind(billing: readonly UsageBillingType[]): OwnUsage['kind'] | null {
+  const kinds = new Set(billing.filter(isOwnPaid));
+  return kinds.size > 1 ? 'mixed' : [...kinds][0] ?? null;
+}
 
 const sum = <T>(rows: readonly T[], of: (row: T) => number) => rows.reduce((n, row) => n + of(row), 0);
 
-export function summarizeThreadUsage(usage: ThreadUsage): ThreadUsageSummary {
-  const { tokens } = usage;
-  const payers = PAYER_ORDER
-    .map((billing): PayerGroup => {
-      const models = usage.models.filter((m) => m.billing_type === billing);
-      return { billing, models, tokens: sum(models, (m) => m.tokens), listValueUsd: sum(models, (m) => m.list_value_usd) };
-    })
-    .filter((p) => p.models.length > 0);
+/** All a bot has used, rather than one thread. */
+export const isBotUsage = (usage: ThreadUsage | BotUsage): usage is BotUsage => 'handed_off' in usage;
 
-  const platformTokens = payers.find((p) => p.billing === 'platform')?.tokens ?? 0;
-  const vendors = usage.data_calls
-    .filter((v) => v.charged_credits > 0)
-    .map((v): VendorShare => ({
-      vendor: v.vendor,
-      label: v.label,
-      credits: v.charged_credits,
-      calls: sum(v.calls, (c) => c.count),
-      tools: v.calls,
-    }));
-  const tools = {
-    credits: usage.tools.charged_credits,
-    calls: sum(usage.tools.services, (s) => s.count),
-    kinds: toolKinds(usage.tools.services),
-  };
+export function summarizeThreadUsage(usage: UsageTotals): ThreadUsageSummary {
+  const { tokens } = usage;
+  const own = usage.models.filter((m) => isOwnPaid(m.billing_type));
+  const kind = ownKind(own.filter((m) => m.tokens > 0).map((m) => m.billing_type));
+  const served = usage.charged_credits > 0
+    || usage.models.some((m) => m.billing_type === 'platform' && m.tokens > 0);
 
   return {
     hit: hitRate(tokens.cached, tokens.cached + tokens.cache_write + tokens.input),
-    payers,
-    deployment: platformTokens > 0 || usage.charged_credits > 0
+    models: [
+      ...usage.models.filter((m) => m.billing_type === 'platform'),
+      ...own,
+      ...usage.models.filter((m) => m.billing_type !== 'platform' && !isOwnPaid(m.billing_type)),
+    ],
+    charged: served ? usage.charged_credits : null,
+    own: kind && { kind, valueUsd: sum(own, (m) => m.list_value_usd) },
+    tools: usage.tools.charged_credits > 0 || usage.tools.services.some((c) => c.count > 0)
       ? {
-        credits: usage.charged_credits,
-        models: { credits: usage.model_credits, tokens: platformTokens },
-        tools,
-        vendors,
-        split: tools.credits > 0 || vendors.length > 0,
+        credits: usage.tools.charged_credits,
+        calls: sum(usage.tools.services, (c) => c.count),
+        kinds: toolKinds(usage.tools.services),
       }
       : null,
-    ownPaid: payers.filter((p) => (p.billing === 'byok' || p.billing === 'oauth') && p.tokens > 0),
-    others: payers.find((p) => p.billing === 'member' && p.tokens > 0) ?? null,
+    vendors: usage.data_calls
+      .filter((v) => v.charged_credits > 0)
+      .map((v): VendorShare => ({
+        vendor: v.vendor,
+        label: v.label,
+        credits: v.charged_credits,
+        calls: sum(v.calls, (c) => c.count),
+        parts: vendorParts(v.calls),
+      })),
+    computers: usage.computers ?? [],
   };
 }
 
-/** Calls by what they did, from the service names the server records
- *  (`<provider>_<capability>`), most first; the provider is left out. */
-function toolKinds(services: ThreadUsage['tools']['services']): [ToolKind, number][] {
-  const kindOf = (name: string): ToolKind => {
-    if (name.endsWith('_images')) return 'images';
-    if (name.endsWith('_search')) return 'search';
-    if (/_(fetch|crawl|map)$/.test(name)) return 'pages';
-    if (name.endsWith('_research')) return 'research';
-    return 'other';
-  };
-  const counts = new Map<ToolKind, number>();
-  for (const s of services) counts.set(kindOf(s.name), (counts.get(kindOf(s.name)) ?? 0) + s.count);
+/** Calls by what they did, most first. */
+function toolKinds(services: UsageTotals['tools']['services']): [WebCallKind, number][] {
+  const counts = new Map<WebCallKind, number>();
+  for (const { kind, count } of services) counts.set(kind, (counts.get(kind) ?? 0) + count);
   return [...counts].filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
 }

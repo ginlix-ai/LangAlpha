@@ -2280,8 +2280,10 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           computer={(standInId ? standInComputer : chatComputer) ?? null}
                           starting={displayTurnStatus.workspaceStarting}
                           threadId={panelThreadId ?? null}
+                          botId={botChat?.bot && !sharedBot ? botChat.botId : null}
                           tokenUsage={tokenUsage}
                           running={isLoading}
+                          active={isActive}
                           note={sharedBot && botChat ? <SharedBotChatNote workspace={sharedBot.workspace_name} /> : undefined}
                         />
                       )}

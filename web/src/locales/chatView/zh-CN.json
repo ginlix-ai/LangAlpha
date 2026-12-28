@@ -11,7 +11,32 @@
       "restoring": "正在从存储恢复"
     },
     "usagePanel": {
-      "tokens": "tokens",
+      "own": {
+        "whose": {
+          "oauth": "你的订阅",
+          "byok": "你的 API 密钥",
+          "mixed": "你的订阅和 API 密钥"
+        },
+        "value": "按 API 标价 ≈ {{amount}}",
+        "share": "{{whose}}：{{value}}",
+        "notCredits": "不扣积分，与上面的积分分开计算",
+        "notCost": "不含在上面的费用里",
+        "note": {
+          "oauth": "这些调用走的是你自己的订阅，{{brand}} 不收费。这个金额不是账单，只是同等用量按 API 标价的估算。",
+          "byok": "这些调用走的是你自己的 API 密钥，由服务商向你收费，{{brand}} 不收费。这个金额是按 API 标价的估算。",
+          "mixed": "这些调用走的是你自己的订阅和 API 密钥，{{brand}} 不收费。这个金额是同等用量按 API 标价的估算，其中只有 API 密钥的部分由服务商向你收费。"
+        }
+      },
+      "bot": {
+        "scope": "{{name}} 的全部用量",
+        "chat": "此对话",
+        "threads_other": "它发起的 {{amount}} 个对话",
+        "byThread": "按对话查看",
+        "untitled": "未命名对话",
+        "unnamed_other": "另有 {{amount}} 个用量更少的对话",
+        "deleted_other": "{{amount}} 个已删除的对话",
+        "computerNote": "此对话及其发起的对话工作期间计算机的运行时长，不含已删除的对话。计算机在对话结束后还会保持运行一段时间，也会为其他对话运行，因此总运行时长会更长。"
+      },
       "cacheHit": "缓存命中 {{percent}}",
       "runningNote": "进行中的这一轮结束后才会计入。",
       "loading": "正在加载用量",
@@ -22,25 +47,10 @@
         "input": "输入",
         "output": "输出"
       },
-      "paidBy": "付费方",
-      "estimate": "≈ {{amount}}",
-      "estimateNote": "由你的服务商计费，≈ 为 API 标价估算。",
-      "charged": "已扣除",
-      "spent": "花费",
-      "listValue": "按 API 价估算",
       "credits": "{{amount}} 积分",
-      "spentAmount": "花费 {{amount}}",
-      "chargedAmount": "已扣 {{amount}}",
-      "view": "用量视图",
-      "breakdown": "明细",
-      "subagents": "子 Agent",
       "empty": "还没有用量。",
       "subagent": "子 Agent",
       "sections": {
-        "credits": "{{brand}} 积分",
-        "serverKey": "服务器密钥",
-        "ownKeys": "你的密钥",
-        "plans": "你的订阅",
         "members": "其他成员",
         "tools": "联网搜索与抓取"
       },
@@ -48,8 +58,6 @@
         "oauth": "你的订阅",
         "mixed": "多个付费方"
       },
-      "web": "联网",
-      "models": "模型",
       "calls_other": "{{amount}} 次调用",
       "toolKinds": {
         "search": "网页搜索",
@@ -65,7 +73,48 @@
         "firecrawl_crawl": "整站爬取",
         "firecrawl_map": "站点地图",
         "run_channel": "数据频道调用"
-      }
+      },
+      "usage": "用量",
+      "cost": "费用",
+      "computer": "计算机",
+      "computerNote": "这个对话工作期间计算机的运行时长。计算机在对话结束后还会保持运行一段时间，也会为其他对话运行，因此总运行时长会更长。",
+      "time": {
+        "underMinute": "不到 1 分钟",
+        "minutes": "{{amount}} 分钟",
+        "hours": "{{amount}} 小时"
+      },
+      "countOf": "{{name}} {{amount}}",
+      "estimate": "≈ {{amount}}",
+      "item": "项目",
+      "subagentCount_other": "{{amount}} 个子 Agent",
+      "included": "已计入总量 {{amount}}",
+      "dataChannels": {
+        "appstore": "App Store",
+        "company": "公司数据",
+        "congress": "国会议员交易",
+        "crypto": "加密货币",
+        "feargreed": "恐惧与贪婪指数",
+        "finviz": "Finviz",
+        "glassdoor": "Glassdoor",
+        "googleplay": "Google Play",
+        "jobs": "招聘信息",
+        "kalshi": "Kalshi",
+        "nasdaq": "Nasdaq",
+        "polymarket": "Polymarket",
+        "prediction-markets": "预测市场",
+        "reddit": "Reddit",
+        "traffic": "网站流量",
+        "trends": "Google Trends",
+        "trustpilot": "Trustpilot",
+        "truthsocial": "Truth Social",
+        "wechat": "微信",
+        "weibo": "微博",
+        "x": "X",
+        "xiaohongshu": "小红书",
+        "zhihu": "知乎"
+      },
+      "details": "在用量中查看明细",
+      "moreModels_other": "另外 {{amount}} 个模型"
     },
     "contextPanel": {
       "trigger": "上下文已用 {{percent}}",

@@ -182,6 +182,9 @@ export function useThreadModel({
     // Its usage rows are written as it settles. Read here rather than by the
     // bar under the composer, which is gone while the composer is docked.
     void queryClient.invalidateQueries({ queryKey: queryKeys.threads.usage(liveThreadId) });
+    // In a bot's chat the bar shows the bot's, which the feed also rereads,
+    // unless it is down to snapshots.
+    void queryClient.invalidateQueries({ queryKey: queryKeys.threads.botUsageAll() });
   }, [isLoading, liveThreadId, queryClient]);
 
   const dismissOffer = useCallback(() => {

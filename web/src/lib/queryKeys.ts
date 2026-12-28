@@ -367,6 +367,10 @@ export const queryKeys = {
     // What the thread has used and what it cost, read by the composer's bar
     // and reread as each turn settles.
     usage:       (threadId: string) => [...queryKeys.threads.all, 'usage', threadId],
+    // All a bot has used, which its own conversation shows. Any turn that
+    // settles may be one of its threads', so the lifecycle feed rereads it.
+    botUsageAll: () => [...queryKeys.threads.all, 'botUsage'],
+    botUsage:    (botId: string) => [...queryKeys.threads.botUsageAll(), botId],
     // Batched dispatch-liveness read for a turn's hand-off cards: their threads,
     // the hand-offs' own runs, and the steers of those steered into a run
     // already going. The base key targets every id-set variant for

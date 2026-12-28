@@ -489,11 +489,21 @@ export interface ThreadUsageModel {
   charged_credits: number;
 }
 
+/** What a web call did, whichever provider answered it. */
+export type WebCallKind = 'search' | 'pages' | 'images' | 'research' | 'other';
+
 export interface ThreadUsageVendor {
   vendor: string;
   label: string;
   charged_credits: number;
-  calls: { tool: string; count: number }[];
+  /** `site` where the vendor lists its calls by channel (`reddit.search`). */
+  calls: { tool: string; site: string | null; count: number }[];
+}
+
+export interface ThreadUsageComputer {
+  /** Null for a run recorded with no size. */
+  resource_tier: string | null;
+  seconds: number;
 }
 
 export interface ThreadUsageSubagent {
@@ -502,12 +512,14 @@ export interface ThreadUsageSubagent {
   subagent_type: string | null;
   tokens: number;
   charged_credits: number;
+  /** At list price, whoever paid. */
+  list_value_usd: number;
   billing_types: UsageBillingType[];
 }
 
-/** What the thread has used over its finished runs, subagents included. A
- *  run in flight is counted once it settles. */
-export interface ThreadUsage {
+/** What some finished runs used, subagents included. A run in flight is
+ *  counted once it settles. */
+export interface UsageTotals {
   /** `input` is fresh input: the cached reads and cache writes are apart. */
   tokens: { input: number; cached: number; cache_write: number; output: number; total: number };
   charged_credits: number;
@@ -515,14 +527,54 @@ export interface ThreadUsage {
   model_credits: number;
   credits_per_usd: number;
   models: ThreadUsageModel[];
-  tools: { charged_credits: number; services: { name: string; count: number }[] };
+  tools: { charged_credits: number; services: { name: string; kind: WebCallKind; count: number }[] };
   /** Paid data calls the agent's code made on a vendor account the deployment holds. */
   data_calls: ThreadUsageVendor[];
+  /** How long the thread's metered computers were up while it worked, by size.
+   *  Absent from a server older than this page. */
+  computers?: ThreadUsageComputer[];
+}
+
+export interface ThreadUsage extends UsageTotals {
   subagents: ThreadUsageSubagent[];
+}
+
+/** A part of a bot's usage, already in its totals. */
+export interface UsageShare {
+  tokens: number;
+  charged_credits: number;
+  /** What the user's own keys and plans served, at list price. */
+  own_value_usd: number;
+  /** Who paid for the user's own model calls in it. */
+  billing_types: UsageBillingType[];
+}
+
+export interface BotUsageThread extends UsageShare {
+  thread_id: string;
+  title: string | null;
+}
+
+/** All a bot has used: its own conversation and every thread it handed work to. */
+export interface BotUsage extends UsageTotals {
+  bot_id: string;
+  name: string;
+  conversation: UsageShare;
+  /** The share and the count cover every thread. `threads` names the first
+   *  hundred of those not in `deleted`, most tokens first. */
+  handed_off: UsageShare & {
+    thread_count: number;
+    threads: BotUsageThread[];
+    deleted: UsageShare & { thread_count: number };
+  };
 }
 
 export async function getThreadUsage(threadId: string): Promise<ThreadUsage> {
   const { data } = await api.get<ThreadUsage>(`/api/v1/threads/${threadId}/usage`);
+  return data;
+}
+
+export async function getBotUsage(botId: string): Promise<BotUsage> {
+  const { data } = await api.get<BotUsage>(`/api/v1/bots/${encodeURIComponent(botId)}/usage`);
   return data;
 }
 
