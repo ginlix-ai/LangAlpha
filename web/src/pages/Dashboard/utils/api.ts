@@ -171,12 +171,12 @@ export { getAvailableModels, getUserApiKeys, updateUserApiKeys, deleteUserApiKey
 // --- News feed ---
 
 /**
- * The server gates the CN feed on `users.locale`, else Accept-Language, and the
- * client decides eligibility on `users.locale`, else the active UI language,
- * which a cookie can set apart from the browser's. Sending that language keeps
- * the two answers the same, for the feed and for an article link from it.
+ * The server reads the user's language as `users.locale`, else Accept-Language.
+ * A cookie can set the language on screen apart from the browser's, so the news
+ * feed and its articles send the one on screen: the server gates the CN feed as
+ * the client decides eligibility.
  */
-const newsHeaders = () => ({ 'Accept-Language': i18n.language });
+const languageHeaders = () => ({ 'Accept-Language': i18n.language });
 
 /**
  * Fetch news articles from the native news endpoint.
@@ -191,7 +191,7 @@ export async function getNews({ tickers, limit = 20, cursor, provider }: NewsPar
     if (limit) params.limit = limit;
     if (cursor) params.cursor = cursor;
     if (provider) params.provider = provider;
-    const { data } = await api.get('/api/v1/news', { params, headers: newsHeaders() });
+    const { data } = await api.get('/api/v1/news', { params, headers: languageHeaders() });
     return data || { results: [], count: 0, next_cursor: null };
   } catch (e: unknown) {
     const err = e as { message?: string };
@@ -208,22 +208,24 @@ export async function getNews({ tickers, limit = 20, cursor, provider }: NewsPar
  */
 export async function getNewsArticle(articleId: string): Promise<Record<string, unknown>> {
   const { data } = await api.get(`/api/v1/news/${encodeURIComponent(articleId)}`, {
-    headers: newsHeaders(),
+    headers: languageHeaders(),
   });
   return data;
 }
 
 // --- AI Insights ---
+// Each request names the language on screen, which the server answers in: a
+// page left open keeps its own when the account's changes on another device.
 
 /** Rejects on failure, for a reader that must not take a failed read for a day with no insights. */
-export async function fetchTodayInsights(): Promise<Record<string, unknown>[]> {
-  const { data } = await api.get('/api/v1/insights/today');
+export async function fetchTodayInsights(locale = i18n.language): Promise<Record<string, unknown>[]> {
+  const { data } = await api.get('/api/v1/insights/today', { params: { locale } });
   return data?.insights || [];
 }
 
-export async function getTodayInsights(): Promise<Record<string, unknown>[]> {
+export async function getTodayInsights(locale = i18n.language): Promise<Record<string, unknown>[]> {
   try {
-    return await fetchTodayInsights();
+    return await fetchTodayInsights(locale);
   } catch (e: unknown) {
     const err = e as { message?: string };
     console.error('[API] getTodayInsights failed:', err?.message);
@@ -231,13 +233,20 @@ export async function getTodayInsights(): Promise<Record<string, unknown>[]> {
   }
 }
 
-export async function getInsightDetail(marketInsightId: string): Promise<Record<string, unknown>> {
-  const { data } = await api.get(`/api/v1/insights/${encodeURIComponent(marketInsightId)}`);
+export async function getInsightDetail(
+  marketInsightId: string,
+  locale = i18n.language,
+): Promise<Record<string, unknown>> {
+  const { data } = await api.get(`/api/v1/insights/${encodeURIComponent(marketInsightId)}`, {
+    params: { locale },
+  });
   return data;
 }
 
 export async function generatePersonalizedInsight(): Promise<Record<string, unknown>> {
-  const { data } = await api.post('/api/v1/insights/generate');
+  const { data } = await api.post('/api/v1/insights/generate', undefined, {
+    params: { locale: i18n.language },
+  });
   return data;
 }
 

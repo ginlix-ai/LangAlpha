@@ -235,6 +235,8 @@ async def get_todays_market_insights(
     When user_id is provided, returns UNION ALL of system insights (user_id IS NULL)
     and user's personal insights, each hitting its own partial index.
     System insights fall back to yesterday if none today; user insights do not.
+    A user's counts on the day it finished, so one that runs past midnight is
+    listed when its reader gets it.
     """
     et = ZoneInfo("America/New_York")
     today = datetime.now(et).date()
@@ -290,7 +292,7 @@ async def get_todays_market_insights(
                     SELECT {CARD_COLUMNS}
                     FROM market_insights
                     WHERE status = 'completed'
-                      AND created_at >= %s AND created_at < %s
+                      AND completed_at >= %s AND completed_at < %s
                       AND user_id = %s
                     ORDER BY created_at DESC
                     """,

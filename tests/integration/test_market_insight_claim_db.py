@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 import pytest_asyncio
@@ -179,3 +180,29 @@ async def test_a_card_reads_a_translation_without_its_stories(insights, test_db_
 
     card = (await db.get_todays_market_insights())[0]
     assert card["translations"] == {"zh-CN": {k: v for k, v in text.items() if k != "news_items"}}
+
+
+async def test_a_users_brief_that_runs_past_midnight_is_listed_on_the_day_it_finished(
+    insights, test_db_pool
+):
+    from src.packs.finance.database.market_insight import get_todays_market_insights
+
+    midnight = datetime.now(ZoneInfo("America/New_York")).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    async with test_db_pool.connection() as conn:
+        for headline, finished in (
+            ("past midnight", midnight + timedelta(minutes=1)),
+            ("yesterday", midnight - timedelta(minutes=1)),
+        ):
+            await conn.execute(
+                """
+                INSERT INTO market_insights
+                    (market_insight_id, user_id, type, status, model, headline, created_at, completed_at)
+                VALUES (gen_random_uuid(), 'reader', 'personalized', 'completed', 'm', %s, %s, %s)
+                """,
+                (headline, midnight - timedelta(minutes=3), finished),
+            )
+
+    rows = await get_todays_market_insights("reader")
+    assert [row["headline"] for row in rows] == ["past midnight"]

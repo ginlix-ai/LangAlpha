@@ -212,7 +212,7 @@ export const homeWorkspaceMock = () => ({
 
 export const marketBriefMock = () => ({
   fetchMarketBrief: () => readBrief(),
-  marketBriefQuery: { queryKey: ['test-brief'], queryFn: () => readBrief(), retry: false, staleTime: Infinity },
+  marketBriefQuery: (locale: string) => ({ queryKey: ['test-brief', locale], queryFn: () => readBrief(), retry: false, staleTime: Infinity }),
 });
 
 export const themeMock = () => ({ useTheme: () => ({ theme: 'light' }) });

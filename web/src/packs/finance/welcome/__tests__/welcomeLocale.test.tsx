@@ -43,7 +43,7 @@ vi.mock('@/hooks/useHomeWorkspace', () => ({
   resolveChatWorkspace: async () => 'home-1',
 }));
 vi.mock('../marketBrief', () => ({
-  marketBriefQuery: { queryKey: ['test-brief'], queryFn: async () => null, retry: false, staleTime: Infinity },
+  marketBriefQuery: (locale: string) => ({ queryKey: ['test-brief', locale], queryFn: async () => null, retry: false, staleTime: Infinity }),
 }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'light' }) }));
 vi.mock('@/components/ui/use-toast', () => ({ toast: () => {} }));

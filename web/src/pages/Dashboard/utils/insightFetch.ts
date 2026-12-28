@@ -16,7 +16,7 @@ import {
 import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import { getInsightDetail } from './api';
 
-interface RawInsight {
+export interface RawInsight {
   market_insight_id?: string;
   type?: string;
   headline?: string;

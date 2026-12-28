@@ -2,6 +2,7 @@ import { cached, read, stream } from '@/lib/appBridge/entries';
 import type { BridgePart } from '@/packs/slots/bridge';
 import { QuotePump } from '../appBridge/QuotePump';
 import {
+  parseBrief,
   parseEarnings,
   parseNews,
   parseQuotes,
@@ -41,7 +42,7 @@ const bridge: BridgePart = {
     }),
     'watchlists.list': read('watchlists', cached('watchlists.list', 60_000, noArgs, readWatchlists)),
     'news.list': read('news', cached('news.list', 120_000, parseNews, readNews)),
-    'brief.today': read('brief', cached('brief.today', 300_000, noArgs, readBrief)),
+    'brief.today': read('brief', cached('brief.today', 300_000, parseBrief, readBrief)),
     'earnings.calendar': read('earnings', cached('earnings.calendar', 600_000, parseEarnings, readEarnings)),
     'portfolio.holdings': read('portfolio', cached('portfolio.holdings', 60_000, noArgs, readHoldings)),
   },
