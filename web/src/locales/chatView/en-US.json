@@ -278,7 +278,17 @@
       }
     },
     "mention": {
-      "noMatching": "No matching files",
+      "workspaceThreads": "In this workspace",
+      "botThreads": "{{name}}'s threads",
+      "recentThreads": "Recent threads",
+      "bots": "Bots",
+      "searching": "Searching…",
+      "noMatching": "No matching threads or bots",
+      "nothing": "No threads or bots yet",
+      "files": "Files",
+      "filesPlaceholder": "Type / for skills, @ for files",
+      "filesPlaceholderShared": "Type / for commands, @ for files",
+      "noMatchingFiles": "No matching files",
       "noFiles": "No files available",
       "ownerNotLetting": "Its owner hasn't let others call it",
       "ruleNotLetting": {

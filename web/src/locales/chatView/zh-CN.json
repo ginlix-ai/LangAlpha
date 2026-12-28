@@ -267,7 +267,17 @@
       }
     },
     "mention": {
-      "noMatching": "无匹配文件",
+      "workspaceThreads": "此工作区的对话",
+      "botThreads": "{{name}} 的对话",
+      "recentThreads": "最近的对话",
+      "bots": "Bot",
+      "searching": "正在搜索…",
+      "noMatching": "没有匹配的对话或 Bot",
+      "nothing": "还没有对话或 Bot",
+      "files": "文件",
+      "filesPlaceholder": "输入 / 调用技能，@ 引用文件",
+      "filesPlaceholderShared": "输入 / 使用命令，@ 引用文件",
+      "noMatchingFiles": "无匹配文件",
       "noFiles": "暂无可用文件",
       "ownerNotLetting": "它的主人没有允许别人调用",
       "ruleNotLetting": {

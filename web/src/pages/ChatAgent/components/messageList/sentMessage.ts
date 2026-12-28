@@ -1,15 +1,17 @@
+import { rewriteThreadLinks } from '@/components/ui/chat-input.threadMentions';
 import { parseSentMessage } from '@/components/ui/chat-input.wire';
 import { mapOutsideCode, splitLines } from '../../utils/markdownSegments';
 import { DRAFT_TOKEN_TAG } from '../markdown/draftTokenContext';
 
-/** A sent message as a line of words: what the user said, else what they quoted. */
+/** A sent message as a line of words: what the user said, each thread they named by
+ *  its title, else what they quoted. */
 export function sentMessageWords(content: string): string {
   const parts = parseSentMessage(content);
   const said = parts.flatMap((part) => {
     if (part.kind === 'text') return [part.text];
     return part.kind === 'context' && part.reply ? [part.reply] : [];
   });
-  if (said.length > 0) return said.join(' ');
+  if (said.length > 0) return rewriteThreadLinks(said.join(' '), (thread) => thread.title);
   const first = parts.find((part) => part.kind === 'context');
   if (first?.kind !== 'context') return content;
   return first.chart || first.sideChat ? first.source ?? '' : first.body;

@@ -26,6 +26,19 @@ export interface FileMention {
   path: string;
 }
 
+/** One of the person's threads, whose `@handle` is a word of the draft. */
+export interface ThreadMention {
+  kind: 'thread';
+  /** What its link names it by: its handle, or its id where that is what names it to every reader. */
+  ref: string;
+  title: string;
+  /** What stands for it in the draft: `@` and its handle. */
+  token: string;
+  /** Its workspace, whose members alone may be told its title (`useMentionMenu`);
+   *  absent on one read back from a message, which was told already. */
+  workspaceId?: string;
+}
+
 /** Where a quote came from, which is what the agent is told. */
 export type QuoteOrigin =
   | { kind: 'file'; path: string; label: string; lineStart?: number | null; lineEnd?: number | null; lineCount: number }
@@ -58,7 +71,7 @@ export type ChipContext = { kind: 'chip'; label: string; snippet: string } & (
   | { source: 'range'; path: string; locator: string }
 );
 
-export type MentionedFile = FileMention | QuoteMention | ChipContext;
+export type MentionedFile = FileMention | ThreadMention | QuoteMention | ChipContext;
 
 /** What a surface outside the composer hands it (`ChatInputHandle.addContext`). */
 export type ContextPayload =

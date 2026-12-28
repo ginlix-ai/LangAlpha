@@ -255,6 +255,17 @@ export function rewriteQuoteBlocks(text: string, rewrite: (quote: QuoteContext) 
   return rewritten + text.slice(at);
 }
 
+/** `text` with what the person typed rewritten, and each quote and chip left as it was sent. */
+export function rewriteTyped(text: string, rewrite: (typed: string) => string): string {
+  let rewritten = '';
+  let at = 0;
+  for (const block of blocksOutsideCode(text)) {
+    rewritten += rewrite(text.slice(at, block.index)) + text.slice(block.index, block.end);
+    at = block.end;
+  }
+  return rewritten + rewrite(text.slice(at));
+}
+
 /** Chip blocks trail the typed words. Count from the end so an example
  * pasted into those words cannot claim a returned attachment's receipt. */
 export function sideChatBlocks(content: string) {

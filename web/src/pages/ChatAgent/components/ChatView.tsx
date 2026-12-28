@@ -339,6 +339,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     refresh: refreshFiles,
     refreshAfterWrite,
     mentionFiles,
+    mentionFilesLoading,
     panelOrigin,
   } = usePanelFiles({ isHome, workspaceId, workspaceName, includeSystem: showSystemFiles });
   // A path names a sibling by its folder from the workspace it was written
@@ -2248,7 +2249,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                           isLoading={isLoading}
                           isCompacting={!!isCompacting}
                           {...suggestedMessage}
-                          files={mentionFiles}
+                          files={mentionFilesLoading ? null : mentionFiles}
                           tokenUsage={tokenUsage}
                           tokenUsagePending={isLoadingHistory}
                           threadId={panelThreadId}

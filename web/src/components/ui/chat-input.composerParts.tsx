@@ -11,7 +11,7 @@ import { AnimatePresence, motion } from '@/lib/framer';
 import { SwapCell } from '@/components/ui/crossfade';
 import { cn } from '@/lib/utils';
 import { CHIP_PRESENCE, mentionPillKeys } from './chat-input.helpers';
-import { escapeToken } from './chat-input.quoteTokens';
+import { escapeToken, wordTokenPattern } from './chat-input.quoteTokens';
 import { QuoteCard } from './chat-input.quoteCard';
 import { FileTile } from './chat-input.parts';
 import type { ToolbarItem } from './chat-input.useToolbarFold';
@@ -109,10 +109,10 @@ export function DraftTokenLayer({
   onQuotePress: (end: number) => void;
   onWheel?: (e: WheelEvent<HTMLDivElement>) => void;
 }) {
-  // A `/skill` or `@file` is one only as a word of its own. A quote's marks
+  // A `/skill`, `@file`, `@thread` or `@bot` is one only as a word of its own. A quote's marks
   // already bound it, so text typed hard against one leaves it a token.
   const matchers = [
-    ...(tokens.length ? [`(?<=^|\\s)(?:${tokens.map(escapeToken).join('|')})(?=\\s|$)`] : []),
+    ...tokens.map(wordTokenPattern),
     ...quotes.map((f) => escapeToken(f.token)),
   ];
   const pieces = matchers.length ? text.split(new RegExp(`(${matchers.join('|')})`)) : [text];

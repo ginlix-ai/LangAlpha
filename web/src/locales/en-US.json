@@ -944,7 +944,7 @@
     "cliQueue": {
       "runMore": "Run more at once"
     },
-    "placeholderDefault": "Type / for skills, @ for files",
+    "placeholderDefault": "Type / for skills, @ for threads and bots",
     "modelSelector": {
       "effortNone": "Off",
       "effortMinimal": "Minimal",
@@ -1543,7 +1543,7 @@
       "accept": "Allow access",
       "required": "Choose an organization or team Drive you can access yourself."
     },
-    "placeholder": "Type / for commands, @ for files",
+    "placeholder": "Type / for commands, @ for threads",
     "kicker": "Shared · {{organization}}",
     "sectionLabel": "Shared workspaces in {{organization}}",
     "edit": "Edit workspace",

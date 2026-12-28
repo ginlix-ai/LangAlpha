@@ -28,7 +28,8 @@ import { isLargePaste, getModelDisplayName, sideChatPrompt, withGivenBack } from
 import { useTierAllows } from '@/hooks/useTierAllows';
 import { fastOffPlan, offersFast, offersPersistent, persistentClosed, resolveEffort } from '@/lib/modelTuning';
 import { PERSISTENT } from '@/lib/effortLabels';
-import { ChatInputWidgetDeck, MentionAutocompleteList, SlashCommandList } from './chat-input.parts';
+import { ChatInputWidgetDeck, SlashCommandList } from './chat-input.parts';
+import { MentionList } from './chat-input.mentionList';
 import {
   ComposerAttachments, ComposerChips, DraftTokenLayer, DropOverlay, FilesHoldHint, SendStopButton, ToolbarOverflowMenu, VoiceButton, VoiceOverlay,
 } from './chat-input.composerParts';
@@ -50,8 +51,16 @@ import { useComposerDraft } from './chat-input.useDraft';
 import { useTextareaFit } from './chat-input.useTextareaFit';
 import { useDeviceTuningLift } from './chat-input.useDeviceTuningLift';
 import { readSubagentsDefault } from '@/lib/subagentsDefault';
-import { readGivenBack, spellOutQuotes } from './chat-input.quoteTokens';
+import { readGivenBack, spellOutMentions } from './chat-input.quoteTokens';
 import { formatContextBlock, restoreSideReference, sideChatReferencePrefix } from './chat-input.wire';
+
+const NO_FILES: readonly string[] = [];
+
+/** What the empty box says of `@` where it lists files. */
+const FILES_PLACEHOLDER = {
+  'chat.placeholderDefault': 'chatView:chat.mention.filesPlaceholder',
+  'sharedWorkspace.placeholder': 'chatView:chat.mention.filesPlaceholderShared',
+} as const;
 
 /** A thread that follows Settings for both. */
 const FOLLOWS_SETTINGS = { reasoningEffort: null, fastMode: null } as const;
@@ -116,7 +125,9 @@ export interface ChatInputProps {
    *  place: Tab or Right Arrow writes it there, Escape calls the dismissal. */
   suggestion?: string | null;
   onDismissSuggestion?: () => void;
-  files?: string[];
+  /** The files its turn can read by bare path, which `@` lists for a person
+   *  with `file_mentions` on; null while they load. */
+  files?: readonly string[] | null;
   /** Where the send goes. With `onScopeChange` the toolbar offers the scope
    *  picker. */
   scope?: ComposerScope;
@@ -248,7 +259,7 @@ function ChatInput({
   placeholder,
   suggestion = null,
   onDismissSuggestion,
-  files: workspaceFiles = [],
+  files = NO_FILES,
   // Scope picker
   scope,
   onScopeChange = null,
@@ -304,6 +315,7 @@ function ChatInput({
   const isMobile = useIsMobile();
   const { preferences, isLoaded: preferencesRead } = usePreferences();
   const marketWatchEnabled = useFeatureEnabled('market_watch');
+  const mentionsFiles = useFeatureEnabled('file_mentions');
   const otherPref = (preferences as Record<string, Record<string, unknown>> | null)?.other_preference;
   const [message, setMessage] = useState('');
   // Where the message is going: Home for the Chief of Staff, else the
@@ -454,11 +466,18 @@ function ChatInput({
     setChatContainer(el);
   }, []);
 
-  // @file mentions and /slash commands — trigger detection, filtering,
+  // @ mentions and /slash commands — trigger detection, filtering,
   // selection and menu keyboard navigation live in these two machines. Both
   // return fresh objects each render, so hooks below depend on the individual
   // (memoized) members rather than the machine itself.
-  const mentions = useMentions({ textareaRef, message, setMessage, workspaceFiles });
+  const mentions = useMentions({
+    textareaRef,
+    message,
+    setMessage,
+    place: { threadId: threadId ?? null, workspaceId: chiefOfStaff ? null : selectedWorkspaceId },
+    files,
+    listsFiles: mentionsFiles,
+  });
   // The workspace context scopes the slash menu: inside a workspace the
   // enabled-skill list is the workspace-effective one (workspace-scoped
   // skills included, its disables applied). The Chief of Staff runs in Home,
@@ -470,7 +489,7 @@ function ChatInput({
   const slash = useSlashCommands({ textareaRef, message, setMessage, sideChatAvailable: !!onSideChat, workspaceId: slashWorkspaceId, skillsAllowed: capabilities.skills });
   const {
     mentionedFiles, setMentionedFiles, pruneRemoved: pruneMentions, detectTrigger: detectMention,
-    close: closeMentions, reset: resetMentions, handleKeyDown: mentionKeyDown, open: mentionsOpen, addMention, removeMention,
+    close: closeMentions, reset: resetMentions, handleKeyDown: mentionKeyDown, open: mentionsOpen, addMention, removeMention, words: mentionWords, linkedThreads,
   } = mentions;
   const {
     slashCommands, pruneRemoved: pruneSlash, detectTrigger: detectSlash,
@@ -482,11 +501,11 @@ function ChatInput({
     pruneSlash(draft);
     pruneMentions(draft);
   }, [pruneSlash, pruneMentions]);
-  // The words of the draft that stand for a skill or a file.
+  // The words of the draft that stand for a skill, a file, a thread or a bot.
   const draftTokens = useMemo(() => [
     ...slashCommands.map((c) => `/${c.name}`),
-    ...mentionedFiles.filter((f) => f.kind === 'file').map((f) => `@${f.path}`),
-  ], [slashCommands, mentionedFiles]);
+    ...mentionWords,
+  ], [slashCommands, mentionWords]);
   const {
     heldMentions, quotes, chips, addQuote, handleSelect, handleQuotePress, handleKeyDown: tokenKeyDown, keepWhole,
   } = useQuoteTokens({ textareaRef, message, setMessage, mentions, draftTokens, pruneDraft });
@@ -541,7 +560,7 @@ function ChatInput({
       if (ctx.kind !== 'chip') abandonListening();
       switch (ctx.kind) {
         case 'file':
-          // Same behavior as selectFile via @mention
+          // Its `@path` is a word of the draft, beside the mention.
           addMention(ctx);
           setMessage((prev) => {
             if (prev.includes('@' + ctx.path)) return prev;
@@ -752,8 +771,8 @@ function ChatInput({
       holdsRef.current = true;
       return null;
     }
-    // Quotes go where they sit among the typed words. Chips' blocks trail.
-    let finalMessage = spellOutQuotes(aside ?? message, quotes);
+    // Quotes and threads go where they sit among the typed words. Chips' blocks trail.
+    let finalMessage = spellOutMentions(aside ?? message, quotes, linkedThreads);
     if (!bareSideChat && chips.length > 0) {
       const blocks = chips.map((f) => formatContextBlock(f, t));
       finalMessage = finalMessage.trimEnd() + '\n' + blocks.join('\n');
@@ -789,7 +808,7 @@ function ChatInput({
     settleAfterSend(textareaRef.current);
     return send;
   }, [canSend, aside, message, effectiveMarketWatch, draftSubagents, takeFiles,
-    heldMentions, quotes, chips, resetMentions, slashCommands, resetSlash,
+    heldMentions, linkedThreads, quotes, chips, resetMentions, slashCommands, resetSlash,
     sentModel, sentEffort, resolvedFastMode, ownOverrides, widgetSnapshots, dropDraft, t]);
   const draft = useMemo(() => ({ threadId, message, mentionedFiles, attachedFiles, widgetSnapshots, slashCommands }),
     [threadId, message, mentionedFiles, attachedFiles, widgetSnapshots, slashCommands]);
@@ -867,7 +886,7 @@ function ChatInput({
       return;
     }
 
-    if (e.key === 'Enter' && !mentionsOpen) {
+    if (e.key === 'Enter') {
       // Cmd/Ctrl+Enter inserts a newline at the cursor (browsers suppress this by default)
       if (e.metaKey || e.ctrlKey) {
         e.preventDefault();
@@ -888,7 +907,7 @@ function ChatInput({
         handleSend();
       }
     }
-  }, [slashKeyDown, mentionKeyDown, tokenKeyDown, offered, acceptSuggestion, onDismissSuggestion, mentionsOpen, handleSend, isListening, stopListening, message]);
+  }, [slashKeyDown, mentionKeyDown, tokenKeyDown, offered, acceptSuggestion, onDismissSuggestion, handleSend, isListening, stopListening, message]);
 
   /* --- Progressive toolbar folding ---
    *
@@ -1041,15 +1060,7 @@ function ChatInput({
               their lists the moment they close. */}
           <AnimatePresence>
             {mentionsOpen && (
-              <MentionAutocompleteList
-                key="mentions"
-                listRef={mentions.listRef}
-                files={mentions.filtered}
-                activeIndex={mentions.activeIndex}
-                hasWorkspaceFiles={workspaceFiles.length > 0}
-                onSelect={mentions.selectFile}
-                onHover={mentions.setActiveIndex}
-              />
+              <MentionList key="mentions" {...mentions.list} below={dropdownDirection === 'down'} />
             )}
             {slash.open && (
               <SlashCommandList
@@ -1057,6 +1068,7 @@ function ChatInput({
                 listRef={slash.listRef}
                 commands={slash.filtered}
                 activeIndex={slash.activeIndex}
+                below={dropdownDirection === 'down'}
                 onSelect={slash.selectCommand}
                 onHover={slash.setActiveIndex}
               />
@@ -1108,7 +1120,7 @@ function ChatInput({
               // thread is in and is empty while listening.
               aria-label={t("chatView:chat.composer.messageLabel")}
               aria-describedby={offered ? suggestionId : undefined}
-              placeholder={isListening || offered || chips.length > 0 ? "" : (placeholder ?? t(capabilities.placeholderKey))}
+              placeholder={isListening || offered || chips.length > 0 ? "" : (placeholder ?? t(mentionsFiles ? FILES_PLACEHOLDER[capabilities.placeholderKey] : capabilities.placeholderKey))}
               className={`relative font-content w-full bg-transparent border-0 text-(--color-text-primary) ${isMobile ? 'text-base' : 'text-sm'} placeholder:text-(--color-text-tertiary) resize-none overflow-y-auto leading-relaxed block transition-opacity ${isListening ? 'opacity-20' : 'opacity-100'}`}
               rows={minRows}
               disabled={disabled}
