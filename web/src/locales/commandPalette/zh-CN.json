@@ -19,6 +19,7 @@
     },
     "kind": {
       "workspace": "工作区",
+      "sharedWorkspace": "共享工作区",
       "page": "页面",
       "bot": "Bot"
     },

@@ -675,6 +675,33 @@ class TestSearchMerge:
         rows = await client.search_stocks(query="nv", limit=3)
         assert [r["symbol"] for r in rows] == ["NV00", "NV01", "NV02", "NVDA"]
 
+    @pytest.mark.asyncio
+    async def test_a_search_with_a_failed_half_is_never_a_whole_answer(self):
+        """An empty list is cached upstream as "no such stock"."""
+        from src.data_client.financial_data_provider import PartialSearch
+
+        down = FMPRequestError("down")
+        client = FMPClient(api_key=_SECRET)
+
+        async def search(symbol, name):
+            answers = {"search-symbol": symbol, "search-name": name}
+
+            async def ask(endpoint, params):
+                if isinstance(answers[endpoint], Exception):
+                    raise answers[endpoint]
+                return answers[endpoint]
+
+            client._make_request = ask
+            return await client.search_stocks(query="0005", limit=3)
+
+        with pytest.raises(PartialSearch) as partial:
+            await search(down, [{"symbol": "0005.HK"}])
+        assert partial.value.rows == [{"symbol": "0005.HK"}]
+        for symbol, name in ((down, []), ([], down), (down, down)):
+            with pytest.raises(FMPRequestError):
+                await search(symbol, name)
+        assert await search([], []) == []
+
 
 class TestPriceReadCaps:
     """An EOD answer holds at most 5,000 bars and an intraday one a fixed span

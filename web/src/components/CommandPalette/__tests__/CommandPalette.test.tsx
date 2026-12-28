@@ -1,8 +1,10 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { queryOptions } from '@tanstack/react-query';
 import { useLocation } from 'react-router';
 import { renderWithProviders } from '@/test/utils';
+import { recordRecentTicker } from '@/lib/recentTickers';
+import { setStorageUser } from '@/lib/userStorage';
 import { CreateWorkspaceHost } from '@/components/CreateWorkspaceHost';
 import { clientOs } from '@/lib/clientOs';
 import { searchConversations } from '@/api/search';
@@ -45,7 +47,12 @@ vi.mock('@/hooks/useHomeWorkspace', () => ({
   homeWorkspaceQuery: () =>
     queryOptions({ queryKey: ['workspaces', 'home'], queryFn: async () => ({ workspace_id: 'home', is_home: true, name: 'Home' }) }),
 }));
-vi.mock('@/hooks/useSymbolSearch', () => ({ useSymbolSearch: () => ({ hits: [], loading: false }) }));
+const symbolSearch = vi.hoisted(() => ({ state: { hits: [] as unknown[], loading: false } }));
+vi.mock('@/hooks/useSymbolSearch', () => ({ useSymbolSearch: () => symbolSearch.state }));
+const sharedWorkspaces = vi.hoisted(() => ({ list: [] as unknown[] }));
+vi.mock('@/hooks/useSharedWorkspaces', () => ({
+  useSharedWorkspaces: () => ({ data: { workspaces: sharedWorkspaces.list, can_create: false }, enabled: true }),
+}));
 vi.mock('@/lib/quotes', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   useQuotes: () => ({ quotes: {} }),
@@ -370,6 +377,78 @@ describe('scopes', () => {
     fireEvent.keyDown(input, { key: 'Escape' });
     expect(input).toHaveAccessibleName(/Search threads/);
     expect(screen.getByRole('combobox')).toBeInTheDocument();
+  });
+
+  describe('a bare exchange code', () => {
+    afterEach(() => {
+      symbolSearch.state = { hits: [], loading: false };
+      setStorageUser(null);
+      localStorage.clear();
+    });
+    const tencent = { symbol: '0700.HK', name: 'Tencent', match: 'exact' };
+    const typeCode = async (typed: string, hits: unknown[]) => {
+      symbolSearch.state = { hits, loading: false };
+      renderShell();
+      shortcut();
+      const input = await field();
+      fireEvent.change(input, { target: { value: typed } });
+      return input;
+    };
+    const opened = () => screen.getByRole('status', { name: 'Query' }).textContent;
+
+    it.each(['$0700', '0700', '$00700'])('opens its listing for %s, by Enter and by a click alike', async (typed) => {
+      const input = await typeCode(typed, [tencent]);
+      const row = await screen.findByRole('option', { name: /0700\.HK/ });
+      expect(row).toHaveAttribute('aria-selected', 'true');
+      expect(screen.queryByRole('option', { name: /^0?0700(?!\.HK)/ })).toBeNull();
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await waitFor(() => expect(opened()).toBe('?symbol=0700.HK'));
+
+      cleanup();
+      await typeCode(typed, [tencent]);
+      fireEvent.click(await screen.findByRole('option', { name: /0700\.HK/ }));
+      await waitFor(() => expect(opened()).toBe('?symbol=0700.HK'));
+    });
+
+    it('opens a symbol typed whole over another the search takes it for', async () => {
+      setStorageUser('u1');
+      recordRecentTicker('BTO');
+      const input = await typeCode('$B.TO', [{ symbol: 'BTO', name: 'Bank fund', match: 'exact' }, { symbol: 'B.TO', name: 'Barrick', match: 'exact' }]);
+      expect(await screen.findByRole('option', { name: /B\.TO/ })).toHaveAttribute('aria-selected', 'true');
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await waitFor(() => expect(opened()).toBe('?symbol=B.TO'));
+    });
+
+    it('opens the code itself when the search knows no such listing', async () => {
+      const input = await typeCode('$0999', []);
+      await screen.findByRole('option', { name: /0999/ });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await waitFor(() => expect(opened()).toBe('?symbol=0999'));
+    });
+
+    it.each([
+      ['a listing', '2024.HK', [{ symbol: '2024.HK', name: 'Some Co', match: 'exact' }]],
+      ['a chart opened lately', '2024', []],
+    ])('does not take a number that could be a year for the top hit, though it names %s', async (_, symbol, hits) => {
+      setStorageUser('u1');
+      recordRecentTicker(symbol);
+      await typeCode('2024', hits);
+      await screen.findByRole('option', { name: new RegExp(`^${symbol}`) });
+      expect(screen.queryByRole('group', { name: 'Top hit' })).toBeNull();
+    });
+  });
+
+  it('finds a workspace shared with the user', async () => {
+    sharedWorkspaces.list = [{ workspace: { workspace_id: 'sw1', name: 'Macro desk', status: 'running' } }];
+    try {
+      renderShell();
+      shortcut();
+      const input = await field();
+      fireEvent.change(input, { target: { value: '@macro' } });
+      expect(await screen.findByRole('option', { name: /Macro desk.*Shared workspace/ })).toBeInTheDocument();
+    } finally {
+      sharedWorkspaces.list = [];
+    }
   });
 
   it('opens in the tickers scope when asked to start there, and Backspace widens it to everything', async () => {

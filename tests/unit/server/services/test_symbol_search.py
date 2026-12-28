@@ -19,6 +19,8 @@ class TestRelevanceTier:
         [
             (_row("NVDA", "NVIDIA Corporation"), "nvda", ss.EXACT),
             (_row("BRK-B", "Berkshire Hathaway"), "brk.b", ss.EXACT),
+            (_row("0001.HK", "CK Hutchison"), "00001", ss.EXACT),
+            (_row("0001.HK", "CK Hutchison"), "000001", ss.OTHER),
             (_row("600519.SH", "贵州茅台"), "600519", ss.EXACT),
             (_row("0700.HK", "Tencent"), "700", ss.EXACT),
             (_row("0700.HK", "Tencent"), "00700", ss.EXACT),
@@ -215,7 +217,7 @@ class TestSearchSymbols:
         ]
         assert financial.asked == [ss.MIN_CANDIDATES]
         assert len(fake.asked) == 1 and len(fake.asked[0]) == 4  # one fill; every row can reach the first 12
-        assert cache.writes == [("search:v2:nv:12:", {"results": rows}, 300)]
+        assert cache.writes == [("search:v3:nv:12:", {"results": rows}, 300)]
 
     @pytest.mark.asyncio
     async def test_a_timed_out_fill_answers_in_tier_order_cached_briefly(self, sources, quotes, monkeypatch):
@@ -250,6 +252,39 @@ class TestSearchSymbols:
         rows = await ss.search_symbols("nv", 12, "u1")
         assert rows[0]["symbol"] == "NVDA"
         assert cache.writes == []
+
+    @pytest.mark.asyncio
+    async def test_a_five_digit_hong_kong_code_is_asked_for_in_four_digits_too(self, sources, quotes, monkeypatch):
+        financial, _ = sources([])
+        answers = {"0005": [_row("0005.HK", "HSBC"), _row("000500.SZ", "Starts with it")], "00005": [_row("000050.SZ", "Tianma")]}
+
+        async def search_stocks(query, limit):
+            return answers[query]
+
+        monkeypatch.setattr(financial, "search_stocks", search_stocks)
+        quotes({})
+        rows = await ss.search_symbols("00005", 12, "u1")
+        assert [(r["symbol"], r["match"]) for r in rows] == [("0005.HK", ss.EXACT), ("000050.SZ", ss.SYMBOL_PREFIX)]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("failed", ["0700", "00700"])
+    async def test_one_spelling_failing_keeps_what_the_other_found(self, sources, quotes, monkeypatch, failed):
+        financial, cache = sources([])
+        found = [_row("0700.HK", "Tencent")]
+
+        async def search_stocks(query, limit):
+            if query == failed:
+                raise TimeoutError
+            return found
+
+        monkeypatch.setattr(financial, "search_stocks", search_stocks)
+        quotes({})
+        assert [r["symbol"] for r in await ss.search_symbols("00700", 12, "u1")] == ["0700.HK"]
+        assert cache.writes == []
+        # With nothing found, it was not answered.
+        found.clear()
+        with pytest.raises(TimeoutError):
+            await ss.search_symbols("00700", 12, "u1")
 
     @pytest.mark.asyncio
     async def test_a_cached_answer_is_served_without_asking(self, sources, quotes):
@@ -304,7 +339,7 @@ class TestRoute:
 
         assert [r.symbol for r in resp.results] == ["AAPL"]
         assert sorted(fake.asked[0]) == ["AAPL.XNAS", "AMD.XNAS"]
-        assert cache.writes[0][0] == "search:v2:a:1:NASDAQ"
+        assert cache.writes[0][0] == "search:v3:a:1:NASDAQ"
 
 
 class _Tables:

@@ -58,6 +58,20 @@ describe('boostOwnTickers', () => {
     expect(symbols(boostOwnTickers(rows, 'a', own)).slice(0, 3)).toEqual(['A', 'AAPL', 'ABNB']);
   });
 
+  it('puts the own one first of several listings a bare code names', () => {
+    const rows = [hit('000001.SH', 'SSE Composite', { match: 'exact' }), hit('000001.SZ', 'Ping An Bank', { match: 'exact' })];
+    expect(symbols(boostOwnTickers(rows, '000001', [hit('000001.SZ')]))).toEqual(['000001.SZ', '000001.SH']);
+  });
+
+  it('leaves out a bare code kept in the recents once the search answers it with its listing', () => {
+    const rows = [hit('0700.HK', 'Tencent', { match: 'exact' })];
+    expect(symbols(boostOwnTickers(rows, '0700', [hit('0700')]))).toEqual(['0700.HK']);
+    // With no answer it stands, as any own ticker the search missed does.
+    expect(symbols(boostOwnTickers([], '0700', [hit('0700')]))).toEqual(['0700']);
+    // Only a bare code: the search takes `B.TO` for `BTO` too, another listing.
+    expect(symbols(boostOwnTickers([hit('BTO', 'Bank fund', { match: 'exact' })], 'B.TO', [hit('B.TO')]))).toEqual(['BTO', 'B.TO']);
+  });
+
   it('keeps the search order with no own tickers', () => {
     expect(boostOwnTickers(hits, 'nv', [])).toEqual(hits);
   });

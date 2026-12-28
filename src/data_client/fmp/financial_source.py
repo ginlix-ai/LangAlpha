@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from src.data_client.base import SCREEN_HOME_EXCHANGES
+from src.data_client.financial_data_provider import PartialSearch
 from src.data_client.normalize import minor_unit_places, scale_quote_prices
 
 from .fmp_client import FMPClient
@@ -134,7 +135,10 @@ class FMPFinancialSource:
         where the v3 rows the search route reads said ``exchangeShortName`` /
         ``stockExchange``.
         """
-        rows = await self._client.search_stocks(query=query, limit=limit)
+        try:
+            rows = await self._client.search_stocks(query=query, limit=limit)
+        except PartialSearch as partial:
+            raise PartialSearch([_search_row(row) for row in partial.rows]) from partial
         return [_search_row(row) for row in rows]
 
     async def close(self) -> None:

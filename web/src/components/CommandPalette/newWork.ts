@@ -7,16 +7,24 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useChatRoute } from '@/components/Sidebar/useChatRoute';
 import { useAllWorkspaces } from '@/hooks/useAllWorkspaces';
 import { homeWorkspaceQuery } from '@/hooks/useHomeWorkspace';
+import { useSharedWorkspaces } from '@/hooks/useSharedWorkspaces';
 import { useWorkspaceLabel } from '@/hooks/useWorkspaceLabel';
 import { isHomeWorkspace } from '@/lib/homeWorkspace';
 import type { NewWork, Verbs } from './rows';
 
-/** The user's workspaces by id, and Home as its own lookup knows it. */
+/**
+ * The workspaces the user can open, their own first and then those shared
+ * with them (`sharedIds`), which the server lists apart, and Home as its own
+ * lookup knows it.
+ */
 export function useWorkspaces() {
   const { data, isPending: homePending } = useQuery(homeWorkspaceQuery(useQueryClient()));
   const { data: all } = useAllWorkspaces({ sortBy: 'activity', includeHome: true });
-  const workspaces = all?.workspaces ?? [];
-  return { workspaces, byId: new Map(workspaces.map((ws) => [ws.workspace_id, ws])), home: data, homePending };
+  const { data: sharedList, enabled: sharedOn } = useSharedWorkspaces();
+  const shared = sharedOn ? (sharedList?.workspaces ?? []).map((entry) => entry.workspace) : [];
+  const sharedIds = new Set(shared.map((ws) => ws.workspace_id));
+  const workspaces = [...(all?.workspaces ?? []), ...shared];
+  return { workspaces, sharedIds, byId: new Map(workspaces.map((ws) => [ws.workspace_id, ws])), home: data, homePending };
 }
 
 /**
