@@ -12,6 +12,8 @@ export interface ReplayFeedState {
   feed: ReplayFeed | null;
   /** With `error`, the source's own words, from a feed it does not have (`TabFeedNotFound`); null for any other failure. */
   error?: string | null;
+  /** With `error`, asks again; absent where another ask would only fail the same way (`replayFeedRetryable`). */
+  retry?(): void;
   /** With `ready`, when the feed was last read, in ms: a feed still going on read again unchanged is the same object, read later. */
   updatedAt?: number;
   /** With `ready`, a feed still going on could not be read again last time: `feed` is the one before. */
@@ -52,5 +54,9 @@ export function useReplayFeed(ask: TabFeedAsk | undefined, workspaceId: string |
   if (!tabSource(CHART_TAB, ask.source, offered)) return { account, status: 'error', feed: null, error: null };
   if (query.data) return { account, status: 'ready', feed: query.data, updatedAt: query.dataUpdatedAt, stale: query.isError && !!query.data.open };
   if (!query.isError) return { account, status: 'loading', feed: null };
-  return { account, status: 'error', feed: null, error: query.error instanceof TabFeedNotFound ? query.error.words ?? null : null };
+  return {
+    account, status: 'error', feed: null,
+    error: query.error instanceof TabFeedNotFound ? query.error.words ?? null : null,
+    ...(replayFeedRetryable(query.error) && { retry: query.refetch }),
+  };
 }

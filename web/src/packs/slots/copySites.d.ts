@@ -11,4 +11,5 @@ declare const __PACK_COPY_PALETTE__: readonly string[];
 declare const __PACK_COPY_SETTINGS__: readonly string[];
 declare const __PACK_COPY_SHARE_PAGE__: readonly string[];
 declare const __PACK_COPY_SHARED_CHAT__: readonly string[];
+declare const __PACK_COPY_TAB_EMBED__: readonly string[];
 declare const __PACK_COPY_THREAD_GALLERY__: readonly string[];

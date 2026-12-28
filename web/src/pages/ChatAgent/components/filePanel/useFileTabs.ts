@@ -5,7 +5,7 @@ import { freshStrips, tabsStorageKey, threadTabsStorageKey } from './freshStrips
 import { blankStrip, emptyTab, newId, readPersisted, saveStrip } from './storedStrip';
 import { drivePathKey } from '@/pages/Drive/drivePaths';
 import type { DriveLocation } from '@/lib/driveLinks';
-import { packTabKind } from './tabKinds';
+import { packTabKind } from '@/lib/packTabs';
 import type {
   BaseTabKind, ChatTabSpec, DriveTabSpec, PostFileTabSpec, PostTabSpec, PreviewSpec, TabKindName, ToolTabSpec,
 } from './types';
@@ -41,7 +41,7 @@ import type {
  * comes back only looks: it starts nothing.
  *
  * A pack's tab holds its kind's name and what the kind says it shows (`spec`),
- * which only that kind reads (`tabKinds`).
+ * which only that kind reads (`@/lib/packTabs`).
  *
  * A group chat's tabs point into the chat its host holds and are never
  * stored. `post` is one slot: opening another message's comments turns it

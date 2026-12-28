@@ -135,6 +135,7 @@
 .replay-status {
   display: flex;
   align-items: center;
+  gap: 8px;
   font-size: 0.75rem;
   color: var(--color-text-secondary);
 }

@@ -149,6 +149,32 @@ describe('plain bar replay', () => {
     expect(session.getState().idx).toBe(idx - 1);
   });
 
+  it('answers only on its chart among a page\'s own content, and leaves the rest of the page its keys', () => {
+    const { session } = setup();
+    act(() => session.startPlain());
+    render(<><p>Notes</p><div className="market-chart-container" data-testid="chart" tabIndex={-1}><ReplayTransport session={session} colors={COLORS} embedded /></div><a href="#notes">Read on</a></>);
+    // A plain replay goes back to the live chart from there too.
+    expect(screen.getByRole('button', { name: /Exit/ })).toBeTruthy();
+    const idx = session.getState().idx;
+    // Space scrolls the page.
+    expect(fireEvent.keyDown(document.body, { key: ' ', code: 'Space' })).toBe(true);
+    fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+    expect(session.getState()).toMatchObject({ idx, playing: false });
+    const chart = screen.getByTestId('chart');
+    chart.focus();
+    fireEvent.keyDown(chart, { key: 'ArrowRight' });
+    expect(session.getState().idx).toBe(idx + 1);
+    expect(fireEvent.keyDown(chart, { key: ' ', code: 'Space' })).toBe(false);
+    expect(session.getState().playing).toBe(true);
+    // The focus says where the reader is, wherever the pointer lies.
+    vi.spyOn(chart, 'matches').mockReturnValue(true);
+    const link = screen.getByRole('link');
+    link.focus();
+    expect(fireEvent.keyDown(link, { key: 'ArrowRight' })).toBe(true);
+    link.blur();
+    expect(fireEvent.keyDown(document.body, { key: 'ArrowRight' })).toBe(false);
+  });
+
   it('leaves the keys to a dialog open over it, but not to the sheet it is in', () => {
     const { session } = setup();
     act(() => session.startPlain());
@@ -390,5 +416,15 @@ describe('feed replay', () => {
     expect(screen.getByText('Loading the replay…')).toBeTruthy();
     act(() => session.setRequest({ account: 'run-12', feed: null, status: 'error', onExit: () => {} }));
     expect(screen.getByText('This replay could not be loaded.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('offers to read a failed feed again where that could help', () => {
+    const { session } = setup();
+    act(() => session.setRequest({ account: 'run-12', feed: null, status: 'error', onExit: null }));
+    const onRetry = vi.fn();
+    render(<ReplayTransport session={session} colors={COLORS} onRetry={onRetry} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(onRetry).toHaveBeenCalledOnce();
   });
 });

@@ -70,7 +70,7 @@ vi.mock('../components/MarketChart', async () => {
         >
           <button
             type="button"
-            onClick={() => composer.ask({ symbol, timeframe: interval, layerId: 'a', layerTitle: 'Channel' })}
+            onClick={() => composer.ask?.({ symbol, timeframe: interval, layerId: 'a', layerTitle: 'Channel' })}
           >
             ask-layer
           </button>

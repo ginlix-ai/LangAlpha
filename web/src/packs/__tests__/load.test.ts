@@ -70,6 +70,7 @@ describe('the selected packs', () => {
         import('@/pages/ChatAgent/components/charts/InlineArtifactCards'),
         import('@/pages/ChatAgent/components/charts/panelArtifacts'),
         import('@/pages/ChatAgent/components/toolDisplayConfig'),
+        import('@/lib/packTabs'),
         import('@/pages/ChatAgent/components/filePanel/tabKinds'),
         import('@/pages/ChatAgent/components/filePanel/tabViews'),
         import('@/pages/ChatAgent/components/chatView/packProviders'),
@@ -108,7 +109,7 @@ describe('the selected packs', () => {
         import('@/api/refusals/words'),
         import('@/components/jobProgress/progressKinds'),
       ]),
-    ).resolves.toHaveLength(53);
+    ).resolves.toHaveLength(54);
   }, 30_000);
 
   it('register a scene for every intro step', async () => {

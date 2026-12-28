@@ -172,6 +172,8 @@ interface Args {
    * pauses its replay and leaves the keyboard to the one in front.
    */
   hostActive?: boolean;
+  /** The chart is among a page's own content, which keeps its keys while the reader is not on the chart. */
+  embedded?: boolean;
   /** The chart's price currency and places, for the readout's per-unit prices on the chart's scale. */
   priceFormat?: { code: string | null; places: number };
 }
@@ -181,7 +183,7 @@ const modeOf = (session: ReplaySession) => () => session.getState().mode;
 
 export function useChartReplay({
   request, symbol, interval, chartTz, theme, chartRef, seriesRef, containerRef, liveTape, enabled, futureToggle = true, viewStore,
-  hostActive = true, priceFormat,
+  hostActive = true, embedded = false, priceFormat,
 }: Args): ChartReplay {
   const { t } = useTranslation();
   const locale = useLocale();
@@ -301,7 +303,9 @@ export function useChartReplay({
   }, [active, containerRef, session]);
 
   const feedMode = mode === 'feed';
-  const button = enabled ? (
+  // With nothing to leave to there is no Exit, and the toggle would be one.
+  const canExit = !(active && feedMode && request?.onExit === null);
+  const button = enabled && canExit ? (
     <button type="button" className={cn('chart-tool-btn replay-btn tap-target', active && 'chart-tool-btn-active')}
       title={active ? t('marketView:replay.exit') : t('marketView:replay.start')}
       aria-label={active ? t('marketView:replay.exit') : t('marketView:replay.start')} aria-pressed={active}
@@ -310,7 +314,8 @@ export function useChartReplay({
     </button>
   ) : null;
   const transport = active ? (
-    <ReplayTransport session={session} colors={colors} futureToggle={futureToggle} narrow={narrow} keys={hostActive}
+    <ReplayTransport session={session} colors={colors} futureToggle={futureToggle} narrow={narrow} keys={hostActive} embedded={embedded} exit={canExit}
+      onRetry={feedMode && request?.status === 'error' ? request.onRetry : undefined}
       symbols={feedMode ? request?.feed?.symbols : undefined} onSymbol={feedMode ? request?.onSymbol : undefined} />
   ) : null;
   const readout = active && feedMode ? <ReplayReadout session={session} narrow={narrow} priceFormat={priceFormat} /> : null;

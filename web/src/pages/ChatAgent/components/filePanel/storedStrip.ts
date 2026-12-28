@@ -5,7 +5,7 @@
 import * as z from 'zod/mini';
 import { userLocalStorage } from '@/lib/userStorage';
 import { freshStrips } from './freshStrips';
-import { packTabKind } from './tabKinds';
+import { packTabKind } from '@/lib/packTabs';
 import { PREVIEW_PORT_MAX, PREVIEW_PORT_MIN } from './types';
 import type { FileTab, StripBody, TabBody, TabsState } from './useFileTabs';
 

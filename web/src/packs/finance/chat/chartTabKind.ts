@@ -161,6 +161,7 @@ export const chartTabKind: PackTabKind<ChartSpec, ChartAsk> = {
       ...(replay && { replay }),
     };
   },
+  sourceOf: (ask) => ask.replay?.source ?? null,
   focusOf(ask) {
     const chart = ask.comment ? chartIdFor(ask.symbol, ask.timeframe) : null;
     return chart && ask.comment ? { kind: 'chart', path: chart, commentId: ask.comment } : null;
