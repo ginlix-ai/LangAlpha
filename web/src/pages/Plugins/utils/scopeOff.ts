@@ -13,3 +13,17 @@ export function scopeOff(row: {
   if (row.plugin_enabled === false) return 'plugin';
   return row.enabled ? null : 'self';
 }
+
+/**
+ * Whether a row's per-workspace switches are locked, from its *effective*
+ * state.
+ *
+ * A workspace can add a deny-marker for anything, but removing one goes
+ * through a re-enable that 409s whenever the account tier already subtracts
+ * the row: by its own switch, or by the package that ships it being off.
+ * Reading only `enabled` leaves an interactive control that can make a change
+ * it cannot take back.
+ */
+export function scopeLocked(row: Parameters<typeof scopeOff>[0]): boolean {
+  return scopeOff(row) !== null;
+}

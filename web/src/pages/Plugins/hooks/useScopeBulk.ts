@@ -1,9 +1,10 @@
 import { useTranslation } from 'react-i18next';
 import { toast } from '@/components/ui/use-toast';
 import type { BulkScopeSpec } from '../components/BulkScopeMenu';
-import type { ScopeWorkspace } from '../components/ScopeControl';
+import type { ScopeWorkspace } from '../utils/reach';
 import type { BulkTarget } from '../components/useBulkSelection';
-import { clearDenyPlan, onlyInPlan } from '../utils/scopeTargets';
+import type { WorkspaceSelection } from '@/pages/ChatAgent/utils/api';
+import { onlyInPlan } from '../utils/scopeTargets';
 
 /**
  * The bulk scope actions (all workspaces, only in a chosen set, and, where a
@@ -11,12 +12,11 @@ import { clearDenyPlan, onlyInPlan } from '../utils/scopeTargets';
  *
  * The algorithm is the same wherever it runs: a user-tier row is active
  * everywhere minus its deny markers, so "everywhere" and "only in X" both
- * reduce to the per-workspace toggles whose current state differs from the
- * wanted one, and rows the action can't reach are left out of the run rather
- * than failed. On a row with a setting of its own for workspaces not created
- * yet, both also decide that: "everywhere" includes them, and "only in X"
- * excludes them. Only the endpoints and the eligibility rules differ per tab,
- * and those are what the adapter names.
+ * reduce to the workspaces whose current state differs from the wanted one,
+ * saved as one choice per row, and rows the action can't reach are left out of the run rather
+ * than failed. Both also decide workspaces not created yet: "everywhere"
+ * includes them, and "only in X" excludes them. Only the endpoints and the
+ * eligibility rules differ per tab, and those are what the adapter names.
  */
 
 export interface ScopeBulkAdapter<T> {
@@ -32,7 +32,7 @@ export interface ScopeBulkAdapter<T> {
    * The row's live per-workspace deny markers, or null when the row has no
    * deny checklist at all — a workspace-tier row (it is already in exactly one
    * place), or a row switched off at the user tier, where a per-workspace
-   * marker means nothing.
+   * marker means nothing. Null too while the row's workspaces are not known.
    */
   denyMarkers: (row: T) => readonly string[] | null;
   /**
@@ -43,21 +43,11 @@ export interface ScopeBulkAdapter<T> {
    * Home against what the button promised.
    */
   homeWorkspaceId?: (row: T) => string | null;
-  /** Flip one workspace's deny marker on a deny-eligible row. */
-  setWorkspaceEnabled: (
-    row: T,
-    workspaceId: string,
-    enabled: boolean,
-  ) => Promise<unknown>;
-  /**
-   * Set whether workspaces created later start with a deny-eligible row on,
-   * or null when that is already the answer. "All workspaces" asks for on and
-   * "only in" for off, each in the same target as the row's deny flips, so
-   * the badge it leaves behind says what the button promised and a failure
-   * counts once, against the row. Absent on a tab whose rows always start on
-   * in a new workspace.
-   */
-  newWorkspaces?: (row: T, on: boolean) => (() => Promise<unknown>) | null;
+  /** Whether workspaces created later start with a deny-eligible row on.
+   *  "All workspaces" asks for on and "only in" for off. */
+  newWorkspacesOn: (row: T) => boolean;
+  /** Save a deny-eligible row's choice, all of it or none. */
+  save: (row: T, selection: WorkspaceSelection) => Promise<unknown>;
   /** Surface a workspace row to the user tier, or null if this row cannot.
    *  Absent on a tab with no workspace-tier rows. */
   promote?: (row: T) => (() => Promise<unknown>) | null;
@@ -91,18 +81,15 @@ export function useScopeBulk<T>(
     if (!markers) return null;
     const homeId = adapter.homeWorkspaceId?.(row) ?? null;
     const reach = homeId ? [...liveWsIds, homeId] : liveWsIds;
-    const plan = chosen ? onlyInPlan(markers, reach, chosen) : clearDenyPlan(markers, reach);
-    const setNew = adapter.newWorkspaces?.(row, chosen === null) ?? null;
-    if (plan.length === 0 && !setNew) return null;
+    const workspaces = onlyInPlan(markers, reach, chosen ?? new Set(reach));
+    const selection: WorkspaceSelection = {};
+    if (Object.keys(workspaces).length > 0) selection.workspaces = workspaces;
+    if (adapter.newWorkspacesOn(row) !== (chosen === null)) selection.new_workspaces = chosen === null;
+    if (Object.keys(selection).length === 0) return null;
     return {
       key: adapter.key(row),
       name: adapter.name(row),
-      run: async () => {
-        for (const step of plan) {
-          await adapter.setWorkspaceEnabled(row, step.workspaceId, step.enabled);
-        }
-        if (setNew) await setNew();
-      },
+      run: () => adapter.save(row, selection),
     };
   }
 

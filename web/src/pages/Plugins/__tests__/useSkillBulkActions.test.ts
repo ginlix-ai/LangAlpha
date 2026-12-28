@@ -7,11 +7,11 @@ import type { PluginListSurface } from '../hooks/usePluginListSurface';
 import { skillRowKey } from '../utils/rowKeys';
 
 const api = vi.hoisted(() => ({
-  setWorkspaceSkillEnabled: vi.fn(async () => ({})),
+  saveWorkspaceSelection: vi.fn(async () => {}),
 }));
 vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  setWorkspaceSkillEnabled: api.setWorkspaceSkillEnabled,
+  saveWorkspaceSelection: api.saveWorkspaceSelection,
 }));
 vi.mock('@/pages/ChatAgent/utils/api/workspaces', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -22,7 +22,7 @@ import { queryKeys } from '@/lib/queryKeys';
 import { useSkillBulkActions } from '../hooks/useSkillBulkActions';
 
 beforeEach(() => {
-  api.setWorkspaceSkillEnabled.mockClear();
+  api.saveWorkspaceSelection.mockClear();
 });
 
 function skill(overrides: Partial<SkillInfo>): SkillInfo {
@@ -69,6 +69,29 @@ describe('useSkillBulkActions: Home', () => {
     { id: 'ws-b', name: 'Beta' },
   ];
 
+  it('leaves new workspaces out on Only in, as it does the ones not picked', async () => {
+    const rows = [skill({ name: 'mine', enabled_in_new_workspaces: true })];
+    const { run, surface } = surfaceFor(rows);
+    const { result } = renderHookWithProviders(() => useSkillBulkActions(rows, surface, workspaces));
+    await waitFor(() => expect(result.current.scope.onlyInCount).toBe(1));
+    result.current.scope.onOnlyIn(['ws-a']);
+    for (const target of run.mock.calls[0][0]) await target.run();
+    expect(api.saveWorkspaceSelection.mock.calls).toEqual([
+      ['skill', 'mine', { workspaces: { 'ws-b': false, 'home-1': false }, new_workspaces: false }],
+    ]);
+  });
+
+  it('offers no scope action until the workspaces are read', async () => {
+    const rows = [skill({ name: 'mine', enabled_in_new_workspaces: false })];
+    const { surface } = surfaceFor(rows);
+    const { result, queryClient } = renderHookWithProviders(() => useSkillBulkActions(rows, surface, null));
+    await waitFor(() =>
+      expect(queryClient.getQueryData(queryKeys.workspaces.home())).toBeDefined(),
+    );
+    expect(result.current.scope.everywhereCount).toBe(0);
+    expect(result.current.scope.onlyInCount).toBe(0);
+  });
+
   it('clears a Home deny on All workspaces', async () => {
     const rows = [
       skill({ name: 'mine', disabled_workspace_ids: ['home-1'] }),
@@ -83,9 +106,9 @@ describe('useSkillBulkActions: Home', () => {
 
     result.current.scope.onEverywhere();
     for (const target of run.mock.calls[0][0]) await target.run();
-    expect(api.setWorkspaceSkillEnabled.mock.calls).toEqual([
-      ['home-1', 'mine', true],
-      ['home-1', 'builtin', true],
+    expect(api.saveWorkspaceSelection.mock.calls).toEqual([
+      ['skill', 'mine', { workspaces: { 'home-1': true } }],
+      ['skill', 'builtin', { workspaces: { 'home-1': true } }],
     ]);
   });
 
@@ -106,9 +129,8 @@ describe('useSkillBulkActions: Home', () => {
 
     result.current.scope.onOnlyIn(['ws-a']);
     for (const target of run.mock.calls[0][0]) await target.run();
-    expect(api.setWorkspaceSkillEnabled.mock.calls).toEqual([
-      ['ws-b', 'mine', false],
-      ['home-1', 'mine', false],
+    expect(api.saveWorkspaceSelection.mock.calls).toEqual([
+      ['skill', 'mine', { workspaces: { 'ws-b': false, 'home-1': false }, new_workspaces: false }],
     ]);
   });
 });

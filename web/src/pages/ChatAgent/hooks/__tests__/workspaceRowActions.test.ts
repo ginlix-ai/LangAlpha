@@ -29,7 +29,7 @@ it('invalidates workspace and computer projections after membership changes', ()
   client.clear();
 });
 
-it('also refreshes the MCP switches after a workspace is created or duplicated', () => {
+it('also refreshes the connector and skill switches after a workspace is created or duplicated', () => {
   // A new workspace is seeded switched off for servers new workspaces start
   // without, and a duplicate copies its source's switches, built-ins included.
   // The Plugins scope badges read both lists.
@@ -41,10 +41,13 @@ it('also refreshes the MCP switches after a workspace is created or duplicated',
   client.setQueryData(builtins, { servers: [] });
   client.setQueryData(tools, { servers: [] });
 
+  const skills = queryKeys.skills.list(true, null, true);
+  client.setQueryData(skills, { skills: [] });
   invalidateNewWorkspace(client);
 
   expect(client.getQueryState(catalog)?.isInvalidated).toBe(true);
   expect(client.getQueryState(builtins)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(skills)?.isInvalidated).toBe(true);
   // Another workspace's own view: nothing there changed.
   expect(client.getQueryState(tools)?.isInvalidated).toBe(false);
   client.clear();

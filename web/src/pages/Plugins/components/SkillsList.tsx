@@ -115,7 +115,7 @@ export function SkillsList() {
 
   const openPlugin = (name: string) => openDetail({ kind: 'plugin', name });
 
-  const bulk = useSkillBulkActions(visible, list, wsOptions);
+  const bulk = useSkillBulkActions(visible, list, wsLoading ? null : wsOptions);
   const fold = (rows: SkillInfo[]) => list.fold(3, rows.map((s) => s.name));
 
   function renderCell(skill: SkillInfo) {

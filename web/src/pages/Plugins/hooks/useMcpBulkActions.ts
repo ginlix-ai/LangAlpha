@@ -3,14 +3,14 @@ import {
   deleteMcpCatalogServer,
   setBuiltinMcpServerEnabled,
   setMcpCatalogServerEnabled,
-  setMcpCatalogServerNewWorkspaces,
-  setWorkspaceMcpServerEnabled,
+  saveWorkspaceSelection,
   type BuiltinMcpServer,
   type CatalogServer,
 } from '@/pages/ChatAgent/utils/api';
 import { useHomeWorkspaceId } from '@/hooks/useHomeWorkspace';
 import type { BulkScopeSpec } from '../components/BulkScopeMenu';
-import { scopeLocked, type ScopeWorkspace } from '../components/ScopeControl';
+import { scopeLocked } from '../utils/scopeOff';
+import type { ScopeWorkspace } from '../utils/reach';
 import type { BulkRunOptions } from '../components/useBulkSelection';
 import { buildBulkActions, type BulkActions } from '../utils/bulkActions';
 import { connectorState } from '../utils/connectorState';
@@ -30,7 +30,9 @@ export function useMcpBulkActions({
   builtins: readonly BuiltinMcpServer[];
   catalog: readonly CatalogServer[];
   surface: PluginListSurface;
-  workspaces: ScopeWorkspace[];
+  /** Null until the list is read: a choice made against part of it would
+   *  leave the rest as they were. */
+  workspaces: ScopeWorkspace[] | null;
   /** Starts the sign-in a switch-on was refused for, until the connector is
    *  signed in to. */
   signIn?: BulkRunOptions['signIn'];
@@ -44,30 +46,24 @@ export function useMcpBulkActions({
     ...catalog.map((server) => ({ tier: 'catalog' as const, server })),
   ].filter((row) => selected.has(connectorRowKey(row)));
 
-  // Same eligibility as each row's ScopeControl: a locked checklist, off or
+  // Same eligibility as each row's WorkspaceReach: a locked checklist, off or
   // under a plugin that is off, is out. No move: every server lives on the account.
   const scope = useScopeBulk<ConnectorRow>(rows, {
-    workspaces,
+    workspaces: workspaces ?? [],
     // Switching a connector on in a workspace is refused for a missing
     // sign-in as its account switch is.
     run: (targets) => surface.run(targets, { verb: 'scope', noun: 'connector', signIn }),
     key: connectorRowKey,
     name: (row) => row.server.name,
     denyMarkers: (row) =>
-      scopeLocked(row.server) ? null : (row.server.disabled_workspace_ids ?? []),
+      scopeLocked(row.server) || !workspaces || (row.tier === 'catalog' && !homeId)
+        ? null
+        : (row.server.disabled_workspace_ids ?? []),
     // Home, for user rows only, as each row's checklist offers it.
     homeWorkspaceId: (row) => (row.tier === 'catalog' ? homeId : null),
-    setWorkspaceEnabled: (row, workspaceId, enabled) =>
-      setWorkspaceMcpServerEnabled(workspaceId, row.server.name, enabled),
-    // Only a user row (brokerages included) has the setting. Absent reads as
-    // on, like the badge: every row inherited before the setting existed.
-    newWorkspaces: (row, on) => {
-      if (row.tier !== 'catalog') return null;
-      const current = row.server.enabled_in_new_workspaces !== false;
-      return current === on
-        ? null
-        : () => setMcpCatalogServerNewWorkspaces(row.server.name, on);
-    },
+    newWorkspacesOn: (row) => row.server.enabled_in_new_workspaces ?? true,
+    save: (row, selection) =>
+      saveWorkspaceSelection(row.tier === 'catalog' ? 'server' : 'builtin', row.server.name, selection),
   });
 
   return {

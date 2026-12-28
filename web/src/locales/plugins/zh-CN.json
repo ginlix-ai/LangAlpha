@@ -1306,5 +1306,41 @@
       "policyDeployment": "当前部署不允许向组织发布技能。",
       "failed": "发布失败，请重试。"
     }
+  },
+  "reach": {
+    "title": "工作区",
+    "legend": "“{{name}}”在哪些工作区开启",
+    "off": "已关闭",
+    "all": "全部",
+    "count": "{{picked}}/{{total}}",
+    "offHint": "“{{name}}”已在所有工作区关闭。重新开启后，会在原来的工作区继续使用。",
+    "allSub": "新建工作区也会开启",
+    "some": "仅我选择的工作区",
+    "find": "查找工作区",
+    "order": "已选的在前，其余按最近使用排列",
+    "matches_other": "{{count}} 个匹配项",
+    "noMatch": "没有该名称的工作区。",
+    "selectAll": "全选",
+    "clear": "清空",
+    "selectMatches": "选中匹配项",
+    "clearMatches": "取消匹配项",
+    "newWorkspaces": "新建工作区也开启",
+    "pickOne": "请至少选择一个工作区。",
+    "saved": "已保存。",
+    "saveFailed": "未能保存你的选择",
+    "notReread": "已保存，但页面未能刷新"
+  },
+  "workspaceSettings": {
+    "reach": "此处的开关仅对“{{workspace}}”生效。",
+    "searchConnectors": "搜索连接器",
+    "searchSkills": "搜索技能",
+    "someOn": "已开启 {{on}}/{{total}}",
+    "groupToggle": "“{{name}}”中的全部",
+    "onlyHere": "仅在当前工作区",
+    "signIn": "登录",
+    "noMatch": "没有匹配的结果。",
+    "noSkills": "还没有技能。上传包含 SKILL.md 的 zip 即可添加。",
+    "refreshNeedsRunning": "启动工作区后才能刷新工具。",
+    "connectorsFailed_other": "{{count}} 个连接器未能更改"
   }
 }

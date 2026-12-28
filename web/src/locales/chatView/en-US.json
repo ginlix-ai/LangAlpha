@@ -1129,7 +1129,8 @@
       "readOnly": "This is a read-only shared conversation",
       "poweredBy": "Powered by <1>{{brand}}</1>"
     },
-    "openChat": "Open chat"
+    "openChat": "Open chat",
+    "workspaceSettings": "Workspace settings"
   },
   "report": {
     "bannerAction": "Report this",

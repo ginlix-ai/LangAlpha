@@ -30,7 +30,7 @@ import { isEffectivelyEnabled, isPluginOwned } from '../utils/provenance';
 import { ConnectButton, OauthMenuItems, VendorNotes } from './OauthRowParts';
 import { partialReachText } from './pluginsPage/pluginReach';
 import { RowNote } from './RowNote';
-import type { ScopeWorkspace } from './ScopeControl';
+import type { ScopeWorkspace } from '../utils/reach';
 import { CellMenu, CellState, StatusDot } from './surface/Surface';
 import './BrokerageCard.css';
 

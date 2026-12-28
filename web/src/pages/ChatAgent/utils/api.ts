@@ -33,6 +33,7 @@ export * from './api/userVault';
 export * from './api/memory';
 export * from './api/mcp';
 export * from './api/mcpBuiltins';
+export * from './api/workspaceSelection';
 export * from './api/mcpOauth';
 export * from './api/brokerages';
 export * from './api/skills';

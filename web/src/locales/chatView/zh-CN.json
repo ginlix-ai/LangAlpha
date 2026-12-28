@@ -1104,7 +1104,8 @@
       "readOnly": "这是分享的对话，仅供查看",
       "poweredBy": "由 <1>{{brand}}</1> 提供支持"
     },
-    "openChat": "打开对话"
+    "openChat": "打开对话",
+    "workspaceSettings": "工作区设置"
   },
   "report": {
     "bannerAction": "报告此问题",

@@ -89,7 +89,7 @@
     "detectedStdio": "本地命令，在你的工作区中运行",
     "detectedSse": "通过旧版 SSE 访问的远程连接器",
     "filledFrom": "已从“{{name}}”填充。",
-    "filledFromMore_other": "已从“{{name}}”填充。配置中还有 {{count}} 个连接器，可用“导入 JSON”一次添加。",
+    "filledFromMore_other": "已从“{{name}}”填充。配置中还有 {{count}} 个连接器。",
     "nameLabel": "名称",
     "namePlaceholder": "my_server",
     "nameHint": "字母、数字和下划线。已根据地址推荐，可自行修改。",
@@ -174,7 +174,8 @@
     "envKeyInvalid": "“{{name}}”不能用作变量名。请以字母或下划线开头，其后使用字母、数字、- 或 _。",
     "headerNameInvalid": "“{{name}}”不能用作请求头名称。请以字母或下划线开头，其后使用字母、数字、- 或 _。",
     "secretRefMalformed": "密钥引用不完整，请写成 ${vault:NAME}。",
-    "hostVariable": "这里不会替换 $NAME 这样的变量。请直接填写值，或用 ${vault:NAME} 引用已保存的密钥。"
+    "hostVariable": "这里不会替换 $NAME 这样的变量。请直接填写值，或用 ${vault:NAME} 引用已保存的密钥。",
+    "importAll": "导入全部 {{count}} 个"
   },
   "probe": {
     "checking": "正在检查连接器…",

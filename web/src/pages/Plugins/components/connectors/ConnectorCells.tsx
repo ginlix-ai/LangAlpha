@@ -16,7 +16,7 @@ import { builtinServerMark } from '../../utils/pluginSurface';
 import { isEffectivelyEnabled, isPluginOwned } from '../../utils/provenance';
 import { secretEditHref, secretSetupHref } from '../../utils/secretParam';
 import { BLOCKED_NOTE_PREFIX, ConnectButton, OauthMenuItems } from '../OauthRowParts';
-import type { ScopeWorkspace } from '../ScopeControl';
+import type { ScopeWorkspace } from '../../utils/reach';
 import { partialReachText } from '../pluginsPage/pluginReach';
 import { CellAction, CellMenu, CellState, SurfaceCell } from '../surface/Surface';
 import { capitalizeFirst } from '../../utils/sentence';

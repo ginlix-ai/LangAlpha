@@ -93,8 +93,8 @@
     "detectedStdio": "Local command, runs in your workspace",
     "detectedSse": "Remote connector over legacy SSE",
     "filledFrom": "Filled from \"{{name}}\".",
-    "filledFromMore_one": "Filled from \"{{name}}\". {{count}} more connector in the config: use Import JSON to add them all.",
-    "filledFromMore_other": "Filled from \"{{name}}\". {{count}} more connectors in the config: use Import JSON to add them all.",
+    "filledFromMore_one": "Filled from \"{{name}}\". The config holds {{count}} more connector.",
+    "filledFromMore_other": "Filled from \"{{name}}\". The config holds {{count}} more connectors.",
     "nameLabel": "Name",
     "namePlaceholder": "my_server",
     "nameHint": "Letters, digits and underscores. Suggested from the address; change it if you like.",
@@ -179,7 +179,8 @@
     "envKeyInvalid": "\"{{name}}\" can't be a variable name. Start with a letter or underscore, then use letters, digits, - or _.",
     "headerNameInvalid": "\"{{name}}\" can't be a header name. Start with a letter or underscore, then use letters, digits, - or _.",
     "secretRefMalformed": "This secret reference is incomplete. Write it as ${vault:NAME}.",
-    "hostVariable": "Variables like $NAME aren't filled in here. Use the value itself, or ${vault:NAME} for a key in Secrets."
+    "hostVariable": "Variables like $NAME aren't filled in here. Use the value itself, or ${vault:NAME} for a key in Secrets.",
+    "importAll": "Import all {{count}}"
   },
   "probe": {
     "checking": "Checking the connector…",

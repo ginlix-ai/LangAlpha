@@ -109,7 +109,6 @@ vi.mock('@/hooks/useMcpServers', async (importOriginal) => {
       error: null,
     }),
     useDeleteMcpCatalogServer: () => ({ mutateAsync: deleteServer, isPending: false }),
-    useSetMcpServerEnabledInWorkspace: () => ({ mutateAsync: vi.fn(async () => ({})) }),
   };
 });
 

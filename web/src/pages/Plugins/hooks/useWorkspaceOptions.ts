@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { useAllWorkspaces } from '@/hooks/useAllWorkspaces';
 import { useHomeWorkspaceId } from '@/hooks/useHomeWorkspace';
-import type { ScopeWorkspace } from '../components/ScopeControl';
+import type { ScopeWorkspace } from '../utils/reach';
 
 /**
  * The user's workspaces as the Plugins page consumes them: scope-control
@@ -46,6 +46,7 @@ export function useWorkspaceOptions(): WorkspaceOptions {
   const workspaces: ScopeWorkspace[] = rows.map((w) => ({
     id: w.workspace_id,
     name: w.name || t('plugins:scope.unknownWorkspace'),
+    usedAt: w.last_activity_at ?? w.updated_at,
   }));
   return {
     workspaces,

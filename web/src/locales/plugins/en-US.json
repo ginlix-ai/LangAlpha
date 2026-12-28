@@ -1363,5 +1363,43 @@
       "policyDeployment": "This deployment doesn't let you publish skills to the organization.",
       "failed": "Couldn't publish it. Try again."
     }
+  },
+  "reach": {
+    "title": "Workspaces",
+    "legend": "Where {{name}} is on",
+    "off": "Off",
+    "all": "All",
+    "count": "{{picked}} of {{total}}",
+    "offHint": "{{name}} is off everywhere. Switch it on to use it again in the same workspaces.",
+    "allSub": "New workspaces get it too",
+    "some": "Only the ones I choose",
+    "find": "Find a workspace",
+    "order": "Chosen first, then recently used",
+    "matches_one": "{{count}} match",
+    "matches_other": "{{count}} matches",
+    "noMatch": "No workspace by that name.",
+    "selectAll": "Select all",
+    "clear": "Clear",
+    "selectMatches": "Select matches",
+    "clearMatches": "Clear matches",
+    "newWorkspaces": "New workspaces too",
+    "pickOne": "Choose at least one workspace.",
+    "saved": "Saved.",
+    "saveFailed": "Couldn't save your choice",
+    "notReread": "Saved, but this page couldn't refresh"
+  },
+  "workspaceSettings": {
+    "reach": "Switches here change {{workspace}} only.",
+    "searchConnectors": "Search connectors",
+    "searchSkills": "Search skills",
+    "someOn": "{{on}} of {{total}} on",
+    "groupToggle": "All of {{name}}",
+    "onlyHere": "Only in this workspace",
+    "signIn": "Sign in",
+    "noMatch": "Nothing matches your search.",
+    "noSkills": "No skills yet. Upload a zip with a SKILL.md to add one.",
+    "refreshNeedsRunning": "Start the workspace to refresh its tools.",
+    "connectorsFailed_one": "{{count}} connector couldn't be changed",
+    "connectorsFailed_other": "{{count}} connectors couldn't be changed"
   }
 }
