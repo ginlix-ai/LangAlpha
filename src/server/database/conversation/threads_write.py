@@ -483,7 +483,8 @@ async def truncate_thread_from_turn(
 
 async def delete_thread(conversation_thread_id: str, conn=None) -> bool:
     """Delete thread (CASCADE to queries, responses), and unpin every
-    automation from it in the same statement.
+    automation from it in the same statement. One of a person's bot's threads
+    leaves its link to the bot, whose usage still counts what it cost.
 
     The thread's checkpoints stay, so an automation still pinned to its id
     would make the row again and run on the deleted conversation; a pin with
@@ -500,9 +501,29 @@ async def delete_thread(conversation_thread_id: str, conn=None) -> bool:
                     UPDATE automations
                        SET conversation_thread_id = NULL, updated_at = NOW()
                      WHERE conversation_thread_id = %(id)s
+                ),
+                deleted AS (
+                    DELETE FROM conversation_threads
+                     WHERE conversation_thread_id = %(id)s
+                    RETURNING conversation_thread_id, bot_id, workspace_id
+                ),
+                bots_own AS (
+                    SELECT d.conversation_thread_id, d.bot_id
+                      FROM deleted d
+                      JOIN bots b ON b.bot_id = d.bot_id
+                      JOIN workspaces w ON w.workspace_id = d.workspace_id
+                     WHERE w.user_id = b.user_id
+                ),
+                -- Left by a bot's thread that had the id before this one.
+                unlinked AS (
+                    DELETE FROM bot_deleted_threads l
+                     USING deleted d
+                     WHERE l.thread_id = d.conversation_thread_id
+                       AND NOT EXISTS (SELECT 1 FROM bots_own)
                 )
-                DELETE FROM conversation_threads
-                WHERE conversation_thread_id = %(id)s
+                INSERT INTO bot_deleted_threads (thread_id, bot_id)
+                SELECT conversation_thread_id, bot_id FROM bots_own
+                ON CONFLICT (thread_id) DO UPDATE SET bot_id = EXCLUDED.bot_id, deleted_at = NOW()
             """,
                 {"id": conversation_thread_id},
             )

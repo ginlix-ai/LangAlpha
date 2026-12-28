@@ -206,6 +206,11 @@ async def _delete_bots(cur, where: str, params: tuple) -> list[dict[str, Any]]:
         params,
     )
     await cur.execute(
+        "DELETE FROM bot_deleted_threads"
+        f" WHERE bot_id IN (SELECT bot_id FROM bots WHERE {where})",
+        params,
+    )
+    await cur.execute(
         f"DELETE FROM bots WHERE {where} RETURNING bot_id, settings->'avatar' AS avatar",
         params,
     )

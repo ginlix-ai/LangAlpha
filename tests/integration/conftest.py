@@ -362,6 +362,7 @@ _ALL_TABLES = [
     "bot_chat_messages",
     "chat_attachments",
     "bot_seats",
+    "bot_deleted_threads",
     "conversation_threads",
     "bots",
     "workspace_mcp_tool_schemas",
