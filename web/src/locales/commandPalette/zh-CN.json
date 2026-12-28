@@ -118,7 +118,8 @@
       "turns": "对话内容",
       "workspaces": "工作区",
       "actions": "操作",
-      "dates": "日期"
+      "dates": "日期",
+      "lastWeek": "最近 7 天"
     },
     "editLabel": "{{action}}：{{name}}",
     "subagent": "子 Agent",

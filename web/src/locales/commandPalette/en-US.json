@@ -118,7 +118,8 @@
       "turns": "conversations",
       "workspaces": "workspaces",
       "actions": "actions",
-      "dates": "dates"
+      "dates": "dates",
+      "lastWeek": "last 7 days"
     },
     "editLabel": "{{action}}: {{name}}",
     "subagent": "Subagent",

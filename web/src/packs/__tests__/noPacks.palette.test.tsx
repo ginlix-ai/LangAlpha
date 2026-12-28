@@ -74,17 +74,22 @@ beforeAll(async () => {
 }, 30_000);
 
 afterEach(() => {
+  vi.useRealTimers();
   userLocalStorage.removeItem('palette:recent-tickers');
 });
 
 describe('the command palette with no pack', () => {
   it('has base’s five kinds, in today’s order, and lists their prefixes and the dates alone', async () => {
     expect(KINDS).toEqual(['files', 'threads', 'turns', 'workspaces', 'actions']);
+    // The hint's dates are today and a week before it, here across a month's end.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 2, 3, 12) });
     renderShell();
     shortcut();
     await field();
     const hint = await screen.findByText('Type one of these first to search one kind:');
-    expect(hint.parentElement!.textContent).toBe('Type one of these first to search one kind:/files#threads"conversations@workspaces>actionsafter:7dbefore:2026dates');
+    expect(hint.parentElement!.textContent).toBe(
+      'Type one of these first to search one kind:/files#threads"conversations@workspaces>actionsafter:2026-02-24before:2026-03-03datesafter:7dlast 7 days',
+    );
   });
 
   it('reads a leading $ as text, and finds no ticker for it', async () => {
