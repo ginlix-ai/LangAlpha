@@ -26,6 +26,9 @@ def package(tmp_path, monkeypatch):
     monkeypatch.setattr(
         helper, "deployment_tunnel_name", AsyncMock(return_value="tunnel-12345678")
     )
+    monkeypatch.setattr(
+        helper, "ensure_client_key", AsyncMock(return_value={"public_key": f"{_KEY} langalpha"})
+    )
     monkeypatch.setattr(routes, "_ssh_settings", AsyncMock())
     digest = hashlib.sha256(b"release").hexdigest()
     (tmp_path / "linux-x86_64.json").write_text(json.dumps({"helper": digest}))
@@ -48,7 +51,11 @@ def test_unconfigured_or_invalid_release_preserves_ssh(package, monkeypatch, tmp
 async def test_download_requires_pairing_and_matching_digest(package, monkeypatch):
     load = AsyncMock(
         return_value=SimpleNamespace(
-            base="https://example.com", token="abc", computer_id=None, tunnel_id=None
+            base="https://example.com",
+            token="abc",
+            user_id="u",
+            computer_id=None,
+            tunnel_id=None,
         )
     )
     monkeypatch.setattr(routes.state, "load", load)
@@ -79,7 +86,13 @@ def _computer(computer_id, tunnel):
     }
 
 
-_MINE, _OTHER, _GIVEN = (f"{n}f8fad5b-d9cb-469f-a165-70867728950e" for n in range(3))
+_MINE, _OTHER, _GIVEN, _LEFT, _THEIRS = (
+    f"{n}f8fad5b-d9cb-469f-a165-70867728950e" for n in range(5)
+)
+_KEY = "ssh-ed25519 AAAAC3+own/key"
+_LINE = 'authorized_key=restrict,permitopen="127.0.0.1:*" {} langalpha'
+# As the helper keeps a pairing another account made.
+_ANOTHERS = f"tunnel_id={_THEIRS}\n" + _LINE.format("ssh-ed25519 AAAAC3+their/key")
 
 
 @pytest.fixture
@@ -91,10 +104,14 @@ def install(package, tmp_path, monkeypatch):
         "get_computers_for_user",
         AsyncMock(return_value=[_computer("c", _MINE), _computer("d", _OTHER)]),
     )
+    monkeypatch.setattr(
+        helper, "get_product", lambda: SimpleNamespace(name="Quill & Box")
+    )
     root = tmp_path / ".langalpha/helpers/tunnel-12345678"
 
     async def run(
-        record, *, up, reconnect=False, caller="cli", again="", package_starts=None, result="done"
+        record, *, up, reconnect=False, caller="cli", again="", package_starts=None, result="done",
+        link="state=connected",
     ):
         script = await helper.render(
             SimpleNamespace(
@@ -121,6 +138,7 @@ sleep() { printf 'pairing_id=%s\npairing=%s\n' "$(sed -n s/^id=//p "$dir/pairing
 install_helper() {""", 1)
         (root / "state").mkdir(parents=True, exist_ok=True)
         (root / "state/paired").write_text(record + "\n")
+        (root / "state/state").write_text(link + "\n")
         if up:
             (tmp_path / "up").touch()
         if package_starts is not None:
@@ -164,8 +182,8 @@ install_helper() {""", 1)
         # Asked for by the person at the machine, since its computer is not listed.
         (f"tunnel_id={_MINE}", False, "yes", True),
         (f"tunnel_id={_MINE}", True, "", True),
-        # Another account's, which a reconnect takes the machine from.
-        ("tunnel_id=elsewhere", True, "", True),
+        # The owner's, left by a computer since deleted or a pairing never confirmed.
+        (f"tunnel_id={_LEFT}\n{_LINE.format(_KEY)}", True, "", True),
         # The command of one computer, run on the machine of another.
         (f"tunnel_id={_OTHER}", True, "", False),
         (f"tunnel_id={_OTHER}", True, "yes", True),
@@ -186,9 +204,45 @@ async def test_which_pairing_the_installer_replaces(
 
 
 @pytest.mark.asyncio
-async def test_a_helper_that_works_is_not_touched_before_the_person_agrees(install):
-    ran = await install(f"tunnel_id={_MINE}", up=True)
-    assert (ran.code, ran.steps) == (3, [])
+@pytest.mark.parametrize(
+    ("record", "reconnect", "code"),
+    [
+        (f"tunnel_id={_MINE}", False, 3),
+        (_ANOTHERS, False, 3),
+        (f"tunnel_id={_OTHER}", True, 3),
+        (_ANOTHERS, True, 4),
+    ],
+)
+async def test_a_helper_that_works_is_not_touched_before_the_person_agrees(
+    install, record, reconnect, code
+):
+    ran = await install(record, up=True, reconnect=reconnect)
+    # The CLI names another account on 4 alone, so only where it is one.
+    assert (ran.code, ran.steps, ran.asked) == (code, [], False)
+
+
+@pytest.mark.asyncio
+async def test_a_reconnect_leaves_another_accounts_connection_until_told(install):
+    ran = await install(_ANOTHERS, up=False, reconnect=True)
+    assert (ran.code, ran.steps, ran.asked) == (4, ["install"], False)
+    # The script has no one to ask, so it says whose it is and how to go on.
+    ran = await install(_ANOTHERS, up=True, reconnect=True, caller="")
+    assert (ran.code, ran.asked) == (0, False)
+    assert "another Quill & Box account." in ran.said
+    assert "LANGALPHA_PAIR_AGAIN=yes sh" in ran.said
+    ran = await install(_ANOTHERS, up=True, reconnect=True, again="yes")
+    assert (ran.code, ran.asked) == (0, True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("refused", "replaced"), [(_THEIRS, True), (_LEFT, False)])
+async def test_only_a_refusal_of_this_connection_ends_it(install, refused, replaced):
+    # As after the server forgot it while the machine was off. A state the
+    # helper had yet to write again tells of the connection before.
+    ran = await install(
+        _ANOTHERS, up=True, reconnect=True, link=f"state=refused\ntunnel_id={refused}"
+    )
+    assert (ran.code, ran.asked) == ((0, True) if replaced else (4, False))
 
 
 @pytest.mark.asyncio
