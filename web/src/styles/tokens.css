@@ -837,6 +837,13 @@ html {
     margin: 4px;
   }
 
+  /* Off macOS, Chromium gives a select's open list the select's own scrollbar,
+     and white can show through a clear one. Filled as its options are
+     (base.css). */
+  select::-webkit-scrollbar {
+    background-color: var(--color-shell-float, var(--color-bg-elevated));
+  }
+
   ::-webkit-scrollbar-thumb {
     --scrollbar-thumb: inherit;
     background-color: var(--scrollbar-thumb);
