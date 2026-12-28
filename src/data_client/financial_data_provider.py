@@ -273,10 +273,18 @@ class RoutedFinancialSource(_RoutedSource):
             if hit := await ask(route.source.search_stocks):
                 return hit
         default = getattr(self._default, "search_stocks", None)
-        if default is not None and (result := await ask(default)):
-            if self._name_rows is not None:
+        if default is not None:
+            partial: PartialSearch | None = None
+            try:
+                result = await ask(default)
+            except PartialSearch as exc:
+                partial, result = exc, exc.rows
+            if result and self._name_rows is not None:
                 await self._name_rows(result)
-            return result
+            if partial is not None:
+                raise partial
+            if result:
+                return result
         primary_failure = failure
         # The default came up empty (e.g. a pinyin abbreviation) or failed: ask
         # the directories that did not claim the query.

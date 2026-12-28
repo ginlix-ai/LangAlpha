@@ -243,7 +243,15 @@ class TestFMPFinancialSource:
         row = {"symbol": "NVDA", "name": "NVIDIA", "exchange": "NASDAQ", "exchangeFullName": "NASDAQ Global Select"}
         client.search_stocks = AsyncMock(return_value=[row])
         result = await src.search_stocks(query="nv", limit=10)
-        assert result == [{**row, "exchangeShortName": "NASDAQ", "stockExchange": "NASDAQ Global Select"}]
+        named = {**row, "exchangeShortName": "NASDAQ", "stockExchange": "NASDAQ Global Select"}
+        assert result == [named]
+
+        from src.data_client.financial_data_provider import PartialSearch
+
+        client.search_stocks = AsyncMock(side_effect=PartialSearch([row]))
+        with pytest.raises(PartialSearch) as partial:
+            await src.search_stocks(query="nv", limit=10)
+        assert partial.value.rows == [named]
 
     @pytest.mark.asyncio
     async def test_close_is_noop(self, source):

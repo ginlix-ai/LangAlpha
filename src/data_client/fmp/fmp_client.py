@@ -10,6 +10,7 @@ from typing import Any, Dict, List, NamedTuple, Optional, Union
 import httpx
 from market_protocol import display_spelling, vendor_spelling
 
+from ..financial_data_provider import PartialSearch
 from ..retry import retry_after
 from . import walk
 from .walk import Walk
@@ -899,6 +900,10 @@ class FMPClient:
         back to *limit*: ``search-symbol`` fills it on a short prefix in its
         own order (``nv`` leaves out NVDA), and the name matches are what
         bring the listing back for the caller to rank.
+
+        One half failing raises :class:`PartialSearch` with what the other
+        found, or its own failure where that is nothing: ``[]`` would be
+        cached upstream as "no such stock".
         """
         sym_task = self._make_request(
             "search-symbol", params={"query": query, "limit": limit}
@@ -911,14 +916,21 @@ class FMPClient:
         )
 
         merged: Dict[str, Dict] = {}
+        failure: BaseException | None = None
         for data in (sym_data, name_data):
-            if isinstance(data, Exception) or not isinstance(data, list):
+            if isinstance(data, BaseException):
+                failure = failure or data
+                continue
+            if not isinstance(data, list):
                 continue
             for row in data:
                 sym = row.get("symbol")
                 if sym and sym not in merged:
                     merged[sym] = row
-        return list(merged.values())
+        rows = list(merged.values())
+        if failure is not None:
+            raise PartialSearch(rows) if rows else failure
+        return rows
 
     # =====================================================================
     # Macro & Economic Data
