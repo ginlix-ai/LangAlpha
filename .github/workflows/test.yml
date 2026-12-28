@@ -281,6 +281,9 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: langalpha_test
+          # The database lives as long as the job, so nothing waits for the
+          # disk: the tests truncate every table a couple of thousand times.
+          POSTGRES_INITDB_ARGS: "-c fsync=off -c synchronous_commit=off -c full_page_writes=off"
         ports:
           - 5432:5432
         options: >-
@@ -482,6 +485,13 @@ jobs:
     runs-on: ubuntu-latest
     # Bound a hung run instead of riding GitHub's 6h default timeout.
     timeout-minutes: 20
+    # Each shard builds the apps and runs a third of the suite. One machine
+    # took 13 minutes for all of it, and more workers on it miss the tests'
+    # frame budgets.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     # Official Playwright image ships the browser + system deps pre-installed,
     # pulled from MCR. This removes the `playwright install` download step,
     # whose post-download hang (Chromium fetch reaches 100% then stalls during
@@ -510,20 +520,20 @@ jobs:
           # was written by without a second copy of the version to keep in sync.
           package_json_file: web/package.json
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright test
+      - run: pnpm exec playwright test --shard=${{ matrix.shard }}/3
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: web/playwright-report/
       # The app built with no pack, served on its own, against e2e/no-packs.spec.js.
       - run: pnpm exec playwright test
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         env:
           E2E_PACKS: none
           PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report-no-packs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: ${{ always() && matrix.shard == 1 }}
         with:
           name: playwright-report-no-packs
           path: web/playwright-report-no-packs/
