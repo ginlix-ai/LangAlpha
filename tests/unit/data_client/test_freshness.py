@@ -6,10 +6,11 @@ session on both calendars.
 """
 
 from datetime import datetime, timezone
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
 
 from src.data_client.freshness import measure_bars, measure_daily, measure_quote
+from src.data_client.instrument_clock import CalendarClock
 
 SH = ZoneInfo("Asia/Shanghai")
 ET = ZoneInfo("America/New_York")
@@ -75,26 +76,172 @@ class TestClosedSessionCompleteness:
 
 
 class TestOpenSessionLag:
-    def test_one_interval_behind_is_live(self):
+    def test_the_newest_finished_bar_is_live(self):
         f = measure_bars("AAPL", "1min", _us_bars(15, 29), now=US_MIDSESSION, source="fmp")
         assert f.label == "live"
-        assert f.lag_s == 60
+        assert f.lag_s == 0
+        assert f.expected_latest == f.actual_latest
+
+    def test_a_bar_that_just_finished_has_a_minute_to_arrive(self):
+        def at(minute: int, second: int) -> str:
+            now = datetime(2026, 9, 9, 15, minute, second, tzinfo=ET)
+            return measure_bars("AAPL", "5min", _us_bars(15, 20), now=now).label
+
+        assert at(29, 59) == "live"  # the 15:25 bar is still forming
+        assert at(30, 40) == "live"  # finished, not published yet
+        assert at(31, 0) == "delayed"
 
     def test_twenty_minutes_behind_is_stale(self):
         f = measure_bars("AAPL", "1min", _us_bars(15, 10), now=US_MIDSESSION)
         assert f.label == "stale"
-        assert f.lag_s == 1200
+        assert f.lag_s == 19 * 60  # 15:11 to 15:29
 
     def test_five_minutes_behind_is_delayed(self):
         f = measure_bars("AAPL", "1min", _us_bars(15, 25), now=US_MIDSESSION)
         assert f.label == "delayed"
-        assert f.lag_s == 300
+        assert f.lag_s == 4 * 60  # 15:26 to 15:29
 
     def test_an_empty_series_measures_nothing(self):
         f = measure_bars("AAPL", "1min", [], now=US_MIDSESSION, source="fmp")
         assert f.label == "unknown"
         assert f.measured is False
         assert f.actual_latest is None
+
+
+class TestOnlyFinishedBarsAreMissing:
+    """The bar still forming is not lag, and neither is a gap in the session."""
+
+    HK = ZoneInfo("Asia/Hong_Kong")
+
+    def hk(self, bar: tuple[int, int], now: tuple[int, int], interval: str = "1hour", **kwargs):
+        return measure_bars(
+            "0700.HK", interval, [_bar(datetime(2026, 9, 9, *bar, tzinfo=self.HK))],
+            now=datetime(2026, 9, 9, *now, tzinfo=self.HK), **kwargs,
+        )
+
+    def test_the_last_bar_of_the_morning_is_current_until_the_afternoons_first_one_ends(self):
+        for now in ((11, 40), (12, 0), (12, 20), (13, 0), (13, 20), (13, 59)):
+            f = self.hk((11, 0), now)
+            assert (f.label, f.measured, f.lag_s) == ("live", True, 0), now
+            assert f.expected_latest == f.actual_latest, now
+
+    def test_a_missing_bar_is_counted_without_the_lunch_break(self):
+        for bar, now, lag in (
+            ((10, 0), (12, 20), 3600),  # no 11:00 bar
+            ((10, 0), (13, 20), 3600),  # and the 13:00 one is still forming
+            ((11, 0), (14, 5), 3600),  # no 13:00 bar: one hour, not two
+        ):
+            f = self.hk(bar, now)
+            assert (f.label, f.measured, f.lag_s) == ("delayed", True, lag), (bar, now)
+        f = self.hk((11, 0), (14, 5))
+        assert f.expected_latest == int(datetime(2026, 9, 9, 13, 0, tzinfo=self.HK).timestamp() * 1000)
+        assert self.hk((10, 0), (14, 5)).label == "stale"
+
+    def test_bars_cut_on_the_half_hour_are_judged_on_their_own_grid(self):
+        # 09:30, 10:30, 11:30 (half an hour, to the break), 13:00: a provider
+        # that opens its hours with the session, not on the clock's hour.
+        assert self.hk((9, 30), (11, 5)).label == "live"
+        assert self.hk((11, 30), (13, 50)).label == "live"
+        f = self.hk((10, 30), (13, 20))
+        assert (f.label, f.lag_s) == ("delayed", 1800)
+
+    def test_the_first_bar_of_a_session_is_due_when_its_own_grid_ends_it(self):
+        # On the hour, the bar from 09:30 ends at 10:00; from the open, at 10:30.
+        def day_after(hours: tuple[tuple[int, int], ...], *now: int):
+            bars = [_bar(datetime(2026, 9, 8, *at, tzinfo=self.HK)) for at in hours]
+            return measure_bars("0700.HK", "1hour", bars, now=datetime(2026, 9, 9, *now, tzinfo=self.HK))
+
+        on_the_hour = ((9, 30), (10, 0), (11, 0), (13, 0), (14, 0), (15, 0))
+        from_the_open = ((9, 30), (10, 30), (11, 30), (13, 0), (14, 0), (15, 0))
+        assert day_after(on_the_hour, 9, 59).label == "live"
+        f = day_after(on_the_hour, 10, 15)
+        assert (f.label, f.lag_s) == ("delayed", 1800)
+        assert f.expected_latest == int(datetime(2026, 9, 9, 9, 30, tzinfo=self.HK).timestamp() * 1000)
+        f = day_after(on_the_hour, 11, 5)
+        assert (f.lag_s, f.expected_latest) == (5400, int(datetime(2026, 9, 9, 10, 0, tzinfo=self.HK).timestamp() * 1000))
+        # Stopped at today's opening bar, which shows no grid: yesterday's does.
+        def opening_bar_only(hours: tuple[tuple[int, int], ...]):
+            bars = [_bar(datetime(2026, 9, 8, *at, tzinfo=self.HK)) for at in hours]
+            bars.append(_bar(datetime(2026, 9, 9, 9, 30, tzinfo=self.HK)))
+            return measure_bars("0700.HK", "1hour", bars, now=datetime(2026, 9, 9, 11, 15, tzinfo=self.HK))
+
+        assert (opening_bar_only(on_the_hour).label, opening_bar_only(on_the_hour).lag_s) == ("delayed", 3600)
+        assert opening_bar_only(from_the_open).label == "live"
+        assert day_after(from_the_open, 10, 15).label == "live"
+        f = day_after(from_the_open, 10, 32)
+        assert (f.label, f.lag_s) == ("delayed", 3600)
+
+    def test_a_window_years_old_is_stale_without_walking_every_session_since(self):
+        now = datetime(2026, 9, 9, 10, 41, tzinfo=self.HK)
+        walked = 0
+        edge = CalendarClock.next_phase_change_ms
+
+        def counted(clock, *args):
+            nonlocal walked
+            walked += 1
+            return edge(clock, *args)
+
+        with patch.object(CalendarClock, "next_phase_change_ms", counted):
+            f = measure_bars("0700.HK", "5min", [_bar(datetime(2016, 9, 9, 10, 0, tzinfo=self.HK))], now=now)
+        assert (f.label, f.measured) == ("stale", True)
+        assert f.expected_latest == int(datetime(2026, 9, 9, 10, 35, tzinfo=self.HK).timestamp() * 1000)
+        assert walked < 200
+
+    def test_a_one_hour_bar_cannot_show_a_fifteen_minute_delay(self):
+        # The 13:00 bar ends at 14:00 and a 15-minute feed has it at 14:15. The
+        # declared delay stands until then; past it the bar is really missing.
+        f = self.hk((11, 0), (14, 5), tier="delayed_15m")
+        assert (f.label, f.measured) == ("delayed", False)
+        f = self.hk((11, 0), (14, 20), tier="delayed_15m")
+        assert (f.label, f.measured, f.lag_s) == ("delayed", True, 3600)
+
+    def test_yesterdays_last_bar_is_current_until_todays_first_one_ends(self):
+        yesterday = [_bar(datetime(2026, 9, 8, 15, 0, tzinfo=self.HK))]
+
+        def at(hour: int, minute: int):
+            now = datetime(2026, 9, 9, hour, minute, tzinfo=self.HK)
+            return measure_bars("0700.HK", "1hour", yesterday, now=now)
+
+        assert (at(9, 45).label, at(10, 29).label) == ("live", "live")
+        first_missing = at(10, 35)
+        assert (first_missing.label, first_missing.lag_s) == ("delayed", 3600)
+        assert at(12, 0).label == "stale"
+
+    def test_the_us_pre_market_is_a_session_of_its_own_bars(self):
+        def at(source: str, bar: datetime, hour: int, minute: int):
+            now = datetime(2026, 9, 9, hour, minute, tzinfo=ET)
+            return measure_bars("AAPL", "1hour", [_bar(bar)], now=now, source=source)
+
+        evening = datetime(2026, 9, 8, 19, 0, tzinfo=ET)
+        assert at("langalpha-data", evening, 4, 30).label == "live"
+        late = at("langalpha-data", evening, 5, 5)
+        assert (late.label, late.lag_s) == ("delayed", 3600)
+        # Pre-market runs into the regular session: the 09:00 bar spans the open.
+        nine = datetime(2026, 9, 9, 9, 0, tzinfo=ET)
+        assert at("langalpha-data", nine, 10, 55).label == "live"
+        # A feed with the regular session only has its first bar at 09:30.
+        close = datetime(2026, 9, 8, 15, 30, tzinfo=ET)
+        assert at("fmp", close, 8, 0).label == "live"
+        assert at("fmp", close, 10, 25).label == "live"
+        assert at("fmp", close, 10, 35).label == "delayed"
+
+    def test_the_us_overnight_session_owes_no_bar(self):
+        # From 2026-12-07 it runs 21:00 to 04:00. The pre-market after it does.
+        evening = [_bar(datetime(2026, 12, 7, 19, 0, tzinfo=ET))]
+        for now in (datetime(2026, 12, 8, 2, 0, tzinfo=ET), datetime(2026, 12, 8, 4, 45, tzinfo=ET)):
+            f = measure_bars("AAPL", "1hour", evening, now=now)
+            assert (f.label, f.closed, f.lag_s) == ("live", False, 0), now
+        late = measure_bars("AAPL", "1hour", evening, now=datetime(2026, 12, 8, 5, 5, tzinfo=ET))
+        assert (late.label, late.lag_s) == ("delayed", 3600)
+
+    def test_a_market_that_never_closes_has_no_gap(self):
+        def at(day: int, hour: int, minute: int):
+            bar = _bar(datetime(2026, 9, 9, 22, 0, tzinfo=timezone.utc))
+            now = datetime(2026, 9, day, hour, minute, tzinfo=timezone.utc)
+            return measure_bars("BTC-USD", "1hour", [bar], now=now)
+
+        assert at(9, 23, 50).label == "live"
+        assert (at(10, 0, 30).label, at(10, 0, 30).lag_s) == ("delayed", 3600)
 
 
 class TestQuotes:
@@ -225,6 +372,13 @@ class TestDaily:
         assert measure_daily("600519.SS", bars, now=CN_MIDSESSION).closed is False
         assert measure_bars("600519.SS", "1min", bars, now=CN_AFTER_CLOSE).closed is True
 
+    def test_a_lunch_break_is_not_a_lag(self):
+        hk = ZoneInfo("Asia/Hong_Kong")
+        today = [_bar(datetime(2026, 9, 9, tzinfo=hk))]
+        for now in (datetime(2026, 9, 9, 12, 20, tzinfo=hk), datetime(2026, 9, 9, 13, 20, tzinfo=hk)):
+            f = measure_daily("0700.HK", today, now=now)
+            assert (f.label, f.lag_s) == ("live", 0), now
+
     def test_a_weekend_is_not_a_lag(self):
         # Friday's bar read in Monday's session: one trading day behind, not
         # three. Calendar-day arithmetic would call this stale.
@@ -249,7 +403,7 @@ def test_a_feed_exactly_as_delayed_as_declared_reads_delayed_not_stale():
     now = datetime(2026, 9, 10, 10, 30, tzinfo=cst)
     last = int(datetime(2026, 9, 10, 10, 14, tzinfo=cst).timestamp() * 1000)
     f = measure_bars("600519.SS", "1min", [{"time": last}], now=now, source="fmp")
-    assert f.label == "delayed" and f.lag_s == 960
+    assert f.label == "delayed" and f.lag_s == 900
     # Five-minute bars carry up to two extra periods of headroom as well.
     last5 = int(datetime(2026, 9, 10, 10, 10, tzinfo=cst).timestamp() * 1000)
     assert measure_bars("600519.SS", "5min", [{"time": last5}], now=now).label == "delayed"
@@ -356,7 +510,7 @@ class TestNoExpectationIsNoMeasurement:
 def test_a_delayed_feed_counts_its_delay_on_the_session_clock():
     """A feed declared 15 minutes delayed in Hong Kong: the lunch break and the
     night are not lag, and the quarter hour after the close is delay, not a
-    short session. A realtime feed with nothing since the gap is stuck."""
+    short session."""
     hk = ZoneInfo("Asia/Hong_Kong")
 
     def at(day: int, hour: int, minute: int) -> datetime:
@@ -365,16 +519,27 @@ def test_a_delayed_feed_counts_its_delay_on_the_session_clock():
     def bars(day: int, hour: int, minute: int, now: datetime, tier: str = "delayed_15m"):
         return measure_bars("0700.HK", "5min", [_bar(at(day, hour, minute))], now=now, tier=tier)
 
-    # 13:10 shows 12:55, inside lunch: the morning's last bar is the newest.
+    # 13:10 shows 12:55, inside lunch: the morning's last bar is the newest,
+    # and ten minutes have traded since.
     lunch = bars(9, 11, 55, at(9, 13, 10))
-    assert (lunch.label, lunch.lag_s) == ("delayed", 1500)
-    assert bars(9, 11, 55, at(9, 13, 10), tier="realtime").label == "stale"
+    assert (lunch.label, lunch.lag_s) == ("delayed", 600)
+    # A feed with nothing since the break is stale once that adds up.
+    assert bars(9, 11, 55, at(9, 13, 30)).label == "stale"
     # 09:46 shows 09:31: no bar of today has completed yet.
-    assert bars(8, 15, 55, at(9, 9, 46)).label == "delayed"
+    morning = bars(8, 15, 55, at(9, 9, 46))
+    assert (morning.label, morning.lag_s) == ("delayed", 900)
     # 16:05 shows 15:50; by 16:40 the same series is short of the close.
     after_close = bars(9, 15, 45, at(9, 16, 5))
-    assert (after_close.label, after_close.lag_s) == ("delayed", 900)
+    assert (after_close.label, after_close.lag_s) == ("delayed", 600)
     assert bars(9, 15, 45, at(9, 16, 40)).label == "incomplete"
+    # Before the first bar of a session is due, holding all of them shows nothing:
+    # yesterday's last bar at 09:34, the morning's last at 13:04.
+    for held, now in (((8, 15, 55), at(9, 9, 34)), ((9, 11, 55), at(9, 13, 4))):
+        waiting = bars(*held, now)
+        assert (waiting.label, waiting.measured) == ("delayed", False), now
+        assert bars(*held, now, tier="realtime").label == "live", now
+    # A bar a delayed feed could not have yet does show it is current.
+    assert bars(9, 10, 35, at(9, 10, 41)).label == "live"
     printed = int(at(9, 15, 50).timestamp() * 1000)
     quote = measure_quote("0700.HK", printed, "delayed_15m", now=at(9, 16, 5))
     assert (quote.label, quote.lag_s) == ("delayed", 600)
