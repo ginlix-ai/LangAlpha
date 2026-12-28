@@ -1025,6 +1025,9 @@ test('mobile Add to chat reveals the parent draft with quoted shared-workspace m
   await expect(page.locator('.composer-quote-chip')).toHaveText(/What changed.*Turn 1/);
   await expect(page.getByText(/Anyone who can read the main chat/).first()).toBeVisible();
   await expect(page.getByText(/Add to chat again for the rest/).first()).toBeVisible();
+  // Adding context focuses the message box a moment later, and focus moving
+  // there closes a menu opened before it.
+  await expect(page.getByRole('textbox', { name: 'Message to the agent' })).toBeFocused();
   await page.getByRole('button', { name: 'Side chats', exact: true }).click();
   await page.getByRole('button', { name: 'What changed?', exact: true }).click();
   await expect(pane.getByRole('textbox')).toHaveValue('Save this side draft');

@@ -14,6 +14,7 @@ pytest_plugins = [
     "tests.unit.config.catalog",
 ]
 
+import gc
 import inspect
 import os
 import uuid
@@ -114,6 +115,19 @@ def pytest_runtest_setup(item):
             pytest.fail(f"CI runs every needs_host test, but this runner forbids {missing}")
         if missing:
             pytest.skip(f"{_SANDBOX_SKIP} {missing}; CI runs it")
+
+
+def pytest_collection_finish():
+    """Keep the collected suite out of every garbage collection that follows.
+
+    Collecting it leaves millions of objects, which live as long as the run. A
+    full collection walked them all, stopping the process for over a second
+    wherever it landed, and for longer on a busy CI runner: a test whose own
+    wait was a second or two failed for it. Frozen objects are skipped, so no
+    test may call ``gc.unfreeze()`` and leave them thawed.
+    """
+    gc.collect()
+    gc.freeze()
 
 
 def pytest_terminal_summary(terminalreporter):

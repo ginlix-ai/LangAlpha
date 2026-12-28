@@ -78,6 +78,8 @@ interface Log {
   requests: { method: string; url: string; headers: [string, string][]; body: string }[];
   writes: unknown[];
   events: string[];
+  /** Events told to the person's other tabs. */
+  posts: string[];
   results: unknown[];
 }
 
@@ -148,12 +150,20 @@ const noContent = () => new Response(null, { status: 204 });
 
 /** Runs `drive` on fresh clients of one build, returning everything it did. */
 async function record(lib: Lib, drive: (open: () => Auth, log: Log) => Promise<void>, logout = noContent): Promise<Log> {
-  const log: Log = { requests: [], writes: [], events: [], results: [] };
+  const log: Log = { requests: [], writes: [], events: [], posts: [], results: [] };
   const jar: Jar = { cookies: new Map() };
   const opened: Auth[] = [];
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  // The clients of one run share a channel, and a message on it lands whenever
+  // the thread is free, so how many sign-ins each heard about varied by run.
+  // What a client posts is recorded; nothing is delivered.
+  vi.stubGlobal('BroadcastChannel', class {
+    addEventListener() {}
+    close() {}
+    postMessage(message: { event: string }) { log.posts.push(message.event); }
+  });
   try {
     await drive(() => {
       const auth = client(lib, jar, log, logout);
@@ -168,6 +178,7 @@ async function record(lib: Lib, drive: (open: () => Auth, log: Log) => Promise<v
       (auth as unknown as { broadcastChannel?: { close(): void } | null }).broadcastChannel?.close();
     }
     warn.mockRestore();
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   }
   return log;
@@ -204,6 +215,7 @@ describe('the stubbed client behaves as the real one', () => {
       'POST /auth/v1/token?grant_type=refresh_token',
     ]);
     expect(log.events).toContain('TOKEN_REFRESHED:refresh-refresh_token-1780322400');
+    expect(log.posts).toContain('TOKEN_REFRESHED');
   });
 
   it.each([undefined, 'global', 'local', 'others'] as const)('signs out with scope %s', async (scope) => {

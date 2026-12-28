@@ -32,6 +32,19 @@ while IFS= read -r f; do payload+=("$f"); done < <(
 )
 [ "${#payload[@]}" -gt 0 ] || { echo "::error::the $CHANNEL manifest names no files"; exit 1; }
 
+# R2 now and then loses a part of a large upload and refuses to complete it
+# (InvalidPart); the same upload tried again succeeds.
+upload () {
+  local file="$1" key="$2" wait
+  shift 2
+  for wait in 5 20 0; do
+    aws s3 cp "$file" "s3://$R2_BUCKET/$key" --endpoint-url "$R2_ENDPOINT" --only-show-errors "$@" && return 0
+    if [ "$wait" = 0 ]; then return 1; fi
+    echo "  retry $key in ${wait}s"
+    sleep "$wait"
+  done
+}
+
 # Archives are served immutable for a year, so the same name with other
 # bytes would leave every cached copy disagreeing with the manifest's
 # checksum. The same bytes again, a rerun of this job, are skipped, which
@@ -56,7 +69,7 @@ put () {
     echo "::error::could not tell whether $1 is already in the feed"
     return 1
   fi
-  aws s3 cp "$file" "s3://$R2_BUCKET/$1" --endpoint-url "$R2_ENDPOINT" --metadata "sha256=$sum" --only-show-errors
+  upload "$file" "$1" --metadata "sha256=$sum"
   echo "  put   $1"
 }
 
@@ -71,6 +84,6 @@ probe "$FEED/${payload[0]}" immutable
 # Last: this is the moment the release reaches installed apps.
 for m in feed/"$CHANNEL"*.yml; do
   name=$(basename "$m")
-  aws s3 cp "$m" "s3://$R2_BUCKET/$name" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+  upload "$m" "$name"
   echo "  put   $name"
 done

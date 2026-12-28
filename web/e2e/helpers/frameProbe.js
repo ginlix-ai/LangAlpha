@@ -9,19 +9,22 @@
  * runs in the page: it is serialized with `toString()` and rebuilt there, so it
  * cannot close over anything in Node, and what it needs goes in `arg` (anything
  * Playwright can serialize) and arrives as its one parameter. Each sample is
- * what `read` returned, an object, stamped with `t`, the milliseconds since
- * this call.
+ * what `read` returned, an object, stamped with the milliseconds since this
+ * call on two clocks: `t` on the frames' own, which CSS animations run on, and
+ * `wall` as the sample is read, which is nearer what the tweens drawn from
+ * script run on. A frame that starts late sets the two apart.
  */
 export async function sampleFrames(page, read, arg) {
   await page.evaluate(({ source, arg }) => {
     const readFrame = new Function('arg', `return (${source})(arg);`);
     const samples = [];
-    const start = performance.now();
+    const start = document.timeline.currentTime;
+    const wallStart = performance.now();
     window.__samples = samples;
     window.__sampling = true;
-    const tick = () => {
+    const tick = (now) => {
       if (!window.__sampling) return;
-      samples.push({ t: performance.now() - start, ...readFrame(arg) });
+      samples.push({ t: now - start, wall: performance.now() - wallStart, ...readFrame(arg) });
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);

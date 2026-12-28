@@ -150,14 +150,15 @@ export const filesLabel = (app) => `${path.basename(app, '.app').replace(/ OSS$/
 
 // codesign's words, never the bare word: every command line here carries
 // --timestamp, and an execFile error's message starts with the command line.
-const TIMESTAMP_MISSING = /A timestamp was expected but was not found|The timestamp service is not available/
+const TIMESTAMP_MISSING = /A timestamp was expected but was not found|The timestamp service is not available|The timestamp was not trusted/
 
 /**
  * Every codesign here asks Apple's timestamp service to countersign, and that
  * service stops answering for minutes at a time, which codesign reports as a
- * timestamp it expected and did not get. Those failures wait and try again on
- * notarization's schedule, about seven minutes in all. Any other codesign
- * failure repeats however long it waits, so it is thrown at once.
+ * timestamp it expected and did not get, or got and could not trust. Those
+ * failures wait and try again on notarization's schedule, about seven minutes in
+ * all. Any other codesign failure repeats however long it waits, so it is thrown
+ * at once.
  */
 export const STAMP_RETRY = { attempts: 5, delayMs: 30_000, tag: 'sign', when: (err) => TIMESTAMP_MISSING.test(err?.message ?? '') }
 

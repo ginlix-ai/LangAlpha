@@ -43,7 +43,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: shellcheck debian/{cli,postinst,postrm,prerm,*.sh}
       # The version rust-toolchain.toml names, with clippy and rustfmt.
-      - run: rustup toolchain install
+      - run: scripts/install-toolchain.sh
       # The SFTP test needs the system's sftp-server, which every Mac has and
       # a Linux machine has only with OpenSSH's server package.
       - if: runner.os == 'Linux'
@@ -68,7 +68,7 @@ jobs:
       # No cache here: this is the binary the attest job vouches for, so it is
       # built from the checkout alone. A restored target/ would carry compiled
       # objects from whichever run wrote that cache entry.
-      - run: rustup toolchain install
+      - run: scripts/install-toolchain.sh
       - run: scripts/build-macos.sh
       - name: Checksum
         working-directory: helper/target/universal-apple-darwin/release
@@ -124,7 +124,7 @@ jobs:
           sudo apt-get install -y musl-tools apt-utils
           target="$(uname -m)-unknown-linux-musl"
           cd helper
-          rustup toolchain install
+          scripts/install-toolchain.sh
           rustup target add "$target"
           cargo build --locked --release --target "$target"
           cp "target/$target/release/langalpha-helper" ../langalpha-helper

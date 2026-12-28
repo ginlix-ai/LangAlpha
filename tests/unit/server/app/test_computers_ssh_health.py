@@ -15,6 +15,7 @@ import json
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -170,8 +171,16 @@ class TestTheReport:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("skew", [-301, 301])
-    async def test_a_timestamp_more_than_five_minutes_off_is_refused(self, client, db, skew):
-        resp = await _report(client, headers=_signed(BODY, ts=int(time.time()) + skew))
+    async def test_a_timestamp_more_than_five_minutes_off_is_refused(
+        self, client, db, skew, monkeypatch
+    ):
+        # The server's clock held still: 301 s ahead is within the 5 minutes a
+        # second later.
+        now = int(time.time())
+        monkeypatch.setattr(
+            "src.server.app.computers_ssh_health.time", SimpleNamespace(time=lambda: now)
+        )
+        resp = await _report(client, headers=_signed(BODY, ts=now + skew))
 
         assert resp.status_code == 400
 
