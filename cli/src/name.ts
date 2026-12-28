@@ -18,6 +18,8 @@ export const ENV = {
   url: `${prefix}_URL`,
   allowHttp: `${prefix}_ALLOW_HTTP`,
 };
-const invoked = process.env[`${namespace.toUpperCase()}_CLI_NAME`] || basename(process.argv[1] ?? "");
+const shim = process.env[`${namespace.toUpperCase()}_CLI_NAME`];
+const invoked = shim || basename(process.argv[1] ?? "");
 export const invokedProgram = programs.find(name => name === invoked);
-export const CLI_NAME = invokedProgram ?? command;
+// npx installs neither name, and runs whichever of the two it finds first.
+export const CLI_NAME = !shim && process.env.npm_command === "exec" ? `npx ${identity.packageName}` : (invokedProgram ?? command);

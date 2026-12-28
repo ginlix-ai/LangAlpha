@@ -145,10 +145,10 @@ async def get_cli_auth():
     it holds any credential."""
     from src.config.env import PLATFORM_SERVICE_URL, OAUTH_CLI_CLIENT_ID, OAUTH_RESOURCE_ISSUER
     from src.config.settings import HOST_MODE
-    from src.server.auth.oauth_resource import oauth_resource_enabled
+    from src.server.auth.oauth_resource import cli_signs_in
     from src.server.services.cli_tokens import SCOPES
 
-    signs_in = oauth_resource_enabled() and bool(OAUTH_CLI_CLIENT_ID)
+    signs_in = cli_signs_in()
     return CliAuthResponse(
         auth_required=HOST_MODE != "oss",
         issuer=OAUTH_RESOURCE_ISSUER if signs_in else None,

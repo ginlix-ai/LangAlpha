@@ -21,7 +21,7 @@ import { isPlatformMode } from '@/config/hostMode';
 import { clientOs } from '@/lib/clientOs';
 import { isDesktopShell } from '@/lib/desktop';
 import { DesktopDownloadLink } from '@/pages/Plugins/components/DesktopDownloadLink';
-import type { ComputerCreate, ComputerProviderOption, ResourceTier, WorkspaceQuota } from '@/types/api';
+import type { Computer, ComputerCreate, ComputerProviderOption, ResourceTier, WorkspaceQuota } from '@/types/api';
 
 import { useComputerProviders, useComputers } from '../hooks/useComputers';
 import { serverTakesRemoteControl, useThisMacAvailability } from '../hooks/useRemoteControl';
@@ -106,6 +106,8 @@ interface CreateComputerDialogProps {
   /** The computer whose mark refused the folder, one this account does not
    *  have: the user may take the folder from it. */
   takeOver?: string | null;
+  /** The CLI, run on the machine, added this computer while the form waited for it. */
+  onAdded: (computer: Computer) => void;
   /** The source picked as it opens; one not on offer falls back as any pick does. */
   initialPick?: string | null;
 }
@@ -118,6 +120,7 @@ function CreateComputerDialog({
   nameError = null,
   onNameEdit,
   takeOver = null,
+  onAdded,
   initialPick = null,
 }: CreateComputerDialogProps) {
   const { t } = useTranslation();
@@ -308,15 +311,18 @@ function CreateComputerDialog({
       footer={footer}
     >
       <form id={formId} onSubmit={submit} className="flex flex-col gap-4">
-        <MachinePreview
-          machine={
-            own
-              ? ownPreview(t, own.ready, source === 'thisMac')
-              : hostedMachine
-                ? localPreview(t, hosted, clientOs() === 'mac')
-                : hostedPreview(t, hosted ?? providers[0]?.kind ?? null, offer, tier)
-          }
-        />
+        {/* Its machine is not known yet, and the steps to reach it need the room. */}
+        {(source !== 'ssh' || ssh.ready) && (
+          <MachinePreview
+            machine={
+              own
+                ? ownPreview(t, own.ready, source === 'thisMac')
+                : hostedMachine
+                  ? localPreview(t, hosted, clientOs() === 'mac')
+                  : hostedPreview(t, hosted ?? providers[0]?.kind ?? null, offer, tier)
+            }
+          />
+        )}
         <div className="flex flex-col gap-1.5">
           <label htmlFor={nameId} className="text-xs font-medium" style={{ color: 'var(--color-text-secondary)' }}>
             {t('computer.nameLabel', 'Name')}
@@ -397,7 +403,7 @@ function CreateComputerDialog({
         {source === 'thisMac' ? (
           <RemoteControlSetup state={mac} account={thisMac.status?.account ?? ''} busy={busy} />
         ) : source === 'ssh' ? (
-          <SshSetup state={ssh} busy={busy} />
+          <SshSetup state={ssh} busy={busy} cli={{ name: trimmedName, onAdded }} />
         ) : hostedMachine ? null : (
           // Before the list answers whether the size may be left to the plan,
           // a click on the size shown is a pick too, though the radio already

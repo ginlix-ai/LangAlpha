@@ -8,7 +8,10 @@ import secrets
 import shlex
 from importlib.resources import files
 
+from src.config.cli import CLI_PACKAGE
+from src.config.settings import HOST_MODE
 from src.config.ssh_release import helper_release
+from src.server.auth.oauth_resource import cli_signs_in
 from src.server.services.ssh_pairing import state
 from src.server.services.ssh_tunnels import deployment_tunnel_name, tunnels_enabled
 
@@ -44,6 +47,20 @@ def command(url: str) -> str:
         state.curl_url_line(url.removesuffix("/script") + "/linux-helper")
     )
     return f"printf '%s\\n' {config} | curl -q -fsS -K - | sh"
+
+
+def cli_command(base: str) -> str | None:
+    """The same install through the CLI on npm, which signs in on its own.
+
+    It names this server, since a machine's saved sign-in or LANGALPHA_URL
+    would otherwise send it to another.
+
+    None in a build whose CLI goes by another name, since npm's is not that
+    one, and where a new machine's CLI has no way to sign in.
+    """
+    if CLI_PACKAGE != "langalpha" or not (HOST_MODE == "oss" or cli_signs_in()):
+        return None
+    return f"npx {CLI_PACKAGE} connect --server {shlex.quote(base)}"
 
 
 async def render(pairing: state.PairingState) -> str:

@@ -136,7 +136,7 @@ beforeEach(() => {
 });
 
 function open(onSubmit = vi.fn()) {
-  const view = renderWithProviders(<CreateComputerDialog onClose={() => {}} onSubmit={onSubmit} busy={false} error={null} />);
+  const view = renderWithProviders(<CreateComputerDialog onClose={() => {}} onAdded={vi.fn()} onSubmit={onSubmit} busy={false} error={null} />);
   return { ...view, onSubmit };
 }
 

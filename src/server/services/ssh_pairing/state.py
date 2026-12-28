@@ -514,14 +514,14 @@ async def create_pairing(
         pipe.pexpireat(_key(token), int(expires_at.timestamp() * 1000))
         await pipe.execute()
     url = script_url(token, base)
+    installs_helper = linux_helper.available()
     return ComputerSSHPairingResponse(
         token=token,
         # echo is the shell's own, so no process holds the token in its
         # arguments.
         command=f"echo {shlex.quote(curl_url_line(url))} | curl -fsSL -K - | sh",
-        linux_helper_command=linux_helper.command(url)
-        if linux_helper.available()
-        else None,
+        linux_helper_command=linux_helper.command(url) if installs_helper else None,
+        cli_command=linux_helper.cli_command(base) if installs_helper else None,
         script_url=url,
         linux_helper_pairing_code=pairing.get("package_code"),
         expires_at=expires_at,

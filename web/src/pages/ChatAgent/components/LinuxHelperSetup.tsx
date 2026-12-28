@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { CopyBox } from './CopyBox';
 import { installHelper } from './helperApt';
+import type { HelperInstaller } from './sshSetupState';
 
 function InstallPackage() {
   const { t } = useTranslation();
@@ -29,9 +30,9 @@ export function AdoptHelper() {
   );
 }
 
-export function LinuxHelperSetup({ url, command, code, failed, busy, onRefresh }: {
+export function LinuxHelperSetup({ url, installer, code, failed, busy, onRefresh }: {
   url: string;
-  command: string | null;
+  installer: HelperInstaller | null;
   code: string | null;
   failed: boolean;
   busy: boolean;
@@ -39,10 +40,10 @@ export function LinuxHelperSetup({ url, command, code, failed, busy, onRefresh }
 }) {
   const { t } = useTranslation();
   const [standalone, setStandalone] = useState(false);
-  const usePackage = !!code && !(command && standalone);
+  const usePackage = !!code && !(installer && standalone);
   return (
     <div className="flex flex-col gap-2 text-[var(--color-text-secondary)]">
-      {code && command && (
+      {code && installer && (
         <div className="flex flex-wrap gap-1">
           <Button type="button" variant={usePackage ? 'outline' : 'ghost'} size="sm" aria-pressed={usePackage} onClick={() => setStandalone(false)}>
             {t('computer.ssh.apt')}
@@ -81,14 +82,14 @@ export function LinuxHelperSetup({ url, command, code, failed, busy, onRefresh }
             {t('computer.ssh.newLink')}
           </Button>
         </>}
-      </> : command && <>
+      </> : installer && <>
         <p>{t('computer.ssh.linuxIntro')}</p>
-        <CopyBox text={command} label={t('computer.ssh.commandLabel')} />
+        <CopyBox text={installer.command} label={t('computer.ssh.commandLabel')} />
         <details className="[overflow-wrap:anywhere]">
           <summary className="cursor-pointer">{t('computer.ssh.linuxSources')}</summary>
           <p className="mt-1">{t('computer.ssh.linuxSourceHelp')}</p>
         </details>
-        <a href={url.replace(/\/script$/, '/linux-helper')} target="_blank" rel="noopener noreferrer"
+        <a href={installer.scriptUrl} target="_blank" rel="noopener noreferrer"
           className="self-start underline underline-offset-2">{t('computer.ssh.viewScript')}</a>
         {failed && <p>{t('computer.ssh.pairRerun')}</p>}
       </>}

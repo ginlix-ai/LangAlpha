@@ -64,6 +64,13 @@ def oauth_resource_enabled() -> bool:
     return bool(OAUTH_RESOURCE_ISSUER and OAUTH_RESOURCE_JWKS_URL and OAUTH_RESOURCE_AUDIENCES)
 
 
+def cli_signs_in() -> bool:
+    """Whether the issuer signs the ``la`` CLI in to this server."""
+    from src.config.env import OAUTH_CLI_CLIENT_ID
+
+    return oauth_resource_enabled() and bool(OAUTH_CLI_CLIENT_ID)
+
+
 def consent_check_enabled() -> bool:
     return bool(PLATFORM_SERVICE_URL)
 

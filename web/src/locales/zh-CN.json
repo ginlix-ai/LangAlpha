@@ -623,7 +623,15 @@
         "expired": "这条命令已过期，请运行新的命令。",
         "rateLimited_other": "这个账号在过去一小时内尝试的 SSH 连接过多。请在 {{count}} 分钟后重试。",
         "generic": "无法连接，请重试。"
-      }
+      },
+      "addLinux": "连接 Linux 或 WSL 计算机",
+      "runThere": "在那台计算机的终端中运行。",
+      "withNode": "已安装 Node.js",
+      "withoutNode": "没有 Node.js",
+      "npxNote": "按提示登录后，计算机会显示在这里。无需 sudo，需要 Node.js 20 或更高版本。",
+      "scriptNote": "我们的脚本仅为你的用户安装助手，适用于启用了 systemd 的任意 Linux 或 WSL，无需 sudo。",
+      "helperRuns": "助手在后台运行，并会自动更新。使用 WSL 时，请保持 WSL 运行。",
+      "useSshServer": "改用 SSH 服务器"
     },
     "remoteControl": {
       "cardTitle": "这台 Mac",

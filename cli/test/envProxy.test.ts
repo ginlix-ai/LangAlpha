@@ -23,11 +23,12 @@ beforeAll(async () => {
     entry,
     `import { Api } from ${JSON.stringify(join(src, "http.ts"))};
 import { resolveCredential } from ${JSON.stringify(join(src, "credentials.ts"))};
+import { deviceLogin } from ${JSON.stringify(join(src, "login.ts"))};
 const [base, how] = process.argv.slice(2);
 const api = new Api(resolveCredential({ server: base, token: "secret-token", env: {} }));
 try {
   // Bytes go by node:http, everything else by fetch.
-  await (how === "raw" ? api.json("PUT", "/x", { body: new Uint8Array([1, 2, 3]) }) : api.json("GET", "/x"));
+  await (how === "device" ? deviceLogin({ issuer: base, clientId: "cli" }, () => {}) : how === "raw" ? api.json("PUT", "/x", { body: new Uint8Array([1, 2, 3]) }) : api.json("GET", "/x"));
   console.log("sent");
 } catch (e) {
   console.log("refused: " + (e as Error).message);
@@ -43,6 +44,9 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 interface How {
   /** Send bytes, which go by node:http rather than fetch. */
   raw?: boolean;
+  /** Sign in from another device, with this server as the issuer and its
+   *  device endpoint under another name for the same host. */
+  device?: boolean;
   /** Serve on ::1 and send to [::1]. */
   ipv6?: boolean;
 }
@@ -61,7 +65,14 @@ async function run(
   const serverHits: string[] = [];
   const server = http.createServer((req, res) => {
     serverHits.push(String(req.headers.authorization));
-    res.writeHead(200, { "content-type": "application/json" }).end("{}");
+    const at = `http://${req.headers.host}`;
+    const settings = {
+      issuer: at,
+      authorization_endpoint: `${at}/a`,
+      token_endpoint: `${at}/t`,
+      device_authorization_endpoint: `${at.replace("127.0.0.1", "localhost")}/d`,
+    };
+    res.writeHead(200, { "content-type": "application/json" }).end(how.device ? JSON.stringify(settings) : "{}");
   });
   await Promise.all([
     new Promise<void>((r) => proxy.listen(0, "127.0.0.1", r)),
@@ -78,7 +89,7 @@ async function run(
   if (lowerNoProxy !== undefined) env.no_proxy = lowerNoProxy;
   const base = how.ipv6 ? `http://[::1]:${port}` : `http://127.0.0.1:${port}`;
   const out = await new Promise<string>((resolve) => {
-    const child = spawn(process.execPath, [script, base, how.raw ? "raw" : "fetch"], { env });
+    const child = spawn(process.execPath, [script, base, how.device ? "device" : how.raw ? "raw" : "fetch"], { env });
     let text = "";
     child.stdout.on("data", (c) => (text += c));
     child.on("close", () => resolve(text.trim()));
@@ -134,6 +145,12 @@ describe.runIf(proxies)("a token sent over plain http to this machine", () => {
     expect(r.proxyConnections).toBe(0);
     expect(r.serverHits).toEqual([]);
     expect(r.out).toMatch(/^refused: .*NO_PROXY/);
+  });
+
+  it("starts no sign-in from another device through an environment proxy", async () => {
+    const r = await run("127.0.0.1", undefined, undefined, { device: true });
+    expect(r.proxyConnections).toBe(0);
+    expect(r.out).toMatch(/^refused: .*Add localhost to NO_PROXY/);
   });
 
   it("goes straight to the server when NO_PROXY names the host", async () => {
