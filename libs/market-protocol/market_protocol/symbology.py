@@ -108,26 +108,22 @@ _CN_INDEX_PREFIXES: dict[str, tuple[str, ...]] = {
 _CN_FUND_PREFIXES: dict[str, tuple[str, ...]] = {"XSHG": ("5",), "XSHE": ("15", "16", "18")}
 
 
-@dataclass(frozen=True)
-class _CodeCurrency:
-    prefix: str
-    currency: str
-    # The code's length where the prefix alone also names other listings.
-    width: int | None = None
-
-
-# Code ranges that trade in another currency than their venue's. B-shares:
-# SSE 900xxx in US dollars, SZSE 200xxx in Hong Kong dollars. HKEX's RMB
-# counters: under its dual-counter scheme a stock's renminbi counter is its
-# HKD code with the leading digit made 8 (0700 and 80700), so 80000-89999
-# trade in renminbi. A four-digit 8xxx is a GEM stock priced in HKD, also
-# when written 08xxx, which ``_venue_code`` strips to four digits before the
-# lookup. Renminbi is ISO 4217's CNY, as the A shares are labelled; CNH names
-# only the offshore rate as an FX leg.
-_CODE_CURRENCY: dict[str, _CodeCurrency] = {
-    "XSHG": _CodeCurrency("900", "USD"),
-    "XSHE": _CodeCurrency("200", "HKD"),
-    "XHKG": _CodeCurrency("8", "CNY", width=5),
+# Code ranges, both ends included, that trade in another currency than their
+# venue's. B-shares: SSE 900xxx in US dollars, SZSE 200xxx in Hong Kong
+# dollars. HKEX's come from its Stock Code Allocation Plan: the counters of
+# funds and warrants traded in US dollars, and the products traded in renminbi
+# (0700's counter there is 80700). Renminbi is ISO 4217's CNY, as the A shares
+# are labelled; CNH names only the offshore rate as an FX leg.
+_CODE_CURRENCY: dict[str, tuple[tuple[int, int, str], ...]] = {
+    "XSHG": ((900000, 900999, "USD"),),
+    "XSHE": ((200000, 200999, "HKD"),),
+    "XHKG": (
+        (9000, 9599, "USD"),
+        (9700, 9849, "USD"),
+        (10900, 10999, "USD"),
+        (41500, 41599, "USD"),
+        (80000, 89999, "CNY"),
+    ),
 }
 
 
@@ -146,14 +142,10 @@ def _venue_asset_class(symbol: str, mic: str) -> AssetClass:
 
 
 def _venue_currency(symbol: str, mic: str, default: str) -> str:
-    rule = _CODE_CURRENCY.get(mic)
-    if (
-        rule is not None
-        and _is_code(symbol)
-        and symbol.startswith(rule.prefix)
-        and rule.width in (None, len(symbol))
-    ):
-        return rule.currency
+    if _is_code(symbol):
+        for first, last, currency in _CODE_CURRENCY.get(mic, ()):
+            if first <= int(symbol) <= last:
+                return currency
     return default
 
 

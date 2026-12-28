@@ -1,6 +1,8 @@
 // @vitest-environment node
+import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import {
+  CODE_CURRENCY,
   FOREIGN_EXCHANGES,
   US_MARKET_TZ,
   currencyForSymbol,
@@ -41,6 +43,23 @@ describe('exchange suffix table', () => {
     expect(currencyForSymbol('800000.HK')).toBe('HKD');
     expect(currencyForSymbol('90000.HK')).toBe('HKD');
     expect(timezoneForSymbol('80700.HK')).toBe('Asia/Hong_Kong');
+  });
+
+  it('holds the code ranges the server does, and only those', () => {
+    // Held to the server's registry by tests/unit/test_code_currency_contract.py.
+    const contract = readFileSync(new URL('../../__tests__/__fixtures__/code_currency.json', import.meta.url), 'utf8');
+    expect(CODE_CURRENCY).toEqual(JSON.parse(contract));
+  });
+
+  it('prices HKEX dollar counters and B-shares in the currency they trade in', () => {
+    for (const symbol of ['9000.HK', '9599.HK', '09074.HK', '900901.SH', '900901.SS']) {
+      expect(currencyForSymbol(symbol), symbol).toBe('USD');
+    }
+    for (const symbol of ['8999.HK', '9600.HK', '9988.HK', '200002.SZ']) {
+      expect(currencyForSymbol(symbol), symbol).toBe('HKD');
+    }
+    expect(currencyForSymbol('900901.SZ')).toBe('CNY');
+    expect(currencyForSymbol('600519.SH')).toBe('CNY');
   });
 
   it('defaults unmapped / US symbols to USD', () => {

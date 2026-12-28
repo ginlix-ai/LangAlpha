@@ -761,9 +761,9 @@ class TestCnVenueInstruments:
         assert from_instrument_key(ref.instrument_key) == ref
 
 
-class TestHkRmbCounters:
-    """HKEX's RMB counters change only the currency: the key is the code's,
-    pinned here as it resolved before they carried renminbi."""
+class TestHkCounters:
+    """HKEX's RMB and dollar counters change only the currency: the key is the
+    code's, pinned here as it resolved before they carried their own."""
 
     @pytest.mark.parametrize(
         ("spelling", "key", "currency"),
@@ -780,9 +780,19 @@ class TestHkRmbCounters:
             ("8083.HK", "8083.XHKG", "HKD"),
             ("08083.HK", "8083.XHKG", "HKD"),
             ("8000.HK", "8000.XHKG", "HKD"),
+            # Products traded in US dollars, and the stocks between their ranges.
+            ("9000.HK", "9000.XHKG", "USD"),
+            ("09074.HK", "9074.XHKG", "USD"),
+            ("9599.HK", "9599.XHKG", "USD"),
+            ("9618.HK", "9618.XHKG", "HKD"),
+            ("9803.HK", "9803.XHKG", "USD"),
+            ("9849.HK", "9849.XHKG", "USD"),
+            ("9850.HK", "9850.XHKG", "HKD"),
+            ("9988.HK", "9988.XHKG", "HKD"),
+            ("41500.HK", "41500.XHKG", "USD"),
         ],
     )
-    def test_hk_rmb_counters_carry_renminbi(self, spelling, key, currency):
+    def test_counters_carry_their_trading_currency(self, spelling, key, currency):
         ref = to_canonical(spelling)
         assert (ref.instrument_key, ref.mic, ref.calendar_id) == (key, "XHKG", "XHKG")
         assert ref.asset_class is AssetClass.EQUITY
