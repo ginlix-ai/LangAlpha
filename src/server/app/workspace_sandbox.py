@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import posixpath
 import re
 import shlex
@@ -44,6 +45,7 @@ from src.server.services.workspace_files import (
 )
 from src.server.ports.workspace_layout import WorkspaceLayoutUnavailable
 from src.server.utils.error_sanitization import sandbox_failure_http
+from src.server.services.computer_disk import disk_command, parse_df
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.models.computer_cause import StartCause
 from src.server.services.workspace_manager import WorkspaceManager
@@ -252,21 +254,27 @@ class PackageInstallResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-def _parse_df_output(stdout: str) -> DiskOverview | None:
-    """Parse `df -h /home/workspace` output into a DiskOverview."""
-    lines = stdout.strip().splitlines()
-    if len(lines) < 2:
-        return None
-    # Header: Filesystem  Size  Used  Avail  Use%  Mounted on
-    parts = lines[1].split()
-    if len(parts) < 5:
+def _disk_overview(stdout: str) -> DiskOverview | None:
+    """``disk_command``'s reading, in the units ``df -h`` prints."""
+    reading = parse_df(stdout)
+    if reading is None:
         return None
     return DiskOverview(
-        total=parts[1],
-        used=parts[2],
-        available=parts[3],
-        use_percent=parts[4],
+        total=_human(reading.total_bytes),
+        used=_human(reading.used_bytes),
+        available=_human(reading.free_bytes),
+        use_percent=f"{math.ceil(100 * reading.used_bytes / max(reading.total_bytes, 1))}%",
     )
+
+
+def _human(size: float) -> str:
+    for unit in ("", "K", "M", "G"):
+        if size < 1024:
+            break
+        size /= 1024
+    else:
+        unit = "T"
+    return f"{size:.1f}{unit}" if unit and size < 10 else f"{round(size)}{unit}"
 
 
 def _parse_du_output(
@@ -456,11 +464,10 @@ async def _get_full_sandbox_stats(
 
     async def _get_disk_usage():
         try:
-            result = await sandbox.execute_bash_command(
-                f"df -h {work_dir}", timeout=10
-            )
+            command, timeout = disk_command(work_dir, breakdown=False)
+            result = await sandbox.execute_bash_command(command, timeout=timeout)
             if result.get("success"):
-                return _parse_df_output(result.get("stdout", ""))
+                return _disk_overview(result.get("stdout", ""))
         except Exception as e:
             logger.debug(f"df command failed: {e}")
         return None

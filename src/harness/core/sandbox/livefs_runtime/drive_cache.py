@@ -27,8 +27,16 @@ them in, by last use. Every write first leaves ``reserve`` bytes free on the
 filesystem; text is evicted only to keep that, after every binary that may
 go, and once some has had to go the cache no longer holds all of it
 (``missing_text``), so text is fetched on demand as binaries are. Content
-written within ``GRACE_S`` is never evicted: a save or a prefetch stores it a
-moment before the manifest names it.
+used within ``GRACE_S`` is not evicted for the cache's own sake: a save or a
+prefetch stores it a moment before the manifest names it.
+
+The disk is the computer's, and everything here can be fetched again, so
+binaries take only what nothing else wants. They fill no further than
+``cushion``, twice the reserve, and when another program's files cut into
+that they are given back a moment later (``yield_room``, a few times a
+second), whatever was used last and even mid-check against its digest: a
+program that fails for want of room costs more than a file downloaded twice.
+That is what lets the budget be most of the disk (``budget_for``).
 """
 
 from __future__ import annotations
@@ -55,10 +63,19 @@ from .drive_tree import sha256_or_none
 BLOCK = 1 << 20
 #: Descriptors of whole files kept open for reads, most recently used last.
 FD_OPEN = 64
-#: Free bytes left on the filesystem at least, and the share of the
-#: filesystem when that is larger.
-RESERVE_MIN = 512 * 1024 * 1024
+#: Free bytes left on the filesystem: this share of it, within these bounds.
 RESERVE_SHARE = 0.05
+RESERVE_MIN = 512 * 1024 * 1024
+RESERVE_MAX = 3 * 1024 * 1024 * 1024
+#: Binaries held at most, as a share of what the disk has for them: its free
+#: bytes, and those they already take. A 20 GB dataset read twice is
+#: downloaded once on a 50 GB disk; the rest is the person's own files'.
+BUDGET_SHARE = 0.6
+#: A filesystem larger than any computer's own disk is a machine's the
+#: sandbox shares (Docker on someone's laptop), which this must not fill:
+#: once the sandbox stops, nothing is left running to give the room back.
+OWN_DISK_MAX = 128 * 1024 * 1024 * 1024
+SHARED_BUDGET = 2 * 1024 * 1024 * 1024
 GRACE_S = 60.0
 #: A temp file older than this is a write cut short: no daemon writes one
 #: for so long.
@@ -67,12 +84,39 @@ TMP_STALE_S = 600.0
 _Unit = tuple[str, int | None]
 
 
+def budget_for(total: int, room: int, *, shared: bool = False) -> int:
+    """The binary budget on a filesystem of ``total`` bytes with ``room`` for
+    binaries: what is free, and what they already take. ``shared``: the disk
+    is a machine's, however small (Docker Desktop's is 64 GB)."""
+    if shared or total > OWN_DISK_MAX:
+        return min(SHARED_BUDGET, room // 5)
+    return int(room * BUDGET_SHARE)
+
+
+def drop_all(root: str) -> None:
+    """Remove what a store holds, text too: a file here does not say which it
+    is, and all of it can be fetched again. The folders stay, for a daemon a
+    program still holds a file open on."""
+    for folder, _, names in os.walk(os.path.join(root, "objects")):
+        for name in names:
+            with contextlib.suppress(OSError):
+                os.unlink(os.path.join(folder, name))
+
+
+def _reserve_of(st: os.statvfs_result) -> int:
+    return min(max(RESERVE_MIN, int(st.f_blocks * st.f_frsize * RESERVE_SHARE)), RESERVE_MAX)
+
+
 def _digest(sha: str) -> str:
     """``sha`` as a file name, only when it is a sha256: digests come from
     the server (``drive_tree.sha256_or_none`` checks them there too)."""
     if sha256_or_none(sha) is None:
         raise OSError(errno.EIO, "not a sha256")
     return sha
+
+
+class _CalledOff(Exception):
+    """A digest no longer worth finishing: the disk took back a block of it."""
 
 
 class Item:
@@ -103,8 +147,10 @@ class Item:
         self.using: Counter[int] = Counter()
         #: Its readers' streams (``drive_readahead``).
         self.readahead: Any = None
-        #: Being checked against its digest: none of its blocks may go.
-        self.finishing = False
+        #: The check against its digest under way (``finish``). While it is,
+        #: a block goes only to whatever else needs the disk, which calls the
+        #: check off.
+        self.finishing: object | None = None
         self.gone = False
 
     @property
@@ -113,16 +159,19 @@ class Item:
 
 
 class Cache:
-    def __init__(self, root: str, budget: int, reserve: int | None = None, *, block: int = BLOCK,
-                 counts: Counter[str] | None = None) -> None:
+    def __init__(self, root: str, budget: int | None = None, reserve: int | None = None, *,
+                 block: int = BLOCK, counts: Counter[str] | None = None, shared: bool = False) -> None:
+        """``budget`` and ``reserve``: bytes, or None to go by the disk, which
+        is a machine's own when ``shared``."""
         self.root = root
         self.counts: Counter[str] = counts if counts is not None else Counter()
         self.objects = os.path.join(root, "objects")
         self.partials = os.path.join(self.objects, "partial")
         self.tmp = os.path.join(root, "tmp")
-        self.budget = budget
+        self._budget = budget
         self.block = block
         self._reserve = reserve
+        self._shared = shared
         self.lock = threading.Lock()
         self._items: dict[str, Item] = {}
         #: Binary units by last use, least recent first: (sha, None) for a
@@ -166,20 +215,55 @@ class Cache:
                     pass  # a daemon this one replaces is still reading it
                 finally:
                     os.close(fd)
-        items: dict[str, Item] = {}
-        for bucket in os.listdir(self.objects):
-            if bucket == "partial":
-                continue
-            with contextlib.suppress(OSError), os.scandir(os.path.join(self.objects, bucket)) as it:
-                for entry in it:
-                    if sha256_or_none(entry.name) is None:
-                        continue
-                    st = entry.stat(follow_symlinks=False)
-                    items[entry.name] = Item(entry.name, st.st_size, entry.path, st.st_mtime)
+        items = {item.sha: item for item in map(self._found, self._whole_files().values()) if item}
         with self.lock:
             self._items = items
             self._lru = OrderedDict(((s, None), None) for s, _ in sorted(items.items(), key=lambda kv: kv[1].used))
             self.binaries = sum(i.size for i in items.values())
+
+    def _whole_files(self) -> dict[str, os.DirEntry]:
+        found: dict[str, os.DirEntry] = {}
+        for bucket in os.listdir(self.objects):
+            if bucket == "partial":
+                continue
+            with contextlib.suppress(OSError), os.scandir(os.path.join(self.objects, bucket)) as it:
+                found.update((entry.name, entry) for entry in it if sha256_or_none(entry.name))
+        return found
+
+    @staticmethod
+    def _found(entry: os.DirEntry) -> Item | None:
+        try:
+            st = entry.stat(follow_symlinks=False)
+        except OSError:
+            return None
+        return Item(entry.name, st.st_size, entry.path, st.st_mtime)
+
+    def reconcile(self) -> None:
+        """Hold what the disk does. The daemon this one replaced serves on for
+        as long as a program keeps a file open on it, evicting and storing in
+        the same folders: a file it removed would count as room still to give,
+        and one it left would have no one to give it back. ``collect`` then
+        sorts text from binaries."""
+        with self.lock:
+            known = [item for item in self._items.values() if item.have is None]
+        found = self._whole_files()
+        added = [item for sha, entry in found.items() if sha not in self._items and (item := self._found(entry))]
+        with self.lock:
+            for item in known:
+                if item.sha not in found:
+                    self._forget(item)
+            for item in added:
+                if item.sha not in self._items:
+                    self._items[item.sha] = item
+                    self._lru[(item.sha, None)] = None
+                    self._lru.move_to_end((item.sha, None), last=False)
+                    self.binaries += item.size
+
+    def drop_partials(self) -> None:
+        """The daemon ends: only its memory says which blocks these hold."""
+        with self.lock:
+            for item in [x for x in self._items.values() if x.have is not None]:
+                self._drop(item)
 
     # --- what is held -------------------------------------------------------
 
@@ -209,7 +293,25 @@ class Cache:
             st = os.statvfs(self.root)
         except OSError:
             return RESERVE_MIN
-        return max(RESERVE_MIN, int(st.f_blocks * st.f_frsize * RESERVE_SHARE))
+        return _reserve_of(st)
+
+    @property
+    def budget(self) -> int:
+        """Binaries held at most: as the disk is now, so it grows when other
+        files go."""
+        if self._budget is not None:
+            return self._budget
+        try:
+            st = os.statvfs(self.root)
+        except OSError:
+            return 0
+        return budget_for(st.f_blocks * st.f_frsize, self.free() + self.binaries, shared=self._shared)
+
+    def cushion(self) -> int:
+        """Free bytes binaries leave, and give way to restore. Above the
+        reserve, so a program writing fast has seconds of room left when its
+        files are noticed, and so a save still finds the reserve untouched."""
+        return 2 * self.reserve()
 
     def free(self) -> int:
         try:
@@ -220,19 +322,38 @@ class Cache:
 
     def claim(self, size: int, *, binary: bool = True) -> bool:
         """Set ``size`` bytes aside for a write about to land, under the
-        binary budget (a binary's) and the disk's reserve, both counted with
-        every claim not landed yet, evicting what was used least recently to
-        make room. False when there is no room even then; the caller writes
-        nothing. Given back with ``unclaim``, or by ``landed``."""
+        binary budget and the cushion (a binary's) or the disk's reserve (a
+        text's), counted with every claim not landed yet, evicting what was
+        used least recently to make room. False when there is no room even
+        then; the caller writes nothing. Given back with ``unclaim``, or by
+        ``landed``."""
         with self.lock:
             for _ in range(2):
                 over = self.binaries + self.claimed + size - self.budget if binary else 0
-                short = size + self.reserve() + self.claimed - self.free()
+                keep, left = self.reserve(), self.free() - self.claimed - size
+                short = (self.cushion() if binary else keep) - left
                 if over <= 0 and short <= 0:
                     self.claimed += size
                     return True
-                self._evict(max(over, short), text=short > 0)
+                self._evict(max(over, short), text=keep > left)
             return False
+
+    def yield_room(self) -> int:
+        """Give binaries back when the disk has less free than the cushion:
+        something else on the computer is taking the room. Returns the bytes
+        freed. Text stays: a search reads it all, and it is small."""
+        with self.lock:
+            short = self.cushion() + self.claimed - self.free()
+            if short <= 0 or not self.binaries:
+                return 0
+            freed = self._evict(short, text=False, wanted=True)
+        self.counts["yielded_bytes"] += freed
+        return freed
+
+    def reclaimable(self, where: str) -> int:
+        """Bytes ``yield_room`` would give back, if asked for all, on the disk
+        holding ``where``: none when the cache is on another."""
+        return self.binaries if self._same_disk(where) else 0
 
     def unclaim(self, size: int) -> None:
         with self.lock:
@@ -249,12 +370,11 @@ class Cache:
             except OSError:
                 return 0
             free = st.f_bavail * st.f_frsize
-            keep = max(RESERVE_MIN, int(st.f_blocks * st.f_frsize * RESERVE_SHARE))
-            return max(size + keep - free, 0)
+            return max(size + _reserve_of(st) - free, 0)
         with self.lock:
             short = size + self.reserve() + self.claimed - self.free()
             if short > 0:
-                self._evict(short, text=True)
+                self._evict(short, text=True, wanted=True)
                 short = size + self.reserve() + self.claimed - self.free()
             return max(short, 0)
 
@@ -264,11 +384,13 @@ class Cache:
         except OSError:
             return True
 
-    def _evict(self, need: int, *, text: bool) -> int:
-        """Give back ``need`` bytes: binaries by last use, never one written
-        within ``GRACE_S``, a block a read is about to take or a fetch is
-        filling; then, only when ``text``, text. Returns the bytes freed, as
-        the disk freed them. With ``lock``."""
+    def _evict(self, need: int, *, text: bool, wanted: bool = False) -> int:
+        """Give back ``need`` bytes: binaries by last use, never a block a
+        read is about to take or a fetch is filling; nor, unless the room is
+        ``wanted`` by something other than this cache, a whole file used
+        within ``GRACE_S`` or a block of one being checked; then, only when
+        ``text``, text. Returns the bytes freed, as the disk freed them. With
+        ``lock``."""
         now = time.time()
         freed = 0
         for unit in list(self._lru):
@@ -280,15 +402,16 @@ class Cache:
                 self._lru.pop(unit, None)  # dropped whole earlier in this pass
                 continue
             if i is None:
-                if now - item.used < GRACE_S:
+                if not wanted and now - item.used < GRACE_S:
                     continue
                 freed += self._drop(item)
                 continue
-            if item.using[i] or i in item.fetching or item.finishing:
+            if item.using[i] or i in item.fetching or (item.finishing and not wanted):
                 continue
             span = self.span(item, i)
             if punch(item.fd, i * self.block, span):
                 item.have[i] = 0
+                item.finishing = None
                 del self._lru[unit]
                 self.binaries -= span
                 freed += span
@@ -314,10 +437,21 @@ class Cache:
 
     def _drop(self, item: Item) -> int:
         """Forget ``item`` and remove its file; the binary bytes that frees.
-        Its descriptor closes once no thread uses it. With ``lock``."""
+        With ``lock``."""
+        if not item.gone:
+            with contextlib.suppress(OSError):
+                os.unlink(item.path)
+        return self._forget(item)
+
+    def _forget(self, item: Item) -> int:
+        """Hold ``item`` no more; the binary bytes it counted. Its descriptor
+        closes once no thread uses it. All there is to do for a file found
+        gone: by now its name may be another daemon's new copy. With
+        ``lock``."""
         if item.gone:
             return 0
         item.gone = True
+        item.finishing = None  # a check still reading it would hold its disk
         if self._items.get(item.sha) is item:
             del self._items[item.sha]
         if item.have is None:
@@ -332,8 +466,6 @@ class Cache:
                     self._lru.pop((item.sha, i), None)
             self.binaries -= freed
         self._open.pop(item.sha, None)
-        with contextlib.suppress(OSError):
-            os.unlink(item.path)
         if item.fd is not None and item.users == 0:
             os.close(item.fd)
             item.fd = None
@@ -387,11 +519,14 @@ class Cache:
     def install(self, sha: str, path: str, size: int) -> bool:
         """Take a file already on this disk (a save's bytes, whole and named
         by their sha256) as the content of ``sha``, by a second name: no
-        copy, no fetch back."""
+        copy, no fetch back. Not one with holes: it takes less of the disk
+        than its size, which is what every count here goes by."""
         with self.lock:
             if self.has(sha):
                 return True
         try:
+            if os.stat(path).st_blocks * 512 < size:
+                return False
             os.makedirs(os.path.dirname(self._path(sha)), mode=0o700, exist_ok=True)
             os.link(path, self._path(sha))
         except FileExistsError:
@@ -430,7 +565,7 @@ class Cache:
                 try:
                     item.fd = os.open(item.path, os.O_RDONLY | os.O_CLOEXEC)
                 except FileNotFoundError:
-                    self._drop(item)
+                    self._forget(item)
                     return None
             closing = self._keep_open(item)
             item.users += 1
@@ -556,22 +691,33 @@ class Cache:
     def finish(self, item: Item) -> bool:
         """A partial file whose every block arrived: checked against its
         digest and renamed into place, from then on a whole file. Its blocks
-        are dropped, to be read again, when the bytes are not the file."""
+        are dropped, to be read again, when the bytes are not the file. Called
+        off when the disk needs one of its blocks meanwhile: the rest stay,
+        and the file is checked again once it is all here."""
+        check = object()
         with self.lock:
             if item.gone or item.have is None or item.finishing or not all(item.have):
                 return False
             item.users += 1
-            item.finishing = True
+            item.finishing = check
+
+        def still() -> None:
+            if item.finishing is not check:
+                raise _CalledOff
+
+        digest = None
         try:
-            digest = sha256_fd(item.fd, item.size)
-        except OSError:
-            digest = None
+            digest = sha256_fd(item.fd, item.size, still)
+        except (OSError, _CalledOff):
+            pass
         finally:
-            # Still ``finishing``: eviction keeps off its blocks until the
-            # digest is acted on, below, under the same lock as the rename.
+            # Still ``finishing``: the digest is acted on below, under the
+            # same hold of the lock that finds no block went since.
             self.release(item)
         with self.lock:
-            item.finishing = False
+            if item.finishing is not check:
+                return False
+            item.finishing = None
             if item.gone or item.have is None:
                 return False
             if digest != item.sha:

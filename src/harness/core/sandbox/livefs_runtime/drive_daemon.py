@@ -6,7 +6,7 @@ start, a link swapped over), token file and HTTP client. Its settings are its
 own: kernel caching on for a day, no open calls, and a local copy of every
 text file while the disk has room (see ``drive_ops`` and ``drive_sync``).
 
-    python3 -m livefs drive-start --root R --base-url U [--spaces D]   (a token in LIVEFS_CONFIG, optional)
+    python3 -m livefs drive-start --root R --base-url U [--spaces D] [--shared-disk]   (a token in LIVEFS_CONFIG, optional)
     python3 -m livefs drive-link --root R [--target DST ...]
     python3 -m livefs drive-stop --root R
     python3 -m livefs drive-status
@@ -20,7 +20,6 @@ import argparse
 import contextlib
 import json
 import os
-import shutil
 import socket
 import sys
 import threading
@@ -30,7 +29,7 @@ from dataclasses import dataclass
 
 from . import lifecycle
 from .daemon import call_in_environ, link_folders
-from .drive_cache import Cache
+from .drive_cache import Cache, drop_all
 from .drive_client import DriveClient
 from .drive_journal import Journal
 from .drive_effects import Signals
@@ -51,7 +50,7 @@ from .lifecycle import (
     use_libfuse3,
     write_state,
 )
-from .protocol import CONFIG_ENV
+from .protocol import CONFIG_ENV, DRIVE_RECLAIMABLE
 
 #: How long the kernel keeps what it was told. Nothing here relies on it
 #: running out: the feed invalidates what changed.
@@ -60,11 +59,17 @@ CACHE_S = 24 * 3600.0
 PROBE_TIMEOUT_S = 5
 
 #: How often the daemon writes its status to disk, for a host that finds the
-#: control socket not answering.
+#: control socket not answering, and what a disk reading may count as free.
 STATUS_EVERY_S = 2.0
 
-#: Binaries kept on disk at most, before the least recently read go.
-BINARY_BUDGET = 2 * 1024 * 1024 * 1024
+#: How often the cache is held against what is on the disk
+#: (``Cache.reconcile``): about 2 microseconds a file.
+RECONCILE_EVERY_S = 10.0
+
+#: How often the cache looks whether something else needs its room. The
+#: cushion it refills is 1 GiB on the smallest disk, so this is what keeps a
+#: program writing gigabytes a second from meeting a full one.
+YIELD_EVERY_S = 0.25
 
 #: Requests libfuse runs at once at most. Saves run off the loop, so what
 #: can hold a request on the server is a fetch of bytes not on disk, a
@@ -91,6 +96,7 @@ class DrivePaths(Paths):
     mount: str = MOUNT
     generations: str = GENERATIONS
     private: str = PRIVATE
+    reclaimable: str = DRIVE_RECLAIMABLE
     #: livefs's private directory, whose token this daemon uses too.
     token_dir: str = Paths().private
 
@@ -206,8 +212,8 @@ def link_drive(args, paths: DrivePaths) -> dict:
 
 def stop_drive(args, paths: DrivePaths) -> dict:
     """Remove the links, unmount every generation and remove the mount's
-    link: the feature went off. The store stays, so turning it on again
-    fetches only what changed."""
+    link: the feature went off. What the store holds goes too, since no
+    daemon is left to give its room back; saves still unsent stay."""
     args.target = []
     unlinked = link_drive(args, paths)
     with locked(paths):
@@ -215,11 +221,23 @@ def stop_drive(args, paths: DrivePaths) -> dict:
         with contextlib.suppress(OSError):
             if os.path.islink(paths.mount):
                 os.unlink(paths.mount)
+        with contextlib.suppress(OSError):
+            drop_all(paths.store)
+            os.unlink(paths.reclaimable)
         state = read_state(paths)
         state.pop("code", None)
         state.pop("spaces", None)
         write_state(paths, state)
     return {**unlinked, "ok": True}
+
+
+def drop_if_off(paths: DrivePaths) -> None:
+    """A daemon ends. After ``stop_drive`` it may have gone on for as long as a
+    program held a file open, and what it cached meanwhile has no one left to
+    give it back; replaced, the store is the next daemon's."""
+    with contextlib.suppress(OSError), locked(paths):
+        if not os.path.lexists(paths.mount):
+            drop_all(paths.store)
 
 
 def _ask(paths: DrivePaths, question: dict, timeout: float) -> dict | None:
@@ -317,8 +335,8 @@ class Host:
     ``left``, the ones still unanswered; ``{"op": "status"}`` answers the
     daemon's own account of itself."""
 
-    def __init__(self, ops: DriveFS, sync: Sync, sent: dict, paths: DrivePaths) -> None:
-        self.ops, self.sync, self.sent, self.paths = ops, sync, sent, paths
+    def __init__(self, ops: DriveFS, sync: Sync, sent: dict, paths: DrivePaths, root: str) -> None:
+        self.ops, self.sync, self.sent, self.paths, self.root = ops, sync, sent, paths, root
         #: What the start measured, shown after the loops' own state.
         self.extra: dict = {}
         self._started = time.monotonic()
@@ -354,17 +372,42 @@ class Host:
             "memory": {"rss": rss, "peak": hwm},
         }
 
+    def current(self) -> bool:
+        """Whether the mount's link leads here. A daemon replaced or turned
+        off serves on while a program holds a file open, and speaks for the
+        store no more."""
+        with contextlib.suppress(OSError):
+            return os.readlink(self.paths.mount) == self.sync.mount
+        return False
+
     def write_status(self) -> None:
+        if not self.current():
+            return
+        self._publish(self.paths.status, json.dumps(self.status()))
+        self._publish(self.paths.reclaimable, f"{self.ops.reads.cache.reclaimable(self.root)}\n")
+
+    @staticmethod
+    def _publish(path: str, text: str) -> None:
         # One temp file per thread: the warm-up and the status loop both
         # write it, and a shared one could be published half written.
-        tmp = f"{self.paths.status}.{threading.get_ident()}.tmp"
+        tmp = f"{path}.{threading.get_ident()}.tmp"
         with contextlib.suppress(OSError):
             with open(tmp, "w") as f:
-                json.dump(self.status(), f)
-            os.replace(tmp, self.paths.status)
+                os.fchmod(f.fileno(), 0o644)
+                f.write(text)
+            os.replace(tmp, path)
 
     def keep_status(self, stop: threading.Event) -> None:
+        due = 0.0
         while True:
+            if time.monotonic() >= due and self.current():
+                try:
+                    self.ops.reads.cache.reconcile()
+                    self.sync.collect()
+                except Exception as exc:  # noqa: BLE001 - one bad pass must not end the status
+                    print(f"drive: checking the cache against the disk failed: {exc!r}",
+                          file=sys.stderr, flush=True)
+                due = time.monotonic() + RECONCILE_EVERY_S
             self.write_status()
             if stop.wait(STATUS_EVERY_S):
                 return
@@ -417,6 +460,15 @@ class Host:
                 conn.sendall(json.dumps(answer).encode() + b"\n")
 
 
+def yield_room(cache: Cache, stop: threading.Event) -> None:
+    """Hand the cache's room to whatever else on the computer needs it."""
+    while not stop.wait(YIELD_EVERY_S):
+        try:
+            cache.yield_room()
+        except Exception as exc:  # noqa: BLE001 - one bad pass must not end the watch
+            print(f"drive: giving room back failed: {exc!r}", file=sys.stderr, flush=True)
+
+
 def serve(args, paths: DrivePaths) -> None:
     use_libfuse3()
     from . import mfusepy as fuse
@@ -435,15 +487,9 @@ def serve(args, paths: DrivePaths) -> None:
     ):
         raise RuntimeError("Drive access changed during startup")
     loaded_s = time.monotonic() - t0
-    free = shutil.disk_usage(paths.store).free
-    reserve = settings.get("store_reserve")
     counts: Counter[str] = Counter()
-    cache = Cache(
-        paths.store,
-        int(settings.get("binary_budget") or min(BINARY_BUDGET, free // 5)),
-        int(reserve) if reserve is not None else None,
-        counts=counts,
-    )
+    cache = Cache(paths.store, settings.get("binary_budget"), settings.get("store_reserve"), counts=counts,
+                  shared=args.shared_disk)
     cache.scan()
     journal = Journal(paths.journal)
     notices = Notices(paths.notices)
@@ -475,6 +521,7 @@ def serve(args, paths: DrivePaths) -> None:
             ("feed", sync.follow_feed),
             ("forget", sync.forget_asked),
             ("status", lambda: host.keep_status(stop)),
+            ("yield", lambda: yield_room(cache, stop)),
             ("saver", lambda: ops.saves.run(stop)),
             ("notices", lambda: deliver(notices, client, signals.notice, stop, sent)),
             ("control", lambda: host.serve_control(stop)),
@@ -500,7 +547,7 @@ def serve(args, paths: DrivePaths) -> None:
     # takes them up once it lets go (``Saves.adopt``).
     restored = ops.writes.restore(journal.claim())
     sync = Sync(ops, client, signals, args.mount, stop, warm_bytes=warm_bytes, warm=settings.get("warm", True))
-    host = Host(ops, sync, sent, paths)
+    host = Host(ops, sync, sent, paths, args.root)
     host.extra["manifest_s"] = round(loaded_s, 3)
     sync.collect()
     print(
@@ -532,6 +579,8 @@ def serve(args, paths: DrivePaths) -> None:
     finally:
         stop.set()
         signals.notice.set()
+        cache.drop_partials()
+        drop_if_off(paths)
 
 
 def main() -> int:
@@ -547,6 +596,7 @@ def main() -> int:
     parser.add_argument("--mount")
     parser.add_argument("--base-url")
     parser.add_argument("--spaces")
+    parser.add_argument("--shared-disk", action="store_true")
     parser.add_argument("--gated", action="store_true")
     parser.add_argument("--target", action="append")
     parser.add_argument("--call")
