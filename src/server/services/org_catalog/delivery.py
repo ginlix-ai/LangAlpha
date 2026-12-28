@@ -32,6 +32,9 @@ class CatalogDelivery:
     """
 
     rows: tuple[dict[str, Any], ...] = ()
+    #: False while the account cannot be read, which says nothing about what
+    #: the organization has.
+    known: bool = True
 
     @cached_property
     def names(self) -> frozenset[str]:
@@ -39,6 +42,11 @@ class CatalogDelivery:
 
     def get(self, name: str) -> dict[str, Any] | None:
         return next((r for r in self.rows if r["name"] == name), None)
+
+    def may_hold(self, name: str) -> bool:
+        """Whether ``name`` could be a catalog skill's: asked before dropping
+        what the user chose for it, which nothing brings back."""
+        return not self.known or name in self.names
 
     def take(
         self, own: Iterable[dict[str, Any]]
@@ -63,7 +71,7 @@ async def catalog_delivery(user_id: str) -> CatalogDelivery:
         member = await org_member(user_id, FEATURE)
     except AccountUnknown:
         logger.warning("[org_catalog] account unknown; no catalog skills this turn (user=%s)", user_id)
-        return NO_CATALOG
+        return CatalogDelivery(known=False)
     if member is None:
         return NO_CATALOG
     rows = await db.delivered_versions(

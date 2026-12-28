@@ -13,6 +13,7 @@ Endpoints (user-scoped):
 - GET   /api/v1/mcp/builtin-servers
 - GET   /api/v1/mcp/builtin-servers/{name}/tools
 - PATCH /api/v1/mcp/builtin-servers/{name}/enabled
+- PATCH /api/v1/mcp/builtin-servers/{name}/workspaces
 """
 
 from __future__ import annotations
@@ -27,15 +28,21 @@ from src.server.database.account_disables import (
     set_account_disable,
 )
 from src.server.database.mcp_servers import list_scope_markers_for_user
+from src.server.database.new_workspace_disables import (
+    NewWorkspaceDisables,
+    list_new_workspace_disables,
+)
 from src.server.models.mcp_server import (
     BuiltinServer,
     BuiltinServerList,
     EnabledInput,
 )
+from src.server.models.workspace_selection import WorkspaceSelectionInput
 from src.server.services.mcp_audience import withheld_for
-from src.server.services.mcp_config import builtin_names
+from src.server.services.mcp_config import account_disabled_builtins, builtin_names
 from src.server.services.plugins.bundled import component_owners, server_icon_source
 from src.server.services.plugins.icons import component_mark
+from src.server.services.workspace_selection import ACCOUNT_OFF, apply_workspace_selection
 from src.server.utils.api import CurrentUserId, handle_api_exceptions
 
 logger = logging.getLogger(__name__)
@@ -59,7 +66,8 @@ async def list_builtin_servers(
 
     A separate route from the catalog list on purpose: builtins are config,
     not rows, and the catalog wire shape stays untouched. ``all_scopes`` adds
-    each builtin's per-workspace disable-markers for the "active in" checklist.
+    each builtin's per-workspace disable-markers for the "active in" checklist,
+    and whether new workspaces start with it.
     """
     from src.server import runtime
 
@@ -78,8 +86,12 @@ async def list_builtin_servers(
     registry = get_global_registry()
     connectors = registry.connectors if registry else {}
     marked: dict[str, list[str]] = {}
+    kept_out = NewWorkspaceDisables()
     if all_scopes:
-        for m in await list_scope_markers_for_user(user_id):
+        markers, kept_out = await asyncio.gather(
+            list_scope_markers_for_user(user_id), list_new_workspace_disables(user_id)
+        )
+        for m in markers:
             if m["source"] == "builtin":
                 marked.setdefault(m["name"], []).append(m["workspace_id"])
     servers = []
@@ -106,6 +118,7 @@ async def list_builtin_servers(
                     owner not in disables.bundles if owner is not None else None
                 ),
                 disabled_workspace_ids=sorted(marked.get(s.name, [])),
+                enabled_in_new_workspaces=s.name not in kept_out.servers,
             )
         )
     return BuiltinServerList(servers=servers)
@@ -122,6 +135,20 @@ async def set_builtin_enabled(
     await _require_offered(name, user_id)
     await set_account_disable(user_id, "server", name, disabled=not body.enabled)
     return {"name": name, "enabled": body.enabled}
+
+
+@router.patch("/builtin-servers/{name}/workspaces", status_code=204)
+@handle_api_exceptions("choose workspaces for builtin MCP server", logger)
+async def set_builtin_workspaces(
+    name: str, body: WorkspaceSelectionInput, user_id: CurrentUserId
+) -> None:
+    """Choose the workspaces this builtin is on in, new ones included."""
+    await _require_offered(name, user_id)
+    if body.switches_on and name in await account_disabled_builtins(user_id):
+        raise HTTPException(status_code=409, detail=ACCOUNT_OFF)
+    await apply_workspace_selection(
+        user_id, "builtin", name, body, missing="Unknown builtin server"
+    )
 
 
 @router.get("/builtin-servers/{name}/tools")

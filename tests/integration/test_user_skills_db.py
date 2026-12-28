@@ -13,7 +13,9 @@ import pytest
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
-async def _write(user_id: str, name: str, command: str | None):
+async def _write(
+    user_id: str, name: str, command: str | None, *, workspace_id: str | None = None
+):
     from src.server.database.user_skills import upsert_user_skill
 
     row, _ = await upsert_user_skill(
@@ -26,6 +28,7 @@ async def _write(user_id: str, name: str, command: str | None):
         confirmed=True,
         content_hash=uuid.uuid4().hex,
         archive_key=None,
+        workspace_id=workspace_id,
         archive_blob=b"PK\x05\x06" + b"\x00" * 18,
         archive_bytes=22,
         file_count=1,
@@ -72,19 +75,72 @@ class TestDeleteClearsWorkspaceDisableMarkers:
     ):
         """The markers describe the deleted identity; a later same-name upload
         must not inherit them."""
+        from src.server.database.new_workspace_disables import (
+            list_new_workspace_disables,
+        )
         from src.server.database.user_skills import (
             delete_user_skill,
             list_workspace_skill_disables,
-            set_workspace_skill_disable,
         )
+        from src.server.database.workspace_selection import save_workspace_selection
 
         ws_id = seed_workspace["workspace_id"]
         await _write(test_user_id, "alpha", None)
-        await set_workspace_skill_disable(ws_id, "alpha", True)
+        await save_workspace_selection(
+            test_user_id, "skill", "alpha",
+            workspaces={str(ws_id): False}, new_workspaces=False,
+        )
 
         await delete_user_skill(test_user_id, "alpha")
 
         assert "alpha" not in await list_workspace_skill_disables(ws_id)
+        assert (await list_new_workspace_disables(test_user_id)).skills == frozenset()
+
+    async def test_an_organizations_choice_outlives_the_copy_it_shadows(
+        self, seed_workspace, patched_get_db_connection, test_user_id
+    ):
+        """The organization's skill answers to the name, so what was chosen
+        was chosen for it, not for the copy being deleted."""
+        from src.server.database.new_workspace_disables import (
+            list_new_workspace_disables,
+        )
+        from src.server.database.user_skills import (
+            delete_user_skill,
+            list_workspace_skill_disables,
+        )
+        from src.server.database.workspace_selection import save_workspace_selection
+
+        ws_id = str(seed_workspace["workspace_id"])
+        await _write(test_user_id, "alpha", None)
+        await save_workspace_selection(
+            test_user_id, "skill", "alpha",
+            workspaces={ws_id: False}, new_workspaces=False,
+        )
+
+        await delete_user_skill(test_user_id, "alpha", name_is_orgs=True)
+
+        assert "alpha" in await list_workspace_skill_disables(ws_id)
+        assert (await list_new_workspace_disables(test_user_id)).skills == {"alpha"}
+
+    async def test_account_tier_delete_waits_for_a_workspace_create(
+        self, seed_user, patched_get_db_connection, test_user_id
+    ):
+        """A create holds the user lock while it copies the choice, and its
+        markers are invisible until it commits."""
+        import asyncio
+
+        from src.server.database.user_lock import lock_user_writes
+        from src.server.database.user_skills import delete_user_skill
+
+        await _write(test_user_id, "alpha", None)
+        async with patched_get_db_connection() as conn:
+            async with conn.transaction():
+                async with conn.cursor() as cur:
+                    await lock_user_writes(cur, test_user_id)
+                    delete = asyncio.create_task(delete_user_skill(test_user_id, "alpha"))
+                    done, _ = await asyncio.wait({delete}, timeout=0.3)
+                    assert not done
+        assert (await delete)["name"] == "alpha"
 
     async def test_workspace_scope_delete_keeps_them(
         self, seed_workspace, patched_get_db_connection, test_user_id

@@ -517,6 +517,34 @@ async def test_list_keeps_disabled_builtin_visible(client):
 
 
 @pytest.mark.asyncio
+async def test_list_names_the_plugin_that_ships_a_builtin(client):
+    # The workspace's list groups by plugin. A user's own server that shares a
+    # built-in's name is not that plugin's.
+    ws = _ws()
+    base = _agent_config([_builtin("shipped")])
+    resolved = resolved_mcp(
+        builtins=[_builtin("shipped"), _builtin("loose")],
+        tombstoned=[_user_server(name="mine")],
+        version=6,
+    )
+    owners = ComponentOwners(
+        servers={"shipped": "market-data", "mine": "market-data"}, skills={}
+    )
+    with (
+        patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
+        patch("src.server.runtime.agent_config", base),
+        patch("src.server.app.mcp_servers.resolve_mcp_config", new=AsyncMock(return_value=resolved)),
+        patch("src.server.app.mcp_servers.get_tool_schemas", new=AsyncMock(return_value=[])),
+        patch("src.server.app.mcp_servers.component_owners", return_value=owners),
+    ):
+        resp = await client.get(f"/api/v1/workspaces/{ws['workspace_id']}/mcp/servers")
+
+    assert {s["name"]: s["plugin_name"] for s in resp.json()["servers"]} == {
+        "shipped": "market-data", "loose": None, "mine": None,
+    }
+
+
+@pytest.mark.asyncio
 async def test_list_keeps_a_server_switched_off_here_visible(client):
     # A server tombstoned in this workspace is dropped from the effective set
     # but must still render (greyed, with its toggle) so it can be switched
@@ -1540,7 +1568,7 @@ async def test_patch_disable_builtin_upserts_marker(client):
         patch("src.server.app.mcp_servers.upsert_workspace_server", new=AsyncMock(return_value={})) as up,
         patch("src.server.app.mcp_servers.delete_workspace_server", new=AsyncMock(return_value=True)) as dele,
         patch(
-            "src.server.app.mcp_servers._sync_sandbox_grants_now", new=AsyncMock()
+            "src.server.app.mcp_servers.sync_workspace_grants_now", new=AsyncMock()
         ) as grants,
     ):
         resp = await client.patch(
@@ -1570,7 +1598,7 @@ async def test_patch_enable_builtin_deletes_marker(client):
         patch("src.server.app.mcp_servers.upsert_workspace_server", new=AsyncMock(return_value={})) as up,
         patch("src.server.app.mcp_servers.delete_workspace_server", new=AsyncMock(return_value=True)) as dele,
         patch(
-            "src.server.app.mcp_servers._sync_sandbox_grants_now", new=AsyncMock()
+            "src.server.app.mcp_servers.sync_workspace_grants_now", new=AsyncMock()
         ) as grants,
     ):
         resp = await client.patch(
@@ -1681,7 +1709,7 @@ async def test_patch_enable_user_server_only_where_the_account_runs_it(
             new=AsyncMock(return_value=untombstoned),
         ) as untombstone,
         patch("src.server.app.mcp_servers.delete_workspace_server", new=AsyncMock(return_value=True)) as dele,
-        patch("src.server.app.mcp_servers._sync_sandbox_grants_now", new=AsyncMock()),
+        patch("src.server.app.mcp_servers.sync_workspace_grants_now", new=AsyncMock()),
         patch("src.server.app.mcp_servers.schedule_proactive_apply"),
     ):
         resp = await client.patch(
@@ -1725,7 +1753,7 @@ async def test_patch_enable_refuses_a_server_that_lacks_its_sign_in(
         patch("src.server.database.mcp_servers.get_catalog_server", new=AsyncMock(return_value=catalog)),
         patch("src.server.app.mcp_servers.get_catalog_server", new=AsyncMock(return_value=catalog)),
         patch("src.server.app.mcp_servers.untombstone_user_server", new=untombstone),
-        patch("src.server.app.mcp_servers._sync_sandbox_grants_now", new=AsyncMock()) as synced,
+        patch("src.server.app.mcp_servers.sync_workspace_grants_now", new=AsyncMock()) as synced,
     ):
         resp = await client.patch(
             f"/api/v1/workspaces/{ws['workspace_id']}/mcp/servers/remote_server/enabled",
@@ -1784,7 +1812,7 @@ async def test_patch_disable_never_asks_for_a_sign_in(client, checks):
             new=AsyncMock(return_value=_catalog_row(user_mcp_server_id="u-1")),
         ),
         patch("src.server.app.mcp_servers.tombstone_user_server", new=AsyncMock(return_value=True)),
-        patch("src.server.app.mcp_servers._sync_sandbox_grants_now", new=AsyncMock()),
+        patch("src.server.app.mcp_servers.sync_workspace_grants_now", new=AsyncMock()),
         patch("src.server.app.mcp_servers.schedule_proactive_apply"),
     ):
         resp = await client.patch(
@@ -1825,7 +1853,7 @@ async def test_a_saved_switch_off_answers_success_while_the_account_is_unknown(
             new=AsyncMock(return_value="enabled"),
         ),
         patch(
-            "src.server.app.mcp_servers._sync_sandbox_grants_now",
+            "src.server.app.mcp_servers.sync_workspace_grants_now",
             new=AsyncMock(side_effect=quota_service_unavailable()),
         ),
         patch("src.server.app.mcp_servers.schedule_proactive_apply"),
@@ -1861,7 +1889,7 @@ async def test_patch_disable_user_server_names_the_server_it_read(client, tombst
             "src.server.app.mcp_servers.tombstone_user_server",
             new=AsyncMock(return_value=tombstoned),
         ) as tombstone,
-        patch("src.server.app.mcp_servers._sync_sandbox_grants_now", new=AsyncMock()),
+        patch("src.server.app.mcp_servers.sync_workspace_grants_now", new=AsyncMock()),
         patch("src.server.app.mcp_servers.schedule_proactive_apply"),
     ):
         resp = await client.patch(
@@ -2028,7 +2056,7 @@ async def test_a_toggle_on_home_before_its_first_turn_syncs_grants_without_a_war
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
         patch("src.server.runtime.agent_config", base),
         patch("src.server.app.mcp_servers.upsert_workspace_server", new=AsyncMock(return_value={})),
-        patch("src.server.app.mcp_servers._sync_sandbox_grants_now", new=AsyncMock()) as synced,
+        patch("src.server.app.mcp_servers.sync_workspace_grants_now", new=AsyncMock()) as synced,
         patch("src.server.app.mcp_servers.schedule_proactive_apply") as warm,
     ):
         resp = await client.patch(

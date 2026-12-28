@@ -180,7 +180,7 @@ async def test_a_first_home_turn_upserts_and_starts_the_selection_once(
     assert mock_cursor.execute.call_args[0][1][2:] == ("Home", "unbound")
     selection.lock.assert_awaited_once_with(mock_cursor, "user-1")
     selection.start.assert_awaited_once_with(
-        mock_cursor, "user-1", get_home_workspace_id("user-1")
+        mock_cursor, "user-1", get_home_workspace_id("user-1"), home=True
     )
 
     mock_cursor.fetchone.side_effect = [None, {**row, "inserted": False}]

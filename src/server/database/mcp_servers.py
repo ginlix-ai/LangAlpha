@@ -139,7 +139,7 @@ async def _as_read(cur, user_id: str, rows: list[dict[str, Any]]) -> list[dict[s
     return [_catalog_row_to_dict(row, added) for row in rows]
 
 
-async def _read_catalog_row(cur, user_id: str, name: str) -> dict[str, Any] | None:
+async def read_catalog_row(cur, user_id: str, name: str) -> dict[str, Any] | None:
     """Re-read a catalog row through ``_CATALOG_SELECT``, on the caller's cursor.
 
     Every writer returns its row this way instead of listing columns in its own
@@ -280,7 +280,7 @@ async def create_catalog_server(
                 if enabled:
                     await bump_user_versions(cur, user_id)
                 logger.info(f"[mcp_db] create_catalog_server user_id={user_id} name={name}")
-                return await _read_catalog_row(cur, user_id, name)
+                return await read_catalog_row(cur, user_id, name)
 
 
 async def create_workspace_catalog_server(
@@ -386,7 +386,7 @@ async def update_catalog_server(
                 )
                 if not await cur.fetchone():
                     return None
-                row = await _read_catalog_row(cur, user_id, name)
+                row = await read_catalog_row(cur, user_id, name)
                 # A live (enabled) server changed shape — every workspace of the
                 # user must re-resolve on next acquire.
                 if row["enabled"]:
@@ -491,7 +491,7 @@ async def set_catalog_server_enabled(
                 )
                 if not await cur.fetchone():
                     return None
-                row = await _read_catalog_row(cur, user_id, name)
+                row = await read_catalog_row(cur, user_id, name)
                 await bump_user_versions(cur, user_id)
                 logger.info(
                     f"[mcp_db] set_catalog_server_enabled user_id={user_id} "
@@ -524,7 +524,7 @@ async def set_catalog_server_new_workspace_default(
                 )
                 if not await cur.fetchone():
                     return None
-                row = await _read_catalog_row(cur, user_id, name)
+                row = await read_catalog_row(cur, user_id, name)
                 logger.info(
                     f"[mcp_db] set_catalog_server_new_workspace_default "
                     f"user_id={user_id} name={name} enabled={enabled}"
@@ -807,7 +807,7 @@ async def untombstone_user_server(
                     "SELECT pg_advisory_xact_lock(hashtext(%s::text))",
                     (workspace_id,),
                 )
-                catalog = await _read_catalog_row(cur, user_id, name)
+                catalog = await read_catalog_row(cur, user_id, name)
                 if catalog is None:
                     return "gone"
                 if not runs_on_account(catalog):
@@ -877,16 +877,22 @@ async def start_new_workspace_selection(
     workspace_id: str,
     *,
     like_workspace_id: str | None = None,
+    home: bool = False,
 ) -> None:
     """Switch off, in a workspace being created, what it starts without.
 
-    A new workspace starts without the servers kept out of new ones: a server
-    added from inside a workspace has ``enabled_in_new_workspaces`` off, and
-    its tombstone lands whether the row is live or inert, so the choice holds
-    if it is switched live later. A duplicate (``like_workspace_id``) starts
-    with its source's selection instead: every user server, built-in and
-    organization connector switched off there, whatever the new-workspace
-    default says. A new workspace starts with every organization connector on.
+    A new workspace starts without the servers and skills kept out of new
+    ones: a server added from inside a workspace has
+    ``enabled_in_new_workspaces`` off, and its tombstone lands whether the row
+    is live or inert, so the choice holds if it is switched live later. For a
+    built-in server or a skill the choice is a ``user_new_workspace_disables``
+    row, and lands as the marker the workspace's own switch writes, except in
+    ``home``: Home is not a workspace the user made, and nothing offers to
+    switch a built-in back on there. A duplicate (``like_workspace_id``)
+    starts with its source's selection instead: every user server, built-in,
+    organization connector and skill switched off there, whatever the
+    new-workspace default says. A new workspace starts with every
+    organization connector on.
 
     Runs in the workspace's INSERT transaction, after ``lock_user_writes``.
     No version bump: nothing can have resolved an uncommitted workspace.
@@ -910,6 +916,29 @@ async def start_new_workspace_selection(
             SELECT %(workspace_id)s::uuid, s.name, 'user', FALSE, NULL, NOW(), NOW()
             FROM user_mcp_servers s
             WHERE s.user_id = %(user_id)s AND NOT s.enabled_in_new_workspaces
+            ON CONFLICT (workspace_id, name) DO NOTHING
+            """,
+            params,
+        )
+        if home:
+            return
+        await cur.execute(
+            """
+            INSERT INTO workspace_mcp_servers
+                (workspace_id, name, source, enabled, config, created_at, updated_at)
+            SELECT %(workspace_id)s::uuid, d.name, 'builtin', FALSE, NULL, NOW(), NOW()
+            FROM user_new_workspace_disables d
+            WHERE d.user_id = %(user_id)s AND d.kind = 'server'
+            ON CONFLICT (workspace_id, name) DO NOTHING
+            """,
+            params,
+        )
+        await cur.execute(
+            """
+            INSERT INTO workspace_skill_disables (workspace_id, name)
+            SELECT %(workspace_id)s::uuid, d.name
+            FROM user_new_workspace_disables d
+            WHERE d.user_id = %(user_id)s AND d.kind = 'skill'
             ON CONFLICT (workspace_id, name) DO NOTHING
             """,
             params,
@@ -941,6 +970,16 @@ async def start_new_workspace_selection(
               SELECT 1 FROM user_mcp_servers s
               WHERE s.user_id = %(user_id)s AND s.name = l.name
           )))
+        ON CONFLICT (workspace_id, name) DO NOTHING
+        """,
+        params,
+    )
+    await cur.execute(
+        """
+        INSERT INTO workspace_skill_disables (workspace_id, name)
+        SELECT %(workspace_id)s::uuid, l.name
+        FROM workspace_skill_disables l
+        WHERE l.workspace_id = %(like)s::uuid
         ON CONFLICT (workspace_id, name) DO NOTHING
         """,
         params,

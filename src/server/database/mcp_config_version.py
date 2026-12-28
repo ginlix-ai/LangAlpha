@@ -35,6 +35,23 @@ async def bump_workspace_version(cur, workspace_id: str) -> None:
         )
 
 
+async def bump_workspaces_version(cur, user_id: str, workspace_ids: list[str]) -> None:
+    """``bump_workspace_version`` for several of one user's workspaces."""
+    from src.server.database.home_workspace import (
+        get_home_stand_in_id,
+        get_home_workspace_id,
+    )
+
+    ids = list(workspace_ids)
+    if get_home_workspace_id(user_id) in ids:
+        ids.append(get_home_stand_in_id(user_id))
+    await cur.execute(
+        "UPDATE workspaces SET mcp_config_version = mcp_config_version + 1 "
+        "WHERE workspace_id = ANY(%s::uuid[])",
+        (ids,),
+    )
+
+
 async def bump_user_versions(cur, user_id: str) -> None:
     """Increment mcp_config_version on every workspace of a user (same txn).
 

@@ -75,4 +75,4 @@ async def test_delete_spares_a_plugin_skill_that_took_the_name_after_the_read(
 
     assert resp.status_code == 409
     assert resp.json()["detail"]["code"] == "skill_plugin_owned"
-    assert deletes == [{"hand_made": True}]
+    assert [d["hand_made"] for d in deletes] == [True]
