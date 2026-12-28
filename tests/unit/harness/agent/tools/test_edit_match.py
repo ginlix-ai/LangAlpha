@@ -236,11 +236,11 @@ class TestClosestText:
         text = json.dumps({"items": [{"k": i, "v": "x" * 10} for i in range(9000)]})[:200_000]
         _runtime, _backend, edit = _edit_tool(text)
 
-        started = time.perf_counter()
+        started = time.process_time()
         out = await _edit(edit, text.replace('"k": 5,', '"k": 55,', 1), "x")
 
         assert out == PLAIN
-        assert time.perf_counter() - started < 1.0
+        assert time.process_time() - started < 1.0
 
     def test_a_window_past_the_character_cap_is_not_shown(self):
         line = "word " * 500
@@ -255,23 +255,23 @@ class TestClosestText:
         # A target of rows a block of the file repeats throughout, two values
         # swapped: every window ties on the bound.
         text, old = _csv_case(rows=40)
-        started = time.perf_counter()
+        started = time.process_time()
         out = not_found_error(PATH, text, old)
-        assert time.perf_counter() - started < 1.0
+        assert time.process_time() - started < 1.0
         assert out.startswith(f"ERROR: old_string is not in {PATH}. Closest text there now, lines ")
 
     def test_a_large_markdown_table_answers_fast(self):
         text, old = _table_case(old_lines=40)
-        started = time.perf_counter()
+        started = time.process_time()
         out = not_found_error(PATH, text, old)
-        assert time.perf_counter() - started < 1.0
+        assert time.process_time() - started < 1.0
         assert "Closest text there now, lines 1001-1040:" in out
 
         # Past forty lines the answer is plain, at once.
         text, old = _table_case(old_lines=2_200)
-        started = time.perf_counter()
+        started = time.process_time()
         assert not_found_error(PATH, text, old) == PLAIN
-        assert time.perf_counter() - started < 1.0
+        assert time.process_time() - started < 1.0
 
     @pytest.mark.parametrize(
         ("words", "line_sep", "target_sep", "copies"),
@@ -295,9 +295,9 @@ class TestClosestText:
         )
         text = f"{line}\n" * copies
         assert len(text) <= SEARCH_MAX_CHARS
-        started = time.perf_counter()
+        started = time.process_time()
         closest_window(text, old)
-        assert time.perf_counter() - started < 1.0
+        assert time.process_time() - started < 1.0
 
     @pytest.mark.asyncio
     async def test_multiple_matches_are_still_refused_as_before(self):

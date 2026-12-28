@@ -51,6 +51,10 @@ async function sent() {
   await act(async () => {
     await result.current.handleSendMessage('hello');
   });
+  // A bubble's id is the millisecond it was drawn in: a fork in the same one
+  // would draw its own under the ids it replaces.
+  const drawnBy = Date.now();
+  await waitFor(() => expect(Date.now()).toBeGreaterThan(drawnBy), { interval: 1 });
   return result;
 }
 

@@ -710,7 +710,7 @@ async def test_hand_off_then_wait_across_chunks(shell, computer, monkeypatch):
 @pytest.mark.needs_host("ps")
 @pytest.mark.asyncio
 async def test_a_wait_that_runs_out_is_not_a_failure(shell, computer):
-    spec = computer.spec("sleep 3")
+    spec = computer.spec(f"sleep {_marker()}")
     outcome = await jobs.run_job(shell, spec, 0.5)
     assert isinstance(outcome, jobs.Running)
 
@@ -1134,10 +1134,11 @@ async def test_a_cancelled_wait_is_released(shell, computer):
     wait.cancel()
     with pytest.raises(asyncio.CancelledError):
         await wait
+    await asyncio.gather(*jobs._releasing)  # sent in the background
     Path(gate).touch()
-    await asyncio.sleep(1.5)
+    await _until(lambda: Path(spec.ref.log_path).read_text() == "end\n", 30)
+    await asyncio.sleep(1)
     assert not Path(spec.ref.state_dir, "reaped").exists()
-    assert Path(spec.ref.log_path).read_text() == "end\n"
 
 
 @pytest.mark.asyncio

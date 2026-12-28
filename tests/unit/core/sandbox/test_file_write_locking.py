@@ -144,6 +144,18 @@ class _TruncatingRuntime(_FakeRuntime):
         self.files[path] = content
 
 
+class _MeetingRuntime(_FakeRuntime):
+    """Runs a write only once every other one at ``barrier`` is under way."""
+
+    def __init__(self, barrier: asyncio.Barrier) -> None:
+        super().__init__()
+        self._barrier = barrier
+
+    async def exec(self, command: str, timeout: int | None = None) -> ExecResult:
+        await self._barrier.wait()
+        return await super().exec(command, timeout)
+
+
 def _make_sandbox(runtime: _FakeRuntime):
     from harness.core.sandbox.sandbox import Sandbox
 
@@ -379,13 +391,15 @@ async def test_a_lock_in_use_is_never_evicted():
 async def test_two_sandboxes_sharing_a_path_do_not_serialise():
     # The key is (sandbox id, absolute path): two computers holding the same
     # relative path are unrelated files.
-    runtime_a = _FakeRuntime(delay=0.02)
-    runtime_b = _FakeRuntime(delay=0.02)
+    # Each write waits for the other to be under way, which one behind the
+    # other's lock never is.
+    both = asyncio.Barrier(2)
+    runtime_a = _MeetingRuntime(both)
+    runtime_b = _MeetingRuntime(both)
     sandbox_a = _make_sandbox(runtime_a)
     sandbox_b = _make_sandbox(runtime_b)
     sandbox_b.sandbox_id = "sbx-2"
 
-    start = asyncio.get_running_loop().time()
     await asyncio.wait_for(
         asyncio.gather(
             sandbox_a.awrite_file_text("a.txt", "a"),
@@ -394,7 +408,6 @@ async def test_two_sandboxes_sharing_a_path_do_not_serialise():
         timeout=10,
     )
 
-    assert asyncio.get_running_loop().time() - start < 0.08
     assert runtime_a.max_in_flight == 1
     assert runtime_b.max_in_flight == 1
 
