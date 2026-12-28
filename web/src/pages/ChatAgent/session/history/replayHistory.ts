@@ -50,6 +50,7 @@ import type { PageBudget } from './pageBudget';
 import { applyHistoryToolResult, markSteeredResumeCards, settleResumedInterrupts } from './resumeSettlement';
 import { readStreamFailure } from '../stream/streamFailure';
 import { readStop } from '../stream/stopBubble';
+import { replayedRunTimes, stampReplayedTimes, type ReplayedTimes } from '../stream/runTimes';
 import { readTurnRefusal } from '@/lib/turnRefusal';
 import { applyPlanSnapshot, readPlanSteps } from '../planUpdate';
 
@@ -199,13 +200,13 @@ export async function loadConversationHistory(
     // the replay gives an empty bubble for its attach to take over.
     let runningTurn: number | null = null;
 
-    // When each replayed turn's run settled, keyed by turn. Applied after the
-    // dispatch loop rather than on arrival: the settle time belongs to the
+    // When each replayed turn's run began and settled, keyed by turn. Applied
+    // after the dispatch loop rather than on arrival: the times belong to the
     // turn's LAST assistant bubble, and a steered turn keeps re-pointing its
     // pair at a newer one, so only the finished map knows which bubble is the
     // tail. A live turn's stub carries no stamp — its bubble is settled by the
     // stream instead.
-    const runSettledAtByPair = new Map<number, number>();
+    const runTimesByPair = new Map<number, ReplayedTimes>();
 
     // Track pending HITL interrupts from history to resolve status on next user_message
     const pendingHistoryInterrupts: HistoryInterruptInfo[] = [];
@@ -470,12 +471,8 @@ export async function loadConversationHistory(
         } else {
           runningTurn = event.turn_index!;
         }
-        if (typeof event.run_completed_at === 'string') {
-          const settledAt = Date.parse(event.run_completed_at);
-          if (Number.isFinite(settledAt)) {
-            runSettledAtByPair.set(event.turn_index!, settledAt);
-          }
-        }
+        const times = replayedRunTimes(event);
+        if (times) runTimesByPair.set(event.turn_index!, times);
         // New-turn boundary: the switch suggestion only reflects the most
         // recent turn, so any earlier turn's fallback suggestion is stale.
         rt.setFallbackSuggestion(null);
@@ -914,23 +911,9 @@ export async function loadConversationHistory(
       });
     }
 
-    // Post-process: stamp each settled turn's end on the bubble that closes it.
-    // Paired with the initiating user bubble's timestamp (the query's
-    // created_at) this is the turn's duration. A bubble still streaming is the
-    // live turn the replay ran alongside — the stream owns its stamp.
-    if (runSettledAtByPair.size > 0) {
-      const settledAtByMessageId = new Map<string, number>();
-      for (const [pairIndex, settledAt] of runSettledAtByPair) {
-        const tailId = assistantMessagesByPair.get(pairIndex);
-        if (tailId) settledAtByMessageId.set(tailId, settledAt);
-      }
-      if (settledAtByMessageId.size > 0) {
-        rt.setMessages(prev => prev.map(msg => {
-          if (msg.role !== 'assistant' || msg.isStreaming) return msg;
-          const settledAt = settledAtByMessageId.get(msg.id as string);
-          return settledAt === undefined ? msg : { ...msg, completedAt: settledAt };
-        }));
-      }
+    // Post-process: stamp each settled turn's times on the bubble that closes it.
+    if (runTimesByPair.size > 0) {
+      rt.setMessages(prev => stampReplayedTimes(prev, assistantMessagesByPair, runTimesByPair));
     }
 
     // Post-process: update inline cards for steering_accepted actions to show "Updated"

@@ -9,6 +9,8 @@
 import { edgeBlockOf } from '@/api/errors';
 import { finalizeAssistantMessage } from './finalizeMessage';
 import { endOpenCalls } from './openCalls';
+import { fetchRunTimes } from './fetchRunTimes';
+import type { RunAt } from './runTimes';
 import { holdsContent } from './continuedBubbles';
 import type { StreamEventProcessor } from './processStreamEvent';
 import { noteLiveRun } from '../latestRun';
@@ -67,6 +69,9 @@ export interface ReconnectOptions {
   resetCursor?: boolean;
   idleAbortMs?: number;
   snapshotAtMs?: number;
+  /** When the run began on this browser's clock, for an attach that joins it
+   *  part way (the status's `running_ms`). */
+  clockFrom?: number;
   resetSubagentProjection?: boolean;
   /** Set by the disconnect retry loop for its own attempts: a drop of this
    *  stream, or a failure to open it, is handed to it instead of ending the
@@ -168,7 +173,7 @@ export const releaseStreamOwnership = (rt: RecoveryRuntime) => {
 export const reconnectToStream = async (
   rt: RecoveryRuntime,
   deps: RecoveryDeps,
-  { activeTasks = [], runId, resetCursor = false, idleAbortMs, snapshotAtMs, resetSubagentProjection = true, onDrop, owned, unheardEndIsDrop = false }: ReconnectOptions = {},
+  { activeTasks = [], runId, resetCursor = false, idleAbortMs, snapshotAtMs, clockFrom, resetSubagentProjection = true, onDrop, owned, unheardEndIsDrop = false }: ReconnectOptions = {},
 ) => {
   if (runId) rt.pause.attach(runId);
   // Reconnect targets the LATCHED thread, not the threadId prop: a brand-new
@@ -272,6 +277,7 @@ export const reconnectToStream = async (
     ...createAssistantMessage(assistantMessageId, turnIndex),
     ...(attachedRunId && { replayRunId: attachedRunId }),
     ...(continuedId ? { continues: continuedId } : {}),
+    ...(clockFrom !== undefined && { clockFrom }),
   });
   {
     // Replace trailing empty history assistant message (created by history replay for the
@@ -718,7 +724,7 @@ export const reconnectToStream = async (
       !rt.wasStoppedRef.current &&
       (!abortController.signal.aborted || idleClosed)
     ) {
-      cleanupAfterStreamEnd(rt, deps);
+      cleanupAfterStreamEnd(rt, deps, { runId: attachedRunId });
     } else if (stillActive && !dropped && wasInterruptedRef.current) {
       // A stream that ends on a question or an approval card skips the
       // cleanup, and the server sends no wake for an interrupted summary. The
@@ -1031,7 +1037,8 @@ export const attemptReconnectAfterDisconnect = async (
   // showed, so a later wake for it can still attach.
   if (!rendered && rt.currentRunIdRef.current === latchedRunId) rt.currentRunIdRef.current = null;
 
-  cleanupAfterStreamEnd(rt, deps);
+  // The reload below times the turn.
+  cleanupAfterStreamEnd(rt, deps, { runId: null });
   if (unheard === 'failed') return;
   // The reload rebuilds the turn from the server, from its checkpoint once the
   // run is over and from the run's stream while it is not, so the bubbles on
@@ -1048,9 +1055,14 @@ export const attemptReconnectAfterDisconnect = async (
  * Shared cleanup logic for all stream-end paths (send, reconnect, HITL resume).
  * Resets the session's loading and streaming state and finalizes subagents.
  * Of the messages it touches only the calls still out, which nothing will
- * answer now; each path settles its own bubbles.
+ * answer now; each path settles its own bubbles, ahead of this. `ended` is the
+ * run the stream was of, whose times are read if its closing frame never told
+ * them.
  */
-export const cleanupAfterStreamEnd = (rt: RecoveryRuntime, deps: RecoveryDeps) => {
+export const cleanupAfterStreamEnd = (
+  rt: RecoveryRuntime, deps: RecoveryDeps, ended: RunAt = { runId: rt.currentRunIdRef.current, bubbleId: rt.currentMessageRef.current },
+) => {
+  void fetchRunTimes(rt, rt.threadIdRef.current, ended);
   rt.setMessages(endOpenCalls);
   rt.setIsLoading(false);
   rt.clearTurnStatus();
