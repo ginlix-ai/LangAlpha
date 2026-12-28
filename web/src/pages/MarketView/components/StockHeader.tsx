@@ -59,7 +59,7 @@ const StockHeader = ({ symbol, quote: live, onToggleOverview, onOpenWatchlist, w
   const fmt = (n: number | null | undefined): string => priceOrDash(n, places, locale);
   const hasDayRange = high != null && low != null;
   const sourceLines = useQuoteSourceLines({ symbol, quote: q, wsStatus, wsHasData, wsDataLevel, chartFreshness, barFeeds });
-  const { label, dot, quoteSession } = headerStatus(t, q, { barFeeds, chartFreshness });
+  const { label, rest, dot, quoteSession } = headerStatus(t, q, { barFeeds, chartFreshness });
   const [metricsCollapsed, setMetricsCollapsed] = useState(false);
   const sourceDetailId = useId();
 
@@ -94,7 +94,7 @@ const StockHeader = ({ symbol, quote: live, onToggleOverview, onOpenWatchlist, w
               <span className="stock-data-source stock-data-source--inline" tabIndex={0} aria-describedby={sourceDetailId}>
                 <span className={`data-source-dot data-source-dot--${dot}`} />
                 <span className="data-source-label">
-                  {quoteSession && status !== 'live' ? venueStatusLabel(symbol, label) : label}
+                  {quoteSession && status !== 'live' ? venueStatusLabel(symbol, label) : [label, rest].filter(Boolean).join(' · ')}
                 </span>
                 {quoteSession && status === 'live' && tickAt != null && <span className="data-source-time">{tickTimeFormat(new Date(tickAt), locale)}</span>}
                 <span className="data-source-tooltip" role="tooltip" id={sourceDetailId}>

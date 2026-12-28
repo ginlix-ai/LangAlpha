@@ -279,7 +279,21 @@
     "statusDelayed15m": "延迟 15 分钟",
     "statusLastClose": "收盘价",
     "statusChartLive": "图表实时",
-    "statusMixed": "混合",
+    "quoteState": {
+      "live": "报价实时",
+      "delayed": "报价延迟",
+      "stale": "报价过期",
+      "eod": "报价为收盘价",
+      "incomplete": "报价不完整"
+    },
+    "chartState": {
+      "live": "图表实时",
+      "delayed": "图表延迟",
+      "stale": "图表过期",
+      "eod": "图表至收盘",
+      "incomplete": "图表不完整",
+      "failed": "图表刷新失败"
+    },
     "statusStale": "过期",
     "statusIncomplete": "不完整",
     "statusDelayedMin": "延迟 {{minutes}} 分钟",

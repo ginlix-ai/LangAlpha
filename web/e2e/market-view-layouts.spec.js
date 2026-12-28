@@ -873,7 +873,7 @@ test('mixed intervals keep their own bars, sources and chat windows through save
   await expect(intervals.last()).toHaveAttribute('title', /AAPL · FMP · live.*\nSPY · Yahoo Finance · .*15/);
   await expect(intervals.first()).not.toHaveAttribute('title', /FMP|Yahoo/);
   const badge = page.locator('.legend-lead-status');
-  await expect(badge).toHaveText('Mixed');
+  await expect(badge).toHaveText('Chart delayed');
   await badge.hover();
   const detail = page.locator('.legend-lead-source');
   await expect(detail).toContainText('AAPL 5m: FMP · live');

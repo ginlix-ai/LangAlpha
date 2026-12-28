@@ -39,7 +39,8 @@ export interface Freshness {
   expected_latest?: number | null;
   /** Newest bar/print actually served (Unix ms). */
   actual_latest?: number | null;
-  /** Seconds behind; on a closed venue, the shortfall against the final bar. */
+  /** Seconds behind: for bars, the finished ones not served, in trading time;
+   *  on a closed venue, the shortfall against the final bar. */
   lag_s?: number | null;
   label: 'live' | 'delayed' | 'stale' | 'incomplete' | 'unknown';
   measured: boolean;

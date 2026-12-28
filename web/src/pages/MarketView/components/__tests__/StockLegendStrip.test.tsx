@@ -2,8 +2,10 @@ import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import React from 'react';
 
-import { LegendStats } from '../StockLegendStrip';
+import { LegendLead, LegendStats } from '../StockLegendStrip';
+import { legendLeadDemand } from '../legendLeadShape';
 import { deriveStockQuote, type StockQuoteInputs } from '../../hooks/useStockQuoteModel';
+import type { Freshness } from '@/types/market';
 
 const baseInputs: StockQuoteInputs = {
   symbol: 'AMD',
@@ -76,5 +78,27 @@ describe('LegendStats volume cell', () => {
     render(<LegendStats quote={deriveStockQuote({ ...baseInputs, quoteData: { avgVolume: 2_500_000 } })} />);
     expect(screen.queryByText('V')).not.toBeInTheDocument();
     expect(cellValue('Avg vol 3M')).toBe('2.50M');
+  });
+});
+
+describe('LegendLead split status', () => {
+  const live = { label: 'live', measured: true } as const;
+  const quote = deriveStockQuote({ ...baseInputs, snapshot: { symbol: 'AMD', price: 120.5, freshness: live } });
+  const lead = (chartFreshness: Freshness) => render(
+    <LegendLead symbol="AMD" quote={quote} source={{ wsStatus: 'disconnected', chartFreshness }} />,
+  ).container.querySelector<HTMLElement>('.legend-lead')!;
+
+  it('asks the toolbar for the half that names what is behind, not for the other', () => {
+    const el = lead({ label: 'delayed', measured: true, lag_s: 3600, interval: '1hour' });
+    const rest = el.querySelector<HTMLElement>('.legend-lead-status-rest')!;
+    expect(el.querySelector('.legend-lead-status')).toHaveTextContent('Chart delayed · Quote live');
+    expect(rest).toHaveTextContent('· Quote live');
+    Object.defineProperty(el, 'scrollWidth', { value: 400 });
+    rest.getBoundingClientRect = () => ({ width: 70 }) as DOMRect;
+    expect(legendLeadDemand(el)).toBe(330);
+  });
+
+  it('has no second half when the two agree', () => {
+    expect(lead(live).querySelector('.legend-lead-status-rest')).toBeNull();
   });
 });

@@ -164,17 +164,23 @@ describe('StockHeader measured freshness', () => {
     expect(screen.getByText('Stale')).toBeInTheDocument();
     expect(container.querySelector('.data-source-dot--warning')).toBeInTheDocument();
     rerender(<Header inputs={inputs} barFeeds={[live, { ...stale, symbol: 'SPY' }]} />);
-    expect(screen.getByText('Mixed')).toBeInTheDocument();
+    expect(screen.getByText('Chart stale')).toBeInTheDocument();
     expect(container.querySelector('.data-source-dot--warning')).toBeInTheDocument();
   });
 
-  it('shows Mixed only when freshness differs, including across providers', () => {
+  it('names each side only when their freshness differs, the one behind first', () => {
     const inputs = { snapshot: { symbol: 'AMD', source: 'fmp', price: 120, freshness: measured({}) } };
     const { rerender } = render(<Header inputs={inputs} chartFreshness={measured({ source: 'yfinance' })} />);
-    expect(screen.queryByText('Mixed')).not.toBeInTheDocument();
+    expect(screen.getByText('Realtime')).toBeInTheDocument();
     rerender(<Header inputs={inputs} chartFreshness={measured({ label: 'stale', source: 'yfinance', interval: '5min', lag_s: 3600 })} />);
-    expect(screen.getByText('Mixed')).toBeInTheDocument();
+    expect(screen.getByText('Chart delayed · Quote live')).toBeInTheDocument();
     expect(screen.getByText('Chart: Yahoo Finance · delayed 60 min')).toBeInTheDocument();
+    const feed = { symbol: 'SPY', interval: '5m', failed: true };
+    rerender(<Header inputs={inputs} chartFreshness={measured({ label: 'stale', lag_s: 3600, interval: '5min' })} barFeeds={[feed]} />);
+    expect(screen.getByText('Chart refresh failed · Quote live')).toBeInTheDocument();
+    const lateQuote = { snapshot: { ...inputs.snapshot, freshness: measured({ label: 'delayed', lag_s: 900 }) } };
+    rerender(<Header inputs={lateQuote} chartFreshness={measured({})} />);
+    expect(screen.getByText('Quote delayed · Chart live')).toBeInTheDocument();
     rerender(<Header inputs={inputs} chartFreshness={measured({ label: 'stale', source: 'yfinance', closed: true, lag_s: 3600 })} />);
     expect(screen.getByText('Chart: Yahoo Finance · Stale')).toBeInTheDocument();
   });
