@@ -2495,6 +2495,7 @@ test = [
 [package.dev-dependencies]
 dev = [
     { name = "langalpha-core", extra = ["claude-code", "test"] },
+    { name = "pytest-testmon" },
     { name = "ruff" },
 ]
 
@@ -2599,6 +2600,7 @@ provides-extras = ["dev", "test", "observability", "pdf", "claude-code"]
 [package.metadata.requires-dev]
 dev = [
     { name = "langalpha-core", extras = ["test", "claude-code"] },
+    { name = "pytest-testmon", specifier = ">=2.4.2" },
     { name = "ruff" },
 ]
 
@@ -5013,6 +5015,19 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/59/3c/f9b58e57830e58980dbe8867d0e348f45701d3f3ea065672d448f4366da5/pytest_socket-0.8.0.tar.gz", hash = "sha256:af9bb5f487da72be63573a6194cfac033b6c7a1c1561e150521105970f9e99f2", size = 13912, upload_time = "2026-05-21T16:50:22.552Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/3f/e8/4a8568580bae3dcd678599ed8e86a82d505a44df71c1ced4246c1aa14b4b/pytest_socket-0.8.0-py3-none-any.whl", hash = "sha256:81821ba59f07d7600fe2b551d8714f40b068bd46e8b6704c48664e9d60cdacb8", size = 8414, upload_time = "2026-05-21T16:50:21.022Z" },
+]
+
+[[package]]
+name = "pytest-testmon"
+version = "2.4.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "coverage" },
+    { name = "pytest" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/49/4b/90cd67b95eb31591d687d7c4479aba5d217eadc42c0099d579b3224f92cc/pytest_testmon-2.4.2.tar.gz", hash = "sha256:f0e6f14ca5703c9f4fcacb1a03539c8ba0b468fcf2487e4ebce85314287961b7", size = 50842, upload_time = "2026-12-08T12:32:26.171Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/79/a1/f85447aca8a983160142f7fb3506e05df19fe1815c4db9747b4d2aa998d1/pytest_testmon-2.4.2-py3-none-any.whl", hash = "sha256:db98c302341f6b52c87a6c23c1c0611ec2f635f93d7cf681929cde6df86f49e3", size = 54344, upload_time = "2026-12-08T12:32:24.871Z" },
 ]
 
 [[package]]

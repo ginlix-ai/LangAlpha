@@ -18,13 +18,25 @@ make lint                             # Ruff (backend) + ESLint (frontend)
 uv run python server.py --reload      # backend only, port 8000 (needs DB + Redis)
 cd web && pnpm dev                    # frontend, port 5173
 
-uv run pytest tests/unit/                          # the default run is unit only
-LANGALPHA_TEST_PACKS= uv run pytest tests/unit/    # the same suite with no pack; CI runs it on main and on PRs that touch packs
+make check                            # the unit tests your change can affect, backend and web
+make check-backend                    # one side of it; also make check-web
+make check TESTS="tests/unit/x web/src/y.test.tsx"   # just these files or folders, while you work
+make check-all                        # every backend and web unit test
+LANGALPHA_TEST_PACKS= make check-all               # the same suite with no pack; CI runs it on main and on PRs that touch packs
 uv run pytest -m integration          # real APIs: DB + Redis + API keys
 uv run pytest -m regression           # live market data: a running server + live providers
 cd web && pnpm test                   # Vitest; pnpm test:e2e = Playwright; pnpm typecheck = tsc -b
 make test-chartkit                    # libs/chartkit runs in its own environment
 ```
+
+**Checking a change.** `make check` is the default before you hand a change over. It finds the tests the change can affect, including ones you may not think of, picks the workers, and runs each failure again on its own. What else to run, and when, is your call:
+
+- While you work, run what answers your question. `pytest` or `vitest` directly suits a test or two, `-k` or a debugger. For a folder or more use `TESTS=`: plain `pytest` runs on one process, and neither knows what other worktrees are running.
+- A small run starts at once. A larger one waits up to two minutes for another suite on this machine, then starts beside it. It uses eight workers, or four when it has company or the machine is busy. `CHECK_WAIT=0` skips the wait and `CHECK_WORKERS=8` sets the workers.
+- Most runs take one to five minutes, `make check-all` seven to fifteen. Run it in the background if your tool stops a call sooner. Failures are printed as soon as they are known.
+- It exits non-zero unless every test passed (a pipe through `tail` hides that). The full output and the backend tests it ran (`backend-tests.txt`) are in `.check/`. A test that runs for five minutes is stopped and named as a failure.
+- "Fails on its own" is a real failure, though it may be on `origin/main` too, or a missed time limit on an overloaded machine; the report says when it was. "Fails only among other tests" passed when run alone: name it in your report, since another run of the suite tells you nothing new.
+- A pass covers the tests it picked. The choice can miss code that only runs in a subprocess or that is found by name, as a pack is. The no-pack suite, integration and e2e are not part of it. CI runs those and every unit test on the PR; for a change no CI will run on, `make check-all` is the safer check.
 
 ## The three layers
 

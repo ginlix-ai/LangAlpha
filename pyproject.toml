@@ -258,4 +258,6 @@ dev = [
     "langalpha-core[test,claude-code]",
     # In the group the tests install, so the unit job and `make lint` find it.
     "ruff",
+    # Picks the tests a change can affect for `make check` (scripts/check).
+    "pytest-testmon>=2.4.2",
 ]
