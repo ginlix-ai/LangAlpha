@@ -3,12 +3,12 @@ import type { AutomationCardKind, TriggerFact } from '@/packs/slots/automationCa
 import { formatPriceTrigger, formatRetriggerMode, isPriceTriggerConfig } from './price';
 
 /** The trigger and how it re-arms, with the market when that is not stocks. */
-function priceFacts(config: unknown, t: TFunction): TriggerFact[] {
+function priceFacts(config: unknown, t: TFunction, locale: string): TriggerFact[] {
   const trigger = isPriceTriggerConfig(config) ? config : null;
   return [
     {
       label: t('toolArtifact:trigger'),
-      value: formatPriceTrigger(trigger, t),
+      value: formatPriceTrigger(trigger, t, locale),
       tag: trigger?.market === 'index' ? t('automation:marketIndex') : null,
     },
     { label: t('toolArtifact:retrigger'), value: formatRetriggerMode(trigger, t) },

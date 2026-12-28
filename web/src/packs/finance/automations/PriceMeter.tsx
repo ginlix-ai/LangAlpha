@@ -2,14 +2,17 @@ import React from 'react';
 import { TickerLabel } from '@/components/TickerLogo';
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
-import { fixed2, signedFixed2 } from '@/lib/format';
+import { signedFixed2 } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import type { MeterReading } from './price';
+import { formatLevel, formatQuoted, type MeterReading } from './price';
 import '@/pages/Automations/components/MeterTrack.css';
 import './PriceMeter.css';
 
-function formatValue(reading: MeterReading, v: number, locale: string): string {
-  return reading.unit === 'pct' ? `${signedFixed2(v, locale)}%` : fixed2(v, locale);
+/** Where the value stands and where it fires, each in the reading's own unit. */
+function formatEnds(reading: MeterReading, locale: string): [current: string, threshold: string] {
+  const { current, threshold } = reading;
+  if (reading.unit === 'pct') return [`${signedFixed2(current, locale)}%`, `${signedFixed2(threshold, locale)}%`];
+  return [formatQuoted(current, reading.listed, locale), formatLevel(threshold, reading.listed, locale)];
 }
 
 /**
@@ -31,6 +34,7 @@ export function PriceMeter({ reading, symbol }: { reading: MeterReading; symbol:
   const cur = pos(current);
   const thr = pos(threshold);
   const met = reading.remaining <= 0;
+  const [now, fires] = formatEnds(reading, locale);
 
   return (
     <div className="automation-meter">
@@ -47,9 +51,9 @@ export function PriceMeter({ reading, symbol }: { reading: MeterReading; symbol:
       {/* Each number sits at the end of the track its mark is on. */}
       <div className={cn('automation-mono automation-meter-scale', cur > thr && 'flex-row-reverse')}>
         <span>
-          <TickerLabel symbol={symbol} className="text-[var(--color-text-secondary)]" /> {formatValue(reading, current, locale)}
+          <TickerLabel symbol={symbol} className="text-[var(--color-text-secondary)]" /> {now}
         </span>
-        <span>{t('automation:firesAt', { value: formatValue(reading, threshold, locale) })}</span>
+        <span>{t('automation:firesAt', { value: fires })}</span>
       </div>
     </div>
   );

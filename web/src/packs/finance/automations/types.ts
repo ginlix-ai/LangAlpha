@@ -20,6 +20,9 @@ export interface PriceTriggerConfig {
  *  the level and the cooldown, stay strings until the body reads them. */
 export interface PriceFormFields {
   price_symbol: string;
+  /** The saved symbol where the config itself calls it an index, which its
+   *  name alone may not say (HSI). Not a field: the form only carries it. */
+  price_index_symbol: string | null;
   price_condition_type: PriceCondition['type'];
   price_value: string;
   price_reference: NonNullable<PriceCondition['reference']>;

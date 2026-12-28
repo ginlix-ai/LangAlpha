@@ -48,7 +48,7 @@ class PriceConditionType(str, Enum):
 class PriceCondition(BaseModel):
     """A single price condition to evaluate."""
     type: PriceConditionType
-    value: float = Field(..., gt=0, description="Threshold: dollar amount or percentage")
+    value: float = Field(..., gt=0, description="Threshold: a price in the listing's own currency, or a percentage")
     reference: Literal["previous_close", "day_open"] = Field(
         default="previous_close",
         description="Reference price for percentage conditions",

@@ -60,7 +60,7 @@ type Pairs = Array<readonly [string, React.ReactNode] | null | false>;
  *  a schedule with its cron line and the next run. */
 function planPairs(auto: Automation, t: TFunction, locale: string): Pairs {
   if (auto.triggerType && triggerKind(auto.triggerType)) {
-    return (cardKind(auto.triggerType)?.facts?.(auto.triggerConfig, t) ?? []).map((fact) => {
+    return (cardKind(auto.triggerType)?.facts?.(auto.triggerConfig, t, locale) ?? []).map((fact) => {
       const value = <Qualified value={fact.value} aside={fact.tag && <TermTag>{fact.tag}</TermTag>} />;
       return [fact.label, value] as const;
     });

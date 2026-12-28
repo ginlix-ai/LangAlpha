@@ -164,7 +164,16 @@ export function formatMoney(
 }
 
 /**
- * A quote strip's figure: {@link formatMoney} bare and ungrouped, two places
+ * What {@link formatMoney} prints ahead of a figure in this currency (`CN¥` in
+ * en-US, `¥` in zh-CN), for a field that shows it apart from the number typed.
+ * Empty for an index.
+ */
+export function currencyMark(code: string | null, locale: string): string {
+  return formatMoney(0, code, locale, { decimals: 0 }).replace('0', '').trim();
+}
+
+/**
+ * A quote strip's figure:{@link formatMoney} bare and ungrouped, two places
  * and up to the listing's `quotePlaces` where the figure has them, so a price
  * quoted finer than cents keeps its digits (`0.0483`, `1.1725`).
  */

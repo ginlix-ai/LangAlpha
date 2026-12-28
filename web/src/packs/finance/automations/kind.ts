@@ -10,10 +10,10 @@ export const priceKind: TriggerKindEntry = {
   place: 'end',
   labelKey: 'automation:triggerPrice',
   listens: true,
-  line: (config, t) => formatPriceTrigger(asPrice(config), t),
-  sentence: (config, t) =>
+  line: (config, t, locale) => formatPriceTrigger(asPrice(config), t, locale),
+  sentence: (config, t, locale) =>
     t('automation:sentenceWatching', {
-      condition: formatPriceTrigger(asPrice(config), t),
+      condition: formatPriceTrigger(asPrice(config), t, locale),
       retrigger: formatRetriggerMode(asPrice(config), t),
     }),
 };
