@@ -1,7 +1,7 @@
 import React from 'react';
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
-import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
+import { QueryClientProvider, type QueryClient, focusManager } from '@tanstack/react-query';
 import type { ReplayFeed } from '../replayFeed';
 import { createTestQueryClient } from '@/test/utils';
 import { queryKeys } from '@/lib/queryKeys';
@@ -40,6 +40,7 @@ describe('a replay feed', () => {
     await waitFor(() => expect(a.result.current?.feed?.title).toBe('run in ws-a'));
     await waitFor(() => expect(b.result.current?.feed?.title).toBe('run in ws-b'));
     expect(load).toHaveBeenCalledTimes(2);
+    expect(a.result.current!.account).not.toBe(b.result.current!.account);
   });
 
   it('asks nothing until the server has said which packs it runs', async () => {
@@ -84,4 +85,90 @@ describe('a replay feed', () => {
     const failed = renderHook(() => useReplayFeed({ ...ASK, ref: 'run-13' }, 'ws'), { wrapper: wrap(c) });
     await waitFor(() => expect(failed.result.current).toEqual({ account: expect.any(String), status: 'error', feed: null, error: null }), { timeout: 3000 });
   });
+});
+
+describe('a feed of an account still going on', () => {
+  const open = (title: string, refresh = 30): ReplayFeed => ({ ...feed(title), open: { since: 1, asOf: 1, refresh } });
+
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('is asked again by its own refresh, and not once it has stopped', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    load.mockResolvedValueOnce(open('first')).mockResolvedValueOnce(open('second')).mockResolvedValue(feed('settled'));
+    const c = client(['finance']);
+    const { result } = renderHook(() => useReplayFeed(ASK, 'ws'), { wrapper: wrap(c) });
+    await waitFor(() => expect(result.current?.feed?.title).toBe('first'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(29_000); });
+    expect(load).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    await waitFor(() => expect(result.current?.feed?.title).toBe('second'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    await waitFor(() => expect(result.current?.feed?.title).toBe('settled'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it('is asked again on coming back to the page, once its time has passed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    load.mockResolvedValueOnce(open('first', 600)).mockResolvedValue(open('second', 600));
+    const c = client(['finance']);
+    const { result } = renderHook(() => useReplayFeed(ASK, 'ws'), { wrapper: wrap(c) });
+    await waitFor(() => expect(result.current?.feed?.title).toBe('first'));
+    const away = async (ms: number) => {
+      act(() => focusManager.setFocused(false));
+      await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      act(() => focusManager.setFocused(true));
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    };
+    await away(60_000);
+    expect(load).toHaveBeenCalledTimes(1);
+    // Past the tick at 600 s, which a page behind others skips, and well before the next.
+    await away(600_000);
+    expect(load).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(result.current?.feed?.title).toBe('second'));
+    focusManager.setFocused(undefined);
+  });
+
+  it('keeps what it had when asking again fails, and says so until an ask is answered', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    load.mockResolvedValueOnce(open('first', 10)).mockRejectedValue(new Error('socket closed'));
+    const c = client(['finance']);
+    const { result } = renderHook(() => useReplayFeed(ASK, 'ws'), { wrapper: wrap(c) });
+    await waitFor(() => expect(result.current?.feed?.title).toBe('first'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    await waitFor(() => expect(load.mock.calls.length).toBeGreaterThan(1));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(result.current).toMatchObject({ status: 'ready', stale: true, feed: open('first', 10) });
+    load.mockReset().mockResolvedValue(open('second', 10));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    await waitFor(() => expect(result.current).toMatchObject({ status: 'ready', stale: false, feed: open('second', 10) }));
+  });
+});
+
+it('keeps the object of an unchanged answer, and says when it came, so the bars are asked again', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  // A new object each time, equal to the last.
+  const open = (): ReplayFeed => ({ ...feed('run'), open: { since: 1, asOf: 1, refresh: 10 } });
+  load.mockImplementation(() => Promise.resolve(open()));
+  const c = client(['finance']);
+  const { result } = renderHook(() => useReplayFeed(ASK, 'ws'), { wrapper: wrap(c) });
+  await waitFor(() => expect(result.current?.feed).toBeTruthy());
+  const first = result.current!;
+  await act(async () => { await vi.advanceTimersByTime(10_000); });
+  await waitFor(() => expect(result.current!.updatedAt).toBeGreaterThan(first.updatedAt!));
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(result.current!.feed).toBe(first.feed);
+  vi.useRealTimers();
+});
+
+it('keeps the object of a finished feed read again unchanged, so its replay does not start over', async () => {
+  load.mockImplementation(() => Promise.resolve(feed('run')));
+  const c = client(['finance']);
+  const { result } = renderHook(() => useReplayFeed(ASK, 'ws'), { wrapper: wrap(c) });
+  await waitFor(() => expect(result.current?.feed).toBeTruthy());
+  const first = result.current!.feed;
+  await act(async () => { await c.refetchQueries({ queryKey: queryKeys.chartReplay.feed('ws', ASK.source, ASK.ref) }); });
+  expect(load).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(result.current!.feed).toBe(c.getQueryData(queryKeys.chartReplay.feed('ws', ASK.source, ASK.ref))));
+  expect(result.current!.feed).toBe(first);
 });
