@@ -38,6 +38,7 @@
     "done": "完成",
     "failed": "失败",
     "language": "语言",
+    "languageNotSaved": "语言未能保存到你的账户，下次打开应用时可能会变回原来的语言。",
     "languageCurrent": "语言：{{language}}",
     "optional": "（可选）",
     "sortable": {

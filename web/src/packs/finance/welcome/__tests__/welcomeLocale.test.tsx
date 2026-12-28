@@ -7,6 +7,7 @@
  * nothing of the kind.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runAuthResets } from '@/lib/authResets';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
@@ -130,6 +131,8 @@ function clearLocaleCookie() {
 }
 
 beforeEach(async () => {
+  // A language picked in one test would hold until the next sign-out.
+  runAuthResets();
   mockUser = { user_id: 'u1', locale: null };
   localStorage.clear();
   clearLocaleCookie();
@@ -246,13 +249,20 @@ describe('the language the account keeps when the flow ends', () => {
     expect(updateCurrentUser).toHaveBeenCalledTimes(1);
   });
 
-  it('Skip saves it over a different one', async () => {
-    mockUser = { user_id: 'u1', locale: 'en-US' };
-    setLocaleCookie('zh-CN');
-    await act(() => i18n.changeLanguage('zh-CN'));
-    renderFlow();
+  it('Skip leaves a different one alone, which another device can have picked since', async () => {
+    mockUser = { user_id: 'u1', locale: 'zh-CN' };
+    const { onSkip } = renderFlow();
     fireEvent.click(screen.getByTestId('welcome-exit'));
-    await waitFor(() => expect(updateCurrentUser).toHaveBeenCalledWith({ locale: 'zh-CN' }));
+    expect(onSkip).toHaveBeenCalledTimes(1);
+    await act(async () => {});
+    expect(updateCurrentUser).not.toHaveBeenCalled();
+  });
+
+  it('Skip saves the language on screen, not a cookie changed elsewhere', async () => {
+    renderFlow();
+    setLocaleCookie('zh-CN');
+    fireEvent.click(screen.getByTestId('welcome-exit'));
+    await waitFor(() => expect(updateCurrentUser).toHaveBeenCalledWith({ locale: 'en-US' }));
   });
 
   it('Skip saves nothing when the account already holds that language', async () => {

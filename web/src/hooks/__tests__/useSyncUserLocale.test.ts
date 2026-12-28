@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { useSyncUserLocale } from '../useSyncUserLocale';
+import { applyLocale } from '../useLocaleChoice';
+import { runAuthResets } from '../../lib/authResets';
 import { getLocaleCookie, setLocaleCookie } from '../../lib/locale';
 
 vi.mock('../useUser', () => ({
@@ -46,61 +48,57 @@ describe('useSyncUserLocale', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearLocaleCookie();
+    // A pick or an account's language holds until the next sign-out.
+    runAuthResets();
     mockI18n = makeI18n('en-US');
     mockUseTranslation.mockReturnValue({ i18n: mockI18n });
   });
 
-  it('seeds locale from the server on first render (no cookie yet)', async () => {
+  it.each([null, 'en-US'])("opens in the account's language over this browser's (%s)", async (cookie) => {
+    if (cookie) setLocaleCookie(cookie);
     mockUseUser.mockReturnValue({ user: { locale: 'zh-CN' } });
 
     renderHook(() => useSyncUserLocale());
 
-    await waitFor(() => expect(mockI18n.changeLanguage).toHaveBeenCalledTimes(1));
-    expect(mockI18n.changeLanguage).toHaveBeenCalledWith('zh-CN');
+    await waitFor(() => expect(mockI18n.language).toBe('zh-CN'));
     expect(getLocaleCookie()).toBe('zh-CN');
   });
 
-  it('does not re-apply when user.locale changes after the first sync (regression: locale race)', async () => {
-    mockUseUser.mockReturnValue({ user: { locale: 'zh-CN' } });
+  it('keeps a pick made here over an account read that is older', async () => {
+    mockUseUser.mockReturnValue({ user: null });
+    const first = renderHook(() => useSyncUserLocale());
+    await applyLocale(mockI18n, 'zh-CN');
 
-    const { rerender } = renderHook(() => useSyncUserLocale());
+    mockUseUser.mockReturnValue({ user: { locale: 'en-US' } });
+    first.rerender();
+    // Another page mounts the hook afresh, as Welcome handing over to the app does.
+    first.unmount();
+    renderHook(() => useSyncUserLocale());
 
-    await waitFor(() => expect(mockI18n.changeLanguage).toHaveBeenCalledTimes(1));
+    expect(mockI18n.language).toBe('zh-CN');
     expect(getLocaleCookie()).toBe('zh-CN');
+  });
 
-    // Stale /users/me refetch returns the prior server value after a local pick.
+  it('follows the next account after a switch', async () => {
+    mockUseUser.mockReturnValue({ user: { locale: 'zh-CN' } });
+    const { rerender } = renderHook(() => useSyncUserLocale());
+    await waitFor(() => expect(mockI18n.language).toBe('zh-CN'));
+
+    runAuthResets();
     mockUseUser.mockReturnValue({ user: { locale: 'en-US' } });
     rerender();
 
-    // Latch holds: no second changeLanguage, cookie untouched.
-    expect(mockI18n.changeLanguage).toHaveBeenCalledTimes(1);
-    expect(getLocaleCookie()).toBe('zh-CN');
+    await waitFor(() => expect(mockI18n.language).toBe('en-US'));
   });
 
-  it('an existing cookie wins — the DB value does not override it', () => {
-    setLocaleCookie('en-US');
-    mockUseUser.mockReturnValue({ user: { locale: 'zh-CN' } });
+  it.each([null, 'fr-FR'])("leaves this browser's language when the account has %s", (locale) => {
+    setLocaleCookie('zh-CN');
+    mockI18n.language = 'zh-CN';
+    mockUseUser.mockReturnValue({ user: { locale } });
 
     renderHook(() => useSyncUserLocale());
 
     expect(mockI18n.changeLanguage).not.toHaveBeenCalled();
-    expect(getLocaleCookie()).toBe('en-US');
-  });
-
-  it('seeds the cookie even when i18n already matches (no changeLanguage needed), and latches', () => {
-    mockUseUser.mockReturnValue({ user: { locale: 'en-US' } });
-
-    const { rerender } = renderHook(() => useSyncUserLocale());
-
-    // i18n.language already 'en-US' → no changeLanguage, but the cookie is seeded.
-    expect(mockI18n.changeLanguage).not.toHaveBeenCalled();
-    expect(getLocaleCookie()).toBe('en-US');
-
-    // Latch blocks a later differing refetch.
-    mockUseUser.mockReturnValue({ user: { locale: 'zh-CN' } });
-    rerender();
-
-    expect(mockI18n.changeLanguage).not.toHaveBeenCalled();
-    expect(getLocaleCookie()).toBe('en-US');
+    expect(getLocaleCookie()).toBe('zh-CN');
   });
 });

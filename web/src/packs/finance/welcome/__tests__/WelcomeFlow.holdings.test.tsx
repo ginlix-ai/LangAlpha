@@ -34,7 +34,6 @@ vi.mock('@/pages/Dashboard/utils/api', async (importOriginal) => ({
   listWatchlists: async () => ({ watchlists: [] }),
   listWatchlistItems: async () => ({ items: [] }),
 }));
-vi.mock('@/hooks/useSyncUserLocale', async () => (await import('./welcomeHarness')).syncUserLocaleMock());
 vi.mock('@/hooks/useUser', async () => (await import('./welcomeHarness')).userMock());
 vi.mock('@/pages/Onboarding/OnboardingProvider', async () => (await import('./welcomeHarness')).onboardingProviderMock());
 vi.mock('@/hooks/useSymbolSearch', () => ({

@@ -24,7 +24,6 @@ import { homeWorkspaceQuery, resolveChatWorkspace } from '@/hooks/useHomeWorkspa
 import { waitForServerTools } from '@/hooks/useMcpServers';
 import { useLocale } from '@/hooks/useLocale';
 import { useKeepAccountLocale } from '@/hooks/useLocaleChoice';
-import { useSyncUserLocale } from '@/hooks/useSyncUserLocale';
 import { useUpdatePreferences } from '@/hooks/useUpdatePreferences';
 import { useUser } from '@/hooks/useUser';
 import { formatList } from '@/lib/format';
@@ -87,7 +86,6 @@ const PLACEHOLDER_NAME = 'Local User';
  * else the first.
  */
 export default function Welcome() {
-  useSyncUserLocale();
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const { user } = useUser();

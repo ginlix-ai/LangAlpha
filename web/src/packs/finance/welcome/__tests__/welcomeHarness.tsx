@@ -229,7 +229,6 @@ export async function userApiMock(importOriginal: () => Promise<typeof import('@
   };
 }
 
-export const syncUserLocaleMock = () => ({ useSyncUserLocale: () => {} });
 export const userMock = () => ({ useUser: () => ({ user: { user_id: 'u1' } }) });
 export const onboardingProviderMock = () => ({ useOnboarding: () => ({ skipWelcome: () => {} }) });
 

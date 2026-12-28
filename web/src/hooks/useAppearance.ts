@@ -131,7 +131,7 @@ export function useAppearance() {
 }
 
 /**
- * Mounted once while signed in (AppearanceSync in App, which every signed-in
+ * Mounted once while signed in (AccountSync in App, which every signed-in
  * page renders under, setup and welcome included): brings this browser's look
  * in line with the account's once preferences load, and again whenever the
  * account's value changes (another device, a save rolled back, a reset). An

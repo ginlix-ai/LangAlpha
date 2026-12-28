@@ -51,7 +51,6 @@ vi.mock('@/components/ui/use-toast', async () => {
 vi.mock('@/api/user', async (importOriginal) =>
   (await import('./welcomeHarness')).userApiMock(importOriginal),
 );
-vi.mock('@/hooks/useSyncUserLocale', async () => (await import('./welcomeHarness')).syncUserLocaleMock());
 vi.mock('@/hooks/useUser', async () => (await import('./welcomeHarness')).userMock());
 vi.mock('@/pages/Onboarding/OnboardingProvider', async () => (await import('./welcomeHarness')).onboardingProviderMock());
 // The brokers' cards and a connect's round trip have their own tests

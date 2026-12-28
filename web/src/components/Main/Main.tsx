@@ -4,7 +4,6 @@ import type { QueryClient } from '@tanstack/react-query';
 import PageLoading from '@/components/PageLoading/PageLoading';
 import { isFeatureEnabled, useFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
 import { useServerPacks } from '@/hooks/useServerPacks';
-import { useSyncUserLocale } from '@/hooks/useSyncUserLocale';
 import { ContextOverflowPill } from '@/components/ui/ContextOverflowPill';
 import NetworkBanner from '@/components/NetworkBanner/NetworkBanner';
 import RulesUnknownBanner from '@/components/organization/RulesUnknownBanner';
@@ -163,7 +162,6 @@ export function LegacyConnectorsRedirect() {
 
 function Main() {
   const location = useLocation();
-  useSyncUserLocale();
   usePreferencesSync();
   useWarmSections();
   // A pack the server does not run has no pages here: its addresses go where unknown ones go.

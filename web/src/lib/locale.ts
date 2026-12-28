@@ -62,6 +62,8 @@ export async function switchLocale(i18n: LocaleSwitcher, locale: Locale): Promis
   // over, a later page fetches its copy in one language, not in every one this
   // tab has shown.
   i18n.options.preload = [locale];
+  // Already here; asking has still called off a switch waiting on its catalog.
+  if (i18n.language === locale) return;
   const inUse = [i18n.options.ns ?? 'translation'].flat();
   await i18n.loadNamespaces(inUse);
   if (requested !== locale) return;

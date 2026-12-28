@@ -1,5 +1,5 @@
 /**
- * The account's look is applied on every signed-in page, the setup wizard and
+ * The account's language and look are applied on every signed-in page, the setup wizard and
  * the welcome flow included, which render outside Main.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,8 +8,15 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-const h = vi.hoisted(() => ({ mounts: 0, loggedIn: true }));
+const h = vi.hoisted(() => ({ mounts: 0, languageMounts: 0, loggedIn: true }));
 
+vi.mock('@/hooks/useSyncUserLocale', () => ({
+  useSyncUserLocale: () => {
+    useEffect(() => {
+      h.languageMounts += 1;
+    }, []);
+  },
+}));
 vi.mock('@/hooks/useAppearance', () => ({
   useSyncAppearance: () => {
     useEffect(() => {
@@ -50,10 +57,11 @@ function renderAt(path: string) {
 
 beforeEach(() => {
   h.mounts = 0;
+  h.languageMounts = 0;
   h.loggedIn = true;
 });
 
-describe('the appearance sync', () => {
+describe('the account sync', () => {
   it.each([
     ['/setup/method', 'setup wizard'],
     ['/welcome', 'welcome flow'],
@@ -62,11 +70,13 @@ describe('the appearance sync', () => {
     renderAt(path);
     expect(await screen.findByText(page)).toBeInTheDocument();
     expect(h.mounts).toBe(1);
+    expect(h.languageMounts).toBe(1);
   });
 
   it('does not run signed out', () => {
     h.loggedIn = false;
     renderAt('/dashboard');
     expect(h.mounts).toBe(0);
+    expect(h.languageMounts).toBe(0);
   });
 });
