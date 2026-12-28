@@ -416,5 +416,15 @@ describe('feed replay', () => {
     expect(screen.getByText('Loading the replay…')).toBeTruthy();
     act(() => session.setRequest({ account: 'run-12', feed: null, status: 'error', onExit: () => {} }));
     expect(screen.getByText('This replay could not be loaded.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('offers to read a failed feed again where that could help', () => {
+    const { session } = setup();
+    act(() => session.setRequest({ account: 'run-12', feed: null, status: 'error', onExit: null }));
+    const onRetry = vi.fn();
+    render(<ReplayTransport session={session} colors={COLORS} onRetry={onRetry} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(onRetry).toHaveBeenCalledOnce();
   });
 });

@@ -22,6 +22,8 @@ interface Props {
   futureToggle?: boolean;
   /** The chart is too narrow for one row (`NARROW_CHART`). */
   narrow?: boolean;
+  /** Beside an error, reads what failed again. */
+  onRetry?(): void;
   /** Answer the replay's keys; off while the host is hidden, so only the replay in front takes them. */
   keys?: boolean;
   /** The chart is among a page's own content, which scrolls by the same keys: they are the replay's only on its chart (`isOnChart`). */
@@ -73,7 +75,7 @@ function Pick({ label, shown, value, onPick, children }: {
  * stretch, and its value names the stretch at the playhead, or that there is
  * no account there.
  */
-export function ReplayTransport({ session, colors, symbols, onSymbol, futureToggle = true, narrow = false, keys = true, embedded = false, exit = true }: Props): React.ReactElement {
+export function ReplayTransport({ session, colors, symbols, onSymbol, onRetry, futureToggle = true, narrow = false, keys = true, embedded = false, exit = true }: Props): React.ReactElement {
   const { t } = useTranslation();
   const locale = useLocale();
   const s = useSyncExternalStore(session.subscribe, session.getState);
@@ -136,7 +138,12 @@ export function ReplayTransport({ session, colors, symbols, onSymbol, futureTogg
   ) : (
     <div key="strip" className="replay-status">
       {s.status === 'error'
-        ? <span className="replay-down">{replayErrorText(t, s)}</span>
+        ? (
+          <>
+            <span className="replay-down">{replayErrorText(t, s)}</span>
+            {onRetry && <button type="button" className="chart-tool-btn replay-text-btn tap-target" onClick={onRetry}>{t('common.retry')}</button>}
+          </>
+        )
         : <TextShimmer as="span" duration={1.5}>{t('marketView:replay.loading')}</TextShimmer>}
     </div>
   );

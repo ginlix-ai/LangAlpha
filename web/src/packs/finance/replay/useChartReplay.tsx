@@ -315,6 +315,7 @@ export function useChartReplay({
   ) : null;
   const transport = active ? (
     <ReplayTransport session={session} colors={colors} futureToggle={futureToggle} narrow={narrow} keys={hostActive} embedded={embedded} exit={canExit}
+      onRetry={feedMode && request?.status === 'error' ? request.onRetry : undefined}
       symbols={feedMode ? request?.feed?.symbols : undefined} onSymbol={feedMode ? request?.onSymbol : undefined} />
   ) : null;
   const readout = active && feedMode ? <ReplayReadout session={session} narrow={narrow} priceFormat={priceFormat} /> : null;

@@ -83,7 +83,11 @@ describe('a replay feed', () => {
 
     load.mockRejectedValue(new Error('socket closed'));
     const failed = renderHook(() => useReplayFeed({ ...ASK, ref: 'run-13' }, 'ws'), { wrapper: wrap(c) });
-    await waitFor(() => expect(failed.result.current).toEqual({ account: expect.any(String), status: 'error', feed: null, error: null }), { timeout: 3000 });
+    await waitFor(() => expect(failed.result.current).toEqual({ account: expect.any(String), status: 'error', feed: null, error: null, retry: expect.any(Function) }), { timeout: 3000 });
+    // The one failure another ask can mend, and the reader may ask for it.
+    load.mockReset().mockResolvedValue(feed('mended'));
+    act(() => { failed.result.current!.retry!(); });
+    await waitFor(() => expect(failed.result.current).toMatchObject({ status: 'ready' }));
   });
 });
 
