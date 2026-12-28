@@ -9,9 +9,23 @@ A computer the user brings is one of four kinds, told apart by the `ssh` object 
 | `helper: true`, `os: "Darwin"` | Mac with Remote control | `langalpha-helper`, inside the desktop app, holds the tunnel. |
 | `helper: true`, `os: "Linux"` | Linux helper | The same `langalpha-helper` binary, run by a systemd user service that the app's command sets up, or the person's own. |
 
-The server treats a machine as a Mac under Remote control only when both `helper: true` and `os: "Darwin"` hold. A Windows machine runs any of the Linux kinds inside WSL; while a Linux helper is connected, `health.detail.wsl` true says it runs in WSL.
+The server treats a machine as a Mac under Remote control only when both `helper: true` and `os: "Darwin"` hold. A Windows PC is a Linux helper in WSL: `distro` starts with `Windows`, and "On a Windows PC" below says what the app's command set up there.
 
 You cannot run anything on a machine that is not connected. Read its state from where you run, tell the user what is wrong, and give them the commands to run on it one step at a time, asking what each printed.
+
+## On a Windows PC
+
+The app's PowerShell command runs the Linux helper in a Linux environment it adds, named after the product, or in a WSL distribution the user picked. As the agent there:
+
+- `/mnt/c`, `/mnt/d` and so on are the PC's drives, with the user's own access: `/mnt/c/Users/<name>` holds Documents, Desktop and Downloads. Work on many small files is much faster in the workspace than there.
+- Windows programs run by name from the product's own environment (`powershell.exe -NoProfile -Command '…'`), as the user's account and not as administrator. In a distribution of the user's own, give the full path, `/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe`; there it can run as administrator, if that is how the distribution was first started. `wslpath -w <path>` gives a path as Windows takes it.
+- In the product's own environment the account is `agent`, with `sudo` and no password.
+
+For the user:
+
+- On a PC without WSL the command offers to install it. After the restart that takes, they need a new command from the app.
+- Workspaces are in the environment, not on `C:`. In the product's own one, "<environment> workspaces" in the Start menu opens `\\wsl$\<environment>\home\agent\langalpha`, where they are unless the user picked another folder.
+- To remove it: Settings, Apps, Installed apps, "<product> on this PC". It offers to copy the workspaces to the user's folder first, since deleting the product's environment deletes them. A distribution of the user's own stays, with its workspaces.
 
 ## Reading why
 
@@ -61,7 +75,8 @@ A tunneled machine comes back by itself once its tunnel is up; nobody needs to s
 - **Linux helper**: runs at boot only if the person's systemd user service for `run --dir <folder>` is enabled and the account has lingering on (`loginctl show-user "$USER" -p Linger` must print `Linger=yes`; `sudo loginctl enable-linger "$USER"` turns it on). Otherwise it stays `stopped` or `silent` until someone logs in and starts it.
 - **Mac, pairing script**: the tunnel is a LaunchAgent, which also starts only at login.
 - **Linux, pairing script**: the tunnel is a systemd user service that starts at boot with no login when the account has lingering on. The script turns lingering on where it may; where it could not, it printed "The tunnel runs only while <user> is logged in". Without systemd it is an `@reboot` line in the account's crontab.
-- **Windows (WSL)**: lingering and an enabled service are not enough. WSL does not start at Windows boot or sign-in by itself; something has to launch it. It also stops a distribution about 15 seconds after its last WSL process ends, as when the last WSL terminal closes, and systemd services, the helper's or the script's, do not keep it running. So the machine stays away after a restart, and goes away again once the user closes WSL, until they keep WSL running:
+- **Windows, connected by the app's PowerShell command**: a scheduled task holds the environment open, so it is back within a minute of the user signing in to Windows, or of WSL stopping. Nobody signed in, or the PC asleep or off, and it is away. In PowerShell, `Get-ScheduledTask 'langalpha-tunnel-*' | Format-List TaskName, State, Description` should show one `Running`; `Start-ScheduledTask <name>` starts it, and Reconnect… makes it again.
+- **Windows, connected by the Linux command inside WSL**: Reconnect… with the Windows command sets up that task. Without it, lingering and an enabled service are not enough. WSL does not start at Windows boot or sign-in by itself; something has to launch it. It also stops a distribution about 15 seconds after its last WSL process ends, as when the last WSL terminal closes, and systemd services, the helper's or the script's, do not keep it running. So the machine stays away after a restart, and goes away again once the user closes WSL, until they keep WSL running:
   - Check in PowerShell: `wsl.exe -l -v` shows the distribution's STATE as `Running`, and `Get-ScheduledTask | Where-Object { $_.Actions.Execute -match 'wsl' }` lists any task that starts it.
   - Make one, in PowerShell run as administrator. It starts WSL at boot without a sign-in and keeps a process in it (add `-d <distro>` to the argument for a distribution other than the default):
 
@@ -170,10 +185,11 @@ The same checks appear in `health.detail.checks`, in Get diagnostics and in `doc
 ## Pairing again
 
 - The computer offers Reconnect… on its card in Computers and in its details whenever it is offline (a Mac under Remote control excepted, which its own app brings back), and also when it is paired elsewhere, on `auth_failed` (our key is no longer authorized) and on `host_key_mismatch` (the machine was reinstalled). It keeps the computer, its folder and its workspaces.
+- For a Windows PC it shows a command for PowerShell, which finds the environment that holds the computer and repairs it.
 - For a Linux helper it shows one command to run on the machine as the named account, `LANGALPHA_CODE=<code> npx langalpha@latest connect --server <url>`, or a script where the machine has no Node.js. It installs or repairs the helper and pairs it again, whether the helper is stopped, broken or deleted, needs no `sudo`, and works for 15 minutes. The user then confirms in the dialog. For a script or direct machine it shows the pairing script's command, run the same way.
 - For a Mac, the user opens the desktop app on that Mac and chooses Reconnect… there.
 - A server that offers no helper to install shows two steps instead, with that pairing's URL filled in: `systemctl --user start langalpha-helper`, then a command that leaves a `pairing` request in `<folder>`, as in "Pairing, first time or again".
 - On a machine that holds nothing of the computer, as after its system was reinstalled, the dialog asks before moving the computer there. With file backup on, workspace files come back from their last backup; anything never backed up is lost with the old system.
 - Reconnecting a machine paired elsewhere takes it from the other account, whose computer goes offline.
-- The Linux helper's command asks before replacing a pairing that is in use: any, when it came from New computer; that of another of the user's computers or of another account, when it came from Reconnect…. The script cannot ask: it leaves that pairing and prints how to replace it. A helper that is not running is repaired first and keeps that pairing.
+- The Linux helper's command asks before replacing a pairing that is in use: any, when it came from New computer; that of another of the user's computers or of another account, when it came from Reconnect…. The Windows command asks too. The Linux script cannot ask: it leaves that pairing and prints how to replace it. A helper that is not running is repaired first and keeps that pairing.
 - If the command failed or was interrupted, the user runs the same one again; where that is refused, one copied anew from the app.
