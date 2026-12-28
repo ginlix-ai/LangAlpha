@@ -31,7 +31,8 @@ class State:
         self.lock = threading.Lock()
         #: ``cut_after``/``cuts``: the next ``cuts`` answers stop after that
         #: many bytes and drop the connection (a fetch cut off part way).
-        self.net = {"ttfb": 0.0, "rate": 0.0, "connect": 0.0, "cut_after": 0, "cuts": 0}
+        #: ``busy_until``: a time before which every answer is a 503.
+        self.net = {"ttfb": 0.0, "rate": 0.0, "connect": 0.0, "cut_after": 0, "cuts": 0, "busy_until": 0.0}
         self.stats = {"bytes": 0, "requests": 0, "connections": 0, "cut": 0}
         self.cert = b""
 
@@ -87,6 +88,8 @@ class Handler(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
         if int(q.get("exp", "0")) < time.time():
             return self._json(403, {"error": "expired"})
+        if time.time() < STATE.net["busy_until"]:
+            return self._json(503, {"error": "slow down"})
         path = q["f"]
         size = os.path.getsize(path)
         start, end, status = 0, size, 200

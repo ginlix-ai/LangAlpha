@@ -22,64 +22,23 @@ from harness.core.sandbox.livefs_runtime.drive_fetch import Fetcher
 from harness.core.sandbox.livefs_runtime.drive_ops import DriveFS
 from harness.core.sandbox.livefs_runtime.drive_readahead import ReadAhead
 from harness.core.sandbox.livefs_runtime.drive_reads import Reads
-from harness.core.sandbox.livefs_runtime.drive_source import Gone
 from harness.core.sandbox.livefs_runtime.drive_tree import Entry, Space
+from tests.unit.core.sandbox.fake_drive_store import FakeSource, cache_on, settled
 
 MiB = 1 << 20
 
 
-class FakeSource:
-    """Versions by sha256, read by range; ``fail_after`` cuts a fetch part
-    way with an error once it has handed over that many bytes."""
-
-    def __init__(self) -> None:
-        self.files: dict[str, bytes] = {}
-        self.fail_after: int | None = None
-        self.fetched = 0
-
-    def add(self, data: bytes) -> str:
-        sha = hashlib.sha256(data).hexdigest()
-        self.files[sha] = data
-        return sha
-
-    def request_max(self, space, sha) -> int:
-        return 8 * MiB
-
-    def fetch(self, space, sha, start, end, sink, buf) -> None:
-        data = self.files.get(sha)
-        if data is None:
-            raise Gone()
-        at = start
-        while at < end:
-            n = min(len(buf), end - at)
-            if self.fail_after is not None and at - start + n > self.fail_after:
-                sink(at, memoryview(data[at : at + self.fail_after - (at - start)]))
-                raise OSError(errno.ECONNRESET, "cut")
-            sink(at, memoryview(data[at : at + n]))
-            at += n
-            self.fetched += n
-
-
-def _cache(tmp_path, budget: int) -> Cache:
-    cache = Cache(str(tmp_path / "store"), budget, reserve=0)
-    cache.scan()
-    return cache
+@pytest.fixture(autouse=True)
+def _linux_only_calls(monkeypatch):
+    """The daemon runs on Linux; a developer's Mac has no ``posix_fadvise``."""
+    if not hasattr(os, "posix_fadvise"):
+        monkeypatch.setattr(os, "posix_fadvise", lambda *a: None, raising=False)
+        monkeypatch.setattr(os, "POSIX_FADV_DONTNEED", 4, raising=False)
 
 
 def _entry(sha: str, size: int, entry_id: str = "e1") -> Entry:
     return Entry(id=entry_id, path="big.bin", kind="file", size=size, sha256=sha, is_text=False,
                  mtime_ns=0, seq=1)
-
-
-def _settled(fetcher: Fetcher) -> None:
-    """Wait for the fetches under way to finish."""
-    cache = fetcher.cache
-    for _ in range(200):
-        with cache.lock:
-            busy = any(i.fetching for i in cache._items.values())
-        if fetcher._queue.empty() and cache.claimed == 0 and not busy:
-            return
-        threading.Event().wait(0.02)
 
 
 def _allocated(path: str) -> int:
@@ -93,7 +52,7 @@ def _partials(cache: Cache) -> int:
 def test_claims_keep_to_one_budget(tmp_path):
     """Claims count against the budget with what the cache holds, and a
     claim past it fails unless something can be given back."""
-    cache = _cache(tmp_path, 10 * MiB)
+    cache = cache_on(tmp_path, 10 * MiB)
     assert cache.claim(6 * MiB)
     assert not cache.claim(6 * MiB), "two claims together pass the budget"
     cache.unclaim(6 * MiB)
@@ -111,7 +70,7 @@ def test_claims_keep_to_one_budget(tmp_path):
 def test_large_file_through_a_small_budget(tmp_path):
     """A file eight times the budget reads right, evicting least recently
     read blocks; held and claimed never pass the budget."""
-    cache = _cache(tmp_path, 4 * MiB)
+    cache = cache_on(tmp_path, 4 * MiB)
     source = FakeSource()
     data = os.urandom(32 * MiB)
     sha = source.add(data)
@@ -127,7 +86,7 @@ def test_large_file_through_a_small_budget(tmp_path):
     cache.claim = claim
     out = b"".join(fetcher.read(None, sha, len(data), MiB, at) for at in range(0, len(data), MiB))
     assert out == data
-    _settled(fetcher)
+    settled(fetcher)
     assert max(seen) <= 4 * MiB + 8 * MiB  # one request counted twice at most
     assert cache.binaries <= 4 * MiB
     assert cache.counts["block_evicted"] + fetcher.counts["block_refused"] > 0
@@ -137,7 +96,7 @@ def test_large_file_through_a_small_budget(tmp_path):
 def test_cut_fetch_leaves_nothing(tmp_path):
     """A fetch cut off part way: the read fails, the bytes it wrote are
     punched out, nothing is counted held and the claim goes back."""
-    cache = _cache(tmp_path, 64 * MiB)
+    cache = cache_on(tmp_path, 64 * MiB)
     source = FakeSource()
     data = os.urandom(8 * MiB)
     sha = source.add(data)
@@ -146,7 +105,7 @@ def test_cut_fetch_leaves_nothing(tmp_path):
     with pytest.raises(OSError) as raised:
         fetcher.read(None, sha, len(data), 4 * MiB, 0)  # one 4 MiB fetch, cut at 3
     assert raised.value.errno == errno.EIO
-    _settled(fetcher)
+    settled(fetcher)
     item = cache._items[sha]
     # Only what the read ran ahead to (blocks 4 to 6) is held; the cut
     # fetch (blocks 0 to 3) left nothing.
@@ -160,7 +119,7 @@ def test_cut_fetch_leaves_nothing(tmp_path):
 
 
 def test_a_version_gone_fails_never_another(tmp_path):
-    cache = _cache(tmp_path, 64 * MiB)
+    cache = cache_on(tmp_path, 64 * MiB)
     fetcher = Fetcher(cache, FakeSource(), Counter(), connections=2)
     with pytest.raises(OSError) as raised:
         fetcher.read(None, "0" * 64, 16 * MiB, MiB, 0)
@@ -170,13 +129,13 @@ def test_a_version_gone_fails_never_another(tmp_path):
 def test_a_file_read_whole_becomes_a_whole_file(tmp_path):
     """The last block in: checked and renamed into place, counted once, and
     read from there from then on."""
-    cache = _cache(tmp_path, 64 * MiB)
+    cache = cache_on(tmp_path, 64 * MiB)
     source = FakeSource()
     data = os.urandom(6 * MiB + 5)
     sha = source.add(data)
     fetcher = Fetcher(cache, source, Counter(), connections=2)
     assert b"".join(fetcher.read(None, sha, len(data), MiB, at) for at in range(0, len(data), MiB)) == data
-    _settled(fetcher)
+    settled(fetcher)
     for _ in range(100):
         if cache.has(sha):
             break
@@ -189,7 +148,7 @@ def test_a_file_read_whole_becomes_a_whole_file(tmp_path):
 def test_read_ahead_of_a_quiet_reader_is_cancelled(tmp_path, monkeypatch):
     """Fetches queued ahead of a stream that went quiet are not sent, and
     their claims never taken."""
-    cache = _cache(tmp_path, 256 * MiB)
+    cache = cache_on(tmp_path, 256 * MiB)
     source = FakeSource()
     data = os.urandom(64 * MiB)
     sha = source.add(data)
@@ -198,7 +157,7 @@ def test_read_ahead_of_a_quiet_reader_is_cancelled(tmp_path, monkeypatch):
     sent: list[int] = []
     real_fetch = source.fetch
 
-    def fetch(space, sha_, start, *args):
+    def fetch(space, sha_, start, *args, **kwargs):
         sent.append(start)
         # The one connection stops on the first fetch wholly past what is
         # read: every block the reader needs came before it in the queue, so
@@ -206,7 +165,7 @@ def test_read_ahead_of_a_quiet_reader_is_cancelled(tmp_path, monkeypatch):
         if start >= read_to and not parked.is_set():
             parked.set()
             assert release.wait(10)
-        real_fetch(space, sha_, start, *args)
+        real_fetch(space, sha_, start, *args, **kwargs)
 
     source.fetch = fetch
     fetcher = Fetcher(cache, source, Counter(), connections=1, readahead=32 * MiB)
@@ -222,7 +181,7 @@ def test_read_ahead_of_a_quiet_reader_is_cancelled(tmp_path, monkeypatch):
     assert queued > 0, "the fetches ahead behind the parked one are still queued"
     clock["t"] += drive_readahead.AHEAD_IDLE_S + 1
     release.set()
-    _settled(fetcher)
+    settled(fetcher)
     # The parked fetch is cut at its first chunk; the queued ones are never sent.
     assert [s for s in sent if s >= read_to] == [sent[-1]]
     assert fetcher.counts["fetch_cancelled"] >= queued + 1
@@ -233,7 +192,7 @@ def test_readers_hold_the_version_they_are_on(tmp_path, monkeypatch):
     """A large file replaced while it is read: the path keeps the version
     being read while its readers go on, then shows the new one and asks the
     kernel to forget what it cached."""
-    cache = _cache(tmp_path, 256 * MiB)
+    cache = cache_on(tmp_path, 256 * MiB)
     source = FakeSource()
     v1, v2 = os.urandom(8 * MiB), os.urandom(8 * MiB)
     sha1, sha2 = source.add(v1), source.add(v2)
@@ -275,7 +234,7 @@ def test_a_reader_gets_the_file_it_opened_or_an_error(tmp_path, monkeypatch, the
     """Whether a reader is held depends on the file it began on: replaced by
     a small version, deleted and made again at the same path, or deleted,
     a reader part way through still gets the bytes it began on."""
-    cache = _cache(tmp_path, 256 * MiB)
+    cache = cache_on(tmp_path, 256 * MiB)
     source = FakeSource()
     v1 = os.urandom(8 * MiB)
     sha1 = source.add(v1)
@@ -301,7 +260,7 @@ def test_a_cancelled_fetch_never_punches_a_newer_fetchs_blocks(tmp_path, monkeyp
         return True
 
     monkeypatch.setattr(drive_cache, "punch", zero)
-    cache = _cache(tmp_path, 64 * MiB)
+    cache = cache_on(tmp_path, 64 * MiB)
     data = os.urandom(2 * MiB)
     sha = hashlib.sha256(data).hexdigest()
     a, b = object(), object()
@@ -321,11 +280,52 @@ def test_a_cancelled_fetch_never_punches_a_newer_fetchs_blocks(tmp_path, monkeyp
     assert item.have[0] and not item.have[1]
 
 
+@pytest.mark.parametrize("punches", [True, False])
+@pytest.mark.parametrize("then", ["memory", "dropped", "stale"])
+def test_what_a_cancelled_fetch_wrote_is_gone_when_the_next_keeps_nothing(tmp_path, monkeypatch, punches, then):
+    """Fetch A writes part of a block and is cancelled off it; B has the block
+    when A cleans up, so A leaves it alone; then B ends with nothing on disk
+    either (read into memory, dropped for want of room, or stale before it
+    began). A's bytes are punched out, or counted where they cannot be."""
+
+    def zero(fd, start, length):
+        if punches:
+            os.pwrite(fd, bytes(length), start)
+        return punches
+
+    monkeypatch.setattr(drive_cache, "punch", zero)
+    cache = cache_on(tmp_path, 64 * MiB)
+    source = FakeSource()
+    data = os.urandom(2 * MiB)
+    sha = source.add(data)
+    fetcher = Fetcher(cache, source, Counter(), connections=1)
+    a = object()
+    with cache.lock:
+        item = cache.item_for(sha, len(data))
+    os.pwrite(item.fd, b"x" * MiB, 0)
+    os.fsync(item.fd)
+    ahead = None if then == "memory" else object()
+    b = drive_fetch.Fetch(None, item, 0, 1, ahead)
+    b.waiters = 1 if then == "memory" else 0
+    with cache.lock:
+        item.fetching.update({0: b, 1: b})
+    cache.cut(item, 0, 1, a, 0)
+    assert os.pread(item.fd, 4, 0) == b"xxxx"
+    monkeypatch.setattr(fetcher, "_stale", lambda fetch: then == "stale")
+    monkeypatch.setattr(cache, "claim", lambda n: False)
+    assert not fetcher._fetch(b, memoryview(bytearray(MiB)))
+    assert not item.fetching and (b.data == data) == (then == "memory")
+    if punches:
+        assert os.pread(item.fd, MiB, 0) == bytes(MiB) and cache.binaries == 0
+    else:
+        assert cache.binaries == item.dark >= MiB
+
+
 def test_blocks_held_from_random_reads_do_not_stop_read_ahead(tmp_path, monkeypatch):
     """Random reads earlier leave blocks held, and streams, across the file;
     a sequential reader passing them later still has every block fetched
     ahead of it."""
-    cache = _cache(tmp_path, 256 * MiB)
+    cache = cache_on(tmp_path, 256 * MiB)
     source = FakeSource()
     data = os.urandom(64 * MiB)
     sha = source.add(data)
@@ -335,7 +335,7 @@ def test_blocks_held_from_random_reads_do_not_stop_read_ahead(tmp_path, monkeypa
     for at in range(3 * MiB, 60 * MiB, 6 * MiB):
         fetcher.read(None, sha, len(data), MiB // 4, at)
     clock["t"] += drive_readahead.STREAM_FORGET_S + 1
-    _settled(fetcher)
+    settled(fetcher)
     demand = fetcher.counts["fetch_demand"]
     out = b"".join(fetcher.read(None, sha, len(data), MiB, at) for at in range(0, 32 * MiB, MiB))
     assert out == data[: 32 * MiB]
@@ -345,17 +345,17 @@ def test_blocks_held_from_random_reads_do_not_stop_read_ahead(tmp_path, monkeypa
 def test_a_reader_joining_a_fetch_as_it_is_cancelled_gets_its_bytes(tmp_path, monkeypatch):
     """The worker decides a fetch ahead is stale just as a reader joins it:
     the reader gets its bytes, never EIO."""
-    cache = _cache(tmp_path, 256 * MiB)
+    cache = cache_on(tmp_path, 256 * MiB)
     source = FakeSource()
     data = os.urandom(32 * MiB)
     sha = source.add(data)
     gate = threading.Event()
     real_fetch = source.fetch
 
-    def gated(space, sha_, start, *args):
+    def gated(space, sha_, start, *args, **kwargs):
         if start >= 8 * MiB:
             gate.wait(5)  # the read-ahead past what is read waits here
-        real_fetch(space, sha_, start, *args)
+        real_fetch(space, sha_, start, *args, **kwargs)
 
     source.fetch = gated
     fetcher = Fetcher(cache, source, Counter(), connections=1, readahead=8 * MiB)
@@ -398,7 +398,7 @@ def test_a_reader_joining_a_fetch_as_it_is_cancelled_gets_its_bytes(tmp_path, mo
 def test_partial_files_no_daemon_holds_go_at_start(tmp_path):
     """A partial file an earlier daemon left goes whatever pid that daemon
     had; one a running daemon still holds stays."""
-    cache = _cache(tmp_path, 64 * MiB)
+    cache = cache_on(tmp_path, 64 * MiB)
     left = os.path.join(cache.partials, f"{'a' * 64}.0001")
     held = os.path.join(cache.partials, f"{'b' * 64}.0002")
     for path in (left, held):
@@ -418,14 +418,14 @@ def test_eviction_frees_the_disk_where_holes_cannot_be_punched(tmp_path, monkeyp
     """On a filesystem with no hole punching, eviction still gives the disk
     back, and what is counted held is what the disk holds."""
     monkeypatch.setattr(drive_cache, "punch", lambda fd, offset, length: False)
-    cache = _cache(tmp_path, 4 * MiB)
+    cache = cache_on(tmp_path, 4 * MiB)
     source = FakeSource()
     data = os.urandom(32 * MiB)
     sha = source.add(data)
     fetcher = Fetcher(cache, source, Counter(), connections=2, readahead=0)
     for at in range(0, len(data), MiB):
         assert fetcher.read(None, sha, len(data), MiB, at) == data[at : at + MiB]
-    _settled(fetcher)
+    settled(fetcher)
     assert _partials(cache) <= 4 * MiB + MiB, f"{_partials(cache) / MiB:.0f} MiB on disk under a 4 MiB budget"
     assert cache.binaries <= 4 * MiB
 
@@ -477,7 +477,7 @@ def test_a_digest_that_is_not_one_never_becomes_a_path(tmp_path, sha):
     entry = drive_tree.entry_of({"id": "e1", "path": "x.bin", "kind": "file", "size": 9, "sha256": sha,
                                   "is_text": False, "modified_ms": 0, "seq": 1})
     assert entry.sha256 is None
-    cache = _cache(tmp_path, 64 * MiB)
+    cache = cache_on(tmp_path, 64 * MiB)
     with pytest.raises(OSError):
         with cache.lock:
             cache.item_for(sha, 9)
@@ -492,7 +492,7 @@ def test_a_reader_still_holding_the_file_open_keeps_its_hold(tmp_path, monkeypat
     """A reader answered from the kernel's cache goes quiet past the idle
     time but still has the file open: its hold stays, and it goes on
     getting the version it began on."""
-    cache = _cache(tmp_path, 256 * MiB)
+    cache = cache_on(tmp_path, 256 * MiB)
     source = FakeSource()
     v1, v2 = os.urandom(8 * MiB), os.urandom(8 * MiB)
     sha1, sha2 = source.add(v1), source.add(v2)
@@ -539,7 +539,7 @@ def test_a_read_naming_no_path_never_answers_another_files_bytes(tmp_path, monke
     B, replaced at its path from elsewhere, and reads small A, which held
     nothing and is then removed: its read and fstat fail rather than answer
     with B's bytes or size."""
-    cache = _cache(tmp_path, 256 * MiB)
+    cache = cache_on(tmp_path, 256 * MiB)
     source = FakeSource()
     v1, v2 = os.urandom(8 * MiB), os.urandom(8 * MiB)
     sha1, sha2 = source.add(v1), source.add(v2)
@@ -576,7 +576,7 @@ def test_eviction_past_a_partial_dropped_whole_goes_on(tmp_path, monkeypatch):
     """Where holes cannot be punched, a partial goes whole at its first
     block, taking its other blocks with it: the pass goes on past them."""
     monkeypatch.setattr(drive_cache, "punch", lambda fd, offset, length: False)
-    cache = _cache(tmp_path, 256 * MiB)
+    cache = cache_on(tmp_path, 256 * MiB)
     source = FakeSource()
     data = os.urandom(3 * cache.block)
     sha = source.add(data)
@@ -584,7 +584,7 @@ def test_eviction_past_a_partial_dropped_whole_goes_on(tmp_path, monkeypatch):
     for i in (0, 1):
         at = i * cache.block
         assert fetcher.read(None, sha, len(data), MiB, at) == data[at : at + MiB]
-    _settled(fetcher)
+    settled(fetcher)
     with cache.lock:
         freed = cache._evict(10 * cache.block, text=False)
     assert freed == 2 * cache.block and cache.binaries == 0
@@ -599,7 +599,7 @@ def test_a_partial_being_finished_keeps_its_blocks(tmp_path, monkeypatch):
         return True
 
     monkeypatch.setattr(drive_cache, "punch", zero)
-    cache = _cache(tmp_path, 256 * MiB)
+    cache = cache_on(tmp_path, 256 * MiB)
     data = os.urandom(2 * cache.block)
     sha = hashlib.sha256(data).hexdigest()
     with cache.lock:
@@ -662,20 +662,20 @@ def test_an_extension_a_folder_carries_is_not_ignored_whole():
 def test_a_start_leaves_a_running_daemons_temp_files(tmp_path):
     """Two daemons share the store while one replaces the other: a start
     clears only temp files old enough that no write is still on them."""
-    first = _cache(tmp_path, 64 * MiB)
+    first = cache_on(tmp_path, 64 * MiB)
     live = os.path.join(first.tmp, "being-written")
     old = os.path.join(first.tmp, "cut-short")
     for path in (live, old):
         with open(path, "wb") as f:
             f.write(b"x")
     os.utime(old, (0, 0))
-    _cache(tmp_path, 64 * MiB)  # the replacing daemon's scan
+    cache_on(tmp_path, 64 * MiB)  # the replacing daemon's scan
     assert os.path.exists(live) and not os.path.exists(old)
 
 
 def test_files_finished_from_parts_keep_to_the_open_descriptor_cap(tmp_path, monkeypatch):
     monkeypatch.setattr(drive_cache, "FD_OPEN", 1)
-    cache = _cache(tmp_path, 256 * MiB)
+    cache = cache_on(tmp_path, 256 * MiB)
     for _ in range(3):
         data = os.urandom(cache.block + 7)
         sha = hashlib.sha256(data).hexdigest()
@@ -688,38 +688,23 @@ def test_files_finished_from_parts_keep_to_the_open_descriptor_cap(tmp_path, mon
     assert len(cache._open) <= 1
 
 
-def test_a_fresh_link_is_not_the_old_one_when_the_shared_refresh_failed():
-    """Two readers need a new link; the first to ask fails: the second asks
-    itself rather than taking the link both were refused."""
-    from harness.core.sandbox.livefs_runtime import drive_source
+def test_a_block_held_here_is_read_with_the_server_away(tmp_path):
+    """The read finds its blocks before anyone asks where the rest are."""
+    from harness.core.sandbox.livefs_runtime.drive_source import Source
 
-    asked = threading.Event()
-    release = threading.Event()
-    answers = iter(["fail", "new"])
-
-    class Client:
+    class Away:
         def source(self, ref, sha):
-            what = next(answers)
-            if what == "fail":
-                asked.set()
-                release.wait(5)
-                raise OSError(errno.EIO, "no answer")
-            return {"via": "link", "url": "http://store/new", "expires_in": 900}
+            raise AssertionError("asked the server for a block held here")
 
-    source = drive_source.Source(Client(), Counter())
-    space = Space("personal", "personal")
-    old = {"via": "link", "url": "http://store/old", "expires_in": 900}
-    source._answers[(space.ref, "a" * 64)] = (old, float("inf"))
-    first = threading.Thread(target=lambda: pytest.raises(OSError, source.where, space, "a" * 64, fresh=True))
-    first.start()
-    assert asked.wait(5)
-    got = {}
-    second = threading.Thread(target=lambda: got.update(a=source.where(space, "a" * 64, fresh=True)))
-    second.start()
-    release.set()
-    first.join(5)
-    second.join(5)
-    assert got["a"]["url"] == "http://store/new"
+    cache = cache_on(tmp_path, 60 * MiB)
+    data = os.urandom(8 * MiB)
+    sha = hashlib.sha256(data).hexdigest()
+    with cache.lock:
+        item = cache.item_for(sha, len(data))
+        os.pwrite(item.fd, data, 0)
+        cache.landed(item, 0, 7, 0)
+    fetcher = Fetcher(cache, Source(Away(), cache.counts), cache.counts, readahead=0)
+    assert fetcher.read(Space("p", "p"), sha, len(data), 1000, 3 * MiB) == data[3 * MiB : 3 * MiB + 1000]
 
 
 def test_a_feed_answer_older_than_a_delete_here_does_not_bring_the_file_back():
