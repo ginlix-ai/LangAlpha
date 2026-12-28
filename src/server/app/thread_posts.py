@@ -80,6 +80,7 @@ def _workspace_bot(seat: dict[str, Any]) -> WorkspaceBot:
         kind=seat.get("kind", "person"),
         home_workspace=seat.get("home_workspace"),
         unavailable=seat.get("unavailable"),
+        denied_by=seat.get("denied_by"),
     )
 
 

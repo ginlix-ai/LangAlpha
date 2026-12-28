@@ -25,8 +25,11 @@ from src.server.database.workspace import WorkspaceHasBots
 from pydantic import ValidationError
 
 from src.server.models.shared_workspace import ConsoleSettings, MemberContextView, SharingUpdate
-from src.server.services.account_contract import Org
-from src.server.services.shared_workspaces import service
+from src.server.services.account import AccountUnknown
+from src.server.services.account_contract import Account, Org, Team
+from src.server.services.features import Member
+from src.server.services.policy import ALLOW_ALL
+from src.server.services.shared_workspaces import access, service
 from src.server.services.shared_workspaces.access import SharedAccess
 
 HOLDER = "shared-00000000-0000-4000-8000-0000000000ab"
@@ -39,6 +42,23 @@ T0 = datetime(2026, 12, 17, 9, 0, tzinfo=timezone.utc)
 
 def _shared(role: str = "manager", **row) -> SharedAccess:
     return SharedAccess(replace(ROW, **row), ANA, role)
+
+
+def _account_in(
+    org: Org | None, *, teams: tuple[Team, ...] = (), cached: Account | None = None
+):
+    """The caller's account as the auth service answers it now; ``cached`` is
+    what an ask that does not recheck reads, the same when not given."""
+    now = Account(org=org, features={"teams": True}, teams=teams)
+
+    async def org_member(_user_id, feature=None, *, recheck=False):
+        assert feature == "shared_workspaces"
+        account = now if recheck or cached is None else cached
+        if account.org is None or account.suspended:
+            return None
+        return Member(account, account.org, ALLOW_ALL)
+
+    return patch.object(access.features, "org_member", org_member)
 
 
 def _writes():
@@ -68,7 +88,7 @@ async def test_an_admin_of_its_organization_sets_it_without_managing_it():
     with (
         a as wrote, b, c,
         patch.object(service, "acts_as_manager", AsyncMock(return_value=False)),
-        patch.object(service.account, "member_of", AsyncMock(return_value=Org(ORG, "N", admin=True))),
+        _account_in(Org(ORG, "N", admin=True)),
     ):
         await service.set_bot_settings(_shared("member"), bot_makers="managers")
     wrote.assert_awaited_once_with(WS, bot_makers="managers", bot_outside_calls=None)
@@ -85,11 +105,56 @@ async def test_anyone_else_is_refused(org):
     with (
         a as wrote, b, c,
         patch.object(service, "acts_as_manager", AsyncMock(return_value=False)),
-        patch.object(service.account, "member_of", AsyncMock(return_value=org)),
+        _account_in(org),
         pytest.raises(HTTPException) as refused,
     ):
         await service.set_bot_settings(_shared("member"), bot_makers="managers")
     assert (refused.value.status_code, refused.value.detail["type"]) == (403, "managers_only")
+    wrote.assert_not_awaited()
+
+
+DESK = Team(id="team-desk", name="Desk", role="member")
+ADMIN = Org(ORG, "N", admin=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "now, teams",
+    [
+        (Org(ORG, "N", admin=False), (DESK,)),
+        (Org(ORG, "N", suspended=True, admin=True), (DESK,)),
+        (ADMIN, ()),
+    ],
+    ids=["demoted", "suspended", "out-of-the-team-that-reaches-it"],
+)
+async def test_an_admins_right_lost_since_the_cached_account_changes_nothing(now, teams):
+    """The team's workspace is reached through the team alone."""
+    shared = replace(_shared("member", everyone=False, team_ids=(DESK.id,)), listed=False)
+    cached = Account(org=ADMIN, features={"teams": True}, teams=(DESK,))
+    a, b, c = _writes()
+    with (
+        a as wrote, b, c,
+        patch.object(service, "acts_as_manager", AsyncMock(return_value=False)),
+        _account_in(now, teams=teams, cached=cached),
+    ):
+        assert await service.may_set_bots(shared)
+        with pytest.raises(HTTPException) as refused:
+            await service.set_bot_settings(shared, bot_makers="managers")
+    assert (refused.value.status_code, refused.value.detail["type"]) == (403, "managers_only")
+    wrote.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_change_waits_while_the_admins_role_cannot_be_asked():
+    a, b, c = _writes()
+    with (
+        a as wrote, b, c,
+        patch.object(service, "acts_as_manager", AsyncMock(return_value=False)),
+        patch.object(access.features, "org_member", AsyncMock(side_effect=AccountUnknown())),
+        pytest.raises(HTTPException) as refused,
+    ):
+        await service.set_bot_settings(_shared("member"), bot_makers="managers")
+    assert refused.value.status_code == 503
     wrote.assert_not_awaited()
 
 
@@ -125,7 +190,7 @@ async def test_an_org_admin_turns_outside_calls_on_and_anyone_else_is_refused():
     with (
         a as wrote, b, c,
         patch.object(service, "acts_as_manager", AsyncMock(return_value=False)),
-        patch.object(service.account, "member_of", AsyncMock(return_value=Org(ORG, "N", admin=True))),
+        _account_in(Org(ORG, "N", admin=True)),
     ):
         await service.set_bot_settings(_shared("member"), bot_outside_calls=True)
     wrote.assert_awaited_once_with(WS, bot_makers=None, bot_outside_calls=True)
@@ -133,7 +198,7 @@ async def test_an_org_admin_turns_outside_calls_on_and_anyone_else_is_refused():
     with (
         a as wrote, b, c,
         patch.object(service, "acts_as_manager", AsyncMock(return_value=False)),
-        patch.object(service.account, "member_of", AsyncMock(return_value=Org(ORG, "N", admin=False))),
+        _account_in(Org(ORG, "N", admin=False)),
         pytest.raises(HTTPException) as refused,
     ):
         await service.set_bot_settings(_shared("member"), bot_outside_calls=True)
@@ -293,7 +358,7 @@ async def test_the_members_view_says_whether_the_caller_may_set_them(role, org, 
     with (
         a as wrote, b, c,
         patch("src.server.services.shared_workspaces.access.has_active_manager", AsyncMock(return_value=True)),
-        patch.object(service.account, "member_of", AsyncMock(return_value=org)),
+        _account_in(org),
         patch.object(service.db, "list_members", AsyncMock(return_value=[])),
         patch.object(service.workspace_db, "get_workspace", AsyncMock(return_value={"name": "Desk"})),
         patch.object(service.member_context, "view_for", AsyncMock(return_value=context)),

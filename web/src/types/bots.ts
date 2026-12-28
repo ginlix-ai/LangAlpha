@@ -3,7 +3,7 @@
  * conversation that keeps going (`thread_id`); the threads it hands deep work
  * to carry its `bot_id` with `bot_role: 'work'`.
  */
-import type { Thread } from '@/types/api';
+import type { RuleSetter, Thread } from '@/types/api';
 import type { ArtifactCommentAnchor } from '@/types/artifacts';
 
 /** Where a bot works: across every workspace, or in one. */
@@ -212,6 +212,9 @@ export interface SeatedBot {
   callable?: boolean;
   /** For a workspace's bot that is not callable here, why. */
   unavailable?: BotUnavailable | null;
+  /** For another person's bot that is not callable, who set the rule that
+   *  closes it; null when its owner does. Absent from an older server. */
+  denied_by?: RuleSetter | null;
   added_at: string;
   place: SeatPlace;
   /** The chats it is in for `chats`; 0 for `workspace`. */

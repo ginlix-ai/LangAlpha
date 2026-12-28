@@ -219,6 +219,12 @@ describe('the @ menu with two Adas', () => {
     expect(rows[1].querySelector('[data-testid=bot-owner-badge]')).toBeTruthy();
     expect(rows[1].textContent).not.toContain('Your bot');
   });
+
+  it('says the organization closes the teammate\'s bot where its rule does', () => {
+    const menu = mentionBotMenu([{ ...ada(BO, false, 'b-ada'), deniedBy: 'organization' }], 'ad', []);
+    render(<BotMentionList listRef={null} menu={menu} activeIndex={0} onSelect={() => {}} onHover={() => {}} />);
+    expect(screen.getByTestId('bot-mention-note').textContent).toBe('Blocked by your organization');
+  });
 });
 
 describe('a renamed bot with no saved look', () => {

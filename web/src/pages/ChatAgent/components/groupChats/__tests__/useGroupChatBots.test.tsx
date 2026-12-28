@@ -53,6 +53,11 @@ describe('useGroupChatBots', () => {
     ]);
   });
 
+  it("carries who set the rule that closes a teammate's bot, and nothing where its owner does", () => {
+    h.here = [seated('rex', 'u-bo', { callable: false, denied_by: 'organization' }), seated('cal', 'u-bo', { callable: false, denied_by: null })];
+    expect(offered().mentionBots.map((b) => [b.handle, b.deniedBy])).toEqual([['rex', 'organization'], ['cal', undefined]]);
+  });
+
   it("offers a teammate's callable bot to a person with no bots of their own, and none of theirs", () => {
     h.act = false;
     const { mentionBots, canCall } = offered();

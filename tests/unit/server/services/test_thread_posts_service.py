@@ -160,8 +160,9 @@ def others_bot(reached):
     with (
         patch.object(service.seats, "seat_counts", AsyncMock(return_value=seat)) as counts,
         patch.object(service.calling, "others_may_call", AsyncMock(return_value=True)) as allows,
+        patch.object(service.calling, "denied_by", AsyncMock(return_value=None)) as denied_by,
     ):
-        yield SimpleNamespace(counts=counts, allows=allows)
+        yield SimpleNamespace(counts=counts, allows=allows, denied_by=denied_by)
 
 
 @pytest.mark.asyncio
@@ -189,6 +190,26 @@ async def test_anothers_bot_whose_owner_does_not_let_others_call_it_is_refused(o
             await service.post_as_member(ME, THREAD, ThreadPostIn(text="hi", bot_ids=[BOT]))
     assert (caught.value.status_code, caught.value.detail["type"]) == (403, "not_your_bot")
     assert "has not let others call it" in caught.value.detail["message"]
+    write.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "setter, who", [("organization", "Your organization"), ("deployment", "This deployment")]
+)
+async def test_a_call_a_rule_blocks_is_not_put_on_the_bots_owner(others_bot, setter, who):
+    """The owner cannot lift the rule, so the refusal does not send anyone
+    to ask them."""
+    others_bot.allows.return_value = False
+    others_bot.denied_by.return_value = setter
+    with patch.object(service.posts_db, "write_post", AsyncMock()) as write:
+        with pytest.raises(HTTPException) as caught:
+            await service.post_as_member(ME, THREAD, ThreadPostIn(text="hi", bot_ids=[BOT]))
+    assert (caught.value.status_code, caught.value.detail["type"]) == (403, "not_your_bot")
+    assert caught.value.detail["message"].startswith(f"{who} does not let")
+    assert "owner" not in caught.value.detail["message"]
+    # The caller's own organization's rule: the owner's may be another's.
+    others_bot.denied_by.assert_awaited_once_with(ME)
     write.assert_not_awaited()
 
 
