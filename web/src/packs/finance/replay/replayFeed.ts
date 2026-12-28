@@ -3,6 +3,7 @@ import { displaySpelling } from '@/lib/bars/exchanges';
 import { loadTabFeed, TabFeedNotFound, TabSourceMissing, type TabFeedAsk } from '@/lib/tabSources';
 import type { OfferedPacks } from '@/packs/offered';
 import { CHART_TAB } from '../chat/chartTabName';
+import { feedMoment, stretchFinder } from './replayModel';
 
 /** The bar sizes an account may be run at: the chart's intervals (`INTERVALS`). */
 export type ReplayInterval = '1min' | '5min' | '15min' | '30min' | '1hour' | '4hour' | '1day';
@@ -48,6 +49,10 @@ export type ReplayInterval = '1min' | '5min' | '15min' | '30min' | '1hour' | '4h
  * so lines are drawn only when at least one `mark` could be checked and every
  * one checked is within 1% of its bar's low and high, or in a daily feed its
  * whole date's.
+ *
+ * A feed may carry several accounts one after another (`stretches`), such as
+ * a backtest and then a paper account that began later with other cash, and
+ * its last account may still be going on (`open`).
  */
 export interface ReplayFeed {
   /** What is being replayed, shown over the readout: "Run #12 · SMA 10/30". */
@@ -59,6 +64,30 @@ export interface ReplayFeed {
   /** The replay window, both ends inclusive (by date for a daily feed). */
   start: number;
   end: number;
+  /**
+   * The accounts the window holds, one after another: ascending, disjoint and
+   * inside `start` to `end`, both ends inclusive like the window's. Between
+   * two there is no account. Every fill, ledger row and trade up to `end`
+   * lies in one, and no round trip crosses from one to the next. A stretch's
+   * first ledger row is its baseline: its change, peak and drawdown start
+   * there. Absent, the feed is one account, with history before `start`.
+   */
+  stretches?: ReplayStretch[];
+  /**
+   * The last account still goes on, so `end` moves and the newest records may
+   * still change. A source sending this is asked again every `refresh`
+   * seconds; what it answers replaces the feed in place when it is the same
+   * account brought up to date (`continuesFeed` in `replayModel`): the same
+   * interval, start and stretch starts, so a feed keeps those for its life.
+   */
+  open?: {
+    /** Records from here on are provisional: priced, not settled. */
+    since: number;
+    /** When they were priced. */
+    asOf: number;
+    /** Seconds until it is worth asking again: from 1 to a day (86400). */
+    refresh: number;
+  };
   /** Chart symbols the feed covers, most traded first. The `symbol` columns index into it, and `holdings` is keyed by these names exactly as written. */
   symbols: string[];
   /**
@@ -86,7 +115,7 @@ export interface ReplayFeed {
     time: number[];
     equity: number[];
     cash?: (number | null)[];
-    /** Cumulative since the feed's first record, after every fee paid so far. */
+    /** Cumulative since the feed's first record, or its stretch's, after every fee paid so far. */
     realized?: (number | null)[];
     /**
      * Cumulative like `realized`: what the account got or paid that is no
@@ -142,6 +171,16 @@ export interface ReplayFeed {
   splits?: { symbol: number[]; time: number[]; ratio: number[] };
   /** What the producer left out or thinned, shown as a footnote. */
   notes?: string[];
+}
+
+/** One account of a feed that holds several (`ReplayFeed.stretches`). */
+export interface ReplayStretch {
+  /** What the account is, on the timeline and in the readout: "Backtest", "Paper". */
+  label: string;
+  start: number;
+  end: number;
+  /** Drawn in a quieter tone, for an account that stands behind the others, such as a simulation. */
+  muted?: true;
 }
 
 /** A source answered with something that is not a `ReplayFeed`; `problem` names the first thing wrong. */
@@ -253,7 +292,67 @@ function feedProblem(value: unknown): string | null {
   if (value.notes !== undefined && !(Array.isArray(value.notes) && value.notes.every((n) => typeof n === 'string'))) {
     return 'notes is not a list of strings';
   }
+  return stretchesProblem(value as unknown as ReplayFeed & Record<string, unknown>) ?? openProblem(value.open);
+}
+
+/** The first way a feed's `stretches` break their contract, the shape of the rest already checked. */
+function stretchesProblem(feed: ReplayFeed & Record<string, unknown>): string | null {
+  const stretches: unknown = feed.stretches;
+  if (stretches === undefined) return null;
+  if (!Array.isArray(stretches)) return 'stretches is not a list';
+  // A daily feed's times are dates, so two stretches on one date overlap.
+  const at = feedMoment(feed.interval);
+  for (let i = 0; i < stretches.length; i++) {
+    const s: unknown = stretches[i];
+    const path = `stretches[${i}]`;
+    if (!isRecord(s)) return `${path} is not an object`;
+    if (typeof s.label !== 'string') return `${path}.label is not a string`;
+    for (const key of ['start', 'end'] as const) {
+      if (!isFiniteNumber(s[key])) return `${path}.${key} is not a finite number`;
+      const wrong = timeProblem(s[key]);
+      if (wrong) return `${path}.${key} ${wrong}`;
+    }
+    if (s.muted !== undefined && s.muted !== true) return `${path}.muted is not true`;
+    const [from, to] = [at(s.start as number), at(s.end as number)];
+    if (from > to) return `${path} starts after it ends`;
+    if (from < at(feed.start) || to > at(feed.end)) return `${path} is not inside start to end`;
+    if (i > 0 && from <= at((stretches[i - 1] as ReplayStretch).end)) return `${path} starts before stretches[${i - 1}] ends`;
+  }
+  const holding = stretchFinder(feed);
+  /** Records after `end` are left out, so they need no stretch. */
+  const past = (t: number) => at(t) > at(feed.end);
+  const outside = (times: readonly number[], name: string) => {
+    const i = times.findIndex((t) => !past(t) && holding(t) < 0);
+    return i < 0 ? null : `${name}[${i}] is in no stretch`;
+  };
+  const problem = outside(feed.fills.time, 'fills.time') ?? outside(feed.ledger.time, 'ledger.time')
+    ?? (feed.trades ? outside(feed.trades.openTime, 'trades.openTime') : null);
+  if (problem || !feed.trades) return problem;
+  const { openTime, closeTime } = feed.trades;
+  for (let i = 0; i < openTime.length; i++) {
+    const close = closeTime[i];
+    if (close !== null && !past(close) && holding(close) !== holding(openTime[i])) {
+      return `trades.closeTime[${i}] is in another stretch than its openTime`;
+    }
+  }
   return null;
+}
+
+/** The longest `open.refresh`, a day: a browser timer set weeks off overflows and goes off at once. */
+const REFRESH_MOST = 86400;
+
+function openProblem(open: unknown): string | null {
+  if (open === undefined) return null;
+  if (!isRecord(open)) return 'open is not an object';
+  for (const key of ['since', 'asOf', 'refresh'] as const) {
+    if (!isFiniteNumber(open[key])) return `open.${key} is not a finite number`;
+  }
+  for (const key of ['since', 'asOf'] as const) {
+    const wrong = timeProblem(open[key] as number);
+    if (wrong) return `open.${key} ${wrong}`;
+  }
+  const refresh = open.refresh as number;
+  return refresh >= 1 && refresh <= REFRESH_MOST ? null : `open.refresh is ${refresh}, not 1 to ${REFRESH_MOST} seconds`;
 }
 
 /** `value` as a `ReplayFeed`, checked against its contract, or a `ReplayFeedInvalid` naming the first problem. */
