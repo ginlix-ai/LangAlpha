@@ -639,10 +639,13 @@ test.describe('quoting a selection', () => {
     expect(box.x + box.width).toBeLessThanOrEqual(390);
   });
 
-  test('a skill and a file sit in the draft as tokens and go whole', async ({ page }) => {
+  test('a skill and a thread sit in the draft as tokens and go whole', async ({ page }) => {
     await mockAPI(page, {
       ...chatViewOverrides(),
-      [`GET /workspaces/${WS}/files`]: { files: ['results/notes.md', 'report.pdf'] },
+      'GET /threads': { threads: [
+        { thread_id: 'c0000001-0000-4000-8000-000000000009', workspace_id: WS, title: 'Launch plan', handle: 'launch-plan-4821', updated_at: '2026-12-01T00:00:00Z' },
+      ], total: 1, limit: 50, offset: 0 },
+      'GET /threads/by-handle/launch-plan-4821': { thread_id: 'c0000001-0000-4000-8000-000000000009', workspace_id: WS, handle: 'launch-plan-4821', title: 'Launch plan' },
       'GET /skills': { skills: [
         { name: 'market-watch', description: 'Register tickers and watch them through the session.' },
         { name: 'dcf', command: 'dcf', description: 'Build a discounted cash flow model.' },
@@ -657,7 +660,7 @@ test.describe('quoting a selection', () => {
     await expect(menu).toBeVisible();
     await menu.getByText('/dcf', { exact: true }).click();
     await draft.pressSequentially('compare with @');
-    await menu.getByText('report.pdf', { exact: true }).click();
+    await menu.getByText('Launch plan', { exact: true }).click();
     await expect(page.locator('.draft-token')).toHaveCount(2);
 
     const value = await draft.inputValue();
@@ -665,10 +668,12 @@ test.describe('quoting a selection', () => {
     await expect(page.locator('.draft-token')).toHaveCount(1);
     expect((await draft.inputValue()).length).toBeLessThan(value.length - 1);
     await draft.pressSequentially('@');
-    await menu.getByText('report.pdf', { exact: true }).click();
+    await menu.getByText('Launch plan', { exact: true }).click();
 
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [sseEvents.messageChunk('ok'), sseEvents.finishStop()], delay: 5 });
     await draft.press('Enter');
-    await expect(page.locator('[data-message-role="user"] .draft-token')).toHaveText(['/dcf', '@report.pdf']);
+    const sent = page.locator('[data-message-role="user"]');
+    await expect(sent.locator('.draft-token')).toHaveText(['/dcf']);
+    await expect(sent.getByRole('link', { name: 'Launch plan' })).toBeVisible();
   });
 });
