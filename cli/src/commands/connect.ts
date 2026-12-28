@@ -27,8 +27,18 @@ function refuseHere(): void {
 /** The pairing's code, in the environment since any login here can read an argument. */
 const CODE = "LANGALPHA_CODE";
 
-/** The installer's exit status when it left a live pairing as it was, its helper running. */
-const STILL_PAIRED = 3;
+/** What a live pairing the installer left as it was, its helper running, is to
+ *  the person, by the installer's exit status. */
+const KEPT: Record<number, { is: string; replacing: string }> = {
+  3: {
+    is: `The helper is running, and already connected to a computer. If ${displayName} shows that one offline, use Reconnect there`,
+    replacing: "Replacing the connection cuts off the computer that uses it",
+  },
+  4: {
+    is: `This computer is connected to another ${displayName} account`,
+    replacing: "Replacing the connection takes that account's computer offline",
+  },
+};
 
 /** Run the server's installer, the one its own command pipes to ``sh``. What
  *  it prints is the progress; what it said last is why it stopped. */
@@ -64,10 +74,10 @@ export const connect = command({
     const res = await api.send("GET", p`/api/v1/computers/ssh/pairings/${code}/linux-helper`, { anonymous: true, accept: "text/plain" });
     const script = await res.text();
     let ran = await install(script);
-    if (ran.code === STILL_PAIRED) {
-      const taken = `The helper is running, and already connected to a computer. If ${displayName} shows that one offline, use Reconnect there`;
-      if (args.has("yes")) throw new CliError(`${taken}. Run this without --yes to replace that connection.`, Exit.conflict);
-      await ask(`${taken}. Replacing the connection cuts off the computer that uses it`);
+    const kept = KEPT[ran.code ?? 0];
+    if (kept) {
+      if (args.has("yes")) throw new CliError(`${kept.is}. Run this without --yes to replace that connection.`, Exit.conflict);
+      await ask(`${kept.is}. ${kept.replacing}`);
       ran = await install(script, true);
     }
     if (ran.code !== 0) throw new CliError(ran.why || "The helper did not connect.", Exit.error);

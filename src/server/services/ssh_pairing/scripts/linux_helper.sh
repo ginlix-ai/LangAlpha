@@ -99,6 +99,7 @@ REMOVE
 # What this run does with the saved pairing. `ours`: an earlier run of this
 # command made it, so it stays. `keep`: left alone until the person agrees, any
 # when adding a computer, one of the owner's other computers when reconnecting.
+# `elsewhere`: the same, for one another account made when reconnecting.
 # `replace`: anything else, as none or one the server removed.
 saved_pairing() {
   keeps=KEEPS
@@ -107,14 +108,31 @@ saved_pairing() {
   [ -f "$record" ] || record="$dir/paired"
   if grep -Eqs '^removed=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$record"; then echo replace
   elif grep -qsx "tunnel_id=PAIR_TUNNEL" "$record"; then echo ours
-  elif [ "${LANGALPHA_PAIR_AGAIN:-}" != yes ] && grep -Eqsx "tunnel_id=($keeps)" "$record"; then echo keep
+  elif [ "${LANGALPHA_PAIR_AGAIN:-}" = yes ]; then echo replace
+  elif grep -Eqsx "tunnel_id=($keeps)" "$record"; then echo keep
+  elif another_account && ! refused; then echo elsewhere
   else echo replace; fi
+}
+
+# The record keeps the key of the account that made it, one for its whole life.
+another_account() { grep -qs '^authorized_key=.' "$record" && ! grep -qF OWNER_KEY "$record"; }
+
+# A helper that was away when the server removed its tunnel learns it only so.
+# One read of both lines: the state may still be of the tunnel before this one.
+refused() {
+  [ "$(grep -cxsF -e state=refused -e "$(grep '^tunnel_id=' "$record")" "$dir/state")" = 2 ]
 }
 
 # Whether it is online is not known here: its helper may run and not connect.
 already_connected() {
   echo "This command already connected this computer. If the app shows it offline, use Reconnect there."
 }
+
+how_to_replace() { echo "To replace that connection, run the command again ending in: LANGALPHA_PAIR_AGAIN=yes sh"; }
+
+# The CLI reads this status as a pairing left as it was, its helper running, and
+# asks the person. Run by hand, the script goes on and only says so.
+leave() { [ -z "${LANGALPHA_INSTALLER_CALLER:-}" ] || exit "$1"; }
 
 running() { systemctl --user is-active --quiet "$unit"; }
 
@@ -143,9 +161,9 @@ install_helper() {
   if running; then
     case "$(saved_pairing)" in
       ours) already_connected; return ;;
-      # The CLI reads this status as a pairing left as it was, its helper running.
       # Run by hand, a release that is out is installed first.
-      keep) [ -z "${LANGALPHA_INSTALLER_CALLER:-}" ] || exit 3 ;;
+      keep) leave 3 ;;
+      elsewhere) leave 4 ;;
     esac
   fi
   tmp=$(mktemp -d "$root/.install.XXXXXXXX")
@@ -167,10 +185,14 @@ install_helper() {
   case "$(saved_pairing)" in
     ours) already_connected; return ;;
     keep)
-      if [ -n "${LANGALPHA_INSTALLER_CALLER:-}" ]; then exit 3; fi
+      leave 3
       echo "The helper is installed and already connected to a computer. If the app shows that one offline, use Reconnect there."
-      echo "To replace that connection, run the command again ending in: LANGALPHA_PAIR_AGAIN=yes sh"
-      return ;;
+      how_to_replace; return ;;
+    elsewhere)
+      leave 4
+      product=PRODUCT
+      echo "This computer is connected to another $product account. Replacing the connection takes that account's computer offline."
+      how_to_replace; return ;;
   esac
   printf 'url=%s\nid=%s\n' PAIR_URL REQUEST_ID > "$tmp/pairing"
   mv "$tmp/pairing" "$dir/pairing"
