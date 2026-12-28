@@ -11,7 +11,35 @@
       "restoring": "Restoring from storage"
     },
     "usagePanel": {
-      "tokens": "tokens",
+      "own": {
+        "whose": {
+          "oauth": "Your subscription",
+          "byok": "Your API key",
+          "mixed": "Your subscription and API key"
+        },
+        "value": "≈ {{amount}} at API prices",
+        "share": "{{whose}}: {{value}}",
+        "notCredits": "Separate from your credits",
+        "notCost": "Not part of the cost above",
+        "note": {
+          "oauth": "These calls ran on your own subscription, so {{brand}} didn't charge for them. The amount isn't a bill: it's what the same tokens would cost at API prices.",
+          "byok": "These calls ran on your own API key. Your provider bills you for them, not {{brand}}. The amount is an estimate at API prices.",
+          "mixed": "These calls ran on your own subscription and API key, so {{brand}} didn't charge for them. The amount is what the same tokens would cost at API prices. Your provider bills you only for the API key's part."
+        }
+      },
+      "bot": {
+        "scope": "Everything {{name}} has used",
+        "chat": "This chat",
+        "threads_one": "{{amount}} thread it started",
+        "threads_other": "{{amount}} threads it started",
+        "byThread": "By thread",
+        "untitled": "Untitled thread",
+        "unnamed_one": "and {{amount}} smaller thread",
+        "unnamed_other": "and {{amount}} smaller threads",
+        "deleted_one": "{{amount}} deleted thread",
+        "deleted_other": "{{amount}} deleted threads",
+        "computerNote": "How long computers were on while this chat or a thread it started was working. Threads deleted since aren't counted here. They also stay on for a while after, and for other threads, so their total running time is longer."
+      },
       "cacheHit": "{{percent}} cache hit",
       "runningNote": "The turn under way is added once it ends.",
       "loading": "Loading usage",
@@ -22,25 +50,10 @@
         "input": "Input",
         "output": "Output"
       },
-      "paidBy": "Paid by",
-      "estimate": "≈ {{amount}}",
-      "estimateNote": "Billed by your provider. ≈ is the API list price.",
-      "charged": "Charged",
-      "spent": "Spent",
-      "listValue": "Est. API value",
       "credits": "{{amount}} credits",
-      "spentAmount": "{{amount}} spent",
-      "chargedAmount": "{{amount}} charged",
-      "view": "Usage view",
-      "breakdown": "Breakdown",
-      "subagents": "Subagents",
       "empty": "Nothing used yet.",
       "subagent": "Subagent",
       "sections": {
-        "credits": "{{brand}} credits",
-        "serverKey": "Server keys",
-        "ownKeys": "Your keys",
-        "plans": "Your plans",
         "members": "Other members",
         "tools": "Web search and fetch"
       },
@@ -48,8 +61,6 @@
         "oauth": "Your plan",
         "mixed": "Several payers"
       },
-      "web": "Web",
-      "models": "Models",
       "calls_one": "{{amount}} call",
       "calls_other": "{{amount}} calls",
       "toolKinds": {
@@ -66,7 +77,50 @@
         "firecrawl_crawl": "Crawls",
         "firecrawl_map": "Site maps",
         "run_channel": "Channel runs"
-      }
+      },
+      "usage": "Usage",
+      "cost": "Cost",
+      "computer": "Computer",
+      "computerNote": "How long the computer was on while this thread was working. It also stays on for a while after, and for other threads, so its total running time is longer.",
+      "time": {
+        "underMinute": "<1 min",
+        "minutes": "{{amount}} min",
+        "hours": "{{amount}} hr"
+      },
+      "countOf": "{{name}} {{amount}}",
+      "estimate": "≈ {{amount}}",
+      "item": "Item",
+      "subagentCount_one": "{{amount}} subagent",
+      "subagentCount_other": "{{amount}} subagents",
+      "included": "{{amount}} of the total",
+      "dataChannels": {
+        "appstore": "App Store",
+        "company": "Company data",
+        "congress": "Congress trades",
+        "crypto": "Crypto",
+        "feargreed": "Fear & Greed",
+        "finviz": "Finviz",
+        "glassdoor": "Glassdoor",
+        "googleplay": "Google Play",
+        "jobs": "Job postings",
+        "kalshi": "Kalshi",
+        "nasdaq": "Nasdaq",
+        "polymarket": "Polymarket",
+        "prediction-markets": "Prediction markets",
+        "reddit": "Reddit",
+        "traffic": "Web traffic",
+        "trends": "Google Trends",
+        "trustpilot": "Trustpilot",
+        "truthsocial": "Truth Social",
+        "wechat": "WeChat",
+        "weibo": "Weibo",
+        "x": "X",
+        "xiaohongshu": "Xiaohongshu",
+        "zhihu": "Zhihu"
+      },
+      "details": "Details in Usage",
+      "moreModels_one": "{{amount}} more model",
+      "moreModels_other": "{{amount}} more models"
     },
     "contextPanel": {
       "trigger": "Context window, {{percent}} used",

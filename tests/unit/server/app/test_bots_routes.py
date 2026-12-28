@@ -83,6 +83,7 @@ def bots_on():
         ("patch", f"/api/v1/bots/{BOT_ID}", {"name": "Kai"}),
         ("delete", f"/api/v1/bots/{BOT_ID}", None),
         ("get", f"/api/v1/bots/{BOT_ID}/threads", None),
+        ("get", f"/api/v1/bots/{BOT_ID}/usage", None),
     ],
 )
 async def test_every_route_is_a_404_while_the_feature_is_off_for_the_caller(
@@ -653,3 +654,13 @@ async def test_with_no_organization_or_an_account_unread_the_list_is_the_callers
         listed = await service.list_bots(USER)
     assert read.await_args.kwargs == {"shared": None}
     assert [r.get("shared") for r in listed] == [None]
+
+
+@pytest.mark.asyncio
+async def test_the_usage_of_a_bot_that_is_not_the_callers_is_a_404(client, bots_on):
+    threads = AsyncMock(return_value=None)
+    with patch.object(bots_db, "usage_threads", threads):
+        resp = await client.get(f"/api/v1/bots/{BOT_ID}/usage")
+
+    assert resp.status_code == 404
+    threads.assert_awaited_once_with(BOT_ID, USER)

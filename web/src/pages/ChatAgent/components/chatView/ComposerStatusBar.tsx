@@ -4,12 +4,14 @@ import { ChevronUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Loader } from '@/components/ui/loader';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { consoleUrl } from '@/config/supportLinks';
 import { useLocale } from '@/hooks/useLocale';
 import { compactNumber } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { Computer } from '@/types/api';
 import type { WarmingDisplay } from '../../utils/warmWorkspace';
-import type { ThreadUsage } from '../../utils/api';
+import type { UsageTotals } from '../../utils/api';
+import { isBotUsage } from '../../utils/threadUsage';
 import type { TokenUsage } from '../../session/tokenUsage';
 import { connectionLineShows, statusIsConnection } from '../../utils/computerStatus';
 import { openComputersPanel } from '../../hooks/computerPanelStore';
@@ -43,19 +45,24 @@ const PANEL = 'rounded-xl border-(--color-border-elevated) bg-(--color-bg-elevat
  * who reads the chat and who pays. While the computer starts, the note gives
  * way to saying so, since a turn waits on it.
  */
-export function ComposerStatusBar({ computer, starting, threadId, tokenUsage, running, note }: {
+export function ComposerStatusBar({ computer, starting, threadId, botId = null, tokenUsage, running, active = true, note }: {
   computer: Computer | null;
   /** Said here rather than as a line in the transcript, since the start is
    *  the computer's. It shows before the computer's row is read, too. */
   starting: WarmingDisplay;
   threadId: string | null;
+  /** The person's bot whose own conversation the thread is: the usage is then
+   *  all of the bot's, with the threads it handed work to. */
+  botId?: string | null;
   /** Ahead of the server's count while a run goes: the server's rows are
    *  written only once the run settles. */
   tokenUsage: TokenUsage | null;
   running: boolean;
+  /** False in a chat view kept mounted off screen. */
+  active?: boolean;
   note?: ReactNode;
 }) {
-  const usageQuery = useThreadUsage(threadId);
+  const usageQuery = useThreadUsage(threadId, { botId, active });
   if (!computer && !starting && !threadId && !note) return null;
   return (
     <div className="flex w-full items-center justify-between gap-3 px-1 pt-1.5 text-xs text-(--color-text-tertiary) tabular-nums">
@@ -64,7 +71,7 @@ export function ComposerStatusBar({ computer, starting, threadId, tokenUsage, ru
           ? starting ? <StartingChip archived={starting === 'archived'} /> : note
           : (computer || starting) && <ComputerButton computer={computer} starting={starting} />}
       </div>
-      {threadId && <UsageButton query={usageQuery} tokenUsage={tokenUsage} running={running} />}
+      {threadId && <UsageButton threadId={threadId} botId={botId} query={usageQuery} tokenUsage={tokenUsage} running={running} />}
     </div>
   );
 }
@@ -208,7 +215,9 @@ function ComputerActions({ computer, starting, power: { powerBusy, power, error 
   );
 }
 
-function UsageButton({ query, tokenUsage, running }: {
+function UsageButton({ threadId, botId, query, tokenUsage, running }: {
+  threadId: string;
+  botId: string | null;
   query: ReturnType<typeof useThreadUsage>;
   tokenUsage: TokenUsage | null;
   running: boolean;
@@ -219,7 +228,13 @@ function UsageButton({ query, tokenUsage, running }: {
   // The live count holds the server's and the calls of the run still going,
   // so it wins while it is ahead.
   const live = tokenUsage ? tokenUsage.totalInput + tokenUsage.totalOutput : 0;
-  const tokens = Math.max(live, usage?.tokens.total ?? 0);
+  const bot = usage && isBotUsage(usage) ? usage : null;
+  const tokens = bot
+    ? Math.max(live, bot.conversation.tokens) + bot.handed_off.tokens
+    : Math.max(live, usage?.tokens.total ?? 0);
+  const label = bot
+    ? t('chatView:chat.usagePanel.bot.scope', { name: bot.name })
+    : t('chatView:chat.statusBar.usage');
   // A failed first read keeps the button, so its panel can offer Retry.
   if (!usage && tokens === 0 && !query.isError) return null;
 
@@ -227,7 +242,7 @@ function UsageButton({ query, tokenUsage, running }: {
     // Opening rereads it: a paid call can settle after its turn's end.
     <Popover onOpenChange={(open) => { if (open) void query.refetch(); }}>
       <PopoverTrigger asChild>
-        <button type="button" className={cn(TRIGGER, 'flex-none')} aria-label={t('chatView:chat.statusBar.usage')}>
+        <button type="button" className={cn(TRIGGER, 'flex-none')} aria-label={label}>
           <span>{t('chatView:chat.statusBar.tokens', { amount: compactNumber(tokens, locale) })}</span>
           {usage && usage.charged_credits > 0 && <Spend usage={usage} />}
           <ChevronUp aria-hidden="true" className="size-3 flex-none opacity-70" />
@@ -237,11 +252,19 @@ function UsageButton({ query, tokenUsage, running }: {
         side="top"
         align="end"
         sideOffset={6}
-        aria-label={t('chatView:chat.statusBar.usage')}
-        className={cn('w-[22rem] max-w-[calc(100vw-2rem)]', PANEL)}
+        aria-label={label}
+        // Focus lands on the panel: on its first control it would open that
+        // control's hint over the figures.
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          (e.currentTarget as HTMLElement).focus();
+        }}
+        // As tall as the screen leaves room for, so its list scrolls only past that.
+        className={cn('flex max-h-[min(36rem,var(--radix-popover-content-available-height))] w-96 max-w-[calc(100vw-2rem)] flex-col', PANEL)}
       >
         <ThreadUsagePanel
           usage={usage}
+          detailsUrl={consoleUrl(botId ? `usage?bot=${encodeURIComponent(botId)}` : `usage?thread=${encodeURIComponent(threadId)}`)}
           running={running}
           failed={query.isError && !usage}
           onRetry={() => void query.refetch()}
@@ -251,7 +274,7 @@ function UsageButton({ query, tokenUsage, running }: {
   );
 }
 
-function Spend({ usage }: { usage: ThreadUsage }) {
+function Spend({ usage }: { usage: UsageTotals }) {
   const spend = useDeploymentSpend(usage.credits_per_usd);
   return (
     <>

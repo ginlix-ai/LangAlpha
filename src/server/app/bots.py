@@ -20,6 +20,7 @@ from starlette.requests import ClientDisconnect
 
 from src.config.settings import HOST_MODE
 from src.server.app.threads.items import thread_list_item
+from src.server.database.pool import DATABASE_UNAVAILABLE
 from src.server.dependencies.principal import ReadPrincipal, ReadUserId
 from src.server.models.bot import (
     BotCreateIn,
@@ -37,12 +38,13 @@ from src.server.models.bot import (
     settings_of,
 )
 from src.server.models.conversation import WorkspaceThreadsListResponse
+from src.server.models.thread_usage import BotUsageResponse
 from src.server.services.bots import avatar as bot_avatar
 from src.server.services.bots import seats
 from src.server.services.automation_excerpt import plain_excerpt
 from src.server.services.bots import service as bots
 from src.server.services.bots.suggest import pooled_bot_names, suggest_bot_names
-from src.server.utils.api import CurrentUserId
+from src.server.utils.api import CurrentUserId, database_unavailable
 from src.server.utils.thread_stamp import typed_words
 from src.utils.cache.throttle import throttle
 
@@ -349,6 +351,16 @@ async def list_bot_threads(
         limit=limit,
         offset=offset,
     )
+
+
+@router.get("/{bot_id}/usage", response_model=BotUsageResponse)
+async def get_bot_usage(bot_id: str, user_id: Reader) -> BotUsageResponse:
+    """Everything the bot has used: its conversation and every thread it
+    handed work to, summed as one, with each thread's share."""
+    try:
+        return await bots.bot_usage(user_id, bot_id)
+    except DATABASE_UNAVAILABLE as e:
+        raise database_unavailable(f"reading usage of bot {bot_id}", logger, e)
 
 
 _SEAT_THREAD = Query(

@@ -1,4 +1,5 @@
-"""A thread's usage as the chat composer's bar and its breakdown read it.
+"""A thread's usage, and a bot's over all its threads, as the chat composer's
+bar and its breakdown read them.
 
 Every figure sums the thread's ``conversation_usages`` rows, cut turns and
 failed attempts included, so it agrees with the token totals the thread's
@@ -6,7 +7,10 @@ status carries. In a shared thread tokens count every member's turns, and
 costs, payers and tool and data calls only the reader's own.
 """
 
-from pydantic import BaseModel
+from datetime import datetime
+from typing import Literal, Optional
+
+from pydantic import BaseModel, Field
 
 #: Who paid for a model call: ``platform`` (the platform's key), ``byok`` (the
 #: user's own key) or ``oauth`` (the user's own plan, Claude Code among them),
@@ -39,8 +43,13 @@ class ThreadUsageModel(BaseModel):
     charged_credits: float
 
 
+#: What a web call did, whichever provider answered it.
+WebCallKind = Literal["search", "pages", "images", "research", "other"]
+
+
 class ThreadUsageService(BaseModel):
     name: str
+    kind: WebCallKind
     count: int
 
 
@@ -50,7 +59,12 @@ class ThreadUsageTools(BaseModel):
 
 
 class ThreadUsageVendorCall(BaseModel):
+    """``tool`` is what the meter lists the call as (``Meter.listed_as``): the
+    vendor's tool, or the channel (``reddit.search``) where one tool runs many.
+    ``site`` is the channel's site (``reddit``), None for a plain tool."""
+
     tool: str
+    site: Optional[str]
     count: int
 
 
@@ -67,6 +81,15 @@ class ThreadUsageVendor(BaseModel):
     calls: list[ThreadUsageVendorCall]
 
 
+class ThreadUsageComputer(BaseModel):
+    """How long a computer of one size was up while the thread worked, every
+    member's turns included. Time only: what it cost, if anything, is not the
+    thread's rows' to say."""
+
+    resource_tier: str | None
+    seconds: float
+
+
 class ThreadUsageSubagent(BaseModel):
     """One subagent task across all its rounds. ``charged_credits`` counts its
     tool charges too."""
@@ -80,13 +103,12 @@ class ThreadUsageSubagent(BaseModel):
     billing_types: list[BillingType]
 
 
-class ThreadUsageResponse(BaseModel):
-    """``charged_credits`` is what the thread's rows charged, at the rate each
+class UsageTotals(BaseModel):
+    """``charged_credits`` is what the rows charged, at the rate each
     was written with, and ``model_credits`` the part of it their model calls
     took. ``list_value_usd`` prices every call at list whoever paid, so it
     also values the calls the user's own keys and plans covered."""
 
-    thread_id: str
     tokens: ThreadUsageTokens
     charged_credits: float
     model_credits: float
@@ -95,4 +117,62 @@ class ThreadUsageResponse(BaseModel):
     models: list[ThreadUsageModel]
     tools: ThreadUsageTools
     data_calls: list[ThreadUsageVendor]
+    computers: list[ThreadUsageComputer]
+
+
+class ThreadUsageResponse(UsageTotals):
+    thread_id: str
     subagents: list[ThreadUsageSubagent]
+
+
+class UsageShare(BaseModel):
+    """A part of a bot's usage, already in its totals."""
+
+    tokens: int
+    charged_credits: float
+    own_value_usd: float = Field(
+        description="What the reader's own keys and plans served, at list price; "
+        "their provider billed it and it was not charged."
+    )
+    billing_types: list[BillingType] = Field(
+        description="Who paid for the reader's own model calls in it."
+    )
+
+
+class BotUsageConversation(UsageShare):
+    thread_id: Optional[str]
+
+
+class BotUsageThread(UsageShare):
+    thread_id: str
+    title: Optional[str]
+    created_at: datetime
+    can_open: bool = Field(description="False once its workspace is deleted.")
+
+
+class BotUsageDeleted(UsageShare):
+    """The bot's threads since deleted, named by nothing but their number."""
+
+    thread_count: int
+
+
+class BotUsageWork(UsageShare):
+    """The share and ``thread_count`` cover every thread, those in ``deleted``
+    and those past the first hundred included."""
+
+    thread_count: int
+    threads: list[BotUsageThread] = Field(
+        description="Those not deleted, most tokens first, and only the first hundred."
+    )
+    deleted: BotUsageDeleted
+
+
+class BotUsageResponse(UsageTotals):
+    """All a bot has used: its own conversation, and every thread it or a
+    thread of its handed work to, archived and deleted ones included.
+    ``computers`` leaves out the deleted, whose turns went with them."""
+
+    bot_id: str
+    name: str
+    conversation: BotUsageConversation
+    handed_off: BotUsageWork

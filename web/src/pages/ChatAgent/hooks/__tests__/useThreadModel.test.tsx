@@ -524,6 +524,14 @@ describe('useThreadModel', () => {
       expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.threads.detail(THREAD) });
     });
 
+    it('rereads what the thread used, and in a bot\'s chat what the bot did', () => {
+      const { rerender, queryClient } = setup({ isLoading: true });
+      const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+      rerender({ threadId: THREAD, isLoading: false });
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.threads.usage(THREAD) });
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.threads.botUsageAll() });
+    });
+
     it('leaves the reread to a pick still saving, which reads the row once it settles', async () => {
       const answer = deferred<Thread>();
       mocks.updateThread.mockReturnValue(answer.promise);
