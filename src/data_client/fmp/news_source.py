@@ -4,11 +4,35 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from datetime import datetime, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
+from ..news_merge import in_window, instant
 from .fmp_client import FMPClient
 
 logger = logging.getLogger(__name__)
+
+# FMP lists the newest first and returns at most this many at once, so a window
+# or oldest first is cut from one full page.
+_FULL_PAGE = 250
+
+# The zone of FMP's times, which carry none, and of the days it filters by.
+_NEW_YORK = ZoneInfo("America/New_York")
+
+
+def _utc(text: str) -> str:
+    try:
+        at = datetime.fromisoformat(text)
+    except ValueError:
+        return text
+    at = at if at.tzinfo else at.replace(tzinfo=_NEW_YORK)
+    return at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _day(bound: str | None) -> str | None:
+    at = instant(bound)
+    return at and at.astimezone(_NEW_YORK).date().isoformat()
 
 
 def _article_id(article: dict[str, Any]) -> str:
@@ -24,7 +48,7 @@ def _normalize_article(raw: dict[str, Any]) -> dict[str, Any]:
         "title": raw.get("title", ""),
         "author": None,
         "description": raw.get("text", raw.get("content", "")),
-        "published_at": raw.get("publishedDate", raw.get("date", "")),
+        "published_at": _utc(raw.get("publishedDate") or raw.get("date") or ""),
         "article_url": raw.get("url", raw.get("link", "")),
         "image_url": raw.get("image"),
         "source": {
@@ -53,17 +77,25 @@ class FMPNewsSource:
         sort: str | None = None,
         user_id: str | None = None,
     ) -> dict[str, Any]:
+        oldest_first = (order or "").lower() == "asc"
+        whole_page = published_after or published_before or oldest_first
+        count = max(limit, _FULL_PAGE) if whole_page else limit
         async with FMPClient() as client:
             if tickers:
                 raw = await client.get_stock_news(
                     tickers=",".join(tickers),
-                    limit=limit,
+                    limit=count,
+                    from_date=_day(published_after),
+                    to_date=_day(published_before),
                 )
             else:
-                raw = await client.get_general_news(limit=limit)
+                raw = await client.get_general_news(limit=count)
 
         articles = raw if isinstance(raw, list) else []
-        results = [_normalize_article(a) for a in articles]
+        results = in_window(
+            [_normalize_article(a) for a in articles], published_after, published_before
+        )
+        results = (results[::-1] if oldest_first else results)[:limit]
 
         return {
             "results": results,

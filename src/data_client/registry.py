@@ -227,13 +227,15 @@ class NewsSourceSpec:
 
     ``owns_article`` marks a source outside the default chain that can resolve
     an article id it may have issued; ``gate`` marks one whose feed is served
-    only to eligible users (everyone else gets the chain).
+    only to eligible users (everyone else gets the chain). ``markets`` marks one
+    that covers only those markets' tickers (see ``get_ticker_news_source``).
     """
 
     available: Callable[[], bool]
     build: Callable[[], Awaitable[NewsDataSource]]
     owns_article: Callable[[str], bool] | None = None
     gate: NewsGate | None = None
+    markets: frozenset[str] | None = None
 
 
 def _any_article(_: str) -> bool:
@@ -245,7 +247,8 @@ _NEWS_SOURCE_REGISTRY: dict[str, NewsSourceSpec] = {
     "fmp": NewsSourceSpec(_fmp_available, _build_fmp_news_source),
     "yfinance": NewsSourceSpec(_yfinance_available, _build_yfinance_news_source),
     "tickertick": NewsSourceSpec(
-        _tickertick_available, _build_tickertick_news_source, owns_article=_any_article
+        _tickertick_available, _build_tickertick_news_source, owns_article=_any_article,
+        markets=frozenset({"us"}),
     ),
     # CN market news — targeted via ?provider=tushare (bypass path, like
     # tickertick); deliberately NOT in the default news_data.providers chain.
@@ -449,27 +452,27 @@ async def get_news_data_provider():
             return _news_data_provider
 
         from src.config.settings import get_news_data_providers
-        from .news_data_provider import NewsDataProvider
+        from .news_data_provider import NewsDataProvider, NewsEntry
 
         provider_configs = get_news_data_providers()
-        sources: list[tuple[str, Any]] = []
+        entries: list[NewsEntry] = []
 
         for cfg in provider_configs:
             name = cfg["name"]
             reg = _NEWS_SOURCE_REGISTRY.get(name)
             if reg and reg.available():  # availability check
                 source = await reg.build()
-                sources.append((name, source))
+                entries.append(NewsEntry(name, source, frozenset(_entry_scope(cfg))))
                 logger.debug("news_data.source.registered | name=%s", name)
             else:
                 logger.debug("news_data.source.skipped | name=%s (unavailable)", name)
 
-        if not sources:
+        if not entries:
             raise RuntimeError(
                 "No news data source available — check config and credentials"
             )
 
-        _news_data_provider = NewsDataProvider(sources)
+        _news_data_provider = NewsDataProvider(entries)
         return _news_data_provider
 
 
@@ -503,6 +506,26 @@ async def get_news_source(name: str) -> NewsDataSource:
         source = await reg.build()
         _news_sources[name] = source
         return source
+
+
+async def get_ticker_news_source(name: str) -> NewsDataSource:
+    """News source *name* for a request that names tickers.
+
+    A source that covers only some markets answers the rest with nothing, so
+    the default chain takes those tickers (and its own, should it fail).
+    """
+    source = await get_news_source(name)
+    markets = _NEWS_SOURCE_REGISTRY[name].markets
+    if markets is None:
+        return source
+    from .news_data_provider import NewsDataProvider, NewsEntry
+
+    try:
+        chain = await get_news_data_provider()
+    except RuntimeError:
+        logger.debug("news_data.no_chain | %s answers alone", name)
+        chain = NewsDataProvider([])
+    return chain.led_by(NewsEntry(name, source, markets))
 
 
 # ---------------------------------------------------------------------------

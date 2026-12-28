@@ -351,12 +351,17 @@ market_data:
     - name: yfinance
       markets: [all]         # Free fallback — no API key required
 
-# Ordered news provider chain — sequential fallback (no market routing).
+# Ordered news provider chain — sequential fallback. `markets` limits the tickers
+# a source is asked for: outside them it answers with an empty feed, not an error,
+# so nothing would fall through. The general feed ignores it.
 news_data:
   providers:
     - name: langalpha-data
+      markets: [us]
     - name: fmp
+      markets: [us, ca]
     - name: yfinance
+      markets: [all]
 
 # News refresh poller — keeps the GLOBAL feeds (curated "Top" + Market general)
 # warm by fetching the latest page every interval and delta-merging new articles

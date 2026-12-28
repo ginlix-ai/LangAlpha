@@ -290,7 +290,12 @@ async def get_news(
         None,
         max_length=32,
         pattern=r"^[a-z0-9_-]+$",
-        description="Target a specific news provider (e.g. 'tickertick')",
+        description=(
+            "Target a specific news provider (e.g. 'tickertick'). For one that covers only "
+            "some markets, a ticker request with no cursor, date or sort falls back to the "
+            "default chain, if one is configured, for the other tickers, or for all of "
+            "them should it fail."
+        ),
     ),
 ) -> NewsCompactResponse:
     ticker_list = _parse_tickers(tickers, user_id=user_id)
@@ -322,10 +327,13 @@ async def get_news(
 
     async def _fetch_from_provider() -> dict:
         if provider:
-            from src.data_client import get_news_source
+            from src.data_client import get_news_source, get_ticker_news_source
 
+            # A cursor or a time window is one source's own, so those requests
+            # stay with the source they name.
+            named = get_ticker_news_source if ticker_list and not bypass_cache else get_news_source
             try:
-                source = await get_news_source(provider)
+                source = await named(provider)
             except ValueError as e:
                 # Unknown/unavailable provider is a client error, not a 500.
                 raise HTTPException(
