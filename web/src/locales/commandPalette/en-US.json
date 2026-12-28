@@ -19,6 +19,7 @@
     },
     "kind": {
       "workspace": "Workspace",
+      "sharedWorkspace": "Shared workspace",
       "page": "Page",
       "bot": "Bot"
     },

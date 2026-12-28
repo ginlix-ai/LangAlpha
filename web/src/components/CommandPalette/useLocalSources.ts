@@ -3,7 +3,6 @@ import { FolderOpen, FolderPlus, Layers, Moon, Settings, TextSearch, Sparkles, S
 import { useOpenCreateWorkspace } from '@/components/CreateWorkspaceHost';
 import { useNavItems } from '@/components/nav/useNavItems';
 import { useTheme } from '@/contexts/ThemeContext';
-import { useAllWorkspaces } from '@/hooks/useAllWorkspaces';
 import { useAppearance } from '@/hooks/useAppearance';
 import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
 import { useServerPacks } from '@/hooks/useServerPacks';
@@ -22,13 +21,14 @@ import { usePortalHost } from '@/components/AccountPortal/PortalHost';
 import { portalNavIcon, portalSearchPages } from '@/components/AccountPortal/portalNav';
 import { portalSettingsPath } from '@/components/AccountPortal/portalPaths';
 import type { Workspace } from '@/types/api';
+import { useWorkspaces } from './newWork';
 import { inNewTab, runs, type Verbs } from './rows';
 import type { PaletteItem } from './types';
 
 /**
- * What the palette finds in the browser, as rows: the user's workspaces, the
- * skills of where new work goes, and the app's pages, settings and actions.
- * Every keystroke matches these at once.
+ * What the palette finds in the browser, as rows: the workspaces the user can
+ * open, the skills of where new work goes, and the app's pages, settings and
+ * actions. Every keystroke matches these at once.
  */
 export function useLocalSources(v: Verbs) {
   const { t, newWork } = v;
@@ -42,7 +42,7 @@ export function useLocalSources(v: Verbs) {
   const features = useFeatures().data;
   const offered = useServerPacks();
   const openCreateWorkspace = useOpenCreateWorkspace();
-  const { data: workspacesData } = useAllWorkspaces({ sortBy: 'activity', includeHome: true });
+  const { workspaces, sharedIds } = useWorkspaces();
   // The skills of the place a picked skill's thread runs in, Home's included.
   const { data: skills = [] } = useSkills({ workspaceId: newWork.workspaceId ?? null });
 
@@ -54,7 +54,7 @@ export function useLocalSources(v: Verbs) {
       icon: isHome ? Layers : FolderOpen,
       title: name,
       keywords: isHome ? t('agents.home') : undefined,
-      meta: isHome ? t('agents.home') : t('commandPalette:palette.kind.workspace'),
+      meta: isHome ? t('agents.home') : t(`commandPalette:palette.kind.${sharedIds.has(ws.workspace_id) ? 'sharedWorkspace' : 'workspace'}`),
       place: { kind: 'workspace', workspaceId: ws.workspace_id, name },
       actions: [
         runs('open', t('commandPalette:palette.do.open'), FolderOpen, () =>
@@ -187,7 +187,7 @@ export function useLocalSources(v: Verbs) {
   ];
 
   return {
-    workspaces: (workspacesData?.workspaces ?? []).map(workspaceRow),
+    workspaces: workspaces.map(workspaceRow),
     skills: skills.map(skillRow),
     pages,
     settings: [...settings, ...portalPages],
