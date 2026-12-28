@@ -45,11 +45,13 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 WORKDIR /app
 
-# Copy dependency files first for layer caching
-COPY pyproject.toml uv.lock README.md ./
-COPY libs/market-protocol/ libs/market-protocol/
-COPY libs/chartkit/ libs/chartkit/
-COPY libs/edgar-engine/ libs/edgar-engine/
+# The lockfile and the manifests alone: the dependencies and browsers below are
+# 2.5 GB and minutes of work, so an edit to the README or to a library's source
+# must not repeat them.
+COPY pyproject.toml uv.lock ./
+COPY libs/market-protocol/pyproject.toml libs/market-protocol/
+COPY libs/chartkit/pyproject.toml libs/chartkit/
+COPY libs/edgar-engine/pyproject.toml libs/edgar-engine/
 
 # Install dependencies (frozen = use lockfile exactly).
 ARG INSTALL_OBSERVABILITY=false
@@ -57,7 +59,10 @@ ARG INSTALL_CLAUDE_CODE=false
 RUN extras=""; \
     if [ "$INSTALL_OBSERVABILITY" = "true" ]; then extras="$extras --extra observability"; fi; \
     if [ "$INSTALL_CLAUDE_CODE" = "true" ]; then extras="$extras --extra claude-code"; fi; \
-    uv sync --frozen --no-dev $extras
+    uv sync --frozen --no-dev --no-install-project \
+        --no-install-package langalpha-market-protocol \
+        --no-install-package langalpha-chartkit \
+        --no-install-package langalpha-edgar-engine $extras
 # Every later `uv run` syncs the project first; without this it adds the dev
 # group back, and with it the Claude Code SDK the build argument above left out.
 ENV UV_NO_DEV=1
@@ -68,9 +73,16 @@ ENV UV_NO_DEV=1
 # Playwright's own headless shell too, for the PDF and widget renders: it is
 # what a plain Playwright launch looks for, and patchright pins its revision
 # apart from Playwright's, so the two need not match. A no-op when they do.
-RUN uv run patchright install --with-deps chromium \
-    && uv run playwright install --only-shell chromium \
-    && uv run scrapling install
+RUN uv run --no-sync patchright install --with-deps chromium \
+    && uv run --no-sync playwright install --only-shell chromium \
+    && uv run --no-sync scrapling install
+
+# The project and its libraries, left out above. --inexact keeps the extras.
+COPY README.md ./
+COPY libs/market-protocol/ libs/market-protocol/
+COPY libs/chartkit/ libs/chartkit/
+COPY libs/edgar-engine/ libs/edgar-engine/
+RUN uv sync --frozen --no-dev --inexact
 
 # The PDF and widget renders run Chromium in its own sandbox unless told not
 # to, and that sandbox cannot start in this image: it runs as root, which
