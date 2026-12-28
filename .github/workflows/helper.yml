@@ -43,7 +43,7 @@ jobs:
             helper/target
           key: helper-${{ matrix.runner }}-${{ hashFiles('helper/Cargo.lock', 'helper/rust-toolchain.toml') }}
       - if: runner.os == 'Linux'
-        run: shellcheck debian/{cli,postinst,postrm,prerm,*.sh}
+        run: shellcheck debian/{cli,postinst,postrm,prerm,*.sh} windows/{build.sh,stay-open}
       # The version rust-toolchain.toml names, with clippy and rustfmt.
       - run: scripts/install-toolchain.sh
       # The SFTP test needs the system's sftp-server, which every Mac has and
@@ -135,6 +135,7 @@ jobs:
           uv run --locked python scripts/linux_release.py --export "$(uname -m)"
           python3 scripts/linux_release.py --helper langalpha-helper
           helper/scripts/linux-smoke.sh
+          helper/windows/build.sh dist/linux
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: linux-helper-${{ matrix.runner }}

@@ -95,6 +95,8 @@ class LinuxRelease(BaseModel, frozen=True):
     helper: Digest | None = None
     # What the archive's helper says it is, for telling an owner of a newer one.
     helper_version: str = ""
+    # The environment a Windows PC runs the helper in (helper/windows).
+    windows: Digest | None = None
     browser: dict[Literal["agent-browser", "pyav"], Digest] = {}
     recipe: str = ""
     minimal_recipe: str = ""
@@ -112,9 +114,8 @@ class LinuxRelease(BaseModel, frozen=True):
     mirror: str
 
     def artifact(
-        self, digest: str, *, wheel: bool = False, packages: int = 0
+        self, digest: str, *, suffix: str = ".tar.gz", packages: int = 0
     ) -> Artifact:
-        suffix = ".whl" if wheel else ".tar.gz"
         return Artifact(
             digest,
             self.directory / (digest + suffix),
@@ -147,7 +148,7 @@ class LinuxRelease(BaseModel, frozen=True):
             archives.append(self.artifact(digest, packages=len(entries)))
             if choice.reuse or partial:
                 wheels[digest] = {
-                    file: self.artifact(key, wheel=True)
+                    file: self.artifact(key, suffix=".whl")
                     for file, key in entries.items()
                 }
         legacy = (
@@ -238,6 +239,15 @@ def load_release(arch: str) -> LinuxRelease | None:
 def helper_release(arch: str) -> Artifact | None:
     entry = load_release(arch)
     return entry.artifact(entry.helper) if entry and entry.helper else None
+
+
+def windows_release(arch: str) -> Artifact | None:
+    entry = load_release(arch)
+    return (
+        entry.artifact(entry.windows, suffix=".wsl")
+        if entry and entry.windows
+        else None
+    )
 
 
 def newer_helper(arch: str, running: str | None) -> str | None:
