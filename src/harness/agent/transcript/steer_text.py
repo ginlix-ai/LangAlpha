@@ -149,6 +149,8 @@ class SentSteer:
     member: MemberSender | None = None
     #: What was sent beside the words, as the model reads it.
     attached: str = ""
+    #: Whether the words carry comments left on files.
+    comments: bool = False
 
     @property
     def read_as(self) -> str:
@@ -177,7 +179,13 @@ def sent_steers(message: HumanMessage) -> list[SentSteer]:
         if isinstance(messages, list):
             attached = (message.additional_kwargs or {}).get(STEERS_ATTACHED) or []
             return [
-                SentSteer(entry_sender(entry), entry.get("content") or "", MemberSender.of(entry), beside)
+                SentSteer(
+                    entry_sender(entry),
+                    entry.get("content") or "",
+                    MemberSender.of(entry),
+                    beside,
+                    bool(entry.get("artifact_comments")),
+                )
                 for entry, beside in zip_longest(messages, attached, fillvalue="")
                 # A report's entry carries no text: what it reports is model-facing.
                 if isinstance(entry, dict)

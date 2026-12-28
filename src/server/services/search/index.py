@@ -148,7 +148,7 @@ async def index_turns(
                 user_text=""
                 if is_notification_type(s.query_type)
                 else clean_text(
-                    sent_words(s.user_text or "", s.comments) if s.comments else s.user_text
+                    sent_words(s.user_text or "") if s.comments else s.user_text
                 ),
                 answer_text=clean_text(read.replies.get(s.response_id))
                 if s.response_id in told

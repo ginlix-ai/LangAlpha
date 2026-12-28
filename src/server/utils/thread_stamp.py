@@ -1,4 +1,4 @@
-"""A first message read past its quote tags, for the title it stamps and the title generated from it."""
+"""A message read past its quote tags: for the title a first message stamps, the title generated from it, and a reader of it as Markdown."""
 
 import re
 
@@ -81,6 +81,37 @@ def typed_words(message: str) -> str:
         return message.strip()
     said, quoted, _ = _read(message)
     return said or (quoted[0] if quoted else message.strip())
+
+
+# A code fence too, as Markdown reads one: whichever opens first holds the rest.
+_FENCE_QUOTE_OR_CHIP = re.compile(
+    _QUOTE_OR_CHIP.pattern
+    + r"|^ {0,3}(`{3,}(?![^\n]*`)|~{3,}).*?(?:^ {0,3}\3[`~]*[ \t]*$|\Z)",
+    re.DOTALL | re.MULTILINE,
+)
+
+
+def quotes_as_markdown(message: str) -> str:
+    """``message`` with each quote as a Markdown block quote, its reply under
+    it, and everything else as sent."""
+    if "<quote " not in message:
+        return message
+    held = _hold(message)
+    parts: list[str] = []
+    at = 0
+    for match in _FENCE_QUOTE_OR_CHIP.finditer(held):
+        if match[3]:
+            # Inside a code fence the person typed, a quote is an example of one.
+            continue
+        if match[1] is None:
+            # Chips come last, and what one holds is not a quote.
+            break
+        quoted = "\n".join(f"> {line}".rstrip() for line in match[1].strip().splitlines())
+        parts += [held[at : match.start()], quoted, match[2] or ""]
+        at = match.end()
+    if not parts:
+        return message
+    return _release("\n\n".join(p.strip("\r\n") for p in (*parts, held[at:]) if p.strip()))
 
 
 def stamped_title(first_query: str) -> str:

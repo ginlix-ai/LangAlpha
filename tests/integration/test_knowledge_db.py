@@ -7,6 +7,7 @@ what an entry withdrew."""
 from __future__ import annotations
 
 import dataclasses
+import json
 import uuid
 
 import psycopg
@@ -517,6 +518,55 @@ async def test_the_service_publishes_through_one_handle_and_refuses_every_other_
     # Named by its path as by its id.
     await knowledge.unpublish(kb, await knowledge.live_rows(kb, "notes.md"), actor)
     assert await _live(kb, "notes.md") is None
+
+
+async def test_a_published_thread_holds_what_was_written_and_not_what_the_agent_was_given(
+    space, seed_workspace, transcript_rows, monkeypatch  # noqa: F811
+):
+    from harness.agent.transcript.render import render_segment
+    from langchain_core.messages import AIMessage, HumanMessage
+    from src.server.database import thread_transcripts
+    from src.server.database.artifacts import ClaimedComment
+    from src.server.services.artifacts.comments import render_message
+
+    kb = await _service_kb(monkeypatch)
+    thread, actor = str(uuid.uuid4()), person_of(space)
+    await fetch(
+        "INSERT INTO conversation_threads"
+        " (conversation_thread_id, workspace_id, current_status, thread_index)"
+        " VALUES (%(t)s, %(w)s, 'completed', 0) RETURNING 1",
+        {"t": thread, "w": str(seed_workspace["workspace_id"])},
+    )
+    comment = ClaimedComment(
+        comment_id=str(uuid.uuid4()), artifact_id="a", workspace_id="w", kind="file", path="secret/memo.html",
+        place="secret/memo.html", title="Memo", number=1, anchor={"kind": "text", "quote": "secret words"},
+        delivered=["Say why it fell"],
+    )
+    sent = render_message("Tighten this", [comment]).text
+    read = f"[Attached PDF: memo.pdf (saved to secret/memo.pdf)]\n{sent}\n\n<system-reminder>\nsecret shares\n</system-reminder>"
+    await fetch(
+        "INSERT INTO conversation_queries (conversation_query_id, conversation_thread_id,"
+        " turn_index, content, type, metadata, created_at)"
+        " VALUES (gen_random_uuid(), %(t)s, 0, %(c)s, 'initial', %(m)s::jsonb, now())"
+        " RETURNING 1",
+        {"t": thread, "c": sent, "m": json.dumps({
+            "artifact_comments": {"note": "Tighten this"}, "attachments": [{"name": "memo.pdf", "type": "pdf"}],
+        })},
+    )
+    turn = render_segment(1, [HumanMessage(id="h", content=read), AIMessage(id="a", content="Done.")])
+    await thread_transcripts.save_stored(thread, "", space.user_id, thread_transcripts.StoredTranscript(
+        fingerprint="f", checkpoint_id=None, manifest="{}",
+        files={"turn-0001.jsonl": (turn.sha256, len(turn.data))}, inline={"turn-0001.jsonl": turn.data},
+    ))
+    page = await knowledge.publish(kb, actor, knowledge.ThreadSource(thread, {}))
+    (row,) = await fetch(
+        "SELECT convert_from(c.content, 'UTF8') AS text FROM drive_versions v"
+        " JOIN drive_contents c ON c.sha256 = v.sha256 WHERE v.entry_id = %(e)s",
+        {"e": page.root_entry_id},
+    )
+    assert "Tighten this\n\nSay why it fell\n*(file attached: memo.pdf)*\n\n**Agent**\n\nDone.\n" in row["text"]
+    assert "secret" not in row["text"]
+    assert page.publication["title"] == "Tighten this Say why it fell"
 
 
 @pytest.mark.parametrize("borrowed", [False, True])

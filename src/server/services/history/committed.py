@@ -347,7 +347,7 @@ def _sent_during(items: Iterable[dict[str, Any]]) -> Iterator[SentDuring]:
         shown = entry.get("artifact_comments")
         text = entry.get("content")
         if isinstance(text, str) and isinstance(shown, dict):
-            text = sent_words(text, shown)
+            text = sent_words(text)
         if not isinstance(text, str) or not text.strip():
             continue
         # A send of comments, or one recorded as a member's, is a person's

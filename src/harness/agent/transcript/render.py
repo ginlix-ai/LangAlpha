@@ -109,6 +109,13 @@ def _emit_steering(message: HumanMessage, emit: Any) -> None:
             event["from"] = steer.sender
         if steer.member is not None:
             event["sender"] = steer.member.name
+        # Only where a reader could take the sender's words for what goes with
+        # them, or the reverse: how much of the text is theirs, and whether it
+        # carries comments.
+        if "<system-reminder>" in steer.read_as:
+            event["said_chars"] = len(steer.text)
+        if "<file-comments>" in steer.text:
+            event["comments"] = steer.comments
         emit(event, message)
 
 

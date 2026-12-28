@@ -564,7 +564,7 @@ async def test_a_send_of_comments_is_found_by_its_words_alone_and_read_again_onc
     await w.turn(other, 0, "Why does <file-comments> show here?")
 
     async def committed_texts(*_args, **_kwargs):
-        sent = committed.SentDuring("k-1", comments.sent_words(block, shown), MAYA, DAY)
+        sent = committed.SentDuring("k-1", comments.sent_words(block), MAYA, DAY)
         return committed.CommittedTexts({}, frozenset(), sent={ran: [sent]})
 
     monkeypatch.setattr(committed, "read_committed_texts", committed_texts)
