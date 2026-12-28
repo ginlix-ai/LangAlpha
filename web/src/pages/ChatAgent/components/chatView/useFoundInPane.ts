@@ -8,10 +8,7 @@ import { focusLandedMessage } from '../../utils/focusMessage';
 import type { AnchorPart } from '../../utils/scrollDom';
 import { blockOf, markWords, uncover, useWordMarks } from './searchMarks';
 import type { Spot } from './transcriptFollow';
-import { playEnter } from './useTurnJump';
-
-/** How long a transcript that has its messages may take to draw the words. */
-const DRAW_BUDGET_MS = 1500;
+import { DRAW_BUDGET_MS, playEnter } from './useTurnJump';
 
 /** Brings `range` to the middle of each box that scrolls it: a result's own, then the pane. */
 function centre(range: Range) {

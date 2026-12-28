@@ -144,6 +144,47 @@ describe('an address naming a message a search found', () => {
     expect(document.activeElement?.getAttribute('data-post-row')).toBe('p1');
   });
 
+  const old: ShownPost = { ...ask, key: 'old', post_id: 'old' };
+  const linkedTo = (posts: ShownPost[]) => {
+    const place = {
+      posts, calls: { here: [], under: () => [], open: new Set<string>(), refused: new Map() }, parent: null, unseenComments: [], latestComment: null,
+      hasMore: false, isPending: false, isError: false, refetch: vi.fn(), loadOlder: vi.fn(), loadingOlder: false, olderFailed: false, reveal: async () => 'shown', send: vi.fn(),
+    };
+    return (
+      <MemoryRouter initialEntries={['/chat/t/t1?post=old']}>
+        <PostsPane
+          kind="chat" place={place as never} meId="bo" active label="Messages" empty={null} composerRef={createRef()} draftKey="d" bots={[]}
+          onSend={vi.fn()} renderPost={(p, ctx) => <ThreadPostRow post={p} pending={p.pending} awaiting={ctx.awaiting} continues={ctx.continues} />}
+        />
+      </MemoryRouter>
+    );
+  };
+
+  it('goes to a message drawn some frames after it is read, and says so of one never drawn', async () => {
+    toast.mockClear();
+    const { rerender, unmount } = render(linkedTo([ask]));
+    await act(async () => { await new Promise((done) => setTimeout(done, 100)); });
+    expect(flashed()).toBeUndefined();
+    rerender(linkedTo([old, ask]));
+    await waitFor(() => expect(flashed()).toBe('old'));
+    expect(toast).not.toHaveBeenCalled();
+    unmount();
+
+    render(linkedTo([ask]));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: "Couldn't load that message." }), { timeout: 4000 });
+  });
+
+  it.each([['read', 0], ['drawn', 100]])('leaves a reader who scrolls before the message is %s where they are', async (_, after) => {
+    const { rerender } = render(linkedTo([ask]));
+    if (after) await act(async () => { await new Promise((done) => setTimeout(done, after)); });
+    document.querySelector('[data-posts-scroll]')!.dispatchEvent(new Event('wheel'));
+    toast.mockClear();
+    rerender(linkedTo([old, ask]));
+    await act(async () => { await new Promise((done) => setTimeout(done, 200)); });
+    expect(flashed()).toBeUndefined();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
   it('goes to a comment in its own message’s pane, and in no other', async () => {
     expect(open('comments', '/chat/t/t1?find=margin&post=p1&comment=c1')).toHaveBeenCalledWith('c1');
     await waitFor(() => expect(flashed()).toBe('c1'));

@@ -109,6 +109,13 @@ test("a call's link lands on its message in the group chat, though it is pages b
   await expect(row(tab, callId(4))).toBeInViewport({ timeout: 10_000 });
 });
 
+test('a link to the first message of its page lands on it, though the page before it joins on above', async ({ page: tab }) => {
+  const first = callId(TOTAL - 2 * PAGE + 1);
+  await tab.goto(`/chat/t/${CHAT}?post=${first}`);
+  await expect(row(tab, callId(1))).toHaveCount(1, { timeout: 10_000 });
+  await expect(row(tab, first)).toBeInViewport();
+});
+
 /** Holds the user feed, then sends the chat a new message on it. */
 async function feedOf(tab) {
   let send;

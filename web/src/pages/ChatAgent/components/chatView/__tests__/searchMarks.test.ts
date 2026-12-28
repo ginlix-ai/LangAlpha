@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { markWords, saidAt, sideAt, uncover, wordRanges } from '../searchMarks';
 
 const bubble = (html: string) => {
@@ -9,7 +9,10 @@ const bubble = (html: string) => {
 };
 const found = (html: string, query: string) => wordRanges([bubble(html)], query).map(String);
 
-afterEach(() => document.body.replaceChildren());
+afterEach(() => {
+  document.body.replaceChildren();
+  vi.unstubAllGlobals();
+});
 
 describe('wordRanges', () => {
   it('finds words in the message, across elements, and not in what the bubble says around it', () => {
@@ -93,6 +96,20 @@ describe('markWords', () => {
     expect(sideAt(marks.at()!)).toBe('agent');
     expect(saidAt(marks.at()!)).toMatch(/^….*so it goes, the margin held\.$/);
     marks.clear();
+  });
+
+  it('draws nothing again once cleared, though a jump still asks where the words are', () => {
+    const drawn = new Map<string, unknown>();
+    vi.stubGlobal('CSS', { highlights: drawn });
+    vi.stubGlobal('Highlight', class { priority = 0; });
+    const el = root('<div class="markdown-root"><p>margin</p></div>');
+    const marks = markWords(el, () => [el], 'margin')!;
+    expect(drawn.size).toBe(2);
+    el.click();
+    expect(drawn.size).toBe(0);
+    el.innerHTML = '<div class="markdown-root"><p>its margin</p></div>';
+    expect(String(marks.at())).toBe('margin');
+    expect(drawn.size).toBe(0);
   });
 
   it('finds the words again once their nodes are drawn anew', () => {
