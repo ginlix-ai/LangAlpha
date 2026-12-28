@@ -4,9 +4,6 @@
 set -eu
 umask 077
 fail() { echo "$*" >&2; exit 1; }
-# What to do next, for the person who ran this. The CLI, which runs it for
-# them, sets LANGALPHA_INSTALLER_CALLER and says that itself.
-advise() { [ -n "${LANGALPHA_INSTALLER_CALLER:-}" ] || echo "$*"; }
 
 # Install the release and keep it running as a user service.
 install_release() {
@@ -73,6 +70,7 @@ UNIT
   systemctl --user enable "$unit"
   point "$digest"
   if [ "$old" != "$digest" ]; then action=restart; fi
+  if [ "$action" = restart ] || ! running; then retire "$root/current/langalpha-helper"; fi
   if ! systemctl --user "$action" "$unit" || ! sleep 1 || ! systemctl --user is-active --quiet "$unit"; then
     if [ -n "$old" ]; then
       point "$old"
@@ -98,10 +96,33 @@ REMOVE
     echo "To run after logout, enable lingering with: loginctl enable-linger $(id -un)"
 }
 
-# Whether this helper has a pairing that this run should leave as it is.
-keeps_pairing() {
-  [ -f "$dir/paired" ] && [ RECONNECT != yes ] && [ "${LANGALPHA_PAIR_AGAIN:-}" != yes ] &&
-    ! grep -Eq '^removed=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$dir/paired"
+# What this run does with the saved pairing. `ours`: an earlier run of this
+# command made it, so it stays. `keep`: left alone until the person agrees, any
+# when adding a computer, one of the owner's other computers when reconnecting.
+# `replace`: anything else, as none or one the server removed.
+saved_pairing() {
+  keeps=KEEPS
+  # One the helper was cut off from moving in, which it does at its next start.
+  record="$dir/next/paired"
+  [ -f "$record" ] || record="$dir/paired"
+  if grep -Eqs '^removed=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$record"; then echo replace
+  elif grep -qsx "tunnel_id=PAIR_TUNNEL" "$record"; then echo ours
+  elif [ "${LANGALPHA_PAIR_AGAIN:-}" != yes ] && grep -Eqsx "tunnel_id=($keeps)" "$record"; then echo keep
+  else echo replace; fi
+}
+
+# Whether it is online is not known here: its helper may run and not connect.
+already_connected() {
+  echo "This command already connected this computer. If the app shows it offline, use Reconnect there."
+}
+
+running() { systemctl --user is-active --quiet "$unit"; }
+
+# Takes the pairing this run replaces out of use before the helper starts, which
+# would connect on it first, and so start the computer that is to be reconnected.
+# The helper's own command does it, and refuses while one runs.
+retire() {
+  [ "$(saved_pairing)" != replace ] || { systemctl --user stop "$unit" && "$1" disconnect --dir "$dir"; } || :
 }
 
 install_helper() {
@@ -118,34 +139,51 @@ install_helper() {
   chmod 700 "$root" "$dir"
   exec 9>"$root/install.lock"
   flock -n 9 || fail "Another installation is running."
-  # The CLI reads this status as a connection left as it was, service and all.
-  # Someone running it by hand gets the helper updated or repaired first.
-  if [ -n "${LANGALPHA_INSTALLER_CALLER:-}" ] && keeps_pairing; then exit 3; fi
+  if [ -e "$root/package-id" ]; then unit=langalpha-helper@$deployment; fi
+  if running; then
+    case "$(saved_pairing)" in
+      ours) already_connected; return ;;
+      # The CLI reads this status as a pairing left as it was, its helper running.
+      # Run by hand, a release that is out is installed first.
+      keep) [ -z "${LANGALPHA_INSTALLER_CALLER:-}" ] || exit 3 ;;
+    esac
+  fi
   tmp=$(mktemp -d "$root/.install.XXXXXXXX")
   trap 'rm -rf "$tmp"' EXIT
   if [ -e "$root/package-id" ]; then
-    # APT installed this helper and updates it, so only the pairing is left.
-    unit=langalpha-helper@$deployment
-    systemctl --user is-active --quiet "$unit" ||
-      fail "The helper from APT is not running. Start it with: systemctl --user start $unit"
-  else
-    install_release
+    # APT installed this helper and updates it, so only the pairing is left,
+    # unless its package is gone or was installed anew, which this helper refuses.
+    running || retire /usr/lib/langalpha/langalpha-helper
+    if ! running && ! { systemctl --user enable --now "$unit" && sleep 1 && running; }; then
+      systemctl --user disable --now "$unit" || :
+      rm "$root/package-id"
+      unit=langalpha-helper-$deployment
+    fi
   fi
+  if [ ! -e "$root/package-id" ]; then install_release; fi
   if grep -qi microsoft /proc/sys/kernel/osrelease; then
     echo "WSL must stay running. Keep a WSL terminal open or schedule wsl.exe -e sleep infinity in Windows."
   fi
-  if keeps_pairing; then
-    echo "The helper is installed and already connected. If its computer is offline, use Reconnect in the app."
-    echo "If the app does not list it, run the command again ending in: LANGALPHA_PAIR_AGAIN=yes sh"
-    return
-  fi
+  case "$(saved_pairing)" in
+    ours) already_connected; return ;;
+    keep)
+      if [ -n "${LANGALPHA_INSTALLER_CALLER:-}" ]; then exit 3; fi
+      echo "The helper is installed and already connected to a computer. If the app shows that one offline, use Reconnect there."
+      echo "To replace that connection, run the command again ending in: LANGALPHA_PAIR_AGAIN=yes sh"
+      return ;;
+  esac
   printf 'url=%s\nid=%s\n' PAIR_URL REQUEST_ID > "$tmp/pairing"
   mv "$tmp/pairing" "$dir/pairing"
-  advise "Waiting for pairing..."
+  echo "Waiting for pairing..."
   for n in $(seq 1 85); do
     if grep -qsx 'pairing_id=REQUEST_ID' "$dir/state"; then
-      if grep -qx 'pairing=done' "$dir/state"; then advise "Connected. Return to the app."; return; fi
-      if grep -qx 'pairing=failed' "$dir/state"; then fail "Pairing failed. See $dir/helper.log"; fi
+      if grep -qx 'pairing=done' "$dir/state"; then
+        echo "Connected. Return to the app."
+        return
+      fi
+      if grep -qx 'pairing=failed' "$dir/state"; then
+        fail "Pairing failed: $(sed -n 's/^pairing_detail=//p' "$dir/state")"
+      fi
     fi
     sleep 1
   done

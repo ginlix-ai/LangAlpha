@@ -494,8 +494,8 @@ def _away_sentence(name: str | None, away: TunnelAway) -> str:
             return f"{subject} is updating its {product} helper and reconnects in a moment."
         case TunnelAwayReason.REMOVED:
             return (
-                f"{product}'s helper was removed from {named}{at}. Run the pairing "
-                "command there again to add it back."
+                f"{product}'s helper was removed from {named}{at}. Reconnect it "
+                "from the computer's details to add it back."
             )
         case TunnelAwayReason.BLOCKED:
             return (
@@ -508,7 +508,7 @@ def _away_sentence(name: str | None, away: TunnelAway) -> str:
             if away.helper:
                 look = (
                     f"If it is on, check that {product} is still installed there with "
-                    "Remote control on."
+                    "Remote control on, or, on Linux, reconnect it from the computer's details."
                 )
             else:
                 look = "If it is on, check that it has internet; it reconnects by itself."

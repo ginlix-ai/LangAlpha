@@ -521,7 +521,7 @@ async def create_pairing(
         # arguments.
         command=f"echo {shlex.quote(curl_url_line(url))} | curl -fsSL -K - | sh",
         linux_helper_command=linux_helper.command(url) if installs_helper else None,
-        cli_command=linux_helper.cli_command(base) if installs_helper else None,
+        cli_command=linux_helper.cli_command(token, base) if installs_helper else None,
         script_url=url,
         linux_helper_pairing_code=pairing.get("package_code"),
         expires_at=expires_at,
