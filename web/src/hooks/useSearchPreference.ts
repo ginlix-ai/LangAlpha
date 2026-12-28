@@ -1,6 +1,6 @@
 import { useModels } from '@/hooks/useModels';
 import { usePreferences } from '@/hooks/usePreferences';
-import { useSearchTierAllows } from '@/hooks/useSearchTierAllows';
+import { useTierAllows } from '@/hooks/useTierAllows';
 import { readSearchPreference } from '@/lib/searchPreferences';
 
 /** The user's web search choice as the controls show it, with the catalog
@@ -8,7 +8,7 @@ import { readSearchPreference } from '@/lib/searchPreferences';
 export function useSearchPreference() {
   const { preferences } = usePreferences();
   const { models } = useModels();
-  const tierAllows = useSearchTierAllows();
+  const tierAllows = useTierAllows();
   const catalog = models?.search_providers ?? null;
   const providers = Object.entries(catalog ?? {});
   return {

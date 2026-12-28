@@ -6,10 +6,10 @@ import {
   Header, Menu, MenuItem, MenuSection, ToggleButton, ToggleButtonGroup, type Selection,
 } from 'react-aria-components';
 import { MENU_ROW, MENU_SECTION, useFocusCheckedRow } from './chat-input.composerPopover';
-import { EFFORT_LABELS, isCodexModel, offersPersistent, tuningMenuLevels } from '@/lib/modelTuning';
+import { EFFORT_LABELS, fastCost, offersFast, offersPersistent, tuningMenuLevels } from '@/lib/modelTuning';
 import { PERSISTENT } from '@/lib/effortLabels';
 import type { ModelMetadataEntry, TaskCost } from '@/hooks/useFilteredModels';
-import type { Payer } from '@/lib/modelPayer';
+import { isSubscription, type Payer } from '@/lib/modelPayer';
 import { NameTag } from '@/components/model/PayerBadge';
 import { TaskCostFigure, TaskCostHeading } from '@/components/model/TaskCost';
 import { costBarFraction, costsRelativeTo, formatCostMultiple, paysPerToken } from '@/lib/taskCost';
@@ -19,7 +19,7 @@ import { cn } from '@/lib/utils';
 
 /**
  * The thread's tuning of the current model, as the composer resolves it: the
- * reasoning level a send runs and, on a Codex model, its speed. What the
+ * reasoning level a send runs and, on a model with a fast one, its speed. What the
  * model offers comes from its metadata. The model picker shows it beside the
  * model list (a pane) or under it (a strip).
  */
@@ -39,6 +39,8 @@ export interface ModelTuning {
   fastMode: boolean | null;
   /** Absent where no speed is kept, such as a bot or a hand-off. */
   onFastModeChange?: (fast: boolean) => void;
+  /** Why Fast shows but cannot be picked, e.g. a plan that does not reach it. */
+  fastBlocked?: string;
   /** The Persistent row, offered only for the person's own thread turn: a
    *  bot or a hand-off names a level for turns nobody is there to watch.
    *  ``blocked`` says why it shows but cannot be picked. */
@@ -48,12 +50,13 @@ export interface ModelTuning {
 const INHERIT = 'inherit';
 
 /** What the pane and the strip both list: each level the model offers with
- *  its "Default" tag and costs, and, on a Codex model, the two speeds. */
+ *  its "Default" tag and costs, and the two speeds of a model with a fast one. */
 function tuningRows(
-  { defaultEffort, onReasoningEffortChange, fastMode, onFastModeChange, reasoningEffort, inheritLabel, persistent: offered }: ModelTuning,
+  { defaultEffort, onReasoningEffortChange, fastMode, onFastModeChange, fastBlocked, reasoningEffort, inheritLabel, persistent: offered }: ModelTuning,
   meta: ModelMetadataEntry | undefined,
   payer: Payer | undefined,
   t: TFunction,
+  locale: string,
 ) {
   const levels = tuningMenuLevels(meta?.reasoning_efforts ?? []);
   const persistent = offered && offersPersistent(meta, payer)
@@ -71,10 +74,15 @@ function tuningRows(
   // compares this model's levels and nothing else; the bar is drawn from
   // the cross-model figure, so a short bar is cheap against every model.
   const relative = costsRelativeTo(taskCost, defaultEffort);
-  const speeds = isCodexModel(meta) && onFastModeChange
+  // Said in what the payer spends: plan usage, credits, or the vendor's price.
+  const cost = fastCost(meta);
+  const spends = isSubscription(payer) || !meta?.fast ? 'speedFastUsage' : payer === 'credits' ? 'speedFastCredits' : 'speedFastPrice';
+  const fastHint = fastBlocked
+    ?? (cost ? t(`chatView:chat.modelSelector.${spends}`, { multiple: formatCostMultiple(cost, locale) }) : undefined);
+  const speeds = offersFast(meta) && onFastModeChange
     ? [
-      { id: 'standard', fast: false, label: t('chatView:chat.modelSelector.speedStandard'), hint: undefined },
-      { id: 'fast', fast: true, label: t('chatView:chat.modelSelector.speedFast'), hint: t('chatView:chat.modelSelector.speedFastHint') },
+      { id: 'standard', fast: false, label: t('chatView:chat.modelSelector.speedStandard'), hint: undefined, blocked: false },
+      { id: 'fast', fast: true, label: t('chatView:chat.modelSelector.speedFast'), hint: fastHint, blocked: !!fastBlocked },
     ]
     : [];
   return {
@@ -129,7 +137,7 @@ const ROW = cn(MENU_ROW, 'data-disabled:opacity-50');
 
 /**
  * The pane beside the model list: the current model's levels with what a
- * task costs at each, its speeds on a Codex model, and its API price where
+ * task costs at each, its speeds where it has two, and its API price where
  * the user pays per token. A model with nothing to tune keeps the pane, with
  * a line saying so, so the picker holds its width as the model changes.
  *
@@ -149,13 +157,13 @@ export function TuningPane({ tuning, meta, payer, range, disabled = false }: {
   const locale = useLocale();
   const menuRef = useRef<HTMLDivElement>(null);
   const noteId = useId();
-  const { selectedLevel, levels, showCosts, persistent, speeds, speed, pick } = tuningRows(tuning, meta, payer, t);
+  const { selectedLevel, levels, showCosts, persistent, speeds, speed, pick } = tuningRows(tuning, meta, payer, t, locale);
   const hasMenu = levels.length + speeds.length > 0;
   // Keyed on the menu being there: a pick can turn "Nothing to tune" into a
   // menu while the picker stays open, and the ref alone never changes.
   useFocusCheckedRow(menuRef, hasMenu);
   const { onFastModeChange } = tuning;
-  const price = paysPerToken(payer) ? meta?.pricing : undefined;
+  const price = paysPerToken(payer) ? (tuning.fastMode && meta?.fast?.pricing) || meta?.pricing : undefined;
 
   const onSpeed = (keys: Selection) => {
     const [key] = keys === 'all' ? [] : [...keys];
@@ -240,7 +248,7 @@ export function TuningPane({ tuning, meta, payer, range, disabled = false }: {
               )}
             </MenuSection>
           )}
-          {/* Speed (Codex only: priority service tier) */}
+          {/* Speed, on a model with a fast one */}
           {speeds.length > 0 && (
             <MenuSection
               selectionMode="single"
@@ -255,7 +263,7 @@ export function TuningPane({ tuning, meta, payer, range, disabled = false }: {
                   key={row.id}
                   id={`${SPEED}${row.id}`}
                   textValue={row.label}
-                  isDisabled={disabled}
+                  isDisabled={disabled || row.blocked}
                   className={ROW}
                 >
                   {({ isSelected }) => (
@@ -309,7 +317,7 @@ const SEGMENT = cn(
 
 /**
  * The same tuning under the model list, where the picker has no room for a
- * pane beside it: segmented levels, and speeds under them on a Codex model.
+ * pane beside it: segmented levels, and the speeds under them where it has two.
  * A level's cost goes in its tooltip and its description, as the segments
  * have no room to print it.
  */
@@ -322,11 +330,14 @@ export function TuningStrip({ tuning, meta, payer, disabled = false }: {
   const { t } = useTranslation();
   const locale = useLocale();
   const ids = useId();
-  const { selectedLevel, levels, persistent, speeds, speed, pick } = tuningRows(tuning, meta, payer, t);
+  const { selectedLevel, levels, persistent, speeds, speed, pick } = tuningRows(tuning, meta, payer, t, locale);
   const { onFastModeChange, onReasoningEffortChange } = tuning;
   if (levels.length + speeds.length === 0) return null;
   const persistentOn = selectedLevel === PERSISTENT;
   const defaultLabel = levels.find((row) => row.isDefault)?.label;
+  // Written out: a phone shows no tooltip to read what fast costs from.
+  const fast = speeds.find((row) => row.fast);
+  const speedNote = fast?.hint && (fast.blocked ? fast.hint : `${fast.label} ${fast.hint}`);
   const costLine = (cost: TaskCost | undefined) => cost && t(
     cost.measured ? 'chatView:chat.modelSelector.taskCostVsDefault' : 'chatView:chat.modelSelector.taskCostVsDefaultAtMost',
     { value: formatCostMultiple(cost.value, locale) },
@@ -391,7 +402,9 @@ export function TuningStrip({ tuning, meta, payer, disabled = false }: {
       )}
       {speeds.length > 0 && (
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs text-(--color-text-tertiary)">{t('chatView:chat.modelSelector.speed')}</span>
+          <span className="min-w-0 text-xs text-(--color-text-tertiary)">
+            {[t('chatView:chat.modelSelector.speed'), speedNote].filter(Boolean).join(' · ')}
+          </span>
           <div className="contents" onFocus={toCheckedSegment}>
           <ToggleButtonGroup
             aria-label={t('chatView:chat.modelSelector.speed')}
@@ -411,6 +424,7 @@ export function TuningStrip({ tuning, meta, payer, disabled = false }: {
               <ToggleButton
                 key={row.id}
                 id={row.id}
+                isDisabled={disabled || row.blocked}
                 aria-describedby={row.hint ? `${ids}-${row.id}` : undefined}
                 className={SEGMENT}
               >

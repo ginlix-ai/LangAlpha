@@ -74,7 +74,7 @@
   "methodTitle": "你想如何连接？",
   "methodSubtitle": "选择访问 AI 模型的方式。你可以稍后添加更多提供商。",
   "methodOAuth": "使用订阅",
-  "methodOAuthDesc": "使用 Claude Code，登录 ChatGPT 或 Grok，或添加 Kimi、GLM、MiniMax 或 OpenCode 的编程套餐。",
+  "methodOAuthDesc": "使用 Claude Code，登录 ChatGPT 或 Grok，或添加 Kimi、GLM、MiniMax、OpenCode 或 Fireworks Nexus 的编程套餐。",
   "methodApiKey": "我有 API 密钥",
   "methodApiKeyDesc": "按用量付费，支持任意提供商。",
   "methodLocal": "我在本地运行模型",

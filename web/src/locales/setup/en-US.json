@@ -74,7 +74,7 @@
   "methodTitle": "How would you like to connect?",
   "methodSubtitle": "Choose how you'll access AI models. You can add more providers later.",
   "methodOAuth": "Use a subscription",
-  "methodOAuthDesc": "Use Claude Code, sign in to ChatGPT or Grok, or add a coding plan from Kimi, GLM, MiniMax or OpenCode.",
+  "methodOAuthDesc": "Use Claude Code, sign in to ChatGPT or Grok, or add a coding plan from Kimi, GLM, MiniMax, OpenCode or Fireworks Nexus.",
   "methodApiKey": "I have an API key",
   "methodApiKeyDesc": "Pay per token, from any provider.",
   "methodLocal": "I run models locally",

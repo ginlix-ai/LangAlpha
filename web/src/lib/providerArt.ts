@@ -25,6 +25,7 @@ import iconLmStudio from '@/assets/providers/lmstudio.svg';
 import iconVllm from '@/assets/providers/vllm.svg';
 import iconXai from '@/assets/providers/xai.svg';
 import iconOpencode from '@/assets/providers/opencode.svg';
+import iconFireworks from '@/assets/providers/fireworks.svg';
 
 /*
  * Each mark is the vendor's glyph without the app-icon tile it often sits on,
@@ -44,6 +45,7 @@ const QWEN = mark(iconQwen, false, 'Qwen');
 const KIMI = mark(iconKimi, true, 'Kimi');
 const XAI = mark(iconXai, true, 'Grok');
 const OPENCODE = mark(iconOpencode, true);
+const FIREWORKS = mark(iconFireworks, true);
 
 /** Every manifest provider and its variants, which wear their parent's mark. */
 const LLM_PROVIDER_ART: Record<string, BrandArt> = {
@@ -71,6 +73,8 @@ const LLM_PROVIDER_ART: Record<string, BrandArt> = {
   'opencode-go-chat': OPENCODE,
   'opencode-go-responses': OPENCODE,
   'opencode-go-google': OPENCODE,
+  fireworks: FIREWORKS,
+  'fireworks-nexus': FIREWORKS,
   deepseek: mark(iconDeepseek, false, 'DeepSeek'),
   groq: mark(iconGroq),
   cerebras: mark(iconCerebras, true),
@@ -84,13 +88,27 @@ export function llmProviderArt(provider: string): BrandArt | undefined {
   return Object.hasOwn(LLM_PROVIDER_ART, provider) ? LLM_PROVIDER_ART[provider] : undefined;
 }
 
+/** Hosts of other makers' models, by the name their models carry in brackets. */
+const HOSTS: Record<string, string> = { fireworks: 'Fireworks' };
+
+/**
+ * A model's name without the host it carries in brackets ("GLM-5.4
+ * (Fireworks)"), for beside that host's mark, which says it already. A list
+ * that draws no mark keeps the whole name.
+ */
+export function nameBesideHost(name: string, provider: string | undefined): { shown: string; host?: string } {
+  const host = provider && Object.hasOwn(HOSTS, provider) ? ` (${HOSTS[provider]})` : undefined;
+  return host && name.endsWith(host) && name.length > host.length ? { shown: name.slice(0, -host.length), host } : { shown: name };
+}
+
 /**
  * A model's name as drawn beside its maker's mark where room is short: without
  * the brand word the mark already shows. The word must end where the name's
  * next part starts (a space, a hyphen, or a version run on as in "Qwen3.8"),
  * so a name that only begins with the same letters keeps them.
  */
-export function nameBesideMark(name: string, provider: string | undefined): { shown: string; brand?: string } {
+export function nameBesideMark(whole: string, provider: string | undefined): { shown: string; brand?: string } {
+  const name = nameBesideHost(whole, provider).shown;
   const brand = provider ? llmProviderArt(provider)?.brand : undefined;
   if (!brand || !name.startsWith(brand)) return { shown: name };
   const next = name.charAt(brand.length);

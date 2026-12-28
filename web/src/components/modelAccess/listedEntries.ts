@@ -8,6 +8,9 @@ import { slugifyModelName } from './slugifyModelName';
 
 /** The name a custom model may take (`CUSTOM_MODEL_NAME_RE` on the server). */
 const NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,62}$/;
+/** The path Fireworks puts before every model's id, which would push the part
+ *  that tells two of them apart past the length a name may have. */
+const RESOURCE_PATH = /^accounts\/[^/]+\/(?:models|routers)\//;
 const MODALITIES = new Set(['text', 'image', 'pdf']);
 
 /** What a listed model takes beyond text, as an entry saves it; null for text
@@ -34,7 +37,7 @@ export function entryForListed(
   // gateway's ids (a `route` says it is one) are its vendors' own, which a
   // later release may give a built-in, so a pick from one is always prefixed.
   const own = !listed.route && NAME_RE.test(listed.id) && !taken.has(listed.id);
-  let name = own ? listed.id : slugifyModelName(`${provider}/${listed.id}`);
+  let name = own ? listed.id : slugifyModelName(`${provider}/${listed.id.replace(RESOURCE_PATH, '')}`);
   if (!name) name = slugifyModelName(listed.id) || 'model';
   for (let n = 2, stem = name; taken.has(name); n++) name = `${stem.slice(0, 62 - String(n).length)}-${n}`;
   const entry: CustomModelEntry = { name, model_id: listed.id, provider: listed.route ?? provider };

@@ -325,7 +325,7 @@ export async function loadConversationHistory(
         // Thread-level switch suggestion — history replays chronologically,
         // so the last turn's fallbacks win (user_message boundaries and
         // replayed error events clear it along the way).
-        deps.applyFallbackSuggestion(event);
+        if (!event.to_speed) deps.applyFallbackSuggestion(event);
         const msgId = activeReplyId();
         if (msgId) {
           const order = eventOrder(event, nextCount);
