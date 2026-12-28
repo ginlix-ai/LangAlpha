@@ -5,7 +5,7 @@ const toneOf = (n: number | null): StockQuoteModel['tone'] => (n == null || n ==
 
 /**
  * The live quote, as of the bar the playhead is on: that bar's figures against
- * the close before it. With no bar (the replay's bars are still loading, or
+ * the close of the session before. With no bar (the replay's bars are still loading, or
  * failed) every figure is blank, never the live one.
  */
 export function quoteAsOf(live: StockQuoteModel, at: ReplayQuote | null): StockQuoteModel {
@@ -44,12 +44,12 @@ export function quoteAsOf(live: StockQuoteModel, at: ReplayQuote | null): StockQ
 }
 
 /**
- * What a baseline chart measures from under a replay: the close before the
- * playhead, as the replayed header's change is; the bar's own open on the
- * first bar. Null with no bar, never the live quote's close, which may be a
- * world away from the price at a past bar.
+ * What a baseline chart measures from under a replay: the close of the session
+ * before the playhead's, as the replayed header's change is; where the bars
+ * reach back no session, the open of the first (`firstOpen`). Null with no bar, never the
+ * live quote's close, which may be a world away from the price at a past bar.
  */
-export function replayBaseline(at: ReplayQuote | null): number | null {
+export function replayBaseline(at: ReplayQuote | null, firstOpen: number | undefined): number | null {
   if (!at) return null;
-  return at.prevClose ?? at.bar.open;
+  return at.prevClose ?? firstOpen ?? null;
 }

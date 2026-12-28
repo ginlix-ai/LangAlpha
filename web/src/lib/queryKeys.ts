@@ -468,6 +468,7 @@ export const queryKeys = {
       [...queryKeys.chartReplay.all, 'feed', workspaceId, source, ref],
     tape: (symbol: string, interval: string, chartTz: string | null, start: number, end: number, priceTreatment: string | null) =>
       [...queryKeys.chartReplay.all, 'tape', symbol, interval, chartTz, start, end, priceTreatment],
+    closes: (symbol: string) => [...queryKeys.chartReplay.all, 'closes', symbol],
   },
   // The brokerage connectors this build ships. Deliberately its own family
   // rather than a child of `mcp`: it is static and user-independent, so the

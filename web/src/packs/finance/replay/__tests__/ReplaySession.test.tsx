@@ -851,3 +851,42 @@ it('labels a daily rebalancer\'s markers only where they have room', () => {
   act(() => session.seek(220));
   expect(session.getMarkers().map((m) => m.text)).toEqual(['', '', '', '', '', '+1']);
 });
+
+describe('the change of an intraday bar', () => {
+  const hour = (day: string, hh: number, close: number): ChartBar => ({ time: Date.parse(`${day}T00:00:00Z`) / 1000 + hh * 3600, open: close, high: close, low: close, close, volume: 1 });
+  const HOURS = [
+    hour('2026-12-18', 14, 341), hour('2026-12-18', 15, 340.6),
+    hour('2026-12-21', 9, 348), hour('2026-12-21', 10, 349.6), hour('2026-12-21', 11, 349.2), hour('2026-12-21', 13, 349.2),
+    hour('2026-12-22', 9, 351),
+  ];
+  function on() {
+    const ctx = setup({ live: HOURS, settled: false });
+    act(() => { ctx.session.setContext({ symbol: '0700.HK', interval: '1hour' }); ctx.session.liveLoaded('split_adjusted'); ctx.session.startPlain(); });
+    const before = (i: number) => { act(() => ctx.session.seek(i)); return ctx.session.getState().quote?.prevClose; };
+    return { ...ctx, before };
+  }
+
+  it('is measured from the session before, forward and back within the day and over to the next', () => {
+    const { before } = on();
+    expect([2, 3, 4, 5, 4, 3, 2].map(before)).toEqual(Array(7).fill(340.6));
+    expect(before(6)).toBe(349.2);
+    expect(before(5)).toBe(340.6);
+    expect(before(1)).toBeNull();
+  });
+
+  it('is measured from the official close once it is read, of this symbol and on the bars\' basis alone', () => {
+    const { session, before } = on();
+    before(4);
+    const days = [{ date: '2026-12-18', close: 340.8 }];
+    for (const [closes, expected] of [
+      [{ symbol: '0700.HK', days, priceTreatment: 'split_adjusted' }, 340.8],
+      [{ symbol: '9988.HK', days, priceTreatment: 'split_adjusted' }, 340.6],
+      [{ symbol: '0700.HK', days, priceTreatment: 'raw' }, 340.6],
+      [{ symbol: '0700.HK', days }, 340.8],
+      [null, 340.6],
+    ] as const) {
+      act(() => session.setDailyCloses(closes));
+      expect(session.getState().quote?.prevClose).toBe(expected);
+    }
+  });
+});
