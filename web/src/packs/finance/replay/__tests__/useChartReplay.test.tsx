@@ -210,11 +210,11 @@ it('reads the bars of an account still going on again each time, keeping none', 
   const request = (): ReplayRequest => ({ account: 'run-12', feed, status: 'ready', onExit: () => {} });
   const { rerender } = mount(request(), { current: bars(1000).slice(450) });
   await act(async () => {});
-  expect(session().getState()).toMatchObject({ status: 'ready', idx: 400 });
+  expect(session().getState()).toMatchObject({ status: 'ready', idx: 420 });
   rerender(null);
   rerender(request());
   await act(async () => {});
-  expect(session().getState()).toMatchObject({ status: 'ready', idx: 400 });
+  expect(session().getState()).toMatchObject({ status: 'ready', idx: 420 });
   expect(fetchReplayTape).toHaveBeenCalledTimes(2);
 });
 

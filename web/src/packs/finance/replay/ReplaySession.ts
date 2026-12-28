@@ -556,7 +556,7 @@ export class ReplaySession {
     return i < lo ? Math.max(0, lo - 1) : Math.min(hi, i);
   }
 
-  /** Pick the tape and show the playhead on it: on bar `from` of it, else where it was, else at the window's start. */
+  /** Pick the tape and show the playhead on it: on bar `from` of it, else where it was, else where a replay opens. */
   private refresh(from?: number): void {
     const picked = this.pickTape();
     const tape = 'bars' in picked ? picked.bars : [];
@@ -578,7 +578,8 @@ export class ReplaySession {
     if (this.model?.empty && this.refuse()) return;
     const { lo, hi } = this.bounds();
     const { playhead } = this;
-    const toEnd = from == null && this.state.mode === 'feed' && this.pace != null && !!playhead?.end;
+    // One still going on opens where it is now, one that is over at its start. A playhead at the end moves on with it, to the last bar of one that has stopped.
+    const toEnd = this.state.mode === 'feed' && (playhead ? this.pace != null && !!playhead.end : !!this.request?.feed?.open);
     const idx = from ?? (toEnd ? hi : playhead ? this.barFor(playhead, lo, hi) : lo);
     const feed = this.request?.feed ?? null;
     this.publish({

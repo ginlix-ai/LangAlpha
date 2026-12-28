@@ -965,7 +965,22 @@ describe('an account still going on', () => {
     expect(asks).toHaveLength(2);
     expect(asks[1].ask.fresh).toBe('whole');
     await act(async () => asks[1].reply.resolve({ bars: own(245) }));
+    expect(session.getState()).toMatchObject({ idx: 245, hi: 245 });
+    // One that is over opens at its start.
+    const { open: _open, ...over } = later(245);
+    act(() => session.setRequest({ ...request(over), account: 'run-15' }));
+    await act(async () => asks[2]?.reply.resolve({ bars: own(245) }));
     expect(session.getState()).toMatchObject({ idx: 210 });
+  });
+
+  it('opens at its start where it stopped before its first bars came', async () => {
+    const loader = scripted();
+    const { session } = setup({ loadTape: loader.loadTape });
+    act(() => session.setRequest(request(OPEN)));
+    const { open: _open, ...stopped } = later(241);
+    act(() => session.setRequest(request(stopped)));
+    for (const { reply } of loader.asks) await act(async () => reply.resolve({ bars: own(241) }));
+    expect(session.getState()).toMatchObject({ status: 'ready', idx: 210 });
   });
 
   it('starts again for another account that reads just as this one', async () => {
