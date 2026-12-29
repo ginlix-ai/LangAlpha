@@ -195,6 +195,48 @@ test.describe('desktop window chrome', () => {
     expect(covering).toBe(false);
   });
 
+  // A `:has()` on <html> or <body> makes Chromium restyle every element after
+  // any change to the page's nodes. The handover above was one, so in the
+  // desktop app alone each label a chart measured cost a pass over the whole
+  // page, and opening a long chat with charts froze the window for seconds. This
+  // counts the elements one small change restyles, since a timing would depend
+  // on the machine.
+  test('a small change to the page does not restyle all of it', async ({ page, browser }) => {
+    await asDesktopShell(page);
+    await mockAPI(page);
+    await page.goto('/');
+    await page.waitForSelector('.sidebar-window-drag', { state: 'attached', timeout: 15_000 });
+
+    await browser.startTracing(page, { categories: ['devtools.timeline', 'blink.user_timing'] });
+    const total = await page.evaluate(() => {
+      const probe = document.createElement('span');
+      document.body.appendChild(probe);
+      probe.getBoundingClientRect();
+      for (let i = 0; i < 9; i++) {
+        performance.mark(`probe-start-${i}`);
+        probe.textContent = `label ${i}`;
+        probe.style.paddingLeft = `${i + 1}px`;
+        probe.getBoundingClientRect();
+        performance.mark(`probe-end-${i}`);
+      }
+      probe.remove();
+      return document.querySelectorAll('*').length;
+    });
+    const { traceEvents } = JSON.parse((await browser.stopTracing()).toString());
+
+    const at = (name) => traceEvents.find((e) => e.name === name).ts;
+    const restyled = Array.from({ length: 9 }, (_, i) => {
+      const [from, to] = [at(`probe-start-${i}`), at(`probe-end-${i}`)];
+      return traceEvents
+        .filter((e) => e.name === 'UpdateLayoutTree' && e.ts >= from && e.ts <= to)
+        .reduce((sum, e) => sum + (e.args.elementCount ?? 0), 0);
+    });
+    expect(total).toBeGreaterThan(100);
+    // The probe's own restyle, without which the count below reads nothing.
+    expect(Math.min(...restyled), 'the trace reported no restyled elements').toBeGreaterThan(0);
+    expect(Math.max(...restyled), `restyled ${restyled} of ${total} elements`).toBeLessThan(10);
+  });
+
   // Everything outside the app shell. None of these reserve anything, so this
   // asserts the property directly rather than the mechanism.
   // The fallback spans the titlebar on every route that renders no chrome of its

@@ -345,10 +345,12 @@
          what keeps this from spanning a top row the app fills with its own
          chrome. A plain div carrying an onClick is not in the `no-drag` list and
          could not take its clicks back from underneath, so the app's own bars
-         stay the ones that decide. The handover is `:has` rather than a class
-         the app sets, because the condition IS the real strip existing, and
-         asking about it directly cannot drift. */
-      html.desktop-mac:has(.sidebar-window-drag) #window-drag { display: none; }
+         stay the ones that decide. The sidebar's strip sets the attribute from
+         its own ref (AppSidebar.tsx), so it is there exactly as long as that
+         strip is. Never `html:has(...)`: a `:has` on the root makes Chromium
+         restyle every element after any change to the page, which froze the
+         desktop app for seconds at a time. */
+      html.desktop-mac #window-drag[data-handed-over] { display: none; }
     </style>
     <link rel="icon" type="image/svg+xml" href="/logo-favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
