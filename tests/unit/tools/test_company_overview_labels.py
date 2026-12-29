@@ -547,6 +547,13 @@ def test_a_row_held_overnight_is_still_named_by_its_freshness(overnight, monkeyp
     )
 
 
+def test_a_quiet_realtime_quote_is_titled_by_its_age():
+    seven_ago = int(datetime.now(timezone.utc).timestamp() * 1000) - 7 * 60_000
+    delayed = {"label": "delayed", "measured": True, "closed": False, "actual_latest": seven_ago}
+    assert company_quote._quote_heading(delayed, tier="realtime") == "### Quote (last price 7m ago)"
+    assert company_quote._quote_heading(delayed, tier="delayed_15m") == "### Quote (delayed 15m)"
+
+
 def test_an_overnight_close_is_settled():
     assert close_settled(MarketPhase.OVERNIGHT, {"label": "live", "measured": True, "closed": False})
 

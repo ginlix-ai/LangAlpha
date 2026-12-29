@@ -2801,8 +2801,8 @@ def test_a_measured_delayed_row_is_last_close_only_once_the_auction_printed(
     symbol, printed, at, heading
 ):
     row = {"symbol": symbol, "as_of": int(printed.timestamp() * 1000), "tier": "delayed_15m"}
-    freshness = stamp_quote(row, at, ref=resolve_ref(symbol))["freshness"]
-    assert _quote_heading(freshness) == heading
+    stamp = stamp_quote(row, at, ref=resolve_ref(symbol))
+    assert _quote_heading(stamp["freshness"], tier=stamp["tier"]) == heading
 
 
 class TestMarketHeaderLabel:

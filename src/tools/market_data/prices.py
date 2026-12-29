@@ -358,6 +358,8 @@ def _chart_freshness_line(ref, freshness: Freshness) -> Optional[str]:
     words = _CHART_FRESHNESS_WORDS.get(freshness.label)
     if not words:
         return None
+    if freshness.label == FreshnessLabel.DELAYED and freshness.measured:
+        words = f"{max(1, round((freshness.lag_s or 0) / 60))}m behind"
     line = f"**Chart bars:** {freshness.source or 'unknown source'}, {words}"
     try:
         last = freshness.actual_latest

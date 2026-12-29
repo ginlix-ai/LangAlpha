@@ -14,7 +14,7 @@ from typing import Any, NamedTuple, Optional
 from src.data_client.freshness import Freshness, FreshnessLabel, is_live, measure_quote
 from src.data_client.instrument_clock import clock_for_ref
 from src.packs.finance.quote_session import pre_market_move, pre_open_base
-from market_protocol import AssetClass, InstrumentRef, MarketPhase, display_spelling
+from market_protocol import AssetClass, InstrumentRef, MarketPhase, Tier, display_spelling
 from market_protocol.freshness import QUOTE_LIVE_S
 
 from .currency import fmt_money
@@ -48,6 +48,28 @@ FRESHNESS_WORDS: dict[FreshnessLabel, str] = {
     FreshnessLabel.INCOMPLETE: "incomplete",
     FreshnessLabel.UNKNOWN: "freshness unknown",
 }
+
+
+def freshness_words(
+    freshness: Freshness | dict[str, Any], tier: Any, *,
+    printed: Optional[datetime] = None, at: Optional[datetime] = None,
+) -> Optional[str]:
+    """How a row that is not current is named; None for one that is.
+
+    Only a feed that declares the 15 minutes is called delayed by them. Any
+    other behind the live window has a listing that has not traded, or fell
+    quiet itself, and is named by its price's age. *printed* is when
+    the shown price traded (:func:`print_time`): the freshness is measured to
+    the row's newest stamp, which a quote update moves without a trade.
+    """
+    if isinstance(freshness, Freshness):
+        freshness = freshness.model_dump(mode="json")
+    label, newest = freshness.get("label"), freshness.get("actual_latest")
+    if label == FreshnessLabel.DELAYED and tier != Tier.DELAYED_15M and freshness.get("measured") and newest:
+        since = printed.timestamp() if printed else newest / 1000
+        age_s = (at or datetime.now(timezone.utc)).timestamp() - since
+        return f"last price {max(1, round(age_s / 60))}m ago"
+    return FRESHNESS_WORDS.get(label)
 
 
 def inside_delay(freshness: dict[str, Any]) -> bool:
@@ -386,7 +408,7 @@ def _venue_suffix(row: _Row, at: Optional[datetime] = None) -> str:
         if phase is None:  # calendar unreadable — omit the suffix
             return ""
         parts = [] if phase == MarketPhase.REGULAR else [phase.value]
-        words = FRESHNESS_WORDS.get(row.freshness.label)
+        words = freshness_words(row.freshness, row.snap.get("tier"), printed=print_time(row.snap), at=at)
         if words:
             parts.append(words)
         clock = price_clock(*row, at)
@@ -527,7 +549,8 @@ def build_live_stamp(
 
     Only a quote that :func:`is_live` reaches the ``[Live: …]`` group. Every
     other row is grouped under the words its own measurement earned
-    (``[Delayed 15m: …]``, ``[Stale: …]``, ``[Freshness unknown: …]``), so an
+    (``[Delayed 15m: …]``, ``[Last price 6m ago: …]``, ``[Stale: …]``,
+    ``[Freshness unknown: …]``), so an
     hours-old print never reads as fifteen minutes behind. Each snapshot is
     gated and clocked by its OWN venue (matching :func:`format_quote_block`):
     non-US quotes carry their exchange-local stamp at the print time, and the
@@ -564,7 +587,8 @@ def build_live_stamp(
     groups: dict[str, list[_Row]] = {words: [] for words in FRESHNESS_WORDS.values()}
     for r in open_now:
         if not is_live(r.freshness):
-            groups[FRESHNESS_WORDS.get(r.freshness.label, unknown)].append(r)
+            words = freshness_words(r.freshness, r.snap.get("tier"), printed=print_time(r.snap), at=at) or unknown
+            groups.setdefault(words, []).append(r)
     for words, group in groups.items():
         if group:
             entries = ", ".join(_stamp_entry(r, at) for r in group)
