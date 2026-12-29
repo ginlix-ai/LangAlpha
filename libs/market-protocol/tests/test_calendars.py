@@ -317,7 +317,8 @@ class TestXHKG:
 
 
 class TestAnnouncedClosures:
-    """XSHG's 2027 holidays, announced after the installed exchange_calendars shipped."""
+    """The 2027 holidays of Shanghai, India and Singapore, announced after the
+    installed exchange_calendars shipped."""
 
     CLOSURES_2027 = [
         date(2027, 1, 1),
@@ -335,6 +336,19 @@ class TestAnnouncedClosures:
         date(2027, 1, 31), date(2027, 2, 14), date(2027, 5, 8), date(2027, 9, 26),
         date(2027, 10, 9),
     ]
+
+    # India leaves 251 sessions in 2027 and Singapore 253, out of 261 weekdays.
+    ELSEWHERE_2027 = {
+        "XBOM": [
+            date(2027, 1, 26), date(2027, 3, 10), date(2027, 3, 22), date(2027, 3, 26),
+            date(2027, 4, 14), date(2027, 4, 15), date(2027, 4, 19), date(2027, 5, 17),
+            date(2027, 6, 16), date(2027, 10, 29),
+        ],
+        "XSES": [
+            date(2027, 1, 1), date(2027, 2, 8), date(2027, 3, 10), date(2027, 3, 26),
+            date(2027, 5, 17), date(2027, 5, 20), date(2027, 8, 9), date(2027, 10, 28),
+        ],
+    }
 
     @pytest.fixture
     def fresh_projection_state(self, monkeypatch):
@@ -356,6 +370,17 @@ class TestAnnouncedClosures:
             assert sessions_between("XSHG", d, d) == (), d
         assert cal.is_trading_day(date(2027, 1, 4))
         assert cal.is_trading_day(date(2027, 2, 4))
+
+    @pytest.mark.parametrize("calendar_id", sorted(ELSEWHERE_2027))
+    def test_india_and_singapore_close_on_theirs(self, calendar_id):
+        cal, closures = get_calendar(calendar_id), self.ELSEWHERE_2027[calendar_id]
+        assert calendar_range(calendar_id)[1] == date(2027, 12, 31)
+        for d in closures:
+            assert not cal.is_trading_day(d), d
+        year = sessions_between(calendar_id, date(2027, 1, 1), date(2027, 12, 31))
+        assert len(year) == 261 - len(closures)
+        # Labour Day and Christmas are Saturdays, so the Fridays before them trade.
+        assert date(2027, 4, 30) in year and date(2027, 12, 24) in year
 
     def test_walks_step_over_the_spring_festival(self):
         cal = get_calendar("XSHG")

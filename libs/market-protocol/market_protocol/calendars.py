@@ -261,6 +261,48 @@ _ANNOUNCED_CLOSURES: dict[str, tuple[date, frozenset[date]]] = {
             )
         ),
     ),
+    # NSE and BSE close on the same days. 2027: NSE circular 173/2026 and BSE
+    # notice 20261222-8, both 2026-12-22. Diwali's evening Muhurat session is
+    # not a session here, as in the years exchange_calendars lists.
+    "XBOM": (
+        date(2027, 12, 31),
+        frozenset(
+            date(2027, month, day)
+            for month, day in (
+                (1, 26),  # Republic Day
+                (3, 10),  # Id-ul-Fitr
+                (3, 22),  # Holi
+                (3, 26),  # Good Friday
+                (4, 14),  # Ambedkar Jayanti
+                (4, 15),  # Ram Navami
+                (4, 19),  # Mahavir Jayanti
+                (5, 17),  # Bakri Id
+                (6, 16),  # Muharram
+                (10, 29),  # Diwali Laxmi Pujan
+            )
+        ),
+    ),
+    # SGX closes on Singapore's public holidays. 2027: Ministry of Manpower
+    # press release, 2026-06-18. Labour Day and Christmas fall on a Saturday,
+    # which moves no closure to a weekday. The half days before New Year,
+    # Chinese New Year and Christmas keep full hours, as in the years
+    # exchange_calendars lists.
+    "XSES": (
+        date(2027, 12, 31),
+        frozenset(
+            date(2027, month, day)
+            for month, day in (
+                (1, 1),  # New Year's Day
+                (2, 8),  # Chinese New Year, for Sunday 02-07
+                (3, 10),  # Hari Raya Puasa
+                (3, 26),  # Good Friday
+                (5, 17),  # Hari Raya Haji
+                (5, 20),  # Vesak Day
+                (8, 9),  # National Day
+                (10, 28),  # Deepavali
+            )
+        ),
+    ),
 }
 
 
