@@ -38,6 +38,7 @@ function run(args) {
   const { status } = spawnSync(process.execPath, args, { cwd: WEB, env, stdio: 'inherit' })
   if (status !== 0) process.exit(status ?? 1)
 }
-run([vite, 'build', '--outDir', out, '--logLevel', 'warn'])
+// Its own directory, so it can run beside another build of this checkout.
+run([vite, 'build', '--outDir', out, '--logLevel', 'warn', '--bypass-lock'])
 run([join(WEB, 'scripts/check-pack-boundary.mjs'), MAP, out])
 run([join(WEB, 'scripts/catalog-reads.mjs'), out])
