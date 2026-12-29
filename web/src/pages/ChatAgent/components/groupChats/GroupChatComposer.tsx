@@ -271,7 +271,7 @@ export function GroupChatComposer({ ref, draftKey, place = 'chat', active, bots,
             <DraftTokenLayer
               text={message}
               tokens={tokens}
-              quotes={NO_QUOTES}
+              mentions={NO_QUOTES}
               layerRef={tokenLayerRef}
               onQuotePress={noop}
               onWheel={(e) => { if (textareaRef.current) textareaRef.current.scrollTop += e.deltaY; }}

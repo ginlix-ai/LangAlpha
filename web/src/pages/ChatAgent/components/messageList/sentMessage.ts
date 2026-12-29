@@ -1,4 +1,5 @@
 import { rewriteThreadLinks } from '@/components/ui/chat-input.threadMentions';
+import { WIDE_CHAR } from '@/components/ui/chat-input.tokens';
 import { parseSentMessage } from '@/components/ui/chat-input.wire';
 import { mapOutsideCode, splitLines } from '../../utils/markdownSegments';
 import { DRAFT_TOKEN_TAG } from '../markdown/draftTokenContext';
@@ -37,7 +38,8 @@ export function sentMessageForCopy(content: string): string {
 }
 
 const SKILL_TOKENS = /^(?:\/[\w.-]+(?=\s|$)\s*)+/;
-const FILE_TOKEN = /(^|\s)(@[\w./#:!-]*[\w/-])/g;
+/** An `@` word after a space, an open bracket, or a character of a script that puts no space between words. */
+const AT_TOKEN = new RegExp(`(^|\\s|(?<!\\])\\(|${WIDE_CHAR.source})(@[\\w./#:!-]*[\\w/-])`, 'g');
 
 /** Four spaces or a tab begins a code block, in which no markup is markup. */
 const INDENTED = /^(?: {4}|\t)/;
@@ -52,7 +54,7 @@ const mark = (token: string) => `<${DRAFT_TOKEN_TAG}>${token}</${DRAFT_TOKEN_TAG
 export function markDraftTokens(text: string): string {
   const skills = SKILL_TOKENS.exec(text)?.[0] ?? '';
   const rest = mapOutsideCode(text.slice(skills.length), (prose) => splitLines(prose)
-    .map((line) => (INDENTED.test(line) ? line : line.replace(FILE_TOKEN, (_, lead: string, token: string) => `${lead}${mark(token)}`)))
+    .map((line) => (INDENTED.test(line) ? line : line.replace(AT_TOKEN, (_, lead: string, token: string) => `${lead}${mark(token)}`)))
     .join(''));
   return skills.replace(/\/[\w.-]+/g, mark) + rest;
 }

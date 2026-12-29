@@ -55,6 +55,7 @@ import type { HitlResponseBody } from '@/types/api';
 import type { AssistantMessage, UserMessage, ChatMessage } from '@/types/chat';
 import type { ArtifactCommentsShown, ForkDividerEvent } from '@/types/api';
 import type { PreviewData } from './utils/types';
+import { joinDrafts } from '@/components/ui/chat-input.draftTokens';
 import type { ComposerDraft, ReturnedDraft } from '@/components/ui/chat-input.types';
 import { createRecentlySentTracker } from './utils/recentlySentTracker';
 import { onSideChatAccepted, returnedSideDrafts, rewindShared, undoReturnedShares } from './utils/sideChatBookmarks';
@@ -2047,7 +2048,7 @@ export function useChatMessages(
     const transcript = liveMessages.get();
     const keyOf = (m: ChatMessage) => (m as { requestKey?: string }).requestKey;
     const drop = new Set<string>(unsent.map((u) => u.steerId));
-    const texts: string[] = [];
+    const parts: (string | ComposerDraft)[] = [];
     const seen = new Set<string>();
     const returnedKeys = new Set<string>();
     const restore: HeldSteer[] = [];
@@ -2089,20 +2090,19 @@ export function useChatMessages(
     for (const steer of restore) {
       const restored = steer.request_key && chips?.get(steer.request_key);
       if (restored) drafts.push(restored);
-      const text = restored ? restored.text : steer.content;
-      if (text) texts.push(text);
+      parts.push(restored || steer.content);
     }
     // One that never went comes back as the composer held it, its pills and
     // files with its text; one sent without that, as the text that went.
     for (const u of unsent) {
       const draft = u.modelOptions?.draft;
       if (draft) drafts.push(draft);
-      const text = draft?.text ?? u.message;
-      if (text) texts.push(text);
+      parts.push(draft ?? u.message);
     }
     if (drop.size > 0) setMessages((prev) => prev.filter((m) => !drop.has(m.id as string)));
     // One handoff preserves the order of plain and chip-bearing steers.
-    if (!drafts.length && texts.length) giveBackSteering(texts.join('\n'));
+    const plain = drafts.length ? '' : joinDrafts(parts).text;
+    if (plain) giveBackSteering(plain);
     // The box's draft has its files, but not a picture its host sent beside them.
     const files = unsent.flatMap((u) => [
       ...(u.modelOptions?.draft ? [] : stagedFilesOf(u.additionalContext, u.attachmentMeta)),
@@ -2114,9 +2114,9 @@ export function useChatMessages(
     ];
     if (drafts.length > 0 || files.length > 0 || cards.length > 0) {
       setReturnedDraft((prev) => ({
-        text: [prev?.text, ...(drafts.length ? texts : [])].filter(Boolean).join('\n'),
+        // Joined to what an earlier stop gave back too, whose tokens may read as these.
+        ...joinDrafts([...(prev ? [prev] : []), ...(drafts.length ? parts : [])]),
         files: [...(prev?.files ?? []), ...drafts.flatMap((d) => d.files), ...files],
-        mentions: [...(prev?.mentions ?? []), ...drafts.flatMap((d) => d.mentions)],
         commands: [...(prev?.commands ?? []), ...drafts.flatMap((d) => d.commands)],
         widgetSnapshots: cards.length > 0 ? [...(prev?.widgetSnapshots ?? []), ...cards] : prev?.widgetSnapshots,
       }));

@@ -43,7 +43,7 @@ import {
   useToolbarFold, CONTAINER_BORDER, CONTAINER_PX, GROUP_GAP, ICON_BUTTON_W, TOOLBAR_GAP,
 } from './chat-input.useToolbarFold';
 import { useMentions } from './chat-input.useMentions';
-import { useQuoteTokens } from './chat-input.useQuoteTokens';
+import { useDraftTokens } from './chat-input.useDraftTokens';
 import { useSlashCommands } from './chat-input.useSlashCommands';
 import { speechSupported, useVoiceInput } from './chat-input.useVoiceInput';
 import { useFileAttachments } from './chat-input.useFileAttachments';
@@ -51,7 +51,7 @@ import { useComposerDraft } from './chat-input.useDraft';
 import { useTextareaFit } from './chat-input.useTextareaFit';
 import { useDeviceTuningLift } from './chat-input.useDeviceTuningLift';
 import { readSubagentsDefault } from '@/lib/subagentsDefault';
-import { readGivenBack, spellOutMentions } from './chat-input.quoteTokens';
+import { readGivenBack, spellOutMentions, tokensOf } from './chat-input.draftTokens';
 import { formatContextBlock, restoreSideReference, sideChatReferencePrefix } from './chat-input.wire';
 
 const NO_FILES: readonly string[] = [];
@@ -489,26 +489,32 @@ function ChatInput({
   const slash = useSlashCommands({ textareaRef, message, setMessage, sideChatAvailable: !!onSideChat, workspaceId: slashWorkspaceId, skillsAllowed: capabilities.skills });
   const {
     mentionedFiles, setMentionedFiles, pruneRemoved: pruneMentions, detectTrigger: detectMention,
-    close: closeMentions, reset: resetMentions, handleKeyDown: mentionKeyDown, open: mentionsOpen, addMention, removeMention, words: mentionWords, linkedThreads,
+    close: closeMentions, reset: resetMentions, handleKeyDown: mentionKeyDown, open: mentionsOpen, addMention, removeMention, words: mentionWords, bots: ownBots, mayName,
   } = mentions;
   const {
     slashCommands, pruneRemoved: pruneSlash, detectTrigger: detectSlash,
     close: closeSlash, reset: resetSlash, restore: restoreSlash, handleKeyDown: slashKeyDown,
   } = slash;
 
-  // Pills whose /{command} or @mention text was deleted go with it
+  // Pills whose /{command} or @mention text was deleted go with it, though a
+  // thread's title may read the same.
   const pruneDraft = useCallback((draft: string) => {
-    pruneSlash(draft);
-    pruneMentions(draft);
-  }, [pruneSlash, pruneMentions]);
-  // The words of the draft that stand for a skill, a file, a thread or a bot.
+    const typed = tokensOf(mentionedFiles).reduce((text, token) => text.replaceAll(token, ' '), draft);
+    pruneSlash(typed);
+    pruneMentions(typed);
+  }, [mentionedFiles, pruneSlash, pruneMentions]);
+  // The words of the draft that stand for a skill, a file or a bot.
   const draftTokens = useMemo(() => [
     ...slashCommands.map((c) => `/${c.name}`),
     ...mentionWords,
   ], [slashCommands, mentionWords]);
   const {
-    heldMentions, quotes, chips, addQuote, handleSelect, handleQuotePress, handleKeyDown: tokenKeyDown, keepWhole,
-  } = useQuoteTokens({ textareaRef, message, setMessage, mentions, draftTokens, pruneDraft });
+    heldMentions, inline, chips, addQuote, handleSelect, handleQuotePress, handleKeyDown: tokenKeyDown, handleCopy, handlePaste: handleDraftPaste, keepWhole,
+  } = useDraftTokens({
+    textareaRef, message, setMessage, mentions, draftTokens,
+    // The word a menu was open for may be gone with what was cut.
+    onEdit: (draft) => { pruneDraft(draft); closeMentions(); closeSlash(); },
+  });
 
   // A draft replaces the box's words outright: `giveBack` appends to them,
   // numbering its quotes after those already there.
@@ -533,6 +539,7 @@ function ChatInput({
   const { isListening, toggleListening, stopListening, abandonListening } = useVoiceInput({ message, setMessage, isLoading });
 
   const givenBackBesideRef = useLatestRef(mentionedFiles);
+  const ownBotsRef = useLatestRef(ownBots);
 
   // The handle is built before the send below, so it reaches it through here.
   const sendRef = useRef<() => boolean>(() => false);
@@ -611,7 +618,7 @@ function ChatInput({
     },
     giveBack(text, files = [], { mentions = [], commands = [], widgetSnapshots: cards = [], focus = true } = {}) {
       // Through a ref, for what else comes back in the same commit to number against.
-      const back = readGivenBack(text, mentions.map(restoreSideReference), givenBackBesideRef.current);
+      const back = readGivenBack(text, mentions.map(restoreSideReference), givenBackBesideRef.current, { bots: ownBotsRef.current });
       givenBackBesideRef.current = [...givenBackBesideRef.current, ...back.mentions];
       if (back.text) setMessage((prev) => withGivenBack(prev, back.text));
       restoreFiles(files);
@@ -708,14 +715,17 @@ function ChatInput({
     handlePaste(e);
     if (e.defaultPrevented) return;
     const text = e.clipboardData.getData('text/plain');
-    if (!isLargePaste(text)) return;
+    if (!isLargePaste(text)) {
+      handleDraftPaste(e);
+      return;
+    }
     e.preventDefault();
     addMention({ kind: 'chip', source: 'paste', snippet: text, label: t('context.pastedLines', { count: text.split('\n').length }) });
-  }, [handlePaste, addMention, t]);
+  }, [handlePaste, handleDraftPaste, addMention, t]);
 
   // Detect @ and / triggers on input change
   const handleChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const val = keepWhole(e.target.value, e.target.selectionStart);
+    const val = keepWhole(e);
     setMessage(val);
     const cursorPos = e.target.selectionStart;
 
@@ -776,8 +786,8 @@ function ChatInput({
       holdsRef.current = true;
       return null;
     }
-    // Quotes and threads go where they sit among the typed words. Chips' blocks trail.
-    let finalMessage = spellOutMentions(aside ?? message, quotes, linkedThreads);
+    // What has a token goes where it sits among the typed words. Chips' blocks trail.
+    let finalMessage = spellOutMentions(aside ?? message, inline, mayName);
     if (!bareSideChat && chips.length > 0) {
       const blocks = chips.map((f) => formatContextBlock(f, t));
       finalMessage = finalMessage.trimEnd() + '\n' + blocks.join('\n');
@@ -813,7 +823,7 @@ function ChatInput({
     settleAfterSend(textareaRef.current);
     return send;
   }, [canSend, aside, message, effectiveMarketWatch, draftSubagents, takeFiles,
-    heldMentions, linkedThreads, quotes, chips, resetMentions, slashCommands, resetSlash,
+    heldMentions, inline, mayName, chips, resetMentions, slashCommands, resetSlash,
     sentModel, sentEffort, resolvedFastMode, ownOverrides, widgetSnapshots, dropDraft, t]);
   const draft = useMemo(() => ({ threadId, message, mentionedFiles, attachedFiles, widgetSnapshots, slashCommands }),
     [threadId, message, mentionedFiles, attachedFiles, widgetSnapshots, slashCommands]);
@@ -1093,7 +1103,7 @@ function ChatInput({
             <DraftTokenLayer
               text={message}
               tokens={draftTokens}
-              quotes={quotes}
+              mentions={inline}
               layerRef={tokenLayerRef}
               onQuotePress={handleQuotePress}
               onWheel={(e) => { if (textareaRef.current) textareaRef.current.scrollTop += e.deltaY; }}
@@ -1111,6 +1121,8 @@ function ChatInput({
               ref={textareaRef}
               value={message}
               onChange={handleChange}
+              onCopy={handleCopy}
+              onCut={handleCopy}
               onPaste={handleTextareaPaste}
               onKeyDown={handleKeyDown}
               onSelect={handleSelect}

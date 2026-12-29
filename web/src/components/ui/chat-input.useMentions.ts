@@ -1,32 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type RefObject, type SetStateAction } from 'react';
 import { flushSync } from 'react-dom';
-import { findTriggerIndex, mentionWords, refreshSideChat, sameMention } from './chat-input.helpers';
+import { findTriggerIndex, refreshSideChat, sameMention } from './chat-input.helpers';
+import { botMention, heldInDraft, tokensByPlace, withAdded } from './chat-input.draftTokens';
 import { threadMention } from './chat-input.threadMentions';
-import type { ChipContext, FileMention, MentionedFile, ThreadMention } from './chat-input.types';
+import type { BotMention, ChipContext, FileMention, MentionedFile, ThreadMention } from './chat-input.types';
 import type { MentionRow } from './chat-input.mentionMenu';
 import { useMentionMenu, type MentionPlace } from './chat-input.useMentionMenu';
 
-/** The word a picked row puts in the draft and what is held beside it. A thread
- *  keeps the word it has there; a new one's is none of `taken`. */
-function picked(row: MentionRow, mentions: readonly MentionedFile[], taken: readonly string[]): { token: string; held: FileMention | ThreadMention | null } {
-  switch (row.kind) {
-    case 'bot': return { token: `@${row.bot.handle}`, held: null };
-    case 'file': return { token: `@${row.path}`, held: { kind: 'file', path: row.path } };
-    case 'thread': {
-      const known = mentions.find((f) => f.kind === 'thread' && f.ref === row.thread.ref);
-      const mention = threadMention(row.thread, taken);
-      const held = known?.kind === 'thread' ? { ...mention, token: known.token } : mention;
-      return { token: held.token, held };
-    }
-  }
+/** What a picked row is held as. One the draft has already keeps the token it has there. */
+function picked(row: MentionRow, mentions: readonly MentionedFile[], draft: string): FileMention | ThreadMention | BotMention {
+  if (row.kind === 'file') return { kind: 'file', path: row.path };
+  const { taken, left } = tokensByPlace(mentions, draft);
+  const mention = row.kind === 'bot' ? botMention(row.bot, taken, left) : threadMention(row.thread, taken, left);
+  const known = heldInDraft([...mentions], draft).find((f) => sameMention(f, mention));
+  return known?.kind === mention.kind ? { ...mention, token: known.token } : mention;
 }
 
 /**
  * The `@` machine: trigger detection, the menu of threads and bots
  * (`useMentionMenu`) or of files, picking and its keys, and what the draft
- * holds beside its words. Rendering lives in `MentionList`. A bot is the word `@handle`
- * and nothing more, as its handle is what an agent messages it by; a thread
- * is kept as a mention, which the send spells out as a link.
+ * holds beside its words. Rendering lives in `MentionList`. A thread and a bot
+ * are tokens of the draft, which the send spells out as a link and as
+ * `@handle`; a file is the word `@path`. A bot's handle typed by hand is a word too.
  */
 export function useMentions({
   textareaRef,
@@ -40,7 +35,7 @@ export function useMentions({
   message: string;
   setMessage: Dispatch<SetStateAction<string>>;
   place: MentionPlace;
-  /** The files a word of the draft can name, null while they load. */
+  /** The files the menu can list, null while they load. */
   files: readonly string[] | null;
   /** The menu lists `files`, and threads and bots by handle alone. */
   listsFiles: boolean;
@@ -59,8 +54,8 @@ export function useMentions({
   const activeIndex = Math.max(0, rows.findIndex((row) => row.key === activeKey));
   const active = rows[activeIndex];
 
-  /** The words of the draft that stand for a file, a thread or a bot. */
-  const words = useMemo(() => [...mentionWords(mentionedFiles), ...bots.map((bot) => `@${bot.handle}`)], [mentionedFiles, bots]);
+  /** The words of the draft that stand for a file or a bot. */
+  const words = useMemo(() => [...mentionedFiles.flatMap((f) => (f.kind === 'file' ? [`@${f.path}`] : [])), ...bots.map((bot) => `@${bot.handle}`)], [mentionedFiles, bots]);
 
   useEffect(() => {
     if (!open || !listRef.current) return;
@@ -70,8 +65,8 @@ export function useMentions({
   const close = useCallback(() => setTrigger(null), []);
   const setActiveKey = useCallback((key: string) => setTrigger((now) => now && { ...now, activeKey: key }), []);
 
-  /** Drop files whose `@path` text no longer appears in the draft. A quote or a
-   *  thread stays, unread, for an undo that brings its token back. */
+  /** Drop files whose `@path` text no longer appears in the draft. What has
+   *  a token stays, unread, for an undo that brings it back. */
   const pruneRemoved = useCallback((val: string) => {
     setMentionedFiles((prev) => prev.filter((f) => f.kind !== 'file' || val.includes(`@${f.path}`)));
   }, []);
@@ -84,25 +79,26 @@ export function useMentions({
     return true;
   }, [close]);
 
-  /** Puts the row's word where the `@` was typed. */
+  /** Puts what the row names where the `@` was typed. */
   const select = useCallback((row: MentionRow) => {
     if (!trigger) return;
     const cursorPos = textareaRef.current?.selectionStart ?? message.length;
     const before = message.slice(0, trigger.start);
     const after = message.slice(cursorPos).replace(/^ /, '');
-    const { token, held } = picked(row, mentionedFiles, [...words, ...(files ?? []).map((path) => `@${path}`)]);
+    const held = picked(row, mentionedFiles, message);
+    const token = held.kind === 'file' ? `@${held.path}` : held.token;
     // Committed before the caret moves: a timer waits behind keystrokes already
     // queued, and would drag the caret back into what they typed.
     flushSync(() => {
       setMessage(`${before}${token} ${after}`);
-      if (held) setMentionedFiles((prev) => [...prev.filter((f) => !sameMention(f, held)), held]);
+      setMentionedFiles((prev) => withAdded(prev, [held]));
     });
     close();
 
     const caret = before.length + token.length + 1;
     textareaRef.current?.focus();
     textareaRef.current?.setSelectionRange(caret, caret);
-  }, [trigger, message, mentionedFiles, words, files, setMessage, textareaRef, close]);
+  }, [trigger, message, mentionedFiles, setMessage, textareaRef, close]);
 
   const addMention = useCallback((mention: FileMention | ChipContext) => {
     setMentionedFiles((prev) => {
@@ -149,9 +145,8 @@ export function useMentions({
   }, [open, pending, handlePending, rows, active, activeKey, activeIndex, select, setActiveKey, close]);
 
   // A link holds its thread's title, which only its own workspace's members may
-  // read: in a draft that came to a shared one, the thread keeps the word it shows.
-  const linkedThreads = useMemo(() => mentionedFiles.filter((f) => f.kind === 'thread')
-    .filter((f) => !confinedTo || !f.workspaceId || f.workspaceId === confinedTo), [mentionedFiles, confinedTo]);
+  // read: from a draft that came to a shared one, the thread goes by its handle.
+  const mayName = useCallback((f: ThreadMention) => !confinedTo || !f.workspaceId || f.workspaceId === confinedTo, [confinedTo]);
 
   const reset = useCallback(() => {
     setMentionedFiles([]);
@@ -167,8 +162,9 @@ export function useMentions({
     /** What `MentionList` draws. */
     list: { listRef, groups, pending, query, listsFiles, inBotChat, activeKey: active?.key ?? null, onSelect: select, onHover: setActiveKey },
     words,
-    /** The held threads a send spells out as links. */
-    linkedThreads,
+    bots,
+    /** Whether a send may spell a held thread out with its title. */
+    mayName,
     addMention,
     removeMention,
     pruneRemoved,

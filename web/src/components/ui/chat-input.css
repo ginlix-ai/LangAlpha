@@ -1,6 +1,6 @@
 /* ====== ChatInput — tokens in the draft ====== */
 
-/* A `/skill` or `@file` where it was typed. The tint is drawn on a copy of the
+/* A `/skill`, `@file` or mention where it was typed. The tint is drawn on a copy of the
    draft under the textarea, with the same text in the same place: a textarea
    can hold no markup, and the words stay the textarea's own, so a tint a pixel
    out is the worst that a mismatch can do. Its room at the sides is padding a
@@ -8,8 +8,8 @@
    layer sits over the textarea, letting everything through but a quote's token,
    which the pointer has to reach for its hover card.
 
-   A textarea can't color one word or hold an icon, so a draft with a quote in it
-   hands its words to the layer, and the textarea keeps the caret, the selection
+   A textarea can't color one word or hold an icon, so a draft with a quote, a
+   thread or a bot in it hands its words to the layer, and the textarea keeps the caret, the selection
    and all the input. `text-fill-color` is what hides them: the caret follows
    `color`. */
 .draft-token-layer {
@@ -50,14 +50,45 @@
 }
 
 .draft-token-quote {
-  position: relative;
   color: var(--color-graphite);
   cursor: text;
   pointer-events: auto;
 }
 
-/* Over the room the token's own text leaves at its start. */
-.draft-token-quote > svg {
+/* A thread or a bot, as its chip once sent. Its token holds the room inside it,
+   so it leaves the spaces beside it to the text. A long one runs on to the next
+   line, each part of it with round ends. */
+.draft-token-chip {
+  margin-inline: 0;
+  padding-inline: 0;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* The blank room at a token's start, which its icon is placed over. It never
+   breaks, so the icon stays put on a token that runs over two lines. */
+.draft-token-lead {
+  position: relative;
+}
+
+.draft-token-mark {
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.1em;
+  color: var(--color-text-tertiary);
+  transform: translateY(-50%);
+}
+
+.draft-token-mark > svg {
+  width: 0.95em;
+  height: 0.95em;
+}
+
+.draft-token-quote svg {
   position: absolute;
   top: 50%;
   left: 0;

@@ -101,6 +101,12 @@ describe('markDraftTokens', () => {
     );
     expect(markDraftTokens('run `@x` and a@b.com')).toBe('run `@x` and a@b.com');
   });
+
+  it('marks one hard against a bracket or Chinese words, not one in a link or a path', () => {
+    expect(markDraftTokens('(@sage) 请问@sage的想法')).toBe('(<draft-token>@sage</draft-token>) 请问<draft-token>@sage</draft-token>的想法');
+    expect(markDraftTokens('[profile](@sage)')).toBe('[profile](@sage)');
+    expect(markDraftTokens('[@sage](https://x.com/@sage) a/@b')).toBe('[@sage](https://x.com/@sage) a/@b');
+  });
 });
 
 describe('markDraftTokens in an indented code block', () => {

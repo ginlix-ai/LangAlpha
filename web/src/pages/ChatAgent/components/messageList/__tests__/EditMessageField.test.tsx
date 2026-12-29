@@ -5,6 +5,10 @@ import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { EditMessageField } from '../EditMessageField';
 
+vi.mock('@/hooks/useBots', () => ({
+  useOwnBots: () => [{ bot_id: 'b1', name: 'Sage', handle: 'sage', settings: {}, thread_id: 'chat-sage' }],
+}));
+
 const QUOTE = '<quote source="Analyst">Revenue grew</quote>\n<reply>by how much?</reply>';
 
 function renderField(value: string) {
@@ -32,7 +36,7 @@ describe('EditMessageField', () => {
     const { box } = renderField(`first ${QUOTE} last`);
     expect(box.value).not.toContain('<quote');
     expect(box.value).not.toContain('by how much');
-    expect(box.value).toContain('Revenue grew');
+    expect(box.value).toContain('Revenue grew');
     expect(box.value).toContain('first ');
   });
 
@@ -66,5 +70,13 @@ describe('EditMessageField', () => {
     fireEvent.change(box, { target: { value: 'plain ' } });
     expect(onChange).toHaveBeenLastCalledWith('plain ');
     expect(box.value).toBe('plain ');
+  });
+
+  it('shows a thread and a bot as chips, and hands them back as sent', () => {
+    const { box, onChange } = renderField('Ask @sage about [Launch plan](/chat/t/launch-plan-4821) now');
+    expect(box.value).not.toMatch(/@sage|\/chat\/t/);
+    expect(Array.from(document.querySelectorAll('.draft-token-chip'), (el) => el.textContent?.trim())).toEqual([expect.stringContaining('Sage'), expect.stringContaining('Launch')]);
+    fireEvent.change(box, { target: { value: box.value.replace('now', 'later') } });
+    expect(onChange).toHaveBeenLastCalledWith('Ask @sage about [Launch plan](/chat/t/launch-plan-4821) later');
   });
 });

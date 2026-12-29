@@ -31,6 +31,9 @@ import { useStableHandler } from '@/hooks/useStableHandler';
 import { useEditDraft, useEditDraftStore } from '../../hooks/utils/editDrafts';
 import { isSteeringUserMessage, sendNowTarget } from './messagePredicates';
 import { UserBubble } from './UserBubble';
+import { OwnBotChip } from '../bots/OwnBot';
+import { DraftTokenContext, type DraftTokenRenderer } from '../markdown/draftTokenContext';
+import { useLinkActions } from '../../contexts/LinkActionsContext';
 import { SendNowAction } from './SendNowAction';
 import { cn } from '@/lib/utils';
 import { HomeTurnBadge } from './HomeTurnBadge';
@@ -61,6 +64,9 @@ import { EMPTY_OBJ } from './types';
 import { CapturedImagesContext } from '../../contexts/CapturedImagesContext';
 import type { ContentSegmentRecord, FeedbackResult, FoldState, MessageRecord, ToolCallProcessRecord } from './types';
 import type { HtmlWidgetData } from '../../hooks/utils/types';
+
+/** A bot of the reader's in a message they sent. */
+const ownBotToken: DraftTokenRenderer = (token) => (token.startsWith('@') ? <OwnBotChip token={token} /> : null);
 
 // --- MessageBubble ---
 
@@ -187,6 +193,8 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // Another member's message in a shared workspace's thread, drawn at the
   // start under their name, as a group chat draws everyone but the reader.
   const theirs = isUser && !!shared.sender && !shared.sender.mine;
+  // A share's reader has none of the sharer's bots.
+  const { threads: linksThreads } = useLinkActions();
   // Only the reader's own words keep the end; the agent's and another
   // member's keep the start.
   const atEnd = isUser && !theirs;
@@ -616,7 +624,9 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
         before any of them draws too, or the turn's first call would show
         nothing until it landed; a widget being written draws as a block. */}
     {isUser && typeof message.content === 'string' ? (
-      <SentMessageBody content={message.content} isStreaming={message.isStreaming as boolean} onOpenFile={onOpenFile} />
+      <DraftTokenContext value={theirs || !linksThreads ? null : ownBotToken}>
+        <SentMessageBody content={message.content} isStreaming={message.isStreaming as boolean} onOpenFile={onOpenFile} />
+      </DraftTokenContext>
     ) : ((message.contentSegments as ContentSegmentRecord[] | undefined)?.length ?? 0) > 0 || projection.preparingToolCall !== null
       || projection.blocks.length > 0 ? (
       <CitationMetadataProvider toolCallProcesses={(message.toolCallProcesses as Record<string, Record<string, unknown>>) || EMPTY_OBJ}>

@@ -291,6 +291,29 @@ test.describe('quoting a selection', () => {
     expect(sent).toContain('</quote>');
   });
 
+  test('a quote deleted or cut comes back on undo, and a paste carries it', async ({ page }) => {
+    await openWithReply(page);
+    await select(page, SECOND);
+    await page.getByRole('toolbar', { name: 'Selected text' }).getByRole('button', { name: 'More' }).click();
+    await page.getByRole('menuitem', { name: 'Add to context' }).click();
+    const token = page.locator('.chat-input-container .draft-token-quote');
+    const draft = page.locator('.chat-input-container textarea');
+    await expect(token).toHaveCount(1);
+    const whole = await draft.inputValue();
+    for (const keys of [['Backspace'], ['ControlOrMeta+a', 'ControlOrMeta+x']]) {
+      for (const key of keys) await draft.press(key);
+      await expect(token).toHaveCount(0);
+      await draft.press('ControlOrMeta+z');
+      await expect(draft).toHaveValue(whole);
+      await expect(token).toHaveCount(1);
+    }
+    await draft.fill('');
+    await draft.press('ControlOrMeta+v');
+    await expect(token).toHaveCount(1);
+    await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [sseEvents.messageChunk('ok'), sseEvents.finishStop()], delay: 5 });
+    expect(await sendAndReadBody(page, draft)).toContain('</quote>');
+  });
+
   test('editing a sent message shows its quote as a token and keeps it', async ({ page }) => {
     await mockAPI(page, chatViewOverrides());
     await configureSSE({

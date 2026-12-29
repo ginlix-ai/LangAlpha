@@ -1,6 +1,6 @@
 import { Fragment, useRef, useState, type CSSProperties, type Ref, type RefObject, type WheelEvent } from 'react';
 import {
-  Archive, ArrowUp, ChartCandlestick, ClipboardList, MessageCircleDashed, Mic, MicOff, MoreHorizontal, Quote, Square, TextSelect, X,
+  Archive, ArrowUp, ChartCandlestick, ClipboardList, MessageCircleDashed, MessagesSquare, Mic, MicOff, MoreHorizontal, Quote, Square, TextSelect, X,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -11,11 +11,13 @@ import { AnimatePresence, motion } from '@/lib/framer';
 import { SwapCell } from '@/components/ui/crossfade';
 import { cn } from '@/lib/utils';
 import { CHIP_PRESENCE, mentionPillKeys } from './chat-input.helpers';
-import { escapeToken, wordTokenPattern } from './chat-input.quoteTokens';
+import { OwnBotAvatar } from '@/pages/ChatAgent/components/bots/OwnBot';
+import { wordTokenPattern } from './chat-input.draftTokens';
 import { QuoteCard } from './chat-input.quoteCard';
 import { FileTile } from './chat-input.parts';
 import type { ToolbarItem } from './chat-input.useToolbarFold';
-import type { ChipContext, FileAttachment, QuoteMention } from './chat-input.types';
+import { escapeToken, TOKEN_LEAD } from './chat-input.tokens';
+import type { ChipContext, FileAttachment, TokenMention } from './chat-input.types';
 
 /* The composer box's own pieces: the draft's pills and attachments, the
  * overlays that cover it, and the buttons of its action bar. Each takes the
@@ -86,57 +88,71 @@ export function ComposerChips({
 
 /**
  * The copy of the draft a token's tint is drawn on (`.draft-token-layer`). With
- * a quote in the draft it draws the words too, since only this copy can show one
- * as its chip: an icon, in the accent. That token is also the one part of the
- * draft a pointer can tell apart, so it takes the hover; a press leaves the caret
- * at its end, as a token is whole.
+ * a quote, a thread or a bot in the draft it draws the words too, since only
+ * this copy can show one as its chip. A quote is also the one part of the draft
+ * a pointer can tell apart, so it takes the hover; a press leaves the caret at
+ * its end, as a token is whole.
  */
 export function DraftTokenLayer({
   text,
   tokens,
-  quotes,
+  mentions,
   layerRef,
   className,
   onQuotePress,
   onWheel,
 }: {
   text: string;
+  /** Its words that stand for a skill, a file or a bot. */
   tokens: string[];
-  quotes: QuoteMention[];
+  mentions: TokenMention[];
   layerRef: Ref<HTMLDivElement>;
   className?: string;
   /** Gets where the pressed token ends in `text`. */
   onQuotePress: (end: number) => void;
   onWheel?: (e: WheelEvent<HTMLDivElement>) => void;
 }) {
-  // A `/skill`, `@file`, `@thread` or `@bot` is one only as a word of its own. A quote's marks
+  // A `/skill`, `@file` or `@bot` is one only as a word of its own. A mention's marks
   // already bound it, so text typed hard against one leaves it a token.
   const matchers = [
+    ...mentions.map((f) => escapeToken(f.token)),
     ...tokens.map(wordTokenPattern),
-    ...quotes.map((f) => escapeToken(f.token)),
   ];
   const pieces = matchers.length ? text.split(new RegExp(`(${matchers.join('|')})`)) : [text];
   return (
-    <div ref={layerRef} aria-hidden data-shows-text={quotes.length > 0 || undefined} className={cn('draft-token-layer', className)} onWheel={onWheel}>
+    <div ref={layerRef} aria-hidden data-shows-text={mentions.length > 0 || undefined} className={cn('draft-token-layer', className)} onWheel={onWheel}>
       {pieces.map((piece, i) => {
         if (!(i % 2)) return piece;
-        const quote = quotes.find((f) => f.token === piece);
-        if (!quote) return <span key={i} className="draft-token">{piece}</span>;
+        const mention = mentions.find((f) => f.token === piece);
+        if (!mention) return <span key={i} className="draft-token">{piece}</span>;
+        if (mention.kind !== 'quote') {
+          return (
+            <span key={i} className="draft-token draft-token-chip">
+              <span className="draft-token-lead">
+                <span className="draft-token-mark">
+                  {mention.kind === 'bot' ? <OwnBotAvatar handle={mention.handle} name={mention.name} /> : <MessagesSquare />}
+                </span>
+                {TOKEN_LEAD}
+              </span>
+              {piece.slice(TOKEN_LEAD.length)}
+            </span>
+          );
+        }
         return (
           <QuoteCard
             // Pasted, or given back beside itself, a token can be in the draft twice.
             key={pieces.indexOf(piece) === i ? piece : `${piece}:${i}`}
             side="top"
-            quote={quote.snippet}
-            reply={quote.reply}
-            source={quote.from.kind === 'file' ? quote.from.label : undefined}
+            quote={mention.snippet}
+            reply={mention.reply}
+            source={mention.from.kind === 'file' ? mention.from.label : undefined}
           >
             <span
               className="draft-token-quote"
               onMouseDown={(e) => { e.preventDefault(); onQuotePress(pieces.slice(0, i + 1).join('').length); }}
             >
-              <Quote />
-              {piece}
+              <span className="draft-token-lead"><Quote />{TOKEN_LEAD}</span>
+              {piece.slice(TOKEN_LEAD.length)}
             </span>
           </QuoteCard>
         );

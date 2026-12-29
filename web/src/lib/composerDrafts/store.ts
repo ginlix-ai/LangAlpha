@@ -1,4 +1,5 @@
 import * as z from 'zod/mini';
+import { TOKEN_LEAD } from '@/components/ui/chat-input.tokens';
 import type { MentionedFile, SlashCommand } from '@/components/ui/chat-input.types';
 import { registerAuthReset } from '../authResets';
 import { getAuthHeaders } from '../authToken';
@@ -55,9 +56,12 @@ const quoteOrigin = z.union([
   }),
   z.object({ kind: z.literal('message'), speaker: str, message: z.optional(str) }),
 ]);
+const chipToken = str.check(z.startsWith(TOKEN_LEAD));
 const mentionSchema = z.union([
   z.object({ kind: z.literal('file'), path: str }),
-  z.object({ kind: z.literal('thread'), ref: str, title: str, token: str, workspaceId: z.optional(str) }),
+  // One kept while a thread stood as its `@handle` is dropped, which leaves that word.
+  z.object({ kind: z.literal('thread'), ref: str, title: str, token: chipToken, workspaceId: z.optional(str) }),
+  z.object({ kind: z.literal('bot'), handle: str, name: str, token: chipToken }),
   z.object({ kind: z.literal('quote'), snippet: str, reply: z.optional(str), from: quoteOrigin, token: str }),
   z.object({ kind: z.literal('chip'), label: str, snippet: str, source: z.enum(['paste', 'chart']) }),
   z.object({
@@ -111,6 +115,9 @@ function itemsOf<T>(schema: z.ZodMiniType<T>, items: unknown[]): T[] {
   });
 }
 
+/** Those of `items` that are a mention as this app writes one. */
+export const mentionsOf = (items: unknown[]) => itemsOf<MentionedFile>(mentionSchema, items);
+
 function parseDraft(raw: unknown): StoredDraft | null {
   const parsed = draftSchema.safeParse(raw);
   if (!parsed.success) return null;
@@ -119,7 +126,7 @@ function parseDraft(raw: unknown): StoredDraft | null {
   return {
     text,
     savedAt,
-    mentions: itemsOf<MentionedFile>(mentionSchema, mentions),
+    mentions: mentionsOf(mentions),
     commands: itemsOf<SlashCommand>(commandSchema, commands),
     files: itemsOf<DraftFileMeta>(fileSchema, files),
     ...(postQuote?.success ? { quote: postQuote.data as DraftPostQuote } : {}),
