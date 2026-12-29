@@ -10,6 +10,7 @@ import pytest
 import pytz
 from market_protocol import InvalidSymbol, MarketPhase
 
+from src.data_client.freshness import Freshness
 from src.tools.market_data._shared import _normalize_market_bars
 from src.tools.market_data.company import fetch_company_overview
 from src.tools.market_data.company_quote import _quote_heading
@@ -705,6 +706,28 @@ class TestChartSeriesProvenance:
         # agent-visible text has to say which provider served it.
         assert artifact["chart_freshness"]["label"] != "live"
         assert "**Chart bars:** fmp" in content
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("last_minute_close, label, line", [
+        (99.0, "delayed", "**Chart bars:** langalpha-data, 5m behind (last bar"),
+        (174.5, "unknown", "**Chart bars:** langalpha-data, freshness unknown (last bar"),
+    ])
+    async def test_a_realtime_chart_behind_is_not_called_a_delayed_feed(self, last_minute_close, label, line):
+        # The last canned bar closes at 174.5. Its newest-minute twin on the
+        # snapshot the tool already holds means nothing may have traded since.
+        provider = _make_fake_market_provider(
+            daily_bars=_make_provider_bars(5), intraday_bars=_make_provider_bars(48), source="langalpha-data",
+        )
+        provider.get_snapshots.return_value = [{"symbol": "GOOD", "last_minute_close": last_minute_close}]
+        behind = Freshness(label="delayed", lag_s=300, measured=True, source="langalpha-data",
+                           interval="5min", actual_latest=1_796_920_000_000)
+        with patch(f"{_PRICES_MOD}.get_market_data_provider", return_value=provider), \
+             patch(f"{_PRICES_MOD}.measure_bars", return_value=behind):
+            content, artifact = await fetch_daily_prices("GOOD", limit=5)
+        assert artifact["chart_freshness"]["label"] == label
+        assert line in content
+        assert "delayed 15m" not in content
+        provider.get_snapshots.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_card_source_is_the_daily_publisher_not_the_charts(self):

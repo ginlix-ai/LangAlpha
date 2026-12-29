@@ -33,8 +33,9 @@ from market_protocol import (
     to_legacy_api,
 )
 from market_protocol.intervals import is_intraday_schema, legacy_for_schema
-from src.data_client.freshness import measure_bars, measure_daily
+from src.data_client.freshness import measure_daily
 from src.data_client.instrument_clock import clock_for
+from src.packs.finance.chart_freshness import measure_chart
 from src.server.services.cache._ohlcv_envelope import series_publisher
 from src.server.services.cache.daily_cache_service import DailyCacheService
 from src.server.services.cache.intraday_cache_service import IntradayCacheService
@@ -314,9 +315,9 @@ async def get_bars(
     if mode != "before":
         source = series_publisher(env_header) or None
         measured = (
-            measure_bars(
-                legacy_symbol, interval, result.data or [], is_index=is_index,
-                source=source, tier=header.tier,
+            await measure_chart(
+                legacy_symbol, interval, result.data or [], ref=ref,
+                is_index=is_index, tier=header.tier, source=source, user_id=user_id,
             )
             if intraday
             else measure_daily(legacy_symbol, result.data or [], is_index=is_index, source=source)

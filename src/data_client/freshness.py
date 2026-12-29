@@ -12,9 +12,10 @@ row's label at write time and report it as fresh for the life of the entry.
 
 from __future__ import annotations
 
+import math
 from datetime import date, datetime, time, timedelta, timezone
 from enum import StrEnum
-from typing import Any, Callable, Iterable, Optional
+from typing import Any, Callable, Iterable, Mapping, Optional
 
 from market_protocol import Tier
 from market_protocol.enums import MarketPhase
@@ -356,6 +357,36 @@ def measure_bars(
         interval=interval,
         closed=closed,
     )
+
+
+def may_be_quiet(freshness: Freshness, tier: Tier | None) -> bool:
+    """Whether the bars a realtime series lacks may never have existed.
+
+    A feed publishes no bar for a minute without a qualifying trade, so the
+    clock alone cannot tell a thin stock from a late feed. A delayed feed's
+    declared delay stands either way.
+    """
+    return tier == Tier.REALTIME and freshness.label in (
+        FreshnessLabel.DELAYED, FreshnessLabel.STALE, FreshnessLabel.INCOMPLETE,
+    )
+
+
+def allow_for_quiet(
+    freshness: Freshness, bars: Iterable[Any], quote: Mapping[str, Any] | None,
+) -> Freshness:
+    """*freshness* with the lateness withdrawn when *bars* seem to end at the newest minute traded.
+
+    ``last_minute_close`` is the close of the newest minute bar the *quote*'s
+    feed knows, and a bar of any width closes where its last minute did. Equal
+    closes make the gap ambiguous, not absent, since a later minute can trade
+    at the same price, so the series reads ``unknown`` and never ``live``. The
+    last trade's time cannot settle it: an odd lot moves it and makes no bar.
+    """
+    newest = max(bars or (), key=lambda bar: bar.get("time") or 0, default=None)
+    closes = (newest or {}).get("close"), (quote or {}).get("last_minute_close")
+    if not all(isinstance(c, (int, float)) and c > 0 for c in closes) or not math.isclose(*closes, rel_tol=1e-9):
+        return freshness
+    return _unmeasured(freshness.actual_latest, freshness.source, freshness.closed, freshness.interval)
 
 
 def _quote_expected_ms(clock: InstrumentClock, at: datetime) -> int:

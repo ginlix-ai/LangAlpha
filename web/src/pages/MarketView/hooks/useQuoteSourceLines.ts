@@ -91,7 +91,7 @@ export function barFeedDetail(t: TFunction, feed: BarFeed, locale: string, now: 
   const spec = resolveChartFreshness(value);
   const parts = chartFreshnessParts(t, value, feed.symbol, locale, now);
   const tone = feed.failed ? 'warning' : spec && FRESHNESS_TONE[spec.state];
-  const state = feed.failed ? t('marketView:layouts.refreshFailed') : parts.state ?? t('marketView:header.quoteUnknownTier');
+  const state = feed.failed ? t('marketView:layouts.refreshFailed') : parts.state ?? (parts.lastBar ? null : t('marketView:header.quoteUnknownTier'));
   const line = [parts.source, state, parts.lastBar].filter(Boolean).join(' · ');
   return { tone, line };
 }

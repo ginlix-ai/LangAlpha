@@ -185,6 +185,19 @@ describe('StockHeader measured freshness', () => {
     expect(screen.getByText('Chart: Yahoo Finance · Stale')).toBeInTheDocument();
   });
 
+  it('says nothing of how late a quiet chart is, only when its last bar was', () => {
+    onFixtureDay();
+    const quiet: Freshness = {
+      label: 'unknown', measured: false, source: 'langalpha-data', interval: '1min',
+      actual_latest: Date.UTC(2026, 8, 9, 14, 35),
+    };
+    const inputs = { snapshot: { symbol: 'GOOD', source: 'langalpha-data', price: 8.85, freshness: measured({}) }, symbol: 'GOOD' };
+    render(<Header inputs={inputs} chartFreshness={quiet} barFeeds={[{ symbol: 'GOOD', interval: '5m', failed: false, freshness: quiet }]} />);
+    expect(screen.getByText('Realtime')).toBeInTheDocument();
+    expect(screen.getByText('Chart: LangAlpha Data · last bar 10:35')).toBeInTheDocument();
+    expect(screen.getByText('GOOD 5m: LangAlpha Data · last bar 10:35')).toBeInTheDocument();
+  });
+
   it('an unmeasured row keeps the declared tier', () => {
     render(
       <Header
