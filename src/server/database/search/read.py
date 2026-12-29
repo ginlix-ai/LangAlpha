@@ -71,10 +71,17 @@ _AUTOMATION_NAME = """
 async def fetch[R](
     row: type[R], sql: str, params: dict[str, Any], *, timeout: str = _SEARCH_TIMEOUT
 ) -> list[R]:
+    """Run one of the search's reads, within ``timeout`` and never compiled:
+    the planner prices its lookups per row as if each were a scan, and past
+    ``jit_above_cost`` compiling it takes seconds for a read of some hundred
+    milliseconds. Both settings go in one round trip and end with the read."""
     async with pool.get_db_connection() as conn:
         async with conn.transaction():
+            await conn.execute(
+                "SELECT set_config('statement_timeout', %s, TRUE), set_config('jit', 'off', TRUE)",
+                (timeout,),
+            )
             async with conn.cursor(row_factory=class_row(row)) as cur:
-                await cur.execute(f"SET LOCAL statement_timeout = '{timeout}'")
                 await cur.execute(sql, params)
                 return await cur.fetchall()
 

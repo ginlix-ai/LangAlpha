@@ -11,6 +11,8 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -613,6 +615,37 @@ async def test_a_turn_is_read_once_for_its_words_and_what_was_sent_during_it(wor
 
     # Once to match, and once for the texts of the page's rows.
     assert str(rows).count("on thread_search_turns s") == 2
+
+
+async def test_a_search_is_never_compiled_nor_changes_the_session_it_borrows(world, monkeypatch):
+    """Compiling the statement took longer than running it. The session goes
+    back to the pool, so what the read sets must end with it."""
+    settings = (
+        "SELECT pg_backend_pid() AS pid, current_setting('jit') AS jit,"
+        " current_setting('statement_timeout') AS after"
+    )
+
+    @dataclass
+    class Settings:
+        pid: int
+        jit: str
+        after: str
+
+    conn = world.conn
+
+    @asynccontextmanager
+    async def this_session():
+        yield conn
+
+    monkeypatch.setattr(read.pool, "get_db_connection", this_session)
+    await conn.execute("SET jit = on")
+    try:
+        before = await (await conn.execute(settings)).fetchone()
+        [during] = await read.fetch(Settings, settings, {}, timeout="4s")
+        assert during == Settings(before["pid"], "off", "4s")
+        assert await (await conn.execute(settings)).fetchone() == before
+    finally:
+        await conn.execute("RESET jit")
 
 
 async def test_a_walk_a_previous_build_saved_starts_over(world):
