@@ -7,6 +7,8 @@ rule added to only one side shows up here as the two paths disagreeing.
 
 from __future__ import annotations
 
+import asyncio
+import random
 import uuid
 from unittest.mock import AsyncMock
 
@@ -19,13 +21,16 @@ from langgraph.graph import START, StateGraph
 from langgraph.types import Command, interrupt
 
 from harness.agent.state import DeltaAgentState
+from src.server.database.conversation import turn_slices as slices_db
 from src.server.handlers import checkpoint_handler
 from src.server.services.history import branch
+from src.server.services.history.reader import turn_anchors
 from src.server.utils import checkpoint_helpers
 from src.server.utils.checkpoint_helpers import (
     CheckpointBranchTipNotFound,
     _walk_via_alist,
     _walk_via_tables,
+    run_tail_id,
     walk_current_branch_boundaries,
 )
 
@@ -334,3 +339,208 @@ async def test_a_failed_sql_walk_raises_rather_than_walking_in_process(
     monkeypatch.setattr(checkpoint_helpers, "_walk_via_alist", no_alist)
     with pytest.raises(psycopg.errors.UndefinedColumn):
         await walk_current_branch_boundaries(saver, thread)
+
+
+# --- the walk steps over a settled turn by its stored slice ---
+
+
+@pytest.fixture
+def spans(monkeypatch):
+    """The thread's stored slices as the walk reads them, last checkpoint to
+    first; a test fills it."""
+    stored: dict[str, str] = {}
+    monkeypatch.setattr(slices_db, "get_turn_spans", AsyncMock(return_value=stored))
+    return stored
+
+
+async def _settle(saver, thread_id, spans):
+    """Store each turn's slice bounds, as replay does once a turn settles."""
+    boundaries, tip = await _walk_via_alist(saver, thread_id, None, False, "")
+    anchors = turn_anchors(boundaries, tip)
+    spans.update({a.tail_checkpoint_id: a.input_checkpoint_id for a in anchors})
+    return anchors
+
+
+async def _message_turns(graph, thread_id, count):
+    for n in range(count):
+        await graph.ainvoke(
+            {"messages": [HumanMessage(content=f"q{n}", id=f"h-{n}")]},
+            _cfg(thread_id, run_id=f"run-{n}"),
+        )
+
+
+async def _inside(saver, thread_id, anchor):
+    """The checkpoints of a turn between its first and its last."""
+    async with saver._cursor() as cur:
+        await cur.execute(
+            "SELECT checkpoint_id FROM checkpoints WHERE thread_id = %s "
+            "AND checkpoint_id > %s AND checkpoint_id < %s ORDER BY checkpoint_id",
+            (thread_id, anchor.input_checkpoint_id, anchor.tail_checkpoint_id),
+        )
+        return [r["checkpoint_id"] for r in await cur.fetchall()]
+
+
+async def test_a_settled_turn_is_stepped_over(saver, spans):
+    """The first turn's inner checkpoints are taken away, so only a walk that
+    never visits them still reaches its message."""
+    thread = str(uuid.uuid4())
+    await _message_turns(_graph(saver, asks=False), thread, 3)
+    anchors = await _settle(saver, thread, spans)
+    whole = await _walk_via_tables(saver, thread, None, False, "")
+    async with saver._cursor() as cur:
+        await cur.execute(
+            "DELETE FROM checkpoints WHERE thread_id = %s AND checkpoint_id = ANY(%s)",
+            (thread, [c for a in anchors for c in await _inside(saver, thread, a)]),
+        )
+
+    assert await _walk_via_tables(saver, thread, None, False, "") == whole
+    assert len(whole[0]) == 3
+
+
+async def test_an_answer_written_inside_a_settled_turn_is_still_a_boundary(
+    saver, spans
+):
+    """A rerun from the middle of an old turn can ask and be answered on that
+    turn's own checkpoint, after its slice was stored."""
+    thread = str(uuid.uuid4())
+    await _message_turns(_graph(saver, asks=False), thread, 2)
+    anchors = await _settle(saver, thread, spans)
+    inner = (await _inside(saver, thread, anchors[0]))[0]
+    await saver.aput_writes(
+        {"configurable": {"thread_id": thread, "checkpoint_ns": "", "checkpoint_id": inner}},
+        [("__resume__", ["yes"])],
+        str(uuid.uuid4()),
+    )
+
+    assert await _both_walks(saver, thread) == [
+        anchors[0].input_checkpoint_id,
+        inner,
+        anchors[1].input_checkpoint_id,
+    ]
+
+
+@pytest.mark.parametrize(
+    "wrong", ["earlier turn", "replaced branch", "later", "gone", "not a message", "reversed"]
+)
+async def test_a_wrong_slice_never_changes_the_walk(saver, spans, wrong):
+    thread = str(uuid.uuid4())
+    graph = _graph(saver, asks=False)
+    await _message_turns(graph, thread, 3)
+    old = await _settle(saver, thread, {})
+    await graph.ainvoke(
+        {"messages": [HumanMessage(content="q2 edited", id="h-2b")]},
+        _cfg(thread, run_id="run-3", checkpoint_id=old[1].tail_checkpoint_id),
+    )
+    now = await _settle(saver, thread, {})
+    tail = now[1].tail_checkpoint_id
+    spans[tail] = {
+        "earlier turn": now[0].input_checkpoint_id,
+        "replaced branch": old[2].input_checkpoint_id,
+        "later": now[2].input_checkpoint_id,
+        "gone": str(uuid.uuid4()),
+        "not a message": (await _inside(saver, thread, now[0]))[0],
+        "reversed": tail,
+    }[wrong]
+    # The replaced turn's input, claimed by the turn that took its place.
+    spans[now[2].tail_checkpoint_id] = old[2].input_checkpoint_id
+
+    assert await _both_walks(saver, thread) == [a.input_checkpoint_id for a in now]
+
+
+async def test_a_run_that_sent_its_message_twice_keeps_the_one_on_the_branch(
+    saver, spans
+):
+    """A span is held to the rows it covers, not to the run that wrote them:
+    a run started over leaves two messages under one id, on two branches."""
+    thread = str(uuid.uuid4())
+    graph = _graph(saver, asks=False)
+    await _message_turns(graph, thread, 2)
+    before = await _settle(saver, thread, {})
+    await graph.ainvoke(
+        {"messages": [HumanMessage(content="q1", id="h-1")]},
+        _cfg(thread, run_id="run-1", checkpoint_id=before[0].tail_checkpoint_id),
+    )
+    now = await _settle(saver, thread, {})
+    spans[now[1].tail_checkpoint_id] = before[1].input_checkpoint_id
+
+    assert await _both_walks(saver, thread) == [a.input_checkpoint_id for a in now]
+
+
+async def _never(thread_id: str) -> dict[str, str]:
+    await asyncio.Event().wait()
+    raise AssertionError("unreachable")
+
+
+@pytest.mark.parametrize(
+    "read",
+    [AsyncMock(side_effect=psycopg.OperationalError("the connection is closed")), _never],
+    ids=["refused", "stuck"],
+)
+async def test_unreadable_slices_leave_the_whole_walk(saver, monkeypatch, read):
+    """The slices are in the app's database, which the checkpoints may not
+    share."""
+    thread = str(uuid.uuid4())
+    await _message_turns(_graph(saver, asks=False), thread, 2)
+    monkeypatch.setattr(slices_db, "get_turn_spans", read)
+    monkeypatch.setattr(checkpoint_helpers, "_SPANS_WAIT_S", 0.05)
+
+    assert len(await _both_walks(saver, thread)) == 2
+
+
+@pytest.mark.parametrize("seed", range(4))
+async def test_random_histories_walk_the_same_with_slices(saver, spans, seed):
+    """Messages, questions, answers, edits, regenerates and updates beside a
+    run, with every slice ever stored kept: the walk agrees with the
+    in-process one, which reads no slice, from the tip and from older ones."""
+    rnd = random.Random(seed)
+    thread = str(uuid.uuid4())
+    asking, plain = _graph(saver), _graph(saver, asks=False)
+    ids: list[str] = []
+    for n in range(10):
+        graph = plain if rnd.random() < 0.6 else asking
+        state = await asking.aget_state(_cfg(thread))
+        cfg = _cfg(thread, run_id=f"run-{n}")
+        message = {"messages": [HumanMessage(content=f"q{n}", id=f"h-{n}")]}
+        roll = rnd.random()
+        if state.interrupts and roll < 0.6:
+            await graph.ainvoke(Command(resume="yes"), cfg)
+        elif ids and roll > 0.65:
+            cfg["configurable"]["checkpoint_id"] = rnd.choice(ids)
+            await graph.ainvoke(None if roll > 0.82 else message, cfg)
+        else:
+            await graph.ainvoke(message, cfg)
+        if rnd.random() < 0.2:
+            await graph.aupdate_state(
+                _cfg(thread),
+                {"messages": [AIMessage(content="note", id=f"ai-note-{n}")]},
+                as_node="ask",
+            )
+        await _settle(saver, thread, spans)
+        async with saver._cursor() as cur:
+            await cur.execute(
+                "SELECT checkpoint_id FROM checkpoints WHERE thread_id = %s ORDER BY 1",
+                (thread,),
+            )
+            ids = [r["checkpoint_id"] for r in await cur.fetchall()]
+        for tip in (None, *rnd.sample(ids, min(3, len(ids)))):
+            await _both_walks(saver, thread, tip=tip)
+
+
+async def test_a_thread_that_never_asked_is_not_read_for_questions(saver, monkeypatch):
+    """That read makes up for the one of the stored slices."""
+    thread = str(uuid.uuid4())
+    await _message_turns(_graph(saver, asks=False), thread, 2)
+    monkeypatch.setattr(checkpoint_helpers, "_BOUNDARY_INTERRUPTS_SQL", "SELECT no_such_column")
+
+    assert len(await _both_walks(saver, thread)) == 2
+
+
+async def test_a_runs_last_checkpoint_is_found_under_a_later_turn(saver):
+    thread = str(uuid.uuid4())
+    await _message_turns(_graph(saver, asks=False), thread, 3)
+    anchors = await _settle(saver, thread, {})
+
+    assert [await run_tail_id(saver, thread, f"run-{n}") for n in range(3)] == [
+        a.tail_checkpoint_id for a in anchors
+    ]
+    assert await run_tail_id(saver, thread, "run-of-another-thread") is None
