@@ -519,6 +519,17 @@ async def test_a_stop_that_lands_after_the_read_wins_the_finalize(thread):
     assert (await cr.get_command(ended))["status"] == "running"
 
 
+async def test_a_claim_of_new_commands_leaves_the_older_ones(thread, test_db_pool):
+    new, old = (await _handoff(thread))["command_id"], (await _handoff(thread))["command_id"]
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE command_runs SET handed_off_at = NOW() - interval '16 s' WHERE command_id = %s", (old,)
+        )
+    claimed = {r["command_id"] for r in await cr.claim_due(limit=500, handed_off_within_s=15)}
+    assert new in claimed and old not in claimed
+    assert old in {r["command_id"] for r in await cr.claim_due(limit=500)}
+
+
 async def test_a_finished_look_sets_the_next_check_unless_a_stop_moved_it(thread):
     plain, marked = (await _handoff(thread))["command_id"], (await _handoff(thread))["command_id"]
     claimed = {

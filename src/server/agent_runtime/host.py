@@ -20,8 +20,11 @@ class _CommandLedger:
 
     async def record_handoff(self, **row: Any) -> Any:
         from src.server.database.runs.command_runs import record_handoff
+        from src.server.services.commands.watcher import CommandWatcher
 
-        return await record_handoff(**row)
+        recorded = await record_handoff(**row)
+        CommandWatcher.get_instance().nudge()
+        return recorded
 
     async def command(
         self, thread_id: str, command_id: str, *, with_trace: bool = False

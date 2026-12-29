@@ -1,13 +1,14 @@
 """The watcher: follows every handed-off command to its end, in every worker.
 
-Each pass claims the running commands that are due (``claim_due`` leases a
-row by moving its next check ahead, SKIP LOCKED, so workers never read one
-twice in a round), reads each computer's jobs in one exec, and judges and
-settles each row by ``settle.decide`` and ``settle.settle``. The commands a
-read finds still running are then held: in the worker that read them, one
-exec per computer waits on the machine until any of them ends (``HOLD_S`` at
-a time, renewed; ``MAX_HOLDS`` computers a worker), so an end reports within
-a second or so instead of at the next pass:
+Each pass, one every ``CHECK_INTERVAL_S`` and one at once in the worker that
+hands a command off, claims the running commands that are due (``claim_due``
+leases a row by moving its next check ahead, SKIP LOCKED, so workers never
+read one twice in a round), reads each computer's jobs in one exec, and
+judges and settles each row by ``settle.decide`` and ``settle.settle``. The
+commands a read finds still running are then held: in the worker that read
+them, one exec per computer waits on the machine until any of them ends
+(``HOLD_S`` at a time, renewed; ``MAX_HOLDS`` computers a worker), so an end
+reports within a second or so instead of at the next pass:
 
 - A job that ended is ``completed`` or ``failed`` (``exit``), with its log's
   tail and its MCP trace, and reports now.
@@ -39,7 +40,8 @@ Nothing is kept between passes but the holds, which are execution context
 only: a hold owns its rows by their lease, renewed before each wait and
 fenced on the value it last wrote (at first, the claim's), so a stop that
 moves a row takes it back, and a worker that dies or drains only delays a
-command's end until that lease (``HOLD_LEASE_S``) or a claim's
+command's end until that lease (``HOLD_LEASE_S``, or ``YOUNG_LEASE_S`` for one
+just handed off) or a claim's
 (``CLAIM_LEASE_S``) runs out and another worker's next pass claims the
 row. A hold reads the machine and settles nothing itself: any end, every
 ``REVIEW_S``, the computer's next keep-awake stamp, and a change to what
@@ -49,6 +51,7 @@ covers its threads hand its rows to the same check a pass runs.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import random
 from collections import defaultdict
@@ -89,8 +92,8 @@ logger = logging.getLogger(__name__)
 
 _LOG = "[CommandWatcher]"
 
-#: How often a pass claims the commands that are due: new hand-offs, and any
-#: no hold has.
+#: How often a pass claims the commands that are due: any no hold has. A
+#: hand-off brings one at once in its own worker (``nudge``).
 CHECK_INTERVAL_S = 15.0
 #: How long one held exec waits on the machine: a chunk, since a proxy in
 #: front of a provider's exec cuts a request silent for about a minute.
@@ -99,6 +102,19 @@ HOLD_S = float(jobs.WAIT_CHUNK_S)
 #: wait and its exec's margin, so a held row is never claimed while held,
 #: and a hold that died hands its rows to a pass soon after.
 HOLD_LEASE_S = HOLD_S + jobs.EXEC_MARGIN_S + 15.0
+#: The wait and the lease while a held command is younger than a pass's
+#: interval. Without the hand-off's own pass no worker would hold it yet, so a
+#: worker that dies then must not keep it from the others for a whole lease.
+#: The lease leaves the read less time: one that overruns it hands its rows to
+#: the passes, as any failed hold does.
+YOUNG_HOLD_S = 5.0
+YOUNG_LEASE_S = 20.0
+#: What a hand-off's own pass gives its computers, claiming under
+#: ``YOUNG_LEASE_S`` for the same reason. It claims only commands younger than
+#: a pass's interval, so one on a computer slower than this is out of its reach
+#: by the time that lease ends, and goes to an interval's pass, which gives it
+#: ``_CLAIM_BUDGET_S``: more hand-offs never keep it from that.
+_YOUNG_BUDGET_S = 10.0
 #: The longest a hold goes without handing its rows to a full check, which
 #: judges the after-turn hour and keeps the computer awake for them; sooner
 #: when a row's hour runs out first. Spread by up to ``_REVIEW_JITTER_S``, so
@@ -152,7 +168,7 @@ _STOP_GRACE = 30.0
 
 #: A computer due to idle-stop within this is kept up now. Longer than an
 #: unattended computer's whole stay, so a command an automation left running
-#: is stamped on the next pass, before the sweep can look.
+#: is stamped at its first review, before the sweep can look.
 KEEP_AWAKE_LEAD = timedelta(minutes=10)
 #: A computer is not stamped within this of its last activity, read off its
 #: own row by any worker, so a stamp is retried, not repeated each pass.
@@ -328,6 +344,8 @@ class CommandWatcher:
         self._interval = interval
         self._task: Optional[asyncio.Task] = None
         self._stopping = asyncio.Event()
+        # Set to cut the wait before the next pass: a hand-off, or the stop.
+        self._due = asyncio.Event()
         self._holds: Dict[str, _Hold] = {}
         # Every hold task until it ends, a replaced one handing its rows back
         # included, so a stop waits for it.
@@ -347,16 +365,25 @@ class CommandWatcher:
         if self._task is not None and not self._task.done():
             return
         self._stopping = asyncio.Event()
+        self._due = asyncio.Event()
         self._holds = {}
         self._hold_tasks = set()
         self._task = asyncio.create_task(self._loop(), name="command-watcher")
         logger.info(f"{_LOG} started (interval={self._interval:.0f}s)")
+
+    def nudge(self) -> None:
+        """Make the next pass now, for a command just handed off here: its end
+        is noticed at once only while a hold waits on its computer. One call
+        or many during a pass bring one more pass after it, and a nudge lost
+        with its worker leaves the row, already due, to any worker's pass."""
+        self._due.set()
 
     async def stop(self) -> None:
         task, self._task = self._task, None
         if task is None:
             return
         self._stopping.set()
+        self._due.set()
         # One grace for the pass and the holds: the holds cut their waits on
         # the stop and hand their rows back due now, so the workers still
         # running take them at their next pass.
@@ -370,46 +397,65 @@ class CommandWatcher:
             )
 
     async def _loop(self) -> None:
+        now = asyncio.get_running_loop().time
+        # Kept through the hand-offs' passes, or a run of them would put off
+        # the interval's own, which other commands wait for.
+        interval_at = now() + self._interval + random.uniform(0, _JITTER_S)
         while not self._stopping.is_set():
-            try:
-                await asyncio.wait_for(
-                    self._stopping.wait(),
-                    timeout=self._interval + random.uniform(0, _JITTER_S),
-                )
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._due.wait(), timeout=max(0.0, interval_at - now()))
+            if self._stopping.is_set():
                 return
-            except TimeoutError:
-                pass
+            handed_off = now() < interval_at
+            # Before the pass, so a hand-off its claim misses brings another.
+            self._due.clear()
             try:
-                await self.sweep_once()
+                await self.sweep_once(handed_off=handed_off)
             except asyncio.CancelledError:
                 raise
             except Exception:
                 logger.error(f"{_LOG} pass failed", exc_info=True)
+            if not handed_off:
+                interval_at = now() + self._interval + random.uniform(0, _JITTER_S)
 
     # ---------------------------------------------------------------- pass
 
-    async def sweep_once(self) -> int:
-        """One bounded pass; how many commands it ended."""
+    async def sweep_once(self, *, handed_off: bool = False) -> int:
+        """One bounded pass, an interval's or a hand-off's own; how many
+        commands it ended."""
         from src.server.services.workspace_manager import WorkspaceManager
 
         if WorkspaceManager.current() is None:
             return 0
         # Mirrors owed by ends another worker recorded, of computers this one holds.
         await take_owed()
+        lease_s, budget_s, within_s = (
+            (YOUNG_LEASE_S, _YOUNG_BUDGET_S, CHECK_INTERVAL_S)
+            if handed_off
+            else (CLAIM_LEASE_S, _CLAIM_BUDGET_S, None)
+        )
         ended = 0
         for _ in range(_MAX_PAGES):
             if self._stopping.is_set():
                 break
-            rows = await cr_db.claim_due(limit=_BATCH, interval_s=CLAIM_LEASE_S)
+            # From before the claim: its lease runs before its answer is here.
+            deadline = asyncio.get_running_loop().time() + budget_s
+            rows = await cr_db.claim_due(
+                limit=_BATCH, interval_s=lease_s, handed_off_within_s=within_s
+            )
             if rows:
-                ended += await self.check(rows)
+                ended += await self.check(rows, deadline)
             if len(rows) < _BATCH:
                 break
         return ended
 
-    async def check(self, rows: Sequence[Dict[str, Any]]) -> int:
-        """Settle claimed rows, reading each computer once; how many ended."""
-        deadline = asyncio.get_running_loop().time() + _CLAIM_BUDGET_S
+    async def check(
+        self, rows: Sequence[Dict[str, Any]], deadline: Optional[float] = None
+    ) -> int:
+        """Settle claimed rows, reading each computer once and none past
+        ``deadline`` (loop time); how many ended."""
+        if deadline is None:
+            deadline = asyncio.get_running_loop().time() + _CLAIM_BUDGET_S
         threads = {str(r["conversation_thread_id"]) for r in rows}
         found = await cr_db.thread_coverage(threads)
         coverage = {t: Coverage.of(found.get(t)) for t in threads}
@@ -608,7 +654,10 @@ class CommandWatcher:
                         f"{_LOG} stopping {len(stops)} commands on computer {computer_id} "
                         f"failed ({type(e).__name__}: {e})"
                     )
-            if watched and up:
+            # One just handed off waits for the review an interval on. Most have
+            # ended by then, and the stamp counts as a person's use, which would
+            # keep a computer only an automation used up for a person's stay.
+            if up and not all(self._just_handed_off(r, now) for r in watched):
                 await self._keep_awake(manager, computer, runtime, watched, coverage, window, now)
             # Only a job the read found running is held: one watched for its
             # computer to settle would end every wait at once.
@@ -718,14 +767,17 @@ class CommandWatcher:
 
             while hold.rows and not self._stopping.is_set():
                 hold.changed.clear()
+                held_at = datetime.now(UTC)
+                young = any(self._just_handed_off(r, held_at) for r in hold.rows.values())
+                lease_s = YOUNG_LEASE_S if young else HOLD_LEASE_S
                 # The renewal and the read are done inside the lease the
                 # renewal writes, however slow the database or the provider
                 # is to answer, so no other worker reads these rows while
                 # this one still waits on them.
-                async with asyncio.timeout(HOLD_LEASE_S):
+                async with asyncio.timeout(lease_s):
                     # Renewed before each wait, so a stop that moved a row
                     # since has it back.
-                    hold.rows = await self._lease(hold, HOLD_LEASE_S)
+                    hold.rows = await self._lease(hold, lease_s)
                     if not hold.rows:
                         return
                     computer = await get_computer(hold.computer_id)
@@ -737,7 +789,7 @@ class CommandWatcher:
                     # Never past a review, which judges the after-turn hour.
                     wait_s = (hold.review_at - datetime.now(UTC)).total_seconds()
                     states = await self._held_read(
-                        hold, computer, max(1.0, min(HOLD_S, wait_s))
+                        hold, computer, max(1.0, min(YOUNG_HOLD_S if young else HOLD_S, wait_s))
                     )
                 if states is None:
                     continue
@@ -775,6 +827,11 @@ class CommandWatcher:
                 del self._holds[hold.computer_id]
             if hold.rows:
                 await self._release(list(hold.rows.values()))
+
+    def _just_handed_off(self, row: Mapping[str, Any], now: datetime) -> bool:
+        """Whether a command was handed off less than an interval ago, so that
+        without the hand-off's own pass none might have read it yet."""
+        return now - row["handed_off_at"] < timedelta(seconds=self._interval)
 
     async def _lease(self, hold: _Hold, in_s: float) -> Dict[str, Dict[str, Any]]:
         """Move the hold's rows' next check to ``in_s`` from now, fenced on the
