@@ -41,7 +41,12 @@ from src.server.models.bot import (
     settings_of,
 )
 from src.server.models.conversation import WorkspaceThreadsListResponse
-from src.server.models.thread_usage import BotUsageResponse
+from src.server.models.thread_usage import (
+    BOT_THREADS_DEFAULT,
+    BOT_THREADS_MAX,
+    BotUsageResponse,
+    BotUsageSort,
+)
 from src.server.services.bots import avatar as bot_avatar
 from src.server.services.bots import memory as bot_memory
 from src.server.services.bots import seats
@@ -395,11 +400,21 @@ async def list_bot_threads(
 
 
 @router.get("/{bot_id}/usage", response_model=BotUsageResponse)
-async def get_bot_usage(bot_id: str, user_id: Reader) -> BotUsageResponse:
+async def get_bot_usage(
+    bot_id: str,
+    user_id: Reader,
+    sort: BotUsageSort = Query(
+        "tokens",
+        description="Which threads are named first. By `recent`, one with no usage "
+        "yet counts from when it was made.",
+    ),
+    limit: int = Query(BOT_THREADS_DEFAULT, ge=1, le=BOT_THREADS_MAX),
+) -> BotUsageResponse:
     """Everything the bot has used: its conversation and every thread it
-    handed work to, summed as one, with each thread's share."""
+    handed work to, summed as one, with each thread's share. The sums
+    cover every thread, those past ``limit`` too."""
     try:
-        return await bots.bot_usage(user_id, bot_id)
+        return await bots.bot_usage(user_id, bot_id, sort=sort, limit=limit)
     except DATABASE_UNAVAILABLE as e:
         raise database_unavailable(f"reading usage of bot {bot_id}", logger, e)
 

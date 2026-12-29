@@ -139,6 +139,15 @@ class UsageShare(BaseModel):
     )
 
 
+#: Which of a bot's threads come first: those last used, one with no usage yet by
+#: when it was made, or those that used most.
+BotUsageSort = Literal["recent", "tokens"]
+
+#: How many of them one read names unless asked, and at most; the sums cover the rest.
+BOT_THREADS_DEFAULT = 100
+BOT_THREADS_MAX = 1000
+
+
 class BotUsageConversation(UsageShare):
     thread_id: Optional[str]
 
@@ -147,6 +156,9 @@ class BotUsageThread(UsageShare):
     thread_id: str
     title: Optional[str]
     created_at: datetime
+    last_at: Optional[datetime] = Field(
+        description="When usage was last recorded on it; null for none yet."
+    )
     can_open: bool = Field(description="False once its workspace is deleted.")
 
 
@@ -158,11 +170,11 @@ class BotUsageDeleted(UsageShare):
 
 class BotUsageWork(UsageShare):
     """The share and ``thread_count`` cover every thread, those in ``deleted``
-    and those past the first hundred included."""
+    and those past the limit asked for included."""
 
     thread_count: int
     threads: list[BotUsageThread] = Field(
-        description="Those not deleted, most tokens first, and only the first hundred."
+        description="Those not deleted, in the order and up to the limit asked for."
     )
     deleted: BotUsageDeleted
 

@@ -14,9 +14,11 @@ from src.server.database.conversation.usage import (
 )
 from src.server.database.metered_vendor_calls import job_counts_of_threads
 from src.server.models.thread_usage import (
+    BOT_THREADS_DEFAULT,
     BotUsageConversation,
     BotUsageDeleted,
     BotUsageResponse,
+    BotUsageSort,
     BotUsageThread,
     BotUsageWork,
     ThreadUsageComputer,
@@ -38,9 +40,6 @@ from src.server.services.metered_charges import PAID_DATA_CALLS
 
 #: A paid-data service name (what its rows count) -> (vendor, label).
 VendorNames = Mapping[str, tuple[str, str]]
-
-#: A bot's threads a reader is given by name; their sum covers the rest.
-BOT_THREADS_MAX = 100
 
 
 def shape_usage(
@@ -150,16 +149,25 @@ async def read_thread_usage(thread_id: str, caller: str) -> ThreadUsageResponse:
     )
 
 
-async def read_bot_usage(bot_id: str, owner: str) -> Optional[BotUsageResponse]:
+async def read_bot_usage(
+    bot_id: str,
+    owner: str,
+    *,
+    sort: BotUsageSort = "tokens",
+    limit: int = BOT_THREADS_DEFAULT,
+) -> Optional[BotUsageResponse]:
     """All the person's bot has used, over its conversation and the threads it
-    handed work to; None when they have no such bot."""
+    handed work to; None when they have no such bot. The order and limit are of
+    the threads named, and change none of the sums."""
     found = await bots_db.usage_threads(bot_id, owner)
     if found is None:
         return None
     totals, breakdown = await _read(
         [*(t["thread_id"] for t in found.threads), *found.deleted], owner
     )
-    return shape_bot_usage(bot_id, found, totals, breakdown["threads"])
+    return shape_bot_usage(
+        bot_id, found, totals, breakdown["threads"], sort=sort, limit=limit
+    )
 
 
 def shape_bot_usage(
@@ -167,11 +175,15 @@ def shape_bot_usage(
     found: bots_db.BotUsageThreads,
     totals: UsageTotals,
     shares: list[dict[str, Any]],
+    *,
+    sort: BotUsageSort,
+    limit: int,
 ) -> BotUsageResponse:
     """``shares`` are what each of the threads ``found`` used, a thread with no
     usage yet left out."""
     name, threads, deleted_ids = found
     used = {s["thread_id"]: UsageShare(**s) for s in shares}
+    last_at = {s["thread_id"]: s["last_at"] for s in shares}
 
     def share(thread_id: Optional[str]) -> dict[str, Any]:
         return dict(used.get(thread_id) or _sum([]))
@@ -180,14 +192,18 @@ def shape_bot_usage(
     work = [
         BotUsageThread(
             thread_id=t["thread_id"], title=t["title"], created_at=t["created_at"],
-            can_open=t["can_open"], **share(t["thread_id"]),
+            last_at=last_at.get(t["thread_id"]), can_open=t["can_open"],
+            **share(t["thread_id"]),
         )
         for t in threads if not t["is_conversation"]
     ]
     deleted = BotUsageDeleted(
         **dict(_sum([used[i] for i in deleted_ids if i in used])), thread_count=len(deleted_ids)
     )
-    work.sort(key=lambda t: (t.tokens, t.created_at), reverse=True)
+    if sort == "recent":
+        work.sort(key=lambda t: t.last_at or t.created_at, reverse=True)
+    else:
+        work.sort(key=lambda t: (t.tokens, t.created_at), reverse=True)
     return BotUsageResponse(
         **dict(totals),
         bot_id=bot_id,
@@ -196,7 +212,7 @@ def shape_bot_usage(
         handed_off=BotUsageWork(
             **dict(_sum([*work, deleted])),
             thread_count=len(work) + deleted.thread_count,
-            threads=work[:BOT_THREADS_MAX],
+            threads=work[:limit],
             deleted=deleted,
         ),
     )

@@ -42,7 +42,7 @@ from src.server.models.bot import (
     BotUpdateIn,
     stored_tools,
 )
-from src.server.models.thread_usage import BotUsageResponse
+from src.server.models.thread_usage import BotUsageResponse, BotUsageSort
 from src.server.services.features import user_feature_enabled
 from src.server.services.llm.thread_model import require_selectable_model
 from src.server.services.thread_handles import issue_new
@@ -497,11 +497,14 @@ async def bot_work_threads(
     )
 
 
-async def bot_usage(user_id: str, bot_id: str) -> BotUsageResponse:
-    """All the person's bot has used, the threads it handed work to included."""
+async def bot_usage(
+    user_id: str, bot_id: str, *, sort: BotUsageSort, limit: int
+) -> BotUsageResponse:
+    """All the person's bot has used, the threads it handed work to included,
+    up to ``limit`` of them by name."""
     from src.server.services.thread_usage import read_bot_usage
 
-    usage = await read_bot_usage(_bot_id(bot_id), user_id)
+    usage = await read_bot_usage(_bot_id(bot_id), user_id, sort=sort, limit=limit)
     if usage is None:
         _not_found()
     return usage
