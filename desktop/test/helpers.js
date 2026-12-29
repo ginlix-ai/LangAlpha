@@ -401,7 +401,7 @@ const electronStub = {
     openExternal: async (url) => { opened.push(url) },
   },
   clipboard: {
-    writeText: (text) => { copied.push(text) },
+    writeText: async (text) => { copied.push(text) },
   },
   dialog: {
     showErrorBox: (title, content) => { errorBoxes.push({ title, content }) },

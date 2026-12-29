@@ -105,12 +105,12 @@ function encoderWindow({ electron: e = electron, onMessage }) {
       spellcheck: false,
     },
   })
-  // Chromium asks for `media` (naming no device) before it asks the
-  // display-media handler: granted to the encoder's own page, never audio or a
-  // camera, and nothing else is.
+  // Chromium asks for `display-capture` before it asks the display-media
+  // handler: granted to the encoder's own page, never with audio, and nothing
+  // else is, a camera (`media`) included.
   ses.setPermissionRequestHandler((wc, permission, callback, details) => {
     const types = details?.mediaTypes || []
-    callback(permission === 'media' && wc === win.webContents && details?.isMainFrame === true &&
+    callback(permission === 'display-capture' && wc === win.webContents && details?.isMainFrame === true &&
       types.every((type) => type === 'video'))
   })
   ses.setPermissionCheckHandler(() => false)

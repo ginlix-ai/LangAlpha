@@ -201,7 +201,7 @@ describe('the shell and the stack', () => {
       // The help prompt is built from what main knows and goes to the clipboard.
       assert.equal(helpers.ipcHandlers.get('stack:copy-help-prompt')(stranger), false)
       helpers.copied.length = 0
-      assert.equal(invoke('stack:copy-help-prompt', picker), true)
+      assert.equal(await invoke('stack:copy-help-prompt', picker), true)
       assert.equal(helpers.copied.length, 1)
       assert.match(helpers.copied[0], new RegExp(`Source: ${REPO} at commit abc123\\.`))
       assert.ok(helpers.copied[0].includes(path.join('logs')))

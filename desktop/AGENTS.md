@@ -107,9 +107,10 @@ postinstall, so `require('electron')` now downloads the binary lazily on first u
 Left alone that turns a missing download into a stall in the middle of whatever
 first touched it; `install-electron` puts the fetch back at install time where a
 failure is a failed install. It is also why `allowBuilds` in `pnpm-workspace.yaml`
-lists only `sharp`: neither electron nor electron-builder has a build script to approve.
+approves only `sharp`: neither electron nor electron-builder has a build script. It turns
+down `electron-winstaller`, which prepares Squirrel.Windows installers and we ship NSIS.
 
-Minimum supported macOS is **12**, raised by Electron 38.
+Minimum supported macOS is **13**, raised by Electron 44.
 
 ## Two editions, one source
 
