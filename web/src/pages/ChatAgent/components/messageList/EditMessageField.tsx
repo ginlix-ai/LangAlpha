@@ -24,6 +24,12 @@ function read(value: string, bots: readonly Bot[]): Reading {
   return { value, draft: text, mentions: tokenMentions(mentions), botless: bots.length === 0 };
 }
 
+/** The same draft with its bots drawn. What its tokens stand for stays, deleted ones too, since an undo brings those back. */
+function withBots({ value, draft, mentions }: Reading, bots: readonly Bot[]): Reading {
+  const back = readGivenBack(draft, [], mentions, { bots });
+  return { value, draft: back.text, mentions: tokenMentions([...mentions, ...back.mentions]), botless: false };
+}
+
 /** The box a sent message is edited in. Its host reads and writes the message as sent. */
 export function EditMessageField({ textareaRef, value, onChange, onKeyDown }: {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
@@ -34,7 +40,8 @@ export function EditMessageField({ textareaRef, value, onChange, onKeyDown }: {
   const bots = useOwnBots();
   const [reading, setReading] = useState(() => read(value, bots));
   // An edit the session could not take comes back from the host.
-  if (reading.value !== value || (reading.botless && bots.length > 0)) setReading(read(value, bots));
+  if (reading.value !== value) setReading(read(value, bots));
+  else if (reading.botless && bots.length > 0) setReading(withBots(reading, bots));
   const { draft, mentions } = reading;
   const held = heldInDraft(mentions, draft);
 

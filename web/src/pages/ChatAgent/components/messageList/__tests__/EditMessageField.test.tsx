@@ -84,6 +84,19 @@ describe('EditMessageField', () => {
     expect(onChange).toHaveBeenLastCalledWith('Ask @sage later');
   });
 
+  it('keeps a quote deleted before the bots loaded, for an undo after', () => {
+    const { bots } = loaded;
+    loaded.bots = [];
+    const { box, onChange } = renderField(`${QUOTE} Ask @sage`);
+    const token = box.value.slice(0, box.value.indexOf(' Ask @sage'));
+    fireEvent.change(box, { target: { value: 'Ask @sage' } });
+    loaded.bots = bots;
+    fireEvent.change(box, { target: { value: 'Ask @sage now' } });
+    expect(document.querySelector('.draft-token-chip')).toHaveTextContent('Sage');
+    fireEvent.change(box, { target: { value: `${token} ${box.value}` } });
+    expect(onChange).toHaveBeenLastCalledWith(`${QUOTE} Ask @sage now`);
+  });
+
   it('shows a thread and a bot as chips, and hands them back as sent', () => {
     const { box, onChange } = renderField('Ask @sage about [Launch plan](/chat/t/launch-plan-4821) now');
     expect(box.value).not.toMatch(/@sage|\/chat\/t/);

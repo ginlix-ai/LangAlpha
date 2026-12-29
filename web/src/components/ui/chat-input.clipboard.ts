@@ -3,7 +3,7 @@ import type { TokenMention } from './chat-input.types';
 import { sentMessageForCopy } from '@/pages/ChatAgent/components/messageList/sentMessage';
 import { mentionsOf } from '@/lib/composerDrafts/store';
 
-/** The words of a draft with what their tokens stand for, for the app's own fields. */
+/** What only the app's own fields read: a draft's words, and what its tokens stand for. */
 const DRAFT_TYPE = 'application/x-langalpha-draft';
 
 /**
@@ -20,7 +20,8 @@ export function copyDraft(data: DataTransfer, text: string, held: readonly Token
   return true;
 }
 
-/** What `copyDraft` copied, null for any other copy. Any page can write the type, so it is read as unknown. */
+/** What `copyDraft` copied, null for any other copy. Any page can write the type, so it is read as
+ *  unknown. A token in `text` that no mention answers for is dropped as the message goes out (`spellOutMentions`). */
 export function pastedDraft(data: DataTransfer): { text: string; mentions: TokenMention[] } | null {
   const raw = data.getData(DRAFT_TYPE);
   if (!raw) return null;

@@ -69,9 +69,11 @@ export function ThreadLinkChip({
         openThread(threadId, workspaceId, undefined, search || hash ? { search, hash } : undefined);
       }}
     >
-      {/* The joiner after the mark keeps it on the line of the first word. */}
+      {/* The joiner after the mark keeps it on the line of the first word. A
+          finger's width is measured from the mark, 9px off its center to begin
+          where the chip does, since the chip itself may be in two parts. */}
       <span aria-hidden className="mr-1 after:content-['\2060']">
-        <span className="inline-flex align-[-0.125em]">{mark}</span>
+        <span className="tap-target inline-flex align-[-0.125em] [--tap-target-h:1.6em] [--tap-target-x:9px]">{mark}</span>
       </span>
       {words}
     </Link>
