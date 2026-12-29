@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useToast } from '@/components/ui/use-toast';
 import { addWatchlistItem, deleteWatchlistItem, type AddWatchlistItemPayload } from '../utils/watchlistItems';
 import { watchlistItemsQuery, watchlistsQuery } from '@/packs/finance/hooks/membershipQueries';
-import { useQuotes, snapshotToStockPrice } from '@/lib/quotes';
+import { useQuotes, snapshotToStockPrice, type UseQuotesOptions } from '@/lib/quotes';
 import { quoteCurrency } from '@/lib/bars/exchanges';
 import { quotePlaces } from '@/lib/bars/currencyDisplay';
 import type { QuoteRow } from '../widgets/framework/snapshotSerializers';
@@ -58,7 +58,7 @@ interface ApiError {
  * Used by both Dashboard and MarketView sidebar.
  * Refactored to use TanStack Query for optimal polling and caching.
  */
-export function useWatchlistData() {
+export function useWatchlistData({ followTicks }: Pick<UseQuotesOptions, 'followTicks'> = {}) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -82,6 +82,7 @@ export function useWatchlistData() {
   const { quotes, isLoading: quotesLoading } = useQuotes(symbols, {
     staleTime: 1000 * 30,
     refetchInterval: 60000,
+    followTicks,
   });
 
   const rows = useMemo<WatchlistRow[]>(() => {

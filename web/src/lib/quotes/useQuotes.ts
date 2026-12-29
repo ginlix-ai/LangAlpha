@@ -26,6 +26,13 @@ export interface UseQuotesOptions {
   staleTime?: number;
   /** Background poll cadence. Defaults to 60s; pass `false` to disable. */
   refetchInterval?: number | false;
+  /**
+   * Whether a streamed trade renders the reader. Off for a long list that
+   * renders a few times a second for its trades already (`coalesce` in
+   * useMarketDataWS): it reads the newest rows whenever it renders, and still
+   * renders for an answered poll.
+   */
+  followTicks?: boolean;
 }
 
 export interface UseQuotesResult {
@@ -81,6 +88,7 @@ export function useQuotes(symbols: string[], options: UseQuotesOptions = {}): Us
     enabled = true,
     staleTime = DEFAULT_STALE_MS,
     refetchInterval = DEFAULT_REFETCH_MS,
+    followTicks = true,
   } = options;
   const queryClient = useQueryClient();
 
@@ -109,6 +117,12 @@ export function useQuotes(symbols: string[], options: UseQuotesOptions = {}): Us
         ? (query: Pick<Query, 'state'>) => untilPoll(query, refetchInterval, getQuoteBatcher(queryClient).sinceAnswer(key, isIndex))
         : (false as const),
       refetchIntervalInBackground: false,
+      // While a row holds a trade, only what a trade leaves as it was: a row no
+      // socket prices can also be written by a poll under another spelling.
+      ...(!followTicks && {
+        notifyOnChangeProps: () => (queryClient.getQueryData<QuoteRow | null>(queryKeys.quote.detail(key))?.liveTrade
+          ? ['status' as const, 'fetchStatus' as const] : 'all' as const),
+      }),
     })),
   });
   const rows = useStableArray(results.map((r) => r.data), same);

@@ -31,9 +31,11 @@ function readSort(tab: QuoteListTab): SortState | null {
  * figures at once.
  */
 export function useQuoteList() {
-  const watchlist = useWatchlistData();
-  const portfolio = usePortfolioData();
   const { prices: wsPrices, connectionStatus, subscribe, unsubscribe } = useMarketDataWSContext();
+  // While the socket is up, `wsPrices` renders the list for its trades.
+  const followTicks = connectionStatus !== 'connected';
+  const watchlist = useWatchlistData({ followTicks });
+  const portfolio = usePortfolioData({ followTicks });
   // The same query the chart's header reads, so the two never disagree on the session.
   const { data: marketStatus = null } = useQuery({
     ...marketStatusQuery(),
@@ -63,8 +65,8 @@ export function useQuoteList() {
   ])].filter(Boolean).sort().join(','), [watchlist.rows, portfolio.rows]);
   useEffect(() => {
     const symbols = symbolsKey ? symbolsKey.split(',') : [];
-    if (symbols.length) subscribe(symbols);
-    return () => { if (symbols.length) unsubscribe(symbols); };
+    if (symbols.length) subscribe(symbols, { coalesce: true });
+    return () => { if (symbols.length) unsubscribe(symbols, { coalesce: true }); };
   }, [symbolsKey, subscribe, unsubscribe]);
 
   const watchRows = useMemo(
