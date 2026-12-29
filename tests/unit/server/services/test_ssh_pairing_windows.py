@@ -84,10 +84,34 @@ async def test_script_is_this_deployments(release, monkeypatch):
     assert "$reconnecting = ''" in script
     # The uninstaller travels in it, quoted once more.
     assert "$product = ''Quill’’’’s & Box''" in script
-    assert not re.search(r"\b(UNINSTALLER|INSTALLER_CONFIG|DOWNLOAD_CONFIG|SERVER)\b", script)
+    assert not re.search(r"\b(UNINSTALLER|FIXER|KEY|RECONNECT_URL|INSTALLER_CONFIG|DOWNLOAD_CONFIG|SERVER)\b", script)
+    assert "# include" not in script
     # The code reaches curl on its input: arguments are logged on many a PC.
     assert "'#', 'url = \"https://example.com" in script
     assert not re.search(r"curl\.exe[^\n]*abc", script)
+
+
+@pytest.mark.asyncio
+async def test_what_stays_on_the_pc_holds_no_code(release, monkeypatch):
+    monkeypatch.setattr(windows_helper.env, "PUBLIC_APP_URL", "https://app.example.com")
+    fill = linux_helper.fill
+    left = {}
+
+    def keep(name, values, quote):
+        left[name] = fill(name, values, quote)
+        return left[name]
+
+    monkeypatch.setattr(linux_helper, "fill", keep)
+    script = await _script(monkeypatch, token="0123456789abcdef")
+    del left["windows.ps1"]
+    assert set(left) == {"windows_fix.ps1", "windows_uninstall.ps1"}
+    for text in left.values():
+        assert "0123456789abcdef" not in text and "/pairings/" not in text
+    assert "'https://app.example.com/settings?tab=computers&reconnect=windows'" in left["windows_fix.ps1"]
+    # The link the app opens is the one registered, and what it says goes nowhere.
+    assert await windows_helper.fix_link() == "langalpha-tunnel-12345678:fix"
+    assert "$key = 'langalpha-tunnel-12345678'" in script
+    assert not re.search(r"fix\.ps1[^\n]*%1", script)
 
 
 @pytest.mark.asyncio
@@ -120,7 +144,7 @@ async def test_environment_downloads_by_its_digest(release, monkeypatch):
 
 @pytest.mark.skipif(not shutil.which("pwsh"), reason="PowerShell is not installed")
 @pytest.mark.asyncio
-async def test_both_scripts_parse(release, monkeypatch, tmp_path):
+async def test_all_scripts_parse(release, monkeypatch, tmp_path):
     script = tmp_path / "windows.ps1"
     script.write_text(await _script(monkeypatch, product="Quill’s & Box"), "utf-8-sig")
     said = subprocess.run(
@@ -128,9 +152,9 @@ async def test_both_scripts_parse(release, monkeypatch, tmp_path):
             shutil.which("pwsh"), "-NoProfile", "-Command",
             "$e = $null; $a = [Management.Automation.Language.Parser]::ParseFile($env:SCRIPT, [ref]$null, [ref]$e); $e;"
             "$inner = $a.FindAll({ $args[0] -is [Management.Automation.Language.StringConstantExpressionAst] -and"
-            " $args[0].Value.StartsWith('# Takes off this PC') }, $true);"
-            "if ($inner.Count -ne 1) { 'no uninstaller' };"
-            "$null = [Management.Automation.Language.Parser]::ParseInput($inner[0].Value, [ref]$null, [ref]$e); $e",
+            " $args[0].Value -match '^# (Takes off|Checks what keeps) this PC' }, $true);"
+            "if ($inner.Count -ne 2) { 'one of the two it leaves is missing' };"
+            "$inner | ForEach-Object { $null = [Management.Automation.Language.Parser]::ParseInput($_.Value, [ref]$null, [ref]$e); $e }",
         ],
         env={"SCRIPT": str(script), "PATH": "/usr/bin:/bin", "HOME": str(tmp_path)},
         capture_output=True,

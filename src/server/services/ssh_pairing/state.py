@@ -515,6 +515,7 @@ async def create_pairing(
         await pipe.execute()
     url = script_url(token, base)
     installs_helper = linux_helper.available()
+    windows = windows_helper.available()
     return ComputerSSHPairingResponse(
         token=token,
         # echo is the shell's own, so no process holds the token in its
@@ -522,7 +523,8 @@ async def create_pairing(
         command=f"echo {shlex.quote(curl_url_line(url))} | curl -fsSL -K - | sh",
         linux_helper_command=linux_helper.command(url) if installs_helper else None,
         cli_command=linux_helper.cli_command(token, base) if installs_helper else None,
-        windows_command=windows_helper.command(url) if windows_helper.available() else None,
+        windows_command=windows_helper.command(url) if windows else None,
+        windows_fix_link=await windows_helper.fix_link() if windows else None,
         script_url=url,
         linux_helper_pairing_code=pairing.get("package_code"),
         expires_at=expires_at,

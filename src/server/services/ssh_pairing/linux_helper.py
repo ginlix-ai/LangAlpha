@@ -111,8 +111,15 @@ async def render(pairing: state.PairingState) -> str:
 
 
 def fill(script: str, values: dict[str, str], quote: Callable[[str], str]) -> str:
-    """One of ``scripts/`` with each name in *values*, a word there, put in quoted."""
-    template = (files(__package__) / "scripts" / script).read_text()
+    """One of ``scripts/`` with each name in *values*, a word there, put in quoted,
+    and another of them in place of each ``# include <name>`` line."""
+    scripts = files(__package__) / "scripts"
+    template = re.sub(
+        r"^# include (\S+)\n",
+        lambda m: (scripts / m[1]).read_text(),
+        (scripts / script).read_text(),
+        flags=re.M,
+    )
     return re.sub(
         r"\b(" + "|".join(values) + r")\b", lambda m: quote(values[m[0]]), template
     )

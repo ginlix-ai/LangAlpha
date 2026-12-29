@@ -205,6 +205,13 @@ class ComputerSSHPairingResponse(BaseModel):
             "helper in a Linux environment there and keeps it running"
         ),
     )
+    windows_fix_link: str | None = Field(
+        None,
+        description=(
+            "Opens the program windows_command leaves on a PC, which checks its "
+            "connection and puts it right; it does nothing on any other machine"
+        ),
+    )
     linux_helper_pairing_code: str | None = None
     script_url: str = Field(
         description="The script the command runs, for reading first"
