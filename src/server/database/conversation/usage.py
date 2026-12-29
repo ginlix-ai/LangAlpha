@@ -370,12 +370,14 @@ SELECT
         SELECT thread_id,
                COALESCE(c.tokens, 0) AS tokens,
                r.charged_credits,
+               r.last_at,
                COALESCE(c.own_value_usd, 0) AS own_value_usd,
                COALESCE(c.billing_types, '{}'::text[]) AS billing_types
         FROM (
             SELECT thread_id,
                    COALESCE(ROUND(SUM(total_credits) FILTER (WHERE mine), 6), 0)::float8
-                       AS charged_credits
+                       AS charged_credits,
+                   MAX(created_at) AS last_at
             FROM thread_rows GROUP BY thread_id
         ) r
         LEFT JOIN (

@@ -624,6 +624,40 @@ async def test_a_bots_usage_is_its_conversations_and_every_thread_it_led_to(
     assert await read_bot_usage(bot_id, "someone-else") is None
 
 
+async def test_a_bots_threads_are_named_in_the_order_and_up_to_the_limit_asked_for(
+    thread, patched_get_db_connection
+):
+    from src.server.services.thread_usage import read_bot_usage
+
+    db = patched_get_db_connection
+    _, ws_id, user_id = thread
+    bot_id, _chat, work, further = await _bot_threads(db, ws_id, user_id)
+    # The one made first used the fewest tokens and ran last.
+    await _row(further, token_usage={"per_call_costs": [
+        _call("model-a", "platform", 5000, 0, cost=0.01)]}, token_credits=1.0)
+    for _ in range(2):
+        between = datetime.now(timezone.utc)
+        await _row(work, token_usage={"per_call_costs": [
+            _call("model-a", "platform", 100, 0, cost=0.01)]}, token_credits=50.0)
+
+    async def read(**asked):
+        return await read_bot_usage(bot_id, user_id, **asked)
+
+    async def order(**asked):
+        return [t.thread_id for t in (await read(**asked)).handed_off.threads]
+
+    assert await order() == await order(sort="tokens") == [further[0], work[0]]
+    assert await order(sort="recent") == [work[0], further[0]]
+    assert await order(sort="recent", limit=1) == [work[0]]
+    # What the limit leaves out is still counted.
+    whole, first = await read(), await read(limit=1)
+    names = {"handed_off": {"threads"}}
+    assert first.model_dump(exclude=names) == whole.model_dump(exclude=names)
+    # When it last ran, not when it first did.
+    last_at = {t.thread_id: t.last_at for t in whole.handed_off.threads}
+    assert last_at[further[0]] < between <= last_at[work[0]]
+
+
 async def test_deleting_a_bots_thread_takes_nothing_off_what_the_bot_used(
     thread, patched_get_db_connection
 ):
@@ -705,4 +739,4 @@ async def test_a_new_bot_reads_zero(thread, patched_get_db_connection):
 
     assert (usage.tokens.total, usage.charged_credits, usage.models) == (0, 0.0, [])
     assert usage.handed_off.thread_count == 2
-    assert {t.tokens for t in usage.handed_off.threads} == {0}
+    assert {(t.tokens, t.last_at) for t in usage.handed_off.threads} == {(0, None)}

@@ -3,7 +3,7 @@ contract's rules a client meets first (handle, settings, a taken handle)."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -664,3 +664,40 @@ async def test_the_usage_of_a_bot_that_is_not_the_callers_is_a_404(client, bots_
 
     assert resp.status_code == 404
     threads.assert_awaited_once_with(BOT_ID, USER)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asked", ["sort=name", "limit=0", "limit=1001"])
+async def test_an_order_or_limit_of_a_bots_usage_out_of_range_is_refused(client, bots_on, asked):
+    resp = await client.get(f"/api/v1/bots/{BOT_ID}/usage?{asked}")
+
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_a_bots_usage_names_a_hundred_threads_and_more_when_asked(client, bots_on):
+    from src.server.models.thread_usage import ThreadUsageTokens, ThreadUsageTools, UsageTotals
+    from src.server.services import thread_usage
+
+    born = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    threads = [
+        {"thread_id": f"t{i}", "title": None, "created_at": born + timedelta(hours=i),
+         "is_conversation": False, "can_open": True}
+        for i in range(102)
+    ]
+    totals = UsageTotals(
+        tokens=ThreadUsageTokens(input=0, cached=0, cache_write=0, output=0, total=0),
+        charged_credits=0, model_credits=0, list_value_usd=0, credits_per_usd=1, models=[],
+        tools=ThreadUsageTools(charged_credits=0, services=[]), data_calls=[], computers=[],
+    )
+    with (
+        patch.object(bots_db, "usage_threads",
+                     AsyncMock(return_value=bots_db.BotUsageThreads("Mira", threads, []))),
+        patch.object(thread_usage, "_read", AsyncMock(return_value=(totals, {"threads": []}))),
+    ):
+        usual = (await client.get(f"/api/v1/bots/{BOT_ID}/usage")).json()["handed_off"]
+        more = (await client.get(f"/api/v1/bots/{BOT_ID}/usage?sort=recent&limit=1000")).json()["handed_off"]
+
+    assert (len(usual["threads"]), usual["thread_count"]) == (100, 102)
+    # Never used, so by when they were made.
+    assert [t["thread_id"] for t in more["threads"]] == [f"t{i}" for i in reversed(range(102))]
