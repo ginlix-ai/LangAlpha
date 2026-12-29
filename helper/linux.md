@@ -26,6 +26,39 @@ Treat the pairing link or command as a temporary credential. Run the
 helper as the account that will execute the agent's commands. That account
 must be able to reach the pairing API and SSH gateway outbound.
 
+## Windows
+
+On a Windows PC, choose **This PC** and run the command in PowerShell. From
+another computer it is under **Your machine (SSH) → Windows**. It needs WSL
+0.67.6 or newer, and no administrator rights where WSL already works. On a PC
+without WSL it offers to install that, which takes an administrator's approval,
+a restart and then a new command. It asks for that approval once more where the
+network service WSL uses is stopped, as on Windows 10 after that restart.
+
+- **A Linux environment of its own.** The command adds one, named after the
+  product, and runs the helper there as `agent`, who may use `sudo`. Where the
+  PC has other WSL distributions it asks first, and connects one of those
+  instead if you pick it. Nothing in that one's settings is changed.
+- **Kept running.** WSL stops a distribution nothing runs in, so a scheduled
+  task holds it open while you are signed in, and brings it back within a
+  minute if it stops.
+- **Where things are.** Workspaces go in `/home/agent/langalpha`, unless you
+  pick another folder as you add the computer. "<environment> workspaces" in
+  the Start menu opens it. The PC's own drives are at `/mnt/c` and so on. The
+  environment is one disk file under
+  `%LOCALAPPDATA%\langalpha-computers\<server>`. For another drive, run
+  `$env:LANGALPHA_DISK = 'D:\LangAlpha'` before the command.
+- **Reconnect and repair.** The command from **Reconnect** finds the
+  distribution that holds the computer and installs what is missing.
+- **Remove.** Windows Settings → Apps → Installed apps, "<product> on this
+  PC". It offers to copy the workspaces out before it deletes the environment,
+  and keeps the environment if any file could not be copied. A distribution of
+  your own stays, with the workspaces in it. The helper there is removed, or only
+  disconnected where it came from the APT package.
+
+The server shows the command when its release has the environment, `windows`
+in the release manifest. See [Operator rollout](#operator-rollout).
+
 ## Standalone requirements
 
 Use a glibc distribution with a systemd user session, Bash, curl, CA certificates,
@@ -410,9 +443,12 @@ available while computers have custom selections or pending upgrades.
 1. Inspect each linux-<arch>.json and verify all files against its SHA-256
    values. Review redistribution terms before public hosting. Never add keys,
    credentials, workspace files or private application assets to these archives.
-2. Put the archives, individual wheels and trusted manifests in a read-only directory on each
+   The `<digest>.wsl` file named by `windows` is the environment for Windows
+   PCs, built by `helper/windows/build.sh`. A manifest without it offers no
+   Windows command.
+2. Put the archives, individual wheels, Windows environments and trusted manifests in a read-only directory on each
    backend worker. Set SSH_RELEASE_DIR to that directory. Optionally serve the
-   same archives and wheels under SSH_RELEASE_MIRROR, a public HTTPS base URL. Keep the
+   same files under SSH_RELEASE_MIRROR, a public HTTPS base URL. Keep the
    backend copies for fallback. Stage files before switching manifests.
    Check that both architectures have a nonempty `options` catalog covering
    the extra wheels. A split release without it offers only Minimal and Full.

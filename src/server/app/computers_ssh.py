@@ -36,8 +36,8 @@ from src.server.models.computer import (
     ComputerSSHTunnelRequest,
 )
 from src.server.services import ssh_pairing
-from src.config.ssh_release import helper_release
-from src.server.services.ssh_pairing import linux_helper, state
+from src.config.ssh_release import helper_release, windows_release
+from src.server.services.ssh_pairing import linux_helper, state, windows_helper
 from src.server.services.ssh_dial_budget import SSHDialBudgetExceeded, spend_dials
 from src.server.services.ssh_computers import (
     SSH_KIND,
@@ -326,18 +326,33 @@ async def linux_helper_download(token: str, request: Request):
     await _ssh_settings(None)
     if linux_helper.available() and await state.load(token):
         for arch in linux_helper.ARCHES:
-            artifact = helper_release(arch)
-            if (
-                artifact
-                and artifact.digest == request.headers.get("X-Helper-Digest")
-                and artifact.path.is_file()
-            ):
-                return FileResponse(
-                    artifact.path,
-                    media_type="application/gzip",
-                    headers={"Cache-Control": "no-store"},
-                )
+            for artifact in (helper_release(arch), windows_release(arch)):
+                if (
+                    artifact
+                    and artifact.digest == request.headers.get("X-Helper-Digest")
+                    and artifact.path.is_file()
+                ):
+                    return FileResponse(
+                        artifact.path,
+                        media_type="application/gzip",
+                        headers={"Cache-Control": "no-store"},
+                    )
     raise HTTPException(status_code=404)
+
+
+@router.get("/pairings/{token}/windows", response_class=PlainTextResponse)
+async def windows_script(token: str):
+    """What a Windows PC runs in PowerShell. As with the others, an expired
+    code is a script that says so."""
+    await _ssh_settings(None)
+    pairing = await state.load(token)
+    if not pairing:
+        script = windows_helper.message(state.expired())
+    elif not windows_helper.available():
+        script = windows_helper.message("This server cannot connect a Windows PC.")
+    else:
+        script = await windows_helper.render(pairing)
+    return PlainTextResponse(script, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/pairings/{token}/script", response_class=PlainTextResponse)

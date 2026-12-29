@@ -265,6 +265,13 @@
     },
     "ssh": {
       "newCommand": "Get a new command",
+      "anyMachine": "Any Windows, Linux or Mac machine",
+      "runOnPc": "Run this in PowerShell on your Windows PC",
+      "windowsNote": "Needs WSL, Windows' own support for Linux. If it is missing, the command offers to install it, and the PC then needs a restart.",
+      "helperUnreachable": "The connection did not come up. Make sure the computer is awake and online, and that no VPN or firewall blocks it.",
+      "whichCommand": "Computer's system",
+      "linuxWithNode": "Linux with Node.js",
+      "linuxWithoutNode": "Linux without Node.js",
       "checkRuntime": "Check installation",
       "checkingRuntime": "Checking…",
       "repairRuntime": "Repair installation",
@@ -338,6 +345,7 @@
     },
     "reconnect": {
       "runThere": "Run this on that computer as {{username}}",
+      "runOnPc": "Run this in PowerShell on that PC",
       "reinstalls": "It installs the helper again if that is broken or gone.",
       "title": "Reconnect {{name}}",
       "desc": "Connect this computer to its machine again. Its folder and workspaces stay as they are.",

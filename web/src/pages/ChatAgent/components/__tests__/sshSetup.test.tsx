@@ -189,9 +189,24 @@ describe('pairing', () => {
     expect(screen.getByRole('link', { name: 'View script' })).toHaveAttribute('href', pairing('tok1').script_url.replace('/script', '/linux-helper'));
     await user.click(screen.getByRole('button', { name: 'Use SSH instead' }));
     expect(screen.getByText(pairing('tok1').command)).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Use the Linux or WSL command' }));
+    await user.click(screen.getByRole('button', { name: 'Use the helper instead' }));
     expect(screen.getByText(HELPER.cli_command)).toBeVisible();
     expect(mockMint).toHaveBeenCalledTimes(1);
+  });
+
+  it('has the command for a Windows PC beside the ones for Linux', async () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Linux x86_64');
+    mockMint.mockResolvedValueOnce({ ...pairing('tok1'), ...HELPER, windows_command: 'install-on-windows' });
+    const user = userEvent.setup();
+    open();
+    await pickSsh(user);
+    expect(await screen.findByText(HELPER.cli_command)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Windows' }));
+    expect(screen.getByText('install-on-windows')).toBeVisible();
+    expect(screen.getByText('Run this in PowerShell on your Windows PC')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'View script' })).toHaveAttribute('href', pairing('tok1').script_url.replace('/script', '/windows'));
+    await user.click(screen.getByRole('button', { name: 'Linux without Node.js' }));
+    expect(screen.getByText('install-helper')).toBeVisible();
   });
 
   it('ends the npm command on the machine it paired, for the user to add', async () => {
@@ -206,6 +221,17 @@ describe('pairing', () => {
     expect(screen.queryByText(/^Host key/)).toBeNull();
     expect(mockStatus).toHaveBeenLastCalledWith('tok1');
     expect(onSubmit).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it('blames neither SSH nor a port on a machine the helper connects', async () => {
+    mockMint.mockResolvedValueOnce({ ...pairing('tok1'), ...HELPER });
+    mockStatus.mockResolvedValueOnce(status({ status: 'tunneling', machine: MACHINE }))
+      .mockResolvedValue({ ...status({}), status: 'failed', error: { code: 'timeout', message: 'Timed out.' } });
+    const user = userEvent.setup();
+    open();
+    await pickSsh(user);
+    expect(await screen.findByText(/checked in\. Connecting/)).toBeVisible();
+    expect(await screen.findByRole('alert', {}, { timeout: 5000 })).toHaveTextContent(/awake and online/);
   }, 15_000);
 
   it('replaces a failed pairing when the user turns to the other way in', async () => {
@@ -231,6 +257,22 @@ describe('pairing', () => {
     await user.click(await screen.findByRole('button', { name: 'Get a new command' }));
     expect(await screen.findByText(HELPER.cli_command.replace('tok1', 'tok2'))).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Get a new command' })).toBeNull();
+  });
+
+  it('does not bring back the command being replaced when the form is opened again', async () => {
+    mockMint.mockResolvedValueOnce(pairing('tok1')).mockReturnValue(new Promise(() => {}));
+    mockStatus.mockResolvedValue(READY);
+    const user = userEvent.setup();
+    const form = <CreateComputerDialog onClose={() => {}} onSubmit={vi.fn()} busy={false} error={null} />;
+    const { unmount, queryClient } = renderWithProviders(form);
+    await pickSsh(user);
+    await user.click(await screen.findByRole('button', { name: 'Use a different machine' }));
+    unmount();
+    renderWithProviders(form, { queryClient });
+    await pickSsh(user);
+    expect(await screen.findByText('Getting your command...')).toBeVisible();
+    expect(screen.queryByText(pairing('tok1').command)).toBeNull();
+    expect(screen.queryByTestId('ssh-ready')).toBeNull();
   });
 
   it('has only the script where this server offers no CLI for it', async () => {

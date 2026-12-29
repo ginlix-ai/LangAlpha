@@ -621,7 +621,7 @@
         "rateLimited_other": "This account has tried too many SSH connections in the last hour. Try again in {{count}} minutes.",
         "generic": "Could not connect. Try again."
       },
-      "addLinux": "Use the Linux or WSL command",
+      "addLinux": "Use the helper instead",
       "runThere": "Run this on your Linux or WSL computer",
       "runHere": "Run this on the computer running {{brand}}",
       "withNode": "With Node.js",
@@ -646,7 +646,6 @@
       "provider": "Remote control",
       "asAccount": "as {{account}}",
       "cardTitlePc": "This PC",
-      "windowsSoon": "Windows support is coming soon",
       "needsApp": "Needs the desktop app",
       "needsAppHint": "To add this Mac, <download>get the desktop app</download> and open this form there."
     },

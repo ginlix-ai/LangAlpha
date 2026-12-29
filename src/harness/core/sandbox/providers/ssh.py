@@ -174,7 +174,10 @@ echo "model=$(system_profiler -json SPHardwareDataType 2>/dev/null | sed -n 's/^
 echo "cpu=$(sysctl -n machdep.cpu.brand_string 2>/dev/null)"
 echo "cores=$(sysctl -n hw.ncpu 2>/dev/null)"
 echo "memory=$(sysctl -n hw.memsize 2>/dev/null)"
-else echo "distro=$( . /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-}")"
+else distro=$( . /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-}")
+# WSL: the computer is a Windows PC to its owner.
+case "$(uname -r)" in *[Mm]icrosoft*) distro="Windows ($distro)" ;; esac
+echo "distro=$distro"
 echo "cpu=$({ sed -n 's/^model name[[:space:]]*:[[:space:]]*//p' /proc/cpuinfo; lscpu | sed -n 's/^Model name:[[:space:]]*//p'; } 2>/dev/null | head -n 1)"
 echo "cores=$(nproc 2>/dev/null)"
 echo "memory=$(awk '/^MemTotal:/ {printf "%.0f", $2 * 1024}' /proc/meminfo 2>/dev/null)"; fi

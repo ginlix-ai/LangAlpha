@@ -129,6 +129,7 @@ NO_USER_CREDENTIAL = {
     ("GET", "/api/v1/computers/ssh/pairings/{token}/script"),
     ("GET", "/api/v1/computers/ssh/pairings/{token}/linux-helper"),
     ("GET", "/api/v1/computers/ssh/pairings/{token}/linux-helper/download"),
+    ("GET", "/api/v1/computers/ssh/pairings/{token}/windows"),
     ("GET", "/api/v1/computers/ssh/pairings/{token}/key"),
     ("POST", "/api/v1/computers/ssh/pairings/{token}/report"),
     ("POST", "/api/v1/computers/ssh/pairings/{token}/tunnel"),

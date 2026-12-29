@@ -71,7 +71,7 @@ as `SERVER_BASE_URL`). From the code, each call and what proves it:
 | Drive mount | `/api/v1/livefs/drive/...` | `Authorization: Bearer` | the same mount token |
 | Egress relay (connector tools) | `/v1/egress/{grant}` | `Authorization: Bearer` | a relay token signed with `EGRESS_RELAY_SECRET` |
 | `la` CLI | any route under `/api/v1/` | `Authorization: Bearer` | the computer's CLI token (`lac1.`) |
-| SSH pairing (a user's own machine) | `/api/v1/computers/ssh/pairings/{token}/{script,key,report,tunnel}` | none | the pairing token in the path |
+| SSH pairing (a user's own machine) | `/api/v1/computers/ssh/pairings/{token}/{script,key,report,tunnel,linux-helper,linux-helper/download,windows}` | none | the pairing token in the path |
 | SSH machine's helper, failure report | `/api/v1/computers/ssh/tunnels/{tunnel_id}/report` | `X-Helper-Timestamp`, `X-Helper-Signature` | a signature by the tunnel's own key |
 
 Every route under `/api/v1/livefs` and `/v1/egress` checks its own token and
@@ -361,7 +361,7 @@ metadata:
 spec:
   entryPoints: [websecure]
   routes:
-    - match: Host(`sandbox.langalpha.example.com`) && PathRegexp(`^/api/v1/computers/ssh/(pairings/[^/]+/(script|key|report|tunnel)|tunnels/[^/]+/report)$`)
+    - match: Host(`sandbox.langalpha.example.com`) && PathRegexp(`^/api/v1/computers/ssh/(pairings/[^/]+/(script|key|report|tunnel|linux-helper(/download)?|windows)|tunnels/[^/]+/report)$`)
       kind: Rule
       services:
         - name: backend
