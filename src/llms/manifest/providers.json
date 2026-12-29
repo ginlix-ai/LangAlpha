@@ -34,6 +34,10 @@
           ],
           "output_pricing_mode": "input_dependent",
           "input_pricing_mode": "input_dependent",
+          "speed_rates": {
+            "fast": 2,
+            "flex": 0.5
+          },
           "unit": "per_1m_tokens"
         },
         "context_window": 1050000,
@@ -72,6 +76,9 @@
           ],
           "output_pricing_mode": "input_dependent",
           "input_pricing_mode": "input_dependent",
+          "speed_rates": {
+            "fast": 2
+          },
           "unit": "per_1m_tokens"
         },
         "context_window": 1050000,
@@ -110,6 +117,9 @@
           ],
           "output_pricing_mode": "input_dependent",
           "input_pricing_mode": "input_dependent",
+          "speed_rates": {
+            "fast": 2
+          },
           "unit": "per_1m_tokens"
         },
         "context_window": 1050000,
@@ -148,6 +158,10 @@
           ],
           "output_pricing_mode": "input_dependent",
           "input_pricing_mode": "input_dependent",
+          "speed_rates": {
+            "fast": 2,
+            "flex": 0.5
+          },
           "unit": "per_1m_tokens"
         },
         "context_window": 1050000,
@@ -166,6 +180,9 @@
           "cache_5m": 10.0,
           "cache_1h": 16.0,
           "output": 40.0,
+          "speed_rates": {
+            "fast": 2
+          },
           "unit": "per_1m_tokens"
         }
       },
@@ -838,6 +855,20 @@
         }
       },
       {
+        "id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-flex",
+        "name": "DeepSeek-V4.1-Flash 1214 Flex",
+        "is_reasoning": true,
+        "description": "The same model as DeepSeek-V4.1-Flash 1214, on Fireworks' Flex mode",
+        "context_window": 1048576,
+        "max_output": 384000,
+        "pricing": {
+          "input": 0.075,
+          "cached_input": 0.0,
+          "output": 0.6,
+          "unit": "per_1m_tokens"
+        }
+      },
+      {
         "id": "accounts/fireworks/models/glm-5p4",
         "name": "GLM-5.4",
         "is_reasoning": true,
@@ -1190,6 +1221,7 @@
         "User-Agent": "LangAlpha/1.0"
       },
       "session_header": "x-session-affinity",
+      "session_in_body": true,
       "variants": {
         "fireworks-nexus": {
           "env_key": "FIREWORKS_NEXUS_API_KEY",

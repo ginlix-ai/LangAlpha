@@ -10,6 +10,7 @@ import pytest
 from src.llms.pricing_utils import (
     calculate_tiered_cost,
     calculate_total_cost,
+    card_at_speed,
     extract_base_model,
     find_2d_pricing_rates,
     get_cache_creation_cost,
@@ -323,3 +324,25 @@ class TestCalculateTotalCost:
         result = calculate_total_cost(pricing=pricing)
         assert result["total_cost"] == 0.0
         assert result["breakdown"] == {}
+
+
+class TestCardAtSpeed:
+    """A speed asked for on the model's one id scales the card it has."""
+
+    CARD = {
+        "input_tiers": [{"max_tokens": 1000, "rate": 2.0, "cached_input": 0.2}, {"max_tokens": None, "rate": 4.0}],
+        "output": 8.0, "cache_5m": 2.5, "unit": "per_1m_tokens",
+        "speed_rates": {"fast": 2, "flex": 0.5},
+    }
+
+    def test_every_rate_moves_and_nothing_else_does(self):
+        assert card_at_speed(self.CARD, "fast") == {
+            "input_tiers": [
+                {"max_tokens": 1000, "rate": 4.0, "cached_input": 0.4}, {"max_tokens": None, "rate": 8.0},
+            ],
+            "output": 16.0, "cache_5m": 5.0, "unit": "per_1m_tokens",
+        }
+
+    @pytest.mark.parametrize("speed", [None, "standard", "turbo"])
+    def test_a_speed_the_card_names_no_rate_for_leaves_it(self, speed):
+        assert card_at_speed(self.CARD, speed) is self.CARD

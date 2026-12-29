@@ -398,3 +398,11 @@ class TestGlobalTracker:
         reset_global_tracker()
         t2 = get_global_tracker()
         assert t1 is not t2
+
+
+@pytest.mark.parametrize("tier", ["", "flex_", "priority_"])
+def test_cached_tokens_are_counted_on_every_service_tier(tier):
+    """LangChain names them after the tier the call ran on."""
+    found = extract_cache_from_details({f"{tier}cache_read": 70, f"{tier}cache_creation": 20})
+    assert found == extract_cache_from_details({"cache_read": 70, "cache_creation": 20})
+    assert found["cached_tokens"] == 70
