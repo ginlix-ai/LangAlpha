@@ -427,3 +427,10 @@ class TestUsOvernightSession:
         assert judged(intraday=True, publisher="fmp", head="carrier", entry="other") is False
         assert clock_for("AAPL", False, regular_only=True).phase_reading("overnight") == "closed"
         assert clock_for("AAPL").phase_reading("overnight") == "overnight"
+
+
+def test_a_quote_from_before_the_evening_session_is_not_live_in_its_break():
+    # Rice reopens at 20:00 and breaks at 22:00, for a session dated the next day.
+    now = datetime(2026, 12, 28, 23, 0, tzinfo=ET)
+    clock = clock_for("ZRUSD")
+    assert _bar_dt(clock.expected_latest_bar_ms("1min", now), ET).strftime("%d %H:%M") == "28 22:00"

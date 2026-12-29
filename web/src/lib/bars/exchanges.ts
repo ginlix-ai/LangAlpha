@@ -131,6 +131,30 @@ const INDEX_FAMILIES: Record<string, ExchangeInfo> = {
 };
 
 /**
+ * FMP's commodity codes: futures spelled like US tickers, clocked in New York
+ * and trading hours of their own, so every bar counts and none is pre-market
+ * or after-hours. A code ending in USX is quoted in US cents, which the
+ * backend serves in dollars. Mirrors the futures rows of
+ * `libs/market-protocol/market_protocol/instruments.yaml`.
+ */
+export const COMMODITY_CODES: readonly string[] = `
+    CLUSD BZUSD NGUSD RBUSD HOUSD GCUSD MGCUSD SIUSD SILUSD HGUSD ALIUSD PLUSD PAUSD
+    ZCUSX ZSUSX ZMUSD ZLUSX KEUSX ZOUSX ZRUSD KCUSX SBUSX CCUSD CTUSX OJUSX LBUSD DCUSD
+    LEUSX GFUSX HEUSX ESUSD NQUSD YMUSD RTYUSD ZBUSD ZNUSD ZFUSD ZTUSD ZQUSD DXUSD
+  `.trim().split(/\s+/);
+const COMMODITIES: Record<string, ExchangeInfo> = Object.fromEntries(
+  COMMODITY_CODES.map((code) => [
+    code,
+    { currency: 'USD', foreign: true, tz: US_MARKET_TZ, ...(code.endsWith('USX') ? { minorUnitPlaces: 2 } : {}) },
+  ]),
+);
+
+/** Whether a symbol is one of {@link COMMODITY_CODES}. */
+export function isCommodity(symbol: string | null | undefined): boolean {
+  return !!symbol && Object.hasOwn(COMMODITIES, symbol.trim().toUpperCase());
+}
+
+/**
  * A venue-less index family spelled with a caret (`^GSPC`). This is a spelling
  * question, not an asset-class one: it picks the index endpoints, which read
  * the bare family name, while a venue-listed index (`000300.SH`) is served by
@@ -153,7 +177,7 @@ function splitVenueSuffix(symbol: string): { stem: string; info: ExchangeInfo } 
 /** Look up the exchange info for a ticker's suffix, or null when it has none. */
 function exchangeInfoForSymbol(symbol: string): ExchangeInfo | null {
   if (isIndexFamilySpelling(symbol)) return INDEX_FAMILIES[symbol.trim().slice(1).toUpperCase()] ?? null;
-  return splitVenueSuffix(symbol)?.info ?? null;
+  return splitVenueSuffix(symbol)?.info ?? COMMODITIES[symbol.trim().toUpperCase()] ?? null;
 }
 
 /**
@@ -228,7 +252,8 @@ export function currencyForSymbol(symbol?: string | null): string | null {
   return s.includes('.') && !isIndexFamilySpelling(s) && !usClassShare(s) ? null : 'USD';
 }
 
-/** Places a GBP price from a pence-quoted venue carries past the penny. */
+/** Places a price carries past its currency's minor unit where the listing is
+ *  quoted in that unit: pence on London, cents for corn (`ZCUSX`). */
 export function minorUnitPlacesForSymbol(symbol?: string | null): number {
   if (!symbol) return 0;
   return exchangeInfoForSymbol(symbol)?.minorUnitPlaces ?? 0;
@@ -280,7 +305,7 @@ export function quoteCurrency(
   return isIndexListing(symbol, assetClass) ? null : resolveCurrency(code, symbol);
 }
 
-/** Returns true for US-listed equities (not indexes, not foreign stocks). */
+/** Returns true for US-listed equities (not indexes, foreign stocks or commodities). */
 export function isUSEquity(sym: string | null | undefined): boolean {
   if (!sym) return true;
   if (isIndexListing(sym)) return false;

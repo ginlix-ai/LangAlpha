@@ -223,8 +223,10 @@ class CalendarClock:
             yield opened, end_ms
 
     def _lunch_anchor_ms(self, now: datetime) -> int:
-        local_date = now.astimezone(self.tz).date()
-        bounds = session_bounds(self._cal.calendar_id, local_date.isoformat())
+        # The running session's date, not the local one: rice breaks at 22:00
+        # for a session dated the next day.
+        day = self._cal.latest_trading_date(now)
+        bounds = session_bounds(self._cal.calendar_id, day.isoformat())
         if bounds and bounds[2] is not None:
             return bounds[2]
         return int(now.timestamp()) * 1000

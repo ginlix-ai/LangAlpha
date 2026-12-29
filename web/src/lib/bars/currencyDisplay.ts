@@ -96,7 +96,7 @@ export function quotePlaces(
   if (assetClass === 'fx') return code === 'JPY' || code === 'KRW' ? 2 : 4;
   if (assetClass === 'crypto') return 8;
   const base = assetClass === 'fund' && code === 'CNY' ? 3 : 2;
-  const places = base + (code === 'GBP' ? minorUnitPlacesForSymbol(symbol) : 0);
+  const places = base + (code === currencyForSymbol(symbol) ? minorUnitPlacesForSymbol(symbol) : 0);
   return price != null && Math.abs(price) < 1 ? Math.max(places, 4) : places;
 }
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -10,7 +10,7 @@ from market_protocol import AssetClass, Tier, to_canonical
 from market_protocol.symbology import FUTURES_MIC
 
 import src.data_client.normalize as normalize
-from src.data_client.normalize import bar_in_progress, series_labels
+from src.data_client.normalize import bar_in_progress, series_in_progress, series_labels
 
 NY = ZoneInfo("America/New_York")
 CN = ZoneInfo("Asia/Shanghai")
@@ -153,6 +153,26 @@ def test_without_a_calendar_the_fixed_close_ends_the_session(monkeypatch):
     ) is False
 
 
+def test_without_a_calendar_a_commodity_takes_its_own_fixed_close(monkeypatch):
+    from market_protocol import calendars, to_canonical
+
+    def missing(_calendar_id):
+        raise ModuleNotFoundError("exchange_calendars")
+
+    # The package itself is missing, so the calendar must fail where it is built.
+    monkeypatch.setattr(calendars, "_xcals", missing)
+    calendars._xcals_calendar.cache_clear()
+    corn, gold = to_canonical("ZCUSX"), to_canonical("GCUSD")
+    try:
+        assert bar_in_progress("2026-11-03", corn, "1day", at(NY, 2026, 11, 3, 14, 0)) is True
+        assert bar_in_progress("2026-11-03", corn, "1day", at(NY, 2026, 11, 3, 15, 0)) is False
+        assert bar_in_progress("2026-11-03", gold, "1day", at(NY, 2026, 11, 3, 15, 0)) is True
+        stamp = int(at(NY, 2026, 11, 3, 12, 0).timestamp() * 1000)
+        assert normalize.symbol_trade_date("GCUSD", stamp) == date(2026, 11, 3)
+    finally:
+        calendars._xcals_calendar.cache_clear()
+
+
 def test_series_labels_name_the_treatment_and_the_forming_bar(monkeypatch):
     class _Frozen(datetime):
         @classmethod
@@ -193,3 +213,23 @@ GSPC = to_canonical("^GSPC")
 )
 def test_us_overnight(label, ref, interval, now, forming):
     assert bar_in_progress(label, ref, interval, now) is forming
+
+
+@pytest.mark.parametrize(("minute", "forming"), [(10, True), (16, False)])
+def test_a_commodity_day_waits_for_its_late_closing_prints(monkeypatch, minute, forming):
+    # Gold halts at 17:00, and FMP's gold can run ten minutes behind.
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return at(NY, 2026, 11, 3, 17, minute)
+
+    monkeypatch.setattr(normalize, "datetime", Clock)
+    assert series_in_progress("fmp", to_canonical("GCUSD"), "2026-11-03", "1day") is forming
+
+
+@pytest.mark.parametrize(("moment", "forming"), [
+    ((6, 20, 30), True), ((7, 9, 35), True), ((7, 14, 40), False),
+])
+def test_corns_bar_dated_sunday_is_mondays_session(moment, forming):
+    now = at(NY, 2026, 12, *moment)
+    assert bar_in_progress("2026-12-06", to_canonical("ZCUSX"), "1day", now, tier=Tier.REALTIME) is forming

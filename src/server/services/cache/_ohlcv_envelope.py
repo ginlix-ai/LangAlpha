@@ -40,7 +40,9 @@ from src.packs.finance.market_hours import current_trading_date, interval_second
 # another publisher's series and rewrite its header without it.
 # v11: Yahoo bars carry their major currency and use the declared quote unit.
 # A v10 USD-quoted London close can be 100 times too low even on a fresh hit.
-ENVELOPE_VERSION = 11
+# v12: a commodity quoted in US cents is served in dollars, unadjusted. A v11
+# corn close is 100 times too high.
+ENVELOPE_VERSION = 12
 _ENVELOPE_V3 = 3
 
 _SOFT_TTL_RATIO: float = get_infrastructure_config().redis.swr.soft_ttl_ratio

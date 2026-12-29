@@ -7,7 +7,9 @@ is touched — the router's job is contract shaping, not fetching.
 """
 
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
+from zoneinfo import ZoneInfo
 
 import pytest
 import pytest_asyncio
@@ -178,6 +180,37 @@ async def test_closed_market_last_bar_is_final(client):
     body = resp.json()
     assert all(r["is_final"] is True for r in body["series"]["records"])
     assert body["cache"]["market_phase"] == "closed"
+
+
+@pytest.mark.parametrize(("day", "at", "final"), [
+    (10, (11, 0), False),
+    (10, (20, 30), True),
+    (8, (20, 30), False),  # FMP dates Sunday evening's corn Sunday
+    (8, (38, 23), False),  # and Monday's still takes late prints at 14:23, after its close
+    (8, (38, 40), True),
+    (8, (44, 30), True),
+])
+async def test_a_futures_day_is_final_once_the_next_session_opens(client, day, at, final):
+    ny = ZoneInfo("America/New_York")
+    bars = [_bar(int(datetime(2026, 11, day, tzinfo=ny).timestamp() * 1000))]
+    with (
+        _stub(daily_result=_daily_result(bars, phase="closed" if at[0] == 38 else "open")),
+        patch("src.server.app.bars.datetime", wraps=datetime) as clock,
+    ):
+        clock.now.return_value = datetime(2026, 11, day, tzinfo=ny) + timedelta(hours=at[0], minutes=at[1])
+        resp = await client.get("/api/v1/market-data/bars/ZCUSX?schema=ohlcv-1d")
+    assert resp.json()["series"]["records"][-1]["is_final"] is final
+
+
+async def test_a_coins_sunday_is_final_once_monday_opens(client):
+    bars = [_bar(int(datetime(2026, 12, 6, tzinfo=ZoneInfo("UTC")).timestamp() * 1000))]
+    with (
+        _stub(daily_result=_daily_result(bars, phase="open")),
+        patch("src.server.app.bars.datetime", wraps=datetime) as clock,
+    ):
+        clock.now.return_value = datetime(2026, 12, 7, 0, 2, tzinfo=ZoneInfo("UTC"))
+        resp = await client.get("/api/v1/market-data/bars/BTC-USD?schema=ohlcv-1d")
+    assert resp.json()["series"]["records"][-1]["is_final"] is True
 
 
 async def test_header_defaults_when_envelope_absent(client):

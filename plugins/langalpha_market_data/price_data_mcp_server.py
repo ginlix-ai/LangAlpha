@@ -76,7 +76,6 @@ from market_protocol import (
     venue_markets,
 )
 from market_protocol.enums import AssetClass
-from market_protocol.symbology import FUTURES_MIC
 
 try:
     from _envelope import (
@@ -726,11 +725,6 @@ async def _fetch_asset_series(
     # so the BTC-USD this tool answers with can be sent back.
     pair = ref is not None and ref.asset_class in (AssetClass.CRYPTO, AssetClass.FX)
     fmp_symbol = ref.symbol.replace("-", "") if pair else symbol
-    if at == "commodity" and ref is not None:
-        # A commodity keeps CME Globex hours, settling at its 16:00 Chicago halt,
-        # and adjusts for nothing. FMP labels it in New York time, the zone the
-        # ref keeps.
-        ref = ref.model_copy(update={"mic": FUTURES_MIC, "calendar_id": FUTURES_MIC})
     canonical, err = resolve_interval(interval, _ASSET_INTERVALS, symbol=display)
     if err is not None:
         return None, err

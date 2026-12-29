@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 from market_protocol import InstrumentRef, MarketPhase
 
 from .currency import DisplaySpec, fmt_count, fmt_price, fmt_quote, quote_spec
-from .display import _is_us_clock, _market_status_line, venue_phase
+from .display import _keeps_us_session, _market_status_line, venue_phase
 from .quote_format import (
     close_settled,
     current_price,
@@ -278,7 +278,7 @@ def quote_lines(inp: "CompanyInputs") -> List[str]:
     # US: snapshot/session label + ET clock. Non-US: phase from the exchange
     # calendar + exchange-local clock (the US-Eastern phase is meaningless for a
     # foreign listing; snapshot.market_status is US-centric).
-    is_us = _is_us_clock(inp.ref)
+    is_us = _keeps_us_session(inp.ref)
     held = snap is not None and is_us and holds_last_print(snap, inp.ref)
     out = [_quote_heading(freshness, held, stamp.get("tier"), print_time(snap) if snap is not None else None)]
     status_line = _market_status_line(

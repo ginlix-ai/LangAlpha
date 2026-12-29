@@ -16,12 +16,14 @@ from market_protocol import (
     InstrumentRef,
     MarketPhase,
     display_decimals_for,
+    served_display_decimals,
     to_canonical,
     to_legacy_api,
 )
+from market_protocol.symbology import FUTURES_MIC
 
 from src.data_client.instrument_clock import clock_for_ref
-from src.data_client.normalize import listing_currency
+from src.data_client.normalize import is_future, listing_currency
 
 from .currency import DisplaySpec, fmt_quote
 
@@ -70,12 +72,12 @@ def with_price_currency(ref: Optional[InstrumentRef], code: object) -> Optional[
 def _symbol_currency(ref: Optional[InstrumentRef]) -> DisplaySpec:
     """Display spec (currency + decimals) for a resolved instrument.
 
-    Decimals come from ``display_decimals_for(price_currency, asset_class)`` so
-    the protocol table is the sole authority. Falls back to USD / 2 decimals for a
+    Decimals come from the protocol table, the sole authority; a commodity
+    quoted in cents keeps its quarter cents. Falls back to USD / 2 decimals for a
     missing ref or anything the registry cannot price, so display never fails.
     A listing with no known currency prints with none at all.
     """
-    # TODO: display_unit (e.g. GBX quotes on XLON) is not yet consulted here.
+    # TODO: a London price's extra places are not yet shown here.
     if ref is None:
         return DisplaySpec(None, 2)
     if listing_currency(ref) is None:
@@ -83,7 +85,8 @@ def _symbol_currency(ref: Optional[InstrumentRef]) -> DisplaySpec:
     try:
         return DisplaySpec(
             ref.price_currency,
-            display_decimals_for(ref.price_currency, ref.asset_class),
+            served_display_decimals(ref) if is_future(ref)
+            else display_decimals_for(ref.price_currency, ref.asset_class),
             bare=ref.asset_class is AssetClass.INDEX,
             trim=ref.asset_class is AssetClass.CRYPTO,
         )
@@ -150,7 +153,7 @@ def _market_label(ref: Optional[InstrumentRef]) -> str:
         return "Crypto"
     if ref.asset_class is AssetClass.FX:
         return "FX"
-    label = _MIC_MARKET_LABELS.get(ref.mic)
+    label = _MIC_MARKET_LABELS.get(FUTURES_MIC if is_future(ref) else ref.mic)
     if label:
         return label
     currency = listing_currency(ref)
@@ -169,6 +172,12 @@ def _is_us_clock(ref: Optional[InstrumentRef]) -> bool:
     if ref is None:
         return True
     return ref.tz == "America/New_York"
+
+
+def _keeps_us_session(ref: Optional[InstrumentRef]) -> bool:
+    """:func:`_is_us_clock` less the commodity codes, which run on New York time
+    but trade their own hours."""
+    return _is_us_clock(ref) and not is_future(ref)
 
 
 def venue_phase(

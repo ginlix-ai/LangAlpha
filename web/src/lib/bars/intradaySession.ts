@@ -36,18 +36,19 @@ export interface SessionSlice<B extends Bar> {
  * The regular-hours bars of the latest day that has any. Some series (VIX)
  * carry overnight bars, so the last bar's own day may have none on a pre-open
  * morning; the last day that does is the session. With no regular-hours bar
- * at all, the last day's bars stand in.
+ * at all, the last day's bars stand in. `dateOf` names the day a bar's session
+ * is dated, for one that opens on the evening before.
  */
-export function latestSession<B extends Bar>(bars: readonly B[], hours: SessionHours | null): SessionSlice<B> | null {
+export function latestSession<B extends Bar>(bars: readonly B[], hours: SessionHours | null, dateOf = wallDate): SessionSlice<B> | null {
   if (bars.length === 0) return null;
   const sorted = [...bars].sort((a, b) => a.time - b.time);
   const regular = sorted.filter((bar) => inHours(bar.time, hours));
   const pool = regular.length > 0 ? regular : sorted;
-  const date = wallDate(pool[pool.length - 1].time);
-  const earlier = regular.filter((bar) => wallDate(bar.time) < date);
+  const date = dateOf(pool[pool.length - 1].time);
+  const earlier = regular.filter((bar) => dateOf(bar.time) < date);
   return {
     date,
-    bars: pool.filter((bar) => wallDate(bar.time) === date),
+    bars: pool.filter((bar) => dateOf(bar.time) === date),
     previousClose: earlier.length > 0 ? earlier[earlier.length - 1].close : null,
   };
 }
@@ -64,7 +65,7 @@ export interface SessionLine {
   /** Where each close sits across the session, 0 at its open and 1 at its close. */
   at: number[];
   previousClose: number | null;
-  /** The session's open and close, in minutes of the venue's day. */
+  /** The session's open and close, in minutes of the venue's day; negative on the evening before. */
   opens: number;
   closes: number;
 }
@@ -76,16 +77,17 @@ export interface SessionLine {
  * session with one price so far (its first five minutes) has no line yet, so
  * the one before it stands. Null with fewer than two prices to draw between.
  */
-export function sessionLine(bars: readonly Bar[], hours: SessionHours | null): SessionLine | null {
+export function sessionLine(bars: readonly Bar[], hours: SessionHours | null, dateOf = wallDate): SessionLine | null {
   const pricedOf = (slice: SessionSlice<Bar> | null) => slice?.bars.filter((bar) => bar.close > 0) ?? [];
-  let session = latestSession(bars, hours);
+  let session = latestSession(bars, hours, dateOf);
   if (session && pricedOf(session).length < 2) {
     const opened = session.date;
-    session = latestSession(bars.filter((bar) => wallDate(bar.time) < opened), hours);
+    session = latestSession(bars.filter((bar) => dateOf(bar.time) < opened), hours, dateOf);
   }
   const priced = pricedOf(session);
   if (!session || priced.length < 2) return null;
-  const minutes = priced.map((bar) => wallMinutes(bar.time));
+  const midnight = Date.parse(`${session.date}T00:00:00Z`) / 1000;
+  const minutes = priced.map((bar) => Math.floor((bar.time - midnight) / 60));
   const spans: SessionHours = hours ?? [[minutes[0], minutes[minutes.length - 1]]];
   const total = spans.reduce((sum, [open, close]) => sum + (close - open), 0) || 1;
   const fraction = (minute: number) => {

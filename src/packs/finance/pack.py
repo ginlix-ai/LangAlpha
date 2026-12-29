@@ -524,6 +524,8 @@ def _watched_as(config: PriceTriggerConfig) -> str:
 
     kind = "index" if config.market == MarketType.INDEX else "stock"
     market = watched_market(config.symbol, config.market) or "other"
+    if market == "futures":
+        return "a commodity future"
     if market == "other":
         return f"{'an' if kind == 'index' else 'a'} {kind} on an unknown venue"
     label = market.upper()

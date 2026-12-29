@@ -9,6 +9,8 @@ Implementations:
   session it reads closures the exchange has since announced, then projects
   weekday sessions (see ``calendar_range``). The US venues add extended hours
   and the overnight session around the regular one.
+- A futures product's hours (``futures.FUTURES_HOURS``) are read on another
+  calendar's session days, so they build nothing of their own.
 - ``Always24x7`` for crypto, ``Weekdays24x5`` for FX.
 
 Call ``prebuild_calendars()`` at startup so the ~15 exchange calendars build
@@ -25,6 +27,7 @@ from typing import NamedTuple, Protocol
 from zoneinfo import ZoneInfo
 
 from .enums import MarketPhase
+from .futures import FULL_CLOSE, FUTURES_HOURS, FUTURES_TZ
 from .symbology import ALWAYS_24_7, FUTURES_MIC, WEEKDAYS_24_5, _MICS
 
 logger = logging.getLogger(__name__)
@@ -181,6 +184,9 @@ _xcals_lock = threading.Lock()
 
 
 def _xcals(calendar_id: str):
+    futures = FUTURES_HOURS.get(calendar_id)
+    if futures is not None:
+        calendar_id = futures.days
     cal = _xcals_built.get(calendar_id)
     if cal is not None:
         return cal
@@ -329,6 +335,33 @@ def _warn_projection(calendar_id: str, last_session: date, d: date) -> None:
     )
 
 
+def _futures_bounds(
+    calendar_id: str, iso_date: str
+) -> tuple[int, int, int | None, int | None] | None:
+    """A futures product's session: its own hours on its calendar's days, cut
+    short where that day closes early."""
+    hours = FUTURES_HOURS[calendar_id]
+    session = _session_bounds(hours.days, iso_date)
+    if session is None:
+        return None
+    day = date.fromisoformat(iso_date)
+    eve = day - timedelta(days=1)
+    holiday = eve.weekday() < 5 and _session_bounds(hours.days, eve.isoformat()) is None
+    hours = hours.on(day, holiday)
+    midnight = datetime.combine(day, time(0, 0))
+
+    def ms(minutes: int) -> int:
+        wall = midnight + timedelta(minutes=minutes)
+        return int(wall.replace(tzinfo=ZoneInfo(FUTURES_TZ)).timestamp() * 1000)
+
+    close = ms(hours.close)
+    if session[1] < ms(FULL_CLOSE[hours.days]):
+        close = min(close, session[1])
+    if hours.break_start is None or hours.break_end is None:
+        return ms(hours.open), close, None, None
+    return ms(hours.open), close, ms(hours.break_start), ms(hours.break_end)
+
+
 @lru_cache(maxsize=16384)
 def _session_bounds(
     calendar_id: str, iso_date: str
@@ -337,6 +370,8 @@ def _session_bounds(
     import pandas as pd
     from exchange_calendars.errors import NotSessionError
 
+    if calendar_id in FUTURES_HOURS:
+        return _futures_bounds(calendar_id, iso_date)
     cal = _xcals(calendar_id)
     d = date.fromisoformat(iso_date)
     if d < cal.first_session.date():
@@ -492,12 +527,17 @@ class XcalsCalendar:
 
     def __init__(self, calendar_id: str) -> None:
         self.calendar_id = calendar_id
-        self.tz = _zone(_xcals(calendar_id))
+        futures = FUTURES_HOURS.get(calendar_id)
+        # Built either way: a runtime without exchange_calendars fails here,
+        # where every caller falls back.
+        built = _xcals(calendar_id)
+        self.tz = ZoneInfo(FUTURES_TZ) if futures else _zone(built)
         # A session that starts the evening before its date (CME Globex by its
         # open_offset, the US overnight session) is already running on the
         # eve, so the next day's session counts too.
         self._starts_on_eve = (
-            _xcals(calendar_id).open_offset < 0 or calendar_id in _OVERNIGHT_HOURS
+            futures.open < 0 if futures
+            else built.open_offset < 0 or calendar_id in _OVERNIGHT_HOURS
         )
 
     def _bounds(self, d: date) -> tuple[int, int, int | None, int | None] | None:
@@ -836,9 +876,9 @@ def get_calendar(calendar_id: str) -> MarketCalendar:
 
 
 def default_calendar_ids() -> tuple[str, ...]:
-    """Every calendar id reachable from the built-in MIC table."""
+    """Every calendar id reachable from the built-in MIC table and the futures hours."""
     ids = {info.calendar_id for info in _MICS.values()}
-    return tuple(sorted(ids)) + (ALWAYS_24_7, WEEKDAYS_24_5)
+    return tuple(sorted(ids)) + tuple(FUTURES_HOURS) + (ALWAYS_24_7, WEEKDAYS_24_5)
 
 
 def prebuild_calendars(calendar_ids: tuple[str, ...] | None = None) -> int:

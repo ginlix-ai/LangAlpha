@@ -1,8 +1,11 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
+import commodityCodes from '../../__tests__/__fixtures__/commodity_codes.json';
+import { quotePlaces } from '../currencyDisplay';
 import {
   CODE_CURRENCY,
+  COMMODITY_CODES,
   FOREIGN_EXCHANGES,
   US_MARKET_TZ,
   currencyForSymbol,
@@ -10,6 +13,7 @@ import {
   isIndexFamilySpelling,
   isIndexListing,
   isUSEquity,
+  minorUnitPlacesForSymbol,
   quoteCurrency,
   regularHoursForSymbol,
   timezoneForSymbol,
@@ -235,5 +239,26 @@ describe('index-ness', () => {
     expect(quoteCurrency(null, '^GSPC')).toBeNull();
     expect(quoteCurrency(null, '600519.SH')).toBe('CNY');
     expect(quoteCurrency('USD', 'AAPL')).toBe('USD');
+  });
+});
+
+describe('commodity codes', () => {
+  it('reads a commodity as no stock, with every bar counted', () => {
+    for (const code of ['GCUSD', 'ZCUSX', 'zcusx']) {
+      expect(isUSEquity(code)).toBe(false);
+      expect(regularHoursForSymbol(code)).toBeNull();
+      expect(timezoneForSymbol(code)).toBe('America/New_York');
+      expect(currencyForSymbol(code)).toBe('USD');
+    }
+    expect(isUSEquity('DFUSX')).toBe(true);
+  });
+
+  it('holds the codes the server does, and only those', () => {
+    expect(Object.fromEntries(COMMODITY_CODES.map((code) => [code, minorUnitPlacesForSymbol(code)]))).toEqual(commodityCodes);
+  });
+
+  it('keeps the quarter cent of a price quoted in cents', () => {
+    expect(quotePlaces('ZCUSX', { currency: 'USD', price: 4.4575 })).toBe(4);
+    expect(quotePlaces('GCUSD', { currency: 'USD', price: 3646.7 })).toBe(2);
   });
 });

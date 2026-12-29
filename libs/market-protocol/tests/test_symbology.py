@@ -281,7 +281,14 @@ class TestSeedRegistry:
             "CSCO": "CSCO.XNAS", "ADBE": "ADBE.XNAS", "PEP": "PEP.XNAS",
             "COST": "COST.XNAS", "TMUS": "TMUS.XNAS", "MU": "MU.XNAS",
             "PLTR": "PLTR.XNAS", "COIN": "COIN.XNAS",
-        }
+        } | {k: f"{k}.XNYS" for k, row in _seed_registry().items() if str(row.get("calendar_id")).startswith("FUT-")}
+
+    def test_a_commodity_keeps_its_key_and_reads_as_the_future_it_is(self):
+        corn, gold = to_canonical("ZCUSX"), to_canonical("GCUSD")
+        assert (corn.instrument_key, corn.display_unit, corn.price_currency) == ("ZCUSX.XNYS", "USX", "USD")
+        assert (gold.instrument_key, gold.display_unit) == ("GCUSD.XNYS", None)
+        # A fund's ticker can end in USX too, and is quoted in dollars.
+        assert to_canonical("DFUSX").display_unit is None
 
     @pytest.fixture
     def fresh_registry(self):
