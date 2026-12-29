@@ -7,11 +7,15 @@ import { queryKeys } from '@/lib/queryKeys';
 
 /** The tab's code does not arrive the first time, as when the connection drops. */
 const { asks } = vi.hoisted(() => ({ asks: { count: 0 } }));
-vi.mock('@/lib/importAgain', () => ({
-  importAgain: <T,>(load: () => Promise<T>) => (String(load).includes('embedParts')
-    ? () => ((asks.count += 1) === 1 ? Promise.reject(new Error('dropped')) : load())
-    : load),
-}));
+vi.mock('@/lib/importAgain', async (importOriginal) => {
+  // The real one around it, since the page and its embed ask at once and share that ask.
+  const { importAgain } = await importOriginal<typeof import('@/lib/importAgain')>();
+  return {
+    importAgain: <T,>(load: () => Promise<T>) => importAgain(String(load).includes('embedParts')
+      ? () => ((asks.count += 1) === 1 ? Promise.reject(new Error('dropped')) : load())
+      : load),
+  };
+});
 
 import { PackTabEmbed, usePackTabOffered } from '..';
 
