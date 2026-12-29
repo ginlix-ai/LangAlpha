@@ -51,17 +51,21 @@ export function ReplayShapeMeasure({ store, measure }: { store: ChartReplayViewS
   return null;
 }
 
+/** For the model: where a chart in replay stops, and whether the bars after it show greyed ("Show future") or not at all. */
+export function replayStop(view: ChartReplayView): string {
+  const after = view.showFuture ? 'the bars after it are drawn greyed out (Show future is on)' : 'the bars after it are hidden';
+  return `Bar replay: the chart stops at ${view.at ?? 'a past bar'}; ${after}, and the figures here are as of that bar.`;
+}
+
 /**
- * A capture's lines for a chart in replay, for the model: where the chart
- * stops, whether the bars after it show greyed ("Show future") or not at
- * all, and the quote as of that bar. Null while the chart is live. Pinned
- * to en-US digits, as prompt text rather than display.
+ * A capture's lines on the quote as of a replay's bar, for the model. Null
+ * while the chart is live. Pinned to en-US digits, as prompt text rather
+ * than display.
  */
 export function describeReplay(view: ChartReplayView | null, live: StockQuoteModel): string[] | null {
   if (!view) return null;
   const replayed = view.quote(live);
-  const after = view.showFuture ? 'the bars after it are drawn greyed out (Show future is on)' : 'the bars after it are hidden';
-  const lines = [`Bar replay: the chart stops at ${view.at ?? 'a past bar'}; ${after}, and the figures here are as of that bar.`];
+  const lines: string[] = [];
   if (replayed.fiftyTwoWeekHigh != null) lines.push(`52-week high: ${replayed.fiftyTwoWeekHigh}`);
   if (replayed.fiftyTwoWeekLow != null) lines.push(`52-week low: ${replayed.fiftyTwoWeekLow}`);
   if (replayed.price != null) {

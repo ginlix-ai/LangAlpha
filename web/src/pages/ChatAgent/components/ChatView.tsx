@@ -222,6 +222,11 @@ const TRANSCRIPT_SCROLL = 'h-full w-full *:[scrollbar-gutter:stable_both-edges]'
 // is the column's mark, which the scroll code (resolveScrollContent) and the
 // e2e probes find it by.
 const BESIDE_MINIMAP: React.CSSProperties = { maxWidth: 'min(48rem, calc(100% - 3rem))' };
+
+/** Whether a navigation brings a message to send at once: cards or files alone are one with no text. */
+const carriesSend = (state: LocationState | null | undefined): boolean =>
+  !!(state?.initialMessage || state?.hiddenOpener || state?.additionalContext?.length);
+
 function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName: initialWorkspaceName, isActive = true, onThreadResolved, warmingState = false }: ChatViewProps): React.ReactElement | null {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
@@ -264,7 +269,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // rather than frozen: a new chat's view stays cached while unsent, and the
   // next one takes it up.
   const landingNav =
-    isActive && threadId === '__default__' && (state?.initialMessage || state?.hiddenOpener) ? state : null;
+    isActive && threadId === '__default__' && carriesSend(state) ? state : null;
   const subagentsLanding = landingNav
     ? { key: location.key, allowed: typeof landingNav.subagentsAllowed === 'boolean' ? landingNav.subagentsAllowed : null }
     : null;
@@ -1585,7 +1590,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     // Handle regular message flow. The welcome flow's opening turn goes this
     // way too, and when it asks the agent where to start it has no message of
     // its own: a hidden opener, sent with an empty one.
-    if ((location.state?.initialMessage || location.state?.hiddenOpener) && !initialMessageSentRef.current) {
+    if (carriesSend(location.state) && !initialMessageSentRef.current) {
       // Merge state.skills (names) into additionalContext as skill entries,
       // so hidden skills preloaded upstream (e.g. chart-annotation from
       // MarketView) stay active in the thread this send starts.
@@ -1662,8 +1667,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     if (kickoffShown) markHandoffReady();
   }, [kickoffShown]);
 
-  // Re-seed the composer from navigation state when there's no
-  // initialMessage (the auto-send branch above already consumes them inline).
+  // Re-seed the composer from navigation state that carries no send (the
+  // auto-send branch above already consumes them inline).
   // Used by the ContextOverflowPill click handoff: dashboard → /chat with
   // queued widget cards but no auto-send. And by Plugins → Subagents' "Create
   // with the agent", which hands it a sentence to finish rather than send.
@@ -1678,7 +1683,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     const navState = location.state as LocationState | null;
     const snaps = navState?.widgetSnapshots;
     const draft = navState?.draftMessage;
-    if ((!snaps?.length && !draft) || navState?.initialMessage) return;
+    if ((!snaps?.length && !draft) || carriesSend(navState)) return;
     reseededKeyRef.current = location.key;
     snaps?.forEach((s) => chatInputRef.current?.addWidgetSnapshot(s));
     if (draft && navState?.draftAppend) chatInputRef.current?.giveBack(draft);

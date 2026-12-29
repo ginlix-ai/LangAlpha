@@ -1,8 +1,8 @@
 /**
  * The workspace page's composer starts its thread in the chat view, so the
  * Subagents pick the composer holds rides the navigation there, Home's
- * included. Rendered with the real composer; only the data around it is
- * stubbed.
+ * included, and so do the cards added to it. Rendered with the real composer;
+ * only the data around it is stubbed.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -10,6 +10,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ChatInputRegistry, ContextBus } from '@/lib/contextBus';
 import { queryKeys } from '@/lib/queryKeys';
+import type { LocationState } from '../chatView/types';
 
 const mocks = vi.hoisted(() => ({ workspaceId: '7f3c1e2a-9b4d-4c6e-8a1f-2d3b4c5e6f70', isHome: false }));
 const WORKSPACE_ID = mocks.workspaceId;
@@ -49,8 +50,11 @@ vi.mock('@/hooks/usePreferences', async () => {
 
 import ThreadGallery from '../ThreadGallery';
 
+let arrived: LocationState | null = null;
+
 function ChatPage() {
-  const state = useLocation().state as { subagentsAllowed?: boolean; workspaceId?: string } | null;
+  const state = useLocation().state as (LocationState & { workspaceId?: string }) | null;
+  arrived = state;
   return (
     <div data-testid="chat-page" data-workspace={state?.workspaceId}>
       {String(state?.subagentsAllowed)}
@@ -123,5 +127,24 @@ describe('ThreadGallery: the Subagents toggle', () => {
     const page = await screen.findByTestId('chat-page');
     expect(page).toHaveAttribute('data-workspace', WORKSPACE_ID);
     expect(page).toHaveTextContent('false');
+  });
+
+  it.each(['What do you make of this?', ''])('carries a chart card into the new thread, sent with %j', async (text) => {
+    renderGallery();
+    await screen.findByRole('textbox');
+    const card = {
+      widget_type: 'chat.chart', widget_id: 'chart-1', label: 'SPY · 1D', captured_at: '2026-12-29T12:00:00Z',
+      text: 'Chart: SPY, Daily', data: {}, image_jpeg_data_url: 'data:image/png;base64,iVBORw==',
+    };
+    act(() => ContextBus.attach(card));
+    await send(text);
+
+    await screen.findByTestId('chat-page');
+    expect(arrived?.initialMessage).toBe(text);
+    expect(arrived?.widgetSnapshots).toEqual([card]);
+    expect(arrived?.additionalContext).toMatchObject([
+      { type: 'widget', widget_id: 'chart-1', text: 'Chart: SPY, Daily' },
+      { type: 'image', data: card.image_jpeg_data_url },
+    ]);
   });
 });

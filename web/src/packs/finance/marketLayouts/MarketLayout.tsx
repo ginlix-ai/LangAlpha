@@ -15,7 +15,7 @@ import { PaneHeading, type StudyChange } from './PaneHeading';
 import { PaneRows } from './PaneRows';
 import { PaneInterval } from './PaneInterval';
 import { useLocale } from '@/hooks/useLocale';
-import { listenForCapture } from './captureLayout';
+import { listenForCapture } from '../chartCapture/captureChart';
 import { useTheme } from '@/contexts/ThemeContext';
 import { day, isCandlePane, lastSession, paneSeries, paneContext } from './paneSeries';
 import type { Entry } from './library';
@@ -163,11 +163,6 @@ function LayoutCharts({ plan, onTimeframe, onFeeds, onStyle, onStudy, sharedBenc
     observer.observe(grid);
     return () => observer.disconnect();
   }, [captureRef, hasCandles, showPanes]);
-  // Returning to the same dates mid-capture still invalidates the panel pixels.
-  useLayoutEffect(() => {
-    const root = captureRef.current;
-    if (root) root.dataset.navigation = String(Number(root.dataset.navigation ?? 0) + 1);
-  }, [captureRef, manualWindows, linked, ranges, clicked, selection?.from, selection?.to, layout, theme, locale]);
   const views = liveViews.map((live, i) => replayViewport(axes[i], live, symbol,
     clicked && axes[i].timeframe === timeframe ? undefined : plan.panes[i].replay));
   const cursorSeries = (index: number) => {
@@ -261,7 +256,7 @@ function LayoutCharts({ plan, onTimeframe, onFeeds, onStyle, onStudy, sharedBenc
   return (
     <>
       {!snapshot && nearStart.map(axis => <Backfill key={axis.timeframe} axis={axis} />)}
-      <div className="layout-viewport" ref={captureRef}
+      <div className="layout-viewport" ref={captureRef} data-view={viewId} data-timeframes={plan.intervals.join(' ')}
         data-version={entry && (entry.layout === layout
           ? `${entry.id} revision ${entry.revision} updated_at ${entry.updated_at}` : 'Unsaved local edits')}
         data-selection={historical && selection ? selection.panel : undefined}

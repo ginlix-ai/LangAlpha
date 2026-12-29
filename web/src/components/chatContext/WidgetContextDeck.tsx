@@ -9,7 +9,7 @@ import { MCP_APP_CONTEXT_TYPE, SHOW_WIDGET_CONTEXT_TYPE } from '@/lib/chatContex
  *  always gets the same glyph in both surfaces. */
 export function pickWidgetIcon(widgetType: string): React.ComponentType<{ className?: string }> {
   if (widgetType === SHOW_WIDGET_CONTEXT_TYPE || widgetType === MCP_APP_CONTEXT_TYPE) return MousePointerClick;
-  if (widgetType.startsWith('markets.chart') || widgetType.startsWith('markets.miniChart')) return BarChart3;
+  if (/\.(chart|miniChart)/.test(widgetType)) return BarChart3;
   if (widgetType.startsWith('news.')) return Newspaper;
   if (widgetType.startsWith('tv.')) return LayoutGrid;
   if (widgetType.startsWith('watchlist.') || widgetType.startsWith('portfolio') || widgetType.startsWith('personal.')) return ListOrdered;

@@ -45,6 +45,8 @@ export interface UseLayerFramingArgs {
   layers: readonly StoredChartLayer[];
   /** The chart's key: a show request for it is this chart's to take. */
   chartKey: ChartKey | null;
+  /** The chart's name on this page, which its view carries. */
+  viewId: string;
   symbol: string;
   interval: string;
   theme: 'light' | 'dark';
@@ -96,6 +98,7 @@ export function useLayerFraming({
   grid,
   layers,
   chartKey,
+  viewId,
   symbol,
   interval,
   theme,
@@ -134,6 +137,7 @@ export function useLayerFraming({
     if (!chart || !el) return null;
     const rect = el.getBoundingClientRect();
     return buildChartView({
+      id: viewId,
       symbol,
       interval,
       theme,

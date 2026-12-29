@@ -50,7 +50,8 @@ type ViewInfo = {
   height: number;
 };
 
-export type SingleChartView = ViewInfo & { from: string; to: string; settings: ChartSettings; layout?: undefined };
+/** `id` is the chart on this page, for the agent to ask a live picture of; a layout's is `layout.id`. */
+export type SingleChartView = ViewInfo & { id: string; from: string; to: string; settings: ChartSettings; layout?: undefined };
 // A layout can have healthy panes even when the primary interval has no bars.
 export type ChartView = SingleChartView | (ViewInfo & { layout: LayoutWindow } & (
   { from: string; to: string } | { from: null; to: null }

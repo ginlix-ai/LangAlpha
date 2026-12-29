@@ -71,7 +71,7 @@ export interface QuoteMention extends QuoteContext {
 
 /**
  * What goes out beside the draft without being a word of it: a long paste, a
- * live chart's hint, a sheet range. A range's `locator` is where in the file it
+ * question on a chart's layer, a sheet range. A range's `locator` is where in the file it
  * came from, in the file's own vocabulary (`Model!B4:D9`). Fragment syntax
  * without the `#`, so `@path#locator` round-trips back through `parseFragment`
  * as a link the agent can answer with.
@@ -94,6 +94,9 @@ export type ContextPayload =
   /** Images for the next message and words for the draft. `files` is empty when
    *  only an image's address is known. */
   | { kind: 'attachment'; files: File[]; text?: string }
+  /** A card for the deck: a picture and what it shows, sent and removed together. The
+   *  send waits while it is being made; null, where it could not be, adds none. */
+  | { kind: 'card'; card: Promise<WidgetContextSnapshot | null> }
   | ChipContext;
 
 export interface SlashCommand {

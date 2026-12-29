@@ -23,7 +23,8 @@ import type { Freshness } from '@/types/market';
 import { displayOverrideFromHit, type SymbolDisplayOverride } from '@/lib/displayName';
 import { displaySpelling } from '@/lib/bars/exchanges';
 
-import MarketChart from './MarketChart';
+import MarketChart, { type ChartSnapshot, type MarketChartHandle } from './MarketChart';
+import { captureLayout } from '@/packs/finance/chartCapture/captureChart';
 import { LayoutSurface } from '@/packs/finance/marketLayouts/LayoutSurface';
 import { LayoutPicker } from '@/packs/finance/marketLayouts/LayoutPicker';
 import { useLayoutLibrary, type Library } from '@/packs/finance/marketLayouts/useMarketLayouts';
@@ -37,10 +38,19 @@ import { useChartLegendSlots } from '../hooks/useChartLegendSlots';
 interface LayoutTab {
   spec: { layoutId?: string };
   select: (id?: string) => void;
-  contextRef: React.RefObject<(() => string) | null>;
+}
+
+/** What is on screen on a surface: the picture, and what it shows in words. */
+export interface SurfaceSnapshot extends ChartSnapshot {
+  /** The layout's name, on one. It has no span: each of its panes has its own. */
+  layout?: string;
+  /** Its panes' intervals. */
+  timeframes?: string[];
 }
 
 interface MarketChartSurfaceProps {
+  /** Takes a picture of the surface as it is; null while it shows no chart, and it rejects where one cannot be drawn. */
+  snapshotRef?: React.Ref<() => Promise<SurfaceSnapshot | null>>;
   layoutTab?: LayoutTab;
   symbol: string;
   /** Initial chart interval (e.g. '1day'); switchable in place via the toolbar. */
@@ -82,6 +92,7 @@ function MarketChartSurfaceInner({
   embedded = false,
   library,
   layoutTab,
+  snapshotRef,
 }: MarketChartSurfaceProps & { library?: Library }): React.ReactElement {
   const {
     prices: wsPrices,
@@ -92,6 +103,15 @@ function MarketChartSurfaceInner({
   } = useMarketDataWSContext();
 
   const captureRef = React.useRef<HTMLDivElement>(null);
+  const contextRef = React.useRef<(() => string) | null>(null);
+  const chartRef = React.useRef<MarketChartHandle>(null);
+  const onLayout = !!library?.keyId && !!layoutTab && !replay;
+  const layoutName = library?.layout?.name;
+  React.useImperativeHandle(snapshotRef, () => async () => {
+    if (!onLayout) return await chartRef.current?.snapshot() ?? null;
+    if (!captureRef.current) return null;
+    return { ...await captureLayout(captureRef.current, () => contextRef.current?.()), layout: layoutName };
+  }, [onLayout, layoutName]);
   const trail = library ? <><LayoutPicker library={library} />{headerActions}</> : headerActions;
   const [selectedInterval, setSelectedInterval] = useState<string>(timeframe);
   // The tab owns the timeframe: a card opened at 1min onto a tab showing 1day
@@ -181,10 +201,11 @@ function MarketChartSurfaceInner({
       }}
     >
       <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', padding: PADDING }}>
-        {library?.keyId && layoutTab && !replay ? (
-          <LayoutSurface library={library} symbol={symbol} contextRef={layoutTab.contextRef} captureRef={captureRef}
+        {library && onLayout ? (
+          <LayoutSurface library={library} symbol={symbol} contextRef={contextRef} captureRef={captureRef}
             lead={legend.toolbarLead} trail={trail} stats={legend.toolbarSubrow} />
         ) : <MarketChart
+          ref={chartRef}
           symbol={symbol}
           interval={selectedInterval}
           workspaceId={workspaceId ?? null}

@@ -81,6 +81,21 @@ export function snapshotSendParts(snapshots: WidgetContextSnapshot[] | null | un
     : { contexts: [], options: {} };
 }
 
+/** Route state past this (about 5 MB) risks a failed navigation, which would lose the message. */
+const MAX_ROUTE_CARDS_BYTES = 5 * 1024 * 1024;
+
+/**
+ * `snapshotSendParts` for a send that a page hands to the chat as route
+ * state. Cards too big for it are left out of the bubble alone: their
+ * `contexts` still carry them to the agent.
+ */
+export function snapshotRouteParts(snapshots: WidgetContextSnapshot[] | null | undefined): WidgetSendParts {
+  const parts = snapshotSendParts(snapshots);
+  if (!snapshots?.length || new Blob([JSON.stringify(snapshots)]).size <= MAX_ROUTE_CARDS_BYTES) return parts;
+  console.warn('Context cards are too large for route state; the message goes without them in its bubble');
+  return { ...parts, options: {} };
+}
+
 /**
  * A widget's call as the parts of a send, the channel the dashboard's
  * "+ to context" cards ride: the model reads its data beside the text, and the

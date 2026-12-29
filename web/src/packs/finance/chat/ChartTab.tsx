@@ -1,17 +1,21 @@
-import React, { Suspense, useCallback, useEffect, useMemo } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, TextSelect } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { withCopy } from '@/i18n';
 import { ChartComposerContext } from '@/components/chart/chartComposer';
 import { chartParts } from '@/lib/bars/chartId';
 import { ChartToolButton } from '@/pages/MarketView/components/ChartToolButton';
-import { useChartReplayView } from '../replay/chartReplayView';
 import { Button } from '@/components/ui/button';
+import { Loader } from '@/components/ui/loader';
 import { TextShimmer } from '@/components/ui/text-shimmer';
 import { QuoteListDrawer } from '@/pages/MarketView/components/quoteList/QuoteListDrawer';
 import type { PackTabProps } from '@/packs/slots/filePanel';
 import type { ReplayRequest } from '@/packs/finance/replay/useChartReplay';
 import { useReplayFeed } from '@/packs/finance/replay/useReplayFeed';
+import type { SurfaceSnapshot } from '@/pages/MarketView/components/MarketChartSurface';
+import { useLocale } from '@/hooks/useLocale';
+import { useToast } from '@/components/ui/use-toast';
+import { chartCard } from './chartCard';
 import { chartTicker, type ChartSpec } from './chartTabKind';
 import './ChartTab.css';
 
@@ -36,9 +40,7 @@ const MarketChartSurface = React.lazy(withCopy(
 export function ChartTab({ spec, tabId: id, workspaceId, onChange, onRetarget, onAddContext, onOpenPage, commentUi, active, fixedView }: PackTabProps<ChartSpec>): React.ReactElement {
   const { t } = useTranslation();
   const { symbol, timeframe, layoutId } = spec;
-  // A chip stays tied to the surface it was added from, even if the tab is retargeted.
-  const layoutContext = useMemo(() => ({ symbol, layoutId, current: null as (() => string) | null }), [symbol, layoutId]);
-  // A layout draws no replay, so picking one leaves the replay the tab was in.
+  const snapshotRef = useRef<() => Promise<SurfaceSnapshot | null>>(null);
   const selectLayout = useCallback((id?: string) => {
     const { replay: _left, ...rest } = spec;
     onChange(id ? { ...rest, layoutId: id } : { ...spec, layoutId: undefined });
@@ -46,18 +48,25 @@ export function ChartTab({ spec, tabId: id, workspaceId, onChange, onRetarget, o
   // An artifact from another workspace opens on that workspace's drawings; a page about no workspace has none.
   const chartWorkspaceId = spec.workspaceId || workspaceId || undefined;
 
-  // The chart is a live view, so the context it hands over is a pointer to
-  // what the user is looking at, not a copy of the data behind it.
+  // The picture is taken as the reader asks, so what goes out is what they
+  // were looking at, wherever the chart has moved by the time they send.
+  const locale = useLocale();
+  const { toast } = useToast();
+  const [capturing, setCapturing] = useState(false);
   const addToContext = useCallback(() => {
-    const added = layoutContext.current?.() ?? t('filePanel:chartContextHint', { symbol, timeframe: layoutId ? t('marketView:layouts.picker') : timeframe });
-    onAddContext?.({
-      kind: 'chip',
-      source: 'chart',
-      label: `${symbol} · ${layoutId ? t('marketView:layouts.picker') : timeframe}`,
-      // The composer reads this when sending. Keep the original if the tab closed.
-      get snippet() { return layoutContext.current?.() ?? added; },
-    });
-  }, [onAddContext, symbol, timeframe, layoutId, layoutContext, t]);
+    const picture = async () => {
+      setCapturing(true);
+      const image = await snapshotRef.current?.().catch((error: unknown) => {
+        console.error('Chart capture failed:', error);
+        return null;
+      });
+      setCapturing(false);
+      if (image) return chartCard({ symbol, timeframe, image, locale });
+      toast({ variant: 'destructive', title: t('context.quote.imageFailed') });
+      return null;
+    };
+    onAddContext?.({ kind: 'card', card: picture() });
+  }, [onAddContext, symbol, timeframe, locale, t, toast]);
 
   // The toolbar's interval switch is remembered on the tab, so coming back to
   // the chart finds it where it was left.
@@ -133,7 +142,9 @@ export function ChartTab({ spec, tabId: id, workspaceId, onChange, onRetarget, o
     <>
       <QuoteListDrawer symbol={symbol} onPick={onSwitchSymbol} />
       {onAddContext && (
-        <AddToContextButton onAdd={addToContext} requested={!!replay} />
+        <ChartToolButton onClick={addToContext} disabled={capturing} aria-busy={capturing} title={t('filePanel:addChartToContext')}>
+          {capturing ? <Loader size={14} aria-hidden="true" /> : <TextSelect size={14} />}
+        </ChartToolButton>
       )}
       {onOpenPage && (
         <ChartToolButton onClick={openInMarketView} title={t('filePanel:openInMarketView')}>
@@ -141,7 +152,7 @@ export function ChartTab({ spec, tabId: id, workspaceId, onChange, onRetarget, o
         </ChartToolButton>
       )}
     </>
-  ), [symbol, onSwitchSymbol, onAddContext, addToContext, replay, onOpenPage, openInMarketView, t]);
+  ), [symbol, onSwitchSymbol, onAddContext, addToContext, capturing, onOpenPage, openInMarketView, t]);
 
   const shownTimeframe = feedInterval ?? timeframe;
   // One wait for the account and then for the chart's own code, so the pane is never blank.
@@ -165,7 +176,8 @@ export function ChartTab({ spec, tabId: id, workspaceId, onChange, onRetarget, o
             headerActions={headerActions}
             comments={comments}
             // A layout draws no replay, so on a page about one there are none to pick.
-            layoutTab={fixedView && replay ? undefined : { spec, select: selectLayout, contextRef: layoutContext }}
+            layoutTab={fixedView && replay ? undefined : { spec, select: selectLayout }}
+            snapshotRef={snapshotRef}
             replay={replayRequest}
             active={active}
             embedded={fixedView}
@@ -176,25 +188,4 @@ export function ChartTab({ spec, tabId: id, workspaceId, onChange, onRetarget, o
   );
   // A page's own chat, if it has one, is not this chart's: it takes no ask from it and reads no view of it.
   return fixedView ? <ChartComposerContext value={null}>{pane}</ChartComposerContext> : pane;
-}
-
-/**
- * The chip hands the agent a pointer to the live chart, which a replay is not
- * showing, so while the tab asks for a replay (its feed still loading
- * included) or the chart replays, the button stays put and says why it does
- * nothing. It reads a replay started on the chart itself from the chart.
- */
-function AddToContextButton({ onAdd, requested }: { onAdd: () => void; requested: boolean }): React.ReactElement {
-  const { t } = useTranslation();
-  const replaying = useChartReplayView() != null || requested;
-  return (
-    <ChartToolButton
-      onClick={replaying ? undefined : onAdd}
-      aria-disabled={replaying || undefined}
-      className={replaying ? 'chart-tool-btn--unavailable' : undefined}
-      title={t(replaying ? 'filePanel:addChartToContextReplay' : 'filePanel:addChartToContext')}
-    >
-      <TextSelect size={14} />
-    </ChartToolButton>
-  );
 }

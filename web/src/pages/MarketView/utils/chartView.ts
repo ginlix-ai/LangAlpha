@@ -20,6 +20,7 @@ import type { LogicalFrame } from './layerFrame';
  * nearest bar or slot, so a snapshot framed from it is within half a bar.
  */
 export function buildChartView({
+  id,
   symbol,
   interval,
   theme,
@@ -30,6 +31,7 @@ export function buildChartView({
   height,
   settings,
 }: {
+  id: string;
   symbol: string;
   interval: string;
   theme: 'dark' | 'light';
@@ -64,6 +66,7 @@ export function buildChartView({
     width: w,
     height: h,
     settings,
+    id,
   };
 }
 

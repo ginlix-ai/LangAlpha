@@ -113,6 +113,8 @@ export interface ChartLayerIntegrationArgs {
   barsRef: RefObject<readonly unknown[]>;
   chartData: readonly Bar[];
   chartKey: ChartKey | null;
+  /** The chart's name on this page, which its view carries. */
+  viewId: string;
   symbol: string;
   interval: string;
   theme: string;
@@ -143,6 +145,7 @@ export function useChartLayerIntegration({
   barsRef,
   chartData,
   chartKey,
+  viewId,
   symbol,
   interval,
   theme,
@@ -162,6 +165,7 @@ export function useChartLayerIntegration({
     grid: render.grid,
     layers: visible,
     chartKey,
+    viewId,
     symbol,
     interval,
     theme: layerTheme,

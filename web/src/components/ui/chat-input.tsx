@@ -451,6 +451,8 @@ function ChatInput({
 
   const hasSpeeds = offeredSpeeds(pillMeta).length > 0;
 
+  // Pictures handed over that are still being taken: the send waits for them.
+  const [cardsComing, setCardsComing] = useState(0);
   // Widget context deck state. Snapshots arrive via ContextBus.attach (when
   // the user clicks "+" on any widget on the page) or via addWidgetSnapshot
   // (when re-seeding from location.state after a navigate). Each input
@@ -576,7 +578,7 @@ function ChatInput({
     },
     addContext(ctx) {
       // Dictation rewrites the draft from what it held when it started.
-      if (ctx.kind !== 'chip') abandonListening();
+      if (ctx.kind !== 'chip' && ctx.kind !== 'card') abandonListening();
       switch (ctx.kind) {
         case 'file':
           // Its `@path` is a word of the draft, beside the mention.
@@ -593,6 +595,16 @@ function ChatInput({
         case 'chip':
           addMention(ctx);
           break;
+        case 'card': {
+          const from = latestSend.current.draft.threadId;
+          setCardsComing((n) => n + 1);
+          void ctx.card.catch(() => null).then((card) => {
+            setCardsComing((n) => n - 1);
+            // Made for another conversation's draft, it is not this one's.
+            if (card && latestSend.current.draft.threadId === from) setWidgetSnapshots((prev) => [...prev, card]);
+          });
+          break;
+        }
         case 'attachment': {
           const { files, text } = ctx;
           if (files.length) handleFiles(files);
@@ -763,10 +775,10 @@ function ChatInput({
   const hasContent = message.trim() || attachedFiles.length > 0 || !!chartImage || chips.length > 0 || widgetSnapshots.length > 0 || hasExternalContext;
   // A file still uploading has nothing to send yet, and a failed one is never
   // dropped unseen: either holds the send until it is ready or removed, and
-  // says so. A draft's files still on their way back hold it too, for the
-  // moment that takes.
+  // says so. A draft's files still on their way back hold it too, as does a
+  // card still being made, for the moment that takes.
   const uploadsHold = uploadingCount > 0 || failedCount > 0;
-  const filesHold = aside !== '' && (uploadsHold || restoringFiles);
+  const filesHold = aside !== '' && (uploadsHold || restoringFiles || cardsComing > 0);
   const canSend = !!hasContent && !disabled && !filesHold && (!sendHeld || startsSideChat);
 
   // Only over a box with nothing in it at all, and only where a send would
