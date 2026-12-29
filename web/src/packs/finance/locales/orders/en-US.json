@@ -129,6 +129,7 @@
     "reviewThread": "Review in the conversation",
     "technical": "Technical details",
     "failureKind": "Failure",
+    "failureMessage": "Original message",
     "failureCode": "Failure code",
     "route": "Route: {{key}}",
     "target": "Target order",

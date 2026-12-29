@@ -309,6 +309,12 @@ describe('OrderReceiptCard', () => {
     expect(failure.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
   });
 
+  it('words a refusal of our own, and shows no code to look up', () => {
+    const failure = { kind: 'policy', code: 'not_approved', message: 'Refused: this order (place) was not approved, so it was not sent.' };
+    renderWithProviders(<OrderReceiptCard artifact={artifactWith({ status: 'refused', failure })} />);
+    expect(screen.getByTestId('order-failure').textContent).toBe('toolArtifact:directTool.orderFailure.notApproved');
+  });
+
   it('hides sizes and prices while the dashboard is hiding values', () => {
     localStorage.setItem('portfolio_values_hidden', 'true');
     renderWithProviders(
@@ -637,10 +643,10 @@ describe('orderOutcomeView', () => {
     ).toBe(false);
   });
 
-  it('falls back to the failure kind when there is no message', () => {
+  it('keeps the kind of failure where there is no message', () => {
     expect(
       orderOutcomeView({ status: 'failed', failure: { kind: 'transport' } }, null, SHOWN).failure,
-    ).toEqual({ message: 'transport', code: null });
+    ).toEqual({ kind: 'transport', message: null, code: null });
   });
 });
 

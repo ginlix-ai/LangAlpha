@@ -1,6 +1,8 @@
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { orderAmount, orderCurrency } from '@/components/orders/format';
+import { orderFailureText } from '@/components/orders/failure';
 import { OrderActionLink } from '@/components/orders/OrderActionLink';
 import { orderStatusTone, type OrderStatusTone } from '@/components/orders/OrderStatusPill';
 import { clockOrDate } from '@/lib/format';
@@ -20,8 +22,8 @@ const TONE: Record<OrderStatusTone, string | undefined> = {
 };
 
 /** The reason without the prefix the gate writes for the agent, which the verdict beside it already says. */
-function failureText(attempt: OrderAttempt): string {
-  return attempt.failure?.message?.replace(/^Refused:\s*/, '') ?? '';
+function failureText(t: TFunction, attempt: OrderAttempt): string {
+  return orderFailureText(t, attempt).replace(/^Refused:\s*/, '');
 }
 
 /**
@@ -98,7 +100,7 @@ export function OrderOutcome({
       </>
     );
   }
-  const detail = order.status === 'filled' ? fill : asOf || quantity || failureText(order);
+  const detail = order.status === 'filled' ? fill : asOf || quantity || failureText(t, order);
   return (
     <>
       <span

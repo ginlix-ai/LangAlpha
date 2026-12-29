@@ -19,7 +19,7 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from src.packs.finance.order_governance import RECEIPT_KEY
-from src.server.services.brokerage_orders import Failure
+from src.server.services.brokerage_orders import AttemptStatus, Failure
 
 # The summary's fields, in the order a reader meets them. Anything the ledger
 # carries and this tuple does not name (``raw``, ``extras``, and the vendor,
@@ -218,7 +218,11 @@ def attempt_row_to_response(
         filled_qty=_opt_str(row.get("filled_qty")),
         avg_fill_price=_opt_str(row.get("avg_fill_price")),
         fees=_fees(row.get("fees")),
-        failure=_failure(row.get("failure")),
+        # On a call still out with the brokerage it is a refusal held for if the
+        # call comes back unsent, and it may not (``_refuse_unsent``).
+        failure=None
+        if row.get("status") == AttemptStatus.SUBMITTING
+        else _failure(row.get("failure")),
         parent_attempt_id=_opt_str(row.get("parent_attempt_id")),
         target_order=_summary(row.get("target_order_json")),
         amendments=[

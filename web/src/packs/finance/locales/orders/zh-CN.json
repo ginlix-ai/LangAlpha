@@ -129,6 +129,7 @@
     "reviewThread": "在对话中审批",
     "technical": "技术信息",
     "failureKind": "失败类别",
+    "failureMessage": "原始信息",
     "failureCode": "失败代码",
     "route": "路由：{{key}}",
     "target": "目标订单",

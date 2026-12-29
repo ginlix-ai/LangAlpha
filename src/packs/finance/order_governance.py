@@ -187,7 +187,9 @@ class OrderLedger(Protocol):
         """
         ...
 
-    async def refuse(self, attempt_id: str, reason: str) -> dict[str, Any] | None:
+    async def refuse(
+        self, attempt_id: str, reason: str, *, code: str | None = None
+    ) -> dict[str, Any] | None:
         """End an attempt that will never reach a vendor, and receipt it.
 
         A refusal ends an order as much as a fill does, and the message
@@ -453,7 +455,7 @@ class OrderGovernanceMiddleware(AgentMiddleware):
                     f"Refused: this order ({_order_phrase(stamp)}) was not "
                     "approved, so it was not sent."
                 )
-                receipt = await self._ledger.refuse(attempt_id, reason)
+                receipt = await self._ledger.refuse(attempt_id, reason, code="not_approved")
             messages.append(self._blocked(call, stamp, reason, receipt))
 
         # A refused call keeps its declaration, the way the stock approval

@@ -23,7 +23,7 @@ export function DisconnectedNotice({ vendor }: { vendor: string }) {
   const { t } = useTranslation();
   const vendorLabel = useDirectToolVendorLabel(vendor);
   return (
-    <NoticePanel icon={Unplug} tone="warning" role="status" className="orders-notice" actions={<Reconnect />}>
+    <NoticePanel icon={Unplug} tone="warning" role="status" className="orders-notice sm:items-center" actions={<Reconnect />}>
       {t('orders:stale.disconnectedList', { vendor: vendorLabel })}
     </NoticePanel>
   );

@@ -337,3 +337,13 @@ async def test_an_open_order_says_when_its_brokerage_is_disconnected(client, pat
 
     assert await reason("connected") is None
     assert await reason("revoked") == "disconnected"
+
+
+@pytest.mark.parametrize(("status", "said"), [("submitting", None), ("refused", "connection_changed")])
+async def test_a_refusal_held_for_a_call_still_out_is_not_told_as_one(client, status, said):
+    """The connection changed under it, and the brokerage may yet have taken the order."""
+    failure = {"kind": "policy", "code": "connection_changed", "message": "so it was not sent"}
+    row = _row(status=status, failure=failure)
+    with patch(_GET, new=AsyncMock(return_value=row)):
+        body = (await client.get(f"/api/v1/orders/{_ATTEMPT}")).json()
+    assert (body["failure"] or {}).get("code") == said

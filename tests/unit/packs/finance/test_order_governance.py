@@ -79,7 +79,7 @@ class _FakeLedger:
         self.attempts: dict[tuple[str, str], str] = {}
         self.status: dict[str, str] = {}
         self.decided: list[tuple[str, str, str | None]] = []
-        self.refused: list[tuple[str, str]] = []
+        self.refused: list[tuple[str, str | None]] = []
         self.consumed: list[str] = []
         self.completed: list[tuple[str, ToolMessage]] = []
         self.declined: list[tuple[str, ...]] = []
@@ -136,8 +136,8 @@ class _FakeLedger:
         self.status[attempt_id] = "failed" if result.status == "error" else "submitted"
         return Settled(self._receipt(attempt_id), self.note)
 
-    async def refuse(self, attempt_id, reason) -> dict[str, Any] | None:
-        self.refused.append((attempt_id, reason))
+    async def refuse(self, attempt_id, reason, *, code=None) -> dict[str, Any] | None:
+        self.refused.append((attempt_id, code))
         self.status[attempt_id] = "refused"
         return self._receipt(attempt_id)
 
@@ -278,7 +278,7 @@ async def test_a_missing_decision_is_a_refusal(monkeypatch):
     out = await mw.aafter_model(_state(), None)
 
     assert ledger.decided == []
-    assert [a for a, _ in ledger.refused] == ["att-1"]
+    assert ledger.refused == [("att-1", "not_approved")]
     assert [c["id"] for c in out["messages"][0].tool_calls] == ["call-1"]
     blocked = out["messages"][1]
     assert "was not approved" in blocked.content
@@ -293,7 +293,7 @@ async def test_an_empty_answer_is_a_refusal(monkeypatch):
 
     out = await mw.aafter_model(_state(), None)
 
-    assert [a for a, _ in ledger.refused] == ["att-1"]
+    assert ledger.refused == [("att-1", "not_approved")]
     assert [c["id"] for c in out["messages"][0].tool_calls] == ["call-1"]
 
 

@@ -501,9 +501,9 @@ describe('the orders page', () => {
 
   // Whether trying again risks a second order turns on this.
   it('says an order was sent only once it left for the broker', async () => {
-    getOrder.mockResolvedValue(attempt({ dispatched_at: null, failure: { kind: 'transport', message: 'It never left.' } }));
+    getOrder.mockResolvedValue(attempt({ status: 'failed', dispatched_at: null, failure: { kind: 'transport', message: 'ConnectError' } }));
     const { unmount } = renderPage(`/orders?detail=order:${ATTEMPT}`);
-    await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('It never left.'));
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('could not reach the brokerage'));
     expect(screen.getByRole('dialog')).not.toHaveTextContent('Sent to');
     unmount();
     getOrder.mockResolvedValue(attempt({
@@ -564,6 +564,7 @@ describe('an order whose status is old', () => {
     expect(within(dialog).getByRole('status')).toHaveTextContent(/moomoo is disconnected. This order was last updated Sep \d/);
     expect(within(dialog).getByRole('link', { name: 'Reconnect' })).toBeInTheDocument();
     expect(within(dialog).queryByText('Waiting for moomoo')).toBeNull();
+    expect(within(dialog).getAllByRole('listitem').at(-1)).toHaveTextContent(/^Sent to moomoo/);
   });
 
   it('puts the status it last had before a change sent since', async () => {

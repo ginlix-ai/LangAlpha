@@ -132,6 +132,7 @@ class OrderAttemptLedger:
         approval_required = bool(stamp.get("approval"))
         parsed = self._parse_request(vendor, tool, args)
         problem = _argument_problem(vendor, stamp, args)
+        problem_code = "unclear_order"
         action, mode = order.get("action"), order.get("mode")
         if approval_mode := order.get("approval_mode"):
             if parsed is None or not parsed.action or not parsed.account_ref:
@@ -147,6 +148,7 @@ class OrderAttemptLedger:
                     except Exception:
                         logger.warning("[ORDERS] account mode unavailable for %s", vendor)
                         problem = "Could not verify the selected account's trading mode"
+                        problem_code = "account_unverified"
                 parsed = parsed.model_copy(
                     update={"mode": mode, "approval_mode": OrderMode(approval_mode)}
                 )
@@ -189,7 +191,9 @@ class OrderAttemptLedger:
                 key=(self._user_id, vendor, tool),
             )
             refused = await refuse_attempt(
-                attempt.attempt_id, f"{REFUSAL_PREFIX} {problem}. The order was not sent."
+                attempt.attempt_id,
+                f"{REFUSAL_PREFIX} {problem}. The order was not sent.",
+                code=problem_code,
             )
             if refused is not None:
                 attempt = attempt_row_to_response(refused)
@@ -295,8 +299,10 @@ class OrderAttemptLedger:
             return None
         return receipt_from_attempt(attempt_row_to_response(row))
 
-    async def refuse(self, attempt_id: str, reason: str) -> dict[str, Any] | None:
-        row = await refuse_attempt(attempt_id, reason)
+    async def refuse(
+        self, attempt_id: str, reason: str, *, code: str | None = None
+    ) -> dict[str, Any] | None:
+        row = await refuse_attempt(attempt_id, reason, code=code)
         if row is None:
             return None
         return receipt_from_attempt(attempt_row_to_response(row))
@@ -355,7 +361,9 @@ class OrderAttemptLedger:
                 attempt_id,
                 OrderOutcome(
                     status=AttemptStatus.FAILED,
-                    failure=Failure(kind="transport", message=str(e)),
+                    failure=Failure(
+                        kind="transport", code="execution_unavailable", message=str(e)
+                    ),
                 ),
             )
             return Refusal(
