@@ -24,6 +24,7 @@ import {
   subscribePersonalizationSnooze,
 } from './personalizationBanner';
 import { useOnboardingPrefs } from './useOnboardingPrefs';
+import { useFirstRunStamp } from './useFirstRunStamp';
 import { useFirstTurnThread } from './useFirstTurnThread';
 import { useThisMacTask } from './useThisMacTask';
 import { openingPathFor } from '@/lib/appRoutes';
@@ -31,7 +32,7 @@ import { useServerPacks } from '@/hooks/useServerPacks';
 import { WELCOME_PATH, isLegacyOnboardingSearch, legacyOnboardingTarget } from './welcome/paths';
 import { welcomeFor } from './registry/welcome';
 import { readMirror, type OnboardingMirror } from './mirror';
-import { ANNOUNCEMENTS, announcementsFor, deployedIntrosFor, deployedTasksFor, tasksFor } from './registry';
+import { announcementsFor, deployedIntrosFor, deployedTasksFor, tasksFor } from './registry';
 import { unseenReleases, latestReleaseVersion } from './engine/whatsNew';
 import {
   useOnboardingOrchestrator,
@@ -163,26 +164,11 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
 
   const unseen = useMemo(() => unseenReleases(prefs, announcements), [prefs, announcements]);
 
-  // Stamp first-run once prefs resolve, so brand-new users start "caught up"
-  // (page intros, not a What's-New backlog). It waits for the account too.
-  // After an in-place account switch the next account's prefs can land before
-  // its user row does, since the sign-in sync seeds them, and a stamp sent in
-  // that gap would land before `firstRun` below could read the first visit.
-  const firstRunStampedRef = useRef(false);
-  useEffect(() => {
-    if (isLoading || !userId || firstRunStampedRef.current) return;
-    if (prefs.firstRunAt === null) {
-      firstRunStampedRef.current = true;
-      // Re-arm on a refused or failed write so the stamp isn't lost for the
-      // whole session — the next prefs/route change retries it.
-      const accepted = ensureFirstRun(latestReleaseVersion(ANNOUNCEMENTS), {
-        onError: () => {
-          firstRunStampedRef.current = false;
-        },
-      });
-      if (!accepted) firstRunStampedRef.current = false;
-    }
-  }, [isLoading, userId, prefs.firstRunAt, ensureFirstRun]);
+  // The first-run stamp waits for the account as well as its prefs. After an
+  // in-place account switch the next account's prefs can land before its user
+  // row does, since the sign-in sync seeds them, and a stamp sent in that gap
+  // would land before `firstRun` below could read the first visit.
+  const restampFirstRun = useFirstRunStamp(!isLoading && prefs.firstRunAt === null ? userId : null, ensureFirstRun);
 
   // Whether the engine had never run for this account when its prefs first
   // loaded this session, which is what makes this visit the account's first.
@@ -330,11 +316,11 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
     mirrorRef.current = null;
     // Re-arm the first-run stamp so a reset behaves like a fresh user in this
     // session (caught-up What's-New stamp re-applies once the reset settles).
-    firstRunStampedRef.current = false;
+    restampFirstRun();
     setActiveIntroId(null);
     setPhase('idle');
     return true;
-  }, [resetAll]);
+  }, [resetAll, restampFirstRun]);
 
   // A new chat's first turn, which no intro pops over, and the welcome flow's
   // conversation, which the getting-started list stays out of too.
