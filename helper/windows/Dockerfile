@@ -10,6 +10,17 @@ RUN apt-get update -q \
       bash-completion fuse3 iproute2 less procps unzip xz-utils \
  && rm -rf /var/lib/apt/lists/* /var/log/* /var/cache/debconf/*-old
 
+# What the agent's browser loads and draws with. The person downloads the browser
+# itself from the app, and that brings no libraries. Nothing here drives Windows' own.
+RUN apt-get update -q \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
+      libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 \
+      libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 \
+      libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 \
+      libxkbcommon0 libxrandr2 xvfb \
+      fonts-liberation fonts-noto-color-emoji fonts-wqy-zenhei \
+ && rm -rf /var/lib/apt/lists/* /var/log/* /var/cache/debconf/*-old
+
 # For `la`, and for what the agent runs with npx.
 ARG NODE=v24.24.0
 RUN case "$(uname -m)" in \
