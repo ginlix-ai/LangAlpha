@@ -3,8 +3,8 @@
 /* A `/skill` or `@file` where it was typed. The tint is drawn on a copy of the
    draft under the textarea, with the same text in the same place: a textarea
    can hold no markup, and the words stay the textarea's own, so a tint a pixel
-   out is the worst that a mismatch can do. Its outline is a shadow rather than
-   padding, which would move the text out from over the words it marks. The
+   out is the worst that a mismatch can do. Its room at the sides is padding a
+   margin takes back, so the text stays over the words it marks. The
    layer sits over the textarea, letting everything through but a quote's token,
    which the pointer has to reach for its hover card.
 
@@ -30,11 +30,15 @@
 }
 
 .draft-token {
-  border-radius: 3px;
+  /* A pixel of shadow above and below at most: a line leaves about two, and two
+     tokens can sit on neighbouring lines. */
+  margin-inline: -1px;
+  padding-inline: 1px;
+  border-radius: 4px;
   /* This layer can sit above the textarea's own glyphs. */
   --draft-mark: color-mix(in srgb, var(--color-graphite) 12%, transparent);
   background-color: var(--draft-mark);
-  box-shadow: 0 0 0 2px var(--draft-mark);
+  box-shadow: 0 0 0 1px var(--draft-mark);
 }
 
 .draft-token-layer[data-shows-text] {
