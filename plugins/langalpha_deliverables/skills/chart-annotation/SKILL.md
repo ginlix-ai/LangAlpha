@@ -50,6 +50,8 @@ The layer lands on the user's live chart if they have it open. Anywhere else it 
 
 A chart is a **ticker and timeframe**, `SYMBOL:timeframe` (`NVDA:1day`). A layer on `NVDA:1day` is not on `NVDA:1hour`. Use the ticker and timeframe the user is viewing; timeframes are `1min 5min 15min 30min 1hour 4hour 1day`. For several charts in one turn, build one `Chart` per ticker and timeframe and publish each.
 
+When the question is about what the user is looking at, look first: at the picture of the chart if they attached one, otherwise run `la charts inspect` and open the PNG with Read. Their panels, indicators and dates can differ from anything you would redraw.
+
 `bars(symbol, timeframe="1day", start=None, end=None)` returns OHLCV oldest first, indexed by exchange-local bar time. `Chart(df, title=...)` takes symbol, timeframe and zone from it.
 
 **One layer per idea.** Its `id` defaults to the title as a slug. Publishing the same id again replaces that layer, which is how you change one; a new title adds another layer beside it. A layer is fixed when published: it does not follow new bars.
@@ -85,7 +87,7 @@ For anything computed from the bars, read `.agents/skills/chart-annotation/refer
 - It answers one question, and the summary states the answer and the price where it would be wrong.
 - Every number on it is a variable: computed in the script from data fetched this turn, or fetched there through a tool's import, and written into notes, labels and the summary with f-strings. A value only a tool call outside the script returned is assigned once, with a comment naming that call.
 - Each note gives the evidence: the date, the volume, the distance from price.
-- The chart already draws volume, simple MA 20 and 50, and RSI 14 by default; the layer adds what the chart lacks.
+- An indicator your read rests on goes in the layer even when the user's chart shows it, since they can turn theirs off. Title it like `RSI 14` or `SMA 20` and the chart will not draw it twice.
 - A title is a few words giving the reason ("Range top"); the price is already on the axis.
 - A bell tells the user they will hear when price gets there, so it goes only on a price you have set a price wakeup for (`schedule_wakeup`); a price that is only worth watching is a level. The bell draws its own line, so that price needs no level as well.
 - A forecast's target comes from something you computed (a level, a fib extension, a measured move), and the chart will grade it.
@@ -101,4 +103,4 @@ A comment with `<chart>` is on part of that chart. Its anchor is a `<region>`, a
 
 ## A chart for a report
 
-A layer is for the live chart. A chart that goes into a report, PDF or deck is an image you render in code. When the user asks to see the live chart, link the snapshot PNG. Its built-in indicators use the defaults and can differ from the user’s settings.
+A layer is for the live chart. A chart that goes into a report, PDF or deck is an image you render in code. When the user asks to see the live chart, link the snapshot PNG.

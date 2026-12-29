@@ -20,7 +20,7 @@ it("only advertises layouts in computer jobs that carry the finance pack", async
   vi.stubEnv("LANGALPHA_MARKET_LAYOUTS", "1");
   vi.resetModules();
   const shown = await import("../src/packs/finance/layouts.js");
-  expect(shown.layouts.every(c => !c.hidden)).toBe(true);
+  expect(shown.layouts.filter(c => c.hidden).map(c => c.words.join(" "))).toEqual(["layouts inspect"]);
 });
 
 it.each(["PTC", "LANGALPHA"])("inspects the originating layout in a %s job", async prefix => {

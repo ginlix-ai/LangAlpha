@@ -40,12 +40,6 @@
   .file-panel-chart-pane .chart-tools .layout-switch span { display: none; }
 }
 
-/* Kept in place and hoverable, so its title can say why it does nothing. */
-.file-panel-chart-pane .chart-tool-btn--unavailable {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
 /* A replay's chart waits for its feed, to read its bars once at the feed's interval. */
 .file-panel-chart-wait {
   display: flex;

@@ -63,29 +63,13 @@ import type { ArtifactCommentRef } from '../ChatAgent/components/artifactComment
 import { layerAskContext } from './utils/layerAsk';
 import { draftKeys } from '@/lib/composerDrafts';
 import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
+import { useStableHandler } from '@/hooks/useStableHandler';
 import { usePageTabTitle } from '@/components/PageTabs/usePageTabTitle';
 
 // Stable identity for the pre-data render, so the reconcile effect's
 // `workspaces` dependency doesn't change on every render before the fetch
 // lands. React Query's structural sharing covers the loaded case.
 const EMPTY_WORKSPACES: Workspace[] = [];
-
-interface ChartMetadata {
-  chartMode?: string;
-  dateRange: { from: string; to: string };
-  dataPoints: number;
-  maDescription?: string;
-  rsiPeriod: number | null;
-  rsiValue?: string | null;
-  lastCandle: {
-    open: number;
-    high: number;
-    low: number;
-    close: number;
-    volume?: number;
-  };
-  [key: string]: unknown;
-}
 
 // Literal keys so the catalog key test sees every question.
 const QUICK_QUERY_KEYS = [
@@ -524,68 +508,23 @@ function MarketViewInner() {
       <button type="button" className="tap-target underline" onClick={cancelCapture}>{t('common.cancel')}</button>
     </div>
   );
-  const captureChart = useCallback(async (request: number) => {
-    const target = layoutRef.current;
-    if (target && layout) {
-      try {
-        const { captureLayoutContext } = await import('@/packs/finance/marketLayouts/captureLayout');
-        const image = await captureLayoutContext(target, readLayout);
-        if (!image || request !== captureRequest.current || target !== layoutRef.current) return;
-        setChartImage(image.png);
-        setChartImageDesc([selectedStock, layout.name, INTERVAL_LABEL[layoutInterval]].join(' · ') + '\n' + image.context + '\n' + image.report);
-      } catch {
-        if (request !== captureRequest.current || target !== layoutRef.current) return;
-        toast({ variant: 'destructive', title: t('context.quote.imageFailed') });
-      }
-      return;
-    }
-    const dataUrl = await chartRef.current?.captureChartAsDataUrl();
-    if (request !== captureRequest.current) return;
-    if (!dataUrl || !chartRef.current) {
-      toast({ variant: 'destructive', title: t('context.quote.imageFailed') });
-      return;
-    }
-
-    // Build rich description from available metadata
-    const meta = chartRef.current.getChartMetadata?.() as ChartMetadata | null;
-    const intervalLabel = selectedInterval === '1day' ? 'Daily' : selectedInterval;
-    const companyName = stockInfo?.Name || selectedStockDisplay?.name || selectedStock;
-    const exchange = stockInfo?.Exchange || selectedStockDisplay?.exchange || '';
-
-    const parts = [`Chart: ${selectedStock} (${companyName})${exchange ? ` — ${exchange}` : ''}`];
-    if (meta?.chartMode) parts.push(`Chart mode: ${meta.chartMode}`);
-    parts.push(`Interval: ${intervalLabel}`);
-
-    if (meta) {
-      parts.push(`Date range: ${meta.dateRange.from} to ${meta.dateRange.to} (${meta.dataPoints} bars)`);
-
-      if (meta.maDescription) {
-        parts.push(`Moving Averages shown: ${meta.maDescription}`);
-      }
-      if (meta.rsiPeriod != null) parts.push(`RSI(${meta.rsiPeriod}): ${meta.rsiValue ?? 'N/A'}`);
-
-      const c = meta.lastCandle;
-      // Prompt text for the model, not display: pinned so it reads the same
-      // digits whatever the browser's locale.
-      parts.push(`Latest candle — O: ${c.open} H: ${c.high} L: ${c.low} C: ${c.close} Vol: ${c.volume?.toLocaleString('en-US')}`);
-    }
-
+  const layoutWords = useStableHandler(() => {
+    const data = readLayout();
+    return data && [selectedStock, layout?.name, INTERVAL_LABEL[layoutInterval]].join(' · ') + '\n' + data;
+  });
+  // What the page around the single chart says of it, for the picture's description.
+  const quoteLines = useStableHandler((): string[] => {
+    const companyName = stockInfo?.Name || selectedStockDisplay?.name;
+    const exchange = stockInfo?.Exchange || selectedStockDisplay?.exchange;
+    const lines = companyName ? [`Company: ${companyName}${exchange ? ` (${exchange})` : ''}`] : [];
     // A bar replay shows the chart as it stood at a past bar: every figure
     // here is as of that bar, never today's.
     const replayed = describeReplay(replayView.get(), quote);
-    if (replayed) {
-      parts.push(...replayed);
-      setChartImage(dataUrl);
-      setChartImageDesc(parts.join('\n'));
-      return;
-    }
+    if (replayed) return [...lines, ...replayed];
 
-    const overview = overviewData;
-    if (overview?.quote) {
-      if (overview.quote.yearHigh != null) parts.push(`52-week high: ${overview.quote.yearHigh}`);
-      if (overview.quote.yearLow != null) parts.push(`52-week low: ${overview.quote.yearLow}`);
-    }
-
+    const range = overviewData?.quote;
+    if (range?.yearHigh != null) lines.push(`52-week high: ${range.yearHigh}`);
+    if (range?.yearLow != null) lines.push(`52-week low: ${range.yearLow}`);
     if (displayPrice) {
       // The header's own currency: the row's code, or none for an index level.
       const code = quote.currency;
@@ -593,12 +532,34 @@ function MarketViewInner() {
       const change = displayPrice.change != null && displayPrice.changePercent != null
         ? ` (${formatMoney(displayPrice.change, code, 'en-US', { signed: true, upTo })} / ${displayPrice.changePercent.toFixed(2)}%)`
         : '';
-      parts.push(`Real-time price: ${formatMoney(displayPrice.price, code, 'en-US', { upTo })}${change}`);
+      lines.push(`Real-time price: ${formatMoney(displayPrice.price, code, 'en-US', { upTo })}${change}`);
     }
-
-    setChartImage(dataUrl);
-    setChartImageDesc(parts.join('\n'));
-  }, [layout, layoutInterval, readLayout, toast, t, selectedStock, selectedInterval, stockInfo, selectedStockDisplay, overviewData, displayPrice, quote, replayView]);
+    return lines;
+  });
+  const captureChart = useCallback(async (request: number) => {
+    const target = layoutRef.current;
+    if (target && layout) {
+      try {
+        const { captureLayout } = await import('@/packs/finance/chartCapture/captureChart');
+        const image = await captureLayout(target, layoutWords);
+        if (request !== captureRequest.current || target !== layoutRef.current) return;
+        setChartImage(image.png);
+        setChartImageDesc(image.report);
+      } catch {
+        if (request !== captureRequest.current || target !== layoutRef.current) return;
+        toast({ variant: 'destructive', title: t('context.quote.imageFailed') });
+      }
+      return;
+    }
+    const image = await chartRef.current?.snapshot(quoteLines).catch(() => null);
+    if (request !== captureRequest.current) return;
+    if (!image) {
+      toast({ variant: 'destructive', title: t('context.quote.imageFailed') });
+      return;
+    }
+    setChartImage(image.png);
+    setChartImageDesc(image.report);
+  }, [layout, layoutWords, toast, t, quoteLines]);
 
   const handleCaptureChartForContext = useCallback(async () => {
     const request = ++captureRequest.current;

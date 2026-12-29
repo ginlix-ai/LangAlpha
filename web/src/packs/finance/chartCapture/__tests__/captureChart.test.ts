@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { api } from '@/api/client';
-import { listenForCapture } from '../captureLayout';
+import { listenForCapture } from '../captureChart';
 
 it('finishes processing another tab’s request without sending a capture', async () => {
   const root = document.body.appendChild(document.createElement('div'));

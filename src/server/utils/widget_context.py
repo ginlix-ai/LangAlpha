@@ -58,10 +58,10 @@ def _from_dict(ctx: dict) -> WidgetContext:
 
 
 _WIDGET_CONTEXT_PREAMBLE = (
-    "The user attached the following dashboard widget snapshot(s) to this turn "
+    "The user attached the following snapshot(s) to this turn "
     "via the \"+ to context\" button. Each <widget-context> block below is a "
-    "point-in-time view of what the user was looking at when they sent this "
-    "message. Evaluate whether each is relevant or helpful for the user's task "
+    "point-in-time view of what the user was looking at when they attached it. "
+    "Evaluate whether each is relevant or helpful for the user's task "
     "before relying on it — some may be load-bearing context, others incidental. "
     "Don't force relevance where none exists."
 )

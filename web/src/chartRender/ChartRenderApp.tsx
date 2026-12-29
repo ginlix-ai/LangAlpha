@@ -29,7 +29,7 @@ function applyFrame(handle: MarketChartHandle | null, frame: ChartRenderFrame): 
 
 function currentView(handle: MarketChartHandle | null): ChartRenderView | null {
   const ctx = handle?.getViewForContext() ?? null;
-  return ctx ? { from: ctx.from, to: ctx.to, width: ctx.width, height: ctx.height } : null;
+  return ctx ? { from: ctx.from, to: ctx.to, width: ctx.width, height: ctx.height, settings: ctx.settings } : null;
 }
 
 export function ChartRenderApp({ payload }: { payload: ChartRenderPayload }): React.ReactElement {

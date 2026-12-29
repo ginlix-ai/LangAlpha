@@ -101,14 +101,17 @@ describe('ChatView: the thread\'s effort and speed', () => {
     await waitFor(() => expect(mocks.updateThread).toHaveBeenCalledWith(THREAD_ID, { speed: 'fast' }));
   });
 
-  it("carries a landing composer's picks on the first send, beside the turn's level", async () => {
+  it.each([
+    { what: 'a message', sent: { initialMessage: 'hello' } },
+    { what: 'cards alone', sent: { initialMessage: '', additionalContext: [{ type: 'widget', widget_id: 'chart-1' }] } },
+  ])("carries a landing composer's picks on the first send, beside the turn's level ($what)", async ({ sent }) => {
     mocks.getWorkspace.mockResolvedValue({ workspace_id: WORKSPACE_ID, name: 'Harness WS', status: 'active' });
     chatState.threadId = '__default__';
     const entry = {
       pathname: '/chat/t/__default__',
       state: {
         workspaceId: WORKSPACE_ID,
-        initialMessage: 'hello',
+        ...sent,
         reasoningEffort: 'low',
         speed: 'fast',
         reasoningEffortOverride: 'low',
@@ -125,6 +128,7 @@ describe('ChatView: the thread\'s effort and speed', () => {
     });
 
     await waitFor(() => expect(chatState.handleSendMessage).toHaveBeenCalledTimes(1));
+    expect(chatState.handleSendMessage.mock.calls[0].slice(0, 2)).toEqual([sent.initialMessage, sent.additionalContext ?? null]);
     expect(chatState.handleSendMessage.mock.calls[0][3]).toMatchObject({
       reasoningEffort: 'low',
       speed: 'fast',

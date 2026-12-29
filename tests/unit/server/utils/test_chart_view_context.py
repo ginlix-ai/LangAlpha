@@ -1,12 +1,14 @@
 """The chart views a request carries, as its turn's jobs get them: the latest
-view of each chart (SYMBOL:timeframe), at most eight, as compact JSON in
+view of each chart, at most eight, as compact JSON in
 ``LANGALPHA_CHART_VIEWS``."""
 
 import json
 
+import pytest
+
 from chartkit.protocol import CHART_VIEWS_ENV
 from src.server.models.chat import ChatRequest
-from src.server.utils.chart_view_context import chart_views_env
+from src.server.utils.chart_view_context import chart_views_env, on_screen_reminder
 
 
 def _view(symbol: str = "NVDA", timeframe: str = "1day", **extra) -> dict:
@@ -71,6 +73,13 @@ class TestChartViewsEnv:
         views = _views(_view("600519.SS"), _view("600519.sh", theme="light"))
         assert [(v["symbol"], v["theme"]) for v in views] == [("600519.sh", "light")]
 
+    def test_a_layout_and_a_chart_of_one_listing_are_two(self):
+        views = _views(_view(id=VIEW_ID), _view(layout=LAYOUT))
+        assert [v.get("layout", {}).get("id") for v in views] == [None, LAYOUT["id"]]
+
+    def test_an_id_no_tab_answers_to_costs_only_the_id(self):
+        assert "id" not in _views(_view(id="../../x"))[0]
+
     def test_at_most_the_latest_eight(self):
         views = _views(*(_view(f"S{i}") for i in range(12)))
         assert [v["symbol"] for v in views] == [f"S{i}" for i in range(4, 12)]
@@ -114,3 +123,59 @@ def test_layout_comparison_keeps_the_matched_session_and_lookback():
     assert _views(_view(layout=layout))[0]["layout"] == layout
     layout["selection"]["match"]["length"] = 99
     assert not _request(_view(layout=layout)).chart_views
+
+
+VIEW_ID = "8e12689e-7d11-4b4b-b866-5ed93fbb438c"
+LAYOUT = {
+    "id": "69bff363-d125-4057-9ab6-8a013fd09928",
+    "linked": True,
+    "windows": [["2026-01-02", "2026-10-30"]] * 3,
+}
+
+
+class TestOnScreenReminder:
+    def test_names_each_chart_and_how_to_see_it(self):
+        views = _request(_view(id=VIEW_ID), _view("AAPL", "1hour", layout=LAYOUT)).chart_views
+        assert on_screen_reminder(views, None) == (
+            "\n\n<system-reminder>\n"
+            "On the user's screen when they sent this message: NVDA 1day chart, AAPL 1hour layout. "
+            "`la charts inspect` captures what they see.\n"
+            "</system-reminder>"
+        )
+
+    def test_offers_no_capture_of_a_chart_whose_picture_came_along(self):
+        def card(**data):
+            return {"type": "widget", "widget_type": "chat.chart", "widget_id": "w", "label": "NVDA", "text": "x", "data": data}
+
+        open_layout = {**LAYOUT, "timeframes": ["1day", "1hour"]}
+        views = _request(_view(id=VIEW_ID), _view(layout=open_layout)).chart_views
+        chart = card(view=VIEW_ID, timeframes=["1day"])
+        layout = card(view=LAYOUT["id"], timeframes=["1day", "1hour"], layout="Trend")
+        both = on_screen_reminder(views, [chart, layout])
+        assert "NVDA 1day chart (picture attached), NVDA 1day layout (picture attached).\n" in both
+        assert "la charts inspect" not in both
+        one = on_screen_reminder(views, [chart])
+        assert "NVDA 1day chart (picture attached), NVDA 1day layout. `la charts inspect`" in one
+        # One pane's interval changed since.
+        assert one == on_screen_reminder(views, [chart, card(view=LAYOUT["id"], timeframes=["1day", "5min"])])
+
+    @pytest.mark.parametrize("data", [
+        {"view": VIEW_ID, "timeframes": ["5min"]},
+        {"view": LAYOUT["id"], "timeframes": ["1day"]},
+        {},
+    ])
+    def test_a_picture_from_before_the_user_moved_on_is_not_of_the_open_chart(self, data):
+        views = _request(_view(id=VIEW_ID)).chart_views
+        card = {"type": "widget", "widget_type": "chat.chart", "widget_id": "w", "label": "NVDA", "text": "x", "data": data}
+        assert "attached" not in on_screen_reminder(views, [card])
+
+    def test_silent_where_the_page_already_says_it(self):
+        views = _request(_view(id=VIEW_ID)).chart_views
+        page = {"type": "skills", "name": "chart-annotation", "instruction": "The user is viewing"}
+        picked = {"type": "skills", "name": "chart-annotation"}
+        assert on_screen_reminder(views, [page]) is None
+        assert on_screen_reminder(views, [picked]) is not None
+
+    def test_silent_with_nothing_to_capture(self):
+        assert on_screen_reminder(None, None) is None
+        assert on_screen_reminder(_request(_view()).chart_views, None) is None

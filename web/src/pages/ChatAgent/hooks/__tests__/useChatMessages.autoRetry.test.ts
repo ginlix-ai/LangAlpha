@@ -100,7 +100,8 @@ const sendPosts = () => posts.filter((p) => p.path === 'messages');
 const QUESTION = 'what moved NVDA today?';
 const CONTEXT = [{ type: 'image', data: 'data:image/png;base64,iVBORw0KGgo=', description: 'chart.png' }];
 const VIEWS: ChartView[] = [{
-  symbol: 'NVDA', timeframe: '1day', theme: 'dark', locale: 'en-US', from: '2026-08-01', to: '2026-10-30', width: 1180, height: 760,
+  id: '8e12689e-7d11-4b4b-b866-5ed93fbb438c', symbol: 'NVDA', timeframe: '1day', theme: 'dark', locale: 'en-US', from: '2026-08-01', to: '2026-10-30', width: 1180, height: 760,
+  settings: { ma: [20, 50], rsi: null, candle: 'standard', volume: ['session'], scale: 'normal' },
 }];
 const users = (messages: readonly ChatMessage[]) => messages.filter((m) => m.role === 'user');
 

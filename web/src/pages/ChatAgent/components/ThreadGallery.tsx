@@ -33,6 +33,7 @@ import ChatInput from '../../../components/ui/chat-input';
 import type { ChatInputHandle } from '../../../components/ui/chat-input';
 import type { ComposerSend, ContextPayload, ReadyAttachment } from '../../../components/ui/chat-input.types';
 import { attachmentSendParts } from '../utils/fileUpload';
+import { snapshotRouteParts } from '../utils/widgetPrompt';
 import FilePanel, { SYSTEM_DIR_PREFIXES } from './FilePanel';
 import { workspaceComputerAction } from '../hooks/computerPanelStore';
 import { useSidePanelWidth } from './filePanel/useSidePanel';
@@ -332,24 +333,18 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
     attachments: ReadyAttachment[] = [],
     slashCommands: Array<{ type: string; skillName?: string; name?: string }> = [],
     {
-      model, reasoningEffort, speed, subagentsAllowed, reasoningEffortOverride, speedOverride,
-    }: {
-      model?: string | null;
-      reasoningEffort?: string | null;
-      speed?: Speed | null;
-      subagentsAllowed?: boolean;
-      reasoningEffortOverride?: string;
-      speedOverride?: Speed;
-    } = {},
+      model, reasoningEffort, speed, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, speedOverride,
+    }: Partial<ComposerSend['modelOptions']> = {},
   ) => {
-    if ((!message.trim() && (!attachments || attachments.length === 0)) || isSendingMessage || !workspaceId) {
+    if ((!message.trim() && !attachments.length && !widgetSnapshots?.length) || isSendingMessage || !workspaceId) {
       return;
     }
 
     setIsSendingMessage(true);
     try {
       const attached = attachmentSendParts(attachments);
-      const contexts: Array<Record<string, unknown>> = [...attached.contexts];
+      const cards = snapshotRouteParts(widgetSnapshots);
+      const contexts: Array<Record<string, unknown>> = [...attached.contexts, ...cards.contexts];
 
       // Skill contexts from slash commands
       for (const cmd of slashCommands) {
@@ -374,6 +369,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
           ...(speed ? { speed } : {}),
           ...(reasoningEffortOverride !== undefined ? { reasoningEffortOverride } : {}),
           ...(speedOverride !== undefined ? { speedOverride } : {}),
+          ...cards.options,
           ...privacySendOptions,
         },
       });

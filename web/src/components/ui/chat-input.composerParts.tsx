@@ -15,6 +15,7 @@ import { OwnBotAvatar } from '@/pages/ChatAgent/components/bots/OwnBot';
 import { wordTokenPattern } from './chat-input.draftTokens';
 import { QuoteCard } from './chat-input.quoteCard';
 import { FileTile } from './chat-input.parts';
+import ImageLightbox from '@/pages/ChatAgent/components/ImageLightbox';
 import type { ToolbarItem } from './chat-input.useToolbarFold';
 import { escapeToken, TOKEN_LEAD } from './chat-input.tokens';
 import type { ChipContext, FileAttachment, TokenMention } from './chat-input.types';
@@ -163,6 +164,37 @@ export function DraftTokenLayer({
   );
 }
 
+/** The attached chart's tile, which opens the picture as it will be sent. */
+function ChartImageTile({ src, onRemove, isMobile }: { src: string; onRemove?: (() => void) | null; isMobile: boolean }) {
+  const { t } = useTranslation();
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const alt = t('chatView:chat.composer.chartAlt');
+  return (
+    <motion.div
+      {...CHIP_PRESENCE}
+      className="relative group shrink-0 w-24 h-24 rounded-xl overflow-hidden border border-(--color-border-muted) bg-(--color-bg-elevated) transition-colors hover:border-(--color-border-default)"
+    >
+      <button
+        type="button"
+        onClick={() => setPreviewOpen(true)}
+        aria-label={t('chatView:chat.composer.attachment.preview', { name: alt })}
+        className="block w-full h-full cursor-zoom-in"
+      >
+        <img src={src} alt={alt} className="w-full h-full object-cover" />
+      </button>
+      <ImageLightbox src={src} alt={alt} open={previewOpen} onClose={() => setPreviewOpen(false)} />
+      <button
+        type="button"
+        onClick={(e) => { e.stopPropagation(); onRemove?.(); }}
+        aria-label={t('chatView:chat.composer.remove')}
+        className={`absolute top-1 right-1 p-1 bg-black/50 hover:bg-black/70 rounded-full text-white transition-opacity ${isMobile ? 'opacity-60' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}`}
+      >
+        <X className="w-3 h-3" />
+      </button>
+    </motion.div>
+  );
+}
+
 /**
  * Chart image + file preview cards, in a row that stays mounted for the same
  * reason as the pills'.
@@ -182,26 +214,11 @@ export function ComposerAttachments({
   onRetryFile: (id: string) => void;
   isMobile: boolean;
 }) {
-  const { t } = useTranslation();
   return (
     <div className="flex gap-3 overflow-x-auto pb-2 px-1 empty:hidden">
       <AnimatePresence initial={false}>
         {chartImage && (
-          <motion.div
-            key="chart-image"
-            {...CHIP_PRESENCE}
-            className="relative group shrink-0 w-24 h-24 rounded-xl overflow-hidden border border-(--color-border-muted) bg-(--color-bg-elevated) transition-colors hover:border-(--color-border-default)"
-          >
-            <img src={chartImage} alt={t('chatView:chat.composer.chartAlt')} className="w-full h-full object-cover" />
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); onRemoveChartImage?.(); }}
-              aria-label={t('chatView:chat.composer.remove')}
-              className={`absolute top-1 right-1 p-1 bg-black/50 hover:bg-black/70 rounded-full text-white transition-opacity ${isMobile ? 'opacity-60' : 'opacity-0 group-hover:opacity-100'}`}
-            >
-              <X className="w-3 h-3" />
-            </button>
-          </motion.div>
+          <ChartImageTile key="chart-image" src={chartImage} onRemove={onRemoveChartImage} isMobile={isMobile} />
         )}
         {files.map((file) => (
           <FileTile

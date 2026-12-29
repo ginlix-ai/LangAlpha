@@ -23,7 +23,7 @@ import {
   type ShowLayersRequest,
 } from '../stores/layerViewStore';
 import type { StoredChartLayer } from '../types/chartLayer';
-import type { SingleChartView } from '../types/chartView';
+import type { ChartSettings, SingleChartView } from '../types/chartView';
 import type { ChartKey } from '@/lib/bars/chartId';
 import type { TimeGrid } from '../utils/chartLayer/timeGrid';
 import { chartLayersKey } from '../utils/chartLayerCache';
@@ -45,9 +45,12 @@ export interface UseLayerFramingArgs {
   layers: readonly StoredChartLayer[];
   /** The chart's key: a show request for it is this chart's to take. */
   chartKey: ChartKey | null;
+  /** The chart's name on this page, which its view carries. */
+  viewId: string;
   symbol: string;
   interval: string;
   theme: 'light' | 'dark';
+  settings: ChartSettings;
   defaultView: DefaultBarsView | undefined;
   /** Off on the TradingView chart, which has no view to report. */
   enabled: boolean;
@@ -95,9 +98,11 @@ export function useLayerFraming({
   grid,
   layers,
   chartKey,
+  viewId,
   symbol,
   interval,
   theme,
+  settings,
   defaultView,
   enabled,
   loading,
@@ -132,6 +137,7 @@ export function useLayerFraming({
     if (!chart || !el) return null;
     const rect = el.getBoundingClientRect();
     return buildChartView({
+      id: viewId,
       symbol,
       interval,
       theme,
@@ -140,6 +146,7 @@ export function useLayerFraming({
       range: chart.timeScale().getVisibleLogicalRange(),
       width: rect.width,
       height: rect.height,
+      settings,
     });
   };
 

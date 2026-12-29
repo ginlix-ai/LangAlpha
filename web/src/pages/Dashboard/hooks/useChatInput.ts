@@ -5,7 +5,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useToast } from '../../../components/ui/use-toast';
 import type { ComposerScope, ReadyAttachment } from '../../../components/ui/chat-input.types';
 import type { Speed, Workspace } from '@/types/api';
-import { attachmentSendParts, widgetSnapshotsToContexts } from '../../ChatAgent/utils/fileUpload';
+import { attachmentSendParts } from '../../ChatAgent/utils/fileUpload';
+import { snapshotRouteParts } from '../../ChatAgent/utils/widgetPrompt';
 import { warmWorkspace } from '../../ChatAgent/utils/warmWorkspace';
 import { useWorkspaces } from '../../../hooks/useWorkspaces';
 import { resolveChatWorkspace } from '@/hooks/useHomeWorkspace';
@@ -31,8 +32,6 @@ interface SendOptions {
 }
 
 const EMPTY_WORKSPACES: Workspace[] = [];
-
-const MAX_LOCATION_STATE_BYTES = 5 * 1024 * 1024; // ~5MB structured-clone safety net
 
 /**
  * Manages dashboard chat input state: scope, workspace selection, loading, and
@@ -107,29 +106,10 @@ export function useChatInput({ composing = false }: { composing?: boolean } = {}
       // + optional sibling image item per snapshot), so the backend reads a
       // single uniform `additional_context` array.
       const attached = attachmentSendParts(attachments);
-      const contexts: Array<Record<string, unknown>> = [
-        ...attached.contexts,
-        ...(widgetSnapshots ? widgetSnapshotsToContexts(widgetSnapshots) : []),
-      ];
+      const cards = snapshotRouteParts(widgetSnapshots);
+      const contexts: Array<Record<string, unknown>> = [...attached.contexts, ...cards.contexts];
       const additionalContext = contexts.length > 0 ? contexts : null;
       const attachmentMeta = attached.meta.length > 0 ? attached.meta : null;
-      // Pre-flight size check on the location.state payload before navigate.
-      // Structured clone fails on payloads >50MB and dashboard → chat handoff
-      // would crash silently. We cap at ~5MB; if oversized, drop the local
-      // copy of widget snapshots from state (the additional_context still
-      // carries them via the request body).
-      let stateWidgetSnapshots: WidgetContextSnapshot[] | undefined = widgetSnapshots && widgetSnapshots.length > 0 ? widgetSnapshots : undefined;
-      if (stateWidgetSnapshots) {
-        try {
-          const sz = new Blob([JSON.stringify(stateWidgetSnapshots)]).size;
-          if (sz > MAX_LOCATION_STATE_BYTES) {
-            console.warn('[useChatInput] widgetSnapshots state too large, dropping', sz);
-            stateWidgetSnapshots = undefined;
-          }
-        } catch {
-          stateWidgetSnapshots = undefined;
-        }
-      }
 
       // Home runs the full agent, so the Subagents pick rides there as to any
       // workspace.
@@ -152,7 +132,7 @@ export function useChatInput({ composing = false }: { composing?: boolean } = {}
           // this send starts keeps as its own.
           ...(reasoningEffortOverride !== undefined ? { reasoningEffortOverride } : {}),
           ...(speedOverride !== undefined ? { speedOverride } : {}),
-          ...(stateWidgetSnapshots ? { widgetSnapshots: stateWidgetSnapshots } : {}),
+          ...cards.options,
         },
       });
       // Clear the dashboard deck so cards don't linger after navigate.

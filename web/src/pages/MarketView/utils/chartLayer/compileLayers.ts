@@ -15,7 +15,7 @@ import type { SeriesMarker, Time } from 'lightweight-charts';
 
 import type { StoredChartLayer } from '../../types/chartLayer';
 import { mergeAxisLines, type AxisLineSpec } from './axisLines';
-import { planBuiltinDuplicates, type BuiltinIndicators } from './builtinDuplicates';
+import { planBuiltinDuplicates, rsiHosts, type BuiltinIndicators } from './builtinDuplicates';
 import { BUILTIN_RSI, EMPTY_PLAN, paneKeyOf, type FillPlan, type LayerChartPlan, type PanePlan, type SeriesPlan } from './chartPlan';
 import { parseColor, withAlpha } from '../canvasKit';
 import { fillOf } from './color';
@@ -36,7 +36,7 @@ import {
   type SceneRegime,
   type SceneSeriesLabel,
 } from './scene';
-import { fillBetween, seriesRuns, snapSeriesData, type SnappedPoint } from './seriesData';
+import { fillBetween, runsOutside, seriesRuns, snapSeriesData, type SnappedPoint } from './seriesData';
 import { layerTimeToSeconds, makeTimeGrid, pointToIP, resolveIndex, snapToGrid, timeToIndex, type TimeGrid } from './timeGrid';
 
 export interface CompiledLayers {
@@ -82,10 +82,11 @@ export function compileLayers(
   // A marker sits on a bar, never in the future room past the last one.
   const barGrid = makeTimeGrid(bars, [], grid.step);
 
+  const hosts = rsiHosts(layers, builtins, grid);
   for (const stored of layers) {
     const lk = stored.layer_id;
     const { layer } = stored;
-    const builtin = planBuiltinDuplicates(layer, builtins);
+    const builtin = planBuiltinDuplicates(stored, builtins, hosts);
     for (const note of builtin.notes) notes.push(`${layer.id}: ${note}`);
     // Every kind is keyed by its place in its list but a series, by its id.
     const add = (kind: ElementKind, index: number, e: ElementEntry, idx: number | string = index) =>
@@ -102,10 +103,16 @@ export function compileLayers(
       const paneKey = paneKeyOf(lk, paneId, builtin);
       if (!paneKey) continue;
       const elKey = elementKey(lk, 'series', s.id);
-      const runs = seriesRuns(s, snapSeriesData(grid, s.data), grid);
+      const shownBy = builtin.shownBy.get(s.id);
+      const continued = shownBy != null;
+      const drawn = seriesRuns(s, snapSeriesData(grid, s.data), grid);
+      const runs = shownBy ? runsOutside(drawn, shownBy) : drawn;
       if (!runs.length) continue;
       runsOf.set(s.id, runs);
-      runs.forEach((data, r) => series.set(r === 0 ? elKey : `${elKey}#${r}`, { s, paneKey, elKey, data }));
+      runs.forEach((data, r) => series.set(r === 0 ? elKey : `${elKey}#${r}`, {
+        s, paneKey, elKey, data, continued: continued || r < runs.length - 1,
+      }));
+      if (continued) continue;
       const lastRun = runs[runs.length - 1];
       const end = lastRun[lastRun.length - 1];
       if (paneKey === 'price') {
@@ -122,7 +129,7 @@ export function compileLayers(
       } else if (paneKey !== BUILTIN_RSI) {
         let pane = panes.get(paneKey);
         if (!pane) {
-          const p = declared.get(paneId)!;
+          const p = builtin.intoRsi.get(paneId) ?? declared.get(paneId)!;
           pane = { title: p.title || s.title, height: p.height ?? DEFAULT_PANE_HEIGHT, entries: [] };
           panes.set(paneKey, pane);
         }
