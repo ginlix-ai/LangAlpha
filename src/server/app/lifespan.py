@@ -300,6 +300,17 @@ async def _open_fence() -> bool:
     )
 
 
+async def _prebuild_calendars() -> None:
+    """Build every market calendar, so session lookups never build on a request path."""
+    try:
+        from market_protocol.calendars import prebuild_calendars
+
+        built = await asyncio.to_thread(prebuild_calendars)
+        logger.info(f"Market calendars pre-built: {built}")
+    except Exception as e:
+        logger.warning(f"Market calendar pre-build failed: {e}")
+
+
 @contextmanager
 def _agent_setup() -> Iterator[None]:
     """Setting the agent up fails soft, leaving its endpoints off, except
@@ -497,14 +508,9 @@ async def _lifespan(
 
     install_path_lease()
 
-    # Pre-build market calendars so session lookups never build on a request path
-    try:
-        from market_protocol.calendars import prebuild_calendars
-
-        built = await asyncio.to_thread(prebuild_calendars)
-        logger.info(f"Market calendars pre-built: {built}")
-    except Exception as e:
-        logger.warning(f"Market calendar pre-build failed: {e}")
+    # Built beside the config load and MCP discovery below, which mostly wait on
+    # other processes and read no calendar; awaited ahead of the first service.
+    calendars = asyncio.create_task(_prebuild_calendars(), name="prebuild-calendars")
 
     # Start LocalRunExecutor cleanup task
     try:
@@ -608,6 +614,10 @@ async def _lifespan(
                 "registries.",
                 type(exc).__name__,
             )
+
+        # Everything from here on may read one, and none is left to build on
+        # the event loop.
+        await calendars
 
         # Initialize generic one-shot LLM call wrapper. Constructed once so
         # every server-side utility LLM call (thread titles,
@@ -716,6 +726,9 @@ async def _lifespan(
             logger.warning(f"LangGraph Store setup failed: {e}")
             logger.warning("Offloaded ID dedup will use in-memory fallback")
             runtime.store = None
+
+    # Again for a setup that failed softly above before it waited.
+    await calendars
 
     # A gate of the same kind, outside the catch-all: with the CLI inside
     # cloud computers' sandboxes, a kind with no Medium tier would refuse every
