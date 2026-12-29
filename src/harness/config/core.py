@@ -144,6 +144,10 @@ class ResourceTieredConfig(BaseModel):
     # write (``jobs/LIVE_PROGRESS.md``).
     progress_tick_s: float = Field(default=1.0, ge=1.0)
 
+    def code_run_tiers(self) -> dict[str, ResourceTier]:
+        """The tiers as code runs are admitted by them (``code_admission``)."""
+        return self.resource_tiers
+
     @field_validator("resource_tiers")
     @classmethod
     def _tiers_fit_the_ceiling(
@@ -1419,6 +1423,21 @@ class SSHConfig(ResourceTieredConfig):
         return cls(**(data or {}))
 
 
+def _this_machine_cpus() -> int:
+    """The CPUs of this machine that code may run on at once: no more than the
+    largest tier a cloud computer has, nor than one for each share of memory
+    that tier gives a CPU. The machine is its owner's, and at work on other
+    things too."""
+    most = _large_resource_tiers()["xlarge"]
+    try:
+        memory = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 2**30
+    except (AttributeError, OSError, ValueError):
+        memory = 0.0  # not said here: one run at a time
+    # Rounded, since a machine reports a little less than it was sold with.
+    by_memory = round(memory * most.cpu / most.memory)
+    return max(1, min(os.cpu_count() or 1, most.cpu, by_memory))
+
+
 class LocalConfig(ResourceTieredConfig):
     """The machine the server itself runs on, as the desktop app bundles it.
 
@@ -1435,6 +1454,14 @@ class LocalConfig(ResourceTieredConfig):
     resource_tiers: dict[str, ResourceTier] = Field(
         default_factory=_single_tier, validate_default=True
     )
+
+    def code_run_tiers(self) -> dict[str, ResourceTier]:
+        """With this machine's CPUs, which the placeholder tier does not say;
+        tiers the deployment wrote stand."""
+        if "resource_tiers" in self.model_fields_set:
+            return self.resource_tiers
+        cpu = _this_machine_cpus()
+        return {n: t.model_copy(update={"cpu": cpu}) for n, t in self.resource_tiers.items()}
 
 
 class PlatformSecretDefinition(BaseModel):

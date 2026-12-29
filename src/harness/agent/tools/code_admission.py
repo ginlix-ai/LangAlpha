@@ -84,11 +84,12 @@ def code_slots_for_tier(tier: str | None, resource_tiers: Mapping[str, Any] | No
     return cpu if isinstance(cpu, int) and cpu >= 1 else DEFAULT_CODE_SLOTS
 
 
-def resource_tiers_of(session: Any) -> Mapping[str, Any] | None:
-    """The tiers of the provider the session's machine runs on; None when unknown."""
+def code_run_tiers_of(session: Any) -> Mapping[str, Any] | None:
+    """The tiers of the provider the session's machine runs on, as code runs
+    are admitted by them; None when unknown."""
     sandbox = getattr(getattr(session, "config", None), "sandbox", None)
     try:
-        return sandbox.settings_for(sandbox.provider).resource_tiers
+        return sandbox.settings_for(sandbox.provider).code_run_tiers()
     except (AttributeError, ValueError):
         return None
 

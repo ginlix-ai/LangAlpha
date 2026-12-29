@@ -22,7 +22,7 @@ from harness.agent.tools.code_admission import (
     code_slots_for_tier,
     queue_timeout_seconds,
     reap_horizon_seconds,
-    resource_tiers_of,
+    code_run_tiers_of,
 )
 from harness.agent.tools.command_handoff import HANDOFF_WAIT_S
 from harness.config.core import (
@@ -32,6 +32,7 @@ from harness.config.core import (
     FilesystemConfig,
     LoggingConfig,
     MCPConfig,
+    ResourceTier,
     SandboxConfig,
     SecurityConfig,
 )
@@ -158,6 +159,37 @@ class TestSizing:
         assert code_slots_for_tier("xlarge", DaytonaConfig().resource_tiers) == 1
         assert code_slots_for_tier("max", None) == 1
 
+    @pytest.mark.parametrize(
+        "cpus,gib,slots",
+        [
+            (2, 16, 2), (4, 15.6, 4), (16, 64, 4), (None, 16, 1),
+            # One for every 2 GB, so heavy scripts do not run it out of memory.
+            (8, 7.7, 4), (8, 3.8, 2), (4, 1.9, 1), (4, 0.5, 1), (4, None, 1),
+        ],
+    )
+    def test_the_servers_own_machine_gets_its_cpus_up_to_four(
+        self, monkeypatch, cpus, gib, slots
+    ):
+        def sysconf(name):
+            if gib is None:
+                raise ValueError("unrecognized configuration name")
+            return 4096 if name == "SC_PAGE_SIZE" else int(gib * 2**30 / 4096)
+
+        monkeypatch.setattr("os.cpu_count", lambda: cpus)
+        monkeypatch.setattr("os.sysconf", sysconf)
+        sandbox = SandboxConfig()
+        assert code_slots_for_tier("standard", sandbox.local.code_run_tiers()) == slots
+        # Nothing here has asked an SSH machine for its CPUs.
+        assert code_slots_for_tier("standard", sandbox.ssh.code_run_tiers()) == 1
+        # A request that spells the placeholder's size out still finds it.
+        assert sandbox.local.tier_for(ResourceTier(cpu=1, memory=1, disk=1)) == "standard"
+
+    def test_a_size_the_deployment_wrote_for_its_own_machine_stands(self, monkeypatch):
+        monkeypatch.setattr("os.cpu_count", lambda: 8)
+        written = {"standard": {"cpu": 2, "memory": 4, "disk": 1}}
+        sandbox = SandboxConfig(local={"resource_tiers": written})
+        assert code_slots_for_tier("standard", sandbox.local.code_run_tiers()) == 2
+
     def test_the_tiers_are_the_sessions_own_providers(self):
         def session(provider):
             return SimpleNamespace(
@@ -170,9 +202,9 @@ class TestSizing:
                 )
             )
 
-        assert "xlarge" in resource_tiers_of(session("e2b"))
-        assert "xlarge" not in resource_tiers_of(session("daytona"))
-        assert resource_tiers_of(SimpleNamespace()) is None
+        assert "xlarge" in code_run_tiers_of(session("e2b"))
+        assert "xlarge" not in code_run_tiers_of(session("daytona"))
+        assert code_run_tiers_of(SimpleNamespace()) is None
 
     def test_the_reap_horizon_outlasts_the_longest_legitimate_hold(self):
         # The call's whole wait, each launch's transport and two installs.
