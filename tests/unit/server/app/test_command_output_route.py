@@ -4,7 +4,8 @@ the thread; a read that fails is 503, never an empty output."""
 
 import asyncio
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -93,6 +94,18 @@ def _registry(*followed):
     return patch.object(registry, "thread_jobs", new=AsyncMock(return_value=list(followed)))
 
 
+@contextmanager
+def _left(job, *, thread_began=50.0):
+    """A cancelled call's job, kept in a thread that began at ``thread_began``;
+    yields the registry read's mock."""
+    began = {"created_at": datetime.fromtimestamp(thread_began, timezone.utc)}
+    with (
+        patch.object(registry, "unanswered_job", new=AsyncMock(return_value=job)) as kept,
+        patch.object(output, "get_thread_auth_meta", new=AsyncMock(return_value=began)),
+    ):
+        yield kept
+
+
 async def _call_output(client, **params):
     return await client.get(
         f"/api/v1/threads/{THREAD_ID}/call-output", params={"tool_call_id": "call_0", **params}
@@ -132,6 +145,45 @@ async def test_a_call_whose_id_an_earlier_command_had_never_reads_that_commands_
             r = await _call_output(client)
     assert (r.json()["running"], r.json()["output"]) == (False, "")
     read.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_call_over_with_no_result_reads_what_its_stopped_command_left(client):
+    stopped = _followed("bg-stopped")
+    secrets = {CALLER: {"API_KEY": "my-secret-value"}}
+    with owned_thread(CALLER), _registry(), _left(stopped) as left:
+        async with _computer({"bg-stopped": "row 1 my-secret-value\n"}, secrets=secrets):
+            ended = await _call_output(client, ended="true")
+            left.assert_awaited_once_with(THREAD_ID, "main:call_0")
+            # One still waiting may have an earlier, stopped call's id.
+            waiting = await _call_output(client)
+    assert ended.json()["output"] == "row 1 [REDACTED:API_KEY]\n"
+    assert (waiting.json()["running"], waiting.json()["output"]) == (False, "")
+    left.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_thread_never_shows_what_a_deleted_one_of_its_id_left(client):
+    """A deleted thread's id can be taken again, by another account too."""
+    left = _followed("bg-theirs", at=100.0)
+    with owned_thread(CALLER), _registry(), _left(left, thread_began=101.0):
+        async with _computer({"bg-theirs": "theirs\n"}) as read:
+            by_call = await _call_output(client, ended="true")
+            by_id = await client.get(f"/api/v1/threads/{THREAD_ID}/commands/bg-theirs/output")
+    assert (by_call.json()["running"], by_call.json()["output"]) == (False, "")
+    assert by_id.status_code == 404
+    read.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_call_over_with_nothing_left_of_it_reads_as_empty_or_503(client):
+    with owned_thread(CALLER), _registry():
+        with _left(None):
+            r = await _call_output(client, ended="true")
+            assert (r.status_code, r.json()["output"]) == (200, "")
+        unread = AsyncMock(side_effect=registry.ProgressUnavailable("redis down"))
+        with patch.object(registry, "unanswered_job", new=unread):
+            assert (await _call_output(client, ended="true")).status_code == 503
 
 
 @pytest.mark.asyncio
@@ -249,16 +301,22 @@ async def test_a_background_command_reads_its_own_log_until_its_computer_stops(c
         async with _computer({"bg-1": "line\n"}, up=False):
             with ledger(row):
                 assert (await client.get(url)).json()["output"] == ""
-        with ledger(None), _registry():
+        with ledger(None), _registry(), _left(None):
             assert (await client.get(url)).status_code == 404
 
 
 @pytest.mark.asyncio
 async def test_a_command_a_subagent_set_aside_is_read_by_its_id_though_it_has_no_row(client):
     url = f"/api/v1/threads/{THREAD_ID}/commands/bg-1/output"
-    with owned_thread(CALLER), _registry(_followed("bg-1", agent="task:abc")):
+    aside = _followed("bg-1", agent="task:abc")
+    with owned_thread(CALLER), _registry(aside):
         async with _computer({"bg-1": "line\n"}):
             assert (await client.get(url)).json()["output"] == "line\n"
+    # Stopped at its run's end, with no call left to answer with its output.
+    with owned_thread(CALLER), _registry(), _left(aside) as left:
+        async with _computer({"bg-1": "line\n"}):
+            assert (await client.get(url)).json()["output"] == "line\n"
+    left.assert_awaited_once_with(THREAD_ID, "bg-1")
 
 
 @pytest.mark.asyncio

@@ -44,6 +44,7 @@ _SESSION = SimpleNamespace(computer_id=COMPUTER)
 class _Progress:
     def __init__(self, *, hang: bool = False, fail: bool = False) -> None:
         self.calls: list[tuple[str, JobAddress]] = []
+        self.kept: list[str] = []
         self.hang, self.fail = hang, fail
 
     async def watch(self, address):
@@ -53,6 +54,9 @@ class _Progress:
     async def unwatch(self, address):
         self.calls.append(("unwatch", address))
         await self._act()
+
+    async def keep(self, address):
+        self.kept.append(address.command_id)
 
     async def _act(self):
         if self.fail:
@@ -68,7 +72,7 @@ class _Progress:
 def progress():
     before = host_mod.host()
     fake = _Progress()
-    host_mod.install_host(dataclasses.replace(before, progress=fake))
+    host_mod.install_host(dataclasses.replace(before, progress=fake, outputs=fake))
     yield fake
     host_mod.install_host(before)
 
@@ -94,6 +98,7 @@ async def test_a_job_that_ends_in_the_call_is_watched_then_unwatched(progress):
         await _main(_launching(outcome())).ainvoke(tool_call("Bash", command="ls"), CONFIG)
     (watch, address), (unwatch, ended) = progress.calls
     assert (watch, unwatch) == ("watch", "unwatch")
+    assert progress.kept == []
     assert address == ended == JobAddress(
         command_id=COMMAND_ID,
         computer_id=COMPUTER,
@@ -153,15 +158,64 @@ async def _cancelled_mid_write(*, commits: bool, backend: Any = None) -> None:
 @pytest.mark.asyncio
 async def test_a_row_written_after_a_cancel_keeps_its_job_watched(progress):
     """The ledger owns a job that keeps running: its settle ends the watch,
-    not the call that was cancelled while writing its row."""
+    not the call that was cancelled while writing its row. That call never
+    answers, so its output is found by the call all the same."""
     await _cancelled_mid_write(commits=True)
     assert progress.said() == [("watch", COMMAND_ID)]
+    assert progress.kept == [COMMAND_ID]
 
 
 @pytest.mark.asyncio
 async def test_a_row_not_written_after_a_cancel_unwatches_its_stopped_job_once(progress):
     await _cancelled_mid_write(commits=False)
     assert progress.said() == [("watch", COMMAND_ID), ("unwatch", COMMAND_ID)]
+    assert progress.kept == [COMMAND_ID]
+
+
+@pytest.mark.asyncio
+async def test_a_call_cancelled_while_its_job_runs_keeps_its_output(progress):
+    launched = asyncio.Event()
+
+    async def start(command, *, context, **kw):
+        await context.on_launch(outcome().ref)
+        launched.set()
+        await asyncio.sleep(60)
+
+    backend = _backend()
+    backend.start_bash_job = AsyncMock(side_effect=start)
+    call = asyncio.ensure_future(
+        _main(backend).ainvoke(tool_call("Bash", command="python run.py"), CONFIG)
+    )
+    await asyncio.wait_for(launched.wait(), 5)
+    call.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+    assert progress.said() == [("watch", COMMAND_ID), ("unwatch", COMMAND_ID)]
+    assert progress.kept == [COMMAND_ID]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("at", ["unwatch", "publish"])
+async def test_a_call_cancelled_after_its_job_ended_keeps_its_output(progress, at):
+    """Its command ran and printed, but the answer never got out."""
+    reached = asyncio.Event()
+
+    async def hang(*_a, **_kw):
+        reached.set()
+        await asyncio.sleep(60)
+
+    if at == "unwatch":
+        progress.unwatch = hang
+    published = hang if at == "publish" else AsyncMock()
+    with patch(_GET, new=AsyncMock(return_value=None)), patch.object(command_handoff, "_published", new=published):
+        call = asyncio.ensure_future(
+            _main(_launching(outcome())).ainvoke(tool_call("Bash", command="ls"), CONFIG)
+        )
+        await asyncio.wait_for(reached.wait(), 5)
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+    assert progress.kept == [COMMAND_ID]
 
 
 @pytest.mark.asyncio
@@ -209,6 +263,38 @@ async def test_a_set_aside_job_is_unwatched_by_the_call_that_ends_it(progress):
 
 
 @pytest.mark.asyncio
+async def test_a_call_cancelled_after_it_ended_a_set_aside_job_keeps_its_output_and_publishes_it_once(
+    progress,
+):
+    """The job ended and was published; the run's end must do neither again."""
+    backend = _launching(replace(outcome(done=False), woken=True))
+    tool = create_execute_bash_tool(backend, session=_SESSION)
+    unwatching = asyncio.Event()
+
+    async def hang(_address):
+        unwatching.set()
+        await asyncio.sleep(60)
+
+    progress.unwatch = hang
+    published = AsyncMock(side_effect=lambda result, _outbox, _call: result)
+    with patch.object(command_handoff, "_published", new=published):
+        async with run_shelf() as shelf:
+            await tool.ainvoke(tool_call("Bash", command="python train.py"), CONFIG)
+            published.reset_mock()
+            ending = asyncio.ensure_future(
+                tool.ainvoke(tool_call("Bash", call_id="call-2", stop=COMMAND_ID), CONFIG)
+            )
+            await asyncio.wait_for(unwatching.wait(), 5)
+            ending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await ending
+            assert shelf.get(COMMAND_ID) is None
+    published.assert_awaited_once()
+    backend.stop_job_with_trace.assert_awaited_once()
+    assert progress.kept == [COMMAND_ID]
+
+
+@pytest.mark.asyncio
 async def test_the_runs_end_unwatches_what_is_still_set_aside(progress):
     tool = create_execute_bash_tool(
         _launching(replace(outcome(done=False), woken=True)), session=_SESSION
@@ -216,6 +302,7 @@ async def test_the_runs_end_unwatches_what_is_still_set_aside(progress):
     async with run_shelf():
         await tool.ainvoke(tool_call("Bash", command="python train.py"), CONFIG)
     assert progress.said() == [("watch", COMMAND_ID), ("unwatch", COMMAND_ID)]
+    assert progress.kept == [COMMAND_ID]
 
 
 @pytest.mark.asyncio
@@ -232,32 +319,45 @@ async def test_a_stop_that_fails_at_the_runs_end_keeps_the_job_watched(progress)
 
 
 @pytest.mark.asyncio
-async def test_a_cancel_while_the_runs_end_unwatches_still_stops_the_job(progress):
-    """The run's end stops what is set aside whatever happens to its progress:
-    a cancel while the unwatch is under way must not leave the job running."""
+@pytest.mark.parametrize("at", ["keep", "unfollow", "stop", "unwatch"])
+async def test_a_cancel_anywhere_in_the_runs_end_still_stops_and_closes_the_job(progress, at):
+    """Off the shelf nothing else would stop it, so a second cancel ends the
+    wait for the run's end and not the end itself."""
     backend = _launching(replace(outcome(done=False), woken=True))
     tool = create_execute_bash_tool(backend, session=_SESSION)
-    set_aside, unwatching = asyncio.Event(), asyncio.Event()
+    reached, go_on = asyncio.Event(), asyncio.Event()
 
-    async def hanging_unwatch(address):
-        unwatching.set()
-        await asyncio.sleep(60)
+    def held(real):
+        async def step(*args, **kw):
+            reached.set()
+            await go_on.wait()
+            return await real(*args, **kw)
 
-    progress.unwatch = hanging_unwatch
+        return step
+
+    unfollow = command_handoff.unfollow
+    if at == "stop":
+        backend.stop_job_with_trace = AsyncMock(side_effect=held(backend.stop_job_with_trace))
+    elif at == "unfollow":
+        unfollow = held(unfollow)
+    else:
+        setattr(progress, at, held(getattr(progress, at)))
 
     async def run():
         async with run_shelf():
             await tool.ainvoke(tool_call("Bash", command="python train.py"), CONFIG)
-            set_aside.set()
 
-    task = asyncio.ensure_future(run())
-    await asyncio.wait_for(set_aside.wait(), 5)
-    await asyncio.wait_for(unwatching.wait(), 5)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    await asyncio.sleep(0)
+    with patch.object(command_handoff, "unfollow", new=unfollow):
+        task = asyncio.ensure_future(run())
+        await asyncio.wait_for(reached.wait(), 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        go_on.set()
+        await asyncio.gather(*command_handoff._after_cancel)
     backend.stop_job_with_trace.assert_awaited_once()
+    assert progress.kept == [COMMAND_ID]
+    assert progress.said() == [("watch", COMMAND_ID), ("unwatch", COMMAND_ID)]
 
 
 @pytest.mark.asyncio

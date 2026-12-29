@@ -5,6 +5,7 @@ wrote is judged the same way, on the exec that brought it."""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
@@ -201,3 +202,20 @@ async def test_reading_a_job_a_stop_found_ended_raises_and_drops_nothing(sandbox
         await execution.read_ended_job(sandbox, outcome(done=False))
 
     stop.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_launch_cancelled_with_its_call_stops_the_job_and_keeps_its_log(sandbox):
+    async def run():
+        raise asyncio.CancelledError
+
+    stop, discard = AsyncMock(), AsyncMock()
+    with (
+        patch.object(execution._jobs, "stop_job", new=stop),
+        patch.object(execution._jobs, "discard_job", new=discard),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await execution._launch(sandbox, jobs.JobHandle(job_ref(), datetime.now(UTC)), run)
+    stop.assert_awaited_once()
+    assert not stop.await_args.kwargs.get("discard")
+    discard.assert_not_awaited()
