@@ -165,7 +165,7 @@ class TestExtractWithFallback:
 
         assert result["headline"] == "Fallback headline"
         mock_extract.assert_called_once_with("bad raw text")
-        mock_fallback.assert_awaited_once_with("bad raw text", user_id=None, locale="en-US")
+        mock_fallback.assert_awaited_once_with("bad raw text", user_id=None, locale="en-US", waited_on=False)
 
     @pytest.mark.asyncio
     @patch(
@@ -178,12 +178,14 @@ class TestExtractWithFallback:
         side_effect=ValueError("Direct JSON parsing failed"),
     )
     async def test_extract_with_fallback_threads_user_id(self, mock_extract, mock_fallback):
-        """user_id passed to _extract_with_fallback is forwarded to _llm_extract_fallback."""
+        """Whose brief it is and that they wait for it reach _llm_extract_fallback."""
         svc = InsightService()
-        result = await svc._extract_with_fallback("bad raw text", user_id="usr-abc", locale="en-US")
+        result = await svc._extract_with_fallback(
+            "bad raw text", user_id="usr-abc", locale="en-US", waited_on=True
+        )
 
         assert result["headline"] == "Fallback user headline"
-        mock_fallback.assert_awaited_once_with("bad raw text", user_id="usr-abc", locale="en-US")
+        mock_fallback.assert_awaited_once_with("bad raw text", user_id="usr-abc", locale="en-US", waited_on=True)
 
     @pytest.mark.asyncio
     @patch(
@@ -201,7 +203,7 @@ class TestExtractWithFallback:
         result = await svc._extract_with_fallback("bad raw text", user_id=None, locale="en-US")
 
         assert result["headline"] == "Fallback none headline"
-        mock_fallback.assert_awaited_once_with("bad raw text", user_id=None, locale="en-US")
+        mock_fallback.assert_awaited_once_with("bad raw text", user_id=None, locale="en-US", waited_on=False)
 
 
 # ---------------------------------------------------------------------------

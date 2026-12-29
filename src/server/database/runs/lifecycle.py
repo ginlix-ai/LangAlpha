@@ -1430,6 +1430,7 @@ async def get_latest_attempt(
     thread_id: str,
     *,
     before_turn: Optional[int] = None,
+    before_run: Optional[int] = None,
     wait_for_finalize: bool = False,
     without_key: Optional[str | tuple[str, ...]] = None,
 ) -> Optional[Dict[str, Any]]:
@@ -1442,6 +1443,7 @@ async def get_latest_attempt(
     ``before_turn`` narrows the search to attempts of earlier turns: a fork
     from turn N discards N and everything after it, so its predecessor is the
     latest attempt that will survive, not the latest attempt there is.
+    ``before_run`` narrows it to attempts started before that ``run_seq``.
 
     ``wait_for_finalize`` reads the row ``FOR SHARE``, which waits out a
     finalize in flight: its terminal CAS holds the row until it commits, so
@@ -1455,6 +1457,9 @@ async def get_latest_attempt(
     if before_turn is not None:
         clauses.append("turn_index < %s")
         params.append(before_turn)
+    if before_run is not None:
+        clauses.append("run_seq < %s")
+        params.append(before_run)
     for key in (without_key,) if isinstance(without_key, str) else without_key or ():
         clauses.append("NOT (COALESCE(metadata, '{}'::jsonb) ? %s)")
         params.append(key)

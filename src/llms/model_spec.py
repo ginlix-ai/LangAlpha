@@ -316,6 +316,15 @@ def with_inherited_declarations(entry: dict, shadowed: dict | None, manifest: Ma
     return {**entry, **inherited} if inherited else entry
 
 
+def speed_of(entry: dict[str, Any] | None, speed: str) -> dict[str, Any] | None:
+    """How a models.json row runs at ``speed``, or None where it has no such
+    speed. One of three keys says how: ``model_id``, the id the provider
+    serves the same model under at it; ``service_tier``, OpenAI's request
+    field; ``speed``, Anthropic's. ``cost`` is how many times the plan usage
+    it takes, where no price says so."""
+    return (entry or {}).get(speed) or None
+
+
 @dataclass(frozen=True)
 class ModelSpec:
     """One model's client-building facts, whatever declared them."""
@@ -345,10 +354,9 @@ class ModelSpec:
     #: which most models are missing from. Compaction sizes its summary input
     #: to ``max_input_tokens``.
     profile: dict[str, Any] = field(default_factory=dict)
-    #: The id the provider serves this same model under at its fast speed
-    #: (``fast.model_id``). None for a model with one speed, or one whose speed
-    #: is a request parameter rather than an id.
-    fast_model_id: str | None = None
+    #: How the model is asked for each speed besides Standard (``speed_of``),
+    #: by speed. Empty for a model with one.
+    speeds: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @property
     def persistent_mode(self) -> str | None:
@@ -377,7 +385,7 @@ class ModelSpec:
             reasoning_surface=_checked_surface(model_name, reasoning),
             system_provider=info.get("system_provider"),
             profile=profile_overrides(info),
-            fast_model_id=(info.get("fast") or {}).get("model_id"),
+            speeds={s: how for s in ("fast", "flex") if (how := speed_of(info, s))},
         )
 
     @classmethod

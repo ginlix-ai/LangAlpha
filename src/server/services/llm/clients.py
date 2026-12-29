@@ -14,13 +14,13 @@ from typing import TYPE_CHECKING, Any
 
 from harness.config.agent import CredentialSource
 from src.llms.claude_code import is_claude_code_model
-from src.llms.client_copy import at_standard_speed
+from src.llms.client_copy import without_fast
 from src.llms.model_spec import (
     canonical_reasoning_efforts,
     reasoning_block,
     summary_reasoning_effort,
 )
-from src.llms.preferences import resolve_tuning, resolve_turn_tuning
+from src.llms.preferences import RunUse, resolve_tuning, resolve_turn_tuning
 from src.llms.reasoning import PERSISTENT, PERSISTENT_TURN_S
 from src.server.services.policy import OWN_SUBSCRIPTIONS, Policy, raise_model_denied
 from src.server.services.account import require_policy
@@ -33,7 +33,7 @@ from .availability import (
     raise_oauth_refresh_unavailable,
 )
 from .byok import byok_candidates, call_endpoint, stored_key, walk_byok_candidates
-from .speed import plan_runs_fast, speed_kwargs
+from .speed import helper_speed, plan_speed, speed_kwargs
 from .user_models import ModelSource
 
 if TYPE_CHECKING:
@@ -315,7 +315,7 @@ async def resolve_byok_llm_client(
     _pref_cache: dict | None = None,
     cache_key: str | None = None,
     _byok_cache: dict | None = None,
-    fast: bool = False,
+    speed: str = "standard",
 ):
     """
     If BYOK is active, build an LLM client for ``model_name`` on the key
@@ -328,8 +328,8 @@ async def resolve_byok_llm_client(
     ``classify_model`` is O(1) with ``_pref_cache`` populated, so callers
     don't need to pre-classify — pass the cache and this function does its
     own lookup. ``_byok_cache`` is a request-scoped tri-state cache threaded
-    into ``walk_byok_candidates`` (see its contract). ``fast`` counts
-    only for a model with a fast speed (``speed_kwargs``).
+    into ``walk_byok_candidates`` (see its contract). ``speed`` counts
+    only for a model that has it (``speed_kwargs``).
     """
     if not is_byok:
         return None
@@ -368,7 +368,7 @@ async def resolve_byok_llm_client(
             base_url=route.base_url,
             cache_key=cache_key,
             reasoning_effort=reasoning_effort,
-            **speed_kwargs(fast, route.provider),
+            **speed_kwargs(speed, route.provider),
             **await _egress_kwargs(model_name, route.base_url, route.custom_config.get("parameters")),
         )
 
@@ -383,7 +383,7 @@ async def resolve_byok_llm_client(
         base_url=route.base_url,
         reasoning_effort=reasoning_effort,
         cache_key=cache_key,
-        **speed_kwargs(fast, route.provider, config_entry),
+        **speed_kwargs(speed, route.provider, config_entry),
         **await _egress_kwargs(model_name, route.base_url),
     )
 
@@ -392,7 +392,7 @@ async def resolve_oauth_llm_client(
     user_id: str,
     model_name: str,
     reasoning_effort: str | None = None,
-    fast: bool = False,
+    speed: str = "standard",
     cache_key: str | None = None,
     *,
     custom_entry: dict | None = None,
@@ -498,7 +498,7 @@ async def resolve_oauth_llm_client(
             api_key=token.access_token,
             cache_key=cache_key,
             reasoning_effort=reasoning_effort,
-            **speed_kwargs(fast, provider),
+            **speed_kwargs(speed, provider),
             **await _egress_kwargs(model_name, None, params),
             **extra,
         )
@@ -508,7 +508,7 @@ async def resolve_oauth_llm_client(
         default_headers=headers or None,
         reasoning_effort=reasoning_effort,
         cache_key=cache_key,
-        **speed_kwargs(fast, provider, model_info),
+        **speed_kwargs(speed, provider, model_info),
     )
 
 
@@ -519,7 +519,7 @@ async def resolve_model_client(
     is_byok,
     cache_key=None,
     reasoning_effort=None,
-    fast=False,
+    speed="standard",
     allow_platform_fallback=False,
     policy: Policy | None = None,
     _pref_cache=None,
@@ -533,10 +533,10 @@ async def resolve_model_client(
     ``credential_source`` records which credential produced the client — the two
     are orthogonal. An OAuth-required HTTPException is allowed to propagate.
 
-    ``fast`` is offered to all three routes; each drops it for a model with
-    one speed (``speed_kwargs``). On the platform's key the user's plan has to
-    reach the model's fast id (``plan_runs_fast``), and one that does not runs
-    the model at standard speed, as the composer shows. ``credential_route``
+    ``speed`` is offered to all three routes; each drops it for a model
+    without it (``speed_kwargs``). On the platform's key the user's plan has to
+    reach that speed (``plan_speed``), and one that does not runs the model at
+    standard speed, as the composer shows. ``credential_route``
     answers which of the three serves a model without building a client; its
     steps are the ones the builders here ask, so keep the two in this order.
 
@@ -564,7 +564,7 @@ async def resolve_model_client(
     if policy.allows(OWN_SUBSCRIPTIONS):
         client = await resolve_oauth_llm_client(
             user_id, model_name, reasoning_effort,
-            fast=fast, cache_key=cache_key,
+            speed=speed, cache_key=cache_key,
             custom_entry=custom_entry,
         )
         if client:
@@ -579,7 +579,7 @@ async def resolve_model_client(
         client = await resolve_byok_llm_client(
             user_id, model_name, is_byok, reasoning_effort,
             _pref_cache=_pref_cache, cache_key=cache_key, _byok_cache=_byok_cache,
-            fast=fast,
+            speed=speed,
         )
         if client:
             return ResolvedClient(client, source, CredentialSource.BYOK)
@@ -589,11 +589,11 @@ async def resolve_model_client(
     if allow_platform_fallback and source == ModelSource.SYSTEM:
         from src.llms.llm import MissingProviderKeyError, create_llm
 
-        fast = fast and await plan_runs_fast(user_id, entry)
+        speed = await plan_speed(user_id, entry, speed)
         try:
             client = create_llm(
                 model_name, reasoning_effort=reasoning_effort, cache_key=cache_key,
-                **speed_kwargs(fast, entry.get("provider"), entry),
+                **speed_kwargs(speed, entry.get("provider"), entry),
             )
         except MissingProviderKeyError as exc:
             # Built eagerly only because the model was tuned. Without a key
@@ -666,11 +666,10 @@ class LLMRole:
     compaction role is the exception: a summary runs at the summary level
     (``summary_reasoning_effort``), whatever the model is set to for
     conversations, and so does the model a summary falls back to.
-    ``fast`` stays unset by decision rather than by
-    omission: speed is bought per call, so honoring it here would
-    multiply one fast turn across compaction, fetch and every enabled
-    subagent. The resolver reads it off the role so that decision has one
-    place to change.
+    A role never runs Fast: speed is bought per call, so honoring it here would
+    multiply one Fast turn across compaction, fetch and every enabled
+    subagent. It does run Flex with a Flex turn, which was picked for its
+    price (``resolve_clients`` hands the roles the speed they run).
 
     ``effort_follows`` marks ``reasoning_effort`` as a level a subagent sets
     for itself. Unlike a model's own level it belongs to the subagent, so it
@@ -681,7 +680,6 @@ class LLMRole:
     key: str
     model: str | None
     fallback_to_main: bool = True
-    fast: bool = False
     reasoning_effort: str | None = None
     effort_follows: bool = False
     own_client: bool = False
@@ -793,7 +791,7 @@ def _stamp(config, client, prompt_guidance: str | None) -> None:
 async def _resolve_role_clients(
     config, user_id: str, roles: list[LLMRole], model_pref: dict,
     byok_cache: dict, *, is_byok: bool, cache_key: str | None, policy: Policy,
-    main_model: str | None = None,
+    main_model: str | None = None, speed: str = "standard",
 ) -> None:
     """Resolve compaction/fetch/subagent role clients onto ``config`` in place.
 
@@ -821,7 +819,9 @@ async def _resolve_role_clients(
         excluded because the block below already gives them the main client,
         and a platform client would move a role off the user's own key.
         """
-        return (role.reasoning_effort is not None or role.own_client) and platform_ok
+        return (
+            role.reasoning_effort is not None or role.own_client or speed != "standard"
+        ) and platform_ok
 
     async def _main_client_at(model: str, effort: str | None):
         """``model`` at ``effort``, on the key the turn itself runs on, or None."""
@@ -829,7 +829,7 @@ async def _resolve_role_clients(
             rc = await resolve_model_client(
                 user_id, model, is_byok=is_byok, cache_key=cache_key,
                 allow_platform_fallback=platform_ok,
-                reasoning_effort=effort, policy=policy,
+                speed=speed, reasoning_effort=effort, policy=policy,
                 _pref_cache=model_pref, _byok_cache=byok_cache,
             )
         except Exception:
@@ -846,7 +846,7 @@ async def _resolve_role_clients(
             return role, await resolve_model_client(
                 user_id, role.model, is_byok=is_byok, cache_key=cache_key,
                 allow_platform_fallback=_needs_own_client(role),
-                fast=role.fast,
+                speed=speed,
                 reasoning_effort=role.reasoning_effort, policy=policy,
                 _pref_cache=model_pref, _byok_cache=byok_cache,
             )
@@ -939,7 +939,7 @@ async def _resolve_role_clients(
 async def _resolve_fallback_clients(
     config, user_id: str, model_pref: dict, byok_cache: dict,
     *, is_byok: bool, cache_key: str | None, policy: Policy,
-    reasoning_effort: str | None = None, fast_mode: bool | None = None,
+    reasoning_effort: str | None = None, speed: str = "standard",
 ) -> None:
     """Resolve ``config.llm.fallback`` names into client instances in place.
 
@@ -953,9 +953,9 @@ async def _resolve_fallback_clients(
     fallbacks without a usable key warn + skip.
 
     A fallback takes the turn's effort, unlike a role: it stands in for the
-    model the request named, so "think harder this turn" still applies. Its
-    speed is its own settings': fast was picked at the primary's price, so a
-    fast turn does not make a fallback fast, though a standard one keeps it so.
+    model the request named, so "think harder this turn" still applies. So does
+    the turn's ``speed``, but for one thing: Fast was picked at the primary's
+    price, so a fallback runs it only where its own settings say Fast too.
     """
     fallback_models = config.llm.fallback or []
     if not fallback_models:
@@ -979,7 +979,7 @@ async def _resolve_fallback_clients(
             return model_name, await resolve_model_client(
                 user_id, model_name, is_byok=is_byok, cache_key=cache_key,
                 allow_platform_fallback=platform_ok,
-                fast=fast_mode is not False and bool(tuning.fast_mode),
+                speed=speed if speed != "fast" or tuning.speed == "fast" else "standard",
                 reasoning_effort=tuning.reasoning_effort, policy=policy,
                 _pref_cache=model_pref, _byok_cache=byok_cache,
             )
@@ -1074,8 +1074,8 @@ async def _stamp_credential_payer(
 async def resolve_clients(
     config, user_id: str, effective_model: str, model_pref: dict,
     subagent_roles: list[LLMRole], *, is_byok: bool, thread_id: str | None,
-    reasoning_effort: str | None, fast_mode: bool | None, user_defined: bool,
-    policy: Policy,
+    reasoning_effort: str | None, speed: str | None, user_defined: bool,
+    policy: Policy, use: RunUse = "chat",
 ) -> None:
     """Build every client this turn can reach, tuned and stamped as it is built.
 
@@ -1083,7 +1083,7 @@ async def resolve_clients(
     a trace reads the guidance and compaction facts off the client that made
     the call rather than off whichever one a prompt builder happened to hold.
 
-    ``reasoning_effort`` and ``fast_mode`` are the request's own overrides, not
+    ``reasoning_effort`` and ``speed`` are the request's own overrides, not
     a settled answer: which model each client runs differs, and a level is
     resolved against the model that will run it. Resolving once for the main
     model and reusing it is how a fallback came to be charged the primary's
@@ -1102,8 +1102,10 @@ async def resolve_clients(
             reasoning_effort = None
     main_tuning = resolve_turn_tuning(
         model_pref, effective_model,
-        reasoning_effort=reasoning_effort, fast_mode=fast_mode,
+        reasoning_effort=reasoning_effort, speed=speed, use=use,
     )
+    # The run's one speed: every client below runs it, or Standard.
+    config.run_speed = speed = main_tuning.speed
     roles = [*role_registry(config, model_pref, effective_model), *subagent_roles]
 
     # STEP 0 — best-effort batch BYOK prefetch (pure perf; see helper docstring).
@@ -1122,8 +1124,8 @@ async def resolve_clients(
     main = await resolve_model_client(
         user_id, effective_model, is_byok=is_byok, cache_key=thread_id,
         reasoning_effort=main_tuning.reasoning_effort,
-        fast=bool(main_tuning.fast_mode),
-        allow_platform_fallback=bool(main_tuning.reasoning_effort or main_tuning.fast_mode),
+        speed=speed,
+        allow_platform_fallback=bool(main_tuning.reasoning_effort) or speed != "standard",
         policy=policy,
         _pref_cache=model_pref, _byok_cache=byok_cache,
     )
@@ -1144,7 +1146,7 @@ async def resolve_clients(
             steady = await resolve_model_client(
                 user_id, effective_model, is_byok=is_byok, cache_key=thread_id,
                 reasoning_effort=resolve_tuning(model_pref, effective_model).reasoning_effort,
-                fast=bool(main_tuning.fast_mode),
+                speed=speed,
                 allow_platform_fallback=True, policy=policy,
                 _pref_cache=model_pref, _byok_cache=byok_cache,
             )
@@ -1157,11 +1159,11 @@ async def resolve_clients(
                     config.llm_client = steady.client
                 else:
                     config.steady_llm_client = steady.client
-        # What fast costs is the person's own turn's to pay: roles that would
-        # copy the client run it at standard speed (``LLMRole.fast``).
-        standard = at_standard_speed(config.role_base_client())
-        if standard is not None:
-            config.steady_llm_client = standard
+        # What Fast costs is the person's own turn's to pay: roles that would
+        # copy the client run it off Fast (``LLMRole``).
+        unhurried = without_fast(config.role_base_client())
+        if unhurried is not None:
+            config.steady_llm_client = unhurried
     elif user_defined:
         # Custom model selected but no usable key — fail loud with a CTA.
         raise_byok_key_required(effective_model)
@@ -1181,10 +1183,11 @@ async def resolve_clients(
             config, user_id, roles, model_pref, byok_cache,
             is_byok=is_byok, cache_key=thread_id, policy=policy,
             main_model=None if is_claude_code_model(effective_model) else effective_model,
+            speed=helper_speed(speed),
         ),
         _resolve_fallback_clients(
             config, user_id, model_pref, byok_cache,
             is_byok=is_byok, cache_key=thread_id, policy=policy,
-            reasoning_effort=reasoning_effort, fast_mode=fast_mode,
+            reasoning_effort=reasoning_effort, speed=speed,
         ),
     )

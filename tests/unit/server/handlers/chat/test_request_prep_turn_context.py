@@ -382,7 +382,7 @@ class TestEnsureThread:
         called = datetime(2026, 3, 1, 14, 0, tzinfo=UTC)
         refused = datetime(2026, 3, 1, 14, 31, tzinfo=UTC)
 
-        async def _latest(_thread_id, before_turn=None, without_key=None):
+        async def _latest(_thread_id, before_turn=None, before_run=None, without_key=None):
             if without_key == "pending_input":
                 return {"created_at": called, "status": "completed", "usage_settled_at": called}
             return {

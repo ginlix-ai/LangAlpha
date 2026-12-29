@@ -203,13 +203,16 @@ def _extract_structured_output(raw_text: str) -> dict:
     )
 
 
-async def _llm_extract_fallback(raw_text: str, user_id: str | None, locale: str) -> dict:
+async def _llm_extract_fallback(
+    raw_text: str, user_id: str | None, locale: str, *, waited_on: bool = False
+) -> dict:
     """Extract structured insight data via the canonical one-shot LLM wrapper.
 
     Routes through ``LLMService.complete`` so BYOK / OAuth credentials are
     respected (or the platform default is used when ``user_id`` is None).
     ``user_id`` is required so callers must be explicit about the platform path.
-    ``locale`` is the language the brief is written in.
+    ``locale`` is the language the brief is written in, and ``waited_on``
+    whether a person asked for it.
     """
     from src.server.models.market_insight import InsightOutputSchema
     from src.server.services.llm.service import LLMService
@@ -226,6 +229,7 @@ async def _llm_extract_fallback(raw_text: str, user_id: str | None, locale: str)
         user_prompt=raw_text,
         response_schema=InsightOutputSchema,
         slot="background",
+        waited_on=waited_on,
     )
     return result.model_dump() if hasattr(result, "model_dump") else dict(result)
 
@@ -307,6 +311,8 @@ async def _research(
 
             config = await resolve_llm_config(
                 config, user_id, request_model=None, is_byok=True, slot="background",
+                # One a person asked for is one they are waiting on.
+                speed="standard" if requested_by else None,
                 user_facing=False,
             )
         except Exception as exc:
@@ -589,7 +595,9 @@ class InsightService:
             raw_text = await _research(
                 request, user_id=user_id, insight_type=insight_type, requested_by=requested_by
             )
-            return await self._extract_with_fallback(raw_text, user_id=user_id, locale=locale)
+            return await self._extract_with_fallback(
+                raw_text, user_id=user_id, locale=locale, waited_on=requested_by is not None
+            )
 
         def elapsed_ms() -> int:
             return int((time.monotonic() - start_time) * 1000)
@@ -885,14 +893,16 @@ class InsightService:
         return claim
 
     async def _extract_with_fallback(
-        self, raw_text: str, user_id: str | None, locale: str
+        self, raw_text: str, user_id: str | None, locale: str, *, waited_on: bool = False
     ) -> dict:
         """Extract structured output from raw text, falling back to LLM if direct parse fails."""
         try:
             return _extract_structured_output(raw_text)
         except ValueError:
             logger.info("[MARKET_INSIGHT] Direct JSON parse failed, trying LLM fallback")
-            return await _llm_extract_fallback(raw_text, user_id=user_id, locale=locale)
+            return await _llm_extract_fallback(
+                raw_text, user_id=user_id, locale=locale, waited_on=waited_on
+            )
 
 
 class InsightAlreadyGeneratingError(Exception):

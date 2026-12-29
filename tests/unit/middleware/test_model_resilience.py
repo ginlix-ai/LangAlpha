@@ -13,7 +13,10 @@ from harness.agent.middleware.model_resilience import (
     ModelResilienceMiddleware,
     build_fallback_pairs,
 )
+from src.llms.client_copy import client_speed
+from src.llms.llm import create_llm
 from src.llms.model_identity import CATALOG_EFFORT_KEY, CATALOG_MODEL_KEY
+from src.llms.provider_compaction import compaction_settings
 
 
 class _FakeModel:
@@ -34,12 +37,12 @@ class _FakeRequest:
         self.state = state if state is not None else {"messages": []}
         self.model_settings = model_settings if model_settings is not None else {}
 
-    def override(self, *, model=None, messages=None):
+    def override(self, *, model=None, messages=None, model_settings=None):
         return _FakeRequest(
             model if model is not None else self.model,
             messages if messages is not None else self.messages,
             self.state,
-            self.model_settings,
+            model_settings if model_settings is not None else self.model_settings,
         )
 
 
@@ -1645,15 +1648,15 @@ class TestDroppedThinkingReport:
         assert not [e for e in logs if "dropped" in e["event"]]
 
 
-def _fast_client(fast_id="maker/model-fast", standard="maker/model"):
+def _fast_client(fast_id="maker/model-fast", standard="maker/model", speed="fast"):
     from langchain_anthropic import ChatAnthropic
 
-    from src.llms.client_copy import mark_fast
+    from src.llms.client_copy import mark_speed
 
     client = ChatAnthropic(
         model=fast_id, api_key="k", metadata={"pricing_model_id": fast_id, "pricing_provider": "maker"},
     )
-    mark_fast(client, {"model": standard})
+    mark_speed(client, speed, {"model": standard})
     return client
 
 
@@ -1661,8 +1664,6 @@ def _wire_client(answer):
     """The real client of a model with a fast id, over a transport that asks
     ``answer(fast)`` for each request, and the speeds it was asked at."""
     import httpx2
-
-    from src.llms.llm import create_llm
 
     asked = []
 
@@ -1672,7 +1673,7 @@ def _wire_client(answer):
         return answer(fast)
 
     client = create_llm(
-        "deepseek-v4.1-flash-fireworks", api_key="k", fast=True,
+        "deepseek-v4.1-flash-fireworks", api_key="k", speed="fast",
         egress_transport=lambda family: httpx2.MockTransport(respond),
     )
     return client, asked
@@ -1701,8 +1702,8 @@ _CLOSED = (
 _OVERLOADED = {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}
 
 
-class TestFastId:
-    """A call the fast id cannot take runs on the same model at standard speed."""
+class TestSpeed:
+    """A call a speed cannot take runs on the same model at standard speed."""
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("status", [404, 429, 503, 529])
@@ -1723,7 +1724,7 @@ class TestFastId:
         assert client.model == "maker/model-fast"
         (notice,) = _fallback_props(events)
         assert (notice["from_model"], notice["to_model"]) == ("primary-model", "primary-model")
-        assert notice["to_speed"] == "standard"
+        assert (notice["from_speed"], notice["to_speed"]) == ("fast", "standard")
 
     @pytest.mark.asyncio
     async def test_the_rest_of_the_turn_stays_at_standard_speed(self, events):
@@ -1784,8 +1785,6 @@ class TestFastId:
     async def test_a_priority_tier_is_retried_as_any_model_is(self, events):
         """It is asked for on the model's one id, so a refusal there says
         nothing standard speed would answer differently."""
-        from src.llms.llm import create_llm
-
         client = create_llm("gpt-6.1-terra-oauth", api_key="k", service_tier="priority")
         mw = _make_middleware(client, max_retries=1)
         tiers = []
@@ -1889,3 +1888,135 @@ class TestFastId:
         await mw.awrap_model_call(_FakeRequest(subagent), handler)
         await mw.awrap_model_call(_FakeRequest(own), handler)
         assert [c for c in called if c.startswith("maker")] == ["maker/model", "maker/model-fast"]
+
+    @pytest.mark.asyncio
+    async def test_a_full_flex_is_waited_for_then_left(self, events):
+        """Picked for its price, not to be soon: its retries come first."""
+        client = _fast_client("maker/model-flex", speed="flex")
+        mw = _make_middleware(client, max_retries=1)
+        called = []
+
+        async def handler(req):
+            called.append(req.model.model)
+            if req.model.model == "maker/model-flex":
+                raise _status_error("no room", status=429)
+            return "ok"
+
+        for _ in range(2):
+            await mw.awrap_model_call(_FakeRequest(client), handler)
+        assert called == ["maker/model-flex", "maker/model-flex", "maker/model", "maker/model"]
+        (notice,) = _fallback_props(events)
+        assert (notice["from_speed"], notice["to_speed"]) == ("flex", "standard")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("message", "leaves"), [
+        ("Invalid service_tier argument", True),
+        ("Fast mode is not enabled for this organization", True),
+        ("messages.1: too many images", False),
+    ])
+    async def test_a_speed_refused_by_name_is_left(self, events, message, leaves):
+        client = _fast_client()
+        mw = _make_middleware(client, max_retries=0)
+        called = []
+
+        async def handler(req):
+            called.append(req.model.model)
+            if req.model.model == "maker/model-fast":
+                raise _status_error(message, status=400)
+            return "ok"
+
+        if leaves:
+            await mw.awrap_model_call(_FakeRequest(client), handler)
+        else:
+            with pytest.raises(Exception, match="too many images"):
+                await mw.awrap_model_call(_FakeRequest(client), handler)
+        assert called == ["maker/model-fast", "maker/model"][: 2 if leaves else 1]
+
+    @pytest.mark.asyncio
+    async def test_a_turn_that_left_its_speed_falls_back_at_standard(self, events):
+        """The notice said the turn finishes at Standard, on any model."""
+        client, other = _fast_client(), _fast_client("maker/other-fast")
+        mw = _make_middleware(client, [("other", other)], max_retries=0)
+        called = []
+
+        async def handler(req):
+            called.append((req.model.model, client_speed(req.model)))
+            if len(called) < 3:
+                raise _status_error("no room", status=429)
+            return "ok"
+
+        for _ in range(2):
+            await mw.awrap_model_call(_FakeRequest(client), handler)
+        assert called[0][1] == "fast"
+        assert {speed for _, speed in called[1:]} == {"standard"}
+        assert [p.get("to_speed") for p in _fallback_props(events)] == ["standard", None]
+
+    @pytest.mark.asyncio
+    async def test_a_subagent_keeps_flex_on_a_fallback_the_main_agent_took_at_standard(self, events):
+        main = _fast_client("maker/model-flex", speed="flex")
+        shared = _fast_client("maker/other-flex", "maker/other", speed="flex")
+        subagent = _FakeModel("sub")
+        mw = _make_middleware(main, [("shared", shared)], max_retries=0)
+        answered = []
+
+        async def handler(req):
+            if req.model is subagent or req.model.model.startswith("maker/model"):
+                raise _status_error("no room", status=429)
+            answered.append(client_speed(req.model))
+            return "ok"
+
+        for model in (main, subagent, main):
+            await mw.awrap_model_call(_FakeRequest(model), handler)
+        assert answered == ["standard", "flex", "standard"]
+
+    @pytest.mark.asyncio
+    async def test_a_priority_tier_refused_by_name_is_left(self, events):
+        client = create_llm("gpt-6.1-terra-oauth", api_key="k", service_tier="priority")
+        mw = _make_middleware(client, max_retries=0)
+        tiers = []
+
+        async def handler(req):
+            tiers.append(req.model.service_tier)
+            if req.model.service_tier == "priority":
+                raise _status_error("Invalid service_tier argument", status=400)
+            return "ok"
+
+        assert await mw.awrap_model_call(_FakeRequest(client), handler) == "ok"
+        assert tiers == ["priority", None]
+
+    @pytest.mark.asyncio
+    async def test_a_summary_leaves_its_speed_with_the_client(self, events):
+        """A summary's request copies the client's body, its speed included."""
+        client = create_llm("claude-fable-5-2", api_key="k", speed="fast")
+        settings = compaction_settings(client, {}, "Summarize.")
+        assert settings["extra_body"]["speed"] == "fast"
+        mw = _make_middleware(client)
+        sent = []
+
+        async def handler(req):
+            sent.append(req.model_settings["extra_body"])
+            if len(sent) == 1:
+                raise _status_error("no room", status=429)
+            return "ok"
+
+        await mw.awrap_model_call(_FakeRequest(client, model_settings=settings), handler)
+        assert "speed" not in sent[1]
+        assert sent[1]["compaction"] == sent[0]["compaction"]
+
+    @pytest.mark.asyncio
+    async def test_a_subagent_keeps_flex_and_leaves_it_on_its_own(self, events):
+        """Two clients of one model: one running out says nothing of the other."""
+        main = _fast_client("maker/model-flex", speed="flex")
+        subagent = _fast_client("maker/model-flex", speed="flex")
+        mw = _make_middleware(main, max_retries=0)
+        called = []
+
+        async def handler(req):
+            called.append(req.model.model)
+            if req.model is subagent:
+                raise _status_error("no room", status=429)
+            return "ok"
+
+        for model in (subagent, subagent, main):
+            await mw.awrap_model_call(_FakeRequest(model), handler)
+        assert called == ["maker/model-flex", "maker/model", "maker/model", "maker/model-flex"]

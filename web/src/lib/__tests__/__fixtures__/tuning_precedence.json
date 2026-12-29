@@ -1,6 +1,6 @@
 {
   "_comment": "One precedence rule, two implementations: resolve_tuning_field in src/llms/preferences.py and resolveTuningField in web/src/lib/modelTuning.ts. Both read this table, so a change on either side fails the other's suite instead of letting the composer name a setting the turn will not run. `expected: null` means the field resolves to no value at all.",
-  "fields": ["prompt_guidance", "compaction_profile", "reasoning_effort", "fast_mode", "native_compaction", "cold_compaction", "suggestion_context"],
+  "fields": ["prompt_guidance", "compaction_profile", "reasoning_effort", "speed", "native_compaction", "cold_compaction", "suggestion_context", "wakeup_speed", "automation_speed", "background_speed"],
   "cases": [
     {
       "name": "nothing set anywhere",
@@ -26,7 +26,7 @@
     {
       "name": "a profile carrying other fields does not shadow this one",
       "account": { "reasoning_effort": "high" },
-      "profile": { "fast_mode": true },
+      "profile": { "speed": "fast" },
       "field": "reasoning_effort",
       "expected": "high"
     },
@@ -45,18 +45,18 @@
       "expected": null
     },
     {
-      "name": "false is a value, not an absence",
-      "account": { "fast_mode": true },
-      "profile": { "fast_mode": false },
-      "field": "fast_mode",
-      "expected": false
+      "name": "standard is a choice, not an absence",
+      "account": { "speed": "fast" },
+      "profile": { "speed": "standard" },
+      "field": "speed",
+      "expected": "standard"
     },
     {
-      "name": "account fast_mode with no override",
-      "account": { "fast_mode": true },
+      "name": "account speed with no override",
+      "account": { "speed": "flex" },
       "profile": {},
-      "field": "fast_mode",
-      "expected": true
+      "field": "speed",
+      "expected": "flex"
     },
     {
       "name": "a model can turn off what the account turned on",
@@ -92,6 +92,27 @@
       "profile": { "cold_compaction": true },
       "field": "cold_compaction",
       "expected": false
+    },
+    {
+      "name": "a wakeup's speed is the account's alone, whatever a profile holds",
+      "account": { "wakeup_speed": "fast" },
+      "profile": { "wakeup_speed": "flex" },
+      "field": "wakeup_speed",
+      "expected": "fast"
+    },
+    {
+      "name": "an automation's speed never comes from a model's own speed",
+      "account": {},
+      "profile": { "speed": "fast", "automation_speed": "fast" },
+      "field": "automation_speed",
+      "expected": null
+    },
+    {
+      "name": "background work's speed never comes from a profile",
+      "account": { "background_speed": "flex" },
+      "profile": { "speed": "fast", "background_speed": "standard" },
+      "field": "background_speed",
+      "expected": "flex"
     },
     {
       "name": "an override with no account value beneath it",

@@ -302,7 +302,7 @@ class TestANotificationTakesTheSurfaceOfTheRulesItInherits:
         request.fork_from_turn = fork_from_turn
         request.checkpoint_id = "cp-1" if fork_from_turn is not None else None
 
-        async def latest_attempt(thread_id, *, before_turn=None, without_key=None):
+        async def latest_attempt(thread_id, *, before_turn=None, without_key=None, **_):
             if without_key and before_turn != fork_from_turn:
                 return {"metadata": {"surface": {"platform": "discarded"}}}
             return earlier if without_key else latest

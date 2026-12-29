@@ -532,12 +532,13 @@ async def get_preferences(user_id: CurrentUserId):
 # re-route a stale client's write; drop with the resolver's legacy read.
 LEGACY_MODEL_KEYS = frozenset(MOVED_MODEL_KEYS)
 
-#: The Background model's preference keys before their rename -> after. No
-#: reader looks under the old names, so a write to one is refused rather than
-#: stored, and the client that sent it learns to reload.
+#: The Background model's and the speed's preference keys before their rename
+#: -> after. No reader looks under the old names, so a write to one is refused
+#: rather than stored, and the client that sent it learns to reload.
 RENAMED_MODEL_KEYS = {
     "preferred_flash_model": "preferred_background_model",
     "flash_follows": "background_follows",
+    "fast_mode": "speed",
 }
 
 
@@ -645,8 +646,12 @@ def _clear_unhonored_efforts(
 
 def _refuse_renamed_model_keys(*bags: dict | None) -> None:
     """Refuse a key in ``RENAMED_MODEL_KEYS``, in either bag it was once read
-    from, naming the key that replaced it."""
-    for bag in bags:
+    from or a model's profile, naming the key that replaced it."""
+    profiles = [
+        each for bag in bags if isinstance(found := (bag or {}).get("profiles"), dict)
+        for each in found.values() if isinstance(each, dict)
+    ]
+    for bag in (*bags, *profiles):
         for old, new in RENAMED_MODEL_KEYS.items():
             if bag and old in bag:
                 raise HTTPException(

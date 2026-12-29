@@ -9,10 +9,12 @@ from typing import Optional, List, Dict, Any
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.llms.preferences import Speed
 from src.llms.reasoning import TurnEffort
 from src.server.models.additional_context import AdditionalContext
 from src.server.models.chart_view import ChartViews
 from src.server.models.chat import RequestKey
+from src.server.models.speed import AsksSpeed
 
 
 def serialize_message(message: Any) -> Dict[str, Any]:
@@ -457,7 +459,7 @@ class ThreadTurnsResponse(BaseModel):
     )
 
 
-class RetryRequest(BaseModel):
+class RetryRequest(AsksSpeed):
     """Request body for the retry endpoint."""
     require_side_chat: bool = False
     workspace_id: str = Field(..., description="Workspace ID (required for graph building)")
@@ -485,7 +487,7 @@ class RetryRequest(BaseModel):
         "a named model is stored on the thread as a send's is.",
     )
     reasoning_effort: Optional[TurnEffort] = Field(None)
-    fast_mode: Optional[bool] = Field(None)
+    speed: Optional[Speed] = Field(None)
     keep_full_context: bool = Field(
         default=False,
         description="As on a send: the attempt starts without the summary a "

@@ -77,6 +77,9 @@ def _request_of(client: Any) -> dict[str, Any] | None:
                 body = {"sha256": hashlib.sha256(content).hexdigest()}
         else:
             body = content
+        if isinstance(body, dict) and (body.get("metadata") or {}).get("user_id"):
+            # That session header's id again, for a provider that reads it here.
+            body["metadata"]["user_id"] = "session"
         base, _, query = url.partition("?")
         params = sorted((k, v) for k, v in parse_qsl(query) if k.lower() not in _CREDENTIAL_PARAMS)
         url = base + ("?" + urlencode(params) if params else "")

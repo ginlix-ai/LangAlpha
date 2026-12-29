@@ -179,6 +179,7 @@ async def generate_thread_title(
                 user_prompt=_build_user_prompt(first_query),
                 response_schema=HandledThreadTitleSchema if handled else ThreadTitleSchema,
                 slot="background",
+                waited_on=True,
                 between_turns=BetweenTurns(thread_id, "thread_title", payer),
             ),
             timeout=_LLM_TIMEOUT_S,

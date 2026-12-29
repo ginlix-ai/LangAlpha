@@ -556,10 +556,10 @@ async def upsert_user(
 _USER_PREFS_TTL = 86400  # 24h — freshness via explicit invalidation
 
 # Cached-shape version, as for the profile below. A migration that rewrites
-# these rows in raw SQL, as 072 renamed the Background slot's keys and 193
-# retired the Claude sign-in, passes no application write path, so it bumps
+# these rows in raw SQL, as 072 renamed the Background slot's keys, 193
+# retired the Claude sign-in and 199 made Fast mode a speed, passes no application write path, so it bumps
 # this to retire every row cached before.
-_USER_PREFS_SHAPE = 4
+_USER_PREFS_SHAPE = 5
 
 
 def _user_prefs_cache_keys(user_id: str) -> tuple[str, str]:

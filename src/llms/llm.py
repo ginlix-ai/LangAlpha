@@ -15,7 +15,7 @@ from langchain_deepseek import ChatDeepSeek
 from langchain_qwq import ChatQwen
 
 from . import claude_code, env_isolation
-from .client_copy import mark_fast
+from .client_copy import mark_speed
 from .endpoints import anthropic_sdk_base_url, is_official_openai_endpoint, same_endpoint
 from .model_spec import (
     ModelSpec,
@@ -24,6 +24,7 @@ from .model_spec import (
     client_wire,
     default_reasoning_effort,
     reasoning_block,
+    speed_of,
 )
 from .preferences import compaction_profile_for
 from .pricing_utils import get_list_rates
@@ -426,9 +427,10 @@ class ModelConfig:
                     "input": round(rates[0], 4),
                     "output": round(rates[1], 4),
                 }
-            fast = self._fast_metadata(model_info, provider, rates)
-            if fast is not None:
-                entry["fast"] = fast
+            for speed in ("fast", "flex"):
+                described = self._speed_metadata(model_info, provider, speed, rates)
+                if described is not None:
+                    entry[speed] = described
             # What a typical benchmark task costs at each level the model
             # offers, against a baseline model (see task_costs.py), else the
             # estimate its list price gives on the same scale.
@@ -452,26 +454,35 @@ class ModelConfig:
         return result
 
     @staticmethod
-    def _fast_metadata(
-        model_info: dict[str, Any], provider: str, rates: Any
+    def _speed_metadata(
+        model_info: dict[str, Any], provider: str, speed: str, rates: Any
     ) -> dict[str, Any] | None:
-        """What the speed control says of a model with a fast id: its list
-        price, how many times the standard price that is, and the tier it
-        asks for where the entry sets one. None for a model without one."""
-        fast = model_info.get("fast")
-        if not fast:
+        """What the speed control says of a model that runs at ``speed``: its
+        list price, how many times the standard price that is, and the tier it
+        asks for where the entry sets one. None for a model without it.
+
+        ``cost`` is the entry's own where it declares one (plan usage). Where
+        only the input is cheaper, ``input_cost`` says so instead."""
+        how = speed_of(model_info, speed)
+        if how is None:
             return None
-        entry: dict[str, Any] = {}
-        if "tier" in fast:
-            entry["tier"] = fast["tier"]
-        fast_rates = get_list_rates(fast["model_id"], provider)
-        if fast_rates is not None:
-            entry["pricing"] = {
-                "input": round(fast_rates[0], 4),
-                "output": round(fast_rates[1], 4),
-            }
-            if rates is not None and rates[1]:
-                entry["cost"] = round(fast_rates[1] / rates[1], 2)
+        entry: dict[str, Any] = {key: how[key] for key in ("tier", "cost") if key in how}
+        if "cost" in how:
+            return entry
+        at_speed = (
+            get_list_rates(how["model_id"], provider)
+            if "model_id" in how
+            else get_list_rates(model_info["model_id"], provider, speed=speed)
+        )
+        if at_speed is None:
+            return entry
+        entry["pricing"] = {"input": round(at_speed[0], 4), "output": round(at_speed[1], 4)}
+        if rates is not None and all(rates):
+            input_cost, cost = (round(new / old, 2) for new, old in zip(at_speed, rates))
+            if cost == 1 and input_cost != 1:
+                entry["input_cost"] = input_cost
+            else:
+                entry["cost"] = cost
         return entry
 
     def get_input_modalities(self, model_name: str) -> list[str]:
@@ -691,7 +702,7 @@ class LLM:
     egress_transport: Callable[[str], Any] | None = None
 
     # What the model's standard client differs by while this one runs fast
-    # (``mark_fast``).
+    # (``mark_speed``).
     standard: dict[str, Any] | None = None
 
     @classmethod
@@ -709,7 +720,7 @@ class LLM:
         reasoning_effort: str | None = None,
         *,
         egress_transport: Callable[[str], Any] | None = None,
-        fast: bool = False,
+        speed: str = "standard",
         **override_params,
     ):
         """
@@ -726,8 +737,8 @@ class LLM:
                 is sent through, given its SDK family ("openai", "anthropic",
                 "gemini" or "openrouter"). None leaves each SDK its own; whether an endpoint
                 needs one is the caller's call, not the factory's.
-            fast: Call the model under its fast id, priced as that id. Nothing
-                changes for a model whose entry names none.
+            speed: "fast" or "flex", asked for the way the model's entry says
+                and priced as it. Nothing changes for a model without it.
             **override_params: Additional parameters to override defaults.
         """
         self.egress_transport = egress_transport
@@ -740,8 +751,12 @@ class LLM:
 
         self.custom_model_name = spec.name  # Store the custom name
         self.model = spec.model_id  # Use model_id for API calls
-        if fast and spec.fast_model_id:
-            self.model, self.standard = spec.fast_model_id, {"model": spec.model_id}
+        #: The speed the client runs, and what its standard one differs by.
+        self.speed = "standard"
+        variant = spec.speeds.get(speed) or {}
+        if "model_id" in variant:
+            self.speed, self.standard = speed, {"model": spec.model_id}
+            self.model = variant["model_id"]
         self.provider = spec.provider
 
         # System serving: route through platform proxy when no BYOK key. An
@@ -789,12 +804,19 @@ class LLM:
                     effort, self.parameters, self.extra_body, spec.reasoning_surface
                 )
 
+        if "service_tier" in variant:
+            override_params = {"service_tier": variant["service_tier"], **override_params}
+        elif "speed" in variant:
+            self.speed, self.standard = speed, {"speed": None}
+            self.extra_body = {**(self.extra_body or {}), "speed": variant["speed"]}
+
         # Override with any provided parameters
-        if fast_tier := override_params.get("service_tier"):
+        if tier := override_params.get("service_tier"):
             # The tier a caller asks for is the turn's speed (``speed_kwargs``);
             # one the entry declares is the model's own at any speed.
             own_tier = self.parameters.get("service_tier")
-            if own_tier != fast_tier:
+            if own_tier != tier:
+                self.speed = "flex" if tier == "flex" else "fast"
                 self.standard = {"service_tier": own_tier}
         self.parameters.update(override_params)
 
@@ -846,7 +868,7 @@ class LLM:
 
         # Optional default headers from provider config, with model-level beta merging
         self.default_headers = self.provider_info.get("default_headers")
-        self._merge_additional_betas(spec.additional_betas)
+        self._merge_additional_betas([*spec.additional_betas, *variant.get("betas", ())])
 
     def _merge_additional_betas(self, additional_betas: list[str] | None) -> None:
         """Merge model-level additional_betas into the anthropic-beta header."""
@@ -935,10 +957,15 @@ class LLM:
         # an insight) is a session of its own.
         session_header = self.provider_info.get("session_header")
         if session_header:
+            session = _derive_codex_affinity(cache_key) if cache_key else str(uuid.uuid4())
             self.default_headers = {
                 **(self.default_headers or {}),
-                session_header: _derive_codex_affinity(cache_key) if cache_key else str(uuid.uuid4()),
+                session_header: session,
             }
+            # One that also reads it from the body (Fireworks): the header alone
+            # does not hold a conversation on the server that has it cached.
+            if self.sdk == "anthropic" and self.provider_info.get("session_in_body"):
+                self.extra_body = {**(self.extra_body or {}), "metadata": {"user_id": session}}
 
         effective_cache_key: str | None = None
         if cache_key and (
@@ -971,7 +998,7 @@ class LLM:
             raise ValueError(f"Unsupported SDK: {self.sdk} for provider {self.provider}")
 
         if self.standard:
-            mark_fast(client, self.standard)
+            mark_speed(client, self.speed, self.standard)
         if self.api_key_override is not None:
             env_isolation.isolate_client(self.sdk, client, self.parameters, self.custom_model_name)
 

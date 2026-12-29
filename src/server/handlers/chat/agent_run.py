@@ -127,7 +127,11 @@ from .request_prep import (
     with_bot_surface,
     user_skill_commands,
 )
-from src.server.contracts.turn_kinds import UNWATCHED_RUN_META, announced
+from src.server.contracts.turn_kinds import (
+    RUN_SPEED_META,
+    UNWATCHED_RUN_META,
+    announced,
+)
 from src.server.services import automation_delivery, automation_settlement
 from src.server.services.credit_gate_port import build_run_credit_gate
 from src.server.services.metered_charges import charge_owed
@@ -586,7 +590,9 @@ async def astream_agent_workflow(
                         request.llm_model,
                         is_byok,
                         reasoning_effort=getattr(request, "reasoning_effort", None),
-                        fast_mode=getattr(request, "fast_mode", None),
+                        speed=getattr(request, "speed", None),
+                        # A firing resolves here, not in the thread route.
+                        use="automation" if (run_metadata or {}).get("automation_id") else "chat",
                         thread_id=thread_id,
                         enabled_subagents=request.subagents_enabled,
                         workspace_id=workspace_id,
@@ -804,6 +810,7 @@ async def astream_agent_workflow(
                     # run another model than the turn's query row recorded.
                     **({"llm_model": effective_model} if effective_model else {}),
                     **({"reasoning_effort": effective_effort} if effective_effort else {}),
+                    RUN_SPEED_META: config.run_speed,
                     **(
                         {carry.PERSISTENT_SINCE_META: persistent_since}
                         if persistent_since is not None
@@ -1100,7 +1107,8 @@ async def astream_agent_workflow(
         ) is not None and (handoff_brief := await brief_kept_at_head(agent_graph, thread_id, owed)) is None:
             yield _turn_held({"status": "held", "reason": "brief"})
             handoff_brief = await brief_for_turn(
-                owed, session, inputs, user_id=user_id, route=route, reader=effective_model
+                owed, session, inputs, user_id=user_id, route=route, reader=effective_model,
+                after=prior.latest,
             )
             yield _turn_held({"status": "released"})
 

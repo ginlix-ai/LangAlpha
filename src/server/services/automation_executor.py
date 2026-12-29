@@ -917,6 +917,7 @@ class AutomationExecutor:
                 workspace_id=firing.workspace_id,
                 messages=[ChatMessage(role="user", content=instruction)],
                 llm_model=automation.get("llm_model"),
+                speed=automation.get("speed"),
                 additional_context=additional_context,
                 origin=ThreadOrigin(
                     type="automation",

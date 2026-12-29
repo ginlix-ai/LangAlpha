@@ -14,6 +14,7 @@ import uuid
 import pytest
 
 from src.server.database.runs import lifecycle as tl_db
+from src.server.services.runs.pending_input import cache_clock_attempt
 
 
 def _executed_sql(mock_cursor) -> str:
@@ -44,6 +45,17 @@ async def test_a_fork_predecessor_is_the_latest_attempt_of_an_earlier_turn(
     assert "turn_index < %s" in sql
     assert "ORDER BY run_seq DESC" in sql
     assert params == ("t-1", 4)
+
+
+@pytest.mark.asyncio
+async def test_the_last_attempt_that_made_a_call_is_never_one_started_since(
+    mock_db_connection, mock_cursor
+):
+    pending = {"run_seq": 7, "metadata": {"pending_input": {}}}
+    await cache_clock_attempt("t-1", pending)
+
+    assert "run_seq < %s" in _executed_sql(mock_cursor)
+    assert mock_cursor.execute.call_args.args[1] == ("t-1", 7, "pending_input")
 
 
 @pytest.mark.asyncio

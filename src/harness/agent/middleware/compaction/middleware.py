@@ -60,6 +60,7 @@ from langchain.agents.middleware.types import (
 
 from src.llms.cache_markers import CacheScope, cache_scope
 from src.llms.error_classification import is_context_overflow
+from src.llms.token_counter import cached_input_tokens
 from src.llms.provider_compaction import (
     compaction_settings,
     kept_user_texts,
@@ -238,7 +239,7 @@ def _log_usage(call: str, message: AIMessage | None) -> None:
         "[Compaction] %s: %s in, %s cached, %s out",
         call,
         usage.get("input_tokens"),
-        details.get("cache_read"),
+        cached_input_tokens(details),
         usage.get("output_tokens"),
     )
 

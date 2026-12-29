@@ -22,6 +22,7 @@ from pydantic import (
     model_validator,
 )
 
+from src.llms.preferences import Speed
 from src.server.utils.error_sanitization import validation_error_text
 from src.utils.timezone_utils import zone_or_none
 
@@ -508,6 +509,11 @@ class AutomationCreate(_ScheduleFields):
     llm_model: Optional[str] = Field(
         None, max_length=100, description="LLM model name override"
     )
+    speed: Optional[Speed] = Field(
+        None,
+        description="The speed its runs go at. Null follows the user's setting "
+        "for automations; a model without the speed runs Standard.",
+    )
     additional_context: Optional[List[Dict[str, Any]]] = Field(
         None, description="Additional context items (skills, images, etc.)"
     )
@@ -568,6 +574,7 @@ class AutomationUpdate(_ScheduleFields):
     instruction: Optional[str] = Field(None, min_length=1)
     workspace_id: Optional[UUID] = None
     llm_model: Optional[str] = Field(None, max_length=100)
+    speed: Optional[Speed] = None
     additional_context: Optional[List[Dict[str, Any]]] = None
 
     # Thread strategy
@@ -601,6 +608,14 @@ class AutomationUpdate(_ScheduleFields):
             )
         self._refuse_other_kinds(kind)
         return self
+
+    def saved_fields(self) -> dict[str, Any]:
+        """What this edit writes: a null leaves a field as it is, but a null
+        ``speed`` is a choice, the user's setting for automations."""
+        fields = self.model_dump(exclude_none=True)
+        if "speed" in self.model_fields_set:
+            fields["speed"] = self.speed
+        return fields
 
 
 # =============================================================================
@@ -676,6 +691,7 @@ class AutomationResponse(BaseModel):
     instruction: str
     workspace_id: Optional[UUID] = None
     llm_model: Optional[str] = None
+    speed: Optional[Speed] = None
     additional_context: Optional[List[Dict[str, Any]]] = None
 
     thread_strategy: str

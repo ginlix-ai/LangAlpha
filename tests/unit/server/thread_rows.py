@@ -12,7 +12,7 @@ _PLAIN: dict[str, Any] = {
     "msg_type": "agent",
     "llm_model": None,
     "reasoning_effort": None,
-    "fast_mode": None,
+    "speed": None,
     "title": None,
     "created_at": None,
     "bot_id": None,

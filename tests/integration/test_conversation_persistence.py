@@ -190,14 +190,14 @@ async def test_handoff_settings_commit_with_start(seed_workspace, refused):
 
     thread_id = str(uuid.uuid4())
     await create_thread(
-        thread_id, str(seed_workspace["workspace_id"]), "completed", fast_mode=True
+        thread_id, str(seed_workspace["workspace_id"]), "completed", speed="fast"
     )
 
     async def save(conn):
         tuning = await remember_picks(
             thread_id, model=Pick("m-a", None), effort=Pick("none", None), conn=conn
         )
-        assert tuning == Tuning("m-a", "none", True)
+        assert tuning == Tuning("m-a", "none", "fast")
         # Neither stale pick can replace a newer edit or emit a false hint.
         assert await remember_picks(
             thread_id, model=Pick("m-b", None), effort=Pick("high", None), conn=conn
@@ -227,7 +227,7 @@ async def test_handoff_preserves_a_newer_edit_only_on_its_field(seed_workspace, 
     from src.server.database.conversation.thread_settings import Pick, Tuning, remember_picks
 
     thread_id = str(uuid.uuid4())
-    await create_thread(thread_id, str(seed_workspace["workspace_id"]), "completed", fast_mode=False)
+    await create_thread(thread_id, str(seed_workspace["workspace_id"]), "completed", speed="standard")
     await remember_picks(
         thread_id,
         model=Pick("edited", None) if changed == "model" else None,
@@ -239,7 +239,7 @@ async def test_handoff_preserves_a_newer_edit_only_on_its_field(seed_workspace, 
     row = await get_thread_auth_meta(thread_id)
     assert row["llm_model"] == ("edited" if changed == "model" else "proposed")
     assert row["reasoning_effort"] == ("low" if changed == "effort" else "xhigh")
-    assert tuning == Tuning(row["llm_model"], row["reasoning_effort"], False)
+    assert tuning == Tuning(row["llm_model"], row["reasoning_effort"], "standard")
 
 
 class TestQueryCRUD:

@@ -20,7 +20,7 @@ class Pick:
 class Tuning:
     llm_model: str | None
     reasoning_effort: str | None
-    fast_mode: bool | None
+    speed: str | None
 
 
 async def remember_picks(
@@ -58,7 +58,7 @@ async def remember_picks(
                 FROM picks p
                 WHERE t.conversation_thread_id = p.conversation_thread_id
                   AND (p.set_model OR p.set_effort)
-                RETURNING t.llm_model, t.reasoning_effort, t.fast_mode
+                RETURNING t.llm_model, t.reasoning_effort, t.speed
                 """,
                 {
                     "thread_id": thread_id,

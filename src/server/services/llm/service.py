@@ -37,7 +37,7 @@ from typing import Any, Literal, Type, TypeVar
 from pydantic import BaseModel
 
 from harness.config.agent import CredentialSource
-from src.llms.api_call import make_api_call
+from src.llms.api_call import ask_at_its_speed, make_api_call
 from src.llms.content_utils import format_llm_content
 from src.llms.llm import create_llm
 from src.server.services.persistence.between_turns import BetweenTurns, recorded
@@ -64,6 +64,8 @@ class LLMService:
         request_model: str | None = None,
         is_byok: bool = True,
         reasoning_effort: str | None = None,
+        waited_on: bool = False,
+        timeout: float | None = None,
         disable_tracing: bool = True,
         return_token_usage: bool = False,
         between_turns: BetweenTurns | None = None,
@@ -72,6 +74,11 @@ class LLMService:
 
         ``between_turns`` names the thread the call is made for, which its
         usage is then recorded on; without it the call is recorded nowhere.
+        ``waited_on`` is a call somebody will see the answer of in seconds, or
+        that gives up after a few: it runs at standard speed. Any other runs
+        at the speed the user picked for background work. ``timeout`` is the
+        seconds each try may take: a Flex one that runs past it is asked again
+        at standard speed, which a limit around the whole call would cut off.
 
         Returns:
             - ``response_schema=None`` → the answer's text, without its reasoning.
@@ -93,6 +100,7 @@ class LLMService:
                 is_byok=is_byok,
                 slot=slot,
                 reasoning_effort=reasoning_effort,
+                speed="standard" if waited_on else None,
                 user_facing=False,
             )
             llm = resolved_config.llm_client
@@ -119,13 +127,17 @@ class LLMService:
             recorded(between_turns, user_id, traced=not disable_tracing)
             if between_turns and user_id else contextlib.nullcontext()
         ):
-            answer = await make_api_call(
+            answer = await ask_at_its_speed(
                 llm,
-                system_prompt=system_prompt or "",
-                user_prompt=user_prompt,
-                response_schema=response_schema,
-                return_token_usage=return_token_usage,
-                disable_tracing=disable_tracing,
+                lambda client: make_api_call(
+                    client,
+                    system_prompt=system_prompt or "",
+                    user_prompt=user_prompt,
+                    response_schema=response_schema,
+                    return_token_usage=return_token_usage,
+                    disable_tracing=disable_tracing,
+                ),
+                timeout=timeout,
             )
         if response_schema is not None:
             return answer

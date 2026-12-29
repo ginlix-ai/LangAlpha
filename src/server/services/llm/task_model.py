@@ -30,6 +30,7 @@ from .availability import model_resolves, plan_covers
 from .capabilities import PlanTier
 from .claude_code import PLACEMENT_UNREAD, cli_admission
 from .clients import is_own_key_turn, resolve_model_client, subscription_route
+from .speed import helper_speed
 from .subagents import card_model
 
 _LIST = "Pick another from `la models list`, or leave model out."
@@ -203,6 +204,7 @@ class TaskModelGate:
             resolved = await resolve_model_client(
                 user_id, name, is_byok=self._is_byok, cache_key=self._thread_id,
                 allow_platform_fallback=platform_ok,
+                speed=helper_speed(self._config.run_speed),
                 reasoning_effort=(
                     effort
                     or (definition.reasoning_effort if definition is not None else None)

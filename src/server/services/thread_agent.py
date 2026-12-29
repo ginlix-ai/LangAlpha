@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 from harness.core.project_context import ProjectContext
+from src.llms.preferences import RunUse
 from src.server.ports.workspace_layout import resolve_project_placement
 from src.server.contracts.message_refs import OwnChat
 from src.server.services.agent_profiles import EVERY_PART, NO_BOT, TurnBot, TurnScope
@@ -53,17 +54,19 @@ def thread_resolver(
     thread: Mapping[str, Any] | None,
     is_byok: bool,
     reasoning_effort: str | None = None,
-    fast_mode: bool | None = None,
+    speed: str | None = None,
+    use: RunUse = "chat",
     enabled_subagents: list[str] | None = None,
     bot: TurnBot | None = None,
 ) -> Callable[[str | None], Awaitable[AgentConfig]]:
     """Maps a model name (None for the account default) to the config a turn
     on the thread runs it under, in the route's workspace and role.
 
-    Omitted effort and fast mode follow the thread's row, then the user's
+    Omitted effort and speed follow the thread's row, then the user's
     Settings. A client sends what its composer shows, so the row decides only
     for a turn no composer started: a report-back, a resume after a reload, a
-    call between turns.
+    call between turns. ``use`` is ``wakeup`` for a turn a wake-up starts,
+    whose own speed setting stands in front of the thread's.
 
     A bot's own conversation resolves under the bot's profile
     (``agent_profiles.TurnScope``): the subagent roster names the tool sets
@@ -76,7 +79,7 @@ def thread_resolver(
 
     row = thread or {}
     effort = reasoning_effort or row.get("reasoning_effort")
-    fast = fast_mode if fast_mode is not None else row.get("fast_mode")
+    speed = speed or row.get("speed")
     read: list[TurnBot] = [bot] if bot is not None else []
 
     async def resolve(model: str | None) -> AgentConfig:
@@ -91,7 +94,8 @@ def thread_resolver(
                 model,
                 is_byok,
                 reasoning_effort=effort,
-                fast_mode=fast,
+                speed=speed,
+                use=use,
                 thread_id=thread_id,
                 enabled_subagents=enabled_subagents,
                 workspace_id=route.workspace_id,

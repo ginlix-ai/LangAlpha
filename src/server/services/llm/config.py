@@ -17,6 +17,7 @@ from harness.agent.subagents.merge import turn_roster
 
 from src.llms.claude_code import FEATURE, is_claude_code_model, rows_available
 from src.llms.preferences import (
+    RunUse,
     Tuning,
     compaction_profile_for,
     custom_model,
@@ -740,9 +741,10 @@ async def resolve_llm_config(
     is_byok: bool | None = None,
     slot: str = "primary",
     reasoning_effort: str | None = None,
-    fast_mode: bool | None = None,
+    speed: str | None = None,
     thread_id: str | None = None,
     *,
+    use: RunUse = "chat",
     enabled_subagents: list[str] | None = None,
     workspace_id: str | None = None,
     identity: TurnIdentity | None = None,
@@ -763,8 +765,10 @@ async def resolve_llm_config(
     them, and ``role`` is the agent the turn builds, whose subagents alone get
     clients. ``user_facing=False`` is a call no user is waiting on (a title):
     nobody would see the ``model_removed`` CTA, so its own saved
-    model is read like a role and nothing is scrubbed, and it runs at standard
-    speed whatever the user saved, since fast is for the user's own turns.
+    model is read like a role and nothing is scrubbed, and it runs at the
+    speed saved for background work. ``speed`` is the thread's, the message's or
+    the automation's own; ``use`` is what the run is for, which picks the
+    setting that stands in where there is none (``resolve_turn_tuning``).
     """
     reads: asyncio.Task | None = None
     try:
@@ -938,7 +942,8 @@ async def resolve_llm_config(
         config, user_id, selection.effective_model, model_pref, roles,
         is_byok=is_byok, thread_id=thread_id,
         reasoning_effort=reasoning_effort,
-        fast_mode=fast_mode if user_facing else False,
+        speed=speed,
+        use=use if user_facing else "background",
         user_defined=user_defined,
         policy=policy,
     )

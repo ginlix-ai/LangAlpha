@@ -64,7 +64,7 @@ async def test_a_message_to_a_colleagues_group_chat_is_refused_the_same_way():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("body", [{"subagents_allowed": False}, {"title": "x", "fast_mode": True}])
+@pytest.mark.parametrize("body", [{"subagents_allowed": False}, {"title": "x", "speed": "fast"}])
 async def test_patching_the_agents_tuning_of_a_group_chat_is_refused(body):
     with (
         as_owner(CRUD),

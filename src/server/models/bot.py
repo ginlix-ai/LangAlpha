@@ -372,7 +372,7 @@ class BotOut(BaseModel):
     conversation: Optional[WorkspaceThreadListItem] = Field(
         None,
         description="That thread as the thread lists return it, run state "
-        "included. Its llm_model, reasoning_effort and fast_mode are the bot's "
+        "included. Its llm_model, reasoning_effort and speed are the bot's "
         "tuning, changed with PATCH /threads/{thread_id}.",
     )
     seats: list[BotSeat] = Field(

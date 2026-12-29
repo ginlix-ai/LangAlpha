@@ -334,7 +334,7 @@ async def _write_thread(
         metadata=lineage.as_metadata(),
         subagents_allowed=subagents_allowed,
         reasoning_effort=source.get("reasoning_effort"),
-        fast_mode=source.get("fast_mode"),
+        speed=source.get("speed"),
         created_by=created_by,
         conn=conn,
     )
