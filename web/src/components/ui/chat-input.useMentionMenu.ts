@@ -8,7 +8,7 @@ import { queryKeys } from '@/lib/queryKeys';
 import { matchesAllWords, queryWords } from '@/lib/textMatch';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { isThreadHandle } from '@/pages/ChatAgent/utils/threadHandleShape';
-import { threadName } from '@/pages/ChatAgent/components/messageList/sentMessage';
+import { sentMessageWords, threadName } from '@/pages/ChatAgent/components/messageList/sentMessage';
 import { recentThreadsQuery, workspaceThreadsQuery } from '@/pages/ChatAgent/utils/threadQueries';
 import type { Thread } from '@/types/api';
 import type { Bot } from '@/types/bots';
@@ -113,7 +113,8 @@ export function useMentionMenu({ threadId, workspaceId }: MentionPlace, open: bo
     const found = [...hitsOf(byWords.data), ...hitsOf(spelled.data)]
       .filter((hit) => hit.bot_role !== 'conversation' && !hit.archived)
       .map((hit): MentionThread & { inPlace: boolean } => ({
-        threadId: hit.thread_id, handle: hit.handle ?? null, ref: hit.handle || hit.thread_id, title: hit.title,
+        threadId: hit.thread_id, handle: hit.handle ?? null, ref: hit.handle || hit.thread_id,
+        title: hit.has_title ? hit.title : sentMessageWords(hit.title),
         workspaceId: hit.workspace_id, updatedAt: hit.updated_at,
         // Found by neither its title nor the handle it has now, so by one it had.
         formerly: whole && !hit.handle?.startsWith(typed) && !matchesAllWords(hit.title, typedWords),
